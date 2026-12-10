@@ -739,8 +739,8 @@ const
     op("suggested-actions.approve", SessionActivityTable, "Suggested Actions: Approve"),
     op("suggested-actions.dismiss", SessionActivityTable, "Suggested Actions: Dismiss"),
     # The control center (`agent_harbor_control_center_words`): the launch
-    # form's mode and initiative (presses), and the waiting sessions (keys
-    # and presses).
+    # form's mode and initiative (presses), the waiting sessions (keys and
+    # presses), and scrolling the tab a page (keys).
     op("control-center.new-task", ControlCenterTable, "Control Center: New Task"),
     op("control-center.new-initiative", ControlCenterTable,
        "Control Center: New Initiative"),
@@ -753,6 +753,8 @@ const
        "Control Center: Previous Waiting Session"),
     op("control-center.open", ControlCenterTable,
        "Control Center: Open the Focused Session"),
+    op("control-center.page-down", ControlCenterTable, "Control Center: Scroll Down a Page"),
+    op("control-center.page-up", ControlCenterTable, "Control Center: Scroll Up a Page"),
     # The status line's gaze mark (`agent_harbor_gaze_words`): the one key
     # that pauses and resumes gaze tracking (Eye-Tracking-Context "Privacy
     # and control"), and a press on the mark.

@@ -8,7 +8,27 @@
  Instruction
   What the task should do
                                              
- noir-space-ship · Claude
+ Repository
+  noir-space-ship
+                                             
+ Branch
+  default branch
+                                             
+ Agents
+  ✓ Claude   Codex   Grok   Opencode
+  Antigravity
+                                             
+ Runs on
+  This machine   Executor
+  The server's choice
+                                             
+ Session name
+  named by the server
+                                             
+ Opens in
+  New tab   Split   Beside
+                                             
+ ▸ Schedule  Runs once, now
                                              
     Type the instruction to launch   Launch
                                              
@@ -32,25 +52,5 @@
      orbit-labs/route-cache
       ◌ Migrate cached routes with…  running
       ◌ Port the route cache to th…  running
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
-                                             
                                              
  ▶ › « » ↺  first frame  +0:00

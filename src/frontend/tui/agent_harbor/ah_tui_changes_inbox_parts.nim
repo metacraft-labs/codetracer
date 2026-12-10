@@ -90,8 +90,9 @@ type
     content*, top*: int
 
   AhP3State* = ref object
-    ## What the terminal host keeps between draws of a Changes or Inbox story
-    ## that no viewmodel holds: the dropped select, the spinner's frame.
+    ## What the terminal host keeps between draws of a Changes, Inbox or
+    ## control center story that no viewmodel holds: the dropped select, the
+    ## spinner's frame, where each scrolling region is scrolled to.
     open*: string
       ## The select whose menu is dropped ("" for none).
     spinnerFrame*: int
@@ -457,14 +458,26 @@ type
     ## Draws a region's content into `sub` from `row`, `width` cells wide at
     ## the region's column; returns the rows it took.
 
-proc shiftNode(n: AhNode; delta, top, bottom, foot: int) =
+proc isFrame(n: AhNode; frames: openArray[string]): bool =
+  ## `n` carries one of the facts `frames` names.
+  for fact in frames:
+    if n.has(fact): return true
+
+proc shiftNode(n: AhNode; delta, top, bottom, foot: int; frames: openArray[string]) =
   ## Moves a node drawn on the content canvas onto the screen: down `delta`
   ## rows; a node the window does not show whole is put below the screen's
   ## foot (`foot`), where a reader of the drawing treats it as clipped, as
-  ## the web's list clips what is scrolled out of it.
-  for ch in n.children: shiftNode(ch, delta, top, bottom, foot)
+  ## the web's list clips what is scrolled out of it. A frame (a node that
+  ## carries one of `frames`: a column, a section) the window shows in part
+  ## is clipped to the window instead: it is on the screen, as the web's
+  ## column is while part of it is scrolled out.
+  for ch in n.children: shiftNode(ch, delta, top, bottom, foot, frames)
   let r = n.row + delta
-  if r >= top and r + max(1, n.height) <= bottom: n.row = r
+  let h = max(1, n.height)
+  if r >= top and r + h <= bottom: n.row = r
+  elif r < bottom and r + h > top and n.isFrame(frames):
+    n.row = max(r, top)
+    n.height = min(r + h, bottom) - n.row
   else: n.row = foot + n.row
 
 proc keptRow(sub: AhNode; fact, value: string): tuple[row, height: int] =
@@ -486,14 +499,15 @@ proc trackPress(s: AhP3State; key: string; at, rows, content, first: int): proc(
 proc drawScrolled*(c: var AhCanvas; s: AhP3State; key: string; parent: AhNode;
                    row, col, width, height: int; ground: string;
                    keepFact, keepValue: string; body: ScrolledBody;
-                   keepAtTop = false): int =
+                   keepAtTop = false; frames: openArray[string] = []): int =
   ## Region `key` at (`row`, `col`), `width` x `height` cells on `ground`:
   ## `body`'s content, shown from the region's first row (kept within the
   ## content, and moved to show the node carrying `keepFact` = `keepValue`
   ## when that value changed since the last draw: the least move, or, with
   ## `keepAtTop`, to the region's first row whenever it must move, so what
   ## is drawn under it shows too), with a scrollbar in its
-  ## last column while the content overflows. Returns the content's rows.
+  ## last column while the content overflows. The nodes carrying one of
+  ## `frames` are frames (`shiftNode`). Returns the content's rows.
   if height <= 0 or width <= 1: return 0
   var w = width
   var sub = newAhCanvas(c.cols, SubCanvasRows, c.p)
@@ -553,7 +567,7 @@ proc drawScrolled*(c: var AhCanvas; s: AhP3State; key: string; parent: AhNode;
       c.areas.add AhArea(name: a.name, row: r0, col: a.col, width: aw,
                          height: r1 - r0, bg: a.bg)
   for n in sub.root.children:
-    shiftNode(n, delta, row, row + height, c.rows + SubCanvasRows)
+    shiftNode(n, delta, row, row + height, c.rows + SubCanvasRows, frames)
     parent.children.add n
   for t in sub.targets:
     let r0 = max(t.row + delta, row)

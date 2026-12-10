@@ -33,8 +33,10 @@
 ## the control center is the `controlCenter` scope; the mode toggles carry
 ## `control-center.new-task` / `-new-initiative`, the `For` toggles
 ## `control-center.launch-for` with the initiative's id (none: empty), a
-## waiting row `control-center.open-session` with its session's id, and the
-## keys `Down` / `Up` / `Enter` walk and open the waiting rows. The launch
+## waiting row `control-center.open-session` with its session's id, the
+## keys `Down` / `Up` / `Enter` walk and open the waiting rows, and
+## `PageDown` / `PageUp` scroll the tab, which every host does on its own
+## drawing (`ControlCenterScrollOperations`). The launch
 ## form is the composer's, in the `composer` scope inside it, with the
 ## composer's own operations (`agent_harbor_composer_words`).
 
@@ -54,9 +56,17 @@ const
   ControlCenterNextOperation* = "control-center.next"
   ControlCenterPreviousOperation* = "control-center.previous"
   ControlCenterOpenOperation* = "control-center.open"
+  ControlCenterPageDownOperation* = "control-center.page-down"
+  ControlCenterPageUpOperation* = "control-center.page-up"
   ControlCenterOperations* = [ControlCenterNextOperation, ControlCenterPreviousOperation,
-                              ControlCenterOpenOperation]
+                              ControlCenterOpenOperation, ControlCenterPageDownOperation,
+                              ControlCenterPageUpOperation]
     ## Every operation the control center's keys run.
+  ControlCenterScrollOperations* = [ControlCenterPageDownOperation,
+                                    ControlCenterPageUpOperation]
+    ## The operations a host runs on its own drawing: the tab scrolls a page
+    ## (`runControlCenterOperation` leaves them to it; a browser scrolls the
+    ## web's tab itself).
   ControlCenterPressOperations* = [ControlCenterNewTaskOperation,
                                    ControlCenterNewInitiativeOperation,
                                    ControlCenterLaunchForOperation,
@@ -204,7 +214,8 @@ proc recentFacts*(launch: RecentLaunch): seq[(string, string)] =
 
 proc runControlCenterOperation*(vm: ControlCenterVM; operation: string): bool =
   ## Runs one of the control center's key operations; false for one that is
-  ## not its own.
+  ## not its own, and for the scrolling ones, which the host runs on its own
+  ## drawing (`ControlCenterScrollOperations`).
   case operation
   of ControlCenterNextOperation: vm.moveFocus(1)
   of ControlCenterPreviousOperation: vm.moveFocus(-1)

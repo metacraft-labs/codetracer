@@ -187,12 +187,15 @@ const
     BaseRow(chords: "Up", operation: "composer.previous-destination", table: ComposerTable),
 
     # --- The control center: `Down` / `Up` walk the sessions waiting for the
-    # operator and `Enter` opens the one they are on, the same under every
-    # base, as a list pane's arrows are. Its launch form is the composer's,
-    # whose keys are above.
+    # operator and `Enter` opens the one they are on, `PageDown` / `PageUp`
+    # scroll the tab, the same under every base, as a list pane's keys are.
+    # Its launch form is the composer's, whose keys are above.
     BaseRow(chords: "Down", operation: "control-center.next", table: ControlCenterTable),
     BaseRow(chords: "Up", operation: "control-center.previous", table: ControlCenterTable),
     BaseRow(chords: "Enter", operation: "control-center.open", table: ControlCenterTable),
+    BaseRow(chords: "PageDown", operation: "control-center.page-down",
+            table: ControlCenterTable),
+    BaseRow(chords: "PageUp", operation: "control-center.page-up", table: ControlCenterTable),
 
     # --- The gaze mark: one key pauses and resumes gaze tracking anywhere in
     # the window, the same under every base (Eye-Tracking-Context "Privacy

@@ -5,7 +5,9 @@
 ##
 ## * **The catalogue and the keymap**: every operation the control center
 ##   and the mark carry is catalogued; `Down` / `Up` / `Enter` resolve in the
-##   `controlCenter` scope; the pause key `Ctrl+Alt+Y` resolves to
+##   `controlCenter` scope, and so do `PageDown` / `PageUp` under every base,
+##   which the host runs on its own drawing (the viewmodel leaves them); the
+##   pause key `Ctrl+Alt+Y` resolves to
 ##   `gaze.toggle-pause` under every base, and `Ctrl+Alt+G` (the chorded
 ##   stepping set's Continue, study D65) does not.
 ## * **The web view carries them** on IsoNim's mock renderer and installs no
@@ -115,6 +117,18 @@ suite "the control center's and the mark's operations are catalogued and bound":
     check key(centerPath, "Down") == ControlCenterNextOperation
     check key(centerPath, "Up") == ControlCenterPreviousOperation
     check key(centerPath, "Enter") == ControlCenterOpenOperation
+
+  test "PageDown and PageUp scroll the tab, which the host does on its own drawing":
+    for base in [bkCua, bkEmacs, bkVim, bkKakoune]:
+      check key(centerPath, "PageDown", base) == ControlCenterPageDownOperation
+      check key(centerPath, "PageUp", base) == ControlCenterPageUpOperation
+    # The viewmodel holds no scroll position: it leaves them to the host,
+    # and a browser host lets the key through to scroll the web's tab.
+    withCenter("populated", proc(vm: ControlCenterVM) =
+      let focused = vm.focused.val
+      for op in ControlCenterScrollOperations:
+        check not vm.runControlCenterOperation(op)
+      check vm.focused.val == focused)
 
   test "the pause key is Ctrl+Alt+Y under every base, and Ctrl+Alt+G is not it":
     for base in [bkCua, bkEmacs, bkVim, bkKakoune]:

@@ -11,10 +11,19 @@
 ## * **The launch column is the composer's form**: its fields, its send
 ##   line; a launch in flight locks it (`Launch` busy, `Launching…` in the
 ##   body role); a launch's notice or failure; the new session queued under
-##   its initiative; the one-column fold's summary wrapped whole.
+##   its initiative.
+## * **The tab scrolls; nothing is folded**: at the panel size (95x40) and
+##   in one column every field of the form is drawn, the same fields as a
+##   screen tall enough for the whole tab, and `PageDown` brings each onto
+##   the screen with the send line and `RECENT LAUNCHES`. In two columns the
+##   launch column scrolls under its head band, by the wheel and the page
+##   keys, with its scrollbar, while the overview stays; in one column the
+##   whole tab scrolls to `WAITING FOR YOU` and the Initiatives panel, and
+##   `Down` brings the waiting row it walks to into view. A press lands where
+##   its element is drawn after a scroll.
 ## * **Presses and keys are routed**: a click on a mode chip, on a `For`
 ##   chip and on a waiting row does what it carries; `Down` and `Enter` walk
-##   and open the waiting rows.
+##   and open the waiting rows; `PageDown` / `PageUp` scroll the tab.
 ## * **Every ground and ink is a design-system role** the palette resolves.
 ## * **A session's status word holds 4.5:1** (WCAG 2.2 SC 1.4.3) on the
 ##   ground it is drawn on, in both modes: the Initiatives panel's (the
@@ -39,7 +48,7 @@
 ## No mocks: the stories' own viewmodels over the scripted router and action
 ## source, drawn by the real views onto the real canvas.
 
-import std/[os, sequtils, strutils, unittest]
+import std/[algorithm, os, sequtils, strutils, unittest]
 
 import ../agent_harbor/ah_tui_stories
 import ../../stories/agent_harbor_control_center_stories
@@ -52,6 +61,125 @@ proc gaze(fixture: string; cols = 180; rows = 56; mode = dmDark): AhTuiMount =
 
 proc click(m: AhTuiMount; n: AhNode): bool =
   m.handleInput("\x1b[<0;" & $(n.col + 1) & ";" & $(n.row + 1) & "M")
+
+const
+  PageDownKey = "\x1b[6~"
+    ## `PageDown` as a terminal sends it (CSI 6 ~).
+  PageUpKey = "\x1b[5~"
+    ## `PageUp` (CSI 5 ~).
+  DownKey = "\x1b[B"
+    ## `Down` (CSI B).
+
+proc wheel(m: AhTuiMount; row, col: int; down = true): bool =
+  ## One notch of the wheel at (`row`, `col`), as an SGR-1006 report gives
+  ## it: button 65 down, 64 up
+  ## (https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Mouse-Tracking).
+  m.handleInput("\x1b[<" & (if down: "65" else: "64") & ";" & $(col + 1) & ";" &
+                $(row + 1) & "M")
+
+proc shownWhole(m: AhTuiMount; n: AhNode): bool =
+  ## `n` lies on the screen whole. A node the tab scrolled out of view, or
+  ## one below the screen's foot, is moved below the last row.
+  not n.isNil and n.row >= 0 and n.row + max(1, n.height) <= m.rows
+
+proc headInView(m: AhTuiMount; section: AhNode; title: string): bool =
+  ## `section`'s head band is on the screen, its row showing `title`.
+  if section.isNil: return false
+  let head = section.first("head")
+  m.shownWhole(head) and title in m.canvas.grid.rowText(head.row)
+
+proc titleShown(m: AhTuiMount; row: AhNode): bool =
+  ## A waiting row's title drawn on its first line: its start, since a
+  ## narrow column cuts the rest (`elide`).
+  let title = row.attr("waiting-title")
+  title.len > 0 and title[0 ..< min(title.len, 16)] in m.canvas.grid.rowText(row.row)
+
+proc waitingInView(m: AhTuiMount): bool =
+  ## `WAITING FOR YOU`'s head band and its first waiting session drawn on
+  ## the screen.
+  let section = m.view.first("waiting-section")
+  let rows = m.view.all("waiting-session")
+  m.headInView(section, WaitingLabel) and rows.len > 0 and m.shownWhole(rows[0]) and
+    m.titleShown(rows[0])
+
+proc initiativesInView(m: AhTuiMount): bool =
+  ## The Initiatives panel's head band and its first initiative drawn on the
+  ## screen.
+  let panels = m.canvas.root.all("surface").filterIt(
+    it.attr("surface") == "agent-harbor-initiatives")
+  if panels.len != 1: return false
+  let rows = panels[0].all("initiative")
+  m.headInView(panels[0], "INITIATIVES") and rows.len > 0 and m.shownWhole(rows[0])
+
+proc recentInView(m: AhTuiMount): bool =
+  ## `RECENT LAUNCHES` and the line under it drawn on the screen.
+  let recent = m.view.all("section").filterIt(it.attr("section") == RecentLaunchesLabel)
+  recent.len == 1 and m.shownWhole(recent[0]) and recent[0].row + 1 < m.rows and
+    RecentLaunchesLabel in m.canvas.grid.rowText(recent[0].row)
+
+proc wheelSpot(m: AhTuiMount): (int, int) =
+  ## A cell over the tab's scrolling region: the launch column's body in
+  ## two columns, the tab in one.
+  let launch = m.view.first("cc-launch")
+  if m.view.attr("columns") == "two" and not launch.isNil:
+    (launch.row + launch.height div 2, launch.col + 2)
+  else: (m.rows div 2, m.cols div 2)
+
+proc reveal(m: AhTuiMount; fact: string): AhNode =
+  ## The first node carrying `fact`, brought onto the screen whole by the
+  ## wheel over the tab: from the tab's top a notch (three rows) at a time,
+  ## so no node a screen can hold is stepped over. Nil when no screen shows
+  ## it whole; a story that does not scroll is looked at as it is. Not for a
+  ## frame (a column, a section): one the window shows in part is clipped to
+  ## it, so it is on the screen whole as soon as any of it is (`revealAll`
+  ## for its items).
+  let (r, c) = m.wheelSpot
+  while m.wheel(r, c, down = false): discard
+  for notch in 0 .. 1000:
+    let n = m.canvas.root.first(fact)
+    if m.shownWhole(n): return n
+    if not m.wheel(r, c): break
+
+proc revealAll(m: AhTuiMount; fact: string): bool =
+  ## Every node carrying `fact` on the screen whole at once, brought there
+  ## as `reveal` brings one; false when no screen shows them all.
+  let (r, c) = m.wheelSpot
+  while m.wheel(r, c, down = false): discard
+  for notch in 0 .. 1000:
+    let nodes = m.canvas.root.all(fact)
+    if nodes.len > 0 and nodes.allIt(m.shownWhole(it)): return true
+    if not m.wheel(r, c): break
+
+proc formLabels(m: AhTuiMount): seq[string] =
+  ## The labels of the launch form's fields, in the order they are drawn.
+  m.view.all("field-label").mapIt(it.attr("field-label"))
+
+proc wholeFormLabels(fixture: string; cols: int; mode: DesignMode;
+                     initiative = false): seq[string] =
+  ## The launch form's field labels as a screen `cols` wide and tall enough
+  ## for the whole tab draws them: nothing there is folded or scrolled out.
+  let tall = mount(fixture, cols, 400, mode)
+  if initiative:
+    let toggle = tall.view.all("toggle").filterIt(it.attr("toggle") == NewInitiativeLabel)
+    if toggle.len == 1: discard tall.click(toggle[0])
+  result = tall.formLabels
+  tall.dispose()
+
+proc pageThrough(m: AhTuiMount; seen: var seq[string]; sendSeen, recentSeen: var bool): int =
+  ## From the screen as it is, `PageDown` until the tab stops moving, noting
+  ## every form field, the send line and `RECENT LAUNCHES` a screen shows
+  ## whole, each with its words drawn on its row. Returns the pages turned.
+  for step in 0 .. 100:
+    for n in m.view.all("field-label"):
+      let label = n.attr("field-label")
+      if m.shownWhole(n) and label in m.canvas.grid.rowText(n.row) and label notin seen:
+        seen.add label
+    let send = m.view.first("send")
+    if m.shownWhole(send) and send.attr("send") in m.canvas.grid.rowText(send.row):
+      sendSeen = true
+    if m.recentInView: recentSeen = true
+    if not m.handleInput(PageDownKey): break
+    inc result
 
 proc waitingIds(m: AhTuiMount): seq[string] =
   m.view.all("waiting-session").mapIt(it.attr("waiting-session"))
@@ -242,59 +370,176 @@ suite "CTF-P2c: the terminal control center":
     check m.center.composer.text == EmptyShieldTask
     m.dispose()
 
-  test "at the panel size the fold leaves RECENT LAUNCHES on screen":
-    # 95x40: two columns; where the launch column cannot hold the whole form
-    # with what follows it, it folds to its summary (study D75; the empty
-    # fleet, with no answer and no launch yet, keeps it whole); the summary
-    # says what differs from the defaults, so the answer and the recent
-    # launches stay in view (study D84), at least the label and the row
-    # under it.
+  test "the whole launch form is drawn at the panel size and in one column":
+    # The control center tab scrolls on every host, so no screen folds the
+    # launch form to a summary line (one that took no press: the form could
+    # not be edited there). At 95x40 (two columns) and below 90 cells (one
+    # column) every field is drawn, the same fields as a screen tall enough
+    # for the whole tab draws, and `PageDown` brings each of them, the send
+    # line and RECENT LAUNCHES onto the screen.
+    var turned = 0
+    for (cols, rows) in [(95, 40), (45, 56), (70, 24)]:
+      for fixture in ["populated", "empty", "launching", "launched", "launch-failed"]:
+        for mode in [dmDark, dmLight]:
+          let at = $cols & "x" & $rows & " " & fixture & " " & $mode
+          let want = wholeFormLabels(fixture, cols, mode)
+          let m = mount(fixture, cols, rows, mode)
+          check m.view.first("form-summary").isNil
+          check want.len >= 6
+          check m.formLabels == want
+          var seen: seq[string]
+          var sendSeen, recentSeen = false
+          turned += m.pageThrough(seen, sendSeen, recentSeen)
+          if seen.sorted != want.sorted or not sendSeen or not recentSeen:
+            echo "  ", at, ": on screen ", seen, " of ", want, "; send ", sendSeen,
+                 ", recent launches ", recentSeen
+          check seen.sorted == want.sorted
+          check sendSeen
+          check recentSeen
+          m.dispose()
+    # The initiative form too: whole, and every field reachable.
+    for (cols, rows) in [(95, 40), (45, 56)]:
+      let want = wholeFormLabels("populated", cols, dmDark, initiative = true)
+      let m = mount("populated", cols, rows)
+      let toggle = m.view.all("toggle").filterIt(it.attr("toggle") == NewInitiativeLabel)
+      check toggle.len == 1
+      if toggle.len == 1: check m.click(toggle[0])
+      check m.view.attr("cc-mode") == "initiative"
+      check m.view.first("form-summary").isNil
+      check want.len >= 2
+      check m.formLabels == want
+      var seen: seq[string]
+      var sendSeen, recentSeen = false
+      turned += m.pageThrough(seen, sendSeen, recentSeen)
+      check seen.sorted == want.sorted
+      check sendSeen
+      m.dispose()
+    # The screens are too short for the whole tab: the walk did scroll.
+    check turned > 0
+
+  test "in one column the tab scrolls to WAITING FOR YOU and the Initiatives panel":
+    # Below 90 cells the launch column comes first, drawn whole, and the
+    # waiting list and the initiatives follow it; the tab scrolls to reach
+    # them, by the wheel and by the keys, as the terminal's other lists do.
+    for (cols, rows) in [(45, 56), (70, 24)]:
+      for mode in [dmDark, dmLight]:
+        let at = $cols & "x" & $rows & " " & $mode
+        # The wheel, over the tab.
+        let m = mount("populated", cols, rows, mode)
+        check m.view.attr("columns") == "one"
+        check m.canvas.grid.rowText(0).strip.startsWith(LaunchHeading.toUpperAscii)
+        check not m.initiativesInView
+        if rows < 40: check not m.waitingInView
+        var notches = 0
+        var waitingSeen, panelSeen = false
+        while notches < 200 and not panelSeen:
+          if not m.wheel(rows div 2, cols div 2): break
+          inc notches
+          if m.waitingInView: waitingSeen = true
+          if m.initiativesInView: panelSeen = true
+        if not (waitingSeen and panelSeen):
+          echo "  ", at, ": after ", notches, " notches waiting ", waitingSeen,
+               ", initiatives ", panelSeen
+        check notches > 0
+        check waitingSeen
+        check panelSeen
+        # A waiting row brought into view takes its press where it is drawn.
+        let rows0 = m.view.all("waiting-session").filterIt(m.shownWhole(it))
+        check rows0.len > 0
+        if rows0.len > 0:
+          check m.click(rows0[0])
+          check m.lastOperation == ControlCenterOpenSessionOperation
+          check m.center.requestedSession.val == rows0[0].attr("waiting-session")
+        # Back up by the wheel: the launch column's head band at the top.
+        while m.wheel(rows div 2, cols div 2, down = false): discard
+        check m.canvas.grid.rowText(0).strip.startsWith(LaunchHeading.toUpperAscii)
+        m.dispose()
+        # The keys: `Down` walks to the first waiting session and brings it
+        # into view; `PageDown` pages to the Initiatives panel; `PageUp` goes
+        # back to the top.
+        let k = mount("populated", cols, rows, mode)
+        check k.handleInput(DownKey)
+        let focused = k.view.all("waiting-focused").filterIt(it.attr("waiting-focused") == "true")
+        check focused.len == 1
+        if focused.len == 1:
+          check k.shownWhole(focused[0])
+          check k.titleShown(focused[0])
+        while k.handleInput(PageUpKey): discard
+        check k.canvas.grid.rowText(0).strip.startsWith(LaunchHeading.toUpperAscii)
+        var pages = 0
+        var keysWaiting = false
+        while pages < 100 and not k.initiativesInView:
+          if not k.handleInput(PageDownKey): break
+          inc pages
+          if k.waitingInView: keysWaiting = true
+        check pages > 0
+        check keysWaiting or k.waitingInView
+        check k.initiativesInView
+        while k.handleInput(PageUpKey): discard
+        check k.canvas.grid.rowText(0).strip.startsWith(LaunchHeading.toUpperAscii)
+        k.dispose()
+
+  test "at the panel size the launch column scrolls under its head band; the overview stays":
+    # 95x40, two columns: the launch column holds the whole form and
+    # scrolls under its LAUNCH head band, as the web's launch column does;
+    # WAITING FOR YOU and the Initiatives panel stay where they are.
+    var scrolled, pressed = 0
     for fixture in ["populated", "empty", "launching", "launched", "launch-failed"]:
       for mode in [dmDark, dmLight]:
+        let at = fixture & " " & $mode
         let m = mount(fixture, 95, 40, mode)
         check m.view.attr("columns") == "two"
-        let summary = m.view.first("form-summary")
-        check summary.isNil == (fixture == "empty")
-        let recent = m.view.all("section").filterIt(it.attr("section") == "RECENT LAUNCHES")
-        check recent.len == 1
-        if recent.len == 1:
-          check recent[0].row + 1 <= m.rows - 1
+        let launch = m.view.first("cc-launch")
+        check not launch.isNil
+        if launch.isNil:
+          m.dispose()
+          continue
+        let launchTop = launch.row
+        let overview = m.view.first("cc-overview")
+        let overviewTop = overview.row
+        let waiting = m.waitingInView
+        let panel = m.initiativesInView
+        if fixture != "empty":
+          check waiting
+          check panel
+        let sendAt = m.view.first("send").row
+        var notches = 0
+        while notches < 100 and not m.recentInView:
+          if not m.wheel(launch.row + launch.height div 2, launch.col + 2): break
+          inc notches
+          # The head band stays at the column's top, the overview in place.
+          check m.canvas.grid.rowText(launchTop).contains(LaunchHeading.toUpperAscii)
+          check m.view.first("cc-overview").row == overviewTop
+          check m.waitingInView == waiting
+          check m.initiativesInView == panel
+        if not m.recentInView: echo "  ", at, ": RECENT LAUNCHES not reached in ", notches
+        check m.recentInView
+        if notches > 0:
+          inc scrolled
+          # While the column is scrolled its scrollbar is drawn in its last
+          # column, and the send button's press moved with it. It is pressed
+          # where it would start nothing (a launch in flight: `Launch`
+          # disabled), so the press is resolved and the form stays as drawn.
+          let bars = m.view.all("scrollbar")
+          check bars.len == 1
+          if bars.len == 1: check bars[0].col == launch.col + launch.width - 1
+          let send = m.view.first("send")
+          check send.row != sendAt
+          let button = send.first("button")
+          if m.shownWhole(button) and send.attr("send-enabled") == "false":
+            inc pressed
+            check m.click(button)
+            check m.lastOperation == ComposerSendOperation
+          # A notch over the overview does not move the launch column.
+          check not m.wheel(overviewTop + 2, overview.col + 2)
+          # `PageUp` scrolls it back to its top.
+          while m.handleInput(PageUpKey): discard
+          check m.view.first("send").row == sendAt
         m.dispose()
-
-  test "the one-column fold's summary is wrapped whole, never cut":
-    for fixture in ["populated", "launching", "launch-failed"]:
-      let m = mount(fixture, 45, 56)
-      let summary = m.view.first("form-summary")
-      check not summary.isNil
-      if summary.isNil:
-        m.dispose()
-        continue
-      check "\xE2\x80\xA6" notin summary.attr("form-summary")
-      var drawn = ""
-      for r in summary.row ..< summary.row + summary.height:
-        for col in summary.col ..< summary.col + summary.width:
-          drawn.add m.canvas.grid.runeAt(r, col)
-      check "\xE2\x80\xA6" notin drawn
-      m.dispose()
-
-  test "one column folds only where the screen cannot hold the whole form":
-    # An empty fleet's overview is short: its sidebar has room for the whole
-    # form under the launch column's head (study D75, follow-up review).
-    let e = mount("empty", 45, 56)
-    check e.view.first("form-summary").isNil
-    check e.view.all("field-label").anyIt(it.attr("field-label") == "Session name")
-    e.dispose()
-    let p = mount("populated", 45, 56)
-    check not p.view.first("form-summary").isNil
-    p.dispose()
-    # Locked, the folded summary is what is being launched: the label role,
-    # as the whole form's values are (D74).
-    let l = mount("launching", 95, 40)
-    let s = l.view.first("form-summary")
-    check not s.isNil
-    if not s.isNil:
-      check l.canvas.grid.styleAt(s.row, s.col).fg == l.canvas.p.textLabel
-    l.dispose()
+    # The whole form does not fit 40 rows with what follows it: the column
+    # scrolled for the fixtures that hold the most, the locked one included.
+    check scrolled > 0
+    check pressed > 0
 
   test "a locked form's fields read as sent, and the instruction is never cut":
     # 95x40: the 40-character task does not fit the field's 39 cells; it
@@ -315,14 +560,22 @@ suite "CTF-P2c: the terminal control center":
         check "\xE2\x80\xA6" notin drawn
         check m.canvas.grid.styleAt(v.row, v.col).fg == m.canvas.p.textLabel
       m.dispose()
-      # Every locked value of the whole form (at 180x56, where it is not
-      # folded to its summary), not only the instruction.
-      let whole = mount("launching", 180, 56, mode)
-      let formValues = whole.view.all("value").filterIt(it.attr("readonly") == "true")
-      check formValues.len > 2
-      for fv in formValues:
-        check whole.canvas.grid.styleAt(fv.row, fv.col).fg == whole.canvas.p.textLabel
-      whole.dispose()
+      # Every locked value of the whole form, not only the instruction: at
+      # the laptop size, and at the panel and sidebar sizes, where the tab
+      # scrolls to each of them (`PageDown`), every one the same role.
+      for (cols, rows) in [(180, 56), (95, 40), (45, 56)]:
+        let whole = mount("launching", cols, rows, mode)
+        let formValues = whole.view.all("value").filterIt(it.attr("readonly") == "true")
+        check formValues.len > 2
+        var checked: seq[string]
+        for page in 0 .. 100:
+          if page > 0 and not whole.handleInput(PageDownKey): break
+          for fv in whole.view.all("value").filterIt(it.attr("readonly") == "true"):
+            if not whole.shownWhole(fv): continue
+            check whole.canvas.grid.styleAt(fv.row, fv.col).fg == whole.canvas.p.textLabel
+            if fv.attr("value") notin checked: checked.add fv.attr("value")
+        check checked.len == formValues.mapIt(it.attr("value")).deduplicate.len
+        whole.dispose()
     let idle = mount("empty", 180, 56)
     check idle.view.first("busy-spinner").isNil
     idle.dispose()
@@ -339,9 +592,13 @@ suite "CTF-P2c: the terminal control center":
     var cut = 0
     for (cols, rows) in [(95, 40), (45, 56), (180, 56)]:
       let m = mount("populated", cols, rows)
+      # In one column the tab scrolls to the waiting list: every row of it
+      # on the screen, as drawn there.
+      check m.revealAll("waiting-session")
       for n in m.view.all("waiting-session"):
         let row = m.center.waiting.filterIt(it.item.id == n.attr("waiting-session"))
         check row.len == 1
+        check m.shownWhole(n)
         if row.len != 1 or n.height < 3: continue
         let why = row[0].waitingWhy
         var lines: seq[string]
@@ -384,7 +641,7 @@ suite "CTF-P2c: the terminal control center":
     # Wrapped at the sidebar's width, no line of the answer ends in its
     # ` · ` separator: the line break separates the parts.
     let s = mount("launched", 45, 56)
-    let n = s.view.first("cc-notice-line")
+    let n = s.reveal("cc-notice-line")
     check not n.isNil and n.height > 1
     if not n.isNil:
       for r in n.row ..< n.row + n.height:
@@ -403,12 +660,17 @@ suite "CTF-P2c: the terminal control center":
       for (cols, rows) in [(95, 40), (45, 56)]:
         for mode in [dmDark, dmLight]:
           let m = mount(fixture, cols, rows, mode)
+          # The panel's head summary on the screen (in one column the tab
+          # scrolls to it): the only `summary` of the tab, the launch
+          # column's and the waiting list's being renamed.
+          check not m.reveal("summary").isNil
           let panel = m.canvas.root.all("surface").filterIt(
             it.attr("surface") == "agent-harbor-initiatives")
           check panel.len == 1
           if panel.len == 1:
             let s = panel[0].first("summary")
             check not s.isNil and s.attr("summary").len > 0
+            check m.shownWhole(s)
             if not s.isNil and s.height > 1:
               inc wrapped
               var words = ""
@@ -452,11 +714,14 @@ suite "CTF-P2c: the terminal control center":
         for mode in [dmDark, dmLight]:
           let m = mountAgentHarborStoryTui(surface, fixture, cols, rows, mode)
           let p = m.canvas.p
+          # On the screen: in one column the tab scrolls to the panel.
+          check not m.reveal("error-title").isNil
           for n in m.canvas.root.all("notice"):
             if n.attr("notice") != "error": continue
             let t = n.first("error-title")
             check not t.isNil
             if t.isNil: continue
+            check m.shownWhole(t)
             inc titles
             for col in t.col ..< t.col + t.width:
               if m.canvas.grid.runeAt(t.row, col).strip.len == 0: continue
@@ -568,44 +833,49 @@ suite "CTF-P2c: the terminal control center":
         for mode in [dmDark, dmLight]:
           let m = mountAgentHarborStoryTui(surface, fixture, cols, rows, mode)
           let p = m.canvas.p
-          let panels = m.canvas.root.all("surface").filterIt(
-            it.attr("surface") == "agent-harbor-initiatives")
-          check panels.len == 1
-          for panel in panels:
-            for s in panel.all("session"):
-              let where = $mode & " " & surface & " " & $cols & "x" & $rows & " " &
-                          s.attr("session")
-              let attention = parseEnum[SessionAttention](s.attr("attention"))
-              let pie = s.first("pie")
-              let word = s.first("status")
-              if pie.isNil or word.isNil:
-                problems.add where & ": no pie or no status word"
-                continue
-              if not s.first("mark").isNil:
-                problems.add where & ": the line still draws a status mark"
-              # A line laid out past the screen's last row is not drawn.
-              if word.row >= m.rows or pie.row >= m.rows: continue
-              # The pie (CTF-P1d) is its role's ink for its cell's ground
-              # (`pieInks`), 3.3:1 or more there.
-              let cell = m.canvas.grid.styleAt(pie.row, pie.col)
-              let pieInk = p.pieInks(parseEnum[PieRole](pie.attr("pie")), cell.bg).wedge
-              if cell.fg != pieInk:
-                problems.add where & ": the pie is " & cell.fg & ", not " & pieInk
-              if contrastOf(cell.fg, cell.bg) < PieInkFloor:
-                problems.add where & ": the pie is " &
-                             formatFloat(contrastOf(cell.fg, cell.bg), ffDecimal, 2) &
-                             ":1 on " & cell.bg
-              let st = m.canvas.grid.styleAt(word.row, word.col)
-              if st.fg.len == 0 or st.bg.len == 0:
-                problems.add where & ": the status word's cell has no colours"
-                continue
-              problems.add wordProblems(p, attention, st.fg, st.bg,
-                                        where & " '" & word.attr("status") & "'")
-              let ground = if st.bg == m.canvas.tone.body: "panel"
-                           elif st.bg == m.canvas.tone.band: "stripe"
-                           elif st.bg == p.activeRow: "selected"
-                           else: st.bg
-              seen.add $mode & " " & $attention & " " & ground
+          # Every screen the tab scrolls to: in one column the panel is reached
+          # by scrolling. A story that does not scroll has one screen.
+          for page in 0 .. 100:
+            if page > 0 and not m.handleInput(PageDownKey): break
+            let panels = m.canvas.root.all("surface").filterIt(
+              it.attr("surface") == "agent-harbor-initiatives")
+            check panels.len == 1
+            for panel in panels:
+              for s in panel.all("session"):
+                let where = $mode & " " & surface & " " & $cols & "x" & $rows & " " &
+                            s.attr("session")
+                let attention = parseEnum[SessionAttention](s.attr("attention"))
+                let pie = s.first("pie")
+                let word = s.first("status")
+                if pie.isNil or word.isNil:
+                  problems.add where & ": no pie or no status word"
+                  continue
+                if not s.first("mark").isNil:
+                  problems.add where & ": the line still draws a status mark"
+                # A line this screen does not show (past its last row, or
+                # scrolled out of the tab) is not drawn on it.
+                if word.row >= m.rows or pie.row >= m.rows: continue
+                # The pie (CTF-P1d) is its role's ink for its cell's ground
+                # (`pieInks`), 3.3:1 or more there.
+                let cell = m.canvas.grid.styleAt(pie.row, pie.col)
+                let pieInk = p.pieInks(parseEnum[PieRole](pie.attr("pie")), cell.bg).wedge
+                if cell.fg != pieInk:
+                  problems.add where & ": the pie is " & cell.fg & ", not " & pieInk
+                if contrastOf(cell.fg, cell.bg) < PieInkFloor:
+                  problems.add where & ": the pie is " &
+                               formatFloat(contrastOf(cell.fg, cell.bg), ffDecimal, 2) &
+                               ":1 on " & cell.bg
+                let st = m.canvas.grid.styleAt(word.row, word.col)
+                if st.fg.len == 0 or st.bg.len == 0:
+                  problems.add where & ": the status word's cell has no colours"
+                  continue
+                problems.add wordProblems(p, attention, st.fg, st.bg,
+                                          where & " '" & word.attr("status") & "'")
+                let ground = if st.bg == m.canvas.tone.body: "panel"
+                             elif st.bg == m.canvas.tone.band: "stripe"
+                             elif st.bg == p.activeRow: "selected"
+                             else: st.bg
+                seen.add $mode & " " & $attention & " " & ground
           m.dispose()
     for problem in problems: echo "  ", problem
     check problems.len == 0
@@ -667,45 +937,49 @@ suite "CTF-P2c: the terminal control center":
           let m = mountAgentHarborStoryTui(surface, fixture, cols, rows, mode)
           let p = m.canvas.p
           let at = $mode & " " & surface & "/" & fixture & " " & $cols & "x" & $rows
-          for panel in m.canvas.root.all("surface"):
-            if panel.attr("surface") != "agent-harbor-initiatives": continue
-            for row in panel.all("initiative"):
-              let where = at & " " & row.attr("initiative")
-              for mk in row.all("mark"):
-                if mk.row == row.row:
-                  problems.add "initiative " & where & " still draws a status mark on its line"
-              for s in row.all("session"):
-                if s.all("mark").len > 0:
-                  problems.add "session " & s.attr("session") & " " & where &
-                               " still draws a status mark"
-              for bar in row.all("milestone-bar"):
-                # The segments, cell by cell; the legend's marks follow in the
-                # bar's order, one per status present.
-                var present: seq[MilestoneStatusClass]
-                for seg in bar.all("segment"):
-                  let status = parseEnum[MilestoneStatusClass](seg.attr("segment").split(':')[0])
-                  present.add status
-                  if seg.row >= m.rows: continue
-                  for col in seg.col ..< seg.col + seg.width:
-                    if status == mscPlanned:
-                      inc planned
-                      let st = m.canvas.grid.styleAt(seg.row, col)
-                      if st.fg != p.trackPlanned:
-                        problems.add "segment planned " & where & " is " & st.fg & ", not " &
-                                     p.trackPlanned
-                    else:
-                      m.checkCell(seg.row, col, p.markOf(status), "segment", $status, where,
-                                  problems, onPanel, offPanel)
-                var marks: seq[AhNode]
-                for legend in bar.all("ms-legend"): marks.add legend.all("mark")
-                if marks.len != present.len:
-                  problems.add "legend " & where & ": " & $marks.len & " marks for " &
-                               $present.len & " statuses"
-                for i in 0 ..< min(marks.len, present.len):
-                  if marks[i].row >= m.rows: continue
-                  inc legends
-                  m.checkCell(marks[i].row, marks[i].col, p.markOf(present[i]), "legend",
-                              $present[i], where, problems, onPanel, offPanel)
+          # Every screen the tab scrolls to: in one column the panel is reached
+          # by scrolling. A story that does not scroll has one screen.
+          for page in 0 .. 100:
+            if page > 0 and not m.handleInput(PageDownKey): break
+            for panel in m.canvas.root.all("surface"):
+              if panel.attr("surface") != "agent-harbor-initiatives": continue
+              for row in panel.all("initiative"):
+                let where = at & " " & row.attr("initiative")
+                for mk in row.all("mark"):
+                  if mk.row == row.row:
+                    problems.add "initiative " & where & " still draws a status mark on its line"
+                for s in row.all("session"):
+                  if s.all("mark").len > 0:
+                    problems.add "session " & s.attr("session") & " " & where &
+                                 " still draws a status mark"
+                for bar in row.all("milestone-bar"):
+                  # The segments, cell by cell; the legend's marks follow in the
+                  # bar's order, one per status present.
+                  var present: seq[MilestoneStatusClass]
+                  for seg in bar.all("segment"):
+                    let status = parseEnum[MilestoneStatusClass](seg.attr("segment").split(':')[0])
+                    present.add status
+                    if seg.row >= m.rows: continue
+                    for col in seg.col ..< seg.col + seg.width:
+                      if status == mscPlanned:
+                        inc planned
+                        let st = m.canvas.grid.styleAt(seg.row, col)
+                        if st.fg != p.trackPlanned:
+                          problems.add "segment planned " & where & " is " & st.fg & ", not " &
+                                       p.trackPlanned
+                      else:
+                        m.checkCell(seg.row, col, p.markOf(status), "segment", $status, where,
+                                    problems, onPanel, offPanel)
+                  var marks: seq[AhNode]
+                  for legend in bar.all("ms-legend"): marks.add legend.all("mark")
+                  if marks.len != present.len:
+                    problems.add "legend " & where & ": " & $marks.len & " marks for " &
+                                 $present.len & " statuses"
+                  for i in 0 ..< min(marks.len, present.len):
+                    if marks[i].row >= m.rows: continue
+                    inc legends
+                    m.checkCell(marks[i].row, marks[i].col, p.markOf(present[i]), "legend",
+                                $present[i], where, problems, onPanel, offPanel)
           m.dispose()
     for problem in problems: echo "  ", problem
     check problems.len == 0
@@ -730,19 +1004,23 @@ suite "CTF-P2c: the terminal control center":
         let m = mount("populated", cols, rows, mode)
         let p = m.canvas.p
         var inks: seq[(string, string, string, string)]   # word, ground, ink, where
-        for w in m.view.all("waiting-session"):
-          let word = w.first("state-word")
-          if word.isNil or word.row >= m.rows: continue
-          let st = m.canvas.grid.styleAt(word.row, word.col)
-          let attention = parseEnum[SessionAttention](w.attr("waiting-state").replace(' ', '-'))
-          problems.add wordProblems(p, attention, st.fg, st.bg,
-                                    $mode & " waiting '" & word.attr("state-word") & "'")
-          inks.add (word.attr("state-word"), st.bg, st.fg, "waiting")
-        for s in m.canvas.root.all("session"):
-          let word = s.first("status")
-          if word.isNil or word.row >= m.rows: continue
-          let st = m.canvas.grid.styleAt(word.row, word.col)
-          inks.add (word.attr("status"), st.bg, st.fg, "initiatives")
+        # Every screen the tab scrolls to (one column reaches the overview by
+        # scrolling); the overview's words are the same on each.
+        for page in 0 .. 100:
+          if page > 0 and not m.handleInput(PageDownKey): break
+          for w in m.view.all("waiting-session"):
+            let word = w.first("state-word")
+            if word.isNil or word.row >= m.rows: continue
+            let st = m.canvas.grid.styleAt(word.row, word.col)
+            let attention = parseEnum[SessionAttention](w.attr("waiting-state").replace(' ', '-'))
+            problems.add wordProblems(p, attention, st.fg, st.bg,
+                                      $mode & " waiting '" & word.attr("state-word") & "'")
+            inks.add (word.attr("state-word"), st.bg, st.fg, "waiting")
+          for s in m.canvas.root.all("session"):
+            let word = s.first("status")
+            if word.isNil or word.row >= m.rows: continue
+            let st = m.canvas.grid.styleAt(word.row, word.col)
+            inks.add (word.attr("status"), st.bg, st.fg, "initiatives")
         for a in inks:
           for b in inks:
             if a[0] == b[0] and a[1] == b[1] and a[2] != b[2]:

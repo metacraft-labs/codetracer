@@ -7,10 +7,20 @@
 ## Two columns, a column of the window's ground between them (TUI §3.4: the
 ## terminal tells areas apart by their grounds), the launch column 45% of the
 ## width, between 40 and 80 cells; one column below `NarrowBelowCells`,
-## launching first (what is below the screen is left out). A terminal cannot
-## scroll, so in one column the launch form is one summary line -- where and
-## how the launch goes, or its first problem (`formSummary`, study D75) --
-## and the overview has room under it.
+## launching first.
+##
+## The tab scrolls on every screen, as the web's does, so the launch form is
+## always drawn whole and can always be edited: no layout folds it to a
+## summary line. In two columns the launch column scrolls under its head band
+## (the web's `.ah-cc-launch-body`) while the overview stays where it is; in
+## one column the whole tab scrolls: the launch column, then the waiting list,
+## then the Initiatives panel. Each is a scrolling region
+## (`ah_tui_changes_inbox_parts.drawScrolled`, the Changes and Inbox panels'
+## own): its window kept between draws in the host's `AhP3State` under
+## `ControlCenterScrollKey`, moved by the wheel over it and by `PageDown` /
+## `PageUp` (`control-center.page-down` / `-page-up`), with a scrollbar in
+## its last column while its content overflows. In one column the waiting
+## row the keys are on (`Down` / `Up`) is brought into view.
 ##
 ## - **Launch**, on the composer's band (`inksFor(c).band`, the ground its
 ##   form's inks are chosen against), under a panel's head band (`LAUNCH`):
@@ -32,18 +42,33 @@
 ##
 ## Facts: `centerFacts` on the root, `cc-launch` and `cc-overview` on the
 ## columns, `waitingFacts` on each waiting row, `recentFacts` on each recent
-## launch, `cc-notice-line`, `toggle` / `chosen` on each chip.
+## launch, `cc-notice-line`, `toggle` / `chosen` on each chip, `scrollbar`
+## on a region's scrollbar. A column or a section the window shows in part
+## is clipped to the window (`ScrolledFrames`); an element it does not show
+## whole is moved below the screen's foot, as the Changes panel's are.
 
 import std/strutils
 import ../../viewmodel/views/agent_harbor_control_center_words
 import ./ah_tui_canvas
 import ./ah_tui_composer
 import ./ah_tui_initiative_panels
+from ./ah_tui_changes_inbox_parts import AhP3State, ScrolledBody, beginDraw, drawScrolled
 
 export agent_harbor_control_center_words
 
 const
   LaunchMinCells* = 40
+  ControlCenterScrollKey* = "control-center"
+    ## The scrolling region's key in the host's `AhP3State`: the launch
+    ## column's body in two columns, the whole tab in one.
+  ScrolledFrames = ["cc-launch", "cc-overview", "waiting-section", "surface", "rows"]
+    ## The control center's frames inside its scrolling region: the columns,
+    ## the waiting list and the Initiatives panel with its list. One the
+    ## window shows in part is clipped to the window, as a column the web
+    ## scrolls stays where it is drawn.
+  MeasureRows = 1000
+    ## The rows of the canvas a part is measured on: more than any of them
+    ## takes.
 
 proc renameFact(n: AhNode; name, to: string) =
   ## Every `name` fact in `n`'s tree renamed `to`.
@@ -100,28 +125,30 @@ proc chipRow(c: var AhCanvas; parent: AhNode; ink: Inks; row, col, width: int;
     at += w + 1
   r - row + 1
 
-proc drawLaunch(c: var AhCanvas; parent: AhNode; vm: ControlCenterVM;
-                row, col, width, height: int; press: ControlCenterPress;
-                folded = false): int =
-  ## The launch column; returns the rows its content takes. `folded` (one
-  ## column, study D75): the form is one summary line, so the overview has
-  ## room under it on a screen that cannot scroll.
+proc drawLaunchHead(c: var AhCanvas; host: AhNode; row, col, width: int): int =
+  ## The launch column's head band at (`row`, `col`): the head band every
+  ## panel of the tab has (the Initiatives panel's own), so the columns'
+  ## heads line up. Returns the rows it takes.
+  result = c.drawSectionHeader(host, row, col, width, LaunchHeading, "", "")
+  # The head band's summary place (empty here) is not the tab's summary: the
+  # tab's is the Initiatives panel's own, which a reader of the tab finds.
+  renameFact(host.children[^1], "summary", "launch-summary")
+
+proc drawLaunchBody(c: var AhCanvas; host: AhNode; vm: ControlCenterVM;
+                    row, col, width: int; press: ControlCenterPress): int =
+  ## The launch column's body from `row`, under its head band, `width` cells
+  ## from `col` on the column's ground: the mode chips; `For` and its chips;
+  ## the instruction's field; the whole form and its send line; Agent
+  ## Harbor's answer to the last launch; `RECENT LAUNCHES`. Returns the rows
+  ## it takes. Nothing is folded or left out: the tab scrolls to all of it.
   let ink = inksFor(c)
-  c.area("cc-launch", row, col, width, height, c.tone.body)
-  let host = c.node(parent, row, col, width, height, [("cc-launch", "launch")])
   let left = col + 1
   let inner = max(1, width - 2)
-  let bottom = row + height
   let composer = vm.composer
   # While a launch waits for its answer the form is locked (study D74):
   # drawn as it was sent, no part of it pressable, `Launch` busy.
   let locked = vm.launching
-  # The head band every panel of the tab has (the Initiatives panel's own),
-  # so the columns' heads line up.
-  var r = row + c.drawSectionHeader(host, row, col, width, LaunchHeading, "", "")
-  # The head band's summary place (empty here) is not the tab's summary: the
-  # tab's is the Initiatives panel's own, which a reader of the tab finds.
-  renameFact(host.children[^1], "summary", "launch-summary")
+  var r = row
   var modes: seq[(string, string, string, bool)]
   for (_, label, operation, on) in vm.modeChoices: modes.add (label, operation, "", on)
   let modesNode = c.node(host, r, left, inner, 1, [("cc-modes", $vm.mode)])
@@ -161,21 +188,12 @@ proc drawLaunch(c: var AhCanvas; parent: AhNode; vm: ControlCenterVM;
   let sendPress = proc(operation, target: string) =
     if press != nil: press(operation, target)
   let formPress: ComposerPress = if locked: nil else: sendPress
-  if vm.showsLaunchForm and folded:
-    # The whole summary, wrapped: a cut summary would hide where and how
-    # the launch runs (manager note 167).
-    let (summary, problem) = vm.formSummary
+  if vm.showsLaunchForm:
     r += 1
-    # Locked, it is what is being launched: the label role, as the whole
-    # form's values are (study D74; terminal review of 2026-11-24).
-    r += c.para(host, r, left, inner, summary,
-                if problem: ink.bandError elif locked: c.p.textLabel else: c.p.textCaption,
-                fact = "form-summary", breakSeparators = true)
-  elif vm.showsLaunchForm:
-    r += 1
-    # Whole fields only, as far as the column goes; the rest of the column
-    # follows them, clipped at the screen's foot with everything below it.
-    r += c.drawLaunchForm(composer, host, r, left, inner, max(0, bottom - r), formPress,
+    # Every field, as far as the canvas goes: the content canvas of the
+    # tab's scrolling region holds more rows than any form takes, and the
+    # region shows what the screen has room for.
+    r += c.drawLaunchForm(composer, host, r, left, inner, max(0, c.rows - r), formPress,
                           locked = locked)
   if composer.showsSendLine:
     r += 1
@@ -206,6 +224,22 @@ proc drawLaunch(c: var AhCanvas; parent: AhNode; vm: ControlCenterVM;
                      if launch.failed: ink.bandError else: ink.bandCaption)
       r += 2
   r - row
+
+proc drawLaunch(c: var AhCanvas; parent: AhNode; vm: ControlCenterVM;
+                row, col, width, height: int; press: ControlCenterPress): int =
+  ## The launch column whole at (`row`, `col`), `height` rows of its ground
+  ## (one column, where the whole tab scrolls): its head band, then its
+  ## body. Returns the rows its content takes.
+  c.area("cc-launch", row, col, width, height, c.tone.body)
+  let host = c.node(parent, row, col, width, height, [("cc-launch", "launch")])
+  let head = c.drawLaunchHead(host, row, col, width)
+  head + c.drawLaunchBody(host, vm, row + head, col, width, press)
+
+proc launchRows(c: AhCanvas; vm: ControlCenterVM; col, width: int): int =
+  ## The rows the launch column's content takes at `width`: drawn on a
+  ## canvas of its own first, so its ground ends where its content does.
+  var scratch = newAhCanvas(c.cols, MeasureRows, c.p)
+  scratch.drawLaunch(nil, vm, 0, col, width, MeasureRows, nil)
 
 proc whyLines(row: WaitingRow; cells: int): seq[string] =
   let why = row.waitingWhy
@@ -253,9 +287,12 @@ proc panelRows*(c: AhCanvas; vm: ControlCenterVM; width: int): int =
   ## a canvas of its own first, as tall as it needs. The panel's view draws
   ## every row it has; the control center gives it that room, so nothing
   ## drawn after it lands on its rows.
-  var scratch = newAhCanvas(width, 1000, c.p)
-  scratch.drawInitiativesPanel(vm.initiatives, 0, 0, width, 1000)
-  max(3, contentBottom(scratch.root))
+  var scratch = newAhCanvas(width, MeasureRows, c.p)
+  scratch.drawInitiativesPanel(vm.initiatives, 0, 0, width, MeasureRows)
+  # What the panel drew, not the canvas's own root, which spans every row of
+  # the canvas: measured from the root, the panel took all of them.
+  result = 3
+  for n in scratch.root.children: result = max(result, contentBottom(n))
 
 proc drawWaiting(c: var AhCanvas; host: AhNode; vm: ControlCenterVM;
                  top, col, width, height: int; press: ControlCenterPress) =
@@ -316,9 +353,9 @@ proc drawOverview(c: var AhCanvas; parent: AhNode; vm: ControlCenterVM;
   ## `height` rows): the waiting list as tall as its rows and at most 45% of
   ## the height, as the web's, the panel filling the rest, what it draws
   ## below that clipped there as the web's panel scrolls. Unbounded (one
-  ## column, under the launch column): each as tall as its own drawing, what
-  ## falls below the screen clipped at its foot (a terminal does not scroll;
-  ## the web's tab does). Returns the rows it takes.
+  ## column, under the launch column): each as tall as its own drawing, in
+  ## the tab's scrolling region, as the web's one-column tab scrolls to them.
+  ## Returns the rows it takes.
   let inner = max(1, width - 2)
   let ready = vm.state == asReady
   let needed = if ready: vm.waitingRows(inner) else: 0
@@ -357,9 +394,13 @@ proc drawOverview(c: var AhCanvas; parent: AhNode; vm: ControlCenterVM;
   total
 
 proc drawControlCenter*(c: var AhCanvas; vm: ControlCenterVM; row, col, width, height: int;
-                        press: ControlCenterPress = nil) =
-  ## The control center at (`row`, `col`), `width` × `height` cells. What
-  ## its columns hold below `row + height` is clipped there.
+                        press: ControlCenterPress = nil; scroll: AhP3State = nil) =
+  ## The control center at (`row`, `col`), `width` × `height` cells. Its
+  ## scrolling region (`ControlCenterScrollKey`) is shown from the first row
+  ## `scroll` keeps for it, and is recorded there for the host's wheel and
+  ## page keys; nil shows it from its top. What its columns hold below
+  ## `row + height` is clipped there.
+  scroll.beginDraw()
   let first = c.root.children.len
   defer:
     for i in first ..< c.root.children.len: clipBelow(c.root.children[i], row + height)
@@ -370,33 +411,35 @@ proc drawControlCenter*(c: var AhCanvas; vm: ControlCenterVM; row, col, width, h
   let host = c.node(nil, row, col, width, height, facts)
   # The window's ground between and under the columns: the web's canvas
   # role, a step off the panels in both themes.
-  c.area("cc-window", row, col, width, height, tokenHexOf(dtColorsUiSurfaceBaseCanvas, c.p.mode))
+  let window = tokenHexOf(dtColorsUiSurfaceBaseCanvas, c.p.mode)
+  c.area("cc-window", row, col, width, height, window)
   if layout == clTwoColumns:
     let launchW = launchCellsOf(width)
-    # The form folds to its summary line when the column cannot hold it
-    # with what follows it (a short screen, study D75): measured on a
-    # canvas of its own first.
-    var scratch = newAhCanvas(c.cols, max(c.rows, 1000), c.p)
-    let whole = scratch.drawLaunch(nil, vm, row, col, launchW, 1000, nil)
-    discard c.drawLaunch(host, vm, row, col, launchW, height, press, folded = whole > height)
+    # The launch column: its head band, then its body, which scrolls under
+    # the band (the web's `.ah-cc-launch-body`), so the whole form is drawn
+    # and reached however short the screen is.
+    c.area("cc-launch", row, col, launchW, height, c.tone.body)
+    let launch = c.node(host, row, col, launchW, height, [("cc-launch", "launch")])
+    let head = min(height, c.drawLaunchHead(launch, row, col, launchW))
+    let body: ScrolledBody = proc(sub: var AhCanvas; parent: AhNode; top, w: int): int =
+      # A row of the column's ground under the last recent launch.
+      sub.drawLaunchBody(parent, vm, top, col, w, press) + 1
+    discard c.drawScrolled(scroll, ControlCenterScrollKey, launch, row + head, col, launchW,
+                           height - head, c.tone.body, "", "", body, frames = ScrolledFrames)
     discard c.drawOverview(host, vm, row, col + launchW + 1, width - launchW - 1, height,
                            press, bounded = true)
   else:
-    # The launch column as tall as its content: measured on a canvas of its
-    # own first, so its area ends where the overview's begins. The form folds
-    # to its summary only where the screen cannot hold it whole with the
-    # overview under it (study D75, D84): an empty fleet's short overview
-    # leaves room for the whole form.
-    var scratch = newAhCanvas(c.cols, max(c.rows, 1000), c.p)
-    let wholeH = scratch.drawLaunch(nil, vm, row, col, width, 1000, nil)
-    var scratch2 = newAhCanvas(c.cols, max(c.rows, 1000), c.p)
-    let overviewH = scratch2.drawOverview(nil, vm, row, col, width, 1000, nil, bounded = false)
-    let fold = wholeH + 1 + 1 + overviewH > height
-    var scratch3 = newAhCanvas(c.cols, max(c.rows, 1000), c.p)
-    let launchH = min(height, scratch3.drawLaunch(nil, vm, row, col, width, 1000, nil,
-                                                  folded = fold) + 1)
-    discard c.drawLaunch(host, vm, row, col, width, launchH, press, folded = fold)
-    # The overview under it, as tall as it needs: what is below the screen
-    # is clipped at its foot, where the web's tab scrolls.
-    discard c.drawOverview(host, vm, row + launchH + 1, col, width,
-                           max(0, height - launchH - 1), press, bounded = false)
+    # One column: the whole tab scrolls, as the web's does. The launch
+    # column as tall as its content (measured first, so its ground ends
+    # where the content does), a row of the window's ground, then the
+    # overview, each part as tall as its own drawing. The waiting row the
+    # keys are on is brought into view.
+    let body: ScrolledBody = proc(sub: var AhCanvas; parent: AhNode; top, w: int): int =
+      let launchH = sub.launchRows(vm, col, w) + 1
+      discard sub.drawLaunch(parent, vm, top, col, w, launchH, press)
+      let overviewTop = top + launchH + 1
+      launchH + 1 + sub.drawOverview(parent, vm, overviewTop, col, w,
+                                     max(0, sub.rows - overviewTop), press, bounded = false)
+    discard c.drawScrolled(scroll, ControlCenterScrollKey, host, row, col, width, height,
+                           window, "waiting-session", vm.focused.val, body,
+                           frames = ScrolledFrames)

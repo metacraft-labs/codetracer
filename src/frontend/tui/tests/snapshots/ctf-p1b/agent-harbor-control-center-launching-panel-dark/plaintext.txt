@@ -1,40 +1,40 @@
  LAUNCH                                     WAITING FOR YOU                         3 sessions
-  New task   New initiative                 Make calculate_damage safe for masses above u32
-                                            needs input  Shield model hardening · 12m
- For                                        Cast the masses to u64 before multiplying, or keep
-  No initiative   Shield model hardening    Field arithmetic and range-check the product?
-  Tests on the arm64 and macOS runners
-  Asteroid fields as fixtures               Fix the negative-field test that times out on mac…
-  Release 0.4                               needs input  Tests on the arm64 and macOS ru… · 9m
-                                            negative_field_fails takes 41 s on macos-arm64
- Instruction                                against 6 s on Linux; raise its timeout, or split…
- Add a test for a hit on an
- empty shield                               Write the 0.4 changelog
-                                            idle  Release 0.4 · 31m
- noir-space-ship                            The 0.4 changelog lists the clamp, the
- test/empty-shield · Claude                 regeneration cap and the fixture loader; over to…
-                                                                                               
-                                ⠋ Launch    INITIATIVES  invented project noir-space-ship
-                                                                   4 initiatives · 11 sessions
- Launching…                                                  2 need input · 1 in no initiative
-                                            ▾ ◑ Shield model hardening
- RECENT LAUNCHES                                ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀       ● 2  ● 2  ● 1
- Asteroid fields generated from seeds, e…       CURRENT SH-M1: Clamp at zero
- Agent Harbor · Plan started on hub-a…          noir-space-ship · manager sh-manager
- Make the regeneration cap configurable…         ◌ Make calculate_damage safe fo…  needs input
- Manager of Shield model hardening · Sta…        ◌ Cap shield regeneration at the in…  running
-                                                 ◌ Clamp the shield at zero after…   completed
-                                                 ◌ Add a test for an asteroid fiel…  completed
-                                                  +1 more
-                                            ▾ ◔ Tests on the arm64 and macOS runners
-                                                ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ● 1  ● 1  ● 1  ● 1
-                                                CURRENT RR-M1: Remote test runs
-                                                noir-space-ship · manager rr-manager
-                                                 ◌ Fix the negative-field test t…  needs input
-                                                 ◌ Run nargo test on the arm64 and m…  running
-                                                 ◌ Upload the test recordings from th…  failed
+  New task   New initiative              █  Make calculate_damage safe for masses above u32
+                                         █  needs input  Shield model hardening · 12m
+ For                                     █  Cast the masses to u64 before multiplying, or keep
+  No initiative                          █  Field arithmetic and range-check the product?
+  Shield model hardening                 █
+  Tests on the arm64 and macOS runners   █  Fix the negative-field test that times out on mac…
+  Asteroid fields as fixtures            █  needs input  Tests on the arm64 and macOS ru… · 9m
+  Release 0.4                            █  negative_field_fails takes 41 s on macos-arm64
+                                         █  against 6 s on Linux; raise its timeout, or split…
+ Instruction                             █
+ Add a test for a hit on an              █  Write the 0.4 changelog
+ empty shield                            █  idle  Release 0.4 · 31m
+                                         █  The 0.4 changelog lists the clamp, the
+ Repository                              █  regeneration cap and the fixture loader; over to…
+ noir-space-ship                         █
+                                         █  INITIATIVES  invented project noir-space-ship
+ Branch                                  █                         4 initiatives · 11 sessions
+ test/empty-shield                       █                   2 need input · 1 in no initiative
+                                         █  ▾ ◑ Shield model hardening
+ Agents                                  █      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀       ● 2  ● 2  ● 1
+  ✓ Claude   Codex   Grok   Opencode     █      CURRENT SH-M1: Clamp at zero
+  Antigravity                            █      noir-space-ship · manager sh-manager
+                                         █       ◌ Make calculate_damage safe fo…  needs input
+ Runs on                                 █       ◌ Cap shield regeneration at the in…  running
+  This machine   Executor                █       ◌ Clamp the shield at zero after…   completed
+  The server's choice                    █       ◌ Add a test for an asteroid fiel…  completed
+                                         █        +1 more
+ Session name                            █  ▾ ◔ Tests on the arm64 and macOS runners
+ named by the server                     █      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ● 1  ● 1  ● 1  ● 1
+                                         █      CURRENT RR-M1: Remote test runs
+ Opens in                                █      noir-space-ship · manager rr-manager
+  New tab   Split   Beside               █       ◌ Fix the negative-field test t…  needs input
+                                         █       ◌ Run nargo test on the arm64 and m…  running
+ ▸ Schedule  Runs once, now              ▂       ◌ Upload the test recordings from th…  failed
                                             ▾ ◑ Asteroid fields as fixtures
-                                                ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀       ● 2  ● 1  ● 1
+                               ⠋ Launch         ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀       ● 2  ● 1  ● 1
                                                 CURRENT AF-M2: Fixture loader
-                                                noir-space-ship
+ Launching…                                     noir-space-ship
                                                  ◌ Load the asteroid fields from fix…  running

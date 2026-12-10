@@ -158,8 +158,10 @@ type
       ## What a CTF-P3 story asked its host that has no viewmodel seam (a
       ## login's `Open sign-in`), counted as the web story counts it.
     p3*: AhP3State
-      ## The host's own state for a CTF-P3 story: the dropped select, the
-      ## spinner's frame.
+      ## The host's own state for a CTF-P3 story (the dropped select, the
+      ## spinner's frame) and for a control center story: where each
+      ## scrolling region is scrolled to, which the wheel and the page keys
+      ## move.
     p3Root: proc()
       ## Disposes the reactive root the CTF-P3 viewmodels were built in.
     animate*: bool
@@ -310,15 +312,25 @@ proc pressControlCenter*(m: AhTuiMount; operation, target: string): bool {.disca
 
 proc controlCenterKey*(m: AhTuiMount; token: string): bool =
   ## A key while the control center is shown, ROUTED in its scope (`Down` /
-  ## `Up` walk the waiting sessions, `Enter` opens one); drawn again when it
-  ## ran one of its operations.
+  ## `Up` walk the waiting sessions, `Enter` opens one, `PageDown` /
+  ## `PageUp` scroll the tab a page, the host's own drawing); drawn again
+  ## when it ran one of its operations (a page key that moved the tab).
   if m.center.isNil: return false
   let name = keyName(token)
   if name.len == 0: return false
   let res = m.router.route(SessionFacts(), ControlCenterScopePath, nmNormal, name, 0)
   m.lastOperation = if res.kind == erOperation: res.operation else: ""
-  if res.kind != erOperation or not m.center.runControlCenterOperation(res.operation):
-    return false
+  if res.kind != erOperation: return false
+  if res.operation in ControlCenterScrollOperations:
+    # The tab's scrolling is this host's own drawing: a page of the region
+    # the last draw recorded, less a row kept for context.
+    let page = m.p3.pageOf(ControlCenterScrollKey)
+    let delta = case res.operation
+                of ControlCenterPageDownOperation: page
+                of ControlCenterPageUpOperation: -page
+                else: 0
+    if not m.p3.scrollBy(ControlCenterScrollKey, delta): return false
+  elif not m.center.runControlCenterOperation(res.operation): return false
   m.draw()
   true
 
@@ -496,7 +508,7 @@ proc draw*(m: AhTuiMount) =
   of "agent-harbor-control-center":
     let mount = m
     c.drawControlCenter(m.center, top, 0, m.cols, h, proc(operation, target: string) =
-      discard mount.pressControlCenter(operation, target))
+      discard mount.pressControlCenter(operation, target), m.p3)
   of "agent-harbor-status-gaze":
     # The status line under the control center, as L7 shows it (manager
     # note 167): `ControlCenter`'s story, its presses routed.
@@ -505,7 +517,8 @@ proc draw*(m: AhTuiMount) =
     c.drawGazeStory(m.gaze, top, 0, m.cols, h, GazeStoryStatusItemsTui, proc(operation: string) =
       discard mount.pressGaze(operation), above = proc(c: var AhCanvas) =
         c.drawControlCenter(mount.center, top, 0, cols, max(0, h - 1),
-          proc(operation, target: string) = discard mount.pressControlCenter(operation, target)))
+          proc(operation, target: string) = discard mount.pressControlCenter(operation, target),
+          mount.p3))
   of ProcessSwitcherSurface:
     let mount = m
     c.drawProcessSwitcherStory(m.processes, top, 0, m.cols, h, OtherTabTitle,
@@ -628,10 +641,13 @@ proc mountAgentHarborStoryTui*(surface, fixture: string; cols, rows: int;
     let story = createSuggestedActionsStory(fixture)
     result.timeline = story.timeline
     result.suggestion = story.suggestion
-  of "agent-harbor-control-center": result.center = createControlCenterStoryVM(fixture, pb)
+  of "agent-harbor-control-center":
+    result.center = createControlCenterStoryVM(fixture, pb)
+    result.p3 = AhP3State()
   of "agent-harbor-status-gaze":
     result.gaze = createGazeStoryVM(fixture, gazePauseChord())
     result.center = createControlCenterStoryVM("populated")
+    result.p3 = AhP3State()
   of "agent-harbor-changes", "agent-harbor-inbox", "agent-harbor-inbox-item":
     # Built inside a reactive root, as the web and GPUI mounts build them,
     # so what a constructor registers for its cleanup (the Inbox playback's
