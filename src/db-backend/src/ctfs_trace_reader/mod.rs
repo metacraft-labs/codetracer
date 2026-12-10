@@ -3469,14 +3469,14 @@ impl TraceReader for CTFSTraceReader {
             // The stream read records out of step order, so a seek can miss a
             // range's events: filter the whole list, which `events()` builds
             // once and keeps.
-            return crate::trace_reader::events_in_step_range_of(self.events(), false, after, through);
+            return crate::db::events_in_step_range_of(self.events(), false, after, through);
         }
         // Events materialized at open are searched in place.
         let events = &self.db.events;
         let step_ordered = *self
             .events_step_ordered
-            .get_or_init(|| crate::trace_reader::events_are_step_ordered(events));
-        crate::trace_reader::events_in_step_range_of(events, step_ordered, after, through)
+            .get_or_init(|| crate::db::events_are_step_ordered(events));
+        crate::db::events_in_step_range_of(events, step_ordered, after, through)
     }
 
     // ── Secondary indices ───────────────────────────────────────────

@@ -1100,6 +1100,44 @@ pub struct DbRecordEvent {
     pub metadata: String,
 }
 
+/// Whether `events` is in step order: no event's `step_id` is below the one
+/// before it.
+///
+/// That is the order a trace writer appends events in, each at the step it
+/// happens on, and it makes the events of any step range one contiguous run.
+pub fn events_are_step_ordered(events: &[DbRecordEvent]) -> bool {
+    events.windows(2).all(|pair| pair[0].step_id.0 <= pair[1].step_id.0)
+}
+
+/// The events of `events` whose step lies in `(after, through]`, in their
+/// order in `events` — the in-memory counterpart of
+/// [`TraceReader::events_in_step_range`](crate::trace_reader::TraceReader::events_in_step_range).
+///
+/// `step_ordered` must be what [`events_are_step_ordered`] says of `events`.
+/// When it is `true` the range is one contiguous run, found by binary search
+/// in O(log n) plus the run itself; when it is `false` every event is tested.
+pub fn events_in_step_range_of(
+    events: &[DbRecordEvent],
+    step_ordered: bool,
+    after: StepId,
+    through: StepId,
+) -> Vec<DbRecordEvent> {
+    if through.0 <= after.0 {
+        return Vec::new();
+    }
+    if step_ordered {
+        let start = events.partition_point(|event| event.step_id.0 <= after.0);
+        let run = events[start..].partition_point(|event| event.step_id.0 <= through.0);
+        events[start..start + run].to_vec()
+    } else {
+        events
+            .iter()
+            .filter(|event| event.step_id.0 > after.0 && event.step_id.0 <= through.0)
+            .cloned()
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct CellChange {
     pub step_id: StepId,
@@ -6851,5 +6889,98 @@ mod operand_display_text_tests {
             operand_display_text(&ValueRecord::None { type_id: TypeId(0) }, 0),
             "None"
         );
+    }
+}
+
+#[cfg(test)]
+mod events_in_step_range_tests {
+    use super::*;
+    use codetracer_trace_types::EventLogKind;
+
+    fn event(step: i64, content: &str) -> DbRecordEvent {
+        DbRecordEvent {
+            kind: EventLogKind::Write,
+            content: content.to_string(),
+            step_id: StepId(step),
+            metadata: String::new(),
+        }
+    }
+
+    fn contents(events: &[DbRecordEvent]) -> Vec<&str> {
+        events.iter().map(|event| event.content.as_str()).collect()
+    }
+
+    /// The definition the lookups are held to: every event, tested.
+    fn filtered(events: &[DbRecordEvent], after: i64, through: i64) -> Vec<DbRecordEvent> {
+        events
+            .iter()
+            .filter(|event| event.step_id.0 > after && event.step_id.0 <= through)
+            .cloned()
+            .collect()
+    }
+
+    /// Several events on one step, steps with none, and a range boundary on
+    /// either side of every event: the binary search must take whole steps,
+    /// excluding `after` and including `through`, exactly as the filter does.
+    #[test]
+    fn an_ordered_list_is_searched_and_agrees_with_the_filter() {
+        let events = vec![
+            event(0, "a"),
+            event(2, "b"),
+            event(2, "c"),
+            event(5, "d"),
+            event(6, "e"),
+            event(6, "f"),
+            event(9, "g"),
+        ];
+        assert!(events_are_step_ordered(&events));
+        for after in -2..=11 {
+            for through in -2..=11 {
+                assert_eq!(
+                    contents(&events_in_step_range_of(&events, true, StepId(after), StepId(through))),
+                    contents(&filtered(&events, after, through)),
+                    "steps ({after}, {through}]"
+                );
+            }
+        }
+        assert_eq!(
+            contents(&events_in_step_range_of(&events, true, StepId(1), StepId(6))),
+            ["b", "c", "d", "e", "f"]
+        );
+    }
+
+    /// A list that is not in step order (a reader appended a second source's
+    /// events after the first) is filtered, so it loses no event a binary
+    /// search would have skipped.
+    #[test]
+    fn an_unordered_list_is_filtered_and_loses_nothing() {
+        let events = vec![event(5, "read"), event(9, "read"), event(3, "out"), event(7, "out")];
+        assert!(!events_are_step_ordered(&events));
+        assert_eq!(
+            contents(&events_in_step_range_of(&events, false, StepId(2), StepId(7))),
+            ["read", "out", "out"]
+        );
+        for after in 0..=10 {
+            for through in 0..=10 {
+                assert_eq!(
+                    contents(&events_in_step_range_of(&events, false, StepId(after), StepId(through))),
+                    contents(&filtered(&events, after, through)),
+                    "steps ({after}, {through}]"
+                );
+            }
+        }
+    }
+
+    /// An empty or reversed range has no events, even where events exist at
+    /// both of its steps.
+    #[test]
+    fn an_empty_or_reversed_range_has_no_events() {
+        let events = vec![event(3, "x"), event(4, "y")];
+        for ordered in [true, false] {
+            assert!(events_in_step_range_of(&events, ordered, StepId(4), StepId(4)).is_empty());
+            assert!(events_in_step_range_of(&events, ordered, StepId(4), StepId(3)).is_empty());
+        }
+        assert!(events_are_step_ordered(&[]));
+        assert!(events_in_step_range_of(&[], true, StepId(0), StepId(10)).is_empty());
     }
 }

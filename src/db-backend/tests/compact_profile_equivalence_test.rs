@@ -318,6 +318,29 @@ fn probes() -> Vec<Probe> {
                 .collect::<Vec<_>>()
                 .join("|")
         }),
+        ("events_in_step_range", |r| {
+            // Every single step in turn, as stepping asks (so a reader that
+            // resumes from its previous lookup is compared on that path too),
+            // then jumps both ways, spans over the whole trace, and empty,
+            // reversed and out-of-range ranges.
+            let n = r.step_count() as i64;
+            let mut ranges: Vec<(i64, i64)> = (-1..=n).map(|step| (step, step + 1)).collect();
+            ranges.extend([
+                (n / 2, n),
+                (0, n / 3),
+                (-1, n + 5),
+                (2, 3),
+                (n / 3, n / 3),
+                (n, 0),
+                (n + 5, n + 9),
+                (-9, -1),
+            ]);
+            ranges
+                .into_iter()
+                .map(|(after, through)| format!("{:?}", r.events_in_step_range(StepId(after), StepId(through))))
+                .collect::<Vec<_>>()
+                .join("|")
+        }),
         ("path_ids_for", |r| {
             [SRC, "program.rs", "/nope.rs", ""]
                 .into_iter()
