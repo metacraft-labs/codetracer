@@ -116,10 +116,7 @@ proc addAgentMessage(rows: var seq[AgentFeedRow]; vm: AgentActivityVM;
   if message.diffs.len > 0 and not message.isLoading:
     rows.add AgentFeedRow(
       kind: frDiffHeader, key: message.id & "/diffs", messageId: message.id,
-      indent: 1, spans: @[span(filesChangedText(message.diffs.len), fsHeading)],
-      buttons: @[AgentFeedAction(kind: faOpenDiff,
-                                 label: AgentUnifiedDiffLabel,
-                                 arg: "unified:" & message.id)])
+      indent: 1, spans: @[span(filesChangedText(message.diffs.len), fsHeading)])
     for diff in message.diffs:
       let (added, removed) = computeDiffStats(diff.original, diff.modified)
       rows.add AgentFeedRow(

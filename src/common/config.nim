@@ -163,6 +163,18 @@ type
       ## A click on a file in the VCS panel opens the full file instead of
       ## the unified diff; the panel's View mode toggle starts from it.
 
+  AutoHideConfigObj* = object
+    ## The `autoHide:` block: default auto-hide strip presentation mode for
+    ## the left and right sidebars.
+    ##
+    ## `leftMinimal: true` starts the left sidebar as a thin collapsed line
+    ## instead of a full tab strip.  `rightMinimal: true` does the same for
+    ## the right sidebar.  The user's last manual choice (the «/» toggle or
+    ## the collapse button) persists across restarts and overrides these once
+    ## a choice has been saved to `auto_hide_state.json`.
+    leftMinimal* {.defaultVal: false.}:  bool
+    rightMinimal* {.defaultVal: false.}: bool
+
   ConfigObject* = object
     ## The config object is the schema for config yaml files
     theme*:                                               string
@@ -272,6 +284,11 @@ type
     ## The Agent Harbor server worktree agent sessions start on
     ## (Agentic-Coding-Integration.md §6.8).
     agentHarbor* {.defaultVal: AgentHarborConfigObj().}:  AgentHarborConfigObj
+
+    ## Default auto-hide strip mode for the left and right sidebars.
+    autoHide* {.defaultVal: AutoHideConfigObj(
+      leftMinimal: false, rightMinimal: false
+    ).}:                                                   AutoHideConfigObj
 
   Config* = ref ConfigObject
 

@@ -345,12 +345,16 @@ proc tickAtFraction*(vm: TimelineVM; fraction: float): Option[uint64] =
   let range = extent[1] - extent[0]
   some(extent[0] + uint64(round(float(range) * clamped)))
 
+const TimelineMaxZoom* = 10_000.0
+  ## Upper bound on the zoom factor. Beyond this the tick-label arithmetic
+  ## produces numbers that overflow JavaScript's integer rendering and the
+  ## component throws uncaught errors (observed at ~26843545x, issue #790).
+  ## 10 000x gives ~13 doublings of zoom-in headroom past the default 1x,
+  ## which is far more than any real recording needs.
+
 proc zoom*(vm: TimelineVM; level: float) =
-  ## Set the zoom level. Values below 0.1 are clamped.
-  if level < 0.1:
-    vm.zoomLevel.val = 0.1
-  else:
-    vm.zoomLevel.val = level
+  ## Set the zoom level. Clamped to [0.1, TimelineMaxZoom].
+  vm.zoomLevel.val = min(TimelineMaxZoom, max(0.1, level))
 
 proc pan*(vm: TimelineVM; startTick: uint64; endTick: uint64) =
   ## Set the visible window of the timeline.
