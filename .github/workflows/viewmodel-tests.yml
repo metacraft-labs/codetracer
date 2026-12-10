@@ -955,20 +955,20 @@ jobs:
         # src/frontend/viewmodel/benchmarks/editor_core_bench.nim.
         run: nix develop .#devShells.x86_64-linux.default --command just bench-editor-core --check --sizes=100k,1M --rounds=5 --json=test-logs/editor-core-bench/native.json
 
-      - name: The editing core's keystroke on the desktop's JavaScript build (gated)
+      - name: The editing core on the desktop's JavaScript build (gated)
         if: ${{ !cancelled() }}
-        # A keystroke gets a quarter of a 60 Hz frame (4.2 ms) on every
-        # backend. JavaScript typing at 100,000 lines measures ~3.5 ms
-        # (median of 5 rounds), so the suite's ceiling for it (twice the
-        # budget) is enforced here, with enough rounds that warm-up and
-        # garbage-collection spikes do not decide the median.
-        run: nix develop .#devShells.x86_64-linux.default --command just bench-editor-core-js --check --sizes=100k --rounds=7 --only=type-char/100k
+        # The budgets hold on every backend. Each scenario JavaScript meets
+        # is gated here, in a process of its own (`--isolate`: in one shared
+        # process a scenario's figure carried the garbage the others left),
+        # on the main thread's CPU clock. A scenario joins this list when a
+        # change brings it within its ceiling; the rest are reported below.
+        run: nix develop .#devShells.x86_64-linux.default --command just bench-editor-core-js --check --isolate --sizes=100k --rounds=7 --only=type-char/100k,undo/100k,page-down/100k,extend-page-up/100k,line-down/100k,extend-doc-end/100k,select-all/100k,add-cursor-each-line-1k/100k,find-all/100k,split-lines/100k,open/100k,caret-reads/100k,viewport-after-key/100k,type-char-wrap80/100k,page-down-wrap80/100k,line-down-wrap80/100k,line-end/long-lines-10kB
 
       - name: The editing core's speed on the desktop's JavaScript build (reported)
         if: ${{ !cancelled() }}
-        # The same scenarios on the backend the desktop's shared editor runs.
-        # Reported, not gated: the ceilings in the suite are the native ones.
-        run: nix develop .#devShells.x86_64-linux.default --command just bench-editor-core-js --rounds=3 --json=test-logs/editor-core-bench/js.json
+        # Every scenario on the backend the desktop's shared editor runs,
+        # each in its own process: the ones not gated above are reported.
+        run: nix develop .#devShells.x86_64-linux.default --command just bench-editor-core-js --isolate --rounds=3 --json=test-logs/editor-core-bench/js.json
 
       - name: Editor-model conformance — every milestone's published case floor
         if: ${{ !cancelled() }}
