@@ -1020,7 +1020,6 @@ src/frontend/tui/tests/plat70f-pointer-mutation-control.sha256	src/frontend/view
 # updated in place. These re-grades are owed.
 src/frontend/tui/tests/plat45-layout-mutation-control.sha256	src/frontend/gpui/layout_memory.nim	05c496653e1d4d88e2fceae9378ced06983d6989cf3a0851cb37c3c9eccb1d78	4c2a63ce74792cf16708c4f037d1bd50a1afd776ccff5aa6b73705d83093e57f
 src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	55da3ba892dfd799160d4b9f9aad136d8df574fbd79a9a3c8c7d796e36a8fd12	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466
-src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466
 
 # 2026-12-01, find and replace in the shared find session: FindVM's replace,
 # history, defaults and bounded scan (find_vm.nim, find_match.nim) and the
@@ -1099,7 +1098,6 @@ src/frontend/viewmodel/tests/unit/plat30-vocabulary-mutation-control.sha256	src/
 src/frontend/viewmodel/tests/unit/plat32-history-mutation-control.sha256	src/frontend/viewmodel/editor/editor_state.nim	d7928b9cb8fb58746f9f4e662e01b6645b393885407eadff9c956ecabd93288d	3a5801fe0006e65452c3e2c8ed08f902ac3f9445689ac9008bd8ed27d37b58b2
 src/frontend/viewmodel/tests/unit/plat30-vocabulary-mutation-control.sha256	src/frontend/viewmodel/editor/editor_state.nim	0479a61b90e86e9d8a572c4cd047f287e931b421ed1486f1d0f7e11139a6bb5c	3a5801fe0006e65452c3e2c8ed08f902ac3f9445689ac9008bd8ed27d37b58b2
 src/frontend/viewmodel/tests/unit/plat32-history-mutation-control.sha256	src/frontend/viewmodel/editor/operations.nim	f291fe43f4ad1c15874813385d1b3cb54252929c33dd31fe6a8e80c9202bb1ab	9aee2b70ad6adcf935e63f3e6e75160c7c25aef57e79b5da155b64f7244c9880
-src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	src/frontend/viewmodel/editor/operations.nim	f291fe43f4ad1c15874813385d1b3cb54252929c33dd31fe6a8e80c9202bb1ab	9aee2b70ad6adcf935e63f3e6e75160c7c25aef57e79b5da155b64f7244c9880
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/viewmodel/editing_core.nim	91baf8e2220b778e7910ec7d00d1cea8c145efa30ab102da74547d2e85bb1805	4c80f3f57f531c764fe1e454cc271525b3e38985c616c8c0a6888dcfe93d32ff
 src/frontend/viewmodel/tests/unit/plat36-vim-import-mutation-control.sha256	src/frontend/viewmodel/editing_core.nim	91baf8e2220b778e7910ec7d00d1cea8c145efa30ab102da74547d2e85bb1805	4c80f3f57f531c764fe1e454cc271525b3e38985c616c8c0a6888dcfe93d32ff
 src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/viewmodels/flow_vm.nim	a50b1f508b498c49a8140de01a6b8f6fad4ab4a5ca8ea1e9af11bf73d84ddb49	63624b897114fff2d54e1d99d3e0997b9ba4d304c081225b53ac6c60dd013d4d
@@ -1391,8 +1389,6 @@ src/frontend/viewmodel/tests/unit/plat30-vocabulary-mutation-control.sha256	src/
 src/frontend/viewmodel/tests/unit/plat30-vocabulary-mutation-control.sha256	src/frontend/tui/app/tests/test_edit_binding_vocabulary.nim	b86c68d7221e72a6f5e985aa44fc56794ea6faba1ff77b3a16ff422748787716	41adaf18d7bb568c381806b3b09c2fc7d9b6f653a17f5a57fafa919f3b869e26
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/tui/app/tests/test_edit_binding_vocabulary.nim	b86c68d7221e72a6f5e985aa44fc56794ea6faba1ff77b3a16ff422748787716	41adaf18d7bb568c381806b3b09c2fc7d9b6f653a17f5a57fafa919f3b869e26
 src/frontend/viewmodel/tests/unit/plat32-history-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_history_examples.nim	cf97320f2533ba8fa81cd9a808696b54efc07bc47238d2473f711c2e0e1f1ff3	14d38d837c3c9ad1252bc1b51223328f7c8c756a20dae20065d8d9d8168db894
-src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_collab_laws.nim	982d2a1316bf2903419ae77f143790b753d51d517fcfd02643a2fafee961924a	b66f4d8b94867e121447f84f8640d18e842a8af74bb4ba0be3ec6877241e5c99
-src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_collab_examples.nim	5ed19dba8795a97e566e7aeb6ac94d3d237a6d2f2eb22709eb852e8bcf2912b5	ad86eb216187c9ad08577e8b2ad42f9b32832fe8d35f894e995a80c0b1e42cc9
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_front_end_differential.nim	593e0bfcdef0281096abb6434c60b054cbd8b5c4a7187952ade2bdd29d456730	660d32cba3db13fa9f068f3484cebb9d83df5c3acca94c7a5f03ce847bd7b2d5
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/tui/tests/test_editor_front_end_observed.nim	d3b36e3474c83bd4036503b5bc3440493c23187115f96615839b8d2dcde4f6eb	2e7824ac2238c0c74a5cff4e15eadc1f3201f39b2866eff8a4e7a3a136684316
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_collab_editor_projection.nim	69821136663f943080e9950c62cc796d21d2fb5600240509bc6cdaedb36ee9de	b83d6dc1ae4fa2c6209a6d6505f90af32c69dc05ce5cc5addf407282c12cc499
@@ -1483,3 +1479,9 @@ src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/test/vm
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	tools/cua-keymap-extractor.py	fd211cdc0fbb42e5618881f8d06d424a4b3401fbf46bf2ff3659ed0984ad291a	57a07b97f71b0ff2c65b224ea8460af7746b45a8c6ddf7af5262e4e8bc46e9d4
 
 src/frontend/viewmodel/tests/unit/plat24-text-store-mutation-control.sha256	src/frontend/viewmodel/editor/rope.nim	1ec42d993801844fa009a642ae953658c5e151bce3f9641e5ffa49aeb4818b46	a9f1cd26e9433cf1912cea620c6b97d3a07178dd5cb3cfd27655c8dee428c1e1
+
+# 2026-12-10: the collaboration harness was re-graded in the change that adds the
+# composed schedule class (scComposed), on 67e14451a8d (19 of 19 arms killed, G3 and S1
+# surviving as declared, every control green), and its digests were re-recorded there.
+# That paid its lines for operations.nim, ci/lib/test-lane-files.sh and both
+# collaboration suites.

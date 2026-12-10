@@ -11,6 +11,20 @@
 ## ones* and in-order delivery is the schedule under which every merge strategy
 ## converges, including the ones this milestone exists to refuse.
 ##
+## A SIXTH CLASS, `scComposed`, puts the five features' mechanisms in one
+## schedule. Each single-feature class exercises one of the reducer's three
+## delivery mechanisms — `opId` dedup, the committed-prefix buffer that holds
+## an accept whose predecessor has not arrived, the rebase of a peer's
+## unconfirmed work — in isolation, so none of them can reach the deliveries
+## where the three meet. A composed schedule draws reordering, duplication,
+## delayed local work and a partition/heal together, and guarantees on every
+## draw three interactions the runner counts from the replica's own state:
+## an accept delivered twice while its predecessor is missing (both copies
+## meet the buffer); that predecessor released by a heal onto a peer holding
+## unconfirmed local edits; and the same accept delivered once more after it
+## has been committed. See `genSchedule`'s `scComposed` arm and the three
+## `RunResult` counts it is graded by.
+##
 ## =========================================================================
 ## THE THREE TRAPS THIS FILE IS BUILT AGAINST, NAMED AS MEASURES
 ## =========================================================================
@@ -27,7 +41,10 @@
 ## comparison is well defined: each constructor produces exactly its own
 ## distinguishing feature and none of higher precedence. The precedence is
 ## declared once, in `classifySchedule`, and it is the only place an ordering
-## between the features exists.
+## between the features exists. The composed class sits ABOVE all five: it is
+## the one schedule that carries all four delivery features at once, and no
+## single-feature constructor produces even two of the partition and the
+## duplicate together, so the classes stay disjoint.
 ##
 ## **§34 again — a generator called twice in one expression draws twice.**
 ## Every draw below is bound to a name before any part of it is read.
@@ -60,13 +77,14 @@
 ## holds an accepted entry in its own version slot until the gap below it
 ## closes. A peer feeds `receiveUpdates` exactly the newly-committed prefix.
 
-import std/[json, options, tables]
+import std/[json, options, sets, tables]
 
 import ../../editor/change_set
 import ../../editor/collab_text
 import ../../editor/operations
 import ../../editor/selection
 import ../../collab/types
+import ../../collab/codec
 import ../../collab/reducer
 import ../../collab/text_ops
 import ./change_generator
@@ -77,12 +95,18 @@ export change_generator.Rng, change_generator.initRng, change_generator.rand,
 
 type
   ScheduleClass* = enum
-    ## §4.4's five, in declaration order.
+    ## §4.4's five, in declaration order, then the class that composes them.
     scInOrder
     scReordered
     scDuplicated
     scDelayedPastLocalEdit
     scPartitionedAndHealed
+    scComposed
+      ## Reordering, duplication, delayed local work and a partition/heal in
+      ## one schedule, built so that every draw delivers an accept twice
+      ## while its predecessor is missing, releases that predecessor at a heal
+      ## onto a peer holding unconfirmed local edits, and delivers the same
+      ## accept once more after it has been committed.
 
   StepKind* = enum
     stLocalEdit   ## `peer` types
@@ -115,6 +139,17 @@ type
     missed*: seq[ViewOpEnvelope]
       ## Accepts that arrived while partitioned, kept in arrival order so
       ## healing replays exactly what the transport held.
+    handed*: HashSet[ViewOpId]
+      ## Every envelope the RUNNER has applied to this replica and the reducer
+      ## did not reject. **The runner's own record, not the reducer's
+      ## `appliedOpIds`**: whether a delivery is a re-delivery is decided here,
+      ## so a reducer whose dedup is broken cannot also decide that nothing
+      ## was re-delivered to it.
+    bufferedTwice*: Table[ViewOpId, int]
+      ## Accepts delivered a second time while their version was still beyond
+      ## the committed prefix, keyed by `opId`, with the version each one
+      ## occupies. The composed class's second and third interactions are
+      ## about THESE accepts and no others.
 
   RunResult* = object
     documents*: seq[string]       ## per peer, the editor's document
@@ -166,6 +201,33 @@ type
       ## is asking whether a peer mid-keystroke agrees with the authority, and
       ## the honest answer is no.** Asserted by the suite, so a run that gave
       ## up short of quiescence is a named red rather than a divergence.
+    redeliveries*: int
+      ## Deliveries, during the schedule, of an envelope the replica had
+      ## already been handed (`PeerRuntime.handed`). `LAW-X2` is quantified
+      ## over these.
+    idempotenceBreaks*: int
+      ## Re-deliveries that were NOT a no-op: answered with anything but
+      ## `asDuplicate`, or followed by a shared document that differs from
+      ## the one before — compared WHOLE (`sameWholeDocument`), because a
+      ## re-delivered accept whose dedup is disabled leaves the text log alone
+      ## (its version slot is already claimed) and still moves `revision`.
+    bufferedDuplicates*: int
+      ## The composed class's FIRST interaction: an accept re-delivered while
+      ## its version was still beyond the replica's committed prefix — its
+      ## predecessor had not arrived, so both copies met the buffer.
+    healedIntoLocalWork*: int
+      ## The SECOND: a delivery released by a heal that filled the gap below
+      ## a buffered-twice accept, so that accept committed in the same step,
+      ## at a peer holding unconfirmed local work that the newly committed
+      ## entries were then rebased past.
+    committedDuplicates*: int
+      ## The THIRD: a buffered-twice accept delivered yet again after it had
+      ## been committed.
+    bufferedDuplicateBreaks*: int
+      ## Re-deliveries counted by `bufferedDuplicates` or
+      ## `committedDuplicates` that were not a no-op. The composed class's
+      ## own share of `idempotenceBreaks`, kept apart so the assertion that
+      ## reads it can only be failed by those deliveries.
     raised*: int
       ## Exceptions caught while running. §36a: a mutation that makes the
       ## runner raise would otherwise kill the harness instead of the suite,
@@ -196,25 +258,16 @@ func classifySchedule*(s: Schedule): ScheduleClass =
   ##
   ## `Verification-Harness-Traps.md` §34's third rule: the classifier must not
   ## be the constructor. Nothing below reads `s.intended`.
-  for step in s.steps:
-    if step.kind == stPartition:
-      return scPartitionedAndHealed
-
-  var seen = initTable[(int, int), int]()
-  for step in s.steps:
-    if step.kind == stDeliver:
-      let key = (step.peer, step.version)
-      if seen.hasKeyOrPut(key, 1):
-        return scDuplicated
-
+  ##
+  ## The four features are read in ONE pass and decided afterwards, because
+  ## the composed class is the conjunction of all four and the five
+  ## single-feature classes are each the highest one present.
+  var partitioned = false
+  var duplicated = false
+  var reordered = false
+  var delayed = false
+  var seen = initHashSet[(int, int)]()
   var highest = initTable[int, int]()
-  for step in s.steps:
-    if step.kind == stDeliver:
-      let prev = highest.getOrDefault(step.peer, -1)
-      if step.version < prev:
-        return scReordered
-      highest[step.peer] = step.version
-
   # A delivery is "delayed past a local edit" when the peer made a local edit
   # after the update it is now receiving had already been accepted. The
   # runner's `stSubmit` is what makes an update exist, so the test is: a
@@ -224,16 +277,31 @@ func classifySchedule*(s: Schedule): ScheduleClass =
   var editedSince = initTable[int, int]()
   for step in s.steps:
     case step.kind
+    of stPartition:
+      partitioned = true
     of stSubmit:
       inc accepted
     of stLocalEdit:
       editedSince[step.peer] = accepted
     of stDeliver:
-      if editedSince.hasKey(step.peer) and step.version < editedSince[step.peer]:
-        return scDelayedPastLocalEdit
-    else: discard
+      if seen.containsOrIncl((step.peer, step.version)):
+        duplicated = true
+      let prev = highest.getOrDefault(step.peer, -1)
+      if step.version < prev:
+        reordered = true
+      else:
+        highest[step.peer] = step.version
+      if step.version < editedSince.getOrDefault(step.peer, -1):
+        delayed = true
+    of stHeal:
+      discard
 
-  scInOrder
+  if partitioned and duplicated and reordered and delayed: scComposed
+  elif partitioned: scPartitionedAndHealed
+  elif duplicated: scDuplicated
+  elif reordered: scReordered
+  elif delayed: scDelayedPastLocalEdit
+  else: scInOrder
 
 # ===========================================================================
 # THE CONSTRUCTORS — one distinguishing feature each
@@ -353,6 +421,70 @@ proc genSchedule*(r: var Rng; cls: ScheduleClass; peers: int;
     kept.add Step(kind: stSubmit, peer: victim)
     steps = kept
 
+  of scComposed:
+    # One victim, one round, and two ADJACENT versions of that round: the
+    # `predecessor` and the `overtaking` accept right after it. In the spine
+    # the victim receives them in that order, after every earlier version.
+    # The arm rewrites that one stretch and appends a tail:
+    #
+    #   deliver overtaking      — parks: the predecessor has not arrived
+    #   deliver overtaking      — interaction 1: a duplicate while the
+    #                             predecessor is still missing
+    #   partition               — the predecessor, and every delivery after
+    #                             it, is held by the transport from here on
+    #   ...rest of the spine... — the victim keeps editing and submitting
+    #   local edit              — delayed local work: typed while cut off,
+    #                             never submitted before the heal
+    #   heal                    — interaction 2: the predecessor is released
+    #                             first, onto a peer holding unconfirmed
+    #                             edits, and commits the parked accept too
+    #   deliver overtaking      — interaction 3: the same duplicate again,
+    #                             now that it has been committed
+    #   submit                  — the delayed work reaches the authority
+    #
+    # **THE VICTIM IS NEVER PEER 0.** Peer 0 is the authority and the runner
+    # applies every accept to its replica the moment it is minted, so its log
+    # never has a gap for an accept to park in; the reordered and partitioned
+    # classes can afford a draw that lands there, this class cannot, because
+    # it promises all three interactions on EVERY draw.
+    #
+    # **THE TWO VERSIONS COME FROM ONE ROUND.** Every peer submits before any
+    # delivery in a round, so both accepts exist when the round's deliveries
+    # start, and no other version reaches the victim between them.
+    if peers < 2 or rounds < 1:
+      raise newException(ValueError,
+        "genSchedule: a composed schedule needs at least two peers and one " &
+        "round (a non-authority victim and two versions minted in one " &
+        "round), got " & $peers & " peer(s) and " & $rounds & " round(s)")
+    let victim = 1 + r.rand(peers - 2)
+    let round = r.rand(rounds - 1)
+    let predecessor = round * peers + r.rand(peers - 2)
+    let overtakingVersion = predecessor + 1
+    var atPredecessor = -1
+    var atOvertaking = -1
+    for i, s in steps:
+      if s.kind == stDeliver and s.peer == victim:
+        if s.version == predecessor:
+          atPredecessor = i
+        elif s.version == overtakingVersion:
+          atOvertaking = i
+    if atPredecessor < 0 or atOvertaking < atPredecessor:
+      raise newException(ValueError,
+        "genSchedule: the spine does not deliver versions " & $predecessor &
+        " and " & $overtakingVersion & " to peer " & $victim &
+        " in that order, so there is nothing to compose")
+    let overtaking = steps[atOvertaking]
+    steps.delete(atOvertaking)
+    # Three inserts at one index, last first: the result reads overtaking,
+    # overtaking, partition, and then the predecessor that used to be there.
+    steps.insert(Step(kind: stPartition, peer: victim), atPredecessor)
+    steps.insert(overtaking, atPredecessor)
+    steps.insert(overtaking, atPredecessor)
+    steps.add Step(kind: stLocalEdit, peer: victim)
+    steps.add Step(kind: stHeal, peer: victim)
+    steps.add overtaking
+    steps.add Step(kind: stSubmit, peer: victim)
+
   result.steps = steps
 
 # ===========================================================================
@@ -388,7 +520,35 @@ proc initPeer*(i: int; base: string): PeerRuntime =
     session: initPeerSession(peerPrincipal(i)),
     editor: initEditorState(base),
     partitioned: false,
-    missed: @[])
+    missed: @[],
+    handed: initHashSet[ViewOpId](),
+    bufferedTwice: initTable[ViewOpId, int]())
+
+proc sameWholeDocument*(a, b: SharedSessionDocument): bool =
+  ## Whether two replicas are the same in every part a delivery could touch:
+  ## the applied-op record, the revision, the text logs and remote carets,
+  ## and everything else the codec writes out.
+  ##
+  ## **THE TEXT LOGS ARE COMPARED SEPARATELY BECAUSE THE CODEC DOES NOT
+  ## CARRY THEM.** `codec.toJson` writes the editor section as its active
+  ## document only, so a comparison of `toJson` alone would call two
+  ## replicas with different logs equal — and the log is what `LAW-X1`'s
+  ## right-hand side is folded from.
+  a.appliedOpIds == b.appliedOpIds and
+    a.state.revision == b.state.revision and
+    a.state.editor.documents == b.state.editor.documents and
+    a.state.editor.remoteSelections == b.state.editor.remoteSelections and
+    a.state.toJson == b.state.toJson
+
+proc hand(p: var PeerRuntime; op: ViewOpEnvelope): ApplyResult =
+  ## Apply `op` to the peer's replica through the real reducer, and record in
+  ## the RUNNER'S OWN `handed` set that the replica now holds it. Every path
+  ## by which an accept reaches a replica during the schedule goes through
+  ## here, the authority applying the accept it has just minted included, so
+  ## "this delivery is a re-delivery" never depends on the reducer's dedup.
+  result = p.doc.applyViewOp(op)
+  if result.status != asRejected:
+    p.handed.incl op.opId
 
 proc grantTextCapability*(p: var PeerRuntime; subject: PrincipalId;
                           lamport: uint64) =
@@ -454,7 +614,12 @@ proc runSchedule*(s: Schedule; base: string; seed: uint32): RunResult =
   # closure over `result` does not compile (it would outlive the frame), and
   # the parameter is the honest shape anyway — the accounting is an output of
   # the delivery, not an ambient.
-  proc deliverTo(p: var PeerRuntime; op: ViewOpEnvelope; tally: var RunResult) =
+  #
+  # `healed` is true for the frames a heal releases, which is how the
+  # composed class's second interaction is told apart from an ordinary
+  # delivery that happens to fill a gap.
+  proc deliverTo(p: var PeerRuntime; op: ViewOpEnvelope; tally: var RunResult;
+                 healed = false) =
     if p.partitioned:
       p.missed.add op
       inc tally.heldWhilePartitioned
@@ -464,7 +629,14 @@ proc runSchedule*(s: Schedule; base: string; seed: uint32): RunResult =
       if p.doc.state.hasTextDocument(DocumentId):
         p.doc.state.textDocument(DocumentId).committedVersion
       else: 0
-    let outcome = p.doc.applyViewOp(op)
+    # Decided from the runner's record before the reducer sees the frame, and
+    # the replica is snapshotted only when the answer is yes: a first
+    # delivery is allowed to change it, a re-delivery is not.
+    let redelivered = op.opId in p.handed
+    var before: SharedSessionDocument
+    if redelivered:
+      before = p.doc
+    let outcome = p.hand(op)
     case outcome.status
     of asDuplicate: inc tally.duplicatesSeen
     of asRejected: inc tally.refusals
@@ -473,13 +645,49 @@ proc runSchedule*(s: Schedule; base: string; seed: uint32): RunResult =
     let applied = p.drain()
     if hadUnconfirmed and applied > 0:
       inc tally.interleavedDeliveries
+    let committedAfter =
+      if p.doc.state.hasTextDocument(DocumentId):
+        p.doc.state.textDocument(DocumentId).committedVersion
+      else: 0
     if outcome.status == asApplied:
-      let committedAfter =
-        if p.doc.state.hasTextDocument(DocumentId):
-          p.doc.state.textDocument(DocumentId).committedVersion
-        else: 0
       if committedAfter == committedBefore:
         inc tally.parkedOutOfOrder
+
+    if redelivered:
+      # `LAW-X2` over the schedule's own deliveries: a re-delivery is a
+      # no-op, in the status the reducer answers with AND in the whole
+      # replica.
+      inc tally.redeliveries
+      let broke = outcome.status != asDuplicate or
+                  not sameWholeDocument(before, p.doc)
+      if broke:
+        inc tally.idempotenceBreaks
+      if op.kind == vokAcceptTextUpdate:
+        if op.authorityVersion >= committedBefore:
+          # Its version is past the committed prefix although an earlier copy
+          # was applied, so it sits in the buffer: the version below it has
+          # not arrived. Interaction 1.
+          inc tally.bufferedDuplicates
+          p.bufferedTwice[op.opId] = op.authorityVersion
+          if broke:
+            inc tally.bufferedDuplicateBreaks
+        elif op.opId in p.bufferedTwice:
+          # The same accept, now inside the committed prefix. Interaction 3.
+          inc tally.committedDuplicates
+          if broke:
+            inc tally.bufferedDuplicateBreaks
+
+    if healed and hadUnconfirmed and applied > 0:
+      # Interaction 2: this frame, released by the heal, closed the gap below
+      # an accept that had been delivered twice while buffered, so that
+      # accept committed in the same step — and the peer was holding
+      # unconfirmed local work, which the newly committed entries were
+      # rebased past on their way into its editor (`applied > 0`).
+      for version in p.bufferedTwice.values:
+        if version != op.authorityVersion and version >= committedBefore and
+            version < committedAfter:
+          inc tally.healedIntoLocalWork
+          break
 
   for step in s.steps:
     if step.peer < 0 or step.peer >= peers.len:
@@ -535,7 +743,9 @@ proc runSchedule*(s: Schedule; base: string; seed: uint32): RunResult =
             inc result.movedByRebase
           # The authority applies its own accept first — it is a peer too, and
           # its shared state is where the next submission is rebased against.
-          discard peers[0].doc.applyViewOp(op)
+          # Through `hand`, so the accept's later delivery to peer 0 is known
+          # to be a re-delivery.
+          discard peers[0].hand(op)
           broadcast.add op
         # The submitter's own work is confirmed by the accepts coming back,
         # which happens through `stDeliver` like everybody else's.
@@ -553,7 +763,7 @@ proc runSchedule*(s: Schedule; base: string; seed: uint32): RunResult =
         let held = peers[step.peer].missed
         peers[step.peer].missed = @[]
         for op in held:
-          deliverTo(peers[step.peer], op, result)
+          deliverTo(peers[step.peer], op, result, healed = true)
     except CatchableError:
       inc result.raised
 

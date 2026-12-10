@@ -242,6 +242,27 @@ ARMS = [
         "repair is recorded in the case's own comment and in §3.7a.",
     ),
     Arm(
+        "M2c", REDUCER,
+        "  if document.hasApplied(op.opId):\n"
+        "    return duplicate()\n",
+        "  if false and document.hasApplied(op.opId):\n"
+        "    return duplicate()\n",
+        "LAW-X2 over the composed class's own duplicates — "
+        "buffered, then committed",
+        "**THE SAME PUBLISHED KILLER, AIMED AT THE COMPOSED CLASS.** `M2` "
+        "dies in the duplicated class, whose second copy reaches a replica "
+        "that has already COMMITTED the first. Here the second copy arrives "
+        "while the version below it is still missing, so both copies meet the "
+        "committed-prefix buffer, and the third arrives after the heal has "
+        "committed it. Without dedup each of them reaches the text arm, finds "
+        "its version slot already claimed and leaves the log alone — the "
+        "document still converges — while `markApplied` moves `revision` and "
+        "the reducer answers `asIgnored`. The killer case reads only those "
+        "deliveries, so a kill here is the whole-state idempotence assertion "
+        "failing on the composed class's own schedules and not on the "
+        "synthetic pair every per-class LAW-X2 case builds.",
+    ),
+    Arm(
         "M3", COLLAB_TEXT,
         "  ordered.sort(proc (x, y: Submission): int =\n"
         "    let kx = submissionOrderKey(x)\n"
@@ -360,9 +381,9 @@ ARMS = [
     ),
     Arm(
         "G1", GENERATOR,
-        "  for step in s.steps:\n    if step.kind == stPartition:\n"
-        "      return scPartitionedAndHealed\n",
-        "  return s.intended\n",
+        "  var partitioned = false\n  var duplicated = false\n",
+        "  return s.intended\n  var partitioned = false\n"
+        "  var duplicated = false\n",
         "§30a — THE CLASSIFIER IS NOT THE CONSTRUCTOR, ASSERTED ON ITS BODY",
         "**THE CLASSIFIER BECOMES THE CONSTRUCTOR** (§34's third rule). If "
         "the histogram is built from the label the generator applied to its "
@@ -376,7 +397,31 @@ ARMS = [
         "suite, which reads as \"the mutation is harmless\" and is in fact "
         "\"nothing here can see it\" — §36's first rule. The repair is the "
         "source scan over the classifier's own body, and the arm is aimed at "
-        "it now.",
+        "it now.\n\n"
+        "**RE-NEEDLED when the composed class arrived.** The classifier reads "
+        "the four delivery features in one pass and decides afterwards, so "
+        "the early-returning partition loop this arm used to replace is "
+        "gone; it now returns `s.intended` ahead of that pass, which is the "
+        "same mutation.",
+    ),
+    Arm(
+        "G5", GENERATOR,
+        "    steps.insert(overtaking, atPredecessor)\n"
+        "    steps.insert(overtaking, atPredecessor)\n",
+        "    steps.insert(overtaking, atPredecessor)\n",
+        "THE COMPOSED CLASS DRAWS ITS THREE INTERACTIONS ON EVERY DRAW, AND "
+        "NO SINGLE-FEATURE CLASS DRAWS ANY",
+        "**THE COMPOSED CONSTRUCTOR LOSES ITS BUFFERED DUPLICATE, AND THE "
+        "CLASS HISTOGRAM CANNOT SEE IT.** The overtaking accept is still "
+        "delivered before its predecessor and again after the heal, so the "
+        "step list still carries a partition, a duplicate, a reordering and a "
+        "delivery delayed past a local edit, and `classifySchedule` still "
+        "says `scComposed` on every draw — the class equality stays green. "
+        "What goes is the delivery the class exists for: no accept is ever "
+        "delivered twice while its predecessor is missing, so the heal "
+        "commits nothing that was buffered twice and the last delivery is a "
+        "plain duplicate. Only the counts taken from the replica's own state "
+        "can tell, which is why they are asserted per draw.",
     ),
     Arm(
         "G2", GENERATOR,
