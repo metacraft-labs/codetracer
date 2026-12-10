@@ -11,11 +11,37 @@
 # - Missing dispatch in db_backend_record.nim
 #
 # Usage:
-#   ci/test/cli-record-smoke.sh [language ...]
+#   ci/test/cli-record-smoke.sh [--strict] [language ...]
 #
-# When no arguments are given, all languages with available recorders and
+# When no languages are given, all languages with available recorders and
 # test programs are tested. Pass language names to test a subset:
 #   ci/test/cli-record-smoke.sh ruby python bash
+#
+# Default mode and strict mode:
+#   By default a language whose recorder, toolchain or test program is absent
+#   is skipped (SKIP), so a machine with only some recorders built can still
+#   run the lane.
+#
+#   Strict mode (`--strict`, or CT_CLI_RECORD_SMOKE_STRICT=1) is the mode for
+#   release CI. CodeTracer calls a language Supported on a platform only when
+#   release CI records it end to end there, so a release run that cannot record
+#   such a language must fail, not skip it. In strict mode every language of
+#   this lane that SUPPORTED_ON_PLATFORM (below) lists for the host platform
+#   must be recorded: an absent recorder, toolchain or test program is a FAIL
+#   naming the language, and a language list that leaves one out is refused
+#   before anything is recorded. Languages not listed for the host still skip.
+#   CT_CLI_RECORD_SMOKE_STRICT takes 1 (strict) or 0 (default); any other
+#   value is refused, so a typo cannot quietly switch strictness off.
+#
+#   ci/test/cli-record-smoke-test.sh holds the lane to both modes, against a
+#   stub `ct` and stub recorders.
+#
+# Where it runs: `just test-record-smoke` (arguments are passed through, so
+# `just test-record-smoke --strict` works). The lint-bash stage runs the
+# contract test above, which reaches this file without recording anything; no
+# workflow runs the lane itself against a built `ct`, release CI included, so
+# no CI job records a program through it yet. Not to be confused with
+# `just test-cli-record`, the `cli-record` Nim lane, which CI does run.
 #
 # Prerequisites:
 #   - ct binary built (src/build-debug-repro/bin/ct or CODETRACER_E2E_CT_PATH)
@@ -27,6 +53,44 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 CT_BIN="${CODETRACER_E2E_CT_PATH:-${CODETRACER_BUILD_DIR:-$ROOT_DIR/src/build-debug-repro}/bin/ct}"
+
+# ---------------------------------------------------------------------------
+# Arguments. Options are read before anything is checked or recorded, so a
+# misspelt flag or an unreadable CT_CLI_RECORD_SMOKE_STRICT stops the run
+# instead of running it in the other mode.
+# ---------------------------------------------------------------------------
+
+STRICT=0
+case "${CT_CLI_RECORD_SMOKE_STRICT:-0}" in
+0) STRICT=0 ;;
+1) STRICT=1 ;;
+*)
+	echo "error: CT_CLI_RECORD_SMOKE_STRICT must be 1 (strict) or 0 (default), not '${CT_CLI_RECORD_SMOKE_STRICT}'"
+	exit 1
+	;;
+esac
+
+SELECTED=()
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+	--strict) STRICT=1 ;;
+	--)
+		shift
+		SELECTED+=("$@")
+		break
+		;;
+	-*)
+		# Not passed on as a language: `--stirct` would otherwise be reported
+		# as an unknown language, and a flag this lane does not know must not
+		# leave a run that was meant to be strict running in the default mode.
+		echo "error: unknown option '$1'"
+		echo "  Usage: $0 [--strict] [language ...]"
+		exit 1
+		;;
+	*) SELECTED+=("$1") ;;
+	esac
+	shift
+done
 
 if [[ ! -x $CT_BIN ]]; then
 	echo "error: ct binary not found at $CT_BIN"
@@ -41,11 +105,46 @@ trap 'rm -rf "$TRACE_BASE"' EXIT
 PASSED=0
 FAILED=0
 SKIPPED=0
-FAILURES=""
+FAILURES=()
+# The languages recorded end to end in this run, which is what strict mode's
+# final check reads: a language counts as covered only by being recorded.
+declare -A RECORDED=()
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+# is_required <lang> — strict mode is on and <lang> is Supported on this host.
+is_required() {
+	local required
+	for required in ${REQUIRED_LANGS[@]+"${REQUIRED_LANGS[@]}"}; do
+		[[ $required == "$1" ]] && return 0
+	done
+	return 1
+}
+
+# missing_prerequisite <lang> <reason> — <lang> cannot be recorded because
+# something it needs (its recorder, toolchain or test program) is absent. That
+# is a skip, except in strict mode for a language Supported on this host, which
+# release CI has to record: then it is a failure naming the language.
+missing_prerequisite() {
+	local lang="$1" reason="$2"
+	if is_required "$lang"; then
+		echo "  FAIL $lang — $reason ($lang is Supported on $HOST_PLATFORM; strict mode does not skip it)"
+		((FAILED++)) || true
+		FAILURES+=("$lang: $reason ($lang is Supported on $HOST_PLATFORM)")
+	else
+		echo "  SKIP $lang — $reason"
+		((SKIPPED++)) || true
+	fi
+}
+
+# count_pass <lang> <what the recording produced>
+count_pass() {
+	echo "OK ($2)"
+	((PASSED++)) || true
+	RECORDED[$1]=1
+}
 
 smoke_test() {
 	local lang="$1"
@@ -54,8 +153,7 @@ smoke_test() {
 	local extra_args=("$@")
 
 	if [[ ! -f $program ]]; then
-		echo "  SKIP $lang — test program not found: $program"
-		((SKIPPED++)) || true
+		missing_prerequisite "$lang" "test program not found: $program"
 		return
 	fi
 
@@ -71,13 +169,11 @@ smoke_test() {
 		if [[ -f "$trace_dir/trace.json" ]]; then
 			echo "FAIL (trace.json produced — test-oracle output, not a recording)"
 			((FAILED++)) || true
-			FAILURES="${FAILURES}  - $lang: wrote a trace.json instead of a recording\n"
+			FAILURES+=("$lang: wrote a trace.json instead of a recording")
 		elif [[ -f "$trace_dir/trace.bin" ]]; then
-			echo "OK (trace.bin produced)"
-			((PASSED++)) || true
+			count_pass "$lang" "trace.bin produced"
 		elif ls "$trace_dir"/*.ct 1>/dev/null 2>&1; then
-			echo "OK (.ct container produced)"
-			((PASSED++)) || true
+			count_pass "$lang" ".ct container produced"
 		# Some recorders treat --out-dir as the PARENT of the recording:
 		# codetracer-js-recorder writes `<out-dir>/trace-<n>/` and the PHP
 		# extension writes `<out-dir>/worker_<pid>/` in its multi-worker form.
@@ -86,20 +182,19 @@ smoke_test() {
 		# smoke check has to look where the container really lands rather
 		# than reporting a successful recording as a missing trace.
 		elif ls "$trace_dir"/*/*.ct 1>/dev/null 2>&1; then
-			echo "OK (.ct container produced, one level below --out-dir)"
-			((PASSED++)) || true
+			count_pass "$lang" ".ct container produced, one level below --out-dir"
 		else
 			echo "FAIL (no trace file found in $trace_dir)"
 			echo "    Files: $(ls "$trace_dir" 2>/dev/null || echo "(empty)")"
 			((FAILED++)) || true
-			FAILURES="${FAILURES}  - $lang: no trace file produced\n"
+			FAILURES+=("$lang: no trace file produced")
 		fi
 	else
 		local exit_code=$?
 		echo "FAIL (exit code $exit_code)"
 		echo "    Output: $(echo "$output" | tail -5)"
 		((FAILED++)) || true
-		FAILURES="${FAILURES}  - $lang: ct record exited with code $exit_code\n"
+		FAILURES+=("$lang: ct record exited with code $exit_code")
 	fi
 }
 
@@ -131,19 +226,91 @@ LANG_TESTS[sway]="$ROOT_DIR/test-programs/sway_example"
 LANG_TESTS[solidity]="$ROOT_DIR/test-programs/solidity_example"
 
 # ---------------------------------------------------------------------------
+# The languages of this lane that CodeTracer's language support matrix marks
+# Supported, by platform: what strict mode requires on a host of that
+# platform. Keep it in step with the matrix. A language promoted to Supported
+# on a platform is added here in the same change, so that release CI starts
+# failing when its recorder is missing; listing one this lane has no LANG_TESTS
+# entry for is refused below.
+#
+# Bash has a recorder this lane dispatches to, but the matrix does not mark it
+# Supported, so it is not listed. Neither are the native languages the matrix
+# marks Supported (C, C++, Rust, Nim and the rest): `ct record` records them
+# from a compiled program through ct-native-replay, and this lane has no case
+# for them, so strict mode here does not cover them.
+# ---------------------------------------------------------------------------
+
+declare -A SUPPORTED_ON_PLATFORM=(
+	[linux]="javascript python ruby"
+	[macos]=""
+	[windows]=""
+)
+
+for platform in "${!SUPPORTED_ON_PLATFORM[@]}"; do
+	for lang in ${SUPPORTED_ON_PLATFORM[$platform]}; do
+		if [[ -z ${LANG_TESTS[$lang]:-} ]]; then
+			echo "error: SUPPORTED_ON_PLATFORM[$platform] lists '$lang', which has no LANG_TESTS entry"
+			exit 1
+		fi
+	done
+done
+
+# The host platform and the languages strict mode requires on it. A host the
+# table has no column for fails a strict run rather than having its Supported
+# set guessed.
+HOST_PLATFORM=""
+REQUIRED_LANGS=()
+if [[ $STRICT -eq 1 ]]; then
+	HOST_KERNEL="$(uname -s)"
+	case "$HOST_KERNEL" in
+	Linux) HOST_PLATFORM=linux ;;
+	Darwin) HOST_PLATFORM=macos ;;
+	MINGW* | MSYS* | CYGWIN* | Windows_NT) HOST_PLATFORM=windows ;;
+	esac
+	if [[ -z $HOST_PLATFORM || -z ${SUPPORTED_ON_PLATFORM[$HOST_PLATFORM]+set} ]]; then
+		echo "error: strict mode cannot tell which languages are Supported on this host (uname -s: $HOST_KERNEL)"
+		echo "  Platforms it knows: ${!SUPPORTED_ON_PLATFORM[*]}"
+		exit 1
+	fi
+	read -r -a REQUIRED_LANGS <<<"${SUPPORTED_ON_PLATFORM[$HOST_PLATFORM]}"
+fi
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
 echo "CLI record smoke tests"
 echo "  ct binary: $CT_BIN"
 echo "  trace dir: $TRACE_BASE"
+if [[ $STRICT -eq 1 ]]; then
+	echo "  mode: strict — every language of this lane Supported on $HOST_PLATFORM must be recorded: ${REQUIRED_LANGS[*]:-(none)}"
+else
+	echo "  mode: default — a language whose recorder, toolchain or test program is absent is skipped"
+fi
 echo ""
 
-# Filter to requested languages if arguments provided.
-if [[ $# -gt 0 ]]; then
-	SELECTED=("$@")
-else
+# With no languages named, run every language the lane defines.
+if [[ ${#SELECTED[@]} -eq 0 ]]; then
 	SELECTED=("${!LANG_TESTS[@]}")
+fi
+
+# Strict mode records every Supported language. A list that leaves one out
+# would make a release run pass without recording it, so it is refused here,
+# before anything is recorded, naming what it leaves out.
+if [[ $STRICT -eq 1 ]]; then
+	omitted=()
+	for lang in ${REQUIRED_LANGS[@]+"${REQUIRED_LANGS[@]}"}; do
+		listed=0
+		for selected in "${SELECTED[@]}"; do
+			[[ $selected == "$lang" ]] && listed=1
+		done
+		[[ $listed -eq 1 ]] || omitted+=("$lang")
+	done
+	if [[ ${#omitted[@]} -gt 0 ]]; then
+		echo "error: strict mode records every language Supported on $HOST_PLATFORM (${REQUIRED_LANGS[*]})."
+		echo "  The language list leaves out: ${omitted[*]}"
+		exit 1
+	fi
 fi
 
 for lang in "${SELECTED[@]}"; do
@@ -161,51 +328,46 @@ for lang in "${SELECTED[@]}"; do
 		exit 1
 	fi
 
-	# Check if the recorder is available on PATH before attempting.
+	# Check if the recorder is available on PATH before attempting. An absent
+	# one goes through missing_prerequisite: a skip, or in strict mode a
+	# failure for a Supported language. Python has no probe here, so an absent
+	# Python recorder fails `ct record` itself, which is a FAIL in either mode.
 	case "$lang" in
 	ruby) command -v codetracer-ruby-recorder &>/dev/null || {
-		echo "  SKIP $lang — recorder not on PATH"
-		((SKIPPED++)) || true
+		missing_prerequisite "$lang" "recorder not on PATH"
 		continue
 	} ;;
 	bash) command -v codetracer-bash-recorder &>/dev/null || {
-		echo "  SKIP $lang — recorder not on PATH"
-		((SKIPPED++)) || true
+		missing_prerequisite "$lang" "recorder not on PATH"
 		continue
 	} ;;
 	javascript) command -v codetracer-js-recorder &>/dev/null || {
-		echo "  SKIP $lang — recorder not on PATH"
-		((SKIPPED++)) || true
+		missing_prerequisite "$lang" "recorder not on PATH"
 		continue
 	} ;;
 	noir) command -v nargo &>/dev/null || {
-		echo "  SKIP $lang — nargo not on PATH"
-		((SKIPPED++)) || true
+		missing_prerequisite "$lang" "nargo not on PATH"
 		continue
 	} ;;
 	php)
 		# The PHP recorder is a Zend extension, not an executable: both the
 		# php binary and the built codetracer.so have to be present.
 		command -v php &>/dev/null || {
-			echo "  SKIP $lang — php not on PATH"
-			((SKIPPED++)) || true
+			missing_prerequisite "$lang" "php not on PATH"
 			continue
 		}
 		[[ -f ${CODETRACER_PHP_RECORDER_EXTENSION:-} ]] || {
-			echo "  SKIP $lang — CODETRACER_PHP_RECORDER_EXTENSION not set/built"
-			((SKIPPED++)) || true
+			missing_prerequisite "$lang" "CODETRACER_PHP_RECORDER_EXTENSION not set/built"
 			continue
 		}
 		;;
 	elixir)
 		command -v elixir &>/dev/null || {
-			echo "  SKIP $lang — elixir not on PATH"
-			((SKIPPED++)) || true
+			missing_prerequisite "$lang" "elixir not on PATH"
 			continue
 		}
 		[[ -x ${CODETRACER_BEAM_RECORDER_BIN:-} ]] || {
-			echo "  SKIP $lang — CODETRACER_BEAM_RECORDER_BIN not set/built"
-			((SKIPPED++)) || true
+			missing_prerequisite "$lang" "CODETRACER_BEAM_RECORDER_BIN not set/built"
 			continue
 		}
 		;;
@@ -220,7 +382,28 @@ echo "Results: $PASSED passed, $FAILED failed, $SKIPPED skipped"
 if [[ $FAILED -gt 0 ]]; then
 	echo ""
 	echo "Failures:"
-	echo -e "$FAILURES"
+	printf '  - %s\n' "${FAILURES[@]}"
+fi
+
+# Strict mode's own check, made on what was recorded rather than on what was
+# reported: whichever way a Supported language went through the loop above, it
+# fails the run unless it was recorded end to end. The per-language FAIL lines
+# say why; this says which, in one line.
+if [[ $STRICT -eq 1 ]]; then
+	not_recorded=()
+	for lang in ${REQUIRED_LANGS[@]+"${REQUIRED_LANGS[@]}"}; do
+		[[ -n ${RECORDED[$lang]:-} ]] || not_recorded+=("$lang")
+	done
+	if [[ ${#not_recorded[@]} -gt 0 ]]; then
+		echo ""
+		echo "error: strict mode: Supported on $HOST_PLATFORM but not recorded end to end: ${not_recorded[*]}"
+		echo "  Release CI has to record every language it calls Supported. Without"
+		echo "  --strict, a language whose recorder is absent is skipped instead."
+		exit 1
+	fi
+fi
+
+if [[ $FAILED -gt 0 ]]; then
 	exit 1
 fi
 

@@ -868,6 +868,14 @@ lint_step "contract suite: the rr provisioning writes only tool directories to P
 lint_step "contract suite: a refused portable START boundary fails by name" \
 	bash ci/test/portable-start-boundary-check-test.sh
 
+# The CLI record smoke lane's skip-or-fail decisions (ci/test/cli-record-smoke.sh):
+# in strict mode, the release mode, a language Supported on the host whose
+# recorder, toolchain or test program is absent fails by name; by default it is
+# skipped. Runs the lane against a stub `ct` and stub recorders on a PATH it
+# builds, so it needs no ct build, no recorder and no network.
+lint_step "contract suite: the record smoke lane's strict mode fails on a missing Supported recorder" \
+	bash ci/test/cli-record-smoke-test.sh
+
 # The same detector decides which `nargo` the dev shell runs. A noir sibling's
 # build, from whatever that checkout was on when last built, must not shadow
 # the flake's pinned nargo unless asked for by name: when it did, one machine's

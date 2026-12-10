@@ -2691,9 +2691,10 @@ Two things that will mislead you:
   checkout (what `js_providers_test.nim`'s CommonJS recording test now does)
   or set the env var itself.
 * Do not "fix" it by putting the JS recorder on `PATH` from the dev shell
-  without checking the lanes: `ci/test/cli-record-smoke.sh:166` skips its
-  JavaScript case on `command -v codetracer-js-recorder`, so making it
-  resolvable changes the `cli-record` lane's counts.
+  without checking the lanes: `ci/test/cli-record-smoke.sh` (`just
+  test-record-smoke`) probes for its JavaScript case with `command -v
+  codetracer-js-recorder`, skipping it when that fails and, under `--strict`
+  on Linux, failing the run. Making it resolvable changes that lane's counts.
 
 Neither prefix proc can put a sibling path anywhere durable. It reaches only
 the argv, the `tekRecordStarted` message and `TraceMetadata.metadata

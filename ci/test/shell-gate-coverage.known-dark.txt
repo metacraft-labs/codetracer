@@ -13,7 +13,7 @@
 # where a reviewer sees it; wiring one up means editing it downward, which the
 # both-directions rule already forces in the same commit.
 #
-# RECORDED-DARK-CEILING: 50
+# RECORDED-DARK-CEILING: 49
 #
 # TWO KINDS OF DARK, AND ONLY ONE OF THEM MAY BE ADDED HERE.
 #
@@ -115,13 +115,20 @@
 # =============================================================================
 # WIRED TO A `just` RECIPE THAT NO WORKFLOW CALLS
 # =============================================================================
-# Fourteen. It was fifteen — the thirteen the old scan credited to the justfile,
-# plus the two under scripts/ that the old scan could not see at all — and
-# `ci/test/noir-mode-roundtrip.sh` came off the list when it was wired into
+# Thirteen. It was fifteen — the thirteen the old scan credited to the justfile,
+# plus the two under scripts/ that the old scan could not see at all — and two
+# came off the list. `ci/test/noir-mode-roundtrip.sh` was wired into
 # `deploy-web-codetracer.yml`, which is the only job that assembles the Noir
 # compiler and replay engine its preconditions demand. Each remaining one has a
 # recipe, each recipe is real and probably works when a person types it, and no
 # lane types it. Named with the recipe that is their only caller.
+#
+# `ci/test/cli-record-smoke.sh` (`just test-record-smoke`) came off when
+# `ci/lint/bash.sh` started running `ci/test/cli-record-smoke-test.sh`, which
+# runs the lane against a stub `ct` and stub recorders to hold its skip and
+# strict-mode decisions. That reaches the file, so this list may not keep it,
+# but it is not the lane running: no workflow runs it against a built `ct`, so
+# no CI job records a program through it. Its own header says so too.
 #
 # NOTE FOR WHOEVER WIRES THE NEXT ONE. `noir-mode-roundtrip.sh` was green only
 # after two of its own assertions were repaired: FILES asked for
@@ -160,18 +167,6 @@ ci/test/desktop-component-bundle.sh
 # declares exactly the extensions the core can record. A mismatch here is a
 # `ct record foo.py` that routes nowhere.
 ci/test/desktop-capabilities-dispatch.sh
-
-# `just test-record-smoke` — `ct record` for every supported language, through
-# the same path end users hit.
-#
-# WORTH READING TWICE, BECAUSE IT IS THE NEAR-MISS THIS GUARD EXISTS FOR:
-# `codetracer.yml` DOES run `just test-cli-record`. That is a DIFFERENT recipe —
-# it runs `ci/lib/run-nim-test-lane.sh cli-record` — and there is no
-# `ci/test/cli-record.sh`. Two recipes, similar names, one in a lane and one
-# not, and the file whose name says "cli record smoke test" is the one that
-# never runs. A reader scanning the workflow for `cli-record` finds a hit and
-# stops.
-ci/test/cli-record-smoke.sh
 
 # `just test-python-recorder`.
 ci/test/python-recorder-smoke.sh
@@ -346,9 +341,8 @@ ci/test/wasm_session_probe.mjs
 # So a live lane runs one file out of a four-file directory while the other two
 # each pin a specific, named defect and have never executed.
 #
-# This is the near-miss worth reading twice, and it is the same shape as the
-# `cli-record-smoke.sh` note above: a reader scanning for `noir-wasm-worker`
-# finds a hit in a live workflow and stops.
+# This is the near-miss worth reading twice: a reader scanning for
+# `noir-wasm-worker` finds a hit in a live workflow and stops.
 #
 # BOTH ARE BLOCKED, NOT UNWIRED, AND THE MISSING CAPABILITY IS NAMED HERE
 # because the rule at the top of this file requires it and the entry above did
