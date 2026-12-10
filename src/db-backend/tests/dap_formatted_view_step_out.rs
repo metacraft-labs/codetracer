@@ -59,8 +59,13 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+// Scratch trace directories, and the check that this binary's tests leave
+// nothing in the temp directory (`scratch_dir::tests_leave_nothing_in_the_temp_dir`).
+#[path = "common/scratch_dir.rs"]
+mod scratch_dir;
+
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc;
 
@@ -102,20 +107,20 @@ const FMT_LINE_S4: u32 = 15;
 // ── Trace builders ──────────────────────────────────────────────────────────
 
 /// Standard 4-step fixture used by Tests A and B.
-fn build_trace_with_call(trace_dir: &PathBuf) -> (Arc<dyn TraceReader>, String) {
+fn build_trace_with_call(trace_dir: &Path) -> (Arc<dyn TraceReader>, String) {
     build_trace_inner(trace_dir, /* extra_caller_step = */ false)
 }
 
 /// 5-step fixture for Test C — adds an extra caller-frame step at the
 /// end so the same-projection-skip path has a recorded step to advance
 /// to after the step-out.
-fn build_trace_with_call_and_extra_resume(trace_dir: &PathBuf) -> (Arc<dyn TraceReader>, String) {
+fn build_trace_with_call_and_extra_resume(trace_dir: &Path) -> (Arc<dyn TraceReader>, String) {
     build_trace_inner(trace_dir, /* extra_caller_step = */ true)
 }
 
-fn build_trace_inner(trace_dir: &PathBuf, extra_caller_step: bool) -> (Arc<dyn TraceReader>, String) {
+fn build_trace_inner(trace_dir: &Path, extra_caller_step: bool) -> (Arc<dyn TraceReader>, String) {
     let recorded = trace_dir.join(RECORDED_FILE).display().to_string();
-    let mut db = Db::new(trace_dir);
+    let mut db = Db::new(&trace_dir.to_path_buf());
 
     db.paths.push(String::new());
     db.paths.push(recorded.clone());
@@ -327,7 +332,7 @@ fn invoke_dap_step_out(handler: &mut Handler) -> StepId {
 /// desired callee step.
 fn build_handler(
     activate_formatted_view: bool,
-    trace_dir: &PathBuf,
+    trace_dir: &Path,
     start_step_id: StepId,
     extra_caller_step: bool,
     sourcemap_json: String,
@@ -354,17 +359,11 @@ fn build_handler(
     handler
 }
 
-fn trace_dir_for(test_name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "m8_formatted_view_step_out_{}_{}",
-        test_name,
-        std::process::id()
-    ));
-    if dir.exists() {
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-    std::fs::create_dir_all(&dir).expect("create trace dir");
-    dir
+/// A new, empty directory for one test's trace. The test holds the returned
+/// guard to its end; dropping it removes the directory and everything in it,
+/// whether the test passed or failed (`common/scratch_dir.rs`).
+fn trace_dir_for(test_name: &str) -> tempfile::TempDir {
+    scratch_dir::scratch_dir(&format!("m8_formatted_view_step_out_{test_name}_"))
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────
@@ -379,7 +378,7 @@ fn trace_dir_for(test_name: &str) -> PathBuf {
 fn formatted_view_step_out_lands_at_caller_formatted_resume_line() {
     let trace_dir = trace_dir_for("test_a");
     let map_json = build_v3_map_standard(FORMATTED_VIEW_NAME);
-    let mut handler = build_handler(true, &trace_dir, StepId(1), false, map_json);
+    let mut handler = build_handler(true, trace_dir.path(), StepId(1), false, map_json);
 
     // Sanity — entry coordinates.
     let step1 = *handler.reader.step(StepId(1)).expect("step 1");
@@ -414,7 +413,7 @@ fn formatted_view_step_out_lands_at_caller_formatted_resume_line() {
 fn minified_view_step_out_preserves_legacy_step_out() {
     let trace_dir = trace_dir_for("test_b");
     let map_json = build_v3_map_standard(FORMATTED_VIEW_NAME);
-    let mut handler = build_handler(false, &trace_dir, StepId(1), false, map_json);
+    let mut handler = build_handler(false, trace_dir.path(), StepId(1), false, map_json);
 
     let landed = invoke_dap_step_out(&mut handler);
     assert_eq!(
@@ -444,7 +443,7 @@ fn minified_view_step_out_preserves_legacy_step_out() {
 fn formatted_view_step_out_skips_same_projection_caller_anchor() {
     let trace_dir = trace_dir_for("test_c");
     let map_json = build_v3_map_resume_same_as_callee_step1(FORMATTED_VIEW_NAME);
-    let mut handler = build_handler(true, &trace_dir, StepId(1), true, map_json);
+    let mut handler = build_handler(true, trace_dir.path(), StepId(1), true, map_json);
 
     let landed = invoke_dap_step_out(&mut handler);
     assert_eq!(
