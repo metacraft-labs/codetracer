@@ -23,7 +23,7 @@ type
   JsEv {.importc: "Event".} = ref object
 
 const
-  PointerBindings: array[300, PointerBinding] = [
+  PointerBindings: array[299, PointerBinding] = [
     (cstring".ct-origin-inline-chain-hop", hkRow, false),
     (cstring".ct-origin-inline-chain-terminator", hkNone, false),
     (cstring".ct-origin-hop", hkRow, false),
@@ -59,7 +59,6 @@ const
     # `cursor: pointer` itself, which PA-1 leaves to pointer.styl alone).
     (cstring".ah-playback-button", hkControl, false),
     (cstring".agent-msg-thumb", hkControl, false),
-    (cstring".agent-diff-unified-btn", hkControl, false),
     (cstring".agent-diff-file-row", hkControl, false),
     (cstring".agent-tc-toggle", hkControl, false),
     (cstring".agent-tc-icon", hkControl, false),
