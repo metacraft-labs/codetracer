@@ -32,6 +32,16 @@
 # on PATH with the reason printed; with no repro on PATH such a sibling is
 # refused before any build runs; REPROBUILD_BIN still wins unconditionally.
 #
+# The repro chosen is the repro that runs. One whose `--version` does not read
+# as `<name> MAJOR.MINOR.PATCH` runs as named, and so does one at or past the
+# version the driver requires (0.3.0 and 1.0.0 among them); one older than
+# that is refused before the build, naming the remedy. None of them is swapped
+# for another binary: the driver used to read only the third dot-separated
+# field of the version, as the N of 0.2.N, so these tests' stubs, 0.3.0 and
+# 1.0.0 all read as 0.2.0, and it replaced any repro below 0.2.30 with
+# whichever /nix/store/*-reprobuild-0.2.* had the highest number in its name.
+# REPROBUILD_BIN is taken as given whatever version it reports.
+#
 #   bash scripts/test-build-once-repro-selection.sh
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -57,9 +67,14 @@ done
 for tool in nim node nix xcrun; do
 	printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/$tool"
 done
+# The PATH repro. What it answers to `--version`, and with what status, is set
+# per case through TEST_REPRO_VERSION and TEST_REPRO_VERSION_STATUS.
 cat >"$work/bin/repro" <<'TOOL'
 #!/usr/bin/env bash
-if [ "${1:-}" = --version ]; then echo 'repro pinned-stub'; exit 0; fi
+if [ "${1:-}" = --version ]; then
+	printf '%s\n' "${TEST_REPRO_VERSION-repro pinned-stub}"
+	exit "${TEST_REPRO_VERSION_STATUS:-0}"
+fi
 printf 'pinned\n' >"$TEST_RAN"
 exit 71
 TOOL
@@ -288,3 +303,56 @@ run_driver "$work/bin:$PATH" REPROBUILD_BIN="$rb/build/bin/repro"
 expect_ran sibling 72 'REPROBUILD_BIN'
 expect_log "build-once: repro: $rb/build/bin/repro (REPROBUILD_BIN)" 'REPROBUILD_BIN'
 echo 'PASS: REPROBUILD_BIN is used as given and named'
+
+# From here the sibling's HEAD lacks the pin, so the repro chosen is the one on
+# PATH, and each case sets what it answers to `--version`.
+pin "$ahead_rev"
+
+# 8. A version that does not parse is not judged: that repro runs as named,
+#    and nothing is put in its place. The third-field reading took the stub's
+#    `repro pinned-stub`, `repro 0.2` and an empty answer for 0.2.0, too old,
+#    and swapped the binary for the newest store reprobuild by name -- which,
+#    in the dev shell, is always there.
+for version in 'repro pinned-stub' 'repro 0.2' 'repro v0.2.38' 'repro 0.2.38.1' ''; do
+	what="a version that does not parse ('$version')"
+	run_driver "$work/bin:$PATH" TEST_REPRO_VERSION="$version"
+	expect_ran pinned 71 "$what"
+	expect_log "build-once: repro: $work/bin/repro (first repro on PATH): ${version:-version unknown}" "$what"
+done
+run_driver "$work/bin:$PATH" TEST_REPRO_VERSION= TEST_REPRO_VERSION_STATUS=2
+expect_ran pinned 71 'a --version that fails'
+echo 'PASS: a repro whose version does not parse runs as named'
+
+# 9. A version older than the build requires is refused before anything runs,
+#    naming the binary, where it came from and the remedy -- and no other repro
+#    runs in its place. Each case is `<--version line>=<version reported>`; the
+#    zero-padded patch must read as decimal 8, not as an octal error.
+for case in 'repro 0.2.29=0.2.29' 'repro 0.2.6-dirty=0.2.6' 'repro 0.1.99=0.1.99' \
+	'repro 0.2.08+g1a2b3c=0.2.8'; do
+	version="${case%=*}"
+	what="a repro older than the build requires ('$version')"
+	run_driver "$work/bin:$PATH" TEST_REPRO_VERSION="$version"
+	if [ "$status" != 1 ] || [ -e "$work/ran" ]; then
+		cat "$work/log" >&2
+		fail "$what: expected a refusal (exit 1) before any build, got exit $status, ran '$(cat "$work/ran" 2>/dev/null)'"
+	fi
+	expect_log "build-once: repro: $work/bin/repro (first repro on PATH): $version" "$what"
+	expect_log "Error: $work/bin/repro (first repro on PATH) is repro ${case##*=}; this build requires repro 0.2.30 or newer." "$what"
+	expect_log 'nix develop' "$what"
+	expect_log 'REPROBUILD_BIN' "$what"
+done
+echo 'PASS: a repro older than the build requires is refused, not replaced'
+
+# 10. At or past that version the repro runs, whatever its minor or patch: the
+#     third-field reading took 0.3.0 and 1.0.0 for 0.2.0.
+for version in 'repro 0.2.30' 'repro 0.2.38' 'repro 0.2.38-rc.1' 'repro 0.3.0' 'repro 1.0.0'; do
+	run_driver "$work/bin:$PATH" TEST_REPRO_VERSION="$version"
+	expect_ran pinned 71 "a repro at or past the version required ('$version')"
+done
+echo 'PASS: a repro at or past the version the build requires runs'
+
+# 11. REPROBUILD_BIN is taken as given even when it reports an older version.
+run_driver "$work/bin:$PATH" REPROBUILD_BIN="$work/bin/repro" TEST_REPRO_VERSION='repro 0.2.6'
+expect_ran pinned 71 'an older REPROBUILD_BIN'
+expect_log "build-once: repro: $work/bin/repro (REPROBUILD_BIN): repro 0.2.6" 'an older REPROBUILD_BIN'
+echo 'PASS: REPROBUILD_BIN is taken as given whatever version it reports'

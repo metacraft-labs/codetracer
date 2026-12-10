@@ -433,7 +433,8 @@ if [ -n "$ct_reprobuild_host" ]; then
 	# Otherwise the pinned `repro` on PATH runs and the reason is printed; with
 	# none on PATH the build is refused. REPROBUILD_BIN is an explicit choice
 	# and is taken as given. Whichever runs is named before the build, and
-	# again if the build fails.
+	# again if the build fails; one that reports a version older than the
+	# build requires is refused, and no other is substituted for it (below).
 	ct_repro_origin=""
 	if [ -n "$repro_bin" ]; then
 		ct_repro_origin="REPROBUILD_BIN"
@@ -525,40 +526,6 @@ PY
 		ct_repro_origin="first repro on PATH"
 	fi
 
-	# If the repro_bin version is older than 0.2.30 (the first release supporting
-	# interface envelope version 35), search the nix store for a newer one.
-	# This is a fallback for stale cached direnv profiles that put an older repro on
-	# PATH. REPROBUILD_BIN (explicit choice) is taken as given and never upgraded.
-	# Version is extracted from the nix store path name (e.g. reprobuild-0.2.31)
-	# rather than by running the binary, since older store binaries may fail to
-	# load libclingo.so and produce no output.
-	if [ -z "${REPROBUILD_BIN:-}" ] && [ -n "$repro_bin" ] &&
-		[ "$ct_reprobuild_host" != "windows" ]; then
-		_ct_repro_minor="$("$repro_bin" --version 2>/dev/null | awk '{split($2, v, "."); print v[3]+0}')"
-		if [ "${_ct_repro_minor:-0}" -lt 30 ] 2>/dev/null; then
-			_ct_newest_rb="" _ct_newest_minor=-1
-			for _ct_rb_dir in /nix/store/*-reprobuild-0.2.*/bin; do
-				[ -d "$_ct_rb_dir" ] || continue
-				_ct_rb_bin="$_ct_rb_dir/repro"
-				[ -x "$_ct_rb_bin" ] || continue
-				_ct_rb_ver="${_ct_rb_dir%*/bin}"
-				_ct_rb_ver="${_ct_rb_ver##*-reprobuild-}"
-				_ct_rb_minor="${_ct_rb_ver##*.}"
-				if [ -n "$_ct_rb_minor" ] && [ "$_ct_rb_minor" -gt "$_ct_newest_minor" ] 2>/dev/null; then
-					_ct_newest_minor="$_ct_rb_minor"
-					_ct_newest_rb="$_ct_rb_bin"
-				fi
-			done
-			if [ -n "$_ct_newest_rb" ] && [ "$_ct_newest_minor" -ge 30 ] 2>/dev/null; then
-				echo "build-once: repro on PATH is 0.2.${_ct_repro_minor:-?}, too old for envelope v35 (need >=0.2.30); using nix store $_ct_newest_rb" >&2
-				repro_bin="$_ct_newest_rb"
-				ct_repro_origin="nix store reprobuild (PATH version too old for interface envelope v35)"
-			fi
-			unset _ct_newest_rb _ct_newest_minor _ct_rb_dir _ct_rb_bin _ct_rb_ver _ct_rb_minor
-		fi
-		unset _ct_repro_minor
-	fi
-
 	if [ -z "$repro_bin" ]; then
 		echo "Error: repro is required for codetracer reprobuild builds on $ct_reprobuild_host." >&2
 		if [ -n "$ct_unfit_sibling" ]; then
@@ -571,6 +538,70 @@ PY
 	fi
 	ct_repro_version="$("$repro_bin" --version 2>/dev/null | head -n 1 || true)"
 	echo "build-once: repro: $repro_bin ($ct_repro_origin): ${ct_repro_version:-version unknown}" >&2
+
+	# A `repro` TOO OLD FOR THIS BUILD IS REFUSED, NEVER REPLACED.
+	#
+	# A repro older than $ct_min_repro_version reads interface envelopes only
+	# up to v34 (reprobuild 0.2.31 was the first release to read v35), which
+	# is older than the envelope the recipe's reprobuild tree writes, so it
+	# fails deep in the recipe read. It usually comes from a cached dev-shell
+	# profile written before the pin moved (the .direnv/flake-profile-*.rc
+	# described above). It is refused here, before anything is built, and the
+	# remedy is printed.
+	#
+	# Nothing is put in its place. This check used to swap the chosen repro
+	# for whichever /nix/store/*-reprobuild-0.2.* had the highest number in
+	# its name: a store path picked by its name, which is not the pinned
+	# build and need not be the one the dev shell puts on PATH even when the
+	# versions agree. And it read only the third dot-separated field of
+	# `repro --version`'s second word, as the N of 0.2.N: a version with no
+	# number there -- a development build's, the stubs the build-once tests
+	# choose -- counted as 0.2.0, and so did 0.3.0 and 1.0.0, and each was
+	# discarded for that store path.
+	#
+	# So only a version that can be read is judged: the first line of
+	# `--version` as `<name> MAJOR.MINOR.PATCH`, optionally with a semver
+	# pre-release (`-…`) or build (`+…`) suffix (https://semver.org/),
+	# compared as three numbers. A repro that prints anything else runs as
+	# named, and the line above shows what it printed. REPROBUILD_BIN is an
+	# explicit choice and is taken as given. Windows has no Nix dev shell to
+	# supply the pinned repro, so neither the cause nor the remedy applies
+	# there, and it is not checked.
+	# scripts/test-build-once-repro-selection.sh
+	ct_min_repro_version="0.2.30"
+
+	# The version a first line of `repro --version` reports, as
+	# MAJOR.MINOR.PATCH in plain decimal, or nothing when it does not have
+	# the form described above.
+	ct_repro_reported_version() {
+		local re='^[^[:space:]]+[[:space:]]+([0-9]+)\.([0-9]+)\.([0-9]+)([-+][^[:space:]]*)?([[:space:]]|$)'
+		[[ $1 =~ $re ]] || return 0
+		echo "$((10#${BASH_REMATCH[1]})).$((10#${BASH_REMATCH[2]})).$((10#${BASH_REMATCH[3]}))"
+	}
+
+	# Succeed when MAJOR.MINOR.PATCH version $1 is older than version $2.
+	ct_version_older() {
+		local -a have want
+		local i
+		IFS=. read -r -a have <<<"$1"
+		IFS=. read -r -a want <<<"$2"
+		for i in 0 1 2; do
+			if [ "${have[i]}" -ne "${want[i]}" ]; then
+				[ "${have[i]}" -lt "${want[i]}" ]
+				return
+			fi
+		done
+		return 1
+	}
+
+	if [ "$ct_repro_origin" != REPROBUILD_BIN ] && [ "$ct_reprobuild_host" != windows ]; then
+		ct_repro_semver="$(ct_repro_reported_version "$ct_repro_version")"
+		if [ -n "$ct_repro_semver" ] && ct_version_older "$ct_repro_semver" "$ct_min_repro_version"; then
+			echo "Error: $repro_bin ($ct_repro_origin) is repro $ct_repro_semver; this build requires repro $ct_min_repro_version or newer." >&2
+			echo "Run the build in a fresh dev shell (nix develop), whose PATH carries the pinned repro (a cached profile written before the pin moved still names an older one), or set REPROBUILD_BIN to the repro you mean to run." >&2
+			exit 1
+		fi
+	fi
 
 	if [ -n "$reprobuild_root" ]; then
 		export REPROBUILD_SOURCE_ROOT="$reprobuild_root"
