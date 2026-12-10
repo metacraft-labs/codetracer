@@ -42,6 +42,22 @@ ct_wasm_dev_profile() {
 		unset CT_WASM_CFLAGS
 		return 1
 	fi
+	# THE SYSROOT MUST EXIST BEFORE CLANG IS ASKED TO USE IT. `emcc --cflags`
+	# names `--sysroot=<EM_CACHE>/sysroot` without populating it; only an
+	# `emcc` compile or link, or `embuilder`, does. A cache emptied under the
+	# compiler (Emscripten's default lives in /tmp, which a tmp cleaner or a
+	# reboot empties) made every direct-clang compile fail on
+	# `'string.h' file not found` until something happened to run emcc.
+	local sysroot
+	# shellcheck disable=SC2086 # split on purpose: one flag per line
+	sysroot="$(printf '%s\n' ${CT_WASM_CFLAGS} | sed -n 's/^--sysroot=//p' | head -1)"
+	if [ -n "${sysroot}" ] && [ ! -f "${sysroot}/include/string.h" ]; then
+		if ! embuilder build sysroot >/dev/null 2>&1 || [ ! -f "${sysroot}/include/string.h" ]; then
+			echo "wasm-dev-profile: Emscripten's sysroot ${sysroot} has no libc headers and embuilder could not build it; building through emcc" >&2
+			unset CT_WASM_CFLAGS
+			return 1
+		fi
+	fi
 	export CT_WASM_CLANG="${llvm_root}/clang"
 	export CT_WASM_CFLAGS
 	if [ -n "${obj_cache}" ]; then
