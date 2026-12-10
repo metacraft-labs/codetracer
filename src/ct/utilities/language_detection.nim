@@ -249,10 +249,11 @@ const LANGS* = {
   # only wasm toolchain `ct record` builds for (`--target wasm32-wasip1`).
   # What is NOT a guess is the ISA: `assessKind` reads the `.wasm` extension as
   # `KindWasmModule` and `targetIsaForAssessment` answers `tiWasm` from the
-  # kind, so the route to `wazero` rides on the ARTEFACT.  Before LRS-5's
+  # kind, so the route to `codetracer-wasm-recorder` rides on the ARTEFACT.  Before LRS-5's
   # second deletion round this row was `LangRustWasm` and the ISA came from
   # the member -- see `record_dispatch_test`, "a prebuilt .wasm module
-  # dispatches to wazero, and the route rides on the ARTEFACT".
+  # dispatches to codetracer-wasm-recorder, and the route rides on the
+  # ARTEFACT".
   "wasm": LangRust,
   "sol": LangSolidity,
   "masm": LangMasm,

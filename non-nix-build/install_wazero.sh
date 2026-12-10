@@ -33,5 +33,7 @@ if [ "$(git rev-parse HEAD)" != "${commit}" ]; then
 		CGO_ENABLED=0 go build cmd/wazero/wazero.go
 	fi
 
-	cp ./wazero "$BIN_DIR/"
+	# Installed under the recorder's package name, the only name `ct` looks
+	# the Wasm recorder up by; `wazero` is just the Go build output.
+	cp ./wazero "$BIN_DIR/codetracer-wasm-recorder"
 fi

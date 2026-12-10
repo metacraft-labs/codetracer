@@ -1,4 +1,4 @@
-import std / [unittest, os]
+import std / [unittest, os, options, osproc, strtabs, strutils]
 
 import paths
 
@@ -11,6 +11,17 @@ import paths
 # cannot be observed from inside a `test` block, because by then the earlier
 # tests in this file have already resolved several tools themselves.
 let toolSearchesBeforeMain = toolSearchCount()
+
+# Child mode for the "Wasm recorder discovery" suite below.  `paths` captures
+# every env-var override at module init and memoises each PATH search, so one
+# process can observe a single resolution only; the suite therefore re-runs
+# this binary once per case, each with its own environment, and reads the
+# answer from this line.  It sits after `toolSearchesBeforeMain` so that
+# sample stays a pure module-init measurement.
+const wasmRecorderProbeFlag = "--print-wasm-recorder"
+if paramCount() >= 1 and paramStr(1) == wasmRecorderProbeFlag:
+  echo "WASM_RECORDER=" & wasmRecorderExe()
+  quit(0)
 
 suite "tool paths are resolved lazily (PLAT-1)":
   ## `codetracer-specs/CLI/ct/ui-selection.md` §3.1 gates the cost of reaching
@@ -116,3 +127,65 @@ suite "external tool resolution":
     # Verify that electronExe() matches what findTool("electron") returns.
     let expected = findTool("electron")
     check electronExe() == expected
+
+when not defined(windows):
+  suite "Wasm recorder discovery":
+    ## The Wasm recorder installs as `codetracer-wasm-recorder`, the
+    ## `codetracer-<language>-recorder` name every recorder package uses, and
+    ## `ct` must find it by that name on PATH or through
+    ## `CODETRACER_WASM_VM_PATH`.  `wazero` is the recorder's internal Go build
+    ## output, not a name `ct` looks up: before this was fixed `ct` searched
+    ## PATH for `wazero` only, so an installed recorder package was invisible
+    ## to `ct record module.wasm`.
+
+    proc probe(pathDirs: seq[string], vmPathOverride = none(string)): string =
+      ## Run this test binary in child mode with exactly `pathDirs` on PATH and,
+      ## when given, `CODETRACER_WASM_VM_PATH`, and return what
+      ## `wasmRecorderExe()` resolved to in that environment.
+      let env = newStringTable(modeCaseSensitive)
+      env["PATH"] = pathDirs.join($PathSep)
+      for keep in ["HOME", "CODETRACER_HOME", "TMPDIR"]:
+        if existsEnv(keep):
+          env[keep] = getEnv(keep)
+      if vmPathOverride.isSome:
+        env["CODETRACER_WASM_VM_PATH"] = vmPathOverride.get
+      let (output, exitCode) = execCmdEx(
+        quoteShell(getAppFilename()) & " " & wasmRecorderProbeFlag, env = env)
+      checkpoint("child output: " & output)
+      check exitCode == 0
+      result = "<no answer>"
+      for line in output.splitLines:
+        if line.startsWith("WASM_RECORDER="):
+          result = line["WASM_RECORDER=".len .. ^1]
+
+    proc plantExecutable(dir, name: string): string =
+      createDir(dir)
+      result = dir / name
+      writeFile(result, "#!/bin/sh\nexit 0\n")
+      setFilePermissions(result, {fpUserRead, fpUserWrite, fpUserExec})
+
+    let sandbox = getTempDir() / "ct_paths_wasm_recorder_test"
+
+    setup:
+      removeDir(sandbox)
+      createDir(sandbox)
+
+    teardown:
+      removeDir(sandbox)
+
+    test "an installed codetracer-wasm-recorder on PATH is found":
+      # The directory holds the packaged name and nothing else -- no `wazero`.
+      let installed = plantExecutable(sandbox / "prefix" / "bin",
+                                      "codetracer-wasm-recorder")
+      check probe(@[sandbox / "prefix" / "bin"]) == installed
+
+    test "a bare wazero on PATH is not taken for the recorder":
+      discard plantExecutable(sandbox / "go-build", "wazero")
+      check probe(@[sandbox / "go-build"]) == ""
+
+    test "CODETRACER_WASM_VM_PATH overrides the PATH search":
+      let onPath = plantExecutable(sandbox / "prefix" / "bin",
+                                   "codetracer-wasm-recorder")
+      let chosen = plantExecutable(sandbox / "elsewhere", "my-wasm-recorder")
+      check onPath != chosen
+      check probe(@[sandbox / "prefix" / "bin"], some(chosen)) == chosen

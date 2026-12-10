@@ -157,11 +157,11 @@ bash "${ROOT_PATH}"/appimage-scripts/build_plugin_host.sh
 cp -L "$(which nargo)" "${APP_DIR}/bin/nargo"
 chmod +x "${APP_DIR}/bin/nargo"
 
-# Wazero
+# Wasm recorder, bundled under the name `ct` looks it up by
 nix build "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.wazero"
 
 WAZERO=$(nix eval --raw "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.wazero.out")
-cp -L "${WAZERO}"/bin/wazero "${APP_DIR}"/bin
+cp -L "${WAZERO}"/bin/codetracer-wasm-recorder "${APP_DIR}"/bin/codetracer-wasm-recorder
 
 # cargo-stylus
 nix build "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.cargo-stylus"
@@ -422,7 +422,7 @@ PATCHELF_BINARIES=(
 	"${APP_DIR}"/bin/session-manager
 	"${APP_DIR}"/bin/ct-plugin-host
 	"${APP_DIR}"/bin/nargo
-	"${APP_DIR}"/bin/wazero
+	"${APP_DIR}"/bin/codetracer-wasm-recorder
 	"${APP_DIR}"/bin/ctags
 	"${APP_DIR}"/bin/curl
 	"${APP_DIR}"/bin/cargo-stylus

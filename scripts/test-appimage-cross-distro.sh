@@ -33,7 +33,8 @@
 #        enough. Assert on the resolved libc path, via `ld.so --list` and again
 #        via LD_DEBUG on the real process.
 #     4. record a tiny Noir package and read the recording back
-#        (informational, NON-fatal): nargo / wazero / db-backend-record are
+#        (informational, NON-fatal): nargo / codetracer-wasm-recorder /
+#        db-backend-record are
 #        bundled INSIDE the AppImage, so this is the one record->replay we can
 #        run with nothing installed in the container. A failure is reported but
 #        does not fail the distro -- a known recorder bug may ship in an
@@ -244,7 +245,7 @@ cd /tmp
 
 # 4. record -> replay a tiny Noir package (INFORMATIONAL, non-fatal).
 #    Unlike Python/Ruby, whose recorders are an explicit out-of-AppImage
-#    install, Noir's whole toolchain (nargo + wazero + db-backend-record) is
+#    install, Noir's whole toolchain (nargo + codetracer-wasm-recorder + db-backend-record) is
 #    bundled inside the AppImage, so this is the record->replay we can run in a
 #    bare container. It catches a bundled recorder that was left out or
 #    mis-linked -- exactly the packaging regression --version cannot see. It is

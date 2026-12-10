@@ -352,8 +352,15 @@ lazyToolPath(rubyRecorderPath, envOverride("CODETRACER_RUBY_RECORDER_PATH")):
 lazyToolPath(noirExe, envOverride("CODETRACER_NOIR_EXE_PATH")):
   when defined(js): bundledNargoPath else: findTool("nargo")
 
-lazyToolPath(wazeroExe, envOverride("CODETRACER_WASM_VM_PATH")):
-  when not defined(js): findTool("wazero") else: codetracerPrefix / "bin" / "wazero"
+# The Wasm recorder (a wazero fork) installs as `codetracer-wasm-recorder`, the
+# `codetracer-<language>-recorder` name every recorder package uses, and that
+# is the only name looked up here.  `wazero` is the fork's internal Go build
+# output (`go build ./cmd/wazero`), not a name `ct` searches for: a dev build
+# of the sibling checkout is reached through `CODETRACER_WASM_VM_PATH`, which
+# `scripts/detect-siblings.sh` and `repro.nim` export when it is built.
+lazyToolPath(wasmRecorderExe, envOverride("CODETRACER_WASM_VM_PATH")):
+  when not defined(js): findTool("codetracer-wasm-recorder")
+  else: codetracerPrefix / "bin" / "codetracer-wasm-recorder"
 
 # Blockchain/VM recorder binaries — looked up from env vars with fallback to PATH
 lazyToolPath(cairoRecorderExe, envOverride("CODETRACER_CAIRO_RECORDER_PATH")):

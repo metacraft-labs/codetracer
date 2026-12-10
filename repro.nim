@@ -909,8 +909,14 @@ package codeTracer:
       prependPath "PATH", shellRecorders / "zsh-recorder"
       prependPath "PATH", shellRecorders / "bash-recorder"
 
+    # The sibling's `just build` leaves its Go build output, `wazero`, at the
+    # repository root.  `ct` looks the Wasm recorder up only by its installed
+    # name, `codetracer-wasm-recorder`, so the dev build is handed to it
+    # through `CODETRACER_WASM_VM_PATH`; the directory stays on PATH for the
+    # test harnesses that drive `wazero` directly.
     let wasmRecorder = siblingPath(workspaceRoot, "codetracer-wasm-recorder")
     if fileExists(wasmRecorder / "wazero"):
+      setEnv "CODETRACER_WASM_VM_PATH", wasmRecorder / "wazero"
       prependPath "PATH", wasmRecorder
 
     let traceFormat = siblingPath(workspaceRoot, "codetracer-trace-format") /

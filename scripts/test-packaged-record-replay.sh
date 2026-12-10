@@ -5,14 +5,14 @@
 # Why this matters
 #   The AppImage / DMG lib-checks only ran `ct --version`, which loads the
 #   binary but never records or replays anything. A whole class of packaging
-#   regressions -- a bundled recorder (nargo / wazero / db-backend-record)
+#   regressions -- a bundled recorder (nargo / codetracer-wasm-recorder / db-backend-record)
 #   that was left out, mis-RPATH'd, or can't find its siblings -- passes
 #   `--version` and only shows up the first time someone actually records.
 #   This script closes that gap by recording a tiny program with the SHIPPED
 #   bytes and reading the recording back.
 #
 #   Noir is the language used on purpose: its whole toolchain (`nargo` +
-#   `wazero` + `db-backend-record`) is bundled INSIDE the artifact (see
+#   `codetracer-wasm-recorder` + `db-backend-record`) is bundled INSIDE the artifact (see
 #   appimage-scripts/build_appimage.sh), so this runs with nothing installed
 #   in the host/container -- unlike Python/Ruby, whose recorders are an
 #   explicit out-of-artifact install (install-on-distributions.sh).
