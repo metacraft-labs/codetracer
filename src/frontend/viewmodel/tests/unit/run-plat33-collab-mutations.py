@@ -193,7 +193,8 @@ def suite_binary(rel: str) -> str:
 COUNT_NAMES = ["ExpectedAssertions", "ExpectedCases", "CHECKS:",
                "ScheduleClassCount", "PublishedMergeFamilyCount",
                "ForbiddenInOracleCount", "ScannedCollabModuleCount",
-               "DivergenceTrials", "FuzzSchedulesPerPeerCount"]
+               "DivergenceTrials", "FuzzSchedulesPerPeerCount",
+               "FuzzSchedulesPerClass"]
 
 # The killer for each arm is the NAME OF THE CASE that must die. A case name
 # that does not exist in the suites is itself a harness failure — an arm
@@ -426,6 +427,29 @@ ARMS = [
         "`names(I) - names(T) == {}` are both true of two empty sets. This "
         "arm empties the published side and the cardinality is the only "
         "thing that can say so.",
+    ),
+    Arm(
+        "U4", LAWS,
+        "        let schedule = genSchedule(r, cls, peers, rounds = 3)\n",
+        "        let schedule = genSchedule(\n"
+        "          r, (if i <= ord(high(ScheduleClass)): cls else: scInOrder),\n"
+        "          peers, rounds = 3)\n",
+        "FUZZ-9 with ",
+        "**THE FUZZ POPULATION SMEARED ACROSS ITS CLASSES.** The first draw of "
+        "each class asks the generator for that class and every later draw "
+        "asks for an in-order schedule, so every class stays non-empty while "
+        "one of them holds all but four of the schedules. `FUZZ-9` asserted "
+        "each class's realised count `> 0`, which this population satisfies, "
+        "and the arm SURVIVED: only the law cells compared realised against "
+        "drawn as an equality, so the fuzz population's histogram promised "
+        "less than the equal share per class it is drawn to have. The repair "
+        "is the equality in `FUZZ-9` itself, at every peer count — realised "
+        "against drawn, and realised against the equal share of the draw — "
+        "and the arm is aimed at it now.\n\n"
+        "It changes the class handed to the GENERATOR, not the draw, so the "
+        "drawn histogram stays the equal split and only the realised one "
+        "moves: the shape a generator that ignores the class it was asked "
+        "for produces, which is the defect the equality exists to see.",
     ),
 
     # -------------------------------------------------------------------

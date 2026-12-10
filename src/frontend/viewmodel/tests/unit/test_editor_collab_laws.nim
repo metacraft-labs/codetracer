@@ -81,7 +81,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 1105
+const ExpectedAssertions = 1120
   ## Asserted against the runtime tally after the last test (`whenEveryTestRan`). Written LAST, from a
   ## run, and moved deliberately in the same commit as the checks that move it.
   ## §10.1's *"a static one cannot see a case that returned early"* is why
@@ -900,10 +900,19 @@ suite "PLAT-33 — FUZZ-9: peers converge under every generated schedule":
     ## The verification gate's number. A fuzzer that generates one schedule
     ## converges trivially, so the count is asserted rather than described.
 
+  const FuzzSchedulesPerClass = FuzzSchedulesPerPeerCount div ScheduleClassCount
+    ## Each class's share of one peer count's schedules. The round-robin draw
+    ## below gives every class exactly this many, and the realised histogram
+    ## is held to it as an EQUALITY. Derived rather than written, so it moves
+    ## with the two numbers it divides. A count the classes do not divide
+    ## evenly draws one more for some classes than this, and fails by name:
+    ## an unequal split is not the population `FUZZ-9` claims to run.
+
   for peers in PeerCounts:
     test "FUZZ-9 with " & $peers & " peers over " &
          $FuzzSchedulesPerPeerCount & " schedules":
       var r = initRng(Seed xor uint32(0xf022 + peers))
+      var drawn: array[ScheduleClass, int]
       var realised: array[ScheduleClass, int]
       var produced = 0
       var diverged = 0
@@ -912,6 +921,7 @@ suite "PLAT-33 — FUZZ-9: peers converge under every generated schedule":
       var unquiesced = 0
       for i in 0 ..< FuzzSchedulesPerPeerCount:
         let cls = ScheduleClass(i mod ScheduleClassCount)
+        drawn[cls] += 1
         let schedule = genSchedule(r, cls, peers, rounds = 3)
         inc produced
         realised[classifySchedule(schedule)] += 1
@@ -930,15 +940,32 @@ suite "PLAT-33 — FUZZ-9: peers converge under every generated schedule":
       echo "FUZZ-9 peers=", peers, " schedules=", produced,
            " diverged=", diverged, " raised=", raised,
            " duplicates=", duplicates, " unquiesced=", unquiesced,
-           " classes=", realised
+           " drawn=", drawn, " classes=", realised
       counted produced == FuzzSchedulesPerPeerCount
       counted diverged == 0
       counted raised == 0
       counted unquiesced == 0
-      # Each class realised its share — an in-order-only fuzzer satisfies
-      # "1,000 schedules" and measures nothing.
+      # EVERY CLASS REALISED EXACTLY ITS SHARE, AS AN EQUALITY. This read
+      # `realised[cls] > 0`, which an in-order-only fuzzer fails and a SMEARED
+      # one passes: every schedule but four in-order and one of each other
+      # class is non-empty everywhere, and arm `U4` of
+      # `run-plat33-collab-mutations.py` showed `FUZZ-9` green on exactly that
+      # population. A broken generator produces a plausible histogram of that
+      # shape, and only per-class EQUALITY against the number drawn can see it
+      # — the rule "§34 — EVERY DRAW REALISED THE CLASS IT WAS DRAWN FOR, AS AN
+      # EQUALITY" keeps over the law cells, kept here over the far larger fuzz
+      # population as well. Two equalities, because they fail for different
+      # reasons:
+      #
+      #   * realised == drawn: the generator built the class it was asked for,
+      #     as `classifySchedule` reads the steps back;
+      #   * realised == the share: the draw itself is the equal split, so a
+      #     loop that stops drawing round-robin is red too.
       for cls in ScheduleClass:
-        counted realised[cls] > 0
+        checkpoint($cls & ": drawn " & $drawn[cls] & ", realised " &
+                   $realised[cls] & ", share " & $FuzzSchedulesPerClass)
+        counted realised[cls] == drawn[cls]
+        counted realised[cls] == FuzzSchedulesPerClass
       counted duplicates > 0
 
 # ===========================================================================
