@@ -47,14 +47,16 @@
 ## it FOUND; nothing here labels its own output. A generator agreeing with
 ## itself is invisible to a histogram, in principle.
 
-import std/strutils
+import std/[algorithm, strutils]
 
 import isonim_tui/widgets/textarea as tui
 
+import ../../editor/change_set
 import ../../editor/wrap
 import ../corpus/unicode_corpus
+import ./shrinking
 
-export wrap, unicode_corpus
+export wrap, unicode_corpus, shrinking
 
 type
   WrapClass* = enum
@@ -73,6 +75,25 @@ type
     docIndex*: int
     column*: int
     isWitness*: bool   ## true for the per-document fifth column
+
+  WrapCase* = object
+    ## **ONE CASE OF A COORDINATE LAW, CARRIED WHOLE** — the input §4.5's
+    ## shrinker reduces, and everything a law needs to re-run it with no PRNG
+    ## and no corpus index.
+    ##
+    ## A `WrapCell` names its document by its place in the corpus, and a
+    ## reduced document is in no corpus, so a case carries the TEXT.
+    docId*: string
+      ## The corpus document the text was cut from. Reported, never reduced.
+    text*: string
+    settings*: WrapSettings
+      ## The wrap column, tab size and width policy the law ran at. FIXED
+      ## while shrinking: the same text at another column is another cell's
+      ## case, not a smaller one of this cell's.
+    steps*: seq[seq[Edit]]
+      ## `LAW-C6`'s stream: each step's edits, positioned in the document
+      ## the steps before it produced, so a case replays the cache's history
+      ## rather than one splice out of context. Empty for every other law.
 
 const
   WrapMatrix* = [20, 40, 80, 120]
@@ -145,13 +166,19 @@ iterator cells*(): WrapCell =
                      isWitness: k >= WrapMatrixCount)
       inc k
 
+proc caseOf*(cell: WrapCell; tabSize = 4; ambiguous = awNarrow): WrapCase =
+  ## The case one cell names: its document's text at its settings. `cellCache`
+  ## is built from this, so the case a failing cell shrinks is the one it ran.
+  WrapCase(docId: cell.docId, text: CorpusDocs[cell.docIndex].text,
+           settings: wrapSettings(cell.column, tabSize, ambiguous))
+
 proc cellCache*(cell: WrapCell; tabSize = 4;
                 ambiguous = awNarrow): WrapCache =
   ## The cache one cell names. Built fresh rather than carried on the cell, so
   ## a caller that wants a different tab size or width policy gets one rather
   ## than a cached answer at the wrong settings.
-  initWrapCache(CorpusDocs[cell.docIndex].text,
-                wrapSettings(cell.column, tabSize, ambiguous))
+  let x = caseOf(cell, tabSize, ambiguous)
+  initWrapCache(x.text, x.settings)
 
 proc corpusClassOf*(id: string): int =
   ## The corpus class (1 … 9) of a document, read off its id — the same
@@ -177,6 +204,302 @@ proc referenceRows*(doc: string; settings: WrapSettings): seq[wrap.DisplayRow] =
   let c = initWrapCache(doc, settings)
   result = @[]
   for i in 0 ..< c.rowCount: result.add c.rowAt(i)
+
+# ---------------------------------------------------------------------------
+# Shrinking — §4.5
+# ---------------------------------------------------------------------------
+#
+# A coordinate law that fails on a 60 KB corpus document reports a case too
+# big to debug from. These reductions turn a failing `WrapCase` into the few
+# lines and clusters that still fail, and never into a document the
+# population could not hold: a cut takes whole lines or whole grapheme
+# clusters — never half of one, never half of a CRLF — and the edits of a
+# `LAW-C6` stream stay cluster-aligned change sets over the document they
+# apply to. The loop that drives them is `shrinking.greedyShrink`.
+
+type
+  ByteCut = tuple[a, b: int]
+    ## Bytes `[a, b)` of a case's text, to be taken out.
+
+  UnitRun = tuple[i, j: int]
+    ## Units `[i, j)` — lines, or clusters — to be taken out together.
+
+const
+  ShrinkRunsPerSize = 32
+    ## The most runs of one size a step offers. Taking out halves, then
+    ## quarters and so on reaches a small case in a few steps, but
+    ## `greedyShrink` builds a step's whole candidate list before trying the
+    ## first, and at single lines a 60 KB document would copy itself hundreds
+    ## of times per step. The sizes refine as the case shrinks: under this many
+    ## lines or clusters every single one is offered, so the end point is
+    ## minimal against taking out any one of them.
+
+  DescribedTextBytes = 160
+    ## How much of a case's text `describe` prints: a shrunk case whole, an
+    ## original its head.
+
+proc editsOf*(cs: ChangeSet): seq[Edit] =
+  ## The edits a change set makes, one per changed section — what a `LAW-C6`
+  ## cell records of the stream it drew. For the separated edits
+  ## `change_generator.genSimple` draws, `changeSet(len, editsOf(cs))` is the
+  ## same mapping again.
+  result = @[]
+  for r in cs.changedRangeSeq(individual = true):
+    result.add Edit(fromPos: r.fromA, toPos: r.toA, insert: r.inserted)
+
+func caseSize*(x: WrapCase): (int, int, int, int) =
+  ## The measure every reduction strictly lowers, compared lexicographically:
+  ## the steps, then the edits, then the bytes they delete and insert, then the
+  ## text. Natural numbers under that order cannot fall forever, which is why
+  ## the shrink loop ends by itself.
+  var edits = 0
+  var editBytes = 0
+  for step in x.steps:
+    edits += step.len
+    for e in step: editBytes += e.toPos - e.fromPos + e.insert.len
+  (x.steps.len, edits, editBytes, x.text.len)
+
+proc lineSpans(text: string): seq[ByteCut] =
+  ## `[start, stop)` of every logical line with its `'\n'` left out: the lines
+  ## `wrap.documentLines` splits, by offset.
+  result = @[]
+  var start = 0
+  for i, ch in text:
+    if ch == '\n':
+      result.add (start, i)
+      start = i + 1
+  result.add (start, text.len)
+
+proc contentClusters*(text: string): seq[ByteCut] =
+  ## Every cluster a reduction may take out on its own: each line segmented as
+  ## the projection segments it (`wrap.lineMetrics`), less the cluster that
+  ## ends a line in the CR of a CRLF. That CR is half of the line's terminator,
+  ## so it goes with its line or not at all. Exported because the shrinker's
+  ## planted test counts clusters by the same definition the shrinker removes
+  ## them by.
+  result = @[]
+  let spans = lineSpans(text)
+  for k, s in spans:
+    let crlf = k < spans.high and s.b > s.a and text[s.b - 1] == '\r'
+    for c in graphemeClusters(text[s.a ..< s.b]):
+      if crlf and s.a + c.stop == s.b: continue
+      result.add (s.a + c.start, s.a + c.stop)
+
+iterator runsToRemove(n: int): UnitRun =
+  ## Runs of `n` units to take out, the largest first: all of them, then
+  ## halves, quarters and so on down to single units — each size only while it
+  ## needs at most `ShrinkRunsPerSize` runs.
+  var size = n
+  while size >= 1 and (n + size - 1) div size <= ShrinkRunsPerSize:
+    var i = 0
+    while i < n:
+      yield (i, min(n, i + size))
+      i += size
+    if size == 1: break
+    size = (size + 1) div 2
+
+func lineRunCut(text: string; spans: seq[ByteCut]; run: UnitRun): ByteCut =
+  ## The bytes that take lines `[run.i, run.j)` out whole. Each line goes with
+  ## the LF that ends it; a run that reaches the last line goes with the
+  ## terminator BEFORE it instead, CR and all, so no CRLF is split.
+  if run.j < spans.len:
+    (spans[run.i].a, spans[run.j].a)
+  elif run.i > 0:
+    var a = spans[run.i].a - 1
+    if a - 1 >= spans[run.i - 1].a and text[a - 1] == '\r': dec a
+    (a, text.len)
+  else:
+    (0, text.len)
+
+func shifted(p: int; cuts: openArray[ByteCut]): int =
+  ## Where offset `p` lands once `cuts` are taken out of the text before it.
+  result = p
+  for c in cuts:
+    if c.a < p: result -= min(c.b, p) - c.a
+
+proc addCut(into: var seq[WrapCase]; x: WrapCase; cuts: openArray[ByteCut]) =
+  ## `x` with `cuts` (ascending, disjoint) taken out of its text, added to
+  ## `into` when that removes anything.
+  ##
+  ## A case with ONE step has its edits moved onto the text that is left. A
+  ## cut that would take a byte one of them deletes is not made: narrowing an
+  ## edit is a reduction of its own, and this would change what the edit does
+  ## rather than where. A case with more steps is never cut, because its later
+  ## steps sit in documents the earlier ones produced; folding its first step
+  ## into the text is how it gets down to one.
+  if x.steps.len > 1: return
+  var removed = 0
+  for c in cuts: removed += c.b - c.a
+  if removed <= 0: return
+  var y = WrapCase(docId: x.docId, text: "", settings: x.settings)
+  var at = 0
+  for c in cuts:
+    y.text.add x.text[at ..< c.a]
+    at = c.b
+  y.text.add x.text[at ..< x.text.len]
+  if x.steps.len == 1:
+    var moved: seq[Edit] = @[]
+    for e in x.steps[0]:
+      for c in cuts:
+        if e.fromPos < e.toPos and c.a < e.toPos and e.fromPos < c.b: return
+      moved.add Edit(fromPos: shifted(e.fromPos, cuts),
+                     toPos: shifted(e.toPos, cuts), insert: e.insert)
+    y.steps = @[moved]
+  into.add y
+
+proc clusterPrefix(s: string; clusters: int): string =
+  ## The first `clusters` whole clusters of `s`: an inserted string is
+  ## shortened by clusters, never by bytes, or the shrunk case would be about
+  ## a half cluster the shrinker made.
+  var stop = 0
+  var k = 0
+  for c in graphemeClusters(s):
+    if k == clusters: break
+    stop = c.stop
+    inc k
+  s[0 ..< stop]
+
+proc replayed(x: WrapCase; steps: int): string =
+  ## The text after the case's first `steps` steps. Raises `ChangeSetError`
+  ## when a step does not fit the document before it.
+  result = x.text
+  for k in 0 ..< steps:
+    let cs = changeSet(result.len, x.steps[k])
+    result = cs.apply(result)
+
+proc withLastStep(x: WrapCase; edits: seq[Edit]): WrapCase =
+  result = x
+  result.steps[^1] = edits
+
+proc shrinkCandidates*(x: WrapCase): seq[WrapCase] =
+  ## Smaller cases to try, roughly the largest reduction first. Each is
+  ## strictly smaller by `caseSize`, and none changes the name or the
+  ## settings.
+  ##
+  ## 1. The stream: fold the first step into the text, or drop the last step.
+  ## 2. The last step's edits: drop one; narrow a deletion to its first or its
+  ##    last cluster, or to nothing when the edit also inserts; shorten an
+  ##    insertion to half its clusters, or to one fewer.
+  ## 3. The text, for a case with at most one step: runs of whole lines, then
+  ##    runs of whole clusters (`contentClusters`), sized by `runsToRemove`.
+  result = @[]
+  if x.steps.len >= 2:
+    try:
+      var y = x
+      y.text = replayed(x, 1)
+      y.steps = x.steps[1 .. ^1]
+      result.add y
+    except ChangeSetError:
+      discard
+  if x.steps.len >= 1:
+    var y = x
+    y.steps.setLen(x.steps.len - 1)
+    result.add y
+    var before = ""
+    var fits = true
+    try:
+      before = replayed(x, x.steps.high)
+    except ChangeSetError:
+      fits = false
+    if fits:
+      let edits = x.steps[^1]
+      let bs = clusterBoundariesOf(before)
+      for i in 0 ..< edits.len:
+        var es = edits
+        es.delete(i)
+        result.add withLastStep(x, es)
+      for i in 0 ..< edits.len:
+        let e = edits[i]
+        if e.toPos <= e.fromPos: continue
+        var inner: seq[int] = @[]
+        for b in bs:
+          if b > e.fromPos and b < e.toPos: inner.add b
+        var narrowed: seq[(int, int)] = @[]
+        if inner.len > 0:
+          narrowed.add (e.fromPos, inner[0])
+          narrowed.add (inner[^1], e.toPos)
+        if e.insert.len > 0:
+          narrowed.add (e.fromPos, e.fromPos)
+        for (f, t) in narrowed:
+          var es = edits
+          es[i].fromPos = f
+          es[i].toPos = t
+          result.add withLastStep(x, es)
+      for i in 0 ..< edits.len:
+        let n = graphemeClusterCount(edits[i].insert)
+        var targets: seq[int] = @[]
+        for t in [n div 2, n - 1]:
+          if t >= 0 and t < n and t notin targets: targets.add t
+        for t in targets:
+          var es = edits
+          es[i].insert = clusterPrefix(edits[i].insert, t)
+          result.add withLastStep(x, es)
+  if x.steps.len <= 1:
+    let spans = lineSpans(x.text)
+    for run in runsToRemove(spans.len):
+      result.addCut(x, [lineRunCut(x.text, spans, run)])
+    let units = contentClusters(x.text)
+    for run in runsToRemove(units.len):
+      var cuts: seq[ByteCut] = @[]
+      for k in run.i ..< run.j:
+        if cuts.len > 0 and cuts[^1].b == units[k].a: cuts[^1].b = units[k].b
+        else: cuts.add units[k]
+      result.addCut(x, cuts)
+
+proc isValidCase*(x: WrapCase): bool =
+  ## Whether a candidate is still a case the population could hold: every
+  ## step a change set over the document before it, every edit boundary a
+  ## grapheme-cluster boundary of that document — the alignment the stream's
+  ## generator draws to. A cut can merge the two clusters either side of an
+  ## edit's boundary; such a candidate is refused rather than run.
+  ##
+  ## Exported because the shrinker's own test asserts local minimality by
+  ## exhausting `shrinkCandidates` itself rather than trusting the loop.
+  var doc = x.text
+  for edits in x.steps:
+    let bs = clusterBoundariesOf(doc)
+    for e in edits:
+      if bs.binarySearch(e.fromPos) < 0 or bs.binarySearch(e.toPos) < 0:
+        return false
+    try:
+      let cs = changeSet(doc.len, edits)
+      doc = cs.apply(doc)
+    except ChangeSetError:
+      return false
+  true
+
+proc shrink*(x: WrapCase; fails: proc (d: WrapCase): bool): WrapCase =
+  ## A locally minimal failing case: `greedyShrink` over `shrinkCandidates`,
+  ## with `isValidCase` refusing what a reduction can break. Reached through
+  ## `shrinkFailure`, which is what the suite's cells call.
+  greedyShrink(x, shrinkCandidates, isValidCase, fails)
+
+proc describe*(x: WrapCase): string =
+  ## The case, printed: where its text came from, how big it is, the settings
+  ## it ran at, the text as an escaped Nim string literal (whole when it is
+  ## short enough to paste into a reproduction), and the stream if it has one.
+  let lines = x.text.count('\n') + 1
+  result = x.docId & " [" & $x.text.len & " B, " & $lines &
+           (if lines == 1: " line]" else: " lines]") &
+           " w=" & $x.settings.wrapColumn &
+           " tab=" & $x.settings.policy.tabSize &
+           " " & $x.settings.policy.ambiguous
+  if x.settings.breakAtWords: result.add " breakAtWords"
+  if x.settings.wrapIndent != wiNone:
+    result.add " wrapIndent=" & $x.settings.wrapIndent
+  if x.text.len <= DescribedTextBytes:
+    result.add " text=" & x.text.escape()
+  else:
+    result.add " text=" & x.text[0 ..< DescribedTextBytes].escape() &
+               "... (" & $(x.text.len - DescribedTextBytes) & " more bytes)"
+  if x.steps.len > 0:
+    result.add " steps=" & $x.steps.len & ":"
+    for step in x.steps:
+      result.add " ["
+      for i, e in step:
+        if i > 0: result.add ", "
+        result.add $e.fromPos & ".." & $e.toPos & " +" & e.insert.escape()
+      result.add "]"
 
 # ---------------------------------------------------------------------------
 # The TUI's own wrap, reached through ITS types — `DIFF-2`'s second producer

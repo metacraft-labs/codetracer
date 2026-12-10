@@ -108,7 +108,11 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 3194
+const ExpectedAssertions = 3285
+  ## +91 on 2026-12-10: the shrinker's own suite (§4.5) — a planted minimum
+  ## over text and over a `LAW-C6` stream, a law nothing satisfies, and a
+  ## planted failure through `judge`. No cell's count moved: a cell shrinks
+  ## only after it has failed.
   ## +270 on 2026-12-06: each of the 90 bijection cells also gives its own
   ## verdict on `LAW-C1`, `LAW-C2` and `LAW-C3` (three checks a cell), so a
   ## cell run alone, as `ct test` runs every case, fails on a violation it
@@ -203,6 +207,52 @@ proc note(law: LawId; ok: bool; what: string) =
     inc lawFailureCount[law]
     if lawFailures[law].len < 4: lawFailures[law].add what
 
+type LawNote = proc (law: LawId; ok: bool; what: string)
+  ## Where a sweep reports each law it checked. The cells pass `note`, the
+  ## run's tally; a law re-run on one case passes a sink of its own, because a
+  ## shrink candidate's findings are not the population's.
+
+# ---------------------------------------------------------------------------
+# §4.5 — a failing cell prints its case, and the case shrunk
+#
+# Every law below is also stated over ONE `WrapCase` (a `CaseLaw`), by the
+# same code its cell runs. A cell that fails hands its case and that law to
+# `judge`, the one runner every cell shares: it shrinks the case for as long
+# as the law still fails on it and returns both forms for the cell to
+# `checkpoint`. A green run never calls it, so it draws and counts exactly
+# what it did before, and the shrinker's own suite drives the same runner
+# with a planted law whose minimum is known.
+# ---------------------------------------------------------------------------
+
+type
+  CaseLaw = proc (x: WrapCase): seq[string]
+    ## A law over one case: what it finds wrong there, in order, or nothing
+    ## when it holds. It must be deterministic and draw nothing — the
+    ## shrinker calls it once per candidate.
+
+  Judged = object
+    violations: seq[string]     ## the law's findings on the case as given
+    shrunk: Shrunk[WrapCase]    ## the case and its reduction, when it failed
+    text: string                ## what a failing cell checkpoints
+
+proc judge(x: WrapCase; law: CaseLaw; name: string): Judged =
+  ## Re-run `law` on `x` and, when it fails, shrink `x` while it still does.
+  ##
+  ## A law that holds on the case its cell reported failing is a finding in
+  ## itself — the cell and its restatement disagree, or the failure needs
+  ## state the case does not carry — so it is said rather than swallowed.
+  result.violations = law(x)
+  if result.violations.len == 0:
+    result.text = name & " holds when its case is re-run alone, so there " &
+                  "is nothing to shrink: " & describe(x)
+    return
+  result.shrunk = shrinkFailure(x, proc (y: WrapCase): bool = law(y).len > 0)
+  result.text = name & ", the failing case and the smallest that still " &
+                "fails (§4.5):\n" & report(result.shrunk)
+  let left = law(result.shrunk.shrunk)
+  if left.len > 0:
+    result.text.add "\n  which fails as: " & left[0]
+
 # ---------------------------------------------------------------------------
 # Helpers that are NOT the implementation
 # ---------------------------------------------------------------------------
@@ -238,8 +288,11 @@ proc canonicalTable(m: LineMetrics): seq[int] =
     result[i] = if m.clusters[i].cells > 0: m.clusters[i].startByte
                 else: result[i + 1]
 
-proc sweepCell(c: WrapCache; docId: string; column: int): CellOutcome =
-  ## One cell of the population, both directions.
+proc sweepCell(c: WrapCache; docId: string; column: int;
+               note: LawNote): CellOutcome =
+  ## One cell of the population, both directions. Every law it checks is
+  ## reported to `note`: the run's tally for a cell, a case's own sink when a
+  ## failing cell's case is re-run by the shrinker.
   var o = CellOutcome()
 
   # -- FORWARD: LAW-C1, at EVERY byte position of every line -----------------
@@ -359,6 +412,76 @@ proc describeRows(a, b: seq[wrap.DisplayRow]): string =
   for i in 0 ..< a.len:
     if a[i] != b[i]: return "row " & $i & ": " & $a[i] & " vs " & $b[i]
   "identical"
+
+proc firstDifference(a, b: string): int =
+  ## The first byte at which `a` and `b` differ; the shorter length when one
+  ## is a prefix of the other.
+  result = 0
+  while result < min(a.len, b.len) and a[result] == b[result]: inc result
+
+proc raisedAs(e: ref Exception): string =
+  "raised " & $e.name & ": " & e.msg
+
+# ---------------------------------------------------------------------------
+# The bijection cell's laws, each over one case — the cell's own sweep
+# ---------------------------------------------------------------------------
+
+proc sweepCase(x: WrapCase):
+    tuple[o: CellOutcome; found: array[LawId, seq[string]]] =
+  ## `sweepCell` over one case, with what it finds kept here: the first few
+  ## failures of each law, and none of them in the run's tally.
+  var found: array[LawId, seq[string]]
+  let o = sweepCell(initWrapCache(x.text, x.settings), x.docId,
+                    x.settings.wrapColumn,
+                    proc (law: LawId; ok: bool; what: string) =
+                      if not ok and found[law].len < 4: found[law].add what)
+  (o, found)
+
+proc sweptLaw(law: LawId): CaseLaw =
+  ## `LAW-C1`, `LAW-C2` or `LAW-C3` over one case. A sweep that raises fails
+  ## the law as well: the cell would have failed on the same raise.
+  result = proc (x: WrapCase): seq[string] =
+    try:
+      sweepCase(x).found[law]
+    except CatchableError as e:
+      @[LawName[law] & ": the sweep " & raisedAs(e)]
+
+proc cardinalityViolations(o: CellOutcome): seq[string] =
+  ## The bijection's cardinalities, the three equalities a cell asserts.
+  result = @[]
+  if o.reverseBoundaries != o.canonicalLogical:
+    result.add $o.reverseBoundaries & " display positions are cluster " &
+               "boundaries, and the cluster table derives " &
+               $o.canonicalLogical
+  if o.reverseBoundaries + o.reverseInterior != o.reversePositions:
+    result.add $o.reverseBoundaries & " boundaries and " &
+               $o.reverseInterior & " interior cells of " &
+               $o.reversePositions & " display positions"
+  if o.reverseInterior != o.interiorDerived:
+    result.add $o.reverseInterior & " interior cells counted, " &
+               $o.interiorDerived & " derived from the cluster table"
+
+proc cardinalityLaw(x: WrapCase): seq[string] =
+  try:
+    cardinalityViolations(sweepCase(x).o)
+  except CatchableError as e:
+    @["the sweep " & raisedAs(e)]
+
+proc partitionLaw(x: WrapCase): seq[string] =
+  ## `LAW-C4` over one case: the rows put back together are the document,
+  ## and a document has at least one row per line.
+  result = @[]
+  try:
+    let c = initWrapCache(x.text, x.settings)
+    let rebuilt = partitionText(c, x.text)
+    if rebuilt != x.text:
+      result.add "the rows rebuild " & $rebuilt.len & " of " & $x.text.len &
+                 " bytes, parting company at byte " &
+                 $firstDifference(rebuilt, x.text)
+    if c.rowCount < c.lineCount:
+      result.add $c.rowCount & " rows for " & $c.lineCount & " lines"
+  except CatchableError as e:
+    result.add "the projection " & raisedAs(e)
 
 # ---------------------------------------------------------------------------
 # The population, materialised once. Every sweep below indexes into it.
@@ -493,15 +616,17 @@ suite "PLAT-27 — the bijection, over the declared cross product":
     test "bijection: " & cell.docId & " x w=" & $cell.column:
       let c = cell.cellCache()
       let failedBefore = lawFailureCount
-      let o = sweepCell(c, cell.docId, cell.column)
+      let o = sweepCell(c, cell.docId, cell.column, note)
       # THIS CELL'S OWN VERDICT ON THE LAWS ITS SWEEP CHECKED. The sweep
       # records each law's failures for the whole-run law checks below, which
       # also hold the population's totals and so run only after every cell;
       # `ct test` runs each cell alone, so the cell must fail on a violation
-      # it found itself. The failing positions are named here.
+      # it found itself. The failing positions are named here, and the cell's
+      # case is shrunk against the law that failed (§4.5).
       for law in [lawC1, lawC2, lawC3]:
         if lawFailureCount[law] != failedBefore[law]:
           for f in lawFailures[law]: checkpoint(LawName[law] & ": " & f)
+          checkpoint(judge(caseOf(cell), sweptLaw(law), LawName[law]).text)
         counted lawFailureCount[law] == failedBefore[law]
       inc cellsSwept
       totalForward += o.forwardPositions
@@ -525,20 +650,22 @@ suite "PLAT-27 — the bijection, over the declared cross product":
       # column is a boundary" is excluded by arithmetic rather than by hope.
       counted o.reverseBoundaries + o.reverseInterior == o.reversePositions
       counted o.reverseInterior == o.interiorDerived
+      if cardinalityViolations(o).len > 0:
+        checkpoint(judge(caseOf(cell), cardinalityLaw,
+                         "the bijection's cardinality").text)
       # `LAW-C4`: the rows PARTITION the document.
       let doc = CorpusDocs[cell.docIndex].text
       let rebuilt = partitionText(c, doc)
       note(lawC4, rebuilt == doc,
            cell.docId & " w=" & $cell.column & ": partition differs at byte " &
-           $(block:
-               var i = 0
-               while i < min(rebuilt.len, doc.len) and rebuilt[i] == doc[i]: inc i
-               i))
+           $firstDifference(rebuilt, doc))
       counted rebuilt.len == doc.len
       counted rebuilt == doc
       # A document of N lines has at least N rows, and exactly N when nothing
       # wrapped — the partition holding at its degenerate end.
       counted c.rowCount >= c.lineCount
+      if rebuilt != doc or c.rowCount < c.lineCount:
+        checkpoint(judge(caseOf(cell), partitionLaw, LawName[lawC4]).text)
 
   whenEveryTestRan "LAW-C1":
     # logical→display→logical, at EVERY byte position of every line of every
@@ -607,6 +734,64 @@ suite "PLAT-27 — the bijection, over the declared cross product":
 # `LAW-C5` — THE WIDTH POLICY IS TWO-SIDED
 # ===========================================================================
 
+type WidthOutcome = object
+  ## What one document measures under a width policy and under the other.
+  column: int       ## the wrap column the rows were compared at
+  total: int        ## the document's width under the policy
+  totalOther: int   ## and under the other policy
+  rowsMoved: bool   ## whether the rows at `column` moved with the policy
+
+proc widthUnderPolicy(text: string; policy: AmbiguousWidth;
+                      column = 0): WidthOutcome =
+  ## The measurements `LAW-C5` compares. `TabsAsClusters` because the
+  ## manifest's widths are a sum of `clusterDisplayWidth` over clusters with
+  ## no tab expansion — the oracle and the measurement have to mean the same
+  ## thing by "width".
+  ##
+  ## `column = 0` derives the wrap column from the document, as the cell
+  ## always has; a case passes the column its cell derived, so shrinking the
+  ## text does not move it.
+  let other = if policy == awNarrow: awWide else: awNarrow
+  let c = initWrapCache(text, wrapSettings(0, TabsAsClusters, policy))
+  let c2 = initWrapCache(text, wrapSettings(0, TabsAsClusters, other))
+  for line in 0 ..< c.lineCount: result.total += c.metricsOf(line).width
+  for line in 0 ..< c2.lineCount: result.totalOther += c2.metricsOf(line).width
+  result.column = if column > 0: column
+                  else: max(2, c.widestLine div WitnessDivisor)
+  let ra = rowsOf(initWrapCache(text, wrapSettings(result.column,
+                                                   TabsAsClusters, policy)))
+  let rb = rowsOf(initWrapCache(text, wrapSettings(result.column,
+                                                   TabsAsClusters, other)))
+  result.rowsMoved = ra != rb
+
+proc widthViolations(o: WidthOutcome; expected: int; differ: bool): seq[string] =
+  ## `LAW-C5`'s three clauses against an oracle: the width under the policy
+  ## is `expected`, and the width and the rows both move with the policy
+  ## exactly when the oracle says the two widths `differ`.
+  result = @[]
+  if o.total != expected:
+    result.add "width " & $o.total & ", the oracle says " & $expected
+  if (o.total != o.totalOther) != differ:
+    result.add "widths " & $o.total & "/" & $o.totalOther &
+               " but the oracle says differ=" & $differ
+  if o.rowsMoved != differ:
+    result.add "the rows at w=" & $o.column & " moved=" & $o.rowsMoved &
+               " but the oracle says differ=" & $differ
+
+proc widthPolicyLaw(x: WrapCase): seq[string] =
+  ## `LAW-C5` over one case. A reduced text has no manifest row, so the oracle
+  ## here is `measure`: the definition the manifest was emitted with, which
+  ## PLAT-24's corpus suite asserts against every row — so on an unreduced
+  ## document this and the cell's manifest check agree.
+  try:
+    let policy = x.settings.policy.ambiguous
+    let f = measure(x.text)
+    widthViolations(widthUnderPolicy(x.text, policy, x.settings.wrapColumn),
+                    (if policy == awNarrow: f.widthNarrow else: f.widthWide),
+                    f.widthNarrow != f.widthWide)
+  except CatchableError as e:
+    @["the projection " & raisedAs(e)]
+
 suite "PLAT-27 — LAW-C5, the width policy, two-sided":
 
   for docIdx in 0 ..< CorpusDocCount:
@@ -614,12 +799,8 @@ suite "PLAT-27 — LAW-C5, the width policy, two-sided":
       let id = CorpusDocs[docIdx].id
       test "LAW-C5 x " & id & " / " & $policy:
         let text = CorpusDocs[docIdx].text
-        # `TabsAsClusters` because the manifest's widths are a sum of
-        # `clusterDisplayWidth` over clusters with no tab expansion — the
-        # oracle and the measurement have to mean the same thing by "width".
-        let c = initWrapCache(text, wrapSettings(0, TabsAsClusters, policy))
-        var total = 0
-        for line in 0 ..< c.lineCount: total += c.metricsOf(line).width
+        let o = widthUnderPolicy(text, policy)
+        let total = o.total
         let row = manifestOf(id)
         let expected = if policy == awNarrow: row.widthNarrow else: row.widthWide
         # **THE ORACLE IS A FILE WRITTEN BY ANOTHER PROGRAM**, not a second call
@@ -630,10 +811,7 @@ suite "PLAT-27 — LAW-C5, the width policy, two-sided":
         # THE TWO-SIDED HALF. Class 4 must CHANGE under the other policy and
         # class 9 must NOT — and the manifest decides which, so the claim is
         # not this suite grading its own homework.
-        let other = if policy == awNarrow: awWide else: awNarrow
-        let c2 = initWrapCache(text, wrapSettings(0, TabsAsClusters, other))
-        var total2 = 0
-        for line in 0 ..< c2.lineCount: total2 += c2.metricsOf(line).width
+        let total2 = o.totalOther
         let manifestSaysDiffer = row.widthNarrow != row.widthWide
         note(lawC5, (total != total2) == manifestSaysDiffer,
              id & ": widths " & $total & "/" & $total2 &
@@ -646,10 +824,13 @@ suite "PLAT-27 — LAW-C5, the width policy, two-sided":
         # And at a real wrap column the ROWS follow the widths: switching the
         # policy must move a row boundary for a document whose width moved,
         # and must move nothing for one whose width did not.
-        let w = max(2, c.widestLine div WitnessDivisor)
-        let ra = rowsOf(initWrapCache(text, wrapSettings(w, TabsAsClusters, policy)))
-        let rb = rowsOf(initWrapCache(text, wrapSettings(w, TabsAsClusters, other)))
-        counted (ra != rb) == manifestSaysDiffer
+        counted o.rowsMoved == manifestSaysDiffer
+        if widthViolations(o, expected, manifestSaysDiffer).len > 0:
+          checkpoint(judge(WrapCase(docId: id, text: text,
+                                    settings: wrapSettings(o.column,
+                                                           TabsAsClusters,
+                                                           policy)),
+                           widthPolicyLaw, LawName[lawC5]).text)
 
   whenEveryTestRan "LAW-C5":
     echo "  LAW-C5 CHECKS: " & $lawChecks[lawC5]
@@ -676,6 +857,40 @@ suite "PLAT-27 — LAW-C5, the width policy, two-sided":
 
 proc applyEdits(doc: string; cs: ChangeSet): string = cs.apply(doc)
 
+iterator spliceStream(doc: string; r: var Rng): tuple[step: int; cs: ChangeSet] =
+  ## `LAW-C6`'s stream over `doc`: twelve draws, the identities skipped, each
+  ## drawn against the document the ones before it produced. The cells draw
+  ## through this, and so does the shrinker's own test, so a planted stream
+  ## has exactly a real one's shape.
+  var d = doc
+  for step in 0 ..< 12:
+    let cs = genSimple(d, r, 2)
+    if cs.isIdentity: continue
+    yield (step, cs)
+    d = applyEdits(d, cs)
+
+proc spliceLaw(x: WrapCase): seq[string] =
+  ## `LAW-C6` over one case: its steps replayed from a fresh cache, each
+  ## spliced and compared with a full recompute — the cell's loop without the
+  ## draws. A splice that raises fails the law at that step.
+  var doc = x.text
+  var k = 0
+  try:
+    var c = initWrapCache(doc, x.settings)
+    while k < x.steps.len:
+      let cs = changeSet(doc.len, x.steps[k])
+      let newDoc = applyEdits(doc, cs)
+      let updated = c.updateWrapCache(doc, cs, newDoc)
+      let a = rowsOf(updated)
+      let b = rowsOf(initWrapCache(newDoc, x.settings))
+      if a != b: return @["step " & $k & ": " & describeRows(a, b)]
+      doc = newDoc
+      c = updated
+      inc k
+  except CatchableError as e:
+    return @["step " & $k & " " & raisedAs(e)]
+  @[]
+
 suite "PLAT-27 — LAW-C6, the wrap cache":
 
   for docIdx in 0 ..< CorpusDocCount:
@@ -691,17 +906,29 @@ suite "PLAT-27 — LAW-C6, the wrap cache":
       let settings = wrapSettings(8, 4, awNarrow)
       var c = initWrapCache(doc, settings)
       var applied = 0
-      for step in 0 ..< 12:
-        let cs = genSimple(doc, r, 2)
-        if cs.isIdentity: continue
+      # What the cell drew, kept so that its first failure — a mismatch or a
+      # splice that raised — is replayed and shrunk (§4.5).
+      var drawn = WrapCase(docId: id, text: doc, settings: settings)
+      var shrunkOnce = false
+      for (step, cs) in spliceStream(doc, r):
+        drawn.steps.add editsOf(cs)
         let newDoc = applyEdits(doc, cs)
-        let updated = c.updateWrapCache(doc, cs, newDoc)
+        let updated =
+          try:
+            c.updateWrapCache(doc, cs, newDoc)
+          except CatchableError:
+            if not shrunkOnce:
+              checkpoint(judge(drawn, spliceLaw, LawName[lawC6]).text)
+            raise
         let fresh = initWrapCache(newDoc, settings)
         let a = rowsOf(updated)
         let b = rowsOf(fresh)
         note(lawC6, a == b,
              id & " step " & $step & ": " & describeRows(a, b))
         counted a == b
+        if a != b and not shrunkOnce:
+          shrunkOnce = true
+          checkpoint(judge(drawn, spliceLaw, LawName[lawC6]).text)
         inc applied
         doc = newDoc
         c = updated
@@ -837,85 +1064,143 @@ proc motionDoc(): string =
   ## produce the landing-inside-a-cluster defect it exists to catch.
   docById("c8-tabs-short") & "\n" & docById("c5-cjk-short")
 
+proc motionCase(w: int): WrapCase =
+  ## `motionDoc` at wrap column `w`: the case a display-motion cell runs.
+  WrapCase(docId: "c8-tabs-short+c5-cjk-short", text: motionDoc(),
+           settings: wrapSettings(w, 4, awNarrow))
+
+type MotionOutcome = object
+  ## What one display operation did over one document: every number its cell
+  ## asserts, and all its case law reads.
+  rows, lines: int
+  landings: int       ## carets moved, from three columns of every row
+  boundaryOk: int     ## of those, landings in the document on a cluster boundary
+  sameRow: int        ## screen-line motions: row starts that stayed on their row
+  goalCleared: bool   ## screen-line motions: a probe's goal column is cleared
+  stepped: int        ## row motions: rows left by exactly one row
+  clamped: int        ## row motions: rows held at the first or last row
+  goalKept: bool      ## row motions: a probe's goal column survives
+  formChecked: bool   ## the document has the four boundaries the form's span needs
+  formHolds: bool     ## the form's own property, where it was checked
+
+proc motionSweep(doc: string; settings: WrapSettings;
+                 op: DisplayOp): MotionOutcome =
+  ## One display operation over one document: every landing, the motion's own
+  ## property and the form's own property.
+  let ctx = initDisplayCtx(doc, settings)
+  let bounds = ctx.boundaries
+  result.rows = ctx.cache.rowCount
+  result.lines = ctx.cache.lineCount
+  for row in 0 ..< ctx.cache.rowCount:
+    let rr = ctx.cache.rowAt(row)
+    for col in [0, rr.width div 2, rr.width]:
+      if col > rr.width: continue
+      let start = ctx.cache.toLogical(DisplayPos(row: row, column: col))
+      let off = ctx.store.offsetOf(start)
+      let outR = ctx.applyDisplayOp(op, caret(off))
+      inc result.landings
+      # EVERY LANDING IS INSIDE THE DOCUMENT AND ON A CLUSTER BOUNDARY. A
+      # motion that lands mid-cluster is the half-deleted-emoji defect the
+      # corpus exists to catch, in its navigation form.
+      if outR.head >= 0 and outR.head <= doc.len and outR.head in bounds:
+        inc result.boundaryOk
+  # THE OPERATION'S OWN PROPERTY, so the sweep is not twelve copies of one
+  # claim.
+  case op.motion
+  of dispRowStart, dispRowEnd:
+    # A screen-line motion stays on ITS display row.
+    for row in 0 ..< ctx.cache.rowCount:
+      let start = ctx.cache.toLogical(DisplayPos(row: row, column: 0))
+      let landed = ctx.applyDisplayOp(op, caret(ctx.store.offsetOf(start)))
+      let d = ctx.cache.toDisplay(ctx.store.posOf(landed.head))
+      if d.row == row: inc result.sameRow
+    # And it CLEARS the goal column, which is the reference's rule and the only
+    # one under which a goal is a statement about VERTICAL motion rather than
+    # about motion in general.
+    let probe = ctx.applyDisplayOp(
+      op, caret(0, assocBefore, none(BidiLevel), some(7)))
+    result.goalCleared = probe.goalColumn.isNone
+  of dispRowUp, dispRowDown:
+    # A display-row motion moves by exactly ONE display row, except at the
+    # document's first and last row where clamping is the specified behaviour.
+    for row in 0 ..< ctx.cache.rowCount:
+      let start = ctx.cache.toLogical(DisplayPos(row: row, column: 0))
+      let landed = ctx.applyDisplayOp(op, caret(ctx.store.offsetOf(start)))
+      let d = ctx.cache.toDisplay(ctx.store.posOf(landed.head))
+      let want = if op.motion == dispRowUp: row - 1 else: row + 1
+      if want < 0 or want >= ctx.cache.rowCount:
+        if d.row == row: inc result.clamped
+      elif d.row == want:
+        inc result.stepped
+    # AND IT PRESERVES THE GOAL COLUMN.
+    let probe = ctx.applyDisplayOp(
+      op, caret(0, assocBefore, none(BidiLevel), some(3)))
+    result.goalKept = probe.goalColumn == some(3)
+  # THE FORM'S OWN PROPERTY, over a span between the document's own cluster
+  # boundaries — which a case shrunk below four of them no longer has.
+  if bounds.len >= 4:
+    result.formChecked = true
+    let anchored = spanRange(bounds[1], bounds[3])
+    let res = ctx.applyDisplayOp(op, anchored)
+    result.formHolds =
+      case op.form
+      of formMove: res.isEmpty
+      of formExtend: res.anchor == anchored.anchor
+      of formSpan: res.rangeFrom == min(anchored.head, res.head)
+
+proc motionViolations(o: MotionOutcome; op: DisplayOp): seq[string] =
+  ## The cell's laws, read off a sweep. That the document wraps at all is not
+  ## among them: it is the population's claim, which a reduced case need not
+  ## keep.
+  result = @[]
+  if o.boundaryOk != o.landings:
+    result.add $(o.landings - o.boundaryOk) & " of " & $o.landings &
+               " landings are not on a cluster boundary in the document"
+  case op.motion
+  of dispRowStart, dispRowEnd:
+    if o.sameRow != o.rows:
+      result.add $(o.rows - o.sameRow) & " of " & $o.rows &
+                 " row starts left their row"
+    if not o.goalCleared: result.add "the goal column survived"
+  of dispRowUp, dispRowDown:
+    if o.stepped != o.rows - 1:
+      result.add $o.stepped & " of " & $(o.rows - 1) &
+                 " rows stepped by exactly one"
+    if o.clamped != 1:
+      result.add $o.clamped & " rows clamped, not 1"
+    if not o.goalKept: result.add "the goal column was not preserved"
+  if o.formChecked and not o.formHolds:
+    result.add "the form's own property fails"
+
+proc motionLaw(op: DisplayOp): CaseLaw =
+  ## A display-motion cell's laws over one case, for one operation.
+  result = proc (x: WrapCase): seq[string] =
+    try:
+      motionViolations(motionSweep(x.text, x.settings, op), op)
+    except CatchableError as e:
+      @["the motion " & raisedAs(e)]
+
 suite "PLAT-27 — display-line motions":
 
   for op in displayOps():
     for w in MotionColumns:
       test "display motion: " & $op & " x w=" & $w:
-        let doc = motionDoc()
-        let ctx = initDisplayCtx(doc, wrapSettings(w, 4, awNarrow))
-        counted ctx.cache.rowCount > ctx.cache.lineCount
-        var landings = 0
-        var moved = 0
-        var boundaryOk = 0
-        for row in 0 ..< ctx.cache.rowCount:
-          let rr = ctx.cache.rowAt(row)
-          for col in [0, rr.width div 2, rr.width]:
-            if col > rr.width: continue
-            let start = ctx.cache.toLogical(DisplayPos(row: row, column: col))
-            let off = ctx.store.offsetOf(start)
-            let r = caret(off)
-            let outR = ctx.applyDisplayOp(op, r)
-            inc landings
-            # EVERY LANDING IS INSIDE THE DOCUMENT AND ON A CLUSTER BOUNDARY.
-            # A motion that lands mid-cluster is the half-deleted-emoji defect
-            # the corpus exists to catch, in its navigation form.
-            if outR.head >= 0 and outR.head <= doc.len and
-               outR.head in ctx.boundaries: inc boundaryOk
-            if outR.head != off: inc moved
-        counted landings > 0
-        counted boundaryOk == landings
-        # THE OPERATION'S OWN PROPERTY, so the sweep is not twelve copies of
-        # one claim.
+        let x = motionCase(w)
+        let o = motionSweep(x.text, x.settings, op)
+        counted o.rows > o.lines
+        counted o.landings > 0
+        counted o.boundaryOk == o.landings
         case op.motion
         of dispRowStart, dispRowEnd:
-          # A screen-line motion stays on ITS display row.
-          var sameRow = 0
-          for row in 0 ..< ctx.cache.rowCount:
-            let start = ctx.cache.toLogical(DisplayPos(row: row, column: 0))
-            let r = caret(ctx.store.offsetOf(start))
-            let landed = ctx.applyDisplayOp(op, r)
-            let d = ctx.cache.toDisplay(ctx.store.posOf(landed.head))
-            if d.row == row: inc sameRow
-          counted sameRow == ctx.cache.rowCount
-          # And it CLEARS the goal column, which is the reference's rule and
-          # the only one under which a goal is a statement about VERTICAL
-          # motion rather than about motion in general.
-          let probe = ctx.applyDisplayOp(
-            op, caret(0, assocBefore, none(BidiLevel), some(7)))
-          counted probe.goalColumn.isNone
+          counted o.sameRow == o.rows
+          counted o.goalCleared
         of dispRowUp, dispRowDown:
-          # A display-row motion moves by exactly ONE display row, except at
-          # the document's first and last row where clamping is the specified
-          # behaviour.
-          var stepped = 0
-          var clamped = 0
-          for row in 0 ..< ctx.cache.rowCount:
-            let start = ctx.cache.toLogical(DisplayPos(row: row, column: 0))
-            let r = caret(ctx.store.offsetOf(start))
-            let landed = ctx.applyDisplayOp(op, r)
-            let d = ctx.cache.toDisplay(ctx.store.posOf(landed.head))
-            let want = if op.motion == dispRowUp: row - 1 else: row + 1
-            if want < 0 or want >= ctx.cache.rowCount:
-              if d.row == row: inc clamped
-            elif d.row == want:
-              inc stepped
-          counted stepped == ctx.cache.rowCount - 1
-          counted clamped == 1
-          # AND IT PRESERVES THE GOAL COLUMN.
-          let probe = ctx.applyDisplayOp(
-            op, caret(0, assocBefore, none(BidiLevel), some(3)))
-          counted probe.goalColumn == some(3)
-        # THE FORM'S OWN PROPERTY.
-        let anchored = spanRange(ctx.boundaries[1], ctx.boundaries[3])
-        let res = ctx.applyDisplayOp(op, anchored)
-        case op.form
-        of formMove:
-          counted res.isEmpty
-        of formExtend:
-          counted res.anchor == anchored.anchor
-        of formSpan:
-          counted res.rangeFrom == min(anchored.head, res.head)
+          counted o.stepped == o.rows - 1
+          counted o.clamped == 1
+          counted o.goalKept
+        counted o.formChecked and o.formHolds
+        if motionViolations(o, op).len > 0:
+          checkpoint(judge(x, motionLaw(op), "display motion " & $op).text)
 
   test "THE DISPLAY VOCABULARY'S CARDINALITY, asserted, and the sweep taken against it":
     counted DisplayMotionCount == 4
@@ -1005,73 +1290,106 @@ suite "PLAT-27 — display-line motions":
 # THE TAB MATRIX — class 8, at three tab sizes and four wrap columns
 # ===========================================================================
 
+type TabOutcome = object
+  ## What one tab-matrix cell found: every number it asserts.
+  lines: int
+  compared: int      ## clusters whose column was compared with `columnAt`
+  agreed: int        ## of those, the ones that agreed
+  widthsAgreed: int  ## lines whose width agreed with `lineWidth`
+  splits: int        ## rows that start or end inside a cluster
+  overflow: int      ## rows wider than the wrap column that hold more than one cluster
+  firstBad: string   ## the first column that disagreed, named
+
+proc tabSweep(text: string; settings: WrapSettings): TabOutcome =
+  ## One document at one tab size and wrap column, against PLAT-26's columns.
+  let c = initWrapCache(text, settings)
+  let policy = settings.policy
+  result.lines = c.lineCount
+  # **THE COLUMN ORACLE.** PLAT-26's `columnAt` expands tabs by a DIFFERENT
+  # derivation — a prefix walk of the line — and this module expands them into
+  # a per-cluster table. The two must agree at every cluster boundary of every
+  # line, and neither was written from the other.
+  #
+  # The sweep is AGGREGATED into three counts and the counts are what is
+  # asserted. §10.1: the assertion tally exists to stop a case being hollow,
+  # and twenty-four cells x 24,738 clusters would make it a measure of the
+  # corpus's size instead. The failure is reported with the first divergence,
+  # so a red run still names a position.
+  var lineStart = 0
+  for line in 0 ..< c.lineCount:
+    let m = c.metricsOf(line)
+    let lineText = text[lineStart ..< lineStart + m.byteLen]
+    for cl in m.clusters:
+      inc result.compared
+      let oracle = columnAt(lineText, cl.startByte, policy)
+      if cl.column == oracle: inc result.agreed
+      elif result.firstBad.len == 0:
+        result.firstBad = "line " & $line & " byte " & $cl.startByte &
+                          ": column " & $cl.column & " vs columnAt " & $oracle
+    if m.width == lineWidth(lineText, policy): inc result.widthsAgreed
+    lineStart += m.byteLen + 1
+  # NO CLUSTER IS SPLIT, at any tab size or column: every row boundary is a
+  # cluster boundary of its line.
+  for i in 0 ..< c.rowCount:
+    let r = c.rowAt(i)
+    let m = c.metricsOf(r.line)
+    var startIsBoundary = r.startByte == 0 or r.startByte == m.byteLen
+    var endIsBoundary = r.endByte == 0 or r.endByte == m.byteLen
+    for cl in m.clusters:
+      if cl.startByte == r.startByte: startIsBoundary = true
+      if cl.startByte == r.endByte: endIsBoundary = true
+    if not (startIsBoundary and endIsBoundary): inc result.splits
+  # A ROW NEVER EXCEEDS THE WRAP COLUMN unless a single cluster does — the one
+  # case where the alternative is to split it.
+  for i in 0 ..< c.rowCount:
+    let r = c.rowAt(i)
+    if r.width > settings.wrapColumn:
+      let m = c.metricsOf(r.line)
+      var clusters = 0
+      for cl in m.clusters:
+        if cl.startByte >= r.startByte and cl.startByte < r.endByte:
+          inc clusters
+      if clusters != 1: inc result.overflow
+
+proc tabViolations(o: TabOutcome): seq[string] =
+  ## The cell's laws, read off a sweep. `compared > 0` is not among them: it
+  ## says the cell's document has clusters, which a reduced case need not.
+  result = @[]
+  if o.agreed != o.compared:
+    result.add $(o.compared - o.agreed) & " of " & $o.compared &
+               " columns disagree with columnAt, first " & o.firstBad
+  if o.widthsAgreed != o.lines:
+    result.add $(o.lines - o.widthsAgreed) & " of " & $o.lines &
+               " line widths disagree with lineWidth"
+  if o.splits != 0: result.add $o.splits & " rows split a cluster"
+  if o.overflow != 0:
+    result.add $o.overflow & " rows overflow the wrap column with more " &
+               "than one cluster"
+
+proc tabLaw(x: WrapCase): seq[string] =
+  ## A tab-matrix cell's laws over one case.
+  try:
+    tabViolations(tabSweep(x.text, x.settings))
+  except CatchableError as e:
+    @["the projection " & raisedAs(e)]
+
 suite "PLAT-27 — tabs at wrap boundaries":
 
   for id in ["c8-tabs-short", "c8-tabs-long"]:
     for tab in TabSizes:
       for w in WrapMatrix:
         test "tab matrix: " & id & " x tab=" & $tab & " x w=" & $w:
-          let text = docById(id)
-          let c = initWrapCache(text, wrapSettings(w, tab, awNarrow))
-          let policy = ColumnPolicy(tabSize: tab, ambiguous: awNarrow)
-          # **THE COLUMN ORACLE.** PLAT-26's `columnAt` expands tabs by a
-          # DIFFERENT derivation — a prefix walk of the line — and this module
-          # expands them into a per-cluster table. The two must agree at every
-          # cluster boundary of every line, and neither was written from the
-          # other.
-          #
-          # The sweep is AGGREGATED into three counts and the counts are what
-          # is asserted. §10.1: the assertion tally exists to stop a case being
-          # hollow, and twenty-four cells x 24,738 clusters would make it a
-          # measure of the corpus's size instead. The failure is reported with
-          # the first divergence, so a red run still names a position.
-          var compared = 0
-          var agreed = 0
-          var widthsAgreed = 0
-          var firstBad = ""
-          var lineStart = 0
-          for line in 0 ..< c.lineCount:
-            let m = c.metricsOf(line)
-            let lineText = text[lineStart ..< lineStart + m.byteLen]
-            for cl in m.clusters:
-              inc compared
-              let oracle = columnAt(lineText, cl.startByte, policy)
-              if cl.column == oracle: inc agreed
-              elif firstBad.len == 0:
-                firstBad = "line " & $line & " byte " & $cl.startByte &
-                           ": column " & $cl.column & " vs columnAt " & $oracle
-            if m.width == lineWidth(lineText, policy): inc widthsAgreed
-            lineStart += m.byteLen + 1
-          if firstBad.len > 0: checkpoint(id & " tab=" & $tab & " " & firstBad)
-          counted compared > 0
-          counted agreed == compared
-          counted widthsAgreed == c.lineCount
-          # NO CLUSTER IS SPLIT, at any tab size or column: every row boundary
-          # is a cluster boundary of its line.
-          var splits = 0
-          for i in 0 ..< c.rowCount:
-            let r = c.rowAt(i)
-            let m = c.metricsOf(r.line)
-            var startIsBoundary = r.startByte == 0 or r.startByte == m.byteLen
-            var endIsBoundary = r.endByte == 0 or r.endByte == m.byteLen
-            for cl in m.clusters:
-              if cl.startByte == r.startByte: startIsBoundary = true
-              if cl.startByte == r.endByte: endIsBoundary = true
-            if not (startIsBoundary and endIsBoundary): inc splits
-          counted splits == 0
-          # A ROW NEVER EXCEEDS THE WRAP COLUMN unless a single cluster does —
-          # the one case where the alternative is to split it.
-          var overflow = 0
-          for i in 0 ..< c.rowCount:
-            let r = c.rowAt(i)
-            if r.width > w:
-              let m = c.metricsOf(r.line)
-              var clusters = 0
-              for cl in m.clusters:
-                if cl.startByte >= r.startByte and cl.startByte < r.endByte:
-                  inc clusters
-              if clusters != 1: inc overflow
-          counted overflow == 0
+          let x = WrapCase(docId: id, text: docById(id),
+                           settings: wrapSettings(w, tab, awNarrow))
+          let o = tabSweep(x.text, x.settings)
+          if o.firstBad.len > 0: checkpoint(id & " tab=" & $tab & " " & o.firstBad)
+          counted o.compared > 0
+          counted o.agreed == o.compared
+          counted o.widthsAgreed == o.lines
+          counted o.splits == 0
+          counted o.overflow == 0
+          if tabViolations(o).len > 0:
+            checkpoint(judge(x, tabLaw, "the tab matrix").text)
 
   test "a tab's expansion DEPENDS on the tab size, and the rows move with it":
     # The negative control's positive half: a tab matrix in which the tab size
@@ -1163,6 +1481,185 @@ suite "PLAT-27 — FUZZ-6, the cache under a random stream":
     counted steps >= 100
     counted rowCountChanges > 0
     counted lineCountChanges > 0
+
+# ===========================================================================
+# §4.5 — THE SHRINKER, TESTED BY PLANTS WHOSE MINIMUM IS KNOWN
+# ===========================================================================
+
+proc insertedClusters(x: WrapCase): int =
+  ## Clusters the case's stream inserts, over all its steps.
+  for step in x.steps:
+    for e in step: result += graphemeClusterCount(e.insert)
+
+proc deletedBytes(x: WrapCase): int =
+  for step in x.steps:
+    for e in step: result += e.toPos - e.fromPos
+
+proc witnessCaseOf(id: string): WrapCase =
+  ## The population's case for `id` at its witness column, where it wraps.
+  for cell in population:
+    if cell.docId == id and cell.isWitness: return caseOf(cell)
+  raise newException(KeyError, "no witness cell for " & id)
+
+proc streamCaseOf(docIdx: int; r: var Rng): WrapCase =
+  ## A `LAW-C6`-shaped case: a generated window and a stream drawn through
+  ## the cells' own `spliceStream`, from the caller's PRNG rather than a
+  ## cell's.
+  let d = genDocs(Seed)[docIdx]
+  result = WrapCase(docId: d.id, text: d.text,
+                    settings: wrapSettings(8, 4, awNarrow))
+  for (step, cs) in spliceStream(d.text, r):
+    result.steps.add editsOf(cs)
+
+suite "PLAT-27 — the shrinker, and the one runner every cell shrinks through":
+
+  test "the shrinker reaches a known minimum":
+    # A planted law that fails on any case keeping at least five clusters.
+    # Its smallest failing case is arithmetic rather than observed: exactly
+    # five clusters. Its SHAPE is not unique — five on one line, or spread
+    # over several — so the number is what is asserted, and the exhaustion
+    # below is what says no empty line was left behind. The three documents
+    # carry the hazards a reduction must survive: regional-indicator pairs,
+    # every line terminator, and ill-formed bytes.
+    const Planted = 5
+    proc fails(x: WrapCase): bool = contentClusters(x.text).len >= Planted
+    var shrunkCases = 0
+    for id in ["c3-regional-long", "c6-terminators-long", "c7-illformed-long"]:
+      let big = witnessCaseOf(id)
+      checkpoint("original:  " & describe(big))
+      # A LARGE input that fails, or the case is vacuous.
+      counted fails(big)
+      counted contentClusters(big.text).len > 100 * Planted
+      let small = shrink(big, fails)
+      checkpoint("shrunk to: " & describe(small))
+      counted fails(small)
+      counted contentClusters(small.text).len == Planted
+      counted small.docId == big.docId
+      counted small.settings == big.settings
+      # LOCALLY MINIMAL, asserted by exhausting the reductions rather than by
+      # trusting the loop that stopped there: every valid candidate stops
+      # failing.
+      var offered = 0
+      var stillFailing = 0
+      for cand in shrinkCandidates(small):
+        inc offered
+        if isValidCase(cand) and fails(cand): inc stillFailing
+      counted offered > 0
+      counted stillFailing == 0
+      inc shrunkCases
+    counted shrunkCases == 3
+
+    # The stream half, on `LAW-C6`-shaped cases. The planted law fails when
+    # one edit of the stream's LAST step inserts two clusters or more, and
+    # each case is the drawn stream cut at the first step that does — the way
+    # a cell reports its first failure. The minimum is again arithmetic, and
+    # this time its shape is too: one step of one edit inserting exactly two
+    # clusters, deleting nothing, into an empty text.
+    proc lastStepFails(x: WrapCase): bool =
+      if x.steps.len == 0: return false
+      for e in x.steps[^1]:
+        if graphemeClusterCount(e.insert) >= 2: return true
+      false
+    var r = initRng(Seed xor 0x5c5c'u32)
+    var shrunkStreams = 0
+    var folded = 0
+    for docIdx in [4, 7, 13]:
+      var big = streamCaseOf(docIdx, r)
+      var cut = -1
+      for k in 0 ..< big.steps.len:
+        var probe = big
+        probe.steps.setLen(k + 1)
+        if lastStepFails(probe):
+          cut = k
+          break
+      counted cut >= 0
+      if cut < 0: continue
+      big.steps.setLen(cut + 1)
+      if big.steps.len >= 2: inc folded
+      checkpoint("original:  " & describe(big))
+      counted isValidCase(big)
+      counted lastStepFails(big)
+      counted big.text.len > 0
+      let small = shrink(big, lastStepFails)
+      checkpoint("shrunk to: " & describe(small))
+      counted lastStepFails(small)
+      counted caseSize(small) < caseSize(big)
+      counted small.steps.len == 1 and small.steps[0].len == 1
+      counted insertedClusters(small) == 2
+      counted deletedBytes(small) == 0
+      counted small.text.len == 0
+      counted isValidCase(small)
+      var stillFailing = 0
+      for cand in shrinkCandidates(small):
+        if isValidCase(cand) and lastStepFails(cand): inc stillFailing
+      counted stillFailing == 0
+      inc shrunkStreams
+    counted shrunkStreams == 3
+    # At least one case started with earlier steps to fold away, or folding
+    # was never exercised.
+    counted folded >= 1
+
+  test "the shrinker terminates on a property nothing can satisfy away":
+    # A law that fails on EVERY case, the empty one included. The shrinker
+    # must reach the smallest case and stop rather than loop. It can because
+    # every candidate is strictly smaller by `caseSize`, which is checked
+    # here over the candidates of both kinds of case rather than taken on
+    # trust.
+    proc alwaysFails(x: WrapCase): bool = true
+    var r = initRng(Seed xor 0x6c6c'u32)
+    var reached = 0
+    var streams = 0
+    for big in [witnessCaseOf("c1-zwj-long"), streamCaseOf(13, r)]:
+      counted isValidCase(big)
+      if big.steps.len >= 2: inc streams
+      var offered = 0
+      var smaller = 0
+      for cand in shrinkCandidates(big):
+        inc offered
+        if caseSize(cand) < caseSize(big): inc smaller
+      counted offered > 0
+      counted smaller == offered
+      let small = shrink(big, alwaysFails)
+      checkpoint("shrunk to: " & describe(small))
+      # The generator's smallest case: no text and no stream, under the same
+      # name and at the same settings — and nothing left to try.
+      counted small.text.len == 0
+      counted small.steps.len == 0
+      counted small.docId == big.docId
+      counted small.settings == big.settings
+      counted shrinkCandidates(small).len == 0
+      inc reached
+    counted reached == 2
+    # The second case really was a stream, with steps to fold before the
+    # last one is dropped.
+    counted streams == 1
+
+  test "a planted failure through the harness is reported shrunk, with both forms":
+    # `judge` — the runner every failing cell calls — driven with a planted
+    # law built on the bijection cells' own sweep: it fails wherever the
+    # sweep finds a display cell INSIDE a cluster. The smallest case that
+    # does is one line holding one cluster, and that cluster wider than a
+    # cell.
+    let planted: CaseLaw = proc (x: WrapCase): seq[string] =
+      let interior = sweepCase(x).o.reverseInterior
+      if interior > 0: @["planted: " & $interior & " interior display cell(s)"]
+      else: @[]
+    let big = witnessCaseOf("c5-cjk-long")
+    let j = judge(big, planted, "a planted law")
+    # What a red cell prints, in a green log.
+    echo j.text
+    counted j.violations.len > 0
+    counted j.text.contains("original:  " & describe(big))
+    counted j.text.contains("shrunk to: " & describe(j.shrunk.shrunk))
+    counted j.shrunk.original == big
+    counted j.shrunk.stillFails
+    counted j.shrunk.shrinkError.len == 0
+    # THE PLANT'S KNOWN MINIMUM.
+    let small = j.shrunk.shrunk
+    counted small.text.count('\n') == 0
+    counted contentClusters(small.text).len == 1
+    counted sweepCase(small).o.reverseInterior > 0
+    counted small.settings == big.settings
 
 # ===========================================================================
 # THE SUITE'S OWN NON-VACUITY — scans, the law table, and the clamp sweep
