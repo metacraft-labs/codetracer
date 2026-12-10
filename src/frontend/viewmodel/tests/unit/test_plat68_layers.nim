@@ -69,7 +69,7 @@ proc catalogueCoverage(def: KeymapDefinition): TableCoverage =
     if bound: result.covered.add o.name
     else: result.filed.add (o.name, filedReasonOf(def.model))
 
-const ExpectedAssertions = 161
+const ExpectedAssertions = 162
 
 var countedAssertions = 0
 
@@ -214,22 +214,49 @@ suite "§4: context keys and `when`":
     ck not parseWhen("editorFocuss").ok
     ck parseWhen("editorFocuss").message.startsWith("unknown context key")
 
+const
+  KL5Seed = 68
+    ## The seed of KL-5's generated sequences, printed with what it realises.
+  KL5Realised = (pushes: 3049, pops: 1481, unmounts: 1470,
+                 mismatchedRefused: 732, unmountedPops: 1558)
+    ## What `KL5Seed` realises over 200 trials of 30 steps: the arm each of
+    ## the 6,000 steps drew (push, pop, unmount), the pops of a layer that
+    ## was not on top, which the stack refused, and the layers the unmounts
+    ## popped. It is the SAME under `nim c` and `nim js`: `std/random` draws
+    ## one 64-bit stream on both (the JS backend's 64-bit integers are
+    ## BigInts by default), so a backend that realises other numbers is
+    ## running a different program from the same seed — which two green
+    ## lanes would not show. Change it only together with the generator,
+    ## from the line the case prints.
+
 suite "KL-5: the layer stack, against a reference model":
   test "generated push / pop / mismatched pop / unmount sequences":
-    var rng = initRand(68)
+    var rng = initRand(KL5Seed)
+    var pushes, pops, unmounts = 0
     var mismatchedRefused = 0
     var unmountedPops = 0
     for trial in 0 ..< 200:
       var s = initLayerStack()
       var model: seq[(int, string)] = @[]      # (token, owner), oldest first
       for step in 0 ..< 30:
-        case rng.rand(3)
+        # BOUND TO A NAME, AND THAT IS NOT STYLE: the selector draws. `nim c`
+        # evaluates a `case` selector once, but `nim js` writes a `case` over
+        # an integer as an `if` / `else if` chain that repeats the selector
+        # expression in every comparison. `case rng.rand(3)` drew up to three
+        # times per step there, so the JS lane generated another population
+        # from the same seed (its arms in shares near 7/16, 9/64 and 27/64
+        # instead of 1/2, 1/4 and 1/4) and still passed. `KL5Realised` now
+        # holds both backends to one population.
+        let op = rng.rand(3)
+        case op
         of 0, 1:
+          inc pushes
           let owner = ["editor", "calltrace", "window"][rng.rand(2)]
           let (n, t) = s.push("find", owner, "FIND")
           s = n
           model.add (int(t), owner)
         of 2:
+          inc pops
           if model.len == 0: continue
           let pick = model[rng.rand(model.len - 1)]
           let res = s.pop(LayerToken(pick[0]))
@@ -239,6 +266,7 @@ suite "KL-5: the layer stack, against a reference model":
             if res.outcome == poNotOnTop: inc mismatchedRefused
           s = res.stack
         else:
+          inc unmounts
           let owner = ["editor", "calltrace", "window"][rng.rand(2)]
           let (n, popped) = s.unmount(owner)
           s = n
@@ -249,8 +277,17 @@ suite "KL-5: the layer stack, against a reference model":
             ck false
         if s.layers.mapIt((int(it.token), it.owner)) != model:
           ck false
+    # THE REALISED POPULATION, PRINTED AND PINNED. A `checkpoint` is shown for
+    # a failing case only, so two green runs on two backends print nothing to
+    # compare; the line below is printed on every run, and the equality makes
+    # each backend's run hold its population to the same numbers.
+    let realised = (pushes: pushes, pops: pops, unmounts: unmounts,
+                    mismatchedRefused: mismatchedRefused,
+                    unmountedPops: unmountedPops)
+    echo "KL-5 seed ", KL5Seed, ": ", realised
     ck mismatchedRefused > 0
     ck unmountedPops > 0
+    ck realised == KL5Realised
 
   test "a mismatched pop changes nothing and says why":
     var s = initLayerStack()
