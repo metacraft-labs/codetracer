@@ -1,8 +1,10 @@
 ## LAYER RULE — `src/frontend/tui/app/` is the SDK-CONSUMING half of the TUI.
 ## See `app/cli.nim`'s header for the rule and
 ## `src/frontend/tui/tests/test_tui_facade_boundary.nim` for the walk that
-## enforces it. This module reaches `isonim_tui` and `std/*` and nothing else:
-## it opens no file, and the source text it highlights is handed to it by
+## enforces it. This module reaches `isonim_tui`, the ViewModel facade
+## (`codetracer_embed`: the column policy, and the editing core's
+## `SyntaxTree` that `syntaxTreeOf` fills) and `std/*`, and nothing else: it
+## opens no file, and the source text it highlights is handed to it by
 ## `SourceVM` through `app/views/source_pane.nim`.
 ##
 ## app/syntax/highlighter.nim — CTUI-5. Token spans for one revision of one
@@ -79,7 +81,8 @@ import ./monarch
 import ./json_tokens
 import ./lexical
 import ../theme/editor_theme
-from codetracer_embed import DefaultColumnPolicy
+from codetracer_embed import DefaultColumnPolicy, SyntaxTree, SyntaxTreeError,
+  newSyntaxTree, internKind, addNode
 
 export lexical
 
@@ -346,24 +349,32 @@ type
 
 # The cursor half of the tree-sitter API, which `isonim_tui`'s FFI keeps
 # private (it exposes only the whole-tree `leafFacts` walk). The TOML walk
-# below needs a walk that can STOP descending, so it declares what it uses.
+# below needs a walk that can STOP descending, and `syntaxTreeOf` one that
+# sees every node, named or not, so this module declares what they use.
+# https://tree-sitter.github.io/tree-sitter/using-parsers/2-basic-parsing.html#walking-trees-with-tree-cursors
 type
-  TomlCursor {.importc: "TSTreeCursor", header: "<tree_sitter/api.h>",
-               bycopy.} = object
+  TsCursor {.importc: "TSTreeCursor", header: "<tree_sitter/api.h>",
+             bycopy.} = object
 
-proc ts_tree_cursor_new(node: TSNode): TomlCursor
+proc ts_tree_cursor_new(node: TSNode): TsCursor
   {.importc, header: "<tree_sitter/api.h>".}
-proc ts_tree_cursor_delete(self: ptr TomlCursor)
+proc ts_tree_cursor_delete(self: ptr TsCursor)
   {.importc, header: "<tree_sitter/api.h>".}
-proc ts_tree_cursor_current_node(self: ptr TomlCursor): TSNode
+proc ts_tree_cursor_current_node(self: ptr TsCursor): TSNode
   {.importc, header: "<tree_sitter/api.h>".}
-proc ts_tree_cursor_goto_first_child(self: ptr TomlCursor): bool
+proc ts_tree_cursor_goto_first_child(self: ptr TsCursor): bool
   {.importc, header: "<tree_sitter/api.h>".}
-proc ts_tree_cursor_goto_next_sibling(self: ptr TomlCursor): bool
+proc ts_tree_cursor_goto_next_sibling(self: ptr TsCursor): bool
   {.importc, header: "<tree_sitter/api.h>".}
-proc ts_tree_cursor_goto_parent(self: ptr TomlCursor): bool
+proc ts_tree_cursor_goto_parent(self: ptr TsCursor): bool
   {.importc, header: "<tree_sitter/api.h>".}
 proc ts_node_type(node: TSNode): cstring
+  {.importc, header: "<tree_sitter/api.h>".}
+proc ts_node_symbol(node: TSNode): uint16
+  {.importc, header: "<tree_sitter/api.h>".}
+  ## The node's `TSSymbol` (a `uint16_t`), alias applied, as `ts_node_type`
+  ## names it — so one symbol always has one type name.
+proc ts_node_is_named(node: TSNode): bool
   {.importc, header: "<tree_sitter/api.h>".}
 proc ts_node_start_byte(node: TSNode): uint32
   {.importc, header: "<tree_sitter/api.h>".}
@@ -421,7 +432,7 @@ proc addSpan(spans: var seq[ByteSpan]; s, e: int; cls: TokenClass) =
   if e > s and cls != tcPlain:
     spans.add ByteSpan(startByte: s, endByte: e, class: cls)
 
-proc tomlString(c: ptr TomlCursor; cls: TokenClass; spans: var seq[ByteSpan]) =
+proc tomlString(c: ptr TsCursor; cls: TokenClass; spans: var seq[ByteSpan]) =
   ## The node under `c` (a `string` or `quoted_key`) as `cls`, except its
   ## escape sequences. Leaves `c` where it found it.
   let n = ts_tree_cursor_current_node(c)
@@ -441,9 +452,9 @@ proc tomlString(c: ptr TomlCursor; cls: TokenClass; spans: var seq[ByteSpan]) =
     discard ts_tree_cursor_goto_parent(c)
   spans.addSpan(at, stop, cls)
 
-proc tomlVisit(c: ptr TomlCursor; ctx: TomlContext; spans: var seq[ByteSpan])
+proc tomlVisit(c: ptr TsCursor; ctx: TomlContext; spans: var seq[ByteSpan])
 
-proc tomlChildren(c: ptr TomlCursor; ctx: TomlContext;
+proc tomlChildren(c: ptr TsCursor; ctx: TomlContext;
                   spans: var seq[ByteSpan]) =
   if ts_tree_cursor_goto_first_child(c):
     while true:
@@ -452,7 +463,7 @@ proc tomlChildren(c: ptr TomlCursor; ctx: TomlContext;
         break
     discard ts_tree_cursor_goto_parent(c)
 
-proc tomlVisit(c: ptr TomlCursor; ctx: TomlContext; spans: var seq[ByteSpan]) =
+proc tomlVisit(c: ptr TsCursor; ctx: TomlContext; spans: var seq[ByteSpan]) =
   ## Classify the node under `c` and, where it is not one run, its children.
   ## Leaves `c` where it found it.
   let n = ts_tree_cursor_current_node(c)
@@ -504,9 +515,74 @@ proc tomlByteSpans(tree: Tree): seq[ByteSpan] =
   finally:
     ts_tree_cursor_delete(addr c)
 
-proc treeSitterSpans(grammar: GrammarId; lines: seq[string]):
-    seq[seq[SyntaxSpan]] =
-  ## Parse the whole window at once and project each leaf onto its line.
+# ---------------------------------------------------------------------------
+# The parse as the editor's syntax tree
+#
+# The same parse that colours the Edit pane is what Expand / Shrink Selection
+# (`select-parent-syntax`, `select-child-syntax`), the `syntax-left` /
+# `syntax-right` motions and the `syntax-node` / `function` / `argument`
+# objects walk. The editing core cannot hold a `TSTree` — it links no C — so
+# the tree is flattened into its `SyntaxTree` here, in the order a cursor
+# visits the nodes (`viewmodel/editor/syntax_tree.nim`'s header has why).
+# ---------------------------------------------------------------------------
+
+proc syntaxTreeOf*(tree: Tree; textLen: int): SyntaxTree =
+  ## `tree`, the parse of a text of `textLen` bytes, as the editing core's
+  ## `SyntaxTree`: every node — named or anonymous — with its byte range and
+  ## its parent, in pre-order.
+  ##
+  ## nil when there is no tree, or when tree-sitter's tree does not describe a
+  ## text of `textLen` bytes (`addNode` raises `SyntaxTreeError`): the spans
+  ## are still good, and the editor goes on answering without a parse — its
+  ## fallback chain — rather than selecting bytes nothing parsed. Never seen
+  ## with the vendored grammars; stated because the alternative is a raise on
+  ## the highlight worker's thread.
+  if tree.isNil:
+    return nil
+  # The tree's index for each grammar symbol's type name, interned the first
+  # time the symbol is met (`-1` until then): the 24,000 lines of Nim the
+  # worker suite parses are 600,000 nodes of a few hundred types, and naming
+  # and hashing the type per node was most of the flattening's cost.
+  var kindOfSymbol: seq[int] = @[]
+  var c = ts_tree_cursor_new(tree.rootNode.raw)
+  try:
+    result = newSyntaxTree(textLen)
+    # The flat index of each node on the path from the root to the cursor;
+    # `-1` stands for "no parent" under the root.
+    var parents = @[-1]
+    while true:
+      let n = ts_tree_cursor_current_node(addr c)
+      let sym = int(ts_node_symbol(n))
+      if sym >= kindOfSymbol.len:
+        let known = kindOfSymbol.len
+        kindOfSymbol.setLen(sym + 1)
+        for s in known ..< kindOfSymbol.len:
+          kindOfSymbol[s] = -1
+      if kindOfSymbol[sym] < 0:
+        kindOfSymbol[sym] = result.internKind($ts_node_type(n))
+      let at = result.addNode(int(ts_node_start_byte(n)),
+                              int(ts_node_end_byte(n)), parents[^1],
+                              kindOfSymbol[sym], ts_node_is_named(n))
+      if ts_tree_cursor_goto_first_child(addr c):
+        parents.add at
+      else:
+        # A leaf: on to its next sibling, or up until an ancestor has one. The
+        # cursor cannot leave the node it was created on, so the root answers
+        # `false` to both and the walk is over.
+        while not ts_tree_cursor_goto_next_sibling(addr c):
+          if not ts_tree_cursor_goto_parent(addr c):
+            return
+          parents.setLen(parents.len - 1)
+  except SyntaxTreeError:
+    result = nil
+  finally:
+    ts_tree_cursor_delete(addr c)
+
+proc treeSitterParse(grammar: GrammarId; lines: seq[string]; wantTree: bool):
+    tuple[lines: seq[seq[SyntaxSpan]], syntax: SyntaxTree] =
+  ## Parse the whole window at once and project each leaf onto its line; and,
+  ## when `wantTree`, keep the parse as the editor's `SyntaxTree` of the text
+  ## `lines.join("\n")` (nil otherwise, and for an empty text).
   ##
   ## The WINDOW rather than the file, because `SourceVM` holds a window and
   ## this module performs no I/O. A construct straddling the window's edge —
@@ -515,9 +591,9 @@ proc treeSitterSpans(grammar: GrammarId; lines: seq[string]):
   ## `tcPlain`, so the pane renders it as text rather than colouring the rest
   ## of the window as a comment. Stated because the alternative reading (parse
   ## the file) is not available to a virtualized pane at all.
-  result = newSeq[seq[SyntaxSpan]](lines.len)
+  result.lines = newSeq[seq[SyntaxSpan]](lines.len)
   for i in 0 ..< lines.len:
-    result[i] = @[]
+    result.lines[i] = @[]
   if lines.len == 0:
     return
   let source = lines.join("\n")
@@ -535,6 +611,8 @@ proc treeSitterSpans(grammar: GrammarId; lines: seq[string]):
   let parser = newParser()
   parser.setLanguage(languageFor(grammar))
   let tree = parser.parseString(source)
+  if wantTree:
+    result.syntax = syntaxTreeOf(tree, source.len)
   var perLine = newSeq[seq[SyntaxSpan]](lines.len)
   for i in 0 ..< lines.len:
     perLine[i] = @[]
@@ -570,7 +648,7 @@ proc treeSitterSpans(grammar: GrammarId; lines: seq[string]):
             class: cls)
       inc i
   for i in 0 ..< lines.len:
-    result[i] = mergeSpans(perLine[i])
+    result.lines[i] = mergeSpans(perLine[i])
 
 # ---------------------------------------------------------------------------
 # Tier 2: the desktop's own tokenizers (`lexical.nim`), as cell spans
@@ -600,6 +678,35 @@ proc lexicalLineSpans*(lexer: LexerId; line: string;
 # The public entry point
 # ---------------------------------------------------------------------------
 
+proc classify(path: string; firstLine: int; lines: seq[string];
+              entryContext: string; wantTree: bool):
+    tuple[highlight: FileHighlight, syntax: SyntaxTree] =
+  ## `highlightWindow`'s answer and, when `wantTree` and a tree-sitter grammar
+  ## classified the text, the same parse as a `SyntaxTree` (nil otherwise).
+  result.highlight = FileHighlight(
+    mode: modeForPath(path),
+    grammar: grammarForPath(path),
+    lexer: lexerForPath(path),
+    firstLine: firstLine,
+    lines: @[])
+  case result.highlight.mode
+  of hmNone:
+    result.highlight.lines = newSeq[seq[SyntaxSpan]](lines.len)
+    for i in 0 ..< lines.len:
+      result.highlight.lines[i] = @[]
+  of hmTreeSitter:
+    let parsed = treeSitterParse(result.highlight.grammar, lines, wantTree)
+    result.highlight.lines = parsed.lines
+    result.syntax = parsed.syntax
+  of hmLexical:
+    result.highlight.lines = newSeq[seq[SyntaxSpan]](lines.len)
+    var context =
+      if entryContext.len > 0: entryContext
+      else: initialContext(result.highlight.lexer)
+    for i, line in lines:
+      result.highlight.lines[i] =
+        lexicalLineSpans(result.highlight.lexer, line, context)
+
 proc highlightWindow*(path: string; firstLine: int; lines: seq[string];
                       entryContext = ""): FileHighlight =
   ## Classify `lines` (line `firstLine` onwards) of `path`. Never raises for a
@@ -609,25 +716,21 @@ proc highlightWindow*(path: string; firstLine: int; lines: seq[string];
   ## (`lexerContexts`); "" means the file's initial state, which is right for
   ## a window that starts at line 1 and the best that can be done for one
   ## whose provider supplied no context.
-  result = FileHighlight(
-    mode: modeForPath(path),
-    grammar: grammarForPath(path),
-    lexer: lexerForPath(path),
-    firstLine: firstLine,
-    lines: @[])
-  case result.mode
-  of hmNone:
-    result.lines = newSeq[seq[SyntaxSpan]](lines.len)
-    for i in 0 ..< lines.len:
-      result.lines[i] = @[]
-  of hmTreeSitter:
-    result.lines = treeSitterSpans(result.grammar, lines)
-  of hmLexical:
-    result.lines = newSeq[seq[SyntaxSpan]](lines.len)
-    var context =
-      if entryContext.len > 0: entryContext else: initialContext(result.lexer)
-    for i, line in lines:
-      result.lines[i] = lexicalLineSpans(result.lexer, line, context)
+  classify(path, firstLine, lines, entryContext, wantTree = false).highlight
+
+proc highlightDocument*(path: string; lines: seq[string]):
+    tuple[highlight: FileHighlight, syntax: SyntaxTree] =
+  ## A WHOLE document — `lines` is its text split at `'\n'`, from line 1 —
+  ## classified exactly as `highlightWindow(path, 1, lines)` classifies it,
+  ## and, when a tree-sitter grammar parsed it, that parse as the editor's
+  ## `SyntaxTree` of the text `lines.join("\n")` (`syntaxTreeOf`). nil for the
+  ## lexical tier and for no grammar: the editor then answers Expand
+  ## Selection by its fallback chain and refuses the tree-only operations.
+  ##
+  ## ONE parse answers both, so the colours the pane draws and the nodes the
+  ## editor selects can never be of different texts. Only a whole document
+  ## gets a tree: a window's byte offsets are not the document's.
+  classify(path, 1, lines, "", wantTree = true)
 
 proc spansForLine*(h: FileHighlight; line: int): seq[SyntaxSpan] =
   ## The spans of one 1-based line, or none when it is outside the window.

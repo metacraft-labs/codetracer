@@ -83,7 +83,10 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 3296
+const ExpectedAssertions = 3298
+  ## +2 on 2026-12-10: `syntax_tree.nim`, the flattened parse tree that
+  ## Expand/Shrink Selection and the syntax motions read, joined the editor
+  ## directory, one more module scanned.
   ## +1 on 2026-10-24: PLAT-70 Part C's `find_match.nim` joined the
   ## editor directory, one more module scanned.
   ## **AND AGAIN ON 2026-09-20: PLAT-33 ADDED `collab_text.nim`, THE SEVENTH
@@ -216,7 +219,8 @@ const ScannedModules = ["word_classifier.nim", "anchor.nim", "brackets.nim", "ch
                         "range_set.nim", "reconcile.nim", "rope.nim",
                         "row_projection.nim", "selection.nim",
                         "selection_ops.nim", "seq_line_store.nim",
-                        "text_store.nim", "transaction.nim", "wrap.nim"]
+                        "syntax_tree.nim", "text_store.nim",
+                        "transaction.nim", "wrap.nim"]
 
 const EditorDirModules = block:
   var xs: seq[string] = @[]
@@ -305,7 +309,7 @@ suite "PLAT-32 — the suite's own non-vacuity":
     for name in EditorDirModules:
       checkpoint(name & " is in the directory and must be scanned")
       counted name in ScannedModules
-    counted ScannedModules.len == 23
+    counted ScannedModules.len == 24
     counted "history.nim" in EditorDirModules
 
   test "§30a — THE ORACLE IS NOT A SECOND CALL TO THE MODEL":

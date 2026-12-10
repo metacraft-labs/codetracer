@@ -86,7 +86,12 @@ import ../generators/vocabulary_generator
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a static assertion count when a suite dies before printing.
-const ExpectedAssertions = 10109
+const ExpectedAssertions = 10226
+  ## **+117 ON 2026-12-10**: `select-parent-syntax` left the parse-hungry
+  ## list (fourteen to thirteen, four checks each), each of the thirteen
+  ## also checks that the `pfFresh` flag without a tree refuses (twelve of
+  ## them: +8 in all), and a new test holds Expand Selection to answering on
+  ## every document with no parse (18 × 2 × 3 + 1 = 109).
   ## **+222 ON 2026-11-29**: two motion declarations joined (`word-start-left`,
   ## `word-end-right`), six operations swept by every law.
   ## **+37 ON 2026-10-24 (PLAT-70 Part C)**: one declaration joined the
@@ -672,15 +677,17 @@ suite "PLAT-30: the sweeps' own counts, asserted as equalities":
   test "the refusal arm exists and is reached, two-sidedly":
     # The main sweep asserts nothing refuses. That is only meaningful if a
     # refusal is REACHABLE — otherwise `acted == 4032` is a statement about a
-    # model with no refusals in it at all. Fourteen operations need a parse;
-    # with `pfStale` they refuse by name, and with `pfFresh` they do not.
+    # model with no refusals in it at all. Thirteen operations need a parse;
+    # with `pfStale` they refuse by name, and with a parse installed they do
+    # not. (`select-parent-syntax` was the fourteenth until it learned to
+    # answer without one; the test after this one holds it to that.)
     let parseHungry = ["move-syntax-left", "extend-syntax-left", "select-syntax-left",
                        "move-syntax-right", "extend-syntax-right", "select-syntax-right",
                        "select-inner-syntax-node", "select-around-syntax-node",
                        "select-inner-function", "select-around-function",
                        "select-inner-argument", "select-around-argument",
-                       "select-parent-syntax", "reindent-selection"]
-    ck parseHungry.len == 14
+                       "reindent-selection"]
+    ck parseHungry.len == 13
     let d = docs[0]
     for name in parseHungry:
       let op = ops[operationNamed(name)]
@@ -698,6 +705,37 @@ suite "PLAT-30: the sweeps' own counts, asserted as equalities":
       let freshRes = applyOperationAt(sc.state, operationNamed(name), sc.args,
                                       wrapSettings(WrapA), ViewportRows)
       ck freshRes.outcome == ooActed
+      # "Fresh" is the flag AND the tree: the flag alone is no parse.
+      var flagOnly = sc.state
+      flagOnly.syntax = nil
+      let noTree = applyOperationAt(flagOnly, operationNamed(name), sc.args,
+                                    wrapSettings(WrapA), ViewportRows)
+      if name != "reindent-selection":
+        ck noTree.refusal == rrStaleParse
+
+  test "Expand Selection answers on every document with no parse at all":
+    # The regression this pins: `select-parent-syntax` (Shift+Alt+Right)
+    # refused with `rrStaleParse` on every document, because nothing ever
+    # delivered a parse. It falls back on words, brackets, quotes, indent
+    # blocks, lines and the document instead, as VS Code does.
+    let idx = operationNamed("select-parent-syntax")
+    let spec = specFor(vocab[ops[idx].decl].name)
+    var answered = 0
+    for d in docs:
+      var sc = scenarioFor(d, spec)
+      for parse in [pfAbsent, pfStale]:
+        var st = sc.state
+        st.parse = parse
+        st.syntax = nil
+        let res = applyOperationAt(st, idx, sc.args, wrapSettings(WrapA),
+                                   ViewportRows)
+        checkpoint(d.id & " " & $parse & ": " & $res.outcome & " " &
+                   $res.refusal)
+        ck res.outcome == ooActed
+        ck res.refusal == rrNone
+        ck res.state.selection != st.selection
+        if res.outcome == ooActed: inc answered
+    ck answered == 2 * docs.len
 
   test "an unknown name RAISES and an unknown index RAISES, by name":
     var raised = 0

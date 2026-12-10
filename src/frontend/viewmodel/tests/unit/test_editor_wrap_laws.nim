@@ -108,7 +108,11 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 3194
+const ExpectedAssertions = 3209
+  ## +15 on 2026-12-10: `syntax_tree.nim` joined the editor directory, so
+  ## every scan over `OtherModules` reads one more module (3 wrap spellings,
+  ## 8 renderer-import checks, 1 width overload, 1 `WrapSettings`) and the §35
+  ## comparison names it once in each direction.
   ## +270 on 2026-12-06: each of the 90 bijection cells also gives its own
   ## verdict on `LAW-C1`, `LAW-C2` and `LAW-C3` (three checks a cell), so a
   ## cell run alone, as `ct test` runs every case, fails on a violation it
@@ -1199,6 +1203,7 @@ const
   CollabTextSource = staticRead("../../editor/collab_text.nim")
   FindMatchSource = staticRead("../../editor/find_match.nim")
   BracketsSource = staticRead("../../editor/brackets.nim")
+  SyntaxTreeSource = staticRead("../../editor/syntax_tree.nim")
   FoldingSource = staticRead("../../editor/folding.nim")
     ## **PLAT-28's FIVE, AND THE FOURTH TIME §35's ENUMERATION HAS PAID.** This
     ## case went red by name when `viewmodel/editor/` grew from eight modules to
@@ -1216,8 +1221,8 @@ const ScannedModules = ["brackets.nim", "folding.nim", "word_classifier.nim", "a
                         "inlay.nim", "operations.nim", "range_set.nim",
                         "reconcile.nim", "rope.nim", "row_projection.nim",
                         "selection.nim", "selection_ops.nim",
-                        "seq_line_store.nim", "text_store.nim",
-                        "transaction.nim", "wrap.nim"]
+                        "seq_line_store.nim", "syntax_tree.nim",
+                        "text_store.nim", "transaction.nim", "wrap.nim"]
   ## GREW BY TWO ON 2026-09-18, and the growth is §35's guard doing its job
   ## rather than maintenance: PLAT-29 added `document_version.nim` and
   ## `reconcile.nim` to the directory this list claims to cover, and THIS SUITE
@@ -1278,6 +1283,10 @@ const OtherModules = block:
   xs.add ("word_classifier.nim", WordClassifierSource)
   xs.add ("brackets.nim", BracketsSource)
   xs.add ("folding.nim", FoldingSource)
+  # `syntax_tree.nim` is a STATE module by §16's split: a parse result over
+  # logical byte offsets, held in the editor state and retired by any edit.
+  # It answers no display question, so it names no `WrapSettings`.
+  xs.add ("syntax_tree.nim", SyntaxTreeSource)
   xs
 
 proc codeOnly(src: string): string =
@@ -1366,7 +1375,7 @@ suite "PLAT-27 — the suite's own non-vacuity":
     for name in EditorDirModules:
       checkpoint(name)
       counted name in ScannedModules
-    counted ScannedModules.len == 23
+    counted ScannedModules.len == 24
     counted OtherModules.len == ScannedModules.len - 1
 
   test "NO MODULE OF THE CORE REACHES A RENDERER — the dependency does not invert":

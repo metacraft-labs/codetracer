@@ -1,4 +1,30 @@
 # Codebase insights
+- 2026-12-10: The editor's parse-gated operations (Expand / Shrink Selection
+  = `select-parent-syntax` / `select-child-syntax`, `syntax-left` /
+  `syntax-right`, the `syntax-node` / `function` / `argument` objects) read
+  `EditorState.syntax`, a flattened tree (`viewmodel/editor/syntax_tree.nim`).
+  Only `editing_core.installSyntaxTree` installs one, and only while the
+  document is still at the version the parser was handed
+  (`reconcile.reconcileWholeText`): a tree is never mapped through an edit,
+  and any non-identity edit retires it (`editor_state.forgetParse`).
+  `parse == pfFresh` without a tree is no parse (`hasFreshParse`). The
+  terminal builds the tree from the same tree-sitter parse that highlights
+  the Edit pane (`highlighter.highlightDocument` / `syntaxTreeOf`, installed
+  by `highlight_producer.installSyntax` from `runtime.deliverHighlight` and
+  the inline path). The desktop and GPUI front ends install none yet, so
+  there Expand Selection answers by its fallback chain (word, quotes,
+  brackets, indent block, line, document) and the tree-only operations
+  refuse `rrStaleParse`. Only the eleven tree-sitter grammars produce trees.
+- 2026-12-10: A new module in `viewmodel/editor/` must be named in the
+  `ScannedModules` lists of the async, history, decoration and wrap laws
+  suites (the wrap suite also reads it through `OtherModules`); each goes
+  red by name, and its `ExpectedAssertions` moves, until it is.
+- 2026-12-10: Canonical key names spell a letter under Ctrl in lower case:
+  `"Ctrl+a"` is select-all, and `"Ctrl+A"` resolves to nothing.
+- 2026-12-10: The vendored tree-sitter-nim grammar parses `let y = x + 1` as
+  `let y = x` followed by a separate statement `+ 1`, so the highlight and
+  the syntax tree both see `+ 1` on its own; `result = y * 2` parses as one
+  expression. Write tree-shape tests against the latter.
 - 2026-07-04: macOS reprobuild monitoring cannot safely byte-copy Apple
   platform binaries into sandbox tool directories. SIP/system binaries such as
   `/usr/bin/iconutil`, `/usr/bin/hdiutil`, `/usr/bin/sw_vers`, and

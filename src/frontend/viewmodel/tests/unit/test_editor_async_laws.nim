@@ -90,7 +90,10 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 1784
+const ExpectedAssertions = 1786
+  ## +2 on 2026-12-10: `syntax_tree.nim`, the flattened parse tree that
+  ## Expand/Shrink Selection and the syntax motions read, joined the editor
+  ## directory, so the §35 scan covers one more module.
   ## +2 on 2026-10-24: PLAT-70 Part C's `find_match.nim` joined the editor
   ## directory, so the §35 scan covers one more module.
   ## **+1 ON 2026-09-23: `-` on a version is asserted refused** (the case
@@ -268,8 +271,8 @@ const ScannedModules = ["brackets.nim", "folding.nim", "word_classifier.nim", "a
                         "inlay.nim", "operations.nim", "range_set.nim",
                         "reconcile.nim", "rope.nim", "row_projection.nim",
                         "selection.nim", "selection_ops.nim",
-                        "seq_line_store.nim", "text_store.nim",
-                        "transaction.nim", "wrap.nim"]
+                        "seq_line_store.nim", "syntax_tree.nim",
+                        "text_store.nim", "transaction.nim", "wrap.nim"]
 
 const EditorDirModules = block:
   ## **§35: THE SUBJECT LIST IS THE DIRECTORY, NOT A LIST SOMEBODY MAINTAINS.**

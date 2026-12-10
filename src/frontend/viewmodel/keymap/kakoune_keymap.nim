@@ -342,14 +342,14 @@ proc buildKakouneFiled(): seq[FiledDeclaration] =
       "`:42` — the command line, which is §4.3's text-entry scope, where " &
       "every printable key is a character and no chord resolves"),
     FiledDeclaration(decl: "syntax-left", forms: {}, reason:
-      "no syntax-node motion in Kakoune, and §5.1 makes it refuse without a " &
-      "parse the editor model does not yet have"),
+      "no syntax-node motion in Kakoune; it reads the parse, and refuses " &
+      "while none is fresh (§5.1)"),
     FiledDeclaration(decl: "syntax-right", forms: {}, reason: "as `syntax-left`"),
     FiledDeclaration(decl: "syntax-node", forms: {}, reason: "as `syntax-left`"),
     FiledDeclaration(decl: "function", forms: {}, reason: "as `syntax-left`"),
     FiledDeclaration(decl: "argument", forms: {}, reason: "as `syntax-left`"),
     FiledDeclaration(decl: "select-parent-syntax", forms: {}, reason:
-      "as `syntax-left` — it needs the parse §5.1 refuses to wait for"),
+      "VS Code's `Shift+Alt+Right`; core Kakoune has no expand-selection key"),
     FiledDeclaration(decl: "delete-trailing-whitespace", forms: {}, reason:
       "a `|` pipe to `sed` in Kakoune, which §5.2 puts on the HOST"),
     FiledDeclaration(decl: "swap-line-up", forms: {}, reason:
@@ -399,7 +399,7 @@ proc buildKakouneFiled(): seq[FiledDeclaration] =
     FiledDeclaration(decl: "toggle-block-comment", forms: {}, reason:
       "VS Code's `Shift+Alt+A`; Kakoune has no block-comment key"),
     FiledDeclaration(decl: "select-child-syntax", forms: {}, reason:
-      "needs a parse (§5.1), as `select-parent-syntax`"),
+      "VS Code's `Shift+Alt+Left`, as `select-parent-syntax`"),
     FiledDeclaration(decl: "expand-line-selection", forms: {}, reason:
       "VS Code's `Ctrl+L`; Kakoune composes it with the line object"),
     FiledDeclaration(decl: "select-all-matches", forms: {}, reason:

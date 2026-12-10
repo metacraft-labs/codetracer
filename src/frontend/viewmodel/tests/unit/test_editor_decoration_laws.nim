@@ -86,7 +86,10 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 1286
+const ExpectedAssertions = 1288
+  ## +2 on 2026-12-10: `syntax_tree.nim`, the flattened parse tree that
+  ## Expand/Shrink Selection and the syntax motions read, joined the editor
+  ## directory, so the §35 scan covers one more module.
   ## +2 on 2026-10-24: PLAT-70 Part C's `find_match.nim` joined the editor
   ## directory, so the §35 scan covers one more module.
   ## **AND AGAIN ON 2026-09-20: PLAT-33 ADDED `collab_text.nim`, THE SEVENTH
@@ -1076,8 +1079,8 @@ const ScannedModules = ["brackets.nim", "folding.nim", "word_classifier.nim", "a
                         "inlay.nim", "operations.nim", "range_set.nim",
                         "reconcile.nim", "rope.nim", "row_projection.nim",
                         "selection.nim", "selection_ops.nim",
-                        "seq_line_store.nim", "text_store.nim",
-                        "transaction.nim", "wrap.nim"]
+                        "seq_line_store.nim", "syntax_tree.nim",
+                        "text_store.nim", "transaction.nim", "wrap.nim"]
   ## GREW BY TWO ON 2026-09-18, and the growth is §35's guard doing its job
   ## rather than maintenance: PLAT-29 added `document_version.nim` and
   ## `reconcile.nim` to the directory this list claims to cover, and THIS
@@ -1229,7 +1232,7 @@ suite "PLAT-28 — the suite's own non-vacuity":
     # the two-sided comparison above: without it, a directory walk that matched
     # nothing and a list that had been emptied would agree with each other
     # perfectly (§4). Forcing this edit is the whole job it does.
-    counted ScannedModules.len == 23
+    counted ScannedModules.len == 24
     counted NewModules.len == 5
 
   test "NO CLAMP REPAIRS AN ANCHOR — every unreachable path RAISES":

@@ -614,10 +614,18 @@ func eqSelectionShape*(a, b: EditorSelection): bool =
 
 proc recordSelectionChange*(h: HistoryState; sel: EditorSelection;
                             nowMs: int64;
-                            userEvent = ueSelect): HistoryState =
+                            userEvent = ueSelect;
+                            grouped = true): HistoryState =
+  ## Record `sel`, the selection being left. With `grouped` (the default), a
+  ## selection of the same shape as the last one recorded, arriving within
+  ## the grouping delay, is not recorded: the earlier one stands for the
+  ## burst — `history.ts`'s rule, so a run of caret moves is one step.
+  ## `grouped = false` records it anyway, for a caller whose every call is a
+  ## step the user walks back through one at a time.
   let last = if h.done.len > 0: selectionsAfterOf(h.done[^1])
              else: newSeq[EditorSelection]()
-  if last.len > 0 and nowMs - h.prevTime < h.groupDelayOf and
+  if grouped and
+     last.len > 0 and nowMs - h.prevTime < h.groupDelayOf and
      h.prevUserEvent.isSome and h.prevUserEvent.get == userEvent and
      userEvent == ueSelect and
      eqSelectionShape(last[^1], sel):

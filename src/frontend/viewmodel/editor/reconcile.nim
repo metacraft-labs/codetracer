@@ -337,9 +337,9 @@ func dropPermille*(rep: StalenessReport; p: ProducerKind): int =
 
 proc record*(rep: var StalenessReport; producer: ProducerKind;
              outcome: ReconcileOutcome; reason: DropReason) =
-  ## The single mutation point. `reconcile` is its only in-tree caller; it is
-  ## exported so a harness can build a report for a control without going
-  ## through a document.
+  ## The single mutation point. `reconcile` and `reconcileWholeText` are its
+  ## only in-tree callers; it is exported so a harness can build a report for
+  ## a control without going through a document.
   if (outcome == roDropped) != (reason != drNotDropped):
     raise newException(ReconcileError,
       "record: outcome " & $outcome & " does not agree with reason " &
@@ -483,3 +483,35 @@ proc reconcile*(vd: VersionedDocument; r: ProducerResult;
       carried: moved,
       change: rebased.bOverA,
       payload: r.payload))
+
+proc reconcileWholeText*(vd: VersionedDocument; producer: ProducerKind;
+                         computedAgainst: DocumentVersion;
+                         rep: var StalenessReport): ReconcileOutcome =
+  ## `reconcile` for a result that is evidence about EVERY byte of the text it
+  ## was computed from — a parse tree, whose root spans the document. Such a
+  ## result has no region to map: it is applied when the document has not
+  ## moved since `computedAgainst`, and dropped (`drEvidenceEdited`) when it
+  ## has, wherever the edit was. Counted in `rep` like any other.
+  ##
+  ## **WHY NOT `reconcile` WITH THE REGION `[0, len)`.** An edit that ABUTS a
+  ## region does not touch it (`touchesRegion`), which is right for a
+  ## highlight's span and wrong here: typing at the end of the file would map
+  ## the tree instead of dropping it, and a mapped tree describes a text that
+  ## does not have the new bytes. A tree is all-or-nothing.
+  ##
+  ## Raises `VersionError` for a version from the future, as `reconcile` does
+  ## and for its reason: it is a producer that invented a version.
+  if computedAgainst > vd.version:
+    raise newException(VersionError,
+      "reconcileWholeText: a result names " & $computedAgainst &
+      " and this document is at " & $vd.version &
+      ". Versions are minted by `apply` and by nothing else; it is not " &
+      "clamped to the current version, which would report it as fresh.")
+  if not vd.knows(computedAgainst):
+    rep.record(producer, roDropped, drVersionForgotten)
+    return roDropped
+  if vd.delta(computedAgainst).isIdentity:
+    rep.record(producer, roApplied, drNotDropped)
+    return roApplied
+  rep.record(producer, roDropped, drEvidenceEdited)
+  roDropped

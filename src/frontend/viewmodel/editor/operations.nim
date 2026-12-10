@@ -89,12 +89,14 @@
 ## than writing a file is what makes §5.2 a compile-time fact here.
 ##
 ## §5.1's *"uses what the state already holds, or reports that it cannot — it
-## never waits"* is `EditorState.parse` plus `rrStaleParse`: the fourteen
-## operations that need a parse refuse by name. **That is fourteen of 224
-## refusing at this milestone and the number is asserted rather than
-## discovered**, because "some operations are not implemented yet" and "these
-## fourteen have a typed refusal the suite drives" are different claims and
-## only one of them is checkable.
+## never waits"* is `EditorState.parse` plus `rrStaleParse`: the thirteen
+## operations that need a parse refuse by name while none is fresh
+## (`hasFreshParse`). **The number is asserted rather than discovered**,
+## because "some operations are not implemented yet" and "these thirteen have
+## a typed refusal the suite drives" are different claims and only one of
+## them is checkable. It was fourteen until `select-parent-syntax` learned to
+## answer without a parse, as VS Code's Expand Selection does
+## (`cSelectParentSyntax`).
 
 import std/[algorithm, options, strutils, tables, unicode]
 
@@ -1099,15 +1101,25 @@ proc mMatchingBracket(env: OpEnv; st: EditorState; r: SelectionRange;
 proc mSyntaxLeft(env: OpEnv; st: EditorState; r: SelectionRange;
                  args: OpArgs): MotionLanding =
   ## §5.1: *"`syntax-left` on a document whose parse is stale produces a
-  ## defined, reported outcome rather than a pause."* This is that outcome.
-  ## When a parse arrives, this is the only body that changes.
-  if st.parse != pfFresh: return refusedLanding(r, rrStaleParse)
-  landing(env.groupBackward(r.head))
+  ## defined, reported outcome rather than a pause."* This is that outcome:
+  ## with no fresh parse it refuses by name.
+  ##
+  ## With one, it lands on the start of the innermost node that begins
+  ## before the caret (`syntax_tree.enclosingStart`), so repeating it climbs
+  ## out to each enclosing node's start — Helix's `move_parent_node_start`.
+  if not st.hasFreshParse: return refusedLanding(r, rrStaleParse)
+  let at = st.syntax.enclosingStart(r.head)
+  if at < 0: return refusedLanding(r, rrNoEnclosingObject)
+  landing(env.ctx.boundaryAtOrBefore(at))
 
 proc mSyntaxRight(env: OpEnv; st: EditorState; r: SelectionRange;
                   args: OpArgs): MotionLanding =
-  if st.parse != pfFresh: return refusedLanding(r, rrStaleParse)
-  landing(env.groupForward(r.head))
+  ## `syntax-left`'s mirror: the end of the innermost node that ends after
+  ## the caret (`syntax_tree.enclosingEnd`).
+  if not st.hasFreshParse: return refusedLanding(r, rrStaleParse)
+  let at = st.syntax.enclosingEnd(r.head)
+  if at < 0: return refusedLanding(r, rrNoEnclosingObject)
+  landing(env.ctx.boundaryAtOrBefore(at))
 
 proc mParagraphForward(env: OpEnv; st: EditorState; r: SelectionRange;
                        args: OpArgs): MotionLanding =
@@ -1275,33 +1287,50 @@ proc oIndentBlock(env: OpEnv; st: EditorState; r: SelectionRange; around: bool;
              else: env.lineEndOf(b)
   objSpan(start, stop)
 
+proc treeObject(env: OpEnv; r: SelectionRange; span: TreeSpan): ObjectSpan =
+  ## A span read off the parse, on cluster boundaries: the tree's offsets are
+  ## bytes, and a grammar that splits a cluster would otherwise hand the
+  ## selection an offset inside one.
+  if span.first < 0: return objRefused(r, rrNoEnclosingObject)
+  objSpan(env.ctx.boundaryAtOrBefore(span.first),
+          env.ctx.boundaryAtOrBefore(span.last))
+
 proc oSyntaxNode(env: OpEnv; st: EditorState; r: SelectionRange; around: bool;
                  args: OpArgs): ObjectSpan =
-  ## §2.2 B's last row: *"need the parse, so they degrade when it is stale"*.
-  if st.parse != pfFresh: return objRefused(r, rrStaleParse)
-  bracketObject(env, r, around, '(', ')')
+  ## §2.2 B's last row: *"need the parse, so they degrade when it is stale"* —
+  ## with no fresh parse they refuse by name.
+  ##
+  ## The innermost node around the caret that has children
+  ## (`syntax_tree.syntaxNodeAt`); `inner` is between its delimiters, or its
+  ## named children's extent (`innerSpanOf`).
+  if not st.hasFreshParse: return objRefused(r, rrStaleParse)
+  let t = st.syntax
+  let i = t.syntaxNodeAt(r.head)
+  if i < 0: return objRefused(r, rrNoEnclosingObject)
+  let n = t.node(i)
+  treeObject(env, r, if around: (n.first, n.last) else: t.innerSpanOf(i))
 
 proc oFunction(env: OpEnv; st: EditorState; r: SelectionRange; around: bool;
                args: OpArgs): ObjectSpan =
-  if st.parse != pfFresh: return objRefused(r, rrStaleParse)
-  bracketObject(env, r, around, '{', '}')
+  ## The innermost function-like node around the caret
+  ## (`syntax_tree.functionAt`); `inner` is its body.
+  if not st.hasFreshParse: return objRefused(r, rrStaleParse)
+  let t = st.syntax
+  let i = t.functionAt(r.head)
+  if i < 0: return objRefused(r, rrNoEnclosingObject)
+  let n = t.node(i)
+  treeObject(env, r, if around: (n.first, n.last) else: t.functionInnerOf(i))
 
 proc oArgument(env: OpEnv; st: EditorState; r: SelectionRange; around: bool;
                args: OpArgs): ObjectSpan =
-  if st.parse != pfFresh: return objRefused(r, rrStaleParse)
-  let (a, b) = enclosingPair(env.ctx.doc, r.head, '(', ')')
-  if a < 0: return objRefused(r, rrNoEnclosingObject)
-  var lo = a + 1
-  var hi = b
-  var i = a + 1
-  while i < b:
-    if env.ctx.doc[i] == ',':
-      if i < r.head: lo = i + 1
-      else:
-        hi = i
-        break
-    inc i
-  if around and hi < b: objSpan(lo, hi + 1) else: objSpan(lo, hi)
+  ## The argument or parameter around the caret (`syntax_tree.argumentAt`);
+  ## `around` takes its separator with it (`argumentAroundOf`).
+  if not st.hasFreshParse: return objRefused(r, rrStaleParse)
+  let t = st.syntax
+  let i = t.argumentAt(r.head)
+  if i < 0: return objRefused(r, rrNoEnclosingObject)
+  let n = t.node(i)
+  treeObject(env, r, if around: t.argumentAroundOf(i) else: (n.first, n.last))
 
 # ===========================================================================
 # THE RESULT CONSTRUCTORS — one place decides `acted` from `no-op`
@@ -2007,15 +2036,172 @@ proc cSelectLine(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   after.selection = editorSelection(ranges, st.selection.primaryIndex)
   settle(st, after)
 
-proc cSelectParentSyntax(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
-  if st.parse != pfFresh: return refused(st, rrStaleParse)
+# ===========================================================================
+# SMART SELECT — `select-parent-syntax` / `select-child-syntax`
+# ===========================================================================
+#
+# VS Code's "Expand Selection" / "Shrink Selection" (Shift+Alt+Right / Left),
+# and the CUA base binds them to the same chords. VS Code asks every
+# selection-range provider for the ranges around the caret, sorts them by
+# containment and steps to the next one out
+# (https://github.com/microsoft/vscode/blob/main/src/vs/editor/contrib/smartSelect/browser/smartSelect.ts);
+# with no language provider it still answers, from words and brackets
+# (`wordSelections.ts`, `bracketSelections.ts` beside it), plus the line a
+# range grows onto. Here the providers are the parse when one is fresh, and
+# always the text objects this vocabulary already has, so the operation
+# answers on every document:
+#
+#   word → quotes and brackets (inner, then with the delimiters) → indent
+#   block → line (trimmed, whole, with its terminator) → document
+#
+# Each press takes the SMALLEST of those ranges that strictly contains the
+# current one; on a tie, the earlier source in that list. A parse only adds
+# ranges, so with one the steps are finer and never larger.
+#
+# **STATELESS, UNLIKE VS CODE'S.** VS Code keeps the computed chain between
+# presses. Here the chain is recomputed from the current range each time,
+# which needs every source to enumerate ALL its enclosing ranges, not just
+# the innermost — `enclosingPairsOf` walks outward for that reason. Shrinking
+# reads the selection history instead (`cSelectChildSyntax`).
+
+func holdsStrictly(x, y, a, b: int): bool {.inline.} =
+  ## Whether `[x, y)` contains `[a, b)` and is larger than it.
+  x <= a and b <= y and (x < a or b < y)
+
+proc enclosingPairsOf(doc: string; a, b: int;
+                      open, close: char): seq[(int, int)] =
+  ## Every `open … close` pair whose span with the delimiters holds `[a, b)`,
+  ## innermost first, as `(openAt, closeAt)`.
+  ##
+  ## Two linear scans, the standard way to find the pairs around a point:
+  ## leftward from `a`, the openers no closer before `a` matches — each
+  ## encloses `a`, innermost first; rightward from `a`, the closers no opener
+  ## after `a` matches — the k-th belongs to the k-th opener. A pair that
+  ## closes inside the range does not hold it and is skipped, but the walk
+  ## goes on, because the next opener out can. (`enclosingPair`, the
+  ## innermost pair around one offset, calls `matchForward` once per opener,
+  ## which is quadratic in the nesting depth.)
+  var openers: seq[int] = @[]
+  var depth = 0
+  var i = min(a, doc.len) - 1
+  while i >= 0:
+    if doc[i] == close: inc depth
+    elif doc[i] == open:
+      if depth == 0: openers.add i
+      else: dec depth
+    dec i
+  depth = 0
+  var k = 0
+  i = a
+  while i < doc.len and k < openers.len:
+    if doc[i] == open: inc depth
+    elif doc[i] == close:
+      if depth == 0:
+        if i + 1 >= b: result.add (openers[k], i)
+        inc k
+      else: dec depth
+    inc i
+
+proc expansionOf(env: OpEnv; st: EditorState;
+                 r: SelectionRange): SelectionRange =
+  ## The range `select-parent-syntax` takes `r` to: the smallest candidate
+  ## that strictly holds it (see the section header), or `r` itself when
+  ## nothing does — the whole document holds nothing larger.
+  let doc = env.ctx.doc
+  let a = r.rangeFrom
+  let b = r.rangeTo
+  var best = (first: -1, last: -1)
+  proc offer(x, y: int) =
+    # Strictly smaller wins, so on a tie the source offered first stays.
+    if holdsStrictly(x, y, a, b) and
+       (best.first < 0 or y - x < best.last - best.first):
+      best = (first: x, last: y)
+
+  # 0. The parse, when there is one: the smallest named node around `r`.
+  if st.hasFreshParse:
+    let n = st.syntax.parentSpan(a, b)
+    if n.first >= 0: offer(n.first, n.last)
+
+  # 1. The word at the caret, or the word it touches from the right — VS
+  # Code's `getWordAtPosition`, which a caret just past a word still selects.
+  if r.isEmpty:
+    var at = -1
+    if a < doc.len and env.catAt(a) == ccWord: at = a
+    elif a > 0 and env.catAt(env.ctx.prevBoundary(a)) == ccWord:
+      at = env.ctx.prevBoundary(a)
+    if at >= 0:
+      let w = oWord(env, st, caret(at), false, OpArgs())
+      offer(w.span.rangeFrom, w.span.rangeTo)
+
+  # 2. Quotes and brackets, each inside then with its delimiters. A quote
+  # pair is line-scoped (`enclosingQuote`), so at most one holds `a`.
+  for q in ['"', '\'', '`']:
+    let (qa, qb) = enclosingQuote(env, a, q)
+    if qa >= 0:
+      offer(qa + 1, qb)
+      offer(qa, qb + 1)
+  for (open, close) in [('(', ')'), ('[', ']'), ('{', '}')]:
+    for (pa, pb) in enclosingPairsOf(doc, a, b, open, close):
+      offer(pa + 1, pb)
+      offer(pa, pb + 1)
+
+  # 3. Indent blocks, walking out through each block's header line. Each
+  # level holds the one inside it (a header is less indented than its
+  # block), so the first level that holds `r` strictly is the smallest.
+  let lines = env.ctx.store.lineCount
+  var line = env.lineOf(a)
+  while true:
+    let (la, lb) = env.indentBlock(env.lineStartOf(line))
+    let inner = (env.lineStartOf(la), env.lineEndOf(lb))
+    let around = (env.lineStartOf(if la > 0: la - 1 else: la),
+                  env.lineEndOf(if lb < lines - 1: lb + 1 else: lb))
+    offer(inner[0], inner[1])
+    offer(around[0], around[1])
+    if holdsStrictly(inner[0], inner[1], a, b) or
+       holdsStrictly(around[0], around[1], a, b) or la == 0:
+      break
+    line = la - 1
+
+  # 4. The lines the range covers: their text without the indentation and
+  # trailing blanks, then all of it, then with the last terminator — VS
+  # Code's line "trivia" steps.
+  let la = env.lineOf(a)
+  let lb = env.lineOf(if b > a: b - 1 else: a)
+  let lineFrom = env.lineStartOf(la)
+  let lineTo = env.lineEndOf(lb)
+  var trimFrom = lineFrom
+  while trimFrom < lineTo and doc[trimFrom] in {' ', '\t'}: inc trimFrom
+  var trimTo = lineTo
+  while trimTo > trimFrom and doc[trimTo - 1] in {' ', '\t', '\r'}: dec trimTo
+  if trimTo > trimFrom: offer(trimFrom, trimTo)
+  offer(lineFrom, lineTo)
+  if lb < lines - 1: offer(lineFrom, env.lineStartOf(lb + 1))
+
+  # 5. The document.
+  offer(0, doc.len)
+
+  if best.first < 0: r else: spanRange(best.first, best.last)
+
+proc expandedSelection(env: OpEnv; st: EditorState;
+                       sel: EditorSelection): EditorSelection =
+  ## Every range of `sel` expanded once. Normalising may merge two ranges
+  ## that grew into each other, as two carets in one word do.
   var ranges: seq[SelectionRange] = @[]
-  for r in st.selection:
-    let (a, b) = enclosingPair(st.doc, r.head, '(', ')')
-    ranges.add (if a < 0: r else: spanRange(a, b + 1))
+  for r in sel: ranges.add expansionOf(env, st, r)
+  editorSelection(ranges, sel.primaryIndex)
+
+proc cSelectParentSyntax(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
+  ## Expand every range to the next enclosing one. Answers with or without a
+  ## parse (see the section header); a selection that is already the whole
+  ## document is a no-op.
+  let grown = expandedSelection(env, st, st.selection)
+  if grown == st.selection: return settle(st, st)
   var after = st
-  after.pushSelectionHistory(env.nowMs)
-  after.selection = editorSelection(ranges, st.selection.primaryIndex)
+  # UNGROUPED: each press is a step `select-child-syntax` walks back
+  # through, and a burst of presses inside the grouping delay would
+  # otherwise record only the first.
+  after.pushSelectionHistory(env.nowMs, grouped = false)
+  after.selection = grown
   settle(st, after)
 
 proc cSimplifySelection(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
@@ -2494,19 +2680,37 @@ proc cClipboardPaste(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
     replaceWith(r.rangeFrom, r.rangeTo, text, r.rangeFrom + text.len)))
 
 proc cSelectChildSyntax(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
-  ## The inverse of `select-parent-syntax`: back to the selection the last
-  ## expansion started from. Needs the parse, so it refuses on a stale one
-  ## exactly as its sibling does (§5.1).
-  if st.parse != pfFresh: return refused(st, rrStaleParse)
+  ## The inverse of `select-parent-syntax`, in two steps:
+  ##
+  ## 1. **Back through the expansions.** When the selection is what
+  ##    `select-parent-syntax` made of the one recorded before it, return to
+  ##    that one — the same step `undo-selection` takes, so the step it
+  ##    leaves goes onto the redo side and `redo-selection` re-expands. VS
+  ##    Code's Shrink Selection walks back the chain its Expand built, and
+  ##    does nothing without one. Recomputing the expansion is what tells an
+  ##    expansion from any other recorded selection change (`select-all` from
+  ##    a caret records the caret too), so no other change is undone by it.
+  ## 2. **Into the parse**, when the selection was made some other way and a
+  ##    parse is fresh: the first named node strictly inside each range —
+  ##    Helix's `shrink_selection` with no history to walk.
+  ##
+  ## Otherwise there is nothing to shrink to and it is a no-op.
+  let step = st.history.popUndoSelection(st.docText.textLen, st.selection)
+  if step.isSome and step.get.tr.selection.isSome:
+    let previous = step.get.tr.selection.get
+    if previous != st.selection and
+       expandedSelection(env, st, previous) == st.selection:
+      return settle(st, applyHistoryStep(st, step.get))
+  if not st.hasFreshParse: return settle(st, st)
   var ranges: seq[SelectionRange] = @[]
   for r in st.selection:
-    if r.isEmpty or r.rangeTo - r.rangeFrom < 2:
-      ranges.add r
-    else:
-      ranges.add spanRange(r.rangeFrom + 1, r.rangeTo - 1)
+    let c = st.syntax.childSpan(r.rangeFrom, r.rangeTo)
+    ranges.add (if c.first < 0: r else: spanRange(c.first, c.last))
+  let shrunk = editorSelection(ranges, st.selection.primaryIndex)
+  if shrunk == st.selection: return settle(st, st)
   var after = st
-  after.pushSelectionHistory(env.nowMs)
-  after.selection = editorSelection(ranges, st.selection.primaryIndex)
+  after.pushSelectionHistory(env.nowMs, grouped = false)
+  after.selection = shrunk
   settle(st, after)
 
 proc cExpandLineSelection(env: OpEnv; st: EditorState; args: OpArgs): OpResult =

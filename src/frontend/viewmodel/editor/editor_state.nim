@@ -71,11 +71,14 @@ import std/[options, tables]
 import ./find_match
 import ./history
 import ./selection
+import ./syntax_tree
 import ./text_store
 
 export find_match
 
 export history
+
+export syntax_tree
 
 type
   EditingMode* = enum
@@ -167,13 +170,24 @@ type
     ## makes "reported" possible: the syntax-dependent operations read it and
     ## refuse by name when it is not `pfFresh`.
     ##
-    ## **NOTHING IN THIS MILESTONE EVER SETS IT TO `pfFresh`, AND THAT IS
-    ## STATED RATHER THAN HIDDEN.** There is no parse in the editor model yet;
-    ## the operations that need one are in the vocabulary because the published
-    ## table has them, and they refuse with a typed reason. A field that could
-    ## never be anything but stale would be a lie, so the enum carries both
-    ## arms and the suite drives BOTH — the refusal on `pfStale` and the
-    ## defined behaviour on `pfFresh` for the operations that can still answer.
+    ## **`installParse` IS WHAT MAKES IT `pfFresh`, TOGETHER WITH THE TREE
+    ## (`syntax`), AND THE NEXT EDIT MAKES IT `pfStale` AGAIN**
+    ## (`mapPositionTables`, `doc=`). A parser is an asynchronous producer
+    ## outside the model — the terminal's tree-sitter highlight worker — and
+    ## `editing_core.installSyntaxTree` installs its tree only while the
+    ## version it parsed is still the document's. Until 2026-12 nothing set
+    ## it, so every syntax operation refused on every document.
+    ##
+    ## **A STATE MARKED `pfFresh` WITH NO TREE HAS NO PARSE.** The field is
+    ## public, so a state can be built that way (the vocabulary fuzzer does);
+    ## `hasFreshParse` is the one predicate the operations read, and it asks
+    ## for both, so such a state refuses with `rrStaleParse` rather than
+    ## answering from a tree it does not have.
+    ##
+    ## `select-parent-syntax` and `select-child-syntax` are the two syntax
+    ## operations that answer WITHOUT a parse, the way VS Code's smart select
+    ## does (word, brackets and quotes, indentation, line, document); see
+    ## `operations.cSelectParentSyntax`.
     pfAbsent = "absent"
     pfStale = "stale"
     pfFresh = "fresh"
@@ -314,6 +328,12 @@ type
     comments*: LanguageComments
     indentUnit*: string
     parse*: ParseFreshness
+    syntax*: SyntaxTree
+      ## The parse `installParse` installed, or nil. Read only through
+      ## `hasFreshParse`: a tree is believed while `parse` is `pfFresh`, and
+      ## both are cleared together by the next edit. A reference (see
+      ## `syntax_tree.nim`'s header), so copying the state does not copy it,
+      ## and `==` is a pointer comparison for two copies of one state.
 
     filters*: seq[TransactionFilter]
       ## PLAT-33. Local guards that refuse a LOCAL change — a read-only buffer
@@ -355,6 +375,20 @@ func defaultComments*(): LanguageComments =
 
 let emptyDocumentText = text_store.sharedText("")
 
+proc forgetParse*(st: var EditorState) =
+  ## The text changed, so the parse describes bytes that are gone: drop the
+  ## tree and mark a fresh parse stale (an absent one stays absent). Every
+  ## route that installs different bytes calls it — `doc=` here, and
+  ## `mapPositionTables` for an edit, a remote change and an undo — so a tree
+  ## can never be read against a text it was not computed from.
+  ##
+  ## **NEVER MAPPED FORWARD.** Unlike a mark, a tree is evidence about every
+  ## byte it covers, and an edit inside a node changes what the node is; the
+  ## asynchronous producer parses the new version instead.
+  st.syntax = nil
+  if st.parse == pfFresh:
+    st.parse = pfStale
+
 when defined(js):
   func doc*(st: EditorState): string {.importjs: "ctSharedFlat(#.docText)".}
     ## The document. The bytes the state holds, not a copy of them. An
@@ -365,8 +399,10 @@ when defined(js):
   proc `doc=`*(st: var EditorState; text: string) =
     ## Install `text` as the document. It is TAKEN, not copied: the caller
     ## hands over bytes nobody writes afterwards (every caller installs a
-    ## freshly built document).
+    ## freshly built document). The parse no longer describes it
+    ## (`forgetParse`).
     st.docText = text_store.sharedText(text)
+    st.forgetParse()
 else:
   func textOf(st: EditorState): DocumentText {.inline.} =
     {.cast(noSideEffect).}:
@@ -377,8 +413,10 @@ else:
     textOf(st).text
 
   proc `doc=`*(st: var EditorState; text: sink string) =
-    ## Install `text` as the document.
+    ## Install `text` as the document. The parse no longer describes it
+    ## (`forgetParse`).
     st.docText = text_store.sharedText(text)
+    st.forgetParse()
 
 proc `docText=`*(st: var EditorState; text: SharedText) =
   ## Install a handle as the document (PLAT-94: an edit's rope-backed
@@ -390,6 +428,31 @@ func docText*(st: EditorState): SharedText =
   ## derivation shares the state's bytes and recognises them by identity.
   {.cast(noSideEffect).}:
     result = if st.docText.isNil: emptyDocumentText else: st.docText
+
+proc installParse*(st: var EditorState; tree: SyntaxTree) =
+  ## Install a parse of the state's CURRENT text and mark it `pfFresh`.
+  ##
+  ## Version reconciliation is the caller's: `editing_core.installSyntaxTree`
+  ## calls this only when the version the parser read is still the
+  ## document's, and drops a late tree. What this checks is the one thing it
+  ## can — that the tree describes a text of this length — and a tree that
+  ## does not RAISES (`SyntaxTreeError`): installed, it would answer with
+  ## spans outside the document.
+  if tree.isNil:
+    raise newException(SyntaxTreeError, "installParse: the tree is nil")
+  if tree.textLen != st.docText.textLen:
+    raise newException(SyntaxTreeError,
+      "installParse: the tree describes " & $tree.textLen &
+      " bytes and the document has " & $st.docText.textLen)
+  st.syntax = tree
+  st.parse = pfFresh
+
+func hasFreshParse*(st: EditorState): bool =
+  ## Whether the syntax operations may read `syntax`: a parse marked fresh
+  ## AND a tree of this text's length. The length check is the guard for a
+  ## state assembled by hand; every edit clears both (`forgetParse`).
+  st.parse == pfFresh and not st.syntax.isNil and
+    st.syntax.textLen == st.docText.textLen
 
 proc initEditorState*(doc: string; selection = default(EditorSelection);
                       comments = defaultComments();
@@ -473,6 +536,7 @@ func `==`*(a, b: EditorState): bool =
     a.trackedLines == b.trackedLines and a.journal == b.journal and
     a.search == b.search and a.comments == b.comments and
     a.indentUnit == b.indentUnit and a.parse == b.parse and
+    a.syntax == b.syntax and
     a.filters == b.filters and
     a.history == b.history and a.wordSeparators == b.wordSeparators and
     a.monacoMotions == b.monacoMotions and
@@ -598,9 +662,17 @@ proc mapPositionTables*(st: var EditorState; before: EditorState;
       mapLinesThrough(before.doc, cs, before.tracepoints))
   if before.trackedLines.len > 0:
     st.trackedLines = mapLinesThrough(before.doc, cs, before.trackedLines)
+  # The parse is evidence about the old text, so a change that moves any byte
+  # retires it (`forgetParse`). An IDENTITY change set moves none: an
+  # `undo-selection` step applies one (`operations.applyHistoryStep`), and the
+  # tree must survive it, or shrinking a selection would discard the parse it
+  # is about to expand with again.
+  if not cs.isIdentity:
+    st.forgetParse()
   st.journal.add cs
 
-proc pushSelectionHistory*(st: var EditorState; nowMs: int64 = 0) =
+proc pushSelectionHistory*(st: var EditorState; nowMs: int64 = 0;
+                           grouped = true) =
   ## Record the selection the editor is ABOUT to leave. Called before the new
   ## selection is assigned, which is where PLAT-30's `st.selUndo.add
   ## st.selection` stood and where the reference records it too
@@ -613,7 +685,13 @@ proc pushSelectionHistory*(st: var EditorState; nowMs: int64 = 0) =
   ## would make two of the four unreachable"* — which was true of two flat
   ## stacks and is not true of an event history, where a selection is not a
   ## stack entry but a field of the event it belongs to.
-  st.history = recordSelectionChange(st.history, st.selection, nowMs)
+  ##
+  ## `grouped = false` records the selection even when it arrives within the
+  ## grouping delay of one of the same shape: `select-parent-syntax` passes it,
+  ## because each press is a step `select-child-syntax` walks back through,
+  ## and three presses in a second are three steps, not one.
+  st.history = recordSelectionChange(st.history, st.selection, nowMs,
+                                     grouped = grouped)
 
 func hasMark*(st: EditorState; id: string): bool =
   st.marks.hasKey(id)

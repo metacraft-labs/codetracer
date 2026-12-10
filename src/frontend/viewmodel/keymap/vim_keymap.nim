@@ -389,8 +389,8 @@ const
       "reached as `:42`, which is the COMMAND LINE — §4.3's text-entry scope, " &
       "where every printable key is a character and no chord resolves"),
     FiledDeclaration(decl: "syntax-left", forms: {}, reason:
-      "Vim has no syntax-node motion, and §5.1 makes it refuse without a " &
-      "parse the editor model does not yet have"),
+      "Vim has no syntax-node motion; it reads the parse, and refuses " &
+      "while none is fresh (§5.1)"),
     FiledDeclaration(decl: "syntax-right", forms: {}, reason:
       "as `syntax-left`"),
     FiledDeclaration(decl: "subword", forms: {}, reason:
@@ -454,7 +454,7 @@ const
     FiledDeclaration(decl: "select-all", forms: {}, reason:
       "Vim composes it as `ggVG`, four operations — `delete-line`'s reason"),
     FiledDeclaration(decl: "select-parent-syntax", forms: {}, reason:
-      "needs a parse (§5.1)"),
+      "VS Code's `Shift+Alt+Right`; Vim has no expand-selection key"),
     FiledDeclaration(decl: "simplify-selection", forms: {}, reason:
       "Kakoune's multi-selection vocabulary; Vim has ONE selection, so there " &
       "is nothing to simplify (a STEP of the `*` / `#` macro rows, " &
@@ -500,7 +500,7 @@ const
     FiledDeclaration(decl: "toggle-block-comment", forms: {}, reason:
       "VS Code's `Shift+Alt+A`; Vim has no block-comment key"),
     FiledDeclaration(decl: "select-child-syntax", forms: {}, reason:
-      "needs a parse (§5.1), as `select-parent-syntax`"),
+      "VS Code's `Shift+Alt+Left`, as `select-parent-syntax`"),
     FiledDeclaration(decl: "expand-line-selection", forms: {}, reason:
       "VS Code's `Ctrl+L`; Vim composes it with the line object"),
     FiledDeclaration(decl: "select-all-matches", forms: {}, reason:

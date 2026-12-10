@@ -11650,8 +11650,10 @@ proc scheduleHighlights*(rt: TuiRuntime) =
     let req = highlightRequestFor(buf.doc, buf.serial)
     buf.highlights.noteRequested(req)
     if rt.editServices.requestHighlight.isNil:
-      buf.highlights.installHighlight(buf.doc, computeHighlight(req),
-                                      buf.viewportTop, rows)
+      let res = computeHighlight(req)
+      buf.highlights.installHighlight(buf.doc, res, buf.viewportTop, rows)
+      # The same parse is the editor's syntax tree (`installSyntax`).
+      discard buf.highlights.installSyntax(buf.doc, res)
     else:
       rt.editServices.requestHighlight(req)
 
@@ -11717,10 +11719,11 @@ proc runFileJob(rt: TuiRuntime; job: FileJob) =
 proc deliverHighlight*(rt: TuiRuntime; res: HighlightResult): bool =
   ## A parse arrived from the host's worker. Installed into the buffer it
   ## was asked for — reconciled against that buffer's timeline when the
-  ## document moved while it was in flight — and `true` when a frame should
-  ## be drawn. A result for a buffer that is gone, or for an earlier opening
-  ## of the same file, is refused: it names a timeline this session no longer
-  ## has.
+  ## document moved while it was in flight, its syntax tree only while the
+  ## text has not moved (`highlight_producer.installSyntax`) — and `true`
+  ## when a frame should be drawn. A result for a buffer that is gone, or
+  ## for an earlier opening of the same file, is refused: it names a
+  ## timeline this session no longer has.
   if rt.app.editSession.isNil:
     return false
   for buf in rt.app.editSession.buffers:
@@ -11730,6 +11733,9 @@ proc deliverHighlight*(rt: TuiRuntime; res: HighlightResult): bool =
       buf.highlights.installHighlight(buf.doc, res, buf.viewportTop,
                                       buf.doc.viewportRows +
                                         HighlightWindowSlack)
+      # And its tree, for Expand / Shrink Selection and the syntax motions:
+      # installed only if the text has not moved since it was parsed.
+      discard buf.highlights.installSyntax(buf.doc, res)
       return true
   false
 

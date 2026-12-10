@@ -134,6 +134,16 @@ type
     parensInner*, bracketsInner*, bracesInner*, angleInner*: int
     singleInner*, doubleInner*, backInner*, tagInner*: int
     defOpenParen*, defCloseParen*: int
+    defLineFrom*, defLineTo*: int
+      ## Line 5, `def f(<arg0>, <arg1>):`, without its terminator.
+    arg0From*, arg0To*, arg1From*, arg1To*: int
+    paramsFrom*, paramsTo*: int
+      ## The two parameters, and the list with its parentheses. All by
+      ## CONSTRUCTION, from the lengths the frame wrote, rather than found:
+      ## they are where `syntaxTreeOf` puts the nodes, and a `find` would land
+      ## on a parenthesis or comma inside a corpus segment.
+    bracesFrom*, bracesTo*: int
+      ## Line 7's `{…}`, with its braces, by construction as well.
     blankLineStart*: int
     line2Start*: int
     commentedFrom*, commentedTo*: int
@@ -177,7 +187,10 @@ type
 
   Prep* = enum
     ## Extra state a scenario needs for its operation to have something to do.
-    prFresh          ## `EditorState.parse = pfFresh`
+    prFresh
+      ## A parse of the document is installed (`editor_state.installParse`,
+      ## with `syntaxTreeOf`'s tree), as the terminal's highlight worker
+      ## delivers one: `parse` is `pfFresh` and `syntax` holds the tree.
     prMark
     prSearch
     prJumps
@@ -432,6 +445,16 @@ proc buildScenarioDoc*(id: string; cls: int; source: string): ScenarioDoc =
   m.camelEnd = m.camelStart + len("fooBarBaz_qux")
   m.defOpenParen = atInLine(5, "(")
   m.defCloseParen = atInLine(5, ")")
+  m.defLineFrom = offsetOfLine(5)
+  m.defLineTo = offsetOfLine(5) + lines[5].len
+  m.paramsFrom = offsetOfLine(5) + len("def f")
+  m.arg0From = m.paramsFrom + 1
+  m.arg0To = m.arg0From + seg(0, 2).len
+  m.arg1From = m.arg0To + len(", ")
+  m.arg1To = m.arg1From + seg(1, 2).len
+  m.paramsTo = m.arg1To + 1
+  m.bracesFrom = offsetOfLine(7) + len("    obj = ")
+  m.bracesTo = m.bracesFrom + 1 + seg(3, 2).len + 1
   m.parensInner = m.defOpenParen + 1
   m.bracketsInner = atInLine(6, "[") + 1
   m.bracesInner = atInLine(7, "{") + 1
@@ -618,7 +641,9 @@ proc scenarioSpecs*(): seq[ScenarioSpec] =
 
     sp("select-all", caLine0Mid, {ckSelectionChanged}),
     sp("select-line", caLine1Mid, {ckSelectionChanged}),
-    sp("select-parent-syntax", caParensInner, {ckSelectionChanged}, {prFresh}),
+    # No parse: it answers without one (`operations.cSelectParentSyntax`), and
+    # that is what this row exercises on every document.
+    sp("select-parent-syntax", caParensInner, {ckSelectionChanged}),
     sp("select-child-syntax", spLine0Clusters, {ckSelectionChanged}, {prFresh}),
     sp("expand-line-selection", caLine1Mid, {ckSelectionChanged}),
     sp("simplify-selection", spLine0Clusters, {ckSelectionChanged}),
@@ -779,6 +804,47 @@ proc selectionFor*(d: ScenarioDoc; at: CaretAt): EditorSelection =
   of spNeedle: singleSelection(m.needleAt, m.needleAt + m.needle.len)
   of twoCarets: editorSelection(@[caret(m.line0Mid), caret(m.line2Mid)], 0)
 
+proc syntaxTreeOf*(d: ScenarioDoc): SyntaxTree =
+  ## A parse of the scenario frame, in the shape a tree-sitter grammar gives
+  ## one — named nodes for grammar categories, anonymous ones for tokens — so
+  ## the syntax operations have a tree to read without a grammar. It holds
+  ## exactly the nodes the `prFresh` rows read:
+  ##
+  ## * an `identifier` for line 0's second cluster, strictly inside
+  ##   `spLine0Clusters` — `select-child-syntax`'s first child;
+  ## * an `identifier` for `fooBarBaz_qux` — `syntax-left` from its end
+  ##   lands on its start, `syntax-right` from its start on its end;
+  ## * line 5's `function_definition`, whose `parameters` are the
+  ##   `syntax-node` around `caParensInner` and whose first parameter is the
+  ##   `argument` there;
+  ## * line 7's `{…}` as a `lambda_literal` (Kotlin's grammar's name for a
+  ##   braced function literal) — the `function` around `caBracesInner`,
+  ##   with the text between the braces as its body.
+  let m = d.marks
+  let t = newSyntaxTree(d.text.len)
+  let root = t.addNode(0, d.text.len, -1, "module", true)
+  discard t.addNode(m.spanFrom, m.docCluster2, root, "identifier", true)
+  discard t.addNode(m.camelStart, m.camelEnd, root, "identifier", true)
+  let def = t.addNode(m.defLineFrom, m.defLineTo, root,
+                      "function_definition", true)
+  discard t.addNode(m.defLineFrom, m.defLineFrom + 3, def, "def", false)
+  discard t.addNode(m.defLineFrom + 4, m.defLineFrom + 5, def, "identifier",
+                    true)
+  let params = t.addNode(m.paramsFrom, m.paramsTo, def, "parameters", true)
+  discard t.addNode(m.paramsFrom, m.arg0From, params, "(", false)
+  discard t.addNode(m.arg0From, m.arg0To, params, "identifier", true)
+  discard t.addNode(m.arg0To, m.arg0To + 1, params, ",", false)
+  discard t.addNode(m.arg1From, m.arg1To, params, "identifier", true)
+  discard t.addNode(m.arg1To, m.paramsTo, params, ")", false)
+  discard t.addNode(m.paramsTo, m.paramsTo + 1, def, ":", false)
+  let lambda = t.addNode(m.bracesFrom, m.bracesTo, root, "lambda_literal",
+                         true)
+  discard t.addNode(m.bracesFrom, m.bracesFrom + 1, lambda, "{", false)
+  discard t.addNode(m.bracesFrom + 1, m.bracesTo - 1, lambda, "statements",
+                    true)
+  discard t.addNode(m.bracesTo - 1, m.bracesTo, lambda, "}", false)
+  t
+
 proc scenarioFor*(d: ScenarioDoc; spec: ScenarioSpec): Scenario =
   ## The state the operation is run against. **Every field a prep writes is a
   ## field the operation reads**; a prep nothing reads would be a scenario
@@ -786,7 +852,7 @@ proc scenarioFor*(d: ScenarioDoc; spec: ScenarioSpec): Scenario =
   var st = initEditorState(d.text)
   st.selection = selectionFor(d, spec.caret)
   let m = d.marks
-  if prFresh in spec.preps: st.parse = pfFresh
+  if prFresh in spec.preps: st.installParse(syntaxTreeOf(d))
   if prMark in spec.preps: st.marks["a"] = m.markOffset
   if prSearch in spec.preps: st.search.pattern = m.needle
   if prJumps in spec.preps:

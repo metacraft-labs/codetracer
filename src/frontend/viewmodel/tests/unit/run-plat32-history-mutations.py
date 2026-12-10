@@ -412,7 +412,10 @@ ARMS = [
 
     Arm(
         "M15", STATE,
-        "  st.history = recordSelectionChange(st.history, st.selection, nowMs)\n",
+        # Re-aimed on 2026-12-10, when the call gained `grouped` (Expand
+        # Selection records every press); the mutation is unchanged.
+        "  st.history = recordSelectionChange(st.history, st.selection, nowMs,\n"
+        "                                     grouped = grouped)\n",
         "  discard nowMs\n",
         VOCAB_REDO_SEL,
         "A SELECTION CHANGE STOPS BEING RECORDED AT ALL. The other half of "

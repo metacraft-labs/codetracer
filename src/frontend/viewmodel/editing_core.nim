@@ -456,6 +456,35 @@ func version*(d: EditingDocument): DocumentVersion =
   ## document's text.
   d.timeline.version
 
+proc installSyntaxTree*(d: var EditingDocument;
+                        computedAgainst: DocumentVersion; tree: SyntaxTree;
+                        rep: var StalenessReport): ReconcileOutcome =
+  ## A parse delivered by an asynchronous parser (§11): `tree` describes the
+  ## document's text at `computedAgainst`, the `version` the parser was
+  ## handed. It is installed — and `select-parent-syntax`, the syntax motions
+  ## and objects read it (`EditorState.hasFreshParse`) — only while the text
+  ## is still that version's; a tree that arrives after an edit is dropped
+  ## and counted (`reconcile.reconcileWholeText`), and the parser's next run
+  ## supplies the tree for the new text. The next edit retires an installed
+  ## one (`editor_state.forgetParse`).
+  ##
+  ## RAISES, NEVER REPAIRS: a nil tree, a tree of a text of another length
+  ## than the version it names (`SyntaxTreeError`), and a version from the
+  ## future (`VersionError`) are producer defects, and an installed tree
+  ## that did not describe the text would hand the selection offsets outside
+  ## it.
+  if tree.isNil:
+    raise newException(SyntaxTreeError, "installSyntaxTree: the tree is nil")
+  if d.timeline.knows(computedAgainst) and
+     tree.textLen != d.timeline.lengthAt(computedAgainst):
+    raise newException(SyntaxTreeError,
+      "installSyntaxTree: the tree describes " & $tree.textLen &
+      " bytes and the document at " & $computedAgainst & " had " &
+      $d.timeline.lengthAt(computedAgainst))
+  result = reconcileWholeText(d.timeline, pkTreeSitter, computedAgainst, rep)
+  if result == roApplied:
+    d.state.installParse(tree)
+
 proc applyChangeSet*(d: var EditingDocument; cs: ChangeSet;
                      nowMs: int64): bool =
   ## A change that did NOT come from a key — a file read installing the

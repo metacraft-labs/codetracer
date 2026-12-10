@@ -31,6 +31,15 @@
 ##      §11's first rule forbids.
 ##   4. Every arrival's per-line outcomes are counted in a `StalenessReport` —
 ##      §11's second rule — and exported, so a stream of drops is a number.
+##   5. The same parse is the EDITOR's syntax tree (`HighlightResult.syntax`,
+##      built by `highlighter.syntaxTreeOf` under a tree-sitter grammar), and
+##      `installSyntax` hands it to the editing core, which installs it only
+##      while the document's text is still the text that was parsed
+##      (`editing_core.installSyntaxTree`): a tree is evidence about every
+##      byte, so unlike a line's spans it is never mapped forward — a late one
+##      is dropped and counted in `syntaxReport`, and the parse of the current
+##      version brings the next. Installed, it is what Expand / Shrink
+##      Selection and the syntax motions and objects walk.
 ##
 ## The model never waits (§11's third rule): nothing here blocks on the
 ## worker, and a frame drawn while a parse is in flight draws what is known.
@@ -58,6 +67,12 @@ type
     ## The parse of one request's text, line by line.
     request*: HighlightRequest
     highlight*: FileHighlight
+    syntax*: SyntaxTree
+      ## The same parse as the editor's syntax tree of `request.text`, or nil
+      ## when no tree-sitter grammar parsed it (the lexical tier, no grammar,
+      ## an empty text). Crosses the worker's channel with the rest of the
+      ## result: `Channel.send` deep-copies a message, refs included, so the
+      ## render thread receives a tree of its own.
 
   BufferHighlights* = object
     ## One buffer's spans and what they are true of.
@@ -89,6 +104,15 @@ type
       ## arrival figures are not inflated by every keystroke that follows.
     remapReport*: StalenessReport
     arrivals*: int
+    syntaxReport*: StalenessReport
+      ## One count per TREE that arrived (`installSyntax`): `roApplied` when
+      ## the editor took it, `roDropped` when the document had moved
+      ## (`drEvidenceEdited`) or forgotten the version (`drVersionForgotten`).
+      ## Apart from `report`, which counts lines of spans.
+    syntaxRefused*: int
+      ## Trees that did not describe the text their request names — a
+      ## producer defect, so expected to stay 0. The editor keeps answering
+      ## without a parse rather than the frame loop dying of the raise.
 
 const
   ReconcileMarginLines* = 16
@@ -121,6 +145,8 @@ proc highlightRequestFor*(d: EditingDocument;
 
 proc computeHighlight*(req: HighlightRequest): HighlightResult =
   ## THE PARSE. Pure over the request; this is what the host's worker runs.
+  ## One parse answers both questions: the pane's spans and, under a
+  ## tree-sitter grammar, the editor's syntax tree of the same text.
   var lines: seq[string] = @[]
   var start = 0
   for i, ch in req.text:
@@ -128,7 +154,8 @@ proc computeHighlight*(req: HighlightRequest): HighlightResult =
       lines.add req.text[start ..< i]
       start = i + 1
   lines.add req.text[start .. ^1]
-  HighlightResult(request: req, highlight: highlightWindow(req.path, 1, lines))
+  let (highlight, syntax) = highlightDocument(req.path, lines)
+  HighlightResult(request: req, highlight: highlight, syntax: syntax)
 
 proc needsRequest*(bh: BufferHighlights; d: EditingDocument): bool =
   ## Whether the render path should ask for a parse of the current version:
@@ -207,6 +234,28 @@ proc installHighlight*(bh: var BufferHighlights; d: EditingDocument;
   bh.reconcileLines(d, viewportTop, rows,
                     bh.parsedLinesAround(viewportTop, rows),
                     res.request.version, res.request.text.len, bh.report)
+
+proc installSyntax*(bh: var BufferHighlights; d: var EditingDocument;
+                    res: HighlightResult): bool =
+  ## Hand a parse's tree to the editor — the header's point 5. `true` when the
+  ## editor now holds it, which is when `res` is a parse of the document's
+  ## current text; a tree of a text the document has left is dropped, and
+  ## both are counted in `syntaxReport`. A result with no tree (the lexical
+  ## tier) changes nothing: the editor keeps the tree it has, if the text
+  ## still has one, and otherwise answers without a parse.
+  ##
+  ## The caller has already refused an answer for another opening of the file
+  ## or for a version the document has not reached (`runtime.deliverHighlight`).
+  ## A tree that still does not fit is a producer defect: counted in
+  ## `syntaxRefused` and not installed, rather than raised into the frame loop.
+  if res.syntax.isNil:
+    return false
+  try:
+    d.installSyntaxTree(res.request.version, res.syntax,
+                        bh.syntaxReport) == roApplied
+  except SyntaxTreeError, VersionError:
+    inc bh.syntaxRefused
+    false
 
 proc refreshHeld*(bh: var BufferHighlights; d: EditingDocument;
                   viewportTop, rows: int) =
