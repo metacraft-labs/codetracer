@@ -130,8 +130,11 @@ suite "the one matcher (FS-1)":
     var c = docOf(bkCua)
     c.selectSpan(4, 7)                        # `foo`
     discard c.applyNamed("select-all-matches", OpArgs(), 0)
+    # VS Code's `Ctrl+Shift+L` matches a selection's text with the find
+    # toggles (`editor.selectedTextMatchMode` defaults to `findOptions`), and
+    # the CUA base's Match Case default is off — so `FOO` counts too.
     ck c.state.selection.rangeCount ==
-         matchesOf(Source, "foo", MatchOptions(caseSensitive: true)).len
+         matchesOf(Source, "foo", MatchOptions(caseSensitive: false)).len
 
 suite "the session (§3)":
   test "typing highlights matchesOf after every key, from the origin (FS-3)":

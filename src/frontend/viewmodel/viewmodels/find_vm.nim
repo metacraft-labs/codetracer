@@ -1227,15 +1227,34 @@ func onCurrent(f: FindVM; d: EditingDocument): bool =
 proc replaceOne*(f: var FindVM; d: var EditingDocument;
                  nowMs: int64): FindReveal =
   ## `find.replace-one` (the Replace button, `Enter` in the replace field,
-  ## `Ctrl+Shift+1`), as VS Code's: when the current match is selected it is
-  ## replaced — one undo step — and the next match after the replacement
-  ## made current; otherwise the walk only moves to the next match.
+  ## `Ctrl+Shift+1`), as VS Code's `FindModel.replace`: the match at or after
+  ## the selection's start is looked up; when the selection IS that match it
+  ## is replaced — one undo step — and the next match after the replacement
+  ## made current; otherwise the walk only moves to that match and nothing is
+  ## replaced.
+  ##
+  ## The lookup starts at the selection, not at the current match: a click
+  ## elsewhere while the widget is open restarts the walk at the click, as
+  ## in VS Code (`findModel.ts`, `replace()`:
+  ## `_getNextMatch(selection.getStartPosition(), …)`). Until 2026-12-10 the
+  ## walk stepped on from the current match instead.
   if not f.open: return FindReveal()
   let st = d.state.search
   if st.pattern.len == 0: return f.revealOf(d, f.current)
-  if not f.onCurrent(d):
-    return f.step(d, next = true)
   f.remember(st.pattern)
+  if not f.onCurrent(d):
+    f.pending = false
+    let w = nextMatchOf(d.state.doc, st.pattern, st.options,
+                        d.state.selection.mainRange.rangeFrom,
+                        forward = true, scope = f.scope)
+    if not w.found or (w.wrapped and not f.defaults.wrap):
+      # No match ahead (wrap-around off): the current match is kept.
+      return f.revealOf(d, f.current)
+    f.current = w.span
+    f.wrapped = w.wrapped
+    if not f.onCurrent(d):
+      f.showCurrent(d)
+      return f.revealOf(d, f.current)
   let span = f.current
   let groups = groupsOf(d.state.doc, st.pattern, st.options, [span])
   let text = f.replacementFor(d, groups[0])

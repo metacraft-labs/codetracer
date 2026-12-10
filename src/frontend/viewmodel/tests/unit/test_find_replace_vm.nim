@@ -141,14 +141,19 @@ suite "Replace (replaceOne)":
     discard f.cancel(d)
 
   test "off the current match it only moves (VS Code)":
+    # VS Code's `FindModel.replace` looks the match up from the selection's
+    # start (`_getNextMatch(selection.getStartPosition(), …)`), so after a
+    # click at the top it moves to the first `foo`, not on from the current
+    # one.
     var d = docOf(bkCua)
     var f = d.opened("foo")
     f.setReplace("bar")
-    d.selectSpan(0, 0)                     # the user clicked away
+    discard f.step(d, true)                # current: the `foo` on line 2
+    d.selectSpan(0, 0)                     # the user clicked at the top
     let before = d.state.doc
     discard f.replaceOne(d, 1000)
     ck d.state.doc == before
-    ck d.selected == (17, 20)              # walked on
+    ck d.selected == (4, 7)                # the first `foo` at or after it
     discard f.cancel(d)
 
   test "each replace is one undo step, apart from typing around it":

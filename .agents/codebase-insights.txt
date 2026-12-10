@@ -3516,11 +3516,16 @@ commands.
     space in COMMAND/SEARCH resolved to `krNone` and was lost. Use
     `keymap.isTextKey` / `KeyResolution.character`, never `KeyResolution.key`,
     when inserting into a buffer.
-  * **`unicode.strip` returns an ALL-whitespace string unchanged; `strutils.strip`
-    returns `""`.** Measured on nim 2.2.8. Any file that imports both — seven
+  * **`unicode.strip(s, leading = false)` returns an ALL-whitespace string
+    unchanged; `strutils.strip` returns `""`.** Measured on nim 2.2.8: only the
+    trailing-only call misbehaves (`unicode.strip("   ")` and
+    `trailing = false` both give `""`). Any file that imports both — seven
     of the ten Tier-2 TUI suites do, for `Rune` — gets `unicode.strip` on an
     unqualified call, so a blank terminal row reads as 100 characters. Qualify
-    `strutils.strip` in any helper that trims a terminal row.
+    `strutils.strip` in any helper that trims a terminal row. The editor core
+    imports both too: `delete-trailing-whitespace` (`operations.nim`) left a
+    whitespace-only line untouched until 2026-12-10; it now scans for spaces
+    and tabs itself.
   * **A snapshot app may park the cursor off the frame barrier.**
     `testing/test_app_runtime.FrameEpilogue` writes bytes AFTER the frame — its
     one use is a CUP into a `:` prompt so `cursorPosition` can be asserted —

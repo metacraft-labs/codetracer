@@ -1147,8 +1147,41 @@ proc mMark(env: OpEnv; st: EditorState; r: SelectionRange;
   if at < 0 or at > env.ctx.doc.len: return refusedLanding(r, rrOutOfRange)
   landing(env.ctx.boundaryAtOrBefore(at))
 
+const JumpListSize = 100
+  ## Vim's `JUMPLISTSIZE`: once the list is this long its oldest entry goes,
+  ## so a long session does not carry every jump it ever made in the state
+  ## each operation copies.
+
+proc recordJump(env: OpEnv; st: var EditorState; pos: int) =
+  ## Vim's `setpcmark`: `pos` joins the end of the jump list, and an older
+  ## entry on the same line leaves it — `:help jumplist`: "If the same line was
+  ## already in the jump list, it is removed. The result is that when
+  ## repeating CTRL-O you will get back to old positions only once."
+  ## `jumpIndex` keeps pointing at the entry it pointed at, or — when that is
+  ## the entry removed — at the one after it, as Vim's `cleanup_jumplist`
+  ## leaves it. The caller then sets it where the walk is.
+  let line = env.lineOf(pos)
+  var kept: seq[int] = @[]
+  var index = st.jumpIndex
+  for i, p in st.jumps:
+    if p >= 0 and p <= env.ctx.doc.len and env.lineOf(p) == line:
+      if i < st.jumpIndex: dec index
+    else:
+      kept.add p
+  kept.add pos
+  if kept.len > JumpListSize:
+    let drop = kept.len - JumpListSize
+    kept = kept[drop .. ^1]
+    index = max(0, index - drop)
+  st.jumps = kept
+  st.jumpIndex = index
+
 proc mJumpBack(env: OpEnv; st: EditorState; r: SelectionRange;
                args: OpArgs): MotionLanding =
+  ## Vim's `CTRL-O`: the entry before the cursor into the jump list. Right
+  ## after a jump the cursor is past the newest entry, so that is the place
+  ## the jump left; `applyMotionForm` moves the cursor and, on that first
+  ## step back, records where it leaves from.
   if st.jumps.len == 0 or st.jumpIndex <= 0: return refusedLanding(r, rrNoMatch)
   let at = st.jumps[st.jumpIndex - 1]
   if at < 0 or at > env.ctx.doc.len: return refusedLanding(r, rrOutOfRange)
@@ -1575,21 +1608,66 @@ proc linesTouched(env: OpEnv; st: EditorState): seq[int] =
       if line notin result: result.add line
   result.sort()
 
+func lineEdit(a: int; old, rewritten: string): Edit =
+  ## The smallest edit that turns line `old` (starting at offset `a`) into
+  ## `rewritten`: the bytes the two share at the start and at the end are
+  ## left alone. A rewrite that grows the line keeps the longest common END
+  ## first, so text inserted before a repeat of itself (`# ` before `#x`)
+  ## goes in at the leftmost place; one that shrinks it keeps the longest
+  ## common START first, so a removal is taken where the line first differs.
+  ## Either way an edit that inserts or removes a prefix is exactly that
+  ## insertion or removal, which is what keeps a caret with its text.
+  let most = min(old.len, rewritten.len)
+  var p = 0
+  var s = 0
+  if rewritten.len > old.len:
+    while s < most and old[old.len - 1 - s] == rewritten[rewritten.len - 1 - s]:
+      inc s
+    while p < most - s and old[p] == rewritten[p]: inc p
+  else:
+    while p < most and old[p] == rewritten[p]: inc p
+    while s < most - p and
+          old[old.len - 1 - s] == rewritten[rewritten.len - 1 - s]:
+      inc s
+  Edit(fromPos: a + p, toPos: a + old.len - s,
+       insert: rewritten[p ..< rewritten.len - s])
+
+proc mapCaretsWithText(s: EditorSelection; cs: ChangeSet): EditorSelection =
+  ## `mapSelection`, except that a caret where text goes in moves past it —
+  ## the caret stays with the character it was before, as VS Code's line
+  ## commands carry a cursor through their own edits (a `# ` inserted at the
+  ## caret's column leaves the caret before the same letter). A non-empty
+  ## range maps as `mapSelection` maps it: its start moves past an insertion
+  ## there, its end stays in front of one.
+  var xs = newSeqOfCap[SelectionRange](s.ranges.len)
+  for r in s.ranges:
+    if r.isEmpty:
+      xs.add caret(cs.mapPosOr(r.pos, sideAfter), r.assoc, r.bidiLevel,
+                   r.goalColumn)
+    else:
+      xs.add mapRange(r, cs)
+  editorSelection(xs, s.primaryIndex)
+
 proc rewriteLines(env: OpEnv; st: EditorState;
                   f: proc (s: string): string): EditorState =
   ## Rewrite every touched line through `f`, as ONE change set built from the
   ## per-line edits. Not `changeByRange`, because the unit here is a line
   ## rather than a range and two ranges on one line must rewrite it once.
+  ##
+  ## **EACH LINE'S EDIT IS ONLY THE PART THAT CHANGED** (`lineEdit`). An edit
+  ## replacing the whole line moved every caret on it to one end of the
+  ## replacement: until 2026-12-10 `Ctrl+/` on `a|bc` left `|# abc`, where
+  ## VS Code leaves `# a|bc`.
   var edits: seq[Edit] = @[]
   for line in linesTouched(env, st):
     let a = env.lineStartOf(line)
     let text = env.lineTextOf(line)
     let rewritten = f(text)
     if rewritten != text:
-      edits.add Edit(fromPos: a, toPos: a + text.len, insert: rewritten)
+      edits.add lineEdit(a, text, rewritten)
   if edits.len == 0: return st
   let cs = changeSet(st.doc.len, edits)
-  commitChange(st, cs, some(mapSelection(st.selection, cs)))
+  commitChange(st, cs, some(mapCaretsWithText(st.selection, cs)))
 
 proc cIndentSelection(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   let unit = st.indentUnit
@@ -1612,9 +1690,39 @@ proc cReindentSelection(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   settle(st, rewriteLines(env, st, proc (s: string): string =
     unit & s.strip(leading = true, trailing = false)))
 
-proc commentedLine(st: EditorState; s: string): string =
-  let i = indentWidthOf(s)
+proc commentedLine(st: EditorState; s: string; column: int): string =
+  ## `s` with the line-comment token and a space inserted `column` bytes in.
+  let i = min(column, indentWidthOf(s))
   s[0 ..< i] & st.comments.lineToken & " " & s[i .. ^1]
+
+proc commentColumn(env: OpEnv; st: EditorState): int =
+  ## Where the comment token goes on every line a comment command adds one
+  ## to: ONE column for the whole block, the smallest indentation among its
+  ## non-blank lines, so the tokens line up — VS Code's
+  ## `LineCommentCommand._normalizeInsertionPoint`. The column is a byte
+  ## count into the leading whitespace every line shares, so a block mixing
+  ## tabs and spaces never gets a token inside a tab.
+  ##
+  ## VS Code also rounds that column down to a whole number of indentation
+  ## units, against an indent size it DETECTS from the file. CodeTracer's
+  ## `indentUnit` is configured, not detected, so the same rounding would put
+  ## the token of a two-space-indented line at column 0 under a four-space
+  ## unit; the shared indentation alone is what the rounding gives wherever
+  ## VS Code's detection is right.
+  var common = ""
+  var first = true
+  for line in linesTouched(env, st):
+    let t = env.lineTextOf(line)
+    if isBlankLine(t): continue
+    let lead = t[0 ..< indentWidthOf(t)]
+    if first:
+      common = lead
+      first = false
+    else:
+      var n = 0
+      while n < min(common.len, lead.len) and common[n] == lead[n]: inc n
+      common = common[0 ..< n]
+  common.len
 
 proc uncommentedLine(st: EditorState; s: string): string =
   let i = indentWidthOf(s)
@@ -1639,17 +1747,28 @@ proc cToggleComment(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
     if isBlankLine(t): continue
     any = true
     if not isCommented(st, t): allCommented = false
-  if not any: return settle(st, st)
   let capture = st
+  if not any:
+    # Only blank lines: VS Code comments every one of them, at the end of its
+    # white space (`LineCommentCommand._analyzeLines`), so `Ctrl+/` on an
+    # empty line starts a comment there.
+    return settle(st, rewriteLines(env, st, proc (s: string): string =
+      commentedLine(capture, s, high(int))))
+  let column = commentColumn(env, st)
   settle(st, rewriteLines(env, st, proc (s: string): string =
     if isBlankLine(s): s
     elif allCommented: uncommentedLine(capture, s)
-    else: commentedLine(capture, s)))
+    else: commentedLine(capture, s, column)))
 
 proc cLineComment(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
+  ## VS Code's `Ctrl+K Ctrl+C` (`editor.action.addCommentLine`): EVERY
+  ## non-blank line gets a token, an already-commented one too — the command
+  ## adds a level, and `line-uncomment` takes one off. Skipping commented
+  ## lines would make the pair not undo each other on a block that holds one.
   let capture = st
+  let column = commentColumn(env, st)
   settle(st, rewriteLines(env, st, proc (s: string): string =
-    if isBlankLine(s) or isCommented(capture, s): s else: commentedLine(capture, s)))
+    if isBlankLine(s): s else: commentedLine(capture, s, column)))
 
 proc cLineUncomment(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   let capture = st
@@ -1911,16 +2030,65 @@ proc cDeleteTrailingWhitespace(env: OpEnv; st: EditorState; args: OpArgs): OpRes
   ## group and its unit is the file; a selection-scoped version would leave a
   ## file with trailing whitespace after running an operation named for
   ## removing it.
+  ##
+  ## Trailing white space is spaces and tabs, as VS Code's
+  ## `trimTrailingWhitespace` counts it — not a `\r` ending a CRLF line. The
+  ## scan is written out: `strip(leading = false)` here resolves to
+  ## `std/unicode`'s overload, which returned a line of nothing but blanks
+  ## unchanged, so until 2026-12-10 such a line kept all of them.
   var edits: seq[Edit] = @[]
   for line in 0 ..< env.ctx.store.lineCount:
     let text = env.lineTextOf(line)
-    let stripped = text.strip(leading = false, trailing = true)
-    if stripped.len != text.len:
+    var keep = text.len
+    while keep > 0 and text[keep - 1] in {' ', '\t'}: dec keep
+    if keep != text.len:
       let a = env.lineStartOf(line)
-      edits.add Edit(fromPos: a + stripped.len, toPos: a + text.len, insert: "")
+      edits.add Edit(fromPos: a + keep, toPos: a + text.len, insert: "")
   if edits.len == 0: return settle(st, st)
   let cs = changeSet(st.doc.len, edits)
   settle(st, commitChange(st, cs, some(mapSelection(st.selection, cs))))
+
+type LineBlock = object
+  ## A run of whole lines a line command moves or copies as one, and the
+  ## indices (into `EditorSelection.ranges`) of the ranges that ride on it.
+  first, last: int
+  reach: int
+    ## The last line any member range ENDS on, the line its end-at-column-0
+    ## sits on included — VS Code checks "can this move down" against it
+    ## before excluding that line, so a selection ending at the start of the
+    ## document's last line does not move down (there is no line below the
+    ## block to put that end on).
+  members: seq[int]
+
+proc lineBlocksOf(env: OpEnv; st: EditorState): seq[LineBlock] =
+  ## The lines each range covers, VS Code's way: a range that ends at the
+  ## START of a later line does not take that line (`Ctrl+L` leaves the
+  ## selection there, and the line after it is not part of what it selected).
+  ## Blocks that overlap or touch are one block, so two cursors on adjacent
+  ## lines move together instead of through each other. Ranges arrive in
+  ## document order, so the blocks do too.
+  result = @[]
+  for i, r in st.selection.ranges:
+    let first = env.lineOf(r.rangeFrom)
+    let reach = env.lineOf(r.rangeTo)
+    var last = reach
+    if not r.isEmpty and last > first and r.rangeTo == env.lineStartOf(last):
+      dec last
+    if result.len > 0 and first <= result[^1].last + 1:
+      result[^1].last = max(result[^1].last, last)
+      result[^1].reach = max(result[^1].reach, reach)
+      result[^1].members.add i
+    else:
+      result.add LineBlock(first: first, last: last, reach: reach, members: @[i])
+
+proc shiftedRange(r: SelectionRange; delta: int): SelectionRange =
+  ## `r` moved by `delta` bytes, direction and goal column kept.
+  if r.isEmpty: caret(r.pos + delta, r.assoc, r.bidiLevel, r.goalColumn)
+  else: spanRange(r.anchor + delta, r.head + delta, r.goalColumn)
+
+proc blockText(env: OpEnv; b: LineBlock): string =
+  ## The block's lines without the last one's terminator.
+  env.ctx.doc[env.lineStartOf(b.first) ..< env.lineEndOf(b.last)]
 
 proc swapLine(env: OpEnv; st: EditorState; up: bool): EditorState =
   ## §2.4's collision, avoided by name: these are `swap-line-up` /
@@ -1928,21 +2096,42 @@ proc swapLine(env: OpEnv; st: EditorState; up: bool): EditorState =
   ## latter are already the `move-` forms of the `line-up` / `line-down`
   ## motions. Two operations under one name is a binding that resolves to
   ## whichever the table iterated to last.
-  let line = env.lineOf(st.selection.mainRange.head)
-  let other = if up: line - 1 else: line + 1
-  if other < 0 or other >= env.ctx.store.lineCount: return st
-  let lo = min(line, other)
-  let hi = max(line, other)
-  let a = env.lineStartOf(lo)
-  let b = if hi < env.ctx.store.lineCount - 1: env.lineStartOf(hi + 1)
-          else: env.ctx.doc.len
-  let loText = env.lineTextOf(lo)
-  let hiText = env.lineTextOf(hi)
-  let trailing = if hi < env.ctx.store.lineCount - 1: "\n" else: ""
-  let swapped = hiText & "\n" & loText & trailing
-  let cs = changeSet(st.doc.len, @[Edit(fromPos: a, toPos: b, insert: swapped)])
-  let newLineStart = if up: a else: a + hiText.len + 1
-  commitChange(st, cs, some(caretSelection(newLineStart)))
+  ##
+  ## VS Code's `Alt+Up` / `Alt+Down` (`MoveLinesCommand`): every line a range
+  ## covers moves, as a block, past the line above or below it, and the
+  ## ranges move WITH their text — same columns, one line up or down. A
+  ## block already at the first (last) line stays. Until 2026-12-10 only the
+  ## primary caret's line moved and the caret went to its start.
+  let blocks = lineBlocksOf(env, st)
+  var edits: seq[Edit] = @[]
+  var ranges = st.selection.ranges
+  let doc = env.ctx.doc
+  for b in blocks:
+    let other = if up: b.first - 1 else: b.last + 1
+    if other < 0 or other >= env.ctx.store.lineCount: continue
+    if not up and b.reach >= env.ctx.store.lineCount - 1: continue
+    let moved = blockText(env, b)
+    let neighbour = doc[env.lineStartOf(other) ..< env.lineEndOf(other)]
+    # The terminator between the block and its neighbour goes back between
+    # them as it was (`\r\n` stays `\r\n`), so the edit keeps the length
+    # and only the two pieces trade places.
+    if up:
+      let sep = doc[env.lineEndOf(other) ..< env.lineStartOf(b.first)]
+      edits.add Edit(fromPos: env.lineStartOf(other),
+                     toPos: env.lineEndOf(b.last),
+                     insert: moved & sep & neighbour)
+      for i in b.members:
+        ranges[i] = shiftedRange(ranges[i], -(neighbour.len + sep.len))
+    else:
+      let sep = doc[env.lineEndOf(b.last) ..< env.lineStartOf(other)]
+      edits.add Edit(fromPos: env.lineStartOf(b.first),
+                     toPos: env.lineEndOf(other),
+                     insert: neighbour & sep & moved)
+      for i in b.members:
+        ranges[i] = shiftedRange(ranges[i], neighbour.len + sep.len)
+  if edits.len == 0: return st
+  let cs = changeSet(st.doc.len, edits)
+  commitChange(st, cs, some(editorSelection(ranges, st.selection.primaryIndex)))
 
 proc cSwapLineUp(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   settle(st, swapLine(env, st, true))
@@ -1951,15 +2140,38 @@ proc cSwapLineDown(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   settle(st, swapLine(env, st, false))
 
 proc copyLine(env: OpEnv; st: EditorState; up: bool): EditorState =
-  let line = env.lineOf(st.selection.mainRange.head)
-  let a = env.lineStartOf(line)
-  let text = env.lineTextOf(line)
-  let at = if up: a else: (if line < env.ctx.store.lineCount - 1:
-                             env.lineStartOf(line + 1) else: env.ctx.doc.len)
-  let payload = if up or line < env.ctx.store.lineCount - 1: text & "\n"
-                else: "\n" & text
-  let cs = changeSet(st.doc.len, @[Edit(fromPos: at, toPos: at, insert: payload)])
-  commitChange(st, cs, some(mapSelection(st.selection, cs)))
+  ## VS Code's `copyLinesUpAction` / `copyLinesDownAction` (`CopyLinesCommand`):
+  ## every line a range covers is duplicated as a block. The selection stays
+  ## on the UPPER copy for `copy-line-up` and moves to the LOWER copy for
+  ## `copy-line-down` — the copy appears on the side the name says, and the
+  ## cursor is on the line it would be on had the copy been made in that
+  ## direction. Until 2026-12-10 the two were the other way round, and only
+  ## the primary caret's line was copied.
+  let blocks = lineBlocksOf(env, st)
+  var edits: seq[Edit] = @[]
+  var ranges = st.selection.ranges
+  var shift = 0
+  for b in blocks:
+    let text = blockText(env, b)
+    # The copy is joined with the block's own terminator (`\r\n` in a CRLF
+    # document); the last line of a document has none, so `\n` there.
+    let spanEnd = if b.last < env.ctx.store.lineCount - 1: env.lineStartOf(b.last + 1)
+                  else: env.ctx.doc.len
+    let own = env.ctx.doc[env.lineEndOf(b.last) ..< spanEnd]
+    let sep = if own.len > 0: own else: "\n"
+    let inserted = text.len + sep.len
+    if up:
+      edits.add Edit(fromPos: env.lineEndOf(b.last), toPos: env.lineEndOf(b.last),
+                     insert: sep & text)
+      for i in b.members: ranges[i] = shiftedRange(ranges[i], shift)
+    else:
+      edits.add Edit(fromPos: env.lineStartOf(b.first),
+                     toPos: env.lineStartOf(b.first), insert: text & sep)
+      for i in b.members: ranges[i] = shiftedRange(ranges[i], shift + inserted)
+    shift += inserted
+  if edits.len == 0: return st
+  let cs = changeSet(st.doc.len, edits)
+  commitChange(st, cs, some(editorSelection(ranges, st.selection.primaryIndex)))
 
 proc cCopyLineUp(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   settle(st, copyLine(env, st, true))
@@ -2074,18 +2286,90 @@ proc cAddCursorAbove(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
 proc cAddCursorBelow(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   settle(st, addCursorVertically(env, st, false))
 
-proc cAddCursorAtNextMatch(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
-  let needle = if st.search.pattern.len > 0: st.search.pattern
-               else: selectedText(st)
-  if needle.len == 0: return refused(st, rrNoPattern)
-  let from0 = st.selection.mainRange.rangeTo
-  let i = findFrom(st.doc, needle, from0, true)
-  if i < 0: return refused(st, rrNoMatch)
-  var ranges = st.selection.ranges
-  ranges.add spanRange(i, i + needle.len)
+proc wordAtCaret(env: OpEnv; pos: int): (int, int) =
+  ## The run of word characters the caret is in or touches — VS Code's
+  ## `getWordAtPosition`, which the match commands start from: a word that
+  ## ends at the caret (`foo|`) or starts at it (`|foo`) counts. `(pos, pos)`
+  ## when there is none, as on a blank line or between two spaces.
+  let doc = env.ctx.doc
+  proc isWordAt(p: int): bool = p >= 0 and p < doc.len and env.catAt(p) == ccWord
+  var a = pos
+  if not isWordAt(a):
+    if pos > 0 and isWordAt(env.ctx.prevBoundary(pos)): a = env.ctx.prevBoundary(pos)
+    else: return (pos, pos)
+  while a > 0 and isWordAt(env.ctx.prevBoundary(a)): a = env.ctx.prevBoundary(a)
+  var b = a
+  while b < doc.len and isWordAt(b): b = env.ctx.nextBoundary(b)
+  (a, b)
+
+proc selectWordAtCaret(env: OpEnv; st: EditorState): OpResult =
+  ## The first press of VS Code's `Ctrl+D` / `Ctrl+K Ctrl+D` on a lone caret:
+  ## the word under it becomes the selection, and nothing is searched yet.
+  ##
+  ## A run of presses that STARTS on a caret matches whole words,
+  ## case-sensitively, whatever the find toggles were (VS Code's
+  ## `MultiCursorSession.create`, which also writes those two toggles into
+  ## the find state as overrides). The toggles are the one store
+  ## (`EditorState.search.options`), so they are set here and the next press,
+  ## which starts from the selected word, matches with them.
+  let r = st.selection.mainRange
+  let (a, b) = wordAtCaret(env, r.head)
+  if b <= a: return refused(st, rrNoPattern)
   var after = st
   after.pushSelectionHistory(env.nowMs)
-  after.selection = editorSelection(ranges, st.selection.primaryIndex)
+  after.selection = editorSelection(@[spanRange(a, b)], 0)
+  after.search.options.caseSensitive = true
+  after.search.options.wholeWord = true
+  settle(st, after)
+
+func literalOf(options: MatchOptions): MatchOptions =
+  ## The find toggles for matching a selection's text: VS Code searches for
+  ## the selected text literally, never as a regular expression, but with
+  ## the find widget's case and whole-word toggles (`editor.selectedTextMatchMode`
+  ## defaults to `findOptions`).
+  MatchOptions(caseSensitive: options.caseSensitive,
+               wholeWord: options.wholeWord, regex: false)
+
+proc isSelectedSpan(st: EditorState; a, b: int): bool =
+  ## Whether `[a, b)` is already one of the selection's ranges.
+  for r in st.selection:
+    if r.rangeFrom == a and r.rangeTo == b: return true
+  false
+
+proc cAddCursorAtNextMatch(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
+  ## VS Code's `Ctrl+D` (`editor.action.addSelectionToNextFindMatch`) and the
+  ## Kakoune base's `Ctrl+e`.
+  ##
+  ## - On a lone caret with no search pattern, the first press selects the
+  ##   word under the caret and adds nothing.
+  ## - Otherwise it searches for the search pattern when there is one (the
+  ##   one store `n` reads, so `Ctrl+e` after `/` adds the next match), else
+  ##   for the PRIMARY range's text — not every range's text joined, which
+  ##   until 2026-12-10 made the second press search for `foo\nfoo`.
+  ## - The search starts at the end of the primary range and wraps past the
+  ##   end of the document. The new range becomes the primary one, so the
+  ##   next press continues from it and `move-last-cursor-to-next-match`
+  ##   moves it (VS Code: the newest selection); the view follows it.
+  ## - When the next match is already selected, nothing changes.
+  let prim = st.selection.mainRange
+  let usePattern = st.search.pattern.len > 0
+  if not usePattern and prim.isEmpty:
+    if st.selection.ranges.len == 1: return selectWordAtCaret(env, st)
+    return refused(st, rrNoPattern)
+  let needle = if usePattern: st.search.pattern
+               else: st.doc[prim.rangeFrom ..< min(prim.rangeTo, st.doc.len)]
+  let options = if usePattern: st.search.options
+                else: literalOf(st.search.options)
+  let w = nextMatchOf(st.doc, needle, options, prim.rangeTo, true)
+  if not w.found: return refused(st, rrNoMatch)
+  # VS Code once every occurrence is selected: the wrapped match is a
+  # duplicate and nothing changes.
+  if isSelectedSpan(st, w.span.a, w.span.b): return settle(st, st)
+  var ranges = st.selection.ranges
+  ranges.add spanRange(w.span.a, w.span.b)
+  var after = st
+  after.pushSelectionHistory(env.nowMs)
+  after.selection = editorSelection(ranges, ranges.len - 1)
   settle(st, after)
 
 proc cAddCursorAtEachLine(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
@@ -2529,28 +2813,29 @@ proc cExpandLineSelection(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   after.selection = editorSelection(ranges, st.selection.primaryIndex)
   settle(st, after)
 
-proc matchNeedle(env: OpEnv; st: EditorState): (string, SelectionRange) =
-  ## What the match commands search for: the primary range's text, or — on an
-  ## empty primary range — the word under the caret, which VS Code selects
-  ## first.
+proc matchNeedle(env: OpEnv; st: EditorState): (string, MatchOptions) =
+  ## What `select-all-matches` searches for, and how — VS Code's
+  ## `MultiCursorSession.create`: the primary range's text with the find
+  ## toggles (literally, never as a regular expression), or — on an empty
+  ## primary range — the word under the caret as a whole word, matched
+  ## case-sensitively whatever the toggles say.
   let r = st.selection.mainRange
   if not r.isEmpty:
-    return (st.doc[r.rangeFrom ..< min(r.rangeTo, st.doc.len)], r)
-  let w = oWord(env, st, r, false, OpArgs())
-  let a = w.span.rangeFrom
-  let b = w.span.rangeTo
-  if b <= a: return ("", r)
-  (st.doc[a ..< b], spanRange(a, b))
+    return (st.doc[r.rangeFrom ..< min(r.rangeTo, st.doc.len)],
+            literalOf(st.search.options))
+  let (a, b) = wordAtCaret(env, r.head)
+  if b <= a: return ("", MatchOptions())
+  (st.doc[a ..< b], MatchOptions(caseSensitive: true, wholeWord: true))
 
 proc cSelectAllMatches(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
-  let (needle, _) = matchNeedle(env, st)
+  ## VS Code's `Ctrl+Shift+L` (`editor.action.selectHighlights`): every match
+  ## of `matchNeedle`, in document order. The match the primary range is in
+  ## (or the last one starting before it) stays the primary one.
+  let (needle, options) = matchNeedle(env, st)
   if needle.len == 0: return refused(st, rrNoPattern)
   var ranges: seq[SelectionRange] = @[]
   var primary = 0
-  # The one matcher (FS-1), literal and case-sensitive as VS Code's
-  # `Ctrl+Shift+L` over a selection.
-  for m in matchesOf(st.doc, needle, MatchOptions(caseSensitive: true),
-                     limit = high(int)):
+  for m in matchesOf(st.doc, needle, options, limit = high(int)):
     if m.a <= st.selection.mainRange.rangeFrom: primary = ranges.len
     ranges.add spanRange(m.a, m.b)
   if ranges.len == 0: return refused(st, rrNoMatch)
@@ -2560,14 +2845,23 @@ proc cSelectAllMatches(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   settle(st, after)
 
 proc cMoveLastCursorToNextMatch(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
-  ## VS Code's `Ctrl+K Ctrl+D`: the primary range jumps to the next match of
-  ## its own text — `add-cursor-at-next-match` without keeping the old one.
-  let (needle, from0) = matchNeedle(env, st)
-  if needle.len == 0: return refused(st, rrNoPattern)
-  let i = findFrom(st.doc, needle, from0.rangeTo, true)
-  if i < 0: return refused(st, rrNoMatch)
+  ## VS Code's `Ctrl+K Ctrl+D` (`editor.action.moveSelectionToNextFindMatch`):
+  ## the newest range — the primary one, since `add-cursor-at-next-match`
+  ## makes each range it adds primary — jumps to the next match of its own
+  ## text, `add-cursor-at-next-match` without keeping the old one. Until
+  ## 2026-12-10, after `Ctrl+D` it moved the FIRST range instead, onto the
+  ## one `Ctrl+D` had just added. On a lone caret the first press selects the
+  ## word under it, as `Ctrl+D`'s does.
+  let prim = st.selection.mainRange
+  if prim.isEmpty:
+    if st.selection.ranges.len == 1: return selectWordAtCaret(env, st)
+    return refused(st, rrNoPattern)
+  let needle = st.doc[prim.rangeFrom ..< min(prim.rangeTo, st.doc.len)]
+  let options = literalOf(st.search.options)
+  let w = nextMatchOf(st.doc, needle, options, prim.rangeTo, true)
+  if not w.found: return refused(st, rrNoMatch)
   var ranges = st.selection.ranges
-  ranges[st.selection.primaryIndex] = spanRange(i, i + needle.len)
+  ranges[st.selection.primaryIndex] = spanRange(w.span.a, w.span.b)
   var after = st
   after.pushSelectionHistory(env.nowMs)
   after.selection = editorSelection(ranges, st.selection.primaryIndex)
@@ -2824,11 +3118,23 @@ proc cToggleBlockComment(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
         effects: @[], range: spanRange(r.rangeFrom, r.rangeTo + o.len + c.len))))
 
 proc foldBlockLines(env: OpEnv; st: EditorState): seq[int] =
-  ## The foldable lines of the caret's indentation block: the caret's own
-  ## foldable line and every foldable line nested under it.
+  ## The foldable lines of the caret's indentation block: the innermost block
+  ## the caret is in — the one its own line opens, or else the nearest one
+  ## above that encloses it — and every foldable line nested under it. VS
+  ## Code's `Ctrl+K Ctrl+[` picks its region the same way (the innermost
+  ## region whose range, header included, holds the line), so a caret in a
+  ## body folds that body's block rather than doing nothing, as it did until
+  ## 2026-12-10.
   let scopes = indentScopesOf(env)
-  let line = env.lineOf(st.selection.mainRange.head)
-  if not scopes.opensScope(line): return @[]
+  var line = env.lineOf(st.selection.mainRange.head)
+  if not scopes.opensScope(line):
+    var header = -1
+    for l in countdown(line - 1, 0):
+      if scopes.opensScope(l) and scopes.scopeEnd(l) >= line:
+        header = l
+        break
+    if header < 0: return @[]
+    line = header
   result = @[line]
   for l in line + 1 .. scopes.scopeEnd(line):
     if scopes.opensScope(l): result.add l
@@ -2913,11 +3219,18 @@ proc cKillLine(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   ## Delete from the caret to the end of its line into the kill ring — or, at
   ## the end of a line, the line's terminator. A second `kill-line` from where
   ## the last one left the caret appends to the same kill.
+  ##
+  ## When nothing but blanks follows the caret the terminator goes too, as in
+  ## Emacs (`kill-line`: "if no nonblanks there, kill thru newline"), so
+  ## `C-k` at the end of a line with trailing spaces joins the next line in
+  ## one press rather than first killing the spaces.
   let r = st.selection.mainRange
   let line = env.lineOf(r.head)
   let lineEnd = env.lineEndOf(line)
-  let b = if r.head < lineEnd: lineEnd
-          elif line < env.ctx.store.lineCount - 1: env.lineStartOf(line + 1)
+  let lastLine = line >= env.ctx.store.lineCount - 1
+  let b = if r.head < lineEnd and
+             (lastLine or not isBlankLine(st.doc[r.head ..< lineEnd])): lineEnd
+          elif not lastLine: env.lineStartOf(line + 1)
           else: r.head
   if b <= r.head: return settle(st, st)
   let append = st.lastChange == @["kill-line"] and
@@ -3341,14 +3654,26 @@ proc applyMotionForm(env: OpEnv; st: EditorState; d: Declaration;
   if refusal != rrNone and not jumped:
     return refused(st, refusal)
   var after = withSelection(st, ranges, st.selection.primaryIndex)
+  let leftFrom = st.selection.mainRange.head
   if d.name in ["doc-start", "doc-end", "line-number", "mark", "search-next",
                 "search-prev", "paragraph-forward", "paragraph-backward"] and
      form == ofMove and jumped:
     # §2.2 A's jump list: the motions that move "far" record where they came
     # from, which is what `jump-back` walks. Vim's own set, named rather than
-    # inferred from a distance threshold.
-    after.jumps.add st.selection.mainRange.head
-    after.jumpIndex = after.jumps.len - 1
+    # inferred from a distance threshold. The cursor into the list goes PAST
+    # its newest entry: nothing has been walked since this jump.
+    recordJump(env, after, leftFrom)
+    after.jumpIndex = after.jumps.len
+  elif d.name == "jump-back":
+    # `mJumpBack` landed on `jumps[jumpIndex - 1]`; the cursor follows it.
+    # The first `CTRL-O` after a jump also records where it leaves from, so
+    # `CTRL-I` can come back there (`:help jumplist`: "In this case the CTRL-O
+    # command will cause the cursor position to be added to the jump list").
+    after.jumpIndex = st.jumpIndex - 1
+    if st.jumpIndex >= st.jumps.len:
+      recordJump(env, after, leftFrom)
+  elif d.name == "jump-forward":
+    after.jumpIndex = st.jumpIndex + 1
   settle(st, after)
 
 proc applyObjectForm(env: OpEnv; st: EditorState; d: Declaration;

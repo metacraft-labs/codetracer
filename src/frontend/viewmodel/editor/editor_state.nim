@@ -262,7 +262,9 @@ type
       ## The jump list `jump-back` / `jump-forward` walk. Mapped with the
       ## marks, by the same call, for the same reason.
     jumpIndex*: int
-      ## Where in `jumps` the cursor into the list currently sits.
+      ## Where in `jumps` the cursor into the list currently sits: on the
+      ## entry `jump-back` / `jump-forward` last landed on, or `jumps.len` —
+      ## past the newest entry — after a jump, as Vim's `w_jumplistidx` is.
 
     folded*: seq[int]
       ## Folded logical lines, ascending and distinct.
