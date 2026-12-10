@@ -31,6 +31,14 @@
     "the scenario's declared viewport and the pixel dimensions the capture",
     "manifest recorded, so a review of a stale-sized artefact fails by name.",
     "",
+    "A VERDICT IS BOUND TO THE PICTURES IT JUDGED, not just to the bundle they",
+    "came from. A verdict names its pair in `againstCaptures`: the capture",
+    "identities, the PNG digests, both renderer fingerprints and the GPUI shim",
+    "stamp. The gate compares every field with the capture records, because",
+    "two captures from one bundle are two pictures with one bundle mtime. The",
+    "six readings below predate this, so `capturesUnnamed` at the end of this",
+    "file lists them, dated and graded in both directions.",
+    "",
     "THE SCORES ARE NOT DECORATION. `score < 4` BLOCKS, because the brief's own",
     "grammar makes below-4 a MISSING OR DISTORTED ELEMENT rather than an",
     "aesthetic opinion, and content clipped mid-glyph is content loss. Two of",
@@ -204,5 +212,28 @@
     "declaredKnownRed": 0,
     "expiresOn": "2026-12-31",
     "scenarios": {}
+  },
+  "capturesUnnamed": {
+    "_comment": [
+      "2026-12-10: THE VERDICTS ABOVE NAME NO CAPTURES, AND THIS IS THE LIST OF THEM.",
+      "",
+      "A tier-4 verdict is bound to the pair of pictures it judged: for each renderer, the capture's invocation identity and its PNG's SHA-256, plus both renderer-binary fingerprints, the GPUI capture shim's stamp, the scenario and the viewport. The bundle mtime is still one field among them. A verdict copies the pair into `againstCaptures` as `{scenario, electron: {captureId, pngSha256, rendererFingerprint}, gpui: {captureId, pngSha256, rendererFingerprint, shimStamp}}`. The gate compares each field with the capture records beside the answers, `<id>.electron.capture.json` and `<id>.gpui.capture.json`. A field absent on either side never matches. Comparing the bundle mtime alone let a recapture from the same bundle, or a rebuilt GPUI binary or shim, keep an old verdict matching a picture nobody had looked at.",
+      "",
+      "The six readings above were taken before the capture lanes named their pictures. They name none, and they never can: the identities were never minted, and writing any in now would be writing fiction. So they are listed here, graded in both directions like `knownRed`. An entry holds only while its verdict names no capture AND its capture records name none. It must also still match the bundle mtime, and the Electron capture's scenario and pixel size, it was taken against. A listed verdict that names its captures fails and asks for its entry to be deleted. A verdict that names none and is not listed fails and asks for its pair.",
+      "",
+      "The first recapture of a listed scenario names a picture its verdict was not taken against, so the verdict fails by name. That is the binding working, and the remedy below is the way out. `expiresOn` is `knownRed`'s rule: a permission somebody has to defend again. An EMPTY list never expires."
+    ],
+    "declaredUnnamed": 6,
+    "expiresOn": "2027-03-31",
+    "owner": "PLAT-35's tier-4 gate, through whoever next re-takes a reading. No milestone re-takes these six readings today, so the first change that recaptures a listed scenario inherits its entry, and `expiresOn` is what stops that from meaning nobody does.",
+    "remedy": "Recapture both arms of each listed scenario with capture lanes that name their pictures (the fields `againstCaptures` copies), re-take the reading against that pair, copy the pair's identities and the scenario into the verdict's `againstCaptures`, and delete the scenario from this list. One scenario at a time is fine: the list is graded per verdict.",
+    "scenarios": [
+      "entry-shell",
+      "stepped-editor",
+      "advanced-state",
+      "returned-calltrace",
+      "continued-event-log",
+      "breakpoint-editor"
+    ]
   }
 }

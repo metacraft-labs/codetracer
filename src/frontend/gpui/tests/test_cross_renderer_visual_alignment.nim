@@ -97,6 +97,7 @@ import replay_prerequisite
 import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import corpus_row_pins
+import tier4_capture_identity
 import std/[algorithm, json, options, os, sequtils, sets, strutils, tables,
             times, unittest]
 
@@ -126,7 +127,7 @@ import ../../test_support/spec_documents
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.
-const ExpectedAssertions = 491
+const ExpectedAssertions = 493
 
 var countedAssertions = 0
 
@@ -1065,8 +1066,14 @@ suite "PLAT-35: a filed gap is retired when its divergence is repaired":
 #     polish"* — and content clipped mid-glyph is content loss. A milestone
 #     does not land over a view whose expected elements are not on the screen,
 #     so this is an assertion and not a note;
-#   * it must be taken against the SAME BUILD as the answers it accompanies. A
-#     review of last week's `ui.js` is a review of a different product.
+#   * it must be taken against the PICTURES the capture records name now:
+#     per renderer the capture's identity and its PNG's digest,
+#     both renderer fingerprints, the GPUI shim's stamp, the scenario and the
+#     viewport, with the bundle mtime as one field among them. The mtime alone
+#     let a recapture from the same bundle, or a rebuilt GPUI binary or shim,
+#     keep a verdict about a picture nobody had looked at (see
+#     `tier4_capture_identity.nim`, and `capturesUnnamed` for the readings
+#     taken before the lanes named their pictures).
 #
 # **WHAT IS NOT CLAIMED.** `reviewerKind` is a closed set of `human` and
 # `agent`, it is counted, and the count is printed. Today it is six agent
@@ -1103,6 +1110,17 @@ proc knownRedOrEmpty(doc: JsonNode): JsonNode =
 
 let knownRedDoc = knownRedOrEmpty(tier4Doc)
 let quarantinedScenarios = knownRedDoc["scenarios"]
+
+# **THE PICTURES' NAMES, read once like the quarantine.** The capture records
+# each verdict is compared with, and the ledger of verdicts taken before the
+# lanes named their pictures. An absent ledger is an empty one (every verdict
+# must then name its captures), and an absent record is `nil`, which the
+# comparison reports field by field rather than skipping.
+let capturesUnnamedDoc = capturesUnnamedOrEmpty(tier4Doc)
+let unnamedVerdicts = toHashSet(ledgerScenarios(capturesUnnamedDoc))
+var tier4Captures = initTable[string, CaptureManifests]()
+for sc in scenarios:
+  tier4Captures[sc.id] = readCaptureManifests(AnswerDir, sc.id)
 
 suite "PLAT-35: TIER 4 — the review is recorded, or its absence is":
 
@@ -1146,11 +1164,25 @@ suite "PLAT-35: TIER 4 — the review is recorded, or its absence is":
 
     test "the '" & sc.view & "' review is against the current build":
       let r = tier4Reviews[sc.id]
-      # The answers carry `provenance.uiBundleMtime`; the review carries the
-      # one it was taken against. Unequal means the product moved under the
-      # review, which is the one thing a recorded human verdict cannot survive.
-      ck r{"againstUiBundleMtime"}.getStr("<review>") ==
-         electronRuns[sc.id].uiBundleMtime
+      # **EVERY FIELD THAT NAMES THE PICTURES, NOT THE BUNDLE MTIME ALONE.**
+      # The answers carry `provenance.uiBundleMtime`, the capture records each
+      # picture's identity, digest and renderer fingerprint (and the GPUI
+      # shim's stamp); the verdict carries the ones it was taken against. Any
+      # difference means the pictures moved under the review, which is the
+      # one thing a recorded verdict cannot survive. A recapture from the
+      # same bundle has the same mtime and is still another picture.
+      #
+      # A verdict the `capturesUnnamed` ledger lists predates named captures:
+      # it is held to what was recorded then, and to the records naming no
+      # capture since. One `ck` on either branch, because
+      # `ExpectedAssertions` is pinned.
+      let problems =
+        if sc.id in unnamedVerdicts:
+          unnamedVerdictProblems(sc.id, r, tier4Captures[sc.id])
+        else:
+          tier4Mismatches(sc.id, r, tier4Captures[sc.id])
+      for p in problems: checkpoint(sc.id & ": " & p)
+      ck problems.len == 0
 
     test "the '" & sc.view & "' review scores at or above the blocking floor":
       let r = tier4Reviews[sc.id]
@@ -1207,6 +1239,30 @@ suite "PLAT-35: TIER 4 — the review is recorded, or its absence is":
       else:
         ck score >= 4
       ck score <= 10
+
+suite "PLAT-35: TIER 4 — verdicts taken before the captures were named":
+
+  test "the ledger lists exactly the verdicts that name no captures":
+    # **BOTH DIRECTIONS, AND THE COUNT, the `knownRed` shape.** A verdict
+    # that names no capture and is not listed is a verdict of no particular
+    # picture; a listed verdict that names its captures is graded field by
+    # field already and its entry is a line describing nothing. A non-empty
+    # ledger names an owner and a remedy with substance, and a date.
+    let problems = unnamedLedgerProblems(capturesUnnamedDoc, tier4Reviews)
+    for p in problems: checkpoint(p)
+    ck problems.len == 0
+
+  test "the ledger has not expired":
+    # The permission expires, not the verdicts: on `expiresOn` this goes red
+    # unless the listed scenarios were re-read against named captures, or the
+    # ledger was re-filed with a new owner and date. An EMPTY ledger never
+    # expires, because a permission nobody is using cannot run out.
+    let today = now().format("yyyy-MM-dd")
+    checkpoint("capturesUnnamed lists " &
+               $ledgerScenarios(capturesUnnamedDoc).len & " verdict(s), " &
+               "expiring " & capturesUnnamedDoc{"expiresOn"}.getStr("<none>") &
+               "; today is " & today)
+    ck not ledgerExpired(capturesUnnamedDoc, today)
 
 # ---------------------------------------------------------------------------
 # THE QUARANTINE — graded in both directions, and dated
