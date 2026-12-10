@@ -2,9 +2,6 @@
 # one line per arm, <control><TAB><arm id>. Read by ci/lib/needle_gate.py
 # (step 7 of ci/test/mutation-control-drift.sh), which fails a lost needle that
 # no line names, and a line whose needle is found again.
-src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	ST1
-src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	ST5
-src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	ST9
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	C3
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	E3
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	E5
@@ -16,6 +13,3 @@ src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X1
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X2
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X3
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X5
-src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	CT14
-src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	CT4
-src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	F1

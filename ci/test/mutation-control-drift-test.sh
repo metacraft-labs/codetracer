@@ -344,6 +344,43 @@ PY
 expect_red "NEEDLE RE-AIMED: a ledgered arm finds its needle again and the line stays" \
 	"$(run_guard "${A}")" "RE-AIMED  ${C1}  arm X1"
 
+# --- NEEDLES: an arm whose id has no digit -----------------------------------
+# Arm ids are the harness's own names, and not every harness numbers them:
+# run-hsf-sdk-mutations.py's are J, R, L, G, H, SE and CK beside F1 and VD2.
+# A gate that only knew ids with a digit read "SE   AMBIGUOUS  2 occurrence(s)"
+# as no arm at all: SE's needle went ambiguous, the scan said so, the gate
+# passed, and no line of the needle ledger ever owned the re-aim. The scan's
+# own lines are printed here as that harness prints them, ok lines included,
+# so the gate must name SE and nothing else.
+stage "${A}"
+cat >"${A}/${H1}" <<'PY'
+import sys
+# CONTROL_HASHES = HERE / "plat1-alpha-mutation-control.sha256"
+if "--needle-scan" in sys.argv:
+    print("CK   ok         1 occurrence(s) in src/a/subj1.nim")
+    print("SE   AMBIGUOUS  2 occurrence(s) in src/a/subj1.nim")
+    print("J    LOST       0 occurrence(s) in src/a/subj2.nim")
+    print("")
+    print("2 problems")
+    sys.exit(1)
+PY
+git -C "${A}" add -A
+printf '# edited\n' >>"${A}/src/a/subj1.nim"
+printf '%s\n' "$(ledger_line "${A}" "${C1}" src/a/subj1.nim)" >>"${A}/${LEDGER_REL}"
+out="$(run_guard "${A}")"
+expect_red "NEEDLE AMBIGUOUS, NO DIGIT: an arm named without a number is seen and owed" \
+	"${out}" \
+	"LOST NEEDLE  ${C1}  arm SE" "$(printf '%s\t%s' "${C1}" SE)" \
+	"LOST NEEDLE  ${C1}  arm J" "$(printf '%s\t%s' "${C1}" J)"
+if [[ ${out} == *"arm CK"* ]]; then
+	bad "NEEDLE AMBIGUOUS, NO DIGIT: an arm whose needle is found (CK) is reported lost"
+else
+	ok "NEEDLE AMBIGUOUS, NO DIGIT: an arm whose needle is found (CK) is not reported"
+fi
+printf '%s\t%s\n%s\t%s\n' "${C1}" SE "${C1}" J >"${A}/${NEEDLE_LEDGER_REL}"
+expect_green "NEEDLE AMBIGUOUS, NO DIGIT: the two re-aims ledgered" \
+	"$(run_guard "${A}")" "2 lost needle(s), all ledgered"
+
 # --- PAID: restored ---------------------------------------------------------
 # The ledger line is from an edit that has since been reverted: the entry is
 # current again, and the line must go.

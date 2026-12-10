@@ -23,6 +23,14 @@ That comparison fails in both directions, like the digest ledger's:
 
 A harness that has no `--needle-scan` is reported as not assessed, by name.
 
+AN ARM ID IS WHATEVER THE HARNESS NAMES ITS ARM, digits or not. Most
+harnesses number their arms (`CT4`, `X1`), but run-hsf-sdk-mutations.py names
+seven of its fourteen `J`, `R`, `L`, `G`, `H`, `SE` and `CK`. The arm patterns
+below used to want a digit in the id, so this line of its scan
+    `SE   AMBIGUOUS  2 occurrence(s) in ...`
+was not read as an arm at all: SE's needle went ambiguous and the gate passed,
+naming nothing, while F1, lost in the same scan, was named and ledgered.
+
 Usage: python3 ci/lib/needle_gate.py <root> <stale-controls-file> <ledger>
 Exit: the number of failures, capped at 1.
 """
@@ -34,8 +42,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-LOST = [re.compile(r"^\s*NEEDLE FAIL ([A-Za-z][A-Za-z0-9]*\d+[a-z]?)\b"),
-        re.compile(r"^\s*([A-Z][A-Za-z0-9]*\d+[a-z]?)\s+(?:LOST|AMBIGUOUS|MISSING|NOT FOUND)\b")]
+# The two shapes a scan reports a lost or ambiguous arm in:
+#   `NEEDLE FAIL X1: 0 occurrence(s) in ...`   (plat54 and its kin)
+#   `SE   AMBIGUOUS  2 occurrence(s) in ...`   (the `<id> <status>` table,
+#                                               whose ids start upper-case)
+# An id is a letter, then letters and digits: `SE`, `CT14`, `FT11a`.
+LOST = [re.compile(r"^\s*NEEDLE FAIL ([A-Za-z][A-Za-z0-9]*)\b"),
+        re.compile(r"^\s*([A-Z][A-Za-z0-9]*)\s+"
+                   r"(?:LOST|AMBIGUOUS|MISSING|NOT FOUND)\b")]
 
 
 def harness_of(root: Path, control: str) -> Path:
