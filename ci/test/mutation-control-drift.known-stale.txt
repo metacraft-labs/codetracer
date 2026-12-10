@@ -974,7 +974,6 @@ src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/viewmo
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/tui/tests/test_plat49_panes_shell.nim	1eca9eda644388dab12accb6d993bb0a8d8dc44510800db2cd4f28dcdfcd8d33	d5a9c3b0f6a6c92ae6523ed677895602d6a312ecf3c4cec0c5d5a859a6e62adb
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/gpui/tests/test_plat49_panes_gpui_plan.nim	c545b7bb7c4bec284ab04dece82d2a46fdd0e59f1de847468b783acab63f6c91	3a7a722fc83225afe0ea14c07d7fff686546fc8c4601fbbaaf79544e5ee6077e
 src/frontend/tui/tests/plat50-clicks-mutation-control.sha256	src/frontend/gpui/window_top_bar.nim	ec7f1646a4073fbad76689c07744c36266bcd88719c2dc26da3f9fb77df43688	bd630090e7f2adc5467826f67b1e2a6a0c8792ba3cb98003210f4d2423a85bb6
-src/frontend/tui/tests/plat71c-report-mutation-control.sha256	src/frontend/tui/app/runtime.nim	f576bfe6f32f50b4b80bb95fa8aee37531160751659482efc394ebd7795c4fe7	4da562d3c190869c25c3ed85de4512259a488e54654404a57d59d73daad3d705
 src/frontend/tui/tests/plat81-plugin-panes-mutation-control.sha256	src/frontend/tui/app/runtime.nim	f576bfe6f32f50b4b80bb95fa8aee37531160751659482efc394ebd7795c4fe7	4da562d3c190869c25c3ed85de4512259a488e54654404a57d59d73daad3d705
 # The status line's location gives way to a long note since 71d2d2a0a, and only the focused pane's active tab
 # marks the focus since 2d29c2f8a: these real-terminal suites read the tick through screen_tick.statusTick
