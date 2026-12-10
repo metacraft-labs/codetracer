@@ -71,16 +71,45 @@
 ## that stopped producing one shape would fail the cells that shape feeds — the
 ## two failures are distinguishable, which is the whole reason the counts are
 ## equalities rather than `> 0`.
+##
+## =========================================================================
+## THE INPUTS ARE VALUES, AND THEY SHRINK (§4.5)
+## =========================================================================
+##
+## A red law cell prints its counterexample twice: as found, and reduced to a
+## local minimum by asking the same law about smaller inputs. That needs every
+## input a cell is quantified over to be a VALUE that replays without a PRNG:
+## an `AsyncCase` (one result, one edit), an `AsyncStream` (FUZZ-5's
+## interleaving) or a bare `AsyncDoc` (the edge inserts of `LAW-V5 SIDES`).
+## The text an edit inserts is drawn once and carried in the value.
+##
+## A smaller input must still be one this file could have built — markers
+## intact, every completion answering a request issued before it, every edit
+## buildable on the text it lands on — so the reductions are few:
+##
+##   * a document loses one whole site block, which is the document an
+##     `esDestroy` of that site leaves anyway;
+##   * a stream loses a run of steps, and every dropped request's completion
+##     goes with it;
+##   * an edit's inserted text loses whole clusters, never part of one and
+##     never the last one.
+##
+## The corpus text around the blocks is never cut: its sizes are the layout
+## constants below, and a document that broke them is one `buildAsyncDoc`
+## refuses. A case never changes its site, producer or shape — those are what
+## its cell is about.
 
-import std/strutils
+import std/[sequtils, strutils]
 
 import ../../editor/change_set
 import ../../editor/reconcile
 import ./change_generator
+import ./shrinking
 import ../corpus/unicode_corpus
 
 export change_generator
 export reconcile
+export shrinking
 
 type
   EditShape* = enum
@@ -277,9 +306,32 @@ proc interiorBoundary*(doc: AsyncDoc; text: string; site: AsyncSite): int =
       return view.regionFrom + b
   -1
 
-proc editFor*(doc: AsyncDoc; text: string; site: AsyncSite;
-              shape: EditShape; r: var Rng): ChangeSet =
-  ## A change set over `text` realising `shape` against `site`.
+const InsertingShapes* = {esOutside, esInside}
+  ## The two shapes whose edit inserts text — and so the only two that draw.
+
+proc realisable*(doc: AsyncDoc; text: string; site: AsyncSite;
+                 shape: EditShape): bool =
+  ## Whether an edit of `shape` against `site` can be built in `text` at all:
+  ## `esInside` needs a cluster boundary strictly inside the region, and
+  ## `esDestroy` needs the block to be there. `editWith` refuses, by name,
+  ## exactly when this is false.
+  case shape
+  of esNone, esOutside: true
+  of esInside: interiorBoundary(doc, text, site) >= 0
+  of esDestroy: oracleSite(text, site).present
+
+proc drawInsert*(shape: EditShape; r: var Rng): string =
+  ## The text an edit of `shape` inserts: one whole corpus cluster for an
+  ## inserting shape, and nothing — not even a draw — for the other two, so
+  ## what an edit consumes from the stream depends on its shape alone.
+  if shape in InsertingShapes: corpusClusters(r, 1) else: ""
+
+proc editWith*(doc: AsyncDoc; text: string; site: AsyncSite;
+               shape: EditShape; insert: string): ChangeSet =
+  ## A change set over `text` realising `shape` against `site` and inserting
+  ## `insert`: `editFor` with its one draw already made. Deterministic, which
+  ## is what lets a case or a stream that carries its inserted text be
+  ## replayed — by the suite, and by a shrinker asking about a smaller one.
   ##
   ## `esNone` is the identity, which is a change set like any other and NOT a
   ## special case in the caller: a schedule that branched on "is there an edit"
@@ -292,7 +344,7 @@ proc editFor*(doc: AsyncDoc; text: string; site: AsyncSite;
     # and not a delete, because a delete in the prefix would also be the only
     # thing that can produce `drCarriedDeleted`, and mixing the two would make
     # the `esOutside` cells depend on a draw.
-    changeSet(text.len, 0, 0, corpusClusters(r, 1))
+    changeSet(text.len, 0, 0, insert)
   of esInside:
     let at = interiorBoundary(doc, text, site)
     if at < 0:
@@ -300,7 +352,7 @@ proc editFor*(doc: AsyncDoc; text: string; site: AsyncSite;
         "async generator: site " & $site.index & " of " & doc.id &
         " has no interior cluster boundary; `esInside` cannot be drawn " &
         "against it")
-    changeSet(text.len, at, at, corpusClusters(r, 1))
+    changeSet(text.len, at, at, insert)
   of esDestroy:
     let view = oracleSite(text, site)
     if not view.present:
@@ -308,6 +360,18 @@ proc editFor*(doc: AsyncDoc; text: string; site: AsyncSite;
         "async generator: site " & $site.index & " of " & doc.id &
         " is already gone; `esDestroy` cannot be drawn against it")
     changeSet(text.len, view.blockFrom, view.blockTo, "")
+
+proc editFor*(doc: AsyncDoc; text: string; site: AsyncSite;
+              shape: EditShape; r: var Rng): ChangeSet =
+  ## A change set over `text` realising `shape` against `site`, its inserted
+  ## text drawn from `r`.
+  ##
+  ## An edit that cannot be built is refused BEFORE anything is drawn, as it
+  ## was when this procedure built the change set itself: a caller that
+  ## caught the refusal finds its stream where it left it.
+  let insert = if realisable(doc, text, site, shape): drawInsert(shape, r)
+               else: ""
+  editWith(doc, text, site, shape, insert)
 
 proc witnessShape*(before: string; cs: ChangeSet; site: AsyncSite): EditShape =
   ## The shape READ BACK off the built change set and the document it applies
@@ -382,3 +446,311 @@ proc docsOneNumberPerClass*(seed: uint32): seq[GenDoc] =
       if d.id.split('-')[0] == cls:
         result.add d
         break
+
+# ---------------------------------------------------------------------------
+# ONE CASE AND ONE STREAM, AS VALUES
+# ---------------------------------------------------------------------------
+
+type
+  AsyncCase* = object
+    ## One issued-and-completed result: a producer asks about `site`, an edit
+    ## of `shape` lands, the answer comes back and is reconciled. What the
+    ## edit inserts is IN the value, so the case replays without a PRNG.
+    doc*: AsyncDoc
+    site*: int
+      ## The site's `index` — its marker number — and not its position in
+      ## `doc.sites`: a shrunk document holds fewer sites, and the ones left
+      ## keep their numbers.
+    producer*: ProducerKind
+    shape*: EditShape
+    insert*: string
+      ## What an `esOutside` / `esInside` edit inserts; empty for the others.
+
+  AsyncStepKind* = enum
+    askIssue      ## a producer is handed the document as it is now
+    askEdit       ## an edit lands
+    askComplete   ## an earlier request's answer arrives and is reconciled
+
+  AsyncStep* = object
+    ## One event of an interleaving. Flat rather than a variant, so a
+    ## shrinker copies and compares steps without a `case`.
+    kind*: AsyncStepKind
+    site*: int                ## issue, edit: the site's index
+    producer*: ProducerKind   ## issue
+    shape*: EditShape         ## edit: never `esNone`, which changes nothing
+    insert*: string           ## edit: as `AsyncCase.insert`
+    request*: int
+      ## Issue: the id it mints. Complete: the id it answers. Named rather
+      ## than "the oldest in flight", so a completion still answers its own
+      ## request once the steps around it have been shrunk away.
+
+  AsyncStream* = object
+    ## FUZZ-5's input: a document and an interleaving of issues, edits and
+    ## completions over it.
+    doc*: AsyncDoc
+    steps*: seq[AsyncStep]
+
+func hasSite*(doc: AsyncDoc; index: int): bool =
+  doc.sites.anyIt(it.index == index)
+
+proc siteOf*(doc: AsyncDoc; index: int): AsyncSite =
+  ## The site numbered `index`. Raises rather than answering about another
+  ## one: a law asked about a site the document no longer holds has nothing
+  ## to say about it.
+  for s in doc.sites:
+    if s.index == index: return s
+  raise newException(ValueError,
+    "async generator: document " & doc.id & " holds no site " & $index)
+
+proc drawCase*(d: GenDoc; site: int; producer: ProducerKind;
+               shape: EditShape; r: var Rng): AsyncCase =
+  ## A case over the window `d`, against the `site`-th of its sites. Draws
+  ## exactly what `editFor` draws against the freshly built document, so a
+  ## cell that draws its cases up front consumes its stream as it did when
+  ## each case drew in the middle of being run.
+  let doc = buildAsyncDoc(d)
+  let s = doc.sites[site]
+  let insert = if realisable(doc, doc.text, s, shape): drawInsert(shape, r)
+               else: ""
+  AsyncCase(doc: doc, site: s.index, producer: producer, shape: shape,
+            insert: insert)
+
+proc drawInterleaving*(doc: AsyncDoc; r: var Rng; rounds: int): AsyncStream =
+  ## FUZZ-5's stream over `doc`: `rounds` rounds, each an ISSUE, an EDIT and a
+  ## COMPLETION in that order, each present or not by the round's number.
+  ## WHICH events happen is arithmetic; what they are ABOUT — the site, the
+  ## producer, the inserted text — is drawn, in this order, and that is the
+  ## whole of what the stream consumes from `r`.
+  result = AsyncStream(doc: doc, steps: @[])
+  var live = doc.sites.mapIt(it.index)
+  var inflight: seq[int] = @[]
+  var nextRequest = 0
+  for round in 0 ..< rounds:
+    if live.len > 0 and round mod 3 != 2:
+      let site = live[r.rand(live.len - 1)]
+      let p = ProducerKind(r.rand(ProducerKindCount - 1))
+      result.steps.add AsyncStep(kind: askIssue, site: site, producer: p,
+                                 request: nextRequest)
+      inflight.add nextRequest
+      inc nextRequest
+    if round mod 2 == 0 and live.len > 0:
+      let site = live[r.rand(live.len - 1)]
+      # THE STREAM DELIBERATELY DESTROYS. `G2` in PLAT-28's harness is the
+      # arm for the mirror of this: a fuzz stream that stops deleting
+      # around its anchors leaves the typed-fate half of the invariant
+      # firing zero times, and the invariant becomes a statement about
+      # arithmetic.
+      let shape = if round mod 6 == 4: esDestroy
+                  elif round mod 6 == 0: esInside
+                  else: esOutside
+      result.steps.add AsyncStep(kind: askEdit, site: site, shape: shape,
+                                 insert: drawInsert(shape, r))
+      if shape == esDestroy:
+        live.keepItIf(it != site)
+    if inflight.len > 0 and round mod 3 == 1:
+      # The oldest request in flight is the one answered.
+      result.steps.add AsyncStep(kind: askComplete, request: inflight[0])
+      inflight.delete(0)
+
+func prefix*(s: AsyncStream; steps: int): AsyncStream =
+  ## The first `steps` steps. A stream in its own right: a completion only
+  ## ever answers a request issued before it.
+  AsyncStream(doc: s.doc, steps: s.steps[0 ..< min(steps, s.steps.len)])
+
+# ---------------------------------------------------------------------------
+# Shrinking — §4.5
+# ---------------------------------------------------------------------------
+
+func insertFits(shape: EditShape; insert: string): bool =
+  ## An inserting shape carries text, and the other two carry none.
+  (shape in InsertingShapes) == (insert.len > 0)
+
+proc isValidDraw*(doc: AsyncDoc): bool =
+  ## What `buildAsyncDoc` establishes and a shrunk document must keep: each
+  ## site numbered once, its two markers present EXACTLY once — `find`
+  ## answers about the first — and its own region between them. Exported, as
+  ## the other two are, because the shrinkers' tests assert local minimality
+  ## by exhausting the candidates rather than by trusting the loop.
+  var seen: seq[int] = @[]
+  for s in doc.sites:
+    if s.index in seen or s.leftMarker != leftMarkerFor(s.index) or
+       s.rightMarker != rightMarkerFor(s.index):
+      return false
+    seen.add s.index
+    if doc.text.count(s.leftMarker) != 1 or doc.text.count(s.rightMarker) != 1:
+      return false
+    let view = oracleSite(doc.text, s)
+    if not view.present or view.text != s.regionText:
+      return false
+  true
+
+proc isValidDraw*(c: AsyncCase): bool =
+  ## A case this file could have drawn: a valid document that holds the
+  ## case's site, inserted text that fits the shape, and an edit that can be
+  ## built.
+  isValidDraw(c.doc) and c.doc.hasSite(c.site) and
+    insertFits(c.shape, c.insert) and
+    realisable(c.doc, c.doc.text, c.doc.siteOf(c.site), c.shape)
+
+proc isValidDraw*(s: AsyncStream): bool =
+  ## A stream this file could have drawn, decided by replaying its TEXT
+  ## through `editWith` — no version and no reconciler, so validity stays the
+  ## generator's business and never the model's. Every issue and edit is
+  ## about a site still standing, every edit fits and can be built where it
+  ## lands, and every completion answers a request issued earlier and not yet
+  ## answered.
+  if not isValidDraw(s.doc): return false
+  var text = s.doc.text
+  var minted, pending: seq[int]
+  for st in s.steps:
+    case st.kind
+    of askIssue:
+      if not s.doc.hasSite(st.site) or st.request in minted or
+         not oracleSite(text, s.doc.siteOf(st.site)).present:
+        return false
+      minted.add st.request
+      pending.add st.request
+    of askEdit:
+      if st.shape == esNone or not s.doc.hasSite(st.site) or
+         not insertFits(st.shape, st.insert):
+        return false
+      let site = s.doc.siteOf(st.site)
+      if not oracleSite(text, site).present or
+         not realisable(s.doc, text, site, st.shape):
+        return false
+      text = editWith(s.doc, text, site, st.shape, st.insert).apply(text)
+    of askComplete:
+      let k = pending.find(st.request)
+      if k < 0: return false
+      pending.delete(k)
+  true
+
+proc clusterCount(s: string): int = clusterBoundaries(s).len - 1
+
+proc firstClusters(s: string; n: int): string =
+  ## The first `n` whole clusters of `s`. Never part of one: a shrunk input
+  ## would otherwise be about a cluster the shrinker cut.
+  let bs = clusterBoundaries(s)
+  s[0 ..< bs[min(n, bs.len - 1)]]
+
+proc shorterInserts(insert: string): seq[string] =
+  ## Shorter texts to insert instead, fewest clusters first and never none:
+  ## an inserting edit that inserted nothing would be the identity, which is
+  ## another shape.
+  result = @[]
+  let n = clusterCount(insert)
+  for target in [1, n div 2, n - 1]:
+    if target >= 1 and target < n:
+      let t = firstClusters(insert, target)
+      if t notin result: result.add t
+
+proc withoutSite*(doc: AsyncDoc; index: int): AsyncDoc =
+  ## `doc` with site `index`'s whole block cut out: the document an
+  ## `esDestroy` of it leaves, so a shrunk document is one the population
+  ## reaches anyway. The other sites keep their markers and their numbers.
+  let view = oracleSite(doc.text, doc.siteOf(index))
+  AsyncDoc(id: doc.id,
+           text: doc.text[0 ..< view.blockFrom] & doc.text[view.blockTo .. ^1],
+           sites: doc.sites.filterIt(it.index != index))
+
+proc shrinkCandidates*(doc: AsyncDoc): seq[AsyncDoc] =
+  ## Smaller documents: one site block fewer, each site in turn.
+  result = @[]
+  for s in doc.sites:
+    result.add doc.withoutSite(s.index)
+
+proc shrinkCandidates*(c: AsyncCase): seq[AsyncCase] =
+  ## Smaller cases of the SAME cell: another site dropped, then fewer
+  ## clusters inserted. Each has fewer sites or fewer inserted clusters, and
+  ## neither count falls forever.
+  result = @[]
+  for s in c.doc.sites:
+    if s.index != c.site:
+      var d = c
+      d.doc = c.doc.withoutSite(s.index)
+      result.add d
+  for t in shorterInserts(c.insert):
+    var d = c
+    d.insert = t
+    result.add d
+
+proc dropSteps(s: AsyncStream; lo, hi: int): AsyncStream =
+  ## `s` without steps `lo ..< hi`, and without the completion of any request
+  ## issued among them: a completion with no request behind it is not a
+  ## stream the model could be handed.
+  var dropped: seq[int] = @[]
+  for i in lo ..< hi:
+    if s.steps[i].kind == askIssue: dropped.add s.steps[i].request
+  result = AsyncStream(doc: s.doc, steps: @[])
+  for i, st in s.steps:
+    if i >= lo and i < hi: continue
+    if st.kind == askComplete and st.request in dropped: continue
+    result.steps.add st
+
+func namesSite(s: AsyncStream; index: int): bool =
+  s.steps.anyIt(it.kind != askComplete and it.site == index)
+
+proc shrinkCandidates*(s: AsyncStream): seq[AsyncStream] =
+  ## Smaller streams, largest reduction first: runs of steps dropped — all of
+  ## them, then halves, quarters, down to single steps — then a site no step
+  ## names, then one edit's inserted text cut to fewer clusters. Each is
+  ## strictly smaller in steps + sites + inserted clusters, which cannot fall
+  ## forever.
+  result = @[]
+  var size = s.steps.len
+  while size >= 1:
+    var lo = 0
+    while lo < s.steps.len:
+      result.add s.dropSteps(lo, min(lo + size, s.steps.len))
+      lo += size
+    size = size div 2
+  for site in s.doc.sites:
+    if not s.namesSite(site.index):
+      result.add AsyncStream(doc: s.doc.withoutSite(site.index),
+                             steps: s.steps)
+  for i, st in s.steps:
+    if st.kind == askEdit:
+      for t in shorterInserts(st.insert):
+        var d = s
+        d.steps[i].insert = t
+        result.add d
+
+proc shrink*(doc: AsyncDoc; fails: proc (x: AsyncDoc): bool): AsyncDoc =
+  ## A locally minimal failing document (`shrinking.greedyShrink`).
+  greedyShrink[AsyncDoc](doc, shrinkCandidates, isValidDraw, fails)
+
+proc shrink*(c: AsyncCase; fails: proc (x: AsyncCase): bool): AsyncCase =
+  ## A locally minimal failing case of the same cell.
+  greedyShrink[AsyncCase](c, shrinkCandidates, isValidDraw, fails)
+
+proc shrink*(s: AsyncStream; fails: proc (x: AsyncStream): bool): AsyncStream =
+  ## A locally minimal failing stream.
+  greedyShrink[AsyncStream](s, shrinkCandidates, isValidDraw, fails)
+
+proc insertText(insert: string): string =
+  if insert.len == 0: ""
+  else: " +" & $clusterCount(insert) & "cl/" & $insert.len & "B"
+
+proc describe*(doc: AsyncDoc): string =
+  ## A document, printed: its window, its length and the sites it holds.
+  result = doc.id & "[" & $doc.text.len & "B] sites="
+  result.add(if doc.sites.len == 0: "none"
+             else: doc.sites.mapIt($it.index).join(","))
+
+proc describe*(c: AsyncCase): string =
+  ## A case, printed: the document, then the site, the producer and the edit.
+  describe(c.doc) & " site=" & $c.site & " " & $c.producer & " " &
+    $c.shape & insertText(c.insert)
+
+proc describe(st: AsyncStep): string =
+  case st.kind
+  of askIssue:
+    "issue#" & $st.request & "(site " & $st.site & ", " & $st.producer & ")"
+  of askEdit: $st.shape & "(site " & $st.site & insertText(st.insert) & ")"
+  of askComplete: "complete#" & $st.request
+
+proc describe*(s: AsyncStream): string =
+  ## A stream, printed: the document, then every step in order.
+  result = describe(s.doc) & " " & $s.steps.len & " steps:"
+  for st in s.steps:
+    result.add " " & describe(st)
