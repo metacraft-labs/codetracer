@@ -53,10 +53,10 @@
 #    trap in force that calls own_xvfb_stop, directly or through a function
 #    of the same file: the order the helper's usage note asks for, which
 #    case 6 shows for one caller, held for every caller. Planted callers
-#    prove this reddens on a start above its trap, a trap that does not stop
-#    the server, a stop trap replaced by a later one, a stop trapped on TERM
-#    only and a trap in another justfile recipe, and does not redden on the
-#    orders the callers use.
+#    prove this reddens on a start before its trap, a trap that does not
+#    stop the server, a stop trap replaced by a later one, a stop trapped on
+#    TERM only and a trap in another justfile recipe, and does not redden on
+#    the orders the callers use.
 #
 # Linux only: elsewhere no script starts an Xvfb. Needs Xvfb and xdotool,
 # which the dev shell provides:
@@ -263,7 +263,8 @@ assert_server_gone "bound 08"
 # 6. A caller sent SIGTERM while it waits for a server that never answers.
 # Bash runs the EXIT trap of a script that dies of SIGTERM, so the trap the
 # script installed before calling own_xvfb_start stops the server. 143 is
-# 128 + SIGTERM: the script died of the signal, not of the bound passing.
+# 128 + 15, SIGTERM's number: the script died of the signal, not of the bound
+# passing.
 signal_case "$CT/scripts/plat68-desktop-keys.sh" "signalled caller"
 [ "$status" -eq 143 ] ||
 	fail "signalled caller: the script did not die of the SIGTERM (exit $status): $(cat "$WORK/stderr")"
@@ -375,11 +376,13 @@ $(cd "$REPO" && shell_launches "$exempt")"
 # B, continued. Every own_xvfb_start runs with an EXIT trap in force that
 # stops the server, so a caller signalled while it waits for the display still
 # stops it (case 6). A file is read top to bottom, the way the callers are
-# written: the trap in force at a line is the last EXIT trap set above it,
-# since each replaces the one before, and in the justfile only one set in the
-# same recipe, which runs in a shell of its own. The trap stops the server
-# when its command calls own_xvfb_stop, or calls a function of the same file
-# (the same recipe) whose body does. A comment is neither a trap nor a start.
+# written: the trap in force at a start is the last EXIT trap set before it,
+# above it or earlier on its line, since each replaces the one before; in the
+# justfile only one set in the same recipe, which runs in a shell of its own.
+# The trap stops the server when its command calls own_xvfb_stop, or calls a
+# function of the same file (the same recipe) whose body does. A comment is
+# neither a trap nor a start, and a start inside a function is judged where
+# it is written, not where the function is called.
 #
 # The awk program reads each file twice (`awk -v recipes=0|1 … FILE FILE`):
 # the first pass notes the functions that call own_xvfb_stop, the second
@@ -504,11 +507,12 @@ starts_before_stop_trap() {
 		awk -v recipes="$recipes" "$order_awk" "$file" "$file"
 	done < <(grep -l -- own_xvfb_start "$@" || true)
 }
-# Planted callers prove the check reddens on a start above its trap, a trap
-# that does not stop the server, a stop trap replaced by a later one, a stop
-# trapped on TERM only and a trap in another recipe; and that it does not on
-# the orders the callers use (the stop in the trap, or in a function the trap
-# calls, with a TERM trap after it; on one line; in the same recipe).
+# Planted callers prove the check reddens on a start before its trap (on the
+# line above it, or earlier on the same line), a trap that does not stop the
+# server, a stop trap replaced by a later one, a stop trapped on TERM only and
+# a trap in another recipe; and that it does not on the orders the callers use
+# (the stop in the trap, or in a function the trap calls, with a TERM trap
+# after it; on one line; in the same recipe).
 order_dir="$WORK/planted-order"
 mkdir -p "$order_dir/bad/recipes" "$order_dir/good/recipes"
 cat >"$order_dir/bad/start-then-trap.sh" <<'SH'
