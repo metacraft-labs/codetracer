@@ -167,6 +167,12 @@ struct EventsReader {
     cached_chunk: Option<(usize, Vec<IoEventRecord>)>,
     /// Where the last [`SeekableEventStream::events_in_step_range`] scan
     /// stopped; `None` before the first scan and after a failed one.
+    ///
+    /// It describes the stream as opened, which is all the stream ever is:
+    /// a follow-mode refresh (`CTFSTraceReader::refresh`) does not reopen
+    /// `events.dat`. A refresh that appends records must reset it, because a
+    /// cursor at the end of the stream (`next_step: None`) answers "no events
+    /// above this step" without reading anything.
     step_cursor: Option<StepCursor>,
     /// Set, for good, when a scan reads records out of step order: from then
     /// on the stream answers no step range (see the module documentation).
