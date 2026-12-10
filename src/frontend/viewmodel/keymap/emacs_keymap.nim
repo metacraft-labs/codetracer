@@ -19,6 +19,18 @@
 ## while the mark is inactive and the `extend-` form while it is active, told
 ## apart by `editorMode` — the editor's own state (Editing-Operations §3), not
 ## a flag of this table's.
+##
+## SHIFT-SELECTION IS EVERY `^` MOTION'S. GNU's `shift-select-mode` (on by
+## default) extends the region from any command whose `interactive` spec
+## begins with `^` — the arrows and Home / End, and also `scroll-up-command` /
+## `scroll-down-command` (PageDown / PageUp), `beginning-of-buffer` /
+## `end-of-buffer` (C-Home / C-End) and the word motions (C-Left / C-Right):
+## https://www.gnu.org/software/emacs/manual/html_node/emacs/Shift-Selection.html
+##
+## A KEY THAT IS TWO OPERATIONS IS A MACRO ROW: the row binds
+## `editor.replay-macro(<id>)` and the steps are `EmacsMacros`, data beside
+## the rows (`base_rows.definitionOf` refuses a base whose macro rows and
+## macros do not hold together).
 
 import ./base_rows
 import ./when_expr
@@ -30,6 +42,26 @@ const
   InputWhen = "textInputFocus && !editorTextFocus"
   Debug = "productMode == debug"
   G = GlobalTable
+
+  EmacsUpcaseWordMacro = "base:emacs-upcase-word"
+    ## `M-u`, GNU's `upcase-word`.
+  EmacsDowncaseWordMacro = "base:emacs-downcase-word"
+    ## `M-l`, GNU's `downcase-word`.
+
+  EmacsMacros*: seq[BaseMacro] = @[
+    ## The bodies of the macro rows below. The vocabulary has no word-case
+    ## operation, so the word at the caret is selected (`select-inner-word`),
+    ## its case changed (`upper-case` / `lower-case`, which leave the changed
+    ## text selected), and the selection collapsed to its head, the word's
+    ## end (`simplify-selection`) — where `upcase-word` leaves the point, with
+    ## nothing selected for the next typed key to replace. Unlike GNU's
+    ## command, the whole word changes when the caret is inside it, not only
+    ## the part after the caret.
+    BaseMacro(id: EmacsUpcaseWordMacro,
+              steps: @["select-inner-word", "upper-case", "simplify-selection"]),
+    BaseMacro(id: EmacsDowncaseWordMacro,
+              steps: @["select-inner-word", "lower-case", "simplify-selection"]),
+  ]
 
   EmacsRows*: seq[BaseRow] = @[
     # --- §3.1 Motion, with the mark inactive and active --------------------
@@ -45,6 +77,11 @@ const
     BaseRow(chords: "Ctrl+A", operation: "editor.extend-line-start", whenText: Active),
     BaseRow(chords: "Ctrl+E", operation: "editor.move-line-end", whenText: Inactive),
     BaseRow(chords: "Ctrl+E", operation: "editor.extend-line-end", whenText: Active),
+    # `M-m`, `back-to-indentation`: the first non-blank of the line. The
+    # vocabulary's motion is smart Home's, so a second `M-m` from there goes
+    # to column 0, where GNU's stays.
+    BaseRow(chords: "Alt+M", operation: "editor.move-line-start-smart", whenText: Inactive),
+    BaseRow(chords: "Alt+M", operation: "editor.extend-line-start-smart", whenText: Active),
     BaseRow(chords: "Alt+F", operation: "editor.move-group-forward", whenText: Inactive),
     BaseRow(chords: "Alt+F", operation: "editor.extend-group-forward", whenText: Active),
     BaseRow(chords: "Alt+B", operation: "editor.move-group-backward", whenText: Inactive),
@@ -88,6 +125,20 @@ const
     BaseRow(chords: "Shift+Up", operation: "editor.extend-line-up", whenText: "editorTextFocus"),
     BaseRow(chords: "Shift+Home", operation: "editor.extend-line-start", whenText: "editorTextFocus"),
     BaseRow(chords: "Shift+End", operation: "editor.extend-line-end", whenText: "editorTextFocus"),
+    BaseRow(chords: "Shift+PageDown", operation: "editor.extend-page-down",
+            whenText: "editorTextFocus"),
+    BaseRow(chords: "Shift+PageUp", operation: "editor.extend-page-up",
+            whenText: "editorTextFocus"),
+    BaseRow(chords: "Ctrl+Shift+Home", operation: "editor.extend-doc-start",
+            whenText: "editorTextFocus"),
+    BaseRow(chords: "Ctrl+Shift+End", operation: "editor.extend-doc-end",
+            whenText: "editorTextFocus"),
+    # `right-word` / `left-word`: `forward-word` / `backward-word` in
+    # left-to-right text, so `M-f` / `M-b`'s operations.
+    BaseRow(chords: "Ctrl+Shift+Right", operation: "editor.extend-group-forward",
+            whenText: "editorTextFocus"),
+    BaseRow(chords: "Ctrl+Shift+Left", operation: "editor.extend-group-backward",
+            whenText: "editorTextFocus"),
 
     # --- §3.3 The mark and the kill ring -----------------------------------
     BaseRow(chords: "Ctrl+Space", operation: "editor.set-mark", whenText: "editorTextFocus"),
@@ -114,6 +165,23 @@ const
     BaseRow(chords: "Alt+;", operation: "editor.toggle-comment", whenText: Writable),
     BaseRow(chords: "Ctrl+X Ctrl+U", operation: "editor.upper-case", whenText: Writable),
     BaseRow(chords: "Ctrl+X Ctrl+L", operation: "editor.lower-case", whenText: Writable),
+    # `upcase-word` / `downcase-word`: macro rows (`EmacsMacros`).
+    BaseRow(chords: "Alt+U", operation: "editor.replay-macro(" & EmacsUpcaseWordMacro & ")",
+            whenText: Writable),
+    BaseRow(chords: "Alt+L", operation: "editor.replay-macro(" & EmacsDowncaseWordMacro & ")",
+            whenText: Writable),
+    # `transpose-lines`: the caret's line and the one above trade places, as
+    # `swap-line-up` moves them; the caret stays on the moved line, where GNU
+    # puts the point on the line after the pair.
+    BaseRow(chords: "Ctrl+X Ctrl+T", operation: "editor.swap-line-up", whenText: Writable),
+    # `delete-indentation`: GNU joins the caret's line to the PREVIOUS one;
+    # `join-lines` joins the next line to the caret's.
+    BaseRow(chords: "Alt+^", operation: "editor.join-lines", whenText: Writable),
+    # `comment-line`.
+    BaseRow(chords: "Ctrl+X Ctrl+;", operation: "editor.toggle-comment", whenText: Writable),
+    # `kill-whole-line`, without the kill ring (as `M-d`'s word, above).
+    BaseRow(chords: "Ctrl+Shift+Backspace", operation: "editor.delete-line",
+            whenText: Writable),
     BaseRow(chords: "Ctrl+/", operation: "editor.undo", whenText: Writable),
     BaseRow(chords: "Ctrl+X U", operation: "editor.undo", whenText: Writable),
     BaseRow(chords: "Ctrl+Shift+/", operation: "editor.redo", whenText: Writable),

@@ -90,7 +90,13 @@ const
     ## `E`, the Nim trace operations; +1 for §3.3's `Insert`,
     ## `input.toggle-overwrite` in the editor; +2 for §3.7's `Ctrl+K G C` / `Ctrl+K G D`,
     ## the generated C and the disassembly).
-  ExpectedEmacsTuples = 203
+  ExpectedEmacsTuples = 217
+    ## +14 on 2026-12-10: shift-selection on the rest of GNU Emacs's
+    ## shift-selectable motions — `Shift+PageDown` / `Shift+PageUp`,
+    ## `Ctrl+Shift+Home` / `Ctrl+Shift+End`, `Ctrl+Shift+Right` /
+    ## `Ctrl+Shift+Left` — `Alt+M` (two tuples, the mark inactive and active),
+    ## `Alt+U` / `Alt+L` (macro rows), `Ctrl+X Ctrl+T`, `Alt+^`,
+    ## `Ctrl+X Ctrl+;` and `Ctrl+Shift+Backspace`.
     ## +1 on 2026-12-07: the arrange mode's `Ctrl+X W A` (Layout-Gestures §5.4);
     ## +9: §5.4's `C-x 2` / `3`, `C-x +`, `C-x ^` / `}` / `{`, `C-x w ^ f`,
     ## `C-x w 2` / `3`.
