@@ -43,8 +43,9 @@
 ##
 ## ## No mocks
 ##
-## The runtime the binary runs, over a document in memory; the framer and the
-## key decoder the binary links. Nothing is substituted.
+## The runtime the binary runs, over a document in memory (in Debug mode read
+## through the host's reader, which answers with the same document); the
+## framer and the key decoder the binary links. Nothing is substituted.
 
 import std/[strutils, unittest]
 import ../../../common/assertion_tally
@@ -63,7 +64,7 @@ import ../../../common/key_names
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.
-const ExpectedAssertions = 137
+const ExpectedAssertions = 146
 
 var countedAssertions = 0
 
@@ -540,6 +541,37 @@ suite "Ctrl+Up / Ctrl+Down and Alt+PageUp / Alt+PageDown scroll the view; the ca
     s = rt.requestOf("Alt+PageUp")
     ck rt.windowTopAfter(s) == LineCount - 2 * rows + 1
     ck rt.app.source.executionLine == 1
+
+  test "Debug mode, the document made writable: its own view scrolls":
+    # `editor.toggle-read-only` (`Ctrl+E`) hands the pane to the document's
+    # edit view, so the keys move that view, as in Edit mode, and ask the
+    # read-only window for nothing. The recording's file is the same document
+    # in memory, read through the host's reader.
+    let rt = debugRuntime()
+    rt.editServices.readSource = proc(path: string): EditReadResult =
+      EditReadResult(ok: true, text: document())
+    discard rt.shellScreenOf()
+    let rows = rt.sourcePaneRows()
+    discard rt.runNamedOperation("editor.toggle-read-only", "", clock)
+    discard rt.shellScreenOf()
+    let at = rt.app.editSession.indexOfPath("long.txt")
+    ck at >= 0
+    let doc = rt.app.editSession.buffers[max(0, at)]
+    ck not doc.doc.isReadOnly
+    let caret0 = (doc.caretLine, doc.caretColumn)
+    let top0 = doc.viewportTop
+    var s = rt.requestOf("Ctrl+Down")
+    ck s.kind == sskNone
+    ck doc.viewportTop == top0 + 1
+    s = rt.requestOf("Alt+PageDown")
+    checkpoint("after Alt+PageDown: top " & $doc.viewportTop & "; " &
+               rt.app.notification)
+    ck s.kind == sskNone
+    ck not rt.notAvailable
+    ck doc.viewportTop == top0 + 1 + rows
+    s = rt.requestOf("Ctrl+Up")
+    ck doc.viewportTop == top0 + rows
+    ck (doc.caretLine, doc.caretColumn) == caret0
 
 suite "Ctrl+Left and Ctrl+Right move by words, as the desktop editor does":
 
