@@ -45,6 +45,7 @@ import std/[jsffi, tables, strutils, math]
 
 import ../viewmodel/editing_core
 import ../viewmodel/editor/[selection, document_version, change_set]
+from ../viewmodel/editor/operations import prepareStepBytes
 import ../viewmodel/input/editor_pointer
 import ../viewmodel/keymap/[editing_keymap, context_keys, base_keymaps]
 import ../view_vocabulary/editor_dom_frame
@@ -118,6 +119,9 @@ proc contains(a, b: JsObject): bool {.importjs: "((a, b) => !!a && !!b && a.cont
 proc queueRender(f: proc()) {.importjs: "queueMicrotask(#)".}
 proc rafLater(f: proc()) {.importjs: "((f) => (typeof requestAnimationFrame === 'function') ? requestAnimationFrame(f) : setTimeout(f, 16))(#)".}
 proc setTimeoutJs(f: proc(); ms: int): int {.importjs: "setTimeout(#, #)".}
+proc idleSlice(f: proc(remainingMs: float)) {.importjs:
+  "((f) => (typeof requestIdleCallback === 'function') ? requestIdleCallback((d) => f(d.timeRemaining())) : setTimeout(() => f(5), 0))(#)".}
+proc perfNowMs(): float {.importjs: "performance.now()".}
 proc caretRangeAt(x, y: float): JsObject {.importjs: """
   (function(x, y){
     if (document.caretRangeFromPoint) return document.caretRangeFromPoint(x, y);
@@ -284,6 +288,15 @@ type
       ## reached; `tokenizeInBackground` catches up and redraws.
     tokenTimerQueued: bool
     linesRetokenized*: int
+    prepareQueued: bool
+    preparedDerivations*: int
+      ## Times the editing core finished deriving the document ahead of its
+      ## first key (`schedulePrepare`), for a suite to count.
+    prepareSlices*: int
+      ## Idle slices that prepared the document, and the most core steps and
+      ## the most bytes one step read: the work a slice holds the page for.
+    prepareSliceMaxSteps*: int
+    prepareStepMaxBytes*: int
     farLinesTokenized*: int
     taDrawn: tuple[value, label, top, left: string; selFrom, selTo, lineHeight: int;
                    readOnly: bool]
@@ -3099,6 +3112,50 @@ proc installSharedEditorStyles() =
   el.textContent = cstring(css)
   {.emit: ["(document.head || document.documentElement).appendChild(", el, ");"].}
 
+const
+  PrepareStepBytes = 16 * 1024
+    ## What one core step of the prepare reads (`prepareDerivationStep`).
+  PrepareSliceMs = 5.0
+    ## The most an idle slice of the prepare holds the page for: a key
+    ## pressed during it waits at most this long.
+  PrepareSliceSteps = 32
+    ## And the most steps it runs (512 KB), whatever the clock says.
+
+proc prepareSlice(ed: SharedEditor; remainingMs: float) =
+  ed.prepareQueued = false
+  if ed.disposed: return
+  let deadline = perfNowMs() + min(PrepareSliceMs, max(0.0, remainingMs))
+  inc ed.prepareSlices
+  var steps = 0
+  var done = false
+  while true:
+    done = ed.doc.prepareDerivationStep(PrepareStepBytes)
+    inc steps
+    ed.prepareStepMaxBytes = max(ed.prepareStepMaxBytes, prepareStepBytes)
+    if done or steps >= PrepareSliceSteps or perfNowMs() >= deadline: break
+  ed.prepareSliceMaxSteps = max(ed.prepareSliceMaxSteps, steps)
+  if done:
+    inc ed.preparedDerivations
+  else:
+    ed.prepareQueued = true
+    idleSlice(proc(remainingMs: float) = ed.prepareSlice(remainingMs))
+
+proc schedulePrepare(ed: SharedEditor) =
+  ## Derive the document for its first key — its line index and its view's
+  ## wrap cache, seconds at 100,000 lines if done at once — after the file
+  ## is drawn, in idle slices of at most `PrepareSliceMs`, so that key costs
+  ## its edit. Opening a file has a budget of 1 s, which ends when the
+  ## file is shown and takes a key; this comes after it, starts only once
+  ## the first frame is painted (a frame, then a task), and never takes the
+  ## page for longer than a slice. A key typed before it finishes is
+  ## correct: the core goes on from where the slices stopped.
+  if ed.prepareQueued or ed.disposed: return
+  ed.prepareQueued = true
+  rafLater(proc() =
+    discard setTimeoutJs(proc() =
+      if ed.disposed: return
+      idleSlice(proc(remainingMs: float) = ed.prepareSlice(remainingMs)), 0))
+
 proc newSharedEditor*(host: JsObject; text, path, language: string;
                       readOnly: bool; fontSize: int; fontFamily: string;
                       darkTheme: bool; options: JsObject;
@@ -3444,6 +3501,7 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   if ed.width == 0:
     discard setTimeoutJs(proc() = ed.measureHost(), 0)
   ed.render()
+  ed.schedulePrepare()
   ed
 
 proc observeSize*(ed: SharedEditor) =
@@ -3702,6 +3760,9 @@ proc replaceAll*(ed: SharedEditor; text: string) =
   if ro: ed.doc.setReadOnly(true)
   ed.afterDocumentChange(beforeV, beforeText)
   ed.requestRender()
+  # A new text is a new document to prepare (the desktop loads a file into
+  # an open editor this way).
+  ed.schedulePrepare()
 
 proc executeEdits*(ed: SharedEditor; edits: JsObject; force = false): bool =
   ## Monaco's `executeEdits`: each edit's range replaced by its text, as one

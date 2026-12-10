@@ -5466,6 +5466,21 @@ test-calltrace-row-box-in-browser *args:
   exec > >(tee test-logs/test-calltrace-row-box-in-browser.log) 2>&1
   bash ci/test/calltrace-row-box-in-browser.sh {{args}}
 
+# The desktop's shared editor opens 100,000 lines within 1 s, timed in a real
+# page in Chromium. This is the perf lane for that budget. A page has no CPU
+# clock, so the check is wall-clock, and the lane waits for a quiet CPU: it
+# measures only while the 1-minute load average is at or below the core
+# count. It reports NOT MEASURED, which fails, only at its deadline
+# (CT_OPEN_PERF_DEADLINE_S, default 3600 s). The gating Chromium suite
+# asserts the same open's work, counted. Needs nim, node and Chromium from the
+# dev shell; it EXITS 2 rather than passing when one is absent.
+test-shared-editor-open-perf:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-shared-editor-open-perf.log) 2>&1
+  bash ci/test/shared-editor-open-perf.sh
+
 test-noir-replay-in-browser:
   #!/usr/bin/env bash
   set -euo pipefail

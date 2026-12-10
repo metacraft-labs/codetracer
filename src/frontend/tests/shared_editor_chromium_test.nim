@@ -44,7 +44,7 @@ from ../../common/key_names import kpNative
 import ../tui/app/syntax/token_class
 import ../tui/app/theme/editor_theme
 import ../styles/generated/design_tokens
-from ../viewmodel/editor/wrap import linesRewrapped
+from ../viewmodel/editor/wrap import linesRewrapped, linesMeasured
 from ../viewmodel/editor/operations import derivationSpanBytes
 
 proc ctPress(selector, key: cstring): Future[void] {.importjs:
@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 329
+  ExpectedChecks = 342
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -1844,6 +1844,84 @@ proc caseFarViewFrameDoesNotTokenizeAhead() {.async.} =
     $ed.tokenizerFrontier & " lines)"
   endCase("a frame of a far view leaves tokenizing ahead to the background")
 
+proc caseOpenPreparesInIdleSlices() {.async.} =
+  beginCase()
+  # Opening a file has a budget of 1 s, from the request
+  # to open it until it is shown and takes a key. The whole-document
+  # derivation the first key used to pay (seconds at 100,000 lines) runs
+  # after that, in idle slices that each hold the page for one deadline, so
+  # the first key costs its edit and nothing freezes on the way.
+  var src: seq[string]
+  for i in 0 ..< 100_000: src.add "  let total" & $i & " = compute(x, " & $(i mod 97) & ") # sum"
+  let text = src.join("\n") & "\n"
+  let steps0 = prepareSteps
+  let measured0 = linesMeasured
+  let t0 = perfNow()
+  let ed = fresh(text)
+  let opened = perfNow() - t0
+  # What the open did, counted rather than timed, so a loaded host cannot
+  # blur it: no prepare step ran inside it, and it measured and drew the
+  # lines of the viewport, not the file's.
+  let stepsInOpen = prepareSteps - steps0
+  let measuredInOpen = linesMeasured - measured0
+  let drawnInOpen = int(num(qsa(ed.root, ".view-line").length))
+  echo "    open: 100,000 lines shown in ", opened, " ms; ", stepsInOpen,
+    " prepare steps, ", measuredInOpen, " lines measured, ", drawnInOpen, " drawn"
+  # The open's 1 s is wall-clock and a loaded host inflates it, so it is
+  # checked by the perf lane that waits for a quiet CPU
+  # (ci/test/shared-editor-open-perf.sh); this gating suite checks the
+  # open's work, which load cannot change.
+  ck stepsInOpen == 0, "the open ran " & $stepsInOpen & " prepare steps"
+  ck ed.prepareSlices == 0, "the prepare started before the first frame"
+  ck measuredInOpen <= 512, "the open measured " & $measuredInOpen & " lines"
+  ck drawnInOpen > 0 and drawnInOpen < 60, "the open drew " & $drawnInOpen & " lines"
+  var waits = 0
+  while ed.preparedDerivations == 0 and waits < 2000:
+    await settle()
+    inc waits
+  echo "    prepare: ", ed.prepareSlices, " slices, at most ",
+    ed.prepareSliceMaxSteps, " steps and ", ed.prepareStepMaxBytes,
+    " bytes a step"
+  ck ed.preparedDerivations == 1, "the document was prepared in idle time"
+  # Sliced: no step read more than its budget (and the line it ends in), no
+  # slice ran more than its steps, and the ~4 MB took many slices, not one.
+  ck ed.prepareStepMaxBytes > 0 and ed.prepareStepMaxBytes <= 16 * 1024 + 256,
+    "a prepare step read " & $ed.prepareStepMaxBytes & " bytes"
+  ck ed.prepareSliceMaxSteps <= 32,
+    "a prepare slice ran " & $ed.prepareSliceMaxSteps & " steps"
+  ck ed.prepareSlices >= 8, "the prepare ran in " & $ed.prepareSlices & " slices"
+  discard facadeOf(ed).setPosition(js{lineNumber: 50_000, column: 5})
+  # The counter holds the LAST derivation's span: cleared so it reads the
+  # key's alone.
+  derivationSpanBytes = 0
+  discard ed.applyKeyName("x")
+  ck derivationSpanBytes <= 64, "the first key after open derived " &
+    $derivationSpanBytes & " bytes"
+  # A key typed while the prepare is part-way lands, and the prepare still
+  # finishes: the key after it costs its edit.
+  let ed2 = fresh(text)
+  waits = 0
+  while ed2.prepareSlices == 0 and waits < 200:
+    await settle()
+    inc waits
+  ck ed2.prepareSlices > 0 and ed2.preparedDerivations == 0,
+    "the second editor was caught part-way through its prepare"
+  discard facadeOf(ed2).setPosition(js{lineNumber: 2, column: 3})
+  discard ed2.applyKeyName("y")
+  ck ed2.text.contains("  ylet total1 ") or ed2.text.contains("  lyet total1 "),
+    "a key during the prepare landed"
+  waits = 0
+  while ed2.preparedDerivations == 0 and waits < 2000:
+    await settle()
+    inc waits
+  ck ed2.preparedDerivations == 1, "the prepare finished after a key"
+  discard facadeOf(ed2).setPosition(js{lineNumber: 60_000, column: 5})
+  derivationSpanBytes = 0
+  discard ed2.applyKeyName("z")
+  ck derivationSpanBytes <= 64, "a key after the interrupted prepare derived " &
+    $derivationSpanBytes & " bytes"
+  endCase("a file opens within its budget and is prepared in idle slices")
+
 proc caseHugeFile() {.async.} =
   beginCase()
   # 200,000 lines (PLAT-24's corpus size): the editor opens it, draws only
@@ -1919,6 +1997,10 @@ proc caseHugeFile() {.async.} =
   await settle()
   # The structure of one keystroke at the top of the document.
   let cached = ed.tokenizedLines
+  # The counter holds the LAST derivation's span, and the editor's idle
+  # prepare derives the document whole while the tokenizer is waited for:
+  # cleared so it reads the Enter's alone.
+  derivationSpanBytes = 0
   discard enterAt(ed, 1)
   ck cached >= 3_000, "the tokenizer reached line 3,000"
   echo "    huge file: Enter re-tokenized " & $ed.linesRetokenized &
@@ -2357,6 +2439,7 @@ proc main() {.async.} =
   await guarded(caseTextareaWritesOnlyChanges, "caseTextareaWritesOnlyChanges")
   await guarded(caseFarLinesTokenizeOnce, "caseFarLinesTokenizeOnce")
   await guarded(caseFarViewFrameDoesNotTokenizeAhead, "caseFarViewFrameDoesNotTokenizeAhead")
+  await guarded(caseOpenPreparesInIdleSlices, "caseOpenPreparesInIdleSlices")
   await guarded(caseHugeFile, "caseHugeFile")
   await guarded(caseSoftWrap, "caseSoftWrap")
   await guarded(caseFlowWidgetsClipBeforeScrollbar, "caseFlowWidgetsClipBeforeScrollbar")
