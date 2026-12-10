@@ -127,7 +127,7 @@ BUILD_SIBLINGS="${SUITE_ROOT}/scripts/build-siblings.sh"
 # Every contract this suite claims to check. A suite that silently runs fewer
 # assertions than it advertises is a suite that stops protecting anything, so
 # the count is asserted at the end and has to be changed deliberately.
-EXPECTED_ASSERTIONS=238
+EXPECTED_ASSERTIONS=239
 
 ASSERTIONS=0
 FAILURES=0
@@ -2567,6 +2567,81 @@ if ! repro_slot 1.96 >/dev/null && grep -q 'belongs to a different checkout' "${
 	ok "a slot carrying another checkout's marker is refused, not retired"
 else
 	bad "a slot carrying another checkout's marker is refused, not retired" "$(cat "${TEST_ROOT}/slot-err")"
+fi
+
+# A SLOT A BUILD IS STILL WRITING INTO IS NOT RETIRED. Cargo keeps
+# `<target>/<profile>/.cargo-lock` locked (flock(2)) for the whole of a
+# compile, so a held one is a build running with the compiler the slot's
+# marker names. The slot step of a second build, for another compiler, used to
+# rename the slot from under it all the same, and the first build's later
+# steps then read what the second compiler left at their paths. It refuses now,
+# naming the held lock, and the slot keeps its marker.
+#
+# Two target directories carry a lock and only the later one in glob order is
+# held, so a refusal that names the first lock it finds rather than the held
+# one is caught. The control asks again once the lock is released: the slot is
+# retired then, so the refusal was the lock's doing and nothing else's.
+#
+# This shell holds the lock on a descriptor of its own, closed for the slot
+# step, which therefore meets it as it would meet another build's. No holder
+# in the background: nothing to wait for before asking, and nothing left
+# holding the lock after a `kill` (the command flock(1) runs inherits the
+# locked descriptor).
+CK_LK="${TEST_ROOT}/cargo-checkouts/locked"
+mkdir -p "${CK_LK}/src"
+LK_SLOT="${CK_LK}/build/repro-cargo-targets/active"
+LK_FREE="${LK_SLOT}/backend_manager_target/debug/.cargo-lock"
+LK_HELD="${LK_SLOT}/db_backend_target/debug/.cargo-lock"
+LK_DESC="a slot whose Cargo lock another build holds is refused, naming that lock, and retired once it is released"
+lock_slot() { # <rustc release>; the step's stdout and stderr land in lock-out and lock-err
+	RUSTC="${STUB_RUSTC_DIR}/$1/rustc" bash "${CARGO_LIB}" "${CK_LK}" \
+		>"${TEST_ROOT}/lock-out" 2>"${TEST_ROOT}/lock-err"
+}
+lock_marker_release() { sed -n 's/^release: //p' "${LK_SLOT}/${MARKER}" 2>/dev/null; }
+if ! command -v flock >/dev/null 2>&1; then
+	bad "${LK_DESC}" \
+		"flock (util-linux) is not on PATH, so this suite cannot hold a Cargo lock and the slot step cannot ask about one." \
+		"Run the suite where util-linux is installed."
+else
+	lock_slot 1.89
+	LK_BOUND="$(cat "${TEST_ROOT}/lock-out")"
+	mkdir -p "${LK_FREE%/*}" "${LK_HELD%/*}"
+	: >"${LK_FREE}"
+	: >"${LK_HELD}"
+	LK_FD='' LK_TAKEN=no
+	LK_HELD_STATUS='' LK_HELD_OUT='' LK_HELD_ERR='' LK_HELD_RELEASE='' LK_HELD_RETIRED=''
+	if exec {LK_FD}<"${LK_HELD}" && flock -n "${LK_FD}"; then
+		LK_TAKEN=yes
+		lock_slot 1.96 {LK_FD}<&-
+		LK_HELD_STATUS=$?
+		LK_HELD_OUT="$(cat "${TEST_ROOT}/lock-out")"
+		LK_HELD_ERR="$(cat "${TEST_ROOT}/lock-err")"
+		LK_HELD_RELEASE="$(lock_marker_release)"
+		LK_HELD_RETIRED="$(find "${LK_SLOT%/*}" -mindepth 1 -maxdepth 1 -name 'rustc-*')"
+		flock -u "${LK_FD}"
+	fi
+	[[ -z ${LK_FD} ]] || exec {LK_FD}<&-
+	lock_slot 1.96
+	LK_FREE_STATUS=$?
+	LK_FREE_OUT="$(cat "${TEST_ROOT}/lock-out")"
+	LK_FREE_ERR="$(cat "${TEST_ROOT}/lock-err")"
+	LK_FREE_RELEASE="$(lock_marker_release)"
+	LK_REFUSED=no LK_RETIRED=no
+	[[ ${LK_TAKEN} == yes && ${LK_HELD_STATUS} == 1 && -z ${LK_HELD_OUT} &&
+		${LK_HELD_ERR} == *"${LK_HELD}"* && ${LK_HELD_ERR} != *"${LK_FREE}"* &&
+		${LK_HELD_RELEASE} == 1.89.0 && -z ${LK_HELD_RETIRED} ]] && LK_REFUSED=yes
+	[[ ${LK_FREE_STATUS} == 0 && ${LK_FREE_OUT} == "${LK_SLOT}" && ${LK_FREE_RELEASE} == 1.96.0 &&
+		${LK_FREE_ERR} == *"retired the repro Cargo slot of another compiler"* ]] && LK_RETIRED=yes
+	if [[ ${LK_BOUND} == "${LK_SLOT}" && ${LK_REFUSED} == yes && ${LK_RETIRED} == yes ]]; then
+		ok "${LK_DESC}"
+	else
+		bad "${LK_DESC}" \
+			"bound for 1.89: ${LK_BOUND} (expected ${LK_SLOT})" \
+			"held: refused=${LK_REFUSED} (lock taken: ${LK_TAKEN}; status ${LK_HELD_STATUS}, expected 1; marker release ${LK_HELD_RELEASE:-none}, expected 1.89.0; retired: ${LK_HELD_RETIRED:-nothing})" \
+			"held stdout: ${LK_HELD_OUT}" "held stderr: ${LK_HELD_ERR}" \
+			"released: retired=${LK_RETIRED} (status ${LK_FREE_STATUS}, expected 0; marker release ${LK_FREE_RELEASE:-none}, expected 1.96.0)" \
+			"released stdout: ${LK_FREE_OUT}" "released stderr: ${LK_FREE_ERR}"
+	fi
 fi
 
 # AND THE SITES. The graph names the slot, not a host-global root, and

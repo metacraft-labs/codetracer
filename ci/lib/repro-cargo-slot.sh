@@ -26,7 +26,8 @@
 #   * `active` carries an owner marker (the checkout and the compiler's
 #     identity) and passes the refusals below;
 #   * when its marker names a DIFFERENT compiler, it is retired by rename to
-#     `rustc-<release>-<digest of that compiler>` beside it, and a retired
+#     `rustc-<release>-<digest of that compiler>` beside it, unless a Cargo
+#     build is still writing into it (see WHAT IS REFUSED), and a retired
 #     directory for the current compiler (if one passes the refusals) is
 #     renamed back into `active`; otherwise a fresh `active` is created.
 #     Renames keep every absolute path a target directory records valid,
@@ -65,7 +66,14 @@
 #     different checkout;
 #   * any entry in the slot other than the marker and the three target
 #     directories (cargo's transient `<target><random>` included), and any of
-#     those that is a link.
+#     those that is a link;
+#   * retiring `active` while a Cargo lock inside it is held, where `flock`
+#     exists to ask (util-linux; macOS has none and skips this check). A held
+#     lock is a Cargo build writing into the slot right now: renaming the
+#     slot would move its target directory from under it, and its later
+#     steps would read what the next compiler leaves at the old path. A
+#     second build that needs another compiler therefore stops instead, and
+#     the refusal names the held lock file.
 #
 # REAPING. A slot per compiler would otherwise grow by one cold target (~12 GB
 # for db-backend) per toolchain change, forever. After the slot has passed every
@@ -78,7 +86,8 @@
 #   * passes the same entry checks as the slot;
 #   * has an older marker than the slot's (`-ot`);
 #   * has no target directory whose Cargo lock is held, where `flock` exists
-#     to ask (util-linux; macOS has none and skips this check).
+#     to ask (util-linux; macOS has none and skips this check): the same
+#     check that guards retiring the slot.
 #
 # Anything that fails a check is LEFT, with a note on stderr, and the build
 # goes on. The marker is removed last, so an interrupted removal leaves a
@@ -182,14 +191,28 @@ ct_cargo_name_for_identity() {
 	printf 'rustc-%s-%s' "${release}" "${digest}"
 }
 
-# Is any Cargo lock in this base held right now? Only asked where `flock`
-# exists; elsewhere the answer is "not known to be held".
+# Is any Cargo lock in this base held right now? When one is, prints the path
+# of the first held lock file and returns 0, so a refusal or a note can name
+# it; otherwise prints nothing and returns 1. Callers capture the answer
+# (`held="$(ct_cargo_in_use ...)"`): this script's stdout is the slot path
+# and nothing else, and build_for_extension.sh reads its first line as such.
+#
+# Cargo takes `<target>/<profile>/.cargo-lock` with flock(2) and keeps it for
+# the whole of a compile (`Layout` in cargo's src/cargo/core/compiler/
+# layout.rs, the lock itself in src/cargo/util/flock.rs, both at
+# https://github.com/rust-lang/cargo), so a lock this probe cannot take
+# without waiting is a build that is writing into that target directory. The
+# probe opens the file anew, and flock(2) locks conflict between open file
+# descriptions (https://man7.org/linux/man-pages/man2/flock.2.html), so a
+# holder is seen whichever process it is. Only asked where `flock` exists;
+# elsewhere the answer is "not known to be held".
 ct_cargo_in_use() {
 	local base="$1" lock
 	command -v flock >/dev/null 2>&1 || return 1
 	for lock in "${base}"/*_target*/*/.cargo-lock; do
 		[ -f "${lock}" ] || continue
 		if ! flock -n "${lock}" true 2>/dev/null; then
+			printf '%s\n' "${lock}"
 			return 0
 		fi
 	done
@@ -200,7 +223,7 @@ ct_cargo_in_use() {
 # than `keep`. See REAPING above for the rules; every check is repeated per
 # candidate, immediately before its removal.
 ct_cargo_reap() {
-	local root="$1" keep="$2" checkout="$3" candidate name why first second entry
+	local root="$1" keep="$2" checkout="$3" candidate name why first second entry held
 	for candidate in "${root}"/*; do
 		[ -e "${candidate}" ] || [ -L "${candidate}" ] || continue
 		[ "${candidate}" = "${keep}" ] && continue
@@ -223,8 +246,8 @@ ct_cargo_reap() {
 		if [ ! "${candidate}/${CT_CARGO_MARKER_NAME}" -ot "${keep}/${CT_CARGO_MARKER_NAME}" ]; then
 			continue
 		fi
-		if ct_cargo_in_use "${candidate}"; then
-			ct_cargo_note "left ${candidate}: a Cargo build holds its lock."
+		if held="$(ct_cargo_in_use "${candidate}")"; then
+			ct_cargo_note "left ${candidate}: a Cargo build holds its lock ${held}."
 			continue
 		fi
 		ct_cargo_note "removing ${candidate} (an older compiler's base for this checkout)."
@@ -242,7 +265,7 @@ ct_cargo_reap() {
 }
 
 # The repro slot: `<checkout>/build/repro-cargo-targets/active`, bound to the
-# current compiler by renames (see THE REPRO FORM above).
+# current compiler by renames (see WHY A SLOT above).
 ct_cargo_repro_slot() {
 	local checkout="$1" name="$2" expected="$3"
 	local root="${checkout}/build/repro-cargo-targets"
@@ -262,7 +285,7 @@ ct_cargo_repro_slot() {
 		recorded="$(cat "${slot}/${CT_CARGO_MARKER_NAME}")"
 		if [ "${recorded}" != "${expected}" ]; then
 			# Ours, for another compiler: retire it under that compiler's name.
-			local rec_header rec_checkout rec_identity rec_name
+			local rec_header rec_checkout rec_identity rec_name held
 			rec_header="$(printf '%s\n' "${recorded}" | sed -n 1p)"
 			rec_checkout="$(printf '%s\n' "${recorded}" | sed -n 2p)"
 			if [ "${rec_header}" != "${CT_CARGO_MARKER_HEADER}" ] ||
@@ -276,6 +299,17 @@ ct_cargo_repro_slot() {
 				ct_cargo_refuse "${slot}'s marker names no compiler release."
 			if [ -e "${root}/${rec_name}" ] || [ -L "${root}/${rec_name}" ]; then
 				ct_cargo_refuse "cannot retire ${slot}: ${root}/${rec_name} already exists."
+			fi
+			# A build still writing into the slot (WHAT IS REFUSED). Asked last,
+			# right before the rename, so the answer is as fresh as it can be
+			# when the rename acts on it. It sees a build whose Cargo is
+			# running; one between its own slot step and its first Cargo
+			# command holds no lock yet, which only per-compiler target paths
+			# would cover, and the graph cannot name those (WHY A SLOT).
+			if held="$(ct_cargo_in_use "${slot}")"; then
+				ct_cargo_refuse "cannot retire ${slot}: a Cargo build holds its lock ${held}." \
+					"Another build is compiling into the slot, which is bound to a different compiler than this build's." \
+					"Let it finish, then run this build again."
 			fi
 			mv -- "${slot}" "${root}/${rec_name}" ||
 				ct_cargo_refuse "cannot retire ${slot} to ${root}/${rec_name}."
