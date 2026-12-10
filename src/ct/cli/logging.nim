@@ -1,7 +1,8 @@
+import ../utilities/ct_output
 import std/[ strformat ]
 
 template errorMessage*(message: string) =
-  echo message
+  outputLine message
 
 proc notSupportedCommand*(commandName: string) =
-  echo fmt"{commandName} not supported with this backend"
+  outputLine fmt"{commandName} not supported with this backend"

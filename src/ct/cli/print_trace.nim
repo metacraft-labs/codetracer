@@ -36,6 +36,7 @@
 ## printing.  Both paths render the same table through `printRequestRows`, so
 ## the two can never drift into showing different columns.
 
+import ../utilities/ct_output
 import
   std/[algorithm, os, json, strutils, strformat, options, tables]
 
@@ -182,12 +183,12 @@ proc containerRequestRows*(ctPath: string): Option[seq[RequestRow]] =
 
   let readerRes = initSpanStreamReader(data)
   if readerRes.isErr:
-    echo "Error: cannot read the span stream in " & ctPath & ": " & readerRes.error
+    outputLine "Error: cannot read the span stream in " & ctPath & ": " & readerRes.error
     return some(newSeq[RequestRow]())
   let reader = readerRes.get()
   let settledRes = reader.settledSpans()
   if settledRes.isErr:
-    echo "Error: cannot decode the span stream in " & ctPath & ": " & settledRes.error
+    outputLine "Error: cannot decode the span stream in " & ctPath & ": " & settledRes.error
     return some(newSeq[RequestRow]())
 
   var rows: seq[RequestRow] = @[]
@@ -263,10 +264,10 @@ proc printRequestRows(rows: seq[RequestRow], opts: PrintOptions) =
   ## Render request rows.  Shared by the span-stream and sidecar paths so the
   ## two can never present different columns for the same recording.
   if opts.format == "csv":
-    echo "method,url,status_code,duration_ms,status"
+    outputLine "method,url,status_code,duration_ms,status"
   elif opts.format != "json":
-    echo "   #  Method   URL                            Status  Duration    Status"
-    echo "-".repeat(75)
+    outputLine "   #  Method   URL                            Status  Duration    Status"
+    outputLine "-".repeat(75)
 
   var count = 0
   for row in rows:
@@ -283,15 +284,15 @@ proc printRequestRows(rows: seq[RequestRow], opts: PrintOptions) =
       break
 
     if opts.format == "json":
-      echo row.raw
+      outputLine row.raw
     elif opts.format == "csv":
-      echo fmt"{row.httpMethod},{row.url},{row.statusCode},{row.durationMs},{row.status}"
+      outputLine fmt"{row.httpMethod},{row.url},{row.statusCode},{row.durationMs},{row.status}"
     else:
-      echo fmt"{count:>4}  {row.httpMethod:<8} {row.url:<30} {row.statusCode:<7} {row.durationMs:>6}ms  {row.status:<6}"
+      outputLine fmt"{count:>4}  {row.httpMethod:<8} {row.url:<30} {row.statusCode:<7} {row.durationMs:>6}ms  {row.status:<6}"
 
   if opts.format != "json" and opts.format != "csv":
-    echo ""
-    echo fmt"Total: {count} requests"
+    outputLine ""
+    outputLine fmt"Total: {count} requests"
 
 proc printSpanManifest(path: string, opts: PrintOptions) =
   ## Print a recording's HTTP requests, preferring the container's span stream
@@ -300,18 +301,18 @@ proc printSpanManifest(path: string, opts: PrintOptions) =
   if container.len > 0:
     let streamRows = containerRequestRows(container)
     if streamRows.isSome:
-      echo fmt"Request spans: {container} (span stream)"
-      echo ""
+      outputLine fmt"Request spans: {container} (span stream)"
+      outputLine ""
       printRequestRows(streamRows.get(), opts)
       return
 
   let manifestPath = sidecarPath(path)
   if manifestPath.len == 0:
-    echo "No span manifest found in: " & path
+    outputLine "No span manifest found in: " & path
     return
 
-  echo fmt"Span manifest: {manifestPath}"
-  echo ""
+  outputLine fmt"Span manifest: {manifestPath}"
+  outputLine ""
   printRequestRows(sidecarRequestRows(manifestPath), opts)
 
 proc printMaterializedTraceStub(path: string, opts: PrintOptions) =
@@ -321,10 +322,10 @@ proc printMaterializedTraceStub(path: string, opts: PrintOptions) =
   ## artefacts produces a helpful migration message rather than silently
   ## walking nonexistent files.
   discard opts
-  echo fmt"Legacy materialized trace detected at: {path}"
-  echo "  Legacy sidecar bundles are no longer accepted; the trace must be"
-  echo "  regenerated as a CTFS `.ct` container (see"
-  echo "  codetracer-specs/Trace-Files/CTFS-Migration-Guide.md)."
+  outputLine fmt"Legacy materialized trace detected at: {path}"
+  outputLine "  Legacy sidecar bundles are no longer accepted; the trace must be"
+  outputLine "  regenerated as a CTFS `.ct` container (see"
+  outputLine "  codetracer-specs/Trace-Files/CTFS-Migration-Guide.md)."
 
 proc collectMarkerEvents(reader: var NewTraceReader): seq[JsonNode] =
   ## The correlation markers among the container's `--full` events, in
@@ -353,16 +354,16 @@ proc renderMarkerTable(program: string, markers: seq[JsonNode]) =
   ## always visible here — a missing marker, a key that does not match its
   ## counterpart, or a direction recorded the wrong way round.
   if program.len > 0:
-    echo fmt"program: {program}"
-  echo fmt"correlation markers: {markers.len}"
+    outputLine fmt"program: {program}"
+  outputLine fmt"correlation markers: {markers.len}"
   if markers.len == 0:
-    echo ""
-    echo "  (none — this recording declares no boundary crossings, so a"
-    echo "   cross-process origin chain cannot enter or leave it)"
+    outputLine ""
+    outputLine "  (none — this recording declares no boundary crossings, so a"
+    outputLine "   cross-process origin chain cannot enter or leave it)"
     return
-  echo ""
-  echo "  #  direction  boundary                  key                  step  shown"
-  echo "-".repeat(88)
+  outputLine ""
+  outputLine "  #  direction  boundary                  key                  step  shown"
+  outputLine "-".repeat(88)
   for i, m in markers:
     let payload = m{"correlation_marker"}
     let direction = payload{"direction"}.getStr("?")
@@ -374,7 +375,7 @@ proc renderMarkerTable(program: string, markers: seq[JsonNode]) =
         payload{"show_value"}.getStr()
       else:
         ""
-    echo align($(i + 1), 3) & "  " & alignLeft(direction, 9) & "  " &
+    outputLine align($(i + 1), 3) & "  " & alignLeft(direction, 9) & "  " &
       alignLeft(boundary, 24) & "  " & alignLeft(key, 19) & "  " &
       align($stepId, 4) & "  " & shown
 
@@ -392,15 +393,15 @@ proc printContainerRequestSection(path: string, opts: PrintOptions) =
   ## view displacing the other.
   let streamRows = containerRequestRows(path)
   if streamRows.isSome:
-    echo ""
+    outputLine ""
     printRequestRows(streamRows.get(), opts)
     return
 
   let manifestPath = sidecarPath(parentDir(path))
   if manifestPath.len > 0:
-    echo ""
-    echo fmt"Span manifest: {manifestPath}"
-    echo ""
+    outputLine ""
+    outputLine fmt"Span manifest: {manifestPath}"
+    outputLine ""
     printRequestRows(sidecarRequestRows(manifestPath), opts)
 
 proc printCtfsTrace(path: string, opts: PrintOptions) =
@@ -414,7 +415,7 @@ proc printCtfsTrace(path: string, opts: PrintOptions) =
   ## exactly when a mismatch goes unnoticed.
   let readerRes = openNewTrace(path)
   if readerRes.isErr:
-    echo fmt"Error: cannot read CTFS container {path}: {readerRes.error}"
+    outputLine fmt"Error: cannot read CTFS container {path}: {readerRes.error}"
     quit(1)
   var reader = readerRes.get()
   # Nothing below holds the whole decoded document. `ct print` must answer
@@ -436,7 +437,7 @@ proc printCtfsTrace(path: string, opts: PrintOptions) =
       var arr = newJArray()
       for m in markers:
         arr.add(m)
-      echo pretty(arr, indent = 2)
+      outputLine pretty(arr, indent = 2)
     else:
       # The program as the document spells it, so the table and
       # `--format json` cannot name it differently.
@@ -451,27 +452,27 @@ proc printCtfsTrace(path: string, opts: PrintOptions) =
     writeFullDocument(reader, FullOpts(), stdout)
     return
 
-  echo fmt"CTFS trace: {path}"
+  outputLine fmt"CTFS trace: {path}"
   let header = buildFullHeader(reader, FullOpts())
   let meta = header{"metadata"}
   if meta != nil:
-    echo "  Program:  " & meta{"program"}.getStr("-")
-    echo "  Workdir:  " & meta{"workdir"}.getStr("-")
-    echo "  Recorder: " & meta{"recorder"}.getStr("-")
+    outputLine "  Program:  " & meta{"program"}.getStr("-")
+    outputLine "  Workdir:  " & meta{"workdir"}.getStr("-")
+    outputLine "  Recorder: " & meta{"recorder"}.getStr("-")
   let counts = header{"counts"}
   if counts != nil:
     for k, v in counts.pairs:
-      echo fmt"  {k}: {v}"
-  echo fmt"  Correlation markers: {collectMarkerEvents(reader).len}"
+      outputLine fmt"  {k}: {v}"
+  outputLine fmt"  Correlation markers: {collectMarkerEvents(reader).len}"
   printContainerRequestSection(path, opts)
-  echo ""
-  echo "  Use --filter markers for the boundary-crossing detail,"
-  echo "      --format json for the complete decoded document."
+  outputLine ""
+  outputLine "  Use --filter markers for the boundary-crossing detail,"
+  outputLine "      --format json for the complete decoded document."
 
 proc refuseTestOracle(path: string) =
   ## `ct print` decodes recordings; a `trace.json` is the test-oracle output
   ## that is compared *against* `ct print`, so it is refused, not printed.
-  echo "Error: " & testOracleRefusal(path)
+  outputLine "Error: " & testOracleRefusal(path)
   quit(1)
 
 proc printMcrTrace(inputPath: string, opts: PrintOptions) =
@@ -484,14 +485,14 @@ proc printMcrTrace(inputPath: string, opts: PrintOptions) =
   ## argument, which raises on a directory).
   let path = findContainer(inputPath)
   if path.len == 0:
-    echo "Error: no .ct container found at: " & inputPath
+    outputLine "Error: no .ct container found at: " & inputPath
     return
   printCtfsTrace(path, opts)
 
 proc printTraceDirectory(path: string, opts: PrintOptions) =
   ## Scan a directory for traces and print a summary.
-  echo fmt"Trace directory: {path}"
-  echo ""
+  outputLine fmt"Trace directory: {path}"
+  outputLine ""
 
   var traceCount = 0
   for kind, entry in walkDir(path):
@@ -500,18 +501,18 @@ proc printTraceDirectory(path: string, opts: PrintOptions) =
       if detected != ttUnknown and detected != ttTraceDirectory:
         inc traceCount
         let name = extractFilename(entry)
-        echo fmt"  [{traceCount}] {name} ({detected})"
+        outputLine fmt"  [{traceCount}] {name} ({detected})"
     elif kind == pcFile and entry.endsWith(".ct"):
       inc traceCount
       let name = extractFilename(entry)
-      echo fmt"  [{traceCount}] {name} (ttMcrTrace)"
+      outputLine fmt"  [{traceCount}] {name} (ttMcrTrace)"
 
   if traceCount == 0:
-    echo "  No traces found."
+    outputLine "  No traces found."
   else:
-    echo ""
-    echo fmt"Total: {traceCount} traces"
-    echo "Use 'ct print <trace-path>' to inspect a specific trace."
+    outputLine ""
+    outputLine fmt"Total: {traceCount} traces"
+    outputLine "Use 'ct print <trace-path>' to inspect a specific trace."
 
 type
   VerifyResult* = object
@@ -680,28 +681,28 @@ proc runVerify*(opts: PrintOptions): int =
           "Cannot detect trace type: " & opts.path])
 
   # Print concise summary -- one line per metric, PASS/FAIL at end
-  echo "Trace verification: " & opts.path
-  echo "  Type:           " & $verifyResult.traceType
-  echo "  Events:         " & $verifyResult.eventCount
+  outputLine "Trace verification: " & opts.path
+  outputLine "  Type:           " & $verifyResult.traceType
+  outputLine "  Events:         " & $verifyResult.eventCount
   if verifyResult.callCount > 0:
-    echo "  Function calls: " & $verifyResult.callCount
+    outputLine "  Function calls: " & $verifyResult.callCount
   if verifyResult.stepCount > 0:
-    echo "  Steps:          " & $verifyResult.stepCount
+    outputLine "  Steps:          " & $verifyResult.stepCount
   if verifyResult.httpRequestCount > 0:
-    echo "  HTTP requests:  " & $verifyResult.httpRequestCount
+    outputLine "  HTTP requests:  " & $verifyResult.httpRequestCount
   if verifyResult.sourceFileCount > 0:
-    echo "  Source files:   " & $verifyResult.sourceFileCount
+    outputLine "  Source files:   " & $verifyResult.sourceFileCount
 
   if verifyResult.errors.len > 0:
-    echo "  Errors:"
+    outputLine "  Errors:"
     for err in verifyResult.errors:
-      echo "    - " & err
+      outputLine "    - " & err
 
   if verifyResult.valid:
-    echo "  Status:         PASS"
+    outputLine "  Status:         PASS"
     return 0
   else:
-    echo "  Status:         FAIL"
+    outputLine "  Status:         FAIL"
     return 1
 
 proc runPrint*(opts: PrintOptions) =
@@ -724,11 +725,11 @@ proc runPrint*(opts: PrintOptions) =
   of ttTraceDirectory:
     printTraceDirectory(opts.path, opts)
   of ttUnknown:
-    echo "Error: Cannot detect trace type for: " & opts.path
-    echo ""
-    echo "Expected one of:"
-    echo "  - A .ct file (MCR trace)"
-    echo "  - A directory holding a .ct container"
-    echo "  - A .jsonl file (span manifest)"
-    echo "  - A directory containing traces"
+    outputLine "Error: Cannot detect trace type for: " & opts.path
+    outputLine ""
+    outputLine "Expected one of:"
+    outputLine "  - A .ct file (MCR trace)"
+    outputLine "  - A directory holding a .ct container"
+    outputLine "  - A .jsonl file (span manifest)"
+    outputLine "  - A directory containing traces"
     quit(1)

@@ -17,6 +17,7 @@
 ## dataset and what an upload calls one cannot diverge.  This module's whole job
 ## is the part that genuinely needs a filesystem: finding out what is here.
 
+import ../utilities/ct_output
 import std/[algorithm, json, os]
 
 import
@@ -146,13 +147,13 @@ proc listLocalArtifacts(format: ListFormat) =
   case format:
   of FormatText:
     if rows.len == 0:
-      echo "No recordings or review datasets yet."
-      echo "Record one with `ct record <PROGRAM>`, or open a shared link " &
+      outputLine "No recordings or review datasets yet."
+      outputLine "Record one with `ct record <PROGRAM>`, or open a shared link " &
         "with `ct download <LINK>`."
       return
-    echo renderListing(rows)
+    outputLine renderListing(rows)
   of FormatJson:
-    echo listingJson(rows)
+    outputLine listingJson(rows)
 
 
 proc listCommand*(rawTarget: string, rawFormat: string) =
@@ -163,5 +164,5 @@ proc listCommand*(rawTarget: string, rawFormat: string) =
   of ListTarget.Local:
     listLocalArtifacts(format)
   of ListTarget.Remote:
-    echo "error: unsupported currently!"
+    outputLine "error: unsupported currently!"
     # listRemoteArtifacts(format)
