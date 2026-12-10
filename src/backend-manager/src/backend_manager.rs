@@ -8728,4 +8728,455 @@ mod dispatch_step_tests {
         assert!(drain(&mut rx[0]).is_empty());
         assert_eq!(drain(&mut rx[1]).len(), 1);
     }
+
+    // -----------------------------------------------------------------------
+    // The daemon's own commands, its routing and its session bookkeeping,
+    // driven the same way: one client message at a time, no real backend.
+    // -----------------------------------------------------------------------
+
+    /// A replay command that does not exist: a start of it fails, and says so.
+    #[cfg(unix)]
+    const MISSING_REPLAY: &str = "/nonexistent/ct-dispatch-step-test/replay-server";
+
+    /// Registers `key` as a loaded session served by backend `backend_id`.
+    fn register(manager: &mut BackendManager, key: SessionKey, backend_id: usize) {
+        manager
+            .daemon_state
+            .as_mut()
+            .unwrap()
+            .session_manager
+            .add_session(key, backend_id)
+            .unwrap();
+    }
+
+    /// A stand-in replay backend in slot `id`: a process for the slot to own
+    /// (requests go only to a slot that has one) and the channel the daemon
+    /// forwards the replay's requests on, whose receiving end is returned.
+    /// The process is `sh` waiting on its piped stdin; the manager kills it
+    /// when it stops the replay, or when it is dropped (`kill_on_drop`).
+    #[cfg(unix)]
+    fn install_fake_replay(manager: &mut BackendManager, id: usize) -> UnboundedReceiver<Value> {
+        while manager.children.len() <= id {
+            manager.children.push(None);
+            manager.children_receivers.push(None);
+            manager.parent_senders.push(None);
+        }
+        let child = Command::new("/bin/sh")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("start a stand-in replay process");
+        manager.children[id] = Some(child);
+        let (to_replay, at_replay) = mpsc::unbounded_channel();
+        let (_from_replay, from_replay) = mpsc::unbounded_channel();
+        manager.install_replay_channels(id, to_replay, from_replay);
+        at_replay
+    }
+
+    /// `ct/ping` answers the client that asked, with its own `seq` and its
+    /// daemon client id, and no other client.
+    #[tokio::test]
+    async fn a_ping_is_answered_to_its_client_with_the_clients_id() {
+        let (mut manager, mut rx) = daemon(vec![(7, None), (8, None)]);
+        manager
+            .dispatch_client_message(8, request("ct/ping", 3, json!({})))
+            .await;
+        assert!(drain(&mut rx[0]).is_empty(), "a ping is not broadcast");
+        let answers = drain(&mut rx[1]);
+        assert_eq!(answers.len(), 1, "{answers:?}");
+        assert_eq!(answers[0]["request_seq"], json!(3));
+        assert_eq!(answers[0]["body"], json!({"pong": true, "clientId": 8}));
+    }
+
+    /// `ct/daemon-status` reports the daemon's process and every loaded
+    /// session's trace (`daemon status` prints them).
+    #[tokio::test]
+    async fn daemon_status_lists_the_loaded_sessions() {
+        let (mut manager, mut rx) = daemon(vec![(1, None)]);
+        register(
+            &mut manager,
+            SessionKey::new("/traces/a", HostSourceReads::Refused),
+            0,
+        );
+        register(
+            &mut manager,
+            SessionKey::new("/traces/b", HostSourceReads::Allowed),
+            1,
+        );
+        manager
+            .dispatch_client_message(1, request("ct/daemon-status", 4, json!({})))
+            .await;
+        let answers = drain(&mut rx[0]);
+        assert_eq!(answers.len(), 1, "{answers:?}");
+        let body = &answers[0]["body"];
+        assert_eq!(body["running"], json!(true));
+        assert_eq!(body["pid"], json!(std::process::id()));
+        assert_eq!(body["sessions"], json!(2));
+        let mut traces: Vec<&str> = body["traces"]
+            .as_array()
+            .expect("traces is a list")
+            .iter()
+            .map(|t| t.as_str().expect("a trace path"))
+            .collect();
+        traces.sort_unstable();
+        assert_eq!(traces, ["/traces/a", "/traces/b"]);
+    }
+
+    /// `ct/daemon-shutdown` is acknowledged to its client and asks the
+    /// daemon loop to stop.
+    #[tokio::test]
+    async fn daemon_shutdown_is_acknowledged_and_signalled() {
+        let (mut manager, mut rx) = daemon(vec![(1, None)]);
+        let (shutdown_tx, mut shutdown_rx) = mpsc::unbounded_channel();
+        manager.daemon_state.as_mut().unwrap().shutdown_tx = Some(shutdown_tx);
+        manager
+            .dispatch_client_message(1, request("ct/daemon-shutdown", 9, json!({})))
+            .await;
+        let answers = drain(&mut rx[0]);
+        assert_eq!(answers.len(), 1, "{answers:?}");
+        assert_eq!(answers[0]["request_seq"], json!(9));
+        assert_eq!(answers[0]["success"], json!(true));
+        assert_eq!(answers[0]["body"]["message"], json!("shutting down"));
+        assert_eq!(
+            shutdown_rx.try_recv(),
+            Ok(()),
+            "the daemon loop is told to stop"
+        );
+    }
+
+    /// A start of a replay that is already loaded is answered with the
+    /// loaded replay's id, and nothing is started.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_start_of_a_loaded_replay_reuses_it() {
+        let _serial = REPLAY_TEST_LOCK.lock().await;
+        let (mut manager, mut rx) = daemon(vec![(1, None)]);
+        // `ct/start-replay` sessions are keyed by their command line, and
+        // read host sources (their client launches the replay itself).
+        register(
+            &mut manager,
+            SessionKey::new(
+                format!("{MISSING_REPLAY} --trace /traces/x"),
+                HostSourceReads::Allowed,
+            ),
+            5,
+        );
+        manager
+            .dispatch_client_message(
+                1,
+                request(
+                    "ct/start-replay",
+                    2,
+                    json!([MISSING_REPLAY, "--trace", "/traces/x"]),
+                ),
+            )
+            .await;
+        let answers = drain(&mut rx[0]);
+        assert_eq!(answers.len(), 1, "{answers:?}");
+        assert_eq!(answers[0]["success"], json!(true), "{answers:?}");
+        assert_eq!(answers[0]["body"]["replayId"], json!(5));
+        assert!(manager.children.is_empty(), "no replay was started");
+    }
+
+    /// A session opened for recording sources only is never handed to a
+    /// `ct/start-replay` client, whose replay reads host sources: the daemon
+    /// starts a replay instead (here one that does not exist, so the start
+    /// fails and the answer says so).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_start_does_not_reuse_a_recording_sources_only_session() {
+        let _serial = REPLAY_TEST_LOCK.lock().await;
+        let (mut manager, mut rx) = daemon(vec![(1, None)]);
+        register(
+            &mut manager,
+            SessionKey::new(
+                format!("{MISSING_REPLAY} --trace /traces/x"),
+                HostSourceReads::Refused,
+            ),
+            5,
+        );
+        manager
+            .dispatch_client_message(
+                1,
+                request(
+                    "ct/start-replay",
+                    2,
+                    json!([MISSING_REPLAY, "--trace", "/traces/x"]),
+                ),
+            )
+            .await;
+        let answers = drain(&mut rx[0]);
+        assert_eq!(answers.len(), 1, "{answers:?}");
+        assert_eq!(answers[0]["success"], json!(false), "{answers:?}");
+        assert!(
+            answers[0]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("could not start the replay")),
+            "{answers:?}"
+        );
+    }
+
+    /// With the configured number of sessions loaded, a start is refused by
+    /// name, and nothing is started.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_start_past_the_session_limit_is_refused_by_name() {
+        let _serial = REPLAY_TEST_LOCK.lock().await;
+        let (mut manager, mut rx) = daemon(vec![(1, None)]);
+        manager.daemon_state.as_mut().unwrap().config.max_sessions = 2;
+        register(
+            &mut manager,
+            SessionKey::new("/traces/a", HostSourceReads::Allowed),
+            0,
+        );
+        register(
+            &mut manager,
+            SessionKey::new("/traces/b", HostSourceReads::Allowed),
+            1,
+        );
+        manager
+            .dispatch_client_message(
+                1,
+                request("ct/start-replay", 3, json!([MISSING_REPLAY, "/traces/c"])),
+            )
+            .await;
+        let answers = drain(&mut rx[0]);
+        assert_eq!(answers.len(), 1, "{answers:?}");
+        assert_eq!(answers[0]["success"], json!(false));
+        assert_eq!(
+            answers[0]["message"],
+            json!("maximum number of sessions (2) reached")
+        );
+        assert!(manager.children.is_empty(), "nothing was started");
+    }
+
+    /// `ct/stop-replay` stops the replay and forgets the session it served,
+    /// so the trace's next open starts a new replay.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stopping_a_replay_forgets_its_session() {
+        let _serial = REPLAY_TEST_LOCK.lock().await;
+        let (mut manager, _rx) = daemon(vec![(1, None)]);
+        let _replay = install_fake_replay(&mut manager, 3);
+        let key = SessionKey::new("/traces/stopped", HostSourceReads::Allowed);
+        register(&mut manager, key.clone(), 3);
+        manager
+            .dispatch_client_message(1, request("ct/stop-replay", 4, json!(3)))
+            .await;
+        let sessions = &manager.daemon_state.as_ref().unwrap().session_manager;
+        assert!(!sessions.has_session(&key), "the session is forgotten");
+        assert!(manager.children[3].is_none(), "the replay was stopped");
+    }
+
+    /// A request naming `replay-id` goes to that replay, not the selected
+    /// one, and without the routing field: backend argument structs that
+    /// deny unknown fields would refuse the whole request.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_request_naming_a_replay_reaches_it_without_the_routing_field() {
+        let (mut manager, _rx) = daemon(vec![(1, None)]);
+        let mut selected = install_fake_replay(&mut manager, 0);
+        let mut named = install_fake_replay(&mut manager, 1);
+        manager.selected = 0;
+        manager
+            .dispatch_client_message(
+                1,
+                request("stackTrace", 6, json!({"threadId": 1, "replay-id": 1})),
+            )
+            .await;
+        let forwarded = drain(&mut named);
+        assert_eq!(forwarded.len(), 1, "{forwarded:?}");
+        assert_eq!(forwarded[0]["command"], json!("stackTrace"));
+        assert_eq!(forwarded[0]["arguments"], json!({"threadId": 1}));
+        assert_eq!(
+            forwarded[0]["seq"],
+            json!(DAEMON_SEQ_BASE),
+            "forwarded in the daemon's numbering"
+        );
+        assert!(
+            drain(&mut selected).is_empty(),
+            "the selected replay is not asked"
+        );
+    }
+
+    /// A query for a trace with no session says how long the daemon keeps an
+    /// idle session: the configured idle timeout (60 s here).
+    #[tokio::test]
+    async fn the_no_session_answer_states_the_configured_idle_timeout() {
+        let (mut manager, mut rx) = daemon(vec![(1, None)]);
+        manager
+            .dispatch_client_message(
+                1,
+                request("ct/trace-info", 2, json!({"tracePath": "/traces/none"})),
+            )
+            .await;
+        let answers = drain(&mut rx[0]);
+        assert_eq!(answers.len(), 1, "{answers:?}");
+        assert_eq!(answers[0]["success"], json!(false));
+        assert_eq!(
+            answers[0]["message"],
+            json!(
+                "no session loaded for /traces/none. The session may have expired (idle \
+                 timeout: 60s). Call open_trace() to start a new session."
+            )
+        );
+    }
+
+    /// `ct/close-trace` closes the session of the request's own host-read
+    /// setting and leaves the other session of the same trace open.
+    #[tokio::test]
+    async fn closing_a_trace_closes_the_session_of_its_setting_only() {
+        let (mut manager, mut rx) = daemon(vec![(1, None)]);
+        let refused = SessionKey::new("/traces/x", HostSourceReads::Refused);
+        let allowed = SessionKey::new("/traces/x", HostSourceReads::Allowed);
+        register(&mut manager, refused.clone(), 3);
+        register(&mut manager, allowed.clone(), 4);
+
+        manager
+            .dispatch_client_message(
+                1,
+                request("ct/close-trace", 2, json!({"tracePath": "/traces/x"})),
+            )
+            .await;
+        let answers = drain(&mut rx[0]);
+        assert_eq!(answers.len(), 1, "{answers:?}");
+        assert_eq!(answers[0]["success"], json!(true), "{answers:?}");
+        assert_eq!(
+            answers[0]["body"],
+            json!({"tracePath": "/traces/x", "closed": true})
+        );
+        let sessions = &manager.daemon_state.as_ref().unwrap().session_manager;
+        assert!(!sessions.has_session(&refused), "its own session is closed");
+        assert!(sessions.has_session(&allowed), "the other one stays open");
+    }
+
+    /// `ct/trace-info` answers from the session of the request's setting:
+    /// the metadata `ct/open-trace` registered, and the setting itself.
+    #[tokio::test]
+    async fn trace_info_reports_the_sessions_metadata_and_setting() {
+        let (mut manager, mut rx) = daemon(vec![(1, None)]);
+        let metadata = crate::trace_metadata::TraceMetadata {
+            recording_id: "01949fcc-7d92-7e9c-aaaa-bbbbbbbbbbbb".to_string(),
+            language: "rust".to_string(),
+            total_events: 4321,
+            source_files: vec!["src/main.rs".to_string()],
+            program: "/build/demo".to_string(),
+            workdir: "/home/dev/demo".to_string(),
+        };
+        for (reads, backend_id) in [(HostSourceReads::Allowed, 0), (HostSourceReads::Refused, 1)] {
+            manager
+                .daemon_state
+                .as_mut()
+                .unwrap()
+                .session_manager
+                .add_session_with_metadata(
+                    SessionKey::new("/traces/info", reads),
+                    backend_id,
+                    &metadata,
+                )
+                .unwrap();
+        }
+        for (seq, host_source_reads) in [(2i64, true), (3, false)] {
+            manager
+                .dispatch_client_message(
+                    1,
+                    request(
+                        "ct/trace-info",
+                        seq,
+                        json!({"tracePath": "/traces/info", "hostSourceReads": host_source_reads}),
+                    ),
+                )
+                .await;
+            let answers = drain(&mut rx[0]);
+            assert_eq!(answers.len(), 1, "{answers:?}");
+            assert_eq!(
+                answers[0]["body"],
+                json!({
+                    "tracePath": "/traces/info",
+                    "language": "rust",
+                    "totalEvents": 4321,
+                    "sourceFiles": ["src/main.rs"],
+                    "program": "/build/demo",
+                    "workdir": "/home/dev/demo",
+                    "hostSourceReads": host_source_reads,
+                })
+            );
+        }
+    }
+
+    /// What a replay sends that answers no recorded request -- its events,
+    /// and a response whose request is unknown -- reaches every client that
+    /// connected to the socket, and no confined script's connection.
+    #[tokio::test]
+    async fn backend_events_and_unrouted_answers_reach_every_socket_client() {
+        let grant = ScriptGrant {
+            trace_path: PathBuf::from("/traces/own"),
+            host_source_reads: HostSourceReads::Refused,
+        };
+        let (mut manager, mut rx) = daemon(vec![(1, None), (2, None), (3, Some(grant))]);
+        let event = json!({"type": "event", "event": "output", "body": {"output": "hi"}});
+        let unrouted = json!({"type": "response", "request_seq": 41, "success": true,
+                              "command": "next", "body": {}});
+        manager.route_daemon_message(Some(0), &event);
+        manager.route_daemon_message(Some(0), &unrouted);
+        for client in [0usize, 1] {
+            assert_eq!(
+                drain(&mut rx[client]),
+                vec![event.clone(), unrouted.clone()],
+                "client {}",
+                client + 1
+            );
+        }
+        assert!(
+            drain(&mut rx[2]).is_empty(),
+            "the script's connection sees neither"
+        );
+    }
+
+    /// A script may close its own trace (the Python API's `Trace.close`), in
+    /// its client's session.
+    #[tokio::test]
+    async fn a_script_may_close_its_own_trace() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("own");
+        std::fs::create_dir_all(&own).unwrap();
+        let grant = ScriptGrant {
+            trace_path: canonical_trace_path(own.to_str().unwrap()),
+            host_source_reads: HostSourceReads::Allowed,
+        };
+        let (manager, _rx) = daemon(vec![(1, Some(grant))]);
+        let admitted = manager
+            .admit_client_message(
+                1,
+                request(
+                    "ct/close-trace",
+                    2,
+                    json!({"tracePath": own.to_str().unwrap()}),
+                ),
+            )
+            .expect("its own trace may be closed");
+        assert_eq!(admitted["arguments"]["hostSourceReads"], json!(true));
+    }
+}
+
+/// The `sun_path` limit is checked before every bind: a path that fits is
+/// bound, one byte more is refused naming the path, its length and the limit.
+#[cfg(all(test, unix))]
+mod socket_path_limit_tests {
+    use super::{MAX_UNIX_SOCKET_PATH, check_unix_socket_path};
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_socket_path_is_refused_only_past_the_sun_path_limit() {
+        let longest = PathBuf::from(format!("/{}", "s".repeat(MAX_UNIX_SOCKET_PATH - 1)));
+        assert_eq!(longest.as_os_str().len(), MAX_UNIX_SOCKET_PATH);
+        assert!(check_unix_socket_path(&longest).is_ok());
+
+        let too_long = PathBuf::from(format!("/{}", "s".repeat(MAX_UNIX_SOCKET_PATH)));
+        let err = check_unix_socket_path(&too_long).expect_err("one byte past the limit");
+        assert_eq!(err.path, too_long);
+        assert_eq!(err.len, MAX_UNIX_SOCKET_PATH + 1);
+        assert_eq!(err.max, MAX_UNIX_SOCKET_PATH);
+    }
 }
