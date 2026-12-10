@@ -107,6 +107,7 @@ import ../../../../common/assertion_tally
 import ../../editor/change_set
 import ../../editor/text_store
 import ../generators/change_generator
+import ../generators/shrinking
 
 # ---------------------------------------------------------------------------
 # Counted assertions
@@ -128,7 +129,7 @@ template swept(condition: untyped) =
   inc sweptAssertions
   check condition
 
-const ExpectedAssertions = 882
+const ExpectedAssertions = 913
   ## The assertions whose number does not depend on the size of the tree:
   ## every law cell, the generator's population checks, the call-site spot
   ## reads, the shrinker and the sweep's own non-vacuity floors. Asserted by
@@ -202,14 +203,30 @@ const LawCount = ord(high(LawId)) - ord(low(LawId)) + 1
 # test block, and that is why.
 # ---------------------------------------------------------------------------
 
-type LawOutcome = object
-  draws: int
-  checks: int
-  extra: int            ## a law-specific secondary population count
-  failures: seq[string]
+type
+  LawOutcome = object
+    draws: int
+    checks: int
+    failed: int           ## failed comparisons, every one (`failures` keeps four)
+    extra: int            ## a law-specific secondary population count
+    failures: seq[string]
+    counterexample: Shrunk[EditDraw]
+      ## §4.5: the cell's FIRST failing draw beside its locally minimal
+      ## reduction under the same property.
+    shrinkReport: string
+      ## `report(counterexample)` — both forms, for the failure output. Empty
+      ## while every draw has held.
+
+  LawProperty = proc (draw: EditDraw; r: var Rng; o: var LawOutcome)
+    ## One law over one draw, every comparison through `note`. `r` is the
+    ## stream the draw came from, there for a law that needs a further operand
+    ## (`LAW-A2`'s third change set). A parameter of the cell runner rather
+    ## than a `case` inside it, so a test can hand the runner a planted
+    ## property and exercise the very shrink-on-failure path the cells take.
 
 proc note(o: var LawOutcome; ok: bool; what: string) =
   inc o.checks
+  if not ok: inc o.failed
   if not ok and o.failures.len < 4: o.failures.add what
 
 proc isStable(cs: ChangeSet; p: int): bool =
@@ -264,17 +281,15 @@ proc expectedArm(cs: ChangeSet; p: int): MappedKind =
       return if r.inserted.len == 0: mapCollapsed else: mapDeleted
   mapSurvived
 
-proc runLaw(law: LawId; cls: ShapeClass; docs: seq[GenDoc];
-            r: var Rng): LawOutcome =
-  result.failures = @[]
-  for k in 0 ..< DrawsPerCell:
-    let d = docs[r.rand(docs.len - 1)]
-    let pair = genPair(d, r, cls)
-    inc result.draws
+proc lawProperty(law: LawId): LawProperty =
+  ## `law` as a property over one draw: what every `LAW-A*` cell hands
+  ## `runCell`.
+  result = proc (draw: EditDraw; r: var Rng; o: var LawOutcome) =
+    let pair = build(draw)
     let a = pair.a
     let b = pair.b
-    let doc = d.text
-    let why = describe(pair.draw)
+    let doc = draw.doc
+    let why = describe(draw)
     # THE PRIMITIVE, CALLED ONCE PER DRAW. Every law that needs a second
     # change set expressed against the first's output takes it from here
     # rather than deriving one, so no law is quietly testing its own copy.
@@ -283,10 +298,10 @@ proc runLaw(law: LawId; cls: ShapeClass; docs: seq[GenDoc];
     of lawA1:
       let aFirst = compose(a, rb.bOverA)
       let bFirst = compose(b, rb.aOverB)
-      result.note(aFirst.apply(doc) == bFirst.apply(doc),
-                  "A1 documents differ: " & why)
-      result.note(aFirst.newLength == bFirst.newLength,
-                  "A1 lengths differ: " & why)
+      o.note(aFirst.apply(doc) == bFirst.apply(doc),
+             "A1 documents differ: " & why)
+      o.note(aFirst.newLength == bFirst.newLength,
+             "A1 lengths differ: " & why)
     of lawA2:
       let x = a
       let y = rb.bOverA
@@ -294,16 +309,16 @@ proc runLaw(law: LawId; cls: ShapeClass; docs: seq[GenDoc];
       let z = genSimple(mid.apply(doc), r)
       let left = compose(compose(x, y), z)
       let right = compose(x, compose(y, z))
-      result.note(sameMapping(left, right), "A2 mappings differ: " & why)
-      result.note(left.apply(doc) == right.apply(doc),
-                  "A2 documents differ: " & why)
-      if left != right: inc result.extra    # the value-level divergence
+      o.note(sameMapping(left, right), "A2 mappings differ: " & why)
+      o.note(left.apply(doc) == right.apply(doc),
+             "A2 documents differ: " & why)
+      if left != right: inc o.extra    # the value-level divergence
     of lawA3:
       for s in [a, b]:
-        result.note(compose(s, identityChangeSet(s.newLength)) == s,
-                    "A3 s . id differs as a value: " & why)
-        result.note(compose(identityChangeSet(s.length), s) == s,
-                    "A3 id . s differs as a value: " & why)
+        o.note(compose(s, identityChangeSet(s.newLength)) == s,
+               "A3 s . id differs as a value: " & why)
+        o.note(compose(identityChangeSet(s.length), s) == s,
+               "A3 id . s differs as a value: " & why)
       # The other half of "as values": every change set any operation produces
       # is in the builder's canonical form. Without this the law is satisfied
       # by an encoding that keeps a zero-length run or two adjacent keeps —
@@ -311,16 +326,16 @@ proc runLaw(law: LawId; cls: ShapeClass; docs: seq[GenDoc];
       for s in [a, b, rb.aOverB, rb.bOverA,
                 compose(a, rb.bOverA), invert(a, doc),
                 identityChangeSet(doc.len)]:
-        result.note(isNormalised(s), "A3 not in canonical form: " & why)
+        o.note(isNormalised(s), "A3 not in canonical form: " & why)
     of lawA4:
       for s in [a, b]:
-        result.note(invert(s, doc).apply(s.apply(doc)) == doc,
-                    "A4 round trip: " & why)
+        o.note(invert(s, doc).apply(s.apply(doc)) == doc,
+               "A4 round trip: " & why)
     of lawA5:
-      result.note(compose(a, rb.bOverA).apply(doc) ==
-                    rb.bOverA.apply(a.apply(doc)), "A5 a-first: " & why)
-      result.note(compose(b, rb.aOverB).apply(doc) ==
-                    rb.aOverB.apply(b.apply(doc)), "A5 b-first: " & why)
+      o.note(compose(a, rb.bOverA).apply(doc) ==
+               rb.bOverA.apply(a.apply(doc)), "A5 a-first: " & why)
+      o.note(compose(b, rb.aOverB).apply(doc) ==
+               rb.aOverB.apply(b.apply(doc)), "A5 b-first: " & why)
     of lawA6:
       let x = a
       let y = rb.bOverA
@@ -332,10 +347,10 @@ proc runLaw(law: LawId; cls: ShapeClass; docs: seq[GenDoc];
           let m2 = y.mapPos(m1.pos, side)
           if m2.kind != mapSurvived: continue
           if not (isStable(x, p) and isStable(y, m1.pos) and isStable(xy, p)):
-            inc result.extra
+            inc o.extra
             continue
-          result.note(xy.mapPos(p, side) == m2,
-                      "A6 at " & $p & " " & $side & ": " & why)
+          o.note(xy.mapPos(p, side) == m2,
+                 "A6 at " & $p & " " & $side & ": " & why)
     of lawA7:
       for s in [a, b]:
         for side in [sideBefore, sideAfter]:
@@ -343,24 +358,70 @@ proc runLaw(law: LawId; cls: ShapeClass; docs: seq[GenDoc];
           for p in 0 .. doc.len:
             let m = s.mapPos(p, side)
             if m.kind == mapSurvived:
-              result.note(m.pos >= prev, "A7 not monotone at " & $p & ": " & why)
+              o.note(m.pos >= prev, "A7 not monotone at " & $p & ": " & why)
               prev = m.pos
     of lawA8:
       for s in [a, b]:
-        result.note(s.length == doc.len, "A8 length: " & why)
-        result.note(s.newLength == s.apply(doc).len, "A8 newLength: " & why)
+        o.note(s.length == doc.len, "A8 length: " & why)
+        o.note(s.newLength == s.apply(doc).len, "A8 newLength: " & why)
     of lawA9:
       for s in [a, b, rb.aOverB, rb.bOverA]:
         let wire = encodeChangeSet(s)
-        result.note(decodeChangeSet(wire) == s, "A9 round trip: " & why)
-        result.note(encodeChangeSet(s) == wire, "A9 not deterministic: " & why)
+        o.note(decodeChangeSet(wire) == s, "A9 round trip: " & why)
+        o.note(encodeChangeSet(s) == wire, "A9 not deterministic: " & why)
     of lawA10:
       for s in [a, b]:
         for p in 0 .. doc.len:
           for side in [sideBefore, sideAfter]:
             let m = s.mapPos(p, side)
-            result.note(m.kind == expectedArm(s, p),
-                        "A10 arm at " & $p & " " & $side & ": " & why)
+            o.note(m.kind == expectedArm(s, p),
+                   "A10 arm at " & $p & " " & $side & ": " & why)
+
+proc runCell(property: LawProperty; cls: ShapeClass; docs: seq[GenDoc];
+             r: var Rng): LawOutcome =
+  ## `DrawsPerCell` pairs of class `cls`, each held to `property`.
+  ##
+  ## **§4.5, ON THE FIRST FAILING DRAW.** That draw is shrunk by the
+  ## generator's own shrinker against the SAME property, and both forms go
+  ## into `shrinkReport`. The predicate re-runs `property` on a COPY of the
+  ## stream as the property found it, so a property that draws (`LAW-A2`)
+  ## sees on the original draw exactly the operand the cell saw, and the
+  ## shrinker never advances the suite's stream: a red cell draws what a green
+  ## one does, and a green run never shrinks at all.
+  ##
+  ## A law that RAISES on a draw has failed on it as surely as one whose
+  ## comparison came out false — `LAW-A2`'s published killer arrives as
+  ## `compose` refusing its own builder — so a raise is noted as a failure of
+  ## that draw and shrunk like one, rather than ending the cell unshrunk.
+  result.failures = @[]
+  for k in 0 ..< DrawsPerCell:
+    let d = docs[r.rand(docs.len - 1)]
+    let pair = genPair(d, r, cls)
+    inc result.draws
+    let streamAtProperty = r
+    let failedBefore = result.failed
+    try:
+      property(pair.draw, r, result)
+    except CatchableError as e:
+      result.note(false, "raised " & $e.name & " (" & e.msg & "): " &
+                         describe(pair.draw))
+    if result.failed > failedBefore and result.shrinkReport.len == 0:
+      result.counterexample = shrinkFailure(pair.draw,
+        proc (candidate: EditDraw): bool =
+          var again = streamAtProperty
+          var probe = LawOutcome()
+          try:
+            property(candidate, again, probe)
+          except CatchableError:
+            return true
+          probe.failed > 0)
+      result.shrinkReport = report(result.counterexample)
+
+proc checkpointReport(report: string) =
+  ## A shrink report into the failure output, one checkpoint per line so
+  ## both forms print at the same indentation. Nothing while it is empty.
+  for line in report.splitLines:
+    if line.len > 0: checkpoint(line)
 
 # ---------------------------------------------------------------------------
 # The population, drawn once and shared
@@ -522,8 +583,10 @@ suite "PLAT-25 — LAW-A1 ... LAW-A10, per generator shape class":
       test LawName[law] & " x " & $cls:
         var r = initRng(Seed + uint32(ord(law)) * 1013'u32 +
                         uint32(ord(cls)) * 7919'u32)
-        let o = runLaw(law, cls, docs, r)
+        let o = runCell(lawProperty(law), cls, docs, r)
         for f in o.failures: checkpoint(f)
+        # §4.5: the first failing draw, shrunk, printed beside the original.
+        checkpointReport(o.shrinkReport)
         counted o.failures.len == 0
         # THE POPULATION FLOOR. A cell that drew nothing satisfies every law
         # written over it (§4); a cell that made no comparison satisfies it
@@ -1211,12 +1274,33 @@ suite "PLAT-25 — one function, one name":
 # FUZZ-1 — the document is never corrupt, checked after EVERY step
 # ===========================================================================
 
-type FuzzOutcome = object
-  steps: int
-  problems: seq[string]
-  clusterChecks: int
-  refusals: int
-  refusalDocs: seq[string]
+type
+  FuzzOutcome = object
+    steps: int
+    problems: seq[string]
+    clusterChecks: int
+    refusals: int
+    refusalDocs: seq[string]
+    counterexample: Shrunk[EditDraw]
+      ## §4.5: the breaking step's edits beside their locally minimal
+      ## reduction, each replayed on the document and the store exactly as
+      ## that step found them.
+    shrinkReport: string
+      ## `report(counterexample)`. Empty while the stream has held.
+
+  StepVerdict = object
+    ## What one step of a FUZZ-1 stream broke, and the state it hands on.
+    problems: seq[string]
+    clusterChecks: int
+    refused: bool          ## the store refused the step's edits
+    after: string          ## the document after the step
+    store: TextStore       ## the store after the step, resynced on a refusal
+
+  StepProperty = proc (text: string; store: TextStore; cs: ChangeSet;
+                       step: int; docId: string): StepVerdict
+    ## FUZZ-1's invariants over ONE step: `cs` applied to `text` and to
+    ## `store`, which hold the same document. A parameter of `runFuzz` for
+    ## the reason `LawProperty` is one of `runCell`.
 
 proc isContinuationByte(s: string; at: int): bool =
   ## A byte that can only occur INSIDE a UTF-8 code point. PLAT-24's store
@@ -1225,14 +1309,12 @@ proc isContinuationByte(s: string; at: int): bool =
   ## here, never from the store's answer (§30).
   at >= 0 and at < s.len and (uint8(s[at]) and 0xC0'u8) == 0x80'u8
 
-proc runFuzz(cls: ShapeClass; docs: seq[GenDoc]; r: var Rng;
-             rounds, stepsPerRound: int): FuzzOutcome =
-  ## A random transaction stream, with every invariant checked after EVERY
-  ## step, so the reported counterexample is the shortest breaking PREFIX
-  ## rather than the whole sequence.
+proc fuzzStep(text: string; store: TextStore; cs: ChangeSet;
+              step: int; docId: string): StepVerdict =
+  ## The invariants every FUZZ-1 step is held to.
   ##
   ## **The differential half is the point, and it is two-sided.** The same
-  ## stream is applied to a plain `string` through `apply` and to PLAT-24's
+  ## edits are applied to a plain `string` through `apply` and to PLAT-24's
   ## `TextStore` through `replaceRange`. The store RAISES on an offset inside a
   ## UTF-8 code point — which is exactly what a cluster boundary IS inside
   ## class 7's ill-formed bytes — so the invariant is not "the store agrees".
@@ -1244,6 +1326,84 @@ proc runFuzz(cls: ShapeClass; docs: seq[GenDoc]; r: var Rng;
   ##
   ## A one-sided version of that is satisfied by a store that never refuses
   ## anything, and by one that refuses everything.
+  let ranges = cs.changedRangeSeq(individual = true)
+  # THE BOUNDARY INVARIANT, re-derived from a FRESH segmentation of the
+  # document as it stands — not from the boundaries the generator used. A
+  # position mapping that drifted by one byte would put a later edit off a
+  # cluster boundary, and this is what notices.
+  let bs = clusterBoundaries(text)
+  var expectRefusal = false
+  for rng2 in ranges:
+    inc result.clusterChecks
+    if rng2.fromA notin bs or rng2.toA notin bs:
+      result.problems.add "step " & $step & ": edit [" & $rng2.fromA &
+        ", " & $rng2.toA & ") is not cluster-aligned in " & docId
+    if text.isContinuationByte(rng2.fromA) or
+       (rng2.toA != rng2.fromA and text.isContinuationByte(rng2.toA)):
+      expectRefusal = true
+  let after = cs.apply(text)
+  result.after = after
+  # The same edits, through PLAT-24's store, applied back to front so the
+  # old-document offsets stay valid, onto a COPY so a refusal leaves the
+  # committed store untouched.
+  var trial = store
+  var refused = ""
+  try:
+    for i in countdown(ranges.len - 1, 0):
+      trial.replaceRange(trial.posOf(ranges[i].fromA),
+                         trial.posOf(ranges[i].toA), ranges[i].inserted)
+  except ValueError as e:
+    refused = e.msg
+  if (refused.len > 0) != expectRefusal:
+    result.problems.add "step " & $step & ": store refusal=" &
+      $(refused.len > 0) & " expected=" & $expectRefusal & " in " & docId &
+      (if refused.len > 0: " (" & refused & ")" else: "")
+  result.refused = refused.len > 0
+  if result.refused:
+    result.store = toTextStore(after)       # resync and keep fuzzing
+  else:
+    result.store = trial
+    if result.store.text != after:
+      result.problems.add "step " & $step &
+        ": store and string disagree in " & docId
+  # THE FOLD. Byte length equals the fold of every applied change set's
+  # `newLength`, which is the invariant that catches a section whose two
+  # lengths have drifted apart.
+  if after.len != cs.newLength:
+    result.problems.add "step " & $step & ": byte length " & $after.len &
+      " is not the fold " & $cs.newLength
+  var terminators = 0
+  for ch in after:
+    if ch == '\n': inc terminators
+  if terminators != result.store.lineCount - 1:
+    result.problems.add "step " & $step & ": " & $terminators &
+      " terminators against " & $result.store.lineCount & " lines"
+
+proc stepDraw(docId, text: string; cs: ChangeSet; cls: ShapeClass): EditDraw =
+  ## A `genSimple` step as the generator's input type, so the generator's
+  ## shrinker reduces it like a class step: the step's changed runs become
+  ## the `a` edits over the document as the step found it. `genSimple` draws
+  ## separated edits, so rebuilding a change set from these runs gives back
+  ## `cs` itself. `intended` names the class of the STREAM; the step was
+  ## drawn with none.
+  result = EditDraw(docId: docId, doc: text, boundaries: clusterBoundaries(text),
+                    aEdits: @[], bEdits: @[], intended: cls)
+  for rg in cs.changedRangeSeq(individual = true):
+    result.aEdits.add Edit(fromPos: rg.fromA, toPos: rg.toA, insert: rg.inserted)
+
+proc runFuzz(property: StepProperty; cls: ShapeClass; docs: seq[GenDoc];
+             r: var Rng; rounds, stepsPerRound: int): FuzzOutcome =
+  ## A random transaction stream, each step held to `property` (`fuzzStep`
+  ## in the real cells) so the reported counterexample is the shortest
+  ## breaking PREFIX rather than the whole sequence.
+  ##
+  ## **§4.5, ON THE BREAKING STEP.** The stream stops at its first problem
+  ## and that step's edits are shrunk by the generator's shrinker against the
+  ## same property, replayed on the document and the store exactly as the
+  ## step found them — a `TextStore` is a value, so the copy taken here IS
+  ## that store. The steps before it stay as drawn: they made the document
+  ## the step broke, and the generator has no shrinker for a stream. A step
+  ## whose invariants RAISE is a breaking step too, as in `runCell`.
   result.problems = @[]
   result.refusalDocs = @[]
   for round in 0 ..< rounds:
@@ -1252,67 +1412,49 @@ proc runFuzz(cls: ShapeClass; docs: seq[GenDoc]; r: var Rng;
     var store = toTextStore(text)
     for step in 1 .. stepsPerRound:
       # Every second step carries the shape class under test; the others keep
-      # the stream moving over whatever document the class left behind.
+      # the stream moving over whatever document the class left behind. A
+      # class step is `genPair` spelled out — `genDraw`, then `build` — so it
+      # keeps its DRAW for the shrinker. It draws exactly what `genPair` does.
+      let classStep = step mod 2 == 1 and
+                      clusterBoundaries(text).len >= GenDocMinBoundaries
+      var classDraw = EditDraw()
       let cs =
-        if step mod 2 == 1 and clusterBoundaries(text).len >= GenDocMinBoundaries:
+        if classStep:
           let gd = GenDoc(id: d0.id, text: text,
                           boundaries: clusterBoundaries(text))
-          genPair(gd, r, cls).a
+          classDraw = genDraw(gd, r, cls)
+          build(classDraw).a
         else:
           genSimple(text, r)
-      let ranges = cs.changedRangeSeq(individual = true)
-      # THE BOUNDARY INVARIANT, re-derived from a FRESH segmentation of the
-      # document as it stands — not from the boundaries the generator used. A
-      # position mapping that drifted by one byte would put a later edit off a
-      # cluster boundary, and this is what notices.
-      let bs = clusterBoundaries(text)
-      var expectRefusal = false
-      for rng2 in ranges:
-        inc result.clusterChecks
-        if rng2.fromA notin bs or rng2.toA notin bs:
-          result.problems.add "step " & $step & ": edit [" & $rng2.fromA &
-            ", " & $rng2.toA & ") is not cluster-aligned in " & d0.id
-        if text.isContinuationByte(rng2.fromA) or
-           (rng2.toA != rng2.fromA and text.isContinuationByte(rng2.toA)):
-          expectRefusal = true
-      let after = cs.apply(text)
-      # The same edits, through PLAT-24's store, applied back to front so the
-      # old-document offsets stay valid, onto a COPY so a refusal leaves the
-      # committed store untouched.
-      var trial = store
-      var refused = ""
+      var v: StepVerdict
       try:
-        for i in countdown(ranges.len - 1, 0):
-          trial.replaceRange(trial.posOf(ranges[i].fromA),
-                             trial.posOf(ranges[i].toA), ranges[i].inserted)
-      except ValueError as e:
-        refused = e.msg
-      if (refused.len > 0) != expectRefusal:
-        result.problems.add "step " & $step & ": store refusal=" &
-          $(refused.len > 0) & " expected=" & $expectRefusal & " in " & d0.id &
-          (if refused.len > 0: " (" & refused & ")" else: "")
-      if refused.len > 0:
+        v = property(text, store, cs, step, d0.id)
+      except CatchableError as e:
+        v = StepVerdict(problems: @["step " & $step & ": raised " & $e.name &
+                                    " (" & e.msg & ") in " & d0.id],
+                        after: text, store: store)
+      result.clusterChecks += v.clusterChecks
+      if v.refused:
         inc result.refusals
         if d0.id notin result.refusalDocs: result.refusalDocs.add d0.id
-        store = toTextStore(after)          # resync and keep fuzzing
-      else:
-        store = trial
-        if store.text != after:
-          result.problems.add "step " & $step &
-            ": store and string disagree in " & d0.id
-      # THE FOLD. Byte length equals the fold of every applied change set's
-      # `newLength`, which is the invariant that catches a section whose two
-      # lengths have drifted apart.
-      if after.len != cs.newLength:
-        result.problems.add "step " & $step & ": byte length " & $after.len &
-          " is not the fold " & $cs.newLength
-      var terminators = 0
-      for ch in after:
-        if ch == '\n': inc terminators
-      if terminators != store.lineCount - 1:
-        result.problems.add "step " & $step & ": " & $terminators &
-          " terminators against " & $store.lineCount & " lines"
-      text = after
+      if v.problems.len > 0:
+        result.problems.add v.problems
+        let original =
+          if classStep: classDraw else: stepDraw(d0.id, text, cs, cls)
+        let storeBefore = store
+        let docId = d0.id
+        let atStep = step
+        result.counterexample = shrinkFailure(original,
+          proc (candidate: EditDraw): bool =
+            let candidateCs = changeSet(candidate.doc.len, candidate.aEdits)
+            try:
+              property(candidate.doc, storeBefore, candidateCs, atStep,
+                       docId).problems.len > 0
+            except CatchableError:
+              true)
+        result.shrinkReport = report(result.counterexample)
+      store = v.store
+      text = v.after
       inc result.steps
       if result.problems.len > 0: return   # the shortest breaking prefix
 
@@ -1324,8 +1466,10 @@ suite "PLAT-25 — FUZZ-1: the document is never corrupt":
   for cls in ShapeClass:
     test "FUZZ-1 x " & $cls:
       var r = initRng(Seed xor 0xf0f0'u32 + uint32(ord(cls)) * 104729'u32)
-      let o = runFuzz(cls, docs, r, rounds = 3, stepsPerRound = 12)
+      let o = runFuzz(fuzzStep, cls, docs, r, rounds = 3, stepsPerRound = 12)
       for p in o.problems: checkpoint(p)
+      # §4.5: the breaking step, shrunk, printed beside the original.
+      checkpointReport(o.shrinkReport)
       counted o.problems.len == 0
       counted o.steps == 36
       counted o.clusterChecks > 0
@@ -1370,6 +1514,14 @@ suite "PLAT-25 — FUZZ-1's refusal arm, two-sided":
     # the store having given up on the document.
     store.replaceRange(store.posOf(3), store.posOf(3), "X")
     counted store.text == "ab\x80Xcd"
+
+proc clustersIn(s: string): int =
+  ## Whole grapheme clusters in `s`: the unit the planted properties below
+  ## count, because it is the unit the generator's shrinker removes.
+  clusterBoundaries(s).len - 1
+
+proc insertedClusterCount(edits: seq[Edit]): int =
+  for e in edits: result += clustersIn(e.insert)
 
 suite "PLAT-25 — the shrinker reaches a known minimum":
 
@@ -1434,6 +1586,144 @@ suite "PLAT-25 — the shrinker reaches a known minimum":
     counted small.aEdits.len == 0
     counted small.bEdits.len == 0
     counted small.doc == draw.doc
+
+  test "a planted failure through the harness is reported shrunk, with both forms":
+    # The law cells' own runner, handed a planted law instead of a real one,
+    # so the path a red LAW-A cell takes — its first failing draw shrunk
+    # against the same property, both forms in the report — runs on every
+    # green build rather than only on the day a law breaks.
+    #
+    # The plant: "the pair inserts fewer than two clusters". Every
+    # `clsMultiSection` draw inserts three, one per edit, so every draw
+    # fails, and the known minimum is TWO inserted clusters by the arithmetic
+    # of the first case above. Like `LAW-A2`, the plant draws from the cell's
+    # stream, so the predicate's replay of that stream is on the path too.
+    proc plantedLaw(draw: EditDraw; r: var Rng; o: var LawOutcome) =
+      discard r.rand(9)
+      let n = insertedClusterCount(draw.aEdits & draw.bEdits)
+      o.note(n < 2, "planted: " & $n & " clusters in " & describe(draw))
+    proc heldLaw(draw: EditDraw; r: var Rng; o: var LawOutcome) =
+      discard r.rand(9)
+      o.note(true, "")
+    const PlantSeed = Seed xor 0x7a7a'u32
+    var r = initRng(PlantSeed)
+    let o = runCell(plantedLaw, clsMultiSection, docs, r)
+    let cx = o.counterexample
+    echo "  the law runner, on a planted failure:\n" & o.shrinkReport.indent(4)
+    counted o.draws == DrawsPerCell
+    counted o.failed == DrawsPerCell
+    counted "original:" in o.shrinkReport
+    counted "shrunk to:" in o.shrinkReport
+    let bothForms = "original:  " & describe(cx.original) & "\n" &
+                    "shrunk to: " & describe(cx.shrunk)
+    counted o.shrinkReport == bothForms
+    counted cx.shrinkError.len == 0
+    counted cx.stillFails
+    # The report is about the FIRST failing draw, which here is the cell's
+    # first draw: drawn again from the same seed, it is the original.
+    var again = initRng(PlantSeed)
+    let first = genDraw(docs[again.rand(docs.len - 1)], again, clsMultiSection)
+    counted cx.original == first
+    counted insertedClusterCount(first.aEdits & first.bEdits) > 2
+    # THE KNOWN MINIMUM, as a number.
+    counted insertedClusterCount(cx.shrunk.aEdits & cx.shrunk.bEdits) == 2
+    counted cx.shrunk.doc == first.doc
+    # LOCALLY MINIMAL, by exhausting the reductions, as above.
+    var smallerAndStillFailing = 0
+    for cand in shrinkCandidates(cx.shrunk):
+      if cand.isValidDraw:
+        var probeStream = initRng(PlantSeed)
+        var probe = LawOutcome()
+        plantedLaw(cand, probeStream, probe)
+        if probe.failed > 0: inc smallerAndStillFailing
+    counted smallerAndStillFailing == 0
+    # Shrinking never moved the cell's stream: a cell whose law holds, and
+    # draws the same operand, leaves the stream exactly where this red one
+    # did — so a red cell cannot change what the cells after it draw.
+    var control = initRng(PlantSeed)
+    let green = runCell(heldLaw, clsMultiSection, docs, control)
+    counted green.failed == 0
+    counted green.shrinkReport.len == 0
+    counted r.nextU32() == control.nextU32()
+
+  test "a planted failure in a FUZZ-1 stream is reported shrunk, with both forms":
+    # The same for `runFuzz`: the real step invariants with one planted on
+    # top, "a step inserts fewer than two clusters". This seed's FIRST step
+    # is a `clsWholeDocument` class step, which replaces the whole document
+    # with two to four clusters (three here), so the stream breaks at once on
+    # a draw bigger than the minimum. The known minimum is again TWO inserted
+    # clusters, and since a FUZZ-1 step applies only the draw's `a` edits,
+    # the shrinker can drop every `b` edit too: the minimum has none.
+    proc plantedStep(text: string; store: TextStore; cs: ChangeSet;
+                     step: int; docId: string): StepVerdict =
+      result = fuzzStep(text, store, cs, step, docId)
+      var n = 0
+      for rg in cs.changedRangeSeq(individual = true):
+        n += clustersIn(rg.inserted)
+      if n >= 2:
+        result.problems.add "planted: step " & $step & " inserts " & $n &
+                            " clusters in " & docId
+    var r = initRng(Seed xor 0x7b7b'u32)
+    let o = runFuzz(plantedStep, clsWholeDocument, docs, r,
+                    rounds = 1, stepsPerRound = 12)
+    let cx = o.counterexample
+    echo "  the FUZZ-1 runner, on a planted failure:\n" &
+         o.shrinkReport.indent(4)
+    # The stream stopped at the step that broke, and only the plant broke it.
+    counted o.steps == 1
+    counted o.problems.len == 1
+    counted "original:" in o.shrinkReport
+    counted "shrunk to:" in o.shrinkReport
+    let bothForms = "original:  " & describe(cx.original) & "\n" &
+                    "shrunk to: " & describe(cx.shrunk)
+    counted o.shrinkReport == bothForms
+    counted cx.shrinkError.len == 0
+    counted cx.stillFails
+    # The original is the class step's own draw: one edit over the whole
+    # document, inserting more than the minimum.
+    counted cx.original.intended == clsWholeDocument
+    counted cx.original.aEdits.len == 1 and
+            cx.original.aEdits[0].fromPos == 0 and
+            cx.original.aEdits[0].toPos == cx.original.doc.len
+    counted insertedClusterCount(cx.original.aEdits) > 2
+    # THE KNOWN MINIMUM, as a number, and nothing of `b`.
+    counted insertedClusterCount(cx.shrunk.aEdits) == 2
+    counted cx.shrunk.bEdits.len == 0
+    counted cx.shrunk.doc == cx.original.doc
+    # LOCALLY MINIMAL, each reduction replayed on the document and the store
+    # as step 1 found them.
+    var smallerAndStillFailing = 0
+    for cand in shrinkCandidates(cx.shrunk):
+      if cand.isValidDraw and
+         plantedStep(cand.doc, toTextStore(cand.doc),
+                     changeSet(cand.doc.len, cand.aEdits), 1,
+                     cand.docId).problems.len > 0:
+        inc smallerAndStillFailing
+    counted smallerAndStillFailing == 0
+
+  test "a FUZZ-1 step drawn with no class rebuilds as the draw the shrinker reduces":
+    # A `genSimple` step has no draw of its own, so `runFuzz` hands the
+    # shrinker `stepDraw` of it. Shrinking that draw is shrinking the STEP
+    # only if it rebuilds the step's change set exactly, which is checked
+    # here over a short stream on every generated document, c7's ill-formed
+    # bytes included.
+    var r = initRng(Seed xor 0x7c7c'u32)
+    var steps = 0
+    var rebuilt = 0
+    for d in docs:
+      var text = d.text
+      for step in 1 .. 6:
+        let cs = genSimple(text, r)
+        let dr = stepDraw(d.id, text, cs, clsEmpty)
+        inc steps
+        if dr.isValidDraw and dr.doc == text and dr.bEdits.len == 0 and
+           changeSet(dr.doc.len, dr.aEdits) == cs:
+          inc rebuilt
+        else:
+          checkpoint("not rebuilt at step " & $step & ": " & describe(dr))
+        text = cs.apply(text)
+    counted steps == docs.len * 6
+    counted rebuilt == steps
 
 # ---------------------------------------------------------------------------
 # The tally

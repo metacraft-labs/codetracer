@@ -75,6 +75,7 @@ import ../../editor/wrap
 import ../corpus/unicode_corpus
 import ../generators/change_generator
 import ../generators/decoration_generator
+import ../generators/shrinking
 
 # ---------------------------------------------------------------------------
 # Counted assertions
@@ -86,7 +87,10 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 1286
+const ExpectedAssertions = 1307
+  ## +21 on 2026-12-10: §4.5's two cases through the cells' own runner — a
+  ## planted failure reported shrunk, and every population case re-run from
+  ## its draw.
   ## +2 on 2026-10-24: PLAT-70 Part C's `find_match.nim` joined the editor
   ## directory, so the §35 scan covers one more module.
   ## **AND AGAIN ON 2026-09-20: PLAT-33 ADDED `collab_text.nim`, THE SEVENTH
@@ -200,6 +204,8 @@ type Observation = object
   oracleSaid: bool          ## whether the oracle found the marker at all
   landing: int
   newLen: int
+  draw: AnchorDraw          ## the case it came from, which the shrinker reduces
+  site: int                 ## the sentinel site the anchor sits at
 
 type PopulationStats = object
   transactions: int
@@ -215,15 +221,56 @@ type PopulationStats = object
 var observations: seq[Observation] = @[]
 var pop: PopulationStats
 
+let populationDocs = genDocs(Seed)
+  ## The eighteen generated windows every population below is drawn over, and
+  ## the documents a re-run of one case starts from again.
+
+var caseStreams: seq[Rng] = @[]
+  ## §4.5: the stream exactly as each transaction's draw found it, one per
+  ## (document, edit kind, salt) in drawing order. A `Rng` is a value, so this
+  ## is a copy: re-running a case from it never moves the population's own
+  ## stream, and the shrinker's predicate draws nothing from the suite.
+
+func kindIndex(cls: ShapeClass): int =
+  ## `cls`'s row in `AnchorEditKinds`, or -1 for a class that is not one of
+  ## the five edit kinds.
+  result = -1
+  for ki, k in AnchorEditKinds:
+    if k == cls: return ki
+
+proc observeAnchors(ad: AnchorDoc; cs: ChangeSet;
+                    draw: AnchorDraw): seq[Observation] =
+  ## Every anchor of `ad` under `cs`, beside the sentinel re-scan's answer.
+  ## The population and the shrinker's re-runs both observe through this one
+  ## routine, so a re-run measures a case exactly as the population did.
+  # THE TRANSACTION, not the bare change set: `FUZZ-2` is quantified over
+  # a transaction stream and the two are different subjects.
+  let t = transaction(cs)
+  let newDoc = t.apply(ad.text)
+  result = @[]
+  for a in anchorsOf(ad):
+    let m = a.mapAnchor(cs)
+    let o = oracleOf(ad, a, newDoc)
+    var agreed = false
+    if o.isSome:
+      agreed = m.fate == mapSurvived and m.landingOf == o.get
+    else:
+      agreed = m.fate != mapSurvived
+    result.add Observation(
+      docId: ad.docId, cls: draw.cls, side: a.side, surface: a.surface,
+      fate: m.fate, agreedWithOracle: agreed, oracleSaid: o.isSome,
+      landing: m.landingOf, newLen: newDoc.len, draw: draw,
+      site: siteOfAnchor(a))
+
 proc buildPopulation() =
   ## **ONE PASS, BOUND TO A NAME.** §34's first rule is mechanical: an
   ## expression that mentions a generator twice draws twice. Every draw below
   ## is `let x = ...` before anything reads two of its parts.
-  let docs = genDocs(Seed)
+  let docs = populationDocs
   pop.docs = docs.len
   var r = initRng(Seed)
   var anchorIds: seq[string] = @[]
-  for d in docs:
+  for di, d in docs:
     let ad = plantSentinels(d)
     let anchors = anchorsOf(ad)
     for a in anchors:
@@ -234,39 +281,50 @@ proc buildPopulation() =
       if not seen: anchorIds.add key
     for ki, cls in AnchorEditKinds:
       for salt in 0 ..< Salts:
+        caseStreams.add r
         let cs = genChange(ad, r, cls)
         let realised = classifyChange(cs)
         inc pop.transactions
         inc pop.editKindCounts[ki]
         if realised == cls: inc pop.editKindRealised[ki]
         if witnessEditRule(ad, cs): inc pop.ruleWitnessed
-        # THE TRANSACTION, not the bare change set: `FUZZ-2` is quantified over
-        # a transaction stream and the two are different subjects.
-        let t = transaction(cs)
-        let newDoc = t.apply(ad.text)
         # The boundary-side class: does this change set insert EXACTLY at an
         # anchor, which is the only shape where the side decides?
         for site in ad.sites:
           for ch in cs.changedRanges(individual = true):
             if ch.fromA == ch.toA and ch.fromA == site.anchorPos:
               inc pop.sideAtBoundary
-        for a in anchors:
-          let m = a.mapAnchor(cs)
-          let o = oracleOf(ad, a, newDoc)
-          var agreed = false
-          if o.isSome:
-            agreed = m.fate == mapSurvived and m.landingOf == o.get
-          else:
-            agreed = m.fate != mapSurvived
-            inc pop.deletedText
+        let draw = AnchorDraw(docIndex: di, cls: cls, sites: SitesPerDoc,
+                              salt: uint32(salt))
+        for o in observeAnchors(ad, cs, draw):
+          if not o.oracleSaid: inc pop.deletedText
           inc pop.anchorObservations
-          observations.add Observation(
-            docId: d.id, cls: cls, side: a.side, surface: a.surface,
-            fate: m.fate, agreedWithOracle: agreed, oracleSaid: o.isSome,
-            landing: m.landingOf, newLen: newDoc.len)
+          observations.add o
   pop.distinctAnchors = anchorIds.len
 
 buildPopulation()
+
+proc populationCase(draw: AnchorDraw): seq[Observation] =
+  ## The observations of ONE case, re-run from its draw: the draw's document
+  ## planted with the draw's number of sites, and the draw's edit kind drawn
+  ## from the stream exactly as the population's case at (document, kind,
+  ## salt) found it. A draw the generator cannot build is no case at all, so
+  ## it is no counterexample either: `clsMultiSection` needs a site for each
+  ## of its three roles, and with fewer its edits overlap and are refused.
+  let ki = kindIndex(draw.cls)
+  if ki < 0 or draw.docIndex < 0 or draw.docIndex >= populationDocs.len or
+     int(draw.salt) >= Salts:
+    return @[]
+  var r = caseStreams[(draw.docIndex * AnchorEditKindCount + ki) * Salts +
+                      int(draw.salt)]
+  var ad: AnchorDoc
+  var cs: ChangeSet
+  try:
+    ad = plantSentinels(populationDocs[draw.docIndex], draw.sites)
+    cs = genChange(ad, r, draw.cls)
+  except GeneratorError, ChangeSetError:
+    return @[]
+  observeAnchors(ad, cs, draw)
 
 # THE REACHABILITY TABLE, DECLARED. `true` means the generator's five edit
 # kinds can produce that (side, fate) combination; `false` means they cannot,
@@ -438,23 +496,45 @@ type SetOutcome = object
 
 var setOutcomes: array[5, SetOutcome]
 
-proc buildSetCell(ki: int; cls: ShapeClass; d: GenDoc; r: var Rng) =
-  let ad = plantSentinels(d)
+proc addCounts[T: object](total: var T; one: T) =
+  ## Field by field: every field of these tallies is a count, and the per-kind
+  ## and per-class totals are the sums of their pairs' and streams' own.
+  for t, o in fields(total, one): t += o
+
+type SetPair = object
+  ## One (edit kind, document) pair with its own tallies: the unit `LAW-D3`
+  ## and `LAW-D4` hold per pair, so the unit the shrinker reduces.
+  draw: AnchorDraw       ## the document, the edit kind, every site; salt 0
+  outcome: SetOutcome    ## this pair alone, so `comparedPairs` is 1
+
+var setPairs: seq[SetPair] = @[]
+var setStreams: seq[Rng] = @[]
+  ## The stream as each pair's draws found it, in drawing order (edit kind,
+  ## then document), for the same reason as `caseStreams`.
+
+proc drawSetPair(d: GenDoc; draw: AnchorDraw;
+                 r: var Rng): (AnchorDoc, DecorationSet, ChangeSet) =
+  let ad = plantSentinels(d, draw.sites)
   let before = genDecorations(ad, r, DecorationsPerDoc)
-  let cs = genChange(ad, r, cls)
+  (ad, before, genChange(ad, r, draw.cls))
+
+proc measureSetPair(ad: AnchorDoc; before: DecorationSet; cs: ChangeSet;
+                    o: var SetOutcome) =
+  ## `LAW-D3` and `LAW-D4`'s measurements of one pair, tallied into `o` as
+  ## they are made: a raise part-way keeps what was counted before it.
   let newDoc = cs.apply(ad.text)
   var fast: MapStats
   var slow: MapStats
   let mappedFast = mapRangeSet(before.ranges, cs, fast)
   let mappedSlow = mapRangeSetWalked(before.ranges, cs, slow)
-  if mappedFast == mappedSlow: inc setOutcomes[ki].equalSets
-  setOutcomes[ki].skipped += fast.chunksSkipped
-  setOutcomes[ki].walked += slow.chunksWalked
-  setOutcomes[ki].dropped += fast.valuesDropped
+  if mappedFast == mappedSlow: inc o.equalSets
+  o.skipped += fast.chunksSkipped
+  o.walked += slow.chunksWalked
+  o.dropped += fast.valuesDropped
   var ok = true
   for v in mappedFast.allValues():
     if v.fromAnchor.pos < 0 or v.toAnchor.pos > newDoc.len: ok = false
-  if ok: inc setOutcomes[ki].inBounds
+  if ok: inc o.inBounds
   # `LAW-D4`: the reported span contains every actual difference, and it is
   # `none` exactly when there is none.
   var st: CompareStats
@@ -462,22 +542,24 @@ proc buildSetCell(ki: int; cls: ShapeClass; d: GenDoc; r: var Rng) =
                          max(ad.text.len, newDoc.len), st)
   let diffs = differencesWalked(before.ranges, mappedFast)
   if diffs.len == 0:
-    inc setOutcomes[ki].identicalPairs
-    if span.isNone: inc setOutcomes[ki].emptyWhenEqual
+    inc o.identicalPairs
+    if span.isNone: inc o.emptyWhenEqual
   else:
-    inc setOutcomes[ki].differingPairs
+    inc o.differingPairs
     if span.isSome:
       var sound = true
       for p in diffs:
         if p < span.get[0] or p > span.get[1]: sound = false
-      if sound: inc setOutcomes[ki].soundSpans
+      if sound: inc o.soundSpans
 
 proc buildSetPopulation() =
-  let docs = genDocs(Seed)
   var r = initRng(Seed xor 0xD3D4'u32)
   for ki, cls in AnchorEditKinds:
-    for d in docs:
-      inc setOutcomes[ki].comparedPairs
+    for di, d in populationDocs:
+      let draw = AnchorDraw(docIndex: di, cls: cls, sites: SitesPerDoc,
+                            salt: 0'u32)
+      setStreams.add r
+      var o = SetOutcome(comparedPairs: 1)
       # **A RAISE IN A MODULE-SCOPE POPULATION KILLS EVERY CASE IN THE FILE**,
       # and a run that prints nothing looks exactly like a run in which every
       # case passed if the only signal read is an exit status. `mapRangeSet`
@@ -488,11 +570,34 @@ proc buildSetPopulation() =
       # that widens the skip predicate reported HARNESS-FAILURE instead of a
       # kill, because the process died before `unittest` printed a line.
       try:
-        buildSetCell(ki, cls, d, r)
+        let (ad, before, cs) = drawSetPair(d, draw, r)
+        measureSetPair(ad, before, cs, o)
       except CatchableError:
-        inc setOutcomes[ki].raised
+        inc o.raised
+      setPairs.add SetPair(draw: draw, outcome: o)
+      setOutcomes[ki].addCounts o
 
 buildSetPopulation()
+
+proc setCase(draw: AnchorDraw): seq[SetPair] =
+  ## One pair, re-run from its draw as `populationCase` re-runs a
+  ## transaction. A raise while MEASURING is the pair's own `raised`, as in
+  ## the population; a draw the generator refuses to BUILD is no pair.
+  let ki = kindIndex(draw.cls)
+  if ki < 0 or draw.docIndex < 0 or draw.docIndex >= populationDocs.len:
+    return @[]
+  var r = setStreams[ki * populationDocs.len + draw.docIndex]
+  var built: (AnchorDoc, DecorationSet, ChangeSet)
+  try:
+    built = drawSetPair(populationDocs[draw.docIndex], draw, r)
+  except GeneratorError, ChangeSetError:
+    return @[]
+  var o = SetOutcome(comparedPairs: 1)
+  try:
+    measureSetPair(built[0], built[1], built[2], o)
+  except CatchableError:
+    inc o.raised
+  @[SetPair(draw: draw, outcome: o)]
 
 # ---------------------------------------------------------------------------
 # `FUZZ-2` / `FUZZ-7` — a multi-step transaction stream, per corpus class
@@ -513,8 +618,25 @@ type FuzzOutcome = object
 
 var fuzzOutcomes: array[CorpusClassCount, FuzzOutcome]
 
-proc buildFuzzDoc(c: int; d: GenDoc; r: var Rng) =
-      let ad = plantSentinels(d)
+type FuzzRun = object
+  ## One document's stream with its own tallies: the unit `FUZZ-2` and
+  ## `FUZZ-7` hold per stream, so the unit the shrinker reduces.
+  draw: AnchorDraw
+    ## The document and its sites. A stream draws its own edits rather
+    ## than one edit kind, so its draw carries `clsEmpty`, the kind with no
+    ## edit, and the shrinker has no kind to reduce; salt 0.
+  corpusClass: int        ## 0-based, as `fuzzOutcomes` is indexed
+  outcome: FuzzOutcome    ## this stream alone
+
+var fuzzRuns: seq[FuzzRun] = @[]
+var fuzzStreams: seq[Rng] = newSeq[Rng](populationDocs.len)
+  ## Per document, its class's stream as that document's draws found it (the
+  ## second document of a class starts where the first left it), for the same
+  ## reason as `caseStreams`.
+
+proc buildFuzzDoc(ad: AnchorDoc; r: var Rng; o: var FuzzOutcome) =
+      ## One document's stream, tallied into `o` step by step, so a raise
+      ## part-way keeps what was counted before it.
       var doc = ad.text
       var live = anchorsOf(ad)
       var dead = 0
@@ -542,54 +664,152 @@ proc buildFuzzDoc(c: int; d: GenDoc; r: var Rng) =
             cs = changeSet(doc.len, [Edit(fromPos: lo, toPos: hi, insert: "")])
         let t = transaction(cs)
         let nextDoc = t.apply(doc)
-        inc fuzzOutcomes[c].steps
+        inc o.steps
         var stillLive: seq[Anchor] = @[]
         for a in live:
           let m = a.mapAnchor(cs)
-          inc fuzzOutcomes[c].anchorChecks
+          inc o.anchorChecks
           # FUZZ-2: inside [0, len] OR a typed non-survived fate. Both arms
           # counted, so "every anchor survived" and "every anchor died" are
           # both visible in the report.
           if m.fate == mapSurvived:
             if m.position < 0 or m.position > nextDoc.len:
-              inc fuzzOutcomes[c].outOfRange
+              inc o.outOfRange
             stillLive.add Anchor(pos: m.position, side: a.side,
                                  surface: a.surface, id: a.id)
           else:
-            inc fuzzOutcomes[c].typedFates
+            inc o.typedFates
             inc dead
         live = stillLive
         var st: MapStats
         ds = mapDecorationSet(ds, cs, st)
         for v in ds.ranges.allValues():
-          inc fuzzOutcomes[c].decoChecks
+          inc o.decoChecks
           if v.fromAnchor.pos < 0 or v.toAnchor.pos > nextDoc.len:
-            inc fuzzOutcomes[c].outOfBounds
-          if v.toAnchor.pos < v.fromAnchor.pos: inc fuzzOutcomes[c].unordered
+            inc o.outOfBounds
+          if v.toAnchor.pos < v.fromAnchor.pos: inc o.unordered
         let vs = ds.ranges.allValues()
         for i in 1 ..< vs.len:
           if vs[i].fromAnchor.pos < vs[i - 1].fromAnchor.pos:
-            inc fuzzOutcomes[c].unordered
-        if nextDoc.len != doc.len: inc fuzzOutcomes[c].movedRows
+            inc o.unordered
+        if nextDoc.len != doc.len: inc o.movedRows
         doc = nextDoc
 
 proc buildFuzz() =
-  let docs = genDocs(Seed)
   for c in 0 ..< CorpusClassCount:
     var r = initRng(Seed xor uint32(0xF2F7 + c))
-    for d in docs:
+    for di, d in populationDocs:
       if classOfDocId(d.id) != c + 1: continue
+      fuzzStreams[di] = r
+      var o: FuzzOutcome
       # CAUGHT AND COUNTED, for the same reason `buildSetPopulation` catches
       # (see there): `mapRangeSet`'s §36a guard raises when the skip predicate
       # and `mapPos` disagree, and an exception at module scope makes every
       # case in the file disappear — which is indistinguishable from a run in
       # which they all passed if the only signal read is an exit status.
       try:
-        buildFuzzDoc(c, d, r)
+        buildFuzzDoc(plantSentinels(d), r, o)
       except CatchableError:
-        inc fuzzOutcomes[c].raised
+        inc o.raised
+      fuzzRuns.add FuzzRun(
+        draw: AnchorDraw(docIndex: di, cls: clsEmpty, sites: SitesPerDoc,
+                         salt: 0'u32),
+        corpusClass: c, outcome: o)
+      fuzzOutcomes[c].addCounts o
 
 buildFuzz()
+
+proc fuzzCase(draw: AnchorDraw): seq[FuzzRun] =
+  ## One document's stream, re-run from its draw: the document planted with
+  ## the draw's number of sites, then the same stream of steps from the
+  ## recorded stream. A layout the generator refuses is no stream.
+  if draw.docIndex < 0 or draw.docIndex >= populationDocs.len: return @[]
+  let d = populationDocs[draw.docIndex]
+  var ad: AnchorDoc
+  try:
+    ad = plantSentinels(d, draw.sites)
+  except GeneratorError:
+    return @[]
+  var r = fuzzStreams[draw.docIndex]
+  var o: FuzzOutcome
+  try:
+    buildFuzzDoc(ad, r, o)
+  except CatchableError:
+    inc o.raised
+  @[FuzzRun(draw: draw, corpusClass: classOfDocId(d.id) - 1, outcome: o)]
+
+# ---------------------------------------------------------------------------
+# §4.5 — the cell runner every LAW-D and FUZZ cell checks its items through
+# ---------------------------------------------------------------------------
+
+type CellVerdict[T] = object
+  ## One cell over its items: observations, set pairs or fuzz streams.
+  seen: int                ## items that fall in the cell
+  held: int                ## items the cell's property held for
+  broken: seq[T]           ## the first four it did not
+  counterexample: Shrunk[AnchorDraw]
+    ## The first broken item's draw beside its locally minimal reduction.
+  shrinkReport: string
+    ## `report(counterexample)`: both forms. Empty while every item has held.
+
+proc runCell[T](items: seq[T]; inCell, holds: proc (x: T): bool;
+                rerun: proc (d: AnchorDraw): seq[T]): CellVerdict[T] =
+  ## A cell's property over the items that fall in it. The property is a
+  ## PARAMETER, so the shrink-on-failure path below is one piece of code for
+  ## every cell and for the planted property that tests it.
+  ##
+  ## **§4.5, ON THE FIRST ITEM THAT BREAKS.** Its draw is shrunk by the
+  ## generator's shrinker against the SAME cell: a candidate fails when its
+  ## `rerun` yields an item that falls in the cell and breaks it. A candidate
+  ## of another edit kind or corpus class is a case of another cell, and one
+  ## the generator cannot build re-runs to nothing, so neither is a
+  ## counterexample. `rerun` starts from a recorded copy of the population's
+  ## stream: shrinking draws nothing from the suite, and runs only when a cell
+  ## is already red.
+  ##
+  ## Some checks have no draw to shrink, and print their own numbers instead:
+  ## the population floors (`seen > 0`, `skipped > 0`, `typedFates > 0`, ...),
+  ## which no single case can fail; `LAW-D5`, quantified over hand-built order
+  ## lists; and `LAW-C7`, over one line derived from each corpus class.
+  result.broken = @[]
+  for x in items:
+    if not inCell(x): continue
+    inc result.seen
+    if holds(x):
+      inc result.held
+      continue
+    if result.broken.len < 4: result.broken.add x
+    if result.shrinkReport.len == 0:
+      result.counterexample = shrinkFailure(x.draw,
+        proc (d: AnchorDraw): bool =
+          for y in rerun(d):
+            if inCell(y) and not holds(y): return true
+          false)
+      result.shrinkReport = report(result.counterexample)
+
+proc checkpointReport(report: string) =
+  ## A shrink report into the failure output, one checkpoint per line so
+  ## both forms print at the same indentation. Nothing while it is empty.
+  for line in report.splitLines:
+    if line.len > 0: checkpoint(line)
+
+func holdsD3(o: SetOutcome): bool =
+  ## `LAW-D3` of one pair: the three equalities its cell sums over the pairs.
+  o.raised == 0 and o.equalSets == 1 and o.inBounds == 1
+
+func holdsD4(p: SetPair): bool =
+  ## `LAW-D4` of one pair, as its cell's equalities read per pair.
+  let o = p.outcome
+  o.differingPairs + o.identicalPairs == 1 and
+    o.soundSpans == o.differingPairs and
+    o.emptyWhenEqual == o.identicalPairs and
+    (p.draw.cls != clsEmpty or o.identicalPairs == 1)
+
+func holdsF2(o: FuzzOutcome): bool =
+  o.steps == FuzzSteps and o.outOfRange == 0 and o.raised == 0
+
+func holdsF7(o: FuzzOutcome): bool =
+  o.outOfBounds == 0 and o.unordered == 0 and o.raised == 0
 
 # ===========================================================================
 # THE SUITES
@@ -741,28 +961,31 @@ suite "PLAT-28 — LAW-D1, anchors track their text against an independent oracl
         let cellName = "LAW-D1 anchor: " & sideName(side) & " x " &
                        fateName(fate) & " x " & $cls
         test cellName:
-          var seen = 0
-          var agreed = 0
-          var disagreements: seq[string] = @[]
-          for o in observations:
-            if o.side != side or o.fate != fate or o.cls != cls: continue
-            inc seen
-            if o.agreedWithOracle: inc agreed
-            elif disagreements.len < 4:
-              disagreements.add o.docId & " " & fateName(o.fate) & " landing " &
-                $o.landing
-          for d in disagreements: checkpoint(d)
-          checkpoint("observations: " & $seen & ", agreed: " & $agreed)
+          # An observation of this cell holds when the cell is reachable and
+          # the sentinel re-scan agreed with the model; in an unreachable cell
+          # no observation holds, since its being there is the failure.
+          let v = runCell(observations,
+            proc (o: Observation): bool =
+              o.side == side and o.fate == fate and o.cls == cls,
+            proc (o: Observation): bool =
+              Reachable[ki][fi] and o.agreedWithOracle,
+            populationCase)
+          for o in v.broken:
+            checkpoint(o.docId & " " & fateName(o.fate) & " landing " &
+                       $o.landing)
+          checkpoint("observations: " & $v.seen & ", held: " & $v.held)
+          # §4.5: the first observation that broke the cell, its case shrunk.
+          checkpointReport(v.shrinkReport)
           if Reachable[ki][fi]:
             # REACHABLE: the cell was realised AND every observation in it
             # agreed with the sentinel re-scan.
-            counted seen > 0
-            counted agreed == seen
+            counted v.seen > 0
+            counted v.held == v.seen
           else:
             # UNREACHABLE BY CONSTRUCTION, asserted rather than omitted. A
             # model change that makes this combination happen is red here and
             # nowhere else.
-            counted seen == 0
+            counted v.seen == 0
           note(lawD1, 2)
 
 # ---------------------------------------------------------------------------
@@ -774,22 +997,27 @@ suite "PLAT-28 — LAW-D2, a deleted anchor has a typed fate":
   for surface in AnchorSurface:
     for fate in FateOrder:
       test "LAW-D2 fate: " & $surface & " x " & fateName(fate):
-        var seen = 0
-        var reported = 0
+        # THE FATE IS REPORTED RATHER THAN A PLAUSIBLE NEIGHBOURING POSITION.
+        # The oracle said whether the text is gone; the model said a fate;
+        # the two must agree, and that is the whole of the law.
+        let v = runCell(observations,
+          proc (o: Observation): bool = o.surface == surface and o.fate == fate,
+          proc (o: Observation): bool = (o.fate == mapSurvived) == o.oracleSaid,
+          populationCase)
         var refusedPosition = 0
         for o in observations:
           if o.surface != surface or o.fate != fate: continue
-          inc seen
-          # THE FATE IS REPORTED RATHER THAN A PLAUSIBLE NEIGHBOURING POSITION.
-          # The oracle said whether the text is gone; the model said a fate;
-          # the two must agree, and that is the whole of the law.
-          if (o.fate == mapSurvived) == o.oracleSaid: inc reported
           if o.fate != mapSurvived: inc refusedPosition
-        checkpoint($surface & " x " & fateName(fate) & ": " & $seen &
+        checkpoint($surface & " x " & fateName(fate) & ": " & $v.seen &
                    " observations")
-        counted seen > 0
-        counted reported == seen
-        if fate != mapSurvived: counted refusedPosition == seen
+        for o in v.broken:
+          checkpoint(o.docId & " " & fateName(o.fate) & " oracle found it: " &
+                     $o.oracleSaid)
+        # §4.5: the first observation that broke the cell, its case shrunk.
+        checkpointReport(v.shrinkReport)
+        counted v.seen > 0
+        counted v.held == v.seen
+        if fate != mapSurvived: counted refusedPosition == v.seen
         else: counted refusedPosition == 0
         note(lawD2, 3)
 
@@ -827,6 +1055,15 @@ suite "PLAT-28 — LAW-D3, chunk-skipping mapping equals walking":
       checkpoint($cls & ": " & $o.equalSets & " of " & $o.comparedPairs &
                  " equal, " & $o.skipped & " chunks skipped, " & $o.walked &
                  " walked, " & $o.dropped & " values dropped")
+      # §4.5: the first pair that broke the law, its draw shrunk. The pairs
+      # are held to the per-pair form of the three equalities below, so this
+      # prints exactly when one of those is red.
+      let v = runCell(setPairs,
+        proc (p: SetPair): bool = p.draw.cls == cls,
+        proc (p: SetPair): bool = holdsD3(p.outcome),
+        setCase)
+      for p in v.broken: checkpoint("broke the law: " & describe(p.draw))
+      checkpointReport(v.shrinkReport)
       counted o.comparedPairs == CorpusDocs.len
       # NO CELL RAISED. `mapRangeSet`'s own §36a guard fires when the skip
       # predicate and `mapPos` disagree, which is `LAW-D3`'s published killer
@@ -849,6 +1086,12 @@ suite "PLAT-28 — LAW-D4, set comparison over a span is sound":
       checkpoint($cls & ": " & $o.differingPairs & " differing, " &
                  $o.identicalPairs & " identical, " & $o.soundSpans &
                  " sound spans, " & $o.emptyWhenEqual & " empty-when-equal")
+      # §4.5, as in `LAW-D3`: every equality below except the floor
+      # `differingPairs > 0`, read per pair.
+      let v = runCell(setPairs,
+        proc (p: SetPair): bool = p.draw.cls == cls, holdsD4, setCase)
+      for p in v.broken: checkpoint("broke the law: " & describe(p.draw))
+      checkpointReport(v.shrinkReport)
       counted o.differingPairs + o.identicalPairs == o.comparedPairs
       # SOUNDNESS: every reported span contains every actual difference.
       counted o.soundSpans == o.differingPairs
@@ -1028,6 +1271,14 @@ suite "PLAT-28 — FUZZ-2, every anchor resolves or reports a typed fate":
       checkpoint("class " & $(c + 1) & ": " & $o.steps & " steps, " &
                  $o.anchorChecks & " anchor checks, " & $o.typedFates &
                  " typed fates, " & $o.outOfRange & " out of range")
+      # §4.5: the first stream that broke the invariant, its draw shrunk —
+      # each stream held to its share of the equalities below.
+      let v = runCell(fuzzRuns,
+        proc (run: FuzzRun): bool = run.corpusClass == c,
+        proc (run: FuzzRun): bool = holdsF2(run.outcome),
+        fuzzCase)
+      for run in v.broken: checkpoint("broke it: " & describe(run.draw))
+      checkpointReport(v.shrinkReport)
       counted o.steps == 2 * FuzzSteps      # two documents per class
       counted o.anchorChecks > 0
       counted o.outOfRange == 0
@@ -1044,6 +1295,13 @@ suite "PLAT-28 — FUZZ-7, every decoration range stays in bounds and ordered":
       checkpoint("class " & $(c + 1) & ": " & $o.decoChecks &
                  " decoration checks, " & $o.outOfBounds & " out of bounds, " &
                  $o.unordered & " unordered")
+      # §4.5, as in `FUZZ-2`.
+      let v = runCell(fuzzRuns,
+        proc (run: FuzzRun): bool = run.corpusClass == c,
+        proc (run: FuzzRun): bool = holdsF7(run.outcome),
+        fuzzCase)
+      for run in v.broken: checkpoint("broke it: " & describe(run.draw))
+      checkpointReport(v.shrinkReport)
       counted o.decoChecks > 0
       counted o.outOfBounds == 0
       counted o.unordered == 0
@@ -1407,6 +1665,91 @@ suite "PLAT-28 — the suite's own non-vacuity":
     counted other.cls == clsMultiSection
     counted other.sites == 1
     counted other.docIndex == 0
+
+suite "PLAT-28 — the shrinker, through the cells' own runner":
+
+  test "a planted failure through the harness is reported shrunk, with both forms":
+    # The cells' own runner, handed a planted property instead of a law, so
+    # the path a red LAW-D or FUZZ cell takes — its first broken item's case
+    # shrunk against the same cell, both forms in the report — runs on every
+    # green build rather than only on the day a law breaks.
+    #
+    # The plant: "no `sideBefore` anchor sits at a site after the first". It
+    # is fed the observations of ONE large population case, so the shrinking
+    # starts from three sites, the fourteenth document and the multi-section
+    # kind. Every case with two or more sites breaks it, and every case with
+    # one site holds, so the known minimum is arithmetic: TWO sites, and the
+    # generator's smallest document (0) and kind (`clsEmpty`), which also have
+    # two sites. The salt is never reduced. On the way, every multi-section
+    # candidate with two sites is one the generator cannot build, and the
+    # runner must not take it for a counterexample.
+    let big = AnchorDraw(docIndex: 13, cls: clsMultiSection,
+                         sites: SitesPerDoc, salt: 7'u32)
+    var items: seq[Observation] = @[]
+    for o in observations:
+      if o.draw == big: items.add o
+    proc inPlantCell(o: Observation): bool = o.side == sideBefore
+    proc plantHolds(o: Observation): bool = o.site == 0
+    let v = runCell(items, inPlantCell, plantHolds, populationCase)
+    let cx = v.counterexample
+    echo "  the cell runner, on a planted failure:\n" & v.shrinkReport.indent(4)
+    counted items.len == SitesPerDoc * SideCount
+    counted v.seen == SitesPerDoc
+    counted v.held == 1
+    counted "original:" in v.shrinkReport
+    counted "shrunk to:" in v.shrinkReport
+    let bothForms = "original:  " & describe(cx.original) & "\n" &
+                    "shrunk to: " & describe(cx.shrunk)
+    counted v.shrinkReport == bothForms
+    counted cx.shrinkError.len == 0
+    counted cx.stillFails
+    counted cx.original == big
+    # THE KNOWN MINIMUM, as numbers.
+    counted cx.shrunk.sites == 2
+    counted cx.shrunk.docIndex == 0
+    counted cx.shrunk.cls == clsEmpty
+    counted cx.shrunk.salt == big.salt
+    # LOCALLY MINIMAL, by exhausting the reductions rather than by trusting
+    # the loop that produced it: every valid smaller draw stops failing.
+    var tried = 0
+    var smallerAndStillFailing = 0
+    for cand in shrinkCandidates(cx.shrunk):
+      if isValidDraw(cand):
+        inc tried
+        for o in populationCase(cand):
+          if inPlantCell(o) and not plantHolds(o):
+            inc smallerAndStillFailing
+            break
+    counted tried > 0
+    counted smallerAndStillFailing == 0
+
+  test "every population case re-runs from its draw, exactly":
+    # The shrinker's predicate re-runs a case from its draw. That is only a
+    # predicate about the case the cell saw if re-running the UNSHRUNK draw
+    # gives back exactly what the population measured, so every case of all
+    # three populations is re-run and compared, field by field.
+    var cases = 0
+    var sameObservations = 0
+    var i = 0
+    while i < observations.len:
+      let draw = observations[i].draw
+      var j = i
+      while j < observations.len and observations[j].draw == draw: inc j
+      inc cases
+      if populationCase(draw) == observations[i ..< j]: inc sameObservations
+      i = j
+    counted cases == pop.transactions
+    counted sameObservations == cases
+    var samePairs = 0
+    for p in setPairs:
+      if setCase(p.draw) == @[p]: inc samePairs
+    counted setPairs.len == AnchorEditKindCount * CorpusDocs.len
+    counted samePairs == setPairs.len
+    var sameRuns = 0
+    for run in fuzzRuns:
+      if fuzzCase(run.draw) == @[run]: inc sameRuns
+    counted fuzzRuns.len == CorpusDocs.len
+    counted sameRuns == fuzzRuns.len
 
 whenEveryTestRan "assertion count":
   echo "CHECKS: " & $countedAssertions
