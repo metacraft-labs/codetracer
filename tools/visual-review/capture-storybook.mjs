@@ -14,6 +14,10 @@ import { requireFreshStorybookStatic } from "./storybook-freshness.mjs";
 // story its judge passes; a story it fails is REFUSED, its image not written.
 import { JUDGE_RULES, loadStoryDeclarations, renderAndJudge, storyUrl } from "../../storybook/scripts/story-render-judge.mjs";
 import { readVerdicts, writeVerdicts } from "./capture-verdicts.mjs";
+// The build's files over HTTP, and the `/favicon.ico` a full Chromium asks
+// for on a run's first page, which the build does not have: answered 404, it
+// was a console error the judge refused the run's first capture over.
+import { serveStorybookStatic } from "./storybook-static-server.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "../..");
@@ -618,43 +622,6 @@ function run(command, args, options = {}) {
   });
 }
 
-function startStaticServer(port) {
-  const child = spawn("python3", [
-    "-m",
-    "http.server",
-    String(port),
-    "--bind",
-    "127.0.0.1",
-  ], {
-    cwd: staticDir,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  child.stderrText = "";
-  child.stderr.on("data", (chunk) => {
-    child.stderrText += chunk.toString();
-  });
-  return child;
-}
-
-async function waitForServer(port, child) {
-  const url = `http://127.0.0.1:${port}/iframe.html`;
-  for (let i = 0; i < 60; i++) {
-    if (child.exitCode !== null) {
-      throw new Error(
-        `Static server exited before startup on port ${port}: ${child.stderrText.trim()}`,
-      );
-    }
-    try {
-      const response = await fetch(url);
-      if (response.ok) return;
-    } catch {
-      // keep waiting
-    }
-    await new Promise((resolveWait) => setTimeout(resolveWait, 250));
-  }
-  throw new Error(`Timed out waiting for ${url}`);
-}
-
 function selectedEntries(map, selected) {
   if (Array.isArray(selected) && selected.length > 0) {
     return selected.map((name) => {
@@ -772,9 +739,12 @@ async function main() {
   const verdicts = readVerdicts(outDir);
   const refused = [];
 
-  const server = startStaticServer(port);
+  let server = null;
   try {
-    await waitForServer(port, server);
+    // Listening when the promise resolves, so the first page can load at once.
+    server = await serveStorybookStatic(staticDir, { port }).catch((error) => {
+      throw new Error(`cannot serve ${staticDir} on 127.0.0.1:${port} (--port): ${error.message}`);
+    });
     const browser = await chromium.launch({
       executablePath: chromiumExecutable(),
       headless: true,
@@ -1354,7 +1324,10 @@ async function main() {
       process.exitCode = 1;
     }
   } finally {
-    server.kill();
+    // Stops listening and drops the browser's kept-alive connections, so
+    // nothing holds the process open once the captures are done.
+    server?.close();
+    server?.closeAllConnections();
     // Also when a later capture throws (a font or theme refusal): the
     // images already written keep their verdicts.
     writeVerdicts(outDir, verdicts);

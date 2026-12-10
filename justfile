@@ -1181,6 +1181,19 @@ check-storybook-captures *args:
   node tools/visual-review/check-storybook-captures.mjs --self-test
   node tools/visual-review/check-storybook-captures.mjs "$@"
 
+# First the capture tool's static StoryBook server over real HTTP, with Node
+# alone: it answers the `/favicon.ico` a full Chromium asks for on its own, a
+# file the build lacks is still a 404 the judge sees, and nothing outside the
+# build is served. Then tools/visual-review/capture-storybook.mjs itself, on a
+# synthetic StoryBook with a full Chromium (`CODETRACER_CAPTURE_CHROMIUM`, else
+# Playwright's). Needs Playwright where the capture tool resolves it
+# (`storybook/`), and no StoryBook build. See
+# tools/visual-review/capture-storybook-test.mjs.
+# The capture tool's first capture of a run is not refused over the icon request.
+test-capture-storybook:
+  node tools/visual-review/storybook-static-server-test.mjs
+  node tools/visual-review/capture-storybook-test.mjs
+
 [positional-arguments]
 ensure-storybook-static *args:
   #!/usr/bin/env bash
