@@ -65,6 +65,9 @@ pub enum ClassificationSource {
     },
     /// Default terminator when nothing matched (spec §7.1 last row).
     Unknown,
+    /// A loop target bound to an element of the collection its loop
+    /// iterates (spec §7.2, Python row `for x in xs:`).
+    LoopIterator,
 }
 
 impl ClassificationSource {
@@ -74,6 +77,7 @@ impl ClassificationSource {
             ClassificationSource::UniversalTable { node_kind } => {
                 format!("built-in: universal table ({node_kind})")
             }
+            ClassificationSource::LoopIterator => "built-in: loop iterator".to_string(),
             ClassificationSource::Rule { provenance, .. } => provenance.render(),
             ClassificationSource::Unknown => "built-in: unknown terminator".to_string(),
         }
@@ -93,6 +97,12 @@ pub fn classify(
     // assignment is a destructuring pattern; otherwise fall back to
     // the whole LHS.
     let (target_locator, destructuring_index) = locate_target(ast, target_name);
+
+    // A loop target is bound to an element of the iterable, not to the
+    // iterable itself (spec §7.2, Python row `for x in xs:`).
+    if ast.is_loop_binding {
+        return classify_loop_target(ast, target_locator, lang, patterns);
+    }
 
     // Augmented assignment (`a += b`) is Computational regardless of
     // the syntactic RHS shape — semantically it's `a = a + b`
@@ -317,6 +327,114 @@ fn classify_destructuring(
         },
         operand_snapshots: Vec::new(),
     })
+}
+
+// ---------------------------------------------------------------------------
+// Loop targets (spec §4.2, §7.2 Python row `for x in xs:`)
+// ---------------------------------------------------------------------------
+
+/// Dict view methods: iterating `d.items()`, `d.values()` or `d.keys()`
+/// yields the entries, values or keys `d` holds, so a target bound by such a
+/// loop is drawn from `d` itself.
+const DICT_VIEW_METHODS: &[&str] = &["items", "values", "keys"];
+
+/// Classify the target of a loop header `for <targets> in <iterable>:`.
+///
+/// Every iteration binds the target to an element of the iterable (to one
+/// part of an element, for a tuple-unpacked target), so the target is an
+/// `IndexAccess` of the collection the iterable draws its elements from, and
+/// that collection is where the chain continues: `xs` for `for x in xs:`
+/// (spec §7.2), `groups` for `for key, values in groups.items():`.
+///
+/// An iterable that computes its elements instead of holding them
+/// (`range(n)`, a comprehension, a literal list, an unrecognised call) is
+/// classified as the universal table classifies that expression, so the
+/// chain ends there as it would on `t = range(n)`.
+fn classify_loop_target(
+    ast: &AssignmentAst,
+    target: NodeLocator,
+    lang: Lang,
+    patterns: &PatternSet,
+) -> Classification {
+    let Some(iterable) = ast.node_at(ast.rhs) else {
+        return unknown_terminator(target, ast.rhs);
+    };
+    // Spec §6.1.5: a target picked out of several (`a, b`) is a
+    // disambiguated reading, 0.7; one target is unambiguous, 0.9.
+    let binding_confidence = if ast.lhs_is_destructuring { 0.7 } else { 0.9 };
+
+    if let Some((collection, confidence)) =
+        iterated_collection(ast, iterable, target, lang, patterns)
+    {
+        return Classification {
+            target,
+            rhs: ast.rhs,
+            kind: OriginKind::IndexAccess,
+            source_variable: Some(collection),
+            confidence: confidence.min(binding_confidence),
+            source: ClassificationSource::LoopIterator,
+            operand_snapshots: Vec::new(),
+        };
+    }
+
+    let mut computed = match_patterns(ast, iterable, target, lang, patterns)
+        .unwrap_or_else(|| classify_universal(ast, iterable, target, lang));
+    // `for x in await fetch():` binds an element of what the call returned,
+    // not the returned value itself, so the chain must not follow the
+    // callee's `return` as a `ReturnCapture` would; the call is where the
+    // elements were computed.
+    if computed.kind == OriginKind::ReturnCapture {
+        computed.kind = OriginKind::FunctionCall;
+    }
+    computed
+}
+
+/// The collection whose elements `iterable` yields, with the confidence of
+/// naming it, or `None` when the iterable computes its elements.
+///
+/// A place expression (`xs`, `self.items`, `table[k]`, or a forwarder such
+/// as `copy.copy(xs)`) yields the elements of the value it holds, which is
+/// followed as the universal table follows that expression on the RHS of an
+/// assignment. A dict view (`d.items()`) yields what its receiver holds, and
+/// is recognised by the method name alone, so it names the receiver with
+/// confidence 0.7.
+fn iterated_collection(
+    ast: &AssignmentAst,
+    iterable: Node<'_>,
+    target: NodeLocator,
+    lang: Lang,
+    patterns: &PatternSet,
+) -> Option<(String, f32)> {
+    let iterable = unwrap_trivial(iterable, lang);
+    let held = match_patterns(ast, iterable, target, lang, patterns)
+        .unwrap_or_else(|| classify_universal(ast, iterable, target, lang));
+    if matches!(
+        held.kind,
+        OriginKind::TrivialCopy | OriginKind::FieldAccess | OriginKind::IndexAccess
+    ) {
+        if let Some(name) = held.source_variable {
+            return Some((name, held.confidence));
+        }
+    }
+
+    let source = ast.source();
+    if iterable.kind() != "call" {
+        return None;
+    }
+    let method = iterable.child_by_field_name("function")?;
+    let no_arguments = iterable
+        .child_by_field_name("arguments")
+        .is_some_and(|args| args.named_child_count() == 0);
+    if method.kind() != "attribute" || !no_arguments {
+        return None;
+    }
+    let name = method.child_by_field_name("attribute")?;
+    if !DICT_VIEW_METHODS.contains(&&source[name.byte_range()]) {
+        return None;
+    }
+    let receiver = method.child_by_field_name("object")?;
+    let (collection, confidence) = iterated_collection(ast, receiver, target, lang, patterns)?;
+    Some((collection, confidence.min(0.7)))
 }
 
 // ---------------------------------------------------------------------------

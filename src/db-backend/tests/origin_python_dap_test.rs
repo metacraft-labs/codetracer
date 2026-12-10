@@ -27,11 +27,14 @@ mod origin_dap;
 #[path = "common/origin_dap_gate.rs"]
 mod origin_dap_gate;
 
-use db_backend::task::{FrameTransitionKind, OriginKind, TerminatorKind};
+use std::path::PathBuf;
+
+use db_backend::task::{FrameTransitionKind, OriginChain, OriginHop, OriginKind, TerminatorKind};
 use origin_dap::{
     OriginQueryConfig, QueryOutcome, assert_has_frame_transition, assert_hop_count, assert_hop_kinds,
     assert_min_confidence, assert_operand_names_include, assert_terminator_kind, fixture_source,
-    load_fixture_and_query_or_skip,
+    load_fixture_and_query_or_skip, query_recording_at_breakpoint_hit, record_failing_python_fixture_or_skip,
+    source_line,
 };
 use origin_dap_gate::{required_mode, unavailable};
 use test_harness::Language;
@@ -326,4 +329,145 @@ fn test_origin_python_walrus_in_condition() {
         "walrus_in_condition: expected a call-or-copy hop for `n`, got hops={:?}",
         chain.hops
     );
+}
+
+/// The digest / Failure Path fixture, which the MCP digest tests in
+/// `src/backend-manager` record too. It ends in a `ZeroDivisionError` on
+/// purpose.
+fn digest_fixture_source() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../backend-manager/tests/fixtures/digest/python/main.py")
+}
+
+/// A loop variable is an index access of the iterated collection's element
+/// (spec Value-Origin-Tracking §4.2, and §7.2's Python row
+/// `for x in xs:` → `IndexAccess`, source variable `xs`), so the chain of a
+/// value that entered a function through a loop variable goes on to the
+/// collection the loop iterates.
+///
+/// In the fixture, `summarize` runs
+/// `for key, values in groups.items(): out[key] = mean(values)`. The chain
+/// of `values` inside `mean` used to cross the parameter pass to the call on
+/// the loop's body line and stop there — `unknown`, then `UnknownSource` —
+/// because the loop header did not count as a statement that binds `values`.
+/// Asked on the first call (where `values` is first seen in `summarize`) the
+/// chain stopped there as well, with `RecordingStart`.
+#[test]
+fn test_origin_python_loop_variable_reaches_iterated_collection() {
+    let Some(version) = require_python_recorder() else {
+        return;
+    };
+    let source = digest_fixture_source();
+    let config = OriginQueryConfig {
+        source_path: source.clone(),
+        language: Language::Python,
+        version_label: version,
+        // In `mean`; the third call is the one whose empty group divides
+        // by zero.
+        breakpoint_line: source_line(&source, "return total / n"),
+        variable_name: "values".to_string(),
+        max_hops: None,
+        breakpoint_source_path: None,
+    };
+    let recording = match record_failing_python_fixture_or_skip(&config) {
+        Ok(recording) => recording,
+        Err(reason) => {
+            let _: Option<()> = unavailable(required_mode(), "python/digest", &reason);
+            return;
+        }
+    };
+    let loop_line = i64::from(source_line(&source, "for key, values in groups.items():"));
+
+    // Both calls are checked before the test fails, so a failure shows how
+    // each chain ends: on the first call `values` is first seen in
+    // `summarize`, on the failing one it is bound again.
+    let mut failures = Vec::new();
+    for (hit, which_call) in [
+        (1, "first call to mean (key \"a\")"),
+        (3, "failing call to mean (key \"d\")"),
+    ] {
+        let chain = query_recording_at_breakpoint_hit(&recording, &config, hit)
+            .unwrap_or_else(|e| panic!("{which_call}: ct/originChain for `values` failed: {e}"));
+        match loop_variable_reaches_collection(&chain, loop_line) {
+            // The chain a passing run accepted, for its log (`--nocapture`).
+            Ok(()) => eprintln!("{which_call}:\n{}", describe_chain(&chain)),
+            Err(why) => failures.push(format!("{which_call}: {why}\n{}", describe_chain(&chain))),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// Whether the chain goes `values` in `mean` ← (parameter pass) `values` in
+/// `summarize` ← (the loop header, an element of `groups.items()`) `groups`,
+/// and on with `groups`, which entered `summarize` as its parameter.
+fn loop_variable_reaches_collection(chain: &OriginChain, loop_line: i64) -> Result<(), String> {
+    let into_mean = chain.hops.first().ok_or("the chain has no hops")?;
+    if into_mean.kind != OriginKind::ParameterPass || called_function(into_mean) != Some("mean") {
+        return Err("hop 0 must be the parameter pass of `values` into `mean`".into());
+    }
+
+    let loop_hop = chain
+        .hops
+        .get(1)
+        .ok_or("the chain stops after the parameter pass instead of following the loop variable")?;
+    if (loop_hop.kind, loop_hop.location.line, loop_hop.target_expr.as_str())
+        != (OriginKind::IndexAccess, loop_line, "values")
+    {
+        return Err(format!(
+            "hop 1 must be the loop header on line {loop_line}, binding `values` to an element of the iterated collection"
+        ));
+    }
+    if (loop_hop.source_expr.as_str(), loop_hop.source_variable.as_deref()) != ("groups.items()", Some("groups")) {
+        return Err(
+            "the loop hop must name the iterable `groups.items()` and continue to the collection `groups`".into(),
+        );
+    }
+    if loop_hop.confidence < 0.7 {
+        return Err("a tuple-unpacked loop target is classified with confidence 0.7 (spec §6.1.5)".into());
+    }
+
+    let into_summarize = chain
+        .hops
+        .get(2)
+        .ok_or("the chain must go on with `groups` after the loop hop")?;
+    if into_summarize.target_expr != "groups"
+        || into_summarize.kind != OriginKind::ParameterPass
+        || called_function(into_summarize) != Some("summarize")
+    {
+        return Err(
+            "after the loop hop the chain must follow `groups` into its caller, as `summarize`'s parameter".into(),
+        );
+    }
+    Ok(())
+}
+
+/// The function a parameter-pass hop enters.
+fn called_function(hop: &OriginHop) -> Option<&str> {
+    hop.frame_transition.as_ref().map(|t| t.to_function.as_str())
+}
+
+/// The chain, one line per hop, without the hops' full `Location`s.
+fn describe_chain(chain: &OriginChain) -> String {
+    let mut text = String::new();
+    for (index, hop) in chain.hops.iter().enumerate() {
+        let transition = hop
+            .frame_transition
+            .as_ref()
+            .map(|t| format!(", {} -> {}", t.from_function, t.to_function))
+            .unwrap_or_default();
+        text.push_str(&format!(
+            "  hop {index}: {:?} at line {}: {} <- {} (source variable {:?}, confidence {}{transition}) `{}`\n",
+            hop.kind,
+            hop.location.line,
+            hop.target_expr,
+            hop.source_expr,
+            hop.source_variable,
+            hop.confidence,
+            hop.source_text.trim(),
+        ));
+    }
+    text.push_str(&format!(
+        "  terminator: {:?} {:?}",
+        chain.terminator.kind, chain.terminator.expression
+    ));
+    text
 }

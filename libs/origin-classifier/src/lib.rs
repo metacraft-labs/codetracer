@@ -10,7 +10,8 @@
 //! operations:
 //!
 //! - [`parse_assignment`]: parse a single source-line into an
-//!   [`AssignmentAst`].
+//!   [`AssignmentAst`]; [`parse_binding`] also accepts a loop header
+//!   (`for x in xs:`) when it is what binds a given variable.
 //! - [`classify`]: match the AST against a prioritised list of
 //!   patterns (built-ins plus user-defined overrides) and return an
 //!   [`OriginKind`], a target locator, a continuation locator, a
@@ -31,7 +32,7 @@ pub mod classify;
 pub mod kinds;
 pub mod patterns;
 
-pub use ast::{parse_assignment, parse_call_arguments, AssignmentAst, NodeLocator};
+pub use ast::{parse_assignment, parse_binding, parse_call_arguments, AssignmentAst, NodeLocator};
 pub use classify::{classify, Classification, ClassificationSource};
 pub use kinds::{Lang, OriginKind};
 pub use patterns::{

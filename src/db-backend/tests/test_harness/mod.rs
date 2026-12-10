@@ -2872,6 +2872,30 @@ fn record_python_trace(source_path: &Path, trace_dir: &Path) -> Result<(), Strin
 /// `codetracer_python_recorder` always emits CTFS; the legacy pure-Python
 /// recorder is no longer used because it cannot produce a `.ct` bundle.
 fn record_python_trace_with_format(source_path: &Path, trace_dir: &Path, trace_format: &str) -> Result<(), String> {
+    record_python_program(source_path, trace_dir, trace_format, ProgramExit::MustSucceed)
+}
+
+/// What a recording requires of the recorded program's own exit status.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProgramExit {
+    /// The program must exit 0; any other status fails the recording.
+    MustSucceed,
+    /// The program ends in an uncaught exception on purpose, as a Failure
+    /// Path fixture does (`src/backend-manager/tests/fixtures/digest/`). The
+    /// recorder still writes the whole run and then exits non-zero, so the
+    /// status says nothing about the recording; the `.ct` container that
+    /// `TestRecording::create_db_trace_with_format` checks for does.
+    MayFail,
+}
+
+/// [`record_python_trace_with_format`], with the program's exit status
+/// judged by `exit`.
+fn record_python_program(
+    source_path: &Path,
+    trace_dir: &Path,
+    trace_format: &str,
+    exit: ProgramExit,
+) -> Result<(), String> {
     let recorder = find_python_recorder()
         .ok_or("Python recorder not found. Install the Rust-backed `codetracer_python_recorder` Python module (sibling repo `codetracer-python-recorder`) or set CODETRACER_PYTHON_RECORDER_PATH")?;
     fs::create_dir_all(trace_dir).map_err(|e| format!("failed to create trace dir: {}", e))?;
@@ -2931,7 +2955,7 @@ fn record_python_trace_with_format(source_path: &Path, trace_dir: &Path, trace_f
         .output()
         .map_err(|e| format!("failed to run Python recorder: {}", e))?;
 
-    if !output.status.success() {
+    if exit == ProgramExit::MustSucceed && !output.status.success() {
         return Err(format!(
             "Python recording failed:\nstdout: {}\nstderr: {}",
             String::from_utf8_lossy(&output.stdout),
@@ -5309,6 +5333,41 @@ impl TestRecording {
         version_label: &str,
         trace_format: &str,
     ) -> Result<Self, String> {
+        Self::create_db_trace_judging_exit(
+            source_path,
+            language,
+            version_label,
+            trace_format,
+            ProgramExit::MustSucceed,
+        )
+    }
+
+    /// Record a Python program that ENDS IN AN UNCAUGHT EXCEPTION ON PURPOSE:
+    /// a Failure Path fixture such as
+    /// `src/backend-manager/tests/fixtures/digest/python/main.py`, whose
+    /// failure is the very thing a test asks about. The recorder exits
+    /// non-zero after writing the whole run, so the exit status is not held
+    /// against the recording; the `.ct` container is checked exactly as
+    /// [`Self::create_db_trace_with_format`] checks it.
+    pub fn create_python_trace_of_failing_program(source_path: &Path, version_label: &str) -> Result<Self, String> {
+        Self::create_db_trace_judging_exit(
+            source_path,
+            Language::Python,
+            version_label,
+            "ctfs",
+            ProgramExit::MayFail,
+        )
+    }
+
+    /// [`Self::create_db_trace_with_format`], with the program's exit status
+    /// judged by `exit` (only the Python recorder distinguishes the two).
+    fn create_db_trace_judging_exit(
+        source_path: &Path,
+        language: Language,
+        version_label: &str,
+        trace_format: &str,
+        exit: ProgramExit,
+    ) -> Result<Self, String> {
         // Hash the absolute source path so concurrent tests within
         // the same process (same pid) get distinct trace bundles.
         // `DefaultHasher` is sufficient here — we only need
@@ -5345,7 +5404,7 @@ impl TestRecording {
 
         // Record trace using the appropriate language recorder
         match language {
-            Language::Python => record_python_trace_with_format(source_path, &trace_dir, trace_format)?,
+            Language::Python => record_python_program(source_path, &trace_dir, trace_format, exit)?,
             Language::Ruby => record_ruby_trace_with_format(source_path, &trace_dir, trace_format)?,
             Language::JavaScript => record_javascript_trace(source_path, &trace_dir)?,
             Language::Bash => record_bash_trace(source_path, &trace_dir)?,

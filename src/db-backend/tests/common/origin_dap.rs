@@ -136,6 +136,21 @@ pub fn query_recording_at_breakpoint(
     recording: &TestRecording,
     config: &OriginQueryConfig,
 ) -> Result<OriginChain, String> {
+    query_recording_at_breakpoint_hit(recording, config, 1)
+}
+
+/// [`query_recording_at_breakpoint`], asking at the `hit`-th stop at the
+/// breakpoint (1-based) rather than the first. A line inside a loop or a
+/// function called several times is reached many times, and the stop a test
+/// means — the iteration that fails, say — is not always the first.
+pub fn query_recording_at_breakpoint_hit(
+    recording: &TestRecording,
+    config: &OriginQueryConfig,
+    hit: u32,
+) -> Result<OriginChain, String> {
+    if hit == 0 {
+        return Err("breakpoint hits are counted from 1".to_string());
+    }
     // When `breakpoint_source_path` is explicit (Noir / Sway / any
     // recorder whose `source_path` is a project directory), use it
     // verbatim; otherwise derive the breakpoint source from
@@ -160,14 +175,36 @@ pub fn query_recording_at_breakpoint(
                 e
             )
         })?;
-    let location = client
-        .continue_to_breakpoint()
-        .map_err(|e| format!("failed to continue to breakpoint: {}", e))?;
+    let mut location = None;
+    for stop in 1..=hit {
+        location = Some(
+            client
+                .continue_to_breakpoint()
+                .map_err(|e| format!("failed to continue to breakpoint (stop {stop} of {hit}): {}", e))?,
+        );
+    }
+    let location = location.ok_or("no breakpoint stop was reached")?;
 
     let chain = send_origin_chain_request(&mut client, &config.variable_name, &location, config.max_hops)
         .map_err(|e| format!("ct/originChain request failed: {}", e))?;
 
     Ok(chain)
+}
+
+/// Record `config.source_path` with the Python recorder when the program
+/// ends in an uncaught exception on purpose (a Failure Path fixture), or
+/// return the reason to skip when the failure is plainly environmental —
+/// judged exactly as [`load_fixture_and_query_or_skip`] judges it. Any other
+/// recording failure is a test failure.
+pub fn record_failing_python_fixture_or_skip(config: &OriginQueryConfig) -> Result<TestRecording, String> {
+    TestRecording::create_python_trace_of_failing_program(&config.source_path, &config.version_label).map_err(|e| {
+        let msg = format!("recording failed for {}: {}", config.source_path.display(), e);
+        if is_environment_failure(&msg) {
+            msg
+        } else {
+            panic!("recording a failing fixture failed with a non-environment error: {msg}")
+        }
+    })
 }
 
 /// Same as [`load_fixture_and_query`] but folds clear environment
@@ -543,9 +580,15 @@ pub fn fixture_source(language_subdir: &str, scenario: &str, file_name: &str) ->
 /// one origin test asked for `c` on the line that declares `a`. Finding the
 /// line by its text keeps the test pointed at the statement it means.
 pub fn fixture_line(language_subdir: &str, scenario: &str, file_name: &str, statement: &str) -> u32 {
-    let src = fixture_source(language_subdir, scenario, file_name);
-    let contents = std::fs::read_to_string(&src)
-        .unwrap_or_else(|e| panic!("failed to read fixture source {}: {e}", src.display()));
+    source_line(&fixture_source(language_subdir, scenario, file_name), statement)
+}
+
+/// [`fixture_line`] for a source file anywhere, such as a fixture another
+/// crate owns: the 1-based line of `src` whose trimmed text is exactly
+/// `statement`, which must occur exactly once.
+pub fn source_line(src: &Path, statement: &str) -> u32 {
+    let contents =
+        std::fs::read_to_string(src).unwrap_or_else(|e| panic!("failed to read fixture source {}: {e}", src.display()));
     let matches: Vec<u32> = contents
         .lines()
         .enumerate()

@@ -3530,7 +3530,7 @@ use crate::task::{
     Terminator, TerminatorKind,
 };
 use codetracer_trace_types::Line as TraceLine;
-use origin_classifier::{Classification, Lang as ClassifierLang, PatternSet, parse_assignment, parse_call_arguments};
+use origin_classifier::{Classification, Lang as ClassifierLang, PatternSet, parse_binding, parse_call_arguments};
 
 pub struct MaterializedOriginChainContext<'a> {
     pub extension: Option<crate::cross_process_origin::CrossProcessExtension<'a>>,
@@ -4038,7 +4038,7 @@ impl MaterializedReplaySession {
             // correlates marker firings against it with a ±1-step
             // tolerance sized for exactly this snapshot variance.
             let line_matches_target = classifier_lang
-                .and_then(|lang| parse_assignment(&line_text, lang))
+                .and_then(|lang| parse_binding(&line_text, lang, &current_var_name))
                 .map(|ast| ast.targets_variable(&current_var_name))
                 .unwrap_or(false);
             let mut origin_step = last_change_step;
@@ -4053,7 +4053,7 @@ impl MaterializedReplaySession {
                 )
                 && (line_mutates_variable(&prev_line_text, &current_var_name)
                     || classifier_lang
-                        .and_then(|lang| parse_assignment(&prev_line_text, lang))
+                        .and_then(|lang| parse_binding(&prev_line_text, lang, &current_var_name))
                         .map(|ast| ast.targets_variable(&current_var_name))
                         .unwrap_or(false))
             {
@@ -4209,7 +4209,7 @@ impl MaterializedReplaySession {
             // it crossed a module boundary (`is_boundary_binding_name`): no line
             // assigns it, yet it was written, outside the source.
             if classifier_lang
-                .and_then(|lang| parse_assignment(&line_text, lang))
+                .and_then(|lang| parse_binding(&line_text, lang, &current_var_name))
                 .is_some_and(|ast| !ast.targets_variable(&current_var_name))
                 && !line_mutates_variable(&line_text, &current_var_name)
             {
@@ -4260,7 +4260,7 @@ impl MaterializedReplaySession {
             // byte offsets into that line, so the `slice` calls below
             // resolve correctly against `line_text`.
             let classification: Option<(Classification, String)> = classifier_lang
-                .and_then(|lang| parse_assignment(&line_text, lang).map(|ast| (ast, lang)))
+                .and_then(|lang| parse_binding(&line_text, lang, &current_var_name).map(|ast| (ast, lang)))
                 .map(|(ast, lang)| {
                     metrics.classifier_hits += 1;
                     let c = origin_classifier::classify(&ast, &current_var_name, lang, patterns);

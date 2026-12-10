@@ -73,6 +73,15 @@ pub struct AssignmentAst {
     /// etc.). The classifier treats these as Computational regardless
     /// of the syntactic RHS shape (spec §7.2 Python row 3).
     pub is_augmented: bool,
+    /// True when this is a loop header rather than an assignment: Python's
+    /// `for <targets> in <iterable>:`, which [`parse_binding`] returns for a
+    /// line that binds the variable that way. `lhs` is the loop target and
+    /// `rhs` the iterable, and every iteration binds the target to an
+    /// element of the iterable (to one part of an element, for a
+    /// tuple-unpacked target), so the classifier treats the target as an
+    /// index access of the iterated collection (spec §7.2, Python row
+    /// `for x in xs:`) rather than as a copy of the iterable.
+    pub is_loop_binding: bool,
     /// The classifier's language is carried so we can re-enter the
     /// tree-sitter walker without an extra argument.
     pub lang: Lang,
@@ -90,6 +99,7 @@ impl fmt::Debug for AssignmentAst {
             .field("rhs", &self.rhs)
             .field("lhs_is_destructuring", &self.lhs_is_destructuring)
             .field("is_augmented", &self.is_augmented)
+            .field("is_loop_binding", &self.is_loop_binding)
             .field("lang", &self.lang)
             .finish()
     }
@@ -400,8 +410,94 @@ fn parse_assignment_inner(line: &str, lang: Lang, with_preamble: bool) -> Option
         rhs: rhs_loc,
         lhs_is_destructuring: destructuring,
         is_augmented,
+        is_loop_binding: false,
         lang,
     })
+}
+
+/// Parse `line` as `lang` and return the statement on it that binds `name`:
+/// an assignment, as [`parse_assignment`] finds them, or a loop header.
+///
+/// A loop header binds its targets without being an assignment. Python's
+/// `for key, values in groups.items():` binds `key` and `values` to the
+/// parts of an element of `groups.items()` on every iteration, and the spec
+/// classifies such a target as an index access of the iterated collection
+/// (Value-Origin-Tracking §4.2, §7.2 Python row `for x in xs:`). Without the
+/// header, a chain that reached a loop variable found no statement that
+/// wrote it and stopped there.
+///
+/// The header is returned only when it binds `name` and no assignment on
+/// the line does. Everything [`parse_assignment`] says about `name` is
+/// therefore unchanged: a line whose assignment binds `name` still yields
+/// that assignment, a line whose assignment binds another variable still
+/// yields it, and a loop header that binds other variables still reads as
+/// no binding at all.
+pub fn parse_binding(line: &str, lang: Lang, name: &str) -> Option<AssignmentAst> {
+    let assignment = parse_assignment(line, lang);
+    if assignment
+        .as_ref()
+        .is_some_and(|ast| ast.targets_variable(name))
+    {
+        return assignment;
+    }
+    parse_loop_header(line, lang)
+        .filter(|header| header.targets_variable(name))
+        .or(assignment)
+}
+
+/// Parse a Python `for` loop header (`for <target> in <iterable>:`, also
+/// `async for`) into an [`AssignmentAst`] whose `lhs` is the loop target and
+/// whose `rhs` is the iterable, flagged [`AssignmentAst::is_loop_binding`].
+///
+/// The db-backend hands over the header's own line, without the body.
+/// tree-sitter-python still reads such a line as a `for_statement` (with an
+/// empty `block`), so the line is parsed as it is and every
+/// [`NodeLocator`] addresses the caller's bytes.
+///
+/// Only Python is recognised. GDScript shares the Python grammar here but
+/// iterates an integer as a range (`for i in 3:`), which this reading of
+/// the iterable as a collection would get wrong.
+fn parse_loop_header(line: &str, lang: Lang) -> Option<AssignmentAst> {
+    if lang != Lang::Python {
+        return None;
+    }
+    let mut parser = Parser::new();
+    parser.set_language(&lang.tree_sitter_language()).ok()?;
+    let tree = parser.parse(line, None)?;
+    let (header, lhs, rhs, lhs_is_destructuring) = {
+        let header = first_node_of_kind(tree.root_node(), "for_statement")?;
+        let lhs = header.child_by_field_name("left")?;
+        let rhs = header.child_by_field_name("right")?;
+        (
+            NodeLocator::from_node(header),
+            NodeLocator::from_node(lhs),
+            NodeLocator::from_node(rhs),
+            python_target_is_destructuring(lhs),
+        )
+    };
+    Some(AssignmentAst {
+        source: line.to_owned(),
+        tree,
+        assignment: header,
+        lhs,
+        rhs,
+        lhs_is_destructuring,
+        is_augmented: false,
+        is_loop_binding: true,
+        lang,
+    })
+}
+
+/// The first node of `kind` under `root`, in document order.
+fn first_node_of_kind<'a>(root: Node<'a>, kind: &str) -> Option<Node<'a>> {
+    if root.kind() == kind {
+        return Some(root);
+    }
+    let mut cursor = root.walk();
+    let children: Vec<Node<'a>> = root.children(&mut cursor).collect();
+    children
+        .into_iter()
+        .find_map(|child| first_node_of_kind(child, kind))
 }
 
 /// Languages that need a per-line wrapper to parse a bare assignment
@@ -695,11 +791,7 @@ fn split_python(node: Node<'_>) -> Option<(Node<'_>, Node<'_>, bool)> {
         "assignment" | "augmented_assignment" => {
             let lhs = node.child_by_field_name("left")?;
             let rhs = node.child_by_field_name("right")?;
-            let destructuring = matches!(
-                lhs.kind(),
-                "pattern_list" | "tuple_pattern" | "list_pattern"
-            );
-            Some((lhs, rhs, destructuring))
+            Some((lhs, rhs, python_target_is_destructuring(lhs)))
         }
         // Walrus operator `(x := expr)` (PEP 572). Treated as an
         // assignment expression by tree-sitter-python.
@@ -710,6 +802,15 @@ fn split_python(node: Node<'_>) -> Option<(Node<'_>, Node<'_>, bool)> {
         }
         _ => None,
     }
+}
+
+/// Whether a Python assignment or loop target unpacks into several names
+/// (`a, b`, `(a, b)`, `[a, b]`) rather than binding one.
+fn python_target_is_destructuring(target: Node<'_>) -> bool {
+    matches!(
+        target.kind(),
+        "pattern_list" | "tuple_pattern" | "list_pattern"
+    )
 }
 
 fn split_ruby(node: Node<'_>) -> Option<(Node<'_>, Node<'_>, bool)> {
