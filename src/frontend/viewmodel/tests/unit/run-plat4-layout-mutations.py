@@ -97,7 +97,9 @@ LMOD = "src/frontend/viewmodel/tests/unit/test_layout_model.nim"
 APP = "src/frontend/viewmodel/tests/unit/test_headless_app_entrypoint.nim"
 CROSS = "src/frontend/tui/tests/test_cross_renderer_panes.nim"
 
-TOUCHED = [MODEL, WSET, APPM, SHELL, TUIAPP, ALG, LMOD, APP, CROSS]
+# CTPANES is M11's subject. Listing it here makes the control digest pin it
+# and the after-arm digest check prove that M11's mutant was restored.
+TOUCHED = [MODEL, CTPANES, WSET, APPM, SHELL, TUIAPP, ALG, LMOD, APP, CROSS]
 SUITES = [ALG, LMOD, APP, CROSS]
 
 CONTROL_HASHES = HERE / "plat4-layout-mutation-control.sha256"
@@ -122,7 +124,12 @@ C_RULE4 = "rule 4: surviving siblings are renormalised to the same total"
 C_UNDO_ONLY = "only loApplied commands enter the log"
 C_BOTH = "a pane in the tree AND in docked fails validate"
 C_OWNED = "a pane the shell owns that is nowhere fails validate"
-C_NO_DEFAULT = ("validate(Layout) has no default owned set — the vacuous call "
+# CodeTracer's case, in LMOD. The algebra suite has a case of the same claim,
+# "validate(Layout) has no default owned set — …", but it calls the docking-
+# layout package's sample product (`tests/sample_panes.nim`), not
+# `codetracer_panes`, so it cannot see the default M11 gives (see M11).
+C_NO_DEFAULT = ("CodeTracer's validate(Layout), isValid and "
+                "validate(WindowSet) need an owned set — the vacuous call "
                 "is unspellable")
 C_REVEALED = "revealed is NOT persisted — a restore reopens no overlay"
 C_V1 = "a version-1 document migrates forward and restores"
@@ -155,7 +162,7 @@ NAMED_CASES = [
 # Which suite each case lives in — read by `check_killer_names`, which refuses
 # a killer whose spelling is not in that file.
 CASE_SUITE = {
-    C_RULE3_MODEL: LMOD,
+    C_RULE3_MODEL: LMOD, C_NO_DEFAULT: LMOD,
     C_APP_DOCKED: APP, C_APP_EMPTY: APP, C_APP_LEGACY: APP, C_APP_OPEN: APP,
     C_SHELL_SYNC: CROSS,
 }
@@ -259,8 +266,13 @@ ARMS = [
         "the owned-but-nowhere check becomes vacuous for every owned set"),
     Arm("M11", CTPANES,
         # Re-aimed 2026-12-07: `validate(Layout, set[PaneKind])` is
-        # CodeTracer's (the core's takes a vocabulary and an id set); the
-        # unqualified call the suite refuses resolves to it.
+        # CodeTracer's (the core's takes a vocabulary and an id set).
+        # Killer moved 2026-12-10 from the algebra suite to LMOD. The
+        # algebra suite moved into the docking-layout package in the same
+        # change and calls its sample product's `validate`, which has the
+        # same signature, so its unqualified call never reached this proc
+        # and the arm survived. LMOD imports `codetracer_panes`, so its
+        # unqualified call resolves to the proc this arm mutates.
         "proc validate*(layout: Layout; owned: set[PaneKind]): seq[LayoutProblem] =",
         "proc validate*(layout: Layout; owned: set[PaneKind] = {}): seq[LayoutProblem] =",
         C_NO_DEFAULT,
