@@ -521,6 +521,7 @@ proc configureIpcMain* =
     "close-app"
     "show-in-debug-instance"
     "send-bug-report-and-logs"
+    "show-report-logs"
 
     # Multi-window (M17)
     "open-new-window"

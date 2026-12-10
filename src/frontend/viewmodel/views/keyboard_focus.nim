@@ -107,6 +107,11 @@ when defined(js):
             if (globalThis.__ctCloseTabLists) globalThis.__ctCloseTabLists();
             return label ? '.auto-hide-tablist-button[aria-label="' + label + '"]' : null;
           } },
+        // Help → Report a problem (isonim_status_view.nim, wireReportPanel).
+        { open: '[id="bug-report-container"]', close: function () {
+            if (globalThis.__ctCloseReportPanel) globalThis.__ctCloseReportPanel();
+            return null;
+          } },
         { open: '[id="category-image"].open', blur: true }
       ];
       // tooltips.nim reads it too: an open dropdown's button shows no tooltip (D-35).

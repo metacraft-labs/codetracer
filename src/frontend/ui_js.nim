@@ -4663,6 +4663,15 @@ proc onFailedDownload(
   data.ui.welcomeScreen.newDownload.status.errorMessage = response.errorMessage
   data.ui.welcomeScreen.requestWelcomeScreenRender()
 
+proc onBugReportResult(
+  sender: js,
+  response: jsobject(ok = bool, reference = cstring, message = cstring)
+) =
+  # Help → Report a problem: the main process's answer to the send.
+  if not data.ui.status.isNil:
+    data.ui.status.onBugReportResult(
+      response.ok, response.reference, response.message)
+
 proc onSuccessfulDownload(
   sender: js,
   response: jsobject()
@@ -5965,6 +5974,7 @@ proc configureIPC(data: Data) =
     "error": DebuggerError => [debugger, ui]
     "failed-download"
     "successful-download"
+    "bug-report-result"
 
     "follow-history"
 
