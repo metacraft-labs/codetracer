@@ -22,8 +22,9 @@
 #     1. at the pin, `build dvs` builds, and records the revision it used;
 #     2. one commit off the pin, `build dvs` exits 3 naming the sibling and
 #        its pin, and compiles nothing;
-#     3. CONTROL: with CT_SCENARIOS_ALLOW_OFF_PIN=1 the same build goes ahead
-#        (so 2 is the check refusing, not the build failing), with a warning;
+#     3. CONTROL: with CT_SCENARIOS_OFF_PIN naming that revision the same
+#        build goes ahead (so 2 is the check refusing, not the build
+#        failing), and says it is off the pin;
 #     4. `run` with that off-pin `dvs` and the opt-out unset rebuilds it,
 #        which refuses, and the off-pin program does not run;
 #     5. back at the pin, `run` rebuilds `dvs` from the pin and runs it,
@@ -167,10 +168,11 @@ grep -q "pins DemoVideoScript at ${pinned:0:11}" "${scratch}/2.log" ||
 	fail "2: the refusal does not name the sibling and its pin: $(cat "${scratch}/2.log")"
 [ "$(count "${compiles}")" = "${before}" ] || fail "2: the off-pin build compiled something"
 
-# 3. CONTROL: the opt-out builds against the same checkout.
-if CT_SCENARIOS_ALLOW_OFF_PIN=1 sh_ build dvs >"${scratch}/3.log" 2>&1; then
-	grep -q "warning: building against" "${scratch}/3.log" ||
-		fail "3: the opt-out build did not warn"
+# 3. CONTROL: the opt-out, naming the revision, builds against the same
+# checkout.
+if CT_SCENARIOS_OFF_PIN="DemoVideoScript=${later}" sh_ build dvs >"${scratch}/3.log" 2>&1; then
+	grep -q "building against .* OFF ITS PIN" "${scratch}/3.log" ||
+		fail "3: the opt-out build did not say it is off the pin: $(cat "${scratch}/3.log")"
 	grep -q "DemoVideoScript ${later}" "${root}/build/bin/.siblings-dvs" ||
 		fail "3: the opt-out build did not record ${later:0:11}"
 else
@@ -206,16 +208,26 @@ else
 	fail "6: run with a limit failed: $(cat "${scratch}/6.log")"
 fi
 
-# The editor flavours run the terminal runner. Its stamp here names no
-# sibling the lock pins, so `run` uses it as it is; it records the plugin
-# each run was handed.
+# The editor flavours run the terminal runner. It is built here from scratch
+# checkouts of its siblings (DemoVideoScript at its pin, the others pinned by
+# no lock here), so `run` uses it as it is: a program is reused only while
+# each sibling is at the revision it was built from. The stand-in nim's
+# program is then replaced by one that records the plugin each run was
+# handed.
+for sibling in DemoVideoScript-TermAssert TermAssert TermAssertClient nim-libvterm nim-pty; do
+	mkdir -p "${ws}/${sibling}/src"
+	git init -q "${ws}/${sibling}"
+	echo "# ${sibling}" >"${ws}/${sibling}/src/demo_video_script_termassert.nim"
+	git_in "${ws}/${sibling}" add -A
+	git_in "${ws}/${sibling}" commit -q -m "${sibling}"
+done
+sh_ build terminal >"${scratch}/terminal.log" 2>&1 ||
+	fail "the terminal runner did not build: $(cat "${scratch}/terminal.log")"
 editor_runs="${scratch}/editor-runs.log"
-mkdir -p "${root}/build/bin"
 # shellcheck disable=SC2016 # the stand-in expands them when it runs
 printf '#!/usr/bin/env bash\necho "$1 el=${CODETRACER_EL_PLUGIN:-} nvim=${CODETRACER_NVIM_PLUGIN:-}" >>%q\n' \
 	"${editor_runs}" >"${root}/build/bin/dvs-termassert-codetracer"
 chmod +x "${root}/build/bin/dvs-termassert-codetracer"
-echo "TermAssert unpinned" >"${root}/build/bin/.siblings-terminal"
 for ed in emacs nvim; do
 	printf 'lane: 1\nname: %s\napplicable:\n  - some.yaml\n' "${ed}" >"${root}/src/tests/scenarios/lanes/${ed}.lane.yaml"
 done

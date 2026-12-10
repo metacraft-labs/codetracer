@@ -19,7 +19,7 @@
 ##     revisions this lock pins;
 ##   * `ci/test/scenarios.sh` builds the runner and backends from the checkouts
 ##     next to codetracer, and refuses one at another revision (unless
-##     CT_SCENARIOS_ALLOW_OFF_PIN=1);
+##     CT_SCENARIOS_OFF_PIN names that revision of it);
 ##   * `scripts/build-siblings.sh` (the GUI lane's `just build-siblings`) names
 ##     this lock as the provisioning source of every recorder it builds that
 ##     codetracer's own `repro.lock` does not pin, and

@@ -21,8 +21,11 @@
 # this checkout, at the revisions the TEST lock pins: ci/test/siblings/repro.lock,
 # a project of its own nested here (its repro.nim says why it is separate from
 # the product's repro.lock). CI clones them from it. `build` refuses a sibling
-# checkout at another revision, and `run` and `lane` rebuild a program built
-# from one (CT_SCENARIOS_ALLOW_OFF_PIN=1: build against it anyway, on purpose).
+# checkout at another revision. `run`, `lane` and `lint` rebuild a program
+# unless every sibling is still at the revision it was built from, and print
+# what each program they reuse was built from. To build against a sibling at
+# another revision on purpose, name that revision:
+# CT_SCENARIOS_OFF_PIN="DemoVideoScript=<full sha>" (one entry per sibling).
 #
 #   ../DemoVideoScript               the format, the linter and the one runner
 #   ../DemoVideoScript-TermAssert    the terminal backend (over ../TermAssert)
@@ -66,11 +69,49 @@ require() {
 # traced orphan to its tracer"), and every rr scenario that seeks lost its
 # replay at random -- while the only sign was a warning in the build log. So
 # a build refuses an off-pin sibling, and a program records the revisions it
-# was built from (${bin}/.siblings-<part>), which `run` and `lane` check
-# before using it. CT_SCENARIOS_ALLOW_OFF_PIN=1 builds against a sibling's
-# work in progress on purpose, and says so.
+# was built from (${bin}/.siblings-<part>), which `run`, `lane` and `lint`
+# check before using it (built_on_pin).
+#
+# To build against a sibling's work in progress on purpose, name the exact
+# revision of that sibling:
+#
+#   CT_SCENARIOS_OFF_PIN="DemoVideoScript=<full sha> [<sibling>=<full sha>…]"
+#
+# (entries separated by spaces or commas). It admits that one revision of that
+# one sibling, and the run log names it beside every part built or reused
+# under it. CT_SCENARIOS_ALLOW_OFF_PIN=1 used to admit every revision of every
+# sibling at once: a local A/B that pointed DemoVideoScript at another commit
+# ran a `dvs` built from the pin, and the only off-pin warning in its log was
+# about another sibling. It no longer admits a sibling a program is built
+# from. It still admits an editor plugin (require_editor_plugin), which is
+# loaded, not built, and announced in a box on every run.
 test_lock="${root}/ci/test/siblings/repro.lock"
 off_pin_allowed() { [ "${CT_SCENARIOS_ALLOW_OFF_PIN:-}" = 1 ]; }
+
+# The entries of CT_SCENARIOS_OFF_PIN, each "<sibling>=<full sha>". Anything
+# else stops the script before it does any work (exit 64): an abbreviated sha
+# is not matched as a prefix, so an entry admits one commit and no other.
+off_pin_entries=()
+read_off_pin_entries() {
+	local entry
+	IFS=$', \t\n' read -r -d '' -a off_pin_entries <<<"${CT_SCENARIOS_OFF_PIN:-}" || true
+	for entry in ${off_pin_entries[@]+"${off_pin_entries[@]}"}; do
+		if ! [[ ${entry} =~ ^[A-Za-z0-9._-]+=([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+			echo "scenarios: CT_SCENARIOS_OFF_PIN: '${entry}' is not <sibling>=<full commit sha>" >&2
+			exit 64
+		fi
+	done
+}
+read_off_pin_entries
+
+# off_pin_named <name> <rev>: CT_SCENARIOS_OFF_PIN names <rev> of <name>.
+off_pin_named() {
+	local entry
+	for entry in ${off_pin_entries[@]+"${off_pin_entries[@]}"}; do
+		[ "${entry}" != "$1=$2" ] || return 0
+	done
+	return 1
+}
 
 # pin_of <name>: the revision the test lock pins <name> at; empty when it
 # pins none.
@@ -84,20 +125,61 @@ pin_of() {
 # git checkout.
 head_of() { git -C "$1" rev-parse HEAD 2>/dev/null || echo unknown; }
 
-# require_on_pin <name> <dir>: refuse a sibling checkout off its pin.
-require_on_pin() {
-	local name="$1" dir="$2" pinned head
-	pinned="$(pin_of "${name}")"
-	[ -n "${pinned}" ] || return 0
-	head="$(head_of "${dir}")"
-	[ "${head}" != "${pinned}" ] || return 0
-	if off_pin_allowed; then
-		echo "scenarios: warning: building against ${dir} at ${head:0:11}; the test lock pins ${name} at ${pinned:0:11} (CT_SCENARIOS_ALLOW_OFF_PIN=1)" >&2
-		return 0
+# pin_admits <name> <rev>: a program may be built from, and run from, <rev> of
+# <name>: the test lock pins <name> there, or pins no <name>, or
+# CT_SCENARIOS_OFF_PIN names <rev> of <name>.
+pin_admits() {
+	local pinned
+	pinned="$(pin_of "$1")"
+	[ -z "${pinned}" ] || [ "$2" = "${pinned}" ] || off_pin_named "$1" "$2"
+}
+
+# pin_note <name> <rev>: how <rev> of <name> stands to the test lock, for the
+# run log.
+pin_note() {
+	local pinned
+	pinned="$(pin_of "$1")"
+	if [ -z "${pinned}" ]; then
+		echo "(the test lock pins none)"
+	elif [ "$2" = "${pinned}" ]; then
+		echo "(the test lock's pin)"
+	elif off_pin_named "$1" "$2"; then
+		echo "OFF ITS PIN (the test lock pins ${pinned:0:11}), admitted by CT_SCENARIOS_OFF_PIN=\"$1=$2\""
+	else
+		echo "OFF ITS PIN (the test lock pins ${pinned:0:11})"
 	fi
-	echo "scenarios: ${dir} is at ${head:0:11}, but the test lock (ci/test/siblings/repro.lock) pins ${name} at ${pinned:0:11}" >&2
-	echo "  check it out at the pin (git -C ${dir} checkout --detach ${pinned}), or set CT_SCENARIOS_ALLOW_OFF_PIN=1 to build against it on purpose" >&2
+}
+
+# refuse_off_pin <name> <dir> <rev> <to do>: stop (exit 3), as <dir> is at
+# <rev>, which pin_admits refused, and say how to move it to the pin or to
+# <to do> that revision on purpose.
+refuse_off_pin() {
+	local name="$1" dir="$2" rev="$3" pinned
+	pinned="$(pin_of "${name}")"
+	if [ "${rev}" = unknown ]; then
+		echo "scenarios: ${dir} is not a git checkout, so it cannot be held to the test lock's pin of ${name} (ci/test/siblings/repro.lock: ${pinned:0:11})" >&2
+		echo "  put a checkout of ${name} at ${pinned} there" >&2
+		exit 3
+	fi
+	echo "scenarios: ${dir} is at ${rev:0:11}, but the test lock (ci/test/siblings/repro.lock) pins ${name} at ${pinned:0:11}" >&2
+	echo "  check it out at the pin (git -C ${dir} checkout --detach ${pinned}), or, to $4 that revision on purpose, set" >&2
+	echo "  CT_SCENARIOS_OFF_PIN=\"${name}=${rev}\"" >&2
+	if off_pin_allowed; then
+		echo "  (CT_SCENARIOS_ALLOW_OFF_PIN=1 admits no sibling a program is built from: it admitted every revision of all of them at once)" >&2
+	fi
 	exit 3
+}
+
+# require_on_pin <name> <dir>: refuse a sibling checkout off its pin, unless
+# CT_SCENARIOS_OFF_PIN names the revision it is at.
+require_on_pin() {
+	local name="$1" dir="$2" head pinned
+	head="$(head_of "${dir}")"
+	pin_admits "${name}" "${head}" || refuse_off_pin "${name}" "${dir}" "${head}" "build against"
+	pinned="$(pin_of "${name}")"
+	if [ -n "${pinned}" ] && [ "${head}" != "${pinned}" ]; then
+		echo "scenarios: building against ${dir} at ${head:0:11}, $(pin_note "${name}" "${head}")" >&2
+	fi
 }
 
 # The plugin an editor flavour loads into the editor: "<name> <dir>". It is
@@ -170,7 +252,8 @@ siblings_of() {
 	esac
 }
 
-# check_siblings <part>: refuse to build <part> from an off-pin sibling.
+# check_siblings <part>: refuse to build <part> from an off-pin sibling that
+# CT_SCENARIOS_OFF_PIN does not name.
 check_siblings() {
 	local name dir
 	while read -r name dir; do
@@ -178,13 +261,32 @@ check_siblings() {
 	done < <(siblings_of "$1")
 }
 
-# stamp_siblings <part>: record the revisions <part> was just built from.
-stamp_siblings() {
+# revisions_of <part>: "<name> <revision>" for each sibling <part> is built
+# from, at the revision its checkout is at now ("unknown" for a directory
+# that is not a git checkout).
+revisions_of() {
 	local name dir
-	mkdir -p "${bin}"
 	while read -r name dir; do
-		[ -n "${name}" ] && echo "${name} $(head_of "${dir}")"
-	done < <(siblings_of "$1") >"${bin}/.siblings-$1"
+		if [ -n "${name}" ]; then echo "${name} $(head_of "${dir}")"; fi
+	done < <(siblings_of "$1")
+}
+
+# report_revisions <prefix> <stamp>: a line in the run log for each revision
+# <stamp> records, "scenarios: <prefix> <name> <revision> <its standing>", so
+# that a reader can tell what a run ran.
+report_revisions() {
+	local name rev
+	while read -r name rev; do
+		echo "scenarios: $1 ${name} ${rev} $(pin_note "${name}" "${rev}")" >&2
+	done <"$2"
+}
+
+# stamp_siblings <part>: record the revisions <part> was just built from, and
+# name them in the run log.
+stamp_siblings() {
+	mkdir -p "${bin}"
+	revisions_of "$1" >"${bin}/.siblings-$1"
+	report_revisions "built $1 from" "${bin}/.siblings-$1"
 }
 
 # output_of <part>: what building <part> makes.
@@ -198,18 +300,44 @@ output_of() {
 	esac
 }
 
-# built_on_pin <part>: <part> was built, from the revisions the test lock pins
-# now (or off them, when that is allowed).
+# built_on_pin <part>: <part>'s program can be run as it is. It was built (its
+# output and its stamp exist) from the revisions its siblings' checkouts are
+# at now, and pin_admits each of them; what it was built from goes to the run
+# log. A program built from any other revision of a sibling is rebuilt,
+# whatever the overrides say: a local A/B that pointed DemoVideoScript at
+# another commit ran a `dvs` built from the pin, because the stamp was
+# compared with the pin alone (and with nothing at all under
+# CT_SCENARIOS_ALLOW_OFF_PIN=1). A sibling directory that is not a git
+# checkout has no revision to compare, so its program is always rebuilt. A
+# current program built from a revision nothing admits is refused, as its
+# build would be.
 built_on_pin() {
-	local stamp="${bin}/.siblings-$1" name rev pinned
-	[ -e "$(output_of "$1")" ] && [ -f "${stamp}" ] || return 1
-	while read -r name rev; do
-		pinned="$(pin_of "${name}")"
-		if [ -n "${pinned}" ] && [ "${rev}" != "${pinned}" ] && ! off_pin_allowed; then
-			echo "scenarios: ${1} was built from ${name} ${rev:0:11}, the test lock pins ${pinned:0:11}: rebuilding it" >&2
-			return 1
+	local part="$1" stamp="${bin}/.siblings-$1" name dir head stamped stale=""
+	[ -e "$(output_of "${part}")" ] && [ -f "${stamp}" ] || return 1
+	while read -r name dir; do
+		head="$(head_of "${dir}")"
+		stamped="$(awk -v name="${name}" '$1 == name { print $2; exit }' "${stamp}")"
+		if [ "${head}" = unknown ]; then
+			echo "scenarios: ${dir} is not a git checkout, so nothing ties ${part} to it as it is now: rebuilding ${part}" >&2
+			stale=1
+		elif [ -z "${stamped}" ]; then
+			echo "scenarios: ${stamp} does not say which ${name} ${part} was built from: rebuilding it" >&2
+			stale=1
+		elif [ "${stamped}" != "${head}" ]; then
+			echo "scenarios: ${part} was built from ${name} ${stamped:0:11}, and ${dir} is at ${head:0:11} now: rebuilding it" >&2
+			stale=1
 		fi
-	done <"${stamp}"
+	done < <(siblings_of "${part}")
+	if [ -z "${stale}" ] && [ "$(<"${stamp}")" != "$(revisions_of "${part}")" ]; then
+		echo "scenarios: ${stamp} lists other siblings than ${part} is built from: rebuilding it" >&2
+		stale=1
+	fi
+	[ -z "${stale}" ] || return 1
+	while read -r name dir; do
+		head="$(head_of "${dir}")"
+		pin_admits "${name}" "${head}" || refuse_off_pin "${name}" "${dir}" "${head}" "run a program built from"
+	done < <(siblings_of "${part}")
+	report_revisions "reusing ${part}, built from" "${stamp}"
 }
 
 # parts_of <flavour>: the parts a flavour's runs use.
@@ -518,7 +646,7 @@ binding-test)
 	exit "${rc}"
 	;;
 *)
-	sed -n '2,24p' "$0"
+	sed -n '2,28p' "$0"
 	exit 64
 	;;
 esac

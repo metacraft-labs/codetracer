@@ -365,6 +365,14 @@ lint_step "scenario lane shards cover their lane exactly" \
 lint_step "scenario programs are built only from pinned siblings" \
 	bash ci/test/scenarios-sibling-pin-test.sh
 
+# A scenario program is reused only while every sibling is still at the
+# revision it was built from, an off-pin revision only when
+# CT_SCENARIOS_OFF_PIN names it, and the run log says what each reused program
+# was built from: an A/B against another DemoVideoScript commit ran a dvs
+# built from the pin, and nothing said so.
+lint_step "a scenario program is rebuilt when a sibling moves off what it was built from" \
+	bash ci/test/scenarios-build-reuse-test.sh
+
 # The TUI job runs the Nim test lanes in shards (NIM_TEST_LANE_SHARD); the
 # shards must cover each lane exactly, or a suite silently stops running.
 lint_step "Nim test lane shards cover their lane exactly" \
