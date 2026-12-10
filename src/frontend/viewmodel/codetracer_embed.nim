@@ -281,6 +281,9 @@ export constraints_vm
 import viewmodels/terminal_output_vm
 export terminal_output_vm
 
+import viewmodels/cell_history_vm
+export cell_history_vm
+
 # PLAT-61: the Shell pane's model (CodeTracer-Shell.md §7) — its rows, its
 # actions' words and glyphs, its keys. The terminal and GPUI front-ends draw
 # from it, so it is behind this one door. Adds nothing to the import graph:

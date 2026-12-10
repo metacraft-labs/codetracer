@@ -98,6 +98,7 @@ import ./app/theme/terminal_settings
 import ./app/theme/degradation
 import ./app/theme/colour_math
 import ./host/tui_session
+import ./host/tui_hcr
 import ./host/vcs_source
 import ./host/test_results_source   # PLAT-53
 import ./host/problems_source       # PLAT-55
@@ -1719,6 +1720,8 @@ proc interactive(command: TuiCommand): int =
   adoptImageCapability()
 
   var running = true
+  let hcrHost = startTuiHcr()
+  defer: hcrHost.stopTuiHcr()
   var frameOwed = false
   var lastPaintMs = 0'i64
     ## PLAT-71 (Terminal-Adaptation §4.6): when the last token-driven frame
@@ -1890,6 +1893,7 @@ proc interactive(command: TuiCommand): int =
       if rt.pumpNestedTiling(nested, nowMs()): pluginsChanged = true
       # CTF-M3: what the Agent Harbor source read, the item, the tabs.
       let harborChanged = rt.tickAgentHarbor(agentHarbor)
+      let hcrReloaded = hcrHost.pumpTuiHcr()
       # EVERY ACTION A PLUGIN RELAYED, run on the terminal's own route
       # (`plugin_service.pluginMoveOf`): a step as its command line, a jump
       # as the pane's own jump, a watch as `:watch` — so the loop pumps a move
@@ -1934,7 +1938,7 @@ proc interactive(command: TuiCommand): int =
          hoverChanged or frameOwed or recorded or keysChanged or searched or
          barsChanged or testsChanged or agentChanged or problemsChanged or
          requestsChanged or verified or constraintsChanged or shellChanged or visualChanged or
-         definitionsChanged or pluginsChanged or harborChanged:
+         definitionsChanged or pluginsChanged or harborChanged or hcrReloaded:
         paint(driver, rt)
         frameOwed = false
     of dekResize:
@@ -2437,6 +2441,8 @@ proc editInteractive(command: TuiCommand): int =
   defer: driver.extraWakeFds = nil
 
   var loop = true
+  let hcrHost = startTuiHcr()
+  defer: hcrHost.stopTuiHcr()
   while loop:
     let ev = driver.nextEvent(idleWaitMs(rt))
     case ev.kind
@@ -2470,10 +2476,11 @@ proc editInteractive(command: TuiCommand): int =
       let keysChanged = rt.pollKeybindings(keybindings)
       # CTF-M3: what the Agent Harbor source read, the item, the tabs.
       let harborChanged = rt.tickAgentHarbor(agentHarbor)
+      let hcrReloaded = hcrHost.pumpTuiHcr()
       if drainHighlights(rt, highlights, files) or built or vcsChanged or
          hoverChanged or keysChanged or barsChanged or testsChanged or
          problemsChanged or searched or verified or constraintsChanged or
-         harborChanged:
+         harborChanged or hcrReloaded:
         paint(driver, rt)
     of dekResize:
       size = ev.size

@@ -1,0 +1,533 @@
+## test_terminal_output_scrubber.nim — Headless ViewModel test suite for
+## `Terminal-Output-Pane.md` §§5–11 (Per-Cell Write History, `CellHistoryVM`,
+## Two-Level Buffered-Write Attribution, Kitty APC / Sixel DCS Graphics
+## Attribution, `Raw` Output Stream Mode, `Live` <-> `Recorded` Toggle, and
+## Recorded PTY Geometry / `TIOCSWINSZ` Resize Replay).
+##
+## LANE: `vm-unit`, `vm-unit-js`, and `vm-unit-wasm`, by the directory glob.
+## Pure ViewModel + `MockBackendService` (zero Electron, zero TTY, zero GPUI).
+
+import std/[json, options, strutils, tables, unittest]
+import ../../../../common/assertion_tally
+
+import isonim/core/[async_compat, signals]
+
+import ../../backend/[backend_service, mock_backend]
+import ../../store/[replay_data_store, types]
+import ../../viewmodels/[
+  terminal_output_model,
+  terminal_output_vm,
+  cell_history_vm,
+  origin_chain_types,
+  origin_chain_vm,
+]
+
+# Single-line declaration read by `ci/lib/run-nim-test-lane.sh`.
+const ExpectedAssertions = 180
+
+var countedAssertions = 0
+
+template ck(condition: untyped) =
+  inc countedAssertions
+  check condition
+
+proc drain() = drainPlatformCallbacks()
+
+proc mkEv(content: string; ticks: uint64; index: int;
+          stdout = true; path = "posix_driver.nim"; line = 214): TerminalOutputEvent =
+  TerminalOutputEvent(
+    content: content,
+    rrTicks: ticks,
+    eventIndex: index,
+    logIndex: index,
+    path: path,
+    line: line,
+    stdout: stdout,
+  )
+
+suite "Terminal Output Scrubber §5.2: Per-cell write history & zero hot-path bloat":
+
+  test "TermCell stays compact and disabled attribution allocates zero sidecar entries":
+    ck sizeof(TermCell) <= 12
+    let events = @[
+      mkEv("\e[1;1Hhello", 10'u64, 0),
+      mkEv("\e[1;1H\e[31mH", 20'u64, 1),
+    ]
+    let m = newTerminalScreenModel(events, 40, 12)
+    ck not m.cellAttribution
+    ck m.cellWrites.len == 0
+    let scr = m.screenAfter(1)
+    ck scr.cellAt(0, 0).ch == int32('H')
+    ck m.cellWrites.len == 0
+
+  test "records overwrites, SGR style changes, erases, scrolls, and alt-screen transitions":
+    let events = @[
+      mkEv("\e[1;1HA", 10'u64, 0),
+      mkEv("\e[1;1H\e[31mA", 20'u64, 1),         # same glyph 'A', new SGR -> cwkStyle
+      mkEv("\e[1;1HB", 30'u64, 2),               # overwrite glyph -> cwkText
+      mkEv("\e[1;1H\e[K", 40'u64, 3),            # erase line -> cwkClear
+      mkEv("\e[1;1HX\e[2;1HY", 50'u64, 4),       # row0='X', row1='Y'
+      mkEv("\e[1S", 60'u64, 5),                  # scroll up 1: row0 gets 'Y' -> cwkScroll
+      mkEv("\e[?1049h", 70'u64, 6),              # enter alt screen -> cwkAltScreen
+      mkEv("\e[1;1HZ", 80'u64, 7),               # write 'Z' on alt screen -> cwkText
+      mkEv("\e[?1049l", 90'u64, 8),              # leave alt screen (restores 'Y') -> cwkAltScreen
+    ]
+    let m = newTerminalScreenModel(events, 20, 6, cellAttribution = true)
+    ck m.cellAttribution
+    ck m.cellWrites.len > 0
+    let hist = m.cellHistoryAt(0, 0)
+    var kinds: seq[CellWriteKind] = @[]
+    for h in hist: kinds.add h.kind
+    ck cwkText in kinds
+    ck cwkStyle in kinds
+    ck cwkClear in kinds
+    ck cwkScroll in kinds
+    ck cwkAltScreen in kinds
+    # First write: blank -> 'A'
+    ck hist[0].kind == cwkText and hist[0].beforeCh == 0 and hist[0].afterCh == int32('A')
+    # Second write: 'A' plain -> 'A' red (style-only!)
+    ck hist[1].kind == cwkStyle and hist[1].beforeCh == int32('A') and
+       hist[1].afterCh == int32('A') and hist[1].afterAttr.fg == termIndexed(1)
+    # Last write restores 'Y' when leaving alt screen
+    ck hist[^1].kind == cwkAltScreen and hist[^1].beforeCh == int32('Z') and
+       hist[^1].afterCh == int32('Y')
+    # Disabling releases sidecar memory
+    m.disableCellAttribution()
+    ck not m.cellAttribution
+    ck m.cellWrites.len == 0
+
+  test "snapshot + delta reconstruction is identical to full replay from byte 0":
+    var events: seq[TerminalOutputEvent] = @[]
+    for i in 0 ..< 55:
+      let ch = chr(ord('A') + (i mod 26))
+      var payload = "\e[2;4H\e[3" & $(1 + (i mod 7)) & "m" & $ch
+      if i == 10:
+        payload = "\e]7770;ct-cell-origin;1;3;applyOverlay;shell.nim;91;9;95\x07" & payload
+      elif i == 25:
+        payload = "\e[2J" & payload
+      elif i == 35:
+        payload = "\e[?1049h" & payload
+      elif i == 42:
+        payload = "\e[?1049l" & payload
+      events.add mkEv(payload, uint64(10 * (i + 1)), i)
+    let m = newTerminalScreenModel(events, 30, 10, cellAttribution = true)
+    for w in [0, 10, 15, 16, 17, 25, 31, 32, 35, 42, 54]:
+      let snap = m.cellHistoryAt(3, 1, upToWrite = w)
+      let full = m.cellHistoryFullReplay(3, 1, upToWrite = w)
+      ck snap == full
+
+suite "Terminal Output Scrubber §6: Two-level buffered-write attribution":
+
+  test "Level 1 flush fallback when no resolver or compositor marker exists":
+    let events = @[mkEv("\e[1;5H!", 100'u64, 7, stdout = false,
+                        path = "stdio.nim", line = 88)]
+    let m = newTerminalScreenModel(events, 40, 10, cellAttribution = true)
+    let hist = m.cellHistoryAt(4, 0)
+    ck hist.len == 1
+    let a = hist[0].attribution
+    ck a.eventIndex == 7
+    ck a.rrTicks == 100'u64
+    ck a.fd == 2 and not a.stdout
+    ck a.byteOffset == 6 and a.byteLen == 1
+    ck a.flushLocation.file == "stdio.nim" and a.flushLocation.line == 88
+    ck not a.hasOrigin
+    ck a.mechanism == wamFlushFallback
+
+  test "Level 2 Mechanism A (Value Origin resolver) jumps from PosixDriver.flush to renderDropOverlay":
+    let events = @[mkEv("\e[13;41H\e[48;2;79;70;229m#", 4180'u64, 418,
+                        stdout = true, path = "posix_driver.nim", line = 214)]
+    let resolver: OriginResolverProc = proc(ev: TerminalOutputEvent; col, row,
+                                            byteOffset, byteLen: int):
+        Option[CellOriginLocation] =
+      if ev.eventIndex == 418 and col == 40 and row == 12:
+        return some(CellOriginLocation(
+          file: "drop_overlay_leaf.nim",
+          line: 42,
+          procName: "renderDropOverlay",
+          eventIndex: 410,
+          rrTicks: 4100'u64,
+        ))
+      none(CellOriginLocation)
+    let m = newTerminalScreenModel(events, 80, 24, cellAttribution = true,
+                                   originResolver = resolver)
+    let hist = m.cellHistoryAt(40, 12)
+    ck hist.len == 1
+    let a = hist[0].attribution
+    ck a.hasOrigin
+    ck a.mechanism == wamValueOrigin
+    ck a.originLocation.procName == "renderDropOverlay"
+    ck a.originLocation.file == "drop_overlay_leaf.nim"
+    ck a.originLocation.line == 42
+    ck a.originLocation.eventIndex == 410
+    ck a.originLocation.rrTicks == 4100'u64
+    # Level 1 emission moment is still preserved alongside Level 2
+    ck a.eventIndex == 418 and a.flushLocation.line == 214
+
+  test "Level 2 Mechanism B (out-of-band CellProvenanceRecord & in-band OSC 7770)":
+    let events = @[
+      mkEv("\e[3;6HX", 200'u64, 20, path = "posix_driver.nim", line = 214),
+      mkEv("\e]7770;ct-cell-origin;2;5;applyOverlay;shell.nim;91;29;290\x07\e[3;6HY",
+           300'u64, 30, path = "posix_driver.nim", line = 214),
+    ]
+    let prov = @[CellProvenanceRecord(
+      eventIndex: 20, col: 5, row: 2,
+      procName: "computeDropOverlayRect", file: "drop_overlay_leaf.nim", line: 34,
+      originEventIndex: 18, originRRTicks: 180'u64,
+    )]
+    let m = newTerminalScreenModel(events, 40, 10, cellAttribution = true,
+                                   compositorProvenance = prov)
+    let hist = m.cellHistoryAt(5, 2)
+    ck hist.len == 2
+    # Entry 0: out-of-band compositor record
+    ck hist[0].attribution.hasOrigin
+    ck hist[0].attribution.mechanism == wamCompositorMarker
+    ck hist[0].attribution.originLocation.procName == "computeDropOverlayRect"
+    ck hist[0].attribution.originLocation.eventIndex == 18
+    # Entry 1: in-band OSC 7770 marker
+    ck hist[1].attribution.hasOrigin
+    ck hist[1].attribution.mechanism == wamCompositorMarker
+    ck hist[1].attribution.originLocation.procName == "applyOverlay"
+    ck hist[1].attribution.originLocation.file == "shell.nim"
+    ck hist[1].attribution.originLocation.line == 91
+    ck hist[1].attribution.originLocation.eventIndex == 29
+
+suite "Terminal Output Scrubber §5.1 / §5.3: CellHistoryVM symmetry with PixelHistoryVM":
+
+  test "header format, tab bring-forward, Level 2 primary & Level 1 secondary jump":
+    let mock = newMockBackendService(autoRespond = true)
+    let store = createReplayDataStore(mock.toBackendService())
+    let cellVm = createCellHistoryVM(store)
+    ck cellVm.headerText() == "No cell selected"
+    ck CellHistoryHeading == "Cell History"
+    ck ShowValueOriginLabel == "Show value origin"
+
+    let events = @[
+      mkEv("\e[13;41H.", 1020'u64, 102, path = "posix_driver.nim", line = 214),
+      mkEv("\e[13;41H#", 4180'u64, 418, path = "posix_driver.nim", line = 214),
+    ]
+    let prov = @[CellProvenanceRecord(
+      eventIndex: 418, col: 40, row: 12,
+      procName: "applyOverlay", file: "shell.nim", line: 91,
+      originEventIndex: 412, originRRTicks: 4120'u64,
+    )]
+    let screenModel = newTerminalScreenModel(events, 80, 24,
+                                             compositorProvenance = prov)
+    var selectedEvents: seq[CellHistoryCell] = @[]
+    var activatedLevels: seq[int] = @[]
+    var emissionLevels: seq[int] = @[]
+    cellVm.onCellSelected = proc(c: CellHistoryCell) = selectedEvents.add c
+    cellVm.onEntryActivated = proc(e: CellWriteRef; payload: JsonNode) =
+      activatedLevels.add payload["attributionLevel"].getInt()
+    cellVm.onEmissionActivated = proc(e: CellWriteRef; payload: JsonNode) =
+      emissionLevels.add payload["attributionLevel"].getInt()
+
+    cellVm.selectCell(40, 12, screenModel)
+    ck cellVm.selectedCol.val == 40
+    ck cellVm.selectedRow.val == 12
+    ck cellVm.selectedEventIndex.val == 418
+    ck cellVm.headerText() == "Event 418 · Cell (40, 12)"
+    ck cellVm.entries.val.len == 2
+    ck cellVm.tabBringForwardCount.val == 1
+    ck selectedEvents.len == 1 and selectedEvents[0].col == 40
+
+    # Primary activation on entry 1 prefers Level 2 origin (event 412)
+    mock.clearReceivedCommands()
+    let jump2 = cellVm.activateEntry(1)
+    drain()
+    ck jump2.isSome
+    ck jump2.get["eventIndex"].getInt() == 412
+    ck jump2.get["directLocationRRTicks"].getBiggestInt() == 4120
+    ck jump2.get["attributionLevel"].getInt() == 2
+    ck activatedLevels == @[2]
+    let cmd2 = mock.findCommand("ct/event-jump")
+    ck cmd2.isSome
+
+    # Secondary Level 1 emission jump on entry 1 goes to flush (event 418)
+    mock.clearReceivedCommands()
+    let jump1 = cellVm.activateEmissionEntry(1)
+    drain()
+    ck jump1.isSome
+    ck jump1.get["eventIndex"].getInt() == 418
+    ck jump1.get["attributionLevel"].getInt() == 1
+    ck emissionLevels == @[1]
+
+    # Primary activation on entry 0 (no Level 2) falls back cleanly to Level 1 (event 102)
+    let fallback = cellVm.activateEntry(0)
+    ck fallback.isSome
+    ck fallback.get["eventIndex"].getInt() == 102
+    ck fallback.get["attributionLevel"].getInt() == 1
+
+  test "cell-history.show-value-origin emits exact breadcrumb & named refusal (never a fake chain)":
+    let mock = newMockBackendService(autoRespond = true)
+    let store = createReplayDataStore(mock.toBackendService())
+    let origin = createOriginChainVM(store)
+    let cellVm = createCellHistoryVM(store)
+    let events = @[mkEv("\e[13;41H#", 4180'u64, 418, stdout = true)]
+    let screenModel = newTerminalScreenModel(events, 80, 24)
+    cellVm.selectCell(40, 12, screenModel)
+    drain()
+    mock.clearReceivedCommands()
+
+    ck not origin.sidePanelOpen.val
+    ck cellVm.showValueOriginForEntry(0, origin)
+    drain()
+    ck origin.sidePanelOpen.val
+    ck origin.breadcrumbStack.val.len == 1
+    ck origin.breadcrumbStack.val[0].variableName == "cell 40, 12 event 418"
+    let refusal = origin.refusal.val
+    ck "no CPU-side origin" in refusal
+    ck "cell 40, 12" in refusal
+    ck "event 418" in refusal
+    ck "write fd=1" in refusal
+    ck origin.activeChain.val.isNone
+    ck mock.findCommand("ct/originChain").isNone
+
+    # Status-line / footer shared words (TUI / GPUI / zgui)
+    let words = cellVm.valueOriginWordsForEntry(0, nil)
+    ck words == refusal
+    ck cellVm.valueOriginWordsForEntry(99, origin) == NoCellHistoryEntryText
+
+    # When a Level 2 chain builder is provided, it populates activeChain with zero refusal
+    cellVm.originChainBuilder = proc(e: CellWriteRef): Option[OriginChain] =
+      some(OriginChain(
+        queryVariable: "cell 40, 12",
+        hops: @[OriginHop(kind: okTrivialCopy, targetExpr: "cell.glyph", stepId: 412)],
+        terminator: Terminator(kind: tkwLiteral, expression: "'#'"),
+      ))
+    ck cellVm.showValueOriginForEntry(0, origin)
+    ck origin.refusal.val == ""
+    ck origin.activeChain.val.isSome
+    ck origin.activeChain.val.get.hops.len == 1
+
+suite "Terminal Output Scrubber §7: Raw output mode, pills, Hex+ASCII & stream filter":
+
+  test "tokenizes CSI, 24-bit SGR, OSC, C0, UTF-8, invalid UTF-8, Kitty & Sixel pills":
+    let kittyData = "\e_Ga=T,f=32,i=4900,s=640,v=360;" & repeat("A", 120) & "\e\\"
+    let sixelData = "\eP9;0q\"1;1;64;32#0;2;100;0;0~~~~-~~~~\e\\"
+    let events = @[
+      mkEv("\e[12;40H\e[48;2;79;70;229mHi\r\n", 100'u64, 0, stdout = true),
+      mkEv("\e]6973;action=42;status=ok\x07\xff", 200'u64, 1, stdout = false),
+      mkEv(kittyData, 300'u64, 2, stdout = true),
+      mkEv(sixelData, 400'u64, 3, stdout = true),
+    ]
+    let toks = tokenizeRawOutput(events)
+    ck toks.len == 9
+    ck toks[0].kind == rtCsi and toks[0].pill == "CSI 12;40H" and
+       toks[0].byteOffset == 0 and toks[0].byteLen == 8
+    ck toks[1].kind == rtSgr and toks[1].pill == "SGR 48;2;79;70;229m" and
+       toks[1].sgrSwatchHex == "#4f46e5"
+    ck toks[2].kind == rtText and toks[2].pill == "Hi"
+    ck toks[3].kind == rtControl and toks[3].pill == "CR"
+    ck toks[4].kind == rtControl and toks[4].pill == "LF"
+    ck toks[5].kind == rtOsc and "OSC 6973;action=42;status=ok BEL" == toks[5].pill
+    ck toks[6].kind == rtInvalidUtf8 and toks[6].pill == "\\xff"
+    ck toks[7].kind == rtKittyGraphics and toks[7].collapsed and
+       "KITTY a=T,f=32" in toks[7].pill and "640x360" in toks[7].pill
+    ck toks[8].kind == rtSixelGraphics and toks[8].collapsed and
+       "SIXEL P9;0q" in toks[8].pill
+
+    # Past / active / future temporal styling relative to cursor tick 200
+    ck rawTokenTense(200'u64, toks[0]) == ttPast
+    ck rawTokenTense(200'u64, toks[5]) == ttActive
+    ck rawTokenTense(200'u64, toks[7]) == ttFuture
+
+    # Stream filtering: stdout vs stderr
+    let stdoutOnly = tokenizeRawOutput(events, rsfStdout)
+    let stderrOnly = tokenizeRawOutput(events, rsfStderr)
+    ck stderrOnly.len == 2
+    for t in stdoutOnly: ck t.stdout
+    for t in stderrOnly: ck not t.stdout
+
+    # Hex + ASCII dump matches exact raw bytes 1-to-1
+    let hexRows = formatRawHexAscii(@[mkEv("\e[31mAB\n", 10'u64, 0)])
+    ck hexRows.len == 1
+    ck hexRows[0].byteLen == 8
+    ck hexRows[0].hasEscape
+    ck hexRows[0].hexText == "1b 5b 33 31 6d 41 42 0a"
+    ck hexRows[0].asciiText == ".[31mAB."
+
+    # Clicking any Raw token on TerminalOutputVM dispatches ct/event-jump
+    let mock = newMockBackendService(autoRespond = true)
+    let store = createReplayDataStore(mock.toBackendService())
+    let vm = createTerminalOutputVM(store)
+    vm.setEvents(events)
+    vm.setView(tvRaw)
+    ck vm.view.val == tvRaw
+    mock.clearReceivedCommands()
+    let jumped = vm.clickRawToken(7)   # Kitty graphics pill -> eventIndex 2
+    drain()
+    ck jumped == 2
+    let cmd = mock.findCommand("ct/event-jump")
+    ck cmd.isSome
+    ck cmd.get.args["directLocationRRTicks"].getBiggestInt() == 300
+
+    # View memory round-trips "raw" cleanly
+    let mem = viewMemoryFromJson("""{"/rec": "raw"}""")
+    ck mem["/rec"] == tvRaw
+
+suite "Terminal Output Scrubber §8: Live PTY <-> Recorded mode state machine":
+
+  test "Live input/mouse forwarding, Live->Recorded->Live drain & resize sync, offline refusal":
+    var sentInput: seq[string] = @[]
+    var sentResizes: seq[(int, int)] = @[]
+    let recEvents = @[
+      mkEv("\e[1;1Hframe0", 10'u64, 0),
+      mkEv("\e[1;1Hframe1", 20'u64, 1),
+      mkEv("\e[1;1Hframe2", 30'u64, 2),
+    ]
+    let m = newTerminalOutputModel(recEvents, cols = 100, rows = 30,
+                                   hasLiveProcess = true)
+    m.liveInputSink = proc(d: string) = sentInput.add d
+    m.liveResizeSink = proc(c, r: int) = sentResizes.add (c, r)
+    ck m.mode == tmdLive
+    ck m.inputForwarded
+
+    # Feed live PTY output and send keyboard + SGR-1006 & SGR-1016 mouse
+    m.feedLiveOutput("live-hello\r\n")
+    ck m.liveScreen.screenRowText(0).strip == "live-hello"
+    ck m.sendLiveKey("j")
+    ck m.sendLiveMouse(0, 12, 5, pressed = true, pixelMode = false)
+    ck m.sendLiveMouse(0, 240, 120, pressed = false, pixelMode = true)
+    ck sentInput.len == 3
+    ck sentInput[1] == "\e[<0;12;5M"
+    ck sentInput[2] == "\e[<0;240;120m"
+
+    # Switch Live -> Recorded at event 1: preserves geometry, blocks input forwarding
+    ck m.switchToRecorded(snapshotEventIndex = 1)
+    ck m.mode == tmdRecorded
+    ck not m.inputForwarded
+    ck m.scrubberWrite == 1
+    ck m.recordedScreen.cols == 100 and m.recordedScreen.rows == 30
+    ck not m.sendLiveKey("x")
+
+    # Background child output + pane resize during Recorded inspection are queued
+    m.feedLiveOutput("after-hcr\r\n")
+    m.resizePane(120, 40)
+    ck m.livePendingBytes == "after-hcr\r\n"
+    ck m.liveResizePending
+    ck sentResizes.len == 0
+
+    # Switch Recorded -> Live: drains pending output, re-syncs PTY size, keeps scrubberWrite
+    let back = m.switchToLive()
+    ck back.ok
+    ck m.mode == tmdLive
+    ck m.inputForwarded
+    ck m.livePendingBytes.len == 0
+    ck not m.liveResizePending
+    ck m.liveScreen.cols == 120 and m.liveScreen.rows == 40
+    ck sentResizes == @[(120, 40)]
+    ck m.liveScreen.screenRowText(1).strip == "after-hcr"
+    ck m.scrubberWrite == 1
+
+    # Offline recording refuses Live mode cleanly
+    let offline = newTerminalOutputModel(recEvents, hasLiveProcess = false)
+    ck offline.mode == tmdRecorded
+    let denied = offline.switchToLive()
+    ck not denied.ok
+    ck denied.reason == NoLiveProcessMessage
+
+suite "Terminal Output Scrubber §9: Recorded PTY geometry & TIOCSWINSZ resize replay":
+
+  test "multi-resize 120x40 -> 80x24 -> 140x45 restores exact geometry & cwkResize markers":
+    var events: seq[TerminalOutputEvent] = @[]
+    for i in 0 ..< 40:
+      if i == 5:
+        events.add mkEv("\e[31;101H@", uint64(10 * (i + 1)), i)
+      elif i == 22:
+        events.add mkEv("\e[1;1Hmid", uint64(10 * (i + 1)), i)
+      elif i == 36:
+        events.add mkEv("\e[31;101H*", uint64(10 * (i + 1)), i)
+      else:
+        events.add mkEv("\e[2;2H" & $i, uint64(10 * (i + 1)), i)
+    let resizes = @[
+      TerminalResizeEvent(eventIndex: 18, rrTicks: 185'u64, cols: 80, rows: 24),
+      TerminalResizeEvent(eventIndex: 34, rrTicks: 345'u64, cols: 140, rows: 45),
+    ]
+    let m = newTerminalScreenModel(events, cols = 120, rows = 40,
+                                   resizes = resizes, cellAttribution = true)
+    # Scrubbing forward AND backward across snapshot boundaries restores exact (cols, rows)
+    let s10 = m.screenAfter(10)
+    ck s10.cols == 120 and s10.rows == 40
+    ck s10.cellAt(30, 100).ch == int32('@')
+    let s25 = m.screenAfter(25)
+    ck s25.cols == 80 and s25.rows == 24
+    let s38 = m.screenAfter(38)
+    ck s38.cols == 140 and s38.rows == 45
+    ck s38.cellAt(30, 100).ch == int32('*')
+    # Scrub back before first resize
+    let sBack = m.screenAfter(6)
+    ck sBack.cols == 120 and sBack.rows == 40
+    ck sBack.cellAt(30, 100).ch == int32('@')
+
+    # Scrubber carries smResize marks
+    var resizeMarks = 0
+    for mk in m.marks:
+      if mk.kind == smResize: inc resizeMarks
+    ck resizeMarks == 2
+
+    # Cell history for (100, 30) includes cwkResize boundary with outOfBounds flags
+    let hist = m.cellHistoryAt(100, 30)
+    let full = m.cellHistoryFullReplay(100, 30)
+    ck hist == full
+    var foundShrinkOob = false
+    var foundExpandIn = false
+    for h in hist:
+      if h.kind == cwkResize and h.resizeDetail == "resize 120x40 -> 80x24" and h.outOfBounds:
+        foundShrinkOob = true
+      if h.kind == cwkResize and h.resizeDetail == "resize 80x24 -> 140x45" and not h.outOfBounds:
+        foundExpandIn = true
+    ck foundShrinkOob
+    ck foundExpandIn
+
+suite "Terminal Output Scrubber §5.4: Kitty APC & Sixel DCS graphics attribution":
+
+  test "tracks placements across snapshots and attributes image clicks to ImageWidget":
+    let kittyPlace = "\e[3;5H\e_Ga=T,f=32,i=4900,s=320,v=160,c=10,r=4;QUFBQQ==\e\\"
+    let kittyDelete = "\e_Ga=d,d=i,i=4900\e\\"
+    let sixelPlace = "\e[10;2H\eP9;0q\"1;1;40;32#0;2;100;0;0~~~~-~~~~\e\\"
+    var events: seq[TerminalOutputEvent] = @[
+      mkEv(kittyPlace, 100'u64, 0, path = "frame_image.nim", line = 119),
+    ]
+    for i in 1 ..< 20:
+      events.add mkEv("\e[1;1Htick" & $i, uint64(100 + i * 10), i)
+    events.add mkEv(kittyDelete, 400'u64, 20)
+    events.add mkEv(sixelPlace, 500'u64, 21, path = "frame_image.nim", line = 116)
+
+    let resolver: OriginResolverProc = proc(ev: TerminalOutputEvent; col, row,
+                                            byteOffset, byteLen: int):
+        Option[CellOriginLocation] =
+      if ev.eventIndex in {0, 21}:
+        return some(CellOriginLocation(
+          file: "image_widget.nim", line: 77,
+          procName: "ImageWidget.render",
+          eventIndex: ev.eventIndex, rrTicks: ev.rrTicks,
+        ))
+      none(CellOriginLocation)
+
+    let m = newTerminalScreenModel(events, 60, 20, cellAttribution = true,
+                                   originResolver = resolver)
+    # Placement at col 4..13, row 2..5 exists at write 0 and write 18 (across snapshot!)
+    let g0 = m.graphicsAt(0, 6, 3)
+    ck g0.len == 1 and g0[0].protocol == tgpKitty and g0[0].id == 4900'u32
+    let g18 = m.graphicsAt(18, 6, 3)
+    ck g18.len == 1 and g18[0].id == 4900'u32
+    # Deleted at write 20, restored when scrubbing back to write 10
+    ck m.graphicsAt(20, 6, 3).len == 0
+    ck m.graphicsAt(10, 6, 3).len == 1
+    # Sixel placement at write 21 covering col 1..5, row 9..10
+    let g21 = m.graphicsAt(21, 2, 9)
+    ck g21.len == 1 and g21[0].protocol == tgpSixel
+
+    # CellHistoryVM attributes click on Kitty image cell back to ImageWidget.render
+    let cellVm = createCellHistoryVM()
+    cellVm.selectCell(6, 3, m)
+    ck cellVm.entries.val.len == 1
+    ck cellVm.entries.val[0].kind == cwkGraphics
+    ck "KITTY a=T,f=32" in cellVm.entries.val[0].graphicsLabel
+    ck cellVm.entries.val[0].attribution.hasOrigin
+    ck cellVm.entries.val[0].attribution.originLocation.procName == "ImageWidget.render"
+
+  whenEveryTestRan "assertion count":
+    echo "CHECKS: " & $countedAssertions
+    checkpoint("counted assertions: " & $countedAssertions)
+    check countedAssertions == ExpectedAssertions

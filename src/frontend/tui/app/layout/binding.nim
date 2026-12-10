@@ -109,9 +109,10 @@ import ./profile
 import ./project
 import ./tab_strip
 import ./cells
+import ./drop_overlay_leaf
 
 export layout_interaction, layout_model, codetracer_panes
-export profile, project, tab_strip
+export profile, project, tab_strip, drop_overlay_leaf
 export mouse, motions
 
 type
@@ -1054,23 +1055,8 @@ proc halfOf(area: CellArea; side: LayoutEdge): CellArea =
   ## The half of `area` on `side` — what a split's new pane would take. The
   ## odd cell of an odd extent goes to the side named (a 9-column pane's left
   ## half is 5 wide), so a one-cell pane still shows a one-cell half.
-  if area.isEmptyArea:
-    return CellArea()
-  case side
-  of leLeft:
-    CellArea(col: area.col, row: area.row, width: (area.width + 1) div 2,
-             height: area.height)
-  of leRight:
-    let w = (area.width + 1) div 2
-    CellArea(col: area.col + area.width - w, row: area.row, width: w,
-             height: area.height)
-  of leTop:
-    CellArea(col: area.col, row: area.row, width: area.width,
-             height: (area.height + 1) div 2)
-  of leBottom:
-    let h = (area.height + 1) div 2
-    CellArea(col: area.col, row: area.row + area.height - h,
-             width: area.width, height: h)
+  ## Delegated to the pure relocation-free HCR leaf `computeDropOverlayRect`.
+  computeDropOverlayRect(area, side)
 
 proc dropIndicationCells*(geom: LayoutGeometry; ind: DropIndication;
                           placeholderCells = 0):

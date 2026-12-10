@@ -141,6 +141,14 @@ type
     screenOffered*: Memo[bool]
     shownWrite*: Memo[int]
 
+    # -- Scrubber refinements (§§5-9): Cell Picker, Raw mode, Live/Recorded --
+    paneMode*: Signal[TerminalPaneMode]
+    hasLiveProcess*: Signal[bool]
+    cellPickerActive*: Signal[bool]
+    rawFilter*: Signal[RawStreamFilter]
+    rawHexMode*: Signal[bool]
+    liveModel*: TerminalOutputModel
+
 # ---------------------------------------------------------------------------
 # Actions
 # ---------------------------------------------------------------------------
@@ -180,7 +188,8 @@ proc pickView(vm: TerminalOutputVM; offered: bool) =
   ## screen.
   if vm.recordingKey.len > 0 and vm.recordingKey in vm.viewMemory:
     vm.viewChosen = true
-    vm.view.val = (if offered: vm.viewMemory[vm.recordingKey] else: tvLines)
+    let remembered = vm.viewMemory[vm.recordingKey]
+    vm.view.val = (if remembered == tvScreen and not offered: tvLines else: remembered)
   else:
     vm.viewChosen = false
     vm.view.val = defaultViewFor(offered)
@@ -209,17 +218,22 @@ proc applyLinesWindow*(vm: TerminalOutputVM; w: TerminalLinesWindow;
       vm.pickView(w.screenOffered))
 
 proc setEvents*(vm: TerminalOutputVM; events: seq[TerminalOutputEvent];
-                cols = DefaultScreenCols; rows = DefaultScreenRows) =
+                cols = DefaultScreenCols; rows = DefaultScreenRows;
+                resizes: seq[TerminalResizeEvent] = @[]) =
   ## The recorded writes arrived: build the line view and the screen model
   ## from them, and pick the view — the one the user chose for this recording
   ## if they did, else the screen view when the output drives a screen.
-  vm.screen = newTerminalScreenModel(events, cols, rows)
+  vm.screen = newTerminalScreenModel(events, cols, rows, resizes)
   vm.events.val = events
   vm.scrubPreview.val = -1
   vm.scrubSent = -1
   vm.scrubHeld = false
   vm.scrubInFlight = false
   vm.scrubPending = -1
+  if not vm.liveModel.isNil:
+    vm.liveModel.recordedEvents = events
+    vm.liveModel.recordedResizes = resizes
+    vm.liveModel.recordedScreen = vm.screen
   if vm.windowed:
     # The screen view's writes: the line window and the view stay.
     vm.screenVersion.val = vm.screenVersion.val + 1
@@ -305,6 +319,47 @@ proc toggleView*(vm: TerminalOutputVM) =
     return
   vm.setView(if vm.view.val == tvLines: tvScreen else: tvLines)
 
+proc toggleCellPicker*(vm: TerminalOutputVM) =
+  ## Toggle Terminal Cell Picker (`🎯` / `P`, Terminal-Output-Pane.md §5.3).
+  if vm.paneMode.val != tmdRecorded or vm.view.val != tvScreen:
+    vm.cellPickerActive.val = false
+    return
+  vm.cellPickerActive.val = not vm.cellPickerActive.val
+
+proc cancelCellPicker*(vm: TerminalOutputVM) =
+  vm.cellPickerActive.val = false
+
+proc setRawFilter*(vm: TerminalOutputVM; filter: RawStreamFilter) =
+  vm.rawFilter.val = filter
+  if not vm.liveModel.isNil:
+    vm.liveModel.rawFilter = filter
+
+proc setRawHexMode*(vm: TerminalOutputVM; hexMode: bool) =
+  vm.rawHexMode.val = hexMode
+  if not vm.liveModel.isNil:
+    vm.liveModel.rawHexMode = hexMode
+
+proc rawTokens*(vm: TerminalOutputVM): seq[RawOutputToken] =
+  tokenizeRawOutput(vm.events.val, vm.rawFilter.val)
+
+proc rawHexRows*(vm: TerminalOutputVM; bytesPerRow = 16): seq[HexDumpRow] =
+  formatRawHexAscii(vm.events.val, vm.rawFilter.val, bytesPerRow)
+
+proc switchToRecorded*(vm: TerminalOutputVM; snapshotEventIndex = -1): bool =
+  if vm.liveModel.isNil:
+    vm.liveModel = newTerminalOutputModel(vm.events.val, hasLiveProcess = vm.hasLiveProcess.val)
+  result = vm.liveModel.switchToRecorded(snapshotEventIndex)
+  vm.paneMode.val = vm.liveModel.mode
+
+proc switchToLive*(vm: TerminalOutputVM): tuple[ok: bool; reason: string] =
+  if vm.liveModel.isNil:
+    vm.liveModel = newTerminalOutputModel(vm.events.val, hasLiveProcess = vm.hasLiveProcess.val)
+  vm.liveModel.hasLiveProcess = vm.hasLiveProcess.val
+  result = vm.liveModel.switchToLive()
+  vm.paneMode.val = vm.liveModel.mode
+  if result.ok:
+    vm.cellPickerActive.val = false
+
 proc eventOf*(vm: TerminalOutputVM; eventIndex: int): TerminalOutputEvent =
   ## The write with this index (an empty one when there is none).
   let evs = vm.events.val
@@ -362,6 +417,14 @@ proc jumpToWrite*(vm: TerminalOutputVM; write: int) =
   if write < 0 or write >= evs.len:
     return
   vm.jumpToEvent(evs[write].eventIndex)
+
+proc clickRawToken*(vm: TerminalOutputVM; idx: int): int =
+  ## Click a token in `Raw` view: dispatches `ct/event-jump` to its emitting
+  ## write and returns the `eventIndex` (or -1 if out of bounds).
+  let toks = vm.rawTokens()
+  result = terminal_output_model.clickRawToken(toks, idx)
+  if result >= 0:
+    vm.jumpToEvent(result)
 
 proc sendScrub(vm: TerminalOutputVM; write: int) =
   ## Move the recording position to write `write` for the scrubber. Reads no
@@ -525,6 +588,11 @@ proc createTerminalOutputVM*(store: ReplayDataStore): TerminalOutputVM =
       writesTotal: writesTotal,
       isLoading: isLoading,
       isEmpty: isEmpty,
+      paneMode: createSignal(tmdRecorded),
+      hasLiveProcess: createSignal(false),
+      cellPickerActive: createSignal(false),
+      rawFilter: createSignal(rsfAll),
+      rawHexMode: createSignal(false),
       disposeProc: dispose,
     )
 
