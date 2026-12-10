@@ -94,8 +94,10 @@ import ../../common/value_presentation
 # `isFoldable` accepts; `foldsOf` below makes the same calls over the same
 # document, so the native editors hide what the desktop hides by
 # construction rather than by a second spelling of the rule.
-from ./editor_dom_frame import buildLineIndex, hiddenRanges, isFoldable,
-  foldEnd, isHidden
+from ./editor_dom_frame import LineIndex, buildLineIndex, hiddenRanges,
+  isFoldable, foldEnd
+# The document handle `foldsOf` keeps its answers by (`foldsMemo`).
+from ../viewmodel/editor/text_store import SharedText
 
 export editor_rows
 
@@ -248,6 +250,94 @@ const
     ## draws its glyph table's `grFolded`, which is this glyph on a terminal
     ## that can show it and a stand-in on one that cannot.
 
+# THE FOLDS A DOCUMENT DRAWS, KEPT. A frame asks `foldsOf` several times for
+# one document (the surface, the caret follow, the window a host serves), and
+# with every block of a large file folded one answer is tens of milliseconds:
+# 24,000 lines with 9,891 folded heads took 64 ms a call in a release build
+# (2026-12-10), most of it a duplicate check that was quadratic in the heads.
+# The answer depends on the document's text, its folded heads and its caret
+# line, nothing else, so it is kept as the core keeps its derivations
+# (`operations.derivedMemo`): by the document's HANDLE, which is never written
+# once installed, so the same handle is the same text and an edit is a new
+# handle. The memo changes how long an answer takes, never what it is.
+
+type
+  FoldsMemoEntry = ref object
+    text: SharedText
+      ## The document's handle. Held, so its address cannot be given to
+      ## another document while the entry is kept.
+    folded: seq[int]
+      ## The model's folded heads as `EditorState.folded` holds them: the
+      ## key, with `text`.
+    heads: seq[int]
+      ## The same heads ascending, each once.
+    closed: EditorFolds
+      ## Every fold drawn closed: the answer while the caret is on a line no
+      ## fold hides.
+    openFor: seq[int]
+      ## The heads `opened` draws open (the folds that held the caret it was
+      ## asked for), ascending; empty for none. A caret moved inside the same
+      ## block is held by the same folds, so it finds `opened` again.
+    opened: EditorFolds
+      ## The folds with `openFor` drawn open (`foldsOf`).
+
+const FoldsMemoEntries = 4
+  ## How many documents' folds the memo keeps: Debug mode's read-only
+  ## document, an Edit-mode buffer and a split's each find their own.
+
+var foldsMemo: seq[FoldsMemoEntry]
+  ## The memo's entries, most recently used first.
+
+var foldDerivations* = 0
+  ## How many times a document's folds were derived rather than found in the
+  ## memo: what a suite holds the repeated asks of a frame to.
+
+proc drawnFoldsOf(ix: LineIndex; text: SharedText;
+                  heads: openArray[int]): EditorFolds =
+  ## The folds `heads` (0-based, ascending, each once) draw: the lines
+  ## `editor_dom_frame.hiddenRanges` hides, and each head
+  ## `editor_dom_frame.isFoldable` accepts that no fold hides.
+  inc foldDerivations
+  let hidden0 = hiddenRanges(ix, text, heads)
+  for r in hidden0:
+    result.hidden.add (r.first + 1, r.last + 1)
+  # The heads and the ranges are both ascending: one walk finds the range
+  # each head is in, if any.
+  var r = 0
+  for h in heads:
+    while r < hidden0.len and hidden0[r].last < h:
+      inc r
+    let headHidden = r < hidden0.len and hidden0[r].first <= h
+    if not headHidden and isFoldable(ix, text, h):
+      result.heads.add h + 1
+
+proc foldsMemoEntry(text: SharedText; folded: seq[int]): FoldsMemoEntry =
+  ## The memo's entry for `text` folded at `folded`, derived when it has
+  ## none, at the memo's front; the least recently used entry falls off the
+  ## end.
+  for e in foldsMemo:
+    if e.text == text and e.folded == folded:
+      result = e
+      break
+  if result.isNil:
+    var heads = folded
+    heads.sort()
+    var n = 0
+    for h in heads:
+      if n == 0 or heads[n - 1] != h:
+        heads[n] = h
+        inc n
+    heads.setLen(n)
+    result = FoldsMemoEntry(text: text, folded: folded, heads: heads)
+    result.closed = drawnFoldsOf(buildLineIndex(text, DocumentVersion(0)),
+                                 text, heads)
+  if foldsMemo.len == 0 or foldsMemo[0] != result:
+    var kept = @[result]
+    for e in foldsMemo:
+      if e != result and kept.len < FoldsMemoEntries:
+        kept.add e
+    foldsMemo = kept
+
 proc foldsOf*(d: EditingDocument): EditorFolds =
   ## **The folds `d` draws, by the desktop's own calls.**
   ##
@@ -256,33 +346,62 @@ proc foldsOf*(d: EditingDocument): EditorFolds =
   ## `editor_dom_frame.isFoldable` accepts it and no other fold hides it —
   ## the two calls `ui/shared_editor` makes for its rows (`allHidden`, and
   ## `foldable and folded` in its render loop), at the same column policy.
-  ## Natively the index is the core's own rope, so this costs the folded
-  ## blocks' lines, not the document's.
+  ## Natively the index is the core's own rope, so a derivation costs the
+  ## folded blocks' lines, not the document's, and the answer is kept by the
+  ## document's handle (`foldsMemo`): the frame's later asks find it.
   ##
-  ## **A FOLD THAT HOLDS THE CARET IS DRAWN OPEN.** The desktop opens such a
-  ## fold whenever it reveals the caret (`SharedEditor.revealOffset`: Monaco
-  ## reveals hidden lines), so its rows never hide the line being edited.
-  ## This leaves `EditorState.folded` as it is and draws those lines, which
-  ## gives the rows the desktop draws without a renderer changing the model;
-  ## a caret moved into a folded block stays visible on every medium.
+  ## **A FOLD THAT HOLDS THE CARET IS DRAWN OPEN, AND STAYS FOLDED IN THE
+  ## MODEL.** When a fold hides the caret's line, the folds that hold the
+  ## caret — `SharedEditor.revealOffset`'s test: a head above the caret
+  ## whose block reaches it — are drawn open and their heads are not marked,
+  ## so the line being edited is drawn on every medium, as on the desktop.
+  ##
+  ## **THE DESKTOP GETS THOSE ROWS BY ANOTHER RULE, AND THE TWO PART ONCE THE
+  ## CARET LEAVES THE BLOCK.** `revealOffset` REMOVES the folds that hold the
+  ## caret from `EditorState.folded` (Monaco reveals hidden lines); this
+  ## leaves `EditorState.folded` as it is, because drawing does not change
+  ## the model. With the caret moved back out, the desktop's block stays open
+  ## and the native editors draw it closed again, and a `toggle-fold` on its
+  ## head then folds it on the desktop and unfolds it here. Whether every
+  ## front end should follow one of the two is not decided here;
+  ## `test_gpui_editor_folds` pins this one (Down into a fold, then Up out of
+  ## it).
   if d.state.folded.len == 0:
     return
   let text = d.state.docText
+  let e = foldsMemoEntry(text, d.state.folded)
+  let caret = d.caretLine
+  if not e.closed.isHiddenLine(caret):
+    # No fold hides the caret's line, so none holds the caret: a fold that
+    # held it would hide it.
+    return e.closed
   let ix = buildLineIndex(text, DocumentVersion(0))
-  let caret0 = d.caretLine - 1
-  var drawnFolds: seq[int] = @[]
-  for h in d.state.folded:
-    if h < caret0 and caret0 <= foldEnd(ix, text, h):
-      continue
-    if h notin drawnFolds:
-      drawnFolds.add h
-  let hidden0 = hiddenRanges(ix, text, drawnFolds)
-  for r in hidden0:
-    result.hidden.add (r.first + 1, r.last + 1)
-  drawnFolds.sort()
-  for h in drawnFolds:
-    if isFoldable(ix, text, h) and not hidden0.isHidden(h):
-      result.heads.add h + 1
+  let caret0 = caret - 1
+  # Only a head in the hidden range around the caret can hold it: its block
+  # is inside that range and reaches the caret. `e.heads` is ascending, so
+  # those heads are one slice of it.
+  var first0 = 0
+  for r in e.closed.hidden:
+    if r.first <= caret and caret <= r.last:
+      first0 = r.first - 1
+      break
+  var holders: seq[int] = @[]
+  for i in e.heads.lowerBound(first0 - 1) ..< e.heads.lowerBound(caret0):
+    let h = e.heads[i]
+    if caret0 <= foldEnd(ix, text, h):
+      holders.add h
+  if e.openFor.len == 0 or e.openFor != holders:
+    var drawn = newSeqOfCap[int](e.heads.len)
+    var j = 0
+    for h in e.heads:
+      while j < holders.len and holders[j] < h:
+        inc j
+      if j < holders.len and holders[j] == h:
+        continue
+      drawn.add h
+    e.opened = drawnFoldsOf(ix, text, drawn)
+    e.openFor = holders
+  e.opened
 
 func withFolds*(s: EditorSurface; folds: EditorFolds): EditorSurface =
   ## `s` with `folds` on it: no row for a line a fold hides, and the folds

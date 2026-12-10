@@ -99,7 +99,10 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 496
+const ExpectedAssertions = 519
+  ## 496 -> 519: the folds' memo case (a frame's asks derive a document's
+  ## folds once, every answer the one an unseen handle gets) and the scan of
+  ## GPUI's read-only branch (`withReadOnlyDocument`).
   ## 471 -> 496: the folds' second and third cases (a nested fold, the fold
   ## marker against the desktop's, a fold that holds the caret, the
   ## read-only document's folds over a recording's rows, and the scans that
@@ -720,6 +723,72 @@ suite "PLAT-34: DIFF-1 — one editing core, two front-ends":
     counted drawnLines(ts3) == @[1, 2, 3, 4, 5, 6, 7]
     counted ts3.folds.heads.len == 0
 
+  test "FOLDS: the asks of a frame derive a document's folds once":
+    # A frame asks for the folds of one document several times (the
+    # surface, the caret follow, the window a host serves), and with every
+    # block of a large file folded a derivation costs tens of milliseconds.
+    # The answer depends on the text, the folded heads and the caret's line,
+    # so `foldsOf` keeps it by the document's handle (`foldsMemo`). Every
+    # answer is still the one a handle it has never seen gets (`unseen`).
+    proc unseen(d: EditingDocument): EditorFolds =
+      ## `d`'s folds from a new handle over the same text, folds and caret
+      ## line: derived, never found.
+      var fresh = initEditingDocument("fold.py", d.text)
+      fresh.state.folded = d.state.folded
+      fresh.moveCaretTo(d.caretLine - 1, 0)
+      foldsOf(fresh)
+    var pair = foldedPair()
+    template d: untyped = pair.terminal
+    discard foldThroughBothDoors(pair, 0)
+    counted d.state.folded == @[0]
+    # TEN ASKS, THE CARET ON THE HEAD: ONE DERIVATION.
+    var derived = foldDerivations
+    let closed = foldsOf(d)
+    var same = true
+    for _ in 1 .. 9:
+      same = same and foldsOf(d) == closed
+    counted same
+    checkpoint("derivations for ten asks: " & $(foldDerivations - derived))
+    counted foldDerivations - derived == 1
+    counted closed.hidden == @[(first: 2, last: 5)]
+    counted closed == unseen(d)
+    # The caret on a line no fold hides: the same answer, not derived again.
+    d.moveCaretTo(5, 0)
+    derived = foldDerivations
+    counted foldsOf(d) == closed
+    counted foldDerivations == derived
+    # INTO THE BLOCK: the fold that holds the caret is drawn open, derived
+    # once, and found again for another line of the same block.
+    d.moveCaretTo(2, 0)
+    derived = foldDerivations
+    let opened = foldsOf(d)
+    counted opened.hidden.len == 0
+    d.moveCaretTo(4, 0)
+    counted foldsOf(d) == opened
+    counted foldDerivations - derived == 1
+    counted opened == unseen(d)
+    # Back out of it: the closed answer, kept.
+    d.moveCaretTo(0, 0)
+    derived = foldDerivations
+    counted foldsOf(d) == closed
+    counted foldDerivations == derived
+    # BOTH FOLDS, the caret on the inner head inside the outer block: only
+    # the outer fold holds it, so the inner one is drawn closed.
+    discard foldThroughBothDoors(pair, 2)
+    counted d.state.folded == @[0, 2]
+    let inner = foldsOf(d)
+    counted inner.hidden == @[(first: 4, last: 4)]
+    counted inner.heads == @[3]
+    counted inner == unseen(d)
+    # AN EDIT IS A NEW HANDLE: derived again, for the edited text.
+    discard d.applyNamed("insert-text", OpArgs(text: "    c = 3\n"), 5_000)
+    d.moveCaretTo(0, 0)
+    derived = foldDerivations
+    let edited = foldsOf(d)
+    counted foldDerivations - derived == 1
+    counted edited.hidden == @[(first: 2, last: 6)]
+    counted edited == unseen(d)
+
   test "FOLDS: the terminal's panes and GPUI's rows are drawn from the folds":
     # Where each renderer reads them. The surfaces above are the shared
     # derivation; these are the renderers that draw from it, so a renderer
@@ -735,6 +804,15 @@ suite "PLAT-34: DIFF-1 — one editing core, two front-ends":
       codeOnly(bodyOf(SourcePaneSource, "proc paintSourcePane*"))
     counted "foldsOf(" in
       codeOnly(bodyOf(GpuiMainSource, "proc withDebugDocument("))
+    # Its read-only branch draws the document's folds over the rows it drew
+    # last, through `withReadOnlyDocument` (whose rows `test_gpui_editor_folds`
+    # drives), which takes them from `foldsOf` and `withFolds`.
+    counted "withReadOnlyDocument(" in
+      codeOnly(bodyOf(GpuiMainSource, "proc withDebugDocument("))
+    let readOnly = codeOnly(bodyOf(SurfaceSource,
+                                   "proc withReadOnlyDocument*("))
+    counted "foldsOf(" in readOnly
+    counted "withFolds(" in readOnly
     counted "surface.folds" in
       codeOnly(bodyOf(GpuiLeavesSource, "proc renderEditor*("))
     counted "FoldMarkerText" in

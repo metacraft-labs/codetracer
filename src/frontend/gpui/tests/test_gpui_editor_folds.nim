@@ -248,6 +248,10 @@ suite "Debug mode: the read-only rows redrawn over the rows drawn last":
     ck again.caretLine == 2
     ck again.rowKeys ==
       withReadOnlyDocument(recordingSurface(FoldSource), d).rowKeys
+    # BACK OUT, the fold is drawn closed again: it never left the model.
+    # The desktop's rows part here — `revealOffset` took the fold out of
+    # `EditorState.folded` on the way in, so its block stays open (lines
+    # 1-7). This pins the native rule; see `foldsOf` for the difference.
     discard d.applyNamed("move-line-up", OpArgs(), 3_000)
     let back = withReadOnlyDocument(again, d)
     ck back.lines == @[1, 6, 7]
