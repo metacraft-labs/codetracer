@@ -273,6 +273,15 @@ proc desktopScopePath*(): ScopePath =
       result[result.innermostPane].paneKind != "videoPlayer"):
     result = @[window, pane("videoPlayer")]
 
+var deskTabMovesFocus = false
+  ## VS Code's `Ctrl+M` mode (`editor.toggle-tab-moves-focus`) for this
+  ## window: while it is on, `Tab` and `Shift+Tab` in an editor move the
+  ## focus to the next and the previous control instead of indenting. The
+  ## editor's facts carry it — the `tabMovesFocus` context key the editing
+  ## rows of `Tab` read (`!tabMovesFocus`) — and so does the shared editor's
+  ## own keymap scope (`routeSharedEditorKey`), as the terminal keeps one
+  ## mode for every buffer of its window.
+
 proc desktopFacts(): SessionFacts =
   ## The ViewModels' facts, from this renderer's state.
   let editMode = not data.isNil and not data.ui.isNil and
@@ -280,6 +289,7 @@ proc desktopFacts(): SessionFacts =
   let readOnly = data.isNil or data.ui.isNil or data.ui.readOnly
   var editor = if readOnly: sourceViewFacts()
                else: EditorFacts(readOnly: false, mode: emInsert)
+  editor.tabMovesFocus = deskTabMovesFocus
   let monaco = focusedMonaco()
   let shared = textFocusedSharedEditor()
   if not shared.isNil and not shared.embeddedField:
@@ -305,6 +315,13 @@ proc desktopFacts(): SessionFacts =
                paletteVisible: not data.isNil and not data.ui.isNil and
                                not data.ui.commandPalette.isNil and
                                data.ui.commandPalette.active)
+
+proc chordHere(operation: string): string =
+  ## The chord that runs `operation` where the focus is now, user rows
+  ## included (KL-8: a note names the key that undoes what it reports), or
+  ## "" when no key reaches it.
+  deskRouter.chordFor(operation, desktopFacts(), desktopScopePath(),
+                      nmNormal, "")
 
 var deskArrange = initArrangeMode()
   ## The arrange mode (Layout-Gestures §5.3), the same state machine the
@@ -683,6 +700,26 @@ proc runSharedEditor(res: EditingResolution): NativeKind =
     let command = MonacoOperations.getOrDefault(res.operation, "")
     if command.len > 0 and ed.runCommand(command, nil):
       return nkHandled
+  if res.operation == "editor.center-on-pointer":
+    # Emacs's `Ctrl+L`, the Debug letter `.`: the execution line in the
+    # middle of the view, visible or not (the terminal's and GPUI's `.`).
+    if not ed.centreOnExecutionLine():
+      showInertNote("the execution pointer is not in this editor")
+    return nkHandled
+  if res.operation == "input.toggle-overwrite":
+    # `Insert` in an editor's own text: the document typed into, which in a
+    # tracepoint field is the field's, not the editor around it. The find
+    # field's `Insert` is the field's (an input-table row the dispatch
+    # leaves to the element).
+    let typed = textFocusedSharedEditor()
+    if typed.isNil or typed.readOnly:
+      return nkLeaveToElement
+    let chord = chordHere(res.operation)
+    let again = if chord.len > 0: " (" & chord & " to insert again)" else: ""
+    showInertNote(if typed.toggleOverwrite():
+                    "overwrite: typing replaces the character under the caret" & again
+                  else: "insert: typing inserts at the caret")
+    return nkHandled
   nkLeaveToElement
 
 proc routeSharedEditorKey(name: string; ev: JsObject): bool =
@@ -709,11 +746,14 @@ proc routeSharedEditorKey(name: string; ev: JsObject): bool =
     # as Monaco answers in Monaco's tracepoint editor. Leaving it to the DOM
     # instead dropped the key, and `Enter` there added no line.
     return false
-  let own = ed.probeKey(name)
+  # The document's keymap reads the window's `Ctrl+M` mode as the router
+  # does: while it is on, its `Tab` rows are not live and the key is left to
+  # the browser, which moves the focus.
+  let own = ed.probeKey(name, deskTabMovesFocus)
   if own.kind == erOperation and own.operation in SharedEditorNativeOperations:
     # The text area's `copy` / `cut` / `paste` event carries the clipboard.
     return true
-  let applied = ed.applyKeyName(name)
+  let applied = ed.applyKeyName(name, deskTabMovesFocus)
   if applied.outcome == eoIgnored and applied.resolution == erNothing:
     return false
   # A typed character is text, not an operation the desktop traces (Monaco's
@@ -891,6 +931,16 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
     # alike: View > Word Wrap, the palette's View: Toggle Word Wrap, `Alt+Z`.
     if not toggleActiveWordWrap(data):
       cwarn "keys: Toggle Word Wrap needs an open editor"
+    return nkHandled
+  of "editor.toggle-tab-moves-focus":
+    # `Ctrl+M` (VS Code's `editor.action.toggleTabFocusMode`): the window's
+    # mode (`deskTabMovesFocus`), every editor's at once, as the terminal's.
+    deskTabMovesFocus = not deskTabMovesFocus
+    let chord = chordHere(res.operation)
+    showInertNote(if deskTabMovesFocus:
+                    "Tab moves the focus" &
+                      (if chord.len > 0: " (" & chord & " again to indent)" else: "")
+                  else: "Tab indents")
     return nkHandled
   of "editor.toggle-macro-expansion":
     # No default chord (CUA-Keymap §5 gave `Alt+E` to the event log); a

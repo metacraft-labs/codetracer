@@ -291,11 +291,16 @@ func hostPlatform*(): PlatformKind =
   else: pkLinux
 
 func editorContextKeys*(st: EditorState; product: ProductMode;
-                        delivery: KeyDelivery): ContextKeys =
+                        delivery: KeyDelivery;
+                        tabMovesFocus = false): ContextKeys =
   ## A focused editor's keys: `contextKeysOf` over `EditorScopePath`, with
   ## the document's own facts. A pending chord is the document's
   ## (`EditorState.pending`), which is where a document driven on its own
-  ## keeps it.
-  contextKeysOf(SessionFacts(product: product, editor: editorFactsOf(st),
+  ## keeps it. `tabMovesFocus` is the one fact that is not the document's:
+  ## VS Code's `Ctrl+M` mode belongs to the window the document is open in
+  ## (the front-end keeps it), and the editing rows of `Tab` and `Shift+Tab`
+  ## read it (`!tabMovesFocus`), so a front-end that keeps the mode passes it.
+  contextKeysOf(SessionFacts(product: product,
+                             editor: editorFactsOf(st, tabMovesFocus),
                              chordPending: st.pending.chords.len > 0),
                 EditorScopePath, delivery)

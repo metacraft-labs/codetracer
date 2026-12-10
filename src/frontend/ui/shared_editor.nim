@@ -45,10 +45,12 @@ import std/[jsffi, tables, strutils, math]
 
 import ../viewmodel/editing_core
 import ../viewmodel/editor/[selection, document_version, change_set]
+from ../viewmodel/editor/selection_ops import nextBoundaryIn
 import ../viewmodel/input/editor_pointer
 import ../viewmodel/keymap/[editing_keymap, context_keys, base_keymaps]
 import ../view_vocabulary/editor_dom_frame
 from ../view_vocabulary/diff_regions import mergeSpans
+from ../view_vocabulary/editor_replay_classes import ExecutionLineCallClass
 import ../viewmodel/viewmodels/find_vm
 import ../viewmodel/viewmodels/editor_chrome_settings
 import ../viewmodel/viewmodels/editor_settings
@@ -989,6 +991,13 @@ func hasClassToken(classStr, token: string): bool =
       return true
   false
 
+func marksExecutionLine(classStr: string): bool =
+  ## Whether a decoration's class marks the line the replay is stopped on:
+  ## the desktop gives that line a whole-line class with the `on` token
+  ## (`editor_replay_classes.executionLineClass`, "on on-<line>", and the
+  ## call view's `ExecutionLineCallClass`, "on").
+  hasClassToken(classStr, ExecutionLineCallClass)
+
 func gutterVcsClassFor(ed: SharedEditor; line1: int; deco: LineDecorations): string =
   if ed.gitDiffLines.hasKey(line1):
     case ed.gitDiffLines[line1]
@@ -1020,7 +1029,7 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
   for c in deco.marginClasses: mcls.add c & " "
   var isExecLine = false
   for c in deco.lineClasses:
-    if hasClassToken(c, "on"):
+    if marksExecutionLine(c):
       isExecLine = true
       break
   if isExecLine: mcls.add "ct-gutter-exec-row "
@@ -1198,7 +1207,7 @@ proc collectOverviewMarkers*(ed: SharedEditor): seq[OverviewMarker] =
     let line1 = clamp(ed.index.lineOfOffset(r.fromOffset) + 1, 1, nLines)
     let cls = e.options.className
     if cls.len > 0:
-      if hasClassToken(cls, "on"):
+      if marksExecutionLine(cls):
         result.add OverviewMarker(line1: line1, kind: omExecutionLine)
       if hasClassToken(cls, "line-diff-removed") or hasClassToken(cls, "diff-deleted"):
         result.add OverviewMarker(line1: line1, kind: omGitDeleted)
@@ -1917,20 +1926,76 @@ proc syncModel*(ed: SharedEditor; base: BaseKeymap) =
   if ed.doc.model != base:
     ed.doc.switchModel(base)
 
-proc applyKeyName*(ed: SharedEditor; name: string): KeyApplication =
-  ## One canonical key through the document's own keymap — the call the
-  ## terminal's and GPUI's edit arms make (`editScopeOf`).
-  var app: KeyApplication
-  discard ed.runCoreStep("keyboard", proc(d: var EditingDocument): EditingOutcome =
-    app = d.applyKey(editScopeOf(d), name, int64(nowMs()))
-    app.outcome)
-  app
+# ---------------------------------------------------------------------------
+# Overwrite (`Insert`)
+# ---------------------------------------------------------------------------
 
-proc probeKey*(ed: SharedEditor; name: string): EditingResolution =
+proc overwriteSpan(ed: SharedEditor; clusters = 1): bool =
+  ## **OVERWRITE'S ONE STEP**, taken just before typed text is inserted while
+  ## the document is in replace mode (which `Insert` toggles,
+  ## `toggleOverwrite`): select the `clusters` characters under the caret, so
+  ## the text replaces them. The core's `insert-text` replaces a selection,
+  ## so the replacement is one edit and one undo step, as in any editor's
+  ## overtype; the terminal's overwrite takes the same step
+  ## (`edit_binding.overwriteSpan`).
+  ##
+  ## Nothing is selected — the text is then inserted — outside replace mode,
+  ## on a read-only document, with a selection already made (it is what the
+  ## text replaces), with several cursors, or at the end of a line: the span
+  ## stops at the line's end, a CRLF's CR included, so overtyping never joins
+  ## lines. Answers whether characters were selected.
+  if ed.doc.state.mode != emReplace or ed.readOnly or ed.doc.isReadOnly:
+    return false
+  let sel = ed.doc.state.selection
+  if sel.rangeCount != 1 or not sel.mainRange.isEmpty:
+    return false
+  ed.ensureIndex()
+  let text = ed.doc.state.doc
+  let head = ed.primaryOffset
+  let lineEnd = ed.index.lineEnd(ed.index.lineOfOffset(head))
+  var stop = head
+  for _ in 1 .. clusters:
+    if stop >= lineEnd or text[stop] in {'\r', '\n'}:
+      break
+    stop = min(nextBoundaryIn(text, stop), lineEnd)
+  if stop <= head:
+    return false
+  ed.doc.selectSpan(head, stop)
+  true
+
+func clusterCount(s: string): int =
+  ## How many characters — grapheme clusters, the unit the caret moves by —
+  ## `s` holds.
+  var p = 0
+  while p < s.len:
+    let q = nextBoundaryIn(s, p)
+    p = if q > p: q else: p + 1
+    inc result
+
+proc probeKey*(ed: SharedEditor; name: string;
+               tabMovesFocus = false): EditingResolution =
   ## What the document's keymap WOULD do with `name`, with no effect.
+  ## `tabMovesFocus`: the window's `Ctrl+M` mode (`editScopeOf`).
   let km = if ed.doc.imported.isNil: keymapOf(ed.doc.model).keymap
            else: ed.doc.imported.keymap
-  resolveKey(ed.doc.state, km, editScopeOf(ed.doc), name, int64(nowMs()))
+  resolveKey(ed.doc.state, km, editScopeOf(ed.doc, tabMovesFocus), name,
+             int64(nowMs()))
+
+proc applyKeyName*(ed: SharedEditor; name: string;
+                   tabMovesFocus = false): KeyApplication =
+  ## One canonical key through the document's own keymap — the call the
+  ## terminal's and GPUI's edit arms make (`editScopeOf`). `tabMovesFocus` is
+  ## the window's `Ctrl+M` mode, which the desktop keeps
+  ## (`key_router.routeSharedEditorKey`). A character typed in replace mode
+  ## takes the place of the one under the caret (`overwriteSpan`).
+  if ed.doc.state.mode == emReplace and
+     ed.probeKey(name, tabMovesFocus).kind == erCharacter:
+    discard ed.overwriteSpan()
+  var app: KeyApplication
+  discard ed.runCoreStep("keyboard", proc(d: var EditingDocument): EditingOutcome =
+    app = d.applyKey(editScopeOf(d, tabMovesFocus), name, int64(nowMs()))
+    app.outcome)
+  app
 
 proc applyResolved*(ed: SharedEditor; res: EditingResolution): KeyApplication =
   ## An operation the router resolved, run by the core.
@@ -1947,9 +2012,29 @@ proc applyNamedOp*(ed: SharedEditor; name: string; args = OpArgs();
 
 proc insertText*(ed: SharedEditor; s: string; source = "keyboard"): EditingOutcome =
   ## Text the operating system's input produced (an IME's commit, a dead
-  ## key's character, a layout's letter the key name does not carry).
+  ## key's character, a layout's letter the key name does not carry). In
+  ## replace mode it takes the place of as many characters as it holds
+  ## (`overwriteSpan`).
   if s.len == 0: return eoIgnored
+  if ed.doc.state.mode == emReplace:
+    discard ed.overwriteSpan(clusterCount(s))
   ed.applyNamedOp("insert-text", OpArgs(text: s), source)
+
+proc toggleOverwrite*(ed: SharedEditor): bool =
+  ## `Insert` (`input.toggle-overwrite`, VS Code's
+  ## `editor.action.toggleOvertypeInsertMode`): the document between insert
+  ## mode and the core's replace mode (`enter-insert` / `enter-replace`), in
+  ## which typed text takes the place of the characters under the caret
+  ## (`overwriteSpan`). The mode is the document's, so the editor's root says
+  ## it (`data-ct-mode`) and the router's facts read it. Answers whether the
+  ## editor now overwrites; a read-only editor types nothing and is left as
+  ## it is.
+  if ed.readOnly or ed.doc.isReadOnly:
+    return false
+  discard ed.applyNamedOp(
+    if ed.doc.state.mode == emReplace: "enter-insert" else: "enter-replace",
+    source = "keyboard")
+  ed.doc.state.mode == emReplace
 
 proc selectedText*(ed: SharedEditor): string =
   var parts: seq[string] = @[]
@@ -2065,6 +2150,45 @@ proc revealLines*(ed: SharedEditor; firstLine1, lastLine1: int; kind: RevealKind
 
 proc revealLine*(ed: SharedEditor; line1: int; center = false) =
   ed.revealLines(line1, line1, if center: rkCenter else: rkSimple)
+
+proc centreOnLine(ed: SharedEditor; line1: int) =
+  ## Scroll the view so 1-based `line1` is in its middle, visible or not: the
+  ## rule every front end follows a line by (`editing_core
+  ## .followedViewportTop`), with the largest margin a view can keep on both
+  ## sides, `(rows - 1) div 2`, which leaves the line only the middle row (or
+  ## one of the two, in a view of an even number of rows) — where the
+  ## terminal's and GPUI's `.` put it too (`SourceVM.centreOnExecutionPointer`).
+  ## Counted in display rows, so a folded or wrapped line above counts as it
+  ## is drawn; the scroll range clamps the view at the document's ends.
+  let lh = max(1, ed.lineHeight)
+  let rows = max(1, ed.textViewportHeight div lh)
+  let top = followedViewportTop(ed.scrollTop div lh + 1,
+                                ed.topForLine(line1) div lh + 1, rows,
+                                (rows - 1) div 2)
+  ed.setScroll((top - 1) * lh, ed.scrollLeft)
+
+proc executionLine(ed: SharedEditor): int =
+  ## The 1-based line the desktop marks as the replay's execution line (a
+  ## decoration with its class, `marksExecutionLine`), or 0 when this editor
+  ## shows none — a file the replay is not stopped in.
+  ed.ensureIndex()
+  for e in ed.decos.entries:
+    if marksExecutionLine(e.options.className):
+      let r = ed.decos.rangeOf(e.id)
+      if r.found:
+        return ed.index.lineOfOffset(r.fromOffset) + 1
+  0
+
+proc centreOnExecutionLine*(ed: SharedEditor): bool =
+  ## `editor.center-on-pointer` (Emacs's `Ctrl+L`, the Debug letter `.`):
+  ## the execution line in the middle of the view (`centreOnLine`). Answers
+  ## false, with the view left where it is, when the editor shows no
+  ## execution line.
+  let line1 = ed.executionLine
+  if line1 <= 0:
+    return false
+  ed.centreOnLine(line1)
+  true
 
 proc revealOffset*(ed: SharedEditor; offset: int; center = false) =
   ed.ensureIndex()

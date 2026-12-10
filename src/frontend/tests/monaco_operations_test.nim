@@ -42,20 +42,22 @@ const DesktopPerforms = [
   "editor.toggle-tracepoint", "editor.toggle-read-only",
   "editor.toggle-macro-expansion", "editor.jump-to-value-origin",
   "debugger.smart-jump", "debugger.run-to-cursor",
-  "debugger.source-call-jump", "editor.toggle-word-wrap"]
+  "debugger.source-call-jump", "editor.toggle-word-wrap",
+  # Monaco ships no command for these three (VS Code's
+  # `toggleTabFocusMode` and `toggleOvertypeInsertMode` are workbench
+  # actions); the dispatch keeps the window's Tab-moves-focus mode, and
+  # the shared editor overwrites in the document's replace mode and centres
+  # its execution line.
+  "editor.toggle-tab-moves-focus", "input.toggle-overwrite",
+  "editor.center-on-pointer"]
 
 const NotOnTheDesktop = [
   ## Editing operations the desktop's editor does not have (each resolves,
   ## and the router says so on the console rather than doing nothing
   ## silently): the terminal's own and the ones Monaco ships no command for.
-  "editor.toggle-tab-moves-focus",
-  "editor.center-on-pointer", "editor.toggle-breakpoint",
+  "editor.toggle-breakpoint",
   "editor.scroll-half-page-up", "editor.scroll-half-page-down",
-  "insert-newline-and-indent",
-  # The editor's overwrite mode (`Insert`): Monaco keeps an input mode but
-  # ships no command that toggles it — VS Code's
-  # `editor.action.toggleOvertypeInsertMode` is a workbench action.
-  "input.toggle-overwrite"]
+  "insert-newline-and-indent"]
 
 const Desktop = KeyDelivery(frontEnd: feDesktop, platform: pkLinux,
                             keyProtocol: kpNative)

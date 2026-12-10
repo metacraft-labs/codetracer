@@ -704,7 +704,7 @@ func pagedViewportTop*(top, caretBefore, caretAfter, rows,
   let last = max(1, lineCount - rows + 1)
   clamp(top + caretAfter - caretBefore, 1, max(last, 1))
 
-func editScopeOf*(d: EditingDocument): EditingScope =
+func editScopeOf*(d: EditingDocument; tabMovesFocus = false): EditingScope =
   ## **THE SCOPE A FRONT-END'S EDITOR PANE RESOLVES KEYS IN**, for a focused
   ## editor in Edit product mode — one rule for every front-end (PLAT-44: the
   ## terminal and GPUI both call this; §30b). The front-end supplied only the
@@ -715,10 +715,15 @@ func editScopeOf*(d: EditingDocument): EditingScope =
   ## key stands for itself exactly in insert mode (PLAT-43 measured the
   ## alternative: under Vim in normal mode `d` `w` typed `dw`) — and is always
   ## on under CUA and Emacs, which have no command mode.
+  ##
+  ## `tabMovesFocus` is the window's `Ctrl+M` mode, which the front-end keeps
+  ## (the desktop's `key_router`): while it is on, the document's `Tab` and
+  ## `Shift+Tab` rows are not live, and the key is the window's focus move.
   EditingScope(model: d.model, product: pmEdit, pane: epEditor,
                mode: d.state.mode,
                textEntry: not isModal(d.model) or d.state.mode == emInsert,
-               context: editorContextKeys(d.state, pmEdit, d.delivery))
+               context: editorContextKeys(d.state, pmEdit, d.delivery,
+                                          tabMovesFocus))
 
 proc applyNamed*(d: var EditingDocument; name: string; args: OpArgs;
                  nowMs: int64): EditingOutcome =

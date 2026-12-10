@@ -17,7 +17,10 @@
 ## a printable key's default action is the text area's `input`, which the
 ## editor hands to the core. The router's half — chords, modes, the
 ## desktop's operations — is graded through the desktop
-## (`src/tests/gui/tests/shared-editor/`).
+## (`src/tests/gui/tests/shared-editor/`), except for the last cases, which
+## install the desktop's key router (`ui/key_router`) and press the chords
+## of the editor operations its dispatch performs (Ctrl+M, Insert, Emacs's
+## Ctrl+L and the Debug letter `.`) through it.
 ##
 ## THE PRESSES ON A UNIFIED DIFF'S BAND are routed (Input-Routing-And-Keymaps
 ## §5.1): the unfold control, the label and the handles carry their
@@ -34,7 +37,9 @@
 import std/[asyncjs, jsffi, strutils, json, math]
 
 import ../ui/[shared_editor, shared_editor_facade, shared_diff_editor, editor_surface]
-from ../types import Config
+from ../ui/key_router import installKeyRouter, selectDesktopKeymap
+from ../types import Config, data, ui, Components, EditorViewComponent, LayoutMode
+from ../lib/monaco_lib import MonacoEditor
 import ../viewmodel/editing_core
 import ../viewmodel/viewmodels/find_vm
 import ../viewmodel/keymap/[base_keymaps, context_keys, keymap_router, user_keymap]
@@ -141,18 +146,31 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 317
+  ExpectedChecks = 347
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
     ## 1,000. Measured 2-6 at host load ~140 (see the case); a bound with
     ## room for the noise of a loaded host, which slows both sides.
 
+const
+  HostStyle = "width: 800px; height: 400px; position: relative"
+  PlainHost = "<div id=\"host\" style=\"" & HostStyle & "\"></div>"
+  PaneHost = "<div data-scope-kind=\"pane\" data-scope-id=\"editor\">" &
+    "<div id=\"host\" class=\"code-editor\" data-scope-kind=\"editor\" " &
+    "data-scope-id=\"editor:/src/main.py\" style=\"" & HostStyle & "\"></div></div>"
+    ## The host inside the desktop's editor pane, both stamped as the desktop
+    ## stamps them — the pane by the layout (`layout.nim`), the editor view's
+    ## `.code-editor` container by `EditorViewComponent.markEditorScope` —
+    ## because the key router reads its scope path off those attributes on
+    ## the focus chain (`key_router.desktopScopePath`): without them the
+    ## editor's rows (Ctrl+M, Insert, `.`) are not live.
+
 proc fresh(text = Source; readOnly = false; model = bkCua;
-           dark = true): SharedEditor =
-  setHtml("""<button id="before">before</button>
-    <div id="host" style="width: 800px; height: 400px; position: relative"></div>
-    <button id="after">after</button>""")
+           dark = true; inPane = false): SharedEditor =
+  setHtml(cstring("<button id=\"before\">before</button>" &
+                  (if inPane: PaneHost else: PlainHost) &
+                  "<button id=\"after\">after</button>"))
   let live = sharedEditors
   for ed in live: ed.dispose()
   installMonacoGlobals()
@@ -2200,6 +2218,243 @@ proc caseOverviewRulerAndChromeOptions() {.async.} =
     "visibility: never hides vertical scrollbar"
   endCase("overview ruler ticks, click-to-jump, gutter VCS stripes, and chrome config options")
 
+# ---------------------------------------------------------------------------
+# Chords through the desktop's key router
+# ---------------------------------------------------------------------------
+#
+# The cases above reach the editor with no router installed. The ones below
+# install the desktop's own (`key_router.installKeyRouter`, the call the
+# renderer makes at start-up) and press real chords through it, so a chord
+# takes the path it takes in the app: the router resolves it in the shipped
+# base keymap and the desktop's dispatch performs it. A resolved operation
+# the dispatch has no procedure for is warned about on the console ("… is
+# not available on the desktop") and the key does nothing, which is what
+# each case below would see without its operation's procedure; each case
+# reads the console for that warning.
+#
+# The router's listener is the window's and stays for the rest of the page,
+# so these cases run LAST in `main`, and each leaves the router as it found
+# it (the CUA base, Tab indenting).
+
+proc watchConsoleWarnings() {.importjs: """
+  (() => {
+    if (window.__ctWarned) return;
+    window.__ctWarned = [];
+    const warn = console.warn.bind(console);
+    console.warn = (...args) => {
+      window.__ctWarned.push(args.map(String).join(' '));
+      warn(...args);
+    };
+  })()""".}
+  ## Keep what the page warns on its console, for `takeConsoleWarnings`.
+proc takeConsoleWarnings(): cstring {.importjs:
+  """(window.__ctWarned || []).splice(0).join('\n')""".}
+  ## The console warnings since the last call, one per line.
+proc takeInertNotes(): cstring {.importjs:
+  """(window.__ctInertNotes || []).splice(0).join('\n')""".}
+  ## The notes the desktop put on its status bar since the last call
+  ## (`key_router.showInertNote` keeps them on `window.__ctInertNotes`).
+
+proc routedCase() =
+  ## A routed case's start: the desktop's router listening, and the console
+  ## and the status bar's notes read from here on.
+  installKeyRouter()
+  watchConsoleWarnings()
+  discard takeConsoleWarnings()
+  discard takeInertNotes()
+
+proc routedEditor(text = Source; readOnly = false; model = bkCua): SharedEditor =
+  ## A fresh editor as the desktop holds an open one: in the editor pane
+  ## (`PaneHost`), with the desktop's bookkeeping of it as `ui/editor` keeps
+  ## it — its editor view in `data.ui.editors`, the editor's facade as the
+  ## view's Monaco instance (`createSourceEditorIn`) — and the window in the
+  ## layout mode an editor like it is open in (a writable one in Edit mode, a
+  ## read-only one in Debug mode). The key router reads the view to know the
+  ## focus is in an editor's own text (`key_router.focusedEditorView`), and
+  ## the mode for which product's keys are live (`desktopFacts`); without
+  ## them the editor's text area is a form's text field to it.
+  result = fresh(text, readOnly, model, inPane = true)
+  data.ui = Components(editors: JsAssoc[cstring, EditorViewComponent]{},
+                       mode: (if readOnly: LayoutMode.DebugMode
+                              else: LayoutMode.EditMode),
+                       readOnly: readOnly)
+  data.ui.editors[cstring"/src/main.py"] = EditorViewComponent(
+    path: cstring"/src/main.py", monacoEditor: cast[MonacoEditor](facadeOf(result)))
+
+template noChordFellThrough() =
+  ## No chord of the case resolved to an operation the desktop left undone.
+  let warned = $takeConsoleWarnings()
+  ck "not available" notin warned, "the console warned: " & warned
+
+proc caseTabMovesFocusThroughTheRouter() {.async.} =
+  ## Ctrl+M (`editor.toggle-tab-moves-focus`, VS Code's
+  ## `editor.action.toggleTabFocusMode`): while it is on, Tab and Shift+Tab
+  ## move the focus to the next and the previous control instead of
+  ## indenting, and type nothing; Ctrl+M again gives Tab back to the editor.
+  beginCase()
+  routedCase()
+  var ed = routedEditor()
+  ed.focusEditor()
+  await ctPress("", "Tab")
+  await settle()
+  ck ed.text != Source and activeEl() == ed.textarea,
+    "before Ctrl+M, Tab indents in the editor"
+  ed = routedEditor()
+  ed.focusEditor()
+  await ctPress("", "Control+m")
+  await settle()
+  let on = $takeInertNotes()
+  ck on.startsWith("Tab moves the focus"), "Ctrl+M said `" & on & "`"
+  await ctPress("", "Tab")
+  await settle()
+  ck activeEl() == qs("#after"), "Tab moved the focus to the next control"
+  ck ed.text == Source, "and typed nothing"
+  ed.focusEditor()
+  await ctPress("", "Shift+Tab")
+  await settle()
+  ck activeEl() == qs("#before"), "Shift+Tab moved the focus to the previous control"
+  ck ed.text == Source, "and dedented nothing"
+  ed.focusEditor()
+  await ctPress("", "Control+m")
+  await settle()
+  let off = $takeInertNotes()
+  ck off == "Tab indents", "Ctrl+M again said `" & off & "`"
+  await ctPress("", "Tab")
+  await settle()
+  ck ed.text != Source and activeEl() == ed.textarea,
+    "after Ctrl+M again, Tab indents in the editor again"
+  noChordFellThrough()
+  endCase("Ctrl+M through the desktop's router: Tab moves the focus until Ctrl+M again")
+
+proc caseInsertOverwritesThroughTheRouter() {.async.} =
+  ## Insert (`input.toggle-overwrite`, VS Code's
+  ## `editor.action.toggleOvertypeInsertMode`): the editor enters the
+  ## document's replace mode, and a typed character takes the place of the
+  ## one under the caret — one edit, so one undo step — except at a line's
+  ## end, where it is added: overtyping never joins lines. Insert again goes
+  ## back to inserting.
+  beginCase()
+  routedCase()
+  let ed = routedEditor()
+  ed.focusEditor()
+  discard facadeOf(ed).setPosition(js{lineNumber: 1, column: 1})
+  await ctPress("", "Insert")
+  await settle()
+  ck $ed.doc.state.mode == "replace", "Insert left the mode `" & $ed.doc.state.mode & "`"
+  ck str(ed.root.getAttribute(cstring"data-ct-mode")) == "replace",
+    "the editor's root says the mode"
+  let on = $takeInertNotes()
+  ck on.startsWith("overwrite"), "Insert said `" & on & "`"
+  await ctPress("", "x")
+  await settle()
+  ck ed.lineText(1) == "xef main():", "x over `d`: line 1 is `" & ed.lineText(1) & "`"
+  await ctPress("", "y")
+  await settle()
+  ck ed.lineText(1) == "xyf main():", "y over `e`: line 1 is `" & ed.lineText(1) & "`"
+  await ctPress("", "Control+z")
+  await settle()
+  ck ed.lineText(1) == "xef main():" or ed.lineText(1) == "def main():",
+    "undo takes back whole replacements: line 1 is `" & ed.lineText(1) & "`"
+  if ed.lineText(1) == "xef main():":
+    # The two keys reached the core apart: two undo groups (see
+    # `caseTypingReachesTheCore` on the grouping rule).
+    await ctPress("", "Control+z")
+    await settle()
+  ck ed.lineText(1) == "def main():", "line 1 is back: `" & ed.lineText(1) & "`"
+  # At the line's end the character is added; the next line stays.
+  discard facadeOf(ed).setPosition(js{lineNumber: 1, column: 12})
+  await ctPress("", "z")
+  await settle()
+  ck ed.lineText(1) == "def main():z" and ed.lineText(2) == "    x = 1",
+    "at the end of line 1: `" & ed.lineText(1) & "` / `" & ed.lineText(2) & "`"
+  # An input method's commit (the text area's path, not a key the router
+  # names) takes the place of as many characters as it commits.
+  discard facadeOf(ed).setPosition(js{lineNumber: 2, column: 5})
+  await ctIme("にほ", "")
+  await ctIme("", "日本")
+  await settle()
+  ck ed.lineText(2) == "    日本= 1", "the commit over `x `: line 2 is `" & ed.lineText(2) & "`"
+  await ctPress("", "Insert")
+  await settle()
+  ck $ed.doc.state.mode == "insert", "Insert again left the mode `" & $ed.doc.state.mode & "`"
+  let off = $takeInertNotes()
+  ck off.startsWith("insert"), "Insert again said `" & off & "`"
+  discard facadeOf(ed).setPosition(js{lineNumber: 2, column: 5})
+  await ctPress("", "y")
+  await settle()
+  ck ed.lineText(2) == "    y日本= 1", "insert mode inserts: line 2 is `" & ed.lineText(2) & "`"
+  noChordFellThrough()
+  endCase("Insert through the desktop's router: typing overwrites until Insert again")
+
+proc numberedLines(n: int): string =
+  for i in 1 .. n: result.add "line " & $i & "\n"
+
+proc pointerRowOf(ed: SharedEditor; line1: int): float =
+  ## The view row (0-based, in line heights from the view's top) `line1` is
+  ## drawn on.
+  float(ed.topForLine(line1) - ed.scrollTop) / float(ed.lineHeight)
+
+proc decorateExecutionLine(ed: SharedEditor; line1: int) =
+  ## The desktop's mark of the line the replay is stopped on: a whole-line
+  ## decoration with `editor_replay_classes.executionLineClass`'s class.
+  discard facadeOf(ed).deltaDecorations(newJsArray(), toJs([js{
+    range: js{startLineNumber: line1, startColumn: 1, endLineNumber: line1,
+              endColumn: 1},
+    options: js{isWholeLine: true, className: cstring("on on-" & $line1)}}]))
+
+proc caseCentreOnPointerThroughTheRouter() {.async.} =
+  ## `editor.center-on-pointer` — Emacs's Ctrl+L in the editor, and the
+  ## Debug letter `.` in a read-only one: the execution line (the line the
+  ## desktop marks with the `on` class) is scrolled to the middle of the
+  ## view, visible or not. An editor with no execution line keeps its view,
+  ## and the status bar says why.
+  beginCase()
+  routedCase()
+  let text = numberedLines(300)
+  selectDesktopKeymap(bkEmacs)
+  var ed = routedEditor(text, model = bkEmacs)
+  ed.decorateExecutionLine(150)
+  ed.focusEditor()
+  await settle()
+  let middle = float((ed.height div ed.lineHeight - 1) div 2)
+  ck ed.scrollTop == 0, "the view starts at the top"
+  await ctPress("", "Control+l")
+  await settle()
+  ck abs(ed.pointerRowOf(150) - middle) <= 1.0,
+    "Ctrl+L put line 150 on view row " & $ed.pointerRowOf(150) & ", the middle is " & $middle
+  # A visible execution line is centred too.
+  ed.setScroll(ed.topForLine(150), 0)
+  await settle()
+  ck ed.pointerRowOf(150) == 0.0, "line 150 scrolled to the top"
+  await ctPress("", "Control+l")
+  await settle()
+  ck abs(ed.pointerRowOf(150) - middle) <= 1.0,
+    "Ctrl+L again put line 150 on view row " & $ed.pointerRowOf(150)
+  # No execution line in the editor: the view stays, and the bar says so.
+  ed = routedEditor(text, model = bkEmacs)
+  ed.focusEditor()
+  await settle()
+  discard takeInertNotes()
+  ed.setScroll(ed.topForLine(40), 0)
+  let before = ed.scrollTop
+  await ctPress("", "Control+l")
+  await settle()
+  ck ed.scrollTop == before, "with no execution line the view stays"
+  let none = $takeInertNotes()
+  ck none.contains("execution"), "Ctrl+L with no execution line said `" & none & "`"
+  selectDesktopKeymap(bkCua)
+  # The Debug letter `.` in a read-only editor.
+  ed = routedEditor(text, readOnly = true)
+  ed.decorateExecutionLine(220)
+  ed.focusEditor()
+  await settle()
+  await ctPress("", ".")
+  await settle()
+  ck abs(ed.pointerRowOf(220) - middle) <= 1.0,
+    "`.` put line 220 on view row " & $ed.pointerRowOf(220)
+  noChordFellThrough()
+  endCase("Emacs's Ctrl+L and the Debug letter `.`: the execution line in the middle of the view")
+
 proc guarded(c: proc(): Future[void]; name: string) {.async.} =
   ## A case that raises fails, by name, with the exception's message and the
   ## Nim stack, and the suite goes on to the next case. A case a harness did
@@ -2256,6 +2511,10 @@ proc main() {.async.} =
   await guarded(caseFlowWidgetsClipBeforeScrollbar, "caseFlowWidgetsClipBeforeScrollbar")
   await guarded(caseRefinedGutterAndDiscreetScrollbar, "caseRefinedGutterAndDiscreetScrollbar")
   await guarded(caseOverviewRulerAndChromeOptions, "caseOverviewRulerAndChromeOptions")
+  # The desktop's router stays installed once a case installs it: these last.
+  await guarded(caseTabMovesFocusThroughTheRouter, "caseTabMovesFocusThroughTheRouter")
+  await guarded(caseInsertOverwritesThroughTheRouter, "caseInsertOverwritesThroughTheRouter")
+  await guarded(caseCentreOnPointerThroughTheRouter, "caseCentreOnPointerThroughTheRouter")
   beginCase()
   inc checks
   echo "CHECKS: " & $checks
