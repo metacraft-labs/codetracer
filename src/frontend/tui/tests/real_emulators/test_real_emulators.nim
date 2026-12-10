@@ -210,7 +210,7 @@ suite "PLAT-71 real emulators: the terminal front-end in the terminal it runs in
         # socket's process id are facts about the run, not the terminal.
         let launch = argvFor(e, "<command>", work).join(" ")
           .replace(work, "<work>")
-          .replace("ct-lane-" & $getCurrentProcessId(), "ct-lane-<pid>")
+          .replace(tmuxSocket(), "ct-lane-<pid>")
         let personaPath = work / "persona.json"
         let captured = t.runIn(e, quoteShellCommand([captureBin,
           "--terminal", e.terminal, "--version", e.version, "--launch", launch,

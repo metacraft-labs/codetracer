@@ -23,9 +23,12 @@
 ## (DejaVu Sans Mono, the only directory in the lane's `fonts.conf`), so what
 ## is measured is the terminal, not this host's settings.
 
-import std/[json, os, osproc, streams, strtabs, strutils, tables, tempfiles, times]
+import std/[json, os, osproc, posix, streams, strtabs, strutils, tables, tempfiles,
+            times]
 
 import gui_assert/desktop_env
+
+import ../../../../common/owned_processes
 
 export desktop_env
 
@@ -177,6 +180,11 @@ proc tmuxConf*(dir: string): string =
     "set -g set-clipboard on\nset -g focus-events on\n" &
     "set -g status off\nset -g escape-time 0\n")
 
+proc tmuxSocket*(): string =
+  ## The name of the private tmux server (`tmux -L`) the tmux persona runs
+  ## in: this process's own, so no other run's server answers to it.
+  "ct-lane-" & $getCurrentProcessId()
+
 proc argvFor*(e: Emulator; shellCmd, workDir: string): seq[string] =
   ## The command line that opens `e` running `sh -c shellCmd`, Cols x Rows
   ## cells, configuration files ignored, the lane's font.
@@ -215,7 +223,7 @@ proc argvFor*(e: Emulator; shellCmd, workDir: string): seq[string] =
     # `sleep 1` first: tmux learns its client's identity (XTVERSION,
     # `client_termtype`) and attaches it a moment after the session starts,
     # and before that `display -p` has no client to describe.
-    let inner = "tmux -L ct-lane-" & $getCurrentProcessId() & " -f " &
+    let inner = "tmux -L " & tmuxSocket() & " -f " &
                 quoteShell(tmuxConf(workDir)) & " new-session -x " & $Cols &
                 " -y " & $Rows & " " & quoteShell("sleep 1; " & shellCmd)
     argvFor(Emulator(terminal: "kitty"), inner, workDir)
@@ -257,7 +265,7 @@ proc runIn*(t: TargetEnvironment; e: Emulator; shellCmd, workDir: string;
   removeFile(ready)
   let pre = if typeReturn: "touch " & quoteShell(ready) & "; read -r _; " else: ""
   let cmd = pre & shellCmd & "; touch " & quoteShell(done) & "; sleep 600"
-  discard t.spawn(argvFor(e, cmd, workDir), env, workingDir = workDir)
+  let window = t.spawn(argvFor(e, cmd, workDir), env, workingDir = workDir)
   if typeReturn:
     let readyBy = epochTime() + 30
     while not fileExists(ready) and epochTime() < readyBy: sleep(100)
@@ -269,11 +277,22 @@ proc runIn*(t: TargetEnvironment; e: Emulator; shellCmd, workDir: string;
   result = fileExists(done)
   if result and whileOpen != nil:
     whileOpen()
+  # The window's own children (the shell, `sleep`, a tmux client) are not
+  # the spawned process, and `stopSpawned` ends only that. They are recorded
+  # now, while the window still runs, by PARENT PID from the emulator this
+  # run started — never by command line: a pattern such as `touch <done>`
+  # also matches any process of the same user that quotes it — and the ones
+  # that outlive the emulator are ended after it.
+  let windowChildren = descendants(window.processID)
   t.stopSpawned()
-  # The window's own children (the shell, `sleep`, a tmux server) are not
-  # the spawned process; end whatever still names this work directory.
-  # `[t]ouch`: the pattern does not match the shell `pkill` runs in.
-  discard execCmdEx("pkill -f " & quoteShell("[t]ouch " & done))
+  for child in windowChildren:
+    discard child.signalOwned(SIGTERM)
+  # A tmux server leaves its client's tree when it daemonizes, so it is
+  # ended through the private socket this run gave it (`tmuxSocket`), which
+  # reaches no other server. Its panes end with it.
+  if e.terminal == "tmux":
+    discard execCmdEx(quoteShellCommand(["tmux", "-L", tmuxSocket(),
+                                         "kill-server"]))
 
 proc typescriptJson*(path: string): JsonNode =
   ## The `--capabilities=json` report in a `script` typescript: the object

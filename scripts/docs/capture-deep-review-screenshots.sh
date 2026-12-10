@@ -64,13 +64,23 @@ ctdr_require_cmd import "install ImageMagick (v7); 'import' takes the screenshot
 
 CT="${CTDR_CT}"
 
+# shellcheck source=scripts/lib/owned-processes.sh
+# shellcheck disable=SC1091
+source "${REPO_ROOT}/scripts/lib/owned-processes.sh"
+
 WORK="$(mktemp -d -t ct-deep-review-shots-XXXXXX)"
-CT_PID=""
+# The review window this script opens, by PID and start time, written by
+# `ownedproc_record` when it is opened.
+OWNED_PIDS="${WORK}/owned.pids"
 cleanup() {
-	[[ -n ${CT_PID} ]] && kill "${CT_PID}" 2>/dev/null || true
-	sleep 1
-	pkill -f "ct review ${WORK}/review" 2>/dev/null || true
-	[[ -n ${CTDR_XVFB_PID:-} ]] && kill "${CTDR_XVFB_PID}" 2>/dev/null || true
+	# The window and everything it started are stopped by the PID this script
+	# was handed for it, and through the process group it was opened in. The
+	# cleanup used to add `pkill -f "ct review <work>/review"`, which stops
+	# every process on the machine whose command line quotes that path.
+	ownedproc_stop --pidfile "${OWNED_PIDS}" || true
+	if [[ -n ${CTDR_XVFB_PID:-} ]]; then
+		kill "${CTDR_XVFB_PID}" 2>/dev/null || true
+	fi
 	rm -rf "${WORK}"
 }
 trap cleanup EXIT
@@ -135,9 +145,15 @@ mkdir -p "${WORK}/xdg"
 ctdr_start_xvfb "${DISPLAY_NUM}" "${SCREEN_SIZE}" "${WORK}/xvfb.log"
 
 echo "capture-deep-review-screenshots: opening the review"
+# Opened in a process group of its own (job control on for this one launch),
+# so the cleanup reaches a helper the app re-parented away from itself as well
+# as the app's own tree. With job control on, bash no longer gives a
+# background command /dev/null for its input, so it is given explicitly.
+set -m
 DISPLAY="${DISPLAY_NUM}" XDG_CONFIG_HOME="${WORK}/xdg" \
-	"${CT}" review "${WORK}/review" >"${WORK}/ct.log" 2>&1 &
-CT_PID=$!
+	"${CT}" review "${WORK}/review" </dev/null >"${WORK}/ct.log" 2>&1 &
+set +m
+ownedproc_record "${OWNED_PIDS}" "$!"
 
 waited=0
 until [[ $(DISPLAY="${DISPLAY_NUM}" xdotool search --onlyvisible --name "." 2>/dev/null | wc -l) -gt 0 ]]; do

@@ -246,6 +246,17 @@ lint_step "shellcheck: DeepReview design-review harness" \
 lint_step "contract suite: DeepReview design-review harness" \
 	bash tools/visual-review/deepreview-harness-test.sh
 
+# PROCESSES ARE STOPPED BY PID. `scripts/lib/owned-processes.sh` is how scripts
+# and recipes stop what they started; its suite holds the library, `just stop`
+# and the tracked tree to that (no `pkill`/`killall` by name or command line,
+# which reach every matching process on the machine). Seconds, no build. Its
+# `just stop` part runs only inside a private PID namespace, and says NOT RUN,
+# by name, where none can be made.
+lint_step "shellcheck: owned-process stops" \
+	shellcheck scripts/lib/owned-processes.sh scripts/test-owned-processes.sh
+lint_step "contract suite: processes are stopped by PID, never by name" \
+	bash scripts/test-owned-processes.sh
+
 # THE STALE-CAPTURE SWEEP (GOAL #100). Scripts that decide whether an artefact
 # may be reused, published or trusted by asking only whether a path EXISTS, when
 # what they need is that it is CURRENT. `scripts/docs/` and `browser-replay/` are

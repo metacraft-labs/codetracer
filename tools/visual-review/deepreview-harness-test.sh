@@ -48,7 +48,9 @@ BUILD_RECIPE="${REPO_ROOT}/repro.nim"
 # review prompt's new freshness refusal (stale screenshot, the artefact it
 # names, the healthy case still emitting, and a build that has vanished); two
 # are the corpus cache no longer surviving a `ct` rebuild.
-EXPECTED_ASSERTIONS=72
+# 72 -> 74: the capture's cleanup stops the app the driver recorded and never
+# closed, and leaves alone a process that only quotes the corpus path.
+EXPECTED_ASSERTIONS=74
 
 ASSERTIONS=0
 FAILURES=0
@@ -608,17 +610,35 @@ cat >"${BIN}/node" <<STUB
 if [[ \$* == *--list* ]]; then
 	exec "${REAL_NODE}" "\$@"
 fi
+real_node="${REAL_NODE}"
+driver="${DRIVER}"
 STUB
 cat >>"${BIN}/node" <<'STUB'
 printf 'node\t%s\n' "$*" >>"${HARNESS_TRACE}"
 xdg=""
+dataset=""
 prev=""
 for arg in "$@"; do
 	if [[ ${prev} == --xdg ]]; then xdg="${arg}"; fi
+	if [[ ${prev} == --dataset ]]; then dataset="${arg}"; fi
 	prev="${arg}"
 done
 if [[ -n ${xdg} && -f "${xdg}/codetracer/.config.yaml" ]]; then
 	printf 'config\t%s\n' "$(grep -E '^theme:' "${xdg}/codetracer/.config.yaml")" >>"${HARNESS_TRACE}"
+fi
+# With HARNESS_LEAVE_APP (a FIFO nobody writes), this also stands in for an app
+# the driver launched and never closed, which is what a driver killed outright
+# leaves behind: a process with the app's command line that outlives the
+# driver. The REAL driver's `recordOwnedProcess` records it, so the line the
+# cleanup reads is the line the driver writes.
+if [[ -n ${HARNESS_LEAVE_APP:-} ]]; then
+	# shellcheck disable=SC2016 # the script is the child shell's, expanded there
+	bash -c 'exec 3<>"$1"; read -r -t 300 -u 3 _' "ct review ${dataset}" "${HARNESS_LEAVE_APP}" \
+		</dev/null >/dev/null 2>&1 &
+	app=$!
+	"${real_node}" --input-type=module \
+		-e "import { recordOwnedProcess } from 'file://${driver}'; recordOwnedProcess(${app});"
+	printf 'app\t%s\n' "${app}" >>"${HARNESS_TRACE}"
 fi
 exit 0
 STUB
@@ -785,6 +805,46 @@ assert_not_contains "${REBUILT_CT_OUT}" "reusing the corpus" \
 	"a corpus recorded by a different ct is re-recorded, not reused"
 assert_contains "${REBUILT_CT_OUT}" "recording run-1 and run-2" \
 	"the rebuilt recorder actually re-records the corpus"
+
+# -- the cleanup stops what the run started, and only that --------------------
+#
+# The cleanup used to be `pkill -f "review <corpus>/review"`, which stops every
+# process on the machine whose command line quotes the corpus path: a
+# developer's own `ct review` of the same corpus, in another terminal, went
+# down with the capture. It now stops the apps the driver recorded, by PID and
+# start time (scripts/lib/owned-processes.sh). The stand-in for that
+# developer's review is started here, with exactly that command line.
+still_running() {
+	local state
+	state="$(ps -o stat= -p "$1" 2>/dev/null)" || return 1
+	[[ -n ${state} && ${state} != Z* ]]
+}
+LEAVE_FIFO="${TEST_ROOT}/leave-app.fifo"
+mkfifo "${LEAVE_FIFO}"
+# shellcheck disable=SC2016 # the script is the child shell's, expanded there
+bash -c 'exec 3<>"$1"; read -r -t 300 -u 3 _' "ct review ${CORPUS}/review" "${LEAVE_FIFO}" \
+	</dev/null >/dev/null 2>&1 &
+BYSTANDER_PID=$!
+disown "${BYSTANDER_PID}"
+seed_corpus
+export HARNESS_LEAVE_APP="${LEAVE_FIFO}"
+run_capture --view review-shell --size wide --theme dark >/dev/null
+unset HARNESS_LEAVE_APP
+LEFT_APP_PID="$(awk -F'\t' '$1 == "app" { print $2 }' "${HARNESS_TRACE}")"
+if [[ -n ${LEFT_APP_PID} ]] && ! still_running "${LEFT_APP_PID}"; then
+	ok "the cleanup stops an app the driver recorded and never closed"
+else
+	bad "the cleanup stops an app the driver recorded and never closed" \
+		"app pid '${LEFT_APP_PID}' is still running, or the stub never started it"
+	[[ -n ${LEFT_APP_PID} ]] && kill "${LEFT_APP_PID}" 2>/dev/null
+fi
+if still_running "${BYSTANDER_PID}"; then
+	ok "the cleanup leaves alone a process that only quotes the corpus path"
+	kill "${BYSTANDER_PID}" 2>/dev/null
+else
+	bad "the cleanup leaves alone a process that only quotes the corpus path" \
+		"pid ${BYSTANDER_PID} (command line: ct review ${CORPUS}/review) was stopped"
+fi
 
 # -- preflight refuses rather than photographing the wrong thing -------------
 seed_corpus

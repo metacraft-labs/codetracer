@@ -2037,11 +2037,22 @@ test-valid-trace trace_dir:
 # just probably runs this in a subshell(or at least it doesn't seem to affect
 # our callsite)
 
-stop:
-  killall -9 virtualization-layers db-backend node .electron-wrapped || true
-  killall -9 electron || true
-  killall -9 backend-manager || true
-  killall -9 ct-native-replay || true
+# Stops the CodeTracer windows whose PIDs you name, and everything each one
+# started: `just stop <pid>...`. A window's PID is the number in its run
+# directory, `run-<pid>` under `just findtmp` (`ct` becomes the Electron
+# process, so the two are the same).
+#
+# It used to `killall -9` every process on the machine named node, electron,
+# .electron-wrapped, db-backend, backend-manager, ct-native-replay or
+# virtualization-layers: every Node.js program, and every other checkout's and
+# user's CodeTracer, along with this one. It now stops the named processes,
+# the processes they started and the process groups they lead, never anything
+# by its name (scripts/lib/owned-processes.sh), and with no PID it stops
+# nothing and says how to find one. scripts/test-owned-processes.sh holds it
+# to that.
+[positional-arguments]
+stop *pids:
+  bash scripts/lib/owned-processes.sh "$@"
 
 reset-config:
   rm --force  ~/.config/codetracer/.config.yaml && \
@@ -8142,6 +8153,12 @@ plat68-desktop-keys *args:
 # See the header of scripts/test-own-xvfb.sh.
 test-own-xvfb:
   bash scripts/test-own-xvfb.sh
+
+# Scripts, tests and recipes stop only the processes they started, by PID,
+# never every process with a given name or command line (`just stop` included).
+# See the header of scripts/test-owned-processes.sh.
+test-owned-processes:
+  bash scripts/test-owned-processes.sh
 
 # One keybindings.json read by the terminal (a real pty), GPUI (the window
 # plan) and the desktop (the real Electron app) in one run: a rebound pane

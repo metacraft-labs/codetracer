@@ -34,9 +34,9 @@
 ## run if it ever does, rather than silently comparing two documents that differ
 ## for a reason this file created.
 
-import std/[httpclient, os, osproc, streams, strtabs, strutils, times,
+import std/[httpclient, os, osproc, posix, strtabs, strutils, times,
             unittest]
-import ../../common/assertion_tally
+import ../../common/[assertion_tally, owned_processes]
 
 import ../../frontend/tui/tests/fixtures/fixture_provider
 
@@ -182,21 +182,23 @@ proc stopServer(server: var Server) =
   ## twenty seconds after `ct` was killed. `ct host` now hands the signal on
   ## and the child also watches for its parent to go away
   ## (`test_ct_host_killed_leaves_no_process_behind.nim` holds that), so the
-  ## `pkill` below normally finds nothing; it stays so that a regression there
-  ## fails that suite rather than this one's bind.
+  ## signal below normally finds nothing left to stop; it stays so that a
+  ## regression there fails that suite rather than this one's bind.
+  ##
+  ## THE CHILD IS FOUND BY ITS PARENT, NOT BY ITS COMMAND LINE. The arm's own
+  ## process tree is recorded while the arm still runs — `ct` is this suite's
+  ## child (the wrapper `exec`s into it), and `node` is `ct`'s — and only
+  ## those processes are signalled afterwards. This used to be
+  ## `pkill -f "server_index.js .* --port <port>"`, which also matches any
+  ## process of the same user whose command line merely quotes that text: a
+  ## developer's own server on that port, or an agent whose prompt holds it.
+  let spawned = descendants(server.process.processID)
   if server.process.running:
     server.process.terminate()
   discard server.process.waitForExit()
   server.process.close()
-  # Matched on the PORT, which is unique to this arm, so a developer's own
-  # `ct host` on another port is not caught in it.
-  let pattern = "server_index" & ".js .* --port " & $server.port
-  let killer = startProcess("/usr/bin/env",
-                            args = @["pkill", "-f", pattern],
-                            options = {poStdErrToStdOut})
-  discard killer.outputStream.readAll()
-  discard killer.waitForExit()
-  killer.close()
+  for child in spawned:
+    discard child.signalOwned(SIGTERM)
   # …and wait for the socket to actually go away, so the next arm's failure to
   # bind cannot be inherited from this one.
   let deadline = epochTime() + 20.0

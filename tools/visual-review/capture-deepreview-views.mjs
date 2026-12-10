@@ -689,6 +689,50 @@ async function assertThemePainted(page, themeKey) {
   }
 }
 
+/**
+ * The start time of the running process `pid`, as the shell's
+ * scripts/lib/owned-processes.sh reads it: field 22 of /proc/<pid>/stat, the
+ * clock ticks after boot at which it started
+ * (https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html). "" when there
+ * is no such process, or it has exited and is waiting to be reaped.
+ */
+export function processStartTime(pid) {
+  let stat;
+  try {
+    stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+  } catch {
+    return "";
+  }
+  // The name (field 2) is in parentheses and may itself contain spaces and
+  // parentheses, so the fields are counted from the LAST ") ": the state is
+  // field 3 and the start time field 22.
+  const fields = stat.slice(stat.lastIndexOf(") ") + 2).trim().split(" ");
+  if (fields[0] === "Z" || fields[0] === "X") return "";
+  return fields[19] ?? "";
+}
+
+/**
+ * Records a launched app in `$CTDR_OWNED_PIDS_FILE` as "<pid> <start time>",
+ * the line the shell wrapper's cleanup reads (`ownedproc_stop --pidfile`).
+ *
+ * Playwright launches Electron detached, in a process group of its own, and
+ * stops it when this driver exits or is interrupted; a driver killed outright
+ * never does, and the app is left running. The wrapper stops what is recorded
+ * here, by PID, and the start time is what tells it that a PID has since been
+ * reused by an unrelated process, which it then leaves alone. Without /proc
+ * the PID is recorded alone. An app that has already exited is not recorded.
+ */
+export function recordOwnedProcess(pid, file = process.env.CTDR_OWNED_PIDS_FILE) {
+  if (!file || !Number.isInteger(pid) || pid <= 1) return;
+  let line = `${pid}`;
+  if (fs.existsSync("/proc/self/stat")) {
+    const start = processStartTime(pid);
+    if (!start) return;
+    line += ` ${start}`;
+  }
+  fs.appendFileSync(file, `${line}\n`);
+}
+
 async function launch(opts) {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
@@ -722,6 +766,7 @@ async function launch(opts) {
     env,
     timeout: 120000,
   });
+  recordOwnedProcess(app.process().pid);
   let page = await app.firstWindow({ timeout: 120000 });
   if ((await page.title()) === "DevTools") page = app.windows()[1];
   await page.waitForSelector(".vcs-file-item", { timeout: 120000 });

@@ -47,6 +47,9 @@ CTDR_LABEL="capture-deepreview-views"
 # shellcheck source=scripts/docs/deep-review-capture-lib.sh
 # shellcheck disable=SC1091
 source "${REPO_ROOT}/scripts/docs/deep-review-capture-lib.sh"
+# shellcheck source=scripts/lib/owned-processes.sh
+# shellcheck disable=SC1091
+source "${REPO_ROOT}/scripts/lib/owned-processes.sh"
 
 DRIVER="${SCRIPT_DIR}/capture-deepreview-views.mjs"
 OUTPUT_DIR="${CODETRACER_DESIGN_REVIEW_DIR:-${SCRIPT_DIR}/screenshots/deepreview}"
@@ -165,9 +168,19 @@ ctdr_require_fresh_build "${REPO_ROOT}" default_white_theme_electron.css
 ctdr_require_display_tools
 
 WORK="$(mktemp -d -t ct-deepreview-design-XXXXXX)"
+# The driver records every app it launches here, by PID and start time
+# (`recordOwnedProcess` in the driver). Playwright closes the apps itself when
+# the driver exits or is interrupted; one it never got to close (a driver
+# killed outright) is stopped by the cleanup, by that PID. The cleanup used to
+# be `pkill -f "review <corpus>/review"`, which also stopped every other
+# process on the machine whose command line quoted the corpus path, a
+# developer's own `ct review` of it included.
+export CTDR_OWNED_PIDS_FILE="${WORK}/owned.pids"
 cleanup() {
-	pkill -f "review ${CORPUS_DIR}/review" 2>/dev/null || true
-	[[ -n ${CTDR_XVFB_PID:-} ]] && kill "${CTDR_XVFB_PID}" 2>/dev/null || true
+	ownedproc_stop --pidfile "${CTDR_OWNED_PIDS_FILE}" || true
+	if [[ -n ${CTDR_XVFB_PID:-} ]]; then
+		kill "${CTDR_XVFB_PID}" 2>/dev/null || true
+	fi
 	rm -rf "${WORK}"
 }
 trap cleanup EXIT
