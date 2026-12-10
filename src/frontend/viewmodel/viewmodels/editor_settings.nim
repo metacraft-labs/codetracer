@@ -57,14 +57,31 @@ const
     ## policy the editing core has always measured by
     ## (`selection.DefaultColumnPolicy`).
 
+  # CODETRACER'S OWN VALUES, NOT THE CORE'S. The editing core keeps a named
+  # default for each of these (`editor_state.DefaultIndentUnit`,
+  # `history.NewGroupDelayMs`) only as a convenience for a caller with no
+  # opinion. CodeTracer has one, so it states it here and passes it in
+  # (`editing_core.initEditingDocument`, `applyTo`): a change to a core
+  # default must not move what CodeTracer does. The values are what every
+  # front end has run at.
+
+  DefaultEditorIndentUnit* = "    "
+    ## What one level of indentation inserts: four spaces, the unit that
+    ## matches `DefaultTabSize` and Monaco's `insertSpaces` default.
+
+  DefaultUndoGroupDelayMs* = 500'i64
+    ## The undo grouping window: two typed or deleted characters closer
+    ## together than this are one undo step (CodeMirror's `newGroupDelay`).
+    ## A value CodeTracer passes to the core, not a user setting.
+
 func defaultEditorSettings*(): EditorSettings =
   EditorSettings(wordWrap: DefaultWordWrapSetting,
                  wordSeparators: UsualWordSeparators,
                  tabSize: DefaultTabSize,
-                 indentUnit: DefaultIndentUnit,
+                 indentUnit: DefaultEditorIndentUnit,
                  scrollMargin: 0,
                  wrapIndent: wiNone,
-                 undoGroupDelayMs: NewGroupDelayMs)
+                 undoGroupDelayMs: DefaultUndoGroupDelayMs)
 
 proc editorSettingsOfConfigText*(text: string;
                                  base = defaultEditorSettings()): tuple[
@@ -102,9 +119,16 @@ func wrapSettingsOf*(s: EditorSettings; columns: int;
 
 func scrollMarginOf*(s: EditorSettings): int = max(0, s.scrollMargin)
 
+func historyConfigOf*(s: EditorSettings): HistoryConfig =
+  ## The editing core's history config: the undo grouping window.
+  HistoryConfig(groupDelayMs: s.undoGroupDelayMs)
+
 proc applyTo*(s: EditorSettings; st: var EditorState) =
   ## Put the settings that live on a document's state onto `st`: the indent
   ## unit, the word separators and the undo grouping window.
+  ## `editing_core.initEditingDocument` opens a document at the indent unit
+  ## and the window of the settings it is given; this puts a settings value
+  ## on a state that already exists, as when a setting changes.
   st.indentUnit = s.indentUnit
   st.wordSeparators = s.wordSeparators
-  st.history.groupDelayMs = s.undoGroupDelayMs
+  st.history.groupDelayMs = s.historyConfigOf.groupDelayMs

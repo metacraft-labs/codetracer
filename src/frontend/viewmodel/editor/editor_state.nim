@@ -336,6 +336,11 @@ type
 
 const
   DefaultIndentUnit* = "    "
+    ## What one level of indentation inserts when the state's consumer passes
+    ## no unit of its own (`initEditorState`'s `indentUnit`): four spaces.
+    ## **THE CORE'S CONVENIENCE DEFAULT, NOT A PRODUCT'S UNIT.** Which unit a
+    ## file is indented with is the consumer's decision, and a consumer that
+    ## passes its own keeps it when this value changes.
 
   PendingTimeoutMsDefault* = 1000'i64
     ## How long a pending chord sequence waits for its next chord. Vim's own
@@ -394,8 +399,15 @@ func docText*(st: EditorState): SharedText =
 proc initEditorState*(doc: string; selection = default(EditorSelection);
                       comments = defaultComments();
                       indentUnit = DefaultIndentUnit;
-                      parse = pfStale): EditorState =
+                      parse = pfStale;
+                      historyConfig = DefaultHistoryConfig): EditorState =
   ## A state over `doc` with one caret at 0 unless a selection is supplied.
+  ##
+  ## `indentUnit` and `historyConfig` are the consumer's: what one level of
+  ## indentation inserts, and the history's grouping window. Their defaults
+  ## are the core's named conveniences (`DefaultIndentUnit`,
+  ## `DefaultHistoryConfig`) for a caller with no opinion; a product passes
+  ## its own.
   ##
   ## The selection defaults to the type's ZERO VALUE only so the parameter can
   ## be optional; it is replaced here, never stored. `selection.nim`'s header
@@ -417,7 +429,7 @@ proc initEditorState*(doc: string; selection = default(EditorSelection);
                         options: MatchOptions(caseSensitive: true)),
     comments: comments, indentUnit: indentUnit, parse: parse,
     filters: @[],
-    history: initHistory())
+    history: initHistory(historyConfig))
 
 func pointerAnchorAlive*(st: EditorState): bool =
   ## Whether a pointer gesture's anchor still describes the selection: any

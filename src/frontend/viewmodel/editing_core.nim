@@ -77,6 +77,8 @@ import ./editor/transaction
 import ./editor/folding
 import ./editor/brackets
 import ./viewmodels/horizontal_scroll
+from ./viewmodels/editor_settings import EditorSettings, defaultEditorSettings,
+  historyConfigOf
 
 import ./keymap/editing_keymap
 import ./keymap/base_rows
@@ -309,16 +311,28 @@ proc initEditingDocument*(path, text: string;
                           model = bkCua;
                           settings = terminalWrapSettings();
                           viewportRows = DefaultViewportRows;
-                          delivery = TerminalLegacyDelivery): EditingDocument =
+                          delivery = TerminalLegacyDelivery;
+                          editorSettings = defaultEditorSettings()
+                         ): EditingDocument =
   ## A document over `text`, named `path`, with the caret at the top.
   ##
   ## **THE MODE IS THE BASE'S.** `initEditorState` opens at `emNormal`
   ## because that is the right default for a modal base; a CUA or Emacs
   ## document opens in `emInsert`, ready to type, and a Vim document must
   ## open in normal mode or `dd` is typed into the buffer (`initialModeFor`).
+  ##
+  ## **CODETRACER'S VALUES, NOT THE CORE'S.** The indent unit and the undo
+  ## grouping window are parameters of the editing core, which keeps a
+  ## named default for each only for a caller with no opinion. This module
+  ## is CodeTracer's, so it passes CodeTracer's: `editorSettings`, which a
+  ## front end builds from its configuration and which defaults to
+  ## `editor_settings.defaultEditorSettings`. Changing a core default then
+  ## leaves CodeTracer where it was. (The word separators stay unset, the
+  ## core's "usual" ones, until a front end applies its own with `applyTo`.)
   result = EditingDocument(
     path: path,
-    state: initEditorState(text),
+    state: initEditorState(text, indentUnit = editorSettings.indentUnit,
+                           historyConfig = editorSettings.historyConfigOf),
     model: model,
     settings: settings,
     viewportRows: max(1, viewportRows),

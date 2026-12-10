@@ -198,6 +198,18 @@ type
   Branch* = seq[HistEvent]
     ## Top at the end.
 
+  HistoryConfig* = object
+    ## What a consumer decides about the history it is given: today, the
+    ## grouping window. **A PARAMETER, NOT A SETTING.** The core reads no
+    ## configuration and makes no product's choice: a consumer passes its own
+    ## config to `initHistory` (or to `editor_state.initEditorState`), and
+    ## `DefaultHistoryConfig` exists only for a caller with no opinion. A
+    ## consumer that passes its own keeps its behaviour when that default
+    ## changes.
+    groupDelayMs*: int64
+      ## Two groupable edits closer together than this join one undo step
+      ## (`HistoryState.groupDelayMs`). `0` or less means `NewGroupDelayMs`.
+
   HistoryState* = object
     done*: Branch
     undone*: Branch
@@ -255,6 +267,14 @@ const
     ## `newGroupDelay` default (`history.ts:22`). Named rather than written
     ## into a case, so `LAW-H5` asserts the boundary AT it and one past it
     ## rather than somewhere plausible.
+    ##
+    ## **THE CORE'S CONVENIENCE DEFAULT, NOT A PRODUCT'S WINDOW.** It is
+    ## what a history gets when its caller passes no config
+    ## (`DefaultHistoryConfig`). A consumer with a window of its own passes it
+    ## as a `HistoryConfig`, so this value can change without moving it.
+
+  DefaultHistoryConfig* = HistoryConfig(groupDelayMs: NewGroupDelayMs)
+    ## The config a caller with no opinion gets: the core's default window.
 
   MaxHistoryDepth* = 128
     ## How many events a branch keeps. PLAT-30's `HistoryLimit` was the same
@@ -501,9 +521,17 @@ func popSelectionFrom(branch: Branch): Branch =
   if result[^1].kind == hekSelection and result[^1].selections.len == 0:
     result.setLen(result.len - 1)
 
-func initHistory*(groupDelayMs = NewGroupDelayMs): HistoryState =
+func initHistory*(config: HistoryConfig): HistoryState =
+  ## An empty history that groups by `config`'s window. The consumer's
+  ## config is the parameter; the core supplies none of its own here.
   HistoryState(done: @[], undone: @[], prevTime: 0,
-               prevUserEvent: none(UserEvent), groupDelayMs: groupDelayMs)
+               prevUserEvent: none(UserEvent),
+               groupDelayMs: config.groupDelayMs)
+
+func initHistory*(groupDelayMs = NewGroupDelayMs): HistoryState =
+  ## The same, given the window alone. With no argument it is the history
+  ## of `DefaultHistoryConfig`: the convenience for a caller with no opinion.
+  initHistory(HistoryConfig(groupDelayMs: groupDelayMs))
 
 func groupDelayOf*(h: HistoryState): int64 =
   ## The grouping window this history uses (`groupDelayMs`, else the
