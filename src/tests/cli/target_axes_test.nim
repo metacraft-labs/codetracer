@@ -150,6 +150,20 @@ suite "every axis token is present, distinct and well-formed":
     check token(slMidenAsm) == "midenasm"
     check token(slAsm) == "asm"
 
+  test "displayName names the language alone, never a mode":
+    ## `displayName` is the name a diagnostic prints.  It exists because
+    ## `Lang.toName` spelled four answers as language(mode) -- "Ruby(db)",
+    ## "Python(db)", "Rust(wasm)", "C++(wasm)" -- so those four languages are
+    ## the ones it must name plainly, and no language carries a mode.
+    check displayName(slRuby) == "Ruby"
+    check displayName(slPython) == "Python"
+    check displayName(slRust) == "Rust"
+    check displayName(slCpp) == "C++"
+    for v in SourceLanguage:
+      checkpoint($v)
+      check displayName(v).len > 0
+      check '(' notin displayName(v)
+
 # ---------------------------------------------------------------------------
 # Parsers
 # ---------------------------------------------------------------------------
@@ -1516,6 +1530,36 @@ suite "the persisted four-axis encoding (LRS-5)":
         "21"]:                                   # a schema-version-0 cell
       checkpoint("refused: " & bad.escape())
       check(not parseAxesToken(bad, decoded))
+
+  test "no part of a cell, and not the bare sentinel, is case-folded or stripped":
+    ## `parseAxesToken` reads a cell this module wrote, so it is exact on
+    ## every part, while the axis parsers it delegates to strip and
+    ## lower-case.  The re-check against each part's canonical spelling is
+    ## what undoes that leniency, so it is asserted on all four parts alike:
+    ## the case above reaches only the slug, the ISA and the approach.
+    const canonical = "rs-native-cargo-mcr"
+    var decoded: TargetAxes
+    check parseAxesToken(canonical, decoded)
+    let parts = canonical.split(AxisSeparator)
+    check parts.len == AxisTokenCount
+    for i in 0 ..< parts.len:
+      for variant in [parts[i].toUpperAscii, " " & parts[i], parts[i] & " ",
+                      "\t" & parts[i] & "\n"]:
+        var changed = parts
+        changed[i] = variant
+        let cell = changed.join($AxisSeparator)
+        checkpoint("refused: " & cell.escape())
+        var untouched = UnknownTargetAxes
+        check(not parseAxesToken(cell, untouched))
+        check untouched == UnknownTargetAxes
+    # The bare sentinel is matched by equality before any split, so it is
+    # exact too: no other spelling of it decodes.
+    for bare in ["UNKNOWN", "Unknown", " unknown", "unknown ", "unknown\n"]:
+      checkpoint("refused: " & bare.escape())
+      var untouched = TargetAxes(language: slRust, targetIsa: tiNative,
+                                 toolchain: tcCargo, approach: raMcr)
+      check(not parseAxesToken(bare, untouched))
+      check untouched.language == slRust
 
   test "the four axes a Lang summarises round-trip through the column form":
     ## `storageAxesOfLang` / `langForStorageAxes` are the bridge between the
