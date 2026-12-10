@@ -474,6 +474,41 @@ func lastShownLine*(hidden: openArray[tuple[first, last: int]];
     result = line
     line = shownLineFrom(hidden, line + 1)
 
+# THE DRAWN-LINE COORDINATES. A viewport over a document with folds shows
+# DRAWN lines, so every rule that keeps a line in view, pages, clamps at the
+# end or centres counts drawn lines. Rather than a fold-aware copy of each
+# rule, the rules run unchanged on ordinals: a line's position among the
+# lines no fold hides (`drawnOrdinal`), mapped back to a line afterwards
+# (`lineAtOrdinal`). With no hidden range both are the identity, so a
+# document with no fold scrolls exactly as before.
+
+func drawnOrdinal*(hidden: openArray[tuple[first, last: int]];
+                   line: int): int =
+  ## The 1-based position of `line` among the lines no fold hides: `line`
+  ## less the hidden lines above it. A hidden line has the position of the
+  ## drawn line above it, its fold's head, which is where a viewport whose
+  ## top was folded away is drawn from. `hidden` is merged and ascending.
+  result = line
+  for r in hidden:
+    if line < r.first: break
+    result -= min(line, r.last) - r.first + 1
+
+func lineAtOrdinal*(hidden: openArray[tuple[first, last: int]];
+                    ordinal: int): int =
+  ## The line drawn at 1-based position `ordinal`, the inverse of
+  ## `drawnOrdinal` on drawn lines. An ordinal past the last drawn line
+  ## answers a line past the document, as `ordinal` itself would with no
+  ## fold; the caller clamps.
+  result = ordinal
+  for r in hidden:
+    if result < r.first: break
+    result += r.last - r.first + 1
+
+func drawnLineCount*(hidden: openArray[tuple[first, last: int]];
+                     total: int): int =
+  ## How many of a `total`-line document's lines are drawn.
+  if total <= 0: 0 else: drawnOrdinal(hidden, total)
+
 func supportOf*(table: EditorConcernSupport;
                 c: EditorConcern): EditorSupport =
   ## One lookup function, so the table and every assertion over it ask the same

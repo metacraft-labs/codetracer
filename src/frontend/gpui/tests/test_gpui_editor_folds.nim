@@ -31,7 +31,7 @@ template ck(cond: untyped) =
   check(cond)
 
 const
-  ExpectedAssertions = 31
+  ExpectedAssertions = 46
   FoldSource = "def outer():\n    a = 1\n    if a:\n        b = 2\n" &
                "    return a\nprint(outer())\n"
     ## An indented block with a nested one, seven buffer lines (the trailing
@@ -68,9 +68,8 @@ proc textOf(n: JsonNode): string =
   if n{"kind"}.getStr == "TextNode": return n{"text"}.getStr
   for c in n{"children"}.getElems: result.add textOf(c)
 
-proc draw(d: EditingDocument; cols = 0): JsonNode =
-  ## The render plan of `d`'s whole surface, wrapped at `cols` (0: unwrapped).
-  let surface = editorSurfaceForDocument(d, GpuiMedium, mutableHere = true)
+proc drawSurface(surface: EditorSurface; cols = 0): JsonNode =
+  ## The render plan of `surface`, wrapped at `cols` (0: unwrapped).
   gpui_reset_tree()
   editorWrapColumns = cols
   var r: GpuiRenderer
@@ -79,6 +78,40 @@ proc draw(d: EditingDocument; cols = 0): JsonNode =
                        900, 0)
   editorWrapColumns = 0
   parseJson(renderPlanJson(r, pane))
+
+proc draw(d: EditingDocument; cols = 0): JsonNode =
+  ## The render plan of `d`'s whole surface, wrapped at `cols` (0: unwrapped).
+  drawSurface(editorSurfaceForDocument(d, GpuiMedium, mutableHere = true),
+              cols)
+
+proc recordingSurface(text: string): EditorSurface =
+  ## Debug mode's rows as GPUI builds them from the recording: one held row
+  ## per recorded line and no editing document behind them (`main.nim`'s
+  ## viewed-file window; the stop's window is `editorSurfaceFor`'s, row for
+  ## row the same).
+  result.medium = GpuiMedium
+  result.path = "fold.py"
+  result.viewportTop = 1
+  let lines = text.split('\n')
+  result.totalLineCount = lines.len
+  for i, l in lines:
+    result.rows.add EditorRow(line: i + 1, text: l, held: true)
+
+proc readOnlyDocument(text: string): EditingDocument =
+  ## The read-only document Debug mode's keys act on, over the same text.
+  result = initEditingDocument("fold.py", text)
+  result.setReadOnly(true)
+
+proc lines(s: EditorSurface): seq[int] =
+  ## The lines `s` draws rows for, top to bottom.
+  for r in s.rows:
+    if result.len == 0 or result[^1] != r.line:
+      result.add r.line
+
+proc rowKeys(s: EditorSurface): seq[(int, string)] =
+  ## Each drawn row's line and text: what two surfaces must agree on to draw
+  ## the same rows.
+  for r in s.rows: result.add (r.line, r.text)
 
 proc drawnLines(plan: JsonNode): seq[int] =
   ## The 1-based lines the plan has rows for, top to bottom, each once (a
@@ -164,6 +197,55 @@ suite "a folded block in the GPUI editor":
     for row in head[0 .. ^2]:
       earlier += row.nodesWith(EditorFoldMarkerAttribute).len
     ck earlier == 0
+
+suite "Debug mode: the read-only rows redrawn over the rows drawn last":
+  # GPUI's Debug mode redraws the caret and the folds over the surface it
+  # drew last (`main.drawDebugDocument`), not over a rebuilt window. Each
+  # redraw below is made that way and compared with the same folds applied to
+  # the recording's rows afresh, which is what a scroll or a step draws.
+  test "an unfold, and a caret moved into a fold, draw the block again":
+    let recorded = recordingSurface(FoldSource)
+    var d = readOnlyDocument(FoldSource)
+    discard d.applyNamed("fold", OpArgs(), 1_000)
+    let folded = withFolds(recorded, foldsOf(d))
+    ck folded.lines == @[1, 6, 7]
+    # UNFOLD: the block's lines come back without a rebuild.
+    discard d.applyNamed("unfold", OpArgs(), 2_000)
+    let unfolded = withFolds(folded, foldsOf(d))
+    checkpoint("after the unfold: " & $unfolded.lines)
+    ck unfolded.lines == @[1, 2, 3, 4, 5, 6, 7]
+    ck unfolded.rowKeys == withFolds(recorded, foldsOf(d)).rowKeys
+    # FOLD AGAIN, THEN DOWN: the caret enters the block, which is drawn open
+    # (a fold that holds the caret is drawn open, `foldsOf`).
+    discard d.applyNamed("fold", OpArgs(), 3_000)
+    let refolded = withFolds(unfolded, foldsOf(d))
+    ck refolded.lines == @[1, 6, 7]
+    discard d.applyNamed("move-line-down", OpArgs(), 4_000)
+    ck d.caretLine == 2
+    let entered = withFolds(refolded, foldsOf(d))
+    checkpoint("after Down into the fold: " & $entered.lines)
+    ck entered.lines == @[1, 2, 3, 4, 5, 6, 7]
+    ck entered.rowKeys == withFolds(recorded, foldsOf(d)).rowKeys
+    # And GPUI draws a row for each of them.
+    ck drawSurface(entered).drawnLines == @[1, 2, 3, 4, 5, 6, 7]
+
+  test "withReadOnlyDocument: the caret, and the folds a rebuilt window gets":
+    var d = readOnlyDocument(FoldSource)
+    discard d.applyNamed("fold", OpArgs(), 1_000)
+    let drawn = withReadOnlyDocument(recordingSurface(FoldSource), d)
+    ck drawn.lines == @[1, 6, 7]
+    ck drawn.caretLine == 1
+    ck drawn.caretColumn == 1
+    discard d.applyNamed("move-line-down", OpArgs(), 2_000)
+    let again = withReadOnlyDocument(drawn, d)
+    ck again.caretLine == 2
+    ck again.rowKeys ==
+      withReadOnlyDocument(recordingSurface(FoldSource), d).rowKeys
+    discard d.applyNamed("move-line-up", OpArgs(), 3_000)
+    let back = withReadOnlyDocument(again, d)
+    ck back.lines == @[1, 6, 7]
+    ck back.rowKeys ==
+      withReadOnlyDocument(recordingSurface(FoldSource), d).rowKeys
 
 whenEveryTestRan "the declared count was reached":
   check CHECKS == ExpectedAssertions

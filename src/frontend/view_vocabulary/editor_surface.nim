@@ -168,6 +168,12 @@ type
       ## the heads a medium draws the fold marker on — `FoldMarkerText`
       ## after the text, as the desktop does. Empty for a surface with no
       ## editing document behind it.
+    foldedRows*: seq[EditorRow]
+      ## The rows `withFolds` took out of `rows` because a fold hides their
+      ## lines, in line order. No medium draws them. They are kept so that
+      ## the surface given its next folds (an unfold, a caret moved into the
+      ## block) draws them again: GPUI's Debug mode redraws the caret and
+      ## the folds over the surface it drew last, not over a rebuilt one.
     pluginMarks*: seq[EditorPluginMark]
       ## Extensibility-Model §11.4.4: what the running plugins pushed for this
       ## file — their editor decorations (a glyph and a text after a line's
@@ -283,14 +289,45 @@ func withFolds*(s: EditorSurface; folds: EditorFolds): EditorSurface =
   ## carried for the medium to mark the heads. For a surface whose rows came
   ## from somewhere other than the editing document — Debug mode's window
   ## over the recording — with the folds of the document the keys act on.
+  ##
+  ## **IT IS A FUNCTION OF THE ROWS `s` WAS BUILT WITH, NOT OF THE ROWS IT
+  ## DRAWS.** A row a fold hides moves to `foldedRows` instead of being
+  ## dropped, and every call starts from both, so the result depends only
+  ## on the surface's rows and on `folds`, however many folds it was given
+  ## before. GPUI's Debug mode redraws its caret over the surface it drew
+  ## last; when this only dropped rows, an unfold there left the block's
+  ## lines missing until a scroll or a step rebuilt the window.
   result = s
   result.folds = folds
-  if folds.hidden.len == 0:
+  if folds.hidden.len == 0 and s.foldedRows.len == 0:
     return
   result.rows = @[]
-  for r in s.rows:
-    if not folds.isHiddenLine(r.line):
+  result.foldedRows = @[]
+  # Both lists are in line order and no line is in both, so one merge by
+  # line gives back the rows in the order they were built in (a wrapped
+  # line's rows stay together: they share the line and keep their order).
+  var drawn, folded = 0
+  while drawn < s.rows.len or folded < s.foldedRows.len:
+    let fromDrawn = folded >= s.foldedRows.len or
+      (drawn < s.rows.len and s.rows[drawn].line <= s.foldedRows[folded].line)
+    let r = if fromDrawn: s.rows[drawn] else: s.foldedRows[folded]
+    if fromDrawn: inc drawn else: inc folded
+    if folds.isHiddenLine(r.line):
+      result.foldedRows.add r
+    else:
       result.rows.add r
+
+proc withReadOnlyDocument*(s: EditorSurface; d: EditingDocument): EditorSurface =
+  ## Debug mode's surface (rows from the recording's window) with the
+  ## read-only document its keys act on: that document's caret, and its
+  ## folds by the desktop's rule (`foldsOf`, `withFolds`). GPUI calls it
+  ## after every key, over the surface it drew last, so a fold, an unfold and
+  ## a caret moved into a folded block each draw what a rebuilt window
+  ## would.
+  result = s
+  result.caretLine = d.caretLine
+  result.caretColumn = d.caretColumn + 1
+  result = withFolds(result, foldsOf(d))
 
 func revisionLabelOf*(rev: SourceRevision): string =
   ## `@<generation>[#<digest>]`, or "" when there is nothing to disambiguate.

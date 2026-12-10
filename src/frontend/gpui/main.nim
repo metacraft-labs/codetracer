@@ -3169,12 +3169,12 @@ proc withDebugDocument(surface: EditorSurface): EditorSurface =
                                         gEditorSettings().scrollMarginOf),
       viewportHeight = rows)
   else:
-    result.caretLine = d.caretLine
-    result.caretColumn = d.caretColumn + 1
-    # The read-only document's folds over the recording's rows: the fold
-    # keys act on `d`, and the rows a fold hides are not drawn (the desktop's
-    # rule, `foldsOf`), as in the writable branch above.
-    result = withFolds(result, foldsOf(d))
+    # The read-only document's caret and folds over the recording's rows:
+    # the fold keys act on `d`, and the rows a fold hides are not drawn (the
+    # desktop's rule), as in the writable branch above. `surface` may be the
+    # one drawn last (`drawDebugDocument`); `withFolds` keeps the rows an
+    # earlier fold hid, so an unfold draws them again.
+    result = withReadOnlyDocument(result, d)
   result.selection = d.selectionCells
   result.extraCarets = d.secondaryCarets
   for row in result.rows.mitems:
