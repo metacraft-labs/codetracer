@@ -4819,6 +4819,23 @@ THE `system` SURFACE SWEEP NEEDS NIM'S LOCATION, NOT A RUNNING NIM (2026-09-11)
   or re-measure the other; do not read a green roundtrip test as evidence about
   the seekable path.
 
+- A call's RETURN VALUE has ONE decode for both call tables (2026-12-10). The
+  Nim FFI exposes a call's scalar fields, children and arguments but has no
+  accessor for its return value, so `open_new_format_nim` and its follow
+  refresh `refresh_follow_calls_from_nim` used to put `ValueRecord::None` in
+  every materialized `db.calls` entry while `seekable_call` decoded the
+  recorded value. The callstack (`to_call`), a stop's return value
+  (`load_return_value`) and the flow pane's return line read
+  `TraceReader::call`, so they showed nothing on any natively opened CTFS
+  trace. Both builders now take each call's value from its own `calls.dat`
+  record through `call_stream_source::recorded_return_values` (the
+  `decode_return_value` that `seekable_call` uses), attached only when the
+  record's function id and entry step match the call the Nim reader reports at
+  that key (`RecordedReturnValues` in `ctfs_trace_reader/mod.rs`).
+  `tests/ctfs_call_return_value_test.rs` holds `call(k).return_value ==
+  seekable_call(k).return_value` on both paths. If the Nim FFI gains a
+  return-value accessor, switch to it and keep that test.
+
 - The Event Log has TWO backend routes for the SAME recorded events, and they
   are not interchangeable (measured 2026-09-17 against a real `replay-server`
   on `noir_space_ship`, 70 events):

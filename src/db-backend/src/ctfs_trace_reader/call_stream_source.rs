@@ -219,6 +219,48 @@ impl SeekableCallStream {
     }
 }
 
+/// One call's return value as its `calls.dat` record stores it, with the fields
+/// that say which call the record is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordedReturnValue {
+    /// The record's `function_id`.
+    pub function_id: FunctionId,
+    /// The record's `first_step_id`: the step the call was entered at.
+    pub entry_step: StepId,
+    /// The return value, decoded as [`SeekableCallStream::call`] decodes it:
+    /// `ValueRecord::None` for a void return.
+    pub value: ValueRecord,
+}
+
+/// The return value of every call record in `ctfs`'s `calls.dat`, in call-key
+/// order, each decoded exactly as [`SeekableCallStream::call`] decodes it.
+/// `Ok(None)` when the container has no `calls.dat`.
+///
+/// This is how the call table the Nim reader builds gets its return values: the
+/// Nim FFI exposes a call's scalar fields, children and arguments, but not its
+/// return value, so that table takes the value from the same record through
+/// this module's decode, and `TraceReader::call` and
+/// `TraceReader::seekable_call` agree on it. The stream is read in order, so
+/// each chunk is inflated once.
+pub fn recorded_return_values(ctfs: &mut CtfsReader) -> Result<Option<Vec<RecordedReturnValue>>, String> {
+    let Some(mut reader) = open_call_reader_from_ctfs(ctfs)? else {
+        return Ok(None);
+    };
+    let count = reader.count();
+    let mut values = Vec::with_capacity(count as usize);
+    for key in 0..count {
+        let record = reader
+            .read(key)
+            .map_err(|e| format!("calls.dat[{key}] read failed: {e}"))?;
+        values.push(RecordedReturnValue {
+            function_id: FunctionId(record.function_id as usize),
+            entry_step: StepId(record.first_step_id as i64),
+            value: decode_return_value(&record.return_value),
+        });
+    }
+    Ok(Some(values))
+}
+
 fn open_call_reader_from_ctfs(ctfs: &mut CtfsReader) -> Result<Option<CallStreamReader>, String> {
     // Structural presence of `calls.dat` decides existence, not the
     // `has_call_stream` hint bit or `meta.dat` presence — the LIVE refresh path
