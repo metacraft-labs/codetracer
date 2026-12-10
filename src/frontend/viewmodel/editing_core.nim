@@ -536,6 +536,15 @@ func keySettings(d: EditingDocument): WrapSettings =
   result = d.settings
   result.displayVertical = result.wrapColumn > 0 and not isModal(d.model)
 
+proc prepareDerivation*(d: EditingDocument) =
+  ## Derive the document now — its line index and its view's wrap cache —
+  ## as the first key would, so that key finds the core's memo warm and
+  ## costs its edit instead of the whole document. A host calls it right
+  ## after opening a file, or when the input is idle; nothing else changes.
+  ## Cheap to repeat: a document already derived at these settings is a
+  ## memo hit.
+  discard initOpEnv(d.state.docText, d.keySettings, d.viewportRows)
+
 func docChangedFrom(st: EditorState; before: SharedText): bool =
   ## Whether the document is no longer the one `before` names. A handle is
   ## never written, so the same handle is the same document and the check

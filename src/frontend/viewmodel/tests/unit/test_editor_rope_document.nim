@@ -14,7 +14,7 @@
 import std/[strutils, unittest]
 
 import ../../editing_core
-import ../../editor/[editor_state, text_store]
+import ../../editor/[editor_state, operations, text_store]
 import ../../keymap/context_keys
 import ../../../view_vocabulary/editor_dom_frame
 import ../../editor/wrap
@@ -121,3 +121,24 @@ when true:
         check d.caretLine > 100_000
       else:
         check false                         # every line measured at open
+
+when true:
+  suite "a document prepared at open costs its first key its edit":
+    test "after prepareDerivation the first key re-derives only its edit":
+      # The first key after opening a file used to derive the whole document
+      # (its line index and wrap cache) inside the key. A host that prepares
+      # the document at open or in idle time moves that work out of the key.
+      var lines = newSeqOfCap[string](100_000)
+      for i in 1 .. 100_000:
+        lines.add "func prepared_" & $i & "(x: int): int = x + " & $i
+      var d = initEditingDocument("prepare.nim", lines.join("\n"), bkCua,
+                                  terminalWrapSettings(), 50, DesktopDelivery)
+      when compiles(d.prepareDerivation()):
+        d.prepareDerivation()
+      d.moveCaretTo(50_000, 4)
+      # The counter holds the last derivation's span; a key that finds the
+      # memo warm derives nothing, so start it at zero.
+      derivationSpanBytes = 0
+      discard d.applyKey(editScopeOf(d), "x", tick(40))
+      echo "    first key derived ", derivationSpanBytes, " bytes"
+      check derivationSpanBytes <= 64
