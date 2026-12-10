@@ -70,10 +70,12 @@ import ../../collab/types
 import ../../collab/reducer
 import ../../collab/text_ops
 import ./change_generator
+import ./shrinking
 
 export change_generator.Rng, change_generator.initRng, change_generator.rand,
        change_generator.pick, change_generator.GenDoc,
        change_generator.genDocs, change_generator.corpusClusters
+export shrinking
 
 type
   ScheduleClass* = enum
@@ -651,3 +653,262 @@ proc runSchedule*(s: Schedule; base: string; seed: uint32): RunResult =
   else:
     result.authorityFold = base
     result.authorityVersion = 0
+
+# ===========================================================================
+# SHRINKING — §4.5: a failing schedule, cut down to the steps it needs
+# ===========================================================================
+#
+# A divergence on sixty steps over three peers says THAT the merge is wrong
+# and nothing about where. The reductions below drop what a failure does not
+# need — a whole peer, a run of steps, one step — and every one RE-NUMBERS
+# what it keeps rather than merely cutting, because a schedule is not a free
+# list: a delivery names a version, a submit mints versions out of its peer's
+# local edits, and a heal closes a partition. Cut a local edit without
+# re-numbering and every later delivery hands over somebody else's update;
+# the shrunk counterexample would then be about a schedule the shrinker
+# invented.
+#
+# The measure every candidate lowers is `peers + steps.len`, so shrinking
+# ends; the loop itself is `shrinking.greedyShrink`, shared by every
+# generator.
+
+type
+  Minting = object
+    ## What a schedule's submits mint, read off its step list alone.
+    editOf: seq[int]
+      ## Version -> the index of the `stLocalEdit` step whose update it is.
+    mintedBefore: seq[int]
+      ## Step index -> how many versions exist when that step runs.
+
+proc minting(s: Schedule): Minting =
+  ## `stSubmit` sends everything its peer holds unconfirmed, and the
+  ## authority's dedup walk (`rebaseUpdates`' skip) drops whatever of that
+  ## the log already holds — so what a submit ADDS is one version per local
+  ## edit the peer made since its previous submit, in the order it made them.
+  ## A step naming no peer of the schedule is passed over, as the runner
+  ## passes over it.
+  var pending = newSeq[seq[int]](max(s.peers, 0))
+  result.mintedBefore = newSeq[int](s.steps.len)
+  for i, step in s.steps:
+    result.mintedBefore[i] = result.editOf.len
+    if step.peer < 0 or step.peer >= s.peers:
+      continue
+    case step.kind
+    of stLocalEdit:
+      pending[step.peer].add i
+    of stSubmit:
+      result.editOf.add pending[step.peer]
+      pending[step.peer].setLen(0)
+    of stDeliver, stPartition, stHeal:
+      discard
+
+proc isWellFormed*(s: Schedule): bool =
+  ## Whether `runSchedule` runs every step of `s` as written — the property
+  ## every shrink candidate is filtered through.
+  ##
+  ## The runner forgives a malformed step without a word: a step naming no
+  ## peer is skipped, a delivery of a version not minted yet is dropped, a
+  ## heal of a peer that is not partitioned does nothing. A counterexample
+  ## holding such a step describes a schedule nobody ran, so:
+  ##
+  ##   * there is at least one peer, and every step names one of them;
+  ##   * a delivery names a version already minted when it runs;
+  ##   * each peer's partitions and heals alternate, starting with a
+  ##     partition and ending with a heal. A partition never healed is a peer
+  ##     that never comes back; quiescence hands it every accept directly, and
+  ##     the frames the transport held for it are never delivered at all.
+  ##
+  ## Quiescence asks nothing more: the runner un-partitions every peer, hands
+  ## each every accept and submits whatever is still unconfirmed, whatever
+  ## the steps before it were.
+  ##
+  ## Exported because the shrinker's tests assert LOCAL MINIMALITY by
+  ## exhausting `shrinkCandidates` themselves rather than trusting the loop.
+  if s.peers < 1:
+    return false
+  let m = minting(s)
+  var partitioned = newSeq[bool](s.peers)
+  for i, step in s.steps:
+    if step.peer < 0 or step.peer >= s.peers:
+      return false
+    case step.kind
+    of stDeliver:
+      if step.version < 0 or step.version >= m.mintedBefore[i]:
+        return false
+    of stPartition:
+      if partitioned[step.peer]:
+        return false
+      partitioned[step.peer] = true
+    of stHeal:
+      if not partitioned[step.peer]:
+        return false
+      partitioned[step.peer] = false
+    of stLocalEdit, stSubmit:
+      discard
+  for open in partitioned:
+    if open:
+      return false
+  true
+
+proc rebuilt(s: Schedule; dropped: seq[bool]): Schedule =
+  ## `s` without the steps `dropped` marks AND without every step the runner
+  ## would then ignore, re-numbered so each step it keeps does what it did:
+  ##
+  ##   * a partition and the heal that closes it go together, so dropping
+  ##     either drops both; a partition of a peer already partitioned, a heal
+  ##     of one that is not, and a step naming no peer go as well;
+  ##   * a delivery is re-numbered to the version its local edit carries NOW,
+  ##     so it hands over the same edit it did before — and it goes when that
+  ##     edit is gone, or is not minted yet where the delivery runs (dropping
+  ##     a submit moves its edits on to the peer's next one).
+  ##
+  ## With nothing marked this is `normalized`.
+  let old = minting(s)
+  var gone = dropped
+  gone.setLen(s.steps.len)
+  var open = newSeq[int](max(s.peers, 0))
+  for at in open.mitems:
+    at = -1
+  for i, step in s.steps:
+    if step.peer < 0 or step.peer >= s.peers:
+      gone[i] = true
+      continue
+    case step.kind
+    of stPartition:
+      if open[step.peer] >= 0:
+        gone[i] = true
+      else:
+        open[step.peer] = i
+    of stHeal:
+      let at = open[step.peer]
+      if at < 0:
+        gone[i] = true
+      else:
+        if gone[at] or gone[i]:
+          gone[at] = true
+          gone[i] = true
+        open[step.peer] = -1
+    of stLocalEdit, stSubmit, stDeliver:
+      discard
+
+  result = Schedule(intended: s.intended, peers: s.peers, steps: @[])
+  var nowVersion = newSeq[int](s.steps.len)
+  for v in nowVersion.mitems:
+    v = -1
+  var pending = newSeq[seq[int]](max(s.peers, 0))
+  var minted = 0
+  for i, step in s.steps:
+    if gone[i]:
+      continue
+    case step.kind
+    of stLocalEdit:
+      pending[step.peer].add i
+      result.steps.add step
+    of stSubmit:
+      for e in pending[step.peer]:
+        nowVersion[e] = minted
+        inc minted
+      pending[step.peer].setLen(0)
+      result.steps.add step
+    of stDeliver:
+      let carried =
+        if step.version >= 0 and step.version < old.editOf.len:
+          nowVersion[old.editOf[step.version]]
+        else:
+          -1
+      if carried >= 0:
+        result.steps.add Step(kind: stDeliver, peer: step.peer,
+                              version: carried)
+    of stPartition, stHeal:
+      result.steps.add step
+
+proc normalized*(s: Schedule): Schedule =
+  ## `s` without the steps `runSchedule` would skip or ignore (`rebuilt`).
+  ## Each of them did nothing when run, so on a product that refuses no
+  ## submission the run is unchanged — which is why the shrinker may take
+  ## this step on a failing schedule before any other.
+  ##
+  ## **THE REORDERED CLASS PRODUCES SUCH A STEP.** Its swap can move the
+  ## first delivery of a round in front of the last delivery of the round
+  ## before — ahead of the submit that mints its version — and the runner
+  ## drops it: the peer receives that version at quiescence instead, after a
+  ## gap the later deliveries park behind. The constructor is left as it is,
+  ## because the population it draws is pinned; the shrinker's first
+  ## candidate for such a schedule is this one.
+  rebuilt(s, newSeq[bool](s.steps.len))
+
+proc withoutPeer(s: Schedule; k: int): Schedule =
+  ## `s` without peer `k`: every step it took, every version it minted and
+  ## every delivery of one, with the peers above it moved down one so the ids
+  ## stay dense. Peer 0 is the authority, so dropping it makes peer 1 the
+  ## authority — which is why it is tried last.
+  var dropped = newSeq[bool](s.steps.len)
+  for i, step in s.steps:
+    if step.peer == k:
+      dropped[i] = true
+  result = rebuilt(s, dropped)
+  result.peers = s.peers - 1
+  for step in result.steps.mitems:
+    if step.peer > k:
+      dec step.peer
+
+proc shrinkCandidates*(s: Schedule): seq[Schedule] =
+  ## Smaller schedules to try, largest reduction first: the steps the runner
+  ## ignores (when `s` has any), a whole peer, runs of steps of halving
+  ## width, then one step at a time — a local edit before a partition before
+  ## a submit before a delivery, because each drags more with it than the
+  ## next: a local edit takes its version's deliveries, a partition its heal,
+  ## a submit any delivery that would now run before its version is minted.
+  ##
+  ## Every candidate has fewer peers or fewer steps than `s`, and every one
+  ## is built by `rebuilt`, so it is well-formed whenever `s` is.
+  result = @[]
+  let normal = normalized(s)
+  if normal.steps.len < s.steps.len:
+    result.add normal
+  if s.peers > 1:
+    for k in countdown(s.peers - 1, 0):
+      result.add withoutPeer(s, k)
+  let n = s.steps.len
+  var width = n div 2
+  while width >= 2:
+    var at = 0
+    while at < n:
+      var dropped = newSeq[bool](n)
+      for i in at ..< min(at + width, n):
+        dropped[i] = true
+      result.add rebuilt(s, dropped)
+      at += width
+    width = width div 2
+  for kind in [stLocalEdit, stPartition, stSubmit, stDeliver]:
+    for i in countdown(n - 1, 0):
+      if s.steps[i].kind == kind:
+        var dropped = newSeq[bool](n)
+        dropped[i] = true
+        result.add rebuilt(s, dropped)
+
+proc shrink*(s: Schedule; fails: proc (x: Schedule): bool): Schedule =
+  ## A locally minimal failing schedule: `greedyShrink` over
+  ## `shrinkCandidates`, through `isWellFormed`.
+  greedyShrink[Schedule](s, shrinkCandidates, isWellFormed, fails)
+
+proc describe*(s: Schedule): string =
+  ## A schedule on one line, short enough to replay by hand: its peer count,
+  ## the class it was drawn as and the class its steps read as now — a shrunk
+  ## schedule can lose the feature it was drawn for, and saying so is part of
+  ## the counterexample — then every step: `E2` peer 2 edits, `S2` it
+  ## submits, `D2:5` it is delivered version 5, `P2` it is partitioned, `H2`
+  ## it heals.
+  func plural(n: int; noun: string): string =
+    $n & " " & noun & (if n == 1: "" else: "s")
+  result = plural(s.peers, "peer") & ", " & plural(s.steps.len, "step") &
+           ", drawn " & $s.intended & ", reads as " & $classifySchedule(s) &
+           ":"
+  for step in s.steps:
+    result.add ' '
+    case step.kind
+    of stLocalEdit: result.add "E" & $step.peer
+    of stSubmit: result.add "S" & $step.peer
+    of stDeliver: result.add "D" & $step.peer & ":" & $step.version
+    of stPartition: result.add "P" & $step.peer
+    of stHeal: result.add "H" & $step.peer

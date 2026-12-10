@@ -56,6 +56,13 @@
 ## 6. **§29 — `unittest.check` inside a plain `proc` sets a GLOBAL** and the
 ##    case still reports `[OK]`. `counted` is a template; every helper below
 ##    that is a `proc` asserts nothing.
+##
+## 7. **§4.5 — a failing schedule is printed SHRUNK, beside the original.**
+##    Every cell quantified over schedules states its law once, as claims
+##    about one run (`lawX1Claims`, `convergenceClaims`, `fuzz9Claims`);
+##    the first schedule that breaks a claim is cut down by the generator's
+##    shrinker against the same law and the same seed. The shrinker's own
+##    cases, at the end, hold it to minima that are known in advance.
 
 import std/[json, os, sets, strutils, tables]
 import ../../../../common/assertion_tally
@@ -81,7 +88,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 1105
+const ExpectedAssertions = 1233
   ## Asserted against the runtime tally after the last test (`whenEveryTestRan`). Written LAST, from a
   ## run, and moved deliberately in the same commit as the checks that move it.
   ## §10.1's *"a static one cannot see a case that returned early"* is why
@@ -206,6 +213,11 @@ type
     cls: ScheduleClass
     peers: int
     schedule: Schedule
+    seed: uint32
+      ## What `runSchedule` drew this cell's local edits from. A run is a
+      ## function of schedule, base document and seed, so a shrinker that
+      ## re-runs a smaller schedule with this seed asks the same question of
+      ## less (§4.5).
     run: RunResult
     realised: ScheduleClass   ## what `classifySchedule` said
 
@@ -259,9 +271,10 @@ block buildPopulation:
     for cls in ScheduleClass:
       for k in 0 ..< LawCellsPerClass:
         let schedule = genSchedule(r, cls, peers)
-        var cell = Cell(cls: cls, peers: peers, schedule: schedule)
+        let seed = Seed xor uint32(k * 7 + peers)
+        var cell = Cell(cls: cls, peers: peers, schedule: schedule, seed: seed)
         try:
-          cell.run = runSchedule(schedule, baseDoc, Seed xor uint32(k * 7 + peers))
+          cell.run = runSchedule(schedule, baseDoc, seed)
         except CatchableError:
           inc facts.raised
           continue
@@ -284,6 +297,213 @@ proc cellsOf(cls: ScheduleClass; peers = 3): seq[Cell] =
   for c in lawCells:
     if c.cls == cls and c.peers == peers:
       result.add c
+
+# ===========================================================================
+# THE SCHEDULE LAWS, EACH STATED ONCE — counted by the cells, re-asked by the
+# shrinker (§4.5)
+# ===========================================================================
+#
+# A cell that `check`s a document equality can say THAT a schedule broke the
+# law and nothing about which of its sixty steps did. So each law quantified
+# over schedules is written once, as claims about ONE run: a cell counts every
+# claim, and the first schedule that breaks one is shrunk by asking the SAME
+# law about smaller schedules, each re-run from the same base document with
+# the same seed. The runners take the law as a parameter, so the case that
+# plants a failure goes through exactly the code a red cell goes through.
+#
+# `LAW-X2` … `LAW-X5` have no entry here: their cells check one fixed,
+# hand-built input each rather than a drawn schedule, so there is nothing to
+# shrink, and a failure there already prints its whole input.
+
+type
+  Claim = tuple[holds: bool; what: string]
+    ## One thing a law says about a run. `what` is spelled out only when the
+    ## claim is false, so a green run builds no sentences.
+
+  ScheduleLaw = proc (s: Schedule; run: RunResult): seq[Claim] {.nimcall.}
+    ## A law over one run of `s`. `nimcall`, so a law carries no state from
+    ## one run to the next and a re-run asks it the same question.
+
+  LawVerdict = object
+    ## A runner's account of one law over many schedules.
+    claims: seq[bool]
+      ## Every claim made, in order, when the runner keeps them. A cell
+      ## counts each one, so a law that stopped making claims moves the
+      ## tally instead of passing quietly.
+    made: int        ## claims made in all, kept or not
+    judged: int      ## schedules the law was asked about
+    failed: int      ## schedules that broke at least one claim
+    failureLines: seq[string]
+      ## The first failing schedules with what they broke, then the first one
+      ## shrunk (`report`), what the shrunk one breaks, and a key to the steps.
+    counterexample: Shrunk[Schedule]
+    report: string
+      ## `report(counterexample)`: empty while nothing has failed.
+
+const
+  ListedFailures = 5
+    ## Failing schedules listed by name; the count is always given in full.
+  StepKey = "steps: Ep = peer p edits, Sp = it submits, Dp:v = it is " &
+            "delivered version v, Pp = it is partitioned, Hp = it heals"
+
+template claim(cond: bool; text: string): Claim =
+  block:
+    let ok = cond
+    (holds: ok, what: (if ok: "" else: text))
+
+proc addConvergence(claims: var seq[Claim]; run: RunResult) =
+  ## The claims every convergence law shares. Convergence is a claim about a
+  ## QUIESCED system (see the runner), and its right-hand side is the
+  ## authority's own fold — computed by a different walk over different data
+  ## (§30a) — never another peer.
+  claims.add claim(run.quiesced, "the run never quiesced")
+  for i, doc in run.documents:
+    claims.add claim(doc == run.authorityFold,
+                     "peer " & $i & " does not hold the authority's fold")
+
+proc lawX1Claims(s: Schedule; run: RunResult): seq[Claim] =
+  ## `LAW-X1`. Every peer holds the authority's fold — and, stated separately
+  ## so it is not mistaken for evidence about the merge function, every peer
+  ## holds what peer 0 holds, which is what a user experiences.
+  result.addConvergence(run)
+  for i in 1 ..< run.documents.len:
+    result.add claim(run.documents[i] == run.documents[0],
+                     "peer " & $i & " disagrees with peer 0")
+
+proc convergenceClaims(s: Schedule; run: RunResult): seq[Claim] =
+  ## Convergence at a stated peer count: one document per peer, each the
+  ## authority's fold.
+  result.addConvergence(run)
+  result.add claim(run.documents.len == s.peers,
+                   $run.documents.len & " documents for " & $s.peers & " peers")
+  # Every peer folded the same number of log entries, which is a claim the
+  # document equality does not make: two peers could agree on a document
+  # while one of them had applied a longer log whose tail happened to cancel.
+  result.add claim(run.authorityVersion >= 0,
+                   "the authority's version is " & $run.authorityVersion)
+
+proc fuzz9Claims(s: Schedule; run: RunResult): seq[Claim] =
+  ## `FUZZ-9`: nothing raised inside the runner, and the peers converged.
+  result.add claim(run.raised == 0,
+                   $run.raised & " step(s) raised inside the runner")
+  result.addConvergence(run)
+
+proc raisedClaim(e: ref CatchableError): string =
+  "runSchedule raised " & $e.name & ": " & e.msg
+
+proc brokenBy(law: ScheduleLaw; s: Schedule; seed: uint32): seq[string] =
+  ## What a FRESH run of `s` breaks of `law` — the question the shrinker asks
+  ## of every candidate. `runSchedule` draws from its seed alone (where each
+  ## local edit lands and what it inserts), so asking twice gives the same
+  ## answer and asking draws nothing from the suite's streams.
+  ##
+  ## A run that RAISES breaks every law here: it left no documents to agree
+  ## on, and every population in this suite holds raises to zero (§36a).
+  try:
+    let run = runSchedule(s, baseDoc, seed)
+    for c in law(s, run):
+      if not c.holds:
+        result.add c.what
+  except CatchableError as e:
+    result.add raisedClaim(e)
+
+proc failedOn(v: var LawVerdict; law: ScheduleLaw; s: Schedule; seed: uint32;
+              label: string; broken: seq[string]) =
+  ## Record a schedule that broke the law. The FIRST is shrunk, against the
+  ## same law and seed — the one place in this suite a counterexample is cut
+  ## down, which every schedule runner reaches and the planted case drives.
+  inc v.failed
+  if v.failed > ListedFailures:
+    return
+  v.failureLines.add label & " breaks it: " & broken.join("; ")
+  if v.failed == 1:
+    v.counterexample = shrinkFailure(s, proc (x: Schedule): bool =
+      brokenBy(law, x, seed).len > 0)
+    v.report = report(v.counterexample)
+    v.failureLines.add "§4.5 — that schedule, and the same law shrunk to " &
+                       "a locally minimal one:"
+    v.failureLines.add v.report.splitLines
+    v.failureLines.add "the shrunk schedule breaks it: " &
+                       brokenBy(law, v.counterexample.shrunk, seed).join("; ")
+    v.failureLines.add StepKey
+
+proc judge(v: var LawVerdict; law: ScheduleLaw; s: Schedule; seed: uint32;
+           run: RunResult; label: string; keepClaims: bool) =
+  ## Ask `law` about a run the runner already has.
+  inc v.judged
+  var broken: seq[string] = @[]
+  for c in law(s, run):
+    inc v.made
+    if keepClaims:
+      v.claims.add c.holds
+    if not c.holds:
+      broken.add c.what
+  if broken.len > 0:
+    v.failedOn(law, s, seed, label, broken)
+
+proc judgeRaise(v: var LawVerdict; law: ScheduleLaw; s: Schedule;
+                seed: uint32; label: string; e: ref CatchableError) =
+  ## A run that raised before the law could be asked anything: ONE claim —
+  ## that the run completes — made and broken, as `brokenBy` counts it.
+  inc v.judged
+  inc v.made
+  v.failedOn(law, s, seed, label, @[raisedClaim(e)])
+
+proc failureOutput(v: LawVerdict): seq[string] =
+  ## What a case `checkpoint`s — nothing while the law held.
+  if v.failed > 0:
+    result.add $v.failed & " of " & $v.judged & " schedules broke the law"
+    result.add v.failureLines
+
+proc judgeCells(cells: seq[Cell]; law: ScheduleLaw): LawVerdict =
+  ## The law cells' runner: `law` over each cell's run, every claim kept for
+  ## the case to count.
+  for cell in cells:
+    result.judge(law, cell.schedule, cell.seed, cell.run,
+                 $cell.cls & " schedule with " & $cell.peers &
+                   " peers, seed " & $cell.seed,
+                 keepClaims = true)
+
+type
+  FuzzRun = object
+    produced: int
+    realised: array[ScheduleClass, int]
+    duplicates: int
+    diverged: int
+    raised: int
+    unquiesced: int
+      ## Facts about the runs, printed for the log. What `FUZZ-9` ASSERTS is
+      ## `verdict` — the same facts, as its law's claims.
+    verdict: LawVerdict
+
+proc fuzzSchedules(peers, schedules: int; law: ScheduleLaw): FuzzRun =
+  ## `FUZZ-9`'s runner: `schedules` schedules drawn round-robin over the five
+  ## classes, each run on a fresh stack and judged by `law`. The stream and
+  ## the per-schedule seeds are the ones the cell has always drawn, so its
+  ## population is unchanged — and a case that asks for two schedules draws
+  ## the first two of it.
+  var r = initRng(Seed xor uint32(0xf022 + peers))
+  for i in 0 ..< schedules:
+    let cls = ScheduleClass(i mod ScheduleClassCount)
+    let schedule = genSchedule(r, cls, peers, rounds = 3)
+    inc result.produced
+    result.realised[classifySchedule(schedule)] += 1
+    let seed = Seed xor uint32(i)
+    let label = "schedule " & $i & " (" & $cls & ", seed " & $seed & ")"
+    var run: RunResult
+    try:
+      run = runSchedule(schedule, baseDoc, seed)
+    except CatchableError as e:
+      inc result.raised
+      result.verdict.judgeRaise(law, schedule, seed, label, e)
+      continue
+    result.duplicates += run.duplicatesSeen
+    result.raised += run.raised
+    if not run.quiesced: inc result.unquiesced
+    for doc in run.documents:
+      if doc != run.authorityFold:
+        inc result.diverged
+    result.verdict.judge(law, schedule, seed, run, label, keepClaims = false)
 
 # ===========================================================================
 suite "PLAT-33 — the suite's own non-vacuity":
@@ -474,19 +694,13 @@ suite "PLAT-33 — LAW-X1: all peers converge on the authority's fold":
     test "LAW-X1 under " & $cls:
       let cells = cellsOf(cls)
       counted cells.len > 0
-      for cell in cells:
-        checkpoint($cls & " schedule with " & $cell.peers & " peers")
-        # Convergence is a claim about a QUIESCED system (see the runner).
-        counted cell.run.quiesced
-        # The right-hand side is the authority's own fold, computed by a
-        # different walk over different data (§30a).
-        for i, doc in cell.run.documents:
-          counted doc == cell.run.authorityFold
-        # And the peer-against-peer claim, which is what a user experiences,
-        # stated separately so it is not mistaken for evidence about the
-        # merge function.
-        for i in 1 ..< cell.run.documents.len:
-          counted cell.run.documents[i] == cell.run.documents[0]
+      # The law is `lawX1Claims`, stated once; every claim it makes about
+      # every cell's run is counted, and the first schedule that breaks one
+      # is printed shrunk beside the original (§4.5).
+      let verdict = judgeCells(cells, lawX1Claims)
+      for line in verdict.failureOutput: checkpoint(line)
+      for holds in verdict.claims:
+        counted holds
       note(lawX1, cells.len)
 
 # ===========================================================================
@@ -671,16 +885,10 @@ suite "PLAT-33 — convergence at three peer counts":
       test "convergence with " & $peers & " peers under " & $cls:
         let cells = cellsOf(cls, peers)
         counted cells.len > 0
-        for cell in cells:
-          counted cell.run.quiesced
-          counted cell.run.documents.len == peers
-          for doc in cell.run.documents:
-            counted doc == cell.run.authorityFold
-          # Every peer folded the same number of log entries, which is a
-          # claim the document equality does not make: two peers could agree
-          # on a document while one of them had applied a longer log whose
-          # tail happened to cancel.
-          counted cell.run.authorityVersion >= 0
+        let verdict = judgeCells(cells, convergenceClaims)
+        for line in verdict.failureOutput: checkpoint(line)
+        for holds in verdict.claims:
+          counted holds
 
 # ===========================================================================
 suite "PLAT-33 — the offline bound, §12.3":
@@ -903,43 +1111,263 @@ suite "PLAT-33 — FUZZ-9: peers converge under every generated schedule":
   for peers in PeerCounts:
     test "FUZZ-9 with " & $peers & " peers over " &
          $FuzzSchedulesPerPeerCount & " schedules":
-      var r = initRng(Seed xor uint32(0xf022 + peers))
-      var realised: array[ScheduleClass, int]
-      var produced = 0
-      var diverged = 0
-      var raised = 0
-      var duplicates = 0
-      var unquiesced = 0
-      for i in 0 ..< FuzzSchedulesPerPeerCount:
-        let cls = ScheduleClass(i mod ScheduleClassCount)
-        let schedule = genSchedule(r, cls, peers, rounds = 3)
-        inc produced
-        realised[classifySchedule(schedule)] += 1
-        var run: RunResult
-        try:
-          run = runSchedule(schedule, baseDoc, Seed xor uint32(i))
-        except CatchableError:
-          inc raised
-          continue
-        duplicates += run.duplicatesSeen
-        raised += run.raised
-        if not run.quiesced: inc unquiesced
-        for doc in run.documents:
-          if doc != run.authorityFold:
-            inc diverged
-      echo "FUZZ-9 peers=", peers, " schedules=", produced,
-           " diverged=", diverged, " raised=", raised,
-           " duplicates=", duplicates, " unquiesced=", unquiesced,
-           " classes=", realised
-      counted produced == FuzzSchedulesPerPeerCount
-      counted diverged == 0
-      counted raised == 0
-      counted unquiesced == 0
+      let fuzz = fuzzSchedules(peers, FuzzSchedulesPerPeerCount, fuzz9Claims)
+      echo "FUZZ-9 peers=", peers, " schedules=", fuzz.produced,
+           " diverged=", fuzz.diverged, " raised=", fuzz.raised,
+           " duplicates=", fuzz.duplicates, " unquiesced=", fuzz.unquiesced,
+           " classes=", fuzz.realised
+      for line in fuzz.verdict.failureOutput: checkpoint(line)
+      counted fuzz.produced == FuzzSchedulesPerPeerCount
+      # The law is `fuzz9Claims`: no raise, quiescence, every peer on the
+      # fold. Every schedule was asked, every one was asked SOMETHING (a law
+      # that made no claims would pass everything), and none broke it — the
+      # first that does is printed shrunk beside the original (§4.5).
+      counted fuzz.verdict.judged == fuzz.produced
+      counted fuzz.verdict.made >= fuzz.verdict.judged
+      counted fuzz.verdict.failed == 0
       # Each class realised its share — an in-order-only fuzzer satisfies
       # "1,000 schedules" and measures nothing.
       for cls in ScheduleClass:
-        counted realised[cls] > 0
-      counted duplicates > 0
+        counted fuzz.realised[cls] > 0
+      counted fuzz.duplicates > 0
+
+# ===========================================================================
+# THE SHRINKER'S OWN CASES — planted failures whose minima are known first
+# ===========================================================================
+
+proc stepsOfKind(s: Schedule; kind: StepKind): int =
+  for step in s.steps:
+    if step.kind == kind:
+      inc result
+
+proc plantThreeEdits(s: Schedule): bool =
+  ## Planted, over the step list: "three or more local edits".
+  s.stepsOfKind(stLocalEdit) >= 3
+
+proc plantDeliveryToAPeer(s: Schedule): bool =
+  ## Planted, over the step list: "a delivery reaches a peer other than the
+  ## authority".
+  for step in s.steps:
+    if step.kind == stDeliver and step.peer != 0:
+      return true
+  false
+
+proc plantAlwaysFails(s: Schedule): bool = true
+
+proc plantLogUnderThree(s: Schedule; run: RunResult): seq[Claim] =
+  ## A planted LAW, over the run: "the authority's log ends holding fewer
+  ## than three updates".
+  @[claim(run.authorityVersion < 3,
+          "the authority's log holds " & $run.authorityVersion & " updates")]
+
+proc stillFailing(small: Schedule; fails: proc (s: Schedule): bool): int =
+  ## How many well-formed candidates of `small` still fail: zero exactly when
+  ## `small` is LOCALLY MINIMAL. It exhausts `shrinkCandidates` here rather
+  ## than trusting the loop that produced `small`, which would be the loop
+  ## agreeing with itself (§30).
+  for cand in shrinkCandidates(small):
+    if isWellFormed(cand) and fails(cand):
+      inc result
+
+# ===========================================================================
+suite "PLAT-33 — the schedule shrinker, §4.5":
+# ===========================================================================
+
+  test "the shrinker reaches a known minimum":
+    # Two planted properties, each failing on every drawn schedule, each with
+    # a minimum that is a NUMBER worked out before anything ran:
+    #
+    #   * "three or more local edits" — every other step can go without
+    #     moving the count, so the least failing schedule is three local edits
+    #     and nothing else: THREE steps;
+    #   * "a delivery reaches a peer other than the authority" — a delivery is
+    #     well-formed only once a submit has minted its version, and a submit
+    #     mints only what a local edit gave it, so the least failing schedule
+    #     is one local edit, its submit and the delivery: THREE steps, one of
+    #     each. A shrinker that let a delivery outlive its version would stop
+    #     at ONE step, which is what this plant is for.
+    #
+    # Which peers hold those steps is not unique — two shapes can be equally
+    # minimal — so no shape is asserted.
+    var r = initRng(Seed xor 0x5135'u32)
+    var shrunkOnce = 0
+    for cls in ScheduleClass:
+      let s = genSchedule(r, cls, 3)
+      checkpoint("original: " & describe(s))
+      # Both plants fail on the drawn input, which is far above both minima;
+      # otherwise there would be nothing to shrink and the case would be
+      # vacuous.
+      counted plantThreeEdits(s)
+      counted plantDeliveryToAPeer(s)
+      counted s.steps.len > 3
+      let edits = shrink(s, plantThreeEdits)
+      checkpoint("three local edits, shrunk: " & describe(edits))
+      counted plantThreeEdits(edits)
+      counted isWellFormed(edits)
+      counted edits.steps.len == 3
+      counted edits.stepsOfKind(stLocalEdit) == 3
+      counted stillFailing(edits, plantThreeEdits) == 0
+      let delivery = shrink(s, plantDeliveryToAPeer)
+      checkpoint("a delivery to a peer, shrunk: " & describe(delivery))
+      counted plantDeliveryToAPeer(delivery)
+      counted isWellFormed(delivery)
+      counted delivery.steps.len == 3
+      counted delivery.stepsOfKind(stLocalEdit) == 1
+      counted delivery.stepsOfKind(stSubmit) == 1
+      counted delivery.stepsOfKind(stDeliver) == 1
+      counted stillFailing(delivery, plantDeliveryToAPeer) == 0
+      inc shrunkOnce
+    counted shrunkOnce == ScheduleClassCount
+
+  test "the shrinker terminates on a property nothing can satisfy away":
+    # A property that fails for EVERY schedule, the empty one included. The
+    # shrinker must reach the least schedule there is — one peer and no
+    # steps, of which nothing smaller exists — and stop there rather than
+    # loop, which it can only do because every candidate has fewer peers or
+    # fewer steps than its parent.
+    var r = initRng(Seed xor 0x6161'u32)
+    for cls in ScheduleClass:
+      let s = genSchedule(r, cls, 4)
+      let small = shrink(s, plantAlwaysFails)
+      checkpoint(describe(s) & "  ->  " & describe(small))
+      counted small.peers == 1
+      counted small.steps.len == 0
+      counted shrinkCandidates(small).len == 0
+
+  test "every candidate is smaller and well-formed, even of a draw that is not":
+    # The two contracts the shrinker rests on, over every class at every
+    # peer count: a candidate has fewer peers or fewer steps, so shrinking
+    # ends; and it is well-formed, so a shrunk counterexample is a schedule
+    # the runner really ran — including every candidate of a reordered draw
+    # that is NOT well-formed (see the next case), which `rebuilt` repairs.
+    var r = initRng(Seed xor 0x7171'u32)
+    var draws = 0
+    var malformedDraws = 0
+    var candidates = 0
+    var notSmaller = 0
+    var malformed = 0
+    for peers in PeerCounts:
+      for cls in ScheduleClass:
+        for k in 0 ..< 4:
+          let s = genSchedule(r, cls, peers)
+          inc draws
+          if not isWellFormed(s): inc malformedDraws
+          for c in shrinkCandidates(s):
+            inc candidates
+            if c.peers + c.steps.len >= s.peers + s.steps.len: inc notSmaller
+            if not isWellFormed(c): inc malformed
+    checkpoint($candidates & " candidates of " & $draws & " draws, " &
+               $malformedDraws & " of them malformed")
+    counted candidates > draws
+    counted malformedDraws > 0
+    counted notSmaller == 0
+    counted malformed == 0
+
+  test "a schedule the runner would not run as written is not well-formed":
+    # Each malformation the runner forgives without a word, built by hand
+    # beside the well-formed schedule it spoils — a predicate that refused
+    # everything would pass every refusal and fail the control.
+    let edit1 = Step(kind: stLocalEdit, peer: 1)
+    let submit1 = Step(kind: stSubmit, peer: 1)
+    let deliver0 = Step(kind: stDeliver, peer: 0, version: 0)
+    let cut0 = Step(kind: stPartition, peer: 0)
+    let heal0 = Step(kind: stHeal, peer: 0)
+    proc twoPeers(steps: openArray[Step]): Schedule =
+      Schedule(intended: scInOrder, peers: 2, steps: @steps)
+    counted isWellFormed(twoPeers([edit1, submit1, cut0, deliver0, heal0]))
+    # A delivery ahead of the submit that mints its version, and one of a
+    # version nothing ever mints.
+    counted not isWellFormed(twoPeers([edit1, deliver0, submit1]))
+    counted not isWellFormed(twoPeers([edit1, submit1,
+                                       Step(kind: stDeliver, peer: 0,
+                                            version: 1)]))
+    # A heal with no partition, a partition never healed, one taken twice.
+    counted not isWellFormed(twoPeers([edit1, submit1, deliver0, heal0]))
+    counted not isWellFormed(twoPeers([edit1, submit1, cut0, deliver0]))
+    counted not isWellFormed(twoPeers([cut0, cut0, edit1, submit1, deliver0,
+                                       heal0]))
+    # A step naming no peer of the schedule, and a schedule with no peers.
+    counted not isWellFormed(Schedule(intended: scInOrder, peers: 1,
+                                      steps: @[edit1, submit1]))
+    counted not isWellFormed(Schedule(intended: scInOrder, peers: 0))
+    # `normalized` drops exactly the steps the runner would ignore.
+    counted normalized(twoPeers([edit1, deliver0, submit1])) ==
+            twoPeers([edit1, submit1])
+    counted normalized(twoPeers([edit1, submit1, deliver0, heal0])) ==
+            twoPeers([edit1, submit1, deliver0])
+
+  test "only the reordered class draws a step the runner ignores, and dropping it changes nothing":
+    # `normalized` says why: the reordered swap can move a round's first
+    # delivery ahead of the submit that mints its version, and the runner
+    # drops it. Measured on the law population rather than assumed: no other
+    # class draws such a step; the reordered class does, so the shrinker's
+    # first reduction is exercised by real draws; every draw is well-formed
+    # once normalised; and re-running a normalised draw reproduces the run
+    # its original gave, field for field — which is what entitles the
+    # shrinker to take that reduction before any other.
+    var malformed: array[ScheduleClass, int]
+    var stillMalformed = 0
+    var sameRun = 0
+    for cell in lawCells:
+      let normal = normalized(cell.schedule)
+      if not isWellFormed(normal): inc stillMalformed
+      if not isWellFormed(cell.schedule):
+        inc malformed[cell.cls]
+        if runSchedule(normal, baseDoc, cell.seed) == cell.run:
+          inc sameRun
+    checkpoint("malformed draws in the law population, per class: " &
+               $malformed)
+    counted stillMalformed == 0
+    for cls in ScheduleClass:
+      if cls != scReordered:
+        counted malformed[cls] == 0
+    counted malformed[scReordered] > 0
+    counted sameRun == malformed[scReordered]
+
+  test "a planted failure through the harness is reported shrunk, with both forms":
+    # The law cells' own runner, handed a PLANTED law in place of a real one:
+    # "the authority's log ends holding fewer than three updates". Every
+    # population run breaks it, and its least counterexample is arithmetic:
+    # every local edit reaches the log by quiescence and nothing else adds to
+    # it, so a schedule breaks the plant exactly when it holds three or more
+    # local edits — and the least such schedule is three local edits and
+    # nothing else. `judgeCells` re-runs every candidate on the real stack,
+    # so this is the path a red `LAW-X1` cell takes, end to end. The output
+    # is echoed so that a green log shows what a red cell prints.
+    let cells = cellsOf(scInOrder, 2)
+    let verdict = judgeCells(cells, plantLogUnderThree)
+    echo "PLANTED — what a red schedule cell prints:"
+    for line in verdict.failureOutput: echo "  ", line
+    counted verdict.judged == cells.len
+    counted verdict.failed == cells.len
+    counted verdict.report.contains("original:  ")
+    counted verdict.report.contains("shrunk to: ")
+    # Both forms reach the output the case `checkpoint`s, and nothing else
+    # rides with them: a third line would be the report's own warning that
+    # the shrinker raised or that the shrunk schedule no longer fails.
+    let output = verdict.failureOutput
+    var shown = 0
+    for line in verdict.report.splitLines:
+      if line in output: inc shown
+    counted shown == 2
+    let cx = verdict.counterexample
+    counted cx.original == cells[0].schedule
+    counted cx.shrinkError.len == 0
+    counted cx.stillFails
+    counted cx.original.steps.len > cx.shrunk.steps.len
+    counted cx.shrunk.steps.len == 3
+    counted cx.shrunk.stepsOfKind(stLocalEdit) == 3
+    counted runSchedule(cx.shrunk, baseDoc, cells[0].seed).authorityVersion == 3
+    # LOCALLY MINIMAL against the same law and seed — exhausted, not trusted.
+    let seed = cells[0].seed
+    let breaksThePlant = proc (s: Schedule): bool =
+      brokenBy(plantLogUnderThree, s, seed).len > 0
+    counted stillFailing(cx.shrunk, breaksThePlant) == 0
+    # And `FUZZ-9`'s runner reaches the same minimum through the same code.
+    let fuzz = fuzzSchedules(2, 2, plantLogUnderThree)
+    counted fuzz.verdict.failed == 2
+    counted fuzz.verdict.report.contains("shrunk to: ")
+    counted fuzz.verdict.counterexample.shrunk.steps.len == 3
 
 # ===========================================================================
 # PLAT-33 — the tally: whole-run checks, after every test
