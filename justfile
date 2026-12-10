@@ -1327,9 +1327,10 @@ test-rust:
   ( cd libs/ct-data-breakpoints && {{rqt}} cargo nextest run --release )
   # `libs/ct-open-beneath` is the one rule both read sides (backend-manager's
   # MCP `read_source_file`, db-backend's reads of a recording's source copies)
-  # open recorded paths through, without following a symlink below the base.
-  # It is a path dependency of both, so for the reason above its tests --
-  # the checks on that confinement -- run only here.
+  # map recorded paths to their copies by and open them through, without
+  # following a symlink below the base. It is a path dependency of both, so
+  # for the reason above its tests -- the checks on that mapping and that
+  # confinement -- run only here.
   ( cd libs/ct-open-beneath && {{rqt}} cargo test )
   # `libs/ct-flow-wire` elides and restores the default fields of a flow
   # update's step values (`valueEncoding: "elided-defaults-1"`), a path

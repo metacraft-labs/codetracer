@@ -8,7 +8,13 @@
 //! resolves every symlink on the way, so one planted anywhere below the root
 //! (or swapped in after a check) reads a file outside the recording while the
 //! caller believes it is reading the recording's copy.  [`open_beneath`] is
-//! the one opening rule both CodeTracer read sides use for such files.
+//! the one opening rule both CodeTracer read sides use for such files, and
+//! [`copy_relative_path`] the one mapping from a recorded path to the place
+//! beneath the root where its copy is.
+
+mod copy_path;
+
+pub use copy_path::copy_relative_path;
 
 use std::fs::File;
 use std::io::{self, Read};

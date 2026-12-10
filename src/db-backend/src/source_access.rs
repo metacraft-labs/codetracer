@@ -40,7 +40,9 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use crate::expr_loader::{bundle_path_components, resolve_dot_segments, strip_godot_scheme, vfs_source_text};
+use crate::expr_loader::{
+    bundle_path_components, bundled_source_path, resolve_dot_segments, strip_godot_scheme, vfs_source_text,
+};
 
 /// Whether a recorded source path may be read at its location on this host.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -162,27 +164,39 @@ impl SourceAccessHandle {
 /// The paths, relative to a copy root, under which a recording may hold its
 /// copy of `recorded`, most specific first.
 ///
-/// The writer's exact mapping comes first: the path with its root (and a
-/// Godot `res://` / `user://` scheme) stripped, as `ct` writes `files/` and
-/// the bundle extraction writes the bundle
-/// ([`crate::expr_loader::bundled_source_path`], generation 0). Then every
-/// suffix of the path, longest first, because some recorders write
-/// project-relative copies (`files/src/main.nr`) for paths they report as
-/// absolute; [`crate::expr_loader::resolve_bundled_source`] walks the same
-/// suffixes. `.` and `..` are resolved first ([`resolve_dot_segments`]), and
-/// a candidate that still holds `..` (a path climbing out of its root) is
-/// skipped.
+/// The exact place comes first: [`ct_open_beneath::copy_relative_path`] of
+/// the path with a Godot `res://` / `user://` scheme stripped, where `ct` and
+/// the recorders write `files/`, and where the MCP server's
+/// `read_source_file` looks a copy up. It removes the root by the path's
+/// text, the same on every host: a drive goes (`C:\x\a.sh` maps to `x/a.sh`)
+/// and a UNC path keeps its server and share (`\\server\share\x\a.sh` maps to
+/// `server/share/x/a.sh`). Next, when it differs, the place the bundle
+/// extraction writes ([`bundled_source_path`], generation 0), which removes a
+/// root by this host's path rules instead, so on Linux it keeps `C:\x\a.sh`
+/// as one file name. Then every suffix of the path, longest first, because
+/// some recorders write project-relative copies (`files/src/main.nr`) for
+/// paths they report as absolute; [`crate::expr_loader::resolve_bundled_source`]
+/// walks the same suffixes. `.` and `..` are resolved first
+/// ([`resolve_dot_segments`]), and a candidate that still holds `..` (a path
+/// climbing out of its root) is skipped.
 pub fn copy_candidates(recorded: &Path) -> Vec<PathBuf> {
     let resolved = resolve_dot_segments(&recorded.to_string_lossy());
     let relative: &str = strip_godot_scheme(&resolved).unwrap_or(&resolved);
     let mut candidates: Vec<PathBuf> = Vec::new();
 
-    let exact: PathBuf = Path::new(relative)
-        .components()
-        .filter(|c| !matches!(c, Component::Prefix(_) | Component::RootDir | Component::CurDir))
-        .collect();
-    if !exact.as_os_str().is_empty() && exact.components().all(|c| matches!(c, Component::Normal(_))) {
+    if let Some(exact) = ct_open_beneath::copy_relative_path(relative) {
         candidates.push(exact);
+    }
+
+    // The extraction's destination relative to its root: an empty root keeps
+    // `bundled_source_path`'s join relative whenever the destination is
+    // beneath the root at all.
+    let extracted = bundled_source_path(Path::new(""), Path::new(&resolved), 0);
+    if !extracted.as_os_str().is_empty()
+        && extracted.components().all(|c| matches!(c, Component::Normal(_)))
+        && !candidates.contains(&extracted)
+    {
+        candidates.push(extracted);
     }
 
     let components = bundle_path_components(relative);
@@ -228,6 +242,82 @@ fn read_relative_beneath(root: &Path, relative: &Path) -> Option<String> {
         // pushed in at the same place. The VFS is this process's memory, so
         // there is nothing to follow.
         Err(_) => vfs_source_text(&root.join(relative)),
+    }
+}
+
+/// Tests that hold on every host: where a recording keeps its copy of a path
+/// follows from the path's text alone.
+#[cfg(test)]
+mod host_independent_tests {
+    use super::*;
+
+    /// A Windows source path's exact candidate is where the recorder copied
+    /// it, on every host: backslashes separate components, a drive is
+    /// dropped, and a UNC path keeps its server and share (the shell
+    /// recorders' writer and `stripTraceSourceRoot` in
+    /// `src/common/trace_source_paths.nim` place it there).
+    #[test]
+    fn the_exact_candidate_maps_windows_paths_like_the_writer() {
+        let cases = [
+            (r"\\server\share\x\a.sh", "server/share/x/a.sh"),
+            ("//server/share/x/a.sh", "server/share/x/a.sh"),
+            (r"C:\x\a.sh", "x/a.sh"),
+            ("C:/x/a.sh", "x/a.sh"),
+            (r"c:\x/y\a.sh", "x/y/a.sh"),
+            (r"C:\x\..\y\a.sh", "y/a.sh"),
+            ("/home/u/a.sh", "home/u/a.sh"),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter_map(|(recorded, expected)| {
+                let exact = copy_candidates(Path::new(recorded)).into_iter().next();
+                (exact.as_deref() != Some(Path::new(expected)))
+                    .then(|| format!("{recorded:?} -> {exact:?}, expected {expected:?}"))
+            })
+            .collect();
+        assert!(
+            wrong.is_empty(),
+            "exact candidate is not where the writer copies the file:\n{}",
+            wrong.join("\n")
+        );
+    }
+
+    /// A UNC path is tried with its server and share first, and the suffix
+    /// walk still ends the list.
+    #[test]
+    fn a_unc_path_is_tried_with_its_server_and_share_first() {
+        let candidates = copy_candidates(Path::new(r"\\server\share\x\a.sh"));
+        assert_eq!(
+            candidates.first(),
+            Some(&PathBuf::from("server/share/x/a.sh")),
+            "{candidates:?}"
+        );
+        let suffixes: Vec<PathBuf> = ["share/x/a.sh", "x/a.sh", "a.sh"].iter().map(PathBuf::from).collect();
+        assert!(candidates.ends_with(&suffixes), "{candidates:?}");
+    }
+
+    /// The bundle extraction removes a root by this host's path rules
+    /// ([`crate::expr_loader::bundled_source_path`]), so on Linux it writes a
+    /// backslash path as one file name; wherever it writes beneath its root
+    /// stays a candidate.
+    #[test]
+    fn the_bundle_extractions_own_destination_stays_a_candidate() {
+        for recorded in [
+            r"C:\x\a.sh",
+            r"\\server\share\x\a.sh",
+            "C:/x/a.sh",
+            "/home/u/a.sh",
+            "res://scene.gd",
+        ] {
+            let candidates = copy_candidates(Path::new(recorded));
+            let extracted = crate::expr_loader::bundled_source_path(Path::new(""), Path::new(recorded), 0);
+            if extracted.components().all(|c| matches!(c, Component::Normal(_))) {
+                assert!(
+                    candidates.contains(&extracted),
+                    "{recorded:?}: {extracted:?} is not among {candidates:?}"
+                );
+            }
+        }
     }
 }
 
