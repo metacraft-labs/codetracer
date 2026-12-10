@@ -86,7 +86,6 @@ type
     `get-default-org`,
     activate,
     `check-license`,
-    # cmdDelete,
     build,
     record,
     `record-test`,
@@ -512,9 +511,6 @@ type
     of StartUpCommand.`check-license`:
       checkLicenseToken*: Option[string]
       checkLicenseBaseUrl*: Option[string]
-    # of cmdDelete:
-    #   traceId*: int
-    #   controlId*: string
     of StartUpCommand.arb:
       arbitrumRpcUrl*: string
       case arbCommand*: ArbCommand

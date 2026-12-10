@@ -535,10 +535,10 @@ proc configureIpcMain* =
     # Session lifecycle
     "close-replay-session"
 
-    # Upload/Download
+    # Upload/Download. No delete: an uploaded recording is deleted in the web
+    # app (`index/online_sharing.nim` says why).
     "upload-trace-file"
     "download-trace-file"
-    "delete-online-trace-file"
     "lsp-get-url"
 
     # H4 — the in-app apply-edit -> HCR reload command.

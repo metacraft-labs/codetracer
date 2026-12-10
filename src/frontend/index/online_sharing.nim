@@ -133,29 +133,13 @@ proc onDownloadTraceFile*(sender: js, response: jsobject(downloadKey = seq[cstri
     mainWindow.webContents.send "CODETRACER::failed-download",
       forLoadTab(js{errorMessage: cstring"codetracer server down or wrong download key"})
 
-proc onDeleteOnlineTraceFile*(sender: js, response: DeleteTraceArg) {.async.} =
-  # M-REC-8: forward the UUIDv7 ``recording_id`` via ``--id=`` (the
-  # consistent recording-id flag name across ``ct upload`` / ``ct
-  # replay`` / ``ct trace-metadata`` per M-REC-6).  ``cmdDelete`` is
-  # currently commented out in ``codetracerconf.nim``; this wiring is
-  # kept in place so that re-enabling the subcommand only needs the
-  # conf edit.
-  let res = await readProcessOutput(
-    codetracerExe.cstring,
-    @[
-      cstring"cmdDelete",
-      cstring"--id=" & $response.recordingId,
-      cstring"--control-id=" & response.controlId
-    ]
-  )
-
-  mainWindow.webContents.send(
-    "CODETRACER::delete-online-trace-file-received",
-    answerFor(response.toJs, js{
-      "argId": cstring($response.recordingId & ":" & response.controlId),
-      "value": res.isOk
-    })
-  )
+# There is no delete handler here, on purpose. An uploaded recording is
+# deleted in the web app, signed in as someone allowed to delete it: the
+# sharing service's delete route does not accept the desktop's token, so a
+# delete started from the desktop could only fail. The handler that stood here
+# ran `ct cmdDelete`, a command `ct` no longer had, and failed every time.
+# `src/frontend/tests/desktop_online_recording_delete_test.nim` keeps the
+# action out of both processes.
 
 proc onSendBugReportAndLogs*(sender: js, response: BugReportArg) {.async.} =
   let process = await runProcess(
