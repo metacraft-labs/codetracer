@@ -20,6 +20,9 @@
 ##   match, and under a modal base starts browsing, whose `n` walks on;
 ## * **the field**: its `input.*` operations, the paste of the first line
 ##   only, and CUA's `Escape` keeping the match where Vim's cancels;
+## * **the replace row**: CUA's `Ctrl+H` and Emacs's `Alt+%`; Replace,
+##   Replace All, Preserve Case; and the replace field's own `Enter` under
+##   Emacs replacing one, where the find field's commit still accepts;
 ## * **CUA `Ctrl+F3`**: the selection-match launcher;
 ## * **the bounded scan**: `findScanFrame` finishes a count the keystroke
 ##   left partial, and is a no-op with the session closed.
@@ -42,7 +45,7 @@ import ../../keymap/operation_catalogue
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 145
+const ExpectedAssertions = 159
 
 var countedAssertions = 0
 
@@ -59,6 +62,9 @@ const
            "foo\n" &
            "café foo, foobar; foo\n"
   Owner = "editor:main.py"
+  AltPercent = "Shift+Alt+5"
+    ## Emacs's `Alt+%` as a front-end delivers it: `chordName`'s one
+    ## spelling folds the shifted `%` back to its key plus Shift.
 
 let
   Window = element(ekWindow, "window")
@@ -116,7 +122,7 @@ proc key(h: var Host; name: string; clipboard = "") =
                           FindCall(base: h.base, owner: Owner, top: h.top,
                                    leftCol: h.left, nowMs: h.now)))
     elif res.operation.startsWith("input.") and h.f.open:
-      h.apply(h.f.runFindField(h.d, res.operation, h.base, clipboard))
+      h.apply(h.f.runFindField(h.d, res.operation, h.base, clipboard, h.now))
     else:
       if res.operation != "modal.return-to-normal": h.browsing = false
       h.unrouted.add res.operation
@@ -520,6 +526,44 @@ suite "the replace row":
     h.key("Backspace")
     let back = h.f.runFindField(h.d, "input.history-previous", bkCua)
     ck back.handled and h.f.field == "foo"
+
+  test "Emacs: Enter in the replace field replaces one, as under CUA":
+    # Emacs's find layer binds `Enter` in the find field only (isearch's
+    # exit), so in the replace field the key reaches the field as its own
+    # commit. That commit is Replace there, as the desktop widget's own
+    # `Enter` is — not an accept that closes the session and replaces
+    # nothing.
+    var h = hostOf(bkEmacs)
+    h.d.moveCaretTo(0, 0)
+    h.key(AltPercent)                               # `query-replace`
+    ck h.f.open and h.f.replaceShown
+    ck h.f.focus == ffFind
+    h.typeKeys("foo")
+    let first = Source.find("foo")
+    ck h.d.selected == (first, first + 3)
+    h.key(AltPercent)                               # the replace field
+    ck h.f.focus == ffReplace
+    h.typeKeys("qux")
+    ck h.f.memory.replaceText == "qux"
+    h.key("Enter")
+    ck h.unrouted.len == 0                          # the field's, not a newline
+    ck h.last.handled and h.f.open and h.last.layer == flcNone
+    ck h.f.focus == ffReplace                       # still the replace field's
+    ck h.d.state.doc.count("qux") == 1
+    ck h.d.state.doc.find("qux") == first
+    # The next match is current (`qux` is as long as `foo`: nothing moved).
+    let next = Source.find("foo", first + 1)
+    ck h.d.selected == (next, next + 3)
+
+  test "Emacs: the find field's commit still accepts with the row shown":
+    var h = hostOf(bkEmacs)
+    h.d.moveCaretTo(0, 0)
+    h.key(AltPercent)
+    h.typeKeys("foo")
+    let o = h.f.runFindField(h.d, "input.commit", bkEmacs, nowMs = h.now)
+    ck not h.f.open and o.layer == flcPop and o.browsing == fbcEnd
+    ck h.d.state.doc == Source                      # nothing replaced
+    ck h.d.selected == (Source.find("foo"), Source.find("foo") + 3)
 
 suite "the bounded scan":
   test "frames finish a count the keystroke left partial":

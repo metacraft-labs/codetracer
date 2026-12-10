@@ -13624,15 +13624,17 @@ proc findTyped(r: GpuiRenderer; text: string) =
   if not findDocReady(path): return
   findRevealed(r, path, gFind.typeFind(findDoc(path)[], text).reveal)
 
-proc findFieldOperation(r: GpuiRenderer; operation: string) =
+proc findFieldOperation(r: GpuiRenderer; operation: string; nowMs: int64) =
   ## The field's own editing operations (`input.*`), and its `Enter` /
   ## `Escape` where a base resolves them as the field's — the shared
-  ## dispatch's (`find_dispatch.runFindField`).
+  ## dispatch's (`find_dispatch.runFindField`). `nowMs` is the key's time:
+  ## `Enter` in the replace field replaces, and the edit is journalled with
+  ## it as `find.replace-one`'s is.
   let path = findDocPath()
   if not findDocReady(path): return
   let o = gFind.runFindField(findDoc(path)[], operation, gRouter.base,
                              (if operation == "input.paste": clipboardText()
-                              else: ""))
+                              else: ""), nowMs)
   if not o.handled:
     traceGesture("`" & operation & "` is not available in the find field")
   applyBrowsing(gFindBrowsing, o.browsing)
@@ -13843,7 +13845,7 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
     proc(): bool = gFind.open and editorFocused())
   for o in Catalogue:
     if o.name.startsWith("input."):
-      findField.bindOp(o.name, act(findFieldOperation(r, c.name)))
+      findField.bindOp(o.name, act(findFieldOperation(r, c.name, c.nowMs)))
   hub.add findField
 
   # CTF-M13: the shown Agent Harbor session tab's field with the keys (the
