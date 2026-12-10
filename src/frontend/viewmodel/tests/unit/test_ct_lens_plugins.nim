@@ -319,7 +319,7 @@ when not LensWasm:
       # be the one the plugin read the line at, not one it assumed.
       var r = newRig()
       r.both()
-      r.session.editorVM.noteDocumentVersion(r.file, 2)
+      r.session.editorVM.documentVersions.val = {r.file: 2}.toTable
       r.stopAt(r.file, 5, 4, 6, "apply")
       check r.sup.waitUntil("the decoration", proc(): bool =
         r.marks(r.file).len == 1)

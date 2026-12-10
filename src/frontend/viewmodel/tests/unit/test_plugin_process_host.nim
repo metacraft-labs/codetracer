@@ -1729,7 +1729,7 @@ suite "§11.4.4, §11.4.5: decorations name the document version they were compu
       InitialVersion
     # An editing core moved the document to v3; the next stop's decoration is
     # computed against it.
-    r.session.editorVM.noteDocumentVersion(DecoratedDoc, 3)
+    r.session.editorVM.documentVersions.val = {DecoratedDoc: 3}.toTable
     r.moveTo(11)
     check r.sup.waitUntil("re-pushed at v3", proc(): bool =
       let pushed = r.sup.slot("acme-tools.metrics").decorations.getOrDefault(

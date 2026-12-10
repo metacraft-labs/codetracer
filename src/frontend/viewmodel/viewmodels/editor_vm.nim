@@ -78,8 +78,9 @@ type
       ## source of a replay is. Mirrored to plugins (`editor.documentVersions`,
       ## `synced_signals`): a plugin reads a document's version when it reads
       ## the text it decorates, and its `decorations` name it, so the host can
-      ## move them through the edits made since or drop them. Written with
-      ## `noteDocumentVersion`.
+      ## move them through the edits made since or drop them. The editing core
+      ## that applies an edit writes the document's new version here; none
+      ## does yet, so every document reads as `InitialVersion`.
 
     # -- Derived state --
     activeFileName*: Memo[string]
@@ -141,22 +142,6 @@ proc toggleFlowOverlay*(vm: EditorVM) =
 proc toggleBreakpointGutter*(vm: EditorVM) =
   ## Toggle visibility of the breakpoint gutter in the editor.
   vm.showBreakpointGutter.val = not vm.showBreakpointGutter.val
-
-proc noteDocumentVersion*(vm: EditorVM; path: string; version: int) =
-  ## Record that the document at `path` is now at `version` (the ordinal of
-  ## its `DocumentVersion`), for an editing core that has just applied an
-  ## edit (`documentVersions`). A negative version is not one, and an empty
-  ## path names no document: both are ignored rather than stored. Writing the
-  ## version a document already has (an absent one has `InitialVersion`)
-  ## changes nothing, so it wakes no reader.
-  if path.len == 0 or version < 0:
-    return
-  let versions = vm.documentVersions.val
-  if versions.getOrDefault(path, 0) == version:
-    return
-  var next = versions
-  next[path] = version
-  vm.documentVersions.val = next
 
 # ---------------------------------------------------------------------------
 # Factory
