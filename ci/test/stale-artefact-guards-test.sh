@@ -127,7 +127,7 @@ BUILD_SIBLINGS="${SUITE_ROOT}/scripts/build-siblings.sh"
 # Every contract this suite claims to check. A suite that silently runs fewer
 # assertions than it advertises is a suite that stops protecting anything, so
 # the count is asserted at the end and has to be changed deliberately.
-EXPECTED_ASSERTIONS=238
+EXPECTED_ASSERTIONS=239
 
 ASSERTIONS=0
 FAILURES=0
@@ -1210,36 +1210,67 @@ chmod +x "${BO_BIN}/nix" "${BO_BIN}/repro"
 # first option. The fake writes each argument shell-quoted (`%q`) on its own
 # line, so one argument that carries a newline reads as one quoted line, not
 # as two selectors.
+#
+# `bo_selectors WHERE TARGET` also pins `CI`, which build-once.sh reads: with
+# no selector, a Linux build in CI gets `.`, every declared target, and one on
+# a developer machine gets the `codetracer` aggregate, which leaves out the
+# `docs-book-assets` target only CI can build (3cb905af2e). WHERE is `ci`
+# (`CI=true`, as GitHub Actions sets it) or `dev` (`CI` unset). The call used
+# to inherit the caller's `CI`, so the default-target case graded CI's default
+# in CI and the developer default everywhere else, against one expectation
+# that could be right in only one of the two: it passed in CI and failed on
+# every Linux developer machine, and no run graded both defaults.
 bo_selectors() {
+	local -a pin_ci
+	case "$1" in
+	ci) pin_ci=(env CI=true) ;;
+	dev) pin_ci=(env -u CI) ;;
+	*)
+		echo "bo_selectors: WHERE is ci or dev, not '$1'"
+		return
+		;;
+	esac
 	rm -f "${BO_ARGS}"
 	(cd "${BO}" && PATH="${BO_BIN}:${PATH}" REPROBUILD_BIN="${BO_BIN}/repro" \
-		CODETRACER_REPROBUILD_TARGET="$1" CODETRACER_REPROBUILD_COMMAND=build CODETRACER_REPROBUILD_PARTIAL=1 \
+		CODETRACER_REPROBUILD_TARGET="$2" CODETRACER_REPROBUILD_COMMAND=build CODETRACER_REPROBUILD_PARTIAL=1 \
 		CODETRACER_TRACE_FORMAT_NIM_TOOL_PATHS="${TEST_ROOT}/build-once-targets-tool-paths.json" \
 		CODETRACER_REPROBUILD_REPO_PATH='' REPRO_VARIANTS='' CODETRACER_BUILD_ENV_FILE='' \
 		CODETRACER_OFF_LOCK_SIBLING='' CODETRACER_REQUIRE_LOCKED_SIBLINGS='' \
-		bash scripts/build-once.sh >"${TEST_ROOT}/build-once-targets.out" 2>&1) || {
+		"${pin_ci[@]}" bash scripts/build-once.sh >"${TEST_ROOT}/build-once-targets.out" 2>&1) || {
 		echo "build-once.sh exited $?: $(tail -5 "${TEST_ROOT}/build-once-targets.out")"
 		return
 	}
 	awk 'NR == 1 { next } /^-/ { exit } { printf "%s%s", sep, $0; sep = " " }' "${BO_ARGS}" 2>&1
 }
+# bo_expect WHERE TARGET EXPECTED DESCRIPTION
 bo_expect() {
 	local got
-	got="$(bo_selectors "$1")"
-	if [[ ${got} == "$2" ]]; then
-		ok "$3"
+	got="$(bo_selectors "$1" "$2")"
+	if [[ ${got} == "$3" ]]; then
+		ok "$4"
 	else
-		bad "$3" "expected selectors: $2" "repro received: ${got:0:600}"
+		bad "$4" "expected selectors: $3" "repro received: ${got:0:600}"
 	fi
 }
-bo_expect ".#frontend-styles .#frontend-public-resources" ".#frontend-styles .#frontend-public-resources" \
+# A selector list that is given is passed through whatever `CI` says; these
+# two run as on a developer machine.
+bo_expect dev ".#frontend-styles .#frontend-public-resources" ".#frontend-styles .#frontend-public-resources" \
 	"build-once.sh passes both space-separated selectors to repro build, in order"
-bo_expect $'.#frontend-styles\n.#frontend-public-resources\n' ".#frontend-styles .#frontend-public-resources" \
+bo_expect dev $'.#frontend-styles\n.#frontend-public-resources\n' ".#frontend-styles .#frontend-public-resources" \
 	"...and newline-separated ones, not only the first line"
-bo_default="."
-[[ "$(uname -s)" != Darwin ]] || bo_default=".#macos-app"
-bo_expect $' \n\t ' "${bo_default}" \
-	"...and a value of only whitespace builds the default target, as an unset one does"
+# The default build-once.sh falls back to, per host: `.#macos-app` on macOS;
+# on Linux, `.` in CI and the `codetracer` aggregate on a developer machine;
+# `.` on Windows. A value of only whitespace has to get the same default as an
+# unset one in CI and on a developer machine alike, so it is graded in both.
+case "$(uname -s)" in
+Darwin) bo_default_ci=".#macos-app" bo_default_dev=".#macos-app" ;;
+Linux) bo_default_ci="." bo_default_dev="codetracer" ;;
+*) bo_default_ci="." bo_default_dev="." ;;
+esac
+bo_expect ci $' \n\t ' "${bo_default_ci}" \
+	"...and a value of only whitespace builds the default target, as an unset one does: '${bo_default_ci}' in CI (CI=true)"
+bo_expect dev $' \n\t ' "${bo_default_dev}" \
+	"...and '${bo_default_dev}' on a developer machine (CI unset)"
 
 # ---------------------------------------------------------------------------
 section "the storybook-build chain's own rewrites in a walked checkout are not a change"
