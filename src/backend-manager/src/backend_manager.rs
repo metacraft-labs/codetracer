@@ -1281,40 +1281,46 @@ impl BackendManager {
                 }
             }
 
-            // Capture rrTicks from ct/complete-move events for pending navigations.
+            // Capture rrTicks and the end-of-program flag from ct/complete-move
+            // events for pending navigations.
             //
             // The standard DAP stackTrace response does not include ticks
             // information, but the CodeTracer backend emits a ct/complete-move
             // event (between the stopped event and the stackTrace response)
             // that carries the rrTicks value in body.location.rrTicks.  We
             // capture it here so we can inject it into the final py-navigate
-            // response.
+            // response.  The same location's `endOfTrace` says whether the
+            // replay stands at the end of the recorded program (an rr
+            // recording's exit), one of the signals `endOfTrace` is decided
+            // from (`python_bridge::BoundarySignals`).
             if event_name == "ct/complete-move"
                 && let Some(bid) = backend_id
             {
-                let rr_ticks = msg
-                    .get("body")
-                    .and_then(|b| b.get("location"))
-                    .and_then(|loc| loc.get("rrTicks"))
-                    .and_then(Value::as_i64);
-
-                if let Some(ticks) = rr_ticks
-                    && let Some(pending) = ds.py_bridge.pending_navigations.iter_mut().find(|p| {
-                        p.backend_id == bid && p.state == PendingPyNavState::AwaitingStackTrace
-                    })
-                {
-                    pending.rr_ticks = Some(ticks);
+                let location = msg.get("body").and_then(|b| b.get("location"));
+                if let Some(pending) = ds.py_bridge.pending_navigations.iter_mut().find(|p| {
+                    p.backend_id == bid && p.state == PendingPyNavState::AwaitingStackTrace
+                }) {
+                    if let Some(ticks) = location
+                        .and_then(|loc| loc.get("rrTicks"))
+                        .and_then(Value::as_i64)
+                    {
+                        pending.rr_ticks = Some(ticks);
+                    }
+                    pending.boundary.note_stop_location(location);
                 }
                 // Don't return — still route the event to clients normally.
             }
 
-            // Detect end-of-trace from ct/notification events.
+            // Detect the boundaries of the recording from ct/notification
+            // events.
             //
             // The CodeTracer backend emits ct/notification events with text
-            // like "End of record reached" or "Limit of record at the end
-            // already reached!" when the trace replay cannot advance further.
-            // We capture this as `end_of_trace` in the pending navigation so
-            // it can be included in the final response as `endOfTrace: true`.
+            // like "End of record reached" (a motion arrived at the last
+            // position) or "Limit of record at the end already reached!" (a
+            // motion started there and could not move).  We note them on the
+            // pending navigation; whether its final response carries
+            // `endOfTrace: true` depends on which one it was and on the
+            // method (`python_bridge::BoundarySignals::is_end_of_trace`).
             if event_name == "ct/notification"
                 && let Some(bid) = backend_id
             {
@@ -1324,14 +1330,12 @@ impl BackendManager {
                     .and_then(Value::as_str)
                     .unwrap_or("");
 
-                if (text.contains("End of record") || text.contains("Limit of record"))
-                    && let Some(pending) = ds.py_bridge.pending_navigations.iter_mut().find(|p| {
-                        p.backend_id == bid
-                            && (p.state == PendingPyNavState::AwaitingStopped
-                                || p.state == PendingPyNavState::AwaitingStackTrace)
-                    })
-                {
-                    pending.end_of_trace = true;
+                if let Some(pending) = ds.py_bridge.pending_navigations.iter_mut().find(|p| {
+                    p.backend_id == bid
+                        && (p.state == PendingPyNavState::AwaitingStopped
+                            || p.state == PendingPyNavState::AwaitingStackTrace)
+                }) {
+                    pending.boundary.note_notification(text);
                 }
                 // Don't return — still route the event to clients normally.
             }
@@ -1858,8 +1862,9 @@ impl BackendManager {
                     }
                 }
 
-                // Inject endOfTrace if detected from ct/notification events.
-                if pending.end_of_trace {
+                // Inject endOfTrace when the backend's boundary signals say
+                // this navigation ended the trace for its method.
+                if pending.boundary.is_end_of_trace(&pending.method) {
                     location["endOfTrace"] = serde_json::json!(true);
                 }
 
@@ -3419,6 +3424,10 @@ impl BackendManager {
     ///   }
     /// }
     /// ```
+    ///
+    /// `endOfTrace` is `true` when the navigation stopped at a boundary of
+    /// the recording, where the Python API raises `StopIteration`; the rule
+    /// is `python_bridge::BoundarySignals::is_end_of_trace`.
     async fn handle_py_navigate(
         &mut self,
         seq: i64,
@@ -3516,7 +3525,8 @@ impl BackendManager {
                     stack_trace_seq: None,
                     nav_command_seq: Some(dap_seq),
                     rr_ticks: None,
-                    end_of_trace: false,
+                    method,
+                    boundary: python_bridge::BoundarySignals::default(),
                     not_reached: None,
                 });
         }

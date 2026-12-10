@@ -387,14 +387,17 @@ pub struct PendingPyNavigation {
     /// `body.location` field.  We capture it here so it can be injected
     /// into the final `ct/py-navigate` response.
     pub rr_ticks: Option<i64>,
-    /// Whether the trace has reached its end, captured from `ct/notification`
-    /// events.
-    ///
-    /// The CodeTracer backend emits `ct/notification` events with text
-    /// containing "End of record" or "Limit of record" when the trace
-    /// replay reaches its boundary.  We capture this here so it can be
-    /// injected as `endOfTrace: true` in the final response.
-    pub end_of_trace: bool,
+    /// The Python method being run (`"step_over"`, `"continue_forward"`,
+    /// ...): whether arriving at the end of the recording ends the trace for
+    /// it depends on what it was looking for
+    /// ([`BoundarySignals::is_end_of_trace`]).
+    pub method: String,
+    /// What the backend said about the boundaries of the recording while
+    /// this navigation ran, from its `ct/notification` and
+    /// `ct/complete-move` events.  It decides whether the final response
+    /// carries `endOfTrace: true`, where the Python API raises
+    /// `StopIteration`.
+    pub boundary: BoundarySignals,
     /// Why the navigation did not reach its target although the backend
     /// answered the command successfully (see
     /// [`navigation_not_reached_reason`]).  The backend still reports a
@@ -417,6 +420,91 @@ pub enum PendingPyNavState {
     AwaitingStopped,
     /// Waiting for the `stackTrace` response after the stopped event.
     AwaitingStackTrace,
+}
+
+// ---------------------------------------------------------------------------
+// BoundarySignals — when a navigation reports `endOfTrace`
+// ---------------------------------------------------------------------------
+
+/// The start of the backend's `ct/notification` when a forward motion
+/// arrived at the last position of the recording: "End of record reached"
+/// (db-backend `Handler::notify_record_limits`).
+pub const ARRIVED_AT_END_NOTIFICATION: &str = "End of record";
+
+/// The start of the backend's `ct/notification` when a motion started at a
+/// boundary of the recording and could not move: "Limit of record at the
+/// end already reached!" or "... at the beginning ...".
+pub const COULD_NOT_MOVE_NOTIFICATION: &str = "Limit of record";
+
+/// What the backend said about the boundaries of the recording during one
+/// navigation, and the rule that turns it into `endOfTrace`.
+///
+/// The backend tells a motion that arrived at the recording's last position
+/// apart from one that could not move at all, and the two are not the same
+/// boundary for the Python API, whose navigation raises `StopIteration` on
+/// `endOfTrace`:
+///
+/// - A materialized (DB) trace ends at its last recorded step, an ordinary
+///   source step.  A `step_over` or `step_in` that lands there has reached
+///   the next step, as it was asked to, so it returns normally; only the
+///   next forward step, which cannot move, raises.  Raising on the arrival
+///   too would move and raise in one call, and a script that reads
+///   `StopIteration` as "did not move" would never look at the last line.
+/// - `continue_forward` and `step_out` look for a particular stop (a
+///   breakpoint, the caller).  Running into the end without finding it
+///   raises, with the position at the end.
+/// - An rr recording ends at the program's exit, after its last source line,
+///   and its replay flags that position (`Location::end_of_trace` on the
+///   `ct/complete-move` location).  Every forward motion that arrives there
+///   raises, with the position at the end.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct BoundarySignals {
+    /// "End of record reached": the motion arrived at the last position.
+    pub arrived_at_end: bool,
+    /// "Limit of record at the end/beginning already reached!": the motion
+    /// started at a boundary and did not move.
+    pub could_not_move: bool,
+    /// The stop's `ct/complete-move` location is flagged `endOfTrace`: the
+    /// replay stands at the end of the recorded program, where an rr
+    /// recording ends.  A materialized trace never flags its last step.
+    pub at_program_end: bool,
+}
+
+impl BoundarySignals {
+    /// Records what a `ct/notification` text says about the boundaries of
+    /// the recording; any other notification is ignored.
+    pub fn note_notification(&mut self, text: &str) {
+        if text.contains(ARRIVED_AT_END_NOTIFICATION) {
+            self.arrived_at_end = true;
+        }
+        if text.contains(COULD_NOT_MOVE_NOTIFICATION) {
+            self.could_not_move = true;
+        }
+    }
+
+    /// Records the `ct/complete-move` event's `body.location` (absent or
+    /// unflagged means the position is not the end of the program).
+    pub fn note_stop_location(&mut self, location: Option<&Value>) {
+        self.at_program_end = location
+            .and_then(|loc| loc.get("endOfTrace"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    }
+
+    /// Whether the `ct/py-navigate` response for `method` carries
+    /// `endOfTrace: true` (see the type's documentation for the rule).
+    pub fn is_end_of_trace(&self, method: &str) -> bool {
+        self.could_not_move
+            || (self.arrived_at_end && (self.at_program_end || !is_line_step(method)))
+    }
+}
+
+/// Whether `method` is a line step, whose target is the next step it can
+/// reach: `step_over` (the next line of this frame or a caller's, or the
+/// recording's last step when that comes first) and `step_in` (the next
+/// line anywhere).
+fn is_line_step(method: &str) -> bool {
+    matches!(method, "step_over" | "step_in")
 }
 
 // ---------------------------------------------------------------------------
@@ -2136,6 +2224,92 @@ mod tests {
         let loc = extract_location_from_stack_trace(&msg);
         assert_eq!(loc["endOfTrace"], true);
         assert_eq!(loc["ticks"], 99999);
+    }
+
+    // --- BoundarySignals: when a navigation reports endOfTrace ---
+
+    /// The signals a materialized (DB) trace gives when a motion arrives at
+    /// its last step: the "arrived" notice, and a stop location that is not
+    /// flagged as the end of the program.
+    fn arrived_at_a_materialized_last_step() -> BoundarySignals {
+        let mut signals = BoundarySignals::default();
+        signals.note_stop_location(Some(&json!({"rrTicks": 72, "endOfTrace": false})));
+        signals.note_notification("End of record reached");
+        signals
+    }
+
+    #[test]
+    fn test_line_step_onto_a_materialized_last_step_is_not_end_of_trace() {
+        let signals = arrived_at_a_materialized_last_step();
+        assert!(!signals.is_end_of_trace("step_over"));
+        assert!(!signals.is_end_of_trace("step_in"));
+    }
+
+    #[test]
+    fn test_continue_or_step_out_into_a_materialized_last_step_is_end_of_trace() {
+        let signals = arrived_at_a_materialized_last_step();
+        assert!(signals.is_end_of_trace("continue_forward"));
+        assert!(signals.is_end_of_trace("step_out"));
+    }
+
+    #[test]
+    fn test_motion_that_could_not_move_is_end_of_trace_for_every_method() {
+        for text in [
+            "Limit of record at the end already reached!",
+            "Limit of record at the beginning already reached!",
+        ] {
+            let mut signals = BoundarySignals::default();
+            signals.note_notification(text);
+            for method in [
+                "step_over",
+                "step_in",
+                "step_out",
+                "continue_forward",
+                "step_back",
+                "reverse_step_in",
+                "reverse_step_out",
+                "continue_reverse",
+            ] {
+                assert!(signals.is_end_of_trace(method), "{text:?} / {method}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_any_forward_motion_arriving_at_the_end_of_an_rr_recording_is_end_of_trace() {
+        let mut signals = BoundarySignals::default();
+        signals.note_stop_location(Some(&json!({"rrTicks": 5021, "endOfTrace": true})));
+        signals.note_notification("End of record reached");
+        for method in ["step_over", "step_in", "step_out", "continue_forward"] {
+            assert!(signals.is_end_of_trace(method), "{method}");
+        }
+    }
+
+    #[test]
+    fn test_only_record_limit_notices_end_the_trace() {
+        // No notice at all, other notices, and the end-of-program flag on its
+        // own (a seek to the end, say) leave the navigation an ordinary one.
+        assert!(!BoundarySignals::default().is_end_of_trace("step_over"));
+        let mut signals = BoundarySignals::default();
+        signals.note_stop_location(Some(&json!({"endOfTrace": true})));
+        signals.note_notification("No breakpoints were hit!");
+        signals.note_notification("Beginning of record reached");
+        for method in ["step_over", "step_in", "continue_forward", "step_back"] {
+            assert!(!signals.is_end_of_trace(method), "{method}");
+        }
+    }
+
+    #[test]
+    fn test_stop_location_without_the_flag_is_not_the_end_of_the_program() {
+        let mut signals = BoundarySignals::default();
+        signals.note_stop_location(Some(&json!({"endOfTrace": true})));
+        assert!(signals.at_program_end);
+        // The latest stop is the one that counts.
+        signals.note_stop_location(Some(&json!({"rrTicks": 3})));
+        assert!(!signals.at_program_end);
+        signals.note_stop_location(Some(&json!({"endOfTrace": true})));
+        signals.note_stop_location(None);
+        assert!(!signals.at_program_end);
     }
 
     #[test]

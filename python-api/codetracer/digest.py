@@ -811,8 +811,10 @@ def goto_raise_point(trace, call: CallFact, max_steps: int = 3000) -> bool:
             try:
                 trace.step_over()
             except StopIteration:
-                # At the recording's last step, step_over moves there and
-                # then reports the end: count where it stopped.
+                # The end of the recording: a step from a DB recording's
+                # last step raises without moving, and the step onto an rr
+                # recording's exit raises there.  Count where it stopped
+                # while that is still in the call's frame.
                 fr = trace.stack_trace()
                 if len(fr) == depth and fr and fr[0].function_name == function:
                     last = trace.ticks

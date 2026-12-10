@@ -24,6 +24,11 @@
 //! on it: its recorder extension has not been built where these tests were
 //! last run. `cargo test -- --ignored` runs it.
 //!
+//! The Python recording also holds the Python API's end-of-trace boundary
+//! for steps (`python_a_step_onto_the_last_step_returns_and_the_next_raises`):
+//! its last step is the failing line of a frame, which a step reaches from the
+//! line before it.
+//!
 //! Prerequisites (a recorder, `rr` and `ct-native-replay` for the native
 //! languages) are hard failures, as in `real_recording_integration.rs`;
 //! `DIGEST_TESTS_ALLOW_MISSING=1` turns a missing one into a printed skip,
@@ -731,6 +736,100 @@ async fn digest_and_failure_path_on_a_rust_recording() {
 #[tokio::test(flavor = "multi_thread")]
 async fn digest_and_failure_path_on_a_nim_recording() {
     check_language(Lang::Nim).await;
+}
+
+/// The `exec_script` script of
+/// [`python_a_step_onto_the_last_step_returns_and_the_next_raises`].
+///
+/// It finds the recording's last step by walking to it with `step_in` (which
+/// stops at every step, so the walk ends there under either boundary
+/// behaviour), then, for `step_over` and for `step_in`, goes to the step
+/// before it and steps twice, printing one line per call: whether the call
+/// returned or raised `StopIteration`, and the position after it.
+const LAST_STEP_SCRIPT: &str = r#"
+import os
+
+def position():
+    loc = trace.location
+    return f'{trace.ticks} {os.path.basename(loc.path)}:{loc.line}'
+
+def call(name):
+    try:
+        getattr(trace, name)()
+        return f'returned at {position()}'
+    except StopIteration:
+        return f'raised at {position()}'
+
+last = None
+try:
+    for _ in range(10000):
+        trace.step_in()
+except StopIteration:
+    last = trace.ticks
+print(f'last step: {last}')
+for name in ('step_over', 'step_in'):
+    trace.goto_ticks(last - 1)
+    print(f'{name} from {position()}')
+    print(f'{name} onto the last step: {call(name)}')
+    print(f'{name} from the last step: {call(name)}')
+"#;
+
+/// A step onto a recording's last step moves there and returns normally; the
+/// next step raises `StopIteration` and leaves the position where it is.
+///
+/// On the Python recording the last step is `mean`'s failing line, and the
+/// step before it is the line above it in the same frame, so both `step_over`
+/// and `step_in` go from one to the other.  Each used to move onto the last
+/// step and raise `StopIteration` in the same call, so a script that reads
+/// `StopIteration` as "did not move" never looked at the failing line.
+#[tokio::test(flavor = "multi_thread")]
+async fn python_a_step_onto_the_last_step_returns_and_the_next_raises() {
+    let lang = Lang::Python;
+    let (_keep, root) = short_root("ct-dg-end-");
+    let Some(trace) = record(lang, &root) else {
+        return;
+    };
+    let source = std::fs::read_to_string(fixture(lang)).unwrap();
+    let before_line = line_of(&source, lang.size_statement());
+    let last_line = line_of(&source, lang.failing_statement());
+
+    let server = server_binary();
+    let (mut daemon, socket) = start_daemon(&server, &root, &replay_server()).await;
+    let mut mcp = start_mcp(&server, &root, &socket, &with_script_opt_in(&server, &[])).await;
+    let out = mcp
+        .call_tool(
+            "exec_script",
+            json!({"trace_path": trace, "script": LAST_STEP_SCRIPT}),
+        )
+        .await;
+    mcp.stop().await;
+    shutdown_daemon(&socket, &mut daemon).await;
+    let out = out.unwrap_or_else(|e| panic!("exec_script failed: {e}"));
+    eprintln!("exec_script output:\n{out}");
+
+    let last: u64 = out
+        .lines()
+        .find_map(|l| l.strip_prefix("last step: "))
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or_else(|| panic!("no last step in the script's output:\n{out}"));
+    let file = lang.file();
+    let before = format!("{} {file}:{before_line}", last - 1);
+    let at_last = format!("{last} {file}:{last_line}");
+    let mut expected = vec![format!("last step: {last}")];
+    for name in ["step_over", "step_in"] {
+        expected.push(format!("{name} from {before}"));
+        expected.push(format!("{name} onto the last step: returned at {at_last}"));
+        expected.push(format!("{name} from the last step: raised at {at_last}"));
+    }
+    let got: Vec<&str> = out
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    assert_eq!(
+        got, expected,
+        "a step onto the last step returns there; only the next one raises, without moving"
+    );
 }
 
 /// `--tools` hides the digest tools from an arm that must not have them.

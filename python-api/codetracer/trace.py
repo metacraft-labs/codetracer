@@ -247,8 +247,10 @@ class Trace:
             The new :class:`Location` after navigation.
 
         Raises:
-            StopIteration: If the navigation reached the end (or start)
-                of the trace.
+            StopIteration: If the daemon answers ``endOfTrace``: the
+                navigation stopped at a boundary of the trace (see
+                :meth:`step_over`).  The position is updated first, so
+                :attr:`location` and :attr:`ticks` tell where it stopped.
             NavigationError: If the daemon reports an error.
         """
         args: dict = {
@@ -282,6 +284,12 @@ class Trace:
     def step_over(self) -> Location:
         """Step to the next line (over function calls).
 
+        A step onto the trace's last step returns it like any other step;
+        the next step from there raises ``StopIteration`` and leaves the
+        position unchanged.  An rr recording ends at the program's exit,
+        after its last line: the step that arrives there raises, with
+        :attr:`location` and :attr:`ticks` already at the exit.
+
         Returns:
             The new :class:`Location`.
 
@@ -292,6 +300,8 @@ class Trace:
 
     def step_in(self) -> Location:
         """Step into the next function call.
+
+        At the end of the trace it behaves as :meth:`step_over` does.
 
         Returns:
             The new :class:`Location`.
