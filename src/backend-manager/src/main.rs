@@ -4016,6 +4016,26 @@ mod mock_data_breakpoint_parity_tests {
             .is_ok()
         );
     }
+
+    /// The ids the mock gives accepted watchpoints count from 1 among the
+    /// ACCEPTED entries, as the real backend's do: the daemon pairs each
+    /// verdict with the watchpoint that asked for it by that id, so a
+    /// refused entry in between takes no id and shifts none.
+    #[test]
+    fn accepted_watchpoints_are_numbered_from_one_among_the_accepted() {
+        let (accepted, results) = mock_set_data_breakpoints_results(
+            &[
+                json!({ "dataId": "x" }),
+                json!({ "dataId": "a_name_the_mock_never_reports" }),
+                json!({ "dataId": "y" }),
+            ],
+            &mock_trace_vocabulary(),
+        );
+        assert_eq!(accepted, vec!["x".to_string(), "y".to_string()]);
+        assert_eq!(results[0]["id"], json!(1));
+        assert_eq!(results[1].get("id"), None, "a refused entry has no id");
+        assert_eq!(results[2]["id"], json!(2));
+    }
 }
 
 
@@ -4080,5 +4100,99 @@ mod idle_timeout_parsing_tests {
     #[test]
     fn an_overflowing_spec_is_rejected() {
         assert!(parse_idle_timeout("99999999999999999999h").is_err());
+    }
+
+    /// A number that fits in 64 bits but overflows once converted to
+    /// milliseconds is refused too: it must not become "the longest
+    /// timeout there is" (or wrap round to a short one).
+    #[test]
+    fn a_spec_that_overflows_in_milliseconds_is_rejected() {
+        let largest_hours = u64::MAX / 3_600_000;
+        assert_eq!(
+            parse_idle_timeout(&format!("{largest_hours}h")),
+            Ok(Some(Duration::from_millis(largest_hours * 3_600_000)))
+        );
+        let err = parse_idle_timeout(&format!("{}h", largest_hours + 1))
+            .expect_err("one hour more overflows");
+        assert!(err.contains("overflows"), "{err}");
+    }
+
+    /// An explicit `--idle-timeout` is used as given, whatever the
+    /// environment says; only without one do the environment variable and
+    /// then the 10-minute default apply.
+    #[test]
+    fn an_explicit_record_web_idle_timeout_wins() {
+        use super::resolve_record_web_idle_timeout;
+        assert_eq!(
+            resolve_record_web_idle_timeout(Some(&"90s".to_string())),
+            Ok(Some(Duration::from_secs(90)))
+        );
+        assert_eq!(
+            resolve_record_web_idle_timeout(Some(&"off".to_string())),
+            Ok(None)
+        );
+        assert!(resolve_record_web_idle_timeout(Some(&"soon".to_string())).is_err());
+    }
+}
+
+/// The daemon's PID file: a second daemon must not start over a live one,
+/// and a PID file left by one that died must not stop the next.
+#[cfg(all(test, unix))]
+mod pid_file_tests {
+    use super::write_pid_file;
+
+    /// Larger than any PID Linux hands out (`PID_MAX_LIMIT` is 2^22) and
+    /// than macOS's 99 999, so no process has it.
+    const NO_SUCH_PID: u32 = (1 << 22) + 1;
+
+    #[tokio::test]
+    async fn a_pid_file_naming_a_live_process_is_left_alone_and_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_path = dir.path().join("daemon.pid");
+        let own = std::process::id();
+        std::fs::write(&pid_path, format!("{own}\n")).unwrap();
+
+        let err = write_pid_file(&pid_path)
+            .await
+            .expect_err("a live daemon's PID file is refused");
+        let running = err
+            .downcast_ref::<crate::errors::DaemonAlreadyRunning>()
+            .unwrap_or_else(|| panic!("expected DaemonAlreadyRunning, got: {err}"));
+        assert_eq!(running.0, own);
+        assert_eq!(
+            std::fs::read_to_string(&pid_path).unwrap(),
+            format!("{own}\n"),
+            "the live daemon's PID file is not touched"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stale_pid_file_is_replaced_with_this_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_path = dir.path().join("daemon.pid");
+        std::fs::write(&pid_path, NO_SUCH_PID.to_string()).unwrap();
+
+        write_pid_file(&pid_path)
+            .await
+            .expect("a dead daemon's PID file is replaced");
+        assert_eq!(
+            std::fs::read_to_string(&pid_path).unwrap(),
+            std::process::id().to_string()
+        );
+    }
+
+    /// The PID file's directory is made when it does not exist yet.
+    #[tokio::test]
+    async fn a_pid_file_is_written_where_no_directory_exists_yet() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_path = dir.path().join("not-yet").join("daemon.pid");
+
+        write_pid_file(&pid_path)
+            .await
+            .expect("the directory is made");
+        assert_eq!(
+            std::fs::read_to_string(&pid_path).unwrap(),
+            std::process::id().to_string()
+        );
     }
 }
