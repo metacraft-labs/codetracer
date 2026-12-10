@@ -15,6 +15,15 @@
   there Expand Selection answers by its fallback chain (word, quotes,
   brackets, indent block, line, document) and the tree-only operations
   refuse `rrStaleParse`. Only the eleven tree-sitter grammars produce trees.
+- 2026-12-10: `reindent-selection` (Vim's and Kakoune's `=`) is gated on the
+  bare `parse == pfFresh` flag, and past the gate its body is a placeholder:
+  every selected line gets exactly ONE indent unit, whatever its depth. It
+  was unreachable while no parse was ever fresh; now that the terminal
+  installs one, `==` there rewrites indentation instead of refusing. The
+  vocabulary sweep asserts that every operation acts, this one included
+  (`vocabulary_generator`'s `reindent-selection` row expects the text to
+  change), so making it refuse until it can ask the language — as its own
+  doc comment says it should — means restating that sweep.
 - 2026-12-10: A new module in `viewmodel/editor/` must be named in the
   `ScannedModules` lists of the async, history, decoration and wrap laws
   suites (the wrap suite also reads it through `OtherModules`); each goes
