@@ -27,6 +27,14 @@
 ##     `keyProtocol == legacy` and its absence under Kitty, Emacs's mark and
 ##     kill ring, and one keystroke sequence giving four documents under the
 ##     four bases.
+##   * **The Emacs base's shift-selection and editing keys** — every motion
+##     GNU Emacs shift-selects with (PageUp / PageDown, C-Home / C-End and
+##     C-Left / C-Right, not only the arrows and Home / End) extends the
+##     selection with Shift held; GNU's editing keys over operations the
+##     vocabulary already has (`C-x C-t`, `M-^`, `M-m`, `C-x C-;`,
+##     `C-S-<backspace>`); `M-u` / `M-l` as macro rows, each equal to its
+##     steps; and a macro row and its macro that do not hold together
+##     refuse the base at load.
 ##
 ## ## No mocks
 ## The shipped tables (`cua_keymap`, `emacs_keymap`, `vim_keymap`,
@@ -40,7 +48,14 @@ import ../../../../common/assertion_tally
 import ../../editing_core
 import ../../keymap/[overlay_rows, pointer_rows]
 
-const ExpectedAssertions = 1257
+const ExpectedAssertions = 1350
+  ## +93 on 2026-12-10, measured: the Emacs base's fourteen new rows —
+  ## +14, one `when` assertion per shipped row; +75, the suite of the Emacs
+  ## base's shift-selection and editing keys; +12, the macro-row load checks;
+  ## −8, the coverage suite's two facts per FILED declaration, four fewer filed entries
+  ## (`swap-line-up`, `join-lines`, `delete-line` and `replay-macro` are now
+  ## bound, and `line-start-smart`'s one entry is now its unbound `select-`
+  ## form).
   ## +2 on 2026-12-07, measured: the arrange mode's entry rows, CUA's
   ## `Ctrl+K A` and Emacs's `Ctrl+X W A` — one `when` assertion per shipped row;
   ## +17: Layout-Gestures §5.4's eight CUA and nine Emacs rows.
@@ -101,6 +116,13 @@ proc rowsOf(base: BaseKeymap): seq[BaseRow] =
   case base
   of bkCua: CuaRows
   of bkEmacs: EmacsRows
+  else: @[]
+
+proc macrosOf(base: BaseKeymap): seq[BaseMacro] =
+  ## The bodies of a data base's macro rows, which its loader is handed with
+  ## the rows (`base_keymaps.buildBase`).
+  case base
+  of bkEmacs: EmacsMacros
   else: @[]
 
 # ===========================================================================
@@ -169,12 +191,14 @@ suite "PLAT-68 KL-2: the data bases cover the vocabulary, filed or bound":
           if d.name == f.decl: exists = true
         ck exists
 
-proc baseConflicts(base: BaseKeymap; rows: seq[BaseRow]): seq[string] =
+proc baseConflicts(base: BaseKeymap; rows: seq[BaseRow];
+                   macros = macrosOf(base)): seq[string] =
   ## The conflicts the LOADER reports for `rows` — `definitionOf` refuses a
   ## base that has any (§5.6), so this asks it rather than re-deriving the
-  ## check, and splits its one message back into the findings.
+  ## check, and splits its one message back into the findings. The base's
+  ## macros go with its rows, as `base_keymaps` hands them over.
   try:
-    discard definitionOf(base, rows)
+    discard definitionOf(base, rows, macros)
     @[]
   except BaseRowError as e:
     e.msg[($base & ": ").len .. ^1].split("; ")
@@ -235,6 +259,64 @@ suite "PLAT-68: base conflicts are found exactly, and the shipped bases have non
     except BaseRowError as e:
       named = e.msg
     ck named.contains("'debugger.stepover' is not an operation")
+
+  test "a macro row and the macro it replays load together, or the base does not load":
+    # A key that is two operations in a row binds `replay-macro` of a macro
+    # the base installs (the Emacs base's `M-u` / `M-l`). The loader judges
+    # the rows and the macros together, so a key that would replay nothing,
+    # or a step `replay-macro` cannot run, refuses the base by name.
+    const
+      Writable = "editorTextFocus && !editorReadOnly"
+      Planted = "base:emacs-planted"
+    proc replay(id: string): BaseRow =
+      BaseRow(chords: "Alt+Z", operation: "editor.replay-macro(" & id & ")",
+              whenText: Writable)
+    proc refusedWith(rows: seq[BaseRow]; macros: seq[BaseMacro];
+                     expected: seq[string]) =
+      let found = baseConflicts(bkEmacs, rows, macros)
+      for f in found: checkpoint(f)
+      ck found == expected
+    let shipped = macrosOf(bkEmacs)
+    ck shipped.len > 0
+    # One more row and the macro it replays hold together: the base loads.
+    refusedWith(EmacsRows & replay(Planted),
+                shipped & BaseMacro(id: Planted, steps: @["upper-case"]), @[])
+    # The row replays a macro the base does not define.
+    refusedWith(EmacsRows & replay(Planted), shipped,
+                @["the macro row Alt+Z replays '" & Planted &
+                  "', which the base does not define"])
+    # The row names no macro at all.
+    refusedWith(EmacsRows & BaseRow(chords: "Alt+Z",
+                                    operation: "editor.replay-macro",
+                                    whenText: Writable), shipped,
+                @["the macro row Alt+Z names no macro: " &
+                  "'editor.replay-macro(<id>)'"])
+    # A macro no row replays.
+    refusedWith(EmacsRows, shipped & BaseMacro(id: Planted, steps: @["upper-case"]),
+                @["macro '" & Planted & "' is replayed by no row"])
+    # A macro outside the base's namespace — another base's, or a bare prefix.
+    for id in ["base:vim-planted", "base:emacs-"]:
+      refusedWith(EmacsRows & replay(id),
+                  shipped & BaseMacro(id: id, steps: @["upper-case"]),
+                  @["macro '" & id &
+                    "' is outside the base's namespace 'base:emacs-<name>'"])
+    # A macro defined twice.
+    refusedWith(EmacsRows, shipped & shipped[0],
+                @["macro '" & shipped[0].id & "' is defined twice"])
+    # A macro with no steps, a step that is no operation, and a step that
+    # takes an argument: `replay-macro` runs each step with empty `OpArgs`.
+    refusedWith(EmacsRows & replay(Planted),
+                shipped & BaseMacro(id: Planted, steps: @[]),
+                @["macro '" & Planted & "' has no steps"])
+    refusedWith(EmacsRows & replay(Planted),
+                shipped & BaseMacro(id: Planted, steps: @["upcase-word"]),
+                @["macro '" & Planted & "': 'upcase-word' is not an operation"])
+    for step in ["insert-text", "replay-macro"]:
+      refusedWith(EmacsRows & replay(Planted),
+                  shipped & BaseMacro(id: Planted,
+                                      steps: @["select-inner-word", step]),
+                  @["macro '" & Planted & "': '" & step &
+                    "' takes an argument, which a macro step cannot carry"])
 
 suite "PLAT-68: a binding's `when` — the grammar, the closed keys, exactness":
   proc holds(text: string; c: ContextKeys): bool =
@@ -436,6 +518,223 @@ suite "PLAT-68: editing through the Emacs base — the mark and the kill ring":
   test "C-x C-s names the host's `save`":
     var d = docUnder(bkEmacs, "x\n")
     ck "save" in d.press(["Ctrl+x", "Ctrl+s"])
+
+# ===========================================================================
+# The Emacs base: shift-selection on every `^` motion, and GNU's editing keys
+# ===========================================================================
+
+const
+  UpcaseWordMacro = "base:emacs-upcase-word"
+    ## The macro the Emacs base's `M-u` row replays, spelled here apart from
+    ## the base's own constant, so a renamed or missing macro is a failed
+    ## case.
+  DowncaseWordMacro = "base:emacs-downcase-word"
+    ## …and `M-l`'s.
+
+proc pressSpec(d: var EditingDocument; spec: string): seq[string] =
+  ## `spec`, a chord sequence as the base's rows write it (`Ctrl+X Ctrl+T`,
+  ## `Alt+^`), pressed as the canonical key names a front end's decoder
+  ## produces (`key_names.normalizeChordSequence`).
+  d.press(normalizeChordSequence(spec).splitWhitespace())
+
+proc resolvedUnder(d: EditingDocument; spec: string): EditingResolution =
+  ## What `spec` resolves to in `d`'s own scope through its base, before
+  ## anything runs: the resolver's answer, the pending prefix carried from key
+  ## to key as a front end carries it.
+  var st = d.state
+  var now = 1_000'i64
+  for k in normalizeChordSequence(spec).splitWhitespace():
+    result = resolveKey(st, keymapOf(d.model).keymap, editScopeOf(d), k, now)
+    if result.kind != erPending: return
+    st.pending = result.pending
+    now += 1
+
+proc selected(d: EditingDocument): string =
+  ## The primary range's text.
+  let r = d.state.selection.mainRange
+  d.text[r.rangeFrom ..< r.rangeTo]
+
+suite "The Emacs base: shift-selection on every ^ motion, and GNU's editing keys":
+  # GNU Emacs's `shift-select-mode`, on by default, applies to every command
+  # whose `interactive` spec begins with `^` (the GNU Emacs Manual, "Shift
+  # Selection"): `scroll-up-command` / `scroll-down-command` on PageDown /
+  # PageUp, `beginning-of-buffer` / `end-of-buffer` on C-Home / C-End and the
+  # word motions on C-Left / C-Right, not only the arrows and Home / End. And
+  # GNU binds editing keys whose operations the vocabulary already has.
+
+  test "each new chord resolves to its operation, the mark inactive":
+    const Rows = [
+      ("Shift+PageDown", "extend-page-down"),
+      ("Shift+PageUp", "extend-page-up"),
+      ("Ctrl+Shift+Home", "extend-doc-start"),
+      ("Ctrl+Shift+End", "extend-doc-end"),
+      ("Ctrl+Shift+Left", "extend-group-backward"),
+      ("Ctrl+Shift+Right", "extend-group-forward"),
+      ("Ctrl+X Ctrl+T", "swap-line-up"),
+      ("Alt+^", "join-lines"),
+      ("Alt+M", "move-line-start-smart"),
+      ("Ctrl+X Ctrl+;", "toggle-comment"),
+      ("Ctrl+Shift+Backspace", "delete-line")]
+    let d = docUnder(bkEmacs, "one\ntwo\n")
+    ck d.state.mode == emInsert
+    for (chords, op) in Rows:
+      let r = d.resolvedUnder(chords)
+      checkpoint(chords & " -> " & $r.kind & " " & r.operation)
+      ck r.kind == erOperation and r.operation == op
+
+  test "…and with the mark active: M-m extends, as every motion does, and the shift rows hold":
+    var d = docUnder(bkEmacs, "one\ntwo\n")
+    discard d.press(["Ctrl+Space"])
+    ck d.state.mode == emVisual
+    for (chords, op) in [("Alt+M", "extend-line-start-smart"),
+                         ("Shift+PageDown", "extend-page-down"),
+                         ("Ctrl+Shift+End", "extend-doc-end"),
+                         ("Ctrl+Shift+Right", "extend-group-forward")]:
+      let r = d.resolvedUnder(chords)
+      checkpoint(chords & " -> " & $r.kind & " " & r.operation)
+      ck r.kind == erOperation and r.operation == op
+
+  test "M-u and M-l are macro rows: `replay-macro` of a macro the base installs":
+    let d = docUnder(bkEmacs, "one\n")
+    for (chords, id) in [("Alt+U", UpcaseWordMacro), ("Alt+L", DowncaseWordMacro)]:
+      let r = d.resolvedUnder(chords)
+      checkpoint(chords & " -> " & $r.kind & " " & r.operation & "(" & r.args.id & ")")
+      ck r.kind == erOperation and r.operation == "replay-macro" and r.args.id == id
+      # The body is in the document, installed when it opened under Emacs.
+      ck d.state.macros.getOrDefault(id).len > 0
+
+  test "Shift+PageDown / Shift+PageUp extend by a page; an unshifted PageDown drops the selection":
+    var text = ""
+    for i in 1 .. 60: text.add "line " & $i & "\n"
+    var d = docUnder(bkEmacs, text)
+    ck "extend-page-down" in d.pressSpec("Shift+PageDown")
+    ck d.hasSelection
+    ck d.state.selection.mainRange.anchor == 0
+    let paged = d.caretLine
+    ck paged > 1
+    ck "extend-page-up" in d.pressSpec("Shift+PageUp")
+    ck d.caretLine < paged
+    ck d.state.selection.mainRange.anchor == 0
+    discard d.pressSpec("Shift+PageDown")
+    ck "move-page-down" in d.pressSpec("PageDown")
+    ck not d.hasSelection
+
+  test "Ctrl+Shift+End / Ctrl+Shift+Home extend to the end and the start of the buffer":
+    var d = docUnder(bkEmacs, "one\ntwo\nthree\n")
+    discard d.press(["Ctrl+n"])
+    ck "extend-doc-end" in d.pressSpec("Ctrl+Shift+End")
+    ck d.selected == "two\nthree\n"
+    ck "extend-doc-start" in d.pressSpec("Ctrl+Shift+Home")
+    ck d.selected == "one\n"
+    ck d.state.selection.mainRange.head == 0
+
+  test "Ctrl+Shift+Right / Ctrl+Shift+Left extend by a word, landing where M-f / M-b do":
+    const Text = "alpha beta gamma\n"
+    var shifted = docUnder(bkEmacs, Text)
+    ck "extend-group-forward" in shifted.pressSpec("Ctrl+Shift+Right")
+    ck shifted.selected == "alpha"
+    discard shifted.pressSpec("Ctrl+Shift+Right")
+    var marked = docUnder(bkEmacs, Text)
+    discard marked.press(["Ctrl+Space", "Alt+f", "Alt+f"])
+    ck shifted.state.selection.mainRange.anchor == marked.state.selection.mainRange.anchor
+    ck shifted.state.selection.mainRange.head == marked.state.selection.mainRange.head
+    ck "extend-group-backward" in shifted.pressSpec("Ctrl+Shift+Left")
+    discard marked.press(["Alt+b"])
+    ck shifted.state.selection.mainRange.head == marked.state.selection.mainRange.head
+
+  test "C-x C-t moves the caret's line above the one before it":
+    var d = docUnder(bkEmacs, "one\ntwo\nthree\n")
+    discard d.press(["Ctrl+n"])
+    ck "swap-line-up" in d.pressSpec("Ctrl+X Ctrl+T")
+    ck d.text == "two\none\nthree\n"
+
+  test "M-^ joins two lines with one space, the indentation dropped":
+    var d = docUnder(bkEmacs, "one\n    two\n")
+    ck "join-lines" in d.pressSpec("Alt+^")
+    ck d.text == "one two\n"
+
+  test "M-m goes back to the indentation; with the mark active it extends there":
+    var d = docUnder(bkEmacs, "    indented\n")
+    discard d.press(["Ctrl+e"])
+    ck "move-line-start-smart" in d.pressSpec("Alt+M")
+    ck d.caretColumn == 4
+    ck not d.hasSelection
+    var m = docUnder(bkEmacs, "    indented\n")
+    discard m.press(["Ctrl+e", "Ctrl+Space"])
+    ck "extend-line-start-smart" in m.pressSpec("Alt+M")
+    ck m.state.mode == emVisual
+    ck m.selected == "indented"
+
+  test "C-x C-; comments the caret's line, and again uncomments it":
+    var d = docUnder(bkEmacs, "x = 1\n")
+    ck "toggle-comment" in d.pressSpec("Ctrl+X Ctrl+;")
+    ck d.text == "# x = 1\n"
+    discard d.pressSpec("Ctrl+X Ctrl+;")
+    ck d.text == "x = 1\n"
+
+  test "C-S-<backspace> deletes the whole line, wherever the caret is in it":
+    var d = docUnder(bkEmacs, "one\ntwo\n")
+    discard d.press(["Ctrl+f"])
+    ck "delete-line" in d.pressSpec("Ctrl+Shift+Backspace")
+    ck d.text == "two\n"
+
+  test "M-u / M-l change the case of the word at the caret, and the caret ends after it":
+    var d = docUnder(bkEmacs, "hello world\n")
+    discard d.pressSpec("Alt+U")
+    ck d.text == "HELLO world\n"
+    ck not d.hasSelection
+    ck d.caretColumn == 5
+    # Nothing is left selected for the next key to replace: typing goes on
+    # after the word, as after GNU's `upcase-word`.
+    discard d.press(["x"])
+    ck d.text == "HELLOx world\n"
+    var l = docUnder(bkEmacs, "HELLO WORLD\n")
+    discard l.pressSpec("Alt+L")
+    ck l.text == "hello WORLD\n"
+    ck l.caretColumn == 5
+    # One key, one undo step.
+    discard l.pressSpec("Ctrl+/")
+    ck l.text == "HELLO WORLD\n"
+
+  test "a macro row is its steps, at every caret position":
+    # The key and its steps run by name must leave the same text and the same
+    # selection wherever the caret starts — inside a word, on its first or
+    # last letter, between words, on punctuation, at the end of the line.
+    const Text = "Foo bAR_baz  QuX.x\n"
+    let opened = docUnder(bkEmacs, Text)
+    for (chords, id) in [("Alt+U", UpcaseWordMacro), ("Alt+L", DowncaseWordMacro)]:
+      let steps = opened.state.macros.getOrDefault(id)
+      ck steps.len > 0
+      var differing: seq[int] = @[]
+      for k in 0 ..< Text.len:
+        var row = docUnder(bkEmacs, Text)
+        var byName = docUnder(bkEmacs, Text)
+        for _ in 0 ..< k:
+          discard row.press(["Right"])
+          discard byName.press(["Right"])
+        discard row.pressSpec(chords)
+        for step in steps:
+          discard byName.applyNamed(step, OpArgs(), 1_000)
+        if row.text != byName.text or
+           row.state.selection.mainRange.anchor != byName.state.selection.mainRange.anchor or
+           row.state.selection.mainRange.head != byName.state.selection.mainRange.head:
+          differing.add k
+      checkpoint(chords & " differs from its steps at carets " & $differing)
+      ck differing.len == 0
+
+  test "the writable rows leave a read-only editor's text alone; the shift rows still select":
+    for spec in ["Ctrl+X Ctrl+T", "Alt+^", "Ctrl+X Ctrl+;", "Ctrl+Shift+Backspace",
+                 "Alt+U", "Alt+L"]:
+      var d = docUnder(bkEmacs, "one\ntwo\n")
+      discard d.press(["Ctrl+n"])
+      d.setReadOnly(true)
+      discard d.pressSpec(spec)
+      checkpoint(spec)
+      ck d.text == "one\ntwo\n"
+    var r = docUnder(bkEmacs, "one\ntwo\n")
+    r.setReadOnly(true)
+    ck "extend-doc-end" in r.pressSpec("Ctrl+Shift+End")
+    ck r.selected == "one\ntwo\n"
 
 suite "PLAT-68: one keystroke sequence, four bases, four documents":
   test "the same keys give a different document under each base":

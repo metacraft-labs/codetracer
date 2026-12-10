@@ -37,7 +37,7 @@ proc buildBase(model: BaseKeymap): KeymapDefinition =
   ## rather than resolving to the default and looking like it works.
   case model
   of bkCua: definitionOf(bkCua, CuaRows & OverlayRows & PointerRows)
-  of bkEmacs: definitionOf(bkEmacs, EmacsRows & OverlayRows & PointerRows)
+  of bkEmacs: definitionOf(bkEmacs, EmacsRows & OverlayRows & PointerRows, EmacsMacros)
   of bkVim: withNavigation(vimKeymap())
   of bkKakoune: withNavigation(kakouneKeymap())
 

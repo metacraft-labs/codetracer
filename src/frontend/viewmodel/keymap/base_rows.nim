@@ -20,6 +20,19 @@
 ## spelling the normaliser cannot read is a build-time failure rather than a
 ## row that silently binds nothing (`definitionOf` raises, and every suite that
 ## loads a base fails by name).
+##
+## ## A KEY THAT IS TWO OPERATIONS IS A MACRO ROW
+##
+## A row binds one operation with literal arguments and nothing else, so a key
+## that runs several vocabulary operations in a row binds
+## `editor.replay-macro(<id>)` (`MacroRowOperation`), and the steps are a
+## `BaseMacro` the base hands `definitionOf` beside its rows. The definition
+## carries them (`KeymapDefinition.macros`) and `editing_core` installs them in
+## a document opened under the base, so the row replays them as a recorded
+## macro is replayed. `definitionOf` refuses rows and macros that do not hold
+## together (`macroProblems`): a row naming no macro or one the base does not
+## define, a macro no row replays, one outside the base's namespace or defined
+## twice, and a step that names nothing or takes an argument.
 
 import std/[algorithm, sets, strutils, tables]
 
@@ -30,11 +43,17 @@ import ./scope_path
 import ./when_expr
 
 export operation_catalogue, scope_path
+export BaseMacro
 
 const
   EditorOperationPrefix* = "editor."
     ## The editor table's namespace (Input-Routing §3.1). Its operations are
     ## the editing vocabulary's (Editing-Operations §2.2), spelled without it.
+  MacroRowOperation = EditorOperationPrefix & "replay-macro"
+    ## A macro row's operation: `editor.replay-macro(<id>)`, `<id>` naming one
+    ## of the base's own macros. The only vocabulary operation a base row may
+    ## give a literal argument; a user's row may not (`operationProblem`),
+    ## because no user file defines a macro for it to name.
   OutputPanesWhen* = "paneKind == terminalOutput || paneKind == buildOutput"
     ## PLAT-70 (Horizontal-Overflow.md §4.4): the text panes with no caret —
     ## the scope of every base's `view.*` rows.
@@ -73,7 +92,8 @@ proc vocabularyName*(operation: string): string =
 proc operationProblem*(operation: string): string =
   ## Why `operation` (with its argument, `name(arg)`) names nothing a
   ## binding can run, or "" — the one check the base data and the user's
-  ## file both go through.
+  ## file both go through. A base's macro row (`MacroRowOperation`) is the
+  ## one exception, checked against the base's macros by `definitionOf`.
   let (name, arg) = splitOperation(operation)
   if isCatalogued(name):
     return argumentProblem(name, arg)
@@ -83,18 +103,36 @@ proc operationProblem*(operation: string): string =
     return "'" & name & "' is not an operation"
   ""
 
+func isMacroRow(row: BaseRow): bool =
+  ## Whether `row` binds `editor.replay-macro`, with or without its id.
+  splitOperation(row.operation).name == MacroRowOperation
+
+func macroIdOf(row: BaseRow): string =
+  ## The macro a macro row replays (`editor.replay-macro(<id>)` → `<id>`), or
+  ## "" for any other row.
+  if row.isMacroRow: splitOperation(row.operation).arg else: ""
+
 proc bindingOf*(base: BaseKeymap; row: BaseRow): EditingBinding =
   ## One data row → one resolver binding. RAISES on a chord the normaliser
   ## cannot read, an operation that names nothing, and a `when` the grammar
-  ## refuses — a base whose data is wrong does not load.
+  ## refuses — a base whose data is wrong does not load. A macro row's id goes
+  ## where `replay-macro` reads it (`OpArgs.id`); whether the base defines that
+  ## macro is `definitionOf`'s check, which has the base's macros.
   let chords = normalizeChordSequence(row.chords)
   if chords.len == 0:
     raise newException(BaseRowError, $base & ": unreadable chord '" &
                        row.chords & "'")
-  let problem = operationProblem(row.operation)
+  let macroId = row.macroIdOf
+  if row.isMacroRow and macroId.len == 0:
+    raise newException(BaseRowError, $base & ": the macro row " & row.chords &
+                       " names no macro: '" & MacroRowOperation & "(<id>)'")
+  let problem = if macroId.len > 0: "" else: operationProblem(row.operation)
   if problem.len > 0:
     raise newException(BaseRowError, $base & ": " & problem)
-  let (name, arg) = splitOperation(row.operation)
+  let (name, splitArg) = splitOperation(row.operation)
+  # A macro row's id is an argument of the vocabulary operation, not of a
+  # catalogued one (`argument`'s meaning).
+  let arg = if macroId.len > 0: "" else: splitArg
   let parsed = parseWhen(row.whenText)
   if not parsed.ok:
     raise newException(BaseRowError, $base & ": when '" & row.whenText &
@@ -108,7 +146,7 @@ proc bindingOf*(base: BaseKeymap; row: BaseRow): EditingBinding =
                         platforms: row.platforms),
     table: table,
     chords: chords.splitWhitespace(), operation: vocabularyName(name),
-    args: OpArgs(), argument: arg, spelling: row.chords)
+    args: OpArgs(id: macroId), argument: arg, spelling: row.chords)
 
 proc filedFor(base: BaseKeymap; bound: seq[string]): seq[FiledDeclaration] =
   ## KL-2 for a data base: every declaration the base binds no form of is
@@ -195,10 +233,55 @@ proc conflictsOf(bindings: openArray[EditingBinding]): seq[string] =
         result.add "prefix " & a.chords.join(" ") & " (" & a.operation &
                    ") of " & b.chords.join(" ") & " (" & b.operation & ")"
 
-proc definitionOf*(base: BaseKeymap; rows: openArray[BaseRow]): KeymapDefinition =
-  ## A data base, as the resolver and the coverage law read it. RAISES on a
-  ## conflict between two rows (`conflictsOf`): a base that does not hold
-  ## together does not load, and every suite that loads it fails by name.
+proc macroProblems(base: BaseKeymap; rows: openArray[BaseRow];
+                   macros: openArray[BaseMacro]): seq[string] =
+  ## Why a base's macro rows and its macros do not hold together, one finding
+  ## each: a macro outside the base's namespace (`base:<base>-<name>`, which
+  ## no register letter and no `.vimrc` import can mint) or defined twice; a
+  ## macro with no steps, or a step that is no operation or that takes an
+  ## argument (a macro is a list of NAMES: `replay-macro` runs each step with
+  ## empty `OpArgs`, so the argument would be lost); a row replaying a macro
+  ## the base does not define; and a macro no row replays.
+  result = @[]
+  let namespace = "base:" & $base & "-"
+  let vocab = vocabulary()
+  let ops = operations()
+  var defined = initHashSet[string]()
+  for m in macros:
+    if not m.id.startsWith(namespace) or m.id.len == namespace.len:
+      result.add "macro '" & m.id & "' is outside the base's namespace '" &
+                 namespace & "<name>'"
+    if m.id in defined:
+      result.add "macro '" & m.id & "' is defined twice"
+    defined.incl m.id
+    if m.steps.len == 0:
+      result.add "macro '" & m.id & "' has no steps"
+    for step in m.steps:
+      let i = operationNamed(step)
+      if i < 0:
+        result.add "macro '" & m.id & "': '" & step & "' is not an operation"
+      elif vocab[ops[i].decl].arg != akNone:
+        result.add "macro '" & m.id & "': '" & step &
+                   "' takes an argument, which a macro step cannot carry"
+  var replayed = initHashSet[string]()
+  for row in rows:
+    let id = row.macroIdOf
+    if id.len == 0: continue
+    replayed.incl id
+    if id notin defined:
+      result.add "the macro row " & row.chords & " replays '" & id &
+                 "', which the base does not define"
+  for m in macros:
+    if m.id notin replayed:
+      result.add "macro '" & m.id & "' is replayed by no row"
+
+proc definitionOf*(base: BaseKeymap; rows: openArray[BaseRow];
+                   macros: openArray[BaseMacro] = []): KeymapDefinition =
+  ## A data base, as the resolver and the coverage law read it, with the
+  ## bodies of its macro rows. RAISES on a conflict between two rows
+  ## (`conflictsOf`) and on macro rows and macros that do not hold together
+  ## (`macroProblems`): a base that does not hold together does not load, and
+  ## every suite that loads it fails by name.
   var bindings: seq[EditingBinding] = @[]
   var bound: seq[string] = @[]
   for name in LayerReachedOperations: bound.add name
@@ -207,9 +290,9 @@ proc definitionOf*(base: BaseKeymap; rows: openArray[BaseRow]): KeymapDefinition
     bindings.add b
     if tableOf(b) == EditorTable and b.operation notin bound:
       bound.add b.operation
-  let problems = conflictsOf(bindings)
+  let problems = conflictsOf(bindings) & macroProblems(base, rows, macros)
   if problems.len > 0:
     raise newException(BaseRowError, $base & ": " & problems.join("; "))
   bound.sort()
   KeymapDefinition(model: base, keymap: newEditingKeymap(bindings),
-                   filed: filedFor(base, bound))
+                   filed: filedFor(base, bound), macros: @macros)
