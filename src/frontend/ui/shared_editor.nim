@@ -1869,14 +1869,21 @@ proc afterDocumentChange*(ed: SharedEditor; before: DocumentVersion;
   let known = ed.doc.timeline.knows(before)
   let cs = if known: ed.doc.timeline.delta(before)
            else: identityChangeSet(beforeText.len)
-  let oldIx = if ed.index.built and ed.index.version == before and
-                 ed.index.textLen == beforeText.len: ed.index
-              else: buildLineIndex(beforeText, before)
+  # The editor's own index is the one before the change (or is made so); it
+  # is read here and then moved in place, never bound to a second name: on
+  # the JS backend that binding copies every line start.
+  if not (ed.index.built and ed.index.version == before and
+          ed.index.textLen == beforeText.len):
+    installIndex(ed, buildLineIndex(beforeText, before))
+  template oldIx: LineIndex = ed.index
+  let oldLineCount = oldIx.lineCount
   var firstLine0 = high(int)
+  var lastLine0 = 0
   var changes = jsArray()
   for r in cs.changedRangeSeq(individual = true):
     let l0 = oldIx.lineOfOffset(r.fromA)
     firstLine0 = min(firstLine0, l0)
+    lastLine0 = max(lastLine0, oldIx.lineOfOffset(r.toA))
     let ch = jsNew()
     let p1 = oldIx.positionOfOffset(beforeText, r.fromA)
     let p2 = oldIx.positionOfOffset(beforeText, r.toA)
@@ -1892,17 +1899,14 @@ proc afterDocumentChange*(ed: SharedEditor; before: DocumentVersion;
                                    min(r.toB, ed.doc.state.doc.len)]
     ch["text"] = cstring(newText)
     changes.jsPush(ch)
-  # The line index moves by the change rather than being rebuilt.
-  # Installed, not assigned: assigning a line index copies its line starts,
-  # one entry per line of the document.
-  if known: installIndex(ed, updatedLineIndex(oldIx, cs, ed.doc.state.doc, now))
+  # The line index moves by the change in place (`updateLineIndex`: the
+  # starts the edit touched, the later ones shifted lazily), rather than
+  # being rebuilt or copied.
+  if known: ed.index.updateLineIndex(cs, ed.doc.state.doc, now)
   else: installIndex(ed, buildLineIndex(ed.doc.state.doc, now))
   if firstLine0 != high(int):
-    var lastLine0 = firstLine0
-    for r in cs.changedRangeSeq(individual = true):
-      lastLine0 = max(lastLine0, oldIx.lineOfOffset(r.toA))
-    ed.retokenizeChange(firstLine0, lastLine0,
-                        ed.index.lineCount - oldIx.lineCount)
+    ed.retokenizeChange(firstLine0, max(firstLine0, lastLine0),
+                        ed.index.lineCount - oldLineCount)
   ed.decos.followDocument(ed.doc)
   let ev = jsNew()
   ev["changes"] = changes

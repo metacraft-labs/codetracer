@@ -60,9 +60,34 @@ suite "the line index follows an edit":
       let cs = d.timeline.delta(before)
       ix = updatedLineIndex(ix, cs, d.state.doc, d.timeline.version)
       let rebuilt = buildLineIndex(d.state.doc, d.timeline.version)
-      check ix.starts == rebuilt.starts
+      check ix.allStarts == rebuilt.starts
       check ix.textLen == rebuilt.textLen
     check d.state.doc != Source
+
+  test "a keystroke in a large file writes the starts it changed, not every later line":
+    # 200,000 lines; keys typed in the middle and at the top, a newline among
+    # them. The index is moved in place and stays equal to a rebuilt one; a
+    # character typed writes no line start at all, and the first key after a
+    # jump writes only the starts between the two places.
+    var lines: seq[string]
+    for i in 0 ..< 200_000: lines.add "    value_" & $i & " = compute(" & $i & ")"
+    var d = docOf(lines.join("\n"))
+    var ix = buildLineIndex(d.state.doc, d.timeline.version)
+    var t = 1000'i64
+    var perKey: seq[int]
+    for (line, key) in [(100_000, "x"), (100_000, "y"), (100_000, "z"),
+                        (100_000, "Enter"), (100_001, "q"), (100_001, "BackSpace"),
+                        (100_001, "r")]:
+      let before = d.timeline.version
+      d.moveCaretTo(line, 4)
+      discard d.applyKey(editScopeOf(d), key, t)
+      t += 1000
+      let w0 = lineIndexWrites
+      ix.updateLineIndex(d.timeline.delta(before), d.state.doc, d.timeline.version)
+      perKey.add lineIndexWrites - w0
+    check ix.allStarts == buildLineIndex(d.state.doc, d.timeline.version).starts
+    checkpoint "starts written per key: " & $perKey
+    for w in perKey: check w <= 2
 
 suite "Monaco's columns and the core's bytes":
   test "two-byte and four-byte characters convert both ways":

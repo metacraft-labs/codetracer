@@ -85,16 +85,16 @@ def lsp(case):
 # (id, [(subject, find, replace), ...], [(suite, filter), ...], the row)
 ARMS = [
     # --- the frame -------------------------------------------------------------
-    ("F1", [(FRAME, "    if ix.starts[mid] <= off: lo = mid",
-             "    if ix.starts[mid] < off: lo = mid")],
+    ("F1", [(FRAME, "    if ix.startAt(mid) <= off: lo = mid",
+             "    if ix.startAt(mid) < off: lo = mid")],
      [unit("line starts, ends and the line of an offset")],
      "huge files: the line of an offset is off by one at a line start"),
     ("F2", [(FRAME, "    result += (if n == 4: 2 else: 1)",
              "    result += 1")],
      [unit(U_COLUMNS)],
      "IME / text entry: a four-byte character counts as one UTF-16 unit"),
-    ("F3", [(FRAME, "    result.starts.add old.starts[i] + delta",
-             "    result.starts.add old.starts[i]")],
+    ("F3", [(FRAME, "  ix.shiftBy = by0",
+             "  ix.shiftBy = ix.shiftBy")],
      [unit(U_FOLLOW)],
      "huge files: the moved line index forgets the length change"),
     ("F4", [(FRAME, "      if line0 == la:",
