@@ -9,6 +9,8 @@
 ## - Whether the flow overlay is visible
 ## - Whether the breakpoint gutter is visible
 ## - Whether the current execution cursor is live or historical
+## - Each edited document's version (`documentVersions`), which plugins read
+##   through their mirror to stamp their decorations with it
 ##
 ## Derives:
 ## - `activeFileName`: the file name for the currently active tab,
@@ -30,6 +32,8 @@
 ##   vm.switchTab(2)
 ##   echo vm.cursorLine.val           # 1
 
+import std/tables
+
 import isonim/core/[signals, computation, owner]
 import isonim/viewmodel
 
@@ -46,6 +50,8 @@ type
     ##   scrollTop            — scroll offset in lines from the top
     ##   showFlowOverlay      — whether the flow overlay is displayed
     ##   showBreakpointGutter — whether the breakpoint gutter is visible
+    ##   documentVersions     — path → document version, for every document
+    ##                          an editing core has moved past its first
     ##
     ## Derived memos:
     ##   activeFileName       — file name from the store's debugger location
@@ -65,6 +71,15 @@ type
     scrollTop*: Signal[int]
     showFlowOverlay*: Signal[bool]
     showBreakpointGutter*: Signal[bool]
+    documentVersions*: Signal[Table[string, int]]
+      ## The `DocumentVersion` (its ordinal, `document_version.ordinal`) of
+      ## every document an editing core has applied an edit to, by path. A
+      ## document absent from it is at `InitialVersion` (0) — which every
+      ## source of a replay is. Mirrored to plugins (`editor.documentVersions`,
+      ## `synced_signals`): a plugin reads a document's version when it reads
+      ## the text it decorates, and its `decorations` name it, so the host can
+      ## move them through the edits made since or drop them. Written with
+      ## `noteDocumentVersion`.
 
     # -- Derived state --
     activeFileName*: Memo[string]
@@ -127,6 +142,22 @@ proc toggleBreakpointGutter*(vm: EditorVM) =
   ## Toggle visibility of the breakpoint gutter in the editor.
   vm.showBreakpointGutter.val = not vm.showBreakpointGutter.val
 
+proc noteDocumentVersion*(vm: EditorVM; path: string; version: int) =
+  ## Record that the document at `path` is now at `version` (the ordinal of
+  ## its `DocumentVersion`), for an editing core that has just applied an
+  ## edit (`documentVersions`). A negative version is not one, and an empty
+  ## path names no document: both are ignored rather than stored. Writing the
+  ## version a document already has (an absent one has `InitialVersion`)
+  ## changes nothing, so it wakes no reader.
+  if path.len == 0 or version < 0:
+    return
+  let versions = vm.documentVersions.val
+  if versions.getOrDefault(path, 0) == version:
+    return
+  var next = versions
+  next[path] = version
+  vm.documentVersions.val = next
+
 # ---------------------------------------------------------------------------
 # Factory
 # ---------------------------------------------------------------------------
@@ -145,6 +176,7 @@ proc createEditorVM*(store: ReplayDataStore): EditorVM =
     let scrollTop = createSignal(0)
     let showFlowOverlay = createSignal(false)
     let showBreakpointGutter = createSignal(true)
+    let documentVersions = createSignal(initTable[string, int]())
 
     # Derived: the file name from the store's current debugger location.
     let activeFileName = createMemo[string] proc(): string =
@@ -185,6 +217,7 @@ proc createEditorVM*(store: ReplayDataStore): EditorVM =
       scrollTop: scrollTop,
       showFlowOverlay: showFlowOverlay,
       showBreakpointGutter: showBreakpointGutter,
+      documentVersions: documentVersions,
       activeFileName: activeFileName,
       activeSourceGeneration: activeSourceGeneration,
       activeSourceDigest: activeSourceDigest,

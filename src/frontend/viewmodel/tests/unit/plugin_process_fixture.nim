@@ -57,7 +57,11 @@ const PackageSources = [PackageSrcDir / "acme_tools_plugins.nim",
                         SdkDir / "codetracer_plugin_sdk.nim",
                         RepoRoot / "src/frontend/viewmodel/plugin_host/protocol.nim",
                         RepoRoot / "src/frontend/viewmodel/plugin_host/plugin_io.nim",
-                        RepoRoot / "src/frontend/viewmodel/sync/mirror_session.nim"]
+                        RepoRoot / "src/frontend/viewmodel/sync/mirror_session.nim",
+                        # The decorations' version (`documentVersion`) and
+                        # the mirrored signal it is read from.
+                        RepoRoot / "src/frontend/viewmodel/editor/document_version.nim",
+                        RepoRoot / "src/frontend/viewmodel/viewmodels/editor_vm.nim"]
 
 proc sourceKey(args: seq[string]): string =
   ## A digest of every source the package is built from plus the arguments.

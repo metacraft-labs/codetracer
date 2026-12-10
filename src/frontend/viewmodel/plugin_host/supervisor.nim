@@ -94,10 +94,12 @@ import ../session_vm
 import ../store/replay_data_store
 import ../store/stop_timeline
 import ../sync/[action_relay, sync_publisher]
+import ../editor/document_version
 import ./protocol
 import ./process_link
 
 export protocol.PluginBinding, protocol.Epoch
+export document_version.DocumentVersion
 
 const ChordProbeIntervalMs* = 200
   ## `Supervisor.chordProbeMs`'s default.
@@ -184,6 +186,24 @@ type
     ## A push past the bucket's limit. `key` names the value a latest-value
     ## push replaces; it is "" for a push whose order matters.
 
+  DecorationSet* = object
+    ## One plugin's decorations for one document, as it last pushed them
+    ## (a `decorations` message, §11.4.4). Kept as pushed: the host judges them
+    ## against the document only when a front end draws them
+    ## (`host/plugin_panes`), because only the front end holds the text.
+    version*: DocumentVersion
+      ## The version of the text the plugin computed `items` from. Required on
+      ## the wire (`protocol.violation`): a set is reconciled through the
+      ## edits made since it (§11.4.5), never drawn as though the document
+      ## had not changed.
+    items*: JsonNode
+      ## `{line, glyph, text}` items, each with an optional `from`/`to`: the
+      ## byte range it is about, in the text at `version`.
+    serial*: int
+      ## Which push this is, unique in the supervisor: a front end that has
+      ## judged this set against a document version does not judge (or count)
+      ## it again until the plugin pushes a new one.
+
   PluginSlot* = ref object
     id*: string
     package*: string
@@ -229,7 +249,9 @@ type
     lastFault*: string
     views*: Table[string, ViewEntry]
     status*: OrderedTable[string, ViewNode]
-    decorations*: Table[string, JsonNode]
+    decorations*: Table[string, DecorationSet]
+      ## The last set pushed for each document, by the document's path as the
+      ## plugin named it.
     truncatedDecorations*: int
     enablement*: Table[string, tuple[enabled: bool, reason: string, epoch: Epoch]]
     context*: Table[string, JsonNode]
@@ -359,6 +381,8 @@ type
       ## it is about would be answered with the previous stop's epoch and
       ## dropped as stale.
     staleDropped*: int
+    decorationSerial: int
+      ## The last `DecorationSet.serial` handed out.
     faults*: seq[Fault]
     notifications*: seq[Notification]
     statusLine*: string
@@ -1546,6 +1570,9 @@ proc applyMessage(sup: Supervisor; inst: Instance; s: PluginSlot; t: string;
     else:
       sup.refuse(s, "status item refused: " & dec.error)
   of "decorations":
+    # §11.4.4: `version` is present and a non-negative integer, or
+    # `handleMessage` refused the message as a protocol violation before it
+    # got here (a held push was checked when it arrived).
     var items = msg{"items"}
     if items.kind == JArray and items.len > MaxDecorationsPerDocument:
       var cut = newJArray()
@@ -1553,7 +1580,10 @@ proc applyMessage(sup: Supervisor; inst: Instance; s: PluginSlot; t: string;
       inc s.truncatedDecorations
       items = cut
       sup.refuse(s, "decorations truncated to " & $MaxDecorationsPerDocument)
-    s.decorations[msg{"document"}.getStr("")] = items
+    inc sup.decorationSerial
+    s.decorations[msg{"document"}.getStr("")] = DecorationSet(
+      version: DocumentVersion(int(msg{"version"}.getBiggestInt(0))),
+      items: items, serial: sup.decorationSerial)
     sup.changed()
   of "enablement":
     s.enablement[msg{"op"}.getStr("")] =

@@ -62,6 +62,10 @@
 ##   timer-raise     raises a CatchableError in that timer
 ##   async-hang      loops forever in an async continuation, after an `await`
 ##   async-raise     raises in an async continuation, after an `await`
+##   decorations     on activation, sends each object of its `decorations`
+##                   setting as a `decorations` message, exactly as given (a
+##                   `version` or none, ranges or none): what the host does
+##                   with a message the SDK would not have sent is the subject
 ##
 ## `flame` also uses §8.1's primitives through the SDK, in every mode:
 ## `flame.run` runs a declared program (`sh`) to completion with a deadline
@@ -92,11 +96,14 @@ proc pushLineDecoration(p: Plugin; lastDoc: var string) =
   let doc = d.location.file
   if doc.len == 0 or d.location.line <= 0: return
   if lastDoc.len > 0 and lastDoc != doc:
-    p.pushDecorations(lastDoc, newJArray())
+    p.pushDecorations(lastDoc, p.documentVersion(lastDoc), newJArray())
   lastDoc = doc
-  p.pushDecorations(doc, %*[{"line": d.location.line, "glyph": "◆",
-                             "text": "metrics: line " & $d.location.line,
-                             "kind": "marker"}])
+  # The line comes from the mirrored stop, read now, so the version is the
+  # document's as it is now (§11.4.4).
+  p.pushDecorations(doc, p.documentVersion(doc),
+                    %*[{"line": d.location.line, "glyph": "◆",
+                        "text": "metrics: line " & $d.location.line,
+                        "kind": "marker"}])
 
 proc pushHotspot(p: Plugin) =
   ## The `hotspot` MARKER surface: a gutter mark on the debugger's current
@@ -297,6 +304,14 @@ proc setupFlame(sdk: PluginSdk) =
       volatileStore(cast[ptr int](address), 1)
     of "hang-activate":
       p.spin()
+    of "decorations":
+      # Raw, not `pushDecorations`: the SDK always names a version, and
+      # whether the host refuses a message that does not is the subject.
+      for m in p.settings{"decorations"}.getElems():
+        var msg = %*{"type": "decorations"}
+        for k, v in m.pairs:
+          msg[k] = v
+        p.sendTrickled(msg, chunk = 1 shl 20, delayMs = 0)
     of "echo":
       echo "flame: activating (a line on stdout)"
       stdout.write "\x00\x00\x00\x05hello"

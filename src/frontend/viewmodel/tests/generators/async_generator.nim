@@ -67,7 +67,7 @@
 ## So `schedule` is a declared cross product: every `(producer, shape)` pair,
 ## repeated. The suite asserts the REALISED per-cell counts against the
 ## SCHEDULED ones as equalities. A reconciler that silently classified
-## everything as `roMapped` would fail twelve cells at once, and a generator
+## everything as `roMapped` would fail fifteen cells at once, and a generator
 ## that stopped producing one shape would fail the cells that shape feeds — the
 ## two failures are distinguishable, which is the whole reason the counts are
 ## equalities rather than `> 0`.

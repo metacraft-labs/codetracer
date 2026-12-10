@@ -46,7 +46,7 @@
 ##    milestone was warned about is a generator that never produces a STALE
 ##    result, so reconciliation is never exercised and every law about it is a
 ##    statement about the identity change set. The four edit shapes and the
-##    twelve `(producer, outcome)` cells are asserted as EQUALITIES against the
+##    fifteen `(producer, outcome)` cells are asserted as EQUALITIES against the
 ##    declared schedule, each witnessed by name, before any law is quantified
 ##    over them.
 ##
@@ -90,7 +90,10 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 1784
+const ExpectedAssertions = 2080
+  ## +296 on 2026-12-10: a fifth producer, `pkPluginDecorations` (a plugin's
+  ## decorations, `host/plugin_panes`). Nothing else moved: every
+  ## check the suite makes per producer runs once more, for it.
   ## +2 on 2026-10-24: PLAT-70 Part C's `find_match.nim` joined the editor
   ## directory, so the §35 scan covers one more module.
   ## **+1 ON 2026-09-23: `-` on a version is asserted refused** (the case
@@ -353,7 +356,7 @@ suite "PLAT-29 — the population, before anything is quantified over it":
     counted CorpusClassCount == 9
     counted ClassDocs.len == CorpusClassCount
     counted EditShapeCount == 4
-    counted ProducerKindCount == 4
+    counted ProducerKindCount == 5
     counted ReconcileOutcomeCount == 3
     counted StaleRuleCount == 2
     # The schedule's size is DERIVED from the cardinalities, never written, so
@@ -386,8 +389,8 @@ suite "PLAT-29 — the population, before anything is quantified over it":
       counted oracleAgreed[s] == shapeDraws[s]
       counted shapeWitnessed[s] == shapeDraws[s]
 
-  test "the reconciliation histogram realises all twelve cells, as EQUALITIES":
-    # THE CENTRAL POPULATION ASSERTION. Twelve cells, and each one's expected
+  test "the reconciliation histogram realises all fifteen cells, as EQUALITIES":
+    # THE CENTRAL POPULATION ASSERTION. Fifteen cells, and each one's expected
     # value is computed from the DECLARED rule table and the schedule — never
     # from the reconciler's own answer.
     for line in scheduleReport.reportLines(): echo line
@@ -406,7 +409,7 @@ suite "PLAT-29 — the population, before anything is quantified over it":
         counted scheduleReport.count(p, o) == cells[p][o]
     counted realisedCells == ProducerKindCount * ReconcileOutcomeCount
     # AND THE STALE CLASS IS NOT EMPTY, stated as its own number rather than
-    # inferred from twelve non-zero cells: a suite whose drop count is zero is
+    # inferred from fifteen non-zero cells: a suite whose drop count is zero is
     # a suite that never reached the code it grades.
     counted scheduleReport.total(roDropped) > 0
     counted scheduleReport.total(roMapped) > 0
@@ -507,7 +510,7 @@ suite "PLAT-29 — LAW-V2, the outcome set is closed and every arm is reached":
   for p in ProducerKind:
     for o in ReconcileOutcome:
       test "LAW-V2 " & $p & " x " & $o:
-        # The shape that reaches this arm for EVERY producer, so the twelve
+        # The shape that reaches this arm for EVERY producer, so the fifteen
         # cells differ in the producer and in nothing else.
         let shape = case o
                     of roApplied: esNone

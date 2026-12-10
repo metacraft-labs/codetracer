@@ -51,6 +51,7 @@ import ../../../../common/value_presentation/presenter
 import backend/mock_backend
 import ../../../../common/plugin_model
 import plugin_host/[protocol, supervisor]
+import editor/document_version
 import ct_lens_fixture
 
 const Ceiling = 120_000
@@ -186,6 +187,12 @@ proc locals(r: Rig; values: openArray[(string, string)]) =
 
 proc pane(r: Rig; id: string): string = allText(r.sup.renderSurface(id))
 
+proc marks(r: Rig; doc: string): JsonNode =
+  ## `ct-lens.history`'s decoration items for `doc`, as the host stored the
+  ## last set it pushed for it (empty when none).
+  let items = r.sup.slot("ct-lens.history").decorations.getOrDefault(doc).items
+  if items.isNil: newJArray() else: items
+
 proc status(r: Rig; item: string): string =
   for it in r.sup.statusItems:
     if it.item == item: return allText(it.tree).strip
@@ -291,8 +298,6 @@ when not LensWasm:
       r.both()
       r.stopAt(r.file, 5, 4, 6, "apply")
       let newest = expectedHistory(r.repo, r.file, 4, 6)[0].split(' ')[0]
-      proc marks(r: Rig; doc: string): JsonNode =
-        r.sup.slot("ct-lens.history").decorations.getOrDefault(doc, newJArray())
       check r.sup.waitUntil("the decoration", proc(): bool =
         r.marks(r.file).len == 1)
       let m = r.marks(r.file)[0]
@@ -306,6 +311,21 @@ when not LensWasm:
       r.stopAt(loose / "y.py", 1)
       check r.sup.waitUntil("withdrawn", proc(): bool =
         r.marks(r.file).len == 0)
+      r.sup.shutdown()
+
+    test "the decoration names the version of the document its line was read from":
+      # §11.4.4, §11.4.5: the host moves a decoration through
+      # the edits made since that version, or drops it, so the version must
+      # be the one the plugin read the line at, not one it assumed.
+      var r = newRig()
+      r.both()
+      r.session.editorVM.noteDocumentVersion(r.file, 2)
+      r.stopAt(r.file, 5, 4, 6, "apply")
+      check r.sup.waitUntil("the decoration", proc(): bool =
+        r.marks(r.file).len == 1)
+      check r.marks(r.file)[0]{"line"}.getInt(0) == 4
+      check r.sup.slot("ct-lens.history").decorations[r.file].version ==
+        DocumentVersion(2)
       r.sup.shutdown()
 
     test "a stop without a function range asks about its line alone":

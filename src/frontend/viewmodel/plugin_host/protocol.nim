@@ -129,10 +129,16 @@ const
     ("push-layer", @["plugin", "token", "owner", "bindings"]),
     ("pop-layer", @["plugin", "token"]),
     ("ack", @["plugin", "id"]),
-    ("decorations", @["plugin", "document", "items"])]
+    ("decorations", @["plugin", "document", "version", "items"])]
     ## The fields a process message must carry beyond `type`. Replies
     ## (`answer`, `rows`, `done`, `error`) carry `id`, checked where they are
     ## matched to their request.
+    ##
+    ## `decorations` carries `version`, the `DocumentVersion` of the text the
+    ## plugin computed them from (§11.4.4): without it the host cannot tell a
+    ## decoration about the text on screen from one about a text the user has
+    ## since edited, so a message without it is a violation (§11.4.5), and so
+    ## is one whose `version` is not a non-negative integer (`violation`).
 
 type
   Epoch* = object
@@ -320,6 +326,16 @@ proc violation*(msg: JsonNode; registered: seq[string]): string =
           return "a '" & t & "' message without '" & f & "'"
   if t in ["answer", "rows", "done"] and not msg.hasKey("id"):
     return "a '" & t & "' reply without 'id'"
+  if t == "decorations":
+    # §11.4.4: a document version is a count of the edits applied to the
+    # document, so only a non-negative integer names one. A float, a string
+    # or a negative number is not rounded or clamped into a version: a version
+    # the host guessed would judge the decorations against the wrong text.
+    let v = msg["version"]
+    if v.kind != JInt or v.getBiggestInt < 0:
+      return "a 'decorations' message whose 'version' is not a non-negative " &
+        "integer: it must be the document version the decorations were " &
+        "computed from"
   ""
 
 # ---------------------------------------------------------------------------

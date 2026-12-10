@@ -98,6 +98,7 @@ import ../frontend/viewmodel/viewmodels/[state_vm, value_changes,
                                          origin_chain_types, calltrace_vm,
                                          debug_controls_vm]
 import ../frontend/viewmodel/plugin_host/protocol
+import ../frontend/viewmodel/editor/document_version
 import ../common/view_vocabulary/vocabulary as view_vocabulary
 when not defined(wasm32):
   import ../frontend/viewmodel/plugin_host/[plugin_api, plugin_io]
@@ -106,6 +107,12 @@ export protocol, json, session_vm, mirror_session, view_vocabulary,
        signals, computation, replay_data_store, store_types,
        state_vm, value_changes, origin_chain_types, calltrace_vm,
        debug_controls_vm
+# The document version a plugin stamps its decorations with
+# (`documentVersion`, `pushDecorations`): the type, its first value and the
+# comparisons, not the editor's timeline, which a plugin has no use for.
+export document_version.DocumentVersion, document_version.InitialVersion,
+       document_version.ordinal, document_version.`==`,
+       document_version.`<`, document_version.`<=`, document_version.`$`
 when not defined(wasm32):
   export plugin_io
 
@@ -597,8 +604,37 @@ proc pushStatus*(p: Plugin; item: string; tree: ViewNode) =
   p.send(%*{"type": "status", "item": item, "tree": tree.toJson,
             "epoch": p.sdk.epoch.toJson})
 
-proc pushDecorations*(p: Plugin; document: string; items: JsonNode) =
-  p.send(%*{"type": "decorations", "document": document, "items": items,
+proc documentVersion*(p: Plugin; document: string): DocumentVersion =
+  ## The version of `document` as CodeTracer's editor has it, from the
+  ## mirrored editor ViewModel's `documentVersions` (path → version). A
+  ## document absent from it — every source of a replay — is at
+  ## `InitialVersion`, and so is every document while the plugin has no
+  ## mirror.
+  ##
+  ## Read it when the plugin reads the text (or the positions) it decorates,
+  ## and push the decorations computed from that text with it: the host moves
+  ## them through the edits made since, or drops them, and never draws them as
+  ## though the document had not changed. The path is matched exactly.
+  let s = p.session
+  if s.isNil or s.editorVM.isNil:
+    return InitialVersion
+  let versions = s.editorVM.documentVersions.val
+  let v = versions.getOrDefault(document, 0)
+  if v <= 0: InitialVersion else: DocumentVersion(v)
+
+proc pushDecorations*(p: Plugin; document: string; version: DocumentVersion;
+                      items: JsonNode) =
+  ## The plugin's decorations for `document`, replacing the ones it pushed
+  ## for it before: `{"line": N, "glyph": "◆", "text": "…"}` items, each
+  ## with an optional `"from"`/`"to"`, the byte range it is about. `version`
+  ## is the document version of the text they were computed from
+  ## (`documentVersion`, read with the text); the lines and ranges are
+  ## positions in that text. An item with a range is moved through later
+  ## edits outside it and dropped by one inside it; an item with only a line
+  ## is drawn while the text is unchanged since `version` (§11.4.5). An empty
+  ## `items` withdraws the plugin's decorations for the document.
+  p.send(%*{"type": "decorations", "document": document,
+            "version": version.ordinal, "items": items,
             "epoch": p.sdk.epoch.toJson})
 
 proc pushEnablement*(p: Plugin; op: string; enabled: bool; reason = "") =

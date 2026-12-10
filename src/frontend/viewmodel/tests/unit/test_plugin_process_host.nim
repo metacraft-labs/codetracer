@@ -40,8 +40,9 @@ from ../../../../common/value_presentation/surfaces import StatePanelBudget
 import backend/mock_backend
 import ../../../../common/plugin_model
 import plugin_host/[host, process_link, protocol, supervisor, surface_host]
+import editor/[change_set, document_version, reconcile]
 import plugin_process_fixture
-import ../../../host/plugin_processes
+import ../../../host/[plugin_panes, plugin_processes]
 
 const Ceiling = 120_000
 
@@ -1609,4 +1610,138 @@ suite "§11.4: the descriptors a front-end's loop waits on (`wakeFds`)":
     let fds = r.sup.wakeFds()
     checkpoint "descriptors: " & $fds
     check not fds.anyIt(readableEmpty(it))
+    r.sup.shutdown()
+
+# ---------------------------------------------------------------------------
+# §11.4.4, §11.4.5: a `decorations` set names the document version it was
+# computed from, and the host judges it against the document as it is now.
+# ---------------------------------------------------------------------------
+
+const DecoratedDoc = "/src/main.nim"
+
+proc documentText(lines: int): string =
+  ## `lines` lines reading `line N`, each ended by a newline.
+  for n in 1 .. lines:
+    result.add "line " & $n & "\n"
+
+proc lineRange(text: string; line: int): tuple[a, b: int] =
+  ## The bytes of `line` (1-based) in `text`, its newline excluded.
+  var start = 0
+  for _ in 1 ..< line:
+    start = text.find('\n', start) + 1
+  (a: start, b: text.find('\n', start))
+
+proc decorationRig(decorations: JsonNode): Rig =
+  ## A rig whose `flame` sends each object of `decorations` as a
+  ## `decorations` message, exactly as given, when it activates (its
+  ## `decorations` mode: raw, so a message the SDK would refuse to build can
+  ## be sent too).
+  result = newRig("decorations")
+  result.sup.configure("acme-tools.flame", true,
+                       %*{"mode": "decorations", "decorations": decorations})
+  result.sup.activate("acme-tools.flame")
+
+proc linesOf(marks: seq[SourceDecoration]; text: string): seq[int] =
+  ## The lines the decorations reading `text` are drawn on.
+  marks.filterIt(it.text == text).mapIt(it.line)
+
+suite "§11.4.4, §11.4.5: decorations name the document version they were computed from":
+
+  test "a decorations message without a version is refused and never drawn":
+    # Without the version the host cannot tell what the user did to the text
+    # since the plugin read it, so it would draw the set on line 10 after any
+    # edit; the message is a protocol violation instead (§11.4.4).
+    var r = decorationRig(%*[{"document": DecoratedDoc,
+      "items": [{"line": 10, "glyph": "!", "text": "unversioned"}]}])
+    check r.sup.waitUntil("refused or stored", proc(): bool =
+      r.sup.faults.anyIt(it.kind == fkProtocol) or
+      r.sup.slot("acme-tools.flame").decorations.len > 0)
+    let refused = r.sup.faults.filterIt(it.kind == fkProtocol)
+    check refused.len == 1
+    if refused.len == 1:
+      check refused[0].plugin == "acme-tools.flame"
+      check "without 'version'" in refused[0].detail
+      check refused[0].action == "The message was ignored."
+    check r.sup.slot("acme-tools.flame").decorations.len == 0
+    check r.sup.waitUntil("active", proc(): bool = r.active("acme-tools.flame"))
+    let panes = newPluginPanes(SessionPlugins(sup: r.sup))
+    check panes.decorationsFor(DecoratedDoc).len == 0
+    r.sup.shutdown()
+
+  test "an edit above a decoration's line moves it; an edit inside its range drops it":
+    let text = documentText(20)
+    let ten = text.lineRange(10)
+    let fifteen = text.lineRange(15)
+    var r = decorationRig(%*[{"document": DecoratedDoc, "version": 0,
+      "items": [
+        {"line": 10, "glyph": "!", "text": "ranged",
+         "from": ten.a, "to": ten.b},
+        {"line": 15, "glyph": "!", "text": "edited",
+         "from": fifteen.a, "to": fifteen.b},
+        {"line": 10, "glyph": "?", "text": "line only"}]}])
+    check r.sup.waitUntil("stored and active", proc(): bool =
+      r.active("acme-tools.flame") and
+      r.sup.slot("acme-tools.flame").decorations.hasKey(DecoratedDoc))
+    check r.sup.faults.len == 0
+    check r.sup.slot("acme-tools.flame").decorations[DecoratedDoc].version ==
+      InitialVersion
+    let panes = newPluginPanes(SessionPlugins(sup: r.sup))
+    var timeline = initVersionedDocument(text)
+    # The text the plugin read: every item on the line it names.
+    let asRead = panes.decorationsFor(DecoratedDoc, timeline)
+    check asRead.linesOf("ranged") == @[10]
+    check asRead.linesOf("edited") == @[15]
+    check asRead.linesOf("line only") == @[10]
+    # Two lines inserted above line 10.
+    discard timeline.applyChanges(changeSet(text.len, 0, 0, "new 1\nnew 2\n"))
+    let moved = panes.decorationsFor(DecoratedDoc, timeline)
+    check moved.linesOf("ranged") == @[12]
+    check moved.linesOf("edited") == @[17]
+    # A line is not a place in the text: it cannot be moved, so it is not
+    # drawn on a line the text has left.
+    check moved.linesOf("line only").len == 0
+    # An edit inside the bytes the second item is about (line 15 as read,
+    # line 17 now): what the plugin said about them is a guess now.
+    let seventeen = timeline.text.lineRange(17)
+    discard timeline.applyChanges(changeSet(timeline.text.len, seventeen.a + 2,
+                                            seventeen.a + 4, "XY"))
+    let edited = panes.decorationsFor(DecoratedDoc, timeline)
+    check edited.linesOf("ranged") == @[12]
+    check edited.linesOf("edited").len == 0
+    check edited.linesOf("line only").len == 0
+    # Every judgement counted, once per set and document version: a front end
+    # that redraws every frame does not inflate the counts.
+    check panes.decorationsFor(DecoratedDoc, timeline) == edited
+    check panes.staleness.count(pkPluginDecorations, roApplied) == 3
+    check panes.staleness.count(pkPluginDecorations, roMapped) == 3
+    check panes.staleness.count(pkPluginDecorations, roDropped) == 3
+    check panes.staleness.reasonCount(drEvidenceEdited) == 3
+    # A document drawn as recorded is at the version the set names.
+    check panes.decorationsFor(DecoratedDoc).linesOf("ranged") == @[10]
+    r.sup.shutdown()
+
+  test "the SDK names the version the plugin's mirror holds for the document":
+    var r = newRig()
+    r.both()
+    check r.sup.waitUntil("decorated", proc(): bool =
+      r.sup.slot("acme-tools.metrics").decorations.hasKey(DecoratedDoc))
+    check r.sup.slot("acme-tools.metrics").decorations[DecoratedDoc].version ==
+      InitialVersion
+    # An editing core moved the document to v3; the next stop's decoration is
+    # computed against it.
+    r.session.editorVM.noteDocumentVersion(DecoratedDoc, 3)
+    r.moveTo(11)
+    check r.sup.waitUntil("re-pushed at v3", proc(): bool =
+      let pushed = r.sup.slot("acme-tools.metrics").decorations.getOrDefault(
+        DecoratedDoc)
+      pushed.version == DocumentVersion(3) and not pushed.items.isNil and
+      pushed.items.len == 1 and pushed.items[0]{"line"}.getInt(0) == 11)
+    let panes = newPluginPanes(SessionPlugins(sup: r.sup))
+    let atThree = initVersionedDocument(documentText(20), DocumentVersion(3))
+    check panes.decorationsFor(DecoratedDoc, atThree).linesOf(
+      "metrics: line 11") == @[11]
+    # Drawn as recorded, the document never had v3: the set describes another
+    # text, and is not drawn on this one.
+    check panes.decorationsFor(DecoratedDoc).linesOf("metrics: line 11").len == 0
+    check panes.setsAhead == 1
     r.sup.shutdown()

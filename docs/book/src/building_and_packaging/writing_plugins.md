@@ -255,12 +255,33 @@ jp.onViewEvent = proc(p: Plugin; surface: string; event: JsonNode) =
 
 ### Editor decorations
 
-`pushDecorations(document, items)` sets the plugin's decorations for one
-source file (the path the mirrored session names); each item is
-`{"line", "glyph", "text", "kind": "marker"}`. The terminal draws the glyph
-and text on that line of the source pane, and repeats the one on the current
-line on the status line. Push an empty array to clear a document; line
-history clears the file it decorated when the debugger moves to another.
+`pushDecorations(document, version, items)` sets the plugin's decorations
+for one source file (the path the mirrored session names); each item is
+`{"line", "glyph", "text", "kind": "marker"}`, with an optional `"from"` and
+`"to"`: the byte range of the text the item is about. `version` is the
+document version the items were computed from. Read it with
+`documentVersion(document)` when you read the text or the line you decorate,
+not when you push: the user may edit the file in between. A `decorations`
+message without a version is a protocol violation, and the host ignores it.
+
+The host judges a set against the document as it is when it draws it. It
+moves an item with a range through the edits made since that version, and
+drops the item when an edit falls inside the range. An item with only a line
+is drawn while the text is as the plugin read it, and dropped once the text
+changes, since a line number cannot be moved. Push again to replace a set.
+
+```nim
+let version = p.documentVersion(file)   # when the line was read
+# ... the work that decides what to say about it ...
+p.pushDecorations(file, version, %*[{"line": first, "glyph": "±",
+                                     "text": "history: " & summary,
+                                     "kind": "marker"}])
+```
+
+The terminal draws the glyph and text on that line of the source pane, and
+repeats the one on the current line on the status line. Push an empty array
+to clear a document; line history clears the file it decorated when the
+debugger moves to another.
 
 ### Visualisers
 

@@ -31,7 +31,11 @@ proc lensSourceKey(): string =
   ## The bytes the executable is built from, hashed.
   var files = @[LensSdkDir / "codetracer_plugin_sdk.nim",
                 RepoRoot / "src/frontend/viewmodel/plugin_host/protocol.nim",
-                RepoRoot / "src/frontend/viewmodel/sync/mirror_session.nim"]
+                RepoRoot / "src/frontend/viewmodel/sync/mirror_session.nim",
+                # The decorations' version (`documentVersion`) and the
+                # mirrored signal it is read from.
+                RepoRoot / "src/frontend/viewmodel/editor/document_version.nim",
+                RepoRoot / "src/frontend/viewmodel/viewmodels/editor_vm.nim"]
   for f in walkFiles(LensSrcDir / "*.nim"): files.add f
   var h: Hash = 0
   for f in files:

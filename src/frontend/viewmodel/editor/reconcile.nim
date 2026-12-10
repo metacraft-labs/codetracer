@@ -33,7 +33,7 @@
 ## those identifiers in prose and in prose only, and this paragraph is it.
 ##
 ## =========================================================================
-## THE SHAPE: ONE FUNCTION, FOUR PRODUCERS, THREE OUTCOMES
+## THE SHAPE: ONE FUNCTION, FIVE PRODUCERS, THREE OUTCOMES
 ## =========================================================================
 ##
 ## A producer computes **outside** the model, against a version. When its
@@ -70,7 +70,7 @@
 ## | `srTextDerived` | any edit INSIDE the evidence region | the answer was computed FROM those bytes. Move the bytes and the answer is a guess, however well its coordinates map |
 ## | `srAnchorLive` | only a DELETION of the evidence region | the answer is about something other than the text — a program state, a file on disk — and an edit elsewhere only moves where it is shown |
 ##
-## And the four producers, each with the region it declares:
+## And the five producers, each with the region it declares:
 ##
 ## | producer | evidence region | rule | what a drop means |
 ## |---|---|---|---|
@@ -78,6 +78,7 @@
 ## | `pkInlineValues` | the anchored point the badge hangs from | `srAnchorLive` | the line holding the value was deleted; there is nowhere to draw it |
 ## | `pkFileRead` | the byte range the read would fill | `srTextDerived` | applying it would clobber what the user typed while it was in flight |
 ## | `pkFileWrite` | the byte range the write persisted | `srAnchorLive` | the buffer that was saved is gone (reloaded, truncated), so the ack describes a document that no longer exists |
+## | `pkPluginDecorations` | the range a plugin's decoration item names (the whole text, for an item that names only a line) | `srTextDerived` | the text the plugin read was edited under the item; it is not drawn until the plugin pushes again |
 ##
 ## **A `pkFileWrite` result is not nothing**, which is worth stating because
 ## the obvious reading is that a write produces no value to reconcile. It
@@ -111,13 +112,17 @@ export document_version
 
 type
   ProducerKind* = enum
-    ## The four asynchronous producers §11 names. Closed, and its cardinality
+    ## The asynchronous producers §11 names. Closed, and its cardinality
     ## is the multiplier in PLAT-29's floor, so it cannot drift from the
     ## reconciliation table without a gate noticing.
     pkTreeSitter      ## re-parse and re-highlight
     pkInlineValues    ## the DAP data that feeds inline values and provenance
     pkFileRead        ## a file load
     pkFileWrite       ## a file save's acknowledgement
+    pkPluginDecorations
+      ## a plugin's `decorations` set, computed against the document version
+      ## it names (the plugin protocol's `decorations` message); reconciled by
+      ## `host/plugin_panes` before a front end draws it
 
   StaleRule* = enum
     ## What makes a moved result WRONG, as opposed to merely misplaced.
@@ -127,7 +132,7 @@ type
 
   ReconcileOutcome* = enum
     ## §11's closed set. Every arm is realised by every producer, and the
-    ## suite asserts that as twelve EQUALITIES rather than twelve
+    ## suite asserts that as fifteen EQUALITIES rather than fifteen
     ## non-emptiness tests (Verification-Harness-Traps §34).
     roApplied
     roMapped
@@ -225,6 +230,11 @@ const
      "'differs from saved' decoration is drawn from. An edit elsewhere only " &
      "moves that boundary; a deletion of the range means the buffer that was " &
      "saved is gone and the ack describes a document that no longer exists"),
+    (srTextDerived,
+     "a plugin's decoration says something about the text the plugin read at " &
+     "the version it names. An edit outside the item's range only moves where " &
+     "it is drawn; an edit inside it makes what the plugin said about those " &
+     "bytes a guess, so the item is not drawn until the plugin pushes again"),
   ]
 
 func staleRule*(p: ProducerKind): StaleRule =

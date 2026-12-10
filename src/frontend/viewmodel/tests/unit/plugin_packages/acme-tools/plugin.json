@@ -180,6 +180,10 @@
           "floodMs": {
             "type": "integer",
             "default": 3000
+          },
+          "decorations": {
+            "type": "array",
+            "default": []
           }
         }
       }

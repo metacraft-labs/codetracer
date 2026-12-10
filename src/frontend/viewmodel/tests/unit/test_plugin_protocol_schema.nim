@@ -99,6 +99,31 @@ suite "§11.4.4: the message set":
                     reg).contains("without 'surface'")
     check violation(%*[1, 2], reg).contains("not a JSON object")
 
+  test "decorations name the document version they were computed from (§11.4.4, §11.4.5)":
+    # Without the version the host cannot tell a decoration about the text on
+    # screen from one about a text the user has since edited, so it would draw
+    # a stale one on its old line. A message without it is a violation.
+    let reg = @["acme.a"]
+    let versioned = %*{"type": "decorations", "plugin": "acme.a",
+                       "document": "/src/main.nim", "version": 0,
+                       "items": [{"line": 10, "glyph": "◆", "text": "t"}]}
+    check violation(versioned, reg) == ""
+    var later = versioned.copy
+    later["version"] = %7
+    check violation(later, reg) == ""
+    var unversioned = versioned.copy
+    unversioned.delete("version")
+    check violation(unversioned, reg).contains(
+      "a 'decorations' message without 'version'")
+    # Only a non-negative integer names a version; nothing is rounded or
+    # clamped into one.
+    for bad in [%(-1), %1.5, %"3", newJNull(), %*{"v": 1}]:
+      var m = versioned.copy
+      m["version"] = bad
+      checkpoint "version " & $bad
+      check violation(m, reg).contains(
+        "'version' is not a non-negative integer")
+
 suite "§11.4.2, §11.4.3: the handshake":
 
   test "the host's hello carries the protocol, the front-end and the features":
