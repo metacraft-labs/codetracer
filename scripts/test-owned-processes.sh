@@ -46,6 +46,16 @@
 #    exactly like a bare invocation), data files (*.json, *.lock, *.txt, *.md)
 #    and this file, which carries the planted copies.
 #
+# D. One real caller, end to end: scripts/docs/capture-deep-review-screenshots.sh
+#    with `ct`, `nargo`, `Xvfb`, `xdotool`, `import` and `magick` stubbed on
+#    PATH (the real ones need a built CodeTracer, a display and minutes). The
+#    stub `ct review` is the window: it starts a child, and a helper that it
+#    re-parents away and that ignores TERM, as an Electron app can. After the
+#    capture, the window was opened in a process group of its own, and the
+#    window, its child and the helper are all gone. (The script used to kill
+#    only the window's own PID and then `pkill -f` its command line, which
+#    left the window's children running.)
+#
 # Linux only (part A reads /proc through the library under test, and part B
 # needs a PID namespace). Needs `just` on PATH for part B; the dev shell
 # provides it.
@@ -455,6 +465,90 @@ else
 			"${TREE}"
 	fi
 fi
+
+# ---------------------------------------------------------------------------
+section "D. the docs capture stops the window it opened, and what the window started"
+# ---------------------------------------------------------------------------
+
+DOCS_CAPTURE="${REPO}/scripts/docs/capture-deep-review-screenshots.sh"
+STUBS="${SCRATCH}/docs-stubs"
+DOCS_BUILD="${SCRATCH}/docs-build"
+DOCS_TRACE="${SCRATCH}/docs-trace.tsv"
+mkdir -p "${STUBS}" "${DOCS_BUILD}/bin" "${DOCS_BUILD}/config" "${DOCS_BUILD}/frontend/styles"
+: >"${DOCS_TRACE}"
+printf '#!/usr/bin/env bash\nDOCS_TRACE=%q\n' "${DOCS_TRACE}" >"${DOCS_BUILD}/bin/ct"
+cat >>"${DOCS_BUILD}/bin/ct" <<'STUB'
+# `record` and `review collect` leave the minimum on disk for the caller to
+# go on; `review <dataset>` is the window, which runs until it is stopped.
+if [[ ${1:-} == record || (${1:-} == review && ${2:-} == collect) ]]; then
+	while [[ $# -gt 0 ]]; do
+		if [[ $1 == -o || $1 == --output ]]; then
+			mkdir -p "$2"
+			printf '{}\n' >"$2/stub.json"
+			break
+		fi
+		shift
+	done
+	exit 0
+fi
+printf 'window\t%s\t%s\n' "$$" "$(ps -o pgid= -p "$$" | tr -d ' ')" >>"${DOCS_TRACE}"
+sleep 300 &
+printf 'child\t%s\n' "$!" >>"${DOCS_TRACE}"
+(
+	trap '' TERM
+	sleep 300 &
+	printf 'helper\t%s\n' "$!" >>"${DOCS_TRACE}"
+)
+wait
+STUB
+printf '#!/usr/bin/env bash\nexec sleep 300\n' >"${STUBS}/Xvfb"
+# shellcheck disable=SC2016 # the stubs' own arguments, expanded when they run
+printf '#!/usr/bin/env bash\n[[ ${1:-} == search ]] && echo 1\nexit 0\n' >"${STUBS}/xdotool"
+printf '#!/usr/bin/env bash\nexit 0\n' >"${STUBS}/nargo"
+# shellcheck disable=SC2016 # the stubs' own arguments, expanded when they run
+printf '#!/usr/bin/env bash\n: >"${*: -1}"\n' >"${STUBS}/import"
+# shellcheck disable=SC2016 # the stubs' own arguments, expanded when they run
+printf '#!/usr/bin/env bash\nif [[ $1 == identify ]]; then echo "1500 1000"; else : >"${*: -1}"; fi\n' \
+	>"${STUBS}/magick"
+chmod +x "${STUBS}/Xvfb" "${STUBS}/xdotool" "${STUBS}/nargo" "${STUBS}/import" \
+	"${STUBS}/magick" "${DOCS_BUILD}/bin/ct"
+# A build tree newer than the sources, so the staleness preflight passes.
+touch "${DOCS_BUILD}/ui.js" "${DOCS_BUILD}/config/default_config.yaml" \
+	"${DOCS_BUILD}/config/default_layout.json" \
+	"${DOCS_BUILD}/frontend/styles/default_dark_theme_electron.css"
+
+OUT="$(PATH="${STUBS}:${PATH}" CODETRACER_CT_CMD="${DOCS_BUILD}/bin/ct" \
+	CODETRACER_BOOK_SCREENSHOT_DIR="${SCRATCH}/docs-out" CODETRACER_BOOK_SCREENSHOT_SETTLE=0 \
+	timeout 300 bash "${DOCS_CAPTURE}" </dev/null 2>&1)"
+STATUS=$?
+docs_trace_pid() {
+	awk -F'\t' -v k="$1" '$1 == k { print $2 }' "${DOCS_TRACE}"
+}
+for kind in window child helper; do
+	pid="$(docs_trace_pid "${kind}")"
+	[[ -n ${pid} ]] && STARTED+=("${pid}")
+done
+if [[ ${STATUS} -eq 0 ]]; then
+	ok "the stubbed docs capture runs to the end"
+else
+	bad "the stubbed docs capture runs to the end" "exit ${STATUS}" "output: ${OUT:0:800}"
+fi
+WINDOW_PID="$(docs_trace_pid window)"
+WINDOW_GROUP="$(awk -F'\t' '$1 == "window" { print $3 }' "${DOCS_TRACE}")"
+if [[ -n ${WINDOW_PID} && ${WINDOW_PID} == "${WINDOW_GROUP}" ]]; then
+	ok "the window is opened in a process group of its own"
+else
+	bad "the window is opened in a process group of its own" \
+		"pid '${WINDOW_PID}', process group '${WINDOW_GROUP}'"
+fi
+for kind in window child helper; do
+	pid="$(docs_trace_pid "${kind}")"
+	if [[ -z ${pid} ]]; then
+		bad "the capture's cleanup stops the ${kind}" "the stub window never recorded its ${kind}"
+	else
+		expect_stopped "${pid}" "the capture's cleanup stops the ${kind}"
+	fi
+done
 
 printf '\n%d passed, %d failed\n' "${PASSED}" "${FAILED}"
 [[ -n ${NOT_RUN} ]] && printf 'NOT RUN: %s\n' "${NOT_RUN}"
