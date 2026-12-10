@@ -48,7 +48,8 @@ import {
 // `viewmodels/edit_mode_toolbar.nim`, `viewmodels/desktop_test_host.nim`).
 const NO_PROJECT_FOLDER_BUILD =
   "No project folder is open. There is nothing to build: open the project's folder to build it.";
-const NO_BUILD_TASKS = "No build tasks: add .codetracer/build.yaml to the project";
+const NO_BUILD_TASKS =
+  "No build tasks: add a `tasks.json` build task or `.codetracer/build.yaml` to the project";
 const NOT_A_PROJECT = "CodeTracer does not recognise this folder as a project";
 const NO_PROGRAM_PROJECT = "No project folder is open, so there is no program to run.";
 

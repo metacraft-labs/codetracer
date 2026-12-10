@@ -40,9 +40,9 @@ from ../viewmodel/viewmodels/build_auto_reveal import BuildAutoReveal,
   brsDismiss, initBuildAutoReveal, observe, interact, pending,
   DefaultBuildRevealSetting
 from ../viewmodel/viewmodels/build_tasks import BuildTaskConfig,
-  BuildTaskHost, BuildTasksFile, loadBuildTasks, parseBuildVerb,
-  runBuildVerb, runBuildChoice, buildTaskEntries, pickerNote, defaultTask,
-  BuildAlreadyRunningText
+  BuildTaskHost, BuildTaskFileRead, loadBuildTasks, loadProjectBuildTasks,
+  parseBuildVerb, runBuildVerb, runBuildChoice, buildTaskEntries, pickerNote,
+  defaultTask, BuildAlreadyRunningText
 from ../viewmodel/viewmodels/omnibar_vm import OmnibarEntry
 from ../viewmodel/viewmodels/editor_diagnostics import EditorDiagnostic,
   diagnosticsForFile, gutterSeverity, severityWord, BuildDiagnosticsOwner
@@ -549,9 +549,11 @@ proc projectFolder(): string =
   else: $data.startOptions.folder
 
 proc desktopBuildTasks*(): BuildTaskConfig =
-  ## Build-Output-Pane.md §3.6, §5.2: the project's tasks, read from its
-  ## `.codetracer/build.yaml` NOW; with no file, the session's own build
-  ## command (`trace.compileCommand`, the configuration's `defaultBuild`).
+  ## The project's tasks, read NOW from the files `build_tasks` names
+  ## (`loadProjectBuildTasks`: `tasks.json` and `package.json`, then
+  ## `.codetracer/build.yaml`) through the platform's file facade; with none,
+  ## the session's own build command (`trace.compileCommand`, the
+  ## configuration's `defaultBuild`).
   let folder = projectFolder()
   var inferred = ""
   if not data.isNil and not data.trace.isNil and
@@ -559,8 +561,9 @@ proc desktopBuildTasks*(): BuildTaskConfig =
     inferred = $data.trace.compileCommand
   if folder.len == 0:
     return loadBuildTasks("", false, inferred)
-  let read = readProjectText(folder & "/" & BuildTasksFile)
-  loadBuildTasks(read.text, read.ok, inferred)
+  loadProjectBuildTasks(proc(relative: string): BuildTaskFileRead =
+    let read = readProjectText(folder & "/" & relative)
+    BuildTaskFileRead(found: read.ok, text: read.text), inferred)
 
 proc desktopBuildRunning(): bool =
   not buildVMInstance.isNil and buildVMInstance.running.val

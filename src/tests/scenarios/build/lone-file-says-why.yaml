@@ -24,7 +24,7 @@ steps:
       - wait: { until: { at: build-panel, present: true }, timeout: 30s }
       - click: { at: 'build-panel/panel-button[label="Run build (no re-record)"]' }
         settle: false
-      - wait: { until: { at: status-line, notifications: { contains: "No build tasks: add .codetracer/build.yaml to the project" } }, timeout: 30s }
+      - wait: { until: { at: status-line, notifications: { contains: "No build tasks: add a `tasks.json` build task or `.codetracer/build.yaml` to the project" } }, timeout: 30s }
 
   - beat: project-run
     steps:

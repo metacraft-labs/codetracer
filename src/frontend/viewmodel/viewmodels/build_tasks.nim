@@ -4,14 +4,26 @@
 ##
 ## ## Where a task list lives
 ##
-## In the project: `.codetracer/build.yaml` under the folder Edit mode opened
-## (§5.2), read again every time a task is asked for, so an edit to the file
-## is seen without a restart. A task runs in that folder, or in its `cwd:`
-## (relative to the folder). With no such file, a session that knows the
-## command its program was built with (the desktop's `trace.compileCommand`,
-## from the configuration's `defaultBuild`) offers it as the one task,
-## `default` (§5.2's "infers the build command"); with neither there is no task,
-## and the picker says how to add one.
+## In the project, under the folder Edit mode opened, in the files developers
+## already write. `loadProjectBuildTasks` is the one place that names them and
+## their order:
+##
+## 1. a `tasks.json` — `.vscode/tasks.json`, else one at the folder's root,
+##    the first that exists — whose tasks in the `build` group are build
+##    tasks, and a `package.json` whose `build` script is the task
+##    `npm: build` (`npm run build`), after them;
+## 2. `.codetracer/build.yaml`, read only when neither of those declares a
+##    build task;
+## 3. with no `build.yaml` either, the command the session's program was built
+##    with, when it knows one (the desktop's `trace.compileCommand`, from the
+##    configuration's `defaultBuild`), as the one task, `default`;
+## 4. else no task, and the picker says how to add one.
+##
+## The files are read again every time a task is asked for, so an edit is seen
+## without a restart. A task runs in the folder, or in its `cwd` (relative to
+## the folder). A front-end supplies only HOW a file is read
+## (`BuildTaskFileReader`); WHICH files are read, and in which order, is this
+## module's, so the desktop, the terminal and GPUI cannot disagree about it.
 ##
 ## ## How `:build <command>` and `:build: <task>` share one omnibox
 ##
@@ -63,6 +75,7 @@
 import std/strutils
 
 import ./omnibar_vm
+import ./project_actions
 from ./no_project_folder import NoProjectFolderText
 
 type
@@ -78,15 +91,18 @@ type
       ## One of `ProblemMatcherNames`, or "" for the automatic choice.
     group*: BuildTaskGroup
     isDefault*: bool
-      ## `default: true`.
+      ## `default: true` in `build.yaml`, `group.isDefault` in `tasks.json`.
     cwd*: string
       ## Relative to the project folder ("" the folder itself).
     line*: int
-      ## Where it was declared in the file (1-based), 0 for an inferred task.
+      ## Where it was declared in `build.yaml` (1-based); 0 for a `tasks.json`
+      ## or `package.json` task (their reader keeps no lines) and for an
+      ## inferred one.
 
   BuildTaskConfig* = object
     source*: string
-      ## The file the tasks were read from, "" when none.
+      ## The file the tasks were read from — the `tasks.json` when it and
+      ## `package.json` both declare one — "" when none.
     tasks*: seq[BuildTask]
     problems*: seq[string]
       ## What the file got wrong, each `<source>:<line>: <what>`. A task with
@@ -129,9 +145,33 @@ type
     running*: bool
       ## Whether a build is running now (one at a time).
 
+  BuildTaskFileRead* = object
+    ## What a front-end's reader answered for one of the project's files.
+    ## An object and not a tuple: Nim 2.2.8 miscompiles a closure whose
+    ## return type is a tuple (`tui/app/runtime.EditReadResult` says how).
+    found*: bool
+      ## Whether the file is there; `false` for one that is absent or that
+      ## could not be read.
+    text*: string
+
+  BuildTaskFileReader* = proc(relative: string): BuildTaskFileRead {.closure.}
+    ## A front-end's file access, the HOW of `loadProjectBuildTasks`: the
+    ## text of the file at `relative`, a `/`-separated path under the project
+    ## folder (`.vscode/tasks.json`, `package.json`, …).
+
 const
   BuildTasksFile* = ".codetracer/build.yaml"
-    ## The project's task list (§5.2), relative to the project folder.
+    ## CodeTracer's own task file (§5.2), relative to the project folder: read
+    ## when the project's `tasks.json` and `package.json` declare no build
+    ## task (`loadProjectBuildTasks`).
+  NpmBuildTaskName = "npm: build"
+    ## The task a `package.json` `build` script is. The name VS Code gives the
+    ## same script, so it is the one its users know, and no `tasks.json` task
+    ## a project calls `build` is shadowed by it.
+  NpmBuildCommand = "npm run build"
+    ## How that task runs: through npm, which puts the package's
+    ## `node_modules/.bin` on `PATH` and runs the script's `pre` and `post`
+    ## hooks, as the project's own `npm run build` would.
   BuildTaskQuery* = ":build: "
     ## What `Ctrl+Shift+B` and `:build: tasks` open the omnibox on.
   BuildVerbWords* = ["stop", "clear", "history", "tasks"]
@@ -144,8 +184,10 @@ const
     "Show an earlier build", "List the build tasks"]
     ## The picker's second column for the four words, in `BuildVerbWords`'
     ## order.
-  NoBuildTasksText* = "No build tasks: add " & BuildTasksFile &
-                      " to the project (Build-Output-Pane.md §5.2)"
+  NoBuildTasksText* = "No build tasks: add a `tasks.json` build task or `" &
+                      BuildTasksFile & "` to the project"
+    ## What a build asked for in a project that declares no task says: the
+    ## files a task can be added to, in the order they are read.
   BuildAlreadyRunningText* = "a build is already running; :build: stop it first"
   NoProjectFolderBuildText* = NoProjectFolderText &
     " There is nothing to build: open the project's folder to build it."
@@ -365,11 +407,108 @@ proc inferredBuildTasks*(command: string): BuildTaskConfig =
 
 proc loadBuildTasks*(fileText: string; fileFound: bool;
                      inferredCommand = ""): BuildTaskConfig =
-  ## The project's task list: the file's when there is one (even an empty or a
-  ## broken one — its problems are reported, never replaced by a guess), else
-  ## the inferred one.
+  ## The `build.yaml` step of `loadProjectBuildTasks`: the file's tasks when
+  ## there is one (even an empty or a broken one — its problems are reported,
+  ## never replaced by a guess), else the inferred one.
   if fileFound: parseBuildTasks(fileText)
   else: inferredBuildTasks(inferredCommand)
+
+proc shellWord(arg: string): string =
+  ## `arg` as one word of a POSIX shell line: as it is when the shell would
+  ## read it as itself, else in single quotes (a `'` in it as `'\''`). Every
+  ## runner hands a task's command to a shell — `/bin/sh -c` natively
+  ## (`host/build_runner.shellCommandFor`), Node's `shell: true` on the
+  ## desktop — so an argument with a space, a `$` or a `;` must reach the
+  ## program as the one argument `tasks.json` declared.
+  const Plain = {'a'..'z', 'A'..'Z', '0'..'9', '_', '-', '.', '/', ':', '=',
+                 '+', ',', '@', '%'}
+  if arg.len > 0 and arg.allCharsInSet(Plain): arg
+  else: "'" & arg.replace("'", "'\\''") & "'"
+
+proc taskCommandLine(action: ProjectAction): string =
+  ## A `tasks.json` task as the shell line its build runs: the `command` as
+  ## the project wrote it — a shell task's whole line (`make -j4`) or a
+  ## program — then its `args`, each quoted for the shell.
+  result = action.command
+  for arg in action.args:
+    result.add ' '
+    result.add shellWord(arg)
+
+proc addDeclaredTask(c: var BuildTaskConfig; t: BuildTask; file: string) =
+  ## `t` into the list, unless a task already has its name: the second one is
+  ## a problem and is left out, as `build.yaml`'s is, so `:build: <name>` and
+  ## the picker never have two tasks to choose between under one name.
+  for prior in c.tasks:
+    if prior.name == t.name:
+      c.problems.add file & ": task \"" & t.name & "\" is declared twice"
+      return
+  c.tasks.add t
+
+proc declaredBuildTasks(read: BuildTaskFileReader): BuildTaskConfig =
+  ## The build tasks of the project's `tasks.json` and `package.json`, and
+  ## what those files got wrong, in their reader's (`project_actions`) words.
+  for name in TasksJsonNames:
+    let file = read(name)
+    if not file.found:
+      continue
+    # The first that exists is the project's `tasks.json`, as for every other
+    # reader of it (`project_action_runner.tasksJsonPath`).
+    let declared = parseTasksJson(file.text)
+    result.problems.add declared.problems
+    for action in declared.actions:
+      if action.group != pagBuild:
+        continue   # a test task, or one in no group, is not a build task
+      result.addDeclaredTask(BuildTask(
+        name: action.label, command: taskCommandLine(action), group: btgBuild,
+        isDefault: action.isDefault, cwd: action.cwd), "tasks.json")
+    var defaults = 0
+    for t in result.tasks:
+      if t.isDefault: inc defaults
+    if defaults > 1:
+      # Two defaults are no default: which one `:build` ran would depend on
+      # the order of the file, which nothing on screen shows. The picker
+      # asks instead, and says why.
+      for t in result.tasks.mitems:
+        t.isDefault = false
+      result.problems.add "tasks.json: " & $defaults &
+        " build tasks say `isDefault`; none is the default"
+    if result.tasks.len > 0:
+      result.source = name
+    break
+  let package = read(PackageJsonName)
+  if package.found:
+    let declared = parsePackageScripts(package.text)
+    result.problems.add declared.problems
+    for action in declared.actions:
+      if action.label == "build":
+        let before = result.tasks.len
+        result.addDeclaredTask(BuildTask(
+          name: NpmBuildTaskName, command: NpmBuildCommand, group: btgBuild),
+          PackageJsonName)
+        if result.source.len == 0 and result.tasks.len > before:
+          result.source = PackageJsonName
+
+proc loadProjectBuildTasks*(read: BuildTaskFileReader;
+                            inferredCommand = ""): BuildTaskConfig =
+  ## The project's task list, read NOW through the front-end's `read`, in the
+  ## order the module header gives: the build tasks of its `tasks.json` and
+  ## its `package.json`; else `.codetracer/build.yaml`'s tasks, read only
+  ## then; else `inferredCommand` (the session's own build command, "" when
+  ## it knows none) as the one task `default`; else none.
+  ##
+  ## What a file it read got wrong is in `problems` either way, so a broken
+  ## `tasks.json` is said in the picker even while `build.yaml`'s tasks are
+  ## listed, and a task the developer can see in their file is never missing
+  ## from ours without a word. A `nil` reader (a host with no project folder
+  ## to read) declares nothing.
+  if read.isNil:
+    return BuildTaskConfig()
+  let declared = declaredBuildTasks(read)
+  if declared.tasks.len > 0:
+    return declared
+  let yaml = read(BuildTasksFile)
+  result = loadBuildTasks(yaml.text, yaml.found, inferredCommand)
+  result.problems = declared.problems & result.problems
 
 proc shadowed*(t: BuildTask): bool =
   ## A task whose name is one of the pane's words: `:build: <name>` does the
@@ -377,9 +516,10 @@ proc shadowed*(t: BuildTask): bool =
   t.name in BuildVerbWords
 
 proc defaultTask*(c: BuildTaskConfig): tuple[found: bool; task: BuildTask] =
-  ## The task `:build` runs and the picker puts first: the first marked
-  ## `default: true`; else the one named `default`; else the only task in the
-  ## `build` group.
+  ## The task `:build` runs and the picker puts first: the `tasks.json` build
+  ## task with `group.isDefault`, or `build.yaml`'s first `default: true`
+  ## (the loader marks no `tasks.json` task when two say `isDefault`); else
+  ## the one named `default`; else the only task in the `build` group.
   for t in c.tasks:
     if t.isDefault:
       return (true, t)
