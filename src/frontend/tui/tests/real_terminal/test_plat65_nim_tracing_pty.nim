@@ -54,6 +54,10 @@ template ck(condition: untyped) =
 const
   # `start` and 51 more cells (see the case's setup).
   StartTitle = "start-of-a-recording-named-long-enough-to-overflow-strip"
+  MinShownStem = 10
+    ## The fewest cells of a cut title (`tabCount`) taken as naming a stem:
+    ## ten tell `start-of-a`, `build-eval` and the three `tracing-…` stems
+    ## apart, where `tracing-` alone would name all three.
   Cols = 200
   Rows = 50
   TraceBudgetMs = 120_000
@@ -149,21 +153,31 @@ proc chord(sess: var TuiTestSession; letter: string) =
 proc tabCount(sess: var TuiTestSession; stems: openArray[string]): int =
   ## How many of the session strip's tabs (the top row's `<title> ×`
   ## entries) name one of `stems` — a trace's folder is
-  ## `<file>-<action>-<stamp>`, the starting recording's `start`.
+  ## `<file>-<action>-<stamp>`, the starting recording's `start`. A crowded
+  ## strip draws its tabs narrower and cuts their titles to fit (ACI-AREQ9:
+  ## the line's tabs shrink before any spills onto a row), so a shown title
+  ## that is the start of a stem, `MinShownStem` cells or more, names it too.
   let strip = sess.snap().text(0)
   checkpoint("strip: " & strip)
   checkpoint("status: " & sess.snap().text(Rows - 1))
   for part in strip.split("×"):
     let words = part.strip.splitWhitespace()
     if words.len == 0: continue
+    let shown = words[^1]
     for stem in stems:
-      if words[^1].startsWith(stem):
+      if shown.startsWith(stem) or
+          (shown.len >= MinShownStem and stem.startsWith(shown)):
         inc result
         break
 
-proc stripScrolled(sess: var TuiTestSession): bool =
-  ## Whether the session strip is scrolled past tabs before the ones shown.
-  sess.snap().text(0).contains("‹")
+proc stripHoldsEveryTab(sess: var TuiTestSession; tabs: int): bool =
+  ## Whether all `tabs` of the session strip are on the top bar's line: no
+  ## row of tabs above it, no tab behind a `+N` chip and no `‹` (ACI-AREQ9
+  ## replaced PLAT-70's scrolled strip with the shared fit, which shrinks
+  ## the line's tabs, cutting their titles, before any spills).
+  let strip = sess.snap().text(0)
+  checkpoint("strip: " & strip)
+  strip.count("×") == tabs and not strip.contains("‹")
 
 proc launch(p: NimProject; nimsuggest = ""; nim = ""): TuiTestSession =
   var b = newTuiTest(tuiBinary(), @["--theme=dark", p.recording])
@@ -216,14 +230,13 @@ suite "PLAT-65: Nim's compile-time tracing on a real terminal":
       echo "  MISSING-PREREQ SKIP: ", missingAtStart
       skip()
     else:
-      # The first tab's title is the starting recording's folder. Since
-      # 6b75d835f dropped the session header from row 0, the five tabs below
-      # fit in `Cols` with the short `start`, and the strip never overflows.
-      # A title 51 cells longer restores the overflow the
-      # checks below are about: measured at 200 columns, the strip has 41
-      # cells to spare with four tabs and 62 with three, so the first tab
-      # still fits beside the second and third, and is the one scrolled
-      # behind the `‹` once the fourth opens.
+      # The first tab's title is the starting recording's folder, 51 cells
+      # longer than `start` (22beab9b9) so the strip is crowded. The shared
+      # fit (ACI-AREQ9) keeps every tab on the line and draws them narrower
+      # as they open, cutting their titles: measured at 200 columns, the
+      # first title is cut to 17 cells with three tabs, 13 with four and 10
+      # with five, all of them on the line. The checks below hold the five to
+      # that, and `tabCount` reads the cut titles.
       let p = writeNimProject("pty", start = StartTitle)
       defer: p.removeProject()
       var sess = launch(p)
@@ -260,11 +273,11 @@ suite "PLAT-65: Nim's compile-time tracing on a real terminal":
       let constStop = sess.stopLine("tracing.nim")
       checkpoint("constant stop: " & $constStop)
       ck constStop == CubesLine or constStop in ComputeLines
-      # The strip scrolls once it overflows (`‹ … ›`): the tabs before the
-      # new one are still there, the first behind the `‹`.
+      # The crowded strip keeps every tab on the line, narrower: the tabs
+      # before the new one are still there, the first among them.
       ck sess.tabCount(["tracing-static-block", "build-eval"]) == 2
       ck sess.tabCount(["tracing-constant"]) == 1
-      ck sess.stripScrolled()
+      ck sess.stripHoldsEveryTab(4)
 
       # MACRO: a press on the call, `Ctrl+K T M`.
       sess.pressLine("twice:")
@@ -275,7 +288,7 @@ suite "PLAT-65: Nim's compile-time tracing on a real terminal":
       checkpoint("macro stop: " & $macroStop)
       ck macroStop in MacroLines
       ck sess.tabCount(["tracing-constant", "tracing-static-block"]) == 2
-      ck sess.stripScrolled()
+      ck sess.stripHoldsEveryTab(5)
       ck sess.tabCount(["tracing-macro"]) == 1
       sess.finish()
 
