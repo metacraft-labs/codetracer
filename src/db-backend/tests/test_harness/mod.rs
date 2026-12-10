@@ -980,6 +980,17 @@ pub struct DapStdioTestClient {
     client: DapClient,
 }
 
+/// What a `launch` did with a recording
+/// ([`DapStdioTestClient::initialize_and_launch_trace_outcome`]).
+#[derive(Debug)]
+pub enum LaunchOutcome {
+    /// The launch opened the recording and stopped here: the location of its
+    /// first `ct/complete-move`.
+    Opened(Box<Location>),
+    /// The launch was refused: the message of the `ct/launch-failed` event.
+    Refused(String),
+}
+
 /// The longest [`DapStdioTestClient::initialize_and_launch_rr`] and the
 /// breakpoint helpers wait for one answer (see `initialize_and_launch_rr`):
 /// bounds on a db-backend that stopped answering, not on a slow one.
@@ -1168,6 +1179,79 @@ impl DapStdioTestClient {
     /// so a hand-built value pointing at a fixture erases the fixture
     /// from the working tree the moment the test ends.
     pub fn initialize_and_launch_trace(&mut self, trace_folder: &Path) -> Result<(), String> {
+        self.send_initialize_and_db_trace_launch(trace_folder)?;
+
+        // Wait for stopped event (entry point)
+        self.read_until_event("stopped", Duration::from_secs(30))?;
+        // Consume the complete-move event
+        self.read_until_event("ct/complete-move", Duration::from_secs(5))?;
+
+        Ok(())
+    }
+
+    /// Launch a DB trace and report what the launch did with it: where it
+    /// OPENED the recording, or the sentence it REFUSED it with.
+    ///
+    /// [`Self::initialize_and_launch_trace`] waits for the entry stop and
+    /// drops it, and a refused launch reaches it only as a timeout waiting
+    /// for `stopped`. A test about where a recording opens, or about a
+    /// launch that must be refused by name, needs both answers:
+    ///
+    /// * [`LaunchOutcome::Opened`] carries the location of the launch's
+    ///   `ct/complete-move`, once both it and `stopped` have arrived. The
+    ///   Debug Adapter Protocol does not order them against each other, so
+    ///   they are accepted in either order.
+    /// * [`LaunchOutcome::Refused`] carries the message of the engine's
+    ///   `ct/launch-failed` event (`dap_server::LAUNCH_FAILED_EVENT`), the
+    ///   event a handshake keys on when a launch it sent cannot succeed.
+    ///
+    /// Anything else within `timeout` is an `Err` naming what did arrive.
+    pub fn initialize_and_launch_trace_outcome(
+        &mut self,
+        trace_folder: &Path,
+        timeout: Duration,
+    ) -> Result<LaunchOutcome, String> {
+        self.send_initialize_and_db_trace_launch(trace_folder)?;
+
+        let start = Instant::now();
+        let mut stopped = false;
+        let mut location: Option<Location> = None;
+        let mut seen: Vec<String> = Vec::new();
+        loop {
+            let remaining = timeout.saturating_sub(start.elapsed());
+            if remaining.is_zero() {
+                return Err(format!(
+                    "the launch neither stopped nor was refused within {timeout:?}; saw: {seen:?}"
+                ));
+            }
+            let DapMessage::Event(event) = self.read_next(remaining)? else {
+                continue;
+            };
+            seen.push(event.event.clone());
+            match event.event.as_str() {
+                "stopped" => stopped = true,
+                "ct/complete-move" if location.is_none() => {
+                    location = Some(
+                        serde_json::from_value(event.body["location"].clone())
+                            .map_err(|e| format!("failed to parse the complete-move location: {e}"))?,
+                    );
+                }
+                "ct/launch-failed" => {
+                    let message = event.body["message"].as_str().unwrap_or_default().to_string();
+                    return Ok(LaunchOutcome::Refused(message));
+                }
+                _ => {}
+            }
+            if stopped && let Some(location) = location.take() {
+                return Ok(LaunchOutcome::Opened(Box::new(location)));
+            }
+        }
+    }
+
+    /// `initialize`, `configurationDone` and a `launch` of the DB trace at
+    /// `trace_folder`, in the front-ends' order; returns once the launch is
+    /// sent.
+    fn send_initialize_and_db_trace_launch(&mut self, trace_folder: &Path) -> Result<(), String> {
         // Send initialize
         let init = self.client.request("initialize", json!({}));
         self.send(&init)?;
@@ -1208,14 +1292,7 @@ impl DapStdioTestClient {
             .client
             .launch(launch_args)
             .map_err(|e| format!("failed to build launch: {}", e))?;
-        self.send(&launch)?;
-
-        // Wait for stopped event (entry point)
-        self.read_until_event("stopped", Duration::from_secs(30))?;
-        // Consume the complete-move event
-        self.read_until_event("ct/complete-move", Duration::from_secs(5))?;
-
-        Ok(())
+        self.send(&launch)
     }
 
     /// Set a breakpoint at the given line

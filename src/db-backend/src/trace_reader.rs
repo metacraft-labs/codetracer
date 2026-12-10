@@ -9,6 +9,7 @@ use codetracer_trace_types::{
     TypeRecord, TypeSpecificInfo, ValueRecord, VariableId,
 };
 
+pub use crate::ctfs_trace_reader::recorded_entry::RecordedEntryIdentity;
 use crate::db::{
     CellChange, DbCall, DbRecordEvent, DbStep, EndOfProgram, NEXT_INTERNAL_STEP_OVERS_LIMIT, OUTERMOST_CALL_DEPTH,
 };
@@ -149,6 +150,19 @@ pub trait TraceReader: std::fmt::Debug + Send {
 
     /// Total number of recorded calls.
     fn call_count(&self) -> usize;
+
+    /// The program entry the recording itself declares, if it declares one:
+    /// the identity in the container's `entry.dat` member, validated when the
+    /// recording was opened (`codetracer-trace-format-spec`
+    /// `recorded-entry-identity.md`, "Checked reader and replay").
+    ///
+    /// `MaterializedReplaySession::run_to_entry` opens on this call when it is
+    /// `Some`. `None`, the default, means the recording declares no entry and
+    /// the legacy entry selection applies. A recording whose `entry.dat` does
+    /// not validate is refused when it is opened, so it never gets here.
+    fn recorded_entry(&self) -> Option<RecordedEntryIdentity> {
+        None
+    }
 
     // ── Seekable call tree (M17b) ────────────────────────────────────
     //

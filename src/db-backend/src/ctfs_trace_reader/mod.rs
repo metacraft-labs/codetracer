@@ -44,6 +44,7 @@ pub mod linehits_namespace;
 pub mod materialization_cache;
 pub mod memwrites_namespace;
 pub mod meta_dat;
+pub mod recorded_entry;
 pub mod retired_members;
 pub mod server_prep_encoding;
 pub mod snapshot_payload;
@@ -304,6 +305,12 @@ pub struct CTFSTraceReader {
     /// New-format call entry/exit ranges used to rebuild step→call maps when a
     /// follow refresh grows the lazy step cache.
     call_ranges: Vec<CallRange>,
+    /// The program entry the recording declares in its `entry.dat` member,
+    /// validated when the container was opened
+    /// ([`recorded_entry::read_recorded_entry`]) and bound to this reader's
+    /// own call tree ([`Self::with_recorded_entry`]). `None` when the
+    /// container has no such member; a malformed one is refused at open.
+    recorded_entry: Option<recorded_entry::RecordedEntryIdentity>,
 }
 
 /// M24c-steps — the memoized whole-table step views the lazy step path builds on
@@ -769,6 +776,7 @@ impl CTFSTraceReader {
             #[cfg(feature = "nim-reader")]
             nim_reader: None,
             call_ranges: Vec::new(),
+            recorded_entry: None,
         })
     }
 }
@@ -940,6 +948,9 @@ impl CTFSTraceReader {
     /// - The file cannot be opened or is not a valid CTFS container
     /// - The container carries a member that is not part of the trace format
     ///   (`events.log`, `events.fmt`); the refusal names it
+    /// - The container carries an `entry.dat` member that does not validate;
+    ///   the refusal is a typed [`recorded_entry::RecordedEntryRefusal`] that
+    ///   names the member and why
     /// - Metadata is missing or malformed
     /// - The trace data cannot be deserialized
     pub fn open(path: &Path) -> Result<Self, Box<dyn Error>> {
@@ -967,8 +978,15 @@ impl CTFSTraceReader {
         // parse. Detect those first so we route them through the dedicated
         // sidecar path rather than the new-format CTFS code.
         retired_members::refuse_retired_members(ctfs)?;
+        // The recorded entry is checked before any stream is read, so a
+        // malformed `entry.dat` is refused in the format library's words, as a
+        // typed refusal the launch reports, and not by whichever reader below
+        // trips over the member first.
+        let recorded_entry = recorded_entry::read_recorded_entry(ctfs).map_err(|refusal| refusal.in_container(path))?;
         if let Some(reader) = Self::open_elixir_sidecar_format(ctfs, path)? {
-            return Ok(reader);
+            return Ok(reader
+                .with_recorded_entry(recorded_entry)
+                .map_err(|refusal| refusal.in_container(path))?);
         }
 
         let reader = if ctfs.has_file("steps.dat") {
@@ -983,7 +1001,47 @@ impl CTFSTraceReader {
         // attaches here is only ever consulted for line-only containers and
         // takes no decoder. This is the routing invariant the browser path
         // used to violate silently.
-        Self::attach_seekable_sources(reader, ctfs, Some(path), follow, None)
+        let reader = Self::attach_seekable_sources(reader, ctfs, Some(path), follow, None)?;
+        Ok(reader
+            .with_recorded_entry(recorded_entry)
+            .map_err(|refusal| refusal.in_container(path))?)
+    }
+
+    /// Attach the recorded entry identity read from this reader's container,
+    /// once it is bound to the call tree THIS reader serves.
+    ///
+    /// The format's checked reader has already validated the identity against
+    /// the container's own `calls.dat`, `steps.dat` and function table. This
+    /// second check binds it to what replay navigates: on the native path the
+    /// call tree comes from the Nim reader, which reads the container from its
+    /// path again, so the two could disagree if the file were replaced between
+    /// the reads. A disagreement is a refusal, never a quiet fall back to the
+    /// legacy entry.
+    fn with_recorded_entry(
+        mut self,
+        identity: Option<recorded_entry::RecordedEntryIdentity>,
+    ) -> Result<Self, recorded_entry::RecordedEntryRefusal> {
+        let Some(identity) = identity else {
+            return Ok(self);
+        };
+        let call = i64::try_from(identity.call_key)
+            .ok()
+            .and_then(|key| TraceReader::call(&self, CallKey(key)));
+        let binds = call.is_some_and(|call| {
+            u64::try_from(call.function_id.0).is_ok_and(|function| function == identity.function_id)
+                && u64::try_from(call.step_id.0).is_ok_and(|step| step == identity.entry_step)
+        });
+        if !binds {
+            return Err(recorded_entry::RecordedEntryRefusal::new(format!(
+                "{}: replay's call tree has no call {} of function {} entering at step {}",
+                recorded_entry::ENTRY_MEMBER,
+                identity.call_key,
+                identity.function_id,
+                identity.entry_step
+            )));
+        }
+        self.recorded_entry = Some(identity);
+        Ok(self)
     }
 
     /// Attach every SEEKABLE source the container advertises to an
@@ -1293,6 +1351,9 @@ impl CTFSTraceReader {
         let mut ctfs = CtfsReader::from_bytes(data)?;
 
         retired_members::refuse_retired_members(&ctfs)?;
+        // As in `open_with_ctfs`: the recorded entry is checked before any
+        // stream is read, and bound to the call tree once there is one.
+        let recorded_entry = recorded_entry::read_recorded_entry(&ctfs)?;
         let (reader, position_decoder) = if ctfs.has_file("steps.dat") {
             Self::open_new_format_rust(&mut ctfs)?
         } else {
@@ -1302,7 +1363,8 @@ impl CTFSTraceReader {
             (Self::open_without_step_stream(&mut ctfs)?, None)
         };
 
-        Self::attach_seekable_sources(reader, &mut ctfs, None, false, position_decoder)
+        let reader = Self::attach_seekable_sources(reader, &mut ctfs, None, false, position_decoder)?;
+        Ok(reader.with_recorded_entry(recorded_entry)?)
     }
 
     /// Open a new-format (split-stream) CTFS container **in pure Rust**, with
@@ -1647,6 +1709,7 @@ impl CTFSTraceReader {
                 #[cfg(feature = "nim-reader")]
                 nim_reader: None,
                 call_ranges,
+                recorded_entry: None,
             },
             position_decoder,
         ))
@@ -1991,6 +2054,7 @@ impl CTFSTraceReader {
             #[cfg(feature = "nim-reader")]
             nim_reader: None,
             call_ranges: Vec::new(),
+            recorded_entry: None,
         }))
     }
 
@@ -2971,6 +3035,7 @@ impl CTFSTraceReader {
                 None
             },
             call_ranges,
+            recorded_entry: None,
         })
     }
 
@@ -3054,6 +3119,7 @@ impl CTFSTraceReader {
             #[cfg(feature = "nim-reader")]
             nim_reader: None,
             call_ranges: Vec::new(),
+            recorded_entry: None,
         })
     }
 
@@ -3337,6 +3403,10 @@ impl TraceReader for CTFSTraceReader {
 
     fn call_count(&self) -> usize {
         self.db.calls.len()
+    }
+
+    fn recorded_entry(&self) -> Option<recorded_entry::RecordedEntryIdentity> {
+        self.recorded_entry
     }
 
     // ── Seekable call tree (M17b) ────────────────────────────────────

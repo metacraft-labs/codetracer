@@ -12,6 +12,7 @@ use codetracer_trace_types::{
 };
 use log::{error, info, trace, warn};
 
+use crate::ctfs_trace_reader::recorded_entry::{ENTRY_MEMBER, RecordedEntryIdentity, RecordedEntryRefusal};
 use crate::distinct_vec::DistinctVec;
 use crate::expr_loader::ExprLoader;
 use crate::lang::Lang;
@@ -2723,8 +2724,10 @@ impl MaterializedReplaySession {
         wraps
     }
 
-    /// The program's entry call: the first call in user source that is not
-    /// a `<toplevel>` root wrapping the program.
+    /// The program's entry call by the legacy selection, which applies when
+    /// the recording declares no entry call of its own (it has no `entry.dat`;
+    /// see [`Self::recorded_entry_step`]): the first call in user source that
+    /// is not a `<toplevel>` root wrapping the program.
     ///
     /// A wrapping root has to be skipped by name. Its function record sits at
     /// the entry point's `(path, line)` — in user source — so the path test
@@ -2747,6 +2750,29 @@ impl MaterializedReplaySession {
                         .unwrap_or(false)
             })
             .or_else(|| self.reader.call(CallKey(0)))
+    }
+
+    /// The step a recording opens on when it declares its entry call in
+    /// `entry.dat`: that call's first executable step, the rule the legacy
+    /// selection applies to the call it chooses (`recorded-entry-identity.md`:
+    /// "Replay selects the validated entry call and applies its existing
+    /// first-executable-step semantics").
+    ///
+    /// The reader validated `entry` and bound it to this call tree when the
+    /// recording was opened, so the call is there. Were it missing, the
+    /// recording is refused all the same: a declared entry never falls back to
+    /// the legacy selection.
+    fn recorded_entry_step(&self, entry: RecordedEntryIdentity) -> Result<StepId, RecordedEntryRefusal> {
+        let call = i64::try_from(entry.call_key)
+            .ok()
+            .and_then(|key| self.reader.call(CallKey(key)))
+            .ok_or_else(|| {
+                RecordedEntryRefusal::new(format!(
+                    "{ENTRY_MEMBER}: replay's call tree has no call {}",
+                    entry.call_key
+                ))
+            })?;
+        Ok(self.first_executable_step_for_call(call))
     }
 
     fn first_executable_step_for_call(&self, call: &DbCall) -> StepId {
@@ -2836,6 +2862,21 @@ impl ReplaySession for MaterializedReplaySession {
     }
 
     fn run_to_entry(&mut self) -> Result<(), Box<dyn Error>> {
+        // A recording that declares its entry call in `entry.dat` opens on it.
+        // The recorder knew which call is the program's entry, and no rule over
+        // the call tree can recover that when the `<toplevel>` root runs code
+        // of its own before the entry call opens (an EVM dispatcher, say): the
+        // legacy selection below opens such a recording on the root. The
+        // identity was validated when the recording was opened, and a
+        // recording whose `entry.dat` does not validate never gets here.
+        if let Some(entry) = self.reader.recorded_entry() {
+            let entry_step = self.recorded_entry_step(entry)?;
+            self.step_id_jump(entry_step);
+            return Ok(());
+        }
+
+        // No `entry.dat`: the legacy selection, unchanged.
+        //
         // "Run to entry" means stop at the program's entry point — the
         // first recorded call. Some recorders (notably the BEAM recorder)
         // emit leading scaffolding steps that precede every call: the

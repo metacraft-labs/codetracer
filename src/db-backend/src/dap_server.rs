@@ -41,7 +41,7 @@ use crate::transport_endpoint::unix_socket_path_for_pid;
 #[cfg(windows)]
 use crate::transport_endpoint::windows_named_pipe_path_for_pid;
 
-use crate::ctfs_trace_reader::{CTFSTraceReader, ctfs_container::CtfsReader};
+use crate::ctfs_trace_reader::{CTFSTraceReader, ctfs_container::CtfsReader, recorded_entry::RecordedEntryRefusal};
 use crate::trace_reader::TraceReader;
 
 use crate::transport::DapTransport;
@@ -586,6 +586,16 @@ fn setup(
                 return Ok(handler);
             }
             Err(e) => {
+                // A recording whose `entry.dat` does not validate is refused,
+                // by name. It is a materialised trace that declares where it
+                // starts, so it must not fall through to the replay-worker path
+                // below, whose failure would name neither the member nor why;
+                // nor may it open at another entry (`recorded-entry-identity.md`:
+                // a malformed present identity "MUST NOT fall back").
+                if e.is::<RecordedEntryRefusal>() {
+                    warn!("CTFS open refused {}: {e}", ctfs_path.display());
+                    return Err(e);
+                }
                 // Not a valid CTFS materialised trace — fall through to
                 // MCR native replay or rr replay-worker handling below.
                 //
@@ -1675,6 +1685,12 @@ pub fn setup_from_vfs(
                 }
                 Err(e) => {
                     info!("CTFS from_bytes failed for VFS path {candidate:?}: {e}");
+                    // A recording whose `entry.dat` does not validate keeps its
+                    // typed refusal, now naming the container, so the launch
+                    // reports it as the native path (`setup`) does.
+                    if let Some(refusal) = e.downcast_ref::<RecordedEntryRefusal>() {
+                        return Err(refusal.clone().in_container(Path::new(candidate)).into());
+                    }
                     return Err(format!("CTFS from_bytes failed for {candidate:?}: {e}").into());
                 }
             }
@@ -3387,8 +3403,11 @@ pub fn handle_message_browser(
 /// [`ReplayWorkerStartError`], whose `Display` renders the licensing spec's own
 /// wording for a quota refusal
 /// (`codetracer-specs/Planned-Features/CodeTracer-End-User-Licensing.md`
-/// §3.6 step 4). Every other failure keeps the `Debug` rendering the logs have
-/// always carried, because it is a developer-facing diagnostic with no
+/// §3.6 step 4). The reader's refusals whose wording is already decided, a
+/// container refused on version ([`ContainerVersionRefusal`]) and a recording
+/// whose `entry.dat` does not validate ([`RecordedEntryRefusal`]), are rendered
+/// with `Display` too. Every other failure keeps the `Debug` rendering the logs
+/// have always carried, because it is a developer-facing diagnostic with no
 /// specified user-facing form.
 ///
 /// The downcast walks the error as it was boxed by
@@ -3408,6 +3427,12 @@ fn launch_failure_text(err: &(dyn Error + 'static)) -> String {
     // written down.
     if let Some(version_refusal) = err.downcast_ref::<ContainerVersionRefusal>() {
         return version_refusal.to_string();
+    }
+    // A recording whose `entry.dat` does not validate: its sentence names the
+    // container, the member and the checked reader's reason, for the same
+    // reason `Display` is used above.
+    if let Some(entry_refusal) = err.downcast_ref::<RecordedEntryRefusal>() {
+        return entry_refusal.to_string();
     }
     format!("launch error: {err:?}")
 }
@@ -5173,6 +5198,40 @@ mod tests {
                 Ok(_) => panic!("{folder}/{trace_file} was opened as a recording"),
                 Err(e) => e.to_string(),
             }
+        }
+
+        /// A container in the VFS whose `entry.dat` does not validate is
+        /// refused by name, as the native launch refuses it: the typed refusal
+        /// survives, names the VFS path, and reaches the user through its
+        /// `Display` sentence rather than as an escaped debug string.
+        #[test]
+        fn a_vfs_container_whose_entry_dat_does_not_validate_is_refused_by_name() {
+            let folder = "browser-entry-refused";
+            let dir = tempfile::tempdir().unwrap();
+            let ct = dir.path().join("trace.ct");
+            crate::ctfs_trace_reader::ctfs_container::write_minimal_ctfs(
+                &ct,
+                &[("meta.dat", b"meta"), ("entry.dat", b"")],
+            )
+            .unwrap();
+            crate::vfs::vfs_write(&format!("{folder}/trace.ct"), std::fs::read(&ct).unwrap());
+
+            let (sender, _receiver) = std::sync::mpsc::channel::<DapMessage>();
+            let err = match setup_from_vfs(folder, "trace.ct", None, None, sender, true, "entry-test") {
+                Ok(_) => panic!("a container whose entry.dat does not validate was opened"),
+                Err(e) => e,
+            };
+            let refusal = err
+                .downcast_ref::<RecordedEntryRefusal>()
+                .unwrap_or_else(|| panic!("the refusal must stay typed; got: {err}"));
+            let candidate = format!("{folder}/trace.ct");
+            assert_eq!(refusal.container.as_deref(), Some(Path::new(&candidate)));
+            assert!(
+                refusal.reader_refusal.starts_with("entry.dat: "),
+                "{}",
+                refusal.reader_refusal
+            );
+            assert_eq!(launch_failure_text(err.as_ref()), refusal.to_string());
         }
 
         #[test]

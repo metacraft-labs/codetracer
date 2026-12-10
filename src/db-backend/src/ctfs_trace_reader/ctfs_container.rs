@@ -1876,6 +1876,27 @@ impl CtfsReader {
         self.files.contains_key(name)
     }
 
+    /// A copy of the whole container image this reader serves, read through
+    /// its own [`BlockSource`].
+    ///
+    /// It never reopens a path, which may by now name another file. It exists
+    /// for checks that have to own an immutable image of the very bytes this
+    /// reader parsed: the recorded-entry check
+    /// ([`super::recorded_entry::read_recorded_entry`]) hands it to the format
+    /// library's checked reader. A follow source serves the size it has
+    /// observed so far.
+    pub fn owned_image(&self) -> Result<Vec<u8>, CtfsError> {
+        let size = self.source.current_size();
+        let len = usize::try_from(size).map_err(|_| {
+            CtfsError::Corrupt(format!(
+                "container image of {size} bytes exceeds this platform's address space"
+            ))
+        })?;
+        let mut image = vec![0u8; len];
+        read_exact_at(self.source.as_ref(), 0, &mut image, "container image")?;
+        Ok(image)
+    }
+
     /// Test-support accessor: the `(size, map_block)` of a named file's
     /// directory entry, or `None` if absent.  Used by the M2 overlay tests
     /// (sibling module) to locate a file's data block / size field in the raw
