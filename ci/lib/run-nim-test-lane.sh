@@ -119,6 +119,23 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
+# THE LANE'S FILES, LISTED ONCE AND CHECKED. Every later use reads this one
+# list: the --file check, the shard, the specification readers, the run and
+# the known-failures audit. Listing can FAIL, not merely come back short: an
+# unknown lane fails it, and so does `vm-unit` (with the two lanes built on
+# it) when its JS-only classifier cannot classify a suite, naming the file
+# (see `_tlf_js_only_suites` in ci/lib/test-lane-files.sh). The run used to
+# read the list from a process substitution, whose status nothing sees, so a
+# failed classification ran whatever had been listed; and each use listed the
+# lane again, so one listing could fail while another did not. A failed
+# listing stops the lane here, before anything is compiled, with exit 2: the
+# status this script gives every outcome that is not a lane result (see the
+# recipe-owned refusal below), because no file ran.
+if ! _ct_lane_files="$(test_lane_files "${lane}")"; then
+	echo "ERROR: lane '${lane}': its file list could not be computed (see above); nothing was compiled or run." >&2
+	exit 2
+fi
+
 # The lane's files, or the shard NIM_TEST_LANE_SHARD=i/n names of them, or
 # the one file --file names.
 lane_run_files() {
@@ -127,7 +144,7 @@ lane_run_files() {
 		return
 	fi
 	if [ -z "${NIM_TEST_LANE_SHARD:-}" ]; then
-		test_lane_files "${lane}"
+		[ -z "${_ct_lane_files}" ] || printf '%s\n' "${_ct_lane_files}"
 		return
 	fi
 	local i="${NIM_TEST_LANE_SHARD%%/*}" n="${NIM_TEST_LANE_SHARD##*/}" k=0 f
@@ -142,16 +159,14 @@ lane_run_files() {
 		echo "run-nim-test-lane.sh: NIM_TEST_LANE_SHARD ${NIM_TEST_LANE_SHARD} is out of range" >&2
 		return 2
 	fi
-	# The lane's files into a variable first: read from a process
-	# substitution, an unknown lane's error was swallowed and its shard listed
-	# as empty, exit 0 (so a sharded run of it ran nothing and passed).
-	local all
-	all="$(test_lane_files "${lane}")" || return $?
+	# From the list checked above, never a process substitution of a fresh
+	# listing: that swallowed an unknown lane's error and listed its shard as
+	# empty, exit 0 (so a sharded run of it ran nothing and passed).
 	while read -r f; do
 		[ -n "${f}" ] || continue
 		[ $((k % n)) -eq $((i - 1)) ] && printf '%s\n' "${f}"
 		k=$((k + 1))
-	done <<<"${all}"
+	done <<<"${_ct_lane_files}"
 }
 if [ -n "${only_file}" ]; then
 	if [ -n "${NIM_TEST_LANE_SHARD:-}" ]; then
@@ -160,8 +175,7 @@ if [ -n "${only_file}" ]; then
 	fi
 	# The lane's own list is the authority: a file outside it would be run
 	# under flags nobody chose for it.
-	_ct_lane_all="$(test_lane_files "${lane}")" || exit 2
-	if ! grep -qxF -- "${only_file}" <<<"${_ct_lane_all}"; then
+	if ! grep -qxF -- "${only_file}" <<<"${_ct_lane_files}"; then
 		echo "run-nim-test-lane.sh: '${only_file}' is not one of lane '${lane}'s files" >&2
 		exit 2
 	fi
@@ -172,7 +186,7 @@ if [ "${list_shard}" -eq 1 ]; then
 fi
 if [ -n "${NIM_TEST_LANE_SHARD:-}" ]; then
 	lane_run_files >/dev/null || exit 2
-	echo "${lane}: shard ${NIM_TEST_LANE_SHARD} ($(lane_run_files | wc -l) of $(test_lane_files "${lane}" | grep -c .) file(s))"
+	echo "${lane}: shard ${NIM_TEST_LANE_SHARD} ($(lane_run_files | wc -l) of $(grep -c . <<<"${_ct_lane_files}") file(s))"
 fi
 
 # A RECIPE-OWNED LANE IS REFUSED HERE, BEFORE ANYTHING ELSE HAPPENS — before
@@ -210,9 +224,9 @@ fi
 # shellcheck source=ci/lib/spec-checkout.sh
 # shellcheck disable=SC1091 # resolved at runtime from $repo_root
 source "${repo_root}/ci/lib/spec-checkout.sh"
-_ct_spec_readers="$(test_lane_files "${lane}" | while read -r _ct_f; do
+_ct_spec_readers="$(while read -r _ct_f; do
 	[ -n "${_ct_f}" ] && grep -l 'spec_documents' "${_ct_f}" 2>/dev/null
-done)"
+done <<<"${_ct_lane_files}")"
 if _ct_specs_found="$(ct_resolve_specs_dir "${repo_root}" 2>"${TMPDIR:-/tmp}/ct-specs-tried.$$")"; then
 	export CT_SPECS_DIR="${_ct_specs_found}"
 	if [ -n "${_ct_spec_readers}" ]; then
@@ -1035,10 +1049,16 @@ lane_flush() {
 	done
 }
 
+# Captured and checked, not read from `< <(lane_run_files)`: a process
+# substitution's status is lost, and the loop would run whatever it printed.
+if ! _ct_run_list="$(lane_run_files)"; then
+	echo "ERROR: lane '${lane}': could not select the files to run; nothing was compiled or run." >&2
+	exit 2
+fi
 _ct_files=()
 while read -r f; do
 	[ -n "${f}" ] && _ct_files+=("${f}")
-done < <(lane_run_files)
+done <<<"${_ct_run_list}"
 _ct_count="${#_ct_files[@]}"
 printf 'file\toutcome\tcompile_s\trun_s\n' >"${_ct_timings}"
 _ct_pids=""
@@ -1133,7 +1153,7 @@ fi
 # reconciliation above cannot see this — it only ever looks at files that ran —
 # so the whole-lane view is checked once, here.
 if [ "${compile_only}" -eq 0 ]; then
-	if ! kf_audit="$(test_lane_files "${lane}" |
+	if ! kf_audit="$(printf '%s\n' "${_ct_lane_files}" |
 		xargs python3 "${repo_root}/ci/lib/known_failures.py" audit "${lane}" 2>&1)"; then
 		printf '%s\n' "${kf_audit}" >&2
 		exit 1

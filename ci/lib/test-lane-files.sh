@@ -178,18 +178,49 @@ _tlf_top_level_imports() {
 # the suites that import a JS-only stdlib module at top level; `reject` keeps
 # the rest. One predicate for both directions, so the native lane's
 # subtraction and the JS lane's addition are the same set by construction.
+#
+# A SUITE IT CANNOT CLASSIFY FAILS IT. The answer for each suite comes from two
+# processes, the import reader (awk) and the match (grep), and either can end
+# without answering: awk cannot read the file, grep exits 2, either of them or
+# the subshell around it dies on a signal (status 128 + n; a shell crashing
+# with heap corruption does exactly that). This used to be
+# `if grep -q ... <<<"$(_tlf_top_level_imports ...)"`, which read every one of
+# those as "imports no JS-only module": the suite moved into `vm-unit` (out of
+# `vm-unit-js`) and the lane ran on, so a crash changed which files it ran.
+# Now a suite is JS-only only when grep exits 0 having counted a match, and
+# native only when grep exits 1 having counted none. The count is read as well
+# as the status because a command bash could not start at all (a here-string
+# it could not create) also reports 1, grep's own number for "no match".
+# Anything else is named on stderr as `cannot classify <file>`. Every suite is
+# still tried, so all of them are named; then, if any failed, the function
+# prints NOTHING and returns 1. A lane's list is complete or absent, never
+# partial, even for a caller that does not check the status; the lanes built
+# on it (`vm-unit`, `vm-unit-js`, `vm-unit-wasm`) do check it, and fail.
 _tlf_js_only_suites() {
-	local mode="$1" f
+	local mode="$1" f imports count status listed="" failed=0
 	while read -r f; do
 		[ -n "${f}" ] || continue
 		[ -f "${f}" ] || continue
-		if grep -qE -- "${_TLF_JS_ONLY_IMPORT_RE}" <<<"$(_tlf_top_level_imports "${f}")"; then
-			[ "${mode}" = keep ] && printf '%s\n' "${f}"
-		else
-			[ "${mode}" = reject ] && printf '%s\n' "${f}"
+		imports="$(_tlf_top_level_imports "${f}")"
+		status=$?
+		if [ "${status}" -ne 0 ]; then
+			echo "_tlf_js_only_suites: cannot classify ${f}: reading its top-level imports failed (status ${status})" >&2
+			failed=1
+			continue
 		fi
+		count="$(grep -cE -- "${_TLF_JS_ONLY_IMPORT_RE}" <<<"${imports}")"
+		status=$?
+		case "${status}:${count}" in
+		0:[1-9]*) [ "${mode}" = keep ] && listed+="${f}"$'\n' ;;
+		1:0) [ "${mode}" = reject ] && listed+="${f}"$'\n' ;;
+		*)
+			echo "_tlf_js_only_suites: cannot classify ${f}: matching its imports gave status ${status} and count '${count}'" >&2
+			failed=1
+			;;
+		esac
 	done
-	return 0
+	[ "${failed}" -eq 0 ] || return 1
+	printf '%s' "${listed}"
 }
 
 # _TLF_VM_UNIT_JS_NOT_SHIPPED — the `vm-unit` suites whose subject is compiled
@@ -1935,7 +1966,15 @@ test_lane_files() {
 		# `ci/test/vm-unit-js-only-suites-test.sh` asserts that no suite in this
 		# lane imports a JS-only module, and proves the discovery on synthetic
 		# suites nobody listed.
-		_tlf_vm_unit_candidates | _tlf_js_only_suites reject |
+		#
+		# A suite the classifier cannot classify fails this lane, and the two
+		# built on it, rather than land on either side (see
+		# `_tlf_js_only_suites`). Its list is captured, not piped on, so that
+		# failure is this function's status even for a caller without
+		# `pipefail`.
+		local native_side
+		native_side="$(_tlf_vm_unit_candidates | _tlf_js_only_suites reject)" || return
+		printf '%s\n' "${native_side}" |
 			_tlf_reject '/test_plugin_tls\.nim$' '/test_plugin_host_wasm\.nim$'
 		# `test_plugin_tls` opens real TLS connections, which need a build with
 		# an SSL backend and OpenSSL at run time: it is `plugin-tls`'s.
@@ -1981,9 +2020,17 @@ test_lane_files() {
 		# native. CodeTracer-Embed-SDK.md §6.3's whole error taxonomy was inert
 		# on the backend the web debugger runs on.
 		#
+		# Both halves of this lane come from the JS-only classifier, which can
+		# fail (see `_tlf_js_only_suites`): each is captured and checked
+		# before anything is printed, so a failure is this lane's status and
+		# it lists nothing rather than half a lane.
+		local vm_unit_files js_only_files
+		vm_unit_files="$(test_lane_files vm-unit)" || return
+		js_only_files="$(_tlf_vm_unit_candidates | _tlf_js_only_suites keep)" || return
+
 		# The set is `vm-unit` minus what cannot compile under `nim js`, and
 		# each rejection says what breaks:
-		test_lane_files vm-unit |
+		printf '%s\n' "${vm_unit_files}" |
 			_tlf_reject \
 				'/test_editor_async_closure\.nim$' \
 				'/test_editor_test_controls_m4\.nim$' \
@@ -2232,8 +2279,9 @@ test_lane_files() {
 		#
 		# The two halves are disjoint by construction (`vm-unit` holds no
 		# JS-only suite), so nothing is listed twice. Each half is sorted; the
-		# concatenation is not, as it was not before.
-		_tlf_vm_unit_candidates | _tlf_js_only_suites keep
+		# concatenation is not, as it was not before. (The second half was
+		# computed, and checked, above.)
+		[ -z "${js_only_files}" ] || printf '%s\n' "${js_only_files}"
 		;;
 
 	vm-unit-wasm)
@@ -2277,7 +2325,13 @@ test_lane_files() {
 		#
 		# WHAT REMAINS is exactly one platform fact with two spellings:
 		# a wasm32 module cannot create a process.
-		test_lane_files vm-unit |
+		#
+		# `vm-unit`'s list can fail (its JS-only classifier could not classify
+		# a suite); it is captured and checked so this lane fails with it
+		# instead of running what was printed.
+		local vm_unit_files
+		vm_unit_files="$(test_lane_files vm-unit)" || return
+		printf '%s\n' "${vm_unit_files}" |
 			_tlf_reject \
 				'/test_editor_async_closure\.nim$' \
 				'/test_sdk_facade_boundary\.nim$' \

@@ -44,6 +44,25 @@
 #      JS-only module (inside `when defined(js):`, in a comment, as a project
 #      module path, or as a longer name) stay in `vm-unit`. Without this, (1)
 #      passes against a lib that rejects everything.
+#   5. A FAILED CLASSIFICATION IS NOT "NO MATCH" — the lib's classifier, over
+#      a JS-only suite whose classification is broken in each way it can
+#      break (grep exits 2; grep dies on a signal; grep never runs, which bash
+#      reports as 1, grep's own number for "no match"; the import reader
+#      exits non-zero; the subshell reading the imports dies on a signal),
+#      returns non-zero, names the suite on stderr (`cannot classify <file>`)
+#      and lists NOTHING, in either direction — not even the suites beside it
+#      that did classify. An `if grep -q ...; then ... else` read every one
+#      of those as "imports no JS-only module": the suite moved into
+#      `vm-unit` (out of `vm-unit-js`) and the lane ran on, so a crash
+#      changed which files a lane ran.
+#   6. THE LANES PROPAGATE IT — `vm-unit`, `vm-unit-js` and `vm-unit-wasm`,
+#      with one suite's imports unreadable and `pipefail` off (the default of
+#      most callers), return non-zero and list nothing, rather than a list
+#      that has merely lost or misplaced that suite.
+#   7. THE RUNNER STOPS — `ci/lib/run-nim-test-lane.sh vm-unit`, run from a
+#      scratch copy of `ci/lib` over two fixture suites while the
+#      classifier's grep fails, exits 2 naming the suite, before it compiles
+#      anything (a stub `nim` records no call).
 #
 # The synthetic tree is a temp directory, not a mock: the real lib is sourced
 # and run from it, because the lib's paths are repo-relative and that is the
@@ -51,7 +70,8 @@
 # below is written independently of the lib's rule (a tokenizer, not the
 # lib's regular expression) so the two can disagree.
 #
-# Pure bash + awk; contract 0 additionally needs `nim`. It runs in the lint
+# Pure bash + awk; contract 0 additionally needs `nim`, and contract 7 runs
+# the real runner with a stub compiler (no `nim` needed). It runs in the lint
 # stage (`ci/lint/nim.sh`), whose shell carries `nim`.
 #
 # Run directly:  bash ci/test/vm-unit-js-only-suites-test.sh
@@ -66,7 +86,7 @@ unit_dir=src/frontend/viewmodel/tests/unit
 # Contract 0 holds this against the toolchain.
 JS_ONLY_MODULES=(asyncjs dom jsbigints jsconsole jscore jsfetch jsffi jsformdata jsheaders jsre)
 
-TOTAL_CONTRACTS=5
+TOTAL_CONTRACTS=8
 checks=0
 failures=0
 skips=0
@@ -175,8 +195,10 @@ if command -v nim >/dev/null 2>&1; then
 	else
 		# A module is JS-only when its `when not defined(js)` guard is followed
 		# by a `{.fatal.}` or `{.error.}` pragma on the next line.
-		# The awk program is single-quoted on purpose: its `$0` is awk's.
-		# shellcheck disable=SC2016
+		# The awk program is single-quoted on purpose: its `$0` is awk's. And
+		# xargs runs the external awk, as meant: the function of that name
+		# below is a fault, defined only inside contracts 5 and 6's subshells.
+		# shellcheck disable=SC2016,SC2033
 		toolchain_js_only="$(find "${nim_lib}" -name '*.nim' -print0 |
 			xargs -0 awk '
 				FNR == 1 { guard = 0 }
@@ -343,6 +365,205 @@ if [ "${#wrongly_dropped[@]}" -eq 0 ]; then
 	ok "negative control: native fixture suites that only mention a JS-only module stay in both lanes"
 else
 	bad "negative control: native fixture suites misrouted" "${wrongly_dropped[@]}"
+fi
+
+# ---------------------------------------------------------------------------
+# 5 + 6 + 7. A classification that was never made fails, naming the suite.
+# ---------------------------------------------------------------------------
+# Each fault is injected by shadowing the one command it breaks: a function
+# in the shell that sources the real lib (5, 6), or an executable first on
+# the real runner's PATH (7). The lib's own code runs unmodified. The victim
+# is one JS-only fixture; the import-reader faults break it alone, so the
+# suites beside it still classify and a partial list would show.
+victim="${unit_dir}/test_fx_jsffi_std.nim"
+js_ok="${unit_dir}/test_fx_asyncjs_std.nim"
+native_ok="${unit_dir}/test_fx_native_plain.nim"
+
+# inject_fault FAULT — define, in the calling (sub)shell, the shadow for FAULT.
+# The shadows are functions defined from inside this one, which bash makes
+# global to the calling shell; every caller runs this in a subshell.
+inject_fault() {
+	case "$1" in
+	none) ;;
+	grep-error)
+		grep() { return 2; }
+		;;
+	grep-signal)
+		# Dies as the heap-corruption aborts seen on one host did: no
+		# output, status 128 + n.
+		grep() { (kill -KILL "${BASHPID}"); }
+		;;
+	grep-never-ran)
+		# What bash reports when a command's input cannot be set up (a
+		# here-string it cannot create, ...): the command never runs, and the
+		# status is 1, the very number grep uses for "no match".
+		grep() { return 1; }
+		;;
+	reader-error)
+		# Never meant for xargs (the oracle's `xargs awk` wants the real one).
+		# shellcheck disable=SC2032
+		awk() {
+			if [ "${!#}" = "${victim}" ]; then return 2; fi
+			command awk "$@"
+		}
+		;;
+	reader-signal)
+		# shellcheck disable=SC2032
+		awk() {
+			if [ "${!#}" = "${victim}" ]; then kill -KILL "${BASHPID}"; fi
+			command awk "$@"
+		}
+		;;
+	*)
+		echo "inject_fault: unknown fault '$1'" >&2
+		return 2
+		;;
+	esac
+}
+
+# classify_under FAULT MODE FILE... — the lib's `_tlf_js_only_suites MODE`
+# over FILE..., in the synthetic tree, with FAULT injected. Leaves its stdout
+# and stderr in ${work}/fault.out and ${work}/fault.err; returns its status.
+classify_under() {
+	local fault="$1" mode="$2"
+	shift 2
+	(
+		cd "${tree}" || exit 99
+		# shellcheck source=ci/lib/test-lane-files.sh
+		source "${lib}"
+		inject_fault "${fault}" || exit 99
+		printf '%s\n' "$@" | _tlf_js_only_suites "${mode}"
+	) >"${work}/fault.out" 2>"${work}/fault.err"
+}
+
+# fault_outcome STATUS — nothing when the faulted call just made failed as a
+# lane must: a non-zero STATUS, nothing on stdout, and the victim named on
+# stderr as `cannot classify <file>`. Otherwise, what it did instead.
+fault_outcome() {
+	local why="" listed
+	[ "$1" -ne 0 ] || why="returned 0"
+	if [ -s "${work}/fault.out" ]; then
+		listed="$(head -n 3 "${work}/fault.out" | tr '\n' ' ')"
+		why+="${why:+, }listed $(grep -c . "${work}/fault.out") file(s): ${listed}..."
+	fi
+	if ! grep -qF -- "cannot classify ${victim}" "${work}/fault.err"; then
+		why+="${why:+, }did not name the suite (stderr: $(head -c 300 "${work}/fault.err" | tr '\n' ' '))"
+	fi
+	printf '%s' "${why}"
+}
+
+# 5. Every fault, both directions, the victim among suites that do classify.
+# The fault-free run first: it shows the harness itself routes the three
+# suites correctly, so a failure below is the fault's and nothing else's.
+unclassified=()
+classify_under none keep "${native_ok}" "${js_ok}" "${victim}"
+control_keep=$?
+control_keep_out="$(cat "${work}/fault.out")"
+classify_under none reject "${native_ok}" "${js_ok}" "${victim}"
+control_reject=$?
+control_reject_out="$(cat "${work}/fault.out")"
+if [ "${control_keep}" -ne 0 ] || [ "${control_keep_out}" != "${js_ok}"$'\n'"${victim}" ]; then
+	unclassified+=("control (no fault), keep: returned ${control_keep}, listed [${control_keep_out//$'\n'/ }]")
+fi
+if [ "${control_reject}" -ne 0 ] || [ "${control_reject_out}" != "${native_ok}" ]; then
+	unclassified+=("control (no fault), reject: returned ${control_reject}, listed [${control_reject_out//$'\n'/ }]")
+fi
+faults=(grep-error grep-signal grep-never-ran reader-error reader-signal)
+for fault in "${faults[@]}"; do
+	for mode in keep reject; do
+		classify_under "${fault}" "${mode}" "${native_ok}" "${js_ok}" "${victim}"
+		status=$?
+		why="$(fault_outcome "${status}")"
+		[ -z "${why}" ] || unclassified+=("${fault}, ${mode}: ${why}")
+	done
+done
+if [ "${#unclassified[@]}" -eq 0 ]; then
+	ok "a failed classification fails: ${#faults[@]} faults x 2 directions each return non-zero, list nothing and name the suite"
+else
+	bad "a classification that was never made was reported as one" "${unclassified[@]}"
+fi
+
+# 6. The lane lists built on the classifier, with `pipefail` off: the status
+# must be the lane's own, not a property of the caller's shell options.
+lane_under_fault() {
+	(
+		cd "${tree}" || exit 99
+		set +o pipefail
+		# shellcheck source=ci/lib/test-lane-files.sh
+		source "${lib}"
+		inject_fault reader-error || exit 99
+		test_lane_files "$1"
+	) >"${work}/fault.out" 2>"${work}/fault.err"
+}
+partial=()
+for lane in vm-unit vm-unit-js vm-unit-wasm; do
+	lane_under_fault "${lane}"
+	status=$?
+	why="$(fault_outcome "${status}")"
+	[ -z "${why}" ] || partial+=("${lane}: ${why}")
+done
+if [ "${#partial[@]}" -eq 0 ]; then
+	ok "the lanes built on the classifier fail with it: vm-unit, vm-unit-js and vm-unit-wasm return non-zero and list nothing"
+else
+	bad "a lane list went on past a failed classification" "${partial[@]}"
+fi
+
+# 7. The real runner, from a scratch copy of ci/lib over the victim and one
+# native suite. The `grep` first on its PATH fails the classifier's match
+# (exit 2), recognised by its pattern argument, and passes every other call
+# to the real grep; the `nim` there records each call and fails it.
+runner_repo="${work}/runner"
+runner_bin="${work}/runner-bin"
+mkdir -p "${runner_repo}/ci" "${runner_repo}/${unit_dir}" "${runner_bin}" "${work}/runner-tmp"
+cp -r "${repo_root}/ci/lib" "${runner_repo}/ci/lib"
+cp "${tree}/${victim}" "${tree}/${native_ok}" "${runner_repo}/${unit_dir}/"
+classifier_re="$(
+	# shellcheck source=ci/lib/test-lane-files.sh
+	source "${lib}"
+	printf '%s' "${_TLF_JS_ONLY_IMPORT_RE}"
+)"
+cat >"${runner_bin}/grep" <<EOF
+#!/usr/bin/env bash
+for a in "\$@"; do
+	if [ "\${a}" = "\${VM_UNIT_JS_TEST_FAULT_RE}" ]; then
+		echo "\$*" >>"${work}/grep.faults"
+		exit 2
+	fi
+done
+exec "$(command -v grep)" "\$@"
+EOF
+cat >"${runner_bin}/nim" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >>"${work}/nim.calls"
+exit 1
+EOF
+chmod +x "${runner_bin}/grep" "${runner_bin}/nim"
+runner_out="$(cd "${runner_repo}" &&
+	PATH="${runner_bin}:${PATH}" \
+		VM_UNIT_JS_TEST_FAULT_RE="${classifier_re}" \
+		TMPDIR="${work}/runner-tmp" \
+		CT_NIM_CACHE_ROOT="${work}/runner-tmp/cache" \
+		CODETRACER_HOME="${work}/runner-tmp/home" \
+		CODETRACER_TUI_LAYOUT_DIR="${work}/runner-tmp/layout" \
+		CT_LANE_TIMEOUT=60 \
+		timeout 300 bash ci/lib/run-nim-test-lane.sh vm-unit 2>&1)"
+runner_status=$?
+runner_problems=()
+if [ ! -s "${work}/grep.faults" ]; then
+	runner_problems+=("the injected grep was never called, so nothing here was tested")
+fi
+[ "${runner_status}" -eq 2 ] || runner_problems+=("exited ${runner_status}, not 2")
+if ! grep -qF -- "cannot classify ${victim}" <<<"${runner_out}"; then
+	runner_problems+=("did not name the suite it could not classify")
+fi
+if [ -s "${work}/nim.calls" ]; then
+	runner_problems+=("compiled $(grep -c . "${work}/nim.calls") file(s) after the failure")
+fi
+if [ "${#runner_problems[@]}" -eq 0 ]; then
+	ok "the runner stops at a failed classification: exit 2, names the suite, compiles nothing"
+else
+	mapfile -t lines < <(printf '%s\n' "${runner_out}" | tail -n 12)
+	bad "the runner went on past a failed classification" "${runner_problems[@]}" "--- its last lines:" "${lines[@]}"
 fi
 
 echo
