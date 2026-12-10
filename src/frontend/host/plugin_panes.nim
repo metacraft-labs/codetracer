@@ -13,12 +13,12 @@
 ## ## DECORATIONS ARE JUDGED BY THEIR DOCUMENT VERSION (§11.4.5)
 ##
 ## A plugin computes its decorations against the text at some document
-## version and says which (`DecorationSet.version`); the user may have edited
-## the document since. So a set is never drawn as pushed: `decorationsFor`
-## reconciles it against the timeline of the document the front end draws
-## (`EditingDocument.timeline`), as the editor core's `pkPluginDecorations`
-## producer (`srTextDerived`, `reconcile.ProducerRules`), through
-## `reconcile.reconcile` and nothing else:
+## version and says which (`PushedDecorations.version`); the user may have
+## edited the document since. So a set is never drawn as pushed:
+## `decorationsFor` reconciles it against the timeline of the document the
+## front end draws (`EditingDocument.timeline`), as the editor core's
+## `pkPluginDecorations` producer (`srTextDerived`,
+## `reconcile.ProducerRules`), through `reconcile.reconcile` and nothing else:
 ##
 ## * an item that names its range (`from`/`to`, byte offsets in the text at
 ##   the set's version) is moved through an edit outside the range — drawn on
@@ -331,7 +331,7 @@ proc markOf(it: JsonNode; line: int; plugin: string): SourceDecoration =
   (line: line, glyph: it{"glyph"}.getStr("◆"), text: it{"text"}.getStr(""),
    plugin: plugin)
 
-proc judgeSet(pushed: DecorationSet; plugin: string;
+proc judgeSet(pushed: PushedDecorations; plugin: string;
               timeline: VersionedDocument; timelined: bool;
               report: var StalenessReport;
               ahead: var bool): seq[SourceDecoration] =

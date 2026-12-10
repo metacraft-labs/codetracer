@@ -186,11 +186,13 @@ type
     ## A push past the bucket's limit. `key` names the value a latest-value
     ## push replaces; it is "" for a push whose order matters.
 
-  DecorationSet* = object
+  PushedDecorations* = object
     ## One plugin's decorations for one document, as it last pushed them
     ## (a `decorations` message, §11.4.4). Kept as pushed: the host judges them
     ## against the document only when a front end draws them
-    ## (`host/plugin_panes`), because only the front end holds the text.
+    ## (`host/plugin_panes`), because only the front end holds the text. Not
+    ## the editor's anchored `decoration.DecorationSet`, which holds ranges
+    ## already placed in a text the editor has.
     version*: DocumentVersion
       ## The version of the text the plugin computed `items` from. Required on
       ## the wire (`protocol.violation`): a set is reconciled through the
@@ -249,7 +251,7 @@ type
     lastFault*: string
     views*: Table[string, ViewEntry]
     status*: OrderedTable[string, ViewNode]
-    decorations*: Table[string, DecorationSet]
+    decorations*: Table[string, PushedDecorations]
       ## The last set pushed for each document, by the document's path as the
       ## plugin named it.
     truncatedDecorations*: int
@@ -382,7 +384,7 @@ type
       ## dropped as stale.
     staleDropped*: int
     decorationSerial: int
-      ## The last `DecorationSet.serial` handed out.
+      ## The last `PushedDecorations.serial` handed out.
     faults*: seq[Fault]
     notifications*: seq[Notification]
     statusLine*: string
@@ -1581,7 +1583,7 @@ proc applyMessage(sup: Supervisor; inst: Instance; s: PluginSlot; t: string;
       items = cut
       sup.refuse(s, "decorations truncated to " & $MaxDecorationsPerDocument)
     inc sup.decorationSerial
-    s.decorations[msg{"document"}.getStr("")] = DecorationSet(
+    s.decorations[msg{"document"}.getStr("")] = PushedDecorations(
       version: DocumentVersion(int(msg{"version"}.getBiggestInt(0))),
       items: items, serial: sup.decorationSerial)
     sup.changed()
