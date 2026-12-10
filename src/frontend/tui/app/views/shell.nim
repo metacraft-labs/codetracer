@@ -980,7 +980,9 @@ proc paintSourceDecorations*(g: var StyledGrid; under: CellArea;
     else: under.height - 1
   let width = screen.gutterWidth + screen.codeWidth
   for d in model.sourceDecorations:
-    let i = d.line - model.source.viewportTop
+    # The row the painter drew the line on (`sourceBodyRowOf`): a fold above
+    # it moves it up, and a line a fold hides has none.
+    let i = model.source.sourceBodyRowOf(under, d.line)
     if i < 0 or i >= bodyRows:
       continue
     let label = " " & d.glyph & " " & d.text & " "
@@ -1005,7 +1007,8 @@ proc paintSourceMarkers*(g: var StyledGrid; under: CellArea;
     if screen.barRow >= 0: screen.barRow - under.row - 1
     else: under.height - 1
   for m in model.sourceMarkers:
-    let i = m.line - model.source.viewportTop
+    # The row the painter drew the line on, as for the decorations above.
+    let i = model.source.sourceBodyRowOf(under, m.line)
     if i < 0 or i >= bodyRows:
       continue
     var taken = false

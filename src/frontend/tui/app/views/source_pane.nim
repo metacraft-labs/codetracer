@@ -588,6 +588,25 @@ proc sourceRowPlan*(model: SourcePaneModel; area: CellArea): seq[PaneRow] =
                (if model.caretLine > 0: model.caretCellColumn - 1 else: -1),
                model.folds.hidden)
 
+proc sourceBodyRowOf*(model: SourcePaneModel; area: CellArea;
+                      line: int): int =
+  ## The body row (0-based, below the pane's top row) that `paintSourcePane`
+  ## draws 1-based `line`'s first row on, read from the same rows it walks
+  ## (`sourceRowPlan` when the file wraps, `drawnLineAt` when it does not);
+  ## -1 when no row shows the line: above or below the window, or hidden by
+  ## a fold. Whatever is drawn BESIDE a line (the plugins' decorations and
+  ## markers, `shell`) is placed by it, so a fold above the line, or a
+  ## wrapped line, moves it with the line.
+  let bodyRows = model.sourcePaneLayout(area).bodyRows
+  let plan = model.sourceRowPlan(area)
+  for i in 0 ..< bodyRows:
+    if plan.len > 0:
+      if i < plan.len and plan[i].line == line and plan[i].k == 0:
+        return i
+    elif drawnLineAt(model.viewportTop, i, model.folds.hidden) == line:
+      return i
+  -1
+
 proc sourceBarOf(model: SourcePaneModel; area: CellArea):
     tuple[shown: bool; row, left, cols: int; view: HorizontalView] =
   ## PLAT-70: where `paintSourcePane` draws the horizontal bar in `area`, and

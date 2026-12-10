@@ -24,6 +24,7 @@ import ../layout/cells
 import ../layout/profile
 import ../layout/project
 import ../views/shell
+from ../../../../common/view_vocabulary/editor_rows import EditorFolds
 
 const
   Metrics = "acme-tools.metrics/overview"
@@ -361,6 +362,49 @@ suite "a plugin pane moves, reveals and marks like a built-in one":
     for i, r in screen.rows:
       if i != marked and i > editor.row and i < editor.row + editor.height:
         ck r.runeAtPos(editor.col) != "★".runeAt(0)
+
+  test "a fold above marked lines moves the marks with them; a hidden line has none":
+    # The source pane draws no row for a line a fold hides, so the rows
+    # below a folded head show later lines. A plugin's decoration and marker
+    # are drawn beside the line the painter drew, not at `line - top`.
+    var model = newShellModel(160, 40)
+    model.source.path = "/tmp/x.py"
+    model.source.heldLines = @["def f():", "    a = 1", "    b = 2", "c = 3",
+                               "d = 4", "e = 5", "f = 6", "g = 7"]
+    model.source.firstHeldLine = 1
+    model.source.totalLineCount = 8
+    model.source.viewportTop = 1
+    model.source.executionLine = 4
+    # `def f():` folded: lines 2-3 have no row.
+    model.source.folds = EditorFolds(hidden: @[(2, 3)], heads: @[1])
+    model.sourceDecorations = @[
+      SourceDecorationMark(line: 4, glyph: "◆", text: "metrics: line 4",
+                           plugin: "acme-tools.metrics"),
+      SourceDecorationMark(line: 3, glyph: "▲", text: "hidden line 3",
+                           plugin: "acme-tools.metrics")]
+    model.sourceMarkers = @[
+      SourceDecorationMark(line: 5, glyph: "★", text: "hotspot",
+                           plugin: "acme-tools.metrics"),
+      SourceDecorationMark(line: 2, glyph: "✚", text: "hidden line 2",
+                           plugin: "acme-tools.metrics")]
+    let screen = shellScreen(model, 160, 40)
+    let editor = screen.projection.regionFor(paneEditor)
+    checkpoint screen.rows.join("\n")
+    var codeRow, markedRow = -1
+    var decoRow = -1
+    for i, r in screen.rows:
+      if "c = 3" in r: codeRow = i
+      if "d = 4" in r: markedRow = i
+      if "◆ metrics: line 4" in r: decoRow = i
+    ck codeRow >= 0
+    ck markedRow == codeRow + 1
+    # The decoration is on the row of line 4, under the folded head.
+    ck decoRow == codeRow
+    ck screen.rows[markedRow].runeAtPos(editor.col) == "★".runeAt(0)
+    # A mark on a line the fold hides is drawn nowhere.
+    for r in screen.rows:
+      ck not ("▲ hidden line 3" in r)
+      ck not ("✚" in r)
 
 suite "a docked plugin pane previews on hover like a built-in one":
 
