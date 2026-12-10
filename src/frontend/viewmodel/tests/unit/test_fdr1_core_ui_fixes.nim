@@ -33,6 +33,20 @@ const
     "zk_shields_flow_window.json"
   ZkShieldsFixtureText = staticRead(ZkShieldsFixturePath)
   RepoRoot = currentSourcePath().parentDir / ".." / ".." / ".." / ".." / ".."
+  # The stylesheets the FDR-1.3 and FDR-1.5 cases inspect are read at COMPILE
+  # time too, like the fixture above. This suite also runs on the JavaScript
+  # backend (the `vm-unit-js` lane), where a run-time `readFile` compiles to a
+  # call of `fopen`, which node does not provide: those cases raised
+  # `fopen is not defined` before checking anything. `staticRead` embeds each
+  # sheet in the test program on every backend, and a missing sheet is a
+  # compile error naming its path. A case binds its sheet to a `let` before
+  # searching it, because on the JavaScript backend every use of a string
+  # `const` rebuilds the string (see ci/test/js-const-iteration-test.sh).
+  StylesDir = RepoRoot / "src" / "frontend" / "styles" / "components"
+  ButtonSheet = staticRead(StylesDir / "button.styl")
+  EventLogSheet = staticRead(StylesDir / "event_log.styl")
+  LowLevelEditorSheet = staticRead(StylesDir / "low_level_editor.styl")
+  TextEditorSheet = staticRead(StylesDir / "text_editor.styl")
 
 proc findAll(node: MockNode; pred: proc(n: MockNode): bool;
              found: var seq[MockNode]) =
@@ -281,7 +295,7 @@ suite "FDR-1.3: VARIABLES rows show clean types and valid origin badge assets/to
     check not unkLabel.endsWith(":")
 
   test "origin-icon CSS mask URLs resolve inside the build directory (../../public)":
-    let buttonStyl = readFile(RepoRoot / "src/frontend/styles/components/button.styl")
+    let buttonStyl = ButtonSheet
     check "../../../public/resources/origin-icons/" notin buttonStyl
     check "../../public/resources/origin-icons/sigma.svg" in buttonStyl
     check "../../public/resources/origin-icons/clock-rewind.svg" in buttonStyl
@@ -294,7 +308,7 @@ suite "FDR-1.3: VARIABLES rows show clean types and valid origin badge assets/to
 suite "FDR-1.5: Event Log header sizing and Low Level Code / Call Trace tooltips":
 
   test "Event Log kind column stylesheet is wide enough for KIND header without !important 2.3ch cap":
-    let styl = readFile(RepoRoot / "src/frontend/styles/components/event_log.styl")
+    let styl = EventLogSheet
     let startIdx = styl.find(".eventLog-event")
     check startIdx >= 0
     let blockSlice = styl[startIdx ..< min(styl.len, startIdx + 350)]
@@ -302,7 +316,7 @@ suite "FDR-1.5: Event Log header sizing and Low Level Code / Call Trace tooltips
     check "min-width: 2.3ch" notin blockSlice
 
   test "Low Level Code instruction rows expose hover tooltips and expandable other column":
-    let styl = readFile(RepoRoot / "src/frontend/styles/components/low_level_editor.styl")
+    let styl = LowLevelEditorSheet
     check "grid-template-columns: minmax(5em, max-content) 6em 18em 14em" notin styl
 
     createRoot proc(dispose: proc()) =
@@ -331,7 +345,7 @@ suite "FDR-1.5: Event Log header sizing and Low Level Code / Call Trace tooltips
       dispose()
 
   test "inline macro expansion container uses height: 100% instead of fixed 12.5em":
-    let styl = readFile(RepoRoot / "src/frontend/styles/components/text_editor.styl")
+    let styl = TextEditorSheet
     let startIdx = styl.find(".expansion\n")
     check startIdx >= 0
     let blockSlice = styl[startIdx ..< min(styl.len, startIdx + 200)]
