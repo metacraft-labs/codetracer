@@ -127,7 +127,7 @@ BUILD_SIBLINGS="${SUITE_ROOT}/scripts/build-siblings.sh"
 # Every contract this suite claims to check. A suite that silently runs fewer
 # assertions than it advertises is a suite that stops protecting anything, so
 # the count is asserted at the end and has to be changed deliberately.
-EXPECTED_ASSERTIONS=238
+EXPECTED_ASSERTIONS=254
 
 ASSERTIONS=0
 FAILURES=0
@@ -736,17 +736,17 @@ assert_contains "$(check_si)" "FRESH" \
 si_record_text="$(cat "${si_record}")"
 assert_contains "${si_record_text}" "\"head\": \"${si_head}\"" \
 	"the record names the sibling checkout's HEAD"
-assert_contains "${si_record_text}" "${SI_SIB}/src/data.txt" \
-	"...and the file its module embeds with a literal staticRead"
-assert_contains "${si_record_text}" "${SI_CT}/assets/a.txt" \
+assert_contains "${si_record_text}" '"../sib/src/data.txt": "sha256:' \
+	"...and the file its module embeds with a literal staticRead, by its digest"
+assert_contains "${si_record_text}" '"assets/a.txt": "sha256:' \
 	"...and the file a module of this checkout embeds"
 assert_not_contains "${si_record_text}" "/nix/store/" \
 	"a Nix store module is not compared (a store path is immutable)"
-assert_not_contains "${si_record_text}" "\"path\": \"${SI_CT}\"" \
+assert_not_contains "${si_record_text}" '"path": "."' \
 	"a gorgeEx named in a comment does not make this checkout a compared repository"
 
 assert_contains "$(node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(JSON.stringify(r.dirs))' "${si_record}" 2>&1)" \
-	"[\"${SI_GEN}\"]" \
+	'["../gen"]' \
 	"only the checkout with a read the scan cannot resolve is walked whole"
 
 # That checkout's git-ignored build output is regenerated after the compile:
@@ -791,14 +791,18 @@ assert_contains "$(check_si)" "FRESH" \
 	"...and cleaning it makes it fresh again"
 
 # A bundle built from a dirty sibling is fresh while it stays as it was, and an
-# edit to one of its modules after that is still refused, by mtime.
+# edit to one of its modules after that is still refused: the edit is newer
+# than the compile and its bytes are not the recorded ones (a rewrite with the
+# same bytes is not an edit; see the next section).
 printf 'r2\n' >"${SI_SIB}/README"
 record_si
 assert_contains "$(check_si)" "FRESH" \
 	"a bundle built from a dirty sibling is fresh while the sibling is unchanged"
+printf 'd2\n' >"${SI_SIB}/src/data.txt"
 touch -t 202001040000 "${SI_SIB}/src/data.txt"
 run_expect_failure "an embedded sibling file edited after the build is refused" \
 	"is older than its input ${SI_SIB}/src/data.txt" -- check_si
+printf 'd\n' >"${SI_SIB}/src/data.txt"
 touch -t 202001010000 "${SI_SIB}/src/data.txt"
 git -C "${SI_SIB}" checkout -q -- README
 record_si
@@ -866,6 +870,194 @@ console.log(r.files.concat(r.absent).join(","));
 MJS
 assert_contains "$(node "${TEST_ROOT}/scan-literal.mjs" 2>&1)" "/m/x.txt" \
 	"...and a command-syntax literal resolves against the module's directory"
+
+# ---------------------------------------------------------------------------
+section "a bundle whose inputs are unchanged is fresh wherever and whenever it is checked"
+# ---------------------------------------------------------------------------
+#
+# The input record named every input by the absolute path of the tree that
+# built it, compared each git checkout's HEAD and dirty flag at that path, and
+# refused any input whose mtime was newer than the compile. So a bundle passed
+# only in the tree that built it, and only until something touched an input:
+#
+#   * a copy of the workspace on another host, made with `rsync -a` and
+#     without `.git`, was refused: "compiled from the checkout
+#     <building tree>/libs/nim-regex, which is no longer a git checkout";
+#   * in the building tree, a `nimble` run in an unrelated workspace that
+#     re-installed a shared package under `~/.nimble/pkgs2` with the same bytes
+#     made the bundle "older than its input .../results.nim";
+#   * on the building host, a copy was compared with the BUILDING tree's
+#     files, so an edit made to the copy passed.
+#
+# The record now names an input inside the workspace relative to the checkout
+# (`../isonim/...` for a sibling) and keeps a content digest of each input; a
+# newer mtime is only a reason to compare that digest; and a checkout that is
+# no longer a git checkout is compared by the digests of what the compile read
+# from it. Content that changed is refused as before.
+#
+# A synthetic workspace like the one above, plus a checkout nested in this one
+# (as `libs/nim-regex` is in codetracer) and a package directory outside the
+# workspace that every workspace shares (as `~/.nimble/pkgs2` is). The copies
+# are made with `cp -a`, which keeps mtimes as `rsync -a` does; the copy
+# "without .git" then has every `.git` removed, as `--exclude .git` leaves
+# them out. Its checkout is renamed, as the observed copy's was.
+RL="${TEST_ROOT}/relocate"
+RL_WS="${RL}/built"
+RL_CT="${RL_WS}/ct"
+RL_SUB="${RL_CT}/libs/sub"
+RL_SIB="${RL_WS}/sib"
+RL_GEN="${RL_WS}/gen"
+RL_FX="${RL_WS}/fixtures"
+RL_PKG="${RL}/pkgs/pkg-1.0"
+mkdir -p "${RL_CT}/storybook/dist" "${RL_CT}/storybook/storybook-static" "${RL_CT}/src/frontend" \
+	"${RL_SUB}/src" "${RL_SIB}/src" "${RL_GEN}/src" "${RL_GEN}/build" "${RL_FX}" "${RL_PKG}"
+printf 'x\n' >"${RL_CT}/storybook/dist/components.js"
+printf 'x\n' >"${RL_CT}/storybook/storybook-static/index.html"
+printf 'import pkg, sub\n' >"${RL_CT}/src/frontend/ui.nim"
+printf 'proc sub*() = discard\n' >"${RL_SUB}/src/sub.nim"
+printf 'const s = staticRead("data.txt")\n' >"${RL_SIB}/src/sib.nim"
+printf 'd\n' >"${RL_SIB}/src/data.txt"
+printf 'const g = staticRead(currentSourcePath().parentDir / "../build/map.json")\n' >"${RL_GEN}/src/gen.nim"
+printf '{"flex":1}\n' >"${RL_GEN}/build/map.json"
+printf 'build/\n' >"${RL_GEN}/.gitignore"
+printf '{"files":{"one.json":{}}}\n' >"${RL_FX}/manifest.json"
+printf '{"v":1}\n' >"${RL_FX}/one.json"
+printf 'proc ok*(): bool = true\n' >"${RL_PKG}/pkg.nim"
+# Every input predates the compile, stated, and is stamped before it is
+# committed, so that `git status` sees clean checkouts.
+find "${RL}" -type f -exec touch -t 202001010000 {} +
+for rl_repo in "${RL_CT}" "${RL_SUB}" "${RL_SIB}" "${RL_GEN}"; do
+	git -C "${rl_repo}" init -q
+	git -C "${rl_repo}" config user.email t@t.local
+	git -C "${rl_repo}" config user.name t
+done
+for rl_repo in "${RL_SUB}" "${RL_SIB}" "${RL_GEN}"; do
+	git -C "${rl_repo}" add -A
+	git -C "${rl_repo}" commit -qm "sources"
+done
+git -C "${RL_CT}" add src
+git -C "${RL_CT}" commit -qm "checkout sources"
+rl_sib_head="$(git -C "${RL_SIB}" rev-parse HEAD)"
+printf '%s\n' "${RL_CT}/src/frontend/ui.nim" "${RL_SUB}/src/sub.nim" "${RL_SIB}/src/sib.nim" \
+	"${RL_GEN}/src/gen.nim" "${RL_PKG}/pkg.nim" \
+	"/nix/store/00000000000000000000000000000000-nim/lib/system.nim" >"${TEST_ROOT}/rl.deps"
+cat >"${TEST_ROOT}/rl-fixture.json" <<JSON
+{"root": "${RL_FX}", "inputs": ["${RL_FX}/manifest.json", "${RL_FX}/one.json"],
+ "absent": ["${RL_WS}/private/manifest.json"]}
+JSON
+touch -t 202001020000 "${RL_CT}/storybook/dist/components.js" "${RL_CT}/storybook/dist/components.js.compiled"
+touch -t 202001030000 "${RL_CT}/storybook/storybook-static/index.html"
+rl_record="${RL_CT}/storybook/dist/components.js.inputs.json"
+record_rl() { record_inputs "${RL_CT}" "${TEST_ROOT}/rl.deps" "${TEST_ROOT}/rl-fixture.json"; }
+check_rl() { node "${TEST_ROOT}/check-storybook.mjs" "$1" 2>&1; }
+record_rl
+
+assert_contains "$(check_rl "${RL_CT}")" "FRESH" \
+	"the bundle is fresh in the tree that built it"
+assert_contains "$(node -e '
+const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+const named = (p) => (/^sha256:[0-9a-f]{64}$/.test(r.files?.[p] ?? "") ? "digest" : "missing");
+console.log(r.checkout, named("../sib/src/data.txt"), named("libs/sub/src/sub.nim"), named(process.argv[2]));
+' "${rl_record}" "${RL_PKG}/pkg.nim" 2>&1)" "../.. digest digest digest" \
+	"the record names inputs in the workspace relative to the checkout, a shared package by its path, each with a digest"
+
+# THE SECOND OBSERVED CASE, in the building tree. A build elsewhere
+# re-installs the shared package with the same bytes, and a checkout of
+# another branch and back rewrites a sibling's file with the same bytes: only
+# their mtimes move.
+cp "${RL_PKG}/pkg.nim" "${TEST_ROOT}/rl-pkg.nim"
+cp "${TEST_ROOT}/rl-pkg.nim" "${RL_PKG}/pkg.nim"
+assert_contains "$(check_rl "${RL_CT}")" "FRESH" \
+	"a shared package input rewritten with the same bytes after the build leaves the bundle fresh"
+cp "${RL_SIB}/src/data.txt" "${TEST_ROOT}/rl-data.txt"
+cp "${TEST_ROOT}/rl-data.txt" "${RL_SIB}/src/data.txt"
+assert_contains "$(check_rl "${RL_CT}")" "FRESH" \
+	"...and so does a sibling's input rewritten with the same bytes"
+touch -t 202001010000 "${RL_SIB}/src/data.txt"
+printf 'proc ok*(): bool = false\n' >"${RL_PKG}/pkg.nim"
+run_expect_failure "a shared package input rewritten with other bytes is still refused" \
+	"is older than its input ${RL_PKG}/pkg.nim" -- check_rl "${RL_CT}"
+cp "${TEST_ROOT}/rl-pkg.nim" "${RL_PKG}/pkg.nim"
+
+# The digests vouch only for bytes the compile could have read: an input
+# written after the compile started has none, so it is refused even with the
+# bytes it had when the record was written, which need not be the ones the
+# compile read.
+touch -t 202001040000 "${RL_PKG}/pkg.nim"
+record_rl
+run_expect_failure "an input written after the compile started is refused, though unchanged since the record" \
+	"is older than its input ${RL_PKG}/pkg.nim" -- check_rl "${RL_CT}"
+touch -t 202001010000 "${RL_PKG}/pkg.nim"
+record_rl
+
+# A record of the previous format names absolute paths and keeps no digests:
+# refused as another format, so that a bundle built before this is rebuilt once.
+cp "${rl_record}" "${TEST_ROOT}/rl-record.saved"
+node -e '
+const fs = require("fs");
+const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+fs.writeFileSync(process.argv[1], JSON.stringify({ ...r, version: 2 }));
+' "${rl_record}"
+run_expect_failure "an input record of the previous format is refused, so the bundle is rebuilt once" \
+	"has an input record of another format" -- check_rl "${RL_CT}"
+cp "${TEST_ROOT}/rl-record.saved" "${rl_record}"
+
+# THE FIRST OBSERVED CASE: the workspace copied without `.git`, its checkout
+# renamed, and checked where the building tree does not exist, as on another
+# host (the building tree is moved away for it).
+RL_BARE="${RL}/copied"
+cp -a "${RL_WS}" "${RL_BARE}"
+mv "${RL_BARE}/ct" "${RL_BARE}/codetracer"
+find "${RL_BARE}" -name .git -prune -exec rm -rf {} +
+mv "${RL_WS}" "${RL}/built.away"
+assert_contains "$(check_rl "${RL_BARE}/codetracer")" "FRESH" \
+	"a copy of the workspace at another path and without .git is fresh where the building tree is gone"
+mv "${RL}/built.away" "${RL_WS}"
+
+# With the building tree back, as on the building host, the copy is still
+# checked against its own files. Each change below keeps the file's mtime, and
+# the copy has no git state, so only the content can show it.
+printf 'd2\n' >"${RL_BARE}/sib/src/data.txt"
+touch -t 202001010000 "${RL_BARE}/sib/src/data.txt"
+run_expect_failure "an input edited in the copy is refused, though the building tree still holds the original" \
+	"${RL_BARE}/sib, which is no longer a git checkout" -- check_rl "${RL_BARE}/codetracer"
+assert_contains "$(check_rl "${RL_BARE}/codetracer")" "its input ${RL_BARE}/sib/src/data.txt has changed" \
+	"...and the refusal names the copied input whose content changed"
+printf 'd\n' >"${RL_BARE}/sib/src/data.txt"
+touch -t 202001010000 "${RL_BARE}/sib/src/data.txt"
+printf '{"flex":2}\n' >"${RL_BARE}/gen/build/map.json"
+touch -t 202001010000 "${RL_BARE}/gen/build/map.json"
+run_expect_failure "a file changed in a walked checkout of the copy is refused by its content" \
+	"${RL_BARE}/gen, which is no longer a git checkout, and ${RL_BARE}/gen/build/map.json" \
+	-- check_rl "${RL_BARE}/codetracer"
+printf '{"flex":1}\n' >"${RL_BARE}/gen/build/map.json"
+touch -t 202001010000 "${RL_BARE}/gen/build/map.json"
+printf '{"v":2}\n' >"${RL_BARE}/fixtures/one.json"
+touch -t 202001010000 "${RL_BARE}/fixtures/one.json"
+run_expect_failure "fixture data changed in the copy is refused" \
+	"embeds the Agent Harbor fixture set at ${RL_BARE}/fixtures, which has changed" -- check_rl "${RL_BARE}/codetracer"
+printf '{"v":1}\n' >"${RL_BARE}/fixtures/one.json"
+touch -t 202001010000 "${RL_BARE}/fixtures/one.json"
+mkdir -p "${RL_BARE}/private"
+printf '{}\n' >"${RL_BARE}/private/manifest.json"
+run_expect_failure "a path whose absence chose the fixture set, present in the copy, is refused" \
+	"${RL_BARE}/private/manifest.json did not exist" -- check_rl "${RL_BARE}/codetracer"
+rm -rf "${RL_BARE}/private"
+
+# A copy that keeps `.git` is compared by its own git state and its own walk.
+RL_GITC="${RL}/copied-with-git"
+cp -a "${RL_WS}" "${RL_GITC}"
+mv "${RL_GITC}/ct" "${RL_GITC}/codetracer"
+assert_contains "$(check_rl "${RL_GITC}/codetracer")" "FRESH" \
+	"a copy of the workspace that keeps .git is fresh at its new path"
+printf '{"flex":3}\n' >"${RL_GITC}/gen/build/map.json"
+run_expect_failure "a git-ignored file changed in the copy's walked checkout is refused" \
+	"is older than ${RL_GITC}/gen/build/map.json" -- check_rl "${RL_GITC}/codetracer"
+printf '{"flex":1}\n' >"${RL_GITC}/gen/build/map.json"
+touch -t 202001010000 "${RL_GITC}/gen/build/map.json"
+git -C "${RL_GITC}/sib" commit -q --allow-empty -m "a later sibling commit"
+run_expect_failure "the copy's sibling checkout moved to another commit is refused" \
+	"was compiled from ${RL_GITC}/sib at ${rl_sib_head:0:12}" -- check_rl "${RL_GITC}/codetracer"
 
 # ---------------------------------------------------------------------------
 section "A components build that Nim left unchanged is still a fresh build"
@@ -975,7 +1167,7 @@ if [[ ! ${bundle} -nt ${CB_REF} && ! ${CB_REF} -nt ${bundle} ]]; then
 else
 	bad "a compile nim left unchanged leaves the bundle's mtime alone" "the bundle's mtime moved"
 fi
-assert_contains "$(cat "${bundle}.inputs.json" 2>&1)" "${CB}/src/frontend/ui.nim" \
+assert_contains "$(cat "${bundle}.inputs.json" 2>&1)" '"src/frontend/ui.nim": "sha256:' \
 	"the recipe records the modules the compiler listed beside the bundle"
 assert_contains "$(cat "${CB_NIM_CALLS}")" "--genScript:on" \
 	"...from the compiler's own dependency list"
@@ -1353,7 +1545,7 @@ else
 fi
 assert_contains "$(check_ro)" "FRESH" \
 	"a bundle the storybook-build chain has just built is fresh, though its styles recipe rewrote a walked file"
-assert_contains "$(cat "${ro_outputs}" 2>&1)" "\"path\": \"${RO_GEN}/build/map.json\"" \
+assert_contains "$(cat "${ro_outputs}" 2>&1)" '"path": "../gen/build/map.json"' \
 	"...because the chain recorded that rewrite, whose bytes are the ones the compile read"
 
 # The styles recipe run again on its own, after the corpus: the bundle is still

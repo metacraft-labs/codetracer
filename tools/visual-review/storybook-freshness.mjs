@@ -42,7 +42,9 @@ import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } fr
 // `scripts/docs/capture-book-page-screenshot.mjs`: an mtime that merely LOOKS
 // newer — a `git checkout` rewriting a file with identical bytes — is enough to
 // refuse, because the remedy is a rebuild and the alternative is a published
-// review of a product that no longer exists.
+// review of a product that no longer exists. (The input record of the
+// components bundle keeps a digest of every input, so it compares content
+// instead: see `INPUTS_RECORD`.)
 //
 // `isOutput(path, stat)`, when given, names files that are build outputs
 // rather than sources, which are passed over.
@@ -128,11 +130,29 @@ export function componentsCompiledAt(bundle) {
 //
 // The record, `storybook/dist/components.js.inputs.json`:
 //
-//   files    every input file, compared by mtime with the compile. The
-//            modules (Nix store paths excepted: a store path is immutable),
-//            the literal `staticRead`/`slurp` targets beside them, the
-//            embedded fixture files, and the Nim configuration files that
-//            exist among those the compile loads.
+//   checkout the checkout the record was written for, relative to the
+//            directory the record is in (`../..`). Every path below that is
+//            inside the WORKSPACE, the checkout's parent directory where its
+//            siblings are, is written relative to this checkout
+//            (`src/frontend/ui.nim`, `../isonim/src/isonim.nim`, `.` for the
+//            checkout itself); any other path (a package under
+//            `~/.nimble/pkgs2` that every workspace shares, the user's Nim
+//            configuration) is absolute. The guard resolves them against the
+//            checkout the record is in when it runs (`inputNamer`), so a
+//            workspace copied to another path, or to another host, is
+//            compared with its own files and not with the building tree's.
+//   files    every input file, with a digest of its content (`fileDigest`):
+//            the modules (Nix store paths excepted: a store path is
+//            immutable), the literal `staticRead`/`slurp` targets beside them,
+//            the embedded fixture files, and the Nim configuration files that
+//            exist among those the compile loads. A file newer than the
+//            compile is refused unless its bytes are still the recorded ones:
+//            an mtime is a reason to compare the content, not a change on its
+//            own, so a build elsewhere that re-installs a shared package with
+//            the same bytes, or a checkout of another branch and back, changes
+//            no input. The digest is null for a file written after the compile
+//            started, whose bytes need not be the ones the compile read, so
+//            such a file is refused as soon as it is newer than the compile.
 //   absent   paths whose ABSENCE decided what was compiled: configuration
 //            files that do not exist, a literal `staticRead` target missing
 //            beside its module, the private fixture manifest whose absence
@@ -149,22 +169,34 @@ export function componentsCompiledAt(bundle) {
 //            than the compile started, keyed by its path relative to the
 //            directory: what the compile could have read. It is what lets the
 //            recipe chain tell a file it rewrote with the same bytes from one
-//            whose bytes changed (see `RECIPE_OUTPUTS`).
+//            whose bytes changed (see `RECIPE_OUTPUTS`), and what a walked
+//            checkout that is no longer a git checkout is compared with (see
+//            `repos`). The walk itself still refuses a newer file the recipe
+//            chain did not record, even with the snapshot's bytes.
 //   repos    every git checkout other than this one that holds a module, and
 //            this one when it is in `dirs`: its HEAD and whether it had
 //            uncommitted changes to tracked files. A checkout that moved, or
 //            became dirty or clean, is refused. This catches a sibling switched
-//            to another commit whose changed files keep old mtimes.
+//            to another commit whose changed files keep old mtimes. A checkout
+//            that is no longer a git checkout (a copy made without `.git`) has
+//            no HEAD to compare, so it is compared by content instead: every
+//            input in it must hold its recorded bytes, whatever its mtime,
+//            and, when it is in `dirs`, the walk must see the files of its
+//            `dirFiles` snapshot and no others, with the same bytes.
 //   fixtures the Agent Harbor fixture set the compile embedded: its root and a
-//            content digest of every file it embedded. A refresh that keeps
-//            the files' mtimes (`cp -p`, `rsync -a`, an archive) is refused.
+//            content digest of every file it embedded, taken over the paths as
+//            the record writes them, so that a copy at another path has the
+//            same digest. A refresh that keeps the files' mtimes (`cp -p`,
+//            `rsync -a`, an archive) is refused.
 //
 // The record is written beside the bundle and the stamp, and like the stamp it
 // is not a source of `storybook-static`: every recompile rewrites it.
 export const INPUTS_RECORD = "components.js.inputs.json";
-// Version 2 added `dirFiles`. A version-1 record is refused as another format,
-// so a bundle built by the older recipe is rebuilt once.
-export const INPUTS_RECORD_VERSION = 2;
+// Version 2 added `dirFiles`; version 3 names paths relative to the checkout
+// (`checkout`) and keeps a digest of each input file. A record of an older
+// version is refused as another format, so a bundle built by an older recipe is
+// rebuilt once.
+export const INPUTS_RECORD_VERSION = 3;
 
 const REBUILD_REMEDY =
   "Rebuild with `just storybook-build` (or `just build-storybook-components` for the bundle alone), then run this again.";
@@ -190,6 +222,60 @@ const realOrSelf = (path) => {
   }
 };
 
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+// isWithin(dir, path) -> true when `path` is `dir` or lies under it,
+// lexically.
+function isWithin(dir, path) {
+  const rel = relative(dir, path);
+  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+}
+
+// inputNamer(repoRoot) -> name(path): how the input record writes `path`
+// (see `checkout` at `INPUTS_RECORD`). A path inside the workspace, the
+// checkout's parent directory, is written relative to the checkout, and any
+// other path absolutely. The checkout's path as given is tried first and its
+// real path second, because the compiler can list a module by either.
+export function inputNamer(repoRoot) {
+  const roots = [...new Set([resolve(repoRoot), realOrSelf(repoRoot)])].map((checkout) => ({
+    checkout,
+    workspace: dirname(checkout),
+  }));
+  return (path) => {
+    const absolute = resolve(path);
+    for (const { checkout, workspace } of roots) {
+      if (isWithin(workspace, absolute)) return relative(checkout, absolute) || ".";
+    }
+    return absolute;
+  };
+}
+
+// inputResolver(recordPath, record) -> at(name): the file a path written in
+// the record at `recordPath` names now. A relative one is resolved against the
+// checkout the record is in (its `checkout`, relative to the record's own
+// directory), an absolute one is taken as it is.
+function inputResolver(recordPath, record) {
+  const checkout = resolve(dirname(recordPath), record.checkout);
+  return (name) => (isAbsolute(name) ? name : resolve(checkout, name));
+}
+
+// inputMtime(path) -> the later of the mtimes of `path` and, when it is a
+// symbolic link, of its target: a link re-pointed at an older file is a
+// changed input too. Throws when it is gone.
+function inputMtime(path) {
+  return Math.max(lstatSync(path).mtimeMs, statSync(path).mtimeMs);
+}
+
+// fileDigest(path) -> a sha256 of the bytes reading `path` gives, through a
+// symbolic link as the compiler reads it, or null when it cannot be read.
+export function fileDigest(path) {
+  try {
+    return `sha256:${createHash("sha256").update(readFileSync(path)).digest("hex")}`;
+  } catch {
+    return null;
+  }
+}
+
 // checkoutState(dir) -> { head, dirty } of the git checkout at `dir`, or null
 // when it is not one any more. `dirty` counts changes to TRACKED files only:
 // an untracked file is not compiled unless a module imports it, and then the
@@ -212,18 +298,20 @@ export function checkoutState(dir) {
   }
 }
 
-// fixtureDigest(paths) -> a sha256 over each embedded file's path and bytes,
-// in order, or null when one of them cannot be read.
-export function fixtureDigest(paths) {
+// fixtureDigest(names, at) -> a sha256 over each embedded file's path as the
+// record writes it and the bytes of the file `at(name)` names, in order, or
+// null when one of them cannot be read. Hashing the written path rather than
+// the one it resolves to keeps the digest of a copy at another path the same.
+export function fixtureDigest(names, at = (name) => name) {
   const hash = createHash("sha256");
-  for (const path of paths) {
+  for (const name of names) {
     let bytes;
     try {
-      bytes = readFileSync(path);
+      bytes = readFileSync(at(name));
     } catch {
       return null;
     }
-    hash.update(path).update("\0").update(bytes).update("\0");
+    hash.update(name).update("\0").update(bytes).update("\0");
   }
   return `sha256:${hash.digest("hex")}`;
 }
@@ -310,10 +398,11 @@ export function nimConfigCandidates(projectFile, repoRoot, env = process.env) {
 
 const isNixStore = (path) => path.startsWith(`${sep}nix${sep}store${sep}`);
 
-// Directories a `dirs` walk does not enter: git's own, installed packages,
-// Nim's intermediates, and the StoryBook outputs (this bundle, its record and
-// the corpus are written after the compile starts, every time).
-const WALK_SKIPPED = new Set([".git", "node_modules", ".nimcache", "storybook-static"]);
+// Directories a `dirs` walk does not enter: installed packages, Nim's
+// intermediates, and the StoryBook outputs (this bundle, its record and the
+// corpus are written after the compile starts, every time). git's own `.git`
+// is passed over whether it is a directory or a file (see `walkCheckout`).
+const WALK_SKIPPED = new Set(["node_modules", ".nimcache", "storybook-static"]);
 
 // isTestCompileOutput(path) -> true for what a test compile writes beside its
 // source: the program `nim c foo.nim` writes as `foo` (see
@@ -327,8 +416,9 @@ function isTestCompileOutput(path, stat) {
 // `dirs` walk compares under `dir`, and stops at the first call that returns
 // a value other than undefined, which it returns. Symbolic links are passed
 // with their own lstat and not followed, so a link into another tree (or a
-// cycle) is not walked. The directories in `WALK_SKIPPED`, `storybook/dist`
-// and the outputs of test compiles beside their sources are passed over.
+// cycle) is not walked. `.git`, the directories in `WALK_SKIPPED`,
+// `storybook/dist` and the outputs of test compiles beside their sources are
+// passed over.
 // It is the one definition of what the walk sees: the check, the compile-time
 // snapshot (`snapshotCheckout`) and the recipe-output record
 // (`collectRecipeOutputs`) all walk through it, so the three cannot disagree
@@ -342,6 +432,10 @@ export function walkCheckout(dir, visit) {
       return undefined;
     }
     for (const entry of entries) {
+      // git's metadata, the directory or the file a worktree or a submodule
+      // has instead, is never a compile input, and a copy made without `.git`
+      // has none.
+      if (entry.name === ".git") continue;
       const path = join(target, entry.name);
       if (entry.isDirectory()) {
         if (WALK_SKIPPED.has(entry.name) || path.endsWith(join("storybook", "dist"))) continue;
@@ -397,14 +491,16 @@ export function entryDigest(path, stat) {
 // the compile ran is left out, and so can never be accepted later as
 // unchanged.
 export function snapshotCheckout(dir, cutoffMs) {
-  const out = {};
+  // A Map turned into an object, so that a file named like an Object property
+  // (`__proto__`) is a key like any other.
+  const out = new Map();
   walkCheckout(dir, (path, stat) => {
     if (stat.mtimeMs > cutoffMs) return undefined;
     const digest = entryDigest(path, stat);
-    if (digest !== null) out[relative(dir, path)] = digest;
+    if (digest !== null) out.set(relative(dir, path), digest);
     return undefined;
   });
-  return out;
+  return Object.fromEntries(out);
 }
 
 // collectStorybookInputs({...}) -> the record described above.
@@ -415,9 +511,27 @@ export function snapshotCheckout(dir, cutoffMs) {
 //                ({ root, inputs, absent }), or null for a compile that
 //                embeds no fixture set
 //   compiledAt   when the compile STARTED (ms since the epoch): the cutoff of
-//                the `dirFiles` snapshot
-export function collectStorybookInputs({ repoRoot, projectFile, depsText, fixture, compiledAt, env = process.env }) {
+//                the `dirFiles` snapshot and of the `files` digests
+//   recordPath   where the record is to be written, which its `checkout` is
+//                relative to
+export function collectStorybookInputs({
+  repoRoot,
+  projectFile,
+  depsText,
+  fixture,
+  compiledAt,
+  recordPath,
+  env = process.env,
+}) {
   if (!Number.isFinite(compiledAt)) throw new Error("collectStorybookInputs: compiledAt is not a time");
+  if (typeof recordPath !== "string" || recordPath.length === 0) {
+    throw new Error("collectStorybookInputs: recordPath does not name the record");
+  }
+  const name = inputNamer(repoRoot);
+  // [path as the record writes it, path] for each of `paths`, in the record's
+  // order.
+  const named = (paths) =>
+    [...paths].map((path) => [name(path), path]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const files = new Set();
   const absent = new Set();
   const checkouts = new Map(); // real path -> lexical path
@@ -454,23 +568,49 @@ export function collectStorybookInputs({ repoRoot, projectFile, depsText, fixtur
   if (fixture !== null && fixture !== undefined) {
     for (const f of fixture.inputs) files.add(f);
     for (const a of fixture.absent) absent.add(a);
-    fixtures = { root: fixture.root, inputs: fixture.inputs, digest: fixtureDigest(fixture.inputs) };
+    const inputs = fixture.inputs.map(name);
+    const fileOf = new Map(inputs.map((written, i) => [written, fixture.inputs[i]]));
+    fixtures = {
+      root: name(fixture.root),
+      inputs,
+      digest: fixtureDigest(inputs, (written) => fileOf.get(written)),
+    };
   }
-  const repos = [...checkouts.values()].sort().map((path) => {
+  const repos = named(checkouts.values()).map(([written, path]) => {
     const state = checkoutState(path);
     if (state === null) throw new Error(`cannot read the git state of ${path}, which the bundle compiled from`);
-    return { path, ...state };
+    return { path: written, ...state };
   });
   for (const f of files) absent.delete(f);
-  const walked = [...dirs.values()].sort();
-  const dirFiles = {};
-  for (const dir of walked) dirFiles[dir] = snapshotCheckout(dir, compiledAt);
+  // Each input with the digest of its bytes. Only a file not written since the
+  // compile started can hold the bytes the compile read, so only such a file
+  // gets one. Maps turned into objects, so that any path is a key like any
+  // other (see `snapshotCheckout`).
+  const digests = new Map();
+  for (const [written, file] of named(files)) {
+    if (digests.has(written)) continue; // one file, listed by two spellings
+    let digest = null;
+    try {
+      if (inputMtime(file) <= compiledAt) digest = fileDigest(file);
+    } catch {
+      digest = null; // a listed input that is gone is refused by the check
+    }
+    digests.set(written, digest);
+  }
+  const dirFiles = new Map();
+  for (const [written, dir] of named(dirs.values())) {
+    if (!dirFiles.has(written)) dirFiles.set(written, snapshotCheckout(dir, compiledAt));
+  }
   return {
     version: INPUTS_RECORD_VERSION,
-    files: [...files].sort(),
-    absent: [...absent].sort(),
-    dirs: walked,
-    dirFiles,
+    // Real paths on both sides: the record's directory may be given through
+    // the process's working directory, which is a real path, and the checkout
+    // by the path a shell reached it by.
+    checkout: relative(realOrSelf(dirname(resolve(recordPath))), realOrSelf(repoRoot)) || ".",
+    files: Object.fromEntries(digests),
+    absent: [...new Set([...absent].map(name))].filter((written) => !digests.has(written)).sort(),
+    dirs: [...dirFiles.keys()],
+    dirFiles: Object.fromEntries(dirFiles),
     repos,
     fixtures,
   };
@@ -504,13 +644,7 @@ export function checkStorybookInputs(components, componentsAt) {
         REBUILD_REMEDY,
     );
   }
-  const lists = ["files", "absent", "dirs", "repos"];
-  if (
-    record?.version !== INPUTS_RECORD_VERSION ||
-    !lists.every((key) => Array.isArray(record[key])) ||
-    typeof record.dirFiles !== "object" ||
-    record.dirFiles === null
-  ) {
+  if (!isInputRecord(record)) {
     refuse(`has an input record of another format (${recordPath}, version ${record?.version}).`);
   }
   // The recipe writes the record after the compile and then stamps the compile
@@ -518,39 +652,57 @@ export function checkStorybookInputs(components, componentsAt) {
   if (recordAt < componentsAt) {
     refuse(`was compiled after its input record was written (${recordPath}): the record describes an older compile.`);
   }
+  // Where each path the record writes is now: in the checkout the record is
+  // in, which need not be the one that built it.
+  const at = inputResolver(recordPath, record);
   for (const repo of record.repos) {
-    const now = checkoutState(repo.path);
-    if (now === null) refuse(`was compiled from the checkout ${repo.path}, which is no longer a git checkout.`);
+    const dir = at(repo.path);
+    // Asked only where the checkout's own `.git` is: `git -C` answers for any
+    // checkout that encloses the directory, which is not the one recorded.
+    const now = existsSync(join(dir, ".git")) ? checkoutState(dir) : null;
+    if (now === null) {
+      requireUnchangedContent(record, repo.path, dir, at, refuse);
+      continue;
+    }
     if (now.head !== repo.head) {
-      refuse(`was compiled from ${repo.path} at ${repo.head.slice(0, 12)}, which is now at ${now.head.slice(0, 12)}.`);
+      refuse(`was compiled from ${dir} at ${repo.head.slice(0, 12)}, which is now at ${now.head.slice(0, 12)}.`);
     }
     if (now.dirty !== repo.dirty) {
       refuse(
         repo.dirty
-          ? `was compiled from ${repo.path} with uncommitted changes, which it no longer has.`
-          : `was compiled from ${repo.path} with no uncommitted changes, and it now has some.`,
+          ? `was compiled from ${dir} with uncommitted changes, which it no longer has.`
+          : `was compiled from ${dir} with no uncommitted changes, and it now has some.`,
       );
     }
   }
   if (record.fixtures) {
-    const digest = fixtureDigest(record.fixtures.inputs);
+    const digest = fixtureDigest(record.fixtures.inputs, at);
     if (digest !== record.fixtures.digest) {
-      refuse(`embeds the Agent Harbor fixture set at ${record.fixtures.root}, which has changed since it was compiled.`);
+      refuse(
+        `embeds the Agent Harbor fixture set at ${at(record.fixtures.root)}, which has changed since it was compiled.`,
+      );
     }
   }
-  for (const file of record.files) {
-    // The later of the link's and its target's mtime: a symbolic link
-    // re-pointed at an older file is a changed input too.
+  for (const [name, digest] of Object.entries(record.files)) {
+    const file = at(name);
     let mtimeMs;
     try {
-      mtimeMs = Math.max(lstatSync(file).mtimeMs, statSync(file).mtimeMs);
+      mtimeMs = inputMtime(file);
     } catch {
       refuse(`was compiled from ${file}, which is gone.`);
     }
-    if (mtimeMs > componentsAt) refuse(`is older than its input ${file}.`);
+    // A newer mtime is a reason to compare the content, not a change on its
+    // own: an unrelated build that rewrites a shared package with the same
+    // bytes changes no input. See `files` at `INPUTS_RECORD`.
+    if (mtimeMs <= componentsAt) continue;
+    if (digest === null) {
+      refuse(`is older than its input ${file}, which was written after the compile started.`);
+    }
+    if (fileDigest(file) !== digest) refuse(`is older than its input ${file}, whose content has changed since.`);
   }
-  const isRecipeOutput = recipeOutputsOf(components, componentsAt, refuse);
-  for (const dir of record.dirs) {
+  const isRecipeOutput = recipeOutputsOf(components, componentsAt, refuse, at);
+  for (const name of record.dirs) {
+    const dir = at(name);
     const newer = firstNewerInCheckout(dir, componentsAt, isRecipeOutput);
     if (newer) {
       refuse(
@@ -558,8 +710,69 @@ export function checkStorybookInputs(components, componentsAt) {
       );
     }
   }
-  for (const path of record.absent) {
+  for (const name of record.absent) {
+    const path = at(name);
     if (existsSync(path)) refuse(`was compiled while ${path} did not exist, and it now does.`);
+  }
+}
+
+// isInputRecord(record) -> true for an input record of the current format and
+// shape (`INPUTS_RECORD`).
+function isInputRecord(record) {
+  const isPathList = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+  return (
+    isObject(record) &&
+    record.version === INPUTS_RECORD_VERSION &&
+    typeof record.checkout === "string" &&
+    isObject(record.files) &&
+    Object.values(record.files).every((digest) => digest === null || typeof digest === "string") &&
+    isPathList(record.absent) &&
+    isPathList(record.dirs) &&
+    isObject(record.dirFiles) &&
+    Array.isArray(record.repos) &&
+    record.repos.every(
+      (repo) =>
+        isObject(repo) &&
+        typeof repo.path === "string" &&
+        typeof repo.head === "string" &&
+        typeof repo.dirty === "boolean",
+    ) &&
+    (record.fixtures === null ||
+      (isObject(record.fixtures) && typeof record.fixtures.root === "string" && isPathList(record.fixtures.inputs)))
+  );
+}
+
+// requireUnchangedContent(record, name, dir, at, refuse): the comparison for
+// the recorded checkout `name` (now at `dir`) when it is no longer a git
+// checkout, as in a copy made without `.git`: there is no HEAD or dirty flag
+// to compare, so its content is compared instead, whatever the mtimes. Every
+// input the record lists in it must hold its recorded bytes; and when it is
+// walked whole (`dirs`), every file the walk sees in it must be one its
+// `dirFiles` snapshot holds, with the same bytes, and every file the snapshot
+// holds must still be there. Refuses through `refuse` otherwise.
+function requireUnchangedContent(record, name, dir, at, refuse) {
+  const lost = `was compiled from the checkout ${dir}, which is no longer a git checkout, and`;
+  for (const [input, digest] of Object.entries(record.files)) {
+    const file = at(input);
+    if (!isWithin(dir, file)) continue;
+    if (!existsSync(file)) refuse(`${lost} its input ${file} is gone.`);
+    if (digest === null) refuse(`${lost} its input ${file} was written after the compile started.`);
+    if (fileDigest(file) !== digest) refuse(`${lost} its input ${file} has changed since it compiled.`);
+  }
+  if (!record.dirs.includes(name)) return;
+  const snapshot = new Map(Object.entries(isObject(record.dirFiles[name]) ? record.dirFiles[name] : {}));
+  const seen = new Set();
+  const differs = walkCheckout(dir, (path, stat) => {
+    const rel = relative(dir, path);
+    seen.add(rel);
+    const digest = entryDigest(path, stat);
+    // Neither readable now nor recorded then (a socket, a FIFO): not content.
+    if (!snapshot.has(rel)) return digest === null ? undefined : `${path} is not a file the compile could have read.`;
+    return snapshot.get(rel) === digest ? undefined : `${path}, which the compile could have read, has changed since.`;
+  });
+  if (differs !== undefined) refuse(`${lost} ${differs}`);
+  for (const rel of snapshot.keys()) {
+    if (!seen.has(rel)) refuse(`${lost} ${join(dir, rel)}, which the compile could have read, is gone.`);
   }
 }
 
@@ -592,7 +805,10 @@ export function checkStorybookInputs(components, componentsAt) {
 //
 //   version      RECIPE_OUTPUTS_VERSION
 //   compiledAt   `componentsCompiledAt` of the bundle the outputs follow
-//   outputs      [{ path, mtimeMs, size, digest }]
+//   outputs      [{ path, mtimeMs, size, digest }], each `path` written as
+//                the input record writes paths (relative to its `checkout`
+//                inside the workspace), so that a copy of the tree reads it
+//                as its own file; an absolute one is taken as it is
 //
 // The walk then passes over a newer file only while its mtime, size and
 // digest are still the recorded ones. A file whose bytes differ from the
@@ -615,25 +831,27 @@ export const RECIPE_OUTPUTS_VERSION = 1;
 // ones the compile read.
 export function collectRecipeOutputs(components) {
   if (!existsSync(components)) return null;
+  const inputsPath = join(dirname(components), INPUTS_RECORD);
   let inputs;
   try {
-    inputs = JSON.parse(readFileSync(join(dirname(components), INPUTS_RECORD), "utf8"));
+    inputs = JSON.parse(readFileSync(inputsPath, "utf8"));
   } catch {
     return null;
   }
-  if (inputs?.version !== INPUTS_RECORD_VERSION || !Array.isArray(inputs.dirs) || typeof inputs.dirFiles !== "object") {
-    return null;
-  }
+  if (!isInputRecord(inputs)) return null;
+  const at = inputResolver(inputsPath, inputs);
   const compiledAt = componentsCompiledAt(components);
   const outputs = [];
   const changed = [];
-  for (const dir of inputs.dirs) {
-    const snapshot = inputs.dirFiles?.[dir] ?? {};
+  for (const name of inputs.dirs) {
+    const dir = at(name);
+    const snapshot = isObject(inputs.dirFiles[name]) ? inputs.dirFiles[name] : {};
     walkCheckout(dir, (path, stat) => {
       if (stat.mtimeMs <= compiledAt) return undefined;
       const digest = entryDigest(path, stat);
-      if (digest !== null && snapshot[relative(dir, path)] === digest) {
-        outputs.push({ path, mtimeMs: stat.mtimeMs, size: stat.size, digest });
+      const rel = relative(dir, path);
+      if (digest !== null && Object.hasOwn(snapshot, rel) && snapshot[rel] === digest) {
+        outputs.push({ path: join(name, rel), mtimeMs: stat.mtimeMs, size: stat.size, digest });
       } else {
         changed.push(path);
       }
@@ -644,12 +862,13 @@ export function collectRecipeOutputs(components) {
   return { record: { version: RECIPE_OUTPUTS_VERSION, compiledAt, outputs }, changed: changed.sort() };
 }
 
-// recipeOutputsOf(components, componentsAt, refuse) -> isExempt(path, stat)
+// recipeOutputsOf(components, componentsAt, refuse, at) -> isExempt(path, stat)
 // for the `dirs` walk: true only for a file the recipe-output record beside
 // `components` lists with its current mtime and size and whose digest is
-// still the recorded one. No record, or one of another compile, exempts
+// still the recorded one. `at` resolves the paths the record writes, as it
+// resolves the input record's. No record, or one of another compile, exempts
 // nothing; an unreadable one is refused through `refuse`.
-function recipeOutputsOf(components, componentsAt, refuse) {
+function recipeOutputsOf(components, componentsAt, refuse, at) {
   const path = join(dirname(components), RECIPE_OUTPUTS);
   if (!existsSync(path)) return () => false;
   let record;
@@ -662,7 +881,9 @@ function recipeOutputsOf(components, componentsAt, refuse) {
     refuse(`has a recipe-output record of another format (${path}, version ${record?.version}).`);
   }
   if (record.compiledAt !== componentsAt) return () => false;
-  const byPath = new Map(record.outputs.map((output) => [output.path, output]));
+  const byPath = new Map(
+    record.outputs.filter((output) => typeof output?.path === "string").map((output) => [at(output.path), output]),
+  );
   return (file, stat) => {
     const output = byPath.get(file);
     if (output === undefined || output.mtimeMs !== stat.mtimeMs || output.size !== stat.size) return false;

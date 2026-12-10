@@ -39,7 +39,10 @@ try {
   // The record is written beside the bundle, `<bundle dir>/components.js.inputs.json`.
   const bundle = join(dirname(out), basename(INPUTS_RECORD, ".inputs.json"));
   const compiledAt = startStamp ? statSync(startStamp).mtimeMs : componentsCompiledAt(bundle);
-  writeStorybookInputs(out, collectStorybookInputs({ repoRoot, projectFile, depsText, fixture, compiledAt }));
+  writeStorybookInputs(
+    out,
+    collectStorybookInputs({ repoRoot, projectFile, depsText, fixture, compiledAt, recordPath: out }),
+  );
 } catch (error) {
   console.error(`record-storybook-inputs: ${error.message}`);
   process.exit(1);

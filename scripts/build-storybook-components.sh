@@ -39,9 +39,12 @@
 # backend keeps nothing else in its nimcache, so a private temporary one is
 # used), and the fixture files the compile embedded, which
 # `storybook_components.nim` writes out when `-d:storybookFixtureInputsOut` is
-# set. `tools/visual-review/record-storybook-inputs.mjs` adds each sibling
-# checkout's HEAD and dirty flag and a digest of the fixture set, and the guard
-# refuses a bundle whose recorded inputs have changed, or that has no record.
+# set. `tools/visual-review/record-storybook-inputs.mjs` adds a digest of each
+# input, each sibling checkout's HEAD and dirty flag and a digest of the
+# fixture set, and names every path in the workspace relative to this
+# checkout, so that a copy of the workspace can be checked where it is. The
+# guard refuses a bundle whose recorded inputs have changed, or that has no
+# record.
 # See `INPUTS_RECORD` in `tools/visual-review/storybook-freshness.mjs`. The
 # record is written before the stamp, so a recording that fails leaves the
 # compile unstamped. It is given the start stamp because it also snapshots the
