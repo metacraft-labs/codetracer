@@ -1336,6 +1336,11 @@ test-rust:
   # dependency of src/db-backend, libs/ct-dap-client and
   # src/backend-manager; its round-trip tests run only here.
   ( cd libs/ct-flow-wire && {{rqt}} cargo test )
+  # `libs/origin-classifier` reads the source statements the Value-Origin
+  # walk follows (assignments, loop headers, the calls on a call line) and
+  # classifies them. A path dependency of src/db-backend, so for the reason
+  # above its own tests run only here.
+  ( cd libs/origin-classifier && {{rqt}} cargo test )
   pushd src/db-backend
   # Unit tests (inside the binary)
   {{rqt}} cargo nextest run --release --bin replay-server

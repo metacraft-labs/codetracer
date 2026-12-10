@@ -159,7 +159,7 @@ make_project() { # <dir> <mutate:0|1|2>
 	local p="$1"
 	mkdir -p "${p}/scripts" "${p}/ci/lib" "${p}/src/db-backend" "${p}/src/backend-manager" "${p}/src/tests/gui"
 	local d
-	for d in ct-home ct-dap-client ct-data-breakpoints ct-open-beneath ct-flow-wire jsbound; do mkdir -p "${p}/libs/${d}"; done
+	for d in ct-home ct-dap-client ct-data-breakpoints ct-open-beneath ct-flow-wire origin-classifier jsbound; do mkdir -p "${p}/libs/${d}"; done
 	cp "${REPO_ROOT}/scripts/runquota-bridge.sh" "${p}/scripts/" || die "cannot copy the bridge script"
 	cp "${REPO_ROOT}/ci/lib/codetracer-home.sh" "${p}/ci/lib/" || die "cannot copy codetracer-home.sh"
 	printf '#!/usr/bin/env bash\nexit 0\n' >"${p}/ci/lib/npm-install.sh"
@@ -432,7 +432,7 @@ assert_eq "no cargo build line lacks {{rqj}}" "" "${missing_j}"
 assert_eq "no cargo nextest / cargo test line lacks {{rqt}}" "" "${missing_r}"
 assert_eq "no playwright line lacks {{rq1}}" "" "${missing_p}"
 assert_eq "cargo build sites carrying {{rqj}}" 2 "$(printf '%s\n' "${body}" | grep -cE '\{\{rqj\}\} cargo build')"
-assert_eq "cargo nextest (7) and cargo test (4) sites carrying {{rqt}}" 11 "$(printf '%s\n' "${body}" | grep -cE '\{\{rqt\}\} cargo (nextest run|test)( |$)')"
+assert_eq "cargo nextest (7) and cargo test (5) sites carrying {{rqt}}" 12 "$(printf '%s\n' "${body}" | grep -cE '\{\{rqt\}\} cargo (nextest run|test)( |$)')"
 assert_eq "playwright sites carrying {{rq1}}" 2 "$(printf '%s\n' "${body}" | grep -cE '\{\{rq1\}\} npx playwright test')"
 assert_eq "the prefix follows VAR=value words, never precedes them" "" \
 	"$(printf '%s\n' "${body}" | grep -E '\{\{rq[1jt]?\}\} [A-Za-z_]+=' || true)"
