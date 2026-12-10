@@ -222,8 +222,9 @@ ARMS = [
               "  discard dy")],
      [browser("caseBracketsAndWheel")],
      "huge files: the wheel does not scroll"),
-    ("R14", [(EDITOR, "  settings.applyTo(ed.doc.state)\n  ed.doc.setReadOnly(readOnly)",
-              "  settings.applyTo(ed.doc.state)")],
+    ("R14", [(EDITOR, "  ed.setEditorSettings(defaultEditorSettings().withWordSeparators(separators))\n"
+                      "  ed.doc.setReadOnly(readOnly)",
+              "  ed.setEditorSettings(defaultEditorSettings().withWordSeparators(separators))")],
      [browser("caseReadOnlyRefusesText")],
      "read-only mode: a read-only editor takes text"),
     ("R15", [(EDITOR, "  DesignTokenHex[t][if ed.darkTheme: dmDark else: dmLight]",

@@ -566,10 +566,13 @@ func parseSettingToggleTarget*(target: string): tuple[ok: bool;
   parseSettingName(target[LayoutSettingTogglePrefix.len .. ^1])
 
 const
-  DesktopLayoutSettings* = {lsResizeStep}
+  DesktopLayoutSettings* = {lsResizeStep, lsWordSeparators}
     ## The settings the desktop/web front end offers (Layout-Gestures §5.5):
     ## the ones whose behaviour it has. It keeps them in the browser's
     ## storage, as it keeps the base keymap (`ui/layout_preference.nim`).
+    ## `word-separators` reaches its editors through the same resolution the
+    ## native front ends use (`editor_settings.withLayoutSettings`, in
+    ## `ui/word_wrap.desktopEditorSettings`).
 
 func storedLayoutSettings*(text: string;
                            defaults = defaultLayoutSettings()): LayoutSettings =

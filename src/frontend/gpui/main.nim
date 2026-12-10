@@ -1412,6 +1412,9 @@ proc editDismissalRoutes(key: string; mods: seq[string];
   ## Input-Routing-And-Keymaps §6: FORWARD-DECLARED; defined beside
   ## `editWindowRoutesKey`.
 
+proc gEditorSettings(): EditorSettings
+  ## FORWARD-DECLARED for `editKey`; defined beside the window's shells.
+
 proc editKey(key: string; mods: seq[string]) =
   ## One key of an EDIT window's editor pane: its `keydown` listener's body,
   ## and what `--window-ops`' `key:` dispatches in an edit window (the editor
@@ -1451,6 +1454,10 @@ proc editKey(key: string; mods: seq[string]) =
     return
   block:
     let started = epochTime()
+    # The editor settings in force NOW (`viewmodels/editor_settings`), put on
+    # the document before the key: it may have been opened before a
+    # `word-separators` change, and the core reads only its state.
+    gEditorSettings().applyTo(openArm.doc.state)
     let applied = openArm.applyGpuiKey(key, mods, int64(started * 1000))
     if applied.outcome != eoIgnored or applied.saved or
        openArm.status.len > 0:
@@ -13475,6 +13482,8 @@ proc runDebugEditorOperation(r: GpuiRenderer; res: EditingResolution;
     if pasted.len > 0:
       gDebugDocs[path].offerClipboard(pasted)
   let caretBefore = (gDebugDocs[path].caretLine, gDebugDocs[path].caretColumn)
+  # As for a key in an edit window: the settings in force now, on the state.
+  gEditorSettings().applyTo(gDebugDocs[path].state)
   let applied = gDebugDocs[path].applyResolved(res, nowMs)
   if res.operation in ["clipboard-copy", "clipboard-cut"]:
     let copied = gDebugDocs[path].clipboardText

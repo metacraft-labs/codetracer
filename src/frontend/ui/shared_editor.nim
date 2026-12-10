@@ -201,6 +201,10 @@ type
   SharedEditor* = ref object
     id*: int
     doc*: EditingDocument
+    settings*: EditorSettings
+      ## The editor settings in force (`viewmodels/editor_settings`), as
+      ## `setEditorSettings` last put them on `doc`. Read back by the facade's
+      ## `getOption`, so Monaco's API answers what the editor does.
     index: LineIndex
     decos*: DecorationTable
     path*: string
@@ -1912,6 +1916,14 @@ proc runCoreStep*(ed: SharedEditor; source: string;
     ed.fireCursor(source)
   ed.requestRender()
 
+proc setEditorSettings*(ed: SharedEditor; settings: EditorSettings) =
+  ## The editor's settings, resolved by `viewmodels/editor_settings`: kept,
+  ## and put on the document (`applyTo`) for every key after this one. The
+  ## document is the editor's for its whole life, so once per change is
+  ## enough here.
+  ed.settings = settings
+  settings.applyTo(ed.doc.state)
+
 proc syncModel*(ed: SharedEditor; base: BaseKeymap) =
   ## Follow the desktop's base keymap (the router's `base`).
   if ed.doc.model != base:
@@ -3014,11 +3026,12 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   ed.applyChromeFromOptions(options)
   ed.doc = initEditingDocument(path, text, model, delivery = DesktopDelivery)
   # The editor's settings (`viewmodels/editor_settings`), with the word
-  # separators the caller's Monaco-shaped options carry.
-  var settings = defaultEditorSettings()
-  if not options.isNil and not isNilOrUndef(options["wordSeparators"]):
-    settings.wordSeparators = $options["wordSeparators"].to(cstring)
-  settings.applyTo(ed.doc.state)
+  # separators the caller's Monaco-shaped options carry (the desktop's
+  # resolved ones, `ui/word_wrap.desktopEditorSettings`).
+  let separators =
+    if options.isNil or isNilOrUndef(options["wordSeparators"]): ""
+    else: $options["wordSeparators"].to(cstring)
+  ed.setEditorSettings(defaultEditorSettings().withWordSeparators(separators))
   ed.doc.setReadOnly(readOnly)
   ed.lastVersionSeen = ed.doc.timeline.version
   ed.decos = initDecorationTable(ed.doc.timeline.version)

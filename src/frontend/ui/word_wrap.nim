@@ -23,6 +23,7 @@ import ../types
 import ../lib/[jslib, electron_presence, logging]
 import ../viewmodel/viewmodels/word_wrap_setting
 import ../viewmodel/viewmodels/editor_settings
+import ./layout_preference
 
 export word_wrap_setting
 
@@ -131,9 +132,28 @@ proc settingOfConfig*(config: Config): tuple[setting: WordWrapSetting;
 
 proc desktopEditorSettings*(data: Data): EditorSettings =
   ## The desktop's editor settings (`viewmodels/editor_settings`): the
-  ## defaults with the loaded configuration's `editor:` block over them.
+  ## defaults with the loaded configuration's `editor:` block over them, and
+  ## the layout settings the desktop remembers (`ui/layout_preference`:
+  ## `word-separators`, which its command palette sets) over that, through
+  ## the same resolution the terminal and GPUI use.
   result = defaultEditorSettings()
   result.wordWrap = settingOfConfig(if data.isNil: nil else: data.config).setting
+  result = result.withLayoutSettings(desktopLayoutSettings())
+
+proc setWordSeparatorsOption(editor: JsObject; separators: cstring)
+  {.importjs: "#.updateOptions({ wordSeparators: # })".}
+  ## Monaco's `editor.wordSeparators`, which the shared editor's facade
+  ## answers too. An object literal for the reason `setWrapOptions` gives.
+
+proc applyEditorSettingsToAll*(data: Data) =
+  ## Put the desktop's editor settings on every open editor, Monaco or the
+  ## shared editor: called when a setting changes (the command palette's
+  ## `Word separators: …`), as an editor reads them only when it is made.
+  if data.isNil or data.ui.isNil or data.ui.editors.isNil: return
+  let separators = cstring(desktopEditorSettings(data).wordSeparators)
+  for _, editor in data.ui.editors:
+    if not editor.isNil and not editor.monacoEditor.isNil:
+      setWordSeparatorsOption(editor.monacoEditor.toJs, separators)
 
 proc restoreText(data: Data; text: string; source: string) =
   let decoded = decodeWordWrapState(text)

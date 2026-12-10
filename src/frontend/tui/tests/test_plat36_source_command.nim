@@ -152,6 +152,27 @@ suite "PLAT-36: `:source` installs a translated mapping, and it does what Vim's 
     # is §6.3's useful product.
     ck rt.app.editSession.activeBuffer().typed(["Q"]) == AfterQ
 
+  test "options with an editor setting apply to the session; the rest are named":
+    let root = withRc(SingleOpRc & "set scrolloff=3\nset shiftwidth=2\n" &
+                      "set expandtab\nset number\n")
+    defer: removeDir(root)
+    let rt = editingRuntime(root)
+    rt.runPrompt(":source vimrc")
+    checkpoint(rt.app.notification)
+    ck rt.app.notification ==
+      "sourced vimrc: 1 of 1 mapping line(s) translated; " &
+      "3 option setting(s) applied; 1 option setting(s) ignored " &
+      "(no CodeTracer setting for them yet), first at line 5"
+    ck rt.app.editorSettings.scrollMarginOf == 3
+    ck rt.app.editorSettings.indentUnit == "  "
+    # `>>` through the runtime's own key route indents by the sourced unit,
+    # although the document was opened before `:source` and nothing has
+    # clicked it since.
+    discard rt.focus.focusPaneKind(paneEditor)
+    discard rt.handleToken(">", 10)
+    discard rt.handleToken(">", 20)
+    ck rt.app.editSession.activeBuffer().text == "  " & TextA
+
 suite "PLAT-36: the import follows the session":
 
   test "a file opened after `:source` is opened under it":

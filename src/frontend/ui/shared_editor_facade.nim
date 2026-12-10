@@ -25,6 +25,7 @@ import std/[jsffi, tables, strutils]
 import ../viewmodel/editing_core
 import ../viewmodel/editor/[selection, document_version]
 import ../view_vocabulary/editor_dom_frame
+from ../viewmodel/viewmodels/editor_settings import withWordSeparators
 import ./shared_editor
 import ./monaco_operations
 
@@ -365,7 +366,7 @@ proc optionValue(ed: SharedEditor; id: int): JsObject =
     fi["spaceWidth"] = ed.charWidth
     fi
   of "fontSize": toJs(ed.fontSize)
-  of "wordSeparators": toJs(cstring(DefaultWordSeparators))
+  of "wordSeparators": toJs(cstring(ed.settings.wordSeparators))
   else:
     if not ed.options.isNil:
       let n = optionName(id)
@@ -461,12 +462,16 @@ proc facadeOf*(ed: SharedEditor): JsObject =
   f["updateOptions"] = proc(o: JsObject) =
     ## Monaco's `updateOptions`: the given options merged over the ones the
     ## editor was made with (the gutter's width, its numbers' renderer, the
-    ## line highlight), `readOnly` applied to the document.
+    ## line highlight), `readOnly` and `wordSeparators` applied to the
+    ## document.
     if isNilOrUndef(o): return
     if ed.options.isNil: ed.options = jsNew()
     mergeInto(ed.options, o)
     if not isNilOrUndef(o["readOnly"]):
       ed.setReadOnlyMode(o["readOnly"].to(bool))
+    if not isNilOrUndef(o["wordSeparators"]):
+      ed.setEditorSettings(
+        ed.settings.withWordSeparators($jsStr(o["wordSeparators"])))
     if not isNilOrUndef(o["lineNumbers"]):
       ed.setLineNumbers(o["lineNumbers"])
     ed.applyChromeFromOptions(o)

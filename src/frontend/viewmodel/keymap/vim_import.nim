@@ -171,13 +171,14 @@ type
     okBinding = "binding"
     okUnbind = "unbind"
     okUniqueRefused = "unique-refused"
-    okOption = "option, ignored"
+    okOption = "option"
       ## A `set` of one of the ten options §6.1 recognises. **RECOGNISED, NOT
-      ## APPLIED**: no CodeTracer setting takes a Vim option's value yet
-      ## (codetracer-pm `GUI/Editor-Configuration-Options.md`, gaps G1, G4,
-      ## G5, G8, G16), so the import parses the value into `options` and
-      ## nothing reads it. Every count and every summary says so —
-      ## `ignoredOptionLines` — rather than counting these lines as handled.
+      ## APPLIED HERE**: the import parses the value into `options` and
+      ## applies nothing itself. Which options the editor applies is the
+      ## settings ViewModel's decision (`viewmodels/editor_settings.
+      ## VimOptionsWithSetting`, `withVimOptions`); every count and every
+      ## summary names the rest as ignored — `ignoredOptionLines` — rather
+      ## than counting those lines as handled.
     okReported = "reported"
 
   LineKind* = enum
@@ -1233,17 +1234,22 @@ func recognisedOptionLines*(imp: VimImport): int =
   for o in imp.outcomes:
     if o.kind == lkSet and o.outcome == okOption: inc result
 
-func ignoredOptionLines*(imp: VimImport): int =
-  ## The recognised `set` lines that change nothing, because no CodeTracer
-  ## setting applies a Vim option's value yet. Today that is every recognised
-  ## one; when a setting is wired to an option, the lines naming it leave
-  ## this count.
-  recognisedOptionLines(imp)
-
-func ignoredOptions*(imp: VimImport): seq[ImportReportEntry] =
-  ## The ignored option lines, one row each, for a report that lists them.
+func ignoredOptionLines*(imp: VimImport;
+                         applied: set[VimOptionId] = {}): int =
+  ## The recognised `set` lines that change nothing: those naming an option
+  ## outside `applied`, the options the caller applies
+  ## (`viewmodels/editor_settings.VimOptionsWithSetting`). With no `applied`
+  ## set that is every recognised line, which is what the import alone does.
   for o in imp.outcomes:
-    if o.kind == lkSet and o.outcome == okOption:
+    if o.kind == lkSet and o.outcome == okOption and o.option notin applied:
+      inc result
+
+func ignoredOptions*(imp: VimImport;
+                     applied: set[VimOptionId] = {}): seq[ImportReportEntry] =
+  ## The ignored option lines (`ignoredOptionLines`), one row each, for a
+  ## report that lists them.
+  for o in imp.outcomes:
+    if o.kind == lkSet and o.outcome == okOption and o.option notin applied:
       result.add ImportReportEntry(
         line: o.line, text: o.text, reason: irNoOption,
         detail: "'" & $o.option & "' is recognised but ignored: " &

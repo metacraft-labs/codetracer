@@ -88,7 +88,8 @@ import ./keymap/kakoune_keymap
 import ./keymap/keymap_selection
 from ./keymap/vim_import import VimImport, ImportReportEntry, ImportReason,
   importVimConfig, coverageFraction, describeReport, ignoredOptionLines,
-  ignoredOptions
+  ignoredOptions, recognisedOptionLines, VimOptionId, VimOptionValue
+from ./viewmodels/editor_settings import VimOptionsWithSetting
 
 export editor_state, selection, wrap, horizontal_scroll
 export editing_keymap, base_rows, base_keymaps, cua_keymap, emacs_keymap,
@@ -492,6 +493,13 @@ type
       ## Every mapping line — the partition law's denominator.
     report*: seq[ImportReportEntry]
       ## Every line that could not be translated, with its reason.
+    options*: array[VimOptionId, VimOptionValue]
+      ## The recognised options' values, as the import parsed them. A front
+      ## end lays them over its editor settings with
+      ## `editor_settings.withVimOptions`, which applies the ones that have a
+      ## setting (`VimOptionsWithSetting`).
+    appliedOptions*: int
+      ## The `set` lines naming an option `withVimOptions` applies.
     ignoredOptions*: seq[ImportReportEntry]
       ## Every `set` line naming an option the import recognises and nothing
       ## applies (`vim_import.ignoredOptions`): counted as ignored, never as
@@ -503,13 +511,19 @@ proc sourceVimConfig*(source, text: string): SourcedConfig =
   ## on: an `nnoremap Q dd` is written against Vim's `dd`, and an import over
   ## an empty keymap would leave every unmapped key dead. `source` is only
   ## carried for the status line.
+  ##
+  ## The options are kept (`options`) for the front end to apply, and the
+  ## report names, by line, those it cannot (`ignoredOptions`).
   let imp = importVimConfig(text, vimKeymap().keymap)
   let (translated, mappings) = coverageFraction(imp)
   SourcedConfig(
     imported: ImportedKeymap(source: source, keymap: imp.keymap,
                              macros: imp.macros),
     translated: translated, mappings: mappings, report: imp.report,
-    ignoredOptions: ignoredOptions(imp))
+    options: imp.options,
+    appliedOptions: recognisedOptionLines(imp) -
+                    ignoredOptionLines(imp, VimOptionsWithSetting),
+    ignoredOptions: ignoredOptions(imp, VimOptionsWithSetting))
 
 func sourcedSummary*(c: SourcedConfig): string =
   ## One status line: §6.3's *"a count, not a list"* — N of M — and, when
@@ -523,6 +537,8 @@ func sourcedSummary*(c: SourcedConfig): string =
     let first = c.report[0]
     result.add "; " & $c.report.len & " not translated, first at line " &
                $first.line & ": " & $first.reason
+  if c.appliedOptions > 0:
+    result.add "; " & $c.appliedOptions & " option setting(s) applied"
   if c.ignoredOptions.len > 0:
     result.add "; " & $c.ignoredOptions.len & " option setting(s) ignored " &
                "(no CodeTracer setting for them yet), first at line " &

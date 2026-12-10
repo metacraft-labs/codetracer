@@ -1710,7 +1710,7 @@ proc applyLayoutSetting*(rt: TuiRuntime; which: LayoutSetting; value: string;
   of lsMultiClickInterval:
     rt.multiClickIntervalMs = parseInt(value)
   of lsWordSeparators:
-    rt.app.editorSettings.wordSeparators = value
+    rt.app.editorSettings = rt.app.editorSettings.withLayoutSettings(current)
   of lsResizeStep:
     rt.resizeStepPercent = parseInt(value)
   of lsModifierDrag:
@@ -2502,6 +2502,11 @@ proc runCommandLine(rt: TuiRuntime; line: string; outcome: var RuntimeOutcome;
           if rt.app.editSession.isNil:
             rt.app.editSession = newEditSession(bkVim, rt.keyDelivery)
           rt.app.editSession.installImported(sourced.imported)
+          # Its options that have an editor setting (the scroll margin, the
+          # indent unit) apply for this session too; the rest are named in
+          # the summary below as ignored.
+          rt.app.editorSettings =
+            rt.app.editorSettings.withVimOptions(sourced.options)
           rt.router.switchBase(bkVim, ksCommand)
           rt.router.importedEditor = sourced.imported.keymap
           rt.router.hasImported = true
@@ -9587,6 +9592,10 @@ proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
   # resized it since.
   let paneRows = max(1, rt.sourcePaneRows())
   buf.doc.viewportRows = paneRows
+  # The editor settings in force NOW (`viewmodels/editor_settings`): the
+  # document may have been opened before a `:set word-separators` or a
+  # `:source`, and the core reads only what is on its state.
+  rt.app.editorSettings.applyTo(buf.doc.state)
   # Overwrite mode (the Insert key): a typed character takes the place of
   # the one under the caret.
   if res.kind == erCharacter and not rt.app.editSession.isNil and

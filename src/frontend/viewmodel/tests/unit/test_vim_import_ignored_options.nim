@@ -1,14 +1,15 @@
 ## test_vim_import_ignored_options.nim — a vimrc's recognised `set` options
-## are reported as IGNORED, not as handled.
+## that nothing applies are reported as IGNORED, not as handled.
 ##
 ## Compile and run (from the repository root):
 ##   nim c -r --path:src/frontend/viewmodel \
 ##     src/frontend/viewmodel/tests/unit/test_vim_import_ignored_options.nim
 ##
 ## The import parses ten Vim options (`tabstop`, `number`, `scrolloff`, ...)
-## and no CodeTracer setting applies any of them yet. This suite drives the
-## real importer and the real `sourceVimConfig` over literal vimrc text; there
-## is no stand-in.
+## and applies none of them itself. `sourceVimConfig` applies the ones the
+## editor has a setting for (`editor_settings.VimOptionsWithSetting`) and
+## reports the rest as ignored. This suite drives the real importer and the
+## real `sourceVimConfig` over literal vimrc text; there is no stand-in.
 
 import std/[strutils, unittest]
 
@@ -45,7 +46,25 @@ suite "recognised vimrc options are counted as ignored":
     check "2 option setting(s) ignored" in line
     check "first at line 2" in line
 
+  test "an option the caller applies is not counted as ignored":
+    let imp = importVimConfig("set tabstop=8\nset number\nset scrolloff=5\n")
+    check ignoredOptionLines(imp, {voScrolloff}) == 2
+    let rows = ignoredOptions(imp, {voScrolloff})
+    check rows.len == 2
+    check rows[0].line == 1
+    check rows[1].line == 2
+    let c = sourceVimConfig("~/.vimrc", "set scrolloff=5\nset tabstop=4\n")
+    check c.appliedOptions == 1
+    check c.ignoredOptions.len == 1
+    check c.ignoredOptions[0].line == 2
+    check c.options[voScrolloff].number == 5
+    let line = sourcedSummary(c)
+    check "1 option setting(s) applied" in line
+    check "1 option setting(s) ignored" in line
+
   test "a vimrc with no options says nothing about options":
     let c = sourceVimConfig("~/.vimrc", "nnoremap Q D\n")
     check c.ignoredOptions.len == 0
+    check c.appliedOptions == 0
     check "ignored" notin sourcedSummary(c)
+    check "applied" notin sourcedSummary(c)

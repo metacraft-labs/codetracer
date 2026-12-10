@@ -2002,11 +2002,13 @@ proc getCommands(node: MenuNode): JsAssoc[cstring, Command] =
 
 proc layoutSettingChoice(data: Data; which: LayoutSetting;
                          value, label: string): proc() =
-  ## One palette entry's action: set and remember the value, and say so. A
-  ## proc of its own so each entry keeps its own value (a closure made in the
-  ## loop would share the loop's last one).
+  ## One palette entry's action: set and remember the value, put the editor
+  ## settings it changes on the open editors, and say so. A proc of its own
+  ## so each entry keeps its own value (a closure made in the loop would
+  ## share the loop's last one).
   result = proc() =
     if setDesktopLayoutSetting(which, value):
+      applyEditorSettingsToAll(data)
       data.viewsApi.showNotification(newNotification(
         NotificationKind.NotificationInfo, label))
 

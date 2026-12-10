@@ -55,7 +55,7 @@ import ../../../common/key_names
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.
-const ExpectedAssertions = 102
+const ExpectedAssertions = 105
 
 var countedAssertions = 0
 
@@ -441,6 +441,27 @@ suite "Ctrl+Left and Ctrl+Right move by words, as the desktop editor does":
     rt.press("End")
     rt.press("Ctrl+Right")
     ck rt.caret == (2, "line".len)
+
+  test "the word separators in force move the next key, with no click first":
+    # `:set word-separators` (and the remembered preference, which start-up
+    # applies the same way) change the editor settings; the document was
+    # opened before, and nothing has clicked it since. The next key must
+    # still stop where the new separators say.
+    let rt = editingRuntime()
+    discard rt.shellScreenOf()
+    rt.goTo(1, 0)
+    # "line 1: the quick brown fox jumps over": `:` ends a word under the
+    # usual separators, so the second Ctrl+Right stops after `1`.
+    rt.press("Ctrl+Right")
+    rt.press("Ctrl+Right")
+    ck rt.caret == (1, 6)
+    let noColon = UsualWordSeparators.replace(":", "")
+    discard rt.applyLayoutSetting(lsWordSeparators, noColon, remember = false)
+    ck rt.app.editorSettings.wordSeparators == noColon
+    rt.goTo(1, 0)
+    rt.press("Ctrl+Right")
+    rt.press("Ctrl+Right")
+    ck rt.caret == (1, 7)
 
   whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
