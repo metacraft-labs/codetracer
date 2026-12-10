@@ -18,7 +18,8 @@
 ##   3. **`FUZZ-8`** — 9 cases, one per corpus class, over random operation
 ##      sequences with adversarial arguments. It is the only check that grades
 ##      all 224 at once, and the only one that can see an operation that
-##      raises on an input nobody wrote down.
+##      raises on an input nobody wrote down. A failing case prints its
+##      stream beside the smallest reduction of it that still fails (§4.5).
 ##
 ## =========================================================================
 ## EVERY OPERATION IS DRIVEN DIRECTLY, AND THAT IS NOT A CONVENIENCE
@@ -86,7 +87,11 @@ import ../generators/vocabulary_generator
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a static assertion count when a suite dies before printing.
-const ExpectedAssertions = 10109
+const ExpectedAssertions = 10229
+  ## **+120 ON 2026-12-10 (§4.5)**: the FUZZ-8 shrinker's suite — each class's
+  ## recorded stream replaying as its drawing run (45), the candidates'
+  ## contract (20), and three planted properties with known minima (34, 6,
+  ## 15). The nine FUZZ-8 cells assert what they asserted before.
   ## **+222 ON 2026-11-29**: two motion declarations joined (`word-start-left`,
   ## `word-end-right`), six operations swept by every law.
   ## **+37 ON 2026-10-24 (PLAT-70 Part C)**: one declaration joined the
@@ -580,56 +585,175 @@ suite "PLAT-30: display-dependence is a two-sided equality at two wrap columns":
 # ===========================================================================
 # FUZZ-8 — every operation is total
 # ===========================================================================
+#
+# ONE RUNNER, WITH THE PROPERTY AS ITS PARAMETER (§4.5). `fuzz8Cell` draws a
+# class's stream by running it, reads a `FuzzLaw` off the run and, when the
+# law fails, shrinks the recorded stream with the SAME law re-evaluated on a
+# replay of each candidate, keeping the stream and its reduction side by side
+# for the report. The nine cells pass `everyStepIsTotal`; the shrinker's tests
+# below pass a plant through the same proc, so the path a red cell takes is
+# one a green run executes.
+#
+# Only the law is shrunk. The cell's other assertions — 240 steps, something
+# acted, something refused — are about the population, and a stream that
+# fails them has no smaller counterexample worth printing: the empty stream
+# fails "something acted" too.
+
+const
+  FuzzResetEvery = 40
+    ## A segment's length: every 40th step starts again from a freshly
+    ## prepared state (`segmentState`).
+  FuzzFreshParseEvery = 80
+    ## Every 80th step's segment starts with a fresh parse.
+
+type
+  FuzzStepRun = object
+    ## What one step of a stream did.
+    op: int
+    raised: string
+      ## The line the cell prints when the operation raised; empty when it
+      ## returned, and only then do the fields below say anything.
+    outcome: OpOutcome
+    refusal: RefusalReason
+    badSelection: int
+      ## How many ways the resulting selection broke its invariants: one for
+      ## being unnormalised, one per range reaching outside the document.
+
+  FuzzLaw = proc (run: seq[FuzzStepRun]): seq[string]
+    ## A property of one run, as the sentences saying where it failed; empty
+    ## when it holds.
+
+  Fuzz8Cell = object
+    stream: FuzzStream
+    run: seq[FuzzStepRun]
+    violations: seq[string]
+    shrunk: Shrunk[FuzzStream]   ## set only when `violations` is non-empty
+    report: string               ## `report(shrunk)`; empty when the law held
+
+proc opNameOf(i: int): string =
+  if i >= 0 and i < ops.len: ops[i].name else: "op#" & $i
+
+proc untypedRefusal(r: FuzzStepRun): bool =
+  ## A refusal is a TYPED VALUE and the two arms are disjoint: an `ooRefused`
+  ## with no reason and an `ooActed` with one are both results whose outcome
+  ## no longer says whether the operation refused.
+  (r.outcome == ooRefused and r.refusal == rrNone) or
+    (r.outcome != ooRefused and r.refusal != rrNone)
+
+proc runFuzzStep(st: var EditorState; step: FuzzStep): FuzzStepRun =
+  ## One step: its selection read against the document as it now stands, its
+  ## operation applied, what happened recorded. `st` moves on only when the
+  ## operation returned; a raise leaves it where it was.
+  result.op = step.op
+  st.selection = fuzzSelectionOf(step.ranges, boundariesOf(st.doc))
+  try:
+    let res = applyOperationAt(st, step.op, step.args, wrapSettings(WrapA),
+                               ViewportRows)
+    result.outcome = res.outcome
+    result.refusal = res.refusal
+    if not res.state.selection.isNormalised: inc result.badSelection
+    for rr in res.state.selection:
+      if rr.rangeFrom < 0 or rr.rangeTo > res.state.doc.len:
+        inc result.badSelection
+    st = res.state
+  except CatchableError as e:
+    result.raised = opNameOf(step.op) & ": " & $e.name & " " & e.msg
+  except Defect as e:
+    result.raised = opNameOf(step.op) & ": DEFECT " & $e.name & " " & e.msg
+
+proc docsOfClass(cls: int): seq[ScenarioDoc] =
+  result = @[]
+  for d in docs:
+    if d.cls == cls: result.add d
+
+proc drawFuzz8(cls: int): (FuzzStream, seq[FuzzStepRun]) =
+  ## The class's stream, drawn the only way it can be, by running it, and
+  ## recorded as it is drawn. The schedule is the one this cell has always
+  ## run: `FuzzStepsPerClass` steps, a new segment every `FuzzResetEvery`, a
+  ## fresh parse every `FuzzFreshParseEvery`, and the class's documents taken
+  ## in turn — for a segment's document (always the first, since segments
+  ## begin on even steps) and for each step's needle-valued arguments.
+  var r = initFuzzRng(FuzzSeed xor uint32(cls * 7919))
+  var s = FuzzStream(cls: cls, docs: docsOfClass(cls))
+  var run: seq[FuzzStepRun] = @[]
+  if s.docs.len > 0:
+    var st: EditorState
+    for step in 0 ..< FuzzStepsPerClass:
+      let di = step mod s.docs.len
+      if step mod FuzzResetEvery == 0:
+        s.segments.add FuzzSegment(doc: di,
+                                   freshParse: step mod FuzzFreshParseEvery == 0)
+        st = segmentState(s, s.segments[^1])
+      let drawn = drawFuzzStep(r, ops, st.doc, s.docs[di])
+      s.segments[^1].steps.add drawn
+      run.add runFuzzStep(st, drawn)
+  (s, run)
+
+proc replayFuzz8(s: FuzzStream): seq[FuzzStepRun] =
+  ## A recorded stream run again from its draws, segment by segment. It uses
+  ## no PRNG, so a shrinker may call it as often as it likes, and with nothing
+  ## dropped it is the drawing run, step for step (asserted below).
+  result = @[]
+  for seg in s.segments:
+    var st = segmentState(s, seg)
+    for drawn in seg.steps:
+      result.add runFuzzStep(st, drawn)
+
+proc everyStepIsTotal(run: seq[FuzzStepRun]): seq[string] =
+  ## FUZZ-8's law over one run: no step raised, every refusal carried a reason
+  ## and nothing else did, and every resulting selection is normalised and
+  ## inside its document.
+  result = @[]
+  for i, r in run:
+    let at = "step " & $i & " (" & opNameOf(r.op) & "): "
+    if r.raised.len > 0:
+      result.add at & "raised " & r.raised
+    else:
+      if untypedRefusal(r):
+        result.add at & $r.outcome & " with the refusal '" & $r.refusal & "'"
+      if r.badSelection > 0:
+        result.add at & "left a selection unnormalised or outside the document"
+
+proc fuzz8Cell(cls: int; law: FuzzLaw): Fuzz8Cell =
+  ## Everything a FUZZ-8 cell does before it asserts: the class's stream drawn
+  ## and run, `law` read off the run, and on a failure the stream shrunk — by
+  ## the same law, on replays — with both forms kept for the report.
+  let (stream, run) = drawFuzz8(cls)
+  result.stream = stream
+  result.run = run
+  result.violations = law(run)
+  if result.violations.len > 0:
+    result.shrunk = shrinkFailure(stream,
+      proc (x: FuzzStream): bool = law(replayFuzz8(x)).len > 0)
+    result.report = report(result.shrunk)
 
 suite "PLAT-30: FUZZ-8 — every operation is total, over the corpus classes":
   for cls in 1 .. ExpectedCorpusClasses:
     test "FUZZ-8 x corpus class " & $cls:
-      var r = initFuzzRng(FuzzSeed xor uint32(cls * 7919))
-      var classDocs: seq[ScenarioDoc] = @[]
-      for d in docs:
-        if d.cls == cls: classDocs.add d
-      ck classDocs.len == 2      # §5: two documents per class, short and long
-      var st = initEditorState(classDocs[0].text)
+      let cell = fuzz8Cell(cls, everyStepIsTotal)
+      ck cell.stream.docs.len == 2      # §5: two documents per class, short and long
       var escapes: seq[string] = @[]
       var acted, noop, refusedN, steps = 0
       var badRefusal = 0
       var badSelection = 0
-      for step in 0 ..< FuzzStepsPerClass:
-        let d = classDocs[step mod classDocs.len]
-        if step mod 40 == 0:
-          st = initEditorState(d.text)
-          if step mod 80 == 0: st.parse = pfFresh
-          st.search.pattern = d.marks.needle
-          st.marks["a"] = d.marks.markOffset
-          st.macros["m"] = @["insert-newline"]
-        st.selection = fuzzSelection(r, st.doc, boundariesOf(st.doc))
-        let idx = r.rand(ops.len - 1)
-        let op = ops[idx]
-        let args = fuzzArgs(r, op.arg, d)
+      for r in cell.run:
         inc steps
-        try:
-          let res = applyOperationAt(st, idx, args, wrapSettings(WrapA), ViewportRows)
-          case res.outcome
-          of ooActed: inc acted
-          of ooNoOp: inc noop
-          of ooRefused: inc refusedN
-          # A refusal is a TYPED VALUE and the two arms are disjoint: an
-          # `ooRefused` with no reason and an `ooActed` with one are both
-          # states in which "a refusal is typed" has stopped meaning anything.
-          if res.outcome == ooRefused and res.refusal == rrNone: inc badRefusal
-          if res.outcome != ooRefused and res.refusal != rrNone: inc badRefusal
-          if not res.state.selection.isNormalised: inc badSelection
-          for rr in res.state.selection:
-            if rr.rangeFrom < 0 or rr.rangeTo > res.state.doc.len:
-              inc badSelection
-          st = res.state
-        except CatchableError as e:
-          escapes.add op.name & ": " & $e.name & " " & e.msg
-        except Defect as e:
-          escapes.add op.name & ": DEFECT " & $e.name & " " & e.msg
+        if r.raised.len > 0:
+          escapes.add r.raised
+          continue
+        case r.outcome
+        of ooActed: inc acted
+        of ooNoOp: inc noop
+        of ooRefused: inc refusedN
+        if untypedRefusal(r): inc badRefusal
+        badSelection += r.badSelection
       for e in escapes[0 ..< min(escapes.len, 8)]: checkpoint(e)
       checkpoint("class " & $cls & ": steps " & $steps & " acted " & $acted &
                  " no-op " & $noop & " refused " & $refusedN)
+      # §4.5: where the law failed, the stream it failed on and the smallest
+      # reduction of it that still fails.
+      for v in cell.violations[0 ..< min(cell.violations.len, 3)]: checkpoint(v)
+      if cell.report.len > 0: checkpoint(cell.report)
       ck escapes.len == 0
       ck steps == FuzzStepsPerClass
       ck badRefusal == 0
@@ -639,6 +763,187 @@ suite "PLAT-30: FUZZ-8 — every operation is total, over the corpus classes":
       # measures nothing, and so does one in which nothing ever acted.
       ck acted > 0
       ck refusedN > 0
+
+# ===========================================================================
+# §4.5 — THE FUZZ-8 SHRINKER, TESTED
+# ===========================================================================
+#
+# Each plant below fails for a reason whose smallest counterexample can be
+# worked out by arithmetic, so the assertion is a number the shrinker must
+# reach rather than a description of whatever it returned. Local minimality is
+# asserted by exhausting `shrinkCandidates` on the result, never by trusting
+# the loop that produced it.
+#
+# The other sweeps in this file are not shrunk, by judgement rather than
+# omission: "operation:" and "display:" run each operation against declared
+# scenarios — eighteen documents built from the corpus, the scenario's own
+# caret and state, two declared wrap columns — so a failing case is already
+# one operation on one named scenario, and nothing smaller is still that
+# scenario. FUZZ-8 is the only property here over drawn input.
+
+proc atLeastThreeSpans(x: FuzzStream): bool =
+  ## Plant 1: a stream "fails" once its selections draw three spans.
+  x.spanDrawCount >= 3
+
+proc motionSteps(run: seq[FuzzStepRun]): int =
+  for r in run:
+    if r.op >= 0 and r.op < ops.len and ops[r.op].category == ocMotion:
+      inc result
+
+proc threeMotions(run: seq[FuzzStepRun]): seq[string] =
+  ## Plant 2, a `FuzzLaw`: a run "fails" once three of its steps ran a motion.
+  ## It reads only WHICH operations ran, so its minimum does not depend on
+  ## what they did to the document.
+  let n = motionSteps(run)
+  if n >= 3: @["planted: " & $n & " steps ran a motion"] else: @[]
+
+suite "PLAT-30: FUZZ-8 — the shrinker reaches a known minimum":
+
+  test "a recorded stream replays as the run it was drawn from, in every class":
+    for cls in 1 .. ExpectedCorpusClasses:
+      let (s, run) = drawFuzz8(cls)
+      ck s.isWellFormed
+      ck s.stepCount == FuzzStepsPerClass
+      ck s.segments.len == FuzzStepsPerClass div FuzzResetEvery
+      ck run.len == FuzzStepsPerClass
+      # THE REPLAY IS THE ORIGINAL RUN when nothing is dropped. Were it not,
+      # a shrinker could start from a stream that passes on replay and report
+      # the minimum of something that never failed.
+      ck replayFuzz8(s) == run
+
+  test "every candidate is well-formed and strictly smaller, and every reduction is offered":
+    let (s, _) = drawFuzz8(4)
+    let cands = shrinkCandidates(s)
+    var malformed, notSmaller = 0
+    var segmentDrops, stepDrops, rangeDrops, spanCollapses, argumentZeroings,
+        freshParseDrops = 0
+    for c in cands:
+      if not c.isWellFormed: inc malformed
+      if c.shrinkMeasure >= s.shrinkMeasure: inc notSmaller
+      # Classified by the first count that fell, in the order the
+      # reductions are listed in `shrinkCandidates`.
+      if c.segments.len < s.segments.len: inc segmentDrops
+      elif c.stepCount < s.stepCount: inc stepDrops
+      elif c.rangeDrawCount < s.rangeDrawCount: inc rangeDrops
+      elif c.spanDrawCount < s.spanDrawCount: inc spanCollapses
+      elif c.argumentDrawCount < s.argumentDrawCount: inc argumentZeroings
+      elif c.freshParseCount < s.freshParseCount: inc freshParseDrops
+    checkpoint($cands.len & " candidates: " & $segmentDrops & " segment, " &
+               $stepDrops & " step-run, " & $rangeDrops & " range, " &
+               $spanCollapses & " span, " & $argumentZeroings & " argument, " &
+               $freshParseDrops & " fresh-parse reductions")
+    ck malformed == 0
+    ck notSmaller == 0
+    ck segmentDrops == s.segments.len
+    ck stepDrops > 0
+    ck rangeDrops > 0
+    ck spanCollapses > 0
+    ck argumentZeroings > 0
+    ck freshParseDrops == s.freshParseCount
+    ck segmentDrops + stepDrops + rangeDrops + spanCollapses +
+       argumentZeroings + freshParseDrops == cands.len
+    # AN INDEX PAST THE END READS THE DOCUMENT'S END. A candidate's replay can
+    # meet a shorter document than the one an index was drawn on, and its
+    # selection must still sit on that document's cluster boundaries.
+    let bs = boundariesOf(docs[0].text)
+    let clamped = fuzzSelectionOf([(a: 1, b: bs.len + 40),
+                                   (a: 3 * bs.len, b: 3 * bs.len)], bs)
+    var offBoundary = 0
+    for rr in clamped:
+      if rr.rangeFrom notin bs or rr.rangeTo notin bs: inc offBoundary
+    ck offBoundary == 0
+    ck clamped.mainRange.rangeTo == docs[0].text.len
+    ck fuzzSelectionOf(newSeq[FuzzRangeDraw](), bs) == caretSelection(0)
+    # ZEROING AN ARGUMENT STAYS INSIDE THE POPULATION: every argument kind's
+    # adversarial set holds the zero value, so `fuzzArgs` draws `OpArgs()`
+    # for each. Were one removed, the shrinker would be reporting inputs the
+    # stream can never produce.
+    for kind in ArgKind:
+      var r = initFuzzRng(FuzzSeed xor uint32(ord(kind) + 1))
+      var zeroDrawn = false
+      for _ in 0 ..< 64:
+        if fuzzArgs(r, kind, docs[0]) == OpArgs(): zeroDrawn = true
+      checkpoint($kind & ": zero argument drawn " & $zeroDrawn)
+      ck zeroDrawn
+
+  test "a planted always-failing property shrinks to its known minimum":
+    # Plant 1's minimum, by arithmetic: EXACTLY three spans (one fewer passes,
+    # and above three some span can always be dropped or collapsed while
+    # three remain); NO caret (a caret goes with its range, or with its step
+    # when it is the step's only range); no non-zero argument and no fresh
+    # parse (neither touches a span). So three ranges, all spans, in one to
+    # three steps — the step count is a shape, and several are minimal, so it
+    # is bounded rather than pinned.
+    var shrunkOnce = 0
+    for cls in [1, 5, 9]:
+      let (s, _) = drawFuzz8(cls)
+      checkpoint("original:  " & describe(s))
+      # The plant fails on a LARGE input first, or the case is vacuous.
+      ck atLeastThreeSpans(s)
+      ck s.spanDrawCount > 3
+      ck s.stepCount > 3
+      let small = shrink(s, atLeastThreeSpans)
+      checkpoint("shrunk to: " & describe(small))
+      ck atLeastThreeSpans(small)
+      ck small.isWellFormed
+      ck small.spanDrawCount == 3
+      ck small.rangeDrawCount == 3
+      ck small.argumentDrawCount == 0
+      ck small.freshParseCount == 0
+      ck small.stepCount >= 1 and small.stepCount <= 3
+      # LOCALLY MINIMAL: no smaller candidate still fails.
+      var smallerAndStillFailing = 0
+      for c in shrinkCandidates(small):
+        if c.isWellFormed and atLeastThreeSpans(c): inc smallerAndStillFailing
+      ck smallerAndStillFailing == 0
+      inc shrunkOnce
+    ck shrunkOnce == 3
+
+  test "the shrinker terminates on a property nothing can satisfy away":
+    # Every stream fails, the empty one included: the shrinker must reach the
+    # empty stream — no segment, no step — and stop there rather than loop.
+    proc alwaysFails(x: FuzzStream): bool = true
+    let (s, _) = drawFuzz8(2)
+    let small = shrink(s, alwaysFails)
+    ck small.segments.len == 0
+    ck small.stepCount == 0
+    ck small.shrinkMeasure == 0
+    ck shrinkCandidates(small).len == 0
+    ck small.cls == s.cls
+    ck small.docs == s.docs
+
+  test "a planted failure through the harness is reported shrunk, with both forms":
+    # `fuzz8Cell` — the runner every FUZZ-8 cell calls — with plant 2 in
+    # place of `everyStepIsTotal`. Plant 2's minimum, by arithmetic: EXACTLY
+    # three steps, all motions (fewer motions pass; any other step can be
+    # dropped), each with at most one range, a caret, and no non-zero
+    # argument, and no fresh parse — none of which changes which operations
+    # ran. All three motions of this draw were drawn on a non-empty document,
+    # so each keeps one range and the stream three.
+    let cell = fuzz8Cell(3, threeMotions)
+    ck cell.violations.len > 0
+    ck motionSteps(cell.run) > 3
+    ck "original:  " in cell.report
+    ck "shrunk to: " in cell.report
+    ck cell.shrunk.shrinkError.len == 0
+    ck cell.shrunk.stillFails
+    ck cell.shrunk.original == cell.stream
+    let small = cell.shrunk.shrunk
+    ck ("shrunk to: " & describe(small)) in cell.report
+    ck small.stepCount == 3
+    ck motionSteps(replayFuzz8(small)) == 3
+    ck small.rangeDrawCount == 3
+    ck small.spanDrawCount == 0
+    ck small.argumentDrawCount == 0
+    ck small.freshParseCount == 0
+    # LOCALLY MINIMAL under the harness's own predicate, replays included.
+    var smallerAndStillFailing = 0
+    for c in shrinkCandidates(small):
+      if c.isWellFormed and threeMotions(replayFuzz8(c)).len > 0:
+        inc smallerAndStillFailing
+    ck smallerAndStillFailing == 0
+    # What a red FUZZ-8 cell prints, shown once in a green run's log.
+    echo "  FUZZ-8's failure report, for a planted failure:\n" & cell.report
 
 # ===========================================================================
 # THE GATES

@@ -69,8 +69,11 @@ import isonim_tui/text/width as widthMod
 
 import ../../editor/operations
 import ../corpus/unicode_corpus
+import ./shrinking
 
-export operations, unicode_corpus
+# `shrinking` is re-exported so a suite reaches `shrinkFailure` and `report`
+# through the generator it already imports.
+export operations, unicode_corpus, shrinking
 
 const
   StructuralBytes* = {'"', '\'', '`', '<', '>', '(', ')', '[', ']', '{', '}',
@@ -913,17 +916,291 @@ proc fuzzArgs*(r: var FuzzRng; arg: ArgKind; d: ScenarioDoc): OpArgs =
   of akOperator: OpArgs(operator: r.pick(["", "delete-selection", "teleport"]))
   of akDigit: OpArgs(digit: r.pick([0, 3, 9, -1, 10, 99]))
 
+type FuzzRangeDraw* = tuple[a, b: int]
+  ## One drawn range: two INDICES into the cluster boundaries of the document
+  ## the step runs on, read as offsets only when it runs (`fuzzSelectionOf`).
+
+const FuzzRangesMax* = 3
+  ## The most ranges one selection draws.
+
+proc drawFuzzRanges*(r: var FuzzRng; boundaryCount: int): seq[FuzzRangeDraw] =
+  ## What `fuzzSelection` draws, kept as indices: nothing for a document with
+  ## fewer than two boundaries, otherwise one to `FuzzRangesMax` ranges.
+  result = @[]
+  if boundaryCount < 2: return
+  let k = 1 + r.rand(FuzzRangesMax - 1)
+  for _ in 0 ..< k:
+    let a = r.rand(boundaryCount - 1)
+    let b = r.rand(boundaryCount - 1)
+    result.add (a: a, b: b)
+
+proc fuzzSelectionOf*(draws: openArray[FuzzRangeDraw]; boundaries: seq[int]):
+    EditorSelection =
+  ## The selection `draws` name on a document with these boundaries.
+  ##
+  ## An index past the last boundary reads the last one, the document's end.
+  ## A replay that dropped an earlier step can meet a shorter document than
+  ## the one the index was drawn on, and its selection must still sit on
+  ## cluster boundaries inside it; with nothing dropped the document is the
+  ## one drawn on and the clamp never applies. No draws — the document was
+  ## empty when they were made — is the caret at 0, as `fuzzSelection` gives.
+  if boundaries.len < 2 or draws.len == 0: return caretSelection(0)
+  var ranges: seq[SelectionRange] = @[]
+  for d in draws:
+    let a = boundaries[clamp(d.a, 0, boundaries.len - 1)]
+    let b = boundaries[clamp(d.b, 0, boundaries.len - 1)]
+    ranges.add (if a == b: caret(a) else: spanRange(min(a, b), max(a, b)))
+  editorSelection(ranges, 0)
+
 proc fuzzSelection*(r: var FuzzRng; doc: string; boundaries: seq[int]):
     EditorSelection =
   ## A selection of 1 … 3 ranges on cluster boundaries. Cluster-aligned because
   ## the STORE refuses an offset inside a UTF-8 sequence (PLAT-24) and a fuzz
   ## stream that only ever measured that refusal would be a fuzz stream about
   ## the store.
-  if boundaries.len < 2: return caretSelection(0)
-  let k = 1 + r.rand(2)
-  var ranges: seq[SelectionRange] = @[]
-  for _ in 0 ..< k:
-    let a = boundaries[r.rand(boundaries.len - 1)]
-    let b = boundaries[r.rand(boundaries.len - 1)]
-    ranges.add (if a == b: caret(a) else: spanRange(min(a, b), max(a, b)))
-  editorSelection(ranges, 0)
+  ##
+  ## The draw and its reading are two procs so that `FUZZ-8` can record the
+  ## draw and read it again on a replay; composed, they draw and return
+  ## exactly what this always did.
+  fuzzSelectionOf(drawFuzzRanges(r, boundaries.len), boundaries)
+
+# ===========================================================================
+# `FUZZ-8`'s INPUT, RECORDED — one stream, replayable and shrinkable (§4.5)
+# ===========================================================================
+#
+# A `FUZZ-8` stream cannot be drawn ahead of running it: each step's selection
+# is drawn from the cluster boundaries of the document the steps before it
+# left. So the suite draws a stream BY running it and records every draw as it
+# goes — the operation, its argument, and the selection as boundary INDICES —
+# into a `FuzzStream`. The record is the input. Replaying it needs no PRNG,
+# and with nothing dropped the replay meets the same documents, reads the same
+# offsets out of the same indices, and IS the drawing run, step for step; the
+# suite asserts that in every class.
+#
+# **INDICES, NOT OFFSETS, BECAUSE OF WHAT SHRINKING DOES TO A STREAM.**
+# Dropping a step changes every document after it. An offset recorded against
+# the old document can land inside a cluster or past the end of the new one,
+# and the shrunk stream would then fail on a selection the shrinker invented
+# rather than on the defect it was asked to keep. An index read against the
+# document the step actually meets is on a cluster boundary and inside it by
+# construction, so every step of every candidate carries a selection
+# `fuzzSelection` could have drawn there.
+#
+# **A SEGMENT STARTS FROM A FRESHLY PREPARED STATE** (`segmentState`) and
+# nothing carries over from the segment before it, so dropping a whole
+# segment leaves what the others do untouched. It is the largest clean
+# reduction, and the one that takes a counterexample into a single segment.
+
+type
+  FuzzStep* = object
+    ## One drawn step.
+    op*: int                      ## an index into `operations()`
+    args*: OpArgs                 ## the adversarial argument, as drawn
+    ranges*: seq[FuzzRangeDraw]   ## empty only when drawn on an empty document
+
+  FuzzSegment* = object
+    ## The steps run from one freshly prepared state.
+    doc*: int                     ## an index into the stream's `docs`
+    freshParse*: bool             ## the state starts with a fresh parse
+    steps*: seq[FuzzStep]
+
+  FuzzStream* = object
+    ## ONE `FUZZ-8` case, complete: the documents its segments start from and
+    ## every draw it made, in order.
+    cls*: int                     ## §5's class, 1 … 9
+    docs*: seq[ScenarioDoc]
+    segments*: seq[FuzzSegment]
+
+proc drawFuzzStep*(r: var FuzzRng; ops: openArray[Operation]; doc: string;
+                   argDoc: ScenarioDoc): FuzzStep =
+  ## One step, drawn in the order `FUZZ-8` has always drawn it: the selection
+  ## (from `doc`'s cluster boundaries), the operation, then its argument —
+  ## whose search-needle values come from `argDoc`.
+  result.ranges = drawFuzzRanges(r, clusterBoundariesOfText(doc).len)
+  result.op = r.rand(ops.len - 1)
+  result.args = fuzzArgs(r, ops[result.op].arg, argDoc)
+
+proc segmentState*(s: FuzzStream; seg: FuzzSegment): EditorState =
+  ## The state a segment starts from: its document, with a search pattern, a
+  ## mark and a macro for the operations that read them, and a fresh parse
+  ## when the segment says so. Spelled once, because the drawing run and
+  ## every replay must start each segment from the same place.
+  let d = s.docs[seg.doc]
+  result = initEditorState(d.text)
+  if seg.freshParse: result.parse = pfFresh
+  result.search.pattern = d.marks.needle
+  result.marks["a"] = d.marks.markOffset
+  result.macros["m"] = @["insert-newline"]
+
+# ---------------------------------------------------------------------------
+# Shrinking — §4.5
+# ---------------------------------------------------------------------------
+
+let FuzzOperationCount = operations().len
+  ## Read once: `operations()` returns a copy of the whole table, and the
+  ## well-formedness check runs on every shrink candidate.
+
+proc stepCount*(s: FuzzStream): int =
+  for seg in s.segments: result += seg.steps.len
+
+proc rangeDrawCount*(s: FuzzStream): int =
+  ## The ranges the stream's selections draw, carets and spans alike.
+  for seg in s.segments:
+    for st in seg.steps: result += st.ranges.len
+
+proc spanDrawCount*(s: FuzzStream): int =
+  ## The drawn ranges whose two indices differ.
+  for seg in s.segments:
+    for st in seg.steps:
+      for d in st.ranges:
+        if d.a != d.b: inc result
+
+proc argumentDrawCount*(s: FuzzStream): int =
+  ## The steps whose argument is not the zero `OpArgs()`.
+  for seg in s.segments:
+    for st in seg.steps:
+      if st.args != OpArgs(): inc result
+
+proc freshParseCount*(s: FuzzStream): int =
+  for seg in s.segments:
+    if seg.freshParse: inc result
+
+proc shrinkMeasure*(s: FuzzStream): int =
+  ## What every shrink candidate is strictly smaller by. Each term is a
+  ## natural number and each reduction lowers one of them without raising
+  ## another, so a chain of candidates cannot fall forever.
+  s.stepCount + s.rangeDrawCount + s.spanDrawCount + s.argumentDrawCount +
+    s.freshParseCount
+
+proc isWellFormed*(s: FuzzStream): bool =
+  ## What the drawing establishes and every candidate keeps: each segment
+  ## names one of the stream's documents and holds at least one step; each
+  ## step names an operation and draws at most `FuzzRangesMax` ranges, by
+  ## non-negative index. Exported because the shrinker's test checks every
+  ## candidate against it instead of trusting the loop that filters by it.
+  for seg in s.segments:
+    if seg.doc < 0 or seg.doc >= s.docs.len or seg.steps.len == 0:
+      return false
+    for st in seg.steps:
+      if st.op < 0 or st.op >= FuzzOperationCount: return false
+      if st.ranges.len > FuzzRangesMax: return false
+      for d in st.ranges:
+        if d.a < 0 or d.b < 0: return false
+  true
+
+proc shrinkCandidates*(s: FuzzStream): seq[FuzzStream] =
+  ## Smaller streams, largest reductions first:
+  ##
+  ## 1. drop a whole segment;
+  ## 2. drop a run of steps inside a segment, halves first and down to single
+  ##    steps, never the whole segment (that is 1.), so none is left empty;
+  ## 3. simplify one step: zero its argument; drop one of its ranges while it
+  ##    has more than one, since a selection holds at least one; collapse a
+  ##    span to a caret at its lower index;
+  ## 4. start a segment without the fresh parse.
+  ##
+  ## Each candidate keeps `isWellFormed` and is strictly smaller by
+  ## `shrinkMeasure`. Zeroing an argument stays inside the population because
+  ## every argument kind's adversarial set holds its zero value (`0` or `""`),
+  ## and a selection reduction stays inside it because the indices are read
+  ## against whatever document the step meets.
+  result = @[]
+  template candidate(segs: seq[FuzzSegment]) =
+    result.add FuzzStream(cls: s.cls, docs: s.docs, segments: segs)
+
+  for i in 0 ..< s.segments.len:
+    var segs = s.segments
+    segs.delete(i)
+    candidate(segs)
+
+  var longest = 0
+  for seg in s.segments: longest = max(longest, seg.steps.len)
+  var size = longest div 2
+  while size >= 1:
+    for i, seg in s.segments:
+      if seg.steps.len > size:
+        var start = 0
+        while start + size <= seg.steps.len:
+          var segs = s.segments
+          segs[i].steps = seg.steps[0 ..< start] & seg.steps[start + size .. ^1]
+          candidate(segs)
+          start += size
+    size = size div 2
+
+  for i, seg in s.segments:
+    for j, st in seg.steps:
+      if st.args != OpArgs():
+        var segs = s.segments
+        segs[i].steps[j].args = OpArgs()
+        candidate(segs)
+      if st.ranges.len > 1:
+        for k in 0 ..< st.ranges.len:
+          var segs = s.segments
+          segs[i].steps[j].ranges.delete(k)
+          candidate(segs)
+      for k, d in st.ranges:
+        if d.a != d.b:
+          var segs = s.segments
+          let lo = min(d.a, d.b)
+          segs[i].steps[j].ranges[k] = (a: lo, b: lo)
+          candidate(segs)
+
+  for i, seg in s.segments:
+    if seg.freshParse:
+      var segs = s.segments
+      segs[i].freshParse = false
+      candidate(segs)
+
+proc shrink*(s: FuzzStream; fails: proc (x: FuzzStream): bool): FuzzStream =
+  ## A locally minimal failing stream, by `shrinking.greedyShrink` over
+  ## `shrinkCandidates`. The suite tests it with planted always-failing
+  ## properties whose minimal counterexamples are known: "PLAT-30: FUZZ-8 —
+  ## the shrinker reaches a known minimum".
+  greedyShrink(s, shrinkCandidates, isWellFormed, fails)
+
+const DescribeStepsPerSegment = 8
+  ## How many steps `describe` lists per segment before it only counts the
+  ## rest: a drawn stream has 240, and the shrunk one is what has to be read.
+
+proc describeArgs(a: OpArgs): string =
+  ## The argument's non-zero fields, strings escaped so a newline, a tab or a
+  ## non-ASCII byte reads as what it is.
+  var parts: seq[string] = @[]
+  if a.number != 0: parts.add "number=" & $a.number
+  if a.id.len > 0: parts.add "id=" & escape(a.id)
+  if a.text.len > 0: parts.add "text=" & escape(a.text)
+  if a.ch.len > 0: parts.add "ch=" & escape(a.ch)
+  if a.command.len > 0: parts.add "command=" & escape(a.command)
+  if a.operator.len > 0: parts.add "operator=" & escape(a.operator)
+  if a.digit != 0: parts.add "digit=" & $a.digit
+  if a.pointer != PointerArgs(): parts.add "pointer=" & $a.pointer
+  if parts.len == 0: "" else: "(" & parts.join(", ") & ")"
+
+proc describe*(s: FuzzStream): string =
+  ## The stream, for a failure report: a header with its size, then one
+  ## indented line per segment naming its document and listing its steps as
+  ## `operation(argument) @ranges`. A range is boundary indices, `b3` for a
+  ## caret and `b2-b9` for a span, because indices are what the stream
+  ## records; `@none` is the caret at 0 of a step drawn on an empty document.
+  let names = operations()
+  result = "FUZZ-8 stream, corpus class " & $s.cls & ": " & $s.stepCount &
+           " step(s) in " & $s.segments.len & " segment(s); " &
+           $s.rangeDrawCount & " range(s), " & $s.spanDrawCount &
+           " of them spans; " & $s.argumentDrawCount & " non-zero argument(s)"
+  for i, seg in s.segments:
+    let docId = if seg.doc >= 0 and seg.doc < s.docs.len: s.docs[seg.doc].id
+                else: "doc#" & $seg.doc
+    result.add "\n           segment " & $(i + 1) & " of " & $s.segments.len &
+               " on " & docId & (if seg.freshParse: ", fresh parse" else: "") & ":"
+    for j, st in seg.steps:
+      if j == DescribeStepsPerSegment:
+        result.add " | ... +" & $(seg.steps.len - j) & " more"
+        break
+      let name = if st.op >= 0 and st.op < names.len: names[st.op].name
+                 else: "op#" & $st.op
+      var sel: seq[string] = @[]
+      for d in st.ranges:
+        sel.add(if d.a == d.b: "b" & $d.a
+                else: "b" & $min(d.a, d.b) & "-b" & $max(d.a, d.b))
+      result.add (if j == 0: " " else: " | ") & name & describeArgs(st.args) &
+                 " @" & (if sel.len == 0: "none" else: sel.join(","))
