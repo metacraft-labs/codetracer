@@ -882,6 +882,14 @@ lint_step "contract suite: the dev shell's nargo is not shadowed by a sibling bu
 lint_step "contract suite: the dev shell's nim is not shadowed by a sibling build" \
 	bash ci/test/detect-siblings-nim-test.sh
 
+# And the other way round: a location the caller set explicitly is not replaced
+# by a sibling checkout. CODETRACER_NATIVE_TEST_PROGRAMS_PATH used to be
+# overwritten with the sibling path whenever the sibling existed, so a CI
+# workflow or developer pointing the suites elsewhere was ignored without a
+# word. Pure bash fixtures.
+lint_step "contract suite: an explicit test-program or recorder location survives sibling detection" \
+	bash ci/test/detect-siblings-explicit-overrides-test.sh
+
 # A lane that runs with graceful skipping off excludes, by name, the tests it
 # does not provide the tools for. A misspelled or stale entry excludes nothing
 # and says nothing, so every entry must name a test binary that exists, and
