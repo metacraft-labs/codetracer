@@ -3116,10 +3116,21 @@ pub fn record_skip(context: &str, reason: &str) {
         .unwrap_or_else(|e| panic!("cannot append to the skip report {}: {e}", report.to_string_lossy()));
 }
 
+/// The environment variable that names the JavaScript recorder to every tool
+/// that records JavaScript: these tests, `scripts/js-recorder-path.sh` and the
+/// scripts that source it, and `ct_test`'s JavaScript providers. Its value is
+/// the recorder's built CLI **file**, normally
+/// `<repo>/packages/cli/dist/index.js`, never the repository directory.
+pub const JS_RECORDER_PATH_ENV: &str = "CODETRACER_JS_RECORDER_PATH";
+
 /// Find the JavaScript recorder CLI entry point via CARGO_MANIFEST_DIR.
 ///
 /// Search order:
-/// 1. `CODETRACER_JS_RECORDER_PATH` env var (explicit override)
+/// 1. `CODETRACER_JS_RECORDER_PATH` ([`JS_RECORDER_PATH_ENV`]), an explicit
+///    override: the built CLI file, used as given and never built. A value
+///    that names a directory, or nothing at all, is invalid and panics,
+///    naming the variable and the value (see [`js_recorder_override`]). An
+///    empty value counts as unset, as it does for `scripts/js-recorder-path.sh`.
 /// 2. System PATH lookup for `codetracer-js-recorder` (for npm-installed
 ///    recorder), unless the hit is the workspace sibling's own build (its
 ///    `node_modules/.bin` shim)
@@ -3131,16 +3142,8 @@ pub fn record_skip(context: &str, reason: &str) {
 ///
 /// So this returns `Some` or panics; the `Option` stays for the callers.
 pub fn find_js_recorder() -> Option<PathBuf> {
-    // Check explicit environment variable first
-    if let Ok(path) = env::var("CODETRACER_JS_RECORDER_PATH") {
-        let p = PathBuf::from(&path);
-        if p.exists() {
-            return Some(p);
-        }
-        eprintln!(
-            "WARNING: CODETRACER_JS_RECORDER_PATH='{}' but file does not exist; falling back",
-            path
-        );
+    if let Some(cli) = js_recorder_override() {
+        return Some(cli);
     }
 
     // Check PATH (for npm-installed recorder)
@@ -3158,6 +3161,42 @@ pub fn find_js_recorder() -> Option<PathBuf> {
         "codetracer-js-recorder",
         "packages/cli/dist/index.js",
     ))
+}
+
+/// The recorder CLI that `CODETRACER_JS_RECORDER_PATH` names, used exactly as
+/// given; `None` when the variable is unset or empty.
+///
+/// Panics, naming the variable and its value as invalid, when the value is not
+/// a file. A directory used to be returned as the recorder, and
+/// `node <dir> record …` then failed with a module-resolution error that named
+/// neither the variable nor its value; a path to nothing used to be skipped
+/// with a warning, so the test went on with a recorder nobody chose. Both now
+/// fail here, where the cause is still visible.
+fn js_recorder_override() -> Option<PathBuf> {
+    let cli = PathBuf::from(env::var_os(JS_RECORDER_PATH_ENV).filter(|value| !value.is_empty())?);
+    // `Path::is_file`, spelled out so the refusal can say what the value is.
+    // Like `is_file`, `metadata` follows symlinks, so a link to the CLI works.
+    let problem = match fs::metadata(&cli) {
+        Ok(metadata) if metadata.is_file() => return Some(cli),
+        Ok(metadata) if metadata.is_dir() => "is a directory".to_owned(),
+        Ok(_) => "is not a regular file".to_owned(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "does not exist".to_owned(),
+        Err(e) => format!("cannot be read: {e}"),
+    };
+    // A relative value is resolved against this process's working directory
+    // (cargo runs a test binary in its package's root), not against the
+    // directory of the shell that set it, so the refusal names that directory.
+    let relative_to = match env::current_dir() {
+        Ok(cwd) if cli.is_relative() => format!(" (relative to the test's working directory {})", cwd.display()),
+        _ => String::new(),
+    };
+    panic!(
+        "{JS_RECORDER_PATH_ENV}='{}'{relative_to} is invalid: it {problem}. It must name the \
+         JavaScript recorder's built CLI file, <repo>/packages/cli/dist/index.js, never a \
+         directory. Point it at that file, or unset it to use codetracer-js-recorder from PATH \
+         or the workspace's codetracer-js-recorder sibling, which the tests build when needed.",
+        cli.display()
+    );
 }
 
 /// Record a JavaScript trace by running the JS recorder CLI.
