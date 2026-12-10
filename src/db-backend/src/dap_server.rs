@@ -428,6 +428,44 @@ impl fmt::Display for ContainerVersionRefusal {
 
 impl Error for ContainerVersionRefusal {}
 
+/// A container `setup` classified as a materialised trace (it carries
+/// `steps.dat`, or a member the trace format does not have, and declares no
+/// MCR fields) that the CTFS reader then failed to decode: a damaged stream or
+/// table, a missing member, metadata the reader refuses.
+///
+/// Such a container is the user's recording and it does not decode, so this is
+/// the answer to give. It used to be logged at `info!` and dropped while
+/// `setup` fell through to the replay-worker path, which took the same `.ct`
+/// for a native recording; the user was then told about a replay worker.
+///
+/// A type, like [`ContainerVersionRefusal`], so that `launch_failure_text`
+/// delivers the sentence rather than its debug rendering. A different type,
+/// because it says something different: that refusal is about an intact
+/// recording this build cannot read, while this failure is about a container
+/// whose content does not decode.
+#[derive(Debug, Clone)]
+pub struct ContainerDecodeFailure {
+    /// The container the reader could not decode.
+    pub container: PathBuf,
+    /// The reader's failure, verbatim. It is the only account of which
+    /// member, which record and what is wrong with it, so it is quoted rather
+    /// than paraphrased.
+    pub reader_failure: String,
+}
+
+impl fmt::Display for ContainerDecodeFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}: this trace could not be decoded: {}",
+            self.container.display(),
+            self.reader_failure
+        )
+    }
+}
+
+impl Error for ContainerDecodeFailure {}
+
 #[allow(clippy::too_many_arguments)]
 fn setup(
     trace_folder: &Path,
@@ -521,10 +559,11 @@ fn setup(
     if let Some(ctfs_path) = ctfs_candidate {
         info!("detected CTFS container: {}", ctfs_path.display());
         // A container this build reads whose `meta.dat` schema version it
-        // refuses is refused here, by name, for the same reason as the
-        // container-version probe above: the open below would fail, and its
-        // failure would be swallowed by the fall-through to the replay-worker
-        // path, which then tries a DB trace as an rr recording.
+        // refuses is refused here, by name, like the container-version probe
+        // above. The open below would refuse it too, but as a container that
+        // does not decode, and an intact recording from an older writer is not
+        // that: this refusal says which version it found and that the remedy is
+        // re-recording.
         refuse_unreadable_meta_dat_version(&ctfs_path)?;
         match CTFSTraceReader::open(&ctfs_path) {
             Ok(ctfs_reader) => {
@@ -586,8 +625,12 @@ fn setup(
                 return Ok(handler);
             }
             Err(e) => {
-                // Not a valid CTFS materialised trace — fall through to
-                // MCR native replay or rr replay-worker handling below.
+                // The container was classified as a materialised trace, so
+                // the reader's failure is the answer: the recording is there
+                // and does not decode. Return it, naming the container and
+                // carrying the reader's words, instead of falling through to
+                // the replay-worker path below, which would take the same `.ct`
+                // for a native recording and report on that.
                 //
                 // A container whose VERSION this build refuses never reaches
                 // here: `refuse_unreadable_ctfs_version` above has already
@@ -596,11 +639,23 @@ fn setup(
                 // so it answers even for a container no reader will open. A
                 // `meta.dat` whose schema version this build refuses never
                 // reaches here either: `refuse_unreadable_meta_dat_version`
-                // returned it before the open.
-                info!(
-                    "CTFS open as materialised trace failed for {}: {e} — trying replay-worker path",
-                    ctfs_path.display()
-                );
+                // returned it before the open — unless the recording declares
+                // MCR fields. That one is a native recording, whose version is
+                // the replay-worker path's to judge, and it still goes there.
+                if matches!(probe_meta_dat_version(&ctfs_path), MetaDatVersionProbe::NativeRecording) {
+                    info!(
+                        "CTFS open as materialised trace failed for {}: {e} — a native recording \
+                         under a meta.dat schema this build does not read; trying replay-worker path",
+                        ctfs_path.display()
+                    );
+                } else {
+                    let failure = ContainerDecodeFailure {
+                        container: ctfs_path,
+                        reader_failure: e.to_string(),
+                    };
+                    warn!("refusing {failure}");
+                    return Err(failure.into());
+                }
             }
         }
     }
@@ -1929,10 +1984,11 @@ fn refuse_unreadable_ctfs_version(path: &Path) -> Result<(), ContainerVersionRef
 /// container at a readable version passes it whatever its `meta.dat` says. A
 /// recorder linked against the previous trace writer produces exactly that:
 /// a version-5 container holding a version-6 `meta.dat`. `CTFSTraceReader::open`
-/// refuses it, but `setup` treats an open failure as "not a materialised
-/// trace" and falls through to the replay-worker path, which tried the DB
-/// trace as an rr recording and reported `worker start FAILED: … NotFound`
-/// — naming neither the version nor the remedy.
+/// refuses it as well, but as a container that does not decode
+/// ([`ContainerDecodeFailure`]); before `setup` returned that failure it
+/// fell through to the replay-worker path, which tried the DB trace as an rr
+/// recording and reported `worker start FAILED: … NotFound` — naming neither
+/// the version nor the remedy.
 ///
 /// Only the version is refused here, and as the typed
 /// [`ContainerVersionRefusal`] so `launch_failure_text` delivers the sentence
@@ -1945,29 +2001,56 @@ fn refuse_unreadable_ctfs_version(path: &Path) -> Result<(), ContainerVersionRef
 ///
 /// A `meta.dat` that declares MCR fields belongs to the replay-worker path
 /// and is not refused here: a native recording's version is that path's to
-/// judge. The flag word sits at bytes 6..8 in every schema version, so it
-/// can be read from a header the parser refuses.
+/// judge ([`MetaDatVersionProbe::NativeRecording`]).
 fn refuse_unreadable_meta_dat_version(path: &Path) -> Result<(), ContainerVersionRefusal> {
-    use crate::ctfs_trace_reader::meta_dat::{FLAG_HAS_MCR_FIELDS, MetaDatError, parse_meta_dat};
-    let Ok(mut ctfs) = CtfsReader::open(path) else {
-        return Ok(());
-    };
-    let Ok(bytes) = ctfs.read_file("meta.dat") else {
-        return Ok(());
-    };
-    match parse_meta_dat(&bytes) {
-        Err(e @ MetaDatError::UnsupportedVersion(_)) => {
-            let flags = bytes.get(6..8).map_or(0, |f| u16::from_le_bytes([f[0], f[1]]));
-            if flags & FLAG_HAS_MCR_FIELDS != 0 {
-                return Ok(());
-            }
+    match probe_meta_dat_version(path) {
+        MetaDatVersionProbe::Refused(e) => {
             warn!("refusing {}: {e}", path.display());
             Err(ContainerVersionRefusal {
                 container: path.to_path_buf(),
                 reader_refusal: e.to_string(),
             })
         }
-        _ => Ok(()),
+        MetaDatVersionProbe::NoVersionRefusal | MetaDatVersionProbe::NativeRecording => Ok(()),
+    }
+}
+
+/// What a container's `meta.dat` schema version decides about it.
+enum MetaDatVersionProbe {
+    /// Nothing is decided on the version: no readable container, no
+    /// `meta.dat`, a version this build reads, or a problem other than the
+    /// version, which the reader reports from the open itself.
+    NoVersionRefusal,
+    /// A schema version this build does not read, in a recording that
+    /// declares MCR fields: a native recording, whose version is the
+    /// replay-worker path's to judge.
+    NativeRecording,
+    /// A schema version this build does not read, in a materialised trace:
+    /// refused with the parser's error.
+    Refused(crate::ctfs_trace_reader::meta_dat::MetaDatError),
+}
+
+/// Read the schema version of the `meta.dat` in the container at `path` with
+/// the parser the reader uses. The MCR flag word sits at bytes 6..8 in every
+/// schema version, so it is read even from a header the parser refuses.
+fn probe_meta_dat_version(path: &Path) -> MetaDatVersionProbe {
+    use crate::ctfs_trace_reader::meta_dat::{FLAG_HAS_MCR_FIELDS, MetaDatError, parse_meta_dat};
+    let Ok(mut ctfs) = CtfsReader::open(path) else {
+        return MetaDatVersionProbe::NoVersionRefusal;
+    };
+    let Ok(bytes) = ctfs.read_file("meta.dat") else {
+        return MetaDatVersionProbe::NoVersionRefusal;
+    };
+    match parse_meta_dat(&bytes) {
+        Err(e @ MetaDatError::UnsupportedVersion(_)) => {
+            let flags = bytes.get(6..8).map_or(0, |f| u16::from_le_bytes([f[0], f[1]]));
+            if flags & FLAG_HAS_MCR_FIELDS != 0 {
+                MetaDatVersionProbe::NativeRecording
+            } else {
+                MetaDatVersionProbe::Refused(e)
+            }
+        }
+        _ => MetaDatVersionProbe::NoVersionRefusal,
     }
 }
 
@@ -3409,6 +3492,11 @@ fn launch_failure_text(err: &(dyn Error + 'static)) -> String {
     if let Some(version_refusal) = err.downcast_ref::<ContainerVersionRefusal>() {
         return version_refusal.to_string();
     }
+    // A materialised trace that does not decode, likewise: the reader's account
+    // of which member and which record failed is the whole message.
+    if let Some(decode_failure) = err.downcast_ref::<ContainerDecodeFailure>() {
+        return decode_failure.to_string();
+    }
     format!("launch error: {err:?}")
 }
 
@@ -4598,7 +4686,8 @@ mod tests {
 
     /// A readable container whose `meta.dat` schema version this build
     /// refuses is refused by name, with the reader's own sentence — not left
-    /// to fail the open and fall through to the replay-worker path.
+    /// to fail the open, which would refuse it as a container that does not
+    /// decode instead of saying which version it found.
     #[test]
     fn a_meta_dat_of_another_version_is_refused_by_name() {
         let dir = tempfile::tempdir().unwrap();
@@ -4705,6 +4794,11 @@ mod tests {
                 assert!(
                     err.contains(member),
                     "{name}: the refusal does not name {member}: {err}"
+                );
+                let refusal = setup_error(dir.path(), Path::new(&name));
+                assert!(
+                    refusal.contains(&err),
+                    "{name}: `setup` must return the reader's refusal, not hand the container on: {refusal}"
                 );
             }
         }
@@ -4936,9 +5030,10 @@ mod tests {
         serde_json::to_vec(&events).unwrap()
     }
 
-    fn setup_error(trace_folder: &Path, trace_file: &Path) -> String {
+    /// Run `setup` the way a launch does, minus running to the launch position.
+    fn setup_for_test(trace_folder: &Path, trace_file: &Path) -> Result<Handler, Box<dyn Error>> {
         let (sender, _receiver) = std::sync::mpsc::channel::<DapMessage>();
-        match setup(
+        setup(
             trace_folder,
             trace_file,
             None,
@@ -4949,10 +5044,24 @@ mod tests {
             "oracle-test",
             None,
             HostSourceReads::Allowed,
-        ) {
-            Ok(_) => panic!("{} was opened as a recording", trace_folder.join(trace_file).display()),
-            Err(e) => e.to_string(),
+        )
+    }
+
+    /// The error `setup` refuses `trace_folder`/`trace_file` with, still
+    /// boxed, so a test can also ask how `launch_failure_text` renders it.
+    fn setup_failure(trace_folder: &Path, trace_file: &Path) -> Box<dyn Error> {
+        match setup_for_test(trace_folder, trace_file) {
+            Ok(handler) => panic!(
+                "{} was opened as a recording ({:?})",
+                trace_folder.join(trace_file).display(),
+                handler.trace_kind
+            ),
+            Err(e) => e,
         }
+    }
+
+    fn setup_error(trace_folder: &Path, trace_file: &Path) -> String {
+        setup_failure(trace_folder, trace_file).to_string()
     }
 
     #[test]
@@ -5090,6 +5199,158 @@ mod tests {
             message.contains("replay-worker"),
             "the fall-through to the replay-worker path must be intact: {message}"
         );
+    }
+
+    // ── A materialised container that does not decode ─────────────────
+
+    /// Write a small materialised trace (one path, one function, one call,
+    /// three steps) to `<dir>/<stem>.ct` with the pure-Rust `CtfsTraceWriter`
+    /// the recorders use, and return the container's path.
+    fn write_materialised_trace(dir: &Path, stem: &str) -> PathBuf {
+        use codetracer_trace_types::{
+            CallRecord, FunctionId, FunctionRecord, Line, PathId, StepRecord, TraceLowLevelEvent,
+        };
+        use codetracer_trace_writer::{ctfs_writer::CtfsTraceWriter, trace_writer::TraceWriter};
+
+        let mut writer = CtfsTraceWriter::new("main", &[]);
+        TraceWriter::begin_writing_trace_events(&mut writer, &dir.join(stem)).unwrap();
+        let mut events = vec![
+            TraceLowLevelEvent::Path(PathBuf::from("/materialised/main.py")),
+            TraceLowLevelEvent::Function(FunctionRecord {
+                path_id: PathId(0),
+                line: Line(1),
+                name: "main".to_string(),
+            }),
+            TraceLowLevelEvent::Call(CallRecord {
+                function_id: FunctionId(0),
+                args: vec![],
+            }),
+            TraceLowLevelEvent::Step(StepRecord {
+                path_id: PathId(0),
+                line: Line(1),
+            }),
+            TraceLowLevelEvent::Step(StepRecord {
+                path_id: PathId(0),
+                line: Line(2),
+            }),
+            TraceLowLevelEvent::Step(StepRecord {
+                path_id: PathId(0),
+                line: Line(3),
+            }),
+        ];
+        TraceWriter::append_events(&mut writer, &mut events);
+        TraceWriter::finish_writing_trace_events(&mut writer).unwrap();
+        let container = dir.join(format!("{stem}.ct"));
+        assert!(container.is_file(), "the writer produced no {}", container.display());
+        container
+    }
+
+    /// Invert byte `offset` of `member` in the container file `container`,
+    /// reaching it through the container's own block map, so that the header,
+    /// the directory and every other member keep the bytes the writer wrote.
+    fn corrupt_member_byte(container: &Path, member: &str, offset: u64) {
+        use crate::ctfs_trace_reader::ctfs_container::parse_container_header;
+        let mut image = std::fs::read(container).unwrap();
+        let block_size = parse_container_header(&image).unwrap().block_size as u64;
+        let ctfs = CtfsReader::from_bytes(image.clone()).unwrap();
+        let (size, _) = ctfs
+            .file_entry(member)
+            .unwrap_or_else(|| panic!("{} carries no {member}", container.display()));
+        assert!(
+            offset < size,
+            "{member} is {size} bytes long; byte {offset} is not in it"
+        );
+        let block = ctfs
+            .data_block_for_test(member, (offset / block_size) as usize)
+            .unwrap();
+        image[(block * block_size + offset % block_size) as usize] ^= 0xFF;
+        std::fs::write(container, &image).unwrap();
+    }
+
+    /// A container `setup` takes for a materialised trace but whose decode
+    /// fails is refused by `setup` itself, and the refusal names the container
+    /// and carries the reader's own account of what does not decode. The
+    /// failure used to be logged at `info!` and dropped: `setup` fell through
+    /// to the replay-worker path, which took the same `.ct` for a native
+    /// recording, so whatever the user heard was about a replay worker and
+    /// not about the damaged member.
+    ///
+    /// Each case damages one byte of a container the production writer made,
+    /// so the header, the directory, the version and `meta.dat` stay as they
+    /// were written and every probe `setup` runs before the open still passes:
+    ///
+    /// - a corrupted present stream: the first byte of `steps.dat`, the start
+    ///   of its first chunk's zstd frame;
+    /// - a malformed interning table: the first byte of `funcs.off`, which
+    ///   puts the first function record's start outside `funcs.dat`.
+    #[test]
+    fn a_materialised_container_that_does_not_decode_is_refused_naming_it_and_the_reader_failure() {
+        for (member, offset) in [("steps.dat", 0), ("funcs.off", 0)] {
+            let dir = tempfile::tempdir().unwrap();
+            let container = write_materialised_trace(dir.path(), "x");
+
+            // CONTROL: intact, the same container opens as a materialised
+            // trace, so the refusal below is the damage's and not a refusal
+            // of every container.
+            match setup_for_test(dir.path(), Path::new("x.ct")) {
+                Ok(handler) => assert_eq!(handler.trace_kind, TraceKind::Materialized),
+                Err(e) => panic!("the intact container did not open: {e}"),
+            }
+
+            corrupt_member_byte(&container, member, offset);
+            assert!(
+                is_codetracer_ctfs_file(&container)
+                    && refuse_unreadable_ctfs_version(&container).is_ok()
+                    && refuse_unreadable_meta_dat_version(&container).is_ok(),
+                "{member}: the damaged container must still pass every probe `setup` runs before the open"
+            );
+            let reader_failure = match CTFSTraceReader::open(&container) {
+                Ok(_) => panic!("{member}: the reader opened a container whose {member} is damaged"),
+                Err(e) => e.to_string(),
+            };
+
+            let refusal = setup_failure(dir.path(), Path::new("x.ct"));
+            let message = refusal.to_string();
+            assert!(
+                message.contains(&container.display().to_string()),
+                "{member}: the refusal must name the container: {message}"
+            );
+            assert!(
+                message.contains(&reader_failure),
+                "{member}: the refusal must carry the reader's failure `{reader_failure}`: {message}"
+            );
+            assert_eq!(
+                launch_failure_text(&*refusal),
+                message,
+                "{member}: the client must be sent the refusal's sentence, not its debug rendering"
+            );
+        }
+    }
+
+    /// THE CONTROL for the refusal above. A recording whose `meta.dat`
+    /// declares MCR fields under a schema version this build does not read is
+    /// a native recording, and its version is the replay-worker path's to
+    /// judge. It carries `steps.dat`, so `setup` tries the materialised reader
+    /// first; that reader's failure must not become a decode refusal, or every
+    /// such recording would be refused instead of reaching its replay worker.
+    #[test]
+    fn a_native_recording_the_materialised_reader_cannot_open_still_reaches_the_replay_worker_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let container = dir.path().join("mcr-v6.ct");
+        let meta = with_meta_dat_version(mcr_meta_dat_bytes(), 6);
+        write_minimal_ctfs(&container, &[("meta.dat", &meta), ("steps.dat", b"native stream")]).unwrap();
+        assert!(
+            is_codetracer_ctfs_file(&container) && CTFSTraceReader::open(&container).is_err(),
+            "the fixture must take the materialised reader's failure arm, or this control tests nothing"
+        );
+
+        match setup_for_test(dir.path(), Path::new("mcr-v6.ct")) {
+            Ok(handler) => assert_eq!(handler.trace_kind, TraceKind::Recreator),
+            Err(e) => assert!(
+                e.downcast_ref::<ContainerDecodeFailure>().is_none(),
+                "a native recording was refused as a materialised trace that does not decode: {e}"
+            ),
+        }
     }
 
     // ── Browser handshake order-independence ──────────────────────────

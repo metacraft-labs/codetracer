@@ -4694,8 +4694,8 @@ THE `system` SURFACE SWEEP NEEDS NIM'S LOCATION, NOT A RUNNING NIM (2026-09-11)
   candidate too. Routing it around the guard would have made the arm test a
   code path the product does not ship.
 - 2026-09-17 (event-log / point-list store plumbing): **A CACHED FIXTURE UNDER
-  `test-logs/tui-fixtures/` GOES STALE SILENTLY WHEN THE TRACE FORMAT CHANGES,
-  AND THE SYMPTOM IS A HANG RATHER THAN AN ERROR.** The cache key
+  `test-logs/tui-fixtures/` GOES STALE SILENTLY WHEN THE TRACE FORMAT CHANGES.**
+  The cache key
   (`fixture_provider.fixtureCacheRoot` + a digest) is computed over the
   PROGRAM'S OWN SOURCES plus a hand-maintained `FixtureCacheSchema` constant
   (`fixture_provider.fixtureKey`), so nothing in it changes when a trace-format
@@ -4723,16 +4723,21 @@ THE `system` SURFACE SWEEP NEEDS NIM'S LOCATION, NOT A RUNNING NIM (2026-09-11)
   `funcs.dat record is truncated: declares a NNN-byte name with only N bytes
   left` — measured on four of the five committed request-panel fixtures.
 
-  **THE SYMPTOM IS A HANG RATHER THAN AN ERROR** — verified by driving a real
-  `replay-server dap-server --stdio`. `CTFSTraceReader::open` fails, the failure
-  is logged at `info!` (`dap_server.rs:471`, invisible without `RUST_LOG`),
-  `setup` falls through to the rr replay-worker path (`dap_server.rs:641`),
-  the worker start fails `NotFound` — and `launch` has ALREADY answered
-  `success: true` unconditionally at `dap_server.rs:2643`, because setup runs
-  asynchronously on `task_thread`. The failure reaches only `error!` at
-  `dap_server.rs:3300`/`3459`; no DAP message is ever emitted and NO `stopped`
-  event arrives, so the client blocks for ever in `waitForEvent` at 0% CPU.
-  `dap_server.rs:2546-2553` documents this hazard class in its own words.
+  **THE SYMPTOM, rewritten 2026-12-10: the launch fails naming the container
+  and the record.** `setup` (`src/db-backend/src/dap_server.rs`) takes a `.ct`
+  that carries `steps.dat` and declares no MCR fields for a materialised trace,
+  and when `CTFSTraceReader::open` then fails it returns the typed
+  `ContainerDecodeFailure`:
+  `<container>: this trace could not be decoded: interning tables: funcs.dat
+  record is truncated: …`. `launch_failure_text` sends that sentence as-is in
+  `ct/notification` and `ct/launch-failed`, and the terminal handshake stops
+  waiting on the latter. Earlier the open failure was logged at `info!` and
+  dropped: `setup` fell through to the replay-worker path with the same `.ct`,
+  and the launch failed about a replay worker (`worker start FAILED: …
+  NotFound`). Before #689 added the launch-failure events, nothing reached the
+  client at all and it blocked in `waitForEvent` at 0% CPU. A recording that
+  declares MCR fields under a `meta.dat` schema this build does not read still
+  takes the replay-worker path, which judges a native recording's version.
 
   Cold-cache suites were never affected: the ~30 `*_dap_test.rs` flows and the
   Playwright GUI suites re-record every run. The exposure is containers that
@@ -4743,8 +4748,8 @@ THE `system` SURFACE SWEEP NEEDS NIM'S LOCATION, NOT A RUNNING NIM (2026-09-11)
   `noir_space_ship`, with no content check at all.
 
   The fix is `rm -rf test-logs/tui-fixtures/<name>-*` and let the corpus
-  re-record. If a real-stack suite hangs at `openLive`/`openHarness` with the
-  child idle, suspect this before anything else.
+  re-record. If a real-stack suite's launch fails with `this trace could not be
+  decoded`, suspect this before anything else.
 - 2026-09-17: **THREE BINARIES MUST AGREE ABOUT `meta.dat`, AND TWO OF THEM ARE
   NOT REBUILT BY `cargo build`.** `ct record` fails with
   `meta.dat: unsupported version N` when the RECORDER writes a newer version
