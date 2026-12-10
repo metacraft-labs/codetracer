@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 323
+  ExpectedChecks = 329
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -1686,6 +1686,79 @@ proc caseHiddenPaneMeasuresWhenShown() {.async.} =
   ck ed.charWidth > 5.0, "and its cell (" & $ed.charWidth & " px)"
   endCase("an editor made hidden measures its font when first drawn shown")
 
+proc caseKeystrokeCutsOneLine() {.async.} =
+  beginCase()
+  # A keystroke's frame cuts into spans only the line it changed: every
+  # other line in view is drawn from the same inputs as the frame before
+  # (its text, decorations, tokenizer state, place), so its rows are kept
+  # without being cut again.
+  var src: seq[string]
+  for i in 1 .. 60: src.add "    value_" & $i & " = compute(" & $i & ") # n"
+  let ed = fresh(src.join("\n"))
+  ed.focusEditor()
+  discard facadeOf(ed).setPosition(js{lineNumber: 5, column: 5})
+  ed.render()
+  ed.render()
+  let before = ed.lineSpansBuilt
+  discard ed.applyKeyName("x")
+  ed.render()
+  let cut = ed.lineSpansBuilt - before
+  ck cut == 1, "a keystroke's frame cut " & $cut & " lines into spans"
+  ck ($textOf(viewLine(5))).contains("x"), "the typed line shows the key"
+  endCase("a keystroke's frame cuts only the line it changed")
+
+proc caseLineRedrawsOnItsInputs() {.async.} =
+  beginCase()
+  # A kept line is redrawn when anything its spans are drawn from changes:
+  # an inline decoration (a squiggle, a hit marker), injected text (an
+  # inline hint, a value chip), the theme's token colours and the font's
+  # line height. Selection, the current line, find matches, the matching
+  # bracket and the debugger's line are drawn in the overlay layer, which
+  # every frame redraws, not in the line's spans.
+  var src: seq[string]
+  for i in 1 .. 20: src.add "    value_" & $i & " = compute(" & $i & ")"
+  let ed = fresh(src.join("\n"))
+  let f = facadeOf(ed)
+  ed.render()
+  # A line drawn before the tokenizer reached it is keyed on the tokenizer's
+  # frontier, and is redrawn as the frontier moves. On a cold page the
+  # background tokenizer is still catching up here, so the counts below
+  # would read its progress, not the change. Wait for it (on its state,
+  # not on time) and draw the view once more.
+  var waits = 0
+  while ed.tokenizerFrontier < 20 and waits < 400:
+    await settle()
+    inc waits
+  ed.render()
+  proc cutBy(change: proc()): int =
+    let before = ed.lineSpansBuilt
+    change()
+    ed.render()
+    ed.lineSpansBuilt - before
+  let squiggle = cutBy(proc() =
+    discard f.deltaDecorations(newJsArray(), toJs([js{
+      range: js{startLineNumber: 3, startColumn: 5, endLineNumber: 3, endColumn: 10},
+      options: js{inlineClassName: cstring"squiggly-error"}}])))
+  ck squiggle == 1 and not isNull(ed.root.querySelector(
+    cstring(".view-line[data-line=\"3\"] .squiggly-error"))),
+    "an inline decoration redraws its line (" & $squiggle & " cut)"
+  let hint = cutBy(proc() =
+    discard f.deltaDecorations(newJsArray(), toJs([js{
+      range: js{startLineNumber: 4, startColumn: 10, endLineNumber: 4, endColumn: 10},
+      options: js{showIfCollapsed: true,
+                  after: js{content: cstring": int", inlineClassName: cstring"inlay-hint"}}}])))
+  ck hint == 1 and not isNull(ed.root.querySelector(
+    cstring(".view-line[data-line=\"4\"] .inlay-hint"))),
+    "injected text redraws its line (" & $hint & " cut)"
+  let lines = ed.visible.len
+  let theme = cutBy(proc() = ed.setDarkTheme(not ed.darkTheme))
+  ck theme == lines, "a theme change redraws every line (" & $theme & " of " & $lines & ")"
+  let zoom = cutBy(proc() = ed.setFont(ed.fontSize + 2, ""))
+  # Taller lines: fewer of them in view.
+  ck zoom == ed.visible.len, "a font size change redraws every line (" & $zoom &
+    " of " & $ed.visible.len & ")"
+  endCase("a kept line is redrawn when what its spans are drawn from changes")
+
 proc caseKeystrokeKeepsOtherLines() {.async.} =
   beginCase()
   # A keystroke re-draws the line it changed and keeps every other line's
@@ -2277,6 +2350,8 @@ proc main() {.async.} =
   await guarded(caseTokenizeAndLanguageAsMonaco, "caseTokenizeAndLanguageAsMonaco")
   await guarded(caseFindWidgetAsMonaco, "caseFindWidgetAsMonaco")
   await guarded(caseKeystrokeKeepsOtherLines, "caseKeystrokeKeepsOtherLines")
+  await guarded(caseKeystrokeCutsOneLine, "caseKeystrokeCutsOneLine")
+  await guarded(caseLineRedrawsOnItsInputs, "caseLineRedrawsOnItsInputs")
   await guarded(caseHiddenPaneMeasuresWhenShown, "caseHiddenPaneMeasuresWhenShown")
   await guarded(caseAsciiColumnsWithoutLayout, "caseAsciiColumnsWithoutLayout")
   await guarded(caseTextareaWritesOnlyChanges, "caseTextareaWritesOnlyChanges")

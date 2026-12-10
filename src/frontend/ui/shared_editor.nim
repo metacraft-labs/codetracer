@@ -217,6 +217,12 @@ type
       textarea*, vbar, overviewRuler, vslider, hbar, hslider, overlayWidgetsLayer,
       measureSpan: JsObject
     drawnLines: Table[(int, int), tuple[sig: string, node: JsObject]]
+    drawnLineInputs: Table[int, tuple[key: string, rows: int]]
+      ## Per drawn line, everything its rows are drawn from (`render`): when
+      ## it is unchanged the rows are kept without cutting the line into
+      ## spans again.
+    lineSpansBuilt*: int
+      ## Lines `render` cut into spans, for a suite to count.
       ## The `.view-line` drawn for `(line1, row)` and everything it was drawn
       ## from (`render`): a row whose inputs did not change keeps its node.
     drawnGutter: Table[int, tuple[sig: string, node: JsObject]]
@@ -1382,6 +1388,7 @@ proc render*(ed: SharedEditor) =
   var wantLines = jsArray()
   var wantGutter = jsArray()
   var nextLines = initTable[(int, int), tuple[sig: string, node: JsObject]]()
+  var nextInputs = initTable[int, tuple[key: string, rows: int]]()
   var nextGutter = initTable[int, tuple[sig: string, node: JsObject]]()
   # Monaco's text and overlay layers have a box: a page that asks whether
   # `.view-lines` is visible (a zero-height box is not), or presses its
@@ -1413,59 +1420,91 @@ proc render*(ed: SharedEditor) =
        ed.semanticSpans.hasKey(line0):
       for sp in ed.semanticSpans[line0]:
         deco.inline.add (sp.fromCol, sp.toCol, sp.cls)
-    # Soft wrap: one `.view-line` per display row (Monaco's structure), the
-    # spans cut at the row starts so none crosses a row.
+    # Everything this line's rows are drawn from, without cutting it into
+    # spans: its place, its text, its decorations, the tokenizer's state at
+    # its start (the tokens are a function of the text and that state), the
+    # fold and the theme. Unchanged since the last frame, its rows are kept
+    # as they are; a keystroke cuts only the line it changed.
+    let folded = line0 in ed.doc.state.folded
+    var tokenKey = ""
+    if ed.lexer != lxNone:
+      if line0 < ed.contextsValid and line0 < ed.contexts.len:
+        tokenKey = "x" & ed.contexts[line0]
+      else:
+        ed.tokensBehind = true
+        tokenKey = "f" & (if ed.contextsValid < ed.contexts.len: ed.contexts[ed.contextsValid] else: "")
+    let inputs = $top & "|" & $ed.lineHeight & "|" & $ed.wrapCols & "|" &
+      $ed.darkTheme & "|" & $folded & "|" & $ord(ed.lexer) & "|" & tokenKey & "|" &
+      $deco & "|" & lt
     let rows = if ed.wrapCols > 0: wrapRowsOf(lt, ed.wrapCols,
                                               ed.doc.settings.policy, line0)
                else: @[DisplayRow(line: line0, startByte: 0, endByte: lt.len)]
-    var breaks: seq[int] = @[]
-    for k in 1 ..< rows.len: breaks.add rows[k].startByte
-    let spans = lineSpans(lt, ed.lineTokenRuns(line0, lt), deco, breaks)
     let foldable = isFoldable(ed.index, ed.doc.state.doc, line0)
-    let folded = line0 in ed.doc.state.folded
-    var nextSpan = 0
-    for k in 0 ..< rows.len:
-      let last = k == rows.len - 1
-      let firstSpan = nextSpan
-      while nextSpan < spans.len and
-            (last or spans[nextSpan].fromCol < rows[k + 1].startByte):
-        inc nextSpan
-      # Everything the row is drawn from: a row with the same inputs is the
-      # same node (`spanEl`'s colour comes from the theme, so it is in here).
-      # The theme once per line: a span's colour is its class's in the
-      # theme, so the class (below) and the theme decide it.
-      var sig = $(top + k * ed.lineHeight) & "|" & $ed.lineHeight & "|" &
-                (if ed.darkTheme: "d" else: "l")
-      for i in firstSpan ..< nextSpan:
-        let sp = spans[i]
-        sig.add "|" & $sp.fromCol & ":" & $sp.kind & ":" & $sp.tokenClass & ":" &
-          sp.classes.join(",") & ":" &
-          sp.text
-      if last and folded and foldable: sig.add "|folded"
-      let kept = ed.drawnLines.getOrDefault((line1, k))
-      var vl: JsObject
-      if not kept.node.isNil and kept.sig == sig:
-        vl = kept.node
-      else:
-        vl = createEl("div")
-        vl.setClass("view-line")
-        vl.setAttr("data-line", cstring($line1))
-        vl.setAttr("data-row", cstring($k))
-        vl.setStyle("top", cstring($(top + k * ed.lineHeight) & "px"))
-        vl.setStyle("height", cstring($ed.lineHeight & "px"))
-        vl.setStyle("line-height", cstring($ed.lineHeight & "px"))
-        let outer = createEl("span")
+    var reused = false
+    block reuse:
+      let prev = ed.drawnLineInputs.getOrDefault(line1)
+      if prev.rows == 0 or prev.key != inputs: break reuse
+      var all = true
+      for k in 0 ..< prev.rows:
+        if ed.drawnLines.getOrDefault((line1, k)).node.isNil: all = false
+      if not all: break reuse
+      for k in 0 ..< prev.rows:
+        let kept = ed.drawnLines.getOrDefault((line1, k))
+        nextLines[(line1, k)] = kept
+        wantLines.jsPush(kept.node)
+      nextInputs[line1] = prev
+      reused = true
+    if not reused:
+      # Soft wrap: one `.view-line` per display row (Monaco's structure), the
+      # spans cut at the row starts so none crosses a row.
+      var breaks: seq[int] = @[]
+      for k in 1 ..< rows.len: breaks.add rows[k].startByte
+      let spans = lineSpans(lt, ed.lineTokenRuns(line0, lt), deco, breaks)
+      inc ed.lineSpansBuilt
+      nextInputs[line1] = (inputs, rows.len)
+      var nextSpan = 0
+      for k in 0 ..< rows.len:
+        let last = k == rows.len - 1
+        let firstSpan = nextSpan
+        while nextSpan < spans.len and
+              (last or spans[nextSpan].fromCol < rows[k + 1].startByte):
+          inc nextSpan
+        # Everything the row is drawn from: a row with the same inputs is the
+        # same node (`spanEl`'s colour comes from the theme, so it is in here).
+        # The theme once per line: a span's colour is its class's in the
+        # theme, so the class (below) and the theme decide it.
+        var sig = $(top + k * ed.lineHeight) & "|" & $ed.lineHeight & "|" &
+                  (if ed.darkTheme: "d" else: "l")
         for i in firstSpan ..< nextSpan:
-          outer.appendChild(ed.spanEl(spans[i]))
-        if last and folded and foldable:
-          # Monaco's folded-line ellipsis.
-          let ell = createEl("span")
-          ell.setClass("inline-folded")
-          ell.textContent = cstring(" \u22EF ")
-          outer.appendChild(ell)
-        vl.appendChild(outer)
-      nextLines[(line1, k)] = (sig, vl)
-      wantLines.jsPush(vl)
+          let sp = spans[i]
+          sig.add "|" & $sp.fromCol & ":" & $sp.kind & ":" & $sp.tokenClass & ":" &
+            sp.classes.join(",") & ":" &
+            sp.text
+        if last and folded and foldable: sig.add "|folded"
+        let kept = ed.drawnLines.getOrDefault((line1, k))
+        var vl: JsObject
+        if not kept.node.isNil and kept.sig == sig:
+          vl = kept.node
+        else:
+          vl = createEl("div")
+          vl.setClass("view-line")
+          vl.setAttr("data-line", cstring($line1))
+          vl.setAttr("data-row", cstring($k))
+          vl.setStyle("top", cstring($(top + k * ed.lineHeight) & "px"))
+          vl.setStyle("height", cstring($ed.lineHeight & "px"))
+          vl.setStyle("line-height", cstring($ed.lineHeight & "px"))
+          let outer = createEl("span")
+          for i in firstSpan ..< nextSpan:
+            outer.appendChild(ed.spanEl(spans[i]))
+          if last and folded and foldable:
+            # Monaco's folded-line ellipsis.
+            let ell = createEl("span")
+            ell.setClass("inline-folded")
+            ell.textContent = cstring(" \u22EF ")
+            outer.appendChild(ell)
+          vl.appendChild(outer)
+        nextLines[(line1, k)] = (sig, vl)
+        wantLines.jsPush(vl)
     block gutter:
       let active = line0 == caretLine0
       let highlighted = line0 in caretLines0
@@ -1514,6 +1553,7 @@ proc render*(ed: SharedEditor) =
   ed.linesLayer.syncChildren(wantLines)
   ed.marginOverlays.syncChildren(wantGutter)
   ed.drawnLines = nextLines
+  ed.drawnLineInputs = nextInputs
   ed.drawnGutter = nextGutter
   # ---- read: every x this frame needs, measured after one layout --------
   ed.renderPhase = cstring"read"
