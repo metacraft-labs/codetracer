@@ -67,9 +67,9 @@ CT="${CTDR_CT}"
 WORK="$(mktemp -d -t ct-deep-review-shots-XXXXXX)"
 CT_PID=""
 cleanup() {
-	[[ -n ${CT_PID} ]] && kill "${CT_PID}" 2>/dev/null || true
-	sleep 1
-	pkill -f "ct review ${WORK}/review" 2>/dev/null || true
+	# `ct review` leads a process group of its own (see where it starts), so
+	# ending that group ends it and everything it started, and nothing else.
+	[[ -n ${CT_PID} ]] && { ctdr_stop_group "${CT_PID}" || true; }
 	[[ -n ${CTDR_XVFB_PID:-} ]] && kill "${CTDR_XVFB_PID}" 2>/dev/null || true
 	rm -rf "${WORK}"
 }
@@ -135,9 +135,20 @@ mkdir -p "${WORK}/xdg"
 ctdr_start_xvfb "${DISPLAY_NUM}" "${SCREEN_SIZE}" "${WORK}/xvfb.log"
 
 echo "capture-deep-review-screenshots: opening the review"
+# `set -m` starts the job as the leader of a process group of its own (this
+# script's group is left as it is), which `cleanup` ends as a whole: `ct`, the
+# app it opens and their children. stdin is /dev/null so the job never waits
+# on a terminal it does not own.
+set -m
 DISPLAY="${DISPLAY_NUM}" XDG_CONFIG_HOME="${WORK}/xdg" \
-	"${CT}" review "${WORK}/review" >"${WORK}/ct.log" 2>&1 &
+	"${CT}" review "${WORK}/review" >"${WORK}/ct.log" 2>&1 </dev/null &
 CT_PID=$!
+set +m
+if ctdr_process_running "${CT_PID}" &&
+	[[ "$(ctdr_process_group "${CT_PID}" || true)" != "${CT_PID}" ]]; then
+	kill "${CT_PID}" 2>/dev/null || true
+	ctdr_die "ct review did not start in a process group of its own, so it could not be stopped alone"
+fi
 
 waited=0
 until [[ $(DISPLAY="${DISPLAY_NUM}" xdotool search --onlyvisible --name "." 2>/dev/null | wc -l) -gt 0 ]]; do

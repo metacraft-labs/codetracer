@@ -246,6 +246,16 @@ lint_step "shellcheck: DeepReview design-review harness" \
 lint_step "contract suite: DeepReview design-review harness" \
 	bash tools/visual-review/deepreview-harness-test.sh
 
+# Tests, tools and recipes end only the processes they started: a PID they
+# hold or a process group they created, never processes chosen by name or by
+# command line (`killall`, `pkill -f`), which also match every other session's
+# processes of that name on a shared machine. The suite checks its own detector
+# against a fixture, scans the tree's sources and recipes, and runs the
+# DeepReview capture library's group stops against a decoy with the same
+# command line. A textual scan and a few `sleep`s: about two seconds.
+lint_step "contract suite: code ends only the processes it started" \
+	bash ci/test/owned-process-stops-test.sh
+
 # THE STALE-CAPTURE SWEEP (GOAL #100). Scripts that decide whether an artefact
 # may be reused, published or trusted by asking only whether a path EXISTS, when
 # what they need is that it is CURRENT. `scripts/docs/` and `browser-replay/` are

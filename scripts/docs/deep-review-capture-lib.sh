@@ -414,3 +414,122 @@ ctdr_start_xvfb() {
 			ctdr_die "Xvfb exited immediately on ${display}; see ${log}"
 	done
 }
+
+# --- ending what a capture started -------------------------------------------
+#
+# A capture ends exactly the processes it started and nothing else: a process
+# group it created (a background job started under `set -m`), or the group of
+# a process whose PID its driver recorded. It never selects processes by name
+# or by command line (`killall`, `pkill -f`): on a shared machine a name or a
+# pattern also matches other sessions' processes (another checkout's
+# `ct review`, an agent whose command line quotes the same path), and
+# `pkill -f` can match the shell that runs it.
+#
+# The process table is read from /proc where there is one, so these need no
+# `ps`; elsewhere `ps` answers.
+
+# ctdr_process_group <pid>
+#
+# Prints the process group of <pid>; fails when there is no such process.
+ctdr_process_group() {
+	local pid="$1" line pgid
+	[[ ${pid} =~ ^[0-9]+$ ]] || return 1
+	if [[ -d /proc/self ]]; then
+		# `<pid> (<name>) <state> <ppid> <pgrp> ...` (proc(5)); the name may hold
+		# spaces and parentheses, so the fields start after the LAST ") ".
+		read -r line 2>/dev/null <"/proc/${pid}/stat" || return 1
+		read -r _ _ pgid _ <<<"${line##*\) }"
+	else
+		pgid="$(ps -o pgid= -p "${pid}" 2>/dev/null)" || return 1
+		pgid="${pgid//[[:space:]]/}"
+	fi
+	[[ -n ${pgid} ]] && printf '%s\n' "${pgid}"
+}
+
+# ctdr_process_running <pid>
+#
+# Whether <pid> exists and has not exited. A zombie (exited, not yet waited
+# for) has, although `kill -0` still finds it.
+ctdr_process_running() {
+	local pid="$1" line state
+	[[ ${pid} =~ ^[0-9]+$ ]] || return 1
+	if [[ -d /proc/self ]]; then
+		read -r line 2>/dev/null <"/proc/${pid}/stat" || return 1
+		read -r state _ <<<"${line##*\) }"
+		[[ ${state} != Z ]]
+	else
+		kill -0 "${pid}" 2>/dev/null
+	fi
+}
+
+# ctdr_group_running <pgid>
+#
+# Whether a process that has not exited is still in group <pgid>.
+ctdr_group_running() {
+	local pgid="$1" stat line state group
+	kill -0 -- "-${pgid}" 2>/dev/null || return 1
+	[[ -d /proc/self ]] || return 0
+	for stat in /proc/[0-9]*/stat; do
+		read -r line 2>/dev/null <"${stat}" || continue
+		read -r state _ group _ <<<"${line##*\) }"
+		[[ ${group} == "${pgid}" && ${state} != Z ]] && return 0
+	done
+	return 1
+}
+
+# ctdr_stop_group <pgid> [<grace-seconds>]
+#
+# Ends process group <pgid>, one this capture created: SIGTERM (and SIGCONT,
+# so a stopped member can act on it), up to <grace-seconds> (default 5) for the
+# group to empty, then SIGKILL and the same wait. Succeeds when nothing in the
+# group still runs. Refuses group 1 and below (`kill -- -1` is every process
+# the caller may signal) and the caller's own group, and signals nothing then.
+ctdr_stop_group() {
+	local pgid="$1" grace="${2:-5}" own signal ticks
+	if ! [[ ${pgid} =~ ^[0-9]+$ ]] || ((pgid <= 1)); then
+		echo "${CTDR_LABEL}: not stopping process group '${pgid}'" >&2
+		return 1
+	fi
+	own="$(ctdr_process_group "$$")" || own=""
+	if [[ ${pgid} == "${own}" ]]; then
+		echo "${CTDR_LABEL}: not stopping process group ${pgid}: it is this script's own" >&2
+		return 1
+	fi
+	for signal in TERM KILL; do
+		ctdr_group_running "${pgid}" || return 0
+		kill -s "${signal}" -- "-${pgid}" 2>/dev/null || true
+		if [[ ${signal} == TERM ]]; then
+			kill -s CONT -- "-${pgid}" 2>/dev/null || true
+		fi
+		ticks=0
+		while ctdr_group_running "${pgid}" && ((ticks < grace * 10)); do
+			sleep 0.1
+			ticks=$((ticks + 1))
+		done
+	done
+	! ctdr_group_running "${pgid}"
+}
+
+# ctdr_stop_recorded_groups <directory> [<grace-seconds>]
+#
+# Ends the process group led by each process whose PID is recorded in a `*.pid`
+# file in <directory>, where a driver writes the PID of every app it launches
+# and removes it once the app's group is gone. Playwright starts an Electron app
+# detached, as the leader of a process group of its own, so neither the
+# driver's end nor a Ctrl-C reaches it. A group stays this app's for as long as
+# anything in it runs, even after its leader has exited: the kernel gives no
+# new process a PID that is still in use as a group's ID. Call it while the
+# recorded apps run or have only just ended, as the capture that recorded them
+# does.
+ctdr_stop_recorded_groups() {
+	local dir="$1" grace="${2:-5}" file pid status=0
+	[[ -d ${dir} ]] || return 0
+	for file in "${dir}"/*.pid; do
+		[[ -f ${file} ]] || continue
+		read -r pid 2>/dev/null <"${file}" || continue
+		if [[ ${pid} =~ ^[0-9]+$ ]] && ((pid > 1)); then
+			ctdr_stop_group "${pid}" "${grace}" || status=1
+		fi
+	done
+	return "${status}"
+}

@@ -2037,11 +2037,11 @@ test-valid-trace trace_dir:
 # just probably runs this in a subshell(or at least it doesn't seem to affect
 # our callsite)
 
-stop:
-  killall -9 virtualization-layers db-backend node .electron-wrapped || true
-  killall -9 electron || true
-  killall -9 backend-manager || true
-  killall -9 ct-native-replay || true
+# There is no `stop` recipe. The one that stood here ran `killall -9` on
+# node, electron, db-backend, backend-manager and ct-native-replay, which also
+# killed every process of those names that this checkout did not start: the
+# app of another checkout or session, an editor's or an agent's `node`. Close
+# the app you started, or stop it in the terminal that started it.
 
 reset-config:
   rm --force  ~/.config/codetracer/.config.yaml && \

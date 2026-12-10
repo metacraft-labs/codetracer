@@ -1,0 +1,36 @@
+Cases for the detector in ci/test/owned-process-stops-test.sh.
+
+Each case is one line, `<verdict><TAB><text>`: the suite scans every <text>
+with the same detector it runs over the tree, and fails if a HIT row is not
+reported or a MISS row is. The cases live in a .txt file because the scan
+reads only source files, so they cannot be reported as violations of the
+tree. Lines without a HIT or MISS verdict (like these) are ignored.
+
+The shapes that end processes chosen by name or command line:
+HIT	killall -9 virtualization-layers db-backend node .electron-wrapped || true
+HIT	  killall replay-server
+HIT	  discard execShellCmd(fmt"killall {arg} " & processName)
+HIT	  pkill -f "review ${CORPUS_DIR}/review" 2>/dev/null || true
+HIT	  discard execCmdEx("pkill -f " & quoteShell("[t]ouch " & done))
+HIT	                            args = @["pkill", "-f", pattern],
+HIT	execSync(`pkill -x electron`, { stdio: "ignore" });
+HIT	subprocess.run(["killall", "node"], check=False)
+HIT	kill $(pgrep -f server_index.js)
+HIT	pgrep -f 'ct review' | xargs kill -9
+HIT	for pid in $(pgrep -x node); do kill "$pid"; done
+HIT	ensureExists("killall")
+
+The owned forms, and text that only mentions the commands:
+MISS	        try { execSync(`pkill -P ${pid}`, { stdio: "ignore" }); }
+MISS	        catch { /* pkill exits 1 when no children matched */ }
+MISS	for child in $(pgrep -P "$pid" 2>/dev/null || true); do kill "$child"; done
+MISS	kill -s TERM -- "-${pgid}" 2>/dev/null || true
+MISS	discard posix.kill(Pid(-pgid), SIGTERM)
+MISS	out = subprocess.run(["pgrep", "-f", pattern], capture_output=True)
+MISS	# killall -9 node would also end every other session's node
+MISS	  ## selecting by name alone (`killall <name>`) cannot promise that
+MISS	// `pkill -f` can match the shell that runs it
+MISS	 * pkill -f is never the answer here
+MISS	local killall_timeout=3
+MISS	skillall_count=0
+MISS	echo "stop it by the PID those print: kill <pid>"

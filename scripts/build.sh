@@ -146,8 +146,8 @@ if ct_port_in_use "$ct_livereload_port"; then
 		echo "    lsof -nP -iTCP:$ct_livereload_port -sTCP:LISTEN"
 		echo "    ss -ltnp \"sport = :$ct_livereload_port\""
 		echo
-		echo "Then stop it:"
-		echo "    pkill -f 'node_modules/.bin/livereload'"
+		echo "Then stop it, by the PID those print:"
+		echo "    kill <pid>"
 		echo
 		echo "If the port is legitimately taken by something else, run this build"
 		echo "against another port with CODETRACER_LIVERELOAD_PORT=<port> — but note"

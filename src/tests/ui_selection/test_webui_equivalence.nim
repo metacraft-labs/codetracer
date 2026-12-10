@@ -34,9 +34,10 @@
 ## run if it ever does, rather than silently comparing two documents that differ
 ## for a reason this file created.
 
-import std/[httpclient, os, osproc, streams, strtabs, strutils, times,
+import std/[httpclient, os, osproc, strtabs, strutils, times,
             unittest]
 import ../../common/assertion_tally
+import ../../common/owned_processes
 
 import ../../frontend/tui/tests/fixtures/fixture_provider
 
@@ -175,28 +176,22 @@ proc startServer(args: seq[string]; port: int): Server =
     " within " & $StartupTimeoutMs & " ms:\n" & log)
 
 proc stopServer(server: var Server) =
-  ## Kill the arm AND the `node server_index.js` it spawned.
+  ## Stop the arm AND the `node server_index.js` it spawned.
   ##
   ## BOTH, because the next arm's bind must not depend on how the child ends.
   ## The child once outlived its parent — the listener was still answering 200
   ## twenty seconds after `ct` was killed. `ct host` now hands the signal on
   ## and the child also watches for its parent to go away
   ## (`test_ct_host_killed_leaves_no_process_behind.nim` holds that), so the
-  ## `pkill` below normally finds nothing; it stays so that a regression there
-  ## fails that suite rather than this one's bind.
-  if server.process.running:
-    server.process.terminate()
-  discard server.process.waitForExit()
+  ## child is normally gone with `ct`; it is stopped here as well so that a
+  ## regression there fails that suite rather than this one's bind.
+  ##
+  ## Only this arm's processes are stopped: the arm and the processes below
+  ## it, read while it runs and signalled by PID (`stopTree`). Nothing is
+  ## picked by name or command line, so a developer's own `ct host` or
+  ## `node` is never caught in it.
+  discard stopTree(server.process)
   server.process.close()
-  # Matched on the PORT, which is unique to this arm, so a developer's own
-  # `ct host` on another port is not caught in it.
-  let pattern = "server_index" & ".js .* --port " & $server.port
-  let killer = startProcess("/usr/bin/env",
-                            args = @["pkill", "-f", pattern],
-                            options = {poStdErrToStdOut})
-  discard killer.outputStream.readAll()
-  discard killer.waitForExit()
-  killer.close()
   # …and wait for the socket to actually go away, so the next arm's failure to
   # bind cannot be inherited from this one.
   let deadline = epochTime() + 20.0

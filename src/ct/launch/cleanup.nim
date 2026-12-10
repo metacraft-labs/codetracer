@@ -1,10 +1,10 @@
 import
-  std/[osproc, os, strformat],
-  ../../common/[types],
+  std/[os, osproc],
   ../globals
 
 when not defined(windows):
-  import std/posix
+  import std/[posix, sets]
+  import ../../common/owned_processes
 
 var onInterrupt: proc: void
 proc cleanup*: void {.noconv.} =
@@ -26,33 +26,54 @@ proc cleanup*: void {.noconv.} =
 proc stop*(process: Process) =
   process.terminate()
 
-# stop a process by its name: TODO we shouldn't need something like that
-# especially if we support several codetracer instances in the same time
-proc stopProcess*(processName: string, arg: string = "-SIGINT") =
-  ensureExists("killall")
-  discard execShellCmd(fmt"killall {arg} " & processName)
+const DispatcherProcessName* = "replay-server"
+  ## The kernel's name for the dispatcher's process (its executable's file
+  ## name).
+
+when not defined(windows):
+  proc stopProcess*(root: Process; processName: string;
+                    signal: cint = SIGINT): seq[int] =
+    ## Send `signal` to the processes named `processName` among `root` and
+    ## its descendants, and return their PIDs.
+    ##
+    ## Only the tree of a process this program holds is searched. Another
+    ## process of the same name (another CodeTracer instance's dispatcher,
+    ## another checkout's, a test run's) is not below `root` and is never
+    ## signalled, which is what selecting by name alone (`killall <name>`)
+    ## cannot promise. A process that left the tree (a daemon) is not
+    ## signalled either.
+    let table = processTable()
+    var inTree = toHashSet(descendantsOf(root.processID, table))
+    inTree.incl root.processID
+    for entry in table:
+      if entry.pid in inTree and not entry.zombie and
+          nameMatches(entry.name, processName) and
+          posix.kill(Pid(entry.pid), signal) == 0:
+        result.add entry.pid
 
 proc stopCoreProcess*(process: Process, recordCore: bool) =
   if not recordCore:
-    discard
     echo "stop core process"
     # send SIGTERM so we can cleanup and stop task processes from core
     process.stop()
 
     echo "[codetracer PID]: ", getCurrentProcessId()
   else:
-    # rr is probably `process`, but we want to stop only
-    # the core process, not rr itself
-    # so rr can finish the recording
-    # of our core process correctly
+    # `process` is the recorder (rr, probably), and the dispatcher runs below
+    # it. Interrupt only the dispatcher, so that the recorder can finish
+    # recording it, and only this recording's dispatcher: the dispatchers of
+    # other CodeTracer instances have the same name.
     #
     # TODO: adapt for rr/gdb backend? here assuming replay-server
-    # TODO: stops all replay-server processes
-    # so it would break other running codetracer instances
-    # stop only our one: getting the pid from process/output/file?
     echo ""
     echo "stopping dispatcher:"
-    stopProcess("replay-server", arg="-SIGINT")
+    when defined(windows):
+      # Recording the core runs under rr, which is Linux-only.
+      echo "(recording the core is not supported on Windows)"
+    else:
+      if stopProcess(process, DispatcherProcessName, SIGINT).len == 0:
+        echo "no ", DispatcherProcessName, " is running below the recorder (PID ",
+          process.processID, ")"
     echo ""
     echo "stopping dispatcher: might show an exception.."
     echo "(if it's not from dispatcher, then probably it's a codetracer bug)"

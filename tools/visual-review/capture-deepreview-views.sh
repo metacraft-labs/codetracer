@@ -165,8 +165,15 @@ ctdr_require_fresh_build "${REPO_ROOT}" default_white_theme_electron.css
 ctdr_require_display_tools
 
 WORK="$(mktemp -d -t ct-deepreview-design-XXXXXX)"
+# The driver writes the PID of every app it launches here and removes it once
+# the app's process group is gone. Playwright starts the app detached, as the
+# leader of a process group of its own, so an app a driver left behind (it
+# failed, or a Ctrl-C ended it) outlives the driver; `cleanup` ends the groups
+# still recorded, and nothing else.
+export CTDR_APP_PID_DIR="${WORK}/apps"
+mkdir -p "${CTDR_APP_PID_DIR}"
 cleanup() {
-	pkill -f "review ${CORPUS_DIR}/review" 2>/dev/null || true
+	ctdr_stop_recorded_groups "${CTDR_APP_PID_DIR}" || true
 	[[ -n ${CTDR_XVFB_PID:-} ]] && kill "${CTDR_XVFB_PID}" 2>/dev/null || true
 	rm -rf "${WORK}"
 }

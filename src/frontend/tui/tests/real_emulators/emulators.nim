@@ -27,6 +27,8 @@ import std/[json, os, osproc, streams, strtabs, strutils, tables, tempfiles, tim
 
 import gui_assert/desktop_env
 
+import ../../../../common/owned_processes   # ends only the groups it was given
+
 export desktop_env
 
 type
@@ -248,15 +250,22 @@ proc runIn*(t: TargetEnvironment; e: Emulator; shellCmd, workDir: string;
             timeout = initDuration(seconds = 90);
             whileOpen: proc() = nil; typeReturn = false): bool =
   ## Open `e` running `shellCmd; touch done; sleep`, wait for `done`, call
-  ## `whileOpen` (the window still shows the result), then close the window.
+  ## `whileOpen` (the window still shows the result), then close the window:
+  ## the process group of the window's shell, then the emulator.
   ## With `typeReturn`, the command first waits for a line and Return is
   ## pressed in the window once it is up (`pressReturn`). False when `done`
   ## never appeared.
   removeFile(done)
   let ready = done & ".ready"
   removeFile(ready)
+  # The window's shell writes its PID here first. A terminal emulator (and
+  # tmux, for its pane) starts that shell as the leader of a process group of
+  # its own, so the group is the shell and everything this command runs.
+  let shellPid = done & ".pid"
+  removeFile(shellPid)
   let pre = if typeReturn: "touch " & quoteShell(ready) & "; read -r _; " else: ""
-  let cmd = pre & shellCmd & "; touch " & quoteShell(done) & "; sleep 600"
+  let cmd = "echo $$ > " & quoteShell(shellPid) & "; " & pre & shellCmd &
+            "; touch " & quoteShell(done) & "; sleep 600"
   discard t.spawn(argvFor(e, cmd, workDir), env, workingDir = workDir)
   if typeReturn:
     let readyBy = epochTime() + 30
@@ -269,11 +278,12 @@ proc runIn*(t: TargetEnvironment; e: Emulator; shellCmd, workDir: string;
   result = fileExists(done)
   if result and whileOpen != nil:
     whileOpen()
+  # The window's shell and what it runs (`sleep`, the command, a tmux pane's
+  # processes) are not the spawned process. End the group the shell recorded
+  # while the window is still open, so the PID still names that shell; a
+  # tmux server exits with its last pane. Then end the emulator itself.
+  discard stopRecordedGroup(shellPid)
   t.stopSpawned()
-  # The window's own children (the shell, `sleep`, a tmux server) are not
-  # the spawned process; end whatever still names this work directory.
-  # `[t]ouch`: the pattern does not match the shell `pkill` runs in.
-  discard execCmdEx("pkill -f " & quoteShell("[t]ouch " & done))
 
 proc typescriptJson*(path: string): JsonNode =
   ## The `--capabilities=json` report in a `script` typescript: the object

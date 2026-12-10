@@ -689,6 +689,46 @@ async function assertThemePainted(page, themeKey) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// The apps this driver launched
+// ---------------------------------------------------------------------------
+//
+// Playwright starts the app detached, as the leader of a process group of its
+// own, so neither this driver's end nor a Ctrl-C reaches it. The capture script
+// names a directory in CTDR_APP_PID_DIR: each app's PID is written there when
+// it launches and removed once its process group is gone, and the script ends
+// the groups still recorded when it exits. Without the variable (the driver run
+// by hand) nothing is recorded.
+
+function recordApp(app) {
+  const dir = process.env.CTDR_APP_PID_DIR;
+  const pid = app.process()?.pid;
+  if (!dir || !pid) return null;
+  const file = path.join(dir, `app-${pid}.pid`);
+  fs.writeFileSync(file, `${pid}\n`);
+  return { file, pid };
+}
+
+function groupGone(pgid) {
+  try {
+    process.kill(-pgid, 0);
+    return false;
+  } catch (error) {
+    return error.code === "ESRCH";
+  }
+}
+
+// After `app.close()`: the app's helper processes can take a moment to follow
+// its main process out, so wait a little for the group to empty. A group that
+// does not stays recorded, for the capture script to end.
+async function forgetApp(record) {
+  if (!record) return;
+  for (let waited = 0; waited < 5000 && !groupGone(record.pid); waited += 100) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  if (groupGone(record.pid)) fs.rmSync(record.file, { force: true });
+}
+
 async function launch(opts) {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
@@ -722,15 +762,16 @@ async function launch(opts) {
     env,
     timeout: 120000,
   });
+  const record = recordApp(app);
   let page = await app.firstWindow({ timeout: 120000 });
   if ((await page.title()) === "DevTools") page = app.windows()[1];
   await page.waitForSelector(".vcs-file-item", { timeout: 120000 });
-  return { app, page };
+  return { app, page, record };
 }
 
 async function captureView(opts, viewName) {
   const view = VIEWS[viewName];
-  const { app, page } = await launch(opts);
+  const { app, page, record } = await launch(opts);
   const written = [];
   try {
     await assertTheme(page, opts.theme);
@@ -775,6 +816,7 @@ async function captureView(opts, viewName) {
     }
   } finally {
     await app.close().catch(() => {});
+    await forgetApp(record);
   }
   return written;
 }
