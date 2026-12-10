@@ -148,8 +148,8 @@ type
       ## Build-Output-Pane.md §3.6: start a build TASK — its command in its
       ## working directory, named, read by its problem matcher.
     projectDir*: proc(): string {.closure.}
-      ## The folder Edit mode opened: where `.codetracer/build.yaml` is read
-      ## from and where a task runs.
+      ## The folder Edit mode opened: where the project's build tasks are read
+      ## from (`build_tasks.loadProjectBuildTasks`) and where a task runs.
     submitFileJob*: proc(job: FileJob) {.closure.}
       ## PLAT-29. Hand a read (`:e!`) or a write (`:w`) to the host's file
       ## worker (`host/file_worker`), which answers through `deliverFileJob`.
@@ -2034,12 +2034,15 @@ proc revealBuildPane*(rt: TuiRuntime)
   ## FORWARD-DECLARED for `:build: history`; defined with the pane's readers.
 
 proc buildTaskConfig*(rt: TuiRuntime): BuildTaskConfig =
-  ## Build-Output-Pane.md §3.6, §5.2: the project's tasks, read from
-  ## `.codetracer/build.yaml` NOW (an edit to the file is seen at once).
+  ## The project's tasks, read NOW (an edit to a file is seen at once) from
+  ## the files `build_tasks` names (`loadProjectBuildTasks`: `tasks.json` and
+  ## `package.json`, then `.codetracer/build.yaml`), through the host's reader.
   if rt.editServices.readFile.isNil:
     return BuildTaskConfig()
-  let read = rt.editServices.readFile(BuildTasksFile)
-  loadBuildTasks(read.text, read.ok)
+  let readFile = rt.editServices.readFile
+  loadProjectBuildTasks(proc(relative: string): BuildTaskFileRead =
+    let read = readFile(relative)
+    BuildTaskFileRead(found: read.ok, text: read.text))
 
 proc buildRunning(rt: TuiRuntime): bool =
   not rt.app.build.isNil and rt.app.build.verdict == bvRunning

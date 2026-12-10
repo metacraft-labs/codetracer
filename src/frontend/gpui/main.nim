@@ -9919,15 +9919,18 @@ proc startGpuiTask(r: GpuiRenderer; command, dir, task,
   if gBuild.session.verdict == bvRunning: "" else: describeVerdict(gBuild.session)
 
 proc gpuiBuildTasks(): BuildTaskConfig =
-  ## The project's tasks, read from its `.codetracer/build.yaml` NOW.
+  ## The project's tasks, read NOW from the files `build_tasks` names
+  ## (`loadProjectBuildTasks`: `tasks.json` and `package.json`, then
+  ## `.codetracer/build.yaml`). A file that is there and cannot be read is
+  ## read as empty, as `build.yaml` always was here.
   let root = if gBuildRoot.len > 0: gBuildRoot else: getCurrentDir()
-  let file = root / BuildTasksFile
-  var text = ""
-  let found = fileExists(file)
-  if found:
-    try: text = readFile(file)
-    except IOError: discard
-  loadBuildTasks(text, found)
+  loadProjectBuildTasks(proc(relative: string): BuildTaskFileRead =
+    let file = root / relative
+    if not fileExists(file):
+      return BuildTaskFileRead(found: false)
+    result = BuildTaskFileRead(found: true)
+    try: result.text = readFile(file)
+    except IOError: discard)
 
 proc openGpuiBuildTaskPicker(r: GpuiRenderer): string =
   ## §3.11: `Ctrl+Shift+B` — the omnibox on `:build: `, the default task

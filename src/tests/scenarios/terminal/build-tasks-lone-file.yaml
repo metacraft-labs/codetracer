@@ -21,7 +21,7 @@ steps:
   - chord: Ctrl+P
   - type: ":build"
   - key: Enter
-  - wait: { until: { at: status-line, assert: 'says("No build tasks: add .codetracer/build.yaml")' }, timeout: 20s }
+  - wait: { until: { at: status-line, assert: 'says("No build tasks: add a `tasks.json` build task or `.codetracer/build.yaml`")' }, timeout: 20s }
   - key: Esc
   - chord: Ctrl+P
   - type: ":Project: Run"

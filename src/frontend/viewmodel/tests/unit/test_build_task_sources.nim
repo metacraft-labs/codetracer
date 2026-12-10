@@ -1,0 +1,351 @@
+## test_build_task_sources.nim — which files declare a project's build tasks,
+## in which order, and which task is the default: the rule the desktop, the
+## terminal and the GPUI window all apply through
+## `build_tasks.loadProjectBuildTasks`.
+##
+## LANE: `vm-unit`, `vm-unit-js` and `vm-unit-wasm`, by the directory glob.
+##
+## The rule asserted, in the order the loader applies it:
+##
+##   1. A `tasks.json` — `.vscode/tasks.json`, else the root `tasks.json`,
+##      the first that exists — contributes its tasks whose group kind is
+##      `build`, and a `package.json` with a `build` script contributes one
+##      task that runs `npm run build`. A tasks.json task's arguments are
+##      quoted for the shell that runs it.
+##   2. `.codetracer/build.yaml` is read only when neither of those declares a
+##      build task, and is read as it always was (the control case).
+##   3. With no task from any file, and no `build.yaml`, the session's own
+##      build command is the one task, `default`.
+##   4. With none of these there is no task, and the sentence that says so
+##      names `tasks.json` first.
+##   5. The default task: the tasks.json build task with `isDefault`; two of
+##      them make no default (the picker asks), and say so.
+##   6. A file the loader read and could not use is a problem the picker
+##      shows; it never hides the tasks another file declares.
+##
+## Each case hands the loader a project folder through a reader — the seam
+## every front-end installs over its own file access — so what the loader read
+## and did not read is observable. On the native and WebAssembly backends one
+## case also reads a real folder on disk, as the terminal and GPUI hosts do.
+
+import std/[strutils, tables, unittest]
+import ../../../../common/assertion_tally
+
+import ../../viewmodels/omnibar_vm
+import ../../viewmodels/build_tasks
+
+when not defined(js):
+  import std/[os, tempfiles]
+
+var asserted = 0
+
+template ck(condition: untyped) =
+  inc asserted
+  check condition
+
+const ExpectedAssertions = when defined(js): 88 else: 92
+
+const
+  TwoBuildTasksJson = """{
+  "version": "2.0.0",
+  "tasks": [
+    {"label": "compile", "type": "shell", "command": "make",
+     "args": ["-C", "src", "all"], "group": "build"},
+    {"label": "release", "type": "shell", "command": "make release",
+     "options": {"cwd": "packages/app"},
+     "group": {"kind": "build", "isDefault": true}},
+    {"label": "unit tests", "type": "shell", "command": "make check",
+     "group": {"kind": "test", "isDefault": true}}
+  ]
+}"""
+    ## Two build tasks, the second the default, and a test task that is not a
+    ## build task.
+
+  RootTasksJson = """{"version": "2.0.0", "tasks": [
+    {"label": "build app", "command": "cargo", "args": ["build"],
+     "group": "build"}]}"""
+
+  OnlyTestTasksJson = """{"version": "2.0.0", "tasks": [
+    {"label": "check", "command": "make check", "group": "test"}]}"""
+
+  BuildYaml = """tasks:
+  default:
+    command: "nim c -o:./build/app src/main.nim"
+    problemMatcher: nim
+  lint:
+    command: "nimpretty --check src/main.nim"
+    group: none
+"""
+
+  PackageJsonWithBuild = """{"name": "demo",
+    "scripts": {"build": "tsc -p .", "test": "jest"}}"""
+
+  PackageJsonWithoutBuild = """{"name": "demo", "scripts": {"test": "jest"}}"""
+
+  NoTasksSentence = "No build tasks: add a `tasks.json` build task or " &
+                    "`.codetracer/build.yaml` to the project"
+    ## Spelled out rather than taken from `NoBuildTasksText`, so a change to
+    ## the sentence is a change to this suite too.
+
+type Folder = Table[string, string]
+  ## A project folder: each file's text by its path relative to the folder.
+
+proc readerOf(folder: Folder; asked: ref seq[string] = nil): BuildTaskFileReader =
+  ## The host's reader over `folder`; every path the loader asked for is
+  ## added to `asked`.
+  result = proc(relative: string): BuildTaskFileRead =
+    if not asked.isNil:
+      asked[].add relative
+    if relative in folder: BuildTaskFileRead(found: true, text: folder[relative])
+    else: BuildTaskFileRead(found: false)
+
+proc load(folder: Folder; inferred = ""): BuildTaskConfig =
+  loadProjectBuildTasks(readerOf(folder), inferred)
+
+proc names(c: BuildTaskConfig): seq[string] =
+  for t in c.tasks: result.add t.name
+
+proc labels(entries: seq[OmnibarEntry]): seq[string] =
+  for e in entries: result.add e.label
+
+proc recordingHost(log: ref seq[string]): BuildTaskHost =
+  ## A front-end's seam that records what it was asked to start.
+  result.projectDir = "/p"
+  result.start = proc(command, dir, task, matcher: string): string =
+    log[].add command & " @ " & dir & " [" & task & "]"
+    ""
+  result.openPicker = proc(): string =
+    log[].add "picker"
+    ""
+
+suite "tasks.json and package.json come first":
+
+  test ".vscode/tasks.json beside build.yaml: its build tasks only, isDefault the default":
+    let asked = new seq[string]
+    let c = loadProjectBuildTasks(readerOf({
+      ".vscode/tasks.json": TwoBuildTasksJson,
+      BuildTasksFile: BuildYaml}.toTable, asked))
+    checkpoint(c.problems.join(" | "))
+    ck c.problems.len == 0
+    # The test-group task is not a build task; build.yaml's are not listed.
+    ck c.names == @["compile", "release"]
+    ck c.source == ".vscode/tasks.json"
+    ck not c.inferred
+    let d = c.defaultTask
+    ck d.found
+    ck d.task.name == "release"
+    ck d.task.command == "make release"
+    ck d.task.cwd == "packages/app"
+    ck d.task.group == btgBuild
+    # A task's arguments follow its command on the shell line.
+    ck c.tasks[0].command == "make -C src all"
+    ck not c.tasks[0].isDefault
+    # build.yaml is not read when tasks.json declares a build task.
+    ck BuildTasksFile notin asked[]
+    # The picker: the default first, then the file's order, then the words.
+    ck labels(buildTaskEntries(c)) ==
+      @["release", "compile", "stop", "clear", "history"]
+    ck pickerNote(c) == ""
+
+  test "`:build` runs the tasks.json default, in its cwd":
+    let c = load({".vscode/tasks.json": TwoBuildTasksJson}.toTable)
+    let log = new seq[string]
+    let host = recordingHost(log)
+    ck runBuildVerb(host, c, parseBuildVerb(":build")) ==
+      "running task release: make release"
+    ck log[] == @["make release @ /p/packages/app [release]"]
+    ck runBuildVerb(host, c, parseBuildVerb(":build: compile")) ==
+      "running task compile: make -C src all"
+    ck log[^1] == "make -C src all @ /p [compile]"
+
+  test "only package.json with a build script: that task, run with npm":
+    let asked = new seq[string]
+    let c = loadProjectBuildTasks(readerOf({
+      "package.json": PackageJsonWithBuild}.toTable, asked))
+    checkpoint(c.problems.join(" | "))
+    ck c.problems.len == 0
+    ck c.names == @["npm: build"]
+    ck c.tasks[0].command == "npm run build"
+    ck c.tasks[0].group == btgBuild
+    ck c.tasks[0].cwd == ""
+    ck c.source == "package.json"
+    # The only build task is the default.
+    ck c.defaultTask.found
+    ck c.defaultTask.task.name == "npm: build"
+    ck pickerNote(c) == ""
+    # With no build task declared there, build.yaml would have been next.
+    ck asked[] == @[".vscode/tasks.json", "tasks.json", "package.json"]
+    let log = new seq[string]
+    ck runBuildVerb(recordingHost(log), c, parseBuildVerb(":build: npm: build")) ==
+      "running task npm: build: npm run build"
+    ck log[] == @["npm run build @ /p [npm: build]"]
+
+  test "a root tasks.json is read when .vscode/tasks.json is absent":
+    let asked = new seq[string]
+    var c = loadProjectBuildTasks(readerOf({
+      "tasks.json": RootTasksJson, BuildTasksFile: BuildYaml}.toTable, asked))
+    ck c.names == @["build app"]
+    ck c.tasks[0].command == "cargo build"
+    ck c.source == "tasks.json"
+    ck c.defaultTask.task.name == "build app"
+    ck asked[] == @[".vscode/tasks.json", "tasks.json", "package.json"]
+    # Both exist: `.vscode/tasks.json` is the project's, and the root one is
+    # not read.
+    asked[].setLen(0)
+    c = loadProjectBuildTasks(readerOf({
+      ".vscode/tasks.json": TwoBuildTasksJson,
+      "tasks.json": RootTasksJson}.toTable, asked))
+    ck c.names == @["compile", "release"]
+    ck "tasks.json" notin asked[]
+
+  test "tasks.json and package.json together: both, tasks.json's first":
+    var c = load({".vscode/tasks.json": TwoBuildTasksJson,
+                  "package.json": PackageJsonWithBuild,
+                  BuildTasksFile: BuildYaml}.toTable)
+    ck c.names == @["compile", "release", "npm: build"]
+    ck c.defaultTask.task.name == "release"
+    # No isDefault and more than one build task: no default, `:build` asks.
+    c = load({"tasks.json": RootTasksJson,
+              "package.json": PackageJsonWithBuild}.toTable)
+    ck c.names == @["build app", "npm: build"]
+    ck not c.defaultTask.found
+    let log = new seq[string]
+    discard runBuildVerb(recordingHost(log), c, parseBuildVerb(":build"))
+    ck log[] == @["picker"]
+
+suite "build.yaml, then the session's command, then nothing":
+
+  test "control: only build.yaml lists its tasks, as it always did":
+    let c = load({BuildTasksFile: BuildYaml}.toTable)
+    ck c == loadBuildTasks(BuildYaml, fileFound = true)
+    ck c.names == @["default", "lint"]
+    ck c.source == BuildTasksFile
+    ck c.defaultTask.task.name == "default"
+    ck c.tasks[0].problemMatcher == "nim"
+    ck c.tasks[1].group == btgNone
+    ck c.tasks[0].line == 2
+
+  test "build.yaml when tasks.json and package.json declare no build task":
+    var c = load({".vscode/tasks.json": OnlyTestTasksJson,
+                  "package.json": PackageJsonWithoutBuild,
+                  BuildTasksFile: BuildYaml}.toTable)
+    ck c.names == @["default", "lint"]
+    ck c.source == BuildTasksFile
+    ck c.problems.len == 0
+    # And then the session's build command, when there is no build.yaml.
+    c = load({".vscode/tasks.json": OnlyTestTasksJson}.toTable,
+             inferred = "make app")
+    ck c.inferred
+    ck c.names == @["default"]
+    ck c.defaultTask.task.command == "make app"
+    # A build.yaml, even an empty one, is the project's word: nothing is
+    # inferred.
+    c = load({BuildTasksFile: ""}.toTable, inferred = "make app")
+    ck c.tasks.len == 0
+    ck not c.inferred
+    # A declared build task outranks the session's command too.
+    c = load({"package.json": PackageJsonWithBuild}.toTable,
+             inferred = "make app")
+    ck c.names == @["npm: build"]
+    ck not c.inferred
+
+  test "no file and no command: no task, and the sentence names tasks.json first":
+    let asked = new seq[string]
+    let c = loadProjectBuildTasks(readerOf(initTable[string, string](), asked))
+    ck c.tasks.len == 0
+    ck c.problems.len == 0
+    ck c.source == ""
+    ck asked[] == @[".vscode/tasks.json", "tasks.json", "package.json",
+                    BuildTasksFile]
+    ck NoBuildTasksText == NoTasksSentence
+    ck pickerNote(c) == NoTasksSentence
+    let log = new seq[string]
+    ck runBuildVerb(recordingHost(log), c, parseBuildVerb(":build")) ==
+      NoTasksSentence
+    ck log[].len == 0
+    # A host with no reader has no folder to read: no task either.
+    ck loadProjectBuildTasks(nil).tasks.len == 0
+
+suite "the default, ambiguity and what could not be read":
+
+  test "two isDefault build tasks: neither is the default, and it is said":
+    const TwoDefaults = """{"tasks": [
+      {"label": "a", "command": "make a", "group": {"kind": "build", "isDefault": true}},
+      {"label": "b", "command": "make b", "group": {"kind": "build", "isDefault": true}},
+      {"label": "c", "command": "make c", "group": "build"}]}"""
+    const Reordered = """{"tasks": [
+      {"label": "c", "command": "make c", "group": "build"},
+      {"label": "b", "command": "make b", "group": {"kind": "build", "isDefault": true}},
+      {"label": "a", "command": "make a", "group": {"kind": "build", "isDefault": true}}]}"""
+    for text in [TwoDefaults, Reordered]:
+      let c = load({".vscode/tasks.json": text}.toTable)
+      ck c.tasks.len == 3
+      ck not c.defaultTask.found
+      ck c.problems == @["tasks.json: 2 build tasks say `isDefault`; " &
+                         "none is the default"]
+      ck pickerNote(c) == c.problems[0]
+      let log = new seq[string]
+      discard runBuildVerb(recordingHost(log), c, parseBuildVerb(":build"))
+      ck log[] == @["picker"]
+
+  test "a broken tasks.json is said and does not hide build.yaml's tasks":
+    let c = load({".vscode/tasks.json": "{ not json",
+                  BuildTasksFile: BuildYaml}.toTable)
+    ck c.names == @["default", "lint"]
+    ck c.problems.len == 1
+    ck c.problems[0].startsWith("tasks.json is not valid JSON")
+    ck pickerNote(c) == c.problems[0]
+
+  test "an unusable task is said and left out; the others are listed":
+    let c = load({".vscode/tasks.json": """{"tasks": [
+      {"label": "no command", "group": "build"},
+      {"label": "ok", "command": "make", "group": "build"},
+      {"label": "ok", "command": "make again", "group": "build"}]}""",
+                  "package.json": """{"scripts": {"build": 7}}"""}.toTable)
+    checkpoint(c.problems.join(" | "))
+    ck c.names == @["ok"]
+    ck c.tasks[0].command == "make"
+    ck c.problems == @[
+      "tasks.json: task \"no command\" has no `command`",
+      "tasks.json: task \"ok\" is declared twice",
+      "package.json: script \"build\" is not a command string"]
+    # The one usable build task is the default.
+    ck c.defaultTask.task.name == "ok"
+
+  test "arguments are quoted for the shell the task runs in":
+    let c = load({"tasks.json": """{"tasks": [{"label": "q", "group": "build",
+      "command": "gcc", "args": ["-o", "out dir/app", "it's.c", "a;b", "",
+                                 "-DNAME=$HOME", "x.c"]}]}"""}.toTable)
+    ck c.tasks.len == 1
+    ck c.tasks[0].command ==
+      "gcc -o 'out dir/app' 'it'\\''s.c' 'a;b' '' '-DNAME=$HOME' x.c"
+
+  when not defined(js):
+    test "a project folder on disk, read as the terminal and GPUI hosts read it":
+      let dir = createTempDir("ct-build-task-sources-", "")
+      defer: removeDir(dir)
+      createDir(dir / ".vscode")
+      createDir(dir / ".codetracer")
+      writeFile(dir / ".vscode" / "tasks.json", TwoBuildTasksJson)
+      writeFile(dir / BuildTasksFile, BuildYaml)
+      let read = proc(relative: string): BuildTaskFileRead =
+        let file = dir / relative
+        if fileExists(file): BuildTaskFileRead(found: true, text: readFile(file))
+        else: BuildTaskFileRead(found: false)
+      var c = loadProjectBuildTasks(read)
+      ck c.names == @["compile", "release"]
+      ck c.defaultTask.task.name == "release"
+      # The files are read again whenever tasks are asked for: without
+      # tasks.json, build.yaml's tasks are the project's.
+      removeFile(dir / ".vscode" / "tasks.json")
+      c = loadProjectBuildTasks(read)
+      ck c.names == @["default", "lint"]
+      writeFile(dir / "package.json", PackageJsonWithBuild)
+      c = loadProjectBuildTasks(read)
+      ck c.names == @["npm: build"]
+
+whenEveryTestRan "every assertion ran":
+  # The runtime count `ci/lib/run-nim-test-lane.sh` reads for this file.
+  echo "CHECKS: " & $asserted
+  checkpoint("asserted: " & $asserted)
+  check asserted == ExpectedAssertions
