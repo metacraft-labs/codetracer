@@ -1229,76 +1229,10 @@ impl ExprLoader {
         // Bundled copy first per spec §6.1: when the trace ships its own
         // sources under `meta_dat/sources/`, that is the authoritative
         // line text used for the classifier.
-        if let Some(root) = meta_dat_sources_root {
-            // `contained_bundled_source_path`, never the raw
-            // `bundled_source_path`: `path` is RECORDED data, `read_to_string`
-            // resolves `..` through the OS, and this branch attributes whatever
-            // it reads to `SourceOrigin::BundledMetaData` — the origin the §6.1
-            // classifier treats as immune to disk edits. An unguarded join here
-            // is the same over-certification `resolve_bundled_source` refuses,
-            // one classifier away.
-            //
-            // The contained mapping takes the same `generation` the raw one
-            // does, so the containment guard and the version key are one
-            // lookup: the guard applies to the versioned destination that will
-            // actually be read, not to a generation-0 stand-in for it.
-            let candidate = contained_bundled_source_path(root, path, generation);
-
-            // FALSIFIER ARM (gdh7_reverse_across_the_boundary_shows_v1, arm 1)
-            // — design §7.2's named implementation error, in the shipped code
-            // path.
-            //
-            // "The pane's cache key must be the PATH ID, not the path string.
-            // A pane keyed by string will show stale text on exactly one
-            // transition in each direction, which is the kind of defect that
-            // looks like a rendering glitch and is actually a correctness
-            // failure."
-            //
-            // The arm caches the bundled text under the path STRING, so the
-            // first version read for a file wins for the whole session: step
-            // forward past the reload and v2's line numbers render against
-            // v1's text; step BACK and — if v2 was read first — v1's line
-            // numbers render against v2's. The gate must go red either way,
-            // which is why it asserts the BYTES on both sides of the boundary
-            // and not only the backward one.
-            #[cfg(feature = "gdh7-falsify-string-keyed-cache")]
-            {
-                if let Some(cached) = self.gdh7_string_keyed_cache.get(path) {
-                    let line = nth_line(cached, row.saturating_sub(1));
-                    return (line, SourceOrigin::BundledMetaData);
-                }
-                if let Some(candidate) = candidate.as_deref()
-                    && let Some(text) = source_text(candidate)
-                {
-                    self.gdh7_string_keyed_cache.insert(path.clone(), text.clone());
-                    let line = nth_line(&text, row.saturating_sub(1));
-                    return (line, SourceOrigin::BundledMetaData);
-                }
-            }
-
-            // `candidate.exists() && fs::read_to_string(..)` — the shape this
-            // used to have — is two filesystem calls, and on
-            // `wasm32-unknown-unknown` the first is hardwired `false` and the
-            // second is `Unsupported`. That made the bundled-source branch
-            // unreachable in a browser for any container, which is the read
-            // half of why `srcviews.dat` never surfaced there. `source_text`
-            // keeps the filesystem first and adds the VFS behind it, so the
-            // native answer is unchanged.
-            // Opened beneath the root without following a symlink below it
-            // (`source_access::read_contained`): the branch labels what it
-            // reads as the recording's own copy, so it must not be led out
-            // of the bundle by a link planted inside it.
-            if let Some(candidate) = candidate
-                && let Some(text) = crate::source_access::read_contained(root, &candidate)
-            {
-                // Match `get_source_line`'s 1-indexed convention: the
-                // bundled-source branch is invoked with the same `row`
-                // value the cached-file branch consumes (where
-                // `file_lines[0]` is a dummy empty entry). Subtract 1
-                // for the 0-indexed `nth_line` call.
-                let line = nth_line(&text, row.saturating_sub(1));
-                return (line, SourceOrigin::BundledMetaData);
-            }
+        if let Some(root) = meta_dat_sources_root
+            && let Some(line) = self.bundled_source_line(path, row, root, generation)
+        {
+            return (line, SourceOrigin::BundledMetaData);
         }
         // Fall back to the cached file lines (already populated by
         // load_file) — this is the original [`Self::get_source_line`]
@@ -1312,6 +1246,84 @@ impl ExprLoader {
             return (info.file_lines[row].clone(), SourceOrigin::Filesystem);
         }
         (String::new(), SourceOrigin::Unavailable)
+    }
+
+    /// The text at `row` of the bundle's copy of VERSION `generation` of
+    /// `path`: the branch of [`Self::get_source_line_v2`] that answers
+    /// [`SourceOrigin::BundledMetaData`], for a caller that wants the
+    /// recording's own copy and nothing else (`StepLinesLoader`, which falls
+    /// back to the working tree itself, under a recorded path spelled for the
+    /// working tree rather than for the bundle).
+    ///
+    /// `row` is 1-based, as [`Self::get_source_line`] counts. `root` is the
+    /// bundled-sources directory (`Handler::meta_dat_sources_root`); `path` is
+    /// the recorded path as the bundle keys it ([`bundled_source_path`]), and
+    /// `generation` the step's own version ordinal. `None` when the bundle
+    /// holds no copy of that version of `path`, or when mapping `path` under
+    /// `root` would leave it.
+    pub fn bundled_source_line(&mut self, path: &Path, row: usize, root: &Path, generation: i64) -> Option<String> {
+        // `contained_bundled_source_path`, never the raw
+        // `bundled_source_path`: `path` is RECORDED data, `read_to_string`
+        // resolves `..` through the OS, and this branch attributes whatever
+        // it reads to `SourceOrigin::BundledMetaData` — the origin the §6.1
+        // classifier treats as immune to disk edits. An unguarded join here
+        // is the same over-certification `resolve_bundled_source` refuses,
+        // one classifier away.
+        //
+        // The contained mapping takes the same `generation` the raw one
+        // does, so the containment guard and the version key are one
+        // lookup: the guard applies to the versioned destination that will
+        // actually be read, not to a generation-0 stand-in for it.
+        let candidate = contained_bundled_source_path(root, path, generation);
+
+        // FALSIFIER ARM (gdh7_reverse_across_the_boundary_shows_v1, arm 1)
+        // — design §7.2's named implementation error, in the shipped code
+        // path.
+        //
+        // "The pane's cache key must be the PATH ID, not the path string.
+        // A pane keyed by string will show stale text on exactly one
+        // transition in each direction, which is the kind of defect that
+        // looks like a rendering glitch and is actually a correctness
+        // failure."
+        //
+        // The arm caches the bundled text under the path STRING, so the
+        // first version read for a file wins for the whole session: step
+        // forward past the reload and v2's line numbers render against
+        // v1's text; step BACK and — if v2 was read first — v1's line
+        // numbers render against v2's. The gate must go red either way,
+        // which is why it asserts the BYTES on both sides of the boundary
+        // and not only the backward one.
+        #[cfg(feature = "gdh7-falsify-string-keyed-cache")]
+        {
+            if let Some(cached) = self.gdh7_string_keyed_cache.get(path) {
+                return Some(nth_line(cached, row.saturating_sub(1)));
+            }
+            if let Some(candidate) = candidate.as_deref()
+                && let Some(text) = source_text(candidate)
+            {
+                self.gdh7_string_keyed_cache.insert(path.to_path_buf(), text.clone());
+                return Some(nth_line(&text, row.saturating_sub(1)));
+            }
+        }
+
+        // `candidate.exists() && fs::read_to_string(..)` — the shape this
+        // used to have — is two filesystem calls, and on
+        // `wasm32-unknown-unknown` the first is hardwired `false` and the
+        // second is `Unsupported`. That made the bundled-source branch
+        // unreachable in a browser for any container, which is the read
+        // half of why `srcviews.dat` never surfaced there. `source_text`
+        // keeps the filesystem first and adds the VFS behind it, so the
+        // native answer is unchanged.
+        // Opened beneath the root without following a symlink below it
+        // (`source_access::read_contained`): the branch labels what it
+        // reads as the recording's own copy, so it must not be led out
+        // of the bundle by a link planted inside it.
+        let text = crate::source_access::read_contained(root, &candidate?)?;
+        // Match `get_source_line`'s 1-indexed convention: the bundled-source
+        // branch is invoked with the same `row` value the cached-file branch
+        // consumes (where `file_lines[0]` is a dummy empty entry). Subtract 1
+        // for the 0-indexed `nth_line` call.
+        Some(nth_line(&text, row.saturating_sub(1)))
     }
 
     #[cfg(feature = "syntax-highlight")]

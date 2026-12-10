@@ -3150,6 +3150,22 @@ pub struct LineStep {
     pub location: Location,
     pub delta: i64,
     pub source_line: String,
+    /// CodeTracer extension: where a line row's `source_line` was read
+    /// (`sourceOrigin`, the same labels the DAP `source` response carries).
+    ///
+    /// * `payload`: the recording's own copy of the version this step ran;
+    /// * `working-tree`: the replay host's file at the recorded path, which
+    ///   nothing ties to the version the step ran (after a hot code reload,
+    ///   or an edit made after recording, it is other text), so a client
+    ///   shows it as unverified;
+    /// * `unavailable`: nothing could be read, and `source_line` is a
+    ///   placeholder.
+    ///
+    /// Absent on the synthesised call and return rows, whose `source_line` is
+    /// a description rather than source text. See
+    /// `crate::step_lines_loader::StepLineSources::line_for`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_origin: Option<crate::dap_ext::SourceOriginKind>,
     pub values: Vec<LineStepValue>,
     // pub iteration_info: Vec<StepIterationInfo>,
 }

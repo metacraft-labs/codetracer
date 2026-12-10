@@ -13,6 +13,15 @@
 //! This exercises the trace's ability to capture values across a code reload
 //! boundary within a single recorded execution.
 //!
+//! It then checks the Step List rows (`ct/load-step-lines`) around both stops
+//! (`test_harness::step_lines::check_hcr_step_lines`): every row of
+//! `mymodule.py` at a line the two versions differ on must show the version
+//! that step ran, or be labelled unverified; and after the working tree is
+//! edited, no row may show the edited text as if it were recorded. This
+//! recorder keeps no copy of either version (one path id, no source view, no
+//! `files/`), so the working tree is all the engine can read and every such row
+//! has to say so.
+//!
 //! Materialized traces are CTFS-only: the recorder driven here is the
 //! Rust-backed `codetracer_python_recorder` Python module, which writes a
 //! single `.ct` container — the legacy pure-Python `trace.py` recorder is
@@ -22,6 +31,7 @@
 mod test_harness;
 
 use std::path::PathBuf;
+use test_harness::step_lines::{ReloadFixture, check_hcr_step_lines};
 use test_harness::{
     DapStdioTestClient, FlowData, Language, RUST_PYTHON_RECORDER_MODULE_SENTINEL, TestRecording, find_python_recorder,
     find_suitable_python,
@@ -338,6 +348,7 @@ fn test_python_hcr_ctfs_integration() {
     }
 
     let pre_loc = pre_reload_location.unwrap();
+    let pre_stop = pre_loc.clone();
     let pre_loc_rr_ticks = pre_loc.rr_ticks.0;
     println!(
         "Requesting pre-reload flow data (stop rr_ticks={})...",
@@ -396,6 +407,7 @@ fn test_python_hcr_ctfs_integration() {
     }
 
     let post_loc = post_reload_location.unwrap();
+    let post_stop = post_loc.clone();
     let post_loc_rr_ticks = post_loc.rr_ticks.0;
     println!(
         "Requesting post-reload flow data (stop rr_ticks={})...",
@@ -439,6 +451,28 @@ fn test_python_hcr_ctfs_integration() {
         post_counter
     );
     println!("Post-reload counter cross-check PASSED: counter = 9");
+
+    // -- Step List rows: the version each step ran, or labelled unverified --
+    let fixture = ReloadFixture::read(
+        &get_hcr_program_dir(),
+        "mymodule.py",
+        "mymodule_v2.py",
+        "main.py",
+        vec!["mymodule.py"],
+        vec!["mymodule.py"],
+    )
+    .expect("failed to read the HCR fixture");
+    println!("Checking Step List rows around both stops...");
+    check_hcr_step_lines(
+        client,
+        &recording,
+        &fixture,
+        &pre_stop,
+        &post_stop,
+        // Where the recording names the program's files.
+        &[workdir.join("mymodule.py"), workdir.join("main.py")],
+    );
+    println!("Step List rows PASSED: each shows the version its step ran, or is labelled unverified");
 
     println!("\nPython HCR CTFS integration test completed successfully!");
 }

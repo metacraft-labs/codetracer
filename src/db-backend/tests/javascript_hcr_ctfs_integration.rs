@@ -112,10 +112,21 @@
 //! [`assert_flow_window_is_index_js_only`] — not as a number copied from a
 //! recording, but as the per-line histogram `index.js`'s own control flow
 //! dictates. **93** steps at both stops.
+//!
+//! # The Step List rows
+//!
+//! Last, the test checks the Step List rows (`ct/load-step-lines`) around both
+//! stops (`test_harness::step_lines::check_hcr_step_lines`): every row of the
+//! module at a line its versions differ on must show the version that step
+//! ran, or be labelled unverified; and after the working tree is edited, no
+//! row may show the edited text as if it were recorded. This recorder writes
+//! the program's sources into the trace folder's `files/`, so the engine can
+//! answer from the recording's own copies.
 
 mod test_harness;
 
 use std::path::PathBuf;
+use test_harness::step_lines::{ReloadFixture, check_hcr_step_lines};
 use test_harness::{DapStdioTestClient, FlowData, Language, TestRecording, find_js_recorder};
 
 /// Line number in `index.js` used as the breakpoint target.
@@ -500,6 +511,7 @@ fn test_javascript_hcr_ctfs_integration() {
     }
 
     let pre_loc = pre_reload_location.unwrap();
+    let pre_stop = pre_loc.clone();
     // The breakpoint must actually have been honoured. Without this the test
     // cannot tell "stopped at the requested line" from "ran off the end of a
     // truncated trace and stopped wherever it ended" — which is precisely how
@@ -562,6 +574,7 @@ fn test_javascript_hcr_ctfs_integration() {
     }
 
     let post_loc = post_reload_location.unwrap();
+    let post_stop = post_loc.clone();
     assert_eq!(
         post_loc.line as u32, COMPUTE_CALL_LINE,
         "post-reload: breakpoint was requested at index.js:{} but the debugger stopped at {}:{}",
@@ -614,6 +627,38 @@ fn test_javascript_hcr_ctfs_integration() {
         "the reload had no observable effect: pre-reload and post-reload `value` are both {}",
         pre_value
     );
+
+    // -- Step List rows: the version each step ran, or labelled unverified --
+    //
+    // The reload runs in the recorder's staging copy, so the recorded program
+    // directory keeps `mymodule.js` at v1, and the post-reload module is
+    // recorded under `mymodule_v2.js`'s own path (both are listed for the
+    // post-reload side, in case a recorder names the reloaded file instead).
+    // The recorder also writes `files/` copies of both at exit.
+    let fixture = ReloadFixture::read(
+        &get_hcr_program_dir(),
+        "mymodule.js",
+        "mymodule_v2.js",
+        "index.js",
+        vec!["mymodule.js"],
+        vec!["mymodule.js", "mymodule_v2.js"],
+    )
+    .expect("failed to read the HCR fixture");
+    println!("Checking Step List rows around both stops...");
+    check_hcr_step_lines(
+        client,
+        &recording,
+        &fixture,
+        &pre_stop,
+        &post_stop,
+        // Where the recording names the program's files.
+        &[
+            program_dir.join("mymodule.js"),
+            program_dir.join("mymodule_v2.js"),
+            program_dir.join("index.js"),
+        ],
+    );
+    println!("Step List rows PASSED: each shows the version its step ran, or is labelled unverified");
 
     println!("\nJavaScript HCR CTFS integration test completed successfully!");
 }

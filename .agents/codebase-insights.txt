@@ -4686,11 +4686,12 @@ THE `system` SURFACE SWEEP NEEDS NIM'S LOCATION, NOT A RUNNING NIM (2026-09-11)
     `cargo check --all-targets` is what keeps that true.
   * `contained_bundled_source_path(root, source_path, generation)` is the form
     every production caller uses — both srcviews extractors (native and VFS)
-    and `get_source_line_v2`'s bundled branch.
+    and `ExprLoader::bundled_source_line`, the bundled branch that
+    `get_source_line_v2` and the Step List rows share.
   * Generation 0 is the historical destination byte for byte, so
     `resolve_bundled_source` — which answers a DAP `source` request and has no
     version ordinal to key on — passes 0 and behaves exactly as before.
-  The GDH-M7 falsifier arm in `get_source_line_v2` goes through the contained
+  The GDH-M7 falsifier arm in `bundled_source_line` goes through the contained
   candidate too. Routing it around the guard would have made the arm test a
   code path the product does not ship.
 - 2026-09-17 (event-log / point-list store plumbing): **A CACHED FIXTURE UNDER
@@ -9005,3 +9006,38 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - Find's bounded scan per frame (2026-12-06): GPUI (`findScanTick`, armed at 16 ms in `armHoverTick` while `findScanning()`; a scripted `wait:<ms>` steps it too) and the terminal (`runtime.tickFind`, the loop's idle wait at `FindScanFrameMs` while `findScanning`) carry an unfinished find scan on through `find_dispatch.findScanFrame`, as zgui does. The terminal reaches `find_dispatch` through the `codetracer_embed` facade, which re-exports it. A file over 512 KiB (`FindKeystrokeScanUnits`) is needed to see a partial count (`i of n+`) after a keystroke.
 - About CodeTracer (2026-12-07): one model, `viewmodels/about_vm.nim` (labels, version + revision stamped by the compiler via `gorgeEx git`, or `-d:ctBuildCommit=<sha>` where there is no `.git`; build line `<front end> · <release|debug> · <platform>`; the license notices). The notices are `resources/third-party-notices.json`, written by `scripts/third-party-notices.py generate` (needs the dev shell's `cargo metadata` and an installed `node_modules`, e.g. the Nix `node-modules-derivation`; `--registry-cache` reads another platform's optional npm packages from the registry) from `scripts/third-party-notices.toml` plus the shipped Cargo.lock files and yarn.lock; `check` (run by ci/lint/bash.sh) needs only the tree and fails on a lock entry, submodule, repro.lock repository or vendored file with no entry/classification. Regenerate after any dependency move. The JS bundles and the WASM core embed the file (`staticRead`); native front ends read `<prefix>/share/codetracer/` then the checkout. Under `nim js`, `parseJson` failures are the engine's SyntaxError, caught only by a bare `except:`; and walking a large `const` string at run time is very slow (do it at compile time).
 - GPUI Edit windows route keys through `editKey`, not `handleTopKey`: a text shown over the window (`gContent`) did not see `Esc` there until `editWindowRoutesKey` gave it every key while it is open (2026-12-07, for the About dialog).
+- 2026-12-10 (Step List provenance): **`ct/load-step-lines` rows say where
+  their text came from, and it is read per request, not when the loader is
+  built.** A line row carries `sourceOrigin` (`SourceOriginKind`, as the DAP
+  `source` response does): `payload` when it is the bundle's copy of the
+  version that step ran (`ExprLoader::bundled_source_line`, keyed by the
+  step's OWN path id's `path_version_ordinal`), `working-tree` when it was read
+  from `workdir/<recorded path>` (the file the row's `location.path` names),
+  `unavailable` with `<not readable>` otherwise. Call and return rows carry no
+  label. `StepLineSources::line_for` is the one place this is decided.
+  * `StepLinesLoader::new` runs inside handler construction, before
+    `set_trace_folder` and `load_bundled_sources`, so a text read there can
+    never see the bundle. That is how every version of a hot-reloaded path
+    used to render against the replay host's one file, unlabelled.
+  * The trace folder's `files/` is deliberately NOT a Step List tier. `ct
+    record` copies sources into it after the program ran, so for a file
+    reloaded in place it holds the last version only; the Python and Ruby
+    recorders also keep ONE path id across a reload, so nothing in such a
+    recording tells the versions apart. Labelling that copy `payload` would
+    present the post-reload text as what a pre-reload step ran.
+  * Python and Ruby hot-reload recordings carry no copy of the reloaded
+    module (Ruby bundles only the entry script, under `meta_dat/sources/`), so
+    their module rows can only be `working-tree`. The GDScript fixtures
+    (`tests/fixtures/gdscript/gdh7_*`) are the recordings that bundle every
+    version, and `gdh7_step_list_rows_show_the_version_each_step_ran` pins
+    the version-aware read on them.
+  * The `ExprLoader` caches a file's text for the session (`processed_files`),
+    and `load_location` fills it at construction: a working-tree edit made
+    during a session is not seen, a new session sees it. The hot-reload tests
+    reopen the recording after editing for that reason.
+  * No client reads the label yet: `stepping.nim`'s `LineStep` and
+    `step_list_vm.stepLinesOf` ignore `sourceOrigin`.
+  * `tests/test_harness/step_lines.rs` holds the rule every row must meet
+    (`check_recorded_or_unverified`). A harness file must not contain a
+    `#[test]`: every test binary that says `mod test_harness;` would run it.
+    The rule's own tests are in `tests/load_step_lines_test.rs`.

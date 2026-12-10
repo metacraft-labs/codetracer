@@ -68,7 +68,7 @@
 
 mod test_harness;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -81,8 +81,10 @@ use db_backend::dap_handler::Handler;
 use db_backend::recreator_session::RecreatorArgs;
 use db_backend::task::GoToTicksArguments;
 use db_backend::task::TraceKind;
+use db_backend::task::{LoadStepLinesArg, Location, RRTicks};
 use db_backend::trace_reader::TraceReader;
 use serde_json::Value as JsonValue;
+use test_harness::step_lines::{ORIGIN_PAYLOAD, StepLineRow};
 
 // ---------------------------------------------------------------------------
 // Counted assertions — Verification-Harness-Traps.md trap 4c.
@@ -1326,4 +1328,171 @@ fn gdh7_reverse_across_the_boundary_shows_v1() {
     );
 
     ck.finish(16);
+}
+
+// ===========================================================================
+// The Step List rows (`ct/load-step-lines`).
+// ===========================================================================
+
+/// Every row `ct/load-step-lines` answers for the whole recording, asked
+/// through the production `Handler::load_step_lines` from step 0 forward over
+/// every step, decoded the way a client reads them.
+fn step_list_rows(ck: &Checker, handler: &mut Handler, reader: &Arc<dyn TraceReader>) -> Vec<StepLineRow> {
+    let arg = LoadStepLinesArg {
+        location: Location {
+            rr_ticks: RRTicks(0),
+            ..Location::default()
+        },
+        backward_count: 0,
+        forward_count: reader.step_count(),
+    };
+    let request = Request {
+        base: ProtocolMessage {
+            seq: 1,
+            type_: "request".to_string(),
+        },
+        command: "ct/load-step-lines".to_string(),
+        arguments: serde_json::to_value(&arg)
+            .unwrap_or_else(|e| ck.check_fail(format!("could not encode the ct/load-step-lines request: {e}"))),
+    };
+    let (tx, rx) = mpsc::channel::<DapMessage>();
+    handler
+        .load_step_lines(request, arg, tx)
+        .unwrap_or_else(|e| ck.check_fail(format!("ct/load-step-lines failed: {e}")));
+    let mut body = None;
+    while let Ok(msg) = rx.try_recv() {
+        if let DapMessage::Response(resp) = msg
+            && resp.command == "ct/load-step-lines"
+        {
+            if !resp.success {
+                ck.check_fail(format!("ct/load-step-lines was refused: {:?}", resp.message));
+            }
+            body = Some(resp.body);
+        }
+    }
+    let body = body.unwrap_or_else(|| ck.check_fail("no ct/load-step-lines response".to_string()));
+    StepLineRow::rows_of(&body).unwrap_or_else(|e| ck.check_fail(e))
+}
+
+/// The Step List's row for every probe step must show the probe line of the
+/// version THAT step ran, labelled as the recording's own copy (`payload`).
+///
+/// The recording carries each version's text (its raw source views), and the
+/// working tree holds none of them: a `res://` path never exists on the
+/// replay host. So a row read any other way shows another version's line, or
+/// nothing. The probe steps are derived from the container and the probe lines
+/// from the fixtures, and the claims fail when either set is empty, so the
+/// gate cannot pass on no evidence.
+fn step_list_gate(gate: &'static str, dir: &Path, versions: usize) {
+    let _extraction = exclusive_bundled_sources();
+    let mut ck = Checker::new(gate);
+    let ct = container(dir);
+    let reader = open_reader(&ct);
+    let mut handler = build_handler(&ct, Arc::clone(&reader));
+
+    let ids = reader.path_ids_for(FIXTURE_PATH);
+    ck.eq(
+        ids.len(),
+        versions,
+        "versions of the fixture path the recording carries",
+    );
+    if ids.len() != versions {
+        ck.check_fail(format!(
+            "the recording carries {} version(s) of {FIXTURE_PATH}, not {versions}; the claims below \
+             would be about a different recording",
+            ids.len()
+        ));
+    }
+    let probe_lines = probe_lines_per_version();
+    let probes = probe_steps(&reader, &probe_lines[..versions]);
+    let ordinals: BTreeSet<usize> = probes.iter().map(|(_, ordinal, _)| *ordinal).collect();
+    ck.eq(
+        ordinals.len(),
+        versions,
+        "versions the recording's probe steps ran (every one has steps to check)",
+    );
+    if probes.is_empty() {
+        ck.check_fail("the recording has no probe steps; every claim below would be vacuous".to_string());
+    }
+
+    let rows = step_list_rows(&ck, &mut handler, &reader);
+    let by_step: HashMap<i64, &StepLineRow> = rows
+        .iter()
+        .filter(|row| row.is_line())
+        .map(|row| (row.rr_ticks, row))
+        .collect();
+    let mut missing = Vec::new();
+    let mut wrong_text = Vec::new();
+    let mut not_payload = Vec::new();
+    for (sid, ordinal, line) in &probes {
+        let Some(row) = by_step.get(&sid.0) else {
+            missing.push(sid.0);
+            continue;
+        };
+        let want = fixture_line(*ordinal, *line);
+        if row.source_line.trim() != want.trim() {
+            wrong_text.push(format!(
+                "step {} (version {}) line {line}: shown {:?}, ran {:?}",
+                sid.0,
+                ordinal + 1,
+                row.source_line.trim(),
+                want.trim()
+            ));
+        }
+        if row.source_origin.as_deref() != Some(ORIGIN_PAYLOAD) {
+            not_payload.push(row.describe());
+        }
+    }
+    ck.ck(
+        missing.is_empty(),
+        format!(
+            "every probe step has a Step List row ({} of {} missing: {:?})",
+            missing.len(),
+            probes.len(),
+            missing.iter().take(4).collect::<Vec<_>>()
+        ),
+    );
+    ck.ck(
+        wrong_text.is_empty(),
+        format!(
+            "every probe step's row shows the line of the version it ran ({} of {} wrong: {:?})",
+            wrong_text.len(),
+            probes.len(),
+            wrong_text.iter().take(4).collect::<Vec<_>>()
+        ),
+    );
+    ck.ck(
+        not_payload.is_empty(),
+        format!(
+            "every probe step's row is labelled as the recording's own copy, `payload` ({} of {} not: {:?})",
+            not_payload.len(),
+            probes.len(),
+            not_payload.iter().take(4).collect::<Vec<_>>()
+        ),
+    );
+
+    ck.finish(5);
+}
+
+/// The reloaded recording: three versions of one path, each probe step's row
+/// showing its own version's line.
+#[test]
+fn gdh7_step_list_rows_show_the_version_each_step_ran() {
+    step_list_gate(
+        "gdh7_step_list_rows_show_the_version_each_step_ran",
+        &reloaded_dir(),
+        FIXTURE_SOURCES.len(),
+    );
+}
+
+/// The CONTROL for the gate above: a single-version recording, whose rows all
+/// show the first version's lines. With the reloaded half alone, rows that
+/// merely cycled through the versions would pass.
+#[test]
+fn gdh7_control_single_version_step_list_rows_show_v1() {
+    step_list_gate(
+        "gdh7_step_list_rows_show_the_version_each_step_ran [CONTROL]",
+        &control_dir(),
+        1,
+    );
 }

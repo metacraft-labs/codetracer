@@ -19,11 +19,13 @@ mod sibling_provisioning;
 // Confining rr recordings to cores rr can count on, on hybrid hosts.
 #[cfg(target_os = "linux")]
 pub mod rr_cpu_binding;
+// `ct/load-step-lines` rows, and the source-provenance rule each must meet.
+pub mod step_lines;
 pub use sibling_provisioning::{CT_MCR_CMD_ENV, bash_command, codetracer_root, provision_sibling, workspace_root};
 use sibling_provisioning::{find_on_path, is_in_workspace_sibling, provision_once, safe_canonicalize};
 
 use db_backend::dap::{self, DapClient, DapMessage, LaunchRequestArguments};
-use db_backend::task::{CtLoadFlowArguments, FlowMode, Location};
+use db_backend::task::{CtLoadFlowArguments, FlowMode, LoadStepLinesArg, Location};
 use db_backend::transport::DapTransport;
 use serde_json::json;
 use std::collections::HashMap;
@@ -1354,6 +1356,34 @@ impl DapStdioTestClient {
     /// carries the post-step `Location`.
     pub fn read_until_event_msg(&mut self, event_name: &str, timeout: Duration) -> Result<DapMessage, String> {
         self.read_until_event(event_name, timeout)
+    }
+
+    /// Asks `ct/load-step-lines` for the Step List rows around `location`
+    /// (`backward_count` steps before it, `forward_count` from it on), as the
+    /// pane does, and decodes them ([`step_lines::StepLineRow`]).
+    ///
+    /// A failure response is an `Err` carrying the engine's message.
+    pub fn request_step_lines(
+        &mut self,
+        location: &Location,
+        backward_count: usize,
+        forward_count: usize,
+    ) -> Result<Vec<step_lines::StepLineRow>, String> {
+        let arg = LoadStepLinesArg {
+            location: location.clone(),
+            forward_count,
+            backward_count,
+        };
+        let arguments = serde_json::to_value(arg).map_err(|e| format!("encoding ct/load-step-lines: {e}"))?;
+        self.send_request("ct/load-step-lines", arguments)?;
+        match self.read_until_response("ct/load-step-lines", Duration::from_secs(60))? {
+            DapMessage::Response(response) if response.success => step_lines::StepLineRow::rows_of(&response.body),
+            DapMessage::Response(response) => Err(format!(
+                "ct/load-step-lines failed: {}",
+                response.message.unwrap_or_default()
+            )),
+            other => Err(format!("ct/load-step-lines: expected a response, got {other:?}")),
+        }
     }
 
     fn read_next(&mut self, timeout: Duration) -> Result<DapMessage, String> {

@@ -32,7 +32,7 @@ use crate::trace_reader::TraceReader;
 // use crate::response::{};
 use crate::dap_types;
 // use crate::dap_types::Source;
-use crate::step_lines_loader::StepLinesLoader;
+use crate::step_lines_loader::{StepLineSources, StepLinesLoader};
 
 /// The `Location.sourceGeneration` every materialized recording reports.
 ///
@@ -6657,12 +6657,22 @@ impl Handler {
                 sender,
             );
         }
+        // Each row's text is read now, from the recording's copy of its
+        // step's version where the recording has one, and labelled otherwise
+        // (`StepLineSources::line_for`); the bundle root is only known once
+        // the trace is open, which is after the loader was built.
+        let bundled_sources_root = self.meta_dat_sources_root();
+        let mut sources = StepLineSources {
+            expr_loader: &mut self.expr_loader,
+            bundled_sources_root: bundled_sources_root.as_deref(),
+        };
         let results = self.step_lines_loader.load_lines(
             &arg.location,
             arg.backward_count,
             arg.forward_count,
             Arc::clone(&self.reader),
             &mut self.flow_preloader,
+            &mut sources,
         );
         let update = LoadStepLinesUpdate {
             results,
