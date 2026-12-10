@@ -87,4 +87,6 @@ failed runs.
   draws without a cell) is declared unreadable by that binding; the scenario is then
   `unsupported` there, and the lane says so rather than passing it.
 - Add the scenario to the lanes it runs on, and name it in the inventory row of the test it
-  ports.
+  ports. A lane counts only when a workflow under `.github/workflows` runs it:
+  `ci/test/scenario-lane-coverage.py` fails a scenario that no such lane lists, unless
+  `lanes/no-lane.tsv` says where else it runs, or that it is a known gap.

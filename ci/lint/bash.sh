@@ -360,6 +360,13 @@ lint_step "workflow files stay under GitHub's size limit" \
 lint_step "scenario lane shards cover their lane exactly" \
 	bash ci/test/scenario-lane-shard-test.sh
 
+# A scenario runs only in a lane some workflow runs. The coverage check
+# (ci/test/scenario-lane-coverage.py) counted every lane until the emacs and
+# nvim lanes, which no workflow runs, hid five scenarios that ran nowhere; this
+# suite holds it to the lanes .github/workflows runs, over synthetic trees.
+lint_step "scenario lane coverage counts only lanes a workflow runs" \
+	bash ci/test/scenario-lane-coverage-test.sh
+
 # The scenario runner and backends are built only from the sibling revisions
 # the test lock pins: an off-pin DemoVideoScript killed rr's replays at random.
 lint_step "scenario programs are built only from pinned siblings" \
