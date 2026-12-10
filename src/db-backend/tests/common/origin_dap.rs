@@ -35,7 +35,7 @@ use serde_json::json;
 // `#[path = "common/origin_dap.rs"] mod origin_dap;`. Each test file
 // must ALSO declare `mod test_harness;` so that the `crate::test_harness`
 // path used here resolves inside the test crate.
-use crate::test_harness::{DapStdioTestClient, Language, TestRecording};
+use crate::test_harness::{DapStdioTestClient, Language, TestRecording, UNEXPECTED_PROGRAM_EXIT};
 
 /// Documentation-only constant describing the recommended include shape.
 ///
@@ -192,19 +192,26 @@ pub fn query_recording_at_breakpoint_hit(
 }
 
 /// Record `config.source_path` with the Python recorder when the program
-/// ends in an uncaught exception on purpose (a Failure Path fixture), or
+/// ends in the uncaught `exception` on purpose (a Failure Path fixture), or
 /// return the reason to skip when the failure is plainly environmental —
 /// judged exactly as [`load_fixture_and_query_or_skip`] judges it. Any other
-/// recording failure is a test failure.
-pub fn record_failing_python_fixture_or_skip(config: &OriginQueryConfig) -> Result<TestRecording, String> {
-    TestRecording::create_python_trace_of_failing_program(&config.source_path, &config.version_label).map_err(|e| {
-        let msg = format!("recording failed for {}: {}", config.source_path.display(), e);
-        if is_environment_failure(&msg) {
-            msg
-        } else {
-            panic!("recording a failing fixture failed with a non-environment error: {msg}")
-        }
-    })
+/// recording failure is a test failure, and so is a run that did not end in
+/// `exception` (see [`TestRecording::create_python_trace_of_failing_program`]):
+/// that error quotes the run's output, whose text could match an
+/// environment sentinel, so it is never one.
+pub fn record_failing_python_fixture_or_skip(
+    config: &OriginQueryConfig,
+    exception: &str,
+) -> Result<TestRecording, String> {
+    TestRecording::create_python_trace_of_failing_program(&config.source_path, &config.version_label, exception)
+        .map_err(|e| {
+            let msg = format!("recording failed for {}: {}", config.source_path.display(), e);
+            if !e.starts_with(UNEXPECTED_PROGRAM_EXIT) && is_environment_failure(&msg) {
+                msg
+            } else {
+                panic!("recording a failing fixture failed with a non-environment error: {msg}")
+            }
+        })
 }
 
 /// Same as [`load_fixture_and_query`] but folds clear environment

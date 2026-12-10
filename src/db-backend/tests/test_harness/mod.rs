@@ -2877,15 +2877,76 @@ fn record_python_trace_with_format(source_path: &Path, trace_dir: &Path, trace_f
 
 /// What a recording requires of the recorded program's own exit status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ProgramExit {
+enum ProgramExit<'a> {
     /// The program must exit 0; any other status fails the recording.
     MustSucceed,
-    /// The program ends in an uncaught exception on purpose, as a Failure
-    /// Path fixture does (`src/backend-manager/tests/fixtures/digest/`). The
-    /// recorder still writes the whole run and then exits non-zero, so the
-    /// status says nothing about the recording; the `.ct` container that
-    /// `TestRecording::create_db_trace_with_format` checks for does.
-    MayFail,
+    /// The program ends in this uncaught exception on purpose, as a Failure
+    /// Path fixture does (`src/backend-manager/tests/fixtures/digest/` ends
+    /// in a `ZeroDivisionError`). The recorder still writes the whole run and
+    /// then exits non-zero with the exception's traceback on stderr. Any
+    /// other end — a crashed recorder, a fixture that no longer fails, or
+    /// fails some other way — fails the recording with
+    /// [`UNEXPECTED_PROGRAM_EXIT`] and everything the run printed.
+    FailsWith(&'a str),
+}
+
+/// Starts the error of a recording whose program did not end the way
+/// [`ProgramExit::FailsWith`] requires. The error quotes what the run
+/// printed, which can be any text, so a caller sorting errors into
+/// environment gaps and real failures tests for this first: such an error
+/// is never an environment gap.
+pub const UNEXPECTED_PROGRAM_EXIT: &str = "the recorded program did not end the way the test requires";
+
+/// Whether `stderr` reports `exception` uncaught: Python's traceback ends
+/// with a line `<exception>: <message>` (or the bare name, when the
+/// exception has no message).
+fn reports_uncaught_exception(stderr: &str, exception: &str) -> bool {
+    stderr.lines().any(|line| {
+        line.strip_prefix(exception)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+    })
+}
+
+/// Judge the end of a recorded run against `exit`: `Ok` when the
+/// recording may be used, otherwise the reason, with the run's output.
+fn judge_program_exit(exit: ProgramExit<'_>, output: &std::process::Output, trace_dir: &Path) -> Result<(), String> {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    match exit {
+        ProgramExit::MustSucceed if output.status.success() => Ok(()),
+        ProgramExit::MustSucceed => Err(format!(
+            "Python recording failed:\nstdout: {}\nstderr: {}",
+            stdout, stderr
+        )),
+        ProgramExit::FailsWith(exception) => {
+            let problem = if output.status.success() {
+                format!("it was to fail with {exception}, but it exited successfully")
+            } else if !reports_uncaught_exception(&stderr, exception) {
+                format!(
+                    "it was to fail with {exception}, but the recorder exited with {} and stderr reports no {exception}",
+                    output.status
+                )
+            } else if !contains_ct_container(trace_dir) {
+                // The program failed as it should, so the recorder ran and
+                // still wrote nothing: a recorder failure, not a missing one.
+                format!("it failed with {exception} as it should, but no *.ct container was written")
+            } else {
+                return Ok(());
+            };
+            Err(format!(
+                "{UNEXPECTED_PROGRAM_EXIT}: {problem}\nstdout: {stdout}\nstderr: {stderr}"
+            ))
+        }
+    }
+}
+
+/// Whether `trace_dir` holds a `.ct` container.
+fn contains_ct_container(trace_dir: &Path) -> bool {
+    fs::read_dir(trace_dir).is_ok_and(|entries| {
+        entries
+            .filter_map(|entry| entry.ok())
+            .any(|entry| entry.path().extension().is_some_and(|ext| ext == "ct"))
+    })
 }
 
 /// [`record_python_trace_with_format`], with the program's exit status
@@ -2894,7 +2955,7 @@ fn record_python_program(
     source_path: &Path,
     trace_dir: &Path,
     trace_format: &str,
-    exit: ProgramExit,
+    exit: ProgramExit<'_>,
 ) -> Result<(), String> {
     let recorder = find_python_recorder()
         .ok_or("Python recorder not found. Install the Rust-backed `codetracer_python_recorder` Python module (sibling repo `codetracer-python-recorder`) or set CODETRACER_PYTHON_RECORDER_PATH")?;
@@ -2955,13 +3016,7 @@ fn record_python_program(
         .output()
         .map_err(|e| format!("failed to run Python recorder: {}", e))?;
 
-    if exit == ProgramExit::MustSucceed && !output.status.success() {
-        return Err(format!(
-            "Python recording failed:\nstdout: {}\nstderr: {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
+    judge_program_exit(exit, &output, trace_dir)?;
 
     // Copy source file into trace_dir so the DAP server can find it.
     // The recorder stores relative paths in trace_paths.json, and the server
@@ -5342,20 +5397,26 @@ impl TestRecording {
         )
     }
 
-    /// Record a Python program that ENDS IN AN UNCAUGHT EXCEPTION ON PURPOSE:
-    /// a Failure Path fixture such as
-    /// `src/backend-manager/tests/fixtures/digest/python/main.py`, whose
-    /// failure is the very thing a test asks about. The recorder exits
-    /// non-zero after writing the whole run, so the exit status is not held
-    /// against the recording; the `.ct` container is checked exactly as
-    /// [`Self::create_db_trace_with_format`] checks it.
-    pub fn create_python_trace_of_failing_program(source_path: &Path, version_label: &str) -> Result<Self, String> {
+    /// Record a Python program that ENDS IN THE UNCAUGHT EXCEPTION
+    /// `exception` ON PURPOSE: a Failure Path fixture such as
+    /// `src/backend-manager/tests/fixtures/digest/python/main.py` (which
+    /// ends in a `ZeroDivisionError`), whose failure is the very thing a test
+    /// asks about. The recorder exits non-zero after writing the whole run,
+    /// so that exit is not held against the recording. Any other end of the
+    /// run fails it with [`UNEXPECTED_PROGRAM_EXIT`] and the run's output:
+    /// a successful exit, a non-zero exit whose stderr does not report
+    /// `exception` (a crashed recorder), or no `.ct` container.
+    pub fn create_python_trace_of_failing_program(
+        source_path: &Path,
+        version_label: &str,
+        exception: &str,
+    ) -> Result<Self, String> {
         Self::create_db_trace_judging_exit(
             source_path,
             Language::Python,
             version_label,
             "ctfs",
-            ProgramExit::MayFail,
+            ProgramExit::FailsWith(exception),
         )
     }
 
@@ -5366,7 +5427,7 @@ impl TestRecording {
         language: Language,
         version_label: &str,
         trace_format: &str,
-        exit: ProgramExit,
+        exit: ProgramExit<'_>,
     ) -> Result<Self, String> {
         // Hash the absolute source path so concurrent tests within
         // the same process (same pid) get distinct trace bundles.

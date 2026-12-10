@@ -37,7 +37,7 @@ use origin_dap::{
     source_line,
 };
 use origin_dap_gate::{required_mode, unavailable};
-use test_harness::Language;
+use test_harness::{Language, TestRecording, UNEXPECTED_PROGRAM_EXIT};
 
 /// Skip reason emitted when the Python recorder / interpreter is
 /// unavailable. Mirrored from `python_flow_dap_test.rs`.
@@ -368,7 +368,7 @@ fn test_origin_python_loop_variable_reaches_iterated_collection() {
         max_hops: None,
         breakpoint_source_path: None,
     };
-    let recording = match record_failing_python_fixture_or_skip(&config) {
+    let recording = match record_failing_python_fixture_or_skip(&config, "ZeroDivisionError") {
         Ok(recording) => recording,
         Err(reason) => {
             let _: Option<()> = unavailable(required_mode(), "python/digest", &reason);
@@ -394,6 +394,43 @@ fn test_origin_python_loop_variable_reaches_iterated_collection() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// A fixture that is meant to fail is recorded only when it fails the way it
+/// is meant to. A run that ends any other way — here a non-zero exit with no
+/// `ZeroDivisionError`, as a crashed recorder would end, and a run that
+/// does not fail at all — fails the recording, and the error carries what
+/// the run printed, so it can be neither passed off as an environment skip
+/// nor replayed as if it were the fixture's failure.
+#[test]
+fn test_failing_fixture_is_recorded_only_when_it_fails_as_meant() {
+    let Some(version) = require_python_recorder() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    for (program, end) in [
+        (
+            "import sys\nprint('the run reached its end', file=sys.stderr)\nsys.exit(3)\n",
+            "exited with",
+        ),
+        (
+            "import sys\nprint('the run reached its end', file=sys.stderr)\n",
+            "exited successfully",
+        ),
+    ] {
+        let source = dir.path().join("main.py");
+        std::fs::write(&source, program).expect("the program is written");
+        let error = TestRecording::create_python_trace_of_failing_program(&source, &version, "ZeroDivisionError")
+            .err()
+            .unwrap_or_else(|| panic!("a run that {end} without a ZeroDivisionError must not be recorded"));
+        assert!(
+            error.starts_with(UNEXPECTED_PROGRAM_EXIT)
+                && error.contains(end)
+                && error.contains("ZeroDivisionError")
+                && error.contains("the run reached its end"),
+            "the error must say how the run ended, and quote its output:\n{error}"
+        );
+    }
 }
 
 /// Whether the chain goes `values` in `mean` ← (parameter pass) `values` in
