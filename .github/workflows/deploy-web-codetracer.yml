@@ -727,7 +727,7 @@ jobs:
 
             ci_tools=(bash git curl jq node python3
               awk cut find grep sed sha256sum sort tr wc xargs
-              cargo direnv nim nimble repro wasm-pack wrangler)
+              cargo direnv just nim nimble repro wasm-pack wrangler)
             CT_REQUIRE_TOOLS_CONTEXT="A tool missing inside .#ci is a shell DECLARATION to fix: add the package to nix/shells/ci-base.nix." \
               bash ci/lib/require-tools.sh "${ci_tools[@]}"
 
@@ -1404,6 +1404,45 @@ jobs:
             "$(pwd)/.web-deploy-guard" "$(pwd)/site"
           '
           rm -f .web-deploy-guard
+
+      - name: Prove the front door's logic before publishing it
+        # THE THIRD WEB SHELL GATE, AND UNTIL THIS STEP IT NEVER RAN HERE. The
+        # web IDE's bundle-level behaviour is held by three gates under
+        # `ci/test/`, all meant to run before every deploy:
+        # `web-bundle-assets.sh` ("Assemble the Noir Studio bundle"),
+        # `web-renderer-mounts.sh` ("Prove the bundle MOUNTS before publishing
+        # it") and `web-front-door-local.sh`. The last ran only in
+        # `codetracer.yml`'s `dev-shell-hygiene` job, a separate workflow this
+        # one neither `needs:` nor waits for, so a direct push to `cloud`, or a
+        # merge while that check was red or still running, published the front
+        # door's Functions without their only gate having passed.
+        #
+        # WHAT IT PROVES. The assembly step rendered the front door into
+        # `$RUNNER_TEMP/functions/_middleware.js` with
+        # `ci/test/web_deployment_render.nim`, and the step below uploads it.
+        # This renders a front door with the same renderer, serves it with the
+        # `.#ci` shell's pinned wrangler on 127.0.0.1 against stub origins, and
+        # asserts the fork, the dynamic allow-list, the API origin's paths and
+        # the headers. No network and no deploy, and it works in a scratch
+        # directory: `$RUNNER_TEMP/functions` and `site/` are not touched.
+        # Whether an authenticated render can enter the shared cache takes a
+        # real edge; that is "An authenticated render never enters the shared
+        # cache", after the deploy.
+        #
+        # A STEP OF THIS JOB, NOT A JOB THAT `deploy` NEEDS. This job's
+        # `if: always() && needs.freshness.outputs.fresh != 'false'` runs it
+        # whatever its `needs:` concluded, so a failed gate JOB would not stop
+        # the publish. A failed step does: the step below has no `if:`, so it
+        # runs only when no step before it has failed.
+        # `ci/test/web-deploy-gates-test.py` (lint-bash) holds all three gates
+        # to that shape.
+        #
+        # The same command `codetracer.yml` runs, with `just` from `.#ci`
+        # (asserted in "Realise the .#ci shell" above). It took 51s and 84s
+        # there in runs 42678301004 and 48427274663.
+        run: |
+          set -euo pipefail
+          nix develop .#ci --command just test-web-front-door-local
 
       - name: Deploy to Cloudflare Pages
         id: deploy

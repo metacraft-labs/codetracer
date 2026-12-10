@@ -355,6 +355,16 @@ lint_step "contract suite: the sibling Cargo.lock guard runs on agents" \
 lint_step "workflow files stay under GitHub's size limit" \
 	bash ci/test/workflow-file-size-test.sh
 
+# The ide.codetracer.com deploy runs its three web shell gates (bundle assets,
+# renderer mounts, the front door) in the job that publishes, before `wrangler
+# pages deploy`, where nothing can skip them or absorb their failure. The front
+# door's gate ran only in codetracer.yml, which the deploy neither needs nor
+# waits for, so a push to `cloud` published the front door whether or not that
+# gate passed. Static, python3 + PyYAML over the workflow and the justfile, with
+# a negative control for each way of losing a gate.
+lint_step "contract suite: the ide.codetracer.com deploy runs every web shell gate before it publishes" \
+	python3 ci/test/web-deploy-gates-test.py
+
 # A CI job runs a scenario lane in shards (SCENARIO_LANE_SHARD); the shards
 # must cover the lane exactly, or a scenario silently stops running.
 lint_step "scenario lane shards cover their lane exactly" \
