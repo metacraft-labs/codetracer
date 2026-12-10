@@ -20,7 +20,7 @@
 ## sources.
 
 import ../utilities/ct_output
-import std/[json, os, strutils]
+import std/[algorithm, json, os, strutils]
 
 import recording_paths
 
@@ -33,13 +33,16 @@ proc payloadPathOf*(traceFolder, sourcePath: string): string =
 
 proc nimSourceMapSources*(nimcacheDir: string): seq[string] =
   ## Every absolute source path the `.c.map` files in `nimcacheDir` name, in
-  ## the order the maps are listed and then their `sources`, each once.
+  ## the maps' file-name order and then their `sources`, each once. The maps
+  ## are sorted because `walkDir` lists a directory in whatever order the file
+  ## system keeps it, and the order here is the order of `trace_paths.json`.
   if not dirExists(nimcacheDir):
     return
   var maps: seq[string]
   for kind, path in walkDir(nimcacheDir):
     if kind in {pcFile, pcLinkToFile} and path.endsWith(".c.map"):
       maps.add path
+  maps.sort()
   for map in maps:
     let doc =
       try: parseJson(readFile(map))
