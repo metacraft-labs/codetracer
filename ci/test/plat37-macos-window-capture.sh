@@ -173,6 +173,11 @@ SETTLE_S="${CODETRACER_PLAT37_SETTLE_S:-1}"
 # and ffmpeg's avfoundation input was measured hanging 138 s under denial.
 CAPTURE_TIMEOUT_S="${CODETRACER_PLAT37_CAPTURE_TIMEOUT_S:-240}"
 GRADE_TIMEOUT_S="${CODETRACER_PLAT37_GRADE_TIMEOUT_S:-300}"
+# How long the app may take to exit after its armed quit. One still running
+# then is a HUNG APP: the teardown stops waiting, ends it and fails the lane
+# (`wait_capture_app`). Whole seconds, settable so that a test of that path
+# need not wait half a minute.
+QUIT_GRACE_S="${CODETRACER_PLAT37_QUIT_GRACE_S:-30}"
 
 fail() {
 	echo "FAIL: $*" >&2
@@ -187,6 +192,14 @@ esac
 [ "${#WINDOW_MS}" -le 10 ] && [ "${WINDOW_MS}" -gt 0 ] &&
 	[ "${WINDOW_MS}" -le 4294967295 ] ||
 	fail "CODETRACER_PLAT37_WINDOW_MS must be in 1..4294967295 (at most 10 digits)"
+# A grace of zero would call every app hung at its own armed quit. Nine digits
+# keep the teardown's arithmetic on it far from overflow.
+case "${QUIT_GRACE_S}" in
+"" | *[!0-9]*) fail "CODETRACER_PLAT37_QUIT_GRACE_S must be a positive integer (seconds)" ;;
+esac
+if [ "${#QUIT_GRACE_S}" -gt 9 ] || [ "$((10#${QUIT_GRACE_S}))" -eq 0 ]; then
+	fail "CODETRACER_PLAT37_QUIT_GRACE_S must be in 1..999999999 seconds (at most 9 digits)"
+fi
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -411,6 +424,43 @@ timeout "${CAPTURE_TIMEOUT_S}" "${CAPTURE}" host \
 # Only this lane's outstanding child belongs to its cleanup. Never sweep by
 # executable name: another capture or an operator may be running the same app.
 gpid=""
+# The second, in bash's `SECONDS`, at which `gpid` was launched; set beside it.
+# The teardown's bound counts from the launch, not from when the teardown
+# starts, because a capture can outlast the app's armed quit.
+gpid_launched=0
+
+# capture_app_gone_by <second> — poll this lane's app until it has gone, or
+# until `SECONDS` reaches <second>. Succeeds once it has gone. `kill -0` sends
+# no signal: it asks whether the PID exists. Bash reaps its exited child by
+# itself and keeps the status for `wait`, so the PID is gone a poll after the
+# exit.
+capture_app_gone_by() {
+	while kill -0 "${gpid}" 2>/dev/null; do
+		[ "${SECONDS}" -lt "$1" ] || return 1
+		sleep 0.2
+	done
+}
+
+# end_hung_capture_app — the app outlived its bound. Name it and quote it, then
+# end it: SIGTERM to its PID and to no other process, SIGKILL if it is still
+# there five seconds later, and `wait` to reap it. Ending an app skips its exit
+# cleanup, which is why nothing but a hung app is ever signalled.
+end_hung_capture_app() {
+	local app_rc=0
+	echo "hung app: ${view} (PID ${gpid}) is still running $((SECONDS - gpid_launched)) s after its launch, past --quit-after-ms=${WINDOW_MS} and the ${QUIT_GRACE_S} s grace after it" >&2
+	quote_app_log "${log}"
+	echo "  sending SIGTERM to PID ${gpid}, and to no other process" >&2
+	kill -TERM "${gpid}" 2>/dev/null
+	# `SECONDS` can tick over just after the SIGTERM, so it must advance six
+	# for five whole seconds to have passed.
+	if ! capture_app_gone_by "$((SECONDS + 6))"; then
+		echo "  PID ${gpid} outlived SIGTERM by five seconds; sending SIGKILL" >&2
+		kill -KILL "${gpid}" 2>/dev/null
+	fi
+	wait "${gpid}" 2>/dev/null || app_rc=$?
+	echo "  PID ${gpid} has ended (status ${app_rc})" >&2
+	gpid=""
+}
 
 wait_capture_app() {
 	local app_rc=0
@@ -418,10 +468,24 @@ wait_capture_app() {
 	# --quit-after-ms requests the shim's normal stop_event_loop route. Waiting
 	# lets gpui_launch return and the process run its registered exit cleanup.
 	# Sending SIGTERM here bypasses that cleanup, even after a good capture.
+	#
+	# The wait is bounded all the same: --quit-after-ms plus the grace, counted
+	# from the launch. An app whose event loop is wedged never reaches its armed
+	# quit, and an unbounded wait would hold the lane, the shim it staged and an
+	# EXIT cleanup that ignores INT and TERM for ever. `SECONDS` counts whole
+	# seconds, so the bound is rounded up and one more second added: it can end
+	# a second or two late, and never early.
+	if ! capture_app_gone_by "$((gpid_launched + (10#${WINDOW_MS} + 999) / 1000 + 10#${QUIT_GRACE_S} + 1))"; then
+		end_hung_capture_app
+		# Whatever status the app ended with: a run that needed this is red.
+		# 124 is what timeout(1) reports for a command it had to stop.
+		return 124
+	fi
 	wait "${gpid}" || app_rc=$?
 	gpid=""
 	if [ "${app_rc}" -ne 0 ]; then
 		echo "GPUI app exited unsuccessfully (status ${app_rc})" >&2
+		quote_app_log "${log}"
 	fi
 	return "${app_rc}"
 }
@@ -446,6 +510,8 @@ restore_shim() {
 	local lane_rc="${1:-$?}" app_rc=0
 	# A failed capture still owns a live app. Let its armed quit finish before
 	# replacing the library it loaded; preserve the lane's original exit code.
+	# The wait has the scenario teardown's bound, so a hung app is ended and
+	# reaped before the shim is touched.
 	wait_capture_app || app_rc=$?
 	gpui_shim_restore || {
 		[ "${lane_rc}" -ne 0 ] || lane_rc=1
@@ -456,8 +522,8 @@ restore_shim() {
 	return "${lane_rc}"
 }
 # Further signals are ignored for the reason `gpui_shim_exit_trap` gives, and here
-# the window is seconds wide: the restore waits for the app's armed quit, and a
-# signal trap's `exit` inside this handler would abandon it.
+# the window is as wide as `wait_capture_app`'s bound: the restore waits for the
+# app's armed quit, and a signal trap's `exit` inside this handler would abandon it.
 capture_exit_trap() {
 	local rc=$?
 	trap '' INT TERM
@@ -644,6 +710,7 @@ while IFS=$'\t' read -r id view width height vpname ops; do
 	argv+=("${TRACE}")
 	GPUI_FONT_REPORT_PATH="${face}" "${argv[@]}" >"${log}" 2>&1 &
 	gpid=$!
+	gpid_launched=${SECONDS}
 	python3 -c "import time; time.sleep(${SETTLE_S})"
 
 	cap_rc=0
@@ -653,10 +720,8 @@ while IFS=$'\t' read -r id view width height vpname ops; do
 		--requested-width="${width}" --requested-height="${height}" \
 		--timeout-ms=30000 --wait-ms="${WAIT_MS}" || cap_rc=$?
 
-	if ! wait_capture_app; then
-		quote_app_log "${log}"
-		fail "${view}: the captured app did not shut down cleanly"
-	fi
+	# An app that failed or hung has been quoted by now, and a hung one ended.
+	wait_capture_app || fail "${view}: the captured app did not shut down cleanly"
 
 	# THE RECORD IS THE VERDICT, not the exit code and not the file's size.
 	# The driver writes one on every path it reaches, INCLUDING a refusal, so
