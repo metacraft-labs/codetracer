@@ -1934,6 +1934,14 @@ The shape of the fix, and where to look:
   could not express.
 * `ci/lib/run-nim-test-lane.sh` — THE single loop that compiles, runs and
   classifies. Six recipes used to carry hand-copied versions of it.
+* `test_lane_files <id>` can FAIL, and then prints no list: an unknown lane,
+  or, for `vm-unit` / `vm-unit-js` / `vm-unit-wasm`, a suite the JS-only
+  classifier (`_tlf_js_only_suites`) could not classify — it says
+  `cannot classify <file>` rather than calling the suite native. Read a
+  lane's list into a variable and check the status
+  (`list="$(test_lane_files x)" || …`). A pipe or a `< <(…)` drops the
+  failure and runs whatever had been printed, so a crashed shell changes
+  which files a lane runs.
 * `ci/test/test-lane-coverage.sh` — the guard. "Test-shaped" has TWO arms and
   the second one matters: NAME (`test_*.nim` / `*_test.nim` / `*_tests.nim` /
   `tests_*.nim`, case-insensitive, `.nims` too) **or** CONTENT (imports

@@ -153,6 +153,17 @@ lane_run_files() {
 		k=$((k + 1))
 	done <<<"${all}"
 }
+# _ct_no_file_list — stop, because the lane's file list could not be built: an
+# unknown lane, a shard out of range, or a suite `test_lane_files` could not
+# classify (`_tlf_js_only_suites`), whose reason is printed above. A list is
+# always read into a variable and its status checked before anything uses it;
+# read from a pipe or a process substitution, the part printed before the
+# failure ran and was scored as the lane. Exit 2 is this script's "could not
+# run" status.
+_ct_no_file_list() {
+	echo "ERROR: lane '${lane}': its file list could not be built (see above); none of its files was compiled or run." >&2
+	exit 2
+}
 if [ -n "${only_file}" ]; then
 	if [ -n "${NIM_TEST_LANE_SHARD:-}" ]; then
 		echo "run-nim-test-lane.sh: --file and NIM_TEST_LANE_SHARD cannot be combined" >&2
@@ -171,8 +182,9 @@ if [ "${list_shard}" -eq 1 ]; then
 	exit $?
 fi
 if [ -n "${NIM_TEST_LANE_SHARD:-}" ]; then
-	lane_run_files >/dev/null || exit 2
-	echo "${lane}: shard ${NIM_TEST_LANE_SHARD} ($(lane_run_files | wc -l) of $(test_lane_files "${lane}" | grep -c .) file(s))"
+	_ct_shard_list="$(lane_run_files)" || _ct_no_file_list
+	_ct_shard_of="$(test_lane_files "${lane}")" || _ct_no_file_list
+	echo "${lane}: shard ${NIM_TEST_LANE_SHARD} ($(grep -c . <<<"${_ct_shard_list}") of $(grep -c . <<<"${_ct_shard_of}") file(s))"
 fi
 
 # A RECIPE-OWNED LANE IS REFUSED HERE, BEFORE ANYTHING ELSE HAPPENS — before
@@ -210,9 +222,12 @@ fi
 # shellcheck source=ci/lib/spec-checkout.sh
 # shellcheck disable=SC1091 # resolved at runtime from $repo_root
 source "${repo_root}/ci/lib/spec-checkout.sh"
-_ct_spec_readers="$(test_lane_files "${lane}" | while read -r _ct_f; do
+# The first thing to read the lane's whole list, so the first to stop on one
+# that could not be built (`_ct_no_file_list`).
+_ct_lane_list="$(test_lane_files "${lane}")" || _ct_no_file_list
+_ct_spec_readers="$(while read -r _ct_f; do
 	[ -n "${_ct_f}" ] && grep -l 'spec_documents' "${_ct_f}" 2>/dev/null
-done)"
+done <<<"${_ct_lane_list}")"
 if _ct_specs_found="$(ct_resolve_specs_dir "${repo_root}" 2>"${TMPDIR:-/tmp}/ct-specs-tried.$$")"; then
 	export CT_SPECS_DIR="${_ct_specs_found}"
 	if [ -n "${_ct_spec_readers}" ]; then
@@ -1035,10 +1050,13 @@ lane_flush() {
 	done
 }
 
+# The list again (or the shard's), and checked again: it is built afresh, and
+# a classification that fails only this time must stop the lane as well.
+_ct_run_list="$(lane_run_files)" || _ct_no_file_list
 _ct_files=()
 while read -r f; do
 	[ -n "${f}" ] && _ct_files+=("${f}")
-done < <(lane_run_files)
+done <<<"${_ct_run_list}"
 _ct_count="${#_ct_files[@]}"
 printf 'file\toutcome\tcompile_s\trun_s\n' >"${_ct_timings}"
 _ct_pids=""

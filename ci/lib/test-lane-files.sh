@@ -178,19 +178,57 @@ _tlf_top_level_imports() {
 # the suites that import a JS-only stdlib module at top level; `reject` keeps
 # the rest. One predicate for both directions, so the native lane's
 # subtraction and the JS lane's addition are the same set by construction.
+#
+# A SUITE IT CANNOT CLASSIFY IS AN ERROR, NEVER A NATIVE SUITE. This was one
+# `if grep -qE ... <<<"$(_tlf_top_level_imports "${f}")"`, whose `else` took
+# every failure as "imports nothing JS-only": an import scan that could not
+# read the file (its status is lost inside the here-string), a `grep` that
+# exited 2, and a shell that crashed mid-step all put the suite in `vm-unit`,
+# and the lane ran on. So the scan's status is read on its own, and the
+# verdict is `grep -c`'s COUNT with a status that agrees with it: `0` with at
+# least one match (JS-only), `1` with a count of `0` (native). A bare status 1
+# is not enough, because the shell also returns 1 for a redirection it could
+# not set up, and then grep never read the imports at all. Anything else
+# prints `cannot classify <file>` on stderr and returns 2 at once; the lanes
+# built over it then print no list (see `_tlf_vm_unit_split`), and
+# `ci/lib/run-nim-test-lane.sh` stops. `ci/test/vm-unit-js-only-suites-test.sh`
+# breaks each step in turn.
 _tlf_js_only_suites() {
-	local mode="$1" f
+	local mode="$1" f imports count scan_rc grep_rc
 	while read -r f; do
 		[ -n "${f}" ] || continue
 		[ -f "${f}" ] || continue
-		if grep -qE -- "${_TLF_JS_ONLY_IMPORT_RE}" <<<"$(_tlf_top_level_imports "${f}")"; then
-			[ "${mode}" = keep ] && printf '%s\n' "${f}"
-		else
-			[ "${mode}" = reject ] && printf '%s\n' "${f}"
+		scan_rc=0
+		imports="$(_tlf_top_level_imports "${f}")" || scan_rc=$?
+		if [ "${scan_rc}" -ne 0 ]; then
+			echo "cannot classify ${f}: scanning its imports exited ${scan_rc}" >&2
+			return 2
 		fi
+		grep_rc=0
+		count="$(grep -cE -- "${_TLF_JS_ONLY_IMPORT_RE}" <<<"${imports}")" || grep_rc=$?
+		case "${grep_rc}:${count}" in
+		0:[1-9]*) [ "${mode}" = keep ] && printf '%s\n' "${f}" ;;
+		1:0) [ "${mode}" = reject ] && printf '%s\n' "${f}" ;;
+		*)
+			echo "cannot classify ${f}: grep over its imports exited ${grep_rc} with count '${count}'" >&2
+			return 2
+			;;
+		esac
 	done
 	return 0
 }
+
+# _tlf_vm_unit_split MODE — `_tlf_vm_unit_candidates` through
+# `_tlf_js_only_suites MODE`, under `pipefail` (in its own subshell, so the
+# caller's options are untouched): it fails when the classifier cannot
+# classify a suite, and when the enumeration feeding it dies part-way. What it
+# printed before failing is part of a list — a lane missing a suite, or
+# holding one it cannot compile — so a caller reads it into a variable and
+# prints nothing unless it succeeded. Piped on, the failure was dropped.
+_tlf_vm_unit_split() (
+	set -o pipefail
+	_tlf_vm_unit_candidates | _tlf_js_only_suites "$1"
+)
 
 # _TLF_VM_UNIT_JS_NOT_SHIPPED — the `vm-unit` suites whose subject is compiled
 # into NO bundle that ships under `nim js`, so `vm-unit-js` does not run them.
@@ -1935,8 +1973,14 @@ test_lane_files() {
 		# `ci/test/vm-unit-js-only-suites-test.sh` asserts that no suite in this
 		# lane imports a JS-only module, and proves the discovery on synthetic
 		# suites nobody listed.
-		_tlf_vm_unit_candidates | _tlf_js_only_suites reject |
-			_tlf_reject '/test_plugin_tls\.nim$' '/test_plugin_host_wasm\.nim$'
+		#
+		# The split is read into a variable rather than piped on: a pipeline's
+		# status is its last command's, so a suite the classifier could not
+		# classify left the rest of the list to run as the lane. Now the lane
+		# fails and prints nothing (`_tlf_vm_unit_split`).
+		local native
+		native="$(_tlf_vm_unit_split reject)" || return
+		_tlf_reject '/test_plugin_tls\.nim$' '/test_plugin_host_wasm\.nim$' <<<"${native}"
 		# `test_plugin_tls` opens real TLS connections, which need a build with
 		# an SSL backend and OpenSSL at run time: it is `plugin-tls`'s.
 		;;
@@ -1982,33 +2026,38 @@ test_lane_files() {
 		# on the backend the web debugger runs on.
 		#
 		# The set is `vm-unit` minus what cannot compile under `nim js`, and
-		# each rejection says what breaks:
-		test_lane_files vm-unit |
-			_tlf_reject \
-				'/test_editor_async_closure\.nim$' \
-				'/test_editor_test_controls_m4\.nim$' \
-				'/test_test_explorer_vm\.nim$' \
-				'/test_sdk_facade_boundary\.nim$' \
-				'/test_project_action_runner\.nim$' \
-				'/test_platform_desktop_native\.nim$' \
-				'/test_pane_mount_markers_are_released\.nim$' \
-				'/test_source_vm_window\.nim$' \
-				'/test_source_provider_revisions\.nim$' \
-				'/test_plugin_io_sdk\.nim$' \
-				'/test_plugin_source_admission\.nim$' \
-				'/test_plugin_surfaces\.nim$' \
-				'/test_plugin_grant_lifecycle\.nim$' \
-				'/test_plugin_process_host\.nim$' \
-				'/test_plugin_host_wasm\.nim$' \
-				'/test_ct_lens_plugins\.nim$' \
-				'/test_every_mountable_pane_has_a_factory_arm\.nim$' \
-				'/test_every_status_surface_has_an_entry_point\.nim$' \
-				'/test_view_census\.nim$' \
-				'/test_vcs_working_tree\.nim$' \
-				'/test_vcs_content_id\.nim$' \
-				'/test_agent_ui_mcp_config_native\.nim$' \
-				'/test_native_file_tree_operations\.nim$' \
-				'/test_agent_harbor_task_link_native\.nim$' |
+		# each rejection says what breaks. Both halves of the lane (this one and
+		# the JS-only suites, explained where they are printed below) are built
+		# before either is printed, so a suite the classifier cannot classify
+		# fails the lane with no list rather than half of one.
+		local native js_only
+		native="$(test_lane_files vm-unit)" || return
+		js_only="$(_tlf_vm_unit_split keep)" || return
+		_tlf_reject \
+			'/test_editor_async_closure\.nim$' \
+			'/test_editor_test_controls_m4\.nim$' \
+			'/test_test_explorer_vm\.nim$' \
+			'/test_sdk_facade_boundary\.nim$' \
+			'/test_project_action_runner\.nim$' \
+			'/test_platform_desktop_native\.nim$' \
+			'/test_pane_mount_markers_are_released\.nim$' \
+			'/test_source_vm_window\.nim$' \
+			'/test_source_provider_revisions\.nim$' \
+			'/test_plugin_io_sdk\.nim$' \
+			'/test_plugin_source_admission\.nim$' \
+			'/test_plugin_surfaces\.nim$' \
+			'/test_plugin_grant_lifecycle\.nim$' \
+			'/test_plugin_process_host\.nim$' \
+			'/test_plugin_host_wasm\.nim$' \
+			'/test_ct_lens_plugins\.nim$' \
+			'/test_every_mountable_pane_has_a_factory_arm\.nim$' \
+			'/test_every_status_surface_has_an_entry_point\.nim$' \
+			'/test_view_census\.nim$' \
+			'/test_vcs_working_tree\.nim$' \
+			'/test_vcs_content_id\.nim$' \
+			'/test_agent_ui_mcp_config_native\.nim$' \
+			'/test_native_file_tree_operations\.nim$' \
+			'/test_agent_harbor_task_link_native\.nim$' <<<"${native}" |
 			_tlf_reject "${_TLF_VM_UNIT_JS_NOT_SHIPPED[@]}"
 		# The second rejection is a different kind of reason from the first:
 		# those suites compile here, but their subject ships in no `nim js`
@@ -2233,7 +2282,7 @@ test_lane_files() {
 		# The two halves are disjoint by construction (`vm-unit` holds no
 		# JS-only suite), so nothing is listed twice. Each half is sorted; the
 		# concatenation is not, as it was not before.
-		_tlf_vm_unit_candidates | _tlf_js_only_suites keep
+		[ -z "${js_only}" ] || printf '%s\n' "${js_only}"
 		;;
 
 	vm-unit-wasm)
@@ -2277,22 +2326,27 @@ test_lane_files() {
 		#
 		# WHAT REMAINS is exactly one platform fact with two spellings:
 		# a wasm32 module cannot create a process.
-		test_lane_files vm-unit |
-			_tlf_reject \
-				'/test_editor_async_closure\.nim$' \
-				'/test_sdk_facade_boundary\.nim$' \
-				'/test_plugin_io_sdk\.nim$' \
-				'/test_plugin_grant_lifecycle\.nim$' \
-				'/test_plugin_source_admission\.nim$' \
-				'/test_vcs_working_tree\.nim$' \
-				'/test_vcs_content_id\.nim$' \
-				'/test_platform_desktop_native\.nim$' \
-				'/test_project_action_runner\.nim$' \
-				'/test_native_file_tree_operations\.nim$' \
-				'/test_agent_ui_mcp_config_native\.nim$' \
-				'/test_plugin_process_host\.nim$' \
-				'/test_ct_lens_plugins\.nim$' \
-				'/test_agent_harbor_task_link_native\.nim$'
+		#
+		# `vm-unit`'s list is read into a variable, not piped: piped, its
+		# failure (a suite it could not classify) was dropped and this lane
+		# listed what was left.
+		local native
+		native="$(test_lane_files vm-unit)" || return
+		_tlf_reject \
+			'/test_editor_async_closure\.nim$' \
+			'/test_sdk_facade_boundary\.nim$' \
+			'/test_plugin_io_sdk\.nim$' \
+			'/test_plugin_grant_lifecycle\.nim$' \
+			'/test_plugin_source_admission\.nim$' \
+			'/test_vcs_working_tree\.nim$' \
+			'/test_vcs_content_id\.nim$' \
+			'/test_platform_desktop_native\.nim$' \
+			'/test_project_action_runner\.nim$' \
+			'/test_native_file_tree_operations\.nim$' \
+			'/test_agent_ui_mcp_config_native\.nim$' \
+			'/test_plugin_process_host\.nim$' \
+			'/test_ct_lens_plugins\.nim$' \
+			'/test_agent_harbor_task_link_native\.nim$' <<<"${native}"
 		# FOURTEEN entries since the native host's UI-control MCP descriptor:
 		# `test_agent_ui_mcp_config_native` drives `host/native_agent_host`, whose
 		# live worker runs on a `Thread`, which this lane's `--threads:off` build
