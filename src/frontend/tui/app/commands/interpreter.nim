@@ -766,8 +766,8 @@ proc dispatchAction*(d: Dispatcher; ctx: CommandContext; action: KeyAction;
   of kaFocusNextPane, kaFocusPrevPane, kaFocusLeft, kaFocusDown, kaFocusUp,
      kaFocusRight, kaSelectCallStack, kaSelectSource, kaSelectVariables,
      kaSelectEventLog, kaMaximizePane, kaScrollLineDown, kaScrollLineUp,
-     kaHalfPageUp, kaHalfPageDown, kaCenterOnPointer, kaExpandNode,
-     kaCollapseNode, kaToggleHexDec:
+     kaHalfPageUp, kaHalfPageDown, kaScrollPageUp, kaScrollPageDown,
+     kaCenterOnPointer, kaExpandNode, kaCollapseNode, kaToggleHexDec:
     paneLocal(action)
 
   # ---- The MODE and the PROMPT, which are CTUI-9's and this module's views' -

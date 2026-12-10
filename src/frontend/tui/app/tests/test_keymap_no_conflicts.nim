@@ -58,13 +58,17 @@ import codetracer_embed
 
 import ../input/keymap
 import ../input/modal_state
+import ../input/operation_dispatch
 import ./navigation_table
 
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 373
+const ExpectedAssertions = 384
+  ## The page scrolls (`kaScrollPageDown` / `kaScrollPageUp`): +11 — the
+  ## `modalEventFor` sweep's one check per action (two), and the block naming
+  ## the base keymap rows' actions (one for the set, four for each action).
   ## PLAT-70 Part E: +6 — `g o` and `Menu` in NORMAL and INSPECT (their four
   ## reachability checks), and `CSI 29 ~` / `CSI 57363 u` decoded to `Menu`.
   ## PLAT-70 Part B: +3 — `Shift+K` (`list.show-detail`) in NORMAL and
@@ -392,6 +396,31 @@ suite "CTUI-9: the keymap is §4.2, and it has no conflicts":
       checkpoint("§3.3.1 action " & $a & " bound as " & spellings.join(", "))
       ck spellings.len == 2
       ck specAction(a) == ""
+
+    # AND THE BASE KEYMAP ROWS' TWO — the page scrolls — named the same way.
+    # No table this suite parses binds them: they exist because a shared base
+    # binds their operation (the CUA base's `Alt+PageUp` / `Alt+PageDown`) and
+    # the terminal's operation table must perform it, or the key answers "not
+    # available in the terminal".
+    var fromBaseRows: seq[string] = @[]
+    for a in KeyAction:
+      if a != kaNone and specSectionOf(a) == ssBaseKeymapRows:
+        fromBaseRows.add $a
+    fromBaseRows.sort()
+    checkpoint("base-keymap-row actions: " & fromBaseRows.join(", "))
+    ck fromBaseRows == @["scroll-page-down", "scroll-page-up"]
+    for a in [kaScrollPageDown, kaScrollPageUp]:
+      let operation = operationOfAction(a)
+      var cuaChords: seq[string] = @[]
+      for row in CuaRows:
+        if row.operation == operation:
+          cuaChords.add row.chords
+      checkpoint("base-keymap-row action " & $a & " is " & operation &
+                 ", bound by the CUA base as " & cuaChords.join(", "))
+      ck km.bindingsOf(a).len == 0
+      ck specAction(a) == ""
+      ck actionOfOperation(operation) == a
+      ck cuaChords.len > 0
 
   test "each §4.2 row's keys are exactly the keys the keymap binds":
     var comparisons = 0

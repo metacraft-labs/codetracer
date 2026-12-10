@@ -117,6 +117,12 @@ proc halfPage*(bodyHeight: int): int =
   ## half-page that rounded to zero would look exactly like an unbound key.
   max(1, bodyHeight div 2)
 
+proc fullPage*(bodyHeight: int): int =
+  ## `Alt+PageUp` / `Alt+PageDown` (`editor.scroll-page-up` / `-down`): the
+  ## whole window, as the desktop's `scrollPageUp` / `scrollPageDown` scroll
+  ## it. At least one row, for the reason `halfPage` gives.
+  max(1, bodyHeight)
+
 proc scrollDelta*(action: KeyAction; bodyHeight: int): (bool, int) =
   ## How many rows an action scrolls, signed, and whether it scrolls at all.
   ##
@@ -128,6 +134,8 @@ proc scrollDelta*(action: KeyAction; bodyHeight: int): (bool, int) =
   of kaScrollLineUp: (true, -ScrollLineRows)
   of kaHalfPageDown: (true, halfPage(bodyHeight))
   of kaHalfPageUp: (true, -halfPage(bodyHeight))
+  of kaScrollPageDown: (true, fullPage(bodyHeight))
+  of kaScrollPageUp: (true, -fullPage(bodyHeight))
   else: (false, 0)
 
 proc seekEdgeFor*(action: KeyAction): (bool, SeekEdge) =

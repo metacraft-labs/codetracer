@@ -7443,7 +7443,7 @@ proc applyLocalAction(rt: TuiRuntime; action: KeyAction;
     outcome.repaint = true
     true
   of kaScrollLineDown, kaScrollLineUp, kaHalfPageDown, kaHalfPageUp,
-     kaCenterOnPointer:
+     kaScrollPageDown, kaScrollPageUp, kaCenterOnPointer:
     # PLAT-47: THE CALL TRACE SCROLLS, and loads as it scrolls. These are
     # pane-local actions (`interpreter.paneLocal`); the call trace is the
     # pane that answers them here. Any other focused pane leaves them to the
@@ -7473,13 +7473,34 @@ proc applyLocalAction(rt: TuiRuntime; action: KeyAction;
     # execution pointer"; `.` "Reset source scroll so the current execution
     # pointer is centered". Before M73 these keys reached the dispatcher here,
     # which has no source window to move.
-    if had and focused == paneEditor and rt.sourceWindowShown:
-      if action == kaCenterOnPointer:
-        rt.requestSourceScroll(SourceScroll(kind: sskCentreOnPointer), outcome)
-      else:
-        let (_, delta) = scrollDelta(action, max(1, rt.sourcePaneRows()))
-        rt.requestSourceScroll(SourceScroll(kind: sskBy, delta: delta), outcome)
-      return true
+    #
+    # EITHER VIEW THE EDITOR PANE DRAWS SCROLLS BY ONE RULE,
+    # `editing_core.scrollViewport` (the desktop's `scrollLineDown` /
+    # `scrollPageDown`: the view moves, the caret stays): the recording's
+    # read-only window, whose host moves `SourceVM` to the top asked for, and
+    # the document the pane edits — Edit mode's buffer, or a Debug document
+    # `Ctrl+E` made writable — whose own `viewportTop` moves here. The next
+    # caret move brings a caret the scroll left off-screen back into view
+    # (`runEditorOperation`'s `followCaret`). Until the edit view did, the
+    # scroll keys in Edit mode reached the dispatcher, which has no view to
+    # move, and nothing scrolled.
+    if had and focused == paneEditor:
+      let rows = max(1, rt.sourcePaneRows())
+      let (_, delta) = scrollDelta(action, rows)
+      if rt.sourceWindowShown:
+        if action == kaCenterOnPointer:
+          rt.requestSourceScroll(SourceScroll(kind: sskCentreOnPointer), outcome)
+        else:
+          rt.requestSourceScroll(SourceScroll(kind: sskTo,
+            top: scrollViewport(rt.app.source.viewportTop, delta, rows,
+                                rt.app.source.totalLineCount)), outcome)
+        return true
+      let buf = rt.editorBuffer()
+      if action != kaCenterOnPointer and not buf.isNil:
+        buf.viewportTop = scrollViewport(buf.viewportTop, delta, rows,
+                                         buf.lineCount)
+        outcome.repaint = true
+        return true
     if not had or focused != paneCalltrace or rt.app.callTrace.isEmpty:
       return false
     if action == kaCenterOnPointer:

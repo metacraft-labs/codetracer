@@ -61,6 +61,8 @@ const
     ("editor.scroll-line-up", kaScrollLineUp),
     ("editor.scroll-half-page-up", kaHalfPageUp),
     ("editor.scroll-half-page-down", kaHalfPageDown),
+    ("editor.scroll-page-up", kaScrollPageUp),
+    ("editor.scroll-page-down", kaScrollPageDown),
     ("editor.center-on-pointer", kaCenterOnPointer),
     ("editor.toggle-breakpoint", kaToggleBreakpoint),
     ("editor.toggle-inline-breakpoint", kaToggleInlineBreakpoint),

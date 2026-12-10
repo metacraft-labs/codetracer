@@ -23,6 +23,13 @@
 ##   `cursorWordLeft` / `cursorWordEndRight` go to a word's start / end.
 ##   `test_plat70g_word_oracle.nim` compares the moves with the real Monaco
 ##   at every caret of its corpus; this suite asserts the keys reach them.
+## * **Ctrl+Up / Ctrl+Down and Alt+PageUp / Alt+PageDown scrolled nothing.**
+##   The desktop's `scrollLineUp` / `scrollLineDown` / `scrollPageUp` /
+##   `scrollPageDown` move the view and leave the caret where it is. In Edit
+##   mode the terminal answered the line scrolls only for the Debug-mode
+##   source window, so the key did nothing, and it had no action for the page
+##   scrolls at all: `CSI 6;3~` arrived and the status line said the
+##   operation "is not available in the terminal", in both modes.
 ##
 ## Every key is given to the runtime as the BYTES an xterm-compatible terminal
 ## (and tmux) sends for it, `CSI 5;2~` for Shift+PageUp, `CSI 1;2H` for
@@ -49,13 +56,14 @@ import ../app/runtime
 import ../app/tui_app
 import ../app/theme/capabilities
 import ../app/views/shell
+import ../app/views/source_pane
 import ../app/input/modal_state
 import ../host/terminal_driver
 import ../../../common/key_names
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.
-const ExpectedAssertions = 102
+const ExpectedAssertions = 137
 
 var countedAssertions = 0
 
@@ -82,7 +90,9 @@ const
     ("\e[1;5C", "Ctrl+Right"), ("\e[1;5D", "Ctrl+Left"),
     ("\e[1;5H", "Ctrl+Home"), ("\e[1;5F", "Ctrl+End"),
     ("\e[1;6C", "Ctrl+Shift+Right"), ("\e[1;6D", "Ctrl+Shift+Left"),
-    ("\e[1;6H", "Ctrl+Shift+Home"), ("\e[1;6F", "Ctrl+Shift+End")]
+    ("\e[1;6H", "Ctrl+Shift+Home"), ("\e[1;6F", "Ctrl+Shift+End"),
+    ("\e[1;5A", "Ctrl+Up"), ("\e[1;5B", "Ctrl+Down"),
+    ("\e[5;3~", "Alt+PageUp"), ("\e[6;3~", "Alt+PageDown")]
 
 proc bytesOf(name: string): string =
   for (b, n) in Keys:
@@ -114,6 +124,22 @@ proc editingRuntime(): TuiRuntime =
   app.editSession = newEditSession()
   discard app.editSession.openFile("long.txt", document())
   app.fileTree.files = @["long.txt"]
+  result = newTuiRuntime(app, caps(), Cols, Rows)
+  discard result.focus.focusPaneKind(paneEditor)
+
+proc debugRuntime(): TuiRuntime =
+  ## Debug mode with the long file in the READ-ONLY source window and the
+  ## editor focused. The window is the host's (`SourceVM`, moved by
+  ## `tui_session.scrollSource`); with no host here, a key's effect is the
+  ## window request the runtime hands it (`RuntimeOutcome.sourceScroll`).
+  let app = newTuiApp()
+  app.projectRoot = "demo"
+  app.modes = initModeRegister(pmDebug)
+  var held: seq[string] = @[]
+  for i in 1 .. LineCount: held.add lineText(i)
+  app.source = SourcePaneModel(path: "long.txt", firstHeldLine: 1,
+                               heldLines: held, totalLineCount: LineCount,
+                               viewportTop: 1, executionLine: 1)
   result = newTuiRuntime(app, caps(), Cols, Rows)
   discard result.focus.focusPaneKind(paneEditor)
 
@@ -153,6 +179,25 @@ proc goTo(rt: TuiRuntime; line, col: int) =
   rt.press("Ctrl+Home")
   for _ in 1 ..< line: rt.press("Down")
   for _ in 0 ..< col: rt.press("Right")
+
+proc requestOf(rt: TuiRuntime; name: string): SourceScroll =
+  ## What the key asks the Debug-mode source window's host to do.
+  clock += 50
+  rt.handleToken(bytesOf(name), clock).sourceScroll
+
+proc windowTopAfter(rt: TuiRuntime; s: SourceScroll): int =
+  ## The window's first line once the host has done what `s` asks: `sskTo`
+  ## names it; `sskBy` moves the current one by `SourceVM`'s own clamp. -1:
+  ## the key asked for no scroll at all.
+  case s.kind
+  of sskTo: s.top
+  of sskBy: clampTop(rt.app.source.viewportTop + s.delta, rt.sourcePaneRows(),
+                     rt.app.source.totalLineCount)
+  else: -1
+
+proc notAvailable(rt: TuiRuntime): bool =
+  ## The status line's "<operation> is not available in the terminal".
+  "not available" in rt.app.notification
 
 # ---------------------------------------------------------------------------
 
@@ -406,6 +451,95 @@ suite "the document's edges, Home and End":
     rt.press("Ctrl+Home")
     ck rt.caret == (1, 0)
     ck rt.top == 1
+
+suite "Ctrl+Up / Ctrl+Down and Alt+PageUp / Alt+PageDown scroll the view; the caret stays":
+
+  test "Edit mode: Ctrl+Down / Ctrl+Up scroll a line, down to the first line":
+    let rt = editingRuntime()
+    discard rt.shellScreenOf()
+    rt.goTo(10, 3)
+    ck rt.top == 1
+    rt.press("Ctrl+Down")
+    checkpoint("after Ctrl+Down: top " & $rt.top & "; " & rt.app.notification)
+    ck rt.top == 2
+    ck rt.caret == (10, 3)
+    rt.press("Ctrl+Down")
+    rt.press("Ctrl+Down")
+    ck rt.top == 4
+    rt.press("Ctrl+Up")
+    ck rt.top == 3
+    ck rt.caret == (10, 3)
+    ck not rt.selected
+    ck not rt.buf.isDirty
+    for _ in 0 ..< 5: rt.press("Ctrl+Up")
+    ck rt.top == 1
+    ck rt.caret == (10, 3)
+
+  test "Edit mode: Alt+PageDown / Alt+PageUp scroll a page, bounded by both ends":
+    let rt = editingRuntime()
+    discard rt.shellScreenOf()
+    let rows = rt.sourcePaneRows()
+    rt.goTo(5, 2)
+    rt.press("Alt+PageDown")
+    checkpoint("after Alt+PageDown: top " & $rt.top & "; " & rt.app.notification)
+    ck not rt.notAvailable
+    ck rt.top == 1 + rows
+    ck rt.caret == (5, 2)
+    rt.press("Alt+PageDown")
+    ck rt.top == 1 + 2 * rows
+    rt.press("Alt+PageUp")
+    ck rt.top == 1 + rows
+    ck rt.caret == (5, 2)
+    # The window never leaves rows empty below the last line, as a page
+    # MOTION's view does not, and never starts above the first.
+    for _ in 0 ..< LineCount div rows + 2: rt.press("Alt+PageDown")
+    ck rt.top == LineCount - rows + 1
+    for _ in 0 ..< LineCount div rows + 2: rt.press("Alt+PageUp")
+    ck rt.top == 1
+    ck rt.caret == (5, 2)
+    ck not rt.selected
+
+  test "Edit mode: the next caret move brings the scrolled view back to the caret":
+    let rt = editingRuntime()
+    discard rt.shellScreenOf()
+    let rows = rt.sourcePaneRows()
+    rt.goTo(3, 0)
+    rt.press("Alt+PageDown")
+    rt.press("Alt+PageDown")
+    ck rt.top == 1 + 2 * rows
+    rt.press("Right")
+    ck rt.caret == (3, 1)
+    checkpoint("after Right: top " & $rt.top)
+    ck rt.top <= 3 and 3 <= rt.top + rows - 1
+
+  test "Debug mode: the read-only source window scrolls by a line and by a page":
+    let rt = debugRuntime()
+    discard rt.shellScreenOf()
+    ck rt.focus.focusedPane() == (true, paneEditor)
+    let rows = rt.sourcePaneRows()
+    ck rows > 2
+    var s = rt.requestOf("Alt+PageDown")
+    checkpoint("Alt+PageDown asked " & $s.kind & " top " & $s.top & " delta " &
+               $s.delta & "; " & rt.app.notification)
+    ck not rt.notAvailable
+    ck rt.windowTopAfter(s) == 1 + rows
+    s = rt.requestOf("Ctrl+Down")
+    ck rt.windowTopAfter(s) == 2
+    s = rt.requestOf("Ctrl+Up")
+    ck rt.windowTopAfter(s) == 1
+    s = rt.requestOf("Alt+PageUp")
+    ck not rt.notAvailable
+    ck rt.windowTopAfter(s) == 1
+    # The window at the file's end, where the host left it: neither key
+    # takes it further.
+    rt.app.source.viewportTop = LineCount - rows + 1
+    s = rt.requestOf("Alt+PageDown")
+    ck rt.windowTopAfter(s) == LineCount - rows + 1
+    s = rt.requestOf("Ctrl+Down")
+    ck rt.windowTopAfter(s) == LineCount - rows + 1
+    s = rt.requestOf("Alt+PageUp")
+    ck rt.windowTopAfter(s) == LineCount - 2 * rows + 1
+    ck rt.app.source.executionLine == 1
 
 suite "Ctrl+Left and Ctrl+Right move by words, as the desktop editor does":
 

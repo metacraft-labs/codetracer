@@ -50,7 +50,9 @@ import ../layout/project
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 254
+const ExpectedAssertions = 260
+  ## The page scrolls: 254 -> 260. Two more scroll-motion probes (two checks
+  ## each) and a page's one-row floor (two).
   ## PLAT-51: 248 -> 254. `4` (the Event Log) is visible in all three
   ## geometries, where the Timeline it selected was visible in none: its
   ## three focus checks run in each.
@@ -363,16 +365,21 @@ suite "CTUI-9: Tab cycles every visible pane once, in every profile":
     ck kinds == Geometries[1].panes
 
   test "the scroll motions are §4.2's, and a half page is never zero":
-    # `j` / `k` are one line; `Ctrl+d` / `Ctrl+u` are half the body.
+    # `j` / `k` are one line; `Ctrl+d` / `Ctrl+u` are half the body; the CUA
+    # base's `Alt+PageDown` / `Alt+PageUp` the whole of it.
     var checkedActions = 0
     for probe in [(kaScrollLineDown, 1), (kaScrollLineUp, -1),
-                  (kaHalfPageDown, 10), (kaHalfPageUp, -10)]:
+                  (kaHalfPageDown, 10), (kaHalfPageUp, -10),
+                  (kaScrollPageDown, 20), (kaScrollPageUp, -20)]:
       inc checkedActions
       let (scrolls, delta) = scrollDelta(probe[0], 20)
       checkpoint($probe[0] & " over 20 rows -> " & $delta)
       ck scrolls
       ck delta == probe[1]
-    ck checkedActions == 4
+    ck checkedActions == 6
+    # A page is at least one row too, for the half page's reason below.
+    ck fullPage(0) == 1
+    ck fullPage(1) == 1
     # An action that is not a scroll answers so, which is what stops
     # `scrollDelta` from being a function that always moves something.
     let (notScroll, zero) = scrollDelta(kaQuit, 20)

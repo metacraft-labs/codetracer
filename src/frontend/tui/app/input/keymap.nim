@@ -159,6 +159,17 @@ type
     kaPrevSessionTab = "previous-session-tab"
       ## `g T` / `Ctrl+Shift+Tab`, the same row read backwards.
 
+    # ---- A shared base keymap's rows, not the terminal's key table --------
+    kaScrollPageDown = "scroll-page-down"
+      ## `editor.scroll-page-down`: the view a whole window down, the caret
+      ## staying where it is (`editing_core.scrollViewport`). No row of §4.2
+      ## names it; the CUA base binds it to `Alt+PageDown`
+      ## (`viewmodel/keymap/cua_keymap.nim`), and until this action existed
+      ## the terminal answered that key with "not available in the terminal"
+      ## although the key arrived (`CSI 6;3~`).
+    kaScrollPageUp = "scroll-page-up"
+      ## `editor.scroll-page-up`, `Alt+PageUp`: the same, a window up.
+
   SpecSection* = enum
     ## Which published section a binding's action comes from.
     ssSpec42 = "§4.2"
@@ -175,6 +186,14 @@ type
       ## prose rather than in §4.2's table. Asserted to be EXACTLY those two
       ## by `test_keymap_no_conflicts.nim`, on the rule the other two extra
       ## sources are held to.
+    ssBaseKeymapRows = "base keymap rows"
+      ## An action no section of the terminal's own key table names: its
+      ## operation reaches the terminal only from a shared base keymap's data
+      ## rows (`viewmodel/keymap/*_keymap.nim`), which `operation_dispatch`
+      ## maps onto it. Today that is the CUA base's two page scrolls
+      ## (`kaScrollPageDown` / `kaScrollPageUp`), and
+      ## `test_keymap_no_conflicts.nim` asserts EXACTLY those two, on the rule
+      ## the other extra sources are held to.
 
   ActionScope* = enum
     ## WHICH PRODUCT MODES AN ACTION MEANS ANYTHING IN.
@@ -222,6 +241,7 @@ proc specSectionOf*(action: KeyAction): SpecSection =
   of kaEnterInspect, kaCommitPrompt, kaPromptBackspace: ssSpec41
   of kaToggleProductMode: ssModeTransitions
   of kaNextSessionTab, kaPrevSessionTab: ssSpec331
+  of kaScrollPageDown, kaScrollPageUp: ssBaseKeymapRows
   else: ssSpec42
 
 proc scopeOf*(action: KeyAction): ActionScope =
@@ -349,6 +369,9 @@ proc specAction*(action: KeyAction): string =
   of kaToggleProductMode: ""
   # §3.3.1's prose, not §4.2's table.
   of kaNextSessionTab, kaPrevSessionTab: ""
+  # A shared base keymap's rows (the CUA base's `Alt+PageUp` /
+  # `Alt+PageDown`), not §4.2's table.
+  of kaScrollPageDown, kaScrollPageUp: ""
 
 proc modalEventFor*(action: KeyAction): (bool, ModalEvent) =
   ## Which `modal_state` event an action raises, if any.

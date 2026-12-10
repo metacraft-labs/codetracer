@@ -1,5 +1,7 @@
 ## test_viewport_scroll_margin.nim — `editing_core.followedViewportTop`'s
-## scroll margin (Vim's `scrolloff`, VS Code's `cursorSurroundingLines`).
+## scroll margin (Vim's `scrolloff`, VS Code's `cursorSurroundingLines`), and
+## `editing_core.scrollViewport`, the view scroll that leaves the caret where
+## it is (`Ctrl+Up` / `Ctrl+Down`, `Alt+PageUp` / `Alt+PageDown`).
 ##
 ## Compile and run (from the repository root):
 ##   nim c -r --path:src/frontend/viewmodel \
@@ -41,3 +43,40 @@ suite "the scroll margin":
   test "no rows, or no caret, leaves the window where it is":
     check followedViewportTop(7, 30, 0, margin = 3) == 7
     check followedViewportTop(7, 0, 10, margin = 3) == 7
+
+suite "the view scroll: the window moves, the caret does not":
+  # 100 lines in a 10-row window: the last top that leaves no row empty
+  # below the last line is 91.
+
+  test "a line, half a window and a whole one are only the delta":
+    check scrollViewport(1, 1, 10, 100) == 2
+    check scrollViewport(5, -1, 10, 100) == 4
+    check scrollViewport(1, 5, 10, 100) == 6
+    check scrollViewport(1, 10, 10, 100) == 11
+    check scrollViewport(21, -10, 10, 100) == 11
+
+  test "bounded by both ends of the document":
+    check scrollViewport(1, -1, 10, 100) == 1
+    check scrollViewport(3, -10, 10, 100) == 1
+    check scrollViewport(91, 1, 10, 100) == 91
+    check scrollViewport(85, 10, 10, 100) == 91
+    # A window left past the end (the pane grew) comes back on any scroll.
+    check scrollViewport(200, 0, 10, 100) == 91
+
+  test "a document no taller than the window does not scroll":
+    check scrollViewport(1, 1, 10, 10) == 1
+    check scrollViewport(1, 10, 10, 3) == 1
+    check scrollViewport(1, -1, 10, 1) == 1
+
+  test "no window leaves the top; a length not known yet bounds only the top":
+    check scrollViewport(7, 3, 0, 100) == 7
+    check scrollViewport(7, 3, -1, 100) == 7
+    check scrollViewport(7, 3, 10, 0) == 10
+    check scrollViewport(2, -5, 10, 0) == 1
+
+  test "a page move's view is the same rule, the caret's move the delta":
+    check pagedViewportTop(1, 5, 15, 10, 100) == 11
+    check pagedViewportTop(11, 20, 10, 10, 100) == 1
+    check pagedViewportTop(85, 90, 100, 10, 100) == 91
+    check pagedViewportTop(3, 4, 1, 10, 100) == 1
+    check pagedViewportTop(7, 1, 30, 0, 100) == 7

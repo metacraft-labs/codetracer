@@ -682,6 +682,32 @@ func followedViewportTop*(top, caretLine, rows: int; margin = 0): int =
   if result < 1:
     result = 1
 
+func scrollViewport*(top, delta, rows, lineCount: int): int =
+  ## The first visible line after the VIEW scrolls `delta` lines (negative:
+  ## up) in a `rows`-high window starting at `top`, the caret staying where it
+  ## is: the `editor.scroll-line-*`, `editor.scroll-half-page-*` and
+  ## `editor.scroll-page-*` operations. The desktop runs them as Monaco's
+  ## `scrollLineDown` / `scrollPageDown` and their `Up` forms
+  ## (`ui/monaco_operations.nim`), which scroll with `revealCursor: false`
+  ## (https://github.com/microsoft/vscode/blob/main/src/vs/editor/browser/coreCommands.ts),
+  ## so the caret may leave the screen and the next caret move brings it back
+  ## (`followedViewportTop`). ONE rule for every front-end and every pane that
+  ## scrolls a document's view, whatever the step: a line, half a window or a
+  ## whole one is only the `delta` the caller passes.
+  ##
+  ## Clamped as a page move is (`pagedViewportTop`, which is this rule with
+  ## the caret's move as the delta) and as the debugger's source window is
+  ## (`SourceVM.clampTop`): the window neither starts above the first line nor
+  ## leaves rows empty below the last one, so a document no taller than the
+  ## window does not scroll at all. A `lineCount` of 0 or less is a length not
+  ## known yet, and only the top bound applies. `rows <= 0` (no window) leaves
+  ## `top` where it is. 1-based lines.
+  if rows <= 0:
+    return top
+  if lineCount <= 0:
+    return max(1, top + delta)
+  clamp(top + delta, 1, max(1, lineCount - rows + 1))
+
 const PageOperations* = ["move-page-up", "move-page-down", "extend-page-up",
                           "extend-page-down", "select-page-up",
                           "select-page-down"]
@@ -699,10 +725,7 @@ func pagedViewportTop*(top, caretBefore, caretAfter, rows,
   ## document the caret moves inside a view that cannot scroll further.
   ## 1-based lines. A front-end still applies `followedViewportTop` after it,
   ## for a caret that was off-screen before the move.
-  if rows <= 0:
-    return top
-  let last = max(1, lineCount - rows + 1)
-  clamp(top + caretAfter - caretBefore, 1, max(last, 1))
+  scrollViewport(top, caretAfter - caretBefore, rows, lineCount)
 
 func editScopeOf*(d: EditingDocument): EditingScope =
   ## **THE SCOPE A FRONT-END'S EDITOR PANE RESOLVES KEYS IN**, for a focused
