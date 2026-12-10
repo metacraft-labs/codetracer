@@ -121,6 +121,10 @@ multitrace-*.zip
 
 .solution.json
 *.pyc
+# As a directory: the `!src/frontend/**/test_*.*` re-include below would
+# otherwise bring back the bytecode of a Python `test_*.py` imported by a test
+# runner, and git cannot re-include a file below an excluded directory.
+__pycache__/
 
 core/*.js
 core/*.js.map

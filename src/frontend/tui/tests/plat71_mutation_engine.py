@@ -44,11 +44,39 @@ def sha(rel):
     return sha_path(path_of(rel))
 
 
+def run_captured(argv, check=False, **kwargs):
+    """`subprocess.run` with stdout and stderr captured as BYTES and decoded
+    here, as UTF-8 with `errors="replace"`, never by `subprocess`: the
+    result's `stdout` and `stderr` are `str`, as under `text=True`, whatever
+    bytes the child printed. Every child the engine reads goes through here.
+
+    A case that fails prints the input it failed on, and the glyph,
+    emulator and screen-reader corpora these harnesses grade hold ill-formed
+    UTF-8 on purpose. `text=True` decodes strictly (and in the locale's
+    encoding, which need not be UTF-8), so the first killing arm whose case
+    printed such bytes raised `UnicodeDecodeError` inside the engine: the
+    run ended in a traceback on an arm that worked, the arms after it were
+    never applied, and the rows already printed read like a whole table.
+    `run-plat33-collab-mutations.py` records that failure, and this repair,
+    at its own `run_suite`.
+
+    Each ill-formed sequence becomes U+FFFD, the same way on every run, so a
+    `because` derived from such output is the one the next run requires
+    (https://docs.python.org/3/library/codecs.html#error-handlers). `\\r\\n`
+    and `\\r` are kept, not translated to `\\n` as `text=True` does; the
+    readers here split with `str.splitlines`, which ends a line at each.
+    """
+    p = subprocess.run(argv, capture_output=True, check=check, **kwargs)
+    p.stdout = p.stdout.decode("utf-8", errors="replace")
+    p.stderr = p.stderr.decode("utf-8", errors="replace")
+    return p
+
+
 def lane_flags(lane):
-    return subprocess.run(
+    return run_captured(
         ["bash", "-c", ". ci/lib/test-lane-files.sh >/dev/null 2>&1 && "
                        f"test_lane_extra_flags {lane}"],
-        cwd=REPO, capture_output=True, text=True, check=True).stdout.split()
+        cwd=REPO, check=True).stdout.split()
 
 
 def suite_flags(suite):
@@ -136,8 +164,7 @@ class Harness:
     def build_binary(self):
         cmd = os.environ.get("PLAT71_BUILD_TUI")
         argv = ["bash", "-c", cmd] if cmd else ["just", "build-tui"]
-        p = subprocess.run(argv, cwd=REPO, capture_output=True, text=True,
-                           timeout=TIMEOUT)
+        p = run_captured(argv, cwd=REPO, timeout=TIMEOUT)
         if p.returncode != 0:
             print((p.stdout + p.stderr)[-2000:])
         return p.returncode == 0
@@ -158,11 +185,10 @@ class Harness:
             cmd = ["bash", "ci/test/tui-real-emulators.sh"]
             env["CT_REAL_EMULATORS_ONLY"] = test_filter or ""
         try:
-            p = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True,
-                               timeout=TIMEOUT, env=env)
+            p = run_captured(cmd, cwd=REPO, timeout=TIMEOUT, env=env)
         except subprocess.TimeoutExpired:
             return "HUNG", []
-        out = (p.stdout or "") + (p.stderr or "")
+        out = p.stdout + p.stderr
         if p.returncode == 124:
             return "HUNG", []
         failures = [portable_cause(ln.strip().split("Check failed: ", 1)[1])

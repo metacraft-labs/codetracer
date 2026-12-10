@@ -1097,6 +1097,15 @@ lint_step "PLAT-37 parity: unstable captures are refused, stable ones graded by 
 lint_step "Mutation harnesses refuse an unknown flag or arm id before touching a file" \
 	bash ci/test/harness-argument-refusal.sh
 
+# The harnesses built on `src/frontend/tui/tests/plat71_mutation_engine.py`
+# grade an arm by what its suite prints, and the glyph, emulator and
+# screen-reader corpora those suites check hold ill-formed UTF-8 on purpose.
+# The engine's self-test feeds every child the engine reads such bytes and
+# requires a verdict, not a traceback that ends the run mid-table. Pure Python
+# and bash over a scratch tree, under a second.
+lint_step "Mutation engine grades a suite whose output is not UTF-8" \
+	python3 src/frontend/tui/tests/test_plat71_engine_decode.py
+
 # This job already provisions codetracer-pm for its spec-reading gates. The
 # assertion baseline requires that checkout too: an absent canonical lint must
 # fail the drift comparison, so this cannot run in the sibling-free bash job.
