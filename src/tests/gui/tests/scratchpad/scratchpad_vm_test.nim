@@ -8,6 +8,8 @@
 ## - clearValues (session switch / reset)
 ## - setLocals (mirrors CtLoadLocalsResponse)
 ## - addFromExpression (mirrors InternalAddToScratchpadFromExpression)
+## - "Compare in full": showComparison, requestFullComparison,
+##   cancelFullComparison, finishFullComparison (Project-Definitions.md §7.1)
 ##
 ## Compile and run:
 ##   nim c -r src/frontend/viewmodel/tests/test_scratchpad_vm.nim
@@ -325,4 +327,187 @@ suite "ScratchpadVM setLocals / addFromExpression":
 
       check vm.entries.val.len == 0
 
+      dispose()
+
+# ---------------------------------------------------------------------------
+# "Compare in full" (Project-Definitions.md §7.1): the comparison of a pinned
+# expression's last two samples, when its verdict saw only a prefix of them.
+# ---------------------------------------------------------------------------
+
+suite "ScratchpadVM compare in full":
+
+  test "a prefix-only comparison offers it; a whole one offers nothing":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createScratchpadVM(store)
+      vm.addValue(makeEntry("xs", "[1]"))
+      vm.addValue(makeEntry("n", "3"))
+
+      vm.showComparison("xs", "1-2", prefixOnly = true)
+      vm.showComparison("n", "1-2", prefixOnly = false)
+
+      check vm.comparisonOf("xs").state == fcsOffered
+      check vm.comparisonOf("xs").pair == "1-2"
+      check vm.comparisonOf("n").state == fcsNone
+      check vm.comparisons.val.len == 1
+      dispose()
+
+  test "a request runs under a number, and its answer replaces the offer":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createScratchpadVM(store)
+      vm.addValue(makeEntry("xs", "[1]"))
+      vm.showComparison("xs", "1-2", prefixOnly = true)
+
+      let request = vm.requestFullComparison("xs")
+      check request > 0
+      check vm.comparisonOf("xs").state == fcsRunning
+      check vm.comparisonOf("xs").request == request
+      # A second press while it runs starts nothing.
+      check vm.requestFullComparison("xs") == 0
+
+      check vm.finishFullComparison("xs", request, answered = true,
+                                    outcome = "≠ different")
+      check vm.comparisonOf("xs").state == fcsAnswered
+      check vm.comparisonOf("xs").outcome == "≠ different"
+      # Reporting the same pair again keeps the answer.
+      vm.showComparison("xs", "1-2", prefixOnly = true)
+      check vm.comparisonOf("xs").state == fcsAnswered
+      # An answered comparison offers no second run.
+      check vm.requestFullComparison("xs") == 0
+      dispose()
+
+  test "a row with nothing to compare in full starts nothing":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createScratchpadVM(store)
+      vm.addValue(makeEntry("n", "3"))
+      check vm.requestFullComparison("n") == 0
+      check vm.requestFullComparison("not-pinned") == 0
+      check vm.comparisons.val.len == 0
+      dispose()
+
+  test "a refusal is kept with its reason, and the offer stands":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createScratchpadVM(store)
+      vm.addValue(makeEntry("xs", "[1]"))
+      vm.showComparison("xs", "1-2", prefixOnly = true)
+      let first = vm.requestFullComparison("xs")
+
+      check vm.finishFullComparison("xs", first, answered = false,
+                                    outcome = "'xs' is too large")
+      check vm.comparisonOf("xs").state == fcsRefused
+      check vm.comparisonOf("xs").outcome == "'xs' is too large"
+
+      # It may be asked again, under a new number.
+      let second = vm.requestFullComparison("xs")
+      check second > first
+      check vm.comparisonOf("xs").outcome == ""
+      dispose()
+
+  test "cancel offers it again at once, and the late answer is dropped":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createScratchpadVM(store)
+      vm.addValue(makeEntry("xs", "[1]"))
+      vm.showComparison("xs", "1-2", prefixOnly = true)
+      let request = vm.requestFullComparison("xs")
+
+      vm.cancelFullComparison("xs")
+      check vm.comparisonOf("xs").state == fcsOffered
+
+      check not vm.finishFullComparison("xs", request, answered = true,
+                                        outcome = "= equal")
+      check vm.comparisonOf("xs").state == fcsOffered
+      # Cancelling what is not running changes nothing.
+      vm.cancelFullComparison("xs")
+      check vm.comparisonOf("xs").state == fcsOffered
+
+      # A new run is a new number: the cancelled one's answer stays stale.
+      let again = vm.requestFullComparison("xs")
+      check again != request
+      check not vm.finishFullComparison("xs", request, answered = true,
+                                        outcome = "= equal")
+      check vm.comparisonOf("xs").state == fcsRunning
+      dispose()
+
+  test "a new pair of samples starts over":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createScratchpadVM(store)
+      vm.addValue(makeEntry("xs", "[1]"))
+      vm.showComparison("xs", "1-2", prefixOnly = true)
+      let request = vm.requestFullComparison("xs")
+
+      # The user pinned another sample while it ran.
+      vm.showComparison("xs", "2-3", prefixOnly = true)
+      check vm.comparisonOf("xs").state == fcsOffered
+      check vm.comparisonOf("xs").pair == "2-3"
+      check not vm.finishFullComparison("xs", request, answered = true,
+                                        outcome = "≠ different")
+      check vm.comparisonOf("xs").state == fcsOffered
+
+      # A new pair whose comparison saw the values whole offers nothing.
+      vm.showComparison("xs", "3-4", prefixOnly = false)
+      check vm.comparisonOf("xs").state == fcsNone
+      check vm.comparisons.val.len == 0
+      dispose()
+
+  test "removing the row drops its comparison and abandons its run":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createScratchpadVM(store)
+      vm.addValue(makeEntry("xs", "[1]"))
+      vm.addValue(makeEntry("ys", "[2]"))
+      vm.showComparison("xs", "1-2", prefixOnly = true)
+      vm.showComparison("ys", "1-2", prefixOnly = true)
+      let request = vm.requestFullComparison("xs")
+
+      vm.removeValue(0)
+      check vm.comparisonOf("xs").state == fcsNone
+      check vm.comparisonOf("ys").state == fcsOffered
+      check not vm.finishFullComparison("xs", request, answered = true,
+                                        outcome = "= equal")
+      check vm.comparisonOf("xs").state == fcsNone
+
+      vm.clearValues()
+      check vm.comparisons.val.len == 0
+      dispose()
+
+  test "a composite expression keeps its comparison while a row of it stays":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createScratchpadVM(store)
+      # Composite values are not merged: one expression, two rows.
+      vm.addValue(makeEntry("p", "Point", hasChildren = true))
+      vm.addValue(makeEntry("p", "Point", hasChildren = true))
+      vm.showComparison("p", "1-2", prefixOnly = true)
+
+      vm.removeValue(0)
+      check vm.comparisonOf("p").state == fcsOffered
+      vm.removeValue(0)
+      check vm.comparisonOf("p").state == fcsNone
+      dispose()
+
+  test "a mirror forwards the presses to the primary and starts nothing":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createScratchpadVM(store)
+      vm.addValue(makeEntry("xs", "[1]"))
+      vm.showComparison("xs", "1-2", prefixOnly = true)
+      var sent: seq[(string, string, JsonNode)] = @[]
+      vm.actionSink = proc(target, action: string; args: JsonNode): bool =
+        sent.add((target, action, args))
+        true
+
+      check vm.requestFullComparison("xs") == 0
+      vm.cancelFullComparison("xs")
+      check vm.comparisonOf("xs").state == fcsOffered
+      check sent.len == 2
+      check sent[0][0] == "scratchpad"
+      check sent[0][1] == "requestFullComparison"
+      check sent[0][2]["expression"].getStr == "xs"
+      check sent[1][1] == "cancelFullComparison"
+      check sent[1][2]["expression"].getStr == "xs"
       dispose()

@@ -44,6 +44,7 @@ import ../../ct/launch/checkout_definitions
 import ../../ct/launch/project_executable_tier
 import ../../ct/launch/project_trust_store
 import ../../common/value_comparison
+from ../../common/project_trust import ProjectTrustLedger
 import ../viewmodel/viewmodels/point_list_vm
 import ../viewmodel/viewmodels/point_collection_source
 import ../viewmodel/store/types as store_types
@@ -53,6 +54,21 @@ export checkout_definitions.CheckoutDefinitions
 proc describeComparison*(c: Comparison): string =
   ## The scratchpad's one line for a comparison (`value_comparison.describe`).
   value_comparison.describe(c)
+
+type
+  FullComparisonJob* = object
+    ## "Compare in full" of one pinned expression's last two samples
+    ## (Project-Definitions.md §7.1), prepared on the front-end's thread where
+    ## the values are (`fullComparisonJob`). Pure data, so it may run on
+    ## another (`runFullComparisonJob`, `host/full_comparison_worker`).
+    request*: int
+      ## The viewmodel's number for it (`ScratchpadVM.requestFullComparison`).
+    expression*: string
+    definition*: ExecutableDefinition
+    ledger*: ProjectTrustLedger
+      ## The ledger as it stood when the job was prepared: the run asks it
+      ## again before anything runs, as every run does.
+    plan*: FullComparisonPlan
 
 const
   DefinitionsPollMs* = 250
@@ -175,6 +191,40 @@ proc compare*(sd: SessionDefinitions; a, b: PValue): Comparison =
     if selectDiff(sd.defs.loaded, a, sel):
       return compareValues(a, b, sel, true)
   compareValues(a, b, DiffSelection(), false)
+
+proc comparisonDigest*(sd: SessionDefinitions): string =
+  ## The digest of the project's comparison in force, "" when there is none:
+  ## part of what a front-end calls ONE comparison, so a comparison the author
+  ## edited is a new one and nothing it answered before is kept.
+  var def: ExecutableDefinition
+  if not sd.isNil and sd.defs.admittedOf(dfkDiffCode, def):
+    result = def.digest
+
+proc fullComparisonJob*(sd: SessionDefinitions; request: int;
+                        expression: string; a, b: PValue): FullComparisonJob =
+  ## §7.1's "Compare in full" of `a` and `b`, the samples of `expression`,
+  ## prepared: both values encoded whole for the project's comparison, or
+  ## why there is nothing to run (`plan.refusal`, naming `expression`).
+  result = FullComparisonJob(request: request, expression: expression)
+  result.plan.name = expression
+  var def: ExecutableDefinition
+  if sd.isNil or not sd.defs.admittedOf(dfkDiffCode, def):
+    result.plan.refusal = "'" & expression & "' cannot be compared in " &
+      "full: the project's comparison is no longer in force"
+    return
+  result.definition = def
+  result.ledger = loadProjectTrust(sd.trustRoot).ledger
+  result.plan = planFullComparison(def, a, b, expression)
+
+func runFullComparisonJob*(job: FullComparisonJob): FullComparison =
+  ## Run a prepared job: the project's code over both whole values, or the
+  ## job's refusal. Reads nothing but the job, so any thread may run it.
+  job.definition.runFullComparison(job.ledger, job.plan)
+
+func fullComparisonLine*(f: FullComparison): string =
+  ## The scratchpad's line for what "Compare in full" produced: the verdict
+  ## over the whole values, or why there is none.
+  if f.answered: value_comparison.describe(f.comparison) else: f.refusal
 
 proc openingNotice*(sd: SessionDefinitions): string =
   ## The one line a user sees when the session opens, or "" when the checkout

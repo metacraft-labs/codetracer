@@ -1884,6 +1884,9 @@ proc interactive(command: TuiCommand): int =
       # The checkout's project definitions, when the author saved one.
       let definitionsChanged = not session.moving and
                                session.pumpDefinitions(rt, nowMs())
+      # Project-Definitions.md §7.1: a full comparison's answer, and the next
+      # one asked for.
+      let comparedInFull = session.pumpFullComparisons(rt)
       # Extensibility-Model.md §11: the plugin processes — what they pushed,
       # their liveness, their deadlines and breakers. Never blocks.
       var pluginsChanged = plugins.pump()
@@ -1934,7 +1937,8 @@ proc interactive(command: TuiCommand): int =
          hoverChanged or frameOwed or recorded or keysChanged or searched or
          barsChanged or testsChanged or agentChanged or problemsChanged or
          requestsChanged or verified or constraintsChanged or shellChanged or visualChanged or
-         definitionsChanged or pluginsChanged or harborChanged:
+         definitionsChanged or comparedInFull or pluginsChanged or
+         harborChanged:
         paint(driver, rt)
         frameOwed = false
     of dekResize:

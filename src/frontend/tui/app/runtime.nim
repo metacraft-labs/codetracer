@@ -267,6 +267,13 @@ type
       ## Pin `values` to the scratchpad.
     pcScratchpadRemove
       ## The scratchpad's close button: remove the value at `index`.
+    pcScratchpadCompareInFull
+      ## A scratchpad row's `[Compare in full]` (Project-Definitions.md
+      ## §7.1): compare the last two samples of the expression `text` names
+      ## whole (`ScratchpadVM.requestFullComparison`).
+    pcScratchpadCancelComparison
+      ## A scratchpad row's `[Cancel]`: stop waiting for the full comparison
+      ## of `text` (`ScratchpadVM.cancelFullComparison`).
     pcValueHistory
       ## The Variables menu's "Toggle value history" on the variable at
       ## `path`.
@@ -6201,6 +6208,14 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
     if event.button != mbLeft or not rt.app.scratchpad.loaded:
       return false
     let hit = rt.app.scratchpad.scratchpadHitAt(under, event.row, event.col)
+    if hit.row >= 0 and hit.action != sraNone:
+      # §7.1: the row's own button, as the Terminal Output pane's view toggle
+      # is — the host holds the samples and runs the comparison.
+      outcome.requestClick(PaneClickRequest(
+        kind: (if hit.action == sraCancel: pcScratchpadCancelComparison
+               else: pcScratchpadCompareInFull),
+        text: rt.app.scratchpad.rows[hit.row].expression))
+      return true
     if hit.row < 0 or not hit.close:
       return false
     return rt.pressElement(event, paneScratchpad, ekButton, "scratchpad.remove",
@@ -12510,7 +12525,8 @@ proc paneBodyTargetAt(rt: TuiRuntime; pane: PaneKind; under: CellArea;
     else: HitTarget()
   of paneScratchpad:
     if rt.app.scratchpad.loaded and
-       rt.app.scratchpad.scratchpadHitAt(under, r, c).close:
+       (let hit = rt.app.scratchpad.scratchpadHitAt(under, r, c);
+        hit.close or hit.action != sraNone):
       paneTarget(hkControl)
     else: HitTarget()
   of paneAgentActivity:

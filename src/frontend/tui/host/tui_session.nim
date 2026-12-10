@@ -102,6 +102,8 @@ import ../app/syntax/highlighter   # lexerContexts: the window's entry state
 import ../../host/native_host
 from ../../viewmodel/sdk/stop_loader import reload, spLowLevelCode
 import ../../host/project_definitions_host   # the checkout's .codetracer/, per session
+import ../../host/full_comparison_worker   # §7.1's "Compare in full", off this thread
+from ../../../common/value_comparison import prefixOnly
 import ../../host/session_driver
 
 export native_host
@@ -119,6 +121,13 @@ const
     ## deep recursion is as visible here as it is there.
 
 type
+  PinnedSample* = object
+    ## One sample behind a scratchpad row.
+    value*: PValue
+    serial*: int
+      ## The pin's number in this session, so a comparison can say WHICH two
+      ## samples it compared (`ScratchpadVM.showComparison`'s pair).
+
   TuiSession* = ref object
     ## One open trace, its ViewModels and its source provider.
     session*: HeadlessDebugSession
@@ -208,12 +217,17 @@ type
       ## `:project`'s closures over THIS session's definitions, handed to the
       ## runtime whenever this session's panes are rebuilt (so the tab on
       ## screen is the one `:project` talks about).
-    pinned*: Table[string, seq[PValue]]
+    pinned*: Table[string, seq[PinnedSample]]
       ## The VALUES behind the scratchpad's rows, by expression — the last two
       ## samples of each, captured from the stop's locals when the value was
       ## pinned — so a row re-renders through the checkout's visualisers (the
       ## authoring loop) and two samples can be compared the way the project
       ## says (`project_definitions_host.compare`).
+    pinSerial: int
+      ## The last `PinnedSample.serial` handed out.
+    fullComparisons: FullComparisonWorker
+      ## The thread "Compare in full" runs on (Project-Definitions.md §7.1),
+      ## started at the first press; nil until then.
     pluginVisualisers*: proc(): seq[Visualiser] {.closure.}
       ## The running plugins' per-type visualisers (PLAT-12's plugin tier),
       ## installed by the host loop when it starts the session's plugins.
@@ -360,6 +374,7 @@ proc close*(s: TuiSession) =
   if s.isNil or s.closed:
     return
   s.closed = true
+  s.fullComparisons.stop()
   s.agent.close()
   s.shell.closeNativeShell()
   # PLAT-59: the player and its worker.
@@ -387,6 +402,7 @@ proc stop*(s: TuiSession; rt: TuiRuntime): NativeStopOutcome =
     return NativeStopOutcome(pid: s.session.replayPid(),
                              message: "the debugging session had already ended")
   s.stopped = true
+  s.fullComparisons.stop()
   if not s.closed:
     s.closed = true
     s.source.dispose()
@@ -762,7 +778,7 @@ proc onScreenValues(s: TuiSession): seq[PValue] =
   if not s.state.isNil:
     result = valuesOnScreen(s.state.currentVariables.val)
   for samples in s.pinned.values:
-    if samples.len > 0: result.add samples[^1]
+    if samples.len > 0: result.add samples[^1].value
   let flow = s.session.session.flowVM
   if not flow.isNil:
     for st in flow.steps.val:
@@ -783,7 +799,8 @@ proc visualisersOnScreen(s: TuiSession): seq[Visualiser] =
     result.add s.pluginVisualisers()
 
 proc refreshScratchpad(s: TuiSession; rt: TuiRuntime) =
-  rt.app.scratchpad = scratchpadModelOf(s.session.session.scratchpadVM)
+  let vm = s.session.session.scratchpadVM
+  rt.app.scratchpad = scratchpadModelOf(vm)
   if s.pinned.len == 0:
     return
   # A PINNED VALUE IS RENDERED THROUGH THE CHECKOUT'S VISUALISERS, so editing
@@ -795,10 +812,74 @@ proc refreshScratchpad(s: TuiSession; rt: TuiRuntime) =
     if row.expression notin s.pinned: continue
     let samples = s.pinned[row.expression]
     if samples.len == 0: continue
-    row.value = renderedWith(samples[^1], scratchpadBudget(), vis)
-    if samples.len >= 2:
-      row.value.add "  " &
-        describeComparison(s.definitions.compare(samples[^2], samples[^1]))
+    let rendered = renderedWith(samples[^1].value, scratchpadBudget(), vis)
+    row.value = rendered
+    if samples.len < 2: continue
+    let c = s.definitions.compare(samples[^2].value, samples[^1].value)
+    row.value.add "  " & describeComparison(c)
+    if vm.isNil: continue
+    # §7.1: a verdict over a prefix of the values offers "Compare in full".
+    # The pair names the two samples and the comparison in force, so a new
+    # sample, or a comparison the author edited, starts over.
+    vm.showComparison(row.expression,
+                      $samples[^2].serial & "-" & $samples[^1].serial & "@" &
+                        s.definitions.comparisonDigest(),
+                      c.prefixOnly)
+    let full = vm.comparisonOf(row.expression)
+    case full.state
+    of fcsNone: discard
+    of fcsOffered:
+      row.action = sraCompareInFull
+    of fcsRunning:
+      row.value.add " — comparing in full…"
+      row.action = sraCancel
+    of fcsAnswered:
+      row.value = rendered & "  " & full.outcome
+    of fcsRefused:
+      row.value.add " — " & full.outcome
+      row.action = sraCompareInFull
+
+proc pumpFullComparisons*(s: TuiSession; rt: TuiRuntime): bool =
+  ## The idle tick (and a press): the full comparisons' answers into the
+  ## scratchpad, and the oldest request not started yet handed to the worker
+  ## — one at a time. A request that cannot run (too large for the project's
+  ## code, no comparison in force) is answered here with why. Whether the
+  ## pane changed.
+  if s.isNil or s.ended:
+    return false
+  let vm = s.session.session.scratchpadVM
+  if vm.isNil:
+    return false
+  for answer in s.fullComparisons.drain():
+    if vm.finishFullComparison(answer.expression, answer.request,
+                               answer.full.answered,
+                               fullComparisonLine(answer.full)):
+      result = true
+  if s.fullComparisons.isNil or s.fullComparisons.inFlight == 0:
+    var next = ScratchpadComparison()
+    for c in vm.comparisons.val:
+      if c.state == fcsRunning and c.request > 0 and
+         (next.request == 0 or c.request < next.request):
+        next = c
+    if next.request > 0:
+      let samples = s.pinned.getOrDefault(next.expression)
+      if samples.len < 2:
+        discard vm.finishFullComparison(next.expression, next.request, false,
+          "'" & next.expression & "' has no two samples to compare")
+        result = true
+      else:
+        let job = s.definitions.fullComparisonJob(next.request,
+          next.expression, samples[^2].value, samples[^1].value)
+        if job.plan.refusal.len > 0:
+          discard vm.finishFullComparison(next.expression, next.request,
+                                          false, job.plan.refusal)
+          result = true
+        else:
+          if s.fullComparisons.isNil:
+            s.fullComparisons = startFullComparisonWorker()
+          s.fullComparisons.submit(job)
+  if result:
+    s.refreshScratchpad(rt)
 
 proc pinValues(s: TuiSession; values: openArray[(string, string)]) =
   ## Keep the recorded VALUE behind each pinned expression that names one of
@@ -810,7 +891,8 @@ proc pinValues(s: TuiSession; values: openArray[(string, string)]) =
     for v in locals:
       if v.name == name and not v.presented.isNil:
         var samples = s.pinned.getOrDefault(name)
-        samples.add v.presented
+        inc s.pinSerial
+        samples.add PinnedSample(value: v.presented, serial: s.pinSerial)
         if samples.len > 2: samples.delete(0)
         s.pinned[name] = samples
         break
@@ -2411,6 +2493,22 @@ proc applyPaneClick(s: TuiSession; rt: TuiRuntime; c: PaneClickRequest) =
     if not vm.isNil:
       vm.removeValue(int(c.index))
     s.refreshScratchpad(rt)
+  of pcScratchpadCompareInFull:
+    # Project-Definitions.md §7.1: the row's `[Compare in full]`. The run is
+    # the worker's (`pumpFullComparisons`); the row says it is running and
+    # offers `[Cancel]` meanwhile.
+    let vm = session.session.scratchpadVM
+    if not vm.isNil and vm.requestFullComparison(c.text) > 0:
+      rt.app.notification = "comparing " & c.text & " in full"
+    discard s.pumpFullComparisons(rt)
+    s.refreshScratchpad(rt)
+  of pcScratchpadCancelComparison:
+    # The row's `[Cancel]`: the run is abandoned, its answer dropped.
+    let vm = session.session.scratchpadVM
+    if not vm.isNil:
+      vm.cancelFullComparison(c.text)
+    s.refreshScratchpad(rt)
+    rt.app.notification = "stopped the full comparison of " & c.text
   of pcValueHistory:
     # K28 / K40 (PLAT-51): "Toggle value history" and the row's history
     # button — the history OPENS IN THE PANE, under the row, as the

@@ -56,6 +56,24 @@
 ##                            the legacy ``echo "Variable not found."``
 ##                            path no longer reaches the console.
 ##
+## "COMPARE IN FULL" (Project-Definitions.md §7.1):
+## - ``comparisons``          — per pinned expression, where the comparison
+##                              of its last two samples stands: whether the
+##                              verdict shown saw only a prefix of the values
+##                              (so "Compare in full" is offered), and the
+##                              full comparison the user started, while it
+##                              runs and once it answered.
+## - ``showComparison``       — the host reports the comparison it shows.
+## - ``requestFullComparison`` / ``cancelFullComparison`` — the user's press
+##                              on the row's action (forwarded by a mirror).
+## - ``finishFullComparison`` — the host reports the full comparison's answer.
+##
+## The viewmodel never compares: the samples' VALUES are the host's (the
+## terminal keeps them beside the pane), and so is running the project's code
+## over them. It holds what the panel draws and what the user asked for, so
+## every front-end shows the same state and a collaborator's press reaches the
+## primary that holds the values.
+##
 ## ``string`` is used everywhere so the same value works on both
 ## native (``test-vm-native``) and JS (``test-vm-js``) backends without
 ## ``cstring`` / ``langstring`` conversion noise.
@@ -73,6 +91,38 @@ import ../store/[replay_data_store, types]
 import origin_chain_types
 
 type
+  FullComparisonState* = enum
+    ## Where a pinned expression's "Compare in full" stands.
+    fcsNone = "none"
+      ## Nothing to offer: no comparison is shown, or the one shown saw both
+      ## values whole.
+    fcsOffered = "offered"
+      ## The comparison shown saw only a prefix of the values ("equal over the
+      ## first N bytes"): "Compare in full" is offered.
+    fcsRunning = "running"
+      ## A full comparison is running: "Cancel" is offered.
+    fcsAnswered = "answered"
+      ## The full comparison answered; `outcome` is its verdict.
+    fcsRefused = "refused"
+      ## The full comparison did not answer (the values are too large for the
+      ## project's code, or the code failed); `outcome` says why, naming the
+      ## values. "Compare in full" is offered again.
+
+  ScratchpadComparison* = object
+    ## One pinned expression's comparison, as far as the panel needs it.
+    expression*: string
+    pair*: string
+      ## WHICH two samples the host compared, in the host's own terms. A new
+      ## pair is a new comparison: whatever the old one offered, ran or
+      ## answered no longer describes what the row shows.
+    state*: FullComparisonState
+    request*: int
+      ## The number of the full comparison started for this pair (running,
+      ## or the one that answered); an answer carrying another is stale.
+    outcome*: string
+      ## `fcsAnswered`: the full comparison's verdict line; `fcsRefused`: why
+      ## it did not answer.
+
   ScratchpadVM* = ref object of ViewModel
     ## Reactive state for the Scratchpad panel.
     actionSink*: ActionSink
@@ -84,6 +134,12 @@ type
     entries*: Signal[seq[ScratchpadValueEntry]]
     localsByExpression*: Signal[Table[string, ScratchpadValueEntry]]
     expandedPaths*: Signal[HashSet[string]]
+    comparisons*: Signal[seq[ScratchpadComparison]]
+      ## The comparisons whose state is not `fcsNone`, one per expression.
+    fullRequests: int
+      ## The last full-comparison request number handed out. One counter for
+      ## the whole panel, so a request removed and started again is never
+      ## mistaken for the one before it.
 
     # Value Origin Tracking (M4) — sibling variant of
     # `ScratchpadValueEntry` per spec §8.1 "Scratchpad data model
@@ -111,6 +167,29 @@ proc scratchpadSamples*(valueText: string): seq[string] =
   if valueText.len == 0:
     return @[]
   valueText.split(scratchpadSampleSeparator)
+
+proc comparisonOf*(vm: ScratchpadVM; expression: string): ScratchpadComparison =
+  ## Where `expression`'s comparison stands; `fcsNone` (and no pair) when the
+  ## panel holds nothing for it.
+  for c in vm.comparisons.val:
+    if c.expression == expression:
+      return c
+  ScratchpadComparison(expression: expression)
+
+proc putComparison(vm: ScratchpadVM; c: ScratchpadComparison) =
+  ## Replace `c.expression`'s comparison with `c`; one in `fcsNone` is not
+  ## kept, which is how a comparison is dropped.
+  var updated = newSeqOfCap[ScratchpadComparison](vm.comparisons.val.len + 1)
+  for existing in vm.comparisons.val:
+    if existing.expression != c.expression:
+      updated.add existing
+  if c.state != fcsNone:
+    updated.add c
+  vm.comparisons.val = updated
+
+proc dropComparison(vm: ScratchpadVM; expression: string) =
+  if vm.comparisonOf(expression).state != fcsNone:
+    vm.putComparison(ScratchpadComparison(expression: expression))
 
 proc canMergeSamples(existing, incoming: ScratchpadValueEntry): bool =
   ## Only atoms of the same expression collapse into one multi-iteration
@@ -183,10 +262,17 @@ proc removeValue*(vm: ScratchpadVM; index: int) =
   if index < 0 or index >= existing.len:
     return
   var updated = newSeqOfCap[ScratchpadValueEntry](existing.len - 1)
+  var expressionStays = false
   for i, e in existing:
     if i != index:
       updated.add(e)
+      if e.expression == existing[index].expression:
+        expressionStays = true
   vm.entries.val = updated
+  # The expression's comparison goes with its last row: a full comparison
+  # still running for it is abandoned (its answer is dropped when it comes).
+  if not expressionStays:
+    vm.dropComparison(existing[index].expression)
 
 proc clearValues*(vm: ScratchpadVM) =
   ## Drop every captured row.  Used during a session switch / fresh
@@ -195,6 +281,7 @@ proc clearValues*(vm: ScratchpadVM) =
     return
   vm.entries.val = @[]
   vm.expandedPaths.val = initHashSet[string]()
+  vm.comparisons.val = @[]
 
 proc setLocals*(vm: ScratchpadVM;
                 entries: openArray[ScratchpadValueEntry]) =
@@ -265,6 +352,81 @@ proc addFromExpression*(vm: ScratchpadVM; expression: string) =
   vm.addValue(lookup[expression])
 
 # ---------------------------------------------------------------------------
+# "Compare in full" (Project-Definitions.md §7.1)
+# ---------------------------------------------------------------------------
+
+proc showComparison*(vm: ScratchpadVM; expression, pair: string;
+                     prefixOnly: bool) =
+  ## The host shows the comparison of `expression`'s samples `pair`, and says
+  ## whether its verdict saw only a prefix of the values
+  ## (`value_comparison.prefixOnly`): then "Compare in full" is offered.
+  ##
+  ## Reporting the same pair again keeps what the user started — a running
+  ## full comparison, or its answer — so the host may report on every
+  ## refresh. A different pair starts over: the old offer, run or answer is
+  ## dropped, and a run still going is abandoned.
+  ##
+  ## Not forwarded: it is the host holding the values that compares them.
+  let current = vm.comparisonOf(expression)
+  if current.state != fcsNone and current.pair == pair:
+    return
+  if prefixOnly:
+    vm.putComparison(ScratchpadComparison(expression: expression, pair: pair,
+                                          state: fcsOffered))
+  else:
+    vm.dropComparison(expression)
+
+proc requestFullComparison*(vm: ScratchpadVM; expression: string): int =
+  ## The user pressed "Compare in full" on `expression`'s row: the comparison
+  ## is running, under the number returned, which the host's answer must
+  ## carry (`finishFullComparison`). 0 when nothing was started: the row
+  ## offers no full comparison (none is needed, or one is running or has
+  ## answered), or this is a mirror and the press went to the primary.
+  if vm.actionSink.forwards("scratchpad", "requestFullComparison",
+      %*{"expression": expression}):
+    return 0
+  var c = vm.comparisonOf(expression)
+  if c.state notin {fcsOffered, fcsRefused}:
+    return 0
+  inc vm.fullRequests
+  c.state = fcsRunning
+  c.request = vm.fullRequests
+  c.outcome = ""
+  vm.putComparison(c)
+  vm.fullRequests
+
+proc cancelFullComparison*(vm: ScratchpadVM; expression: string) =
+  ## The user pressed "Cancel" on `expression`'s running full comparison:
+  ## the row offers "Compare in full" again at once, and the run's answer,
+  ## whenever it comes, is dropped (the request it carries is no longer the
+  ## row's). A no-op when nothing is running.
+  if vm.actionSink.forwards("scratchpad", "cancelFullComparison",
+      %*{"expression": expression}):
+    return
+  var c = vm.comparisonOf(expression)
+  if c.state != fcsRunning:
+    return
+  c.state = fcsOffered
+  c.request = 0
+  vm.putComparison(c)
+
+proc finishFullComparison*(vm: ScratchpadVM; expression: string;
+                           request: int; answered: bool; outcome: string):
+                           bool =
+  ## The host's answer to full comparison `request` of `expression`:
+  ## `answered` with its verdict line, or not with why (naming the values).
+  ## Applied only while that very request is the row's running one, and
+  ## whether it was: an answer to a cancelled request, to a row removed since,
+  ## or to an older pair is stale, and dropped.
+  var c = vm.comparisonOf(expression)
+  if c.state != fcsRunning or c.request != request or request <= 0:
+    return false
+  c.state = if answered: fcsAnswered else: fcsRefused
+  c.outcome = outcome
+  vm.putComparison(c)
+  true
+
+# ---------------------------------------------------------------------------
 # Factory
 # ---------------------------------------------------------------------------
 
@@ -278,6 +440,7 @@ proc createScratchpadVM*(store: ReplayDataStore): ScratchpadVM =
     let localsByExpression =
       createSignal(initTable[string, ScratchpadValueEntry]())
     let expandedPaths = createSignal(initHashSet[string]())
+    let comparisons = createSignal(newSeq[ScratchpadComparison]())
     let chainEntries = createSignal(newSeq[ScratchpadChainEntry]())
 
     let isEmpty = createMemo[bool] proc(): bool =
@@ -291,6 +454,7 @@ proc createScratchpadVM*(store: ReplayDataStore): ScratchpadVM =
       entries: entries,
       localsByExpression: localsByExpression,
       expandedPaths: expandedPaths,
+      comparisons: comparisons,
       chainEntries: chainEntries,
       isEmpty: isEmpty,
       rowCount: rowCount,
