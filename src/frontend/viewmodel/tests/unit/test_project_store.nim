@@ -36,7 +36,7 @@
 ## microtask on JS and this `doAssert` would fire rather than the suite quietly
 ## asserting nothing.
 
-import std/[unittest, algorithm, strutils]
+import std/[unittest, algorithm, strutils, tables]
 
 import ../../platform/outcome
 import ../../platform/store_volume
@@ -523,6 +523,399 @@ suite "test_a_second_tab_cannot_corrupt_the_store — §4.3":
     let second = awaitOutcome(tabA.openProject("p1", t0 + 2))
     check second.value.role == wrOwner
     check second.value.lock.generation == first.value.lock.generation
+
+# ---------------------------------------------------------------------------
+# A fake of the browser's Web Locks, for the suites that take the writer role
+# under them
+# ---------------------------------------------------------------------------
+
+type
+  LockLedger = ref object
+    ## One origin's Web Locks, shared by the tabs (contexts) a suite opens.
+    ## Grants and refuses inline, the way `memory_volume` answers, so a suite
+    ## that does not hold anything back drives it synchronously on every
+    ## backend.
+    holders: Table[string, string]
+      ## Lock name -> the context holding it.
+    requests: seq[tuple[context, name: string, steal: bool]]
+
+proc contextLocks(ledger: LockLedger; context: string): WebLocks =
+  ## The `WebLocks` one tab sees: `navigator.locks` in the context `context`.
+  WebLocks(
+    available: true,
+    description: "fake Web Locks for " & context,
+    request: proc(name: string; steal: bool
+                 ): PlatformFuture[PlatformOutcome[bool]] =
+      ledger.requests.add (context: context, name: name, steal: steal)
+      if steal or not ledger.holders.hasKey(name):
+        ledger.holders[name] = context
+        return resolvedOk(true)
+      # Held — by another context or by this one: Web Locks are not
+      # re-entrant, and `ifAvailable` answers at once rather than waiting.
+      resolvedOk(false),
+    release: proc(name: string): PlatformFuture[PlatformOutcome[Nothing]] =
+      if ledger.holders.getOrDefault(name, "") == context:
+        ledger.holders.del(name)
+      resolvedOk())
+
+proc openLocked(volume: StoreVolume; owner: string; locks: WebLocks
+               ): StoreSession =
+  let opened = awaitOutcome(openStore(volume, owner, true, true, t0, locks))
+  doAssert opened.ok, "the store did not open: " & $opened.error
+  result = opened.value
+  result.acknowledgeDurability()
+
+# ---------------------------------------------------------------------------
+# Two tabs that open one project AT THE SAME MOMENT: taking the writer role
+# has to be atomic, or both tabs take it.
+# ---------------------------------------------------------------------------
+#
+# The suite above drives its two tabs in turn. `memory_volume` answers every
+# operation inline, so one tab's open has read AND written the lock record
+# before the other tab's open has started — the one schedule in which an
+# acquisition made of a read and then a write looks atomic. A browser never
+# promises that schedule: an OPFS read is genuinely pending, so two tabs that
+# open a project at the same moment can both read the record before either
+# has written it, and both then claim it.
+#
+# `heldReadsVolume` gives this file that schedule without leaving the store's
+# own volume: `memory_volume` answers every read, and only WHEN the answer is
+# delivered is controlled. A held read is answered with what the volume held
+# when the read was ISSUED, which is what makes the race deterministic: a read
+# issued before a write cannot see it, however the answers are then ordered.
+#
+# Native backends only, for the reason `test_platform_web.nim`'s
+# `deferredVolume` records: on JS a pending `PlatformFuture` is a real promise
+# that settles on V8's microtask queue, which `drainPlatformCallbacks` cannot
+# run from inside a synchronous test case. `vm-unit` and `vm-unit-wasm` run it.
+
+when not defined(js):
+  import std/asyncdispatch
+
+  type
+    HeldRead = object
+      answer: PlatformOutcome[seq[byte]]
+      future: Future[PlatformOutcome[seq[byte]]]
+
+    ReadGate = ref object
+      ## While `holding`, every read is answered later, by `releaseHeldReads`.
+      holding: bool
+      held: seq[HeldRead]
+
+  proc heldReadsVolume(inner: StoreVolume; gate: ReadGate): StoreVolume =
+    StoreVolume(
+      description: inner.description,
+      durable: inner.durable,
+      readBytes: proc(path: string): PlatformFuture[PlatformOutcome[seq[byte]]] =
+        let answer = inner.readBytes(path)
+        if not gate.holding:
+          return answer
+        let pending = newFuture[PlatformOutcome[seq[byte]]]("held read")
+        gate.held.add HeldRead(answer: answer.read(), future: pending)
+        pending,
+      writeBytes: inner.writeBytes,
+      stat: inner.stat,
+      list: inner.list,
+      createDir: inner.createDir,
+      remove: inner.remove,
+      move: inner.move,
+      atomicMove: inner.atomicMove,
+      usage: inner.usage)
+
+  proc releaseHeldReads(gate: ReadGate) =
+    ## Stop holding, deliver every held answer, and let everything that was
+    ## waiting on one run to completion.
+    gate.holding = false
+    let releasing = gate.held
+    gate.held = @[]
+    for read in releasing:
+      read.future.complete(read.answer)
+    drainPlatformCallbacks()
+
+  proc openOver(volume: StoreVolume; owner: string): StoreSession =
+    let opened = awaitOutcome(openStore(volume, owner, true, true, t0))
+    doAssert opened.ok, "the store did not open: " & $opened.error
+    result = opened.value
+    result.acknowledgeDurability()
+
+  suite "test_two_tabs_opening_one_project_at_once_get_one_writer":
+    setup:
+      let memory = newMemoryVolume()
+      let gate = ReadGate()
+      let volume = heldReadsVolume(memory.asVolume, gate)
+      let tabA = openOver(volume, "tab-a")
+      let tabB = openOver(volume, "tab-b")
+      # A project that exists and that nobody holds: created on the volume,
+      # never opened, so neither tab's open finds a lock record.
+      check awaitOutcome(volume.createDir(workingTreeRoot("p1"))).ok
+
+    teardown:
+      # Whatever a case did, nothing is left waiting on a held read.
+      gate.releaseHeldReads()
+
+    test "two tabs opening a free project at the same moment: one writer":
+      gate.holding = true
+      let openingA = tabA.openProject("p1", t0 + 1)
+      let openingB = tabB.openProject("p1", t0 + 1)
+      # The schedule is the concurrent one: neither open has finished while
+      # the first lock-record read is still unanswered.
+      check not openingA.finished
+      check not openingB.finished
+      gate.releaseHeldReads()
+
+      let a = awaitOutcome(openingA)
+      let b = awaitOutcome(openingB)
+      check a.ok
+      check b.ok
+
+      # EXACTLY ONE WRITER — what each tab believes, and what each was told.
+      var believed = 0
+      for tab in [tabA, tabB]:
+        if tab.writerRole("p1") == wrOwner: inc believed
+      check believed == 1
+      var told = 0
+      for opened in [a.value, b.value]:
+        if opened.role == wrOwner: inc told
+      check told == 1
+
+      # The other tab opened read-only, naming the writer the record names.
+      let (writer, reader) =
+        if a.value.role == wrOwner: (a.value, b.value) else: (b.value, a.value)
+      check writer.lock.generation == 1
+      check reader.role == wrReadOnly
+      check reader.heldBy == writer.heldBy
+      check reader.lock.generation == writer.lock.generation
+      check reader.lock.ownerId == writer.heldBy
+
+      # And it learnt that at open, rather than from its first refused write:
+      # a tab that was told it is the writer and is then refused has already
+      # let its user type into a project it could not save.
+      let readerTab = if reader.heldBy == "tab-a": tabB else: tabA
+      let refused = awaitOutcome(readerTab.writeProjectText("p1", "main.nr", "x"))
+      check not refused.ok
+      check refused.error.kind == pkAccessDenied
+      let writerTab = if writer.heldBy == "tab-a": tabA else: tabB
+      check awaitOutcome(writerTab.writeProjectText("p1", "main.nr", "y")).ok
+
+    test "the control: the same two tabs opening in turn get one writer":
+      ## The volume above with nothing held is `memory_volume`: the first open
+      ## has finished before the second starts, which is the schedule the
+      ## suite before this one drives.
+      let a = awaitOutcome(tabA.openProject("p1", t0 + 1))
+      let b = awaitOutcome(tabB.openProject("p1", t0 + 1))
+      check a.ok and b.ok
+      check a.value.role == wrOwner
+      check b.value.role == wrReadOnly
+      check b.value.heldBy == "tab-a"
+      check tabA.writerRole("p1") == wrOwner
+      check tabB.writerRole("p1") == wrReadOnly
+
+    test "a takeover that starts while a write is being checked waits for it":
+      ## The per-write check takes the same mutex as an acquisition, so a
+      ## takeover cannot read and rewrite the record in the middle of it.
+      check awaitOutcome(tabA.openProject("p1", t0 + 1)).ok
+      gate.holding = true
+      let writing = tabA.writeProjectText("p1", "main.nr", "from a")
+      let taking = tabB.takeOverProject("p1", t0 + 2)
+      check not writing.finished
+      check not taking.finished
+      check processStoreMutex().waiting == 1
+      gate.releaseHeldReads()
+      # A's check ran first and found A the writer; B's takeover then bumped
+      # the generation, so A's NEXT write is the one refused.
+      check awaitOutcome(writing).ok
+      let taken = awaitOutcome(taking)
+      check taken.ok
+      check taken.value.role == wrOwner
+      check taken.value.lock.generation == 2
+      let stale = awaitOutcome(tabA.writeProjectText("p1", "main.nr", "late"))
+      check not stale.ok
+      check stale.error.kind == pkConflict
+      check not processStoreMutex().isLocked
+
+  # -------------------------------------------------------------------------
+  # The same race under Web Locks: the tab refused the lock is read-only at
+  # once, whatever the record says, because the record is not what decides.
+  # -------------------------------------------------------------------------
+
+  suite "test_two_tabs_opening_one_project_at_once_get_one_writer — Web Locks":
+    setup:
+      let memory = newMemoryVolume()
+      let gate = ReadGate()
+      let volume = heldReadsVolume(memory.asVolume, gate)
+      let locks = LockLedger()
+      let tabA = openLocked(volume, "tab-a", locks.contextLocks("context-a"))
+      let tabB = openLocked(volume, "tab-b", locks.contextLocks("context-b"))
+      check awaitOutcome(volume.createDir(workingTreeRoot("p1"))).ok
+
+    teardown:
+      gate.releaseHeldReads()
+
+    test "two tabs opening a free project at the same moment: one writer":
+      gate.holding = true
+      let openingA = tabA.openProject("p1", t0 + 1)
+      let openingB = tabB.openProject("p1", t0 + 1)
+      gate.releaseHeldReads()
+      let a = awaitOutcome(openingA)
+      let b = awaitOutcome(openingB)
+      check a.ok and b.ok
+      check a.value.role == wrOwner
+      check b.value.role == wrReadOnly
+      check tabA.writerRole("p1") == wrOwner
+      check tabB.writerRole("p1") == wrReadOnly
+      # B's read was answered before A's record existed, and it is read-only
+      # all the same: the lock decided, not the record.
+      check b.value.heldBy == ""
+      check locks.holders[projectLockName("p1")] == "context-a"
+      check awaitOutcome(tabA.writeProjectText("p1", "main.nr", "a")).ok
+      let refused = awaitOutcome(tabB.writeProjectText("p1", "main.nr", "b"))
+      check refused.error.kind == pkAccessDenied
+
+# ---------------------------------------------------------------------------
+suite "the writer role under Web Locks":
+# ---------------------------------------------------------------------------
+#
+# A fake of the browser's lock manager, shared by the tabs it is handed to,
+# that answers inline — so these run on every backend, JS included.
+
+  setup:
+    let memory = newMemoryVolume()
+    let locks = LockLedger()
+    let tabA = openLocked(memory.asVolume, "tab-a",
+                          locks.contextLocks("context-a"))
+    let tabB = openLocked(memory.asVolume, "tab-b",
+                          locks.contextLocks("context-b"))
+    let lockName = projectLockName("p1")
+    check awaitOutcome(memory.asVolume.createDir(workingTreeRoot("p1"))).ok
+
+  test "the lock is named for the project and asked for without waiting":
+    check lockName == "noir-studio/project/p1"
+    let opened = awaitOutcome(tabA.openProject("p1", t0 + 1))
+    check opened.ok
+    check opened.value.role == wrOwner
+    check opened.value.lock.generation == 1
+    check tabA.usesWebLocks
+    check locks.requests == @[(context: "context-a", name: lockName,
+                               steal: false)]
+    check locks.holders[lockName] == "context-a"
+
+  test "a tab refused the lock is read-only, even before the holder's record exists":
+    ## The moment between a tab being granted the lock and its record landing.
+    locks.holders[lockName] = "context-elsewhere"
+    let before = memory.writeCount
+    let opened = awaitOutcome(tabB.openProject("p1", t0 + 1))
+    check opened.ok
+    check opened.value.role == wrReadOnly
+    check opened.value.heldBy == ""
+    check memory.writeCount == before
+    let refused = awaitOutcome(tabB.writeProjectText("p1", "main.nr", "x"))
+    check not refused.ok
+    check refused.error.kind == pkAccessDenied
+
+  test "the second tab is refused while the first holds it, and told who":
+    check awaitOutcome(tabA.openProject("p1", t0 + 1)).value.role == wrOwner
+    let opened = awaitOutcome(tabB.openProject("p1", t0 + 2))
+    check opened.ok
+    check opened.value.role == wrReadOnly
+    check opened.value.heldBy == "tab-a"
+    check locks.holders[lockName] == "context-a"
+
+  test "a holder that is gone has lost its lock, so the next tab is the writer":
+    ## The reload, the crash and the discarded tab: the context ends and its
+    ## locks with it. Without Web Locks the same tab opens read-only (see the
+    ## reload in `e2e_project_survives_reload_and_crash`); with them nothing
+    ## is left to take over.
+    check awaitOutcome(tabA.openProject("p1", t0 + 1)).value.role == wrOwner
+    locks.holders.del(lockName)                  # context-a has ended
+    let opened = awaitOutcome(tabB.openProject("p1", t0 + 2))
+    check opened.ok
+    check opened.value.role == wrOwner
+    check opened.value.lock.generation == 2
+    check opened.value.lock.ownerId == "tab-b"
+    check locks.holders[lockName] == "context-b"
+
+  test "takeover steals the lock, and the old holder's next write is refused":
+    check awaitOutcome(tabA.openProject("p1", t0 + 1)).value.role == wrOwner
+    let taken = awaitOutcome(tabB.takeOverProject("p1", t0 + 2))
+    check taken.ok
+    check taken.value.role == wrOwner
+    check taken.value.lock.generation == 2
+    check locks.requests[^1] == (context: "context-b", name: lockName,
+                                 steal: true)
+    check locks.holders[lockName] == "context-b"
+    check awaitOutcome(tabB.writeProjectText("p1", "main.nr", "b")).ok
+
+    let stale = awaitOutcome(tabA.writeProjectText("p1", "main.nr", "a"))
+    check not stale.ok
+    check stale.error.kind == pkConflict
+    check tabA.writerRole("p1") == wrReadOnly
+    # A's giving back did not release the lock B now holds.
+    check locks.holders[lockName] == "context-b"
+    check awaitOutcome(tabB.readProjectText("p1", "main.nr")).value == "b"
+
+  test "reopening in the tab that holds it neither asks again nor bumps":
+    let first = awaitOutcome(tabA.openProject("p1", t0 + 1))
+    let second = awaitOutcome(tabA.openProject("p1", t0 + 2))
+    check second.value.role == wrOwner
+    check second.value.lock.generation == first.value.lock.generation
+    check locks.requests.len == 1
+
+  test "reopening after the lock was stolen is read-only, and keeps nothing":
+    check awaitOutcome(tabA.openProject("p1", t0 + 1)).value.role == wrOwner
+    check awaitOutcome(tabB.takeOverProject("p1", t0 + 2)).ok
+    let reopened = awaitOutcome(tabA.openProject("p1", t0 + 3))
+    check reopened.ok
+    check reopened.value.role == wrReadOnly
+    check reopened.value.heldBy == "tab-b"
+    check tabA.writerRole("p1") == wrReadOnly
+    check locks.holders[lockName] == "context-b"
+
+  test "releasing gives the lock back, so the next tab is granted it":
+    check awaitOutcome(tabA.openProject("p1", t0 + 1)).value.role == wrOwner
+    check awaitOutcome(tabA.releaseProject("p1")).ok
+    check not locks.holders.hasKey(lockName)
+    let opened = awaitOutcome(tabB.openProject("p1", t0 + 2))
+    check opened.value.role == wrOwner
+    check opened.value.lock.generation == 1
+
+  test "a tab whose record cannot be written does not keep the lock":
+    ## Granted the lock, then refused by the volume: holding on would leave
+    ## the project with no writer and every other tab read-only.
+    memory.failWritesUnder = projectLockPath("p1")
+    let failed = awaitOutcome(tabA.openProject("p1", t0 + 1))
+    check not failed.ok
+    check failed.error.kind == pkFailed
+    check tabA.writerRole("p1") == wrReadOnly
+    check not locks.holders.hasKey(lockName)
+    memory.failWritesUnder = ""
+    check awaitOutcome(tabB.openProject("p1", t0 + 2)).value.role == wrOwner
+
+# ---------------------------------------------------------------------------
+suite "the writer role without Web Locks":
+# ---------------------------------------------------------------------------
+
+  test "a store opened with no Web Locks takes the role under the mutex":
+    let volume = newMemoryVolume()
+    let session = openFresh(volume)
+    check not session.usesWebLocks
+    check awaitOutcome(session.createProject("p1", "demo", t0)).value.role ==
+      wrOwner
+
+  test "a failed acquisition leaves the process's mutex free":
+    ## Otherwise one refused write of a lock record would leave every later
+    ## acquisition of the process waiting for ever.
+    let volume = newMemoryVolume()
+    let tabA = openFresh(volume, "tab-a")
+    let tabB = openFresh(volume, "tab-b")
+    check awaitOutcome(volume.asVolume.createDir(workingTreeRoot("p1"))).ok
+    volume.failWritesUnder = projectLockPath("p1")
+    let failed = awaitOutcome(tabA.openProject("p1", t0 + 1))
+    check not failed.ok
+    check failed.error.kind == pkFailed
+    check not processStoreMutex().isLocked
+    volume.failWritesUnder = ""
+    check awaitOutcome(tabB.openProject("p1", t0 + 2)).value.role == wrOwner
+    check not processStoreMutex().isLocked
 
 # ---------------------------------------------------------------------------
 suite "test_committed_history_survives_a_corrupted_working_tree — §4.1":

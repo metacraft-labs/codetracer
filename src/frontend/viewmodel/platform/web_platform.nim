@@ -26,10 +26,10 @@
 ## - the host-free gate type-checks all of it, on the C backend, today;
 ## - `vm-unit-js` runs all of it, on the backend it ships on, against a bridge
 ##   whose behaviour the suite controls;
-## - the browser-specific code that remains is `host/web_browser.nim` and
-##   `host/opfs_volume.nim`, which are small, are the only things that need a
-##   browser to exercise, and are structured so a fake OPFS global drives them
-##   under node.
+## - the browser-specific code that remains is `host/web_browser.nim`,
+##   `host/opfs_volume.nim` and `host/web_locks.nim`, which are small, are the
+##   only things that need a browser to exercise, and are structured so a fake
+##   OPFS or Web Locks global drives them under node.
 ##
 ## That is a smaller residual than "53 modules the gate cannot see", and it is
 ## the shape NS2 recommends for the container instantiation too.
@@ -97,6 +97,12 @@ type
       ## denied.
     ownerId*: string
       ## Identifies this tab for the one-writer lock. Minted per page load.
+    webLocks*: WebLocks
+      ## The tab's `navigator.locks` (`host/web_locks.nim`), under which the
+      ## store takes a project's writer role atomically across tabs.
+      ## `noWebLocks()` is a legitimate value — a browser without them — and
+      ## the store then takes the role under its in-process mutex, which
+      ## excludes this tab's own sessions and no other tab's.
     nowMs*: proc(): int64
       ## The clock, through a proc, because `std/times` is the *time* facade's
       ## concern and a store that read the wall clock directly would be
@@ -629,7 +635,7 @@ proc newWebPlatform*(bridge: BrowserBridge; store: StoreSession): WebPlatform =
 proc openWebStore*(bridge: BrowserBridge
                   ): PlatformFuture[PlatformOutcome[StoreSession]] =
   openStore(bridge.volume, bridge.ownerId, bridge.persistenceGranted,
-            bridge.persistenceAnswered, bridge.nowMs())
+            bridge.persistenceAnswered, bridge.nowMs(), bridge.webLocks)
 
 proc activateProject*(web: WebPlatform; projectId: string
                      ): PlatformFuture[PlatformOutcome[ProjectOpen]] =

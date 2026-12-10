@@ -3,8 +3,9 @@
 ##
 ## `platform/web_platform.nim` builds all seven facades over a `BrowserBridge`
 ## and a `StoreVolume`, and reaches no browser API. This module supplies both,
-## and is one of only two in the web instantiation that a browser is needed to
-## run (the other is `opfs_volume.nim`). Its header explains why the split runs
+## and is one of only three in the web instantiation that a browser is needed
+## to run (the others are `opfs_volume.nim` and `web_locks.nim`). Its header
+## explains why the split runs
 ## this way rather than the obvious way: NS1's gate cannot type-check a
 ## `when defined(js)` branch, and a web instantiation written as one large
 ## such branch would be the most important module in the product to check and
@@ -47,6 +48,7 @@ import ../platform/wasm_worker
 import ../platform/noir_wasm_modules
 import ../platform/web_deployment
 import ./opfs_volume
+import ./web_locks
 
 export web_platform, web_entry
 
@@ -191,6 +193,10 @@ proc newBrowserBridge*(volume: StoreVolume; persistenceGranted,
       # Per page load, and random. A stable id — derived from the origin, say —
       # would make a reloaded tab indistinguishable from a second one, and
       # §4.3's whole protocol turns on telling those apart.
+    webLocks: newBrowserWebLocks(),
+      # `navigator.locks`, or `noWebLocks` in a browser without it. This is
+      # what makes two tabs opening one project at the same moment end with
+      # one writer; the store's own mutex cannot see another tab.
     nowMs: proc(): int64 = jsNowMs().int64,
     tab: newBrowserTabBridge(),
     shareLinkOrigin: $jsShareOrigin(),

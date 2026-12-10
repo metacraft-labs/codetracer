@@ -41,8 +41,9 @@ import ./outcome
 import ./store_volume
 import ./store_schema
 import ./store_durability
+import ./writer_lock
 
-export outcome, store_volume, store_schema, store_durability
+export outcome, store_volume, store_schema, store_durability, writer_lock
 
 type
   WriterRole* = enum
@@ -80,6 +81,13 @@ type
     announcementAcknowledged: bool
     openDecision*: StoreOpenDecision
     heldLocks: Table[string, ProjectLock]
+    webLocks: WebLocks
+      ## The host's Web Locks, or `noWebLocks()`. Decides how the writer role
+      ## is taken atomically: under the project's Web Lock when available,
+      ## under `mutex` otherwise (`writer_lock.nim`).
+    mutex: StoreMutex
+      ## `processStoreMutex()`: the same object for every session of the
+      ## process, which is what lets it exclude the others.
     tempCounter: int
     everExported*: Table[string, bool]
 
@@ -155,13 +163,19 @@ proc toText(bytes: seq[byte]): string =
 
 proc openStore*(volume: StoreVolume; ownerId: string;
                 persistenceGranted, persistenceAnswered: bool;
-                nowMs: int64): PlatformFuture[PlatformOutcome[StoreSession]] =
+                nowMs: int64; webLocks: WebLocks = noWebLocks()
+               ): PlatformFuture[PlatformOutcome[StoreSession]] =
   ## §4.5's decision, then at most one write.
   ##
   ## The read of the descriptor is allowed to fail with `pkNotFound` — that is
   ## the first-visit case — and every other failure is reported rather than
   ## treated as "fresh", because opening a store we could not read as though it
   ## were empty is how an existing project gets overwritten.
+  ##
+  ## `webLocks` is the tab's `navigator.locks` (`host/web_locks.nim`), passed
+  ## by the web instantiation. Left out, the session takes every writer role
+  ## under the process's one mutex, which is right for a host-free store used
+  ## by one process and for every suite that drives the store directly.
   let condition = conditionFor(volume, persistenceGranted, persistenceAnswered)
 
   proc build(decision: StoreOpenDecision): StoreSession =
@@ -173,6 +187,8 @@ proc openStore*(volume: StoreVolume; ownerId: string;
       announcementAcknowledged: false,
       openDecision: decision,
       heldLocks: initTable[string, ProjectLock](),
+      webLocks: webLocks,
+      mutex: processStoreMutex(),
       tempCounter: 0,
       everExported: initTable[string, bool]())
 
@@ -243,6 +259,19 @@ proc refreshDurability*(session: StoreSession; condition: StorageCondition) =
 # ---------------------------------------------------------------------------
 # One writer per project — §4.3
 # ---------------------------------------------------------------------------
+#
+# Taking the writer role reads the lock record and then writes it, and a read
+# followed by a write is atomic only under something exclusive: the project's
+# Web Lock where the host has Web Locks, the process's one `StoreMutex`
+# otherwise. `writer_lock.nim` says why each is enough. Either way the record
+# stays what every write is checked against, because a tab whose Web Lock was
+# stolen may not know it yet; the record the stealer wrote is what refuses its
+# next write.
+
+proc usesWebLocks*(session: StoreSession): bool =
+  ## Whether this session takes its writer roles under Web Locks (true) or
+  ## under the process's mutex (false).
+  session.webLocks.available
 
 proc readLock(session: StoreSession; projectId: string
              ): PlatformFuture[PlatformOutcome[ProjectLock]] =
@@ -271,16 +300,58 @@ proc claim(session: StoreSession; projectId: string; previous: ProjectLock;
         projectId: projectId, role: wrOwner, heldBy: session.ownerId,
         lock: lock)))
 
-proc openProject*(session: StoreSession; projectId: string; nowMs: int64
+proc ownerOpen(session: StoreSession; projectId: string; lock: ProjectLock
+              ): PlatformFuture[PlatformOutcome[ProjectOpen]] =
+  session.heldLocks[projectId] = lock
+  resolvedOk(ProjectOpen(
+    projectId: projectId, role: wrOwner, heldBy: session.ownerId, lock: lock))
+
+proc readOnlyOpen(session: StoreSession; projectId: string; existing: ProjectLock
                  ): PlatformFuture[PlatformOutcome[ProjectOpen]] =
-  ## Acquire the writer role if it is free, otherwise open read-only.
-  ##
-  ## There is deliberately **no staleness timeout**. A lock whose holder died
-  ## without releasing it would, under a timeout, be silently stolen after N
-  ## seconds — which is last-writer-wins with a delay, the thing §4.3 rules
-  ## out. The recovery is `takeOverProject`, which is a user action, and the
-  ## read-only tab says who holds it so the action is informed rather than
-  ## blind.
+  ## `heldBy` is the holder the record names. Under Web Locks that can be
+  ## empty for a moment: a tab that has just been granted the lock has not
+  ## written its record yet.
+  session.heldLocks.del(projectId)
+  resolvedOk(ProjectOpen(
+    projectId: projectId, role: wrReadOnly, heldBy: existing.ownerId,
+    lock: existing))
+
+proc giveBackWebLock(session: StoreSession; projectId: string
+                    ): PlatformFuture[PlatformOutcome[Nothing]] =
+  ## Release the project's Web Lock because this tab is not, or is no longer,
+  ## the writer. Never fails: a release that fails leaves the lock to end with
+  ## this tab's context, and the failure that led here is the one worth
+  ## reporting.
+  proc ignored(error: PlatformError
+              ): PlatformFuture[PlatformOutcome[Nothing]] =
+    resolvedOk()
+  recoverOutcome(session.webLocks.release(projectLockName(projectId)), ignored)
+
+proc claimHoldingWebLock(session: StoreSession; projectId: string;
+                         nowMs: int64
+                        ): PlatformFuture[PlatformOutcome[ProjectOpen]] =
+  ## This tab has just been granted the project's Web Lock, so whoever the
+  ## record names no longer holds it — it released it, was closed, or had it
+  ## stolen — and the record is rewritten with the next generation, takeover
+  ## or not. If it cannot be, the lock is given back rather than held by a tab
+  ## that is not the writer, which would leave every other tab read-only.
+  proc giveUp(error: PlatformError
+             ): PlatformFuture[PlatformOutcome[ProjectOpen]] =
+    session.heldLocks.del(projectId)
+    thenOutcome(session.giveBackWebLock(projectId),
+      proc(ignored: Nothing): PlatformFuture[PlatformOutcome[ProjectOpen]] =
+        resolved(failed[ProjectOpen](error)))
+  recoverOutcome(
+    thenOutcome(session.readLock(projectId),
+      proc(existing: ProjectLock): PlatformFuture[PlatformOutcome[ProjectOpen]] =
+        session.claim(projectId, existing, nowMs)),
+    giveUp)
+
+proc openUnderMutex(session: StoreSession; projectId: string; nowMs: int64
+                   ): PlatformFuture[PlatformOutcome[ProjectOpen]] =
+  ## The decision is made from the record alone, so it is run under the
+  ## process's mutex: no other session's acquisition can read the record
+  ## between this one's read and its write.
   thenOutcome(session.readLock(projectId),
     proc(existing: ProjectLock): PlatformFuture[PlatformOutcome[ProjectOpen]] =
       if existing.generation == 0:
@@ -289,27 +360,88 @@ proc openProject*(session: StoreSession; projectId: string; nowMs: int64
         # Our own lock, from earlier in this session. Re-entrant, and NOT a
         # generation bump: bumping here would invalidate a write we are in the
         # middle of issuing.
-        session.heldLocks[projectId] = existing
-        return resolvedOk(ProjectOpen(
-          projectId: projectId, role: wrOwner, heldBy: session.ownerId,
-          lock: existing))
-      session.heldLocks.del(projectId)
-      resolvedOk(ProjectOpen(
-        projectId: projectId, role: wrReadOnly, heldBy: existing.ownerId,
-        lock: existing)))
+        return session.ownerOpen(projectId, existing)
+      session.readOnlyOpen(projectId, existing))
+
+proc openWithWebLock(session: StoreSession; projectId: string; nowMs: int64
+                    ): PlatformFuture[PlatformOutcome[ProjectOpen]] =
+  ## The Web Lock decides: granted is the writer, refused is read-only, and a
+  ## refusal is immediate rather than a wait (`ifAvailable`).
+  if session.heldLocks.hasKey(projectId):
+    # Re-entrant. This tab was granted the lock earlier and has not released
+    # it; asking again would be refused, because Web Locks are not
+    # re-entrant. The record says whether it is still ours: if another tab
+    # has stolen the lock and written its record, this tab is not the writer
+    # and keeps nothing of the lock.
+    let held = session.heldLocks[projectId]
+    return thenOutcome(session.readLock(projectId),
+      proc(existing: ProjectLock): PlatformFuture[PlatformOutcome[ProjectOpen]] =
+        if existing.generation == held.generation and
+           existing.ownerId == held.ownerId:
+          return session.ownerOpen(projectId, existing)
+        session.heldLocks.del(projectId)
+        thenOutcome(session.giveBackWebLock(projectId),
+          proc(ignored: Nothing): PlatformFuture[PlatformOutcome[ProjectOpen]] =
+            session.readOnlyOpen(projectId, existing)))
+  thenOutcome(session.webLocks.request(projectLockName(projectId), false),
+    proc(granted: bool): PlatformFuture[PlatformOutcome[ProjectOpen]] =
+      if granted:
+        return session.claimHoldingWebLock(projectId, nowMs)
+      thenOutcome(session.readLock(projectId),
+        proc(existing: ProjectLock): PlatformFuture[PlatformOutcome[ProjectOpen]] =
+          session.readOnlyOpen(projectId, existing)))
+
+proc openProject*(session: StoreSession; projectId: string; nowMs: int64
+                 ): PlatformFuture[PlatformOutcome[ProjectOpen]] =
+  ## Acquire the writer role if it is free, otherwise open read-only.
+  ##
+  ## Atomic: of two tabs that open a free project at the same moment, exactly
+  ## one is the writer and the other is told at once that it is read-only —
+  ## under the project's Web Lock where the host has Web Locks, under the
+  ## process's mutex where it has not (`writer_lock.nim`).
+  ##
+  ## There is deliberately **no staleness timeout**. A lock whose holder died
+  ## without releasing it would, under a timeout, be silently stolen after N
+  ## seconds — which is last-writer-wins with a delay, the thing §4.3 rules
+  ## out. Under Web Locks a dead holder's lock ends with its context, so the
+  ## next tab is granted it; without them the recovery is `takeOverProject`,
+  ## which is a user action, and the read-only tab says who holds it so the
+  ## action is informed rather than blind.
+  if session.usesWebLocks:
+    return session.openWithWebLock(projectId, nowMs)
+  session.mutex.serialised(
+    proc(): PlatformFuture[PlatformOutcome[ProjectOpen]] =
+      session.openUnderMutex(projectId, nowMs))
 
 proc takeOverProject*(session: StoreSession; projectId: string; nowMs: int64
                      ): PlatformFuture[PlatformOutcome[ProjectOpen]] =
   ## The explicit takeover §4.3 requires. Bumps the generation, which is what
-  ## the previous holder's next write will notice.
-  thenOutcome(session.readLock(projectId),
-    proc(existing: ProjectLock): PlatformFuture[PlatformOutcome[ProjectOpen]] =
-      session.claim(projectId, existing, nowMs))
+  ## the previous holder's next write will notice. Under Web Locks the lock is
+  ## requested with `steal`, which takes it from the holder at once.
+  if session.usesWebLocks:
+    return thenOutcome(
+      session.webLocks.request(projectLockName(projectId), true),
+      proc(granted: bool): PlatformFuture[PlatformOutcome[ProjectOpen]] =
+        if not granted:
+          # A steal is always granted. A host that says otherwise has not
+          # given this tab the lock, so this tab must not write the record.
+          return resolvedErr[ProjectOpen](pkConflict,
+            "the project could not be taken over; nothing was written")
+        session.claimHoldingWebLock(projectId, nowMs))
+  session.mutex.serialised(
+    proc(): PlatformFuture[PlatformOutcome[ProjectOpen]] =
+      thenOutcome(session.readLock(projectId),
+        proc(existing: ProjectLock): PlatformFuture[PlatformOutcome[ProjectOpen]] =
+          session.claim(projectId, existing, nowMs)))
 
 proc releaseProject*(session: StoreSession; projectId: string
                     ): PlatformFuture[PlatformOutcome[Nothing]] =
   ## Relinquish cleanly. Removes the record rather than blanking it, so the
-  ## next opener takes generation 1 and no state accumulates.
+  ## next opener takes generation 1 and no state accumulates. Under Web Locks
+  ## the lock is given back too, after the record and whether or not the
+  ## record could be removed: the next tab granted the lock rewrites the
+  ## record anyway, and a tab that is no longer the writer must not keep the
+  ## lock that makes every other tab read-only.
   if not session.heldLocks.hasKey(projectId):
     return resolvedOk()
   session.heldLocks.del(projectId)
@@ -317,8 +449,20 @@ proc releaseProject*(session: StoreSession; projectId: string
                   ): PlatformFuture[PlatformOutcome[Nothing]] =
     if error.kind == pkNotFound: resolvedOk()
     else: resolved(failed[Nothing](error))
-  recoverOutcome(
+  let removed = recoverOutcome(
     session.volume.remove(projectLockPath(projectId), false), alreadyGone)
+  if not session.usesWebLocks:
+    return removed
+  proc releaseAfterFailure(error: PlatformError
+                          ): PlatformFuture[PlatformOutcome[Nothing]] =
+    thenOutcome(session.giveBackWebLock(projectId),
+      proc(ignored: Nothing): PlatformFuture[PlatformOutcome[Nothing]] =
+        resolved(failed[Nothing](error)))
+  recoverOutcome(
+    thenOutcome(removed,
+      proc(ignored: Nothing): PlatformFuture[PlatformOutcome[Nothing]] =
+        session.giveBackWebLock(projectId)),
+    releaseAfterFailure)
 
 proc writerRole*(session: StoreSession; projectId: string): WriterRole =
   ## What this tab believes it is. The belief is re-checked against the volume
@@ -335,23 +479,47 @@ proc verifyWriter(session: StoreSession; projectId: string
   ## tab, and the whole failure §4.3 exists to prevent is precisely a tab that
   ## believes it still holds a lock it does not. A cached belief is exactly the
   ## thing under suspicion, so it cannot be the thing consulted.
-  if not session.heldLocks.hasKey(projectId):
-    return resolvedErr[Nothing](pkAccessDenied,
+  ##
+  ## Without Web Locks the check runs under the process's mutex, so it never
+  ## reads the record while an acquisition is between its read and its write.
+  proc readOnlyRefusal(): PlatformFuture[PlatformOutcome[Nothing]] =
+    resolvedErr[Nothing](pkAccessDenied,
       "this tab has the project open read-only; take over the project to " &
       "make changes")
-  let held = session.heldLocks[projectId]
-  thenOutcome(session.readLock(projectId),
-    proc(current: ProjectLock): PlatformFuture[PlatformOutcome[Nothing]] =
-      if current.generation == held.generation and
-         current.ownerId == held.ownerId:
-        return resolvedOk()
-      # Relinquish cleanly, here, rather than letting the caller retry into an
-      # interleave. §4.3: "There is no merge and no last-writer-wins."
-      session.heldLocks.del(projectId)
-      resolvedErr[Nothing](pkConflict,
-        "another tab has taken over this project, so this tab is now " &
-        "read-only; nothing was written",
-        "lock generation " & $held.generation & " -> " & $current.generation))
+  if not session.heldLocks.hasKey(projectId):
+    return readOnlyRefusal()
+
+  proc check(): PlatformFuture[PlatformOutcome[Nothing]] =
+    # Read what this tab holds when the check RUNS, not when it was asked
+    # for: under the mutex it may have waited behind this tab's own takeover.
+    if not session.heldLocks.hasKey(projectId):
+      return readOnlyRefusal()
+    let held = session.heldLocks[projectId]
+    thenOutcome(session.readLock(projectId),
+      proc(current: ProjectLock): PlatformFuture[PlatformOutcome[Nothing]] =
+        if current.generation == held.generation and
+           current.ownerId == held.ownerId:
+          return resolvedOk()
+        # Relinquish cleanly, here, rather than letting the caller retry into
+        # an interleave. §4.3: "There is no merge and no last-writer-wins."
+        session.heldLocks.del(projectId)
+        let refusal = failed[Nothing](pkConflict,
+          "another tab has taken over this project, so this tab is now " &
+          "read-only; nothing was written",
+          "lock generation " & $held.generation & " -> " &
+            $current.generation)
+        if not session.usesWebLocks:
+          return resolved(refusal)
+        # A read-only tab keeps no Web Lock. Normally the stealer already has
+        # it; if the record was lost instead, holding on would leave the
+        # project with no writer and every other tab read-only.
+        thenOutcome(session.giveBackWebLock(projectId),
+          proc(ignored: Nothing): PlatformFuture[PlatformOutcome[Nothing]] =
+            resolved(refusal)))
+
+  if session.usesWebLocks:
+    return check()
+  session.mutex.serialised(check)
 
 # ---------------------------------------------------------------------------
 # Atomic writes — §4.4

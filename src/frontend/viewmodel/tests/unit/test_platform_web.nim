@@ -143,12 +143,13 @@ proc newFakeTabBridge(log: BridgeLog): BrowserTabBridge =
 
 proc newFakeBridge(volume: StoreVolume; log: BridgeLog;
                    granted = true; answered = true;
-                   shareOrigin = ""): BrowserBridge =
+                   shareOrigin = ""; webLocks = noWebLocks()): BrowserBridge =
   BrowserBridge(
     volume: volume,
     persistenceGranted: granted,
     persistenceAnswered: answered,
     ownerId: "tab-under-test",
+    webLocks: webLocks,
     nowMs: proc(): int64 = t0,
     tab: newFakeTabBridge(log),
     shareLinkOrigin: shareOrigin,
@@ -561,6 +562,51 @@ suite "the durability gate stops the first keystroke — §4.2":
     discard awaitOutcome(web.activateProject("p1"))
     let listed = awaitOutcome(web.platform.fs.listDir(""))
     check listed.ok
+
+# ---------------------------------------------------------------------------
+suite "the tab's Web Locks decide its writer role":
+# ---------------------------------------------------------------------------
+
+  test "a tab refused the project's Web Lock is read-only through the facade":
+    ## `openWebStore` hands the bridge's `navigator.locks` to the store. A
+    ## store that dropped them would take the writer role under its own
+    ## in-process mutex, which no other tab can see, and two tabs would both
+    ## be writers again.
+    let log = BridgeLog()
+    let memory = newMemoryVolume()
+    var asked: seq[tuple[name: string, steal: bool]] = @[]
+    let heldElsewhere = WebLocks(
+      available: true,
+      description: "a tab whose projects' locks another tab holds",
+      request: proc(name: string; steal: bool
+                   ): PlatformFuture[PlatformOutcome[bool]] =
+        asked.add (name: name, steal: steal)
+        resolvedOk(steal),
+      release: proc(name: string): PlatformFuture[PlatformOutcome[Nothing]] =
+        resolvedOk())
+    let bridge = newFakeBridge(memory.asVolume, log, webLocks = heldElsewhere)
+    let opened = awaitOutcome(openWebStore(bridge))
+    check opened.ok
+    opened.value.acknowledgeDurability()
+    check opened.value.usesWebLocks
+
+    let web = newWebPlatform(bridge, opened.value)
+    check awaitOutcome(web.store.createProject("p1", "demo", t0)).ok
+    let activated = awaitOutcome(web.activateProject("p1"))
+    check activated.ok
+    check activated.value.role == wrReadOnly
+    check asked.len > 0
+    check asked[0] == (name: projectLockName("p1"), steal: false)
+    let refused = awaitOutcome(web.platform.fs.writeText("a.nr", "x"))
+    check not refused.ok
+    check refused.error.kind == pkAccessDenied
+
+    # The takeover the read-only tab offers steals the lock, and then writes.
+    let taken = awaitOutcome(web.store.takeOverProject("p1", t0 + 1))
+    check taken.ok
+    check taken.value.role == wrOwner
+    check asked[^1] == (name: projectLockName("p1"), steal: true)
+    check awaitOutcome(web.platform.fs.writeText("a.nr", "x")).ok
 
 # ---------------------------------------------------------------------------
 suite "archive export, end to end through the facade — §6.2":
