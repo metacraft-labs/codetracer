@@ -715,7 +715,7 @@ const
     op("story-playback.rewind", StoryPlaybackTable, "Playback: Rewind"),
     # The session activity timeline (`agent_harbor_activity_words`): open and
     # close the focused line, step into it, open every group, close
-    # everything, and move the focus.
+    # everything, move the focus, and scroll the list a page.
     op("session-activity.open", SessionActivityTable, "Activity: Open the Line"),
     op("session-activity.close", SessionActivityTable, "Activity: Close the Line"),
     op("session-activity.step-in", SessionActivityTable, "Activity: Step In"),
@@ -723,6 +723,8 @@ const
     op("session-activity.collapse-all", SessionActivityTable, "Activity: Collapse All"),
     op("session-activity.focus-next", SessionActivityTable, "Activity: Next Line"),
     op("session-activity.focus-previous", SessionActivityTable, "Activity: Previous Line"),
+    op("session-activity.page-down", SessionActivityTable, "Activity: Scroll Down a Page"),
+    op("session-activity.page-up", SessionActivityTable, "Activity: Scroll Up a Page"),
     op("session-activity.toggle", SessionActivityTable, "Activity: Open or Close",
        oaTarget),
     op("session-activity.copy", SessionActivityTable, "Activity: Copy", oaTarget),

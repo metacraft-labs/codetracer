@@ -294,7 +294,7 @@ src/frontend/tui/tests/plat59-visual-replay-mutation-control.sha256	src/frontend
 # Re-grade the arms whose needles sit in them. The omnibox composer
 # (`feat(agent-harbor): prototype the omnibox as the agent composer`) moved
 # overlay_rows.nim and scope_path.nim again (the composer scope and its keys).
-src/frontend/tui/tests/plat59-visual-replay-mutation-control.sha256	src/frontend/viewmodel/keymap/overlay_rows.nim	092a2a5123f4201bd27d7756c774dcbc3f2e80b14ea515064b4c6e5c5d97584e	45633127d0c5e6b81ec96c3ee266fc759f3650f7e32181df52c18a0fe91685dd
+src/frontend/tui/tests/plat59-visual-replay-mutation-control.sha256	src/frontend/viewmodel/keymap/overlay_rows.nim	092a2a5123f4201bd27d7756c774dcbc3f2e80b14ea515064b4c6e5c5d97584e	f03941d8de15807b51ac4ef5ae7f729fb0e2c33ac7689aee9d2507e0116a5d04
 src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256	src/frontend/viewmodel/keymap/scope_path.nim	b6c5ae61a3b680c3360ebbc53a196fdcc68d5b62f76f02d10ca37d6bd383eef2	a312474c4a82e0e68b068a138e2b03e9f70d10ee62285edbd1b4e3ae7008987a
 ci/test/plat70c-find-mutation-control.sha256	src/frontend/gpui/tests/test_plat70c_gpui_plan.nim	f515428c73dfef1c26b6a13cdbf981173574ed2443d97f1af2f8bfc3ff08df46	3a939471f4ab83d1ae1ffe64e845f8bb40058141469f644f0d0f1843b032ca29
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/gpui/window_geometry.nim	1bb7ab477d73f464741feb6e52406b5849226f27dc727383e2263f99c41551f7	0b7d1df71d6c7668de576db718300187b0d94441f14b0ef722c2fea139b3a553
@@ -340,7 +340,7 @@ src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/fronten
 # The omnibox composer moved overlay_rows.nim (the composer scope's key rows) and,
 # above, test_plat64_reachability.nim (its press-only operations); it re-counted
 # test_gpui_window_frame.nim (one more scanned GPUI source). Re-grade those arms.
-src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/viewmodel/keymap/overlay_rows.nim	29d13621166a061d890ce4e32b6f11947812f0926f5f1929385f4b3209618834	45633127d0c5e6b81ec96c3ee266fc759f3650f7e32181df52c18a0fe91685dd
+src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/viewmodel/keymap/overlay_rows.nim	29d13621166a061d890ce4e32b6f11947812f0926f5f1929385f4b3209618834	f03941d8de15807b51ac4ef5ae7f729fb0e2c33ac7689aee9d2507e0116a5d04
 # test_gpui_window_frame.nim moved again: its assertion pin was re-counted 1038 -> 1047 for the
 # scanned element_reuse.nim, then 1047 -> 1056 for the process switcher, then 1056 -> 1065 for the
 # sessions bar frame and for the Agent Harbor views' tooltips (ah_hover_label.nim) on either side,

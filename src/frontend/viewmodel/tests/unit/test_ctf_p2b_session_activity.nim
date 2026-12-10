@@ -8,8 +8,10 @@
 ##   that fits and falls back to the end cut; the trim applies on both sides
 ##   of the "…" (`danglesAroundEllipsis` reads the drawn text itself).
 ## * **The keys** are keymap rows: the router resolves `Right`, `Left`,
-##   `Enter`, `+`, `-`, `Down` and `Up` in the timeline's scope to the
-##   timeline's operations, and `runActivityOperation` moves the viewmodel.
+##   `Enter`, `+`, `-`, `Down`, `Up`, `PageDown` and `PageUp` in the
+##   timeline's scope to the timeline's operations, and
+##   `runActivityOperation` moves the viewmodel; it declines the page keys',
+##   which scroll the host's own drawing.
 ## * **The web view** (`renderAgentHarborSessionActivity`) on the mock
 ##   renderer draws every line the viewmodel publishes, with its facts, in
 ##   order; a press on a line, routed as the page's pointer listener routes
@@ -160,7 +162,9 @@ suite "the keys are keymap rows":
                       (ActivityStepInOperation, "Enter"),
                       (ActivityExpandAllOperation, "+"), (ActivityCollapseAllOperation, "-"),
                       (ActivityFocusNextOperation, "Down"),
-                      (ActivityFocusPreviousOperation, "Up")]:
+                      (ActivityFocusPreviousOperation, "Up"),
+                      (ActivityPageDownOperation, "PageDown"),
+                      (ActivityPageUpOperation, "PageUp")]:
       check router.chordFor(op, SessionFacts(), path, nmNormal) == key
 
   test "the operations move the viewmodel":
@@ -184,6 +188,15 @@ suite "the keys are keymap rows":
       check vm.expandedIds.len == 0
       check vm.runActivityOperation(ActivityFocusPreviousOperation)
       check not vm.runActivityOperation("story-playback.play")
+      # A page is the rows a host drew: the shared runner declines the page
+      # keys, and each host scrolls its own view (a browser by the key's
+      # default, which the declined key leaves to it).
+      for op in ActivityScrollOperations:
+        let followed = vm.follow.val
+        let reading = vm.readingAt.val
+        check not vm.runActivityOperation(op)
+        check vm.follow.val == followed
+        check vm.readingAt.val == reading
       vm.dispose()
       disposeRoot()
 

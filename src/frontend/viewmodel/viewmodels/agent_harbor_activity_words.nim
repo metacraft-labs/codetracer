@@ -26,6 +26,13 @@
 ## and `Up` move the focus. A host routes a key through its router and hands
 ## the operation it resolves to `runActivityOperation`.
 ##
+## `PageDown` and `PageUp` are rows of the same table and scroll the list a
+## page (`ActivityScrollOperations`). How far a page goes depends on the rows
+## the host drew, so `runActivityOperation` declines them and each host
+## scrolls its own view: the terminal pages through `pageActivity`
+## (`tui/agent_harbor/ah_tui_session_activity.nim`), and the browser keeps
+## the key's default scrolling, which the declined key leaves to it.
+##
 ## ## The presses
 ##
 ## A press is routed too (Input-Routing §5.1). A view draws, on each element
@@ -56,11 +63,20 @@ const
   ActivityCopyOperation* = "session-activity.copy"
   ActivityJumpOperation* = "session-activity.jump-to-latest"
   ActivityRetryOperation* = "session-activity.retry"
+  ActivityPageDownOperation* = "session-activity.page-down"
+  ActivityPageUpOperation* = "session-activity.page-up"
   ActivityOperations* = [ActivityOpenOperation, ActivityCloseOperation,
                          ActivityStepInOperation, ActivityExpandAllOperation,
                          ActivityCollapseAllOperation, ActivityFocusNextOperation,
                          ActivityFocusPreviousOperation]
-    ## Every operation the timeline's keys run (`operation_catalogue`).
+    ## Every operation the timeline's keys run on the viewmodel
+    ## (`runActivityOperation`, `operation_catalogue`).
+  ActivityScrollOperations* = [ActivityPageDownOperation, ActivityPageUpOperation]
+    ## The operations the timeline's page keys run (`operation_catalogue`),
+    ## which a host runs on its own drawing: `runActivityOperation` declines
+    ## them. They are not among `ActivityOperations`, so a host that claims
+    ## each of those (the desktop's) leaves these to the browser's own
+    ## scrolling of the list.
   ActivityPressOperations* = [ActivityToggleOperation, ActivityCopyOperation,
                               ActivityJumpOperation, ActivityRetryOperation]
     ## Every operation a press on the timeline carries.
@@ -81,8 +97,14 @@ const
 
 proc runActivityOperation*(vm: SessionTimelineVM; operation: string): bool =
   ## Runs one of the timeline's operations on `vm` (its keys resolve to
-  ## these); false for an operation that is not the timeline's.
+  ## these); false for an operation that is not the timeline's, and for a
+  ## page key's (`ActivityScrollOperations`), which the host runs.
   case operation
+  of ActivityPageDownOperation, ActivityPageUpOperation:
+    # A page is the rows the host drew, which the viewmodel does not know:
+    # the terminal pages its drawing (`pageActivity`), and a browser's
+    # list scrolls by the key's default, which declining it leaves alone.
+    false
   of ActivityOpenOperation:
     for line in vm.lines:
       if line.focused and line.expandable and not line.expanded:

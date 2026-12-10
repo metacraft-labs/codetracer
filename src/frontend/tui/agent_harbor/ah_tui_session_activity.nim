@@ -32,8 +32,25 @@
 ##
 ## Following: while the viewmodel follows (`follow`), the last lines are
 ## drawn; otherwise the anchor line (`anchor`) is drawn first, so new lines
-## never move what the reader reads. `scrollActivity` moves the view and
-## tells the viewmodel where the reader is (`readAt`, `setFollow`).
+## never move what the reader reads.
+##
+## Scrolling: the wheel over the panel scrolls the list by lines
+## (`scrollActivity`; a host's notch is three), and the page keys
+## (`ActivityScrollOperations`, rows of the timeline's keymap table) by a
+## page, the lines wholly on screen less one, so the line at the edge stays
+## in view (`pageActivity`, which a host reaches through
+## `runActivityScroll`). A scroll tells the viewmodel where the reader is:
+## it stops following and reads at the new top line (`setFollow(false)`,
+## `readAt`), and a scroll down that brings the last line into view follows
+## the end again (`setFollow(true)`). A scroll that cannot move the view
+## changes nothing: up from the first line (where a list that fits starts),
+## down while following; so the wheel over a short list never stops the
+## following. A scroll counts the rows the lines get as the drawing does
+## (`listRowsOf`: the head band, the filter row, the suggested-actions block
+## under the list, the unseen chip), and a page leaves out the running
+## strip's row while the strip shows (`showsStrip`). A suggested-actions
+## record line is not the viewmodel's to read at; the timeline's last line
+## stands for it.
 ##
 ## Keys and presses are routed (`agent_harbor_activity_words`): a host
 ## resolves a key in `SessionActivityScope` and hands the operation to
@@ -73,9 +90,31 @@ const
 
 type
   ActivityRow = object
-    ## One line laid out: the rows it takes.
+    ## One line laid out: the rows it takes, counting the blank row that
+    ## sets a turn after the first apart (`gap`), which is drawn only below
+    ## another line.
     line: TimelineLine
     rows: int
+    gap: int
+
+  ListRows = object
+    ## The rows of a panel under its head band and filter row, as the
+    ## drawing shares them out (`listRowsOf`).
+    blockH: int ## the waiting suggested-actions block's, under the list
+    chip: int   ## the unseen chip's: 1 while it shows
+    lines: int  ## the lines' (the running strip's row among them)
+
+  ListView = object
+    ## The list as the drawing lays it out at one size (`listViewOf`).
+    lines: seq[TimelineLine]
+      ## The timeline's lines, then a decided suggestion's record lines.
+    own: int
+      ## How many of `lines` are the timeline's own; the viewmodel reads
+      ## at none of the rest.
+    rows: seq[ActivityRow]
+    space: ListRows
+    first: int
+      ## The first line drawn (`firstShown`).
 
 proc lineStart(line: TimelineLine): int =
   ## The line's first cell after the focus bar's: its indent.
@@ -107,7 +146,7 @@ proc layoutLines(lines: openArray[TimelineLine]; width: int): seq[ActivityRow] =
   for i, line in lines:
     # A blank row sets each turn after the first apart.
     let gap = if line.kind == tlkTurn and i > 0: 1 else: 0
-    result.add ActivityRow(line: line, rows: rowsOf(line, width) + gap)
+    result.add ActivityRow(line: line, rows: rowsOf(line, width) + gap, gap: gap)
 
 proc firstShown(rows: seq[ActivityRow]; vm: SessionTimelineVM; height: int): int =
   ## The first line drawn: the end's when following, else the anchor's.
@@ -132,6 +171,98 @@ proc firstShown(rows: seq[ActivityRow]; vm: SessionTimelineVM; height: int): int
     used += rows[at - 1].rows
     dec at
   at
+
+proc listRowsOf(vm: SessionTimelineVM; width, height: int;
+                tail: SuggestedActionsVM): ListRows =
+  ## THE ONE RULE for the rows a panel `width` × `height` gives its lines,
+  ## which the drawing and a scroll both read, so a scroll moves the lines
+  ## the reader sees: under the head band, the filter row while a filter is
+  ## set; the waiting suggested-actions block takes its rows off the rest
+  ## (leaving the list three at least), beneath the list; the unseen chip
+  ## takes the bottom row of the list's while it shows; the lines get the
+  ## rows left.
+  let below = height - 1 - ord(vm.filter.val.len > 0)
+  result.blockH = if showsBlock(tail): min(tail.blockRows(width), max(0, below - 3))
+                  else: 0
+  result.chip = ord(vm.showsUnseenChip)
+  result.lines = below - result.blockH - result.chip
+
+proc listViewOf(vm: SessionTimelineVM; width, height: int;
+                tail: SuggestedActionsVM): ListView =
+  ## The list `drawSessionActivity` draws at `width` × `height` with
+  ## `tail`'s block: its lines, their rows, the rows they get and the first
+  ## one drawn.
+  let own = vm.lines
+  result.own = own.len
+  result.lines = timelineLinesWith(own, tail)
+  result.rows = layoutLines(result.lines, width)
+  result.space = listRowsOf(vm, width, height, tail)
+  result.first = firstShown(result.rows, vm, result.space.lines)
+
+proc showsStrip(view: ListView; vm: SessionTimelineVM): bool =
+  ## Whether the `Running: <command>` strip shows above the lines, taking
+  ## the first of their rows: while a command runs and its line is not
+  ## among those the list starts to draw. The drawing's rule, and a page's.
+  if runningStripText(vm).len == 0: return false
+  let running = runningLineId(view.lines, vm.runningLine)
+  var used = 0
+  for i in view.first ..< view.rows.len:
+    if used + 1 > view.space.lines: break
+    if view.rows[i].line.id == running: return false
+    used += view.rows[i].rows
+  true
+
+proc rowsFrom(view: ListView; at, i: int): int =
+  ## The rows line `i` takes in a list drawn from line `at`: the first
+  ## line drawn has no blank row above it.
+  view.rows[i].rows - (if i == at: view.rows[i].gap else: 0)
+
+proc wholeLines(view: ListView; room: int): int =
+  ## How many lines are drawn whole from the first, in `room` rows.
+  var used = 0
+  for i in view.first ..< view.rows.len:
+    let need = view.rowsFrom(view.first, i)
+    if used + need > room: break
+    used += need
+    inc result
+
+proc endInView(view: ListView; at: int): bool =
+  ## Whether the list drawn from line `at` shows its last line whole.
+  var used = 0
+  for i in at ..< view.rows.len: used += view.rowsFrom(at, i)
+  used <= view.space.lines
+
+proc readableAt(view: ListView; at: int): string =
+  ## The line the viewmodel reads at for line `at` on top: its own, or for a
+  ## suggested-actions record line, which is not the viewmodel's to read
+  ## at, the timeline's last line.
+  view.lines[min(at, view.own - 1)].id
+
+proc scrollBy(vm: SessionTimelineVM; view: ListView; delta: int): bool =
+  ## `scrollActivity` over a list already laid out.
+  if delta == 0 or view.own == 0 or view.space.lines <= 0: return false
+  if delta < 0:
+    # Up from the first line cannot move the view; a list that fits is
+    # drawn from its first line, so the wheel over it never stops the
+    # following.
+    if view.first == 0: return false
+    vm.setFollow(false)
+    vm.readAt(view.readableAt(max(0, view.first + delta)))
+    return true
+  # Down while following: nothing is below the end.
+  if vm.follow.val: return false
+  let at = min(view.rows.high, view.first + delta)
+  # The last line in view follows the end again. So does a top on a
+  # record line while the timeline's last line, which stands for it, is
+  # already the top: the end is the one place further down the view can
+  # rest.
+  if view.endInView(at) or (at >= view.own and view.first >= view.own - 1):
+    vm.setFollow(true)
+    return true
+  # The last line, taller than the list, is already the top.
+  if at == view.first: return false
+  vm.readAt(view.readableAt(at))
+  true
 
 proc drawParts(c: var AhCanvas; node: AhNode; line: TimelineLine;
                row, col, cells: int) =
@@ -274,28 +405,23 @@ proc drawSessionActivity*(c: var AhCanvas; vm: SessionTimelineVM;
   if vm.isEmpty:
     c.notice(host, top, col, width, bodyH, EmptyNotice, "empty")
     return
-  let lines = timelineLinesWith(vm.lines, tail)
-  let rows = layoutLines(lines, width)
-  # The block takes its rows off the panel's (leaving the list three at
-  # least), and is drawn under the timeline's last line, or at the panel's
-  # foot once the lines fill the rest (D55); the strip and the chip take a
-  # row each when shown; decide on the rows left for lines, then whether
-  # the running line is among those drawn.
-  let blockH = if showsBlock(tail): min(tail.blockRows(width), max(0, bodyH - 3)) else: 0
+  # The rows are shared out by the rule a scroll reads (`listRowsOf`): the
+  # block takes its rows off the panel's, and is drawn under the timeline's
+  # last line, or at the panel's foot once the lines fill the rest (D55);
+  # the strip and the chip take a row each when shown; the lines get the
+  # rest, and the strip shows while the running line is not among those
+  # drawn (`showsStrip`).
+  let view = listViewOf(vm, width, height, tail)
+  let lines = view.lines
+  let rows = view.rows
+  let blockH = view.space.blockH
   let blockFoot = top + bodyH
   bodyH -= blockH
-  let chip = vm.showsUnseenChip
-  let listH = bodyH - (if chip: 1 else: 0)
-  let first = firstShown(rows, vm, listH)
-  var drawnIds: seq[string]
-  var used = 0
-  for i in first ..< rows.len:
-    if used + 1 > listH: break
-    drawnIds.add rows[i].line.id
-    used += rows[i].rows
-  let runningId = runningLineId(lines, vm.runningLine)
+  let chip = view.space.chip > 0
+  let listH = view.space.lines
+  let first = view.first
   let strip = runningStripText(vm)
-  let showStrip = strip.len > 0 and runningId notin drawnIds
+  let showStrip = view.showsStrip(vm)
   var r = top
   if showStrip:
     c.area("running-strip", r, col, width, 1, c.tone.playbackBar)
@@ -324,19 +450,37 @@ proc drawSessionActivity*(c: var AhCanvas; vm: SessionTimelineVM;
                    [("unseen", $vm.unseen.val), ("operation", ActivityJumpOperation)])
     c.target(cr, at, widthOf(shown), 1, pressOf(route, ActivityJumpOperation, ""))
 
-proc scrollActivity*(vm: SessionTimelineVM; width, height, delta: int) =
-  ## The reader scrolls by `delta` lines (negative: up): the viewmodel
-  ## stops following and reads at the new top line; reaching the end
-  ## follows again.
-  let lines = vm.lines
-  if lines.len == 0: return
-  let rows = layoutLines(lines, width)
-  var at = firstShown(rows, vm, height)
-  at = max(0, min(lines.high, at + delta))
-  var below = 0
-  for i in at ..< rows.len: below += rows[i].rows
-  if delta > 0 and below <= height:
-    vm.setFollow(true)
-    return
-  vm.setFollow(false)
-  vm.readAt(lines[at].id)
+proc scrollActivity*(vm: SessionTimelineVM; width, height, delta: int;
+                     tail: SuggestedActionsVM = nil): bool {.discardable.} =
+  ## The reader scrolls the list `drawSessionActivity` draws at `width` ×
+  ## `height` (with `tail`'s block) by `delta` lines (negative: up): the
+  ## viewmodel stops following and reads at the new top line, and a scroll
+  ## down that brings the last line into view follows the end again. A
+  ## scroll that cannot move the view (up from the first line, down while
+  ## following) changes nothing. True when the view moved.
+  if vm.state.val != asReady: return false
+  vm.scrollBy(listViewOf(vm, width, height, tail), delta)
+
+proc pageActivity*(vm: SessionTimelineVM; width, height: int; down: bool;
+                   tail: SuggestedActionsVM = nil): bool {.discardable.} =
+  ## `PageDown` (`down`) or `PageUp` over the list drawn at `width` ×
+  ## `height` (with `tail`'s block): a scroll (`scrollActivity`) by a page,
+  ## the lines wholly on screen less one, so the line at the edge stays in
+  ## view. The running strip's row, while it shows, holds no line. True
+  ## when the view moved.
+  if vm.state.val != asReady: return false
+  let view = listViewOf(vm, width, height, tail)
+  let room = view.space.lines - ord(view.showsStrip(vm))
+  let page = max(1, view.wholeLines(room) - 1)
+  vm.scrollBy(view, if down: page else: -page)
+
+proc runActivityScroll*(vm: SessionTimelineVM; operation: string; width, height: int;
+                        tail: SuggestedActionsVM = nil): bool =
+  ## Runs a page key's operation (`ActivityScrollOperations`, which
+  ## `runActivityOperation` declines) on the list drawn at `width` ×
+  ## `height` (with `tail`'s block). True when `operation` is one of them,
+  ## whether or not the view could move, since the key is the timeline's;
+  ## false for any other.
+  if operation notin ActivityScrollOperations: return false
+  discard vm.pageActivity(width, height, down = operation == ActivityPageDownOperation, tail)
+  true

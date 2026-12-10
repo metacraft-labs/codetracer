@@ -264,9 +264,56 @@ suite "CTF-M3: an Agent Harbor tab's activity takes the keys and the wheel":
       let timeline = source.timelineOf(opened)
       let followingBefore = timeline.follow.val
       let row = rows.rowOf(timeline.lines[0].probeOf)
-      # One notch of the wheel up (SGR 64) over the activity.
+      # One notch of the wheel up (SGR 64) over the activity: the probe's
+      # few lines fit, nothing is above the first, so the view stays and
+      # follows on (a notch over a short list never stops the following).
       discard rt.handleToken("\x1b[<64;20;" & $(row + 1) & "M", 0)
+      discard rt.tickAgentHarbor(source)
+      let followingAfterUp = timeline.follow.val
+      # Read from its first line, one notch down (SGR 65) over the activity
+      # follows the end, which is in view: the wheel reached the activity.
+      timeline.setFollow(false)
+      timeline.readAt(timeline.lines[0].id)
+      discard rt.shellScreenOf()
+      discard rt.handleToken("\x1b[<65;20;" & $(row + 1) & "M", 0)
       discard rt.tickAgentHarbor(source)
       check row >= 0
       check followingBefore
-      check not timeline.follow.val
+      check followingAfterUp
+      check timeline.follow.val
+
+  test "the page keys in the tab scroll the activity":
+    needsServer:
+      let server = startServer(binary, apiKey)
+      defer: server.stop()
+      let id = server.createSession("page probe")
+      server.waitForEnd(id)
+      let rt = newRuntime(200, 50)
+      let source = newAgentHarborSource(AgentHarborServerChoice(found: true,
+        baseUrl: server.baseUrl, apiKey: apiKey, origin: soConfiguration))
+      defer: source.close()
+      rt.wireAgentHarbor(source)
+      discard rt.tickUntil(source, proc(): bool = source.listedCount == 1)
+      let opened = rt.openFirstListed(source)
+      let ready = rt.tickUntil(source, proc(): bool =
+        let t = source.timelineOf(opened)
+        not t.isNil and t.state.val == asReady and t.lines.len > 0)
+      # Drawn once, so the host knows the activity's size.
+      discard rt.shellScreenOf()
+      let timeline = source.timelineOf(opened)
+      let followingBefore = timeline.follow.val
+      # `PageUp` over the probe's few lines, which fit: nothing moves.
+      discard rt.handleToken("\x1b[5~", 0)
+      discard rt.tickAgentHarbor(source)
+      let followingAfterUp = timeline.follow.val
+      # Read from its first line, `PageDown` follows the end, which is in
+      # view: the key resolved in the activity's scope and paged it.
+      timeline.setFollow(false)
+      timeline.readAt(timeline.lines[0].id)
+      discard rt.shellScreenOf()
+      discard rt.handleToken("\x1b[6~", 0)
+      discard rt.tickAgentHarbor(source)
+      check ready
+      check followingBefore
+      check followingAfterUp
+      check timeline.follow.val

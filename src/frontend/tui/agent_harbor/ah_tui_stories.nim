@@ -717,14 +717,19 @@ proc activityKey*(m: AhTuiMount; token: string): bool =
   ## A key while a timeline story is shown, ROUTED: decoded to its canonical
   ## name (`key_names.keyName`) and resolved by the story host's router in
   ## the `sessionActivity` scope (`overlay_rows`' `pane:sessionActivity`:
-  ## Right, Left, Enter, `+`, `-`, Down, Up; a user's rows over them). A key that resolves to one of the timeline's operations
-  ## runs it on the timeline, and the screen is drawn again (true).
-  if m.timeline.isNil: return false
+  ## Right, Left, Enter, `+`, `-`, Down, Up, PageDown, PageUp; a user's rows
+  ## over them). A key that resolves to one of the timeline's operations
+  ## runs it on the timeline -- a page key's on the list as it was drawn
+  ## (`runActivityScroll`) -- and the screen is drawn again (true).
+  if m.timeline.isNil or m.view.isNil: return false
   let name = keyName(token)
   if name.len == 0: return false
   let res = m.router.route(SessionFacts(), ActivityScopePath, nmNormal, name, 0)
   m.lastOperation = if res.kind == erOperation: res.operation else: ""
-  if res.kind != erOperation or not m.timeline.runActivityOperation(res.operation):
+  if res.kind != erOperation: return false
+  if not m.timeline.runActivityScroll(res.operation, m.view.width, m.view.height,
+                                      m.suggestion) and
+     not m.timeline.runActivityOperation(res.operation):
     return false
   m.draw()
   true
@@ -790,7 +795,16 @@ proc inboxKey*(m: AhTuiMount; token: string): bool =
 
 proc wheel*(m: AhTuiMount; row, col, delta: int): bool =
   ## The wheel over a scrolling region moves its window `delta` notches
-  ## (negative: up); true when it moved, and the screen is drawn again.
+  ## (negative: up), and over a timeline's panel scrolls its list, as it
+  ## was drawn, `WheelRows` lines a notch (`scrollActivity`); true when it
+  ## moved, and the screen is drawn again.
+  if not m.timeline.isNil and not m.view.isNil:
+    let v = m.view
+    if row >= v.row and row < v.row + v.height and col >= v.col and col < v.col + v.width:
+      if not m.timeline.scrollActivity(v.width, v.height, delta * WheelRows, m.suggestion):
+        return false
+      m.draw()
+      return true
   if m.p3.isNil: return false
   let region = m.p3.regionAt(row, col)
   if region.key.len == 0: return false

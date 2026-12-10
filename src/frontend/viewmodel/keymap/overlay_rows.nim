@@ -166,7 +166,8 @@ const
     # --- The session activity timeline (the cardless timeline of one Agent
     # Harbor session): the same under every base, as a list pane's arrows
     # are. `Right` / `Left` open and close the focused line, `Enter` steps
-    # in, `+` / `-` open every group and close everything.
+    # in, `+` / `-` open every group and close everything, `PageDown` /
+    # `PageUp` scroll the list a page (each host scrolls its own drawing).
     BaseRow(chords: "Right", operation: "session-activity.open", table: SessionActivityTable),
     BaseRow(chords: "Left", operation: "session-activity.close", table: SessionActivityTable),
     BaseRow(chords: "Enter", operation: "session-activity.step-in", table: SessionActivityTable),
@@ -174,6 +175,10 @@ const
     BaseRow(chords: "-", operation: "session-activity.collapse-all", table: SessionActivityTable),
     BaseRow(chords: "Down", operation: "session-activity.focus-next", table: SessionActivityTable),
     BaseRow(chords: "Up", operation: "session-activity.focus-previous", table: SessionActivityTable),
+    BaseRow(chords: "PageDown", operation: "session-activity.page-down",
+            table: SessionActivityTable),
+    BaseRow(chords: "PageUp", operation: "session-activity.page-up",
+            table: SessionActivityTable),
     # `a` gives the composer under the activity its field's focus (CTF-M13,
     # Agent-Harbor-Front-End.md "Driving a session from its tab"). Not `i`:
     # INSPECT's entry under the Vim and Kakoune bases (CodeTracer-TUI.md §4.1).

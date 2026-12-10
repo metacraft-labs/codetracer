@@ -68,7 +68,8 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
   if source.isNil: return
   let rtRef = rt
   var drawnSizes = newTable[string, tuple[width, height: int]]()
-    ## The size each session's activity was last drawn at, for the wheel.
+    ## The size each session's activity was last drawn at, for the wheel
+    ## and the page keys.
   var lastPanel = newAhCanvas(0, 0, ahPalette(rt.caps.mode))
     ## The popover's last drawing, whose targets a press reaches.
   let panelState = AhP3State()
@@ -108,8 +109,13 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
     fieldOperation: proc(id, operation: string): bool =
       composers.runFieldOperation(id, operation),
     activityOperation: proc(id, operation: string): bool =
+      # A page key pages the activity at the size it was last drawn, as the
+      # wheel scrolls it; every other key runs on the viewmodel.
       let timeline = source.timelineOf(id)
-      not timeline.isNil and timeline.runActivityOperation(operation),
+      if timeline.isNil: return false
+      let size = drawnSizes.getOrDefault(id)
+      timeline.runActivityScroll(operation, size.width, size.height) or
+        timeline.runActivityOperation(operation),
     activityScroll: proc(id: string; delta: int) =
       # At the size the activity was last drawn, as the reader sees it.
       let timeline = source.timelineOf(id)
