@@ -1639,6 +1639,15 @@ test_lane_files() {
 		# with real async handlers that reject, throw, or settle and then fail,
 		# on the JS backend where a rejection arrives as a foreign exception.
 		echo src/frontend/tests/settle_once_test.nim
+		#
+		# `upload_stdout_test.nim` feeds `index/upload_stdout.nim` — how
+		# `online_sharing.onUploadTraceFile` reads `ct upload`'s stdout — every
+		# narration line and progress lines cut at every byte offset, and
+		# asserts one progress event per progress line and no exception. Here
+		# and not in `frontend-native-units` because on the JS backend
+		# `parseJson` is `JSON.parse`, whose `SyntaxError` a `CatchableError`
+		# arm does not catch: a guard that passes on C can still throw here.
+		echo src/frontend/tests/upload_stdout_test.nim
 		echo src/frontend/tests/concurrent_trace_loads_test.nim
 		# `word_wrap_state_test.nim` saves the editor's remembered word wrap
 		# through the main process's handler (`index/word_wrap_state`) into

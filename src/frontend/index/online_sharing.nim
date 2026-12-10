@@ -3,6 +3,7 @@ import
   results,
   traces,
   tab_answers,
+  upload_stdout,
   electron_vars,
   ../[ types ],
   ../lib/[ jslib, electron_lib ],
@@ -52,6 +53,12 @@ when defined(ctIndex) or defined(ctTest) or defined(ctInCentralExtensionContext)
     return await waitProcessResult(processStart.value)
 
 proc onUploadTraceFile*(sender: JsObject, response: UploadTraceArg) =
+  # `ct upload`'s stdout is line-framed, and the pipe cuts it into chunks
+  # anywhere: this upload's own framer holds the start of a line until its
+  # newline arrives, and only a complete progress line becomes a progress
+  # answer — narration is skipped, never parsed as an error
+  # (`upload_stdout.nim`).
+  var stdoutLines = LineFramer()
   runUploadWithStreaming(
     codetracerExe.cstring,
     @[
@@ -59,15 +66,14 @@ proc onUploadTraceFile*(sender: JsObject, response: UploadTraceArg) =
       cstring"--trace-folder=" & response.trace.outputFolder
     ],
     onData = proc(data: string) =
-      let jsonLine = parseJson(data.split("\n")[^2].strip())
-      if jsonLine.hasKey("progress"):
+      for line in uploadProgressEvents(stdoutLines, data):
         # Every answer of an upload goes to the tab that started it
         # (`tab_answers`).
         mainWindow.webContents.send("CODETRACER::upload-trace-progress",
         answerFor(response.toJs, UploadProgress(
           id: response.trace.recordingId,
-          progress: jsonLine["progress"].getInt(),
-          msg: jsonLine["message"].getStr("")
+          progress: line.progress,
+          msg: cstring(line.message)
         ).toJs)),
     onDone = proc(success: bool, result: string) =
       if success:
