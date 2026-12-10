@@ -41,10 +41,38 @@
 ##      OLDER than the binary, the child is rebuilt and prints the original
 ##      bytes. Modification times alone cannot see a change of checkout.
 ##
-## The suite uses only `compileChildApp` and `appBinaryPath`, which predate the
-## fix, so it compiles against the unfixed `dual_snap.nim` and fails there at
-## every case by name (2 because case 1 never rebuilt the child, 4 because
-## the unfixed code writes no stamp to mark).
+## Cases 1 and 5 also read which tree the compiler REPORTED reading the
+## encoder from (the stamp's `source` lines): the copy, then the workspace's
+## tree. That is what the child links, asked of the compiler rather than of
+## the stamp's own resolution, which predicts it.
+##
+## ## In the checkout `just build-once` leaves
+##
+## `just build-once` writes a `repro.paths` at the checkout's root naming the
+## workspace's nim-everywhere and isonim-tui, and the `tui-real-terminal`
+## lane runs after it. This suite once refused to run in
+## such a checkout, and case 5 failed there with it: `config.nims` puts those
+## two directories on the search path before it reads the file, and Nim does
+## not move a directory it already has, so the compiler kept linking
+## `ISONIM_TUI_SRC`, while the stamp read the file as outranking the override.
+## The stamp named the workspace's isonim-tui in every case, so pointing back
+## at it changed nothing the stamp could see, and the stale child was reused.
+##
+## So every case runs in that checkout: when the root has no `repro.paths`,
+## the suite writes the one `build-once` writes, marked as its own, and
+## removes it when it ends. A `repro.paths` the suite did not write is the
+## checkout's and is left as it is; the copy is still the isonim-tui the child
+## links, because `config.nims` adds `ISONIM_TUI_SRC` after the paths files,
+## and the sibling trees the suite reads and touches are the ones the child
+## resolves (`resolvedLibrarySource`), whichever checkout the files name.
+##
+## The suite uses `compileChildApp`, `appBinaryPath`, `repoRoot` and
+## `resolvedLibrarySource`, which predate both fixes, so it compiles against
+## an unfixed `dual_snap.nim`. Against the first (a stamp that was a list of
+## trees) it fails at every case by name (2 because case 1 never rebuilt the
+## child, 4 because that code writes no stamp to mark); against the second
+## (the precedence the resolver read into the paths files) it fails the
+## preconditions and case 5.
 ## The stamp's own parsers are held to their inputs in
 ## `test_dual_snap_stamp_parsers.nim`.
 ##
@@ -60,6 +88,10 @@
 ## afterwards, even when a check fails, unless something else changed it in
 ## between; their contents are never written.
 ##
+## The `repro.paths` the suite writes is the file `just build-once` writes,
+## and it names directories `config.nims` already puts on the search path, so
+## no compile in the checkout resolves a module differently while it exists.
+##
 ## ## Templates, not procs, for anything that calls `check`
 ##
 ## `std/unittest`'s `check` assigns `testStatusIMPL`, which the `test` template
@@ -73,7 +105,7 @@ import ../../testing/dual_snap
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 25
+const ExpectedAssertions = 29
 
 var countedAssertions = 0
 
@@ -91,6 +123,25 @@ const
   OriginalOutput = "CURSOR-HIDE \"\\x1B[?25l\""
   EditedOutput = "CURSOR-HIDE \"\\x1B[?25lSTAMP\""
   NimEverywhereModule = "nim_everywhere" / "platform.nim"
+  IsonimTuiEntry = "isonim_tui.nim"
+  NimEverywhereEntry = "nim_everywhere.nim"
+  OwnReproPathsMarker =
+    "# Written by test_dual_snap_child_stamp.nim, which removes it at its end."
+    ## The first line of a `repro.paths` this suite wrote. A file without it
+    ## is the checkout's own and is never written or removed.
+
+# THE CHECKOUT `just build-once` LEAVES (see the header): its `repro.paths`,
+# written here when the checkout has none, or kept from a run of this suite
+# that was killed before it could remove its own.
+let reproPaths = repoRoot() / "repro.paths"
+let ownsReproPaths = not fileExists(reproPaths) or
+                     readFile(reproPaths).startsWith(OwnReproPathsMarker)
+if ownsReproPaths:
+  var text = OwnReproPathsMarker & "\n"
+  for sibling in ["nim-everywhere", "isonim-tui"]:
+    text.add "switch(\"path\", \"" & repoRoot().parentDir / sibling / "src" &
+             "\")\n"
+  writeFile(reproPaths, text)
 
 proc runProbe(): string =
   let (output, code) = execCmdEx(appBinaryPath(Stem).quoteShell)
@@ -102,10 +153,26 @@ proc runProbe(): string =
 proc binTime(): Time =
   getLastModificationTime(appBinaryPath(Stem))
 
-let workspaceTui = repoRoot().parentDir / "isonim-tui" / "src"
+proc linksEncoderFrom(tree: string): bool =
+  ## Whether the compile that built the child REPORTED reading the encoder's
+  ## directory from the isonim-tui `src/` tree `tree`: the stamp records the
+  ## directory of every module the compiler named (`source <dir>`), in the
+  ## canonical form the compiler prints.
+  let encoderDir = expandFilename(tree) / EncoderModule.parentDir
+  for line in readFile(appBinaryPath(Stem) & ".stamp").splitLines():
+    if line == "source " & encoderDir:
+      return true
+  false
+
+# The isonim-tui the child links with no `ISONIM_TUI_SRC` (the tree the suite
+# copies, and the one case 5 points back at), and the nim-everywhere it links
+# (the one case 3 touches): resolved as the child compile resolves them, so
+# a paths file that names other checkouts of them moves both.
+let workspaceTui = resolvedLibrarySource("isonim-tui", IsonimTuiEntry, "")
 let keyNames = repoRoot() / "src" / "common" / "key_names.nim"
-let nimEverywhere = repoRoot().parentDir / "nim-everywhere" / "src" /
-                    NimEverywhereModule
+let nimEverywhere =
+  resolvedLibrarySource("nim-everywhere", NimEverywhereEntry, "") /
+  NimEverywhereModule
 let eventsSource = repoRoot() / "src" / "common" / "common_types" /
                    "codetracer_features" / "events.nim"
 
@@ -165,21 +232,16 @@ suite "dual-snap child stamp covers the isonim-tui checkout":
     ck fileExists(nimEverywhere)
     ck fileExists(eventsSource)
     ck OriginalLine in readFile(workspaceTui / EncoderModule)
-    # `config.nims` lets a `reprobuild.paths` or `repro.paths` entry outrank
-    # `ISONIM_TUI_SRC` and the sibling checkouts; the copy, and the sibling
-    # case 3 touches, are only what the child links when no such entry names
-    # another checkout of them.
-    var pathsNameOne = false
-    for file in ["reprobuild.paths", "repro.paths"]:
-      let pathsFile = repoRoot() / file
-      if fileExists(pathsFile):
-        let text = readFile(pathsFile)
-        if "isonim-tui/" in text or "nim-everywhere/" in text:
-          pathsNameOne = true
-    ck(not pathsNameOne)
     removeDir(copyRoot)
     copyDir(workspaceTui, copyTui)
     putEnv("ISONIM_TUI_SRC", copyTui)
+    # With the checkout's `repro.paths` naming the workspace's isonim-tui, the
+    # stamp still resolves the copy: `config.nims` adds `ISONIM_TUI_SRC` after
+    # the paths files, and an entry that repeats a directory already on the
+    # search path moves nothing. Resolving the workspace's tree here instead
+    # is what left case 5's switch back to it unseen.
+    ck resolvedLibrarySource("isonim-tui", IsonimTuiEntry, "ISONIM_TUI_SRC") ==
+       copyTui
     lastCase = 1
 
   test "an isonim-tui edit rebuilds the child, which runs the edited renderer":
@@ -187,6 +249,9 @@ suite "dual-snap child stamp covers the isonim-tui checkout":
       arrangeCopy()
     compileChildApp(Stem)
     ck runProbe() == OriginalOutput
+    # The compiler read the encoder from the copy, the tree the suite edits.
+    ck linksEncoderFrom(copyTui)
+    ck not linksEncoderFrom(workspaceTui)
     let before = binTime()
     let module = copyTui / EncoderModule
     writeFile(module, readFile(module).replace(OriginalLine, EditedLine))
@@ -238,11 +303,18 @@ suite "dual-snap child stamp covers the isonim-tui checkout":
     compileChildApp(Stem)
     ck binTime() != before
     ck runProbe() == OriginalOutput
+    # And the compiler read it from the workspace's tree, not the copy.
+    ck linksEncoderFrom(workspaceTui)
+    ck not linksEncoderFrom(copyTui)
     lastCase = 6
 
   # The copy is removed here rather than at the end of the case that last
-  # uses it, so a failing case does not leave it in the temp directory.
+  # uses it, so a failing case does not leave it in the temp directory; the
+  # suite's own `repro.paths` likewise, unless something replaced it.
   removeDir(copyRoot)
+  if ownsReproPaths and fileExists(reproPaths) and
+     readFile(reproPaths).startsWith(OwnReproPathsMarker):
+    removeFile(reproPaths)
   whenEveryTestRan "every assertion in this file ran":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)

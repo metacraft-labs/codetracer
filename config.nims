@@ -46,8 +46,9 @@ addPathIfDir(workspaceRoot / "isonim/src")
 # when validating a pinned dependency or an isolated worktree; normal
 # workspace development still falls back to the sibling checkout above.
 addPathIfDir(getEnv("ISONIM_SRC"))
+# This sibling's override, `ISONIM_TUI_SRC`, is added after the paths files
+# below rather than here, so that it outranks them too (see there).
 addPathIfDir(workspaceRoot / "isonim-tui/src")
-addPathIfDir(getEnv("ISONIM_TUI_SRC"))
 addPathIfDir(workspaceRoot / "isonim-gpui/src")
 addPathIfDir(getEnv("ISONIM_GPUI_SRC"))
 addPathIfDir(workspaceRoot / "nim-termctl/src")
@@ -157,6 +158,22 @@ when not defined(reproProviderMode) and not defined(reproInterfaceMode) and
     withDir(thisDir(), system.fileExists("repro.paths")):
   include "repro.paths"
 # <<< repro:project:codeTracer:repro-paths-bootstrap <<<
+
+# AN EXPLICIT `ISONIM_TUI_SRC` OUTRANKS THE PATHS FILES TOO.  Nim searches the
+# `--path` added last first, but a directory that is already on the list keeps
+# its place: the compiler's `addPath` skips it instead of moving it to the
+# front.  So the `repro.paths` that `just build-once` writes, naming the
+# workspace's isonim-tui, moves nothing, while an entry in either paths file
+# that names any OTHER checkout of it outranks an override added before the
+# files: the inert-override failure described above for the `getEnv` lines,
+# one file later.  Added here, after both files, an `ISONIM_TUI_SRC` is the
+# isonim-tui every compile links, whatever they name.  Tier 2's child-stamp
+# suite relies on that: it points the variable at an edited copy of the tree
+# and must get that copy
+# (src/frontend/tui/tests/real_terminal/test_dual_snap_child_stamp.nim), and
+# `dual_snap.resolvedLibrarySource` replays this order, with the compiler's
+# rule, to stamp the checkout a child links (`OverridesAfterPathsFiles`).
+addPathIfDir(getEnv("ISONIM_TUI_SRC"))
 
 ## Worktree-local nimcache: every Nim compile inside this checkout keeps its
 ## intermediate files (its nimcache) INSIDE this checkout.

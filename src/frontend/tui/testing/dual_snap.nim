@@ -784,41 +784,80 @@ const ChildLibraries* = [
   ## (`childBuildInputs`). A sibling missing here still has its files
   ## stamped; only a switch of its checkout would go unseen.
 
+const OverridesAfterPathsFiles* = ["ISONIM_TUI_SRC"]
+  ## The `ChildLibraries` overrides that `config.nims` adds AFTER
+  ## `reprobuild.paths` and `repro.paths`, so that an explicit choice
+  ## outranks whatever those files name. It adds the others before them,
+  ## right after the sibling checkout each one overrides.
+
+proc pathsFileEntries(file, prefix, suffix: string): seq[string] =
+  ## The directories the checkout's `<file>` puts on the search path, in
+  ## file order: every line that reads `<prefix><dir><suffix>`.
+  let pathsFile = repoRoot() / file
+  if not fileExists(pathsFile):
+    return
+  for line in readFile(pathsFile).splitLines():
+    let line = line.strip()
+    if line.len > prefix.len + suffix.len and line.startsWith(prefix) and
+       line.endsWith(suffix):
+      result.add line[prefix.len ..< line.len - suffix.len]
+
 proc resolvedLibrarySource*(sibling, entry, envVar: string): string =
   ## The `src/` directory the child compile resolves `entry` from, or `""`
   ## when none of the candidates holds it.
   ##
   ## THE STAMP MUST READ THE CHECKOUT THE COMPILER READS, not a guess at it,
-  ## so this repeats `config.nims`'s resolution in its precedence order. Nim
-  ## searches later `--path` entries first, and `config.nims` adds the sibling
-  ## checkout, then the `<envVar>` override, then every `reprobuild.paths`
-  ## line, then includes `repro.paths` (reprobuild's generated
-  ## `switch("path", "<dir>")` lines) — so the last `repro.paths` entry
-  ## holding `entry` wins, then the last such `reprobuild.paths` line, then
-  ## the override, then `../<sibling>/src`.
+  ## so this replays the `--path` switches `config.nims` gives the package,
+  ## in its order, under the compiler's rule. The order: the sibling checkout
+  ## `../<sibling>/src`; the `<envVar>` override, unless
+  ## `OverridesAfterPathsFiles` names it; every `reprobuild.paths` line;
+  ## every entry of the `repro.paths` it includes (reprobuild's generated
+  ## `switch("path", "<dir>")` lines); then the overrides that outrank both
+  ## files. The rule is `addPath`'s, in the compiler's `nimblecmd.nim`: a
+  ## directory goes to the FRONT of the search list unless the list already
+  ## holds it (as `cmpPaths` compares two paths), and then it keeps the place
+  ## it had. The package resolves from the first directory on the list that
+  ## holds `entry`.
+  ##
+  ## THE SECOND HALF OF THAT RULE IS WHAT A PRECEDENCE LIST GETS WRONG.
+  ## `just build-once` writes a `repro.paths` naming the workspace's own
+  ## sibling checkouts, which `config.nims` has put on the list already, so
+  ## those entries move nothing. This proc used to read the paths files as
+  ## "the last entry holding `entry` wins": it stamped the workspace's
+  ## isonim-tui while the compiler linked `ISONIM_TUI_SRC`, so a switch back
+  ## to the workspace's tree, which changes what the child links, left the
+  ## stamp as it was, and the stale child was reused.
+  ##
+  ## Whether a candidate exists is not checked, though `config.nims` adds
+  ## most of them only when it does: a directory that does not exist holds no
+  ## `entry`, and where it sits on the list moves no other directory.
   let root = repoRoot()
-  for (file, prefix, suffix) in [("repro.paths", "switch(\"path\", \"", "\")"),
-                                 ("reprobuild.paths", "", "")]:
-    let pathsFile = root / file
-    if not fileExists(pathsFile):
-      continue
-    let lines = readFile(pathsFile).splitLines()
-    for i in countdown(lines.high, 0):
-      let line = lines[i].strip()
-      if not (line.startsWith(prefix) and line.endsWith(suffix)):
-        continue
-      var dir = line[prefix.len ..< line.len - suffix.len]
-      if dir.len > 0 and not dir.isAbsolute:
-        dir = root / dir
-      if dir.len > 0 and fileExists(dir / entry):
-        return dir
-  if envVar.len > 0:
-    let override = getEnv(envVar)
-    if override.len > 0 and fileExists(override / entry):
-      return override
-  let sib = root.parentDir / sibling / "src"
-  if fileExists(sib / entry):
-    return sib
+  var searchList: seq[string]
+    ## Searched from the front, as the compiler searches its own.
+  proc addPath(dir: string) =
+    if dir.len == 0:
+      return
+    # `config.nims` and the paths files it reads resolve a relative path
+    # against their own directory, the checkout's root.
+    let dir = if dir.isAbsolute: dir else: root / dir
+    for known in searchList:
+      if cmpPaths(known, dir) == 0:
+        return
+    searchList.insert(dir, 0)
+  let override = if envVar.len > 0: getEnv(envVar) else: ""
+  let overrideLast = envVar in OverridesAfterPathsFiles
+  addPath(root.parentDir / sibling / "src")
+  if not overrideLast:
+    addPath(override)
+  for dir in pathsFileEntries("reprobuild.paths", "", ""):
+    addPath(dir)
+  for dir in pathsFileEntries("repro.paths", "switch(\"path\", \"", "\")"):
+    addPath(dir)
+  if overrideLast:
+    addPath(override)
+  for dir in searchList:
+    if fileExists(dir / entry):
+      return dir
   ""
 
 proc childLibrarySourceRoots*(): seq[string] =

@@ -4064,6 +4064,18 @@ PLAT-3 — THE ABSTRACT VIEW VOCABULARY (2026-09-07)
     compile-time read through a COMPUTED path marks the child `volatile`
     (always rebuilt) unless `KnownComputedReads` names its module and the
     stamp covers what it reads.
+  * A `--path` ALREADY ON NIM'S SEARCH LIST KEEPS ITS PLACE: the compiler's
+    `addPath` (`nimblecmd.nim`) skips it instead of moving it to the front.
+    So the `repro.paths` that `just build-once` writes, which repeats the
+    workspace siblings `config.nims` has already added, changes no
+    resolution, while a paths-file entry naming ANOTHER checkout outranks
+    every override added before the file.  `config.nims` adds
+    `ISONIM_TUI_SRC` after both paths files for that reason (the child-stamp
+    suite points it at an edited copy and must link that copy), and
+    `dual_snap.resolvedLibrarySource` replays the same order under the same
+    rule (`OverridesAfterPathsFiles`): move an override in one, move it in
+    the other.  Reading the paths files as "the last entry wins" stamped the
+    wrong isonim-tui and reused a stale child.
   * `layout_interaction.nodeAtPath` HANDS OUT A LIVE `ref` INTO THE COMMITTED
     TREE.  Use `nodeInfoAtPath`, which returns a `NodeInfo` value with no
     reference field; `binding.nim` names `nodeAtPath` nowhere and its test
