@@ -1019,8 +1019,8 @@ src/frontend/tui/tests/plat70f-pointer-mutation-control.sha256	src/frontend/view
 # (ci/lib/test-lane-files.sh) moved; lines for already-stale entries above were
 # updated in place. These re-grades are owed.
 src/frontend/tui/tests/plat45-layout-mutation-control.sha256	src/frontend/gpui/layout_memory.nim	05c496653e1d4d88e2fceae9378ced06983d6989cf3a0851cb37c3c9eccb1d78	4c2a63ce74792cf16708c4f037d1bd50a1afd776ccff5aa6b73705d83093e57f
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	55da3ba892dfd799160d4b9f9aad136d8df574fbd79a9a3c8c7d796e36a8fd12	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466
-src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	55da3ba892dfd799160d4b9f9aad136d8df574fbd79a9a3c8c7d796e36a8fd12	673c3b6405d7334cab69847feaf730c3bae8866f035b38b6a1f0b4f30745007d
+src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	673c3b6405d7334cab69847feaf730c3bae8866f035b38b6a1f0b4f30745007d
 
 # 2026-12-01, find and replace in the shared find session: FindVM's replace,
 # history, defaults and bounded scan (find_vm.nim, find_match.nim) and the
@@ -1068,7 +1068,7 @@ src/frontend/tui/tests/plat81-plugin-panes-mutation-control.sha256	src/frontend/
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/gpui/main.nim	5b5b0c5049ad9e77e2536a0f3323dcb7e99b2daee382a9d0b78ab61b0ff21a6a	f9cd1bd6b1a95edfcd83598ec3e62fe4eda0340fc4920288702a459969d67c23
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/tui/app/runtime.nim	7879d6322ea112a997181212a5d5a6023beda62e2ed4693b0ee9ff71bdf529a0	4da562d3c190869c25c3ed85de4512259a488e54654404a57d59d73daad3d705
 src/frontend/viewmodel/tests/unit/plat36-vim-import-mutation-control.sha256	src/frontend/tui/app/runtime.nim	7879d6322ea112a997181212a5d5a6023beda62e2ed4693b0ee9ff71bdf529a0	4da562d3c190869c25c3ed85de4512259a488e54654404a57d59d73daad3d705
-src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	ci/lib/test-lane-files.sh	223c1031e8e53c19aa8a8cbe65975f440a59089db73fd351766ee8326a02f7b8	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466
+src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	ci/lib/test-lane-files.sh	223c1031e8e53c19aa8a8cbe65975f440a59089db73fd351766ee8326a02f7b8	673c3b6405d7334cab69847feaf730c3bae8866f035b38b6a1f0b4f30745007d
 # The status line's location gives way to a long note since 71d2d2a0a, and only the focused pane's active tab
 # marks the focus since 2d29c2f8a: these real-terminal suites read the tick through screen_tick.statusTick
 # (location, else the note's `tick <n>`) and assert the focused-tab rule. Their tests moved; the product did not.
@@ -1467,19 +1467,31 @@ src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend
 
 src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/common/trace_index.nim	04fc28893b2112d976443511ea8f25a632c3e83529c6d81f0bdf5588201f5fbc	dd6093c7784c3e8188942bb9f521da9d0aefa50b103a60571df1afc89579c951
 
-src/frontend/gpui/tests/gpui-plugins-mutation-control.sha256	src/frontend/host/plugin_processes.nim	504c41125e9bfe2de0f3115e91791f546ba5777d963d4fcb6c9286b827f9aee7	9879f05fc67a2041642f9a5ad036906274331f33a0adb97ac4a9a15333aa0cab
-src/frontend/tui/tests/plat83-ct-lens-mutation-control.sha256	src/frontend/host/plugin_processes.nim	504c41125e9bfe2de0f3115e91791f546ba5777d963d4fcb6c9286b827f9aee7	9879f05fc67a2041642f9a5ad036906274331f33a0adb97ac4a9a15333aa0cab
+src/frontend/gpui/tests/gpui-plugins-mutation-control.sha256	src/frontend/host/plugin_processes.nim	504c41125e9bfe2de0f3115e91791f546ba5777d963d4fcb6c9286b827f9aee7	5ba52cb221d1ba3540388bce8be36d650e0df96cabf753a3bab5b49c8a5a2bf9
+src/frontend/tui/tests/plat83-ct-lens-mutation-control.sha256	src/frontend/host/plugin_processes.nim	504c41125e9bfe2de0f3115e91791f546ba5777d963d4fcb6c9286b827f9aee7	5ba52cb221d1ba3540388bce8be36d650e0df96cabf753a3bab5b49c8a5a2bf9
 src/frontend/tui/tests/plat81-node-plugin-host-mutation-control.sha256	src/frontend/tests/plugin_sessions_test.nim	776c573dbea90beaa32da4f1bd023f0279123687b81779aa25c8f9c4b5ac0483	925afe39e057d1a4b096e92ea5e28688fb7c8db24d535b344b5211100d522044
 src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/ct/plugins_cli.nim	aee0c26cee470352996eae6932447d6d5a75fe3637ddf262df03ad1ceaca24cb	70fb44fd08d8b199cb7c6be4236ad22075192e09c169b7ad772af9008a25307d
-src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plugin_process_host.nim	90e7238ee81df6492c62346eaf54d4067c31f96f09e4de2ab8b7cd7556c090de	946cf3bbb563c5d65034959564db10cbb4ee013d3ba0a78b39edc7194dabb3cb
+src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plugin_process_host.nim	90e7238ee81df6492c62346eaf54d4067c31f96f09e4de2ab8b7cd7556c090de	5decd40ba033523caefda7953bd86cced936cf2eee53688ce3023d79bff0fad6
 src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/ct/plugins_cli_test.nim	1523d4e41dfee05b3a15d285164dc91b59b1928a1107be1fce4a41a6ab53cc97	7126c6d4764ba701fde3dbaeb432d0c593ccda780957c6fe3ce4160cb2aae0a2
 
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/tests/test_plat47_editor_theme.nim	895c8cfa7a45a6ad45668b014a9e744af5ea1fb76cf442d364d265fae194b961	014852c47cea1e6a2cb01a7ad5f966c2108e4d029cd42db23efe458461ea5ed4
 
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/app/syntax/js_regex.nim	0f0f85bcd21e915d541a21727d53374d07964d4f47bbdc8ec578fba945179d83	e6a8f3b4107d8aa91754269b680da6189b2d0d1c955de46a40c01f16b114b308
 
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/test/vm-unit-wasm-parity.sh	f0b86d6b5f3a47d1a62200e464b2f012e097420412305b8653c4a738b48061b7	755c73f37c2ec18dea4c4b7ef085542c7d81df91641b4f90d1d1b30920b5df2a
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/test/vm-unit-wasm-parity.sh	f0b86d6b5f3a47d1a62200e464b2f012e097420412305b8653c4a738b48061b7	65476e29d4ba9c9bccc865206bed9e1f822ea37bd5b475076a4e0ef977b8a803
 
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	tools/cua-keymap-extractor.py	fd211cdc0fbb42e5618881f8d06d424a4b3401fbf46bf2ff3659ed0984ad291a	57a07b97f71b0ff2c65b224ea8460af7746b45a8c6ddf7af5262e4e8bc46e9d4
 
 src/frontend/viewmodel/tests/unit/plat24-text-store-mutation-control.sha256	src/frontend/viewmodel/editor/rope.nim	1ec42d993801844fa009a642ae953658c5e151bce3f9641e5ffa49aeb4818b46	a9f1cd26e9433cf1912cea620c6b97d3a07178dd5cb3cfd27655c8dee428c1e1
+
+# 2026-12-10: fix(plugins): activate plugins with the stored user grants. The
+# supervisor's `activate` carries what the user's stored grants grant, narrowed
+# to the manifest's request, rather than the request itself; the process-host,
+# Node, ct-lens and WASM-host suites grant their packages' declarations through
+# `plugin_grants_fixture`, and the new native-only suite leaves the JS and wasm
+# lanes. Re-grades owed (the lines above whose current digest this change moved
+# again were updated in place).
+src/frontend/tui/tests/plat81-node-plugin-host-mutation-control.sha256	src/frontend/viewmodel/plugin_host/supervisor.nim	52a619e7ea77b220dffb9c47dc73333ac00a7bcbf82c60c15fed6ddc09d6cb28	df10876f2ec9f2a151c0972145d64cd0ecf04262cf570e6752a63dc79e344247
+src/frontend/tui/tests/plat81-node-plugin-host-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plugin_process_host_node.nim	a3b9ea60336a093659c05fa1c180aa6e0a37048ec427e12cf6fe2b1cffcaf1e2	38aa64af5e60528eb3b5e7816ef1aefe274d46e8d918b369bf37514e2cf857f1
+src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/frontend/viewmodel/plugin_host/supervisor.nim	52a619e7ea77b220dffb9c47dc73333ac00a7bcbf82c60c15fed6ddc09d6cb28	df10876f2ec9f2a151c0972145d64cd0ecf04262cf570e6752a63dc79e344247
+src/frontend/tui/tests/plat83-ct-lens-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_ct_lens_plugins.nim	e743d5fd9da474ad8f3cc438a2d66b32496b8146780119b4e95ebf57c32f748c	3538382a81cee28e31abf1e77056afbd3e5e651f6e36c370348d905ec33f7ab5

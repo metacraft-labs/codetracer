@@ -183,6 +183,14 @@ proc openSessionPlugins*(session: SessionViewModel; sessionId: string;
       for id in l.plugins:
         if id notin installed: discard l.forget(id))
   p.host.attachGrantLedger(ledger)
+  # The plugin processes are activated with the same ledger: `activate`
+  # carries what it grants (`Supervisor.grantedCapabilitiesOf`), read at
+  # each activation, so a decision recorded here (`grantNow`) is in force
+  # for the next start and a plugin that waits for consent holds nothing,
+  # however it is started.
+  let host = p.host
+  p.sup.grantLedger = proc(): GrantLedger =
+    if host.ledgerAttached: host.ledger else: GrantLedger()
   p.host.resolveAll()
   for e in p.host.loadErrors():
     p.problems.add render(e)

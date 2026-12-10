@@ -146,6 +146,7 @@ EXPECTED_WASM_EXCLUSIONS=(
 	src/frontend/viewmodel/tests/unit/test_editor_async_closure.nim
 	src/frontend/viewmodel/tests/unit/test_native_file_tree_operations.nim
 	src/frontend/viewmodel/tests/unit/test_platform_desktop_native.nim
+	src/frontend/viewmodel/tests/unit/test_plugin_activation_grants.nim
 	src/frontend/viewmodel/tests/unit/test_plugin_grant_lifecycle.nim
 	src/frontend/viewmodel/tests/unit/test_plugin_io_sdk.nim
 	src/frontend/viewmodel/tests/unit/test_plugin_process_host.nim

@@ -63,6 +63,7 @@ import ../../../../ct/launch/component_roots
 import ../../../host/plugin_processes
 import plugin_host/supervisor
 import wasm_host_fixture
+import plugin_grants_fixture
 
 const Ceiling = 180_000
 
@@ -110,6 +111,9 @@ proc add(sup: Supervisor; dir: string) =
   sup.addPackage(dir, pkg)
   for id in pkg.pluginIds:
     sup.configure(id, true, newJObject())
+  # The user granted what the package declares: `activate` hands a plugin
+  # only its stored grants (`plugin_grants_fixture`).
+  sup.grantDeclaredCapabilities()
 
 proc answerOf(sup: Supervisor; id: string; got: var JsonNode): bool =
   for a in sup.takeAnswers(id):

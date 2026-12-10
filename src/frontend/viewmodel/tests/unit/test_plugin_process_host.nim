@@ -41,6 +41,7 @@ import backend/mock_backend
 import ../../../../common/plugin_model
 import plugin_host/[host, process_link, protocol, supervisor, surface_host]
 import plugin_process_fixture
+import plugin_grants_fixture
 import ../../../host/plugin_processes
 
 const Ceiling = 120_000
@@ -111,6 +112,9 @@ proc newRig(flameMode = "normal"; manifest = ""; extensions = true;
   sup.addPackage(result.dir, pkg)
   sup.configure("acme-tools.flame", true, %*{"mode": flameMode})
   sup.configure("acme-tools.metrics", true, newJObject())
+  # The user granted what the package declares: `activate` hands a plugin
+  # only its stored grants (`plugin_grants_fixture`).
+  sup.grantDeclaredCapabilities()
   sup.attachSession(session, "s1")
   result.sup = sup
 

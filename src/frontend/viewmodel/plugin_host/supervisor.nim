@@ -430,6 +430,18 @@ type
     wasmGroup*: PackageRecord
       ## The record of the one process that hosts every WASM package (nil
       ## until a WASM package is added).
+    grantLedger*: proc(): GrantLedger
+      ## The user's stored capability grants (`plugin_model/grant_ledger`),
+      ## read each time a plugin is activated. `activate` hands a plugin
+      ## what this ledger says `grant` for, intersected with what its
+      ## manifest requests (`grantedCapabilitiesOf`).
+      ##
+      ## NIL, THE DEFAULT, GRANTS NOTHING. A supervisor nobody attached a
+      ## ledger to runs its plugins with no capability, rather than with
+      ## whatever their manifests ask for: a manifest is a request, and only
+      ## the user's recorded decision turns it into a grant. A session's
+      ## plugins get the ledger in force for that session
+      ## (`host/plugin_processes.openSessionPlugins`).
 
 const
   WasmHostPackage* = "ct-plugin-host"
@@ -869,12 +881,34 @@ proc startInstance(sup: Supervisor; inst: Instance) =
     sup.note(inst.label & ": " & inst.link.launchNote)
   inst.sendTo(hostHello(sup.version, sup.frontEnd, sup.platform))
 
+proc grantedCapabilitiesOf*(sup: Supervisor; id: string): set[Capability] =
+  ## What `activate` hands plugin `id`: the capabilities the user's stored
+  ## grants say `grant` for (`grantLedger`), intersected with what its
+  ## manifest requests. The intersection is `grant_ledger.grantedCapabilities`,
+  ## the same rule the in-process host narrows its plugins by, so the two
+  ## hosts cannot come to disagree about what a grant means.
+  ##
+  ## A capability nobody has decided, or one the user revoked, is not in it,
+  ## and a ledger entry for a capability the manifest does not request is
+  ## inert. It is read at every activation, so no way of (re)starting a
+  ## plugin — its activation event, `:plugins grant`, *Enable*,
+  ## *Re-enable*, a restart after a fault — hands it more than the user
+  ## granted. Empty for an unknown plugin, and when no ledger is attached.
+  let s = sup.slot(id)
+  if s.isNil or sup.grantLedger.isNil:
+    return {}
+  grantedCapabilities(s.spec.parsed.manifest.capabilities, sup.grantLedger(),
+                      id)
+
 proc sendActivate(sup: Supervisor; s: PluginSlot) =
   let inst = s.instance
   if inst.isNil or inst.state != isRunning or s.active or s.activating:
     return
+  # The user's stored grants, never the manifest's request on its own: the
+  # host of a WASM package keeps only what this list carries, and a native
+  # plugin's SDK decides its I/O from it (§11.9).
   var grants = newJArray()
-  for c in s.spec.parsed.manifest.capabilities:
+  for c in sup.grantedCapabilitiesOf(s.id):
     grants.add %($c)
   s.activating = true
   # A fresh activation answers for itself: what it pushes while activating

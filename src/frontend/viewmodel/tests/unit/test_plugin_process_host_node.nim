@@ -63,6 +63,7 @@ import ../../../../common/plugin_model
 import ../../../../common/node_os
 import ../../plugin_host/[protocol, process_link, supervisor]
 import ./plugin_process_fixture
+import ./plugin_grants_fixture
 
 proc readFile(path: string): string = readFileBytes(path)
 
@@ -216,6 +217,9 @@ proc newRig(flameMode = "normal"; extensions = true;
   sup.addPackage(result.dir, pkg)
   sup.configure("acme-tools.flame", true, %*{"mode": flameMode})
   sup.configure("acme-tools.metrics", true, newJObject())
+  # The user granted what the package declares: `activate` hands a plugin
+  # only its stored grants (`plugin_grants_fixture`).
+  sup.grantDeclaredCapabilities()
   sup.attachSession(session, "s1")
   result.sup = sup
 

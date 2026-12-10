@@ -2001,6 +2001,7 @@ test_lane_files() {
 				'/test_plugin_process_host\.nim$' \
 				'/test_plugin_host_wasm\.nim$' \
 				'/test_ct_lens_plugins\.nim$' \
+				'/test_plugin_activation_grants\.nim$' \
 				'/test_every_mountable_pane_has_a_factory_arm\.nim$' \
 				'/test_every_status_surface_has_an_entry_point\.nim$' \
 				'/test_view_census\.nim$' \
@@ -2019,7 +2020,9 @@ test_lane_files() {
 		# native front-ends' plugin supervisor — which this backend has no
 		# process to run; its wire half, `test_plugin_protocol_schema`, runs
 		# here. `test_ct_lens_plugins` starts the `ct-lens` package the same
-		# way, and runs git.
+		# way, and runs git. `test_plugin_activation_grants` opens a session's
+		# plugins against a grant store on disk and starts a real process in
+		# the place of `ct-plugin-host`, the same way.
 		# `test_native_file_tree_operations` (K19) creates, renames and moves
 		# to a trash REAL files in a temporary directory: its subject,
 		# `host/native_file_tree.nim`, is the native front-ends' disk half and
@@ -2291,8 +2294,12 @@ test_lane_files() {
 				'/test_native_file_tree_operations\.nim$' \
 				'/test_agent_ui_mcp_config_native\.nim$' \
 				'/test_plugin_process_host\.nim$' \
+				'/test_plugin_activation_grants\.nim$' \
 				'/test_ct_lens_plugins\.nim$' \
 				'/test_agent_harbor_task_link_native\.nim$'
+		# FIFTEEN entries since plugin activation reads the stored user grants:
+		# `test_plugin_activation_grants`, like the supervisor's suite, forks and
+		# execs a real process in the place of `ct-plugin-host`.
 		# FOURTEEN entries since the native host's UI-control MCP descriptor:
 		# `test_agent_ui_mcp_config_native` drives `host/native_agent_host`, whose
 		# live worker runs on a `Thread`, which this lane's `--threads:off` build

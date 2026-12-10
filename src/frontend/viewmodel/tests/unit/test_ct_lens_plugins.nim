@@ -52,6 +52,7 @@ import backend/mock_backend
 import ../../../../common/plugin_model
 import plugin_host/[protocol, supervisor]
 import ct_lens_fixture
+import plugin_grants_fixture
 
 const Ceiling = 120_000
 const LensWasm = defined(ctLensWasm)
@@ -122,6 +123,9 @@ proc newRig(history: JsonNode = nil; watch: JsonNode = nil;
                 if history.isNil: newJObject() else: history)
   sup.configure("ct-lens.watch", true, if watch.isNil: newJObject() else: watch)
   sup.configure("ct-lens.jump", true, newJObject())
+  # The user granted what the package declares: `activate` hands a plugin
+  # only its stored grants (`plugin_grants_fixture`).
+  sup.grantDeclaredCapabilities()
   sup.attachSession(session, "s1")
   result.sup = sup
 
