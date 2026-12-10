@@ -281,7 +281,9 @@ proc submitViewOp*(authority: BackendCommandAuthority;
   ## A debug command goes through `submitDebugCommand`. Any other operation
   ## is held to the connection first (`peer_binding.checkSenderBinding`),
   ## then reduced into `document`, and the decision is audited against
-  ## `sender`. `authority` may be nil, in which case nothing is audited.
+  ## `sender`. `authority` may be nil only for operations other than debug
+  ## commands: nothing is audited then. An accepted debug command is queued
+  ## on `authority`, so it needs one.
   if op.kind == vokDebugCommand:
     return authority.submitDebugCommand(document, sender, op)
   result = document.state.checkSenderBinding(sender, op.principalId)
