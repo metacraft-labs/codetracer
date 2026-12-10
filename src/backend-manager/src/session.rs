@@ -767,4 +767,162 @@ mod tests {
             }
         }
     }
+
+    // -----------------------------------------------------------------------
+    // `add_session_with_metadata` — the path `ct/open-trace` registers
+    // sessions through.  The tests above exercise `add_session` only; these
+    // hold the metadata variant to the same contract (limit, duplicates,
+    // `emptied_at`) and check that what the trace reported is what
+    // `get_session` / `list_sessions` hand back to `ct/trace-info` and the
+    // MCP `trace_info` tool.
+    // -----------------------------------------------------------------------
+
+    /// Metadata whose every field is distinct and non-default, so a field
+    /// that is dropped, zeroed or copied from another field is visible.
+    fn metadata() -> crate::trace_metadata::TraceMetadata {
+        crate::trace_metadata::TraceMetadata {
+            recording_id: "01949fcc-7d92-7e9c-aaaa-bbbbbbbbbbbb".to_string(),
+            language: "rust".to_string(),
+            total_events: 4321,
+            source_files: vec!["src/main.rs".to_string(), "src/lib.rs".to_string()],
+            program: "/build/target/debug/demo".to_string(),
+            workdir: "/home/dev/demo".to_string(),
+        }
+    }
+
+    #[test]
+    fn add_session_with_metadata_records_what_the_trace_reported() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let (mut mgr, _rx) = make_session_manager(300, 10);
+            let p = key("/trace/with-metadata");
+            mgr.add_session_with_metadata(p.clone(), 5, &metadata())
+                .unwrap();
+
+            let info = mgr.get_session(&p).expect("the session is registered");
+            assert_eq!(info.key, p);
+            assert_eq!(info.backend_id, 5);
+            assert_eq!(info.language, "rust");
+            assert_eq!(info.total_events, 4321);
+            assert_eq!(info.source_files, ["src/main.rs", "src/lib.rs"]);
+            assert_eq!(info.program, "/build/target/debug/demo");
+            assert_eq!(info.workdir, "/home/dev/demo");
+
+            // `list_sessions` (behind `ct/daemon-status` and `ct/list-sessions`)
+            // reports the same session, with its own backend id: the id is
+            // what a client passes back as `replay-id`.
+            let listed = mgr.list_sessions();
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].key, p);
+            assert_eq!(listed[0].backend_id, 5);
+            assert_eq!(listed[0].total_events, 4321);
+            assert_eq!(listed[0].workdir, "/home/dev/demo");
+        });
+    }
+
+    /// Several sessions each keep their own backend id in the listing.
+    #[test]
+    fn list_sessions_reports_each_sessions_backend_id() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let (mut mgr, _rx) = make_session_manager(300, 10);
+            mgr.add_session(key("/t1"), 3).unwrap();
+            mgr.add_session_with_metadata(key("/t2"), 8, &metadata())
+                .unwrap();
+
+            let mut ids: Vec<(String, usize)> = mgr
+                .list_sessions()
+                .into_iter()
+                .map(|s| (s.key.trace_path.display().to_string(), s.backend_id))
+                .collect();
+            ids.sort();
+            assert_eq!(ids, [("/t1".to_string(), 3), ("/t2".to_string(), 8)]);
+        });
+    }
+
+    /// The limit applies to the metadata variant too: with the daemon full,
+    /// `ct/open-trace` must not register one session more than configured.
+    #[test]
+    fn add_session_with_metadata_enforces_the_session_limit() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let (mut mgr, _rx) = make_session_manager(300, 2);
+            mgr.add_session_with_metadata(key("/a"), 0, &metadata())
+                .unwrap();
+            mgr.add_session_with_metadata(key("/b"), 1, &metadata())
+                .unwrap();
+
+            let result = mgr.add_session_with_metadata(key("/c"), 2, &metadata());
+            assert!(
+                matches!(result, Err(SessionError::MaxSessionsReached { max: 2 })),
+                "{result:?}"
+            );
+            assert_eq!(mgr.session_count(), 2);
+            assert!(!mgr.has_session(&key("/c")));
+        });
+    }
+
+    /// A key that is already loaded is refused and the loaded session — its
+    /// backend in particular — is left as it was.
+    #[test]
+    fn add_session_with_metadata_refuses_a_loaded_session() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let (mut mgr, _rx) = make_session_manager(300, 10);
+            let p = key("/dup-with-metadata");
+            mgr.add_session_with_metadata(p.clone(), 1, &metadata())
+                .unwrap();
+
+            let result = mgr.add_session_with_metadata(p.clone(), 2, &metadata());
+            assert!(
+                matches!(&result, Err(SessionError::AlreadyLoaded { key }) if *key == p),
+                "{result:?}"
+            );
+            assert_eq!(mgr.session_count(), 1);
+            assert_eq!(mgr.get_session_backend_id(&p), Some(1));
+        });
+    }
+
+    /// Like `add_session`, registering a session with metadata ends the
+    /// "no trace loaded" period that `emptied_at` measures.
+    #[test]
+    fn add_session_with_metadata_clears_emptied_at() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let (mut mgr, _rx) = make_session_manager(300, 4);
+            mgr.add_session(key("/first"), 0).unwrap();
+            mgr.remove_session(&key("/first"));
+            assert!(mgr.emptied_at().is_some(), "the only session went away");
+
+            mgr.add_session_with_metadata(key("/second"), 1, &metadata())
+                .unwrap();
+            assert_eq!(mgr.emptied_at(), None, "a session is loaded again");
+        });
+    }
+
+    /// The errors are what the daemon logs and answers with: they name the
+    /// limit, and the session by its path and host-read setting (the two
+    /// settings are two different sessions, so the text must tell them
+    /// apart).
+    #[test]
+    fn session_errors_name_the_limit_and_the_session() {
+        assert_eq!(
+            SessionError::MaxSessionsReached { max: 2 }.to_string(),
+            "maximum number of sessions (2) reached"
+        );
+        assert_eq!(
+            SessionError::AlreadyLoaded {
+                key: SessionKey::new("/trace/dup", HostSourceReads::Refused),
+            }
+            .to_string(),
+            "session already loaded for /trace/dup (recording sources only)"
+        );
+        assert_eq!(
+            SessionError::AlreadyLoaded {
+                key: SessionKey::new("/trace/dup", HostSourceReads::Allowed),
+            }
+            .to_string(),
+            "session already loaded for /trace/dup (host source reads allowed)"
+        );
+    }
 }
