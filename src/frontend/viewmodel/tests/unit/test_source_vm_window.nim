@@ -595,6 +595,87 @@ suite "CTUI-4 — SourceVM holds a window, and says so when asked for the rest":
     h.checkHeldRangeIs(1, 25)
     h.checkHeldTextIsCorrect()
 
+suite "Folds: the window counts the lines the pane draws":
+  # The pane hides the lines its read-only document's folds hide
+  # (`editor_surface.foldsOf`), so a fold pulls the lines below it up into
+  # view. The window has to hold those lines, and every scroll rule has to
+  # count the rows on the screen; until it did, the pulled-up rows were drawn
+  # as "loading" and nothing asked for them.
+
+  test "a fold larger than the overscan: every drawn line is held once served":
+    let h = newHarness()
+    defer: h.teardown()
+    h.vm.setOverscan(2)
+    h.vm.setViewport(h.vm.viewport.withRows(10))
+    discard h.fillWindow()
+    h.checkHeldRangeIs(1, 12)
+    # Fold lines 3-40 away (a block under line 2): the ten rows draw lines
+    # 1, 2 and 41-48, and the overscan two more below them.
+    h.vm.setFoldedLines(h.vm.path.val, @[(3, 40)])
+    check h.vm.visibleFirstLine.val == 1
+    check h.vm.visibleLastLine.val == 48
+    check h.vm.windowLastLine.val == 50
+    let requests = h.fillWindow()
+    checkRequestsAre(requests, @[(13, 50)])
+    var loading: seq[int] = @[]
+    for line in @[1, 2] & toSeq(41 .. 48):
+      if h.vm.lineAt(line).kind != srkHeld: loading.add line
+    checkpoint("the drawn lines still loading: " & $loading)
+    check loading.len == 0
+    h.checkLineIsHeld(48)
+    # Another file's folds never window this one.
+    h.vm.setFoldedLines("/some/other/file.src", @[(3, 40)])
+    check h.vm.visibleLastLine.val == 10
+
+  test "the wheel, the caret and the end of the file count drawn lines":
+    let h = newHarness()
+    defer: h.teardown()
+    h.vm.setOverscan(0)
+    h.vm.setViewport(h.vm.viewport.withRows(10))
+    discard h.fillWindow()
+    h.vm.setFoldedLines(h.vm.path.val, @[(3, 40)])
+    # A WHEEL NOTCH moves the rows on the screen: from line 2 the next drawn
+    # line is 41, not 3 (a line no row shows).
+    h.vm.scrollBy(1)
+    check h.vm.viewportTop.val == 2
+    h.vm.scrollBy(1)
+    check h.vm.viewportTop.val == 41
+    h.vm.scrollBy(-1)
+    check h.vm.viewportTop.val == 2
+    h.vm.scrollTo(1)
+    # A CARET ON A DRAWN ROW does not scroll: line 45 is the seventh row.
+    h.editor.setCursor(45, 1)
+    h.vm.followCursor()
+    check h.vm.viewportTop.val == 1
+    # One row below the last one does, by one drawn line.
+    h.editor.setCursor(49, 1)
+    h.vm.followCursor()
+    check h.vm.viewportTop.val == 2
+    # A FOLD AT THE END OF THE FILE: the last screenful ends on the fold's
+    # head (line 389 opens 390-400), so the pane is full rather than blank.
+    h.vm.setFoldedLines(h.vm.path.val, @[(390, 400)])
+    h.vm.scrollTo(400)
+    check h.vm.viewportTop.val == 380
+    check h.vm.visibleLastLine.val == 389
+    discard h.fillWindow()
+    for line in 380 .. 389:
+      h.checkLineIsHeld(line)
+
+  test "the four rules in drawn lines, as free functions":
+    let hidden = @[(3, 40)]
+    # No fold: exactly the plain rules.
+    check clampTop(1000, 20, 400, newSeq[(int, int)]()) == clampTop(1000, 20, 400)
+    # A top a fold hid is drawn from the fold's head.
+    check clampTop(10, 10, 400, hidden) == 2
+    check clampTop(1000, 10, 400, hidden) == 391
+    check topFollowingCursor(1, 45, 10, 400, hidden) == 1
+    check topFollowingCursor(1, 49, 10, 400, hidden) == 2
+    check topCentringIfOutside(1, 45, 10, 400, hidden) == 1
+    # Centring line 60 (drawn ordinal 22) puts ordinal 18, line 56, on top.
+    check topCentring(1, 60, 10, 400, hidden) == 56
+    check scrolledTop(2, 1, hidden) == 41
+    check linesBelow(1, 10, hidden) == 48
+
 suite "CTUI-4 — the window arithmetic, as free functions":
 
   test "clampTop keeps the viewport inside the file":

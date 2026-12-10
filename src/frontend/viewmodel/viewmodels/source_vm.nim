@@ -64,6 +64,11 @@ import ../store/replay_data_store
 import ../viewport
 export viewport
 import editor_vm
+# THE DRAWN-LINE COORDINATES (`editor_rows`): a line's position among the
+# lines no fold hides, and back. Every window rule below runs on them when
+# the file has folds, so it counts the lines the pane DRAWS.
+from ../../../common/view_vocabulary/editor_rows import drawnOrdinal,
+  lineAtOrdinal, drawnLineCount, lastShownLine
 
 type
   SourceLineRequest* = object
@@ -101,6 +106,15 @@ type
     of srkRequest:
       request*: SourceLineRequest
 
+  FoldedLines* = object
+    ## The lines of one file a fold hides, as the pane that draws this
+    ## window hides them: the folds of the read-only document its keys act
+    ## on (`editor_surface.foldsOf`), 1-based, inclusive, merged and
+    ## ascending. Tagged with the path they belong to, so a stop in another
+    ## file is never windowed by this file's folds.
+    path*: string
+    hidden*: seq[tuple[first, last: int]]
+
   SourceRevision* = object
     ## The identity triple, as one value.
     ##
@@ -119,6 +133,8 @@ type
     ##   viewportHeight  — how many lines the pane can show
     ##   overscan        — extra lines held above and below the viewport
     ##   viewportTop     — first VISIBLE line (1-based)
+    ##   foldedLines     — the lines a fold hides from the pane, which the
+    ##                     two counts above do not include
     ##
     ## Held state (what a provider filled in):
     ##   heldFirstLine   — 1-based line number of `heldLines[0]`
@@ -139,6 +155,14 @@ type
     viewportHeight*: Signal[int]
     overscan*: Signal[int]
     viewportTop*: Signal[int]
+    foldedLines*: Signal[FoldedLines]
+      ## The lines the pane draws no row for (`FoldedLines`), set by the
+      ## front-end that draws this window (`setFoldedLines`). While they are
+      ## this file's, the viewport's height and the overscan count DRAWN
+      ## lines: the window reaches as far below a fold as the rows the fold
+      ## gave back, and every scroll, follow, centring and clamp counts the
+      ## lines on the screen. The window is still one contiguous range, so
+      ## the hidden lines between its first and last are held too.
 
     # -- Held window --
     heldFirstLine*: Signal[int]
@@ -197,6 +221,9 @@ type
 # ---------------------------------------------------------------------------
 # Small helpers over the identity triple
 # ---------------------------------------------------------------------------
+
+func `==`*(a, b: FoldedLines): bool =
+  a.path == b.path and a.hidden == b.hidden
 
 func `==`*(a, b: SourceRevision): bool =
   ## Identity is all three components. Two revisions of one path differ in
@@ -296,6 +323,70 @@ func topCentring*(currentTop, line, viewportHeight, totalLineCount: int): int =
     return clampTop(currentTop, viewportHeight, totalLineCount)
   clampTop(line - (viewportHeight - 1) div 2, viewportHeight, totalLineCount)
 
+# THE SAME FOUR RULES OVER A FILE WITH FOLDS. Each runs unchanged on drawn
+# ordinals (`editor_rows.drawnOrdinal`: a line's position among the lines no
+# fold hides) and maps its answer back to a line, so a height, a margin, a
+# centre and the end of the file are all counted in the rows the pane draws.
+# With no hidden line each is exactly the rule above.
+
+func ordinalOf(hidden: openArray[tuple[first, last: int]]; line: int): int =
+  ## `line`'s drawn ordinal; a non-positive line (no line) stays as it is.
+  if line <= 0: line else: drawnOrdinal(hidden, line)
+
+func clampTop*(top, viewportHeight, totalLineCount: int;
+               hidden: openArray[tuple[first, last: int]]): int =
+  ## `clampTop` in drawn lines. Never a hidden line: a top a fold hid is
+  ## drawn from the fold's head.
+  if hidden.len == 0:
+    return clampTop(top, viewportHeight, totalLineCount)
+  lineAtOrdinal(hidden, clampTop(hidden.ordinalOf(top), viewportHeight,
+                                 drawnLineCount(hidden, totalLineCount)))
+
+func topFollowingCursor*(currentTop, cursorLine, viewportHeight,
+                         totalLineCount: int;
+                         hidden: openArray[tuple[first, last: int]]): int =
+  ## `topFollowingCursor` in drawn lines: a caret on a drawn row of the
+  ## viewport does not scroll it, however many lines a fold hides above it.
+  if hidden.len == 0:
+    return topFollowingCursor(currentTop, cursorLine, viewportHeight,
+                              totalLineCount)
+  lineAtOrdinal(hidden, topFollowingCursor(hidden.ordinalOf(currentTop),
+    hidden.ordinalOf(cursorLine), viewportHeight,
+    drawnLineCount(hidden, totalLineCount)))
+
+func topCentringIfOutside*(currentTop, line, viewportHeight,
+                           totalLineCount: int;
+                           hidden: openArray[tuple[first, last: int]]): int =
+  ## `topCentringIfOutside` in drawn lines.
+  if hidden.len == 0:
+    return topCentringIfOutside(currentTop, line, viewportHeight,
+                                totalLineCount)
+  lineAtOrdinal(hidden, topCentringIfOutside(hidden.ordinalOf(currentTop),
+    hidden.ordinalOf(line), viewportHeight,
+    drawnLineCount(hidden, totalLineCount)))
+
+func topCentring*(currentTop, line, viewportHeight, totalLineCount: int;
+                  hidden: openArray[tuple[first, last: int]]): int =
+  ## `topCentring` in drawn lines.
+  if hidden.len == 0:
+    return topCentring(currentTop, line, viewportHeight, totalLineCount)
+  lineAtOrdinal(hidden, topCentring(hidden.ordinalOf(currentTop),
+    hidden.ordinalOf(line), viewportHeight,
+    drawnLineCount(hidden, totalLineCount)))
+
+func linesBelow*(top, count: int;
+                 hidden: openArray[tuple[first, last: int]]): int =
+  ## The last line of a window `count` DRAWN lines high whose top is `top`
+  ## (`top - 1` for a non-positive count); the caller clamps it to the file.
+  if hidden.len == 0: top + count - 1
+  else: lastShownLine(hidden, top, count)
+
+func scrolledTop*(top, delta: int;
+                  hidden: openArray[tuple[first, last: int]]): int =
+  ## The top `delta` DRAWN lines below `top` (negative: above), unclamped.
+  if hidden.len == 0: top + delta
+  else: lineAtOrdinal(hidden, hidden.ordinalOf(top) + delta)
+
 # ---------------------------------------------------------------------------
 # Reading the window
 # ---------------------------------------------------------------------------
@@ -348,6 +439,27 @@ proc visibleReads*(vm: SourceVM): seq[SourceRead] =
 # Actions
 # ---------------------------------------------------------------------------
 
+proc hiddenLines*(vm: SourceVM): seq[tuple[first, last: int]] =
+  ## The lines of the CURRENT file a fold hides from the pane: `foldedLines`
+  ## while they are this file's, none otherwise.
+  let f = vm.foldedLines.val
+  if f.path.len > 0 and f.path == vm.path.val: f.hidden else: @[]
+
+proc setFoldedLines*(vm: SourceVM; path: string;
+                     hidden: seq[tuple[first, last: int]]) =
+  ## The lines of `path` a fold hides from the pane that draws this window:
+  ## the front-end tells it after a fold key and before it serves a stop or
+  ## a scroll, so the window it then asks for holds every line the pane
+  ## draws. Re-clamps the top, which a fold can leave on a hidden line or
+  ## past the last screenful.
+  let f = FoldedLines(path: path, hidden: hidden)
+  if vm.foldedLines.val == f:
+    return
+  batch(proc() =
+    vm.foldedLines.val = f
+    vm.viewportTop.val = clampTop(vm.viewportTop.val, vm.viewportHeight.val,
+                                  vm.totalLineCount.val, vm.hiddenLines))
+
 proc viewport*(vm: SourceVM): Viewport =
   ## The pane's viewport as this ViewModel holds it: its height in lines and
   ## its first visible line (0-based `firstRow` for 1-based `viewportTop`).
@@ -368,7 +480,7 @@ proc setViewport*(vm: SourceVM; v: Viewport) =
   batch(proc() =
     vm.viewportHeight.val = v.rows
     vm.viewportTop.val = clampTop(max(0, v.firstRow) + 1, vm.viewportHeight.val,
-                                  vm.totalLineCount.val))
+                                  vm.totalLineCount.val, vm.hiddenLines))
 
 proc setOverscan*(vm: SourceVM; overscan: int) =
   ## The lines held beyond the visible ones on either side — the medium's
@@ -377,13 +489,15 @@ proc setOverscan*(vm: SourceVM; overscan: int) =
     vm.overscan.val = overscan
 
 proc scrollTo*(vm: SourceVM; top: int) =
-  ## Put `top` at the top of the viewport, clamped to the file.
+  ## Put `top` at the top of the viewport, clamped to the file (in drawn
+  ## lines: a hidden `top` is drawn from its fold's head).
   vm.viewportTop.val = clampTop(top, vm.viewportHeight.val,
-                                vm.totalLineCount.val)
+                                vm.totalLineCount.val, vm.hiddenLines)
 
 proc scrollBy*(vm: SourceVM; delta: int) =
-  ## Scroll by `delta` lines (negative scrolls up).
-  vm.scrollTo(vm.viewportTop.val + delta)
+  ## Scroll by `delta` DRAWN lines (negative scrolls up): a wheel notch over
+  ## a folded block moves the rows on the screen, not the lines under them.
+  vm.scrollTo(scrolledTop(vm.viewportTop.val, delta, vm.hiddenLines))
 
 proc followCursor*(vm: SourceVM) =
   ## Scroll the least amount that brings `EditorVM.cursorLine` — the editor
@@ -396,7 +510,7 @@ proc followCursor*(vm: SourceVM) =
   ## the screen.
   vm.viewportTop.val = topFollowingCursor(
     vm.viewportTop.val, vm.editor.cursorLine.val,
-    vm.viewportHeight.val, vm.totalLineCount.val)
+    vm.viewportHeight.val, vm.totalLineCount.val, vm.hiddenLines)
 
 proc followExecutionPointer*(vm: SourceVM) =
   ## Bring the line the BACKEND reports for the current stop into view the
@@ -407,7 +521,7 @@ proc followExecutionPointer*(vm: SourceVM) =
   ## `executionLine` for why it is not the same call as `followCursor`.
   vm.viewportTop.val = topCentringIfOutside(
     vm.viewportTop.val, vm.executionLine.val,
-    vm.viewportHeight.val, vm.totalLineCount.val)
+    vm.viewportHeight.val, vm.totalLineCount.val, vm.hiddenLines)
 
 proc centreOnExecutionPointer*(vm: SourceVM) =
   ## Put the execution line in the middle of the viewport, visible or not —
@@ -417,7 +531,7 @@ proc centreOnExecutionPointer*(vm: SourceVM) =
   ## back that was not a step.
   vm.viewportTop.val = topCentring(
     vm.viewportTop.val, vm.executionLine.val,
-    vm.viewportHeight.val, vm.totalLineCount.val)
+    vm.viewportHeight.val, vm.totalLineCount.val, vm.hiddenLines)
 
 proc trimToWindow*(vm: SourceVM) =
   ## Drop every held line outside the window (viewport plus overscan).
@@ -589,6 +703,7 @@ proc createSourceVM*(store: ReplayDataStore; editor: EditorVM): SourceVM =
     let viewportHeight = createSignal(DefaultSourceViewportHeight)
     let overscan = createSignal(DefaultSourceOverscan)
     let viewportTop = createSignal(1)
+    let foldedLines = createSignal(FoldedLines())
     let heldFirstLine = createSignal(1)
     let heldLines = createSignal(newSeq[string]())
     let heldLineContexts = createSignal(newSeq[string]())
@@ -614,23 +729,37 @@ proc createSourceVM*(store: ReplayDataStore; editor: EditorVM): SourceVM =
     let sourceDigest = createMemo[string] proc(): string =
       editor.activeSourceDigest.val
 
+    # The lines of THIS file a fold hides (`hiddenLines`, read here from the
+    # signals so each memo depends on them): the four bounds below count
+    # drawn lines, so the window holds every line the pane draws, and the
+    # hidden lines between them.
+    let hiddenOf = proc(): seq[tuple[first, last: int]] =
+      let f = foldedLines.val
+      if f.path.len > 0 and f.path == editor.activeFileName.val: f.hidden
+      else: @[]
+
     let visibleFirstLine = createMemo[int] proc(): int =
-      clampTop(viewportTop.val, viewportHeight.val, totalLineCount.val)
+      clampTop(viewportTop.val, viewportHeight.val, totalLineCount.val,
+               hiddenOf())
 
     let visibleLastLine = createMemo[int] proc(): int =
+      let hidden = hiddenOf()
       let first = clampTop(viewportTop.val, viewportHeight.val,
-                           totalLineCount.val)
-      let last = first + viewportHeight.val - 1
+                           totalLineCount.val, hidden)
+      let last = linesBelow(first, viewportHeight.val, hidden)
       if totalLineCount.val > 0: min(last, totalLineCount.val) else: last
 
     let windowFirstLine = createMemo[int] proc(): int =
-      max(1, clampTop(viewportTop.val, viewportHeight.val,
-                      totalLineCount.val) - overscan.val)
+      let hidden = hiddenOf()
+      max(1, scrolledTop(clampTop(viewportTop.val, viewportHeight.val,
+                                  totalLineCount.val, hidden),
+                         -overscan.val, hidden))
 
     let windowLastLine = createMemo[int] proc(): int =
+      let hidden = hiddenOf()
       let first = clampTop(viewportTop.val, viewportHeight.val,
-                           totalLineCount.val)
-      let last = first + viewportHeight.val - 1 + overscan.val
+                           totalLineCount.val, hidden)
+      let last = linesBelow(first, viewportHeight.val + overscan.val, hidden)
       if totalLineCount.val > 0: min(last, totalLineCount.val) else: last
 
     SourceVM(
@@ -639,6 +768,7 @@ proc createSourceVM*(store: ReplayDataStore; editor: EditorVM): SourceVM =
       viewportHeight: viewportHeight,
       overscan: overscan,
       viewportTop: viewportTop,
+      foldedLines: foldedLines,
       heldFirstLine: heldFirstLine,
       heldLines: heldLines,
       heldLineContexts: heldLineContexts,

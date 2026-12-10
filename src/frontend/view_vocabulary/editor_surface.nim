@@ -329,6 +329,42 @@ proc withReadOnlyDocument*(s: EditorSurface; d: EditingDocument): EditorSurface 
   result.caretColumn = d.caretColumn + 1
   result = withFolds(result, foldsOf(d))
 
+# THE CORE'S TWO SCROLL RULES, COUNTED IN DRAWN LINES. A front-end's window
+# over a document with folds shows drawn lines (`editorSurfaceForDocument`,
+# the terminal's `drawnLineAt`), so the caret follow and the page scroll run
+# on drawn ordinals (`editor_rows.drawnOrdinal`) and the answer is mapped back
+# to a line. A caret on a drawn row of the window then never scrolls it, and
+# a page moves the screen by a screenful of drawn rows. With no fold each is
+# the core's rule exactly.
+
+func ordinalOrNone(hidden: openArray[tuple[first, last: int]];
+                   line: int): int =
+  if line <= 0: line else: drawnOrdinal(hidden, line)
+
+func followedDrawnTop*(top, caretLine, rows: int;
+                       hidden: openArray[tuple[first, last: int]];
+                       margin = 0): int =
+  ## `editing_core.followedViewportTop` in drawn lines. Never a hidden line:
+  ## a top a fold hid is drawn from the fold's head.
+  if hidden.len == 0:
+    return followedViewportTop(top, caretLine, rows, margin)
+  lineAtOrdinal(hidden, followedViewportTop(hidden.ordinalOrNone(max(1, top)),
+                                            hidden.ordinalOrNone(caretLine),
+                                            rows, margin))
+
+func pagedDrawnTop*(top, caretBefore, caretAfter, rows, lineCount: int;
+                    hidden: openArray[tuple[first, last: int]]): int =
+  ## `editing_core.pagedViewportTop` in drawn lines: the view scrolls by the
+  ## drawn rows the caret moved, and the end of the document is its last
+  ## screenful of drawn lines.
+  if hidden.len == 0:
+    return pagedViewportTop(top, caretBefore, caretAfter, rows, lineCount)
+  lineAtOrdinal(hidden, pagedViewportTop(hidden.ordinalOrNone(max(1, top)),
+                                         hidden.ordinalOrNone(caretBefore),
+                                         hidden.ordinalOrNone(caretAfter),
+                                         rows,
+                                         drawnLineCount(hidden, lineCount)))
+
 func revisionLabelOf*(rev: SourceRevision): string =
   ## `@<generation>[#<digest>]`, or "" when there is nothing to disambiguate.
   ##

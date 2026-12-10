@@ -375,11 +375,14 @@ proc followCaret*(buf: EditBuffer; rows: int; margin = 0) =
   ## one line, not to the middle — because a jump on every keystroke near an
   ## edge is what makes a terminal editor feel broken.
   ##
-  ## The rule is `editing_core.followedViewportTop`, shared with GPUI.
+  ## The rule is `editing_core.followedViewportTop`, shared with GPUI,
+  ## counted in the lines the pane DRAWS (`followedDrawnTop`): a caret on a
+  ## drawn row does not scroll the pane, however many lines a fold above it
+  ## hides.
   if buf.isNil:
     return
-  buf.viewportTop = followedViewportTop(buf.viewportTop, buf.caretLine, rows,
-                                       margin)
+  buf.viewportTop = followedDrawnTop(buf.viewportTop, buf.caretLine, rows,
+                                     foldsOf(buf.doc).hidden, margin)
 
 # ---------------------------------------------------------------------------
 # Keys

@@ -22,6 +22,7 @@ import isonim_gpui/renderer
 import isonim_gpui/bindings
 import codetracer_embed
 import gpui/app/leaves
+import gpui/app/edit_arm
 import view_vocabulary/pane_views
 import view_vocabulary/editor_surface
 
@@ -31,7 +32,7 @@ template ck(cond: untyped) =
   check(cond)
 
 const
-  ExpectedAssertions = 46
+  ExpectedAssertions = 50
   FoldSource = "def outer():\n    a = 1\n    if a:\n        b = 2\n" &
                "    return a\nprint(outer())\n"
     ## An indented block with a nested one, seven buffer lines (the trailing
@@ -40,6 +41,12 @@ const
   LongHeadSource = "def outer(alpha, bravo, charlie, delta, echo):\n" &
                    "    return alpha\nprint(outer(1, 2, 3, 4, 5))\n"
     ## A head long enough to wrap at 20 columns, over a one-line block.
+  # Line 1 opens lines 2-20; lines 21-30 are at the top level.
+  LongBlockSource = block:
+    var t = "def outer():\n"
+    for i in 2 .. 20: t.add "    x" & $i & " = " & $i & "\n"
+    for i in 21 .. 30: t.add "y" & $i & " = " & $i & "\n"
+    t
 
 proc foldedAt(text: string; heads: openArray[int]): EditingDocument =
   ## `text` with the blocks the 1-based `heads` open folded, in that order,
@@ -246,6 +253,22 @@ suite "Debug mode: the read-only rows redrawn over the rows drawn last":
     ck back.lines == @[1, 6, 7]
     ck back.rowKeys ==
       withReadOnlyDocument(recordingSurface(FoldSource), d).rowKeys
+
+suite "Edit mode: the caret follow counts the rows a fold leaves":
+  test "a caret on a drawn row below a fold does not scroll the rows":
+    # The edit arm's window is five DRAWN lines: with lines 2-20 folded it
+    # shows 1 and 21-24, and a caret moved to 24 (its fifth row) keeps them.
+    let arm = newGpuiEditArm("", "fold.py", LongBlockSource)
+    discard arm.doc.applyNamed("fold", OpArgs(), 1_000)
+    ck arm.surfaceOf(5).lines == @[1, 21, 22, 23, 24]
+    arm.doc.moveCaretTo(23, 0)
+    let still = arm.surfaceOf(5)
+    checkpoint("rows with the caret on line 24: " & $still.lines)
+    ck arm.viewportTop == 1
+    ck still.lines == @[1, 21, 22, 23, 24]
+    # One drawn line further, the rows move by one drawn row.
+    arm.doc.moveCaretTo(24, 0)
+    ck arm.surfaceOf(5).lines == @[21, 22, 23, 24, 25]
 
 whenEveryTestRan "the declared count was reached":
   check CHECKS == ExpectedAssertions

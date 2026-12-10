@@ -413,10 +413,14 @@ proc settleAtFileEnd(s: GpuiSourceService; follow: bool) =
   s.monacoLineCount = (if s.fileLines.hasKey(path): s.fileLines[path].len
                        else: s.vm.totalLineCount.val) +
                       (if s.trailingNewline.getOrDefault(path, false): 1 else: 0)
-  let ownTotal = s.vm.totalLineCount.val
+  # Counted in DRAWN lines (`SourceVM.hiddenLines`): with a fold in the
+  # file, the end's screenful is its last `height` drawn lines.
+  let hidden = s.vm.hiddenLines
+  let ownTotal = drawnLineCount(hidden, s.vm.totalLineCount.val)
   let height = s.vm.viewportHeight.val
-  if s.fullRows > 0 and ownTotal > height and s.vm.viewportTop.val > 1 and
-     s.vm.viewportTop.val >= ownTotal - height:
+  let top = drawnOrdinal(hidden, s.vm.viewportTop.val)
+  if s.fullRows > 0 and ownTotal > height and top > 1 and
+     top >= ownTotal - height:
     # ONE ROW SHORT OF THE CLAMP — a window that grew (the top clamped to the
     # taller end) and shrank back keeps its top — is drawn at the end too:
     # its held rows then reach the file's last line, which the bottom-aligned
@@ -428,10 +432,10 @@ proc settleAtFileEnd(s: GpuiSourceService; follow: bool) =
     # could never leave the file's end one line at a time. That window is an
     # ordinary scrolled one, drawn top-aligned.
     let atEnd = ownTotal - height + 1
-    if s.vm.viewportTop.val < atEnd:
+    if top < atEnd:
       if not follow:
         return
-      s.vm.viewportTop.val = atEnd
+      s.vm.viewportTop.val = lineAtOrdinal(hidden, atEnd)
       s.serveRounds(follow)
     s.bottomAligned = true
 

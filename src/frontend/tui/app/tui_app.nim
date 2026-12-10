@@ -680,17 +680,23 @@ proc statusLine*(app: TuiApp): string =
     else: $app.shell.activeSessionId()
   app.title & "  sessions:" & $app.shell.slotCount() & "  active:" & active
 
-proc sourceFolds*(app: TuiApp): EditorFolds =
-  ## The folds the Debug-mode source pane draws: those of the read-only
-  ## document its keys act on (`runtime.debugBuffer` opens it in the edit
-  ## session, by the shown path), by the desktop's rule (`foldsOf`). Empty in
-  ## Edit mode, whose pane carries its own, and before that document opens.
-  if app.modes.product == pmEdit or app.editSession.isNil or
-     app.source.path.len == 0:
+proc foldsOfPath*(app: TuiApp; path: string): EditorFolds =
+  ## The folds the Debug-mode source pane draws for `path`: those of the
+  ## read-only document its keys act on (`runtime.debugBuffer` opens it in
+  ## the edit session, by the shown path), by the desktop's rule
+  ## (`foldsOf`). Empty in Edit mode, whose pane carries its own, and before
+  ## that document opens. The host hands them to `SourceVM`
+  ## (`setFoldedLines`), so the window holds the lines the pane draws.
+  if app.modes.product == pmEdit or app.editSession.isNil or path.len == 0:
     return
-  let at = app.editSession.indexOfPath(app.source.path)
+  let at = app.editSession.indexOfPath(path)
   if at >= 0:
     result = foldsOf(app.editSession.buffers[at].doc)
+
+proc sourceFolds*(app: TuiApp): EditorFolds =
+  ## The folds of the file the Debug-mode source pane shows
+  ## (`foldsOfPath`).
+  app.foldsOfPath(app.source.path)
 
 proc sourceWithCaret*(app: TuiApp): SourcePaneModel =
   ## The source pane's model with the caret on it, when the caret is in the

@@ -120,8 +120,10 @@ proc applyCanonicalKey*(arm: GpuiEditArm; name: string;
   result.outcome = applied.outcome
   if applied.outcome == eoChanged:
     inc arm.changes
-  arm.viewportTop = followedViewportTop(arm.viewportTop, caretLine(arm.doc),
-                                        arm.viewportRows)
+  # In drawn lines (`followedDrawnTop`): the rows a fold hides are not drawn.
+  arm.viewportTop = followedDrawnTop(arm.viewportTop, caretLine(arm.doc),
+                                     arm.viewportRows,
+                                     foldsOf(arm.doc).hidden)
   if SaveOperation in applied.operations:
     result.saved = arm.save()
 
@@ -158,8 +160,8 @@ proc surfaceOf*(arm: GpuiEditArm; viewportHeight: int;
   ## highlights while it is open over this document (OQ-F7, the folder
   ## window's `/`), the closed session's otherwise.
   arm.viewportRows = viewportHeight
-  arm.viewportTop = followedViewportTop(arm.viewportTop, caretLine(arm.doc),
-                                        viewportHeight)
+  arm.viewportTop = followedDrawnTop(arm.viewportTop, caretLine(arm.doc),
+                                     viewportHeight, foldsOf(arm.doc).hidden)
   result = editorSurfaceForDocument(
     d = arm.doc, medium = GpuiMedium, mutableHere = true,
     viewportTop = arm.viewportTop, viewportHeight = viewportHeight,

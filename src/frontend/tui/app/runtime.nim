@@ -5685,17 +5685,26 @@ proc scrollbarDueMs*(rt: TuiRuntime): int64 =
       result = due
 
 proc followCaretInSource(rt: TuiRuntime; buf: EditBuffer;
-                         before: (int, int); outcome: var RuntimeOutcome) =
+                         before: (int, int); outcome: var RuntimeOutcome;
+                         foldedBefore: seq[int] = @[]) =
   ## The read-only caret moved (a key, a find): the drawn window follows it
   ## by the least amount (`SourceVM.followCursor`), so it cannot leave the
   ## screen. `buf.followCaret` scrolls the DOCUMENT's own window, which the
   ## Debug-mode pane does not draw; that was the gap. A key that did not move
   ## the caret (a copy, a refused edit) does not scroll: after a wheel the
   ## user's window is theirs until the caret moves (Monaco's rule too).
+  ##
+  ## A key that FOLDED or UNFOLDED (`foldedBefore` is the document's folded
+  ## heads before it) asks for the same, caret moved or not: the host hands
+  ## the window the new folds first (`tui_session.scrollSource`), so it
+  ## holds the lines a fold pulled up into view instead of drawing them as
+  ## loading. The caret stays on a drawn row, so the follow itself moves
+  ## nothing.
   if buf.isNil or not buf.doc.isReadOnly or buf.path != rt.app.source.path or
      not rt.sourceWindowShown:
     return
-  if (buf.caretLine, buf.caretColumn) == before:
+  if (buf.caretLine, buf.caretColumn) == before and
+     buf.doc.state.folded == foldedBefore:
     return
   rt.requestSourceScroll(SourceScroll(kind: sskFollowCaret,
                                       line: buf.caretLine,
@@ -9590,6 +9599,7 @@ proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
       return
     rt.offerClipboardTo(buf)
   let caretBefore = (buf.caretLine, buf.caretColumn)
+  let foldedBefore = buf.doc.state.folded
   # A page is the pane's height NOW: the document was opened with the height
   # of the pane at that moment, and the terminal (or the layout) may have
   # resized it since.
@@ -9612,13 +9622,16 @@ proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
     # PageUp / PageDown scroll the view with the caret, which keeps its row
     # on the screen; the follow below then only acts on a caret that was
     # off-screen.
-    buf.viewportTop = pagedViewportTop(buf.viewportTop, caretBefore[0],
-                                       buf.caretLine, paneRows, buf.lineCount)
+    # Counted in drawn lines (`pagedDrawnTop`): a page over a folded block
+    # moves the screen by a screenful of the rows it draws.
+    buf.viewportTop = pagedDrawnTop(buf.viewportTop, caretBefore[0],
+                                    buf.caretLine, paneRows, buf.lineCount,
+                                    foldsOf(buf.doc).hidden)
   buf.followCaret(paneRows, rt.app.editorSettings.scrollMarginOf)
   if rt.app.modes.product == pmDebug:
     rt.syncCaretFrom(buf)
     # M73 (#840): and the window the Debug pane DRAWS follows the caret too.
-    rt.followCaretInSource(buf, caretBefore, outcome)
+    rt.followCaretInSource(buf, caretBefore, outcome, foldedBefore)
   if "save" in applied.operations or "save-all" in applied.operations:
     rt.writeBuffers(res.spelling, all = "save-all" in applied.operations)
   elif "save-as" in applied.operations:

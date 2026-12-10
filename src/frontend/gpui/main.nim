@@ -1971,7 +1971,11 @@ proc editorTopInsetPx(): int =
     # Monaco's scroll height counts the horizontal scrollbar's band under
     # the last line (`scrollBeyondLastLine: false`): the last line rests
     # that band above the bottom edge.
-    let shown = gSourceService.monacoLineCount - gEditorSurface.viewportTop + 1
+    # Counted in DRAWN lines: a fold hides lines from Monaco's scroll height
+    # as it hides their rows here.
+    let hidden = gSourceService.vm.hiddenLines
+    let shown = drawnOrdinal(hidden, gSourceService.monacoLineCount) -
+                drawnOrdinal(hidden, gEditorSurface.viewportTop) + 1
     return EditorPadTopPx + viewport - EditorHScrollBandPx -
            shown * GpuiEditorRowPx
   EditorPadTopPx + (viewport div 2) mod GpuiEditorRowPx
@@ -3165,8 +3169,9 @@ proc withDebugDocument(surface: EditorSurface): EditorSurface =
               else: surface.viewportTop
     result = editorSurfaceForDocument(
       d, GpuiMedium, mutableHere = true,
-      viewportTop = followedViewportTop(max(1, top), d.caretLine, rows,
-                                        gEditorSettings().scrollMarginOf),
+      viewportTop = followedDrawnTop(max(1, top), d.caretLine, rows,
+                                     foldsOf(d).hidden,
+                                     gEditorSettings().scrollMarginOf),
       viewportHeight = rows)
   else:
     # The read-only document's caret and folds over the recording's rows:
@@ -3194,6 +3199,26 @@ proc withDebugDocument(surface: EditorSurface): EditorSurface =
     let first = result.rows[0].line
     for m in gFind.marksInWindow(d, first, result.rows[^1].line - first + 1):
       result.findMarks.add (m.line, m.fromColumn, m.toColumn, m.current)
+
+proc debugFoldsOf(path: string): seq[tuple[first, last: int]] =
+  ## The lines of `path` its read-only Debug-mode document's folds hide
+  ## (`foldsOf`), which the window and the rows drawn from it count past.
+  ## None once `Ctrl+E` made the document writable: its own window draws it
+  ## then (`withDebugDocument`).
+  if gDebugDocs.hasKey(path) and gDebugDocs[path].isReadOnly:
+    result = foldsOf(gDebugDocs[path]).hidden
+
+proc syncDebugFolds(): bool =
+  ## Tell the source window the shown file's folds
+  ## (`SourceVM.setFoldedLines`) before it is served or moved, so it holds
+  ## every line the editor draws and scrolls by drawn lines. Answers whether
+  ## they changed.
+  if gSourceService.isNil or gSourceService.vm.isNil:
+    return false
+  let vm = gSourceService.vm
+  let before = vm.hiddenLines
+  vm.setFoldedLines(vm.path.val, debugFoldsOf(vm.path.val))
+  vm.hiddenLines != before
 
 proc syncEditorViewport(r: GpuiRenderer) =
   ## Take the editor pane's width and height from the geometry the window
@@ -6808,6 +6833,7 @@ proc refreshReplayWindow(r: GpuiRenderer) =
   # PLAT-50: a move takes the editor back to the debugger's file.
   gViewedFile = ""
   if not gSourceService.isNil:
+    discard syncDebugFolds()
     gSourceService.serveWindow()
   # PLAT-60: the listing is asked for at this stop only while it is shown.
   discard syncLowLevelShown()
@@ -10033,10 +10059,11 @@ proc openProblemFile(r: GpuiRenderer; path: string; line, col: int): string =
       return if openArm.status.len > 0: openArm.status
              else: "could not open " & path
     openArm.doc.moveCaretTo(max(1, line) - 1, max(1, col) - 1)
-    openArm.viewportTop = followedViewportTop(openArm.viewportTop,
-                                              caretLine(openArm.doc),
-                                              max(1, openArm.viewportRows),
-                                              gEditorSettings().scrollMarginOf)
+    openArm.viewportTop = followedDrawnTop(openArm.viewportTop,
+                                           caretLine(openArm.doc),
+                                           max(1, openArm.viewportRows),
+                                           foldsOf(openArm.doc).hidden,
+                                           gEditorSettings().scrollMarginOf)
     redrawEditor()
     focusEditKeys()
     # `caretLine` is 1-based, `caretColumn` 0-based (`editing_core`).
@@ -10308,8 +10335,9 @@ proc lowLevelGoTo(r: GpuiRenderer; target: SourceLineRef) =
                    $target.line & " is not the edited file")
       return
     openArm.doc.moveCaretTo(target.line - 1, 0)
-    openArm.viewportTop = followedViewportTop(openArm.viewportTop,
-      target.line, openArm.viewportRows, gEditorSettings().scrollMarginOf)
+    openArm.viewportTop = followedDrawnTop(openArm.viewportTop,
+      target.line, openArm.viewportRows, foldsOf(openArm.doc).hidden,
+      gEditorSettings().scrollMarginOf)
     traceGesture("low-level: caret to " & $target.line)
     redrawEditor()
     drawLowLevelPane(r)
@@ -11693,16 +11721,22 @@ proc showViewedFile(r: GpuiRenderer; atLine = 1; topLine = 0) =
     traceGesture("could not open " & gViewedFile & ": " & detail)
     gViewedFile = ""
     return
-  let shown = min(lines.len, editorRowsOf(gGeom))
-  let top = clamp((if topLine > 0: topLine else: atLine - shown div 3), 1,
-                  max(1, lines.len - shown + 1))
+  # The rows count DRAWN lines: the folds of the file's read-only document
+  # (`debugFoldsOf`) hide lines, and the window reaches past them.
+  let hidden = debugFoldsOf(gViewedFile)
+  let shown = min(drawnLineCount(hidden, lines.len), editorRowsOf(gGeom))
+  let top = clampTop((if topLine > 0: topLine
+                      else: scrolledTop(atLine, -(shown div 3), hidden)),
+                     shown, lines.len, hidden)
   var surface = EditorSurface(medium: GpuiMedium, path: gViewedFile,
                               revisionLabel: "@0",
                               provenance: epVerified, viewportTop: top,
                               totalLineCount: lines.len,
                               gutterVisible: true)
   let points = editorPointsOf(gSession.session.store.pointList.rows.val)
-  for i in top - 1 ..< top - 1 + shown:
+  # Every line from the top to the last drawn one: `withDebugDocument` takes
+  # out the rows a fold hides.
+  for i in top - 1 ..< min(lines.len, linesBelow(top, shown, hidden)):
     var mark = emNone
     for p in points:
       if p.path == gViewedFile and p.line == i + 1:
@@ -11766,9 +11800,12 @@ proc scrollEditorLines(r: GpuiRenderer; lines: int) =
   if lines == 0 or not debugSourceShown():
     return
   if gViewedFile.len > 0:
-    showViewedFile(r, topLine = max(1, gEditorSurface.viewportTop + lines))
+    showViewedFile(r, topLine = max(1, scrolledTop(gEditorSurface.viewportTop,
+                                                   lines,
+                                                   debugFoldsOf(gViewedFile))))
     traceGesture("editor-vscroll top=" & $gEditorSurface.viewportTop)
     return
+  discard syncDebugFolds()
   gSourceService.scrollWindowBy(lines)
   redrawSourceWindow(r)
 
@@ -11781,6 +11818,7 @@ proc centreEditorOnPointer(r: GpuiRenderer) =
   if gViewedFile.len > 0:
     traceGesture("the execution pointer is not in " & gViewedFile)
     return
+  discard syncDebugFolds()
   gSourceService.centreWindowOnPointer()
   redrawSourceWindow(r)
 
@@ -11792,14 +11830,17 @@ proc followCaretInEditor(r: GpuiRenderer; line, column: int): bool =
   if not debugSourceShown():
     return false
   if gViewedFile.len > 0:
-    let rows = max(1, min(gEditorSurface.totalLineCount, editorRowsOf(gGeom)))
+    let hidden = debugFoldsOf(gViewedFile)
+    let rows = max(1, min(drawnLineCount(hidden, gEditorSurface.totalLineCount),
+                          editorRowsOf(gGeom)))
     let top = topFollowingCursor(gEditorSurface.viewportTop, line, rows,
-                                 gEditorSurface.totalLineCount)
+                                 gEditorSurface.totalLineCount, hidden)
     if top == gEditorSurface.viewportTop:
       return false
     showViewedFile(r, topLine = top)
     return true
   let before = gSourceService.vm.visibleFirstLine.val
+  discard syncDebugFolds()
   gSourceService.followCaretInWindow(line, column)
   if gSourceService.vm.visibleFirstLine.val == before:
     return false
@@ -11815,6 +11856,7 @@ proc scrollEditorTo(r: GpuiRenderer; top: int) =
     showViewedFile(r, topLine = max(1, top))
     traceGesture("editor-vscroll top=" & $gEditorSurface.viewportTop)
     return
+  discard syncDebugFolds()
   gSourceService.scrollWindowTo(top)
   redrawSourceWindow(r)
 
@@ -12659,6 +12701,21 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
 proc drawDebugDocument(r: GpuiRenderer) =
   ## The editor drawn again with its document's caret and selection (or,
   ## once writable, the document itself).
+  ##
+  ## A key that changed the read-only document's folds (a fold, an unfold, a
+  ## caret moved into a folded block, which draws it open) changes how many
+  ## lines the window must hold: the window is served again with the new
+  ## folds and the editor drawn from it, so the rows a fold pulled up are
+  ## the file's and not "loading".
+  if debugSourceShown():
+    if gViewedFile.len > 0:
+      if debugFoldsOf(gViewedFile) != gEditorSurface.folds.hidden:
+        showViewedFile(r, topLine = max(1, gEditorSurface.viewportTop))
+        return
+    elif syncDebugFolds():
+      gSourceService.scrollWindowTo(gSourceService.vm.viewportTop.val)
+      redrawSourceWindow(r)
+      return
   gEditorSurface = withDebugDocument(gEditorSurface)
   redrawEditorRows(r)
 
@@ -15180,6 +15237,7 @@ proc refitEditorRows(r: GpuiRenderer) =
       # M73: a new height follows the pointer as every serve did before the
       # user could scroll (`GpuiSourceService.followOwed`).
       gSourceService.followOwed = true
+      discard syncDebugFolds()
       gSourceService.serveWindow()
       redrawReplayEditor(r)
     let editor = gPanes.getOrDefault($paneEditor)
@@ -15790,8 +15848,9 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
         if gSession.isNil and not openArm.isNil:
           # HSF-E11: an Edit window's caret is its arm's.
           openArm.doc.moveCaretTo(at(2) - 1, 0)
-          openArm.viewportTop = followedViewportTop(openArm.viewportTop,
-            at(2), openArm.viewportRows, gEditorSettings().scrollMarginOf)
+          openArm.viewportTop = followedDrawnTop(openArm.viewportTop,
+            at(2), openArm.viewportRows, foldsOf(openArm.doc).hidden,
+            gEditorSettings().scrollMarginOf)
           redrawEditor()
           drawLowLevelPane(r)
           return ""

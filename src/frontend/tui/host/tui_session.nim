@@ -451,6 +451,13 @@ proc serveSourceRequests(s: TuiSession; requests: seq[SourceLineRequest]) =
     discard s.session.session.store.applySourceFetch(s.source, captured,
                                                       contexts)
 
+proc tellSourceFolds(s: TuiSession; rt: TuiRuntime) =
+  ## Hand `SourceVM` the folds of the file its window is over
+  ## (`TuiApp.foldsOfPath`) before the window is served or moved, so it
+  ## holds every line the pane draws and its scroll rules count drawn lines.
+  let path = s.source.path.val
+  s.source.setFoldedLines(path, rt.app.foldsOfPath(path).hidden)
+
 proc serveSourceWindow(s: TuiSession; tick: uint64) =
   ## At a NEW stop (or after the pane's height changed), follow the execution
   ## pointer (`followAndRequest`: not at all while it is visible, centred when
@@ -486,21 +493,31 @@ proc scrollSource*(s: TuiSession; rt: TuiRuntime; scroll: SourceScroll) =
     return
   let rows = max(1, s.source.viewportHeight.val)
   if rt.app.viewedFile.len > 0:
+    # The same rules in DRAWN lines: the folds of the file's read-only
+    # document hide lines from the pane (`sourceFolds`).
     let m = rt.app.source
+    let hidden = rt.app.sourceFolds().hidden
     rt.app.source.viewportTop =
       case scroll.kind
       of sskNone: m.viewportTop
-      of sskBy: clampTop(m.viewportTop + scroll.delta, rows, m.totalLineCount)
-      of sskTo: clampTop(scroll.top, rows, m.totalLineCount)
+      of sskBy:
+        clampTop(scrolledTop(m.viewportTop, scroll.delta, hidden), rows,
+                 m.totalLineCount, hidden)
+      of sskTo: clampTop(scroll.top, rows, m.totalLineCount, hidden)
       of sskCentreOnPointer:
-        topCentring(m.viewportTop, m.executionLine, rows, m.totalLineCount)
+        topCentring(m.viewportTop, m.executionLine, rows, m.totalLineCount,
+                    hidden)
       of sskFollowCaret:
-        topFollowingCursor(m.viewportTop, scroll.line, rows, m.totalLineCount)
+        topFollowingCursor(m.viewportTop, scroll.line, rows,
+                           m.totalLineCount, hidden)
     return
   # M76: after *Stop* the session's `SourceVM` is disposed and no engine
   # serves the lines it would request.
   if s.ended:
     return
+  # The folds first: a fold key asks for this (`sskFollowCaret`) so the
+  # window grows to the lines the fold pulled up.
+  s.tellSourceFolds(rt)
   case scroll.kind
   of sskNone: discard
   of sskBy: s.source.scrollBy(scroll.delta)
@@ -2022,6 +2039,7 @@ proc refresh*(s: TuiSession; rt: TuiRuntime) =
   s.wireDefinitions(rt)
   let tick = s.session.getCurrentRRTicks()
 
+  s.tellSourceFolds(rt)
   serveSourceWindow(s, tick)
   # The flow overlay reads the SAME facts GPUI's `editorSurfaceFor` reads —
   # `FlowVM.styledLines`, through `notTakenLinesOf` — and honours the same

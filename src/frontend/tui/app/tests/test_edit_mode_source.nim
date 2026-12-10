@@ -72,7 +72,7 @@ from ../../../view_vocabulary/editor_dom_frame import buildLineIndex,
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.
-const ExpectedAssertions = 152
+const ExpectedAssertions = 160
   ## 138 -> 152: the fold case (the Edit pane's and the Debug source pane's
   ## rows after `Ctrl+Shift+[`, against the desktop's).
 
@@ -282,6 +282,12 @@ const
   FoldText = "def outer():\n    a = 1\n    if a:\n        b = 2\n" &
              "    return a\nprint(outer())\n"
     ## An indented block under line 1; lines 2-5 are what folding it hides.
+  # Line 1 opens lines 2-20; lines 21-30 are at the top level.
+  LongFoldText = block:
+    var t = "def outer():\n"
+    for i in 2 .. 20: t.add "    x" & $i & " = " & $i & "\n"
+    for i in 21 .. 30: t.add "y" & $i & " = " & $i & "\n"
+    t
 
 proc paintedLines(g: StyledGrid; area: CellArea; gutterWidth: int): seq[int] =
   ## The line numbers a painted editor pane shows in its gutter, top to
@@ -364,8 +370,10 @@ suite "Folds: a fold the keys make is drawn, as the desktop draws it":
     ck g2.rowText(area.row + 1).contains(canonical(grFolded))
     ck sourceClickTargetAt(src, area, area.row + 2,
                            area.col + screen2.gutterWidth + 1).line == 6
-    # THE CONTROL: unfolded, every line is drawn again and no marker is.
-    buf.folded = @[]
+    # THE CONTROL: Ctrl+Shift+] unfolds, and every line is drawn again and
+    # no marker is.
+    discard applyEditKey(buf, "Ctrl+Shift+]", 0)
+    ck buf.folded.len == 0
     var g3 = newStyledGrid(Cols, Rows)
     let screen3 = paintEditPane(g3, area, editPaneModelFor(session, buf))
     ck paintedLines(g3, area, screen3.gutterWidth) == @[1, 2, 3, 4, 5, 6, 7]
@@ -373,6 +381,42 @@ suite "Folds: a fold the keys make is drawn, as the desktop draws it":
     for row in 0 ..< area.height:
       all3.add g3.rowText(row)
     ck not all3.contains(canonical(grFolded))
+
+  test "a caret on a drawn row below a fold does not scroll the Edit pane":
+    # The pane draws DRAWN lines, so the caret follow counts them: with lines
+    # 2-20 folded, line 24 is the fifth row of a five-row pane, and a caret
+    # moved there leaves the rows where they are.
+    let session = newEditSession()
+    discard session.openFile(FoldFile, LongFoldText)
+    let buf = session.activeBuffer()
+    discard applyEditKey(buf, "Ctrl+Shift+[", 0)
+    ck buf.folded == @[0]
+    buf.moveCaretTo(23, 0)
+    buf.followCaret(5)
+    checkpoint("the top after the caret moved to line 24: " & $buf.viewportTop)
+    ck buf.viewportTop == 1
+    # One drawn line below the last row scrolls by one drawn row: line 21
+    # (the row after the folded head) comes to the top.
+    buf.moveCaretTo(24, 0)
+    buf.followCaret(5)
+    ck buf.viewportTop == 21
+    # And back up onto the head: the top returns to line 1, never to a line
+    # the fold hides.
+    buf.moveCaretTo(0, 0)
+    buf.followCaret(5)
+    ck buf.viewportTop == 1
+
+  test "a page over a fold moves the screen by its drawn rows":
+    # `pagedDrawnTop` (the terminal's PageUp / PageDown scroll): with lines
+    # 2-20 hidden, a 31-line buffer has 12 drawn lines, and a page that took
+    # the caret from line 1 to line 30 leaves the last five drawn lines on
+    # the screen, 27-31, rather than a window that starts inside the fold.
+    let hidden = @[(2, 20)]
+    ck pagedDrawnTop(1, 1, 30, 5, 31, hidden) == 27
+    ck pagedDrawnTop(27, 30, 1, 5, 31, hidden) == 1
+    # No fold: the core's rule exactly.
+    ck pagedDrawnTop(1, 1, 30, 5, 31, newSeq[(int, int)]()) ==
+       pagedViewportTop(1, 1, 30, 5, 31)
 
 suite "PLAT-16 §2.1: the stale trace, asserted on what the user is TOLD":
 

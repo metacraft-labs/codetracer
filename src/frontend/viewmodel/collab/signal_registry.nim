@@ -712,6 +712,8 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
      "pendingRequests"],
     vscBackendAuthoritative,
     "The fetched source window, the revision it was fetched at, the file's extent and the requests still in flight: backend answers, cached in signals because a projection cannot issue a request.")
+  entries.addEntry("SourceVM", "foldedLines", vscRendererLocal,
+    "The lines this participant's folds hide from its pane, which its window counts past; another participant folds its own editor.")
   entries.addEntry("SourceVM", "heldLineContexts", vscRendererLocal,
     "PLAT-47 B4: each held line's highlighter state, derived by THIS front-end's highlighter from the fetched file; another front-end's lexer states are not this one's.")
   entries.addDerived("SourceVM",
