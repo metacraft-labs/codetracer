@@ -158,6 +158,11 @@ type
     ## is deleted in DR-R8.
     id*: int
     label*: string
+    recordingId*: string
+      ## The recording's canonical id (a UUIDv7 string in CodeTracer's own
+      ## store), or ``""`` when the context came from a source that does not
+      ## know the id (the native exporter, or a synthesised fallback row).
+      ## M-REC-3: renamed from the dormant ``traceId: int``.
 
   VCSViewMode* = enum
     ## What clicking a file row in the docked panel does — the "View mode
@@ -380,7 +385,7 @@ proc `==`*(a, b: VCSDiffFileRow): bool {.noSideEffect.} =
     a.sourceLines == b.sourceLines
 
 proc `==`*(a, b: VCSTraceContextRow): bool {.noSideEffect.} =
-  a.id == b.id and a.label == b.label
+  a.id == b.id and a.label == b.label and a.recordingId == b.recordingId
 
 proc `==`*(a, b: VCSOpenAction): bool {.noSideEffect.} =
   a.kind == b.kind and a.index == b.index and a.path == b.path and
