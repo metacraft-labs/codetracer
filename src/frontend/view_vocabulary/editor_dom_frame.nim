@@ -66,6 +66,15 @@ type
         ## instead of shifting every later line start by the edit.
       hasStore: bool
 
+var lineStartsWritten* = 0
+  ## Line starts a flat index wrote: every entry of one built from the text
+  ## (`buildLineIndex`) or moved by a change (`updatedLineIndex`, which keeps,
+  ## scans and shifts them into a new list). One pass over the document's
+  ## line starts per keystroke is the flat index's cost, and a count, so a
+  ## suite can hold a keystroke to it at any host load
+  ## (`shared_editor_chromium_test`'s `caseHugeFile`). A store-backed index
+  ## writes none.
+
 proc buildLineIndex*(text: string; version: DocumentVersion): LineIndex =
   result.starts = newSeqOfCap[int](max(16, text.len div 32))
   result.starts.add 0
@@ -75,6 +84,7 @@ proc buildLineIndex*(text: string; version: DocumentVersion): LineIndex =
   result.textLen = text.len
   result.version = version
   result.built = true
+  lineStartsWritten += result.starts.len
 
 # The document a view reads: its flat text, or (PLAT-94) the core's handle,
 # which reads a span or a byte from whichever form it holds — a native
@@ -136,6 +146,7 @@ proc updatedLineIndex*[T](old: LineIndex; cs: ChangeSet; text: T;
   result.textLen = viewLen(text)
   result.version = version
   result.built = true
+  lineStartsWritten += result.starts.len
 
 template storeBacked(ix: LineIndex): bool = ix.hasStore
 
@@ -147,8 +158,17 @@ func storeLineStart(ix: LineIndex; line0: int): int =
   {.cast(noSideEffect).}:
     result = ix.store.offsetOf(textPos(line0, 0))
 
+var lineStartsRead* = 0
+  ## Questions about one line's extent a line index answered (`lineStart`,
+  ## `lineEnd`, and `lineText` through them). A keystroke asks about the lines
+  ## it edits and the lines it draws; a pass over the document's lines is the
+  ## step that grew, and a count, so a suite holds a keystroke to it at any
+  ## host load (`shared_editor_chromium_test`'s `caseHugeFile`).
+
 func lineStart*(ix: LineIndex; line0: int): int =
   ## The offset of 0-based `line0`, clamped to the document.
+  {.cast(noSideEffect).}:
+    inc lineStartsRead
   if line0 <= 0: 0
   elif line0 >= ix.lineCount: ix.textLen
   elif ix.storeBacked: ix.storeLineStart(line0)
@@ -157,6 +177,8 @@ func lineStart*(ix: LineIndex; line0: int): int =
 func lineEnd*(ix: LineIndex; line0: int): int =
   ## The offset just past 0-based `line0`'s last character (its newline
   ## excluded).
+  {.cast(noSideEffect).}:
+    inc lineStartsRead
   if line0 < 0: return 0
   if line0 + 1 < ix.lineCount:
     (if ix.storeBacked: ix.storeLineStart(line0 + 1) else: ix.starts[line0 + 1]) - 1

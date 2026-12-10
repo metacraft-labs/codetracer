@@ -367,6 +367,9 @@ var
   onSharedEditorFocus*: proc(ed: SharedEditor) = nil
 
 proc sameString(s: string): string {.importjs: "#".}
+proc sameIndex(ix: LineIndex): LineIndex {.importjs: "#".}
+  ## `ix` itself, not a copy, for a binding that only reads it (the JS
+  ## backend copies an index bound with `let`, its line starts included).
 proc installIndex(ed: SharedEditor; ix: LineIndex) {.importjs: "#.index = #".}
   ## `ed.index = ix` without the copy the JS backend makes of an assigned
   ## object (`ix` is a value built for this editor and held by nothing else).
@@ -1837,9 +1840,14 @@ proc afterDocumentChange*(ed: SharedEditor; before: DocumentVersion;
   let known = ed.doc.timeline.knows(before)
   let cs = if known: ed.doc.timeline.delta(before)
            else: identityChangeSet(beforeText.len)
-  let oldIx = if ed.index.built and ed.index.version == before and
-                 ed.index.textLen == beforeText.len: ed.index
-              else: buildLineIndex(beforeText, before)
+  # The index the change is read against, bound as it is (`sameIndex`): a
+  # `let` of the conditional itself copies the chosen index, one entry per
+  # line of the document. Nothing writes it afterwards; the new index is a
+  # new value (`updatedLineIndex`).
+  let oldIx = sameIndex(
+    if ed.index.built and ed.index.version == before and
+       ed.index.textLen == beforeText.len: ed.index
+    else: buildLineIndex(beforeText, before))
   var firstLine0 = high(int)
   var changes = jsArray()
   for r in cs.changedRangeSeq(individual = true):

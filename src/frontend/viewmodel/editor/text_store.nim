@@ -75,6 +75,9 @@
 ## for the decision to be reversed.
 
 import ./rope
+# A flat text built from the rope is a whole-document copy, counted with
+# `apply`'s (the other way a handle's flat text is built).
+from ./change_set import documentBytesCopied
 
 export rope.RopeStats, rope.checkInvariants, rope.MaxLeafBytes,
        rope.MaxChildren
@@ -139,13 +142,24 @@ when defined(js):
     "({flat: #, hasFlat: true, tree: {root: null}, hasTree: false, flatFromBase: null})".}
 
   proc materialiseShared(s: SharedText) {.exportc: "ctMaterialiseShared".} =
-    var built: string
+    # Each arm binds the built array to a new variable (initialised from a
+    # call, which the backend does not copy) and SWAPS it into the handle.
+    # Assigning it (`s.flat = built`, or `s.flat = s.flatFromBase()`) is a
+    # `nimCopy` of the whole document, which a keystroke at 200,000 lines
+    # paid on top of the build itself. `swap` assigns without a copy and
+    # copies only the handle's old flat text (`lowerSwap` in the compiler),
+    # which is empty: a handle without flat bytes never had any. The arms
+    # stay apart because binding an `if` expression copies the chosen one.
+    # `caseHugeFile` counts the copy if it comes back.
     if s.flatFromBase != nil:
-      built = s.flatFromBase()
+      var built = s.flatFromBase()
       s.flatFromBase = nil
+      swap(s.flat, built)
     else:
-      built = rope.text(s.tree)
-    {.emit: "`s`.flat = `built`; `s`.hasFlat = true;".}
+      var built = rope.text(s.tree)
+      documentBytesCopied += built.len
+      swap(s.flat, built)
+    s.hasFlat = true
     inc flatMaterialisations
 
   {.emit: """
@@ -176,6 +190,7 @@ when not defined(js):
           s.flatFromBase = nil
         else:
           s.flat = rope.text(s.tree)
+          documentBytesCopied += s.flat.len
         s.hasFlat = true
         inc flatMaterialisations
         when defined(probeMat): writeStackTrace()

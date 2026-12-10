@@ -46,6 +46,10 @@ import ../tui/app/theme/editor_theme
 import ../styles/generated/design_tokens
 from ../viewmodel/editor/wrap import linesRewrapped
 from ../viewmodel/editor/operations import derivationSpanBytes
+from ../viewmodel/editor/change_set import documentBytesCopied
+from ../viewmodel/editor/text_store import textLen
+from ../view_vocabulary/editor_dom_frame import lineStartsWritten,
+  lineStartsRead
 
 proc ctPress(selector, key: cstring): Future[void] {.importjs:
   "window.ctPress(#, #)".}
@@ -141,12 +145,8 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 317
+  ExpectedChecks = 327
     ## Written from a run. See the end of `main`.
-  HugeKeyRatio = 25.0
-    ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
-    ## 1,000. Measured 2-6 at host load ~140 (see the case); a bound with
-    ## room for the noise of a loaded host, which slows both sides.
 
 proc fresh(text = Source; readOnly = false; model = bkCua;
            dark = true): SharedEditor =
@@ -1740,6 +1740,108 @@ proc caseFarViewFrameDoesNotTokenizeAhead() {.async.} =
     $ed.tokenizerFrontier & " lines)"
   endCase("a frame of a far view leaves tokenizing ahead to the background")
 
+# ---------------------------------------------------------------------------
+# A keystroke's work that scales with the document, counted (`caseHugeFile`)
+# ---------------------------------------------------------------------------
+#
+# Three kinds of work are counted. The code's own copies: `documentBytesCopied`
+# (every whole document `ChangeSet.apply` builds, and a flat text built from
+# the rope) and `lineStartsWritten` (every line start a flat line index
+# writes). The questions a line index answers about one line's extent
+# (`lineStartsRead`), which a pass over the document's lines would multiply.
+# And the JS backend's, which no counter in the code can see: binding a string
+# or a seq (a `let` of a location, an assignment, a routine's `result`, an
+# object field) copies it through the runtime's `nimCopy`. That is where
+# hidden document-sized work has come from — a fold question that copied the
+# text and its line starts (2.5 s a keystroke at 200,000 lines, 2026-12-07),
+# an edit's flat text copied twice more after it was built (2026-12-10) — so
+# while a keystroke is counted the runtime's `nimCopy` is wrapped, and every
+# array it copies adds its length: a string's to the bytes, any other array's
+# to the elements.
+
+{.emit: """
+var ctCopies = null, ctNimCopy = null;
+function ctCountCopies() {
+  ctCopies = {bytes: 0, elements: 0};
+  ctNimCopy = nimCopy;
+  nimCopy = function (dest, src, ti) {
+    if (Array.isArray(src) || ArrayBuffer.isView(src)) {
+      // 28 is `tyString` among the runtime's type kinds (`TNimKind`).
+      if (ti.kind === 28) ctCopies.bytes += src.length;
+      else ctCopies.elements += src.length;
+    }
+    return ctNimCopy(dest, src, ti);
+  };
+}
+function ctStopCountingCopies() {
+  nimCopy = ctNimCopy;
+  const counted = ctCopies;
+  ctCopies = null;
+  return counted;
+}
+""".}
+proc ctCountCopies() {.importjs: "ctCountCopies()".}
+proc ctStopCountingCopies(): JsObject {.importjs: "ctStopCountingCopies()".}
+
+type
+  KeyWork = object
+    ## What one keystroke did that can scale with the document it edits.
+    builtBytes: int      ## whole documents built (`documentBytesCopied`)
+    copiedBytes: int     ## strings the backend copied (`nimCopy`)
+    indexEntries: int    ## line starts a flat index wrote (`lineStartsWritten`)
+    copiedElements: int  ## other arrays the backend copied (`nimCopy`)
+    indexReads: int      ## index questions about one line (`lineStartsRead`)
+    docBytes, docLines: int
+      ## The document after the keystroke: the size of the one copy and of
+      ## the one pass over its line starts the keystroke may make.
+
+func bytes(w: KeyWork): int = w.builtBytes + w.copiedBytes
+func lineEntries(w: KeyWork): int = w.indexEntries + w.copiedElements
+func `$`(w: KeyWork): string =
+  $w.bytes & " bytes (" & $w.builtBytes & " built, " & $w.copiedBytes &
+    " copied by the backend) and " & $w.lineEntries & " line entries (" &
+    $w.indexEntries & " written by the line index, " & $w.copiedElements &
+    " copied by the backend) and " & $w.indexReads &
+    " line-index questions, in a document of " & $w.docBytes & " bytes and " &
+    $w.docLines & " lines"
+
+proc copiesAreCounted(): bool =
+  ## The wrapped `nimCopy` sees copies the backend is known to make: a string
+  ## and a seq assigned to declared variables. A runtime that renamed or
+  ## inlined its copy would leave the count blind and the bounds below met
+  ## for the wrong reason; this fails instead.
+  var s = "abcde"
+  var q = @[1, 2, 3]
+  var s2: string
+  var q2: seq[int]
+  ctCountCopies()
+  s2 = s
+  q2 = q
+  let counted = ctStopCountingCopies()
+  s2.len + q2.len == 8 and counted.bytes.to(int) == 5 and
+    counted.elements.to(int) == 3
+
+proc keyWork(ed: SharedEditor; line: int): KeyWork =
+  ## The counted work of one `Enter` at column 5 of `line`, drawn: the
+  ## keystroke `caseHugeFile`'s `enterAt` times, counted instead.
+  discard facadeOf(ed).setPosition(js{lineNumber: line, column: 5})
+  let built = documentBytesCopied
+  let written = lineStartsWritten
+  let read = lineStartsRead
+  var copies: JsObject
+  ctCountCopies()
+  try:
+    discard ed.applyKeyName("Enter")
+    ed.render()
+  finally:
+    copies = ctStopCountingCopies()
+  KeyWork(builtBytes: documentBytesCopied - built,
+          copiedBytes: copies.bytes.to(int),
+          indexEntries: lineStartsWritten - written,
+          copiedElements: copies.elements.to(int),
+          indexReads: lineStartsRead - read,
+          docBytes: ed.doc.state.docText.textLen, docLines: ed.lineCount)
+
 proc caseHugeFile() {.async.} =
   beginCase()
   # 200,000 lines (PLAT-24's corpus size): the editor opens it, draws only
@@ -1750,23 +1852,24 @@ proc caseHugeFile() {.async.} =
   # the tokenizer's cache below them (`tokenizedLines` moves by the line it
   # added rather than back to the edit), re-wraps the lines it touched
   # (`wrap.linesRewrapped`) and re-derives the bytes of the edit, not the
-  # document (`operations.derivationSpanBytes`). These are counts, so they
-  # hold at any host load.
+  # document (`operations.derivationSpanBytes`).
   #
-  # THEN TIME, AS A RATIO. A keystroke at 200,000 lines is held to at most
-  # `HugeKeyRatio` times one at 1,000 lines, both the best of several takes
-  # in the same run, so a loaded host slows both: what remains of the
-  # document's size in a keystroke is one copy of its bytes (the new
-  # document, `ChangeSet.apply`) and a few passes over its LINE arrays,
-  # measured on 2026-11-23 at host load ~140 as ~80-90 ms against ~13 ms
-  # at 1,000 lines in the lane's debug build (ratio ~6), and ~90-200 ms
-  # against ~45 ms in a release build. Before the change, a keystroke
-  # re-derived the whole document and re-tokenized from the edit down, and
-  # cost 8-16 s at 200,000 lines on the same host. Monaco
-  # edits a piece tree and pays milliseconds; the shared editor's document
-  # is one string, and the copy is the difference the parity table states.
-  # Editor-ViewModel.md §4.1's gate (`Enter` at line 1 ÷ at the last line,
-  # < 4) is kept.
+  # THEN THE WORK THAT SCALES WITH THE DOCUMENT, COUNTED (`KeyWork`, above).
+  # What remains of the document's size in a keystroke is one copy of its
+  # bytes (the new flat text this front end reads, `ChangeSet.apply`) and one
+  # pass over its line starts (the flat line index moved by the change):
+  # Monaco edits a piece tree and pays neither, and the copy is the
+  # difference the parity table states. So an `Enter` at 200,000 lines is
+  # held to the same `Enter` at 1,000 lines plus that copy and that pass, at
+  # line 1 and at the last line, and a count that grew names the step. These
+  # are counts, so they hold at any host load. They replace a bound on the
+  # ratio of the two keystrokes' best wall-clock times (at most 25), taken at
+  # different moments of the run: on one host under a CPU quota it read
+  # 5.1, 5.6 and 83.8 in three runs of one tree (2026-12-10), and it did not
+  # see a keystroke that copied the 200,000-line document three times.
+  # The times are still printed, and Editor-ViewModel.md §4.1's gate (`Enter`
+  # at line 1 ÷ at the last line, < 4: two interleaved takes in one
+  # document) is kept.
   proc enterAt(ed: SharedEditor; line: int): float =
     # The line split is left in place: one more line changes nothing these
     # compare, and an undo would double the keystrokes this case costs on a
@@ -1781,7 +1884,7 @@ proc caseHugeFile() {.async.} =
     var lines = newSeqOfCap[string](n)
     for i in 1 .. n: lines.add "    let value_" & $i & " = compute(" & $i & ", other)"
     lines.join("\n")
-  # The small document first: its best keystroke is the unit.
+  # The small document first: its keystroke is the unit.
   let small = fresh(corpus(1_000))
   small.focusEditor()
   discard enterAt(small, 500)
@@ -1789,7 +1892,11 @@ proc caseHugeFile() {.async.} =
   for k in 0 ..< 5:
     smallTakes.add enterAt(small, 1)
     smallTakes.add enterAt(small, small.lineCount)
+  let smallFirst = keyWork(small, 1)
+  let smallLast = keyWork(small, small.lineCount)
   echo "    huge file: 1,000 lines, best Enter " & $best(smallTakes) & " ms"
+  echo "    huge file: 1,000 lines, Enter at line 1: " & $smallFirst
+  echo "    huge file: 1,000 lines, Enter at the last line: " & $smallLast
   let text = corpus(200_000)
   echo "    huge file: text built"
   let t0 = perfNow()
@@ -1835,14 +1942,52 @@ proc caseHugeFile() {.async.} =
     last.add enterAt(ed, ed.lineCount)
     echo "    huge file: take " & $k & ": " & $first[^1] & " / " & $last[^1] & " ms"
   let gate = best(first) / max(0.001, best(last))
-  let unit = max(1.0, best(smallTakes))
-  let ratio = min(best(first), best(last)) / unit
   echo "    huge file: opened in " & $opened.int & " ms; Enter at line 1 " &
     $best(first) & " ms, at the last line " & $best(last) & " ms; at 1,000 lines " &
-    $best(smallTakes) & " ms; ratio " & $ratio
+    $best(smallTakes) & " ms"
   ck gate < 4.0, "Enter at line 1 / at the last line = " & $gate
-  ck ratio <= HugeKeyRatio,
-    "a keystroke at 200,000 lines is " & $ratio & " times one at 1,000 lines"
+  # The same keystrokes, counted.
+  ck copiesAreCounted(),
+    "the backend's copies are counted (a known copy was seen)"
+  let largeFirst = keyWork(ed, 1)
+  let largeLast = keyWork(ed, ed.lineCount)
+  echo "    huge file: 200,000 lines, Enter at line 1: " & $largeFirst
+  echo "    huge file: 200,000 lines, Enter at the last line: " & $largeLast
+  for (at, s, l) in [("line 1", smallFirst, largeFirst),
+                     ("the last line", smallLast, largeLast)]:
+    # The one copy and the one pass are seen, so the bounds below are not
+    # met by a count that went blind. A keystroke that no longer builds the
+    # flat text (or moves a flat index) fails these: hold it to the small
+    # keystroke's count alone instead.
+    ck l.builtBytes >= l.docBytes, "Enter at " & at &
+      " builds the new document, the copy the bound allows (" &
+      $l.builtBytes & " of " & $l.docBytes & " bytes)"
+    ck l.indexEntries >= l.docLines, "Enter at " & at &
+      " moves the line index, the pass the bound allows (" &
+      $l.indexEntries & " of " & $l.docLines & " line starts)"
+    # The bounds, read in whole documents: what the keystroke at 200,000
+    # lines did beyond the one at 1,000, divided by the document's size,
+    # rounds to one copy of its bytes, one pass writing or copying its line
+    # entries, and no pass reading them. The half is room for work the size
+    # of the edit or of the view, which differs between the two documents
+    # (the view at the end of 200,000 lines is past the tokenizer) and with
+    # how far a time-budgeted tokenizer got: a few percent of a document
+    # here, where a second copy or pass is a whole one.
+    ck l.bytes - s.bytes < l.docBytes + l.docBytes div 2, "Enter at " & at &
+      " at 200,000 lines copied " & $l.bytes & " bytes, " &
+      $(l.bytes - s.bytes) &
+      " more than at 1,000 lines: more than one copy of the " & $l.docBytes &
+      "-byte document"
+    ck l.lineEntries - s.lineEntries < l.docLines + l.docLines div 2,
+      "Enter at " & at & " at 200,000 lines wrote or copied " & $l.lineEntries &
+      " line entries, " & $(l.lineEntries - s.lineEntries) &
+      " more than at 1,000 lines: more than one pass over the document's " &
+      $l.docLines & " lines"
+    ck l.indexReads - s.indexReads < l.docLines div 2, "Enter at " & at &
+      " at 200,000 lines asked the line index " & $l.indexReads &
+      " questions, " & $(l.indexReads - s.indexReads) &
+      " more than at 1,000 lines: a pass over the document's " &
+      $l.docLines & " lines"
   discard facadeOf(ed).revealLineInCenter(150_000)
   await settle()
   ck not isNull(viewLine(150_000)), "line 150,000 is drawn after a reveal"

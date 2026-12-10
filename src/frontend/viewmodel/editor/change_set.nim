@@ -395,9 +395,17 @@ when defined(js):
       return out;
     })(#, #, #)""".}
     ## `cs`'s sections over `doc`, in one pass
-    ## (`checked` is `refuseWrongDocument`'s answer, evaluated first):
+    ## (`checked` is `admitApply`'s answer, evaluated first):
     ## `skKeep` is the enum's first value (0) and its run is `keep` bytes; a
     ## replace inserts `insert` and skips `delete`.
+
+var documentBytesCopied* = 0
+  ## Bytes of whole documents built: `apply`'s new document, and (in
+  ## `text_store`) a document's flat text built from its rope. A count, so a
+  ## suite can hold a keystroke to the copies it makes at any host load: a
+  ## keystroke in a document of any size costs at most ONE copy of the new
+  ## document (the flat text a JavaScript front end reads), and a second copy
+  ## is the step that grew (`shared_editor_chromium_test`'s `caseHugeFile`).
 
 proc refuseWrongDocument(cs: ChangeSet; doc: string): bool {.discardable.} =
   ## Raises when `doc` is not the document `cs` was built over; true otherwise.
@@ -405,6 +413,16 @@ proc refuseWrongDocument(cs: ChangeSet; doc: string): bool {.discardable.} =
     raise newException(ChangeSetError,
       "change set over " & $cs.oldLen & " bytes applied to a document of " &
       $doc.len)
+  true
+
+proc admitApply(cs: ChangeSet; doc: string): bool {.discardable.} =
+  ## `refuseWrongDocument`, then the new document's bytes counted in
+  ## `documentBytesCopied`: `apply` builds every one of them. The count is
+  ## instrumentation, not state `apply` depends on, so it does not make
+  ## `apply` (which `func`s call) a routine with side effects.
+  refuseWrongDocument(cs, doc)
+  {.cast(noSideEffect).}:
+    documentBytesCopied += cs.newLen
   true
 
 when defined(js):
@@ -416,13 +434,13 @@ when defined(js):
   # one call and nothing else (a doc comment in it would make it a statement
   # list, which the backend copies too).
   template apply*(cs: ChangeSet; doc: string): string =
-    applySectionsJs(doc, cs, refuseWrongDocument(cs, doc))
+    applySectionsJs(doc, cs, admitApply(cs, doc))
 else:
   proc apply*(cs: ChangeSet; doc: string): string =
     ## The new document. Raises when `doc` is not the document this change set
     ## was built over — a change set applied to the wrong document is the defect
     ## `length` exists to make visible (`LAW-A8`).
-    refuseWrongDocument(cs, doc)
+    admitApply(cs, doc)
     # One allocation and one block copy per section. `result.add doc[a ..< b]`
     # built each kept run as a temporary string first and copied it twice,
     # and a keystroke's kept runs are the whole document. Uninitialised:

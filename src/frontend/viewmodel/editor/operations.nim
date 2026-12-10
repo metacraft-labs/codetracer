@@ -1358,7 +1358,17 @@ when true:
     if base.hasFlatText:
       let b = base
       let edit = cs
-      sharedRope(r, proc (): string = edit.apply(b.text))
+      sharedRope(r, proc (): string =
+        # The new document is handed back without a copy: bound to a new
+        # variable (initialised from a call, which no backend copies), then
+        # swapped into `result`. A body of just `edit.apply(b.text)` assigns
+        # it to `result`, which the JavaScript backend copies like any array
+        # assigned to a declared string: a second whole-document copy per
+        # keystroke. `swap` assigns without a copy and copies only `result`'s
+        # initial empty string (`lowerSwap` in the compiler). Natively it is
+        # the move it was. `caseHugeFile` counts the copy if it comes back.
+        var built = edit.apply(b.text)
+        swap(result, built))
     else:
       sharedRope(r)
 
