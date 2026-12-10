@@ -92,6 +92,75 @@ suite "window policy: the launch":
     check (l.width, l.height) == (800, 500)
     check (l.minWidth, l.minHeight) == (800, 500)
 
+suite "window policy: the work-area clamp":
+  # A windowed size larger than the work area of the display the window opens
+  # on is clamped to it — each dimension on its own — and a size that fits is
+  # left alone. The work area here is a 1600x900 display under a 32 px panel.
+  const Area = WorkArea(x: 0, y: 32, width: 1600, height: 868)
+
+  test "a size smaller than the work area is unchanged":
+    check clampToWorkArea(1200, 700, Area) == (width: 1200, height: 700)
+    check clampToWorkArea(1600, 868, Area) == (width: 1600, height: 868)
+
+  test "a size wider than the work area takes the work area's width":
+    check clampToWorkArea(1900, 700, Area) == (width: 1600, height: 700)
+
+  test "a size taller than the work area takes the work area's height":
+    check clampToWorkArea(1200, 1400, Area) == (width: 1200, height: 868)
+
+  test "a size larger than the work area takes both of its extents":
+    check clampToWorkArea(1900, 1400, Area) == (width: 1600, height: 868)
+
+  test "an extent of the work area that could not be read clamps nothing":
+    check clampToWorkArea(1900, 1400, WorkArea()) ==
+      (width: 1900, height: 1400)
+    check clampToWorkArea(1900, 1400, WorkArea(width: 1600)) ==
+      (width: 1600, height: 1400)
+
+  test "a configured size inside the work area opens unchanged":
+    let setting = WindowSetting(initial: iwsWindowed, width: 1200, height: 700)
+    check clampLaunchToWorkArea(resolveWindowLaunch(setting), Area) ==
+      resolveWindowLaunch(setting)
+
+  test "a configured windowed size larger than the work area opens at it":
+    let l = clampLaunchToWorkArea(resolveWindowLaunch(
+      WindowSetting(initial: iwsWindowed, width: 1900, height: 1400)), Area)
+    check not l.maximized
+    check (l.width, l.height) == (1600, 868)
+    check (l.minWidth, l.minHeight) == (MinWindowWidth, MinWindowHeight)
+
+  test "a maximized window is restored to no more than the work area":
+    let l = clampLaunchToWorkArea(resolveWindowLaunch(DefaultWindowSetting),
+                                  Area)
+    check l.maximized
+    check (l.width, l.height) == (1600, 868)
+
+  test "a work area below the minimum size lowers the minimum to it":
+    let l = clampLaunchToWorkArea(resolveWindowLaunch(DefaultWindowSetting),
+                                  WorkArea(width: 1024, height: 540))
+    check (l.width, l.height) == (1024, 540)
+    check (l.minWidth, l.minHeight) == (1024, 540)
+
+  test "a size given on the command line is opened as asked":
+    let l = clampLaunchToWorkArea(
+      resolveWindowLaunch(DefaultWindowSetting, 1920, 1080), Area)
+    check l.explicitSize
+    check (l.width, l.height) == (1920, 1080)
+
+  test "the window is centred in the work area it was fitted to":
+    check workAreaKnown(Area)
+    check not workAreaKnown(WorkArea())
+    check centredIn(1200, 700, Area) == (x: 200, y: 116)
+    check centredIn(1600, 868, Area) == (x: 0, y: 32)
+    # A display left of the primary one, and one right of it.
+    check centredIn(1000, 600,
+      WorkArea(x: -1920, y: 0, width: 1920, height: 1050)) == (x: -1460, y: 225)
+    check centredIn(1000, 600,
+      WorkArea(x: 1600, y: 0, width: 2560, height: 1440)) == (x: 2380, y: 420)
+    # Larger than the work area (a size given on the command line): its
+    # top-left corner, and so its title bar, stays inside the work area.
+    check centredIn(1920, 1080, Area) == (x: 0, y: 32)
+
 suite "window policy: which file":
 
   test "the nearest file up the tree, else the user's":

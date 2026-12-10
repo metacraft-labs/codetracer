@@ -2,7 +2,7 @@ import
   std / [ async, jsffi, json, strutils, strformat, os, tables ],
   electron_vars, server_config, base_handlers, config, lsp_bridge,
   visual_replay_player, window_routing, agent_harbor_follower,
-  nested_tiling_main,
+  nested_tiling_main, window_work_area,
   ../lib/[ jslib, electron_lib ],
   ../[ types, config as frontend_config ],
   ../../common/[ paths, ct_logging, window_policy, config_file_write ]
@@ -94,30 +94,34 @@ proc createMainWindow*(config: Config = nil): js =
         else:
           sourceIconPath
 
-    # PLAT-69: the size and state the user configured (`window:`), clamped to
-    # the screen's work area — a configured size larger than this screen
-    # would open a window whose edges cannot be reached.
-    let launch = windowLaunchOf(config)
-    let workArea = electron.screen.getPrimaryDisplay().workAreaSize
-    let screenW = if workArea.isNil: 0 else: workArea.width.to(int)
-    let screenH = if workArea.isNil: 0 else: workArea.height.to(int)
-    let width = if screenW > 0: min(launch.width, screenW) else: launch.width
-    let height = if screenH > 0: min(launch.height, screenH) else: launch.height
+    # PLAT-69 (C5): the size and state the user configured (`window:`),
+    # fitted to the work area of the display the window opens on — a size
+    # larger than that display would open a window whose edges cannot be
+    # reached — and the window is asked for ON that display, centred in its
+    # work area, so the display it was fitted to is the display it opens on
+    # (`window_work_area` says which display that is, and where the platform
+    # does not let a window be placed).
+    let area = openingWorkArea(electron.screen)
+    let launch = clampLaunchToWorkArea(windowLaunchOf(config), area)
 
     var initInfo = newJsObject()
     initInfo = js{
       "title": cstring"CodeTracer",
       "icon": iconPath,
-      "width": width,
-      "height": height,
-      "minWidth": min(launch.minWidth, width),
-      "minHeight": min(launch.minHeight, height),
+      "width": launch.width,
+      "height": launch.height,
+      "minWidth": launch.minWidth,
+      "minHeight": launch.minHeight,
       "webPreferences": js{
         "nodeIntegration": true,
         "contextIsolation": false,
         "spellcheck": false
       },
     }
+    if workAreaKnown(area):
+      let corner = centredIn(launch.width, launch.height, area)
+      initInfo["x"] = corner.x
+      initInfo["y"] = corner.y
 
     when defined(ctmacos):
       initInfo["titleBarStyle"] = cstring"hidden"
@@ -148,7 +152,11 @@ proc createMainWindow*(config: Config = nil): js =
     # for a floating window) leaves the request itself unobservable.
     infoPrint "index: window opens ",
               (if launch.maximized: "maximized" else: "windowed"), " ",
-              $width, "x", $height
+              $launch.width, "x", $launch.height,
+              (if workAreaKnown(area):
+                 " in the work area " & $area.width & "x" & $area.height &
+                 " at " & $area.x & "," & $area.y
+               else: " (the work area could not be read)")
     if launch.maximized:
       win.maximize()
     let url = "file://" & $codetracerExeDir & "/index.html"

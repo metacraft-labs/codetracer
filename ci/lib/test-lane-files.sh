@@ -1550,6 +1550,14 @@ test_lane_files() {
 		# for a tab is sent that tab's session, and one window's tab cannot
 		# stop a replay another window shows.
 		echo src/frontend/tests/desktop_window_routing_test.nim
+		# `desktop_window_work_area_test.nim` drives `index/window_work_area.nim`
+		# with a stand-in for Electron's `screen` over two displays: the
+		# desktop's window is fitted to, and placed in, the work area of the
+		# display under the pointer — not the primary display's — falls back
+		# to the primary display when the pointer cannot be read, and is not
+		# clamped when no display can be read. Runs nothing but that and writes
+		# nothing.
+		echo src/frontend/tests/desktop_window_work_area_test.nim
 		echo src/frontend/tests/index_server_binds_loopback_test.nim
 		echo src/frontend/tests/facade_endpoint_verbs_test.nim
 		#

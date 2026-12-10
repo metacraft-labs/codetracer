@@ -1,6 +1,6 @@
 ## `ct test` collects one of this repository's OWN test files per test through
 ## the tests entry: `src/common/window_policy_test.nim`, a plain
-## `std/unittest` suite (three suites, no GUI, no network, no sibling
+## `std/unittest` suite (four suites, no GUI, no network, no sibling
 ## repository, nothing but the standard library and the repository's shipped
 ## `config/default_config.yaml`). Built with the dev shell's `nim`, the
 ## codetracer Nim fork, its `std/unittest` answers the entry itself, so
