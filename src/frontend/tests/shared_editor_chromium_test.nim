@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 317
+  ExpectedChecks = 319
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -207,6 +207,16 @@ proc caseRendersTheDocument() {.async.} =
   await settle()
   ck $styleOf(light.root, "background-color") == hexToRgb("#282828"),
     "switched ground " & $styleOf(light.root, "background-color")
+  # ...and its spans: the cached colours are the dark theme's after it.
+  let skw = light.root.querySelector(cstring(".view-line[data-line=\"1\"] span.mtk-tcKeyword"))
+  ck not isNull(skw) and
+     $styleOf(skw, "color") == hexToRgb(DesignTokenHex[tokenClassToken(tcKeyword)][dmDark]),
+    "switched keyword colour " & (if isNull(skw): "none" else: $styleOf(skw, "color"))
+  # A frame looks no colour up in the design tokens: it reads them from
+  # the per-theme cache, where a lookup built a new string per span.
+  tokenColourLookups = 0
+  light.render()
+  ck tokenColourLookups == 0, "a frame looked up " & $tokenColourLookups & " colours"
   endCase("the document's lines, coloured by the Monarch runner, with the gutter")
 
 proc caseTypingReachesTheCore() {.async.} =

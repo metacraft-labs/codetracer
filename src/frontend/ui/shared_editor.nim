@@ -596,9 +596,39 @@ proc lineTokenRuns*(ed: SharedEditor; line0: int; lt: string): seq[TokenRun] =
   else:
     result = @[TokenRun(text: lt, class: tcPlain)]
 
+var tokenColourLookups* = 0
+  ## How many times a colour was looked up in the design tokens (a new
+  ## string each time on the JavaScript backend). A frame reads its span
+  ## colours from `tokenColourCs`'s cache instead, so a render adds none.
+
 proc tokenColour*(ed: SharedEditor; cls: TokenClass): string =
+  inc tokenColourLookups
   let t = tokenClassToken(cls)
   DesignTokenHex[t][if ed.darkTheme: dmDark else: dmLight]
+
+var tokenColourCache: array[2, array[TokenClass, cstring]]
+  ## Row 1 is the dark theme's, row 0 the light's (an int index: the
+  ## JavaScript backend indexes an `array[bool, _]` by the boolean itself).
+var tokenColourCacheBuilt: array[2, bool]
+
+proc tokenColourCs*(ed: SharedEditor; cls: TokenClass): cstring =
+  ## `tokenColour` as the page's string, from a cache of every class's
+  ## colour per theme: the design tokens are a constant table, so the cache
+  ## is keyed by the theme and a theme switch reads the other row. Render
+  ## asks once per span per frame; looking each one up built a new string
+  ## every time (~3 ms a key in the desktop's profile). The theme is the
+  ## whole key because a class's colour is a constant of it: `TokenClassScope`,
+  ## `EditorThemeRules` and `DesignTokenHex` are constants, and every theme
+  ## name reaches the editor as `setDarkTheme`'s bool. A colour a user or a
+  ## custom theme could set would have to be part of the key.
+  let dark = ed.darkTheme
+  let row = ord(dark)
+  if not tokenColourCacheBuilt[row]:
+    for c in TokenClass:
+      tokenColourCache[row][c] = cstring(
+        DesignTokenHex[tokenClassToken(c)][if dark: dmDark else: dmLight])
+    tokenColourCacheBuilt[row] = true
+  tokenColourCache[row][cls]
 
 # ---------------------------------------------------------------------------
 # Geometry
@@ -850,7 +880,7 @@ proc spanEl(ed: SharedEditor; s: FrameSpan): JsObject =
     # then the token kind by name.
     cls = "mtk" & $(ord(s.tokenClass) - ord(tcPlain) + 1) & " mtk-" & $s.tokenClass
     if s.tokenClass != tcPlain:
-      el.setStyle("color", toCs(ed.tokenColour(s.tokenClass)))
+      el.setStyle("color", ed.tokenColourCs(s.tokenClass))
   for c in s.classes:
     if c.len > 0: cls.add " " & c
   if cls.len > 0: el.setClass(cstring(cls.strip))
@@ -1395,13 +1425,15 @@ proc render*(ed: SharedEditor) =
         inc nextSpan
       # Everything the row is drawn from: a row with the same inputs is the
       # same node (`spanEl`'s colour comes from the theme, so it is in here).
-      var sig = $(top + k * ed.lineHeight) & "|" & $ed.lineHeight
+      # The theme once per line: a span's colour is its class's in the
+      # theme, so the class (below) and the theme decide it.
+      var sig = $(top + k * ed.lineHeight) & "|" & $ed.lineHeight & "|" &
+                (if ed.darkTheme: "d" else: "l")
       for i in firstSpan ..< nextSpan:
         let sp = spans[i]
         sig.add "|" & $sp.fromCol & ":" & $sp.kind & ":" & $sp.tokenClass & ":" &
           sp.classes.join(",") & ":" &
-          (if sp.kind == skText and sp.tokenClass != tcPlain: ed.tokenColour(sp.tokenClass)
-           else: "") & ":" & sp.text
+          sp.text
       if last and folded and foldable: sig.add "|folded"
       let kept = ed.drawnLines.getOrDefault((line1, k))
       var vl: JsObject

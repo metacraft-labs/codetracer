@@ -739,8 +739,8 @@ src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/viewmo
 # `ESC` of a pair before a key or a late `ESC` (`droppedPresses`): it moved
 # src/frontend/tui/host/terminal_driver.nim and test_esc_delay.nim.
 # The session strip suite in the renderer-dom lane moves ci/lib/test-lane-files.sh.
-src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/ui/shared_editor.nim	8c103739af48ca2c5a9c8a62e4946e75f40f273eba55d8091974f414afc44662	35c226bfa4cbeda4c07db3243338b89e2e12adfb4d192f7132e94816e610fbb2
-src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/tests/shared_editor_chromium_test.nim	55b771c0e2339716d212e7668fb46f04d6bb5163c6db436cab44ce558f894ee3	1c12ad8672bda2106aaa7459fefc788cc4611abbd30c575df3822859287d6b65
+src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/ui/shared_editor.nim	8c103739af48ca2c5a9c8a62e4946e75f40f273eba55d8091974f414afc44662	9d7e65244765f650975cd2e287f34482fb0930bc685f74284c80cb066bc1268d
+src/frontend/tests/plat67-shared-editor-mutation-control.sha256	src/frontend/tests/shared_editor_chromium_test.nim	55b771c0e2339716d212e7668fb46f04d6bb5163c6db436cab44ce558f894ee3	63d957e24c5b1b24f1bf8cc1788224bb818f1428ebab568cde8a43811b1a5c5f
 src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	583e14ce06890f9c582c6626536e3eeade2ae845e7f7f1bbd2ed67907b21a9e6
 src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend/ui/key_router.nim	9994e157d0760237fb047c3f49346530ce7a9bcb02d4741f9a56ed854d91203f	583e14ce06890f9c582c6626536e3eeade2ae845e7f7f1bbd2ed67907b21a9e6
 ci/test/plat70i-fit-mutation-control.sha256	src/frontend/ui/key_router.nim	fd190d52513432a985518c9c1ba22ae87f8d445723e2a9104e51f216c11f6b48	583e14ce06890f9c582c6626536e3eeade2ae845e7f7f1bbd2ed67907b21a9e6
@@ -912,9 +912,9 @@ src/frontend/tui/tests/plat45-layout-mutation-control.sha256	src/frontend/gpui/l
 # 2026-11-30 (the frame viewer ViewModel times its frame fetches on an injected
 # clock): frame_viewer_vm.nim moved under the Visual Replay harness, which owes a
 # re-grade for those bytes. Its V10 needle line is unchanged.
-src/frontend/tests/plat67-large-file-mutation-control.sha256	src/frontend/ui/shared_editor.nim	ec1c2631fad373f49232867fee530c1595499317ab9974c7d71ac334255c23b9	35c226bfa4cbeda4c07db3243338b89e2e12adfb4d192f7132e94816e610fbb2
-ci/test/plat70c-find-mutation-control.sha256	src/frontend/ui/shared_editor.nim	34cac98097c373a67fc8baa8e0290dc21447f22cafd62857b1bffb56f795d78f	35c226bfa4cbeda4c07db3243338b89e2e12adfb4d192f7132e94816e610fbb2
-src/frontend/tests/plat67-large-file-mutation-control.sha256	src/frontend/tests/shared_editor_chromium_test.nim	2cba07f78a508597512ce648ef10eaededcb5ad939b53166a54168dde0664656	1c12ad8672bda2106aaa7459fefc788cc4611abbd30c575df3822859287d6b65
+src/frontend/tests/plat67-large-file-mutation-control.sha256	src/frontend/ui/shared_editor.nim	ec1c2631fad373f49232867fee530c1595499317ab9974c7d71ac334255c23b9	9d7e65244765f650975cd2e287f34482fb0930bc685f74284c80cb066bc1268d
+ci/test/plat70c-find-mutation-control.sha256	src/frontend/ui/shared_editor.nim	34cac98097c373a67fc8baa8e0290dc21447f22cafd62857b1bffb56f795d78f	9d7e65244765f650975cd2e287f34482fb0930bc685f74284c80cb066bc1268d
+src/frontend/tests/plat67-large-file-mutation-control.sha256	src/frontend/tests/shared_editor_chromium_test.nim	2cba07f78a508597512ce648ef10eaededcb5ad939b53166a54168dde0664656	63d957e24c5b1b24f1bf8cc1788224bb818f1428ebab568cde8a43811b1a5c5f
 # 2026-12-02, CodeTracer's own agent tab draws its progress pie (`feat(agent-harbor):
 # CodeTracer's own agent tab and caption draw the progress pie`): the GPUI window's session tab (main.nim, window_top_bar.nim), the
 # terminal's top bar and the mode it resolves the pie's ink in (top_bar.nim,
