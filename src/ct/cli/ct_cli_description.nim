@@ -61,10 +61,14 @@ cliConfiguration(CtCli, "ct", exported = true):
   subcmd "remote":
     pos remoteArgs is seq[string], rest = true, required = false, help = "Trace sharing utilities", env = ["REMOTEARGS"]
   subcmd "install":
-    boolFlag installCtOnPath is bool, perSource = [cli = "path"], short = 'p', alias = "--p", default = true, help = "Add ct to PATH " & "(pass --no-path to skip)", env = ["PATH"]
-    boolFlag installCtDesktopFile is bool, perSource = [cli = "desktop"], short = 'd', alias = "--d", default = true, help = "Install .desktop file " & "(pass --no-desktop to skip, " & "Linux only)", env = ["DESKTOP"]
-    boolFlag installBpf is bool, perSource = [cli = "bpf"], default = true, help = "Set up BPF monitoring " & "(--no-bpf to skip)", env = ["BPF"]
-    boolFlag installAgentHarbor is bool, perSource = [cli = "agent-harbor"], default = true, help = "Install Agent Harbor " & "(pass --no-agent-harbor to skip)", env = ["AGENT_HARBOR"]
+    # Each step's switch is negatable: its help names `--no-<name>`, and the
+    # desktop's first-run installation prompt passes those spellings
+    # (`src/frontend/index/install_prompt_args.nim`).  `--<name>=false` skips
+    # the step too.  `src/tests/cli/ct_install_switches_test.nim` parses both.
+    boolFlag installCtOnPath is bool, perSource = [cli = "path"], short = 'p', alias = "--p", default = true, negatable = true, help = "Add ct to PATH " & "(pass --no-path to skip)", env = ["PATH"]
+    boolFlag installCtDesktopFile is bool, perSource = [cli = "desktop"], short = 'd', alias = "--d", default = true, negatable = true, help = "Install .desktop file " & "(pass --no-desktop to skip, " & "Linux only)", env = ["DESKTOP"]
+    boolFlag installBpf is bool, perSource = [cli = "bpf"], default = true, negatable = true, help = "Set up BPF monitoring " & "(--no-bpf to skip)", env = ["BPF"]
+    boolFlag installAgentHarbor is bool, perSource = [cli = "agent-harbor"], default = true, negatable = true, help = "Install Agent Harbor " & "(pass --no-agent-harbor to skip)", env = ["AGENT_HARBOR"]
     boolFlag installJson is bool, perSource = [cli = "json"], default = false, help = "Output newline-delimited " & "JSON progress events", env = ["JSON"]
   subcmd "upload":
     flag uploadRecordingId is Option[string], perSource = [cli = "id"], help = "a recording id (UUIDv7) — accepts 8+ char short prefix", env = ["ID"]

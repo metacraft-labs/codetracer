@@ -423,11 +423,27 @@ VALIDATED replayInteractive = false
 ### 19: --no-path
 argv: ct "install" "--no-path"
 env: (none)
-exit: 1
+exit: 0
 --- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = false
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+VALIDATED replayInteractive = false
 --- stderr
-Unrecognized option 'no-path'\e[0m
-Try \e[36mct --help\e[0m for more information.
 --- end
 
 ### 20: --PATH (style variant)
@@ -879,11 +895,27 @@ VALIDATED replayInteractive = false
 ### 39: --no-desktop
 argv: ct "install" "--no-desktop"
 env: (none)
-exit: 1
+exit: 0
 --- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = false
+  installBpf = true
+  installAgentHarbor = true
+  installJson = false
+VALIDATED replayInteractive = false
 --- stderr
-Unrecognized option 'no-desktop'\e[0m
-Try \e[36mct --help\e[0m for more information.
 --- end
 
 ### 40: --DESKTOP (style variant)
@@ -1273,11 +1305,27 @@ VALIDATED replayInteractive = false
 ### 56: --no-bpf
 argv: ct "install" "--no-bpf"
 env: (none)
-exit: 1
+exit: 0
 --- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = false
+  installAgentHarbor = true
+  installJson = false
+VALIDATED replayInteractive = false
 --- stderr
-Unrecognized option 'no-bpf'\e[0m
-Try \e[36mct --help\e[0m for more information.
 --- end
 
 ### 57: --BPF (style variant)
@@ -1667,11 +1715,27 @@ VALIDATED replayInteractive = false
 ### 73: --no-agent-harbor
 argv: ct "install" "--no-agent-harbor"
 env: (none)
-exit: 1
+exit: 0
 --- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = install
+  installCtOnPath = true
+  installCtDesktopFile = true
+  installBpf = true
+  installAgentHarbor = false
+  installJson = false
+VALIDATED replayInteractive = false
 --- stderr
-Unrecognized option 'no-agent-harbor'\e[0m
-Try \e[36mct --help\e[0m for more information.
 --- end
 
 ### 74: --AGENT-HARBOR (style variant)

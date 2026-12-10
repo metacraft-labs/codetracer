@@ -2,6 +2,7 @@ import
   std / [ async, jsffi, json, os, sequtils, strutils ],
   results,
   electron_vars,
+  install_prompt_args,
   ../lib/[ jslib, electron_lib ],
   ../[ types ],
   ../../common/[ paths, ct_logging, config_file_write ]
@@ -96,26 +97,31 @@ proc forwardJsonLine(line: cstring) =
   except JsonParsingError:
     discard  # Ignore malformed JSON.
 
+proc ticked(response: js, box: cstring): bool =
+  ## Whether the dialog's `box` is ticked. The dialog (`subwindow.nim`)
+  ## leaves out a box it does not offer on this platform, and an unticked
+  ## "desktop" or "path" box, so a box that is absent reads as unticked.
+  let value = response[box]
+  not value.isUndefined and not value.isNull and value.to(bool)
+
+proc toCstrings(args: seq[string]): seq[cstring] =
+  args.mapIt(cstring(it))
+
 proc onInstallCtFrontend*(sender: js, response: js) {.async.} =
+  # The command lines are built by `install_prompt_args`, where a native
+  # test parses them with ct's own command-line description.
+  let choices = InstallPromptChoices(
+    path: response.ticked(cstring"path"),
+    desktop: response.ticked(cstring"desktop"),
+    bpf: response.ticked(cstring"bpf"),
+    agentHarbor: response.ticked(cstring"agent-harbor"))
+
   # Step 1: Non-privileged install (PATH + desktop file).
   # BPF and Agent Harbor are excluded — they require privilege elevation
   # and are handled in step 2 via pkexec.
-  var args = @[
-    cstring"install",
-    cstring"--no-bpf",
-    cstring"--no-agent-harbor",
-    cstring"--json",
-  ]
-
-  if response["desktop"].to(bool):
-    args.add(cstring"--desktop")
-
-  if response["path"].to(bool):
-    args.add(cstring"--path")
-
   let res = await readProcessOutputStreaming(
     codetracerExe.cstring,
-    args,
+    userInstallArgs(choices).toCstrings,
     forwardJsonLine)
 
   var isOk = res.isOk
@@ -125,30 +131,11 @@ proc onInstallCtFrontend*(sender: js, response: js) {.async.} =
   # A single pkexec invocation covers both, so the user only sees one
   # password prompt.
   when defined(linux):
-    let needsBpf = not response["bpf"].isNil and response["bpf"].to(bool)
-    let needsAH =
-      not response["agent-harbor"].isNil and
-      response["agent-harbor"].to(bool)
-
-    if isOk and (needsBpf or needsAH):
-      var privArgs = @[
-        codetracerExe.cstring,
-        cstring"install",
-        cstring"--no-path",
-        cstring"--no-desktop",
-        cstring"--json",
-      ]
-      if needsBpf:
-        privArgs.add(cstring"--bpf")
-      else:
-        privArgs.add(cstring"--no-bpf")
-      if needsAH:
-        privArgs.add(cstring"--agent-harbor")
-      else:
-        privArgs.add(cstring"--no-agent-harbor")
-
+    if isOk and needsPrivilegedInstall(choices):
       let privRes = await readProcessOutputStreaming(
-        cstring"pkexec", privArgs, forwardJsonLine)
+        cstring"pkexec",
+        privilegedInstallArgs(codetracerExe, choices).toCstrings,
+        forwardJsonLine)
       if not privRes.isOk:
         # Privileged setup failure is non-fatal; PATH install still succeeded.
         echo "Warning: privileged install via pkexec failed."
