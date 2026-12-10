@@ -561,7 +561,7 @@ suite "the ISA selects the recorder; the language does not":
 
   test "wasm is one arm for every language, where it used to be two Lang members":
     # `LangRustWasm` and `LangCppWasm` welded the ISA onto the language.  On
-    # the axes both are `(<lang>, tiWasm, raVmEmulation)` and select `wazero`;
+    # the axes both are `(<lang>, tiWasm, raVmEmulation)` and select `codetracer-wasm-recorder`;
     # so does a C wasm module, which never had a `Lang` value at all.  LRS-5's
     # second deletion round deleted both members: the selectors below are
     # unchanged, which is the point -- the dispatch table has not read the
@@ -571,7 +571,7 @@ suite "the ISA selects the recorder; the language does not":
       checkpoint("wasm from " & displayName(s))
       let tool = recorderToolFor(s)
       check tool.supported
-      check tool.recorderLabel == "wazero"
+      check tool.recorderLabel == "codetracer-wasm-recorder"
       check "--out-dir" in joinedArgs(s)
     # No `Lang` value projects to a wasm selector any more.  This used to be
     # `check sel(LangRustWasm) == selector(slRust, tiWasm, raVmEmulation)` and
@@ -581,7 +581,7 @@ suite "the ISA selects the recorder; the language does not":
     for lang in Lang:
       check axesOfLang(lang).targetIsa != tiWasm
 
-  test "a prebuilt .wasm module dispatches to wazero, and the route rides on the ARTEFACT":
+  test "a prebuilt .wasm module dispatches to codetracer-wasm-recorder, and the route rides on the ARTEFACT":
     # **THE CASE THAT FLIPPED** (LRS-5, precondition (c)).  It used to be
     # called "...and the route rides on the Lang member" and to assert
     # `detectLang(module, LangUnknown) == LangRustWasm`, `a.kind.specific.len
@@ -620,7 +620,7 @@ suite "the ISA selects the recorder; the language does not":
     check a.recordingApproach == raVmEmulation
     let s = recorderSelectorFor(a, lang)
     check s == selector(slRust, tiWasm, raVmEmulation)
-    check recorderToolFor(s).recorderLabel == "wazero"
+    check recorderToolFor(s).recorderLabel == "codetracer-wasm-recorder"
     # The replay side must still see "materialized".  It no longer asks the
     # `Lang` summary -- which cannot answer it, and that was the OTHER half of
     # why the member was kept -- but the recording's own approach, which is
@@ -844,7 +844,7 @@ suite "the assessment is loud about two facts it may not choose between":
     check a.toolchain == tcCargo
     check a.targetIsa == tiWasm
     check a.recordingApproach == raVmEmulation
-    check recorderToolFor(recorderSelectorFor(a, LangRust)).recorderLabel == "wazero"
+    check recorderToolFor(recorderSelectorFor(a, LangRust)).recorderLabel == "codetracer-wasm-recorder"
 
 # ---------------------------------------------------------------------------
 # LRS-5, second deletion round: a `--lang` spelling that names a TARGET ISA
@@ -906,7 +906,7 @@ suite "an ISA stated by --lang overrides the assessment, and keeps two routes al
     check toLang("rust-wasm") == LangRust
     check a.targetIsa == tiWasm
     check a.recordingApproach == raVmEmulation
-    check recorderToolFor(recorderSelectorFor(a, LangRust)).recorderLabel == "wazero"
+    check recorderToolFor(recorderSelectorFor(a, LangRust)).recorderLabel == "codetracer-wasm-recorder"
     removeDir(dir)
 
   test "a stated ISA beats the kind, and an unstated one changes nothing":

@@ -1215,7 +1215,7 @@ suite "SUPPORTED_LANGS is recorderToolFor's domain plus the native family (LRS-3
     # 36 after LRS-3; 32 since LRS-5's second deletion round removed four
     # SUPPORTED members (`LangRustWasm`, `LangCppWasm`, `LangPolkavm`,
     # `LangSolana` -- each had a `recorderToolFor` arm with `supported: true`).
-    # Nothing became unrecordable: wazero still records a wasm module, and the
+    # Nothing became unrecordable: codetracer-wasm-recorder still records a wasm module, and the
     # Solana / PolkaVM recorders are still selected, by their ISA rather than
     # by a `Lang`.  `record_dispatch_test` asserts both routes.
     check SUPPORTED_LANGS.len == 32

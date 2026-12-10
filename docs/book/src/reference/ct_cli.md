@@ -277,7 +277,7 @@ for the full surface.
 | ------------------------------- | ----------------------------------------------------------------------- |
 | `CODETRACER_PYTHON_INTERPRETER` | Path to the Python interpreter for recording                            |
 | `CODETRACER_NOIR_EXE_PATH`      | Path to the Noir tracer binary                                          |
-| `CODETRACER_WASM_VM_PATH`       | Path to the WASM VM binary (wazero)                                     |
+| `CODETRACER_WASM_VM_PATH`       | Path to the Wasm recorder (default: `codetracer-wasm-recorder` on PATH) |
 | `CODETRACER_RECORDING`          | Set to `1` during recording                                             |
 | `CODETRACER_CALLTRACE_MODE`     | Call trace mode: `FullRecord`, `RawRecordNoValues`, `NoInstrumentation` |
 | `CODETRACER_SHELL_ID`           | Shell session ID (for CodeTracer Shell)                                 |

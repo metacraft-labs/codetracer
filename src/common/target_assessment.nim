@@ -791,8 +791,9 @@ const
     ## MEMBER.  That is why the member could not be deleted without the route
     ## for a prebuilt module silently becoming the native one.  With this kind
     ## the route rides on the artefact, and
-    ## `record_dispatch_test` "a prebuilt .wasm module dispatches to wazero,
-    ## and the route rides on the ARTEFACT" is the case that pins it.
+    ## `record_dispatch_test` "a prebuilt .wasm module dispatches to
+    ## codetracer-wasm-recorder, and the route rides on the ARTEFACT" is the
+    ## case that pins it.
 
 const
   UnderstoodSpecificKinds*: array[14, string] = [

@@ -166,7 +166,7 @@ type
                         ## `tiNative` via `nim c` + `ct-mcr`
                         ## (`db_backend_record.nim:143-188`) versus `tiNimVm`
                         ## here.  See `fallbackTargetIsaForLanguage` below.
-    tiWasm              ## WebAssembly — `wazero`
+    tiWasm              ## WebAssembly — `codetracer-wasm-recorder`
                         ## (`src/ct/trace/recorder_dispatch.nim:300-308`)
     tiEvm               ## EVM bytecode — `codetracer-evm-recorder` (`:139`)
     tiMidenVm           ## Miden VM — `codetracer-miden-recorder` (`:128`)

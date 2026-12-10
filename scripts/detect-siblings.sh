@@ -634,11 +634,18 @@ if [ -n "$_CT_WORKSPACE_ROOT" ] && [ -x "$_CT_WORKSPACE_ROOT/codetracer-nim/bin/
 fi
 
 # --- codetracer-wasm-recorder ---
-# The wazero binary lives in the repo root (not target/release/).
+# The sibling's Go build output, `wazero`, lives in the repo root (not
+# target/release/).  `ct` looks the Wasm recorder up only by its installed
+# name, `codetracer-wasm-recorder`, so the dev build is handed to it through
+# CODETRACER_WASM_VM_PATH (unless one is already set); the directory also goes
+# on PATH for the test harnesses that run `wazero` directly.
 if [ -n "$_CT_WORKSPACE_ROOT" ] && [ -d "$_CT_WORKSPACE_ROOT/codetracer-wasm-recorder" ]; then
 	if [ -x "$_CT_WORKSPACE_ROOT/codetracer-wasm-recorder/wazero" ]; then
 		export PATH="$_CT_WORKSPACE_ROOT/codetracer-wasm-recorder:$PATH"
-		_ct_detect_summary "codetracer-wasm-recorder (wazero binary available)"
+		if [ -z "${CODETRACER_WASM_VM_PATH:-}" ]; then
+			export CODETRACER_WASM_VM_PATH="$_CT_WORKSPACE_ROOT/codetracer-wasm-recorder/wazero"
+		fi
+		_ct_detect_summary "codetracer-wasm-recorder (wazero build output available)"
 	else
 		_ct_detect_summary "codetracer-wasm-recorder (repo present, wazero not built)"
 	fi
@@ -816,7 +823,10 @@ unset _ct_flow_repo _ct_cadence_helper
 # These are used by tests that conditionally skip when a recorder isn't available.
 # ---------------------------------------------------------------------------
 command -v ct-native-replay &>/dev/null && export CODETRACER_RR_BACKEND_PRESENT=1
-command -v wazero &>/dev/null && export CODETRACER_WASM_RECORDER_PRESENT=1
+if command -v codetracer-wasm-recorder &>/dev/null || command -v wazero &>/dev/null ||
+	[ -x "${CODETRACER_WASM_VM_PATH:-}" ]; then
+	export CODETRACER_WASM_RECORDER_PRESENT=1
+fi
 
 # Note: Python interpreter detection was removed. The Python recorder is now
 # invoked as a standalone binary (codetracer-python-recorder) found via PATH,

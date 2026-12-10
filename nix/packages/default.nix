@@ -569,7 +569,22 @@
           doCheck = false;
         };
 
-        wazero = inputs.wazero.packages.${system}.default;
+        # The Wasm recorder.  `ct` looks it up as `codetracer-wasm-recorder`,
+        # the name its OS packages install, while the recorder flake's default
+        # package installs the Go build output as `bin/wazero`.  The recorder
+        # name is added beside it; `bin/wazero` stays for the test harnesses
+        # that run the recorder directly.
+        wazero =
+          let
+            recorder = inputs.wazero.packages.${system}.default;
+          in
+          pkgs.symlinkJoin {
+            name = "codetracer-wasm-recorder";
+            paths = [ recorder ];
+            postBuild = ''
+              ln -s ${recorder}/bin/wazero $out/bin/codetracer-wasm-recorder
+            '';
+          };
 
         # `.override { inherit pkgs; }`, and NOT the bare attribute, because the
         # crates.io CDN overlay this flake installs CANNOT REACH A FOREIGN

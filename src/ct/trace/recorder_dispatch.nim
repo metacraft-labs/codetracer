@@ -154,8 +154,8 @@ type
     ## What the dispatch table is a function of.
     ##
     ## Three of the four axes; the toolchain is not here because no recorder
-    ## is selected by it (``cargo`` builds the crate, ``wazero`` records the
-    ## result).  The language is consulted only where the ISA is the
+    ## is selected by it (``cargo`` builds the crate,
+    ## ``codetracer-wasm-recorder`` records the result).  The language is consulted only where the ISA is the
     ## language's own runtime (``tiInterpreted``, ``tiBeam``) — for every VM
     ## ISA the recorder is a property of the ISA and the language is
     ## advisory.  (It is why ``LangSolana`` and ``LangPolkavm`` — no source
@@ -601,12 +601,13 @@ proc recorderToolFor*(sel: RecorderSelector): RecorderTool =
       # language; here the language is advisory and the ISA selects.
       RecorderTool(
         supported: true,
-        recorderLabel: "wazero",
+        recorderLabel: "codetracer-wasm-recorder",
         recorderEnvVar: "CODETRACER_WASM_VM_PATH",
         sibling: "codetracer-wasm-recorder",
         installHint: @[
-          "build it with `cd ../codetracer-wasm-recorder && just build`,",
-          "then put the wazero binary on PATH or set CODETRACER_WASM_VM_PATH"])
+          "install the codetracer-wasm-recorder package so it is on PATH,",
+          "or build it with `cd ../codetracer-wasm-recorder && just build`",
+          "and set CODETRACER_WASM_VM_PATH to the `wazero` binary it builds"])
     of tiAcir:
       RecorderTool(
         supported: true,
@@ -740,7 +741,7 @@ proc recorderRequirements*(sel: RecorderSelector): seq[RecorderArtifact] =
     else: discard
   of raVmEmulation:
     case sel.targetIsa
-    of tiWasm: recorderPath = wazeroExe()
+    of tiWasm: recorderPath = wasmRecorderExe()
     of tiAcir: recorderPath = noirExe()
     else: recorderPath = blockchainRecorderExe(sel.targetIsa)
   of raMcr:
@@ -1019,7 +1020,7 @@ proc recorderInvocation*(sel: RecorderSelector, program: string,
         args.add("-stylus")
         args.add(opts.stylusTrace)
       args = args & @["--out-dir", traceFolder, program]
-      RecorderInvocation(exe: wazeroExe(), args: args)
+      RecorderInvocation(exe: wasmRecorderExe(), args: args)
     of tiEvm, tiMidenVm, tiMoveVm, tiFuelVm, tiPolkaVm, tiCairoVm, tiAleoVm,
        tiTonVm, tiPlutus, tiFlowVm, tiSolanaSbf, tiCircomWitness:
       RecorderInvocation(
