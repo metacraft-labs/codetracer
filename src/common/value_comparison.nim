@@ -31,6 +31,20 @@
 ## compare within it is answered by the canonical renderings of the two values
 ## (`executableInputOf`, the same bounded rendering an executable comparison is
 ## handed), and the answer says so.
+##
+## ## A VERDICT OVER A PREFIX SAYS SO (§7.1)
+##
+## A project's version-2 comparison is handed each value encoded up to
+## `MaxExecutableInputBytes` and depth 8. When the host cut either value, the
+## module's `0` covers only the bytes it was handed, and reporting it as
+## "equal" would claim the host compared what it never encoded — a
+## 2,000-element sequence that differs at element 1,742 would read as equal.
+## So `Comparison.prefixBytes` carries N, `describe` says "equal over the
+## first N bytes", and `compareInFull` is the "Compare in full" behind it:
+## both WHOLE values, the input and depth bounds lifted for that one call,
+## bounded instead by the module's declared memory and an allowance scaled to
+## the input. A non-zero answer over a prefix is plainly "different", because
+## a difference inside the prefix is a real one.
 
 import std/[algorithm, strutils]
 
@@ -58,6 +72,45 @@ type
       ## Why the answer is not the one the project asked for, when it is not:
       ## a definition that trapped, ran out of work or was revoked, and the
       ## comparison that answered instead. "" otherwise.
+    prefixBytes*: int
+      ## §7.1: when the project's code answered over inputs the host CUT,
+      ## N — the encoded length of the shorter input — which is all the answer
+      ## covers. 0 when both inputs were the whole values. An `equal` verdict
+      ## with a prefix is "equal over the first N bytes" (`prefixOnly`); a
+      ## `different` one is plainly different.
+
+  FullComparisonPlan* = object
+    ## "Compare in full", prepared: both WHOLE values encoded for the module
+    ## and the allowance the run gets, or why there is nothing to run. Pure
+    ## data, so a host can prepare it where the values are and run it
+    ## elsewhere (`runFullComparison`).
+    name*: string
+      ## What the values are called where the user sees them (a pinned
+      ## expression), for the refusal; "" when the caller has no name.
+    valueA*, valueB*: string
+      ## The whole encodings (`executable_value_abi.encodeWholeValue`).
+    work*: int
+      ## `scaledWork` of the larger input.
+    tooLarge*: bool
+      ## The whole values do not fit what the module can be handed.
+    refusal*: string
+      ## Why nothing will run: "" when the plan can be run.
+
+  FullComparison* = object
+    ## What "Compare in full" produced.
+    answered*: bool
+      ## The project's code answered over both whole values, and
+      ## `comparison` is the verdict that replaces the prefix-only one.
+    comparison*: Comparison
+    tooLarge*: bool
+      ## The values were reported as too large to compare in full; nothing ran.
+    refusal*: string
+      ## When it did not answer: the values named and why — too large for the
+      ## module's memory, or §7's offender and what it did. The prefix-only
+      ## answer stays the one shown.
+    spent*: int
+    bound*: int
+      ## The run's allowance: `MaxExecutableWork` scaled by the input.
 
 const
   MaxComparisonWork* = 100_000
@@ -231,10 +284,23 @@ func compareValues*(a, b: PValue; selection: DiffSelection;
     else:
       result.verdict = verdictOf(linesOf(a.text) == linesOf(b.text))
 
+func prefixOnly*(c: Comparison): bool =
+  ## Whether `c` is §7.1's prefix-only answer — "equal over the first N
+  ## bytes" — which is the one answer "Compare in full" is offered beside.
+  c.verdict == cvEqual and c.prefixBytes > 0
+
+func projectCode(d: ExecutableDefinition): string =
+  "project code (" & d.file & ")"
+
 func compareWithDefinition*(d: ExecutableDefinition; trust: ProjectTrustLedger;
                             a, b: PValue): Comparison =
   ## §7's executable tier over two recorded values: hand the project's module
-  ## the two values' canonical renderings and let it decide.
+  ## the two values — as trees when it speaks ABI version 2, as their
+  ## canonical renderings otherwise — and let it decide.
+  ##
+  ## A TREE THE HOST CUT IS SAID TO BE CUT: when either version-2 input is
+  ## truncated, the module's answer holds over the shorter input's
+  ## `prefixBytes` (§7.1), and `describe` says so.
   ##
   ## THE FALLBACK IS `diffWith`'s OWN — the bounded run, the offender named,
   ## the structural verdict over the same two inputs — and the note carries
@@ -249,8 +315,11 @@ func compareWithDefinition*(d: ExecutableDefinition; trust: ProjectTrustLedger;
   result.verdict =
     if answer.verdict == dvEqual: cvEqual else: cvDifferent
   if answer.fromDefinition:
-    result.algorithm = "project code (" & d.file & ")"
+    result.algorithm = projectCode(d)
     result.selectedBy = d.file
+    if va.len > 0 and vb.len > 0 and
+       not (encodingIsComplete(va) and encodingIsComplete(vb)):
+      result.prefixBytes = min(va.len, vb.len)
   else:
     result.algorithm = $daStructural
     var why: seq[string] = @[]
@@ -259,10 +328,102 @@ func compareWithDefinition*(d: ExecutableDefinition; trust: ProjectTrustLedger;
       " did not answer, so the structural comparison did" &
       (if why.len > 0: ": " & why.join("; ") else: "")
 
+func subjectOf(name: string): string =
+  if name.len > 0: "'" & name & "'" else: "these values"
+
+func tooLargeText(name: string; d: ExecutableDefinition;
+                  a, b: AbiEncoding; room: int): string =
+  ## Why two whole values cannot be handed to `d`, naming the values, the
+  ## module and every bound they met.
+  var why: seq[string] = @[]
+  let cuts = a.cuts + b.cuts
+  if acBudget in cuts or not d.wholeInputsFit([a.bytes.len, b.bytes.len]):
+    why.add "their whole encodings need more than the " & $room &
+      " bytes of input its declared memory holds (" &
+      $d.module.memoryPages & " page(s) of " & $WasmPageSize & " bytes)"
+  if acField in cuts:
+    why.add "a type name, text or label is longer than the " &
+      $MaxWholeValueField & " bytes one field can carry"
+  if acCount in cuts:
+    why.add "a container has more than the " & $MaxAbiCount &
+      " members one count can say"
+  if acDepth in cuts:
+    why.add "they nest deeper than " & $MaxWholeValueDepth & " levels"
+  subjectOf(name) & " is too large to compare in full with " & d.file & ": " &
+    why.join("; ")
+
+func planFullComparison*(d: ExecutableDefinition; a, b: PValue;
+                         name = ""): FullComparisonPlan =
+  ## "Compare in full", prepared: `a` and `b` encoded WHOLE, with the input and
+  ## depth bounds lifted (`encodeWholeValue`), into no more than the module's
+  ## declared memory can take, and the allowance scaled to the larger.
+  ##
+  ## A pair that does not fit is refused here — "too large to compare in
+  ## full", naming the values and the bound they met — and nothing runs. The
+  ## encoding stops at the module's room, so a refused value is never built
+  ## larger than that.
+  result.name = name
+  if not d.takesStructuredValues:
+    result.refusal = subjectOf(name) & " cannot be compared in full: " &
+      d.file & " exports no '" & DiffValueExport & "', so it is handed " &
+      "renderings rather than values"
+    return
+  let room = d.wholeInputRoom
+  let ea = encodeWholeValue(a, room)
+  let eb = encodeWholeValue(b, room)
+  if ea.cuts.len > 0 or eb.cuts.len > 0 or
+     not d.wholeInputsFit([ea.bytes.len, eb.bytes.len]):
+    result.tooLarge = true
+    result.refusal = tooLargeText(name, d, ea, eb, room)
+    return
+  result.valueA = ea.bytes
+  result.valueB = eb.bytes
+  result.work = scaledWork(max(ea.bytes.len, eb.bytes.len))
+
+func runFullComparison*(d: ExecutableDefinition; trust: ProjectTrustLedger;
+                        plan: FullComparisonPlan): FullComparison =
+  ## Run a plan `planFullComparison` made. The grant is asked again
+  ## (`diffWholeValues`), so a revocation between the request and the run
+  ## stops it; a module that traps or exhausts the scaled allowance is named
+  ## as §7 says, and nothing replaces the prefix answer.
+  result.tooLarge = plan.tooLarge
+  if plan.refusal.len > 0:
+    result.refusal = plan.refusal
+    return
+  let answer = d.diffWholeValues(trust, plan.valueA, plan.valueB, plan.work)
+  result.spent = answer.spent
+  result.bound = answer.bound
+  if not answer.fromDefinition:
+    var why: seq[string] = @[]
+    for p in answer.problems: why.add render(p)
+    result.refusal = subjectOf(plan.name) & " was not compared in full: " &
+      "the project's comparison " & answer.offender & " did not answer" &
+      (if why.len > 0: ": " & why.join("; ") else: "")
+    return
+  result.answered = true
+  result.comparison = Comparison(
+    verdict: (if answer.verdict == dvEqual: cvEqual else: cvDifferent),
+    algorithm: projectCode(d), selectedBy: d.file,
+    note: "compared in full")
+
+func compareInFull*(d: ExecutableDefinition; trust: ProjectTrustLedger;
+                    a, b: PValue; name = ""): FullComparison =
+  ## §7.1's "Compare in full", whole: both values encoded without the input
+  ## and depth bounds, run under the module's declared memory and the scaled
+  ## allowance. `name` is what the user calls the values, so a refusal names
+  ## them.
+  d.runFullComparison(trust, planFullComparison(d, a, b, name))
+
 func describe*(c: Comparison): string =
   ## One line for the pane: the verdict, the comparison that reached it, and
-  ## the fallback when there was one.
-  result = (if c.verdict == cvEqual: "= " else: "≠ ") & $c.verdict & " by " &
-    c.algorithm
+  ## the fallback when there was one. A prefix-only answer names the prefix
+  ## it covers — "equal over the first N bytes" — rather than a plain "equal"
+  ## (§7.1).
+  result =
+    if c.prefixOnly:
+      "= equal over the first " & $c.prefixBytes & " bytes by " & c.algorithm
+    else:
+      (if c.verdict == cvEqual: "= " else: "≠ ") & $c.verdict & " by " &
+        c.algorithm
   if c.selectedBy.len > 0: result.add " (" & c.selectedBy & ")"
   if c.note.len > 0: result.add " — " & c.note

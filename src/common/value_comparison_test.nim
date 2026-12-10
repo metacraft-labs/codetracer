@@ -11,6 +11,7 @@
 
 import std/[strutils, unittest]
 
+import ./executable_value_abi
 import ./project_definitions
 import ./project_executables
 import ./project_wasm_fixtures
@@ -59,6 +60,27 @@ proc compareAs(a, b: PValue): Comparison =
   var sel: DiffSelection
   let found = selectDiff(loaded(), a, sel)
   compareValues(a, b, sel, found)
+
+proc admitted(bytes: string; ledger: var ProjectTrustLedger):
+    ExecutableDefinition =
+  ## `bytes` as `.codetracer/diff.wasm`, granted and admitted the way a
+  ## session admits it.
+  let digest = "sha256:test-" & $bytes.len
+  discard ledger.grant("fs2:1:2:3", dfkDiffCode, digest,
+                       "2026-11-20T00:00:00Z", "/checkout")
+  let a = admitExecutable(dfkDiffCode, ".codetracer/diff.wasm", digest,
+                          bytes, admit(ledger, "fs2:1:2:3", dfkDiffCode,
+                                       digest), "fs2:1:2:3")
+  check a.ok
+  a.definition
+
+proc floats(count: int; differAt = -1): PValue =
+  ## A `seq[float]` of `count` distinct elements; element `differAt`, when
+  ## given, is the one that differs from `floats(count)`.
+  result = PValue(kind: pvkSequence, typeName: "seq[float]")
+  for i in 0 ..< count:
+    result.members.add PMember(
+      value: num($i & (if i == differAt: ".75" else: ".25")))
 
 suite "the scratchpad compares the way the project selected":
 
@@ -117,6 +139,100 @@ suite "the scratchpad compares the way the project selected":
     check c.verdict == cvEqual
     check c.note.contains("larger than one comparison may walk")
 
+  # §7.1. The host encodes each value for a version-2 module up to
+  # `MaxExecutableInputBytes`, so two 2,000-element sequences that differ only
+  # at element 1,742 reach the module as two identical prefixes, and its 0
+  # holds over those prefixes only.
+
+  test "a comparison over truncated values is equal only over the prefix":
+    var ledger: ProjectTrustLedger
+    let d = admitted(elementwiseDiffValueModule(), ledger)
+    check d.takesStructuredValues
+    let a = floats(2000)
+    let b = floats(2000, differAt = 1742)
+    let (ea, eb) = (encodeStructuredValue(a), encodeStructuredValue(b))
+    check ea[0] == '\0' and eb[0] == '\0'      # both truncated
+    check ea == eb                              # the module sees one prefix
+    let n = min(ea.len, eb.len)
+    let c = compareWithDefinition(d, ledger, a, b)
+    check c.verdict == cvEqual
+    check c.algorithm == "project code (.codetracer/diff.wasm)"
+    check c.prefixBytes == n
+    check c.prefixOnly
+    let line = describe(c)
+    checkpoint(line)
+    check line.startsWith("= equal over the first " & $n &
+                          " bytes by project code")
+    check not line.startsWith("= equal by")
+    # "Compare in full": both whole values, and the difference is found.
+    let full = compareInFull(d, ledger, a, b, name = "xs")
+    checkpoint(full.refusal)
+    check full.answered
+    check full.comparison.verdict == cvDifferent
+    check full.comparison.prefixBytes == 0
+    check not full.comparison.prefixOnly
+    check describe(full.comparison).startsWith("≠ different by project code")
+    # The work allowance scales with the input, past the bounded call's.
+    check full.bound > MaxExecutableWork
+    # Its twin: the same whole values compared in full ARE plainly equal.
+    let same = compareInFull(d, ledger, a, floats(2000), name = "xs")
+    check same.answered
+    check same.comparison.verdict == cvEqual
+    check not same.comparison.prefixOnly
+    check describe(same.comparison).startsWith("= equal by project code")
+
+  test "a difference inside the prefix is plainly different":
+    var ledger: ProjectTrustLedger
+    let d = admitted(elementwiseDiffValueModule(), ledger)
+    let c = compareWithDefinition(d, ledger, floats(2000),
+                                  floats(2000, differAt = 3))
+    check c.verdict == cvDifferent
+    check not c.prefixOnly
+    check describe(c).startsWith("≠ different by project code")
+
+  test "values under the bound are plainly equal (control)":
+    var ledger: ProjectTrustLedger
+    let d = admitted(elementwiseDiffValueModule(), ledger)
+    check encodeStructuredValue(floats(20))[0] == '\1'   # complete
+    let c = compareWithDefinition(d, ledger, floats(20), floats(20))
+    check c.verdict == cvEqual
+    check c.prefixBytes == 0
+    check not c.prefixOnly
+    check describe(c).startsWith("= equal by project code")
+    # The module compares: one element apart is different.
+    check compareWithDefinition(d, ledger, floats(20),
+                                floats(20, differAt = 7)).verdict == cvDifferent
+
+  test "values too large for the module's memory are refused by name":
+    # One page holds the bounded inputs (two of `MaxExecutableInputBytes`)
+    # and not these two whole ones.
+    var ledger: ProjectTrustLedger
+    let d = admitted(elementwiseDiffValueModule(memPages = 1), ledger)
+    let a = floats(5000)
+    let b = floats(5000, differAt = 4000)
+    let c = compareWithDefinition(d, ledger, a, b)
+    check c.prefixOnly                 # the prefix answer is still given
+    let full = compareInFull(d, ledger, a, b, name = "xs")
+    checkpoint(full.refusal)
+    check not full.answered
+    check full.tooLarge
+    check "too large to compare in full" in full.refusal
+    check "xs" in full.refusal
+    check ".codetracer/diff.wasm" in full.refusal
+
+  test "a full comparison that exhausts its allowance is named":
+    var ledger: ProjectTrustLedger
+    let d = admitted(nonTerminatingModule("ct_diff_value", memPages = 2),
+                     ledger)
+    let full = compareInFull(d, ledger, floats(2000),
+                             floats(2000, differAt = 1742), name = "xs")
+    checkpoint(full.refusal)
+    check not full.answered
+    check not full.tooLarge
+    check ".codetracer/diff.wasm#ct_diff_value" in full.refusal
+    check full.spent > full.bound
+    check full.bound > MaxExecutableWork
+
 suite "a selection may match by shape (§5.3)":
 
   test "a tuple of two numbers is compared within the tolerance":
@@ -141,17 +257,6 @@ suite "a selection may match by shape (§5.3)":
     check not selectDiff(l, three, sel)
 
 suite "the scratchpad runs the project's own comparison":
-
-  proc admitted(bytes: string; ledger: var ProjectTrustLedger):
-      ExecutableDefinition =
-    let digest = "sha256:test-" & $bytes.len
-    discard ledger.grant("fs2:1:2:3", dfkDiffCode, digest,
-                         "2026-11-20T00:00:00Z", "/checkout")
-    let a = admitExecutable(dfkDiffCode, ".codetracer/diff.wasm", digest,
-                            bytes, admit(ledger, "fs2:1:2:3", dfkDiffCode,
-                                         digest), "fs2:1:2:3")
-    check a.ok
-    a.definition
 
   test "a granted comparison decides":
     var ledger: ProjectTrustLedger

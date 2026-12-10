@@ -197,6 +197,17 @@ const
     ## Per input. Two inputs fit inside one wasm page with room to spare, which
     ## is what keeps `MaxWasmPages` at four rather than at "whatever a module
     ## asks for".
+    ##
+    ## IT CAPS WHAT THE HOST ENCODES FOR ONE CALL; IT DOES NOT LIMIT WHAT A
+    ## USER CAN COMPARE (§7.1). "Compare in full" lifts it for one call —
+    ## `diffWholeValues` — and what bounds that call instead is the module's
+    ## own declared memory (`wholeInputRoom`) and an allowance scaled to the
+    ## input (`scaledWork`).
+
+  WholeInputAlign* = 8
+    ## In a whole-value call the second input starts at the first one's end,
+    ## rounded up to this, rather than at a fixed slot: the inputs are as long
+    ## as the values, and only the module's memory bounds them.
 
   MaxExecutableTextBytes* = MaxSummaryBytes
     ## THE SAME BOUND A DECLARATIVE SUMMARY HAS (`layout.MaxSummaryBytes`),
@@ -335,17 +346,60 @@ func structuralDiff*(a, b: string): DiffVerdict =
 # Running
 # ---------------------------------------------------------------------------
 
+func wholeInputSpan*(inputBytes: int): int =
+  ## What one input occupies in a whole-value call: its length, rounded up to
+  ## `WholeInputAlign` so the next input starts aligned.
+  (inputBytes + WholeInputAlign - 1) div WholeInputAlign * WholeInputAlign
+
+func wholeInputRoom*(d: ExecutableDefinition): int =
+  ## The bytes of input a whole-value call can hand this module: its declared
+  ## memory above the scratch area the host never writes.
+  max(0, d.module.memoryPages * WasmPageSize - ExecutableInputBase)
+
+func wholeInputsFit*(d: ExecutableDefinition;
+                     inputBytes: openArray[int]): bool =
+  ## Whether inputs of these lengths, laid out the way `diffWholeValues` lays
+  ## them out, fit the module's declared memory.
+  var used = 0
+  for i, n in inputBytes:
+    used += (if i == inputBytes.high: n else: wholeInputSpan(n))
+  used <= d.wholeInputRoom
+
+func scaledWork*(inputBytes: int): int =
+  ## The allowance of a whole-value call (§7.1): `MaxExecutableWork` times
+  ## the larger input's size over `MaxExecutableInputBytes`, rounded up, and
+  ## never below the bounded call's, so a whole value is not given less than
+  ## its prefix was.
+  ##
+  ## STILL A CONSTANT OF THE INPUT, NOT A TIMEOUT, for `MaxExecutableWork`'s
+  ## reason: the same pair gets the same allowance on every host. And still
+  ## finite: the inputs are bounded by `MaxWasmPages`, so the allowance is at
+  ## most `MaxWasmPages * WasmPageSize / MaxExecutableInputBytes` times the
+  ## bounded one.
+  let scale = max(1, (max(0, inputBytes) + MaxExecutableInputBytes - 1) div
+                     MaxExecutableInputBytes)
+  MaxExecutableWork * scale
+
 type
   Prepared = object
     instance: WasmInstance
     spent: int
     ok: bool
     detail: string
+    at: seq[int]
+      ## Where each input was written: the address the module is handed.
 
-func prepare(d: ExecutableDefinition; inputs: openArray[string]): Prepared =
+func prepare(d: ExecutableDefinition; inputs: openArray[string];
+             whole = false): Prepared =
   ## Instantiate and fill. Charges the pages and every byte written, so the run
   ## starts with an allowance that has already paid for the module's own
   ## appetite.
+  ##
+  ## The bounded call writes input `i` at a fixed slot,
+  ## `ExecutableInputBase + i * MaxExecutableInputBytes`, and refuses an input
+  ## past that bound. A `whole` call (§7.1's "Compare in full") lays the inputs
+  ## one after another from `ExecutableInputBase` and is bounded by the
+  ## module's memory alone — `writeBytes` refuses what does not fit.
   ##
   ## THE CHARGE IS TAKEN BEFORE THE ALLOCATION, and the two lines were the other
   ## way round until 2026-09-13 while `instantiationCost`'s own doc comment said
@@ -358,7 +412,7 @@ func prepare(d: ExecutableDefinition; inputs: openArray[string]): Prepared =
   result.instance = d.module.instantiate()
   var at = ExecutableInputBase
   for input in inputs:
-    if input.len > MaxExecutableInputBytes:
+    if not whole and input.len > MaxExecutableInputBytes:
       result.detail = "an input of " & $input.len &
         " bytes; the bound is " & $MaxExecutableInputBytes
       return
@@ -368,7 +422,8 @@ func prepare(d: ExecutableDefinition; inputs: openArray[string]): Prepared =
         $input.len & " byte(s) of input at " & $at
       return
     result.spent += input.len
-    at += MaxExecutableInputBytes
+    result.at.add at
+    at += (if whole: wholeInputSpan(input.len) else: MaxExecutableInputBytes)
   result.ok = true
 
 func visualiseWith*(d: ExecutableDefinition; trust: ProjectTrustLedger;
@@ -447,25 +502,15 @@ func visualiseWith*(d: ExecutableDefinition; trust: ProjectTrustLedger;
   result.text = text
   result.fromDefinition = true
 
-func diffWith*(d: ExecutableDefinition; trust: ProjectTrustLedger; a, b: string;
-               work = MaxExecutableWork;
-               valueA = ""; valueB = ""): DiffAnswer =
-  ## §7, whole: run the project's comparison, bound it, and when it does not
-  ## answer, report the offender and fall back to the structural comparison.
-  ##
-  ## THE LEDGER IS A PARAMETER for the reason `visualiseWith`'s is: the handle
-  ## is a cached parse, and a withdrawn grant has to stop the code running
-  ## rather than only stop the NEXT load finding it.
-  ##
-  ## THE FALLBACK IS TAKEN ON EVERY FAILURE PATH AND THE VERDICT IS NEVER
-  ## ABSENT. A comparison that returned "I could not compare these" would hang
-  ## the pane just as surely as the loop §7 is about — slower, and with a
-  ## message.
+func runDiff(d: ExecutableDefinition; trust: ProjectTrustLedger;
+             a, b: string; structured: bool; ha, hb: string; whole: bool;
+             work: int): DiffAnswer =
+  ## The one run `diffWith` and `diffWholeValues` share: `a`/`b` are what the
+  ## structural fallback compares, `ha`/`hb` what the module is handed, and
+  ## `whole` lays them out for a whole-value call (`prepare`).
   result.bound = work
   result.verdict = structuralDiff(a, b)
-  let structured = valueA.len > 0 and valueB.len > 0 and d.takesStructuredValues
   let entry = if structured: valueExportFor(d.kind) else: exportFor(d.kind)
-  let (ha, hb) = if structured: (valueA, valueB) else: (a, b)
 
   template fallBack(code: ExecutableTierCode; detail: string): untyped =
     result.problems.add problem(d.file, code, detail)
@@ -485,13 +530,12 @@ func diffWith*(d: ExecutableDefinition; trust: ProjectTrustLedger; a, b: string;
     return
   if d.module.exportedFunction(entry) < 0:
     fallBack(etcMissingExport, "it exports no '" & entry & "'")
-  var prep = prepare(d, [ha, hb])
+  var prep = prepare(d, [ha, hb], whole)
   result.spent = prep.spent
   if not prep.ok:
     fallBack(etcOutputRefused, prep.detail)
   let run = d.module.runExportIn(prep.instance, entry,
-    [int32(ExecutableInputBase), int32(ha.len),
-     int32(ExecutableInputBase + MaxExecutableInputBytes), int32(hb.len)],
+    [int32(prep.at[0]), int32(ha.len), int32(prep.at[1]), int32(hb.len)],
     work, prep.spent)
   result.spent = run.spent
   if not run.ok:
@@ -500,6 +544,51 @@ func diffWith*(d: ExecutableDefinition; trust: ProjectTrustLedger; a, b: string;
              " unit(s) of work")
   result.verdict = (if run.value == 0: dvEqual else: dvDifferent)
   result.fromDefinition = true
+
+func diffWith*(d: ExecutableDefinition; trust: ProjectTrustLedger; a, b: string;
+               work = MaxExecutableWork;
+               valueA = ""; valueB = ""): DiffAnswer =
+  ## §7, whole: run the project's comparison, bound it, and when it does not
+  ## answer, report the offender and fall back to the structural comparison.
+  ##
+  ## THE LEDGER IS A PARAMETER for the reason `visualiseWith`'s is: the handle
+  ## is a cached parse, and a withdrawn grant has to stop the code running
+  ## rather than only stop the NEXT load finding it.
+  ##
+  ## THE FALLBACK IS TAKEN ON EVERY FAILURE PATH AND THE VERDICT IS NEVER
+  ## ABSENT. A comparison that returned "I could not compare these" would hang
+  ## the pane just as surely as the loop §7 is about — slower, and with a
+  ## message.
+  let structured = valueA.len > 0 and valueB.len > 0 and d.takesStructuredValues
+  let (ha, hb) = if structured: (valueA, valueB) else: (a, b)
+  runDiff(d, trust, a, b, structured, ha, hb, whole = false, work)
+
+func diffWholeValues*(d: ExecutableDefinition; trust: ProjectTrustLedger;
+                      valueA, valueB: string; work: int): DiffAnswer =
+  ## §7.1's "Compare in full": run the project's `ct_diff_value` over two
+  ## WHOLE encodings (`executable_value_abi.encodeWholeValue`), past
+  ## `MaxExecutableInputBytes`, with the allowance the caller scaled to them
+  ## (`scaledWork`).
+  ##
+  ## STILL BOUNDED, AND BY THE SAME CHECKS: the grant is asked again, the
+  ## inputs must fit the module's declared memory (`prepare` refuses what does
+  ## not, by name), and the run stops at `work`. What it does NOT do is fall
+  ## back: `fromDefinition` false means the module did not answer, and the
+  ## caller keeps the answer it had over the prefix rather than replacing it
+  ## with one the user did not ask for.
+  ##
+  ## Only a version-2 module is handed whole values; a version-1 module is
+  ## handed renderings, which have no whole form to lift a bound from.
+  if not d.takesStructuredValues:
+    result.bound = work
+    result.verdict = structuralDiff(valueA, valueB)
+    result.problems.add problem(d.file, etcMissingExport,
+      "it exports no '" & DiffValueExport & "', so it compares renderings " &
+      "and has no whole value to be handed")
+    result.offender = d.file & "#" & DiffValueExport
+    return
+  runDiff(d, trust, valueA, valueB, structured = true, valueA, valueB,
+          whole = true, work)
 
 func describeFallback*(answer: DiffAnswer): string =
   ## What a user is told when §7's bound fired. NAMES THE OFFENDER, says what

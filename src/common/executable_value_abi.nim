@@ -19,6 +19,16 @@
 ## the container's count says how many were written, and the flag is 0 — so a
 ## module is never handed a count that disagrees with the bytes after it.
 ##
+## ## THE BOUNDS ARE THE HOST'S, AND "COMPARE IN FULL" LIFTS THEM
+##
+## The input and depth bounds keep one call cheap and safe; they are not a
+## limit on what a user can ask to compare (§7.1). `encodeStructuredValue` is
+## the bounded encoding every call gets; `encodeWholeValue` is the one "Compare
+## in full" asks for, with the input and depth bounds lifted and only the room
+## the module's own memory has left to bound it. Either way the encoder says
+## which bound it met (`AbiCut`), so a caller that wanted the whole value can
+## tell the user why it does not have it rather than run over a prefix.
+##
 ## PURE AND TOTAL: no I/O, every recursion bounded by depth and by the output
 ## budget, and it never raises.
 
@@ -31,11 +41,39 @@ type
     akEnum = 6, akSequence = 7, akRecord = 8, akTuple = 9, akMap = 10,
     akVariant = 11, akPointer = 12, akOther = 13
 
+  AbiCut* = enum
+    ## Why an encoding is not the whole value. Each is a bound the HOST chose,
+    ## named so the reason can be shown rather than only the flag.
+    acBudget    ## the bytes ran out
+    acDepth     ## a container deeper than the depth bound kept its members
+    acField     ## a type name, text or label longer than the field bound
+    acCount     ## more members than a u16 count can say
+
+  AbiEncoding* = object
+    bytes*: string
+      ## The module's input: the completeness flag, then the tree.
+    cuts*: set[AbiCut]
+      ## Empty exactly when the flag says complete.
+
 const
   MaxAbiDepth* = 8
   MaxAbiField* = 1024
-    ## The longest type name or text one node carries; a longer one is cut
-    ## and the flag says the tree is truncated.
+    ## The longest type name, text or label one node carries; a longer one is
+    ## cut and the flag says the tree is truncated.
+  MaxAbiCount* = 0xFFFF
+    ## A container's count is a u16, so it can say no more members than this:
+    ## past it the rest are left out and the flag says so. Out of reach under
+    ## `MaxExecutableInputBytes` (a member costs at least nine bytes); in reach
+    ## once "Compare in full" lifts that bound, where a count that wrapped
+    ## would be exactly the lie the flag exists to prevent.
+  MaxWholeValueDepth* = 1024
+    ## The depth bound "Compare in full" lifts `MaxAbiDepth` to (§7.1). A
+    ## recorded value is at most `json_adapter.MaxWireDepth` (32) deep, so it
+    ## never cuts one; it is here so the host's own recursion keeps a floor
+    ## under a value assembled some other way.
+  MaxWholeValueField* = 0xFFFF
+    ## The field bound "Compare in full" lifts `MaxAbiField` to: a field's
+    ## length is a u16, so this is the most the layout can carry.
 
 func abiKindOf*(k: PValueKind): AbiKind =
   case k
@@ -58,24 +96,35 @@ func u16(n: int): string =
   let v = min(n, 0xFFFF)
   $char(v and 0xFF) & $char((v shr 8) and 0xFF)
 
-func field(s: string): string =
-  let t = if s.len > MaxAbiField: s[0 ..< MaxAbiField] else: s
-  u16(t.len) & t
+type
+  Bounds = object
+    depth: int
+    field: int
 
-func headerOf(v: PValue; complete: var bool): string =
+func field(s: string; b: Bounds; cuts: var set[AbiCut]): string =
+  ## A u16-length field, cut at the field bound. A cut is a truncation
+  ## whatever the field is — a label included — because a module that is
+  ## handed a shortened name and a complete flag has been handed a lie.
+  let bound = min(b.field, 0xFFFF)
+  if s.len > bound:
+    cuts.incl acField
+    return u16(bound) & s[0 ..< bound]
+  u16(s.len) & s
+
+func headerOf(v: PValue; b: Bounds; cuts: var set[AbiCut]): string =
   let text = if v.kind == pvkEnum and v.enumName.len > 0: v.enumName
              else: v.text
-  if v.typeName.len > MaxAbiField or text.len > MaxAbiField:
-    complete = false
   result = $char(ord(abiKindOf(v.kind)))
-  result.add field(v.typeName)
-  result.add field(text)
+  result.add field(v.typeName, b, cuts)
+  result.add field(text, b, cuts)
 
-func encodeNode(v: PValue; depth: int; budget: int; complete: var bool): string =
-  ## One node and as many of its members as fit in `budget` bytes.
+func encodeNode(v: PValue; depth: int; budget: int; b: Bounds;
+                cuts: var set[AbiCut]): string =
+  ## One node and as many of its members as fit in `budget` bytes. Every
+  ## member left out records the bound that left it out.
   if v.isNil:
     return $char(ord(akNil)) & u16(0) & u16(0) & u16(0)
-  result = headerOf(v, complete)
+  result = headerOf(v, b, cuts)
   var members: seq[(string, PValue)] = @[]
   case v.kind
   of pvkMap:
@@ -87,28 +136,50 @@ func encodeNode(v: PValue; depth: int; budget: int; complete: var bool): string 
     for m in v.members: members.add (m.label, m.value)
   var body = ""
   var written = 0
-  if depth >= MaxAbiDepth and members.len > 0:
-    complete = false
+  if depth >= b.depth and members.len > 0:
+    cuts.incl acDepth
   else:
     for (label, child) in members:
+      if written >= MaxAbiCount:
+        cuts.incl acCount
+        break
       let room = budget - result.len - 2 - body.len
       if room <= 0:
-        complete = false
+        cuts.incl acBudget
         break
-      let enc = field(label) & encodeNode(child, depth + 1, room - 2 - label.len,
-                                          complete)
+      let name = field(label, b, cuts)
+      let enc = name & encodeNode(child, depth + 1, room - name.len, b, cuts)
       if enc.len > room:
-        complete = false
+        cuts.incl acBudget
         break
       body.add enc
       inc written
-  if written < members.len: complete = false
   result.add u16(written)
   result.add body
 
+func encodeStructured(v: PValue; budget: int; b: Bounds): AbiEncoding =
+  let tree = encodeNode(v, 0, budget - 1, b, result.cuts)
+  # Only a root header longer than the budget can overrun it (the members are
+  # each fitted), and only when the field bound is lifted past the budget.
+  if 1 + tree.len > budget: result.cuts.incl acBudget
+  result.bytes = (if result.cuts.len == 0: "\1" else: "\0") & tree
+
 func encodeStructuredValue*(v: PValue;
                             budget = MaxExecutableInputBytes): string =
-  ## The ABI version 2 input for `v`: the completeness flag, then the tree.
-  var complete = true
-  let tree = encodeNode(v, 0, budget - 1, complete)
-  (if complete: "\1" else: "\0") & tree
+  ## The ABI version 2 input for `v`: the completeness flag, then the tree,
+  ## within the bounds every call gets.
+  encodeStructured(v, budget, Bounds(depth: MaxAbiDepth,
+                                     field: MaxAbiField)).bytes
+
+func encodeWholeValue*(v: PValue; room: int): AbiEncoding =
+  ## "Compare in full" (§7.1): `v` with `MaxExecutableInputBytes` and the
+  ## depth bound lifted for this one call. `room` is what still bounds it —
+  ## the bytes of input the module's own declared memory can hold — so an
+  ## encoding that would not fit stops there, says `acBudget`, and is never
+  ## built larger than the module could be handed.
+  encodeStructured(v, room, Bounds(depth: MaxWholeValueDepth,
+                                   field: MaxWholeValueField))
+
+func encodingIsComplete*(input: string): bool =
+  ## Whether an encoded input's flag says the tree is the whole value.
+  input.len > 0 and input[0] == '\1'

@@ -246,14 +246,15 @@ func echoLengthModule*(): string =
   buildWasm([FixtureFunc(params: 2, results: 1, locals: 2, body: body,
                          exportName: "ct_visualise")])
 
-func nonTerminatingModule*(): string =
+func nonTerminatingModule*(exportName = "ct_diff"; memPages = 1): string =
   ## `loop br 0 end` — §7's "a comparison that can loop". It is TOTAL for this
   ## host because the work bound is, which is the whole claim, and it is the
-  ## fixture that claim is measured against.
+  ## fixture that claim is measured against. `exportName = "ct_diff_value"`
+  ## is the same loop speaking ABI version 2 (§7.1).
   buildWasm([FixtureFunc(
     params: 4, results: 1, locals: 0,
     body: loopEmpty() & br(0) & opEndB() & i32Const(0),
-    exportName: "ct_diff")])
+    exportName: exportName)], memPages)
 
 func byteEqualityDiffModule*(): string =
   ## A REAL diff: compares two byte ranges and returns 0 when they are equal.
@@ -278,6 +279,91 @@ func byteEqualityDiffModule*(): string =
   body.add i32Const(0)
   buildWasm([FixtureFunc(params: 4, results: 1, locals: 1, body: body,
                          exportName: "ct_diff")])
+
+const
+  I32Or* = "\x72"
+  I32Shl* = "\x74"
+
+func elementwiseDiffValueModule*(memPages = MaxWasmPages): string =
+  ## ABI VERSION 2 (Project-Definitions §7.1): a `ct_diff_value` that compares
+  ## two SEQUENCES OF SCALARS element by element, walking the structured tree
+  ## the host encodes (`executable_value_abi`) the way a project's own
+  ## comparison would: the root's kind and member count, then each member's
+  ## kind and text. It answers 0 when every element it was HANDED is equal,
+  ## and 1 at the first difference.
+  ##
+  ## IT READS THE TREE AND NOT THE COMPLETENESS FLAG, which is the property
+  ## the host's prefix-only verdict exists for: a module can only answer about
+  ## the bytes it was handed, so its 0 over two truncated inputs covers the
+  ## prefix alone, and it is the host that has to say so.
+  ##
+  ## `memPages` defaults to the most `MaxWasmPages` allows, because "Compare in
+  ## full" writes both WHOLE encodings into the module's own memory; a module
+  ## declaring less is what the too-large refusal is measured against.
+  ##
+  ## Functions: 0 `u16at(p)`, 1 `skipField(p)` (past a u16-length field), 2
+  ## the export. The export's locals after its four parameters
+  ## `(aPtr, aLen, bPtr, bLen)`: 4 `pa`, 5 `pb` (the two cursors), 6 `n` (the
+  ## member count), 7 `i`, 8 `la` (a text's length), 9 `k`.
+  let u16at = FixtureFunc(params: 1, results: 1, body:
+    localGet(0) & i32Load8U(0) & localGet(0) & i32Load8U(1) & i32Const(8) &
+    I32Shl & I32Or)
+  let skipField = FixtureFunc(params: 1, results: 1, body:
+    localGet(0) & i32Const(2) & I32Add & localGet(0) & call(0) & I32Add)
+  const pa = 4
+  const pb = 5
+  const n = 6
+  const i = 7
+  const la = 8
+  const k = 9
+  func differ(a, b: string): string =
+    ## `if a != b: return 1`
+    a & b & I32Ne & ifEmpty() & i32Const(1) & Return & opEndB()
+  func advance(local, by: int): string =
+    localGet(local) & i32Const(int32(by)) & I32Add & localSet(local)
+  func skip(local: int): string =
+    localGet(local) & call(1) & localSet(local)
+  var body = ""
+  # Past the completeness flag, to the root.
+  body.add localGet(0) & i32Const(1) & I32Add & localSet(pa)
+  body.add localGet(2) & i32Const(1) & I32Add & localSet(pb)
+  # The root's kind, then its type name and text, skipped.
+  body.add differ(localGet(pa) & i32Load8U(), localGet(pb) & i32Load8U())
+  body.add advance(pa, 1) & advance(pb, 1)
+  body.add skip(pa) & skip(pb) & skip(pa) & skip(pb)
+  # The member counts: the members actually written on each side.
+  body.add localGet(pa) & call(0) & localSet(n)
+  body.add differ(localGet(n), localGet(pb) & call(0))
+  body.add advance(pa, 2) & advance(pb, 2)
+  body.add i32Const(0) & localSet(i)
+  body.add blockEmpty() & loopEmpty()
+  body.add localGet(i) & localGet(n) & I32LtU & I32Eqz & brIf(1)
+  # One member: its label (skipped), its kind, its type name (skipped) …
+  body.add skip(pa) & skip(pb)
+  body.add differ(localGet(pa) & i32Load8U(), localGet(pb) & i32Load8U())
+  body.add advance(pa, 1) & advance(pb, 1)
+  body.add skip(pa) & skip(pb)
+  # … its text, byte by byte …
+  body.add localGet(pa) & call(0) & localSet(la)
+  body.add differ(localGet(la), localGet(pb) & call(0))
+  body.add advance(pa, 2) & advance(pb, 2)
+  body.add i32Const(0) & localSet(k)
+  body.add blockEmpty() & loopEmpty()
+  body.add localGet(k) & localGet(la) & I32LtU & I32Eqz & brIf(1)
+  body.add differ(localGet(pa) & localGet(k) & I32Add & i32Load8U(),
+                  localGet(pb) & localGet(k) & I32Add & i32Load8U())
+  body.add advance(k, 1) & br(0)
+  body.add opEndB() & opEndB()
+  body.add localGet(pa) & localGet(la) & I32Add & localSet(pa)
+  body.add localGet(pb) & localGet(la) & I32Add & localSet(pb)
+  # … and its own member count, which a scalar's is 0.
+  body.add advance(pa, 2) & advance(pb, 2)
+  body.add advance(i, 1) & br(0)
+  body.add opEndB() & opEndB()
+  body.add i32Const(0)
+  buildWasm([u16at, skipField,
+             FixtureFunc(params: 4, results: 1, locals: 6, body: body,
+                         exportName: "ct_diff_value")], memPages)
 
 func controlFlowModule*(): string =
   ## TWO functions, a `call`, an `if`/`else` and a local.
