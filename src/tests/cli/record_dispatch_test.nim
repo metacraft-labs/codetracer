@@ -1082,3 +1082,134 @@ suite "the refused-version message names the stale party (#909)":
     # The label is a description, not a file name to put after /path/to/.
     check "/path/to/codetracer.so (" notin text
     check "codetracer-php-recorder" in text
+
+# ---------------------------------------------------------------------------
+# A shell script is recognised by its shebang, not by its extension alone
+# ---------------------------------------------------------------------------
+
+const NoRecognizer = RecognitionBackend(resolved: true, enabled: false, path: "")
+  ## No `ct-native-replay recognize`.  A shell script has to be answered
+  ## before the native delegation is reached, and what these cases observe
+  ## must not depend on whether a recognizer happens to be installed here.
+
+proc executableScript(dir, name, content: string): string =
+  ## A script as a user hands it to `ct record`: a file with the executable
+  ## bit set, so that `./<name>` would run it through its shebang.
+  result = dir / name
+  writeFile(result, content)
+  setFilePermissions(result, {fpUserRead, fpUserWrite, fpUserExec})
+
+proc recordSelector(target: string): RecorderSelector =
+  ## The selector `ct record <target>` dispatches on when no `--lang` is
+  ## given: the detected language, then the assessment built from it, the
+  ## two steps `src/ct/trace/record.nim` takes.
+  let lang = detectTarget(target, LangUnknown, backend = NoRecognizer).lang
+  recorderSelectorFor(assessRecordingTarget(target, lang), lang)
+
+suite "a shell script's shebang selects its recorder":
+  ## `ct record` picks the shell recorder from the file extension OR the
+  ## shebang, and a script counts as Bash or Zsh by its `#!` line
+  ## (`#!/bin/bash`, `#!/bin/zsh`, `#!/usr/bin/env zsh`).  Detection used to
+  ## read the extension only, so an extensionless Bash script fell through to
+  ## the native route, which records the `bash` interpreter instead of the
+  ## script, and a Zsh script named `build.sh` was run by the Bash recorder.
+
+  let scratch = getTempDir() / "ct-dispatch-test-shebang"
+  removeDir(scratch)
+  createDir(scratch)
+
+  test "an extensionless `#!/usr/bin/env bash` script selects the Bash recorder":
+    let s = recordSelector(executableScript(scratch, "deploy",
+                                            "#!/usr/bin/env bash\necho hi\n"))
+    check s.language == slBash
+    # The dispatch table answers for it: not the native route.
+    check recorderToolFor(s).isDeclared
+    check recorderToolFor(s).recorderLabel == "codetracer-bash-recorder"
+
+  test "an extensionless `#!/bin/zsh` script selects the Zsh recorder":
+    let s = recordSelector(executableScript(scratch, "setup",
+                                            "#!/bin/zsh\necho hi\n"))
+    check s.language == slZsh
+    check recorderToolFor(s).isDeclared
+    check recorderToolFor(s).recorderLabel == "codetracer-zsh-recorder"
+
+  test "a Zsh shebang wins over the `.sh` extension":
+    let s = recordSelector(executableScript(scratch, "build.sh",
+                                            "#!/usr/bin/env zsh\necho hi\n"))
+    check s.language == slZsh
+    check recorderToolFor(s).recorderLabel == "codetracer-zsh-recorder"
+
+  test "`#!/bin/sh` is a Bash script, as the `.sh` extension is":
+    let s = recordSelector(executableScript(scratch, "configure",
+                                            "#!/bin/sh\necho hi\n"))
+    check s.language == slBash
+    check recorderToolFor(s).recorderLabel == "codetracer-bash-recorder"
+
+  test "a shell shebang wins over every shell extension: it names the shell":
+    let s = recordSelector(executableScript(scratch, "prompt.zsh",
+                                            "#!/bin/bash\necho hi\n"))
+    check s.language == slBash
+
+  test "with no shell shebang, a shell extension still decides":
+    # No `#!` line at all, and one that runs a shell no recorder records.
+    check recordSelector(executableScript(scratch, "plain.sh",
+                                          "echo hi\n")).language == slBash
+    check recordSelector(executableScript(scratch, "dash.sh",
+                                          "#!/bin/dash\necho hi\n")).language == slBash
+    check recordSelector(executableScript(scratch, "plain.zsh",
+                                          "echo hi\n")).language == slZsh
+
+  test "any other extension keeps the last word over a shell shebang":
+    # A Python file that starts with a `#!/bin/sh` line to re-run itself
+    # under python3 is a Python program.
+    let s = recordSelector(executableScript(scratch, "tool.py",
+      "#!/bin/sh\n''''exec python3 \"$0\" \"$@\" # '''\nprint('hi')\n"))
+    check s.language == slPython
+
+  test "a shebang that runs no shell selects no shell recorder":
+    let s = recordSelector(executableScript(scratch, "report",
+                                            "#!/usr/bin/env python3\nprint('hi')\n"))
+    check s.language notin {slBash, slZsh}
+
+  test "the `#!` forms that run a shell, directly or through `env`":
+    # The kernel passes everything after the interpreter as ONE argument,
+    # which `env -S` splits into words again; `shebangCommand` reads the
+    # words the same way and skips `env`'s options and assignments.
+    const Directives = [
+      ("/bin/bash", "bash"),
+      ("/usr/bin/bash -e", "bash"),
+      (" /bin/zsh", "zsh"),          # blanks after `#!` are allowed
+      ("/nix/store/0abc-bash-5.2/bin/bash", "bash"),
+      ("/usr/bin/env bash", "bash"),
+      ("/usr/bin/env -S bash -euo pipefail", "bash"),
+      ("/usr/bin/env -Szsh -f", "zsh"),
+      ("/usr/bin/env --split-string=zsh -f", "zsh"),
+      ("/usr/bin/env -S -i PATH=/bin bash", "bash"),
+      ("/usr/bin/env -u BASH_ENV -C /tmp sh", "sh"),
+      ("/usr/bin/env -- zsh", "zsh"),
+      ("/usr/bin/env python3", "python3"),
+      ("/usr/bin/env", ""),
+      ("", "")]
+    for (directive, command) in Directives:
+      checkpoint("#!" & directive)
+      check shebangCommand(directive) == command
+    check shellLangOfShebang("/bin/sh") == LangBash
+    check shellLangOfShebang("/usr/bin/env zsh") == LangZsh
+    check shellLangOfShebang("/usr/bin/env python3") == LangUnknown
+    check shellLangOfShebang("/bin/dash") == LangUnknown
+
+  test "only a first line that starts with `#!` is read as a directive":
+    check readShebangDirective(executableScript(scratch, "crlf",
+      "#!/bin/bash\r\necho hi\r\n")) == "/bin/bash"
+    check readShebangDirective(executableScript(scratch, "later",
+      "echo hi\n#!/bin/bash\n")) == ""
+    check readShebangDirective(executableScript(scratch, "empty", "")) == ""
+    check readShebangDirective(executableScript(scratch, "elf",
+      "\x7FELF\x02\x01\x01\x00")) == ""
+    check readShebangDirective(scratch / "no-such-file") == ""
+    check readShebangDirective(scratch) == ""          # a directory
+    # A first line longer than the probe is cut there; the interpreter stays.
+    let long = executableScript(scratch, "long",
+      "#!/usr/bin/env bash " & repeat('x', 2 * ShebangProbeBytes) & "\n")
+    check readShebangDirective(long).startsWith("/usr/bin/env bash ")
+    check detectShellLangFromShebang(long) == LangBash

@@ -8,7 +8,8 @@ export target_recognition
 # detect the lang of the source for a binary
 #   based on folder/filename/files and if not possible on symbol patterns
 #   in the binary
-#   for scripting languages on the extension
+#   for scripting languages on the extension, and for the shells
+#   (Bash, Zsh) on the shebang as well
 #   for folders, we search for now for a special file
 #   like `Nargo.toml`
 #   just analyzing debug info might be best
@@ -343,6 +344,157 @@ proc detectLangFromPath*(path: string): Lang =
   LangUnknown
 
 
+# ---------------------------------------------------------------------------
+# The shebang signal
+#
+# A script names the program that runs it on its first line: `#!`, the
+# interpreter's path and at most one argument (execve(2), "Interpreter
+# scripts": https://man7.org/linux/man-pages/man2/execve.2.html).  For the
+# shells `ct record` has recorders for, that line is the better answer of the
+# two a file carries: a deployment script is usually called `deploy`, not
+# `deploy.sh`, and a `.sh` extension does not say WHICH shell runs the script
+# when the `#!` line does.  `detectTarget` reads it; `detectLangFromPath`
+# above stays extension-only, because it also classifies paths that do not
+# exist on this machine (a recorded program named in an imported trace).
+# ---------------------------------------------------------------------------
+
+const
+  ShebangProbeBytes* = 256
+    ## How much of a file is read to find its `#!` line: Linux's
+    ## `BINPRM_BUF_SIZE` (include/uapi/linux/binfmts.h), which is as much of a
+    ## script's first line as the kernel itself reads, so a directive the
+    ## kernel honours is never cut short here.  The bound also keeps the probe
+    ## to one small read when `ct record` is handed a large binary.
+
+  ShellShebangInterpreters* = [
+    ("bash", LangBash),
+    ("sh", LangBash),
+    ("zsh", LangZsh)]
+    ## The interpreters whose shebang selects a shell recorder, by the bare
+    ## name the directive runs: `#!/bin/bash`, `#!/usr/bin/env bash` and a
+    ## Nix store path ending in `/bin/bash` all name `bash`.  `sh` goes to
+    ## Bash, as the `.sh` extension does in `LANGS`: a POSIX shell script is
+    ## recorded by the Bash recorder, which runs it under Bash.  A shell that
+    ## is not listed (`dash`, `ksh`, `fish`, ...) has no recorder, so its
+    ## shebang selects nothing and the other signals decide, as they did
+    ## before the shebang was read at all.
+
+  EnvOptionsWithValue = [
+    "-u", "-C", "-P", "-L", "-U", "--unset", "--chdir"]
+    ## The options of GNU and BSD `env` whose value may be the NEXT word
+    ## (https://www.gnu.org/software/coreutils/manual/html_node/env-invocation.html,
+    ## https://man.freebsd.org/cgi/man.cgi?query=env&sektion=1).
+    ## `shebangCommand` skips the value with the option, so that
+    ## `env -u FOO bash` names `bash` rather than `FOO`.  `-S` /
+    ## `--split-string` is deliberately absent: its value is the command line
+    ## itself, so the word after it is the command (or a further option or
+    ## assignment) and is read as such.
+
+func shellShebangLangs(): set[Lang] =
+  for (_, lang) in ShellShebangInterpreters:
+    result.incl(lang)
+
+const ShellShebangLangs* = shellShebangLangs()
+  ## The languages a shebang can select.  A target whose extension names one
+  ## of them (`.sh`, `.bash`, `.zsh`) is a shell script, and its shebang, when
+  ## it names a shell of its own, says which one: `detectTarget` lets the
+  ## shebang win there.  Any other extension keeps the last word, so a Python
+  ## file that starts with a `#!/bin/sh` line to re-run itself under
+  ## `python3` (a common polyglot trick) is still recorded as Python.
+
+proc readShebangDirective*(path: string): string =
+  ## The interpreter directive on the first line of the file at `path`:
+  ## what follows `#!`, without the line ending.  `""` when the file does not
+  ## begin with `#!`, is not a regular file, or cannot be read.
+  ##
+  ## Only a regular file is opened.  `fileExists` is false for a directory, a
+  ## FIFO and a device, and opening a FIFO would block until something wrote
+  ## to it.  At most `ShebangProbeBytes` are read; a first line longer than
+  ## that is cut there, which keeps the interpreter's name, the part this
+  ## module reads.  A trailing carriage return (a script saved with CRLF line
+  ## endings) is not part of the directive.
+  if not fileExists(path):
+    return ""
+  var file: File
+  if not open(file, path, fmRead):
+    return ""
+  defer: close(file)
+  var head = newString(ShebangProbeBytes)
+  var count = 0
+  try:
+    count = readBuffer(file, head[0].addr, head.len)
+  except CatchableError:
+    return ""
+  head.setLen(count)
+  if not head.startsWith("#!"):
+    return ""
+  let lineEnd = head.find('\n')
+  result = if lineEnd >= 0: head[2 ..< lineEnd] else: head[2 .. ^1]
+  result.removeSuffix('\r')
+
+func shebangCommand*(directive: string): string =
+  ## The bare name of the program a `#!` directive runs: the interpreter's
+  ## file name, or, when the interpreter is `env`, the file name of the
+  ## command `env` is asked to run.  `""` when the directive names none.
+  ##
+  ## The directive is split into words at blanks.  Linux hands everything
+  ## after the interpreter to it as ONE argument, which is why a shebang that
+  ## passes `env` more than the command writes `env -S` ("split string"):
+  ## `#!/usr/bin/env -S bash -e`.  The words found here are the ones `env -S`
+  ## splits that argument into, and for the plain `#!/usr/bin/env bash` they
+  ## are the same.  Before the command, `env` takes options (`-i`, `-S`,
+  ## `--`, `-u NAME`, ...) and `NAME=VALUE` assignments; they are skipped.
+  const SplitStringOption = "--split-string="
+  var words = directive.splitWhitespace()
+  if words.len == 0:
+    return ""
+  let interpreter = words[0].extractFilename
+  if interpreter != "env":
+    return interpreter
+  var i = 1
+  while i < words.len:
+    let word = words[i]
+    if word == "--":
+      # The end of `env`'s options: the next word is the command, whatever
+      # it looks like.
+      return if i + 1 < words.len: words[i + 1].extractFilename else: ""
+    elif word in EnvOptionsWithValue:
+      i += 2
+    elif word.startsWith(SplitStringOption) or
+         (word.startsWith("-S") and word.len > 2):
+      # The split string written into the option's own word (`-Sbash`,
+      # `--split-string=bash`): what follows the option is read as the next
+      # word.  It is shorter than `word`, so the loop still ends.
+      let rest = if word.startsWith("-S"): word[2 .. ^1]
+                 else: word[SplitStringOption.len .. ^1]
+      if rest.len == 0:
+        i += 1
+      else:
+        words[i] = rest
+    elif word.startsWith("-") or '=' in word:
+      # Any other option (a value it takes is then part of the same word:
+      # `-uFOO`, `--unset=FOO`), or a `NAME=VALUE` assignment.
+      i += 1
+    else:
+      return word.extractFilename
+  ""
+
+func shellLangOfShebang*(directive: string): Lang =
+  ## `LangBash` or `LangZsh` when the `#!` directive runs one of
+  ## `ShellShebangInterpreters`, `LangUnknown` for any other directive.
+  let command = shebangCommand(directive)
+  for (interpreter, lang) in ShellShebangInterpreters:
+    if command == interpreter:
+      return lang
+  LangUnknown
+
+proc detectShellLangFromShebang*(path: string): Lang =
+  ## The shell the `#!` line of the file at `path` runs, as a `Lang`:
+  ## `LangUnknown` when the file has no such line, or the line runs no shell
+  ## this build records.
+  shellLangOfShebang(readShebangDirective(path))
+
+
 type
   RecognitionBackend* = object
     ## Where the recognizer lives.  `resolved == false` means "look it up from
@@ -436,6 +588,16 @@ proc detectTarget*(program: string,
   ## Every call spawns the recognizer and stores nothing.  Passing the returned
   ## `DetectedTarget` along one invocation's call chain is expected; persisting
   ## it is what Q7 forbids.
+  ##
+  ## ### The signals before the recognizer
+  ##
+  ## In order: a directory's project manifests; then, for a file, its `#!`
+  ## line when the extension names no language or names a shell
+  ## (`ShellShebangLangs`), and its extension (`detectLangFromPath`).  A
+  ## shebang that runs `bash`, `sh` or `zsh`, directly or through `env`, is
+  ## what makes `ct record ./deploy` a Bash recording rather than a native
+  ## recording of the `bash` interpreter, and `build.sh` that starts with
+  ## `#!/usr/bin/env zsh` a Zsh one.
   if lang != LangUnknown:
     return DetectedTarget(lang: lang, recognitionRan: false)
 
@@ -468,8 +630,18 @@ proc detectTarget*(program: string,
       return DetectedTarget(lang: folder.lang, recognitionRan: false,
                             folderKind: folder.kind)
 
-  if not isFolder and "." in filename:
+  if not isFolder:
     let extensionLang = detectLangFromPath(filename)
+    # The shebang, for a target whose extension names no language or names a
+    # shell; see `ShellShebangLangs` for why only those.  Like the extension
+    # it is a cheap signal that answers before the recognizer is spawned, and
+    # like the extension it is not forwarded to `db-backend-record` (which
+    # re-derives it from the same file through this proc), so `recognitionRan`
+    # stays false.
+    if extensionLang == LangUnknown or extensionLang in ShellShebangLangs:
+      let shebangLang = detectShellLangFromShebang(program)
+      if shebangLang != LangUnknown:
+        return DetectedTarget(lang: shebangLang, recognitionRan: false)
     if extensionLang != LangUnknown:
       return DetectedTarget(lang: extensionLang, recognitionRan: false)
 

@@ -574,6 +574,25 @@ suite "NTR-2: the core delegates recognition to ct-native-replay":
       LangNoir
     check spawnLines(stub.logPath).len == 0
 
+  test "a shell shebang answers before the recognizer, too":
+    # An extensionless script whose `#!` line runs Bash or Zsh is answered
+    # from that line, as cheaply as from an extension: nothing is spawned for
+    # it.  A shebang that runs anything else is still the recognizer's to
+    # read, like any other extensionless target.
+    let stub = setupStub("shebang-wins", goDocument("__TARGET__"))
+    let script = stub.dir / "deploy"
+    writeFile(script, "#!/usr/bin/env bash\necho hi\n")
+    let detected = detectTarget(script, LangUnknown, backend = stubBackend())
+    check detected.lang == LangBash
+    check not detected.recognitionRan
+    check spawnLines(stub.logPath).len == 0
+
+    writeFile(stub.target, "#!/usr/bin/env python3\nprint('hi')\n")
+    let delegated = detectTarget(stub.target, LangUnknown,
+                                 backend = stubBackend())
+    check delegated.recognitionRan
+    check spawnLines(stub.logPath).len == 1
+
   test "a target that does not exist is not delegated about":
     # `recognize` would only report the I/O error the caller is about to report
     # anyway, and the existing "folder/path doesn't exist?" message already
