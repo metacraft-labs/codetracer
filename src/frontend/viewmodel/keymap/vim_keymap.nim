@@ -87,7 +87,8 @@ const
 
   ReplaceCharKeys* = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" &
                      "0123456789 !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
-    ## `r<c>` — the printable ASCII a replace can substitute. Generated for the
+    ## `r<c>` — the printable ASCII a replace can substitute, and the
+    ## characters `f`, `t`, `F` and `T` can find. Generated for the
     ## same reason, and `test_editor_keymap_laws.nim` asserts it **against the
     ## `' '` … `'~'` RANGE rather than against a remembered count**: a family
     ## that silently lost half its members would leave `r` a prefix of a smaller
@@ -149,6 +150,17 @@ proc motionRows(r: var seq[EditingBinding]; chords: seq[string]; decl: string) =
   r.add eb(chords, "move-" & decl, {emNormal})
   r.add eb(chords, "extend-" & decl, VisualModes)
   r.add eb(chords, "select-" & decl, {emOperatorPending})
+
+proc charMotionRows(r: var seq[EditingBinding]; key: string; decl: string) =
+  ## `f<c>`, `t<c>`, `F<c>`, `T<c>`: the key typed after the prefix is the
+  ## motion's character argument (`OpArgs.ch`), generated over the `r<c>`
+  ## alphabet, in `motionRows`' three forms and scopes — so `dfx` is
+  ## `begin-operator(delete-selection)` then `select-find-char-forward(x)`.
+  for ch in ReplaceCharKeys:
+    let args = OpArgs(ch: $ch)
+    r.add eb(@[key, $ch], "move-" & decl, {emNormal}, args)
+    r.add eb(@[key, $ch], "extend-" & decl, VisualModes, args)
+    r.add eb(@[key, $ch], "select-" & decl, {emOperatorPending}, args)
 
 proc objectRows(r: var seq[EditingBinding]; key: string; decl: string) =
   ## Vim's `i` / `a`, in the two modes an object means anything in.
@@ -227,6 +239,17 @@ proc buildVimKeymap(): EditingKeymap =
   motionRows(r, @["Right"], "char-right")
   motionRows(r, @["w"], "group-right")
   motionRows(r, @["b"], "group-left")
+  motionRows(r, @["g", "e"], "word-end-left")
+  # The WORD motions: a run of non-blanks, so `W` steps over `foo.bar` where
+  # `w` stops at the `.`.
+  motionRows(r, @["W"], "long-word-start-right")
+  motionRows(r, @["B"], "long-word-start-left")
+  motionRows(r, @["E"], "long-word-end-right")
+  motionRows(r, @["g", "E"], "long-word-end-left")
+  charMotionRows(r, "f", "find-char-forward")
+  charMotionRows(r, "F", "find-char-backward")
+  charMotionRows(r, "t", "till-char-forward")
+  charMotionRows(r, "T", "till-char-backward")
   motionRows(r, @["k"], "line-up")
   motionRows(r, @["Up"], "line-up")
   motionRows(r, @["j"], "line-down")
@@ -245,6 +268,8 @@ proc buildVimKeymap(): EditingKeymap =
   motionRows(r, @["g", "g"], "doc-start")
   motionRows(r, @["G"], "doc-end")
   motionRows(r, @["%"], "matching-bracket")
+  motionRows(r, @[")"], "sentence-forward")
+  motionRows(r, @["("], "sentence-backward")
   motionRows(r, @["}"], "paragraph-forward")
   motionRows(r, @["{"], "paragraph-backward")
   motionRows(r, @["n"], "search-next")

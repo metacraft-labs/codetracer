@@ -5634,7 +5634,7 @@ together and rerun that suite.
   key by `edit_binding.applyEditKeyIn` (lent as EditorState.trackedLines).
 - Vim/Kakoune `o`/`O` bind `open-line-above/below` (enter insert mode);
   `insert-blank-line-*` is Kakoune's Alt+o, unbound (key_names has no
-  Alt+<letter>). Vocabulary is 142 declarations / 226 operations.
+  Alt+<letter>).
 - terminal_driver: a lone ESC becomes the Esc key after `EscDelayMs` (50 ms)
   of silence. Bytes arriving together (`ESC j`) still drop the ESC and
   `ESC ESC` is one Esc. Pty tests can now send a single "\x1b" and wait.
@@ -9005,3 +9005,22 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - Find's bounded scan per frame (2026-12-06): GPUI (`findScanTick`, armed at 16 ms in `armHoverTick` while `findScanning()`; a scripted `wait:<ms>` steps it too) and the terminal (`runtime.tickFind`, the loop's idle wait at `FindScanFrameMs` while `findScanning`) carry an unfinished find scan on through `find_dispatch.findScanFrame`, as zgui does. The terminal reaches `find_dispatch` through the `codetracer_embed` facade, which re-exports it. A file over 512 KiB (`FindKeystrokeScanUnits`) is needed to see a partial count (`i of n+`) after a keystroke.
 - About CodeTracer (2026-12-07): one model, `viewmodels/about_vm.nim` (labels, version + revision stamped by the compiler via `gorgeEx git`, or `-d:ctBuildCommit=<sha>` where there is no `.git`; build line `<front end> · <release|debug> · <platform>`; the license notices). The notices are `resources/third-party-notices.json`, written by `scripts/third-party-notices.py generate` (needs the dev shell's `cargo metadata` and an installed `node_modules`, e.g. the Nix `node-modules-derivation`; `--registry-cache` reads another platform's optional npm packages from the registry) from `scripts/third-party-notices.toml` plus the shipped Cargo.lock files and yarn.lock; `check` (run by ci/lint/bash.sh) needs only the tree and fails on a lock entry, submodule, repro.lock repository or vendored file with no entry/classification. Regenerate after any dependency move. The JS bundles and the WASM core embed the file (`staticRead`); native front ends read `<prefix>/share/codetracer/` then the checkout. Under `nim js`, `parseJson` failures are the engine's SyntaxError, caught only by a bare `except:`; and walking a large `const` string at run time is very slow (do it at compile time).
 - GPUI Edit windows route keys through `editKey`, not `handleTopKey`: a text shown over the window (`gContent`) did not see `Esc` there until `editWindowRoutesKey` gave it every key while it is open (2026-12-07, for the About dialog).
+- ADDING AN EDITING-VOCABULARY DECLARATION (2026-12-10). Besides its line in
+  `operations.buildVocabulary`, a new declaration needs: its row in the table
+  `test_editor_vocabulary_oracle` reads (that suite fails until the table has
+  it); one `sp(...)` row in `tests/generators/vocabulary_generator.nim`, in
+  vocabulary order, whose operation acts on all 18 scenario documents; a
+  binding or a `FiledDeclaration` with its reason in the Vim and Kakoune
+  presets (CUA and Emacs file what they do not bind by themselves, and an
+  Emacs row is compared with its own table by `test_plat68_cua_oracle`); the
+  counted assertions of the vocabulary laws and oracle, keymap laws, PLAT-68
+  base keymaps and keymap differential suites; and the ledger lines
+  `ci/test/mutation-control-drift.sh` prints for the files it moved. A motion
+  that reads `OpArgs.ch` (`find-char-*`, `till-char-*`) is bound once per
+  printable key, as `r<c>` is (`vim_keymap.charMotionRows`).
+- The Monaco word oracle (`tui/tests/test_plat70g_word_oracle.nim`) parses
+  node's output as JSON, and `execCmdEx` merges stderr into it: node 22's
+  MODULE_TYPELESS_PACKAGE_JSON warning for the `.mjs` helper then breaks the
+  parse unless `NODE_NO_WARNINGS=1` is set. Monaco comes from `CT_MONACO_DIR`
+  when it is set (a monaco-editor 0.54.0 package), else from the nearest
+  `node_modules/monaco-editor`.

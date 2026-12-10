@@ -324,7 +324,7 @@ proc buildKakouneFiled(): seq[FiledDeclaration] =
       "is no chord for it and inventing one would be the §6.4 divergence again"),
     FiledDeclaration(decl: "subword-forward", forms: {}, reason:
       "Kakoune has no subword motion either; `<a-w>` is WORD (whitespace-" &
-      "delimited), a different concept this vocabulary does not publish"),
+      "delimited), the `long-word-` motions, filed below"),
     FiledDeclaration(decl: "subword-backward", forms: {}, reason:
       "as `subword-forward`"),
     FiledDeclaration(decl: "word-start-left", forms: {}, reason:
@@ -332,6 +332,35 @@ proc buildKakouneFiled(): seq[FiledDeclaration] =
       "word motions are `w`/`b`, the `group-` pair"),
     FiledDeclaration(decl: "word-end-right", forms: {}, reason:
       "as `word-start-left`: VS Code's `Ctrl+Right` (`cursorWordEndRight`)"),
+    FiledDeclaration(decl: "word-end-left", forms: {}, reason:
+      "Vim's `ge` and VS Code's `cursorWordEndLeft`; Kakoune has no motion to " &
+      "the end of the previous word"),
+    FiledDeclaration(decl: "long-word-start-right", forms: {}, reason:
+      "`<a-w>` upstream, and `keyName` produces no `Alt+<letter>` (see " &
+      "`group-backward`), so there is no chord for it"),
+    FiledDeclaration(decl: "long-word-start-left", forms: {}, reason:
+      "`<a-b>` upstream; as `long-word-start-right`"),
+    FiledDeclaration(decl: "long-word-end-right", forms: {}, reason:
+      "`<a-e>` upstream; as `long-word-start-right`"),
+    FiledDeclaration(decl: "long-word-end-left", forms: {}, reason:
+      "Vim's `gE`; Kakoune has no motion to the end of the previous WORD"),
+    FiledDeclaration(decl: "find-char-forward", forms: {}, reason:
+      "`f` upstream, which this preset spends on `char-forward` (`f`/`F`, " &
+      "with `t`/`T` on `char-backward`) — a key it had before the vocabulary " &
+      "could find a character; moving it is a change to the preset's own " &
+      "keys, not to what the vocabulary offers"),
+    FiledDeclaration(decl: "till-char-forward", forms: {}, reason:
+      "`t` upstream; as `find-char-forward`"),
+    FiledDeclaration(decl: "find-char-backward", forms: {}, reason:
+      "`<a-f>` upstream, and `keyName` produces no `Alt+<letter>` (see " &
+      "`group-backward`)"),
+    FiledDeclaration(decl: "till-char-backward", forms: {}, reason:
+      "`<a-t>` upstream; as `find-char-backward`"),
+    FiledDeclaration(decl: "sentence-forward", forms: {}, reason:
+      "`]s` upstream, and `[` / `]` are this preset's object menu (`] s` is " &
+      "`select-around-subword`), so there is no free chord for it"),
+    FiledDeclaration(decl: "sentence-backward", forms: {}, reason:
+      "`[s` upstream; as `sentence-forward`"),
     FiledDeclaration(decl: "insert-blank-line-below", forms: {}, reason:
       "`<a-o>` upstream — add an empty line below and stay in normal mode. " &
       "`keyName` produces no `Alt+<letter>` (see `group-backward`), so there " &

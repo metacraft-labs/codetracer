@@ -228,6 +228,22 @@ func wordStartLeft*(c: WordClassifier; line: string; byteCol: int): int =
     prev = cl.previousWord(prev.get.first)
   if prev.isSome: cl.byteAt(prev.get.first, line) else: 0
 
+func wordEndLeft*(c: WordClassifier; line: string; byteCol: int): int =
+  ## Where `cursorWordEndLeft` lands on this line from caret boundary
+  ## `byteCol`: Monaco's `WordOperations.moveWordLeft` with `WordEnd` — the
+  ## end of the previous word, and never the end the caret is at or inside of:
+  ## when the word found ends at or after the caret, the word before it is
+  ## taken instead, so `foo bar|` and `foo ba|r` both go to `foo| bar`. A
+  ## separator run is a word of its own, as everywhere in this file, so
+  ## `foo.bar|` goes to `foo.|bar`. 0 when there is no word before. The step
+  ## onto the previous line is the caller's.
+  let cl = c.clustersOf(line)
+  let at = cl.clusterAtOrBefore(byteCol)
+  var prev = cl.previousWord(at)
+  if prev.isSome and at <= prev.get.last:
+    prev = cl.previousWord(prev.get.first)
+  if prev.isSome: cl.byteAt(prev.get.last, line) else: 0
+
 func wordEndRight*(c: WordClassifier; line: string; byteCol: int): int =
   ## Where `Ctrl+Right` lands on this line from caret boundary `byteCol`:
   ## Monaco's `WordOperations.moveWordRight` with `WordEnd` (VS Code's

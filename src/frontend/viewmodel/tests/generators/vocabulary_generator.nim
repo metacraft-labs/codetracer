@@ -246,10 +246,13 @@ type
     ckIndented
     ckClipboardChanged    ## PLAT-68: the clipboard register `+` changed
     ckKillChanged         ## PLAT-68: the kill ring's newest entry changed
+    ckCharBefore          ## the cluster before the landing is the `ch` argument
+    ckCharAfter           ## the cluster at the landing is the `ch` argument
 
   LandmarkKind* = enum
     lkNone, lkDocStart, lkDocEnd, lkLine2Start, lkMark, lkJumpPrev,
-    lkJumpNext, lkDefCloseParen, lkLine1FirstNonBlank, lkBlankLineStart
+    lkJumpNext, lkDefCloseParen, lkLine1FirstNonBlank, lkBlankLineStart,
+    lkCamelStart
 
   ScenarioSpec* = object
     ## One row per DECLARATION. 140 of them, in `operations.vocabulary()`'s own
@@ -500,6 +503,28 @@ proc scenarioSpecs*(): seq[ScenarioSpec] =
     sp("subword-backward", caCamelEnd, {ckMovedBack, ckOnClusterBoundary}),
     sp("word-start-left", caCamelEnd, {ckMovedBack, ckOnClusterBoundary}),
     sp("word-end-right", caCamelStart, {ckMovedFwd, ckOnClusterBoundary}),
+    sp("word-end-left", caCamelEnd, {ckMovedBack, ckOnClusterBoundary}),
+    # The WORD motions, from either end of `fooBarBaz_qux`: the identifier is
+    # one WORD whatever the corpus put before it, because a space precedes it
+    # and the line ends after it — so `B` lands on its first byte and `E` on
+    # the line's end, two landmarks the frame wrote rather than computed.
+    sp("long-word-start-right", caCamelStart, {ckMovedFwd, ckOnClusterBoundary}),
+    sp("long-word-start-left", caCamelEnd,
+       {ckMovedBack, ckAtLandmark}, landmark = lkCamelStart),
+    sp("long-word-end-right", caCamelStart, {ckMovedFwd, ckAtLineEnd}),
+    sp("long-word-end-left", caCamelEnd, {ckMovedBack, ckOnClusterBoundary}),
+    # `q` and `f` are the frame's own bytes on line 1 (`fooBarBaz_qux`), so
+    # each has an occurrence on the caret's line in the direction searched,
+    # and the witnesses say which side of it the landing is: `f` / `t`
+    # differ by exactly that cluster.
+    sp("find-char-forward", caLine1Early, {ckMovedFwd, ckCharBefore},
+       args = OpArgs(ch: "q")),
+    sp("find-char-backward", caLine1End, {ckMovedBack, ckCharAfter},
+       args = OpArgs(ch: "f")),
+    sp("till-char-forward", caLine1Early, {ckMovedFwd, ckCharAfter},
+       args = OpArgs(ch: "q")),
+    sp("till-char-backward", caLine1End, {ckMovedBack, ckCharBefore},
+       args = OpArgs(ch: "f")),
     sp("line-up", caLine2Mid, {ckLineUp, ckOnClusterBoundary}),
     sp("line-down", caLine1Mid, {ckLineDown, ckOnClusterBoundary}),
     sp("display-line-up", caLine2Mid, {ckRowUp, ckOnClusterBoundary}),
@@ -520,6 +545,10 @@ proc scenarioSpecs*(): seq[ScenarioSpec] =
        {ckMovedFwd, ckAtLandmark}, landmark = lkDefCloseParen),
     sp("syntax-left", caCamelEnd, {ckMovedBack, ckOnClusterBoundary}, {prFresh}),
     sp("syntax-right", caCamelStart, {ckMovedFwd, ckOnClusterBoundary}, {prFresh}),
+    # Line 4 is blank, so a sentence boundary follows line 1 whatever the
+    # corpus wrote there, and line 5 begins a paragraph before line 6.
+    sp("sentence-forward", caLine1Mid, {ckMovedFwd, ckOnClusterBoundary}),
+    sp("sentence-backward", caLine6Mid, {ckMovedBack, ckOnClusterBoundary}),
     sp("paragraph-forward", caLine1Mid,
        {ckMovedFwd, ckAtLandmark}, landmark = lkBlankLineStart),
     sp("paragraph-backward", caLine6Mid,
@@ -870,6 +899,7 @@ proc landmarkOf*(d: ScenarioDoc; k: LandmarkKind; st: EditorState): int =
   of lkDefCloseParen: d.marks.defCloseParen
   of lkLine1FirstNonBlank: d.marks.line1FirstNonBlank
   of lkBlankLineStart: d.marks.blankLineStart
+  of lkCamelStart: d.marks.camelStart
 
 # ===========================================================================
 # `FUZZ-8` — the adversarial stream

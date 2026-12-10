@@ -1,7 +1,8 @@
 ## test_plat70g_word_oracle.nim — MC-W (Editor-Pane.md MC.3, MC.4): the pointer's
 ## word and line units against the REAL Monaco code, and the CUA base's
 ## `Ctrl+Left` / `Ctrl+Right` (`word-start-left` / `word-end-right`) against
-## Monaco's `cursorWordLeft` / `cursorWordEndRight`.
+## Monaco's `cursorWordLeft` / `cursorWordEndRight`, and `word-end-left`
+## (Vim's `ge`; no CUA key) against `cursorWordEndLeft`.
 ##
 ## No mock and no re-implementation: `monaco_word_oracle.mjs` imports
 ## `WordOperations` and `CursorMoveCommands` from the bundled `monaco-editor`
@@ -221,4 +222,16 @@ suite "MC-W: the pointer's units equal Monaco's":
           if wrong <= 10:
             checkpoint(key & " from " & $posOf(offset) & ": ours " & $[hl, hc] &
                        ", Monaco " & $e)
+      # `word-end-left` by its name: the CUA base binds no key to it, as
+      # VS Code binds none to `cursorWordEndLeft`.
+      d.selectSpan(offset, offset)
+      let res = applyOperation(d.state, "move-word-end-left", OpArgs(),
+                               wrapSettings(1000))
+      let (hl, hc) = posOf(res.state.selection.mainRange.head)
+      let e = answer["wordEndLeft"][k]
+      if [hl, hc] != [e[0].getInt, e[1].getInt]:
+        inc wrong
+        if wrong <= 10:
+          checkpoint("word-end-left from " & $posOf(offset) & ": ours " &
+                     $[hl, hc] & ", Monaco " & $e)
     check wrong == 0

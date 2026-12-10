@@ -86,7 +86,11 @@ import ../generators/vocabulary_generator
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a static assertion count when a suite dies before printing.
-const ExpectedAssertions = 10109
+const ExpectedAssertions = 11330
+  ## **+1221 ON 2026-12-10**: eleven motion declarations joined (`word-end-left`,
+  ## `long-word-start-right` / `-start-left` / `-end-right` / `-end-left`,
+  ## `find-char-` / `till-char-forward` / `-backward`, `sentence-forward` /
+  ## `-backward`), 33 operations at 37 assertions apiece.
   ## **+222 ON 2026-11-29**: two motion declarations joined (`word-start-left`,
   ## `word-end-right`), six operations swept by every law.
   ## **+37 ON 2026-10-24 (PLAT-70 Part C)**: one declaration joined the
@@ -122,12 +126,14 @@ const
     ## `page-up` / `page-down`'s parameter. Small, so a page is smaller than
     ## the scenario documents and both directions have somewhere to go.
 
-  ExpectedOperations = 257
+  ExpectedOperations = 290
     ## 245 until PLAT-70 Part C added `search-selection-whole-word`; +6, the
-    ## three forms of `word-start-left` and `word-end-right`.
-  ExpectedDeclarations = 169
+    ## three forms of `word-start-left` and `word-end-right`; +33, the three
+    ## forms of the eleven motions Vim binds as `ge`, `W` `B` `E` `gE`,
+    ## `f` `t` `F` `T` and `(` `)`.
+  ExpectedDeclarations = 180
   ExpectedDisplayDependent = 24
-  ExpectedDisplayIndependent = 233
+  ExpectedDisplayIndependent = 266
   ExpectedScenarioDocs = 18
   ExpectedCorpusClasses = 9
 
@@ -304,6 +310,16 @@ proc witnessFailures(sc: Scenario; op: Operation; res: OpResult;
       let n = sc.doc.marks.needle
       if newHead + n.len > aDoc.len or aDoc[newHead ..< newHead + n.len] != n:
         fail "the bytes at the landing are not the search pattern"
+    of ckCharBefore:
+      let ch = sc.args.ch
+      if ch.len == 0 or newHead < ch.len or
+         aDoc[newHead - ch.len ..< newHead] != ch:
+        fail "the cluster before the landing is not " & ch.escape
+    of ckCharAfter:
+      let ch = sc.args.ch
+      if ch.len == 0 or newHead + ch.len > aDoc.len or
+         aDoc[newHead ..< newHead + ch.len] != ch:
+        fail "the cluster at the landing is not " & ch.escape
     of ckRowCol0:
       if displayPosOf(aDoc, newHead, WrapA).column != 0:
         fail "display column is not 0"

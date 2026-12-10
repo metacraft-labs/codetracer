@@ -65,7 +65,10 @@ import ../../keymap/kakoune_keymap
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a static assertion count when a suite dies before printing.
-const ExpectedAssertions = 16078
+const ExpectedAssertions = 16144
+  ## +66 on 2026-12-10, measured: the 33 operations of the eleven new motions
+  ## are bound in Vim and filed in Kakoune, so each is one more member of the
+  ## reachable-set difference, checked on both sides.
   ## +1 on 2026-10-24 (PLAT-70 Part C): one more vocabulary operation.
 
 var countedAssertions = 0

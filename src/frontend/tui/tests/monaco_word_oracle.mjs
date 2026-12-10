@@ -41,7 +41,8 @@ const stateOf = (s) => [
   s.selection.selectionStartLineNumber, s.selection.selectionStartColumn,
   s.selection.positionLineNumber, s.selection.positionColumn];
 
-const out = { word: [], extendWord: [], extendLine: [], wordLeft: [], wordRight: [] };
+const out = { word: [], extendWord: [], extendLine: [], wordLeft: [], wordRight: [],
+              wordEndLeft: [] };
 for (const [line, column] of q.word) {
   const r = WordOperations.word(config, model, caret, false, new Position(line, column));
   out.word.push([r.selectionStart.startColumn, r.selectionStart.endColumn]);
@@ -61,11 +62,15 @@ for (const [aLine, line, column] of q.extendLine) {
 // Ctrl+Left and Ctrl+Right: the commands VS Code binds, `cursorWordLeft`
 // (WordStartFast, one cursor) and `cursorWordEndRight` (WordEnd), over the
 // whole multi-line model so the step onto the neighbouring line is Monaco's.
+// And `cursorWordEndLeft` (WordEnd, leftward), which VS Code ships unbound and
+// the editor's `word-end-left` (Vim's `ge`) is.
 const classifier = getMapForWordSeparators(q.separators, []);
 for (const [line, column] of (q.moveWord ?? [])) {
   const l = WordOperations.moveWordLeft(classifier, model, new Position(line, column), 1, false);
   const r = WordOperations.moveWordRight(classifier, model, new Position(line, column), 2);
+  const e = WordOperations.moveWordLeft(classifier, model, new Position(line, column), 2, false);
   out.wordLeft.push([l.lineNumber, l.column]);
   out.wordRight.push([r.lineNumber, r.column]);
+  out.wordEndLeft.push([e.lineNumber, e.column]);
 }
 console.log(JSON.stringify(out));

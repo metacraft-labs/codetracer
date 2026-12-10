@@ -1,7 +1,7 @@
 ## operations.nim — PLAT-30: THE NAMED OPERATION VOCABULARY.
 ##
-## Owns: the 161 declarations of
-## `codetracer-specs/GUI/Editing-Operations-And-Keymaps.md` §2.2, the 245
+## Owns: the 180 declarations of
+## `codetracer-specs/GUI/Editing-Operations-And-Keymaps.md` §2.2, the 290
 ## operations they generate, and the one function that executes one of them
 ## against an `EditorState`.
 ##
@@ -888,7 +888,7 @@ proc initOpEnv*(doc: string; settings: WrapSettings; viewportRows = 20;
         nowMs: nowMs)
 
 # ===========================================================================
-# MOTIONS — 36 declarations, three forms each
+# MOTIONS — 47 declarations, three forms each
 # ===========================================================================
 
 func landing(offset: int; goal = none(int)): MotionLanding =
@@ -2968,8 +2968,21 @@ proc cYankPop(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
                         st.marks[YankMarkEnd], text))
 
 # ===========================================================================
-# THE VOCABULARY — 161 declarations, in §2.2's own order
+# THE VOCABULARY — 180 declarations, in §2.2's own order
 # ===========================================================================
+
+proc leftwardWordScan(env: OpEnv; head: int): tuple[line, col: int] =
+  ## The line and byte column a leftward word motion scans from: the caret's
+  ## own, or — at a line's start — the end of the line above. Monaco's
+  ## `moveWordLeft` makes that step BEFORE it looks for a word, for every
+  ## navigation type, so `word-start-left` and `word-end-left` share it. At
+  ## the document's start it answers `(0, 0)`, from which there is no word.
+  var line = env.lineOf(head)
+  var col = head - env.lineStartOf(line)
+  if col == 0 and line > 0:
+    dec line
+    col = env.lineTextAt(line).len
+  (line, col)
 
 proc mWordStartLeft(env: OpEnv; st: EditorState; r: SelectionRange;
                     args: OpArgs): MotionLanding =
@@ -2980,15 +2993,22 @@ proc mWordStartLeft(env: OpEnv; st: EditorState; r: SelectionRange;
   ##
   ## Not `group-left`: a group is a run of one character category, so from
   ## `foo |bar` that stops after the space instead of at `foo`.
-  var line = env.lineOf(r.head)
-  var col = r.head - env.lineStartOf(line)
-  if col == 0:
-    if line == 0:
-      return landing(0)
-    dec line
-    col = env.lineTextAt(line).len
+  let (line, col) = env.leftwardWordScan(r.head)
   let text = env.lineTextAt(line)
   landing(env.lineStartOf(line) + classifierOf(st).wordStartLeft(text, col))
+
+proc mWordEndLeft(env: OpEnv; st: EditorState; r: SelectionRange;
+                  args: OpArgs): MotionLanding =
+  ## `word-end-left`: VS Code's `cursorWordEndLeft`, which Vim spells `ge` —
+  ## the end of the previous word by `editor.wordSeparators`
+  ## (`word_classifier.wordEndLeft`, which transcribes Monaco). At a line's
+  ## start it continues on the line above, from its end, as `word-start-left`
+  ## does; because Monaco takes that step before it looks, the word ending AT
+  ## the previous line's end is the caret's own, and the landing is the end
+  ## of the word before it.
+  let (line, col) = env.leftwardWordScan(r.head)
+  let text = env.lineTextAt(line)
+  landing(env.lineStartOf(line) + classifierOf(st).wordEndLeft(text, col))
 
 proc mWordEndRight(env: OpEnv; st: EditorState; r: SelectionRange;
                    args: OpArgs): MotionLanding =
@@ -3002,6 +3022,226 @@ proc mWordEndRight(env: OpEnv; st: EditorState; r: SelectionRange;
     col = 0
   let text = env.lineTextAt(line)
   landing(env.lineStartOf(line) + classifierOf(st).wordEndRight(text, col))
+
+# --- WORD motions: Vim's `W` `B` `E` `gE` ------------------------------------
+# A WORD is "a sequence of non-blank characters, separated with white space.
+# An empty line is also considered to be a WORD" (Vim's `:help WORD`,
+# https://vimhelp.org/motion.txt.html#WORD). The four motions transcribe
+# `fwd_word`, `bck_word`, `end_word` and `bckend_word` of Vim's
+# `src/textobject.c` for a caret that sits BETWEEN clusters: a WORD's end is
+# the boundary after its last cluster, which is where an operator's range
+# must stop for `dE` to delete the WORD's last character too. Blank is the
+# space category of `catOf`, so a line break is blank and a tab is too.
+
+proc isBlankAt(env: OpEnv; pos: int): bool =
+  ## Whether the cluster at `pos` is white space. False at the document's
+  ## end, where there is no cluster.
+  pos < env.ctx.doc.len and env.catAt(pos) == ccSpace
+
+proc isEmptyLineAt(env: OpEnv; pos: int): bool =
+  ## Whether `pos` is the start of an empty line — the WORD that `W`, `B` and
+  ## `gE` stop at and `E` does not.
+  let line = env.lineOf(pos)
+  env.lineStartOf(line) == pos and env.lineTextAt(line).len == 0
+
+proc longWordStartRight(env: OpEnv; pos: int): int =
+  ## Vim's `W`: past the WORD at the caret, if it is on one, then past the
+  ## blanks after it — stopping at an empty line.
+  let n = env.ctx.doc.len
+  if pos >= n: return n
+  let fromBlank = env.isBlankAt(pos)
+  var p = env.ctx.nextBoundary(pos)
+  if not fromBlank:
+    while p < n and not env.isBlankAt(p):
+      p = env.ctx.nextBoundary(p)
+  while p < n and env.isBlankAt(p) and not env.isEmptyLineAt(p):
+    p = env.ctx.nextBoundary(p)
+  p
+
+proc longWordStartLeft(env: OpEnv; pos: int): int =
+  ## Vim's `B`: back over the blanks before the caret — stopping at an empty
+  ## line — then to the start of the WORD they follow.
+  if pos <= 0: return 0
+  var q = env.ctx.prevBoundary(pos)
+  while env.isBlankAt(q):
+    if q <= 0 or env.isEmptyLineAt(q): return q
+    q = env.ctx.prevBoundary(q)
+  while q > 0 and not env.isBlankAt(env.ctx.prevBoundary(q)):
+    q = env.ctx.prevBoundary(q)
+  q
+
+proc longWordEndRight(env: OpEnv; pos: int): int =
+  ## Vim's `E`: over the blanks at the caret — empty lines too, `E` "does not
+  ## stop in an empty line" — then to the end of the WORD after them.
+  let n = env.ctx.doc.len
+  var p = pos
+  while p < n and env.isBlankAt(p):
+    p = env.ctx.nextBoundary(p)
+  while p < n and not env.isBlankAt(p):
+    p = env.ctx.nextBoundary(p)
+  p
+
+proc longWordEndLeft(env: OpEnv; pos: int): int =
+  ## Vim's `gE`: the nearest WORD end strictly before the caret, or the empty
+  ## line before it if that is nearer, or the document's start.
+  var q = env.ctx.prevBoundary(pos)
+  while q > 0:
+    let before = env.ctx.prevBoundary(q)
+    if env.isBlankAt(q) and not env.isBlankAt(before): return q
+    if env.isEmptyLineAt(q): return q
+    q = before
+  0
+
+proc mLongWordStartRight(env: OpEnv; st: EditorState; r: SelectionRange;
+                         args: OpArgs): MotionLanding =
+  landing(env.longWordStartRight(r.head))
+
+proc mLongWordStartLeft(env: OpEnv; st: EditorState; r: SelectionRange;
+                        args: OpArgs): MotionLanding =
+  landing(env.longWordStartLeft(r.head))
+
+proc mLongWordEndRight(env: OpEnv; st: EditorState; r: SelectionRange;
+                       args: OpArgs): MotionLanding =
+  landing(env.longWordEndRight(r.head))
+
+proc mLongWordEndLeft(env: OpEnv; st: EditorState; r: SelectionRange;
+                      args: OpArgs): MotionLanding =
+  landing(env.longWordEndLeft(r.head))
+
+# --- Find a character on the line: Vim's `f` `t` `F` `T` ----------------------
+
+func isOneCluster(s: string): bool =
+  ## Whether `s` is exactly one grapheme cluster — the argument `f`, `t`, `F`
+  ## and `T` read from the next key (`OpArgs.ch`).
+  s.len > 0 and clusterBoundariesOf(s) == @[0, s.len]
+
+proc charOnLine(env: OpEnv; r: SelectionRange; ch: string;
+                forward, till: bool): MotionLanding =
+  ## The next (`forward`) or previous occurrence of the cluster `ch` on the
+  ## caret's line, as Vim's `f` / `t` / `F` / `T` find it (`:help f`,
+  ## https://vimhelp.org/motion.txt.html#f) and Helix's and Kakoune's `f` and
+  ## `t` do: within the line, case-sensitive, and a whole grapheme cluster, so
+  ## `e` never matches the `e` that begins `é`.
+  ##
+  ## **WHERE EACH LANDS, FOR A CARET BETWEEN CLUSTERS.** `f` is inclusive in
+  ## Vim (`dfx` deletes the `x`), so `find-char-forward` lands PAST the
+  ## cluster and `till-char-forward` (exclusive of it) lands before it;
+  ## backward, `F` lands before the cluster and `T` past it, so `dFx` takes
+  ## the `x` and `dTx` does not. `f` looks from the caret, because the caret
+  ## a previous `f` left is past ITS match; `t` looks past the cluster at the
+  ## caret, because the caret a previous `t` left is before its match — so
+  ## repeating either goes on to the next occurrence instead of standing
+  ## still. `F` and `T` mirror the two.
+  ##
+  ## An argument that is not one cluster is refused as missing: there is no
+  ## character to find.
+  if not isOneCluster(ch): return refusedLanding(r, rrMissingArgument)
+  let line = env.lineOf(r.head)
+  let start = env.lineStartOf(line)
+  let text = env.lineTextAt(line)
+  let col = r.head - start
+  let bs = clusterBoundariesOf(text)
+  if forward:
+    var fromCol = col
+    if till:
+      fromCol = text.len + 1
+      for b in bs:
+        if b > col:
+          fromCol = b
+          break
+    for i in 0 ..< bs.len - 1:
+      if bs[i] >= fromCol and text[bs[i] ..< bs[i + 1]] == ch:
+        return landing(start + (if till: bs[i] else: bs[i + 1]))
+  else:
+    var limit = col
+    if till:
+      limit = -1
+      for b in bs:
+        if b < col: limit = b
+    for i in countdown(bs.len - 2, 0):
+      if bs[i + 1] <= limit and text[bs[i] ..< bs[i + 1]] == ch:
+        return landing(start + (if till: bs[i + 1] else: bs[i]))
+  refusedLanding(r, rrNoMatch)
+
+proc mFindCharForward(env: OpEnv; st: EditorState; r: SelectionRange;
+                      args: OpArgs): MotionLanding =
+  env.charOnLine(r, args.ch, forward = true, till = false)
+
+proc mFindCharBackward(env: OpEnv; st: EditorState; r: SelectionRange;
+                       args: OpArgs): MotionLanding =
+  env.charOnLine(r, args.ch, forward = false, till = false)
+
+proc mTillCharForward(env: OpEnv; st: EditorState; r: SelectionRange;
+                      args: OpArgs): MotionLanding =
+  env.charOnLine(r, args.ch, forward = true, till = true)
+
+proc mTillCharBackward(env: OpEnv; st: EditorState; r: SelectionRange;
+                       args: OpArgs): MotionLanding =
+  env.charOnLine(r, args.ch, forward = false, till = true)
+
+# --- Sentences: Vim's `(` `)`, Emacs's `M-a` `M-e` ----------------------------
+
+const
+  SentenceEnders = [".", "!", "?"]
+  SentenceClosers = [")", "]", "\"", "'"]
+
+proc sentenceStartAt(env: OpEnv; p: int): bool =
+  ## Whether a sentence starts at boundary `p` (`0 < p < len`). Vim's
+  ## definition (`:help sentence`, https://vimhelp.org/motion.txt.html#sentence):
+  ## a sentence ends at a `.`, `!` or `?` followed by the end of a line or by
+  ## a space or tab, with any number of `)`, `]`, `"` and `'` allowed between
+  ## the mark and the blank — so `3.14` and `e.g.x` end nothing — and a
+  ## paragraph boundary is a sentence boundary too. The paragraph boundary is
+  ## `paragraph-forward`'s, a blank line after a non-blank one, so the two
+  ## motions agree on where a paragraph ends; and the first non-blank after
+  ## blank lines begins the next paragraph's first sentence.
+  let line = env.lineOf(p)
+  if env.lineStartOf(line) == p and line > 0 and
+     isBlankLine(env.lineTextOf(line)) and
+     not isBlankLine(env.lineTextOf(line - 1)):
+    return true
+  if env.catAt(p) == ccSpace: return false
+  var q = p
+  var newlines = 0
+  while q > 0:
+    let b = env.ctx.prevBoundary(q)
+    if env.catAt(b) != ccSpace: break
+    newlines += env.ctx.doc[b ..< q].count('\n')
+    q = b
+  if q == p: return false
+  if q == 0 or newlines >= 2: return true
+  var t = q
+  while t > 0:
+    let b = env.ctx.prevBoundary(t)
+    let c = env.ctx.doc[b ..< t]
+    if c in SentenceEnders: return true
+    if c notin SentenceClosers: return false
+    t = b
+  false
+
+proc sentenceForward(env: OpEnv; pos: int): int =
+  ## The next sentence start after the caret, or the document's end.
+  let n = env.ctx.doc.len
+  var p = env.ctx.nextBoundary(pos)
+  while p < n and not env.sentenceStartAt(p):
+    p = env.ctx.nextBoundary(p)
+  p
+
+proc sentenceBackward(env: OpEnv; pos: int): int =
+  ## The start of the sentence the caret is in, or of the one before when the
+  ## caret is already at a start; the document's start at the last.
+  var p = env.ctx.prevBoundary(pos)
+  while p > 0 and not env.sentenceStartAt(p):
+    p = env.ctx.prevBoundary(p)
+  p
+
+proc mSentenceForward(env: OpEnv; st: EditorState; r: SelectionRange;
+                      args: OpArgs): MotionLanding =
+  landing(env.sentenceForward(r.head))
+
+proc mSentenceBackward(env: OpEnv; st: EditorState; r: SelectionRange;
+                       args: OpArgs): MotionLanding =
+  landing(env.sentenceBackward(r.head))
 
 func motionDecl(name: string; dd: bool; f: MotionProc;
                 arg = akNone): Declaration =
@@ -3035,6 +3275,15 @@ proc buildVocabulary(): seq[Declaration] =
     motionDecl("subword-backward", false, mSubwordBackward),
     motionDecl("word-start-left", false, mWordStartLeft),
     motionDecl("word-end-right", false, mWordEndRight),
+    motionDecl("word-end-left", false, mWordEndLeft),
+    motionDecl("long-word-start-right", false, mLongWordStartRight),
+    motionDecl("long-word-start-left", false, mLongWordStartLeft),
+    motionDecl("long-word-end-right", false, mLongWordEndRight),
+    motionDecl("long-word-end-left", false, mLongWordEndLeft),
+    motionDecl("find-char-forward", false, mFindCharForward, akChar),
+    motionDecl("find-char-backward", false, mFindCharBackward, akChar),
+    motionDecl("till-char-forward", false, mTillCharForward, akChar),
+    motionDecl("till-char-backward", false, mTillCharBackward, akChar),
     motionDecl("line-up", true, mLineUp),
     motionDecl("line-down", true, mLineDown),
     motionDecl("display-line-up", true, mDisplayLineUp),
@@ -3052,6 +3301,8 @@ proc buildVocabulary(): seq[Declaration] =
     motionDecl("matching-bracket", false, mMatchingBracket),
     motionDecl("syntax-left", false, mSyntaxLeft),
     motionDecl("syntax-right", false, mSyntaxRight),
+    motionDecl("sentence-forward", false, mSentenceForward),
+    motionDecl("sentence-backward", false, mSentenceBackward),
     motionDecl("paragraph-forward", false, mParagraphForward),
     motionDecl("paragraph-backward", false, mParagraphBackward),
     motionDecl("search-next", false, mSearchNext),

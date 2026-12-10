@@ -73,7 +73,10 @@ import ../../editor/operations
 import ../generators/vocabulary_generator
 import ../../../test_support/spec_documents
 
-const ExpectedAssertions = 1096
+const ExpectedAssertions = 1173
+  ## +77 on 2026-12-10: eleven motions in §2.2 A (`word-end-left`, the four
+  ## `long-word-` motions, the four `find-`/`till-char` motions and the two
+  ## `sentence-` motions), seven assertions apiece.
   ## +5 on 2026-11-05: the pointer's `select-word-at`, `select-line-at`,
   ## `extend-by-unit-to` and `column-select-to`,
   ## and `toggle-inline-breakpoint`.
@@ -99,16 +102,17 @@ const
   SectionStart = "### 2.2 The four categories"
   SectionEnd = "### 2.3 "
 
-  ExpectedDeclarations = 169
+  ExpectedDeclarations = 180
     ## 161 until PLAT-70 Part C added `search-selection-whole-word` to D's
     ## Search row (and the census, both parsers, re-taken); +2 when A took
     ## VS Code's `word-start-left` / `word-end-right` (CUA's Ctrl+Left /
-    ## Ctrl+Right).
-  ExpectedOperations = 257
+    ## Ctrl+Right); +11 when A took the motions Vim binds as `ge`,
+    ## `W` `B` `E` `gE`, `f` `t` `F` `T` and `(` `)`.
+  ExpectedOperations = 290
   ExpectedDisplayDependent = 24
-  ExpectedDisplayIndependent = 233
-  ExpectedPerCategory = [36, 16, 21, 96]      ## A, B, C, D
-  ExpectedDisplayColumnRows = 52              ## A's 36 and B's 16 carry one
+  ExpectedDisplayIndependent = 266
+  ExpectedPerCategory = [47, 16, 21, 96]      ## A, B, C, D
+  ExpectedDisplayColumnRows = 63              ## A's 47 and B's 16 carry one
 
   # The forms each category generates. §2.2 A and §2.2 B state them; this is
   # the parser's side of the same rule, written from the DOCUMENT rather than
