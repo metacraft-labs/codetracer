@@ -194,6 +194,18 @@ suite "the language tables are reachable from a native build (LRS-6)":
     check reservedNames(LangNim).toHashSet.len == reservedNames(LangNim).len
     check flowKeywords(LangNim).toHashSet.len == flowKeywords(LangNim).len
 
+  test "Nim's reserved names hold its control-flow keywords":
+    ## `reservedNames` lists the identifiers an editor surface must not take
+    ## for user names.  For Nim that includes every control-flow keyword of
+    ## the language (the Nim manual's keyword list:
+    ## https://nim-lang.org/docs/manual.html#lexical-analysis-identifiers-amp-keywords),
+    ## so none of them may drop out of the row unnoticed.
+    for keyword in ["if", "elif", "else", "when", "case", "of", "for", "while",
+                    "block", "try", "except", "finally", "return", "yield",
+                    "break", "continue", "discard"]:
+      checkpoint(keyword)
+      check keyword in reservedNames(LangNim)
+
   test "langSpellings and LANG_SPELLINGS are one table, and toLang reads it":
     var rows = 0
     for lang in Lang:

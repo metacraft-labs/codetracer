@@ -1752,6 +1752,30 @@ suite "the persisted four-axis encoding (LRS-5)":
     check summary.found
     check summary.lang == LangRust
 
+  test "a cell that differs from a member only in its ISA is not that member":
+    ## `langForStorageAxes` matches on all three axes a `Lang` has.  A cell
+    ## that agrees with a member on language and approach but names another
+    ## ISA is summarised by its language with `found: false`, so the caller
+    ## keeps the cell verbatim instead of relabelling it as the member.
+    var cells = 0
+    for lang in Lang:
+      let axes = storageAxesOfLang(lang)
+      if axes.language == slUnknown:
+        continue
+      for isa in TargetIsa:
+        if isa == axes.targetIsa:
+          continue
+        var other = axes
+        other.targetIsa = isa
+        let summary = langForStorageAxes(other)
+        if summary.found or summary.lang != lang:
+          checkpoint(encodeAxesToken(other) & " summarised as " &
+                     $summary.lang & " (found: " & $summary.found & ")")
+        check(not summary.found)
+        check summary.lang == lang
+        inc cells
+    check cells > 0
+
 # ---------------------------------------------------------------------------
 # LRS-5, second deletion round — precondition (b): the recording carries the
 # approach, and the SIX sites that branch on "is this materialized?" read it
