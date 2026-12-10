@@ -1023,6 +1023,21 @@ func cutByte(r: Rope; i: int): char =
   {.cast(noSideEffect).}:
     result = char(rope.byteAt(r, i))
 
+func pieceHolding(e: LineEntry; byteInLine: int): int =
+  ## The index of the piece of the line `e` (in pieces) that holds byte
+  ## `byteInLine`; the line's end, which no piece holds, belongs to the last
+  ## piece, which an edit there extends. A byte outside the line RAISES: as
+  ## everywhere in this module, no clamp repairs a coordinate
+  ## (`test_editor_wrap_laws`, "NO CLAMP REPAIRS A COORDINATE").
+  let count = e.pieces.len
+  if count == 0 or byteInLine < 0 or byteInLine > e.pieceByte[count]:
+    raise newException(WrapError,
+      "wrap: byte " & $byteInLine & " outside a line of " &
+      $(if count == 0: 0 else: e.pieceByte[count]) & " byte(s) in " &
+      $count & " piece(s)")
+  if byteInLine == e.pieceByte[count]: count - 1
+  else: e.pieceByte.upperBound(byteInLine) - 1
+
 proc splicedPieces[T](old: LineEntry; newDoc: T; s, n, ea, eb, delta: int;
                       policy: ColumnPolicy): seq[PieceRef] =
   ## The pieces of a long line after an edit of its bytes `ea ..< eb` (old
@@ -1040,11 +1055,11 @@ proc splicedPieces[T](old: LineEntry; newDoc: T; s, n, ea, eb, delta: int;
   const Clear = 8
   let count = old.pieces.len
   let last = s + n
-  var k0 = clamp(old.pieceByte.upperBound(ea) - 1, 0, count - 1)
+  var k0 = old.pieceHolding(ea)
   while k0 > 0 and (old.pieceByte[k0] + Clear > ea or
                     not isClusterCut(newDoc, s, last, s + old.pieceByte[k0])):
     dec k0
-  var k1 = clamp(old.pieceByte.upperBound(eb) - 1, 0, count - 1)
+  var k1 = old.pieceHolding(eb)
   while k1 < count - 1 and
         (old.pieceByte[k1 + 1] < eb + Clear or
          not isClusterCut(newDoc, s, last, s + old.pieceByte[k1 + 1] + delta)):
@@ -1278,10 +1293,12 @@ func columnOfByte*(m: LineMetrics; byteInLine: int): int =
   if i < 0: m.width else: m.clusters[i].column
 
 func entryColumnOfByte(e: LineEntry; byteInLine: int): int =
-  ## `columnOfByte` of the line `e`, whole or in pieces.
+  ## `columnOfByte` of the line `e`, whole or in pieces. Both callers pass a
+  ## byte of the line or its end, checked; one outside a line in pieces
+  ## raises (`pieceHolding`).
   if e.pieces.len == 0: return columnOfByte(e.metrics, byteInLine)
-  if byteInLine >= e.metrics.byteLen: return e.metrics.width
-  let k = e.pieceByte.upperBound(max(0, byteInLine)) - 1
+  if byteInLine == e.metrics.byteLen: return e.metrics.width
+  let k = e.pieceHolding(byteInLine)
   let p = e.pieces[k]
   e.pieceColumn[k] +
     p.clusters[clusterIndexIn(p.clusters, byteInLine - e.pieceByte[k])].column
@@ -1312,7 +1329,7 @@ func caretFactsAt*(c: WrapCache; pos: TextPos):
     return
   var cl: ClusterCell
   if e.pieces.len > 0:
-    let k = e.pieceByte.upperBound(b) - 1
+    let k = e[].pieceHolding(b)
     let p = e.pieces[k]
     let i = clusterIndexIn(p.clusters, b - e.pieceByte[k])
     cl = p.clusters[i]

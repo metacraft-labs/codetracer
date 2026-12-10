@@ -867,6 +867,7 @@ proc derivedCaretFacts*(text: SharedText; pos: TextPos;
   ## when `text` has no derivation. A front end's reads after a keystroke
   ## (cluster column, view column, the line's width) segmented the caret's
   ## whole line: ~170 ms on a one-megabyte line.
+  ##
   ## A position the derivation does not hold (a caller's stale caret)
   ## answers false too, so the caller reads its line instead.
   let e = memoEntryOf(text)

@@ -331,6 +331,24 @@ suite "the rows a screen asks for are the line's rows":
           inc checked
     check checked == 4 * 4 * 7
 
+  test "a window reaching past the int range is the rest of the line":
+    # `firstRow + maxRows` saturates at `high(int)`, and a count just short
+    # of it once overflowed the prefix's byte budget (`(want + 2) * columns`).
+    let line = longLine(6, 40_000)
+    let all = wrapRowsOf(line, 80, DefaultColumnPolicy, 2)
+    check all.len > 10
+    check wrapRowsOf(line, 80, DefaultColumnPolicy, 2,
+                     maxRows = high(int) - 1) == all
+    check wrapRowsOf(line, 80, DefaultColumnPolicy, 2, firstRow = 3,
+                     maxRows = high(int) - 4) == all[3 .. ^1]
+    check wrapRowsOf(line, 80, DefaultColumnPolicy, 2, firstRow = 3,
+                     maxRows = high(int)) == all[3 .. ^1]
+    check wrapRowsOf(line, 80, DefaultColumnPolicy, 2,
+                     firstRow = high(int) - 5, maxRows = 3).len == 0
+    check wrapRowsOf(line, high(int), DefaultColumnPolicy, 2,
+                     maxRows = 7) == wrapRowsOf(line, high(int),
+                                                DefaultColumnPolicy, 2)
+
   test "the first screen of a one-megabyte line measures a screen":
     var line = ""
     while line.len < 1_000_000: line.add "token" & $(line.len mod 13) & " "

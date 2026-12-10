@@ -309,7 +309,11 @@ proc wrapRowsOf*(text: string; columns: int; policy: ColumnPolicy;
   ## wrapped all of it, ~100 ms a frame.
   if maxRows <= 0 or firstRow < 0: return @[]
   let want = if maxRows > high(int) - firstRow: high(int) else: firstRow + maxRows
-  if columns > 0 and want < high(int):
+  # Past `text.len div columns` rows the first budget, `(want + 2) * columns`
+  # bytes, already covers the whole line, so no prefix is tried; testing
+  # that first is also what keeps the product from overflowing when a
+  # caller passes a huge `maxRows`.
+  if columns > 0 and want <= text.len div columns:
     var budget = max(1024, (want + 2) * columns)
     while budget < text.len:
       let cut = cutAtOrAfter(text, 0, text.len, budget)
