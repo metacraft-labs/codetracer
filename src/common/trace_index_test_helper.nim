@@ -18,7 +18,10 @@
 ## ``delete-recording``, ``delete-interrupted``, ``sweep-deleted``,
 ## ``short-prefix-normalization``, ``short-prefix-cap``,
 ## ``find-by-path-separators``, ``find-by-program-pattern``,
-## ``recent-traces-order``, ``recent-folders-upkeep``.
+## ``recent-traces-order``, ``recent-folders-upkeep``,
+## ``delete-recording-guards``, ``sweep-keeps-pending``, ``record-process-id``,
+## ``record-trace-returns-axes``, ``old-schema-again`` (run after
+## ``old-schema`` in the same profile).
 
 import std/[algorithm, options, os, strutils, strformat]
 
@@ -1039,6 +1042,152 @@ proc scenarioRecentFoldersUpkeep() =
     fail("removing through the trailing-separator spellings left " &
          $remaining)
   echo "PASS"
+
+# ---------------------------------------------------------------------------
+# Deletion, the recorder-pid lookup, recordTrace's result and old-schema
+# archives
+# ---------------------------------------------------------------------------
+
+proc scenarioDeleteRecordingGuards() =
+  ## ``deleteRecording`` removes a recording's own folder and no other:
+  ##
+  ## * an id that is not a canonical recording id is refused before anything
+  ##   is touched -- ``../<name>`` would otherwise name a folder outside the
+  ##   recordings;
+  ## * a folder with no index row is not a recording: deleting it answers
+  ##   false, leaves the folder, and takes back the marker it wrote ...
+  ## * ... but not a marker an earlier interrupted deletion had left; and
+  ## * ``markRecordingDeleting`` writes nothing where there is no folder.
+  let recordingsRoot = ownedRecordingFolder(trace_index.newID(test = false)).parentDir
+  let outside = recordingsRoot.parentDir / "ct-delete-guard-outside"
+  createDir(outside)
+  writeFile(outside / "keep.txt", "not a recording")
+  var refused = false
+  try:
+    discard deleteRecording("../" & outside.extractFilename, test = false)
+  except ValueError:
+    refused = true
+  if not refused:
+    fail("deleteRecording accepted a non-canonical id")
+  if not fileExists(outside / "keep.txt") or
+      fileExists(outside / RECORDING_DELETING_MARKER):
+    fail("refusing a non-canonical id still touched " & outside)
+
+  let unindexed = trace_index.newID(test = false)
+  createDir(ownedRecordingFolder(unindexed))
+  if deleteRecording(unindexed, test = false):
+    fail("deleteRecording answered true for a folder with no index row")
+  if not dirExists(ownedRecordingFolder(unindexed)):
+    fail("deleteRecording removed a folder that has no index row")
+  if fileExists(ownedRecordingFolder(unindexed) / RECORDING_DELETING_MARKER):
+    fail("deleteRecording left its marker behind after answering false")
+
+  let interrupted = trace_index.newID(test = false)
+  createDir(ownedRecordingFolder(interrupted))
+  if not markRecordingDeleting(interrupted):
+    fail("could not mark an existing folder")
+  if deleteRecording(interrupted, test = false):
+    fail("deleteRecording answered true for a folder with no index row")
+  if not fileExists(ownedRecordingFolder(interrupted) / RECORDING_DELETING_MARKER):
+    fail("deleteRecording took back a marker an earlier deletion had left")
+
+  let folderless = trace_index.newID(test = false)
+  if markRecordingDeleting(folderless):
+    fail("markRecordingDeleting answered true with no folder to mark")
+  if dirExists(ownedRecordingFolder(folderless)):
+    fail("markRecordingDeleting created a folder to mark")
+  echo "PASS"
+
+proc scenarioSweepKeepsPending() =
+  ## A marked folder whose recording is still indexed is a deletion that has
+  ## not committed: the sweep removes only folders that carry the marker AND
+  ## have no index row.
+  let pending = recordWithFolder("/tmp/pending")
+  if not markRecordingDeleting(pending):
+    fail("could not mark the recording's folder")
+  let removed = sweepDeletedRecordingFolders(test = false)
+  if removed != 0:
+    fail("the sweep removed " & $removed & " folders, expected 0")
+  if not fileExists(ownedRecordingFolder(pending) / "trace.ct"):
+    fail("the sweep removed a marked folder whose recording is still indexed")
+  if trace_index.find(pending, test = false).isNil:
+    fail("the sweep dropped an indexed recording's row")
+  echo "PASS"
+
+proc scenarioRecordProcessId() =
+  ## ``ct trace-metadata --record-pid`` resolves the recording a recorder
+  ## process registered, and a pid nothing registered resolves to nothing.
+  let id = recordWithFolder("/tmp/pid-registered")
+  registerRecordingForPid(4343, id, test = false)
+  let found = findByRecordProcessId(4343, test = false)
+  if found.isNil:
+    fail("the registered recorder pid 4343 did not resolve")
+  if found.recordingId != id:
+    fail("pid 4343 resolved to " & found.recordingId & ", expected " & id)
+  if not findByRecordProcessId(4344, test = false).isNil:
+    fail("a pid nothing registered resolved to a recording")
+  echo "PASS"
+
+proc scenarioRecordTraceReturnsAxes() =
+  ## The ``Trace`` that ``recordTrace`` returns already carries the OBSERVED
+  ## approach, exactly as a later ``find`` of the row does: a caller that goes
+  ## on to replay the recording it just made must not see the ``Lang``
+  ## summary's approach (``LangRust`` alone says ``raMcr``).
+  let id = trace_index.newID(test = false)
+  let returned = trace_index.recordTrace(
+    id, program = "/tmp/wasmdemo.wasm", args = @[], compileCommand = "",
+    env = "", workdir = "/tmp", lang = LangRust, sourceFolders = "",
+    lowLevelFolder = "", outputFolder = "/tmp/trace-" & id, test = false,
+    imported = false, shellID = -1, rrPid = 0, exitCode = 0,
+    calltrace = true, calltraceMode = CalltraceMode.FullRecord,
+    axesArg = some(TargetAxes(language: slRust, targetIsa: tiWasm,
+                              toolchain: tcUnknown, approach: raVmEmulation)))
+  if returned.isNil:
+    fail("recordTrace returned nil")
+  if returned.approach != raVmEmulation:
+    fail("recordTrace returned approach " & $returned.approach &
+         ", expected the observed raVmEmulation")
+  if not returned.usesMaterializedTraces:
+    fail("the returned wasm recording does not replay as materialized")
+  let found = trace_index.find(id, test = false)
+  if found.isNil or found.approach != returned.approach:
+    fail("find and recordTrace disagree on the recording's approach")
+  echo "PASS"
+
+proc scenarioOldSchemaAgain() =
+  ## Run in the profile ``old-schema`` already archived: a SECOND old-schema
+  ## database is archived beside the first backup, as ``<backup>.1``, and the
+  ## first backup is left exactly as it was.
+  let dbPath = traceIndexDbPath()
+  let bakPath = dbPath & ".pre-m-rec-2.bak"
+  if not fileExists(bakPath):
+    fail("expected the first archive at " & bakPath & "; run old-schema first")
+  for suffix in ["", "-wal", "-shm"]:
+    removeFile(dbPath & suffix)
+  block:
+    var db = open(dbPath, "", "", "")
+    defer: db.close()
+    db.exec(sql"CREATE TABLE traces (id integer, program text)")
+    db.exec(sql("""CREATE TABLE trace_values (id integer, maxTraceID integer,
+                                              UNIQUE(id))"""))
+    db.exec(sql"INSERT INTO traces (id, program) VALUES (1, 'second-old-prog')")
+
+  discard trace_index.newID(test = false)
+
+  proc archivedProgram(path: string): string =
+    var db = open(path, "", "", "")
+    defer: db.close()
+    db.getValue(sql"SELECT program FROM traces WHERE id = 1")
+  if not fileExists(bakPath & ".1"):
+    fail("the second archive is not at " & bakPath & ".1")
+  if archivedProgram(bakPath) != "old-prog":
+    fail("the first archive was overwritten: it now holds " &
+         archivedProgram(bakPath).escape())
+  if archivedProgram(bakPath & ".1") != "second-old-prog":
+    fail("the second archive holds " &
+         archivedProgram(bakPath & ".1").escape())
+  echo "PASS"
+
 when isMainModule:
   if paramCount() < 1:
     fail("usage: trace_index_test_helper <scenario>")
@@ -1072,5 +1221,10 @@ when isMainModule:
   of "find-by-program-pattern": scenarioFindByProgramPattern()
   of "recent-traces-order": scenarioRecentTracesOrder()
   of "recent-folders-upkeep": scenarioRecentFoldersUpkeep()
+  of "delete-recording-guards": scenarioDeleteRecordingGuards()
+  of "sweep-keeps-pending": scenarioSweepKeepsPending()
+  of "record-process-id": scenarioRecordProcessId()
+  of "record-trace-returns-axes": scenarioRecordTraceReturnsAxes()
+  of "old-schema-again": scenarioOldSchemaAgain()
   else:
     fail("unknown scenario: " & paramStr(1))

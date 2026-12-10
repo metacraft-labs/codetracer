@@ -427,3 +427,34 @@ suite "trace_index lookups and recent folders":
 
   test "recent folders are newest first, and update/remove accept the add spellings":
     checkScenarioPasses("recent-folders-upkeep", "recentfolderupkeep")
+
+suite "trace_index deletion, recorder pids, recordTrace's result and old-schema archives":
+
+  test "deleteRecording refuses a non-canonical id and leaves a row-less folder alone":
+    checkScenarioPasses("delete-recording-guards", "deleteguards")
+
+  test "the sweep keeps a marked folder whose recording is still indexed":
+    checkScenarioPasses("sweep-keeps-pending", "sweeppending")
+
+  test "findByRecordProcessId resolves a registered recorder pid, and only that":
+    checkScenarioPasses("record-process-id", "recordpid")
+
+  test "the Trace recordTrace returns carries the observed approach":
+    checkScenarioPasses("record-trace-returns-axes", "recordreturns")
+
+  test "a second old-schema DB is archived beside the first backup, never over it":
+    check helperBin.len > 0
+    if helperBin.len > 0:
+      let home = makeTmpHome("oldschemaagain")
+      defer: removeDir(home)
+      let first = runScenario(helperBin, "old-schema", home)
+      check first.ok
+      check "PASS" in first.stdoutStr
+      let (ok, stdoutStr, stderrStr) =
+        runScenario(helperBin, "old-schema-again", home)
+      if not ok or "PASS" notin stdoutStr:
+        echo "stdout: ", stdoutStr
+        echo "stderr: ", stderrStr
+      check ok
+      check "PASS" in stdoutStr
+      check ".pre-m-rec-2.bak" in stderrStr
