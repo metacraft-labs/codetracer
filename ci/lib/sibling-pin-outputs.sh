@@ -32,7 +32,7 @@ for spec in "$@"; do
 		exit 2
 		;;
 	esac
-	[[ "$rev" =~ ^[0-9a-f]{40}$ ]] || {
+	[[ $rev =~ ^[0-9a-f]{40}$ ]] || {
 		echo "::error::sibling-pin-outputs: no 40-hex revision for ${repo} in ${source}" >&2
 		exit 1
 	}

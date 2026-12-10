@@ -745,7 +745,9 @@ while [ -n "$pending" ]; do
 	IFS=',' read -r -a _frontier <<<"$pending"
 	pending=""
 	for dep in "${_frontier[@]}"; do
-		[ -n "$dep" ] && [ -z "${seen[$dep]:-}" ] || continue
+		if [ -z "$dep" ] || [ -n "${seen[$dep]:-}" ]; then
+			continue
+		fi
 		seen["$dep"]=1
 		closure="${closure:+$closure,}$dep"
 		pending="${pending:+$pending,}${lock_edges[$dep]:-}"
