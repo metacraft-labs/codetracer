@@ -4,11 +4,14 @@
 ## terminal and the GPUI window draw from the desktop's own `AgentActivityVM`
 ## (`viewmodels/agent_activity_feed`):
 ##
-##   * a turn's header ("Thought for 3s", "Thinking 2s", "Failed", nothing for
-##     a finished turn with no timing), the paragraph a finished turn promotes,
-##     the "Last agent message" recap, the collapse default, a tool call's dot,
-##     a changed file's +N -M (now the same arithmetic on every backend), a
-##     run card's three states, an evidence card's five;
+##   * the words themselves (a turn's header, the paragraph a finished turn
+##     promotes and the "Last agent message" recap, the collapse default, a
+##     tool call's dot, a changed file's +N -M, the agent's markdown as spans)
+##     are decided in `nim_agents/activity_text` and tested there, by
+##     nim-agents' `tests/test_activity_text.nim` on both backends; here, only
+##     that `viewmodels/agent_activity_text` still gives its importers those
+##     very procs, not copies;
+##   * a run card's three states, an evidence card's five;
 ##   * the feed, in the desktop's order: the idle state, a review's session
 ##     notice, a replayed session with an AA-3 evidence card per handoff and an
 ##     AA-2 run card per `ct test` run, a user turn, an agent turn with its
@@ -41,6 +44,10 @@ import isonim/testing/mock_dom
 import store/types
 import viewmodels/agent_activity_vm
 import viewmodels/agent_activity_feed
+# The panel's words: the module CodeTracer's importers name, and the one that
+# now holds them. The first case below compares the two, proc by proc.
+import viewmodels/agent_activity_text as shim
+import nim_agents/activity_text as moved
 import viewmodels/review_session
 import viewmodels/omnibar_vm
 import ../../editing_core
@@ -48,7 +55,7 @@ import views/isonim_agent_activity_view
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 193
+const ExpectedAssertions = 174
 
 var countedAssertions = 0
 
@@ -116,64 +123,29 @@ proc findAll(node: MockNode; cls: string): seq[MockNode] =
   for c in node.children:
     result.add findAll(c, cls)
 
-suite "PLAT-54 the panel's words, decided once":
+suite "PLAT-54 the panel's words, decided once, in nim-agents":
 
-  test "a turn's header":
-    var m = AgentActivityMessageEntry(id: "a", role: aamrAgent)
-    ck thoughtHeaderLabel(m) == ""
-    m.isLoading = true
-    ck thoughtHeaderLabel(m) == "Thinking"
-    m.thinkingEndedAt = 3000.0
-    m.createdAt = 1000.0
-    ck thoughtHeaderLabel(m) == "Thinking 2s"
-    m.duration = 75.0
-    ck thoughtHeaderLabel(m) == "Thought for 1m 15s"
-    m.failed = true
-    ck thoughtHeaderLabel(m) == "Failed"
-    ck canceledSuffix("") == "(canceled)"
-    ck canceledSuffix("Thinking") == " (canceled)"
-
-  test "the paragraph a finished turn promotes, and the recap":
-    var m = AgentActivityMessageEntry(id: "a", role: aamrAgent, segments: @[
-      AgentActivitySegment(content: "first\n\nsecond paragraph"),
-      AgentActivitySegment(isToolCall: true, toolName: "ls",
-                           toolStatus: "completed")])
-    let groups = computeSegGroups(m.segments)
-    ck groups.len == 2
-    let f = finalTurnText(m, groups)
-    ck f.text == "second paragraph"
-    ck f.groupIndex == 0
-    m.segments[0].content = "Last agent message: Some(\"done\\nnow\")"
-    ck finalTurnText(m, computeSegGroups(m.segments)).text == "done\nnow"
-    m.isLoading = true
-    ck finalTurnText(m, groups).groupIndex == -1
-    ck not startsCollapsed(m, groups)
-    m.isLoading = false
-    ck startsCollapsed(m, groups)
-    ck not startsCollapsed(AgentActivityMessageEntry(content: "flat"), @[])
-
-  test "a tool call's dot, a file's lines, the card states":
-    ck toolState("completed") == atsDone
-    ck toolState("failed") == atsFailed
-    ck toolState("in_progress") == atsRunning
-    ck toolState("") == atsRunning
-    ck computeDiffStats("a\nb\nc", "a\nc\nd\ne") == (2, 1)
-    ck computeDiffStats("", "") == (0, 0)
-    ck filesChangedText(1) == "1 file changed"
-    ck filesChangedText(3) == "3 files changed"
-    ck wallClockTime(0.0) == ""
-    ck relativeTimeAt(0.0, 5000.0) == ""
-    ck relativeTimeAt(1000.0, 61_000.0) == "1m ago"
-
-  test "agent markdown as spans":
-    let segs = parseInlineCode("run `ls` **now**\n| a | b |\n|---|---|\n| 1 | 2 |")
-    ck segs[1].kind == mskCode
-    ck segs[1].content == "ls"
-    ck segs[3].kind == mskBold
-    var tables = 0
-    for s in segs:
-      if s.kind == mskTable: inc tables
-    ck tables == 1
+  test "viewmodels/agent_activity_text still exposes the moved procs":
+    # A turn's header, the paragraph a finished turn promotes and its recap,
+    # the collapse default, a tool call's dot, a file's lines, the times and
+    # the agent's markdown as spans are decided by `nim_agents/activity_text`
+    # and tested where they live, in nim-agents' `tests/test_activity_text.nim`,
+    # natively and under JS. CodeTracer's importers still name
+    # `viewmodels/agent_activity_text`, so each proc is named through it here.
+    # A shim that stopped re-exporting one would not compile; one that
+    # answered with a proc of its own, which no suite would then test, fails
+    # the comparison that names it.
+    ck shim.thoughtHeaderLabel == moved.thoughtHeaderLabel
+    ck shim.canceledSuffix == moved.canceledSuffix
+    ck shim.computeSegGroups == moved.computeSegGroups
+    ck shim.finalTurnText == moved.finalTurnText
+    ck shim.startsCollapsed == moved.startsCollapsed
+    ck shim.toolState == moved.toolState
+    ck shim.computeDiffStats == moved.computeDiffStats
+    ck shim.filesChangedText == moved.filesChangedText
+    ck shim.wallClockTime == moved.wallClockTime
+    ck shim.relativeTimeAt == moved.relativeTimeAt
+    ck shim.parseInlineCode == moved.parseInlineCode
 
 suite "PLAT-54 the feed, in the desktop's order":
 
