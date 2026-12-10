@@ -195,6 +195,11 @@ type
       ## Soft word wrap (`viewmodels/word_wrap_setting`): the shown file's
       ## mode and the configured column, resolved against the pane's code
       ## width (`sourceWrapColumns`). `wwmOff` draws one line per row.
+    folds*: EditorFolds
+      ## The folds of the document this pane's keys act on — the read-only
+      ## Debug-mode document (`tui_app.sourceFolds`, by the desktop's rule):
+      ## the lines with no row, and the heads drawn with the fold marker
+      ## after their text. Empty: every line is drawn, as before folds.
 
   SourcePaneScreen* = object
     ## One painted pane, plus the counts a test asserts on.
@@ -268,6 +273,10 @@ const
     ## subject (the path, the rule, the loading placeholder); the syntax
     ## colours are dropped on such a line because a highlighted keyword on a
     ## dimmed line reads as live code.
+  FoldMarkerStyle* = CellStyle(role: srLineNumber)
+    ## Both editor panes' fold marker (`grFolded`), in the line numbers'
+    ## colour: the desktop colours its `inline-folded` ellipsis with the
+    ## line-number foreground.
 
   TokenStyles*: array[TokenClass, CellStyle] = [
     tcPlain: DefaultCellStyle,
@@ -576,7 +585,8 @@ proc sourceRowPlan*(model: SourcePaneModel; area: CellArea): seq[PaneRow] =
                   else: model.firstHeldLine + model.heldLines.len - 1
   planPaneRows(model.viewportTop, lineCount, layout.bodyRows, cols,
                DefaultColumnPolicy, model.sourceRowText, model.caretLine,
-               (if model.caretLine > 0: model.caretCellColumn - 1 else: -1))
+               (if model.caretLine > 0: model.caretCellColumn - 1 else: -1),
+               model.folds.hidden)
 
 proc sourceBarOf(model: SourcePaneModel; area: CellArea):
     tuple[shown: bool; row, left, cols: int; view: HorizontalView] =
@@ -660,13 +670,16 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
   # drawn as `⋯ loading` — the degraded message below names the missing file.
   let bodyRows = layout.bodyRows
   # SOFT WRAP: the rows to draw, from the plan the click read-back walks too
-  # (`sourceRowPlan`); unwrapped, one row per line from the top, as always.
+  # (`sourceRowPlan`); unwrapped, one row per DRAWN line from the top
+  # (`drawnLineAt`: a folded block's lines have no row).
   let plan = model.sourceRowPlan(area)
   let wrapped = plan.len > 0
   for i in 0 ..< bodyRows:
     let row = area.row + 1 + i
     let pr = if wrapped: plan[i]
-             else: PaneRow(line: model.viewportTop + i, k: 0, rows: 1)
+             else: PaneRow(line: drawnLineAt(model.viewportTop, i,
+                                             model.folds.hidden),
+                           k: 0, rows: 1)
     if wrapped and pr.line == 0:
       continue
     let line = pr.line
@@ -725,6 +738,14 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
         else: cellSlice(expandTabs(raw, DefaultColumnPolicy), left, left + codeW)
       g.paint(row, codeCol, text, DefaultCellStyle)
       let shown = cellWidthOf(text)
+      # A FOLDED HEAD: the fold marker after its text, on the line's last
+      # row, where the desktop draws its ellipsis.
+      if not wrapped or pr.isLast:
+        let endView = if wrapped: pr.viewEnd else: drawnWidth(raw)
+        let cell = model.folds.foldMarkerCell(line, endView, rowLeft, codeW)
+        if cell >= 0:
+          g.paint(row, codeCol + cell, g.glyphs.glyph(grFolded),
+                  FoldMarkerStyle)
       for span in file.spansForLine(line):
         if span.class == tcPlain:
           continue
@@ -951,7 +972,8 @@ proc sourceClickTargetAt*(model: SourcePaneModel; area: CellArea;
   if layout.track.shown and col == layout.track.col:
     return
   let plan = model.sourceRowPlan(area)
-  var line = model.viewportTop + (row - area.row - 1)
+  var line = drawnLineAt(model.viewportTop, row - area.row - 1,
+                         model.folds.hidden)
   var rowLeft = view.leftCol
   var pr = PaneRow(rows: 1)
   if plan.len > 0:

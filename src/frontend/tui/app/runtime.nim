@@ -3191,9 +3191,14 @@ proc editorPaneModel(rt: TuiRuntime; model: var ShellModel; follow: bool) =
   # PLAT-70 Part C (Find-And-Incremental-Search.md §3.3 step 4): the find
   # session's highlights on the lines this frame draws, from the shared
   # session — the editor's own surface, not an overlay.
-  let rows = max(1, area.height)
   let first = if editShown: max(1, buf.viewportTop)
               else: max(1, rt.app.source.viewportTop)
+  # Down to the last DRAWN line: a fold in the window pulls the lines below
+  # it up into the pane, and their matches are drawn with them.
+  let shownFolds = if editShown: model.edit.folds else: model.source.folds
+  let rows = max(max(1, area.height),
+                 lastShownLine(shownFolds.hidden, first,
+                               max(1, area.height)) - first + 1)
   var marks: seq[tuple[line, fromColumn, toColumn: int; current: bool]] = @[]
   for m in rt.app.find.marksInWindow(buf.doc, first, rows):
     marks.add (m.line, m.fromColumn, m.toColumn, m.current)
@@ -5278,6 +5283,9 @@ proc sourceWithView(rt: TuiRuntime): SourcePaneModel =
   let buf = rt.debugBuffer()
   if not buf.isNil and buf.path == result.path:
     result.hview = buf.hview
+  # The folds the painter drew with (`sourceWithCaret`), so a press is read
+  # back on the line its row holds.
+  result.folds = rt.app.sourceFolds()
   rt.wrapSourceModel(result)
 
 proc placeCaret(rt: TuiRuntime; path: string; line, column: int) =
@@ -11644,7 +11652,9 @@ proc scheduleHighlights*(rt: TuiRuntime) =
     return
   # The buffer's own viewport height, not `sourcePaneRows`: that one builds
   # the whole shell model to find a rectangle, and this runs every frame.
-  let rows = buf.doc.viewportRows + HighlightWindowSlack
+  # Counted in DRAWN lines (`drawnWindowRows`): the lines a fold hides take
+  # no row, and the pane draws the ones below them.
+  let rows = buf.drawnWindowRows()
   buf.highlights.refreshHeld(buf.doc, buf.viewportTop, rows)
   if buf.highlights.needsRequest(buf.doc):
     let req = highlightRequestFor(buf.doc, buf.serial)
@@ -11728,8 +11738,7 @@ proc deliverHighlight*(rt: TuiRuntime; res: HighlightResult): bool =
       if buf.doc.version < res.request.version:
         return false
       buf.highlights.installHighlight(buf.doc, res, buf.viewportTop,
-                                      buf.doc.viewportRows +
-                                        HighlightWindowSlack)
+                                      buf.drawnWindowRows())
       return true
   false
 

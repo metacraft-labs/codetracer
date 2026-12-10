@@ -169,6 +169,11 @@ type
     wrapPolicy*: ColumnPolicy
       ## The editing document's column policy, so the pane breaks rows where
       ## the core's display motions do.
+    folds*: EditorFolds
+      ## The document's folds (`editor_surface.foldsOf`, the desktop's rule):
+      ## the lines with no row, and the heads drawn with the fold marker
+      ## (`grFolded`) after their text. Empty: every line is drawn, as a
+      ## model built by hand always was.
 
   EditPaneScreen* = object
     ## One painted pane, plus the counts a test asserts on. Same shape as
@@ -292,7 +297,15 @@ proc editRowPlan*(model: EditPaneModel; area: CellArea): seq[PaneRow] =
     return @[]
   planPaneRows(model.viewportTop, model.lineCount, area.height - 1, cols,
                model.wrapPolicy, model.editRowText, model.caretLine,
-               (if model.caretLine > 0: model.caretViewColumn else: -1))
+               (if model.caretLine > 0: model.caretViewColumn else: -1),
+               model.folds.hidden)
+
+proc editLineAtRow*(model: EditPaneModel; index: int): int =
+  ## The line an UNWRAPPED Edit pane draws on body row `index` (0-based):
+  ## `viewportTop + index` with the folded lines skipped (`drawnLineAt`).
+  ## The painter and both read-backs ask this one function.
+  drawnLineAt(model.viewportTop, index, model.folds.hidden)
+
 
 proc attachDiagnostics*(model: var EditPaneModel;
                         rows: openArray[BuildProblemLine];
@@ -344,7 +357,7 @@ proc diagnosticHoverAt*(model: EditPaneModel; area: CellArea;
      row >= area.row + area.height:
     return (0, "")
   let plan = model.editRowPlan(area)
-  var line = model.viewportTop + (row - area.row - 1)
+  var line = model.editLineAtRow(row - area.row - 1)
   let codeCol = area.col + paneGutterWidth(model)
   if col < codeCol or col >= area.col + area.width:
     return (0, "")
@@ -441,7 +454,7 @@ proc editPaneHitAt*(model: EditPaneModel; area: CellArea; row, col: int): EditPa
   if bar.shown and row == bar.row:
     return
   let plan = model.editRowPlan(area)
-  var line = model.viewportTop + (row - area.row - 1)
+  var line = model.editLineAtRow(row - area.row - 1)
   var rowLeft = bar.view.leftCol
   var pr = PaneRow(rows: 1)
   if plan.len > 0:
@@ -513,8 +526,12 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
   var window: seq[string] = @[]
   let firstVisible = max(1, model.viewportTop)
   if not model.spansProvided:
-    for i in 0 ..< bodyRows:
-      let line = firstVisible + i
+    # Down to the last line drawn: a fold in the window pulls lines from
+    # below it up, and the lines it hides stay in the parse as context.
+    let lastVisible = max(firstVisible + bodyRows - 1,
+                          lastShownLine(model.folds.hidden, firstVisible,
+                                        bodyRows))
+    for line in firstVisible .. lastVisible:
       if line >= 1 and line <= model.lineCount:
         window.add model.lineAt(line)
   let file =
@@ -527,12 +544,13 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
       cache.highlight(model.path, 0, "", firstVisible, window)
 
   # SOFT WRAP: the rows to draw, from the plan every read-back walks
-  # (`editRowPlan`); unwrapped, one row per line from the top, as always.
+  # (`editRowPlan`); unwrapped, one row per DRAWN line from the top
+  # (`editLineAtRow`: a folded block's lines have no row).
   let plan = model.editRowPlan(area)
   let wrapped = plan.len > 0
   for i in 0 ..< bodyRows:
     let pr = if wrapped: plan[i]
-             else: PaneRow(line: model.viewportTop + i, k: 0, rows: 1)
+             else: PaneRow(line: model.editLineAtRow(i), k: 0, rows: 1)
     let line = if wrapped and pr.line == 0: model.lineCount + 1 else: pr.line
     let row = at + i
     # The columns this row's cells start at: the view's left column, or the
@@ -601,6 +619,14 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
                     out2)
       if model.overflowMarkers and not wrapped:
         paintOverflowMarkers(g, row, codeCol, cellWidthOf(drawnLine), view)
+      # A FOLDED HEAD: the fold marker after its text, on the line's last
+      # row, where the desktop draws its ellipsis.
+      if not wrapped or pr.isLast:
+        let endView = if wrapped: pr.viewEnd else: cellWidthOf(drawnLine)
+        let cell = model.folds.foldMarkerCell(line, endView, rowLeft, codeW)
+        if cell >= 0:
+          g.paint(row, codeCol + cell, g.glyphs.glyph(grFolded),
+                  FoldMarkerStyle)
     if pr.k == 0:
       inc result.renderedLines
 

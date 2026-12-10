@@ -50,7 +50,11 @@ import ./fixtures/fixture_provider
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 213
+const ExpectedAssertions = 215
+  ## 213 -> 215, measured as the difference (174 -> 176 without the
+  ## real-recording case, which needs a built `ct`): `grFolded` (a folded
+  ## block's head) is a role that keeps its glyph, so the quiet column
+  ## checks it twice.
   ## 211 -> 213, measured: `grPluginMarker` (a plugin's source marker with no
   ## glyph of its own) is a role that keeps its glyph, so it adds two.
   ## Measured: the quiet column checks each of the 47 glyph roles (one for a

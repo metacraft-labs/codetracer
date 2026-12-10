@@ -3,9 +3,10 @@
 ## the system temp directory behind (codetracer-pm issue 2026-11-08, "The GPUI
 ## shell leaves a temp icon directory behind for every process").
 ##
-## Runs the six real writers of `app/leaves` (`flowHidePath`,
-## `stickyChevronPath`, `foldChevronPath`, `executionMarkPath`, `callIconPath`,
-## `stateIconPath`) against the real filesystem, in the scratch
+## Runs the seven real writers of `app/leaves` (`flowHidePath`,
+## `stickyChevronPath`, `foldChevronPath`, `foldCollapsedChevronPath`,
+## `executionMarkPath`, `callIconPath`, `stateIconPath`) against the real
+## filesystem, in the scratch
 ## `CODETRACER_HOME` every test program here gets
 ## (`test_support/state_isolation.nim`). No mocks.
 ##
@@ -21,8 +22,9 @@ import ../../../common/ct_home
 const SampleSvg = """<svg xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" d="M0 0"/></svg>"""
 
 proc iconPaths(): seq[string] =
-  @[flowHidePath(), stickyChevronPath(), foldChevronPath(), executionMarkPath(),
-    callIconPath("dot"), stateIconPath("search", SampleSvg, "#f3f3f3")]
+  @[flowHidePath(), stickyChevronPath(), foldChevronPath(),
+    foldCollapsedChevronPath(), executionMarkPath(), callIconPath("dot"),
+    stateIconPath("search", SampleSvg, "#f3f3f3")]
 
 suite "gpui shell icon files":
 

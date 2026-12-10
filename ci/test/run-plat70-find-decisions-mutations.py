@@ -202,8 +202,8 @@ ARMS = [
              "  if false:\n    routeWindowKey(r, key, mods)\n    return true")],
      [(PLAN, PLAN_F7)],
      "the folder window's open find field does not take the keys typed into it"),
-    ("F3", [(EDIT_ARM, "  for m in find.marksInWindow(arm.doc, arm.viewportTop, viewportHeight):",
-             "  var closed: FindVM\n  for m in closed.marksInWindow(arm.doc, arm.viewportTop, viewportHeight):")],
+    ("F3", [(EDIT_ARM, "  for m in find.marksInWindow(arm.doc, arm.viewportTop, span):",
+             "  var closed: FindVM\n  for m in closed.marksInWindow(arm.doc, arm.viewportTop, span):")],
      [(PLAN, PLAN_F7_SCOPE)],
      "the folder window draws no highlights while its session is open"),
     # ---- the declared survivor -------------------------------------------------------------

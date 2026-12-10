@@ -83,6 +83,13 @@ import unittest
 
 import ../../editing_core
 import ../../../view_vocabulary/editor_surface
+# The desktop's shared editor draws its rows from these frame calls
+# (`ui/shared_editor.allHidden` and its render loop). They are imported by
+# name so the folding cases below compare the native surfaces with what the
+# desktop itself computes, not with a re-derivation written here.
+from ../../../view_vocabulary/editor_dom_frame import LineIndex,
+  buildLineIndex, hiddenRanges, isFoldable, verticalLayout, visibleLines,
+  ZoneSpec, lineCount
 import ../generators/operation_sequence_corpus
 import ../generators/vocabulary_generator
 
@@ -92,7 +99,13 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 460
+const ExpectedAssertions = 496
+  ## 471 -> 496: the folds' second and third cases (a nested fold, the fold
+  ## marker against the desktop's, a fold that holds the caret, the
+  ## read-only document's folds over a recording's rows, and the scans that
+  ## the terminal's and GPUI's renderers read them).
+  ## 460 -> 471: the folding case (the rows each front end draws after a
+  ## fold, against the desktop's).
   ## 458 -> 460: the twenty-fifth scanned keymap module (`wincmd`).
   ## 452 -> 454: the twenty-second scanned keymap module
   ## (`menu_accelerators`).
@@ -135,6 +148,11 @@ const
     staticRead("../../../tui/app/tests/test_edit_mode_source.nim")
   TuiAppSource = staticRead("../../../tui/app/tui_app.nim")
   RuntimeSource = staticRead("../../../tui/app/runtime.nim")
+  # The renderers the fold cases' scans are about: the terminal's two editor
+  # panes and GPUI's editor rows.
+  EditPaneSource = staticRead("../../../tui/app/views/edit_pane.nim")
+  SourcePaneSource = staticRead("../../../tui/app/views/source_pane.nim")
+  GpuiLeavesSource = staticRead("../../../gpui/app/leaves.nim")
 
 const RetiredWidgetSpellings* = [
     ## **THE EIGHT SPELLINGS THE TERMINAL'S DISPATCH USED TO REACH.** Every
@@ -390,6 +408,70 @@ proc surfaceOf(d: EditingDocument; medium: string): EditorSurface =
                            mutableHere = (medium == TerminalMedium))
 
 # ===========================================================================
+# FOLDS — the rows each front end draws after a fold
+# ===========================================================================
+
+const FoldSource = "def outer():\n    a = 1\n    if a:\n        b = 2\n" &
+                   "    return a\nprint(outer())\n"
+  ## An indented block with a nested one. Seven buffer lines (the trailing
+  ## newline ends in an empty one): `def outer():` opens lines 2-5,
+  ## `    if a:` opens line 4.
+
+proc drawnLines(s: EditorSurface): seq[int] =
+  ## The 1-based lines a surface has a row for, in order: what the medium
+  ## draws, top to bottom.
+  for r in s.rows:
+    result.add r.line
+
+proc desktopIndex(d: EditingDocument): LineIndex =
+  buildLineIndex(d.text, DocumentVersion(0))
+
+proc desktopDrawnLines(d: EditingDocument; viewportLines = 0): seq[int] =
+  ## The 1-based lines the desktop's shared editor draws for `d`, from its
+  ## own frame calls: the hidden ranges of the document's folded heads over
+  ## its line index (`allHidden`), the vertical layout without them, and the
+  ## lines whose box meets the viewport (`visibleLines`). A line is one unit
+  ## high here, so a viewport `viewportLines` high shows that many lines; 0
+  ## is the whole document.
+  let ix = desktopIndex(d)
+  let hidden = hiddenRanges(ix, d.text, d.state.folded)
+  let zones: seq[ZoneSpec] = @[]
+  let layout = verticalLayout(ix.lineCount, 1, hidden, zones)
+  visibleLines(layout, 0, (if viewportLines > 0: viewportLines
+                           else: ix.lineCount))
+
+proc desktopMarkedLines(d: EditingDocument): seq[int] =
+  ## The drawn lines the desktop marks folded — its render loop's `folded and
+  ## foldable`: a head in `EditorState.folded` that `isFoldable` accepts over
+  ## the desktop's line index, on a line it draws.
+  let ix = desktopIndex(d)
+  for line in desktopDrawnLines(d):
+    if (line - 1) in d.state.folded and isFoldable(ix, d.text, line - 1):
+      result.add line
+
+proc foldedPair(): tuple[terminal, gpui: EditingDocument] =
+  ## The same document twice, the caret on line 1 in both.
+  result.terminal = initEditingDocument("fold.py", FoldSource)
+  result.terminal.moveCaretTo(0, 0)
+  result.gpui = initEditingDocument("fold.py", FoldSource)
+  result.gpui.moveCaretTo(0, 0)
+
+proc foldThroughBothDoors(pair: var tuple[terminal, gpui: EditingDocument];
+                          line0: int): tuple[key: string;
+                                             terminalOps: seq[string];
+                                             gpuiOutcome: EditingOutcome] =
+  ## Fold the block `line0` (0-based) opens, through each front end's own
+  ## door: the terminal presses the key the CUA base binds to `fold`
+  ## (Ctrl+Shift+[), GPUI runs the operation by name.
+  pair.terminal.moveCaretTo(line0, 0)
+  pair.gpui.moveCaretTo(line0, 0)
+  result.key = keyForOperation("fold", pair.terminal)
+  if result.key.len > 0:
+    result.terminalOps = pair.terminal.applyKey(
+      terminalScope(pair.terminal), result.key, 1_000).operations
+  result.gpuiOutcome = pair.gpui.applyNamed("fold", OpArgs(), 1_000)
+
+# ===========================================================================
 # THE POPULATION, BUILT AT MODULE SCOPE (§36a: a raise here prints nothing)
 # ===========================================================================
 
@@ -541,6 +623,122 @@ suite "PLAT-34: DIFF-1 — one editing core, two front-ends":
       let caret = cell.gpui.caretLine
       counted gs.rowAt(caret).line == caret
       counted gs.rowAt(caret).pointer == eptInspection
+
+  # -------------------------------------------------------------------------
+  # FOLDS ARE DRAWN, AND DRAWN AS THE DESKTOP DRAWS THEM.
+  #
+  # The fold keys always changed `EditorState.folded` on every front end, and
+  # the desktop's shared editor hid the folded lines; the terminal and GPUI
+  # drew every line anyway, so a fold did nothing a user could see. The
+  # model comparison above cannot catch that: both arms hold the same
+  # `folded`. What differs is the ROWS, so these cases compare the rows each
+  # front end draws with the rows the desktop's own frame calls give.
+  # -------------------------------------------------------------------------
+
+  test "FOLDS: Ctrl+Shift+[ hides the block on the terminal and GPUI, as on the desktop":
+    var pair = foldedPair()
+    let before = surfaceOf(pair.terminal, TerminalMedium)
+    # Nothing folded: every line is drawn, everywhere.
+    counted drawnLines(before) == @[1, 2, 3, 4, 5, 6, 7]
+    counted desktopDrawnLines(pair.terminal) == drawnLines(before)
+    let done = foldThroughBothDoors(pair, 0)
+    # THE REPRODUCER'S KEY. The terminal reaches the fold through the CUA
+    # base's own binding, not by name.
+    checkpoint("the terminal's fold key: '" & done.key & "' -> " &
+               $done.terminalOps)
+    counted done.key == "Ctrl+Shift+["
+    counted "fold" in done.terminalOps
+    counted done.gpuiOutcome != eoIgnored
+    # The model changed, identically, on both doors.
+    counted pair.terminal.state.folded == @[0]
+    counted pair.gpui.state.folded == pair.terminal.state.folded
+    # THE DESKTOP hides lines 2-5, the block `def outer():` opens.
+    let desktop = desktopDrawnLines(pair.terminal)
+    checkpoint("the desktop draws " & $desktop)
+    counted desktop == @[1, 6, 7]
+    # AND SO DO THE TERMINAL AND GPUI.
+    let ts = surfaceOf(pair.terminal, TerminalMedium)
+    let gs = surfaceOf(pair.gpui, GpuiMediumName)
+    checkpoint("the terminal draws " & $drawnLines(ts) & ", GPUI draws " &
+               $drawnLines(gs))
+    counted drawnLines(ts) == desktop
+    counted drawnLines(gs) == desktop
+    # A viewport three lines high is filled with the lines AFTER the fold,
+    # as the desktop's is, rather than ending at line 3.
+    let tv = editorSurfaceForDocument(pair.terminal, TerminalMedium,
+                                      mutableHere = true, viewportTop = 1,
+                                      viewportHeight = 3)
+    checkpoint("a three-line viewport: terminal " & $drawnLines(tv) &
+               ", desktop " & $desktopDrawnLines(pair.terminal, 3))
+    counted drawnLines(tv) == desktopDrawnLines(pair.terminal, 3)
+
+  test "FOLDS: a nested fold, the fold marker, and a fold that holds the caret":
+    var pair = foldedPair()
+    # `    if a:` (line 3) folded first: line 4 alone is hidden.
+    discard foldThroughBothDoors(pair, 2)
+    counted pair.terminal.state.folded == @[2]
+    let inner = desktopDrawnLines(pair.terminal)
+    counted inner == @[1, 2, 3, 5, 6, 7]
+    let ts1 = surfaceOf(pair.terminal, TerminalMedium)
+    let gs1 = surfaceOf(pair.gpui, GpuiMediumName)
+    counted drawnLines(ts1) == inner
+    counted drawnLines(gs1) == inner
+    # THE FOLD MARKER is on the heads the desktop marks.
+    checkpoint("marked: terminal " & $ts1.folds.heads & ", GPUI " &
+               $gs1.folds.heads & ", desktop " &
+               $desktopMarkedLines(pair.terminal))
+    counted ts1.folds.heads == desktopMarkedLines(pair.terminal)
+    counted ts1.folds.heads == @[3]
+    counted gs1.folds.heads == ts1.folds.heads
+    # The outer block over it: the outer fold hides the inner one's head,
+    # and only the outer head is marked.
+    discard foldThroughBothDoors(pair, 0)
+    let outer = desktopDrawnLines(pair.terminal)
+    counted outer == @[1, 6, 7]
+    let ts2 = surfaceOf(pair.terminal, TerminalMedium)
+    let gs2 = surfaceOf(pair.gpui, GpuiMediumName)
+    counted drawnLines(ts2) == outer
+    counted drawnLines(gs2) == outer
+    counted ts2.folds.heads == desktopMarkedLines(pair.terminal)
+    counted ts2.folds.heads == @[1]
+    # GPUI's read-only Debug document draws a recording's rows, not its own
+    # (`gpui/main.withDebugDocument`): the same folds over those rows.
+    let file = editorSurfaceForProject("fold.py", FoldSource, GpuiMediumName,
+                                       mutableHere = false)
+    var fileOuter: seq[int] = @[]
+    for line in outer:
+      if line <= file.totalLineCount: fileOuter.add line
+    counted drawnLines(withFolds(file, foldsOf(pair.gpui))) == fileOuter
+    # A CARET INSIDE A FOLD IS NEVER HIDDEN. The desktop opens the folds
+    # that hold the caret when it reveals it (`SharedEditor.revealOffset`);
+    # the native surfaces draw those folds open and leave the model's folds
+    # as they are.
+    pair.terminal.moveCaretTo(3, 0)
+    let ts3 = surfaceOf(pair.terminal, TerminalMedium)
+    counted pair.terminal.state.folded.len == 2
+    counted pair.terminal.caretLine in drawnLines(ts3)
+    counted drawnLines(ts3) == @[1, 2, 3, 4, 5, 6, 7]
+    counted ts3.folds.heads.len == 0
+
+  test "FOLDS: the terminal's panes and GPUI's rows are drawn from the folds":
+    # Where each renderer reads them. The surfaces above are the shared
+    # derivation; these are the renderers that draw from it, so a renderer
+    # that stopped reading the folds reddens a named case here.
+    let binding = codeOnly(bodyOf(BindingSource, "proc editPaneModelFor*"))
+    counted "foldsOf(" in binding
+    counted "result.folds" in binding
+    counted "sourceFolds()" in
+      codeOnly(bodyOf(TuiAppSource, "proc sourceWithCaret*"))
+    counted "editLineAtRow(" in
+      codeOnly(bodyOf(EditPaneSource, "proc paintEditPane*"))
+    counted "model.folds" in
+      codeOnly(bodyOf(SourcePaneSource, "proc paintSourcePane*"))
+    counted "foldsOf(" in
+      codeOnly(bodyOf(GpuiMainSource, "proc withDebugDocument("))
+    counted "surface.folds" in
+      codeOnly(bodyOf(GpuiLeavesSource, "proc renderEditor*("))
+    counted "FoldMarkerText" in
+      codeOnly(bodyOf(GpuiLeavesSource, "proc renderEditorRow("))
 
   # -------------------------------------------------------------------------
   # THE PROVENANCE SCAN — §30a's rule: *"when a differential's second side can

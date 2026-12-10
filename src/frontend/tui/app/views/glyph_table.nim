@@ -103,6 +103,10 @@ type
       ## A plugin's source marker that names no glyph of its own (the
       ## extension's `markers` contribution), drawn in the gutter.
       ## An action's later lines.
+    grFolded = "folded region"
+      ## A folded block's head, drawn one cell after the head's text: the
+      ## desktop's `inline-folded` ellipsis (`editor_surface.FoldMarkerText`),
+      ## so a fold the keys made is seen where the lines went.
 
   GlyphColumn* = enum
     gcolExtended = "extended"
@@ -185,7 +189,10 @@ const
     grShellOk:             ["●",      "●",    "*",   "*"],
     grShellError:          ["✕",      "x",    "x",   "✕"],
     grShellRange:          ["│",      "│",    "|",   "|"],
-    grPluginMarker:        ["▶",      "►",    ">",   "▸"]]
+    grPluginMarker:        ["▶",      "►",    ">",   "▸"],
+    grFolded:              ["⋯",      "…",    "~",   "⋯"]]
+      # The ASCII stand-in is the truncation marker's: both say "more is
+      # here than is drawn". `⋯` is East Asian Width N, one cell everywhere.
 
   DefaultGlyphs* = GlyphProfile()
     ## Extended, narrow, classic: the screen before profiles.

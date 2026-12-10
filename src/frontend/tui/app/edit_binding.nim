@@ -138,9 +138,10 @@ type
       ## the DOCUMENT rather than of a viewport: the collaboration stream and
       ## the GPUI front-end have the same claim on it this pane has, and a
       ## per-front-end copy is a second value for them to disagree about. The
-      ## carried-and-not-yet-produced note PLAT-16 attached to it still holds
-      ## — no gesture in this front-end closes a fold today, and
-      ## `test_mode_transition_oracle.nim` sets one directly.
+      ## fold keys (`Ctrl+Shift+[` and the rest of the core's fold
+      ## operations) change it, and the pane draws it: `editPaneModelFor`
+      ## reads `editor_surface.foldsOf`, the desktop's rule, so a folded
+      ## block's lines take no row and its head carries the fold marker.
     hview*: HorizontalView
       ## PLAT-70 (Horizontal-Overflow.md §4): how far right this pane's view
       ## of the buffer is scrolled — per renderer, for `viewportTop`'s
@@ -882,6 +883,22 @@ proc windowOf(text: string; first, count: int): (seq[string], int) =
     lines.add text[start .. ^1]
   (lines, line)
 
+proc drawnWindowRows*(buf: EditBuffer; folds: EditorFolds): int =
+  ## How many lines from the buffer's top the Edit pane's model and its
+  ## spans cover: the buffer's viewport and `HighlightWindowSlack` DRAWN
+  ## lines. A fold in the window hides lines that take no row, so the window
+  ## reaches down by as many lines as the folds hide; without a fold it is
+  ## the viewport and the slack, as it always was.
+  let rows = buf.doc.viewportRows + HighlightWindowSlack
+  if folds.hidden.len == 0:
+    return rows
+  let top = max(1, buf.viewportTop)
+  max(rows, lastShownLine(folds.hidden, top, rows) - top + 1)
+
+proc drawnWindowRows*(buf: EditBuffer): int =
+  ## `drawnWindowRows` over the buffer's own folds (`foldsOf`).
+  buf.drawnWindowRows(foldsOf(buf.doc))
+
 proc editPaneModelFor*(s: EditSession; buf: EditBuffer): EditPaneModel =
   ## The pane's model for the CURRENT frame.
   ##
@@ -892,8 +909,12 @@ proc editPaneModelFor*(s: EditSession; buf: EditBuffer): EditPaneModel =
   if buf.isNil:
     return initEditPaneModel(sourceStatement = sourceStatementFor(pmEdit))
   # THE WINDOW, NOT THE FILE — see `EditPaneModel.lines` for the 65 ms this
-  # used to cost a 24,000-line buffer on every frame.
-  let rows = buf.doc.viewportRows + HighlightWindowSlack
+  # used to cost a 24,000-line buffer on every frame. THE FOLDS ARE THE
+  # DOCUMENT'S (`EditorState.folded`, which the fold keys change), read by
+  # the desktop's rule (`foldsOf`): a folded block's lines get no row, so
+  # the window reaches past them to fill the pane.
+  let folds = foldsOf(buf.doc)
+  let rows = buf.drawnWindowRows(folds)
   let (window, total) = windowOf(buf.text, max(1, buf.viewportTop), rows)
   result = initEditPaneModel(
     path = buf.path,
@@ -908,6 +929,7 @@ proc editPaneModelFor*(s: EditSession; buf: EditBuffer): EditPaneModel =
     language = "")
   result.linesFrom = max(1, buf.viewportTop)
   result.totalLines = total
+  result.folds = folds
   # PLAT-29: the spans come from the producer's last answer, never from a
   # parse here. A screen and a margin of them, so a pane taller than the
   # buffer's own viewport still has spans for every row it draws.

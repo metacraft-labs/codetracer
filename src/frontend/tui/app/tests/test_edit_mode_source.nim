@@ -64,10 +64,17 @@ import ../runtime
 import ./editor_ownership
 import ../theme/capabilities
 import ../views/shell
+# The desktop's own fold calls (`ui/shared_editor.allHidden` makes them over
+# its line index), so the fold case below compares the terminal's painted
+# rows with what the desktop computes rather than with a list written here.
+from ../../../view_vocabulary/editor_dom_frame import buildLineIndex,
+  hiddenRanges, isHidden, lineCount
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.
-const ExpectedAssertions = 138
+const ExpectedAssertions = 152
+  ## 138 -> 152: the fold case (the Edit pane's and the Debug source pane's
+  ## rows after `Ctrl+Shift+[`, against the desktop's).
 
 var countedAssertions = 0
 
@@ -269,6 +276,103 @@ suite "PLAT-16 §2: which source a mode shows":
     # shows in the pane's body — the working tree's lines in Debug mode.
     ck inEdit.contains("proc alpha() =")
     ck not inDebug.contains("proc alpha() =")
+
+const
+  FoldFile = "src/fold.py"
+  FoldText = "def outer():\n    a = 1\n    if a:\n        b = 2\n" &
+             "    return a\nprint(outer())\n"
+    ## An indented block under line 1; lines 2-5 are what folding it hides.
+
+proc paintedLines(g: StyledGrid; area: CellArea; gutterWidth: int): seq[int] =
+  ## The line numbers a painted editor pane shows in its gutter, top to
+  ## bottom — read off the GRID, so a row the painter did not draw is not
+  ## counted however the model looks.
+  for r in area.row + 1 ..< area.row + area.height:
+    let t = g.rowText(r)
+    var digits = ""
+    for ch in t[0 ..< min(t.len, gutterWidth)]:
+      if ch in {'0' .. '9'}: digits.add ch
+      elif digits.len > 0: break
+    if digits.len > 0:
+      result.add parseInt(digits)
+
+proc desktopLines(text: string; folded: seq[int]): seq[int] =
+  ## The lines the desktop's editor draws for `text` with `folded` heads
+  ## (0-based): `hiddenRanges` over its line index, as `allHidden` does.
+  let ix = buildLineIndex(text, DocumentVersion(0))
+  let hidden = hiddenRanges(ix, text, folded)
+  for l0 in 0 ..< ix.lineCount:
+    if not hidden.isHidden(l0):
+      result.add l0 + 1
+
+suite "Folds: a fold the keys make is drawn, as the desktop draws it":
+
+  test "Ctrl+Shift+[ hides the block in the Edit pane and the Debug pane":
+    # THE REPRODUCER, through the terminal's own key path: a file with an
+    # indented block, the caret on its head, the fold key.
+    let session = newEditSession()
+    discard session.openFile(FoldFile, FoldText)
+    let buf = session.activeBuffer()
+    let area = CellArea(col: 0, row: 0, width: 60, height: 10)
+    var g0 = newStyledGrid(Cols, Rows)
+    let screen0 = paintEditPane(g0, area, editPaneModelFor(session, buf))
+    ck paintedLines(g0, area, screen0.gutterWidth) ==
+       @[1, 2, 3, 4, 5, 6, 7]
+    discard applyEditKey(buf, "Ctrl+Shift+[", 0)
+    ck buf.folded == @[0]
+    let desktop = desktopLines(buf.text, buf.folded)
+    checkpoint("the desktop draws " & $desktop)
+    ck desktop == @[1, 6, 7]
+    # THE EDIT PANE, painted: the block's lines have no row.
+    let model = editPaneModelFor(session, buf)
+    var g = newStyledGrid(Cols, Rows)
+    let screen = paintEditPane(g, area, model)
+    var text = ""
+    for row in 0 ..< area.height:
+      text.add g.rowText(row) & "\n"
+    checkpoint(text)
+    ck paintedLines(g, area, screen.gutterWidth) == desktop
+    ck screen.renderedLines == desktop.len
+    # The head's row ends with the fold marker, one blank cell after the
+    # text, where the desktop draws its ellipsis.
+    ck g.rowText(area.row + 1).contains("def outer(): " &
+                                        canonical(grFolded))
+    ck not g.rowText(area.row + 2).contains(canonical(grFolded))
+    # A press on the row under the head is read back on the line drawn
+    # there: the first line after the block.
+    let hit = editPaneHitAt(model, area, area.row + 2,
+                            area.col + screen.gutterWidth + 1)
+    ck hit.line == 6
+    # Wrapped, the row plan skips the block too.
+    var wrapped = model
+    wrapped.wrapMode = wwmOn
+    var planned: seq[int] = @[]
+    for pr in editRowPlan(wrapped, area):
+      if pr.line > 0 and pr.k == 0:
+        planned.add pr.line
+    ck planned == desktop
+    # THE DEBUG SOURCE PANE, over the same document's folds: the same rows.
+    var src = initSourcePaneModel(
+      path = FoldFile,
+      heldLines = @["def outer():", "    a = 1", "    if a:",
+                    "        b = 2", "    return a", "print(outer())", ""],
+      firstHeldLine = 1, totalLineCount = 7, viewportTop = 1)
+    src.folds = foldsOf(buf.doc)
+    var g2 = newStyledGrid(Cols, Rows)
+    let screen2 = paintSourcePane(g2, area, src)
+    ck paintedLines(g2, area, screen2.gutterWidth) == desktop
+    ck g2.rowText(area.row + 1).contains(canonical(grFolded))
+    ck sourceClickTargetAt(src, area, area.row + 2,
+                           area.col + screen2.gutterWidth + 1).line == 6
+    # THE CONTROL: unfolded, every line is drawn again and no marker is.
+    buf.folded = @[]
+    var g3 = newStyledGrid(Cols, Rows)
+    let screen3 = paintEditPane(g3, area, editPaneModelFor(session, buf))
+    ck paintedLines(g3, area, screen3.gutterWidth) == @[1, 2, 3, 4, 5, 6, 7]
+    var all3 = ""
+    for row in 0 ..< area.height:
+      all3.add g3.rowText(row)
+    ck not all3.contains(canonical(grFolded))
 
 suite "PLAT-16 §2.1: the stale trace, asserted on what the user is TOLD":
 

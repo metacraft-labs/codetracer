@@ -226,6 +226,9 @@ const
   EditorWrapStartAttribute* = "data-ct-wrap-start"
     ## The display row's first code column (0-based), for the hit-test.
     ## The editor's ground — Monaco's `editor.background` (PLAT-47 B1).
+  EditorFoldMarkerAttribute* = "data-ct-folded"
+    ## On the ellipsis after a folded head's text (`EditorSurface.folds`):
+    ## the head's line, for a plan reader. The desktop's `inline-folded`.
   EditorLineNumberColour* = DesignTokenHex[dtEditorThemeLineNumber][dmDark]
   EditorTextColour* = DesignTokenHex[dtEditorThemeRuleDefault][dmDark]
     ## The editor's default foreground (PLAT-51: the omnibox's text in every
@@ -467,6 +470,15 @@ proc stickyChevronPath*(): string =
 proc foldChevronPath*(): string =
   ## The fold chevron as a file the shim's `img` can load.
   contentFile(IconArea, "fold-expanded.svg", FoldChevronSvg)
+
+const FoldCollapsedChevronSvg = """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 16 16"><path fill="#c5c5c5" fill-rule="evenodd" clip-rule="evenodd" d="M10.072 8.024L5.715 3.667l.618-.62L11 7.716v.618L6.333 13l-.618-.619 4.357-4.357z"/></svg>"""
+  ## Monaco's `codicon-folding-collapsed` (the codicon chevron-right): the
+  ## expanded chevron's path turned a quarter towards the text, in the same
+  ## colour — what the desktop's gutter shows beside a folded head.
+
+proc foldCollapsedChevronPath*(): string =
+  ## The collapsed chevron as a file the shim's `img` can load.
+  contentFile(IconArea, "fold-collapsed.svg", FoldCollapsedChevronSvg)
 
 func heldRuns(rows: openArray[EditorRow]): seq[tuple[first, last: int]] =
   ## The maximal runs of rows the window holds text for: a fold or a guide
@@ -1580,11 +1592,15 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
                      markersView = HorizontalView();
                      diagnostics: openArray[EditorDiagnostic] = [];
                      pluginMarks: openArray[EditorPluginMark] = [];
-                     continuation = false):
+                     continuation = false;
+                     collapsed = false; foldMarker = false):
                      GpuiElement =
   ## One row of the source editor. `stickyHeader`: drawn as Monaco's sticky
   ## widget draws a scope's first line — no number, a dim chevron after the
-  ## number's box, the margin on the sticky ground.
+  ## number's box, the margin on the sticky ground. `collapsed`: the row's
+  ## line is a folded head (`EditorSurface.folds`), so its chevron is the
+  ## collapsed one; `foldMarker`: the fold's ellipsis follows the row's text
+  ## (the head's last display row), as the desktop draws it.
   ##
   ## Every attribute below is the ROW's own field stringified. Nothing here
   ## re-decides what the row says — `editor_surface` decided it from the
@@ -1748,8 +1764,11 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
         r.setStyle(holder, "width", $side & "px")
         r.setStyle(holder, "height", $side & "px")
         let chevron = r.createElement("img")
-        r.setAttribute(chevron, "data-ct-fold", "expanded")
-        r.setAttribute(chevron, "src", foldChevronPath())
+        r.setAttribute(chevron, "data-ct-fold",
+                       if collapsed: "collapsed" else: "expanded")
+        r.setAttribute(chevron, "src",
+                       if collapsed: foldCollapsedChevronPath()
+                       else: foldChevronPath())
         r.setStyle(chevron, "width", $side & "px")
         r.setStyle(chevron, "height", $side & "px")
         r.appendChild(holder, chevron)
@@ -1968,6 +1987,16 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
     r.setStyle(code, "opacity", FlowNotTakenOpacity)
   r.setStyle(code, "flex-shrink", "0")
   r.appendChild(column, code)
+  # A FOLDED HEAD'S ELLIPSIS, after the text: the desktop's `inline-folded`
+  # span (`FoldMarkerText`), in the line numbers' colour as it is there.
+  if foldMarker and row.held:
+    let ell = r.createElement("span")
+    r.setAttribute(ell, EditorFoldMarkerAttribute, $row.line)
+    r.setStyle(ell, "color", EditorLineNumberColour)
+    r.setStyle(ell, "white-space", "pre")
+    r.setStyle(ell, "flex-shrink", "0")
+    r.appendChild(ell, r.createTextNode(FoldMarkerText))
+    r.appendChild(column, ell)
 
   # THE INLINE VALUES, AS THE DESKTOP'S FLOW DRAWS THEM (`ui/flow.nim`,
   # `components/flow.styl`; measured 2026-10-17): 18 px after the code, one
@@ -2406,7 +2435,13 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
                                               EditorVScrollbarPx else: 0))
   r.setAttribute(parent, EditorScrollMetricAttribute, scrollMetricText(scroll))
   let runs = editorRunsOf(surface)
-  let folds = foldableRows(surface.rows)
+  var folds = foldableRows(surface.rows)
+  # A FOLDED HEAD (`surface.folds`, the desktop's rule) opens the block its
+  # hidden lines were, so it keeps its chevron whatever the drawn row after
+  # it says about indentation; the chevron is drawn collapsed.
+  for i, row in surface.rows:
+    if surface.folds.isFoldHead(row.line):
+      folds[i] = true
   let depths = bracketDepths(surface.rows, runs)
   let guideCounts = indentGuides(surface.rows)
   if editorPaneHeightPx > 0 and viewportPx > 15:
@@ -2507,10 +2542,12 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
     # Every input of the row's draw: `renderEditorRow` reads nothing else
     # that can change while the window is open (its colours and sizes are
     # constants of the build).
+    let folded = surface.folds.isFoldHead(row.line)
     let digest = hash((row, rowRuns, widest, skip, caretColumn,
                        extras, selected, found, folds[i], depths[i],
                        guides, markersView, ownDiagnostics, crossRef,
-                       inset, ownPluginMarks, w.rowInLine, w.rowsInLine))
+                       inset, ownPluginMarks, w.rowInLine, w.rowsInLine,
+                       folded, last))
     let key = if w.rowsInLine == 1: "row:" & $row.line
               else: "row:" & $row.line & ":" & $w.rowInLine
     let rowEl = pool.keyed(key, digest):
@@ -2521,7 +2558,9 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
                                   markersView = markersView,
                                   diagnostics = ownDiagnostics,
                                   pluginMarks = ownPluginMarks,
-                                  continuation = not first)
+                                  continuation = not first,
+                                  collapsed = folded,
+                                  foldMarker = folded and last)
       if w.rowsInLine > 1:
         r.setAttribute(rowEl, EditorWrapRowAttribute,
                        $w.rowInLine & "/" & $w.rowsInLine)

@@ -414,6 +414,66 @@ func pointerFor*(line, executionLine, inspectionLine: int): EditorPointer =
   elif inspectionLine > 0 and line == inspectionLine: eptInspection
   else: eptNone
 
+type
+  EditorFolds* = object
+    ## **The folds a source editor draws, as data every medium reads.**
+    ##
+    ## The editing core keeps the folded HEADS (`EditorState.folded`, 0-based
+    ## lines), and the fold operations change nothing else; which lines a
+    ## fold hides is `editor/folding`'s indentation rule. This is that answer
+    ## in the 1-based lines every `EditorRow` speaks, derived once
+    ## (`editor_surface.foldsOf`), so the terminal, GPUI and the desktop's
+    ## shared editor hide the same lines and mark the same heads. Until it
+    ## existed the terminal and GPUI read no fold at all, and a fold key
+    ## changed the model while every line stayed on the screen.
+    hidden*: seq[tuple[first, last: int]]
+      ## The 1-based, inclusive line ranges no row is drawn for, merged and
+      ## ascending.
+    heads*: seq[int]
+      ## The 1-based lines drawn with the FOLD MARKER, ascending: every
+      ## folded head that opens a block and is itself drawn. The desktop
+      ## draws ` ⋯ ` after such a line's text and a collapsed chevron in its
+      ## gutter.
+
+func isHiddenLine*(hidden: openArray[tuple[first, last: int]];
+                   line: int): bool =
+  ## Whether a fold hides 1-based `line`. `hidden` is merged and ascending,
+  ## as `EditorFolds.hidden` is.
+  for r in hidden:
+    if line < r.first: return false
+    if line <= r.last: return true
+  false
+
+func isHiddenLine*(f: EditorFolds; line: int): bool =
+  f.hidden.isHiddenLine(line)
+
+func isFoldHead*(f: EditorFolds; line: int): bool =
+  ## Whether 1-based `line` is drawn with the fold marker.
+  line in f.heads
+
+func shownLineFrom*(hidden: openArray[tuple[first, last: int]];
+                    line: int): int =
+  ## `line`, or the first line after it that no fold hides — the line a
+  ## window whose top is `line` starts at.
+  result = line
+  for r in hidden:
+    if result < r.first: break
+    if result <= r.last: result = r.last + 1
+
+func lastShownLine*(hidden: openArray[tuple[first, last: int]];
+                    top, count: int): int =
+  ## The last line a window `count` rows high, its top at `top`, draws: the
+  ## `count`-th line from `top` that no fold hides (`top - 1` when `count`
+  ## is not positive). The caller clamps it to the document. A window that
+  ## asks for this many lines has `count` of them left after the hidden
+  ## ones are taken out, which is how a fold makes room for the lines after
+  ## it rather than shortening the screen.
+  result = top - 1
+  var line = shownLineFrom(hidden, top)
+  for _ in 1 .. count:
+    result = line
+    line = shownLineFrom(hidden, line + 1)
+
 func supportOf*(table: EditorConcernSupport;
                 c: EditorConcern): EditorSupport =
   ## One lookup function, so the table and every assertion over it ask the same

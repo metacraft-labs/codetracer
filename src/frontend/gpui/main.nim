@@ -3171,6 +3171,10 @@ proc withDebugDocument(surface: EditorSurface): EditorSurface =
   else:
     result.caretLine = d.caretLine
     result.caretColumn = d.caretColumn + 1
+    # The read-only document's folds over the recording's rows: the fold
+    # keys act on `d`, and the rows a fold hides are not drawn (the desktop's
+    # rule, `foldsOf`), as in the writable branch above.
+    result = withFolds(result, foldsOf(d))
   result.selection = d.selectionCells
   result.extraCarets = d.secondaryCarets
   for row in result.rows.mitems:
@@ -3185,8 +3189,10 @@ proc withDebugDocument(surface: EditorSurface): EditorSurface =
   # PLAT-70 Part C: the find session's highlights on the drawn rows.
   result.findMarks = @[]
   if result.rows.len > 0:
+    # From the first drawn row to the last: a fold leaves lines between them
+    # that have no row, so the window is counted in lines, not rows.
     let first = result.rows[0].line
-    for m in gFind.marksInWindow(d, first, result.rows.len):
+    for m in gFind.marksInWindow(d, first, result.rows[^1].line - first + 1):
       result.findMarks.add (m.line, m.fromColumn, m.toColumn, m.current)
 
 proc syncEditorViewport(r: GpuiRenderer) =

@@ -62,7 +62,12 @@ import ./personas/personas
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.
-const ExpectedAssertions = 629
+const ExpectedAssertions = 632
+  ## 629 -> 632, measured as the difference (620 -> 623): the new `grFolded`
+  ## role (a folded block's head), which the per-role sweep of §6.3 visits
+  ## once (its ASCII glyph, and its extended and basic widths). The suite
+  ## counted 620 before this change: 629 was already 9 above the count once
+  ## the three status roles left the glyph table.
   ## 626 -> 629, measured: the new `grPluginMarker` role, which the
   ## per-role sweeps visit once each.
   ## 613 -> 626, measured: the report's `screenReader` axis (§9.4), which

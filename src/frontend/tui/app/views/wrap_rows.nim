@@ -28,13 +28,22 @@
 ## glyph two: `styled_row.cellWidthOf`), the units every band and caret of
 ## both panes is given in. Rows are broken by BYTES, so a row is always a
 ## slice of its line.
+##
+## A FOLDED LINE HAS NO ROW. The lines a fold hides (`EditorFolds.hidden`,
+## from `editor_surface.foldsOf`: the desktop's own calls) are skipped by
+## both plans — `planPaneRows` under wrap, `drawnLineAt` without — so the
+## painter and the read-backs, which walk one plan, agree that the row below
+## a folded head holds the first line after the block.
 
 from codetracer_embed import WordWrapMode, wrapColumnsFor, wrapRowsOf,
   rowOfByte, DisplayRow, ColumnPolicy, DefaultColumnPolicy, expandTabs
 import ./styled_row
+from ../../../../common/view_vocabulary/editor_rows import EditorFolds,
+  isHiddenLine, isFoldHead, shownLineFrom, lastShownLine
 
 export WordWrapMode, wrapColumnsFor, wrapRowsOf, rowOfByte, DisplayRow,
   ColumnPolicy, DefaultColumnPolicy, expandTabs
+export EditorFolds, isHiddenLine, isFoldHead, shownLineFrom, lastShownLine
 
 type
   PaneRow* = object
@@ -89,41 +98,65 @@ func holds*(r: PaneRow; viewCol: int): bool =
   ## on this row: a row's end is the next row's start.
   viewCol >= r.viewStart and (r.isLast or viewCol < r.viewEnd)
 
+func drawnLineAt*(top, index: int;
+                  hidden: openArray[tuple[first, last: int]]): int =
+  ## The line an UNWRAPPED pane draws on its body row `index` (0-based) when
+  ## its window starts at `top`: one line per row, the lines a fold hides
+  ## skipped. With no fold this is `top + index`, the arithmetic the panes
+  ## always did; a line number past the file's end is returned as such, and
+  ## the caller draws it blank.
+  result = top
+  if result >= 1:
+    result = shownLineFrom(hidden, result)
+  for _ in 0 ..< index:
+    inc result
+    if result >= 1:
+      result = shownLineFrom(hidden, result)
+
 proc planPaneRows*(top, lineCount, bodyRows, columns: int;
                    policy: ColumnPolicy; textOf: RowText;
-                   caretLine = 0; caretView = -1): seq[PaneRow] =
+                   caretLine = 0; caretView = -1;
+                   hidden: openArray[tuple[first, last: int]] = []):
+                   seq[PaneRow] =
   ## The `bodyRows` rows a pane draws from logical line `top`, moved down by
   ## whole lines when the caret's row (`caretLine`, 0-based `caretView`)
   ## would fall below them. Rows past the file's last line are `line: 0`.
+  ## The lines in `hidden` (1-based ranges, a fold's) have no rows.
   if bodyRows <= 0:
     return
-  var first = max(1, top)
+  var first = shownLineFrom(hidden, max(1, top))
   var skip = 0
   # Only a caret the unwrapped pane would show (its line among the `bodyRows`
-  # lines from the top) moves the plan: after the wheel scrolled the caret
-  # away, the user's window is theirs, as it is without wrap.
-  if caretLine >= first and caretLine < first + bodyRows and
+  # lines drawn from the top) moves the plan: after the wheel scrolled the
+  # caret away, the user's window is theirs, as it is without wrap.
+  if caretLine >= first and
+     caretLine <= drawnLineAt(first, bodyRows - 1, hidden) and
+     not hidden.isHiddenLine(caretLine) and
      caretLine <= lineCount and caretView >= 0:
-    # Rows from `first` to the caret's row inclusive.
+    # The drawn lines from `first` to the caret's, with the rows each takes
+    # (the caret's line up to the caret's row inclusive).
+    var shown: seq[int] = @[]
     var heights: seq[int] = @[]
     var total = 0
-    for line in first .. caretLine:
+    var line = first
+    while line <= caretLine:
       let (held, text) = textOf(line)
       let rows = rowsOfLine(line, held, text, columns, policy)
+      var h = rows.len
       if line == caretLine:
         var k = 0
         for r in rows:
           if r.holds(caretView): k = r.k
-        heights.add k + 1
-        total += k + 1
-      else:
-        heights.add rows.len
-        total += rows.len
+        h = k + 1
+      shown.add line
+      heights.add h
+      total += h
+      line = shownLineFrom(hidden, line + 1)
     var dropped = 0
     while total > bodyRows and first < caretLine:
       total -= heights[dropped]
       inc dropped
-      inc first
+      first = shown[dropped]
     # The caret's line alone is taller than the pane: start inside it.
     skip = max(0, total - bodyRows)
   var line = first
@@ -137,7 +170,19 @@ proc planPaneRows*(top, lineCount, bodyRows, columns: int;
       if result.len >= bodyRows: break
       if line == first and r.k < skip: continue
       result.add r
-    inc line
+    line = shownLineFrom(hidden, line + 1)
+
+func foldMarkerCell*(folds: EditorFolds; line, endView, rowLeft,
+                     codeW: int): int =
+  ## The 0-based code cell an editor pane draws the fold marker of `line` in
+  ## — one blank cell after its text, which ends at view column `endView`,
+  ## on a row drawn from view column `rowLeft` — or -1 when `line` is not a
+  ## drawn folded head or the cell is outside the pane's `codeW` code cells.
+  ## Both editor panes place it by this one rule.
+  if not folds.isFoldHead(line):
+    return -1
+  let cell = endView - rowLeft + 1
+  if cell < 0 or cell >= codeW: -1 else: cell
 
 func rowIndexOf*(plan: openArray[PaneRow]; line, viewCol: int): int =
   ## The plan's index of the row drawing `viewCol` of `line`, -1 if none.

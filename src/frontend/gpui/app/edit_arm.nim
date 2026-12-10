@@ -172,7 +172,13 @@ proc surfaceOf*(arm: GpuiEditArm; viewportHeight: int;
   # session's highlights, from the shared session.
   result.selection = arm.doc.selectionCells
   result.extraCarets = arm.doc.secondaryCarets
-  for m in find.marksInWindow(arm.doc, arm.viewportTop, viewportHeight):
+  # Down to the last DRAWN row: a fold in the window pulls the lines below it
+  # into view (`EditorSurface.folds`), and their matches with them.
+  let span =
+    if result.rows.len > 0:
+      max(viewportHeight, result.rows[^1].line - arm.viewportTop + 1)
+    else: viewportHeight
+  for m in find.marksInWindow(arm.doc, arm.viewportTop, span):
     result.findMarks.add (m.line, m.fromColumn, m.toColumn, m.current)
 
 proc surfaceOf*(arm: GpuiEditArm; viewportHeight: int): EditorSurface =

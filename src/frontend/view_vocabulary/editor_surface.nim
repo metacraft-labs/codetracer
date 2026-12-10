@@ -65,7 +65,7 @@
 ## Nothing here constructs a ViewModel, a store or a backend. It reads the ones
 ## a real session built.
 
-import std/[strutils, tables]
+import std/[algorithm, strutils, tables]
 from std/os import extractFilename
 
 import ../viewmodel/codetracer_embed
@@ -88,6 +88,14 @@ export row_projection.TrailingLinePolicy
 
 import ../../common/view_vocabulary
 import ../../common/value_presentation
+
+# THE DESKTOP'S OWN FOLD CALLS. `ui/shared_editor` hides the lines
+# `hiddenRanges` answers over its line index and marks a folded head
+# `isFoldable` accepts; `foldsOf` below makes the same calls over the same
+# document, so the native editors hide what the desktop hides by
+# construction rather than by a second spelling of the rule.
+from ./editor_dom_frame import buildLineIndex, hiddenRanges, isFoldable,
+  foldEnd, isHidden
 
 export editor_rows
 
@@ -153,6 +161,13 @@ type
       ## session's matches on the drawn rows (`find_vm.marksInWindow`), the
       ## current one flagged — drawn in the editor itself, over the selection.
     rows*: seq[EditorRow]
+      ## The drawn rows, top to bottom. A line a fold hides has NO row (see
+      ## `folds`), so consecutive rows can skip lines.
+    folds*: EditorFolds
+      ## The document's folds (`foldsOf`): the lines no row is drawn for, and
+      ## the heads a medium draws the fold marker on — `FoldMarkerText`
+      ## after the text, as the desktop does. Empty for a surface with no
+      ## editing document behind it.
     pluginMarks*: seq[EditorPluginMark]
       ## Extensibility-Model §11.4.4: what the running plugins pushed for this
       ## file — their editor decorations (a glyph and a text after a line's
@@ -219,6 +234,63 @@ type
 const
   NoSessionReport* = "the source pane has no ViewModel; the session has not " &
                      "launched"
+
+  FoldMarkerText* = " ⋯ "
+    ## What a medium draws after the text of a folded head: the desktop's
+    ## `inline-folded` span (`ui/shared_editor`, Monaco's folded-line
+    ## ellipsis), spelled once for the media that draw text. The terminal
+    ## draws its glyph table's `grFolded`, which is this glyph on a terminal
+    ## that can show it and a stand-in on one that cannot.
+
+proc foldsOf*(d: EditingDocument): EditorFolds =
+  ## **The folds `d` draws, by the desktop's own calls.**
+  ##
+  ## The hidden lines are `editor_dom_frame.hiddenRanges` of the folded heads
+  ## over the document's line index, and a head is marked when
+  ## `editor_dom_frame.isFoldable` accepts it and no other fold hides it —
+  ## the two calls `ui/shared_editor` makes for its rows (`allHidden`, and
+  ## `foldable and folded` in its render loop), at the same column policy.
+  ## Natively the index is the core's own rope, so this costs the folded
+  ## blocks' lines, not the document's.
+  ##
+  ## **A FOLD THAT HOLDS THE CARET IS DRAWN OPEN.** The desktop opens such a
+  ## fold whenever it reveals the caret (`SharedEditor.revealOffset`: Monaco
+  ## reveals hidden lines), so its rows never hide the line being edited.
+  ## This leaves `EditorState.folded` as it is and draws those lines, which
+  ## gives the rows the desktop draws without a renderer changing the model;
+  ## a caret moved into a folded block stays visible on every medium.
+  if d.state.folded.len == 0:
+    return
+  let text = d.state.docText
+  let ix = buildLineIndex(text, DocumentVersion(0))
+  let caret0 = d.caretLine - 1
+  var drawnFolds: seq[int] = @[]
+  for h in d.state.folded:
+    if h < caret0 and caret0 <= foldEnd(ix, text, h):
+      continue
+    if h notin drawnFolds:
+      drawnFolds.add h
+  let hidden0 = hiddenRanges(ix, text, drawnFolds)
+  for r in hidden0:
+    result.hidden.add (r.first + 1, r.last + 1)
+  drawnFolds.sort()
+  for h in drawnFolds:
+    if isFoldable(ix, text, h) and not hidden0.isHidden(h):
+      result.heads.add h + 1
+
+func withFolds*(s: EditorSurface; folds: EditorFolds): EditorSurface =
+  ## `s` with `folds` on it: no row for a line a fold hides, and the folds
+  ## carried for the medium to mark the heads. For a surface whose rows came
+  ## from somewhere other than the editing document — Debug mode's window
+  ## over the recording — with the folds of the document the keys act on.
+  result = s
+  result.folds = folds
+  if folds.hidden.len == 0:
+    return
+  result.rows = @[]
+  for r in s.rows:
+    if not folds.isHiddenLine(r.line):
+      result.rows.add r
 
 func revisionLabelOf*(rev: SourceRevision): string =
   ## `@<generation>[#<digest>]`, or "" when there is nothing to disambiguate.
@@ -871,11 +943,25 @@ proc editorSurfaceForDocument*(d: EditingDocument; medium: string;
   let inspection = result.inspectionLine
   let path = d.path
   let pts = @points
+  # **FOLDS ARE THE DOCUMENT'S, AND A HIDDEN LINE GIVES UP ITS ROW.** The
+  # fold keys change `EditorState.folded`; until the surface read it, the
+  # terminal and GPUI drew every line of a folded block while the desktop
+  # drew only the head. The window is the viewport's count of DRAWN lines
+  # from `viewportTop`, so a fold above the bottom edge pulls the lines below
+  # it up into view, as it does on the desktop.
+  let folds = foldsOf(d)
+  let windowHeight =
+    if viewportHeight > 0 and folds.hidden.len > 0:
+      lastShownLine(folds.hidden, viewportTop, viewportHeight) -
+        viewportTop + 1
+    else:
+      viewportHeight
   result.rows = projectedRows(d.text, 1, trailing, viewportTop,
-                              viewportHeight, @[], d.viewPolicy,
+                              windowHeight, @[], d.viewPolicy,
     proc (line: int; text: string; held: bool): RowFacts =
       RowFacts(pointer: pointerFor(line, executionLine, inspection),
                mark: markFor(pts, path, line), flow: efsUnknown))
+  result = withFolds(result, folds)
   result.totalLineCount = ls.len
   result.viewportTop = viewportTop
 

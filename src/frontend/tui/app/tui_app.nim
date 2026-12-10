@@ -680,13 +680,26 @@ proc statusLine*(app: TuiApp): string =
     else: $app.shell.activeSessionId()
   app.title & "  sessions:" & $app.shell.slotCount() & "  active:" & active
 
+proc sourceFolds*(app: TuiApp): EditorFolds =
+  ## The folds the Debug-mode source pane draws: those of the read-only
+  ## document its keys act on (`runtime.debugBuffer` opens it in the edit
+  ## session, by the shown path), by the desktop's rule (`foldsOf`). Empty in
+  ## Edit mode, whose pane carries its own, and before that document opens.
+  if app.modes.product == pmEdit or app.editSession.isNil or
+     app.source.path.len == 0:
+    return
+  let at = app.editSession.indexOfPath(app.source.path)
+  if at >= 0:
+    result = foldsOf(app.editSession.buffers[at].doc)
+
 proc sourceWithCaret*(app: TuiApp): SourcePaneModel =
   ## The source pane's model with the caret on it, when the caret is in the
-  ## file the pane shows.
+  ## file the pane shows, and the folds of its document.
   result = app.source
   if app.caret.line > 0 and app.caret.path == result.path:
     result.caretLine = app.caret.line
     result.caretColumn = app.caret.column
+  result.folds = app.sourceFolds()
 
 proc shownWelcome*(app: TuiApp): NativeWelcome =
   ## PLAT-51: the Welcome Screen being shown — the shown tab is a welcome
