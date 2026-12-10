@@ -60,7 +60,7 @@ ct <command> [options] [<program>] [<args>]
 | Command       | Description                           |
 | ------------- | ------------------------------------- |
 | `ct upload`   | Share an artifact of any kind CodeTracer understands — a recording or a review dataset. `--encrypt` seals the payload on this machine under a password the service never receives; `--visibility` says who may read the stored copy |
-| `ct download` | Open a shared artifact from its link. The link carries no kind, so the command asks the store; a password is needed only if the payload turns out to be encrypted |
+| `ct download` | Open a shared artifact from its link. The link carries no kind, so the command asks the store; a password is needed only if the payload turns out to be encrypted. Options go before the link (or pass it as `--url=<link>`); a server other than the configured one needs `--base-url=<server> --confirm-base-url --token=<token>`, since the stored sign-in is sent to the configured server only |
 | `ct login`    | Authenticate with the sharing service |
 
 ### ct record

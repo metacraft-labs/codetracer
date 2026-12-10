@@ -84,9 +84,16 @@ cliConfiguration(CtCli, "ct", exported = true):
     boolFlag uploadPasswordStdin is bool, perSource = [cli = "password-stdin"], help = "read the encryption password from standard input " & "(for scripts and CI). Mutually exclusive with --password-file", env = ["PASSWORD_STDIN"]
     flag uploadVisibility is Option[string], perSource = [cli = "visibility"], help = "who may read the stored artifact: 'tenant' (members of the " & "owning organisation, the default) or 'tenant-or-invite' (those, " & "plus anyone holding an invite link)", env = ["VISIBILITY"]
   subcmd "download":
-    pos traceDownloadUrl is string, help = "an url for an uploaded trace", env = ["TRACEDOWNLOADURL"]
+    # ONE link or key: the positional, or `--url=<value>` (how the desktop app
+    # passes the download box's text, as one value). Options go before the
+    # link: `CodetracerConf.load` stops option parsing after it and refuses an
+    # option written after it, and `--` ends option parsing
+    # (`ctDownloadCommandLine`).
+    pos traceDownloadUrl is string, required = false, help = "an url for an uploaded trace", env = ["TRACEDOWNLOADURL"]
+    flag downloadUrl is Option[string], perSource = [cli = "url"], help = "the share link or key, as one value " & "(instead of the positional argument)", env = ["URL"]
     flag downloadToken is Option[string], perSource = [cli = "token"], help = "bearer token " & "(uses stored token if omitted)", env = ["TOKEN"]
-    flag downloadBaseUrl is Option[string], perSource = [cli = "base-url"], help = "override the " & "remote server URL", env = ["BASE_URL"]
+    flag downloadBaseUrl is Option[string], perSource = [cli = "base-url"], help = "override the " & "remote server URL (a server other than the configured " & "one also needs --confirm-base-url)", env = ["BASE_URL"]
+    boolFlag downloadConfirmBaseUrl is bool, perSource = [cli = "confirm-base-url"], help = "use a --base-url that differs from " & "the configured server; it is sent the --token given, " & "never the stored sign-in", env = ["CONFIRM_BASE_URL"]
     flag downloadPasswordFile is Option[string], perSource = [cli = "password-file"], help = "read the decryption password from this file, " & "when the artifact turns out to be encrypted", env = ["PASSWORD_FILE"]
     boolFlag downloadPasswordStdin is bool, perSource = [cli = "password-stdin"], help = "read the decryption password from standard input " & "(for scripts and CI). Mutually exclusive with --password-file", env = ["PASSWORD_STDIN"]
   subcmd "login":

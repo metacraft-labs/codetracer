@@ -30,6 +30,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -66,6 +67,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = some("tok")
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -92,6 +94,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = some("tok")
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -118,6 +121,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = some("tok")
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -144,6 +148,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = some("tok")
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -170,6 +175,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = some("tok")
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -196,6 +202,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = some("")
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -232,6 +239,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = some("tok")
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -258,6 +266,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = some("-x")
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -284,6 +293,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = some("--x")
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -320,6 +330,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = some("tok")
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -366,6 +377,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = some("tok")
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -392,6 +404,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = some("tok")
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -418,6 +431,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = some("https://b.test")
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -444,6 +458,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = some("https://b.test")
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -470,6 +485,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = some("https://b.test")
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -496,6 +512,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = some("https://b.test")
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -522,6 +539,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = some("https://b.test")
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -548,6 +566,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = some("")
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -584,6 +603,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = some("https://b.test")
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -610,6 +630,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = some("-x")
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -636,6 +657,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = some("--x")
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -672,6 +694,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = some("https://b.test")
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -718,6 +741,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = some("https://b.test")
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -744,6 +768,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = some("https://b.test")
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -790,6 +815,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = some("pw.txt")
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -816,6 +842,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = some("pw.txt")
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -842,6 +869,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = some("pw.txt")
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -868,6 +896,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = some("pw.txt")
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -894,6 +923,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = some("pw.txt")
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -920,6 +950,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = some("-")
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -946,6 +977,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = some("-")
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -972,6 +1004,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = some("")
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -1008,6 +1041,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = some("pw.txt")
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -1034,6 +1068,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = some("-x")
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -1060,6 +1095,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = some("--x")
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -1096,6 +1132,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = some("-")
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -1142,6 +1179,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = some("pw.txt")
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -1168,6 +1206,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = some("pw.txt")
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -1214,6 +1253,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = true
 VALIDATED replayInteractive = false
@@ -1240,6 +1280,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = true
 VALIDATED replayInteractive = false
@@ -1266,6 +1307,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -1292,6 +1334,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = true
 VALIDATED replayInteractive = false
@@ -1318,6 +1361,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -1344,6 +1388,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = true
 VALIDATED replayInteractive = false
@@ -1370,6 +1415,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -1396,6 +1442,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = true
 VALIDATED replayInteractive = false
@@ -1422,6 +1469,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -1468,6 +1516,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -1504,6 +1553,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = true
 VALIDATED replayInteractive = false
@@ -1540,6 +1590,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = true
 VALIDATED replayInteractive = false
@@ -1566,6 +1617,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = true
 VALIDATED replayInteractive = false
@@ -1612,6 +1664,7 @@ PARSED
   traceDownloadUrl = "https://env.test"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -1664,7 +1717,7 @@ env: (none)
 exit: 1
 --- stdout
 --- stderr
-Unrecognized option ''\e[0m
+ct download takes one link or key; 'https://x.test/t/1' is a second one. Put the options before the link, and only the link after '--'.\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
@@ -1708,6 +1761,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false
@@ -1734,6 +1788,7 @@ PARSED
   traceDownloadUrl = "https://x.test/t/1"
   downloadToken = none
   downloadBaseUrl = none
+  downloadConfirmBaseUrl = false
   downloadPasswordFile = none
   downloadPasswordStdin = false
 VALIDATED replayInteractive = false

@@ -12,6 +12,13 @@ All notable changes to this project will be documented in this file.
   `CODETRACER_REMOTE_BASE_URL` or `remote.config` is used as before, and links
   are issued on that server. Releases that use `ide.codetracer.com` as their
   server keep working.
+- **`ct download` reads one link or key, with its options before it.** An
+  option written after the link is refused instead of applied, `--` ends
+  option parsing, and `--url=<link>` names the link as one value. A share link
+  must come from the configured server (`CODETRACER_REMOTE_BASE_URL`,
+  `remote.config` or the default), and a `--base-url` naming another server is
+  used only together with `--confirm-base-url` and a `--token` for it: the
+  sign-in `ct login` stored is sent to the configured server only.
 - **The default configuration no longer names a sharing server under
   `traceSharing`.** Only `traceSharing.enabled` remains; an existing
   configuration that still has `baseUrl`, `downloadApi`, `deleteApi` or

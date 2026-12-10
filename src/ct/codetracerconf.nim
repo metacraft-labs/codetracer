@@ -489,8 +489,13 @@ type
       uploadVisibility*: Option[string]
     of StartUpCommand.download:
       traceDownloadUrl*: string
+        ## The ONE link or key: the positional, or `--url=<value>`.
       downloadToken*: Option[string]
       downloadBaseUrl*: Option[string]
+      downloadConfirmBaseUrl*: bool
+        ## `--confirm-base-url`: a `--base-url` that differs from the
+        ## configured server is used (`download_input.pinBaseUrl`), with
+        ## the `--token` given and never the stored one.
       # AS-3 — the reading half.  A download does not have to be told whether
       # the artifact is encrypted: the payload says so itself, and `ct download`
       # only needs to be told the password when it is.
@@ -758,9 +763,11 @@ proc toCodetracerConf*(c: CtCli): CodetracerConf =
     result.uploadVisibility = c.`upload`.uploadVisibility
   of CtCliCommand.`download`:
     result = CodetracerConf(cmd: StartUpCommand.`download`)
-    result.traceDownloadUrl = c.`download`.traceDownloadUrl
+    result.traceDownloadUrl =
+      c.`download`.downloadUrl.get(c.`download`.traceDownloadUrl)
     result.downloadToken = c.`download`.downloadToken
     result.downloadBaseUrl = c.`download`.downloadBaseUrl
+    result.downloadConfirmBaseUrl = c.`download`.downloadConfirmBaseUrl
     result.downloadPasswordFile = c.`download`.downloadPasswordFile
     result.downloadPasswordStdin = c.`download`.downloadPasswordStdin
   of CtCliCommand.`login`:
@@ -1206,6 +1213,104 @@ func ctConfutilsKind(k: CliErrorKind): ConfigurationErrorKind =
   of CliErrorKind.cekMissingRequired: ConfigurationErrorKind.cekMissingRequired
   of cekConflictingSources: ConfigurationErrorKind.cekOther
 
+func ctParamIdNamed(g: CliGrammar; command: int; name: string): int =
+  ## The id of `command`'s own parameter declared as `name`, or -1.
+  for id in g.commands[command].ownParams:
+    if g.params[id].name == name: return id
+  -1
+
+proc ctDownloadTokens(argv: openArray[string]; options: CliOptions):
+    tuple[selected: bool, tokens: CliTokens] =
+  ## `argv` as clispec reads it, and whether it runs `ct download`; not
+  ## selected when it cannot be read (the loader reports that itself).
+  let g = CtCli.cliGrammar
+  try:
+    result.tokens = cliTokenize(g, argv, options)
+  except CatchableError:
+    return
+  result.selected = ctCommandOf(g, ["download"]) in result.tokens.selected
+
+proc ctDownloadCommandLine(cmdLine: seq[string]; options: CliOptions):
+    tuple[line: seq[string], error: string] =
+  ## `ct download ... -- <link>`: `--` ends option parsing, so the one word
+  ## after it is the link even when it starts with `-`, and nothing after it
+  ## is read as an option.
+  ##
+  ## ct's parsing rules make a lone `--` an unknown option for every command
+  ## (`loneDashesAreFlags`), so for `download` the line is rewritten before it
+  ## is parsed: the word after `--` becomes the single value `--url=<word>`.
+  ## No word after `--` leaves the line without it (and without a link,
+  ## which the loader then reports); a second word, or a link already given
+  ## before `--`, is refused. Any other command line is returned unchanged.
+  ## https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/V1_chap12.html
+  ## (guideline 10) is the convention.
+  result.line = cmdLine
+  let separator = cmdLine.find("--")
+  if separator < 0:
+    return
+  let before = cmdLine[0 ..< separator]
+  let read = ctDownloadTokens(before, options)
+  if not read.selected:
+    return
+  let g = CtCli.cliGrammar
+  let download = ctCommandOf(g, ["download"])
+  let after = cmdLine[separator + 1 .. ^1]
+  var linkGiven = false
+  for name in ["traceDownloadUrl", "downloadUrl"]:
+    let id = ctParamIdNamed(g, download, name)
+    if id >= 0:
+      for c in read.tokens.candidates[id]:
+        if c.source == csCli: linkGiven = true
+  # From here on the line is parsed without the `--` and what follows it, so
+  # a refusal below is reported in its own words rather than as an unknown
+  # option.
+  result.line = before
+  if after.len > 1 or (after.len == 1 and linkGiven):
+    result.error = "ct download takes one link or key; '" &
+      (if after.len > 1: after[1] else: after[0]) &
+      "' is a second one. Put the options before the link, and only the " &
+      "link after '--'."
+    return
+  if after.len == 1:
+    result.line.add "--url=" & after[0]
+
+proc ctDownloadLinkError(conf: CodetracerConf; cmdLine: seq[string];
+                         options: CliOptions): string =
+  ## Stop option parsing after the link: `ct download` reads ONE link or key,
+  ## with its options written before it, and refuses an option written after
+  ## it rather than applying it — the text after a link is often pasted, and
+  ## an option read from it would change how the download runs. Also refuses
+  ## a link given twice (as a word and as `--url`) and no link at all (in the
+  ## words the loader used when the positional was required).
+  const MissingLink =
+    "The required option 'traceDownloadUrl' was not specified"
+  let read = ctDownloadTokens(cmdLine, options)
+  let g = CtCli.cliGrammar
+  let download = ctCommandOf(g, ["download"])
+  let positional = ctParamIdNamed(g, download, "traceDownloadUrl")
+  let urlFlag = ctParamIdNamed(g, download, "downloadUrl")
+  if not read.selected or positional < 0 or urlFlag < 0:
+    return (if conf.traceDownloadUrl.len == 0: MissingLink else: "")
+  var linkIndex = -1
+  for c in read.tokens.candidates[positional]:
+    if c.source == csCli and (linkIndex < 0 or c.argvIndex < linkIndex):
+      linkIndex = c.argvIndex
+  for c in read.tokens.candidates[urlFlag]:
+    if c.source == csCli and linkIndex >= 0:
+      return "ct download takes one link or key; give it either as " &
+        "--url=<link> or as the last word, not both."
+  if conf.traceDownloadUrl.len == 0:
+    return MissingLink
+  if linkIndex < 0:
+    return ""
+  for cands in read.tokens.candidates:
+    for c in cands:
+      if c.source == csCli and c.spelling.len > 0 and c.argvIndex > linkIndex:
+        return "ct download reads its options before the link; '" &
+          c.spelling & "' comes after it. Write the options first, or " &
+          "pass the link as --url=<link>."
+  ""
+
 proc ctFirstValueError(argv: openArray[string]; options: CliOptions): string =
   ## The first value in `argv` (argv order) that its parameter rejects, in
   ## confutils' words, or "": confutils rejected a value at the option that
@@ -1395,9 +1500,16 @@ proc load*(T: typedesc[CodetracerConf]; cmdLine = commandLineParams();
   let options = ctCliOptions(version)
   var restError = ""
   let sources = ctEnvSources()
+  # `ct download`: `--` ends option parsing, and no option is read after the
+  # link (`ctDownloadCommandLine`, `ctDownloadLinkError`).
+  let (cmdLine, downloadLineError) = ctDownloadCommandLine(@cmdLine, options)
   try:
     result = toCodetracerConf(CtCli.load(cmdLine, sources, options))
     restError = ctApplyConfutilsRest(result, cmdLine)
+    if restError.len == 0:
+      restError = downloadLineError
+    if restError.len == 0 and result.cmd == StartUpCommand.download:
+      restError = ctDownloadLinkError(result, cmdLine, options)
   except CliCompletionRequest as e:
     # `ct __complete ...` reaching the loader (`codetracer.nim` answers it
     # first, through `ctAnswerCompletionRequest`; this keeps the loader's

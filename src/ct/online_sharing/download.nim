@@ -24,7 +24,7 @@ import ../../common/[ config, trace_index, paths, lang, types ]
 import ../utilities/[ types, zip, language_detection ]
 import ../trace/storage_and_import, ../globals
 import remote_config, api_client, artifact_store, artifact_sharing,
-  collab_native_session, tenant_resolver
+  collab_native_session, tenant_resolver, download_input
 
 # M-REC-8: the previous private ``parseDownloadUrl`` helper moved to
 # ``api_client.parseDownloadShareUrl`` so the M-REC-8 wire-format tests
@@ -68,32 +68,90 @@ type
       ## sliced recording unopenable through its own share link (§10.3).
     error*: string
 
+type PinnedDownload = object
+  ## What `pinnedDownloadInput` settled: the service, whether it is one other
+  ## than the configured one (confirmed with `--confirm-base-url`), and the
+  ## link or key. `error` is set instead when the download is refused.
+  configuredBase, baseUrl: string
+  otherService: bool
+  input: DownloadInput
+  error: string
+
+proc pinnedDownloadInput(remoteConf: RemoteConfig, url: string,
+    baseUrl: Option[string], confirmBaseUrl: bool): PinnedDownload =
+  ## The service a download talks to and the link or key it fetches, settled
+  ## BEFORE the sign-in token is read or any request is made.
+  ##
+  ## The service is the configured one (`CODETRACER_REMOTE_BASE_URL`, else
+  ## `remote.config`, else the default), which is what the stored token
+  ## belongs to; a `--base-url` naming a different one is used only with
+  ## `--confirm-base-url` (`download_input.pinBaseUrl`). A share link must
+  ## have been issued by that service — on its API base or on the origin its
+  ## links are issued on (`shareBaseUrlFor`) — and the text must be ONE link
+  ## or key (`download_input.checkDownloadInput`).
+  result.configuredBase = remoteConf.resolveBaseRemoteUrl()
+  let pinned = pinBaseUrl(result.configuredBase, baseUrl.get(""),
+    confirmBaseUrl)
+  if pinned.error.len > 0:
+    result.error = pinned.error
+    return
+  let checked = checkDownloadInput(url,
+    [pinned.baseUrl, shareBaseUrlFor(pinned.baseUrl)])
+  if not checked.ok:
+    result.error = checked.error
+    return
+  result.baseUrl = pinned.baseUrl
+  result.otherService = pinned.otherService
+  result.input = checked.input
+
+proc downloadToken(remoteConf: RemoteConfig, target: PinnedDownload,
+    token: Option[string]): tuple[token, error: string] =
+  ## The token a download sends. The one `ct login` stored belongs to the
+  ## configured service and is sent to it only: a different service, used
+  ## because the user confirmed it, gets the token named with `--token`, and
+  ## without one the download is refused before any request is made.
+  let given = token.get("")
+  if target.otherService and given.len == 0:
+    return ("", "The sign-in stored by ct login is for " &
+      target.configuredBase.strip() & " and is not sent to " &
+      target.baseUrl.strip() & ". Give a token for that service with " &
+      "--token, or make it the configured service with " &
+      "CODETRACER_REMOTE_BASE_URL.")
+  (remoteConf.getBearerToken(given), "")
+
 proc downloadArtifact*(url: string,
     token: Option[string] = none(string),
     baseUrl: Option[string] = none(string),
     secret: string = "",
-    onProgress: ArtifactProgressProc = nil): DownloadedArtifact =
+    onProgress: ArtifactProgressProc = nil,
+    confirmBaseUrl = false): DownloadedArtifact =
   ## Fetch whatever artifact `url` names, by id, without knowing its kind.
   ##
   ## The kind comes back from the store (`artifact_store.fetchArtifact`), which
   ## takes it from what the service said or from which collection answered, and
   ## refuses rather than assuming when neither settles it.
+  ##
+  ## The service is the configured one unless `confirmBaseUrl` accepts a
+  ## different `baseUrl` (`pinnedDownloadInput`), and such a service is sent
+  ## only an explicit `token` (`downloadToken`); a refusal is returned before
+  ## any request is made.
   let remoteConf = initRemoteConfig()
-  let bearerToken = remoteConf.getBearerToken(token.get(""))
-  let resolvedBaseUrl = remoteConf.resolveBaseRemoteUrl(baseUrl.get(""))
+  let target = pinnedDownloadInput(remoteConf, url, baseUrl, confirmBaseUrl)
+  if target.error.len > 0:
+    return DownloadedArtifact(error: "error: " & target.error)
+  if target.input.kind == dikInviteLink:
+    return DownloadedArtifact(error: "error: '" & target.input.text &
+      "' is a collaboration invite, not a shared artifact.")
+  let sent = downloadToken(remoteConf, target, token)
+  if sent.error.len > 0:
+    return DownloadedArtifact(error: "error: " & sent.error)
+  let bearerToken = sent.token
 
-  var client = initApiClient(resolvedBaseUrl)
+  var client = initApiClient(target.baseUrl)
   defer: client.close()
 
-  var orgSlug, artifactId: string
-  try:
-    let parsed = parseArtifactShareUrl(url)
-    orgSlug = parsed.orgSlug
-    artifactId = parsed.artifactId
-  except ValueError as e:
-    return DownloadedArtifact(error: "error: " & e.msg)
-  if artifactId.len == 0 or orgSlug.len == 0:
-    return DownloadedArtifact(error: "error: invalid share link: " & url)
+  let orgSlug = target.input.orgSlug
+  let artifactId = target.input.artifactId
 
   # Validate the user has access to this organization's tenant.
   discard resolveTenantId(client, orgSlug, bearerToken)
@@ -242,32 +300,34 @@ proc downloadTraceCommand*(traceDownloadUrl: string,
     token: Option[string] = none(string),
     baseUrl: Option[string] = none(string),
     passwordStdin: bool = false,
-    passwordFile: Option[string] = none(string)) =
+    passwordFile: Option[string] = none(string),
+    confirmBaseUrl: bool = false) =
   ## `ct download <LINK>`.
   ##
   ## Kind-neutral until the last step: fetch by id, then do the one thing the
   ## resolved kind calls for.  The `case` is exhaustive, so a kind added to the
   ## registry without an answer to "what does `ct download` do with it" is a
   ## compile error rather than an artifact that lands somewhere arbitrary.
+  ##
+  ## The service and the link are settled first (`pinnedDownloadInput`): a
+  ## link issued by another service, or a `--base-url` naming one, is refused
+  ## unless `--confirm-base-url` was given, before anything is sent.
   try:
-    var inviteBaseUrl = ""
-    var inviteToken = ""
-    try:
-      let invite = parseCollabInviteUrl(traceDownloadUrl)
-      inviteBaseUrl = invite.baseUrl
-      inviteToken = invite.inviteToken
-    except ValueError:
-      discard
+    let target = pinnedDownloadInput(initRemoteConfig(), traceDownloadUrl,
+      baseUrl, confirmBaseUrl)
+    if target.error.len > 0:
+      echo "error: " & target.error
+      quit(1)
 
-    if inviteToken.len > 0:
-      # The invite is a web address; the exchange is an API call.  An invite
-      # issued on the product's web address is exchanged through the default
-      # API origin, any other invite through its own origin, and an explicit
-      # `--base-url` wins over both.
-      var client = initApiClient(
-        baseUrl.get(apiBaseUrlForWebOrigin(inviteBaseUrl)))
+    if target.input.kind == dikInviteLink:
+      # The invite is a web address; the exchange is an API call, made to the
+      # service the invite was checked against: the configured one, or the
+      # `--base-url` confirmed with `--confirm-base-url`.  An invite issued on
+      # the product's web address is exchanged through the default API origin,
+      # because that is the configured service it belongs to.
+      var client = initApiClient(target.baseUrl)
       defer: client.close()
-      let bootstrap = client.exchangeCollabInvite(inviteToken)
+      let bootstrap = client.exchangeCollabInvite(target.input.inviteToken)
       let runtime = startNativeCollabRuntime(NativeCollabBootstrap(
         replayId: bootstrap.replayId,
         traceId: bootstrap.traceId,
@@ -305,7 +365,8 @@ proc downloadTraceCommand*(traceDownloadUrl: string,
       secret = supplied.secret
 
     let downloaded = downloadArtifact(
-      traceDownloadUrl, token, baseUrl, secret)
+      traceDownloadUrl, token, baseUrl, secret,
+      confirmBaseUrl = confirmBaseUrl)
     if downloaded.error.len > 0:
       echo downloaded.error
       quit(1)

@@ -410,7 +410,8 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
         conf.downloadToken,
         conf.downloadBaseUrl,
         conf.downloadPasswordStdin,
-        conf.downloadPasswordFile)
+        conf.downloadPasswordFile,
+        conf.downloadConfirmBaseUrl)
     of StartupCommand.login:
       loginCommand(conf.loginDefaultOrg, conf.loginBaseUrl)
     of StartupCommand.`set-default-org`:

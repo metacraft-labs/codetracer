@@ -565,6 +565,10 @@ suite "AS-4 — one sharing flow, driven through the shipped ct binary":
     writeSlicedRecordingFolder(slicedRecordingDir)
     writeFile(passwordFile, SamplePassword)
     startService(scratch / "bucket")
+    # The stand-in is the configured service: `ct download` talks to the
+    # configured one and refuses a `--base-url` naming another unless it is
+    # confirmed (`--confirm-base-url`).
+    putEnv("CODETRACER_REMOTE_BASE_URL", serviceBaseUrl())
     # `ct list` on an empty scratch home creates the trace index with the
     # current schema; the fixture row goes in afterwards.
     discard runCt(["list"])
@@ -574,6 +578,7 @@ suite "AS-4 — one sharing flow, driven through the shipped ct binary":
       recordingId = SlicedRecordingId)
 
   teardown:
+    delEnv("CODETRACER_REMOTE_BASE_URL")
     stopService()
     removeDir(scratch)
 
@@ -673,8 +678,8 @@ suite "AS-4 — one sharing flow, driven through the shipped ct binary":
     check uploaded.code == 0
     let shareUrl = lastJsonLine(uploaded.output){"shareUrl"}.getStr()
     check shareUrl.len > 0
-    let downloaded = runCt(["download", shareUrl,
-      "--token=" & ServiceToken, "--base-url=" & serviceBaseUrl()])
+    let downloaded = runCt(["download",
+      "--token=" & ServiceToken, "--base-url=" & serviceBaseUrl(), shareUrl])
     checkpoint(downloaded.output)
     check downloaded.code == 0
 
@@ -824,16 +829,16 @@ suite "AS-4 — one sharing flow, driven through the shipped ct binary":
     let shareUrl = lastJsonLine(uploaded.output){"shareUrl"}.getStr()
     check shareUrl.len > 0
 
-    let withoutPassword = runCt(["download", shareUrl,
-      "--token=" & ServiceToken, "--base-url=" & serviceBaseUrl()])
+    let withoutPassword = runCt(["download",
+      "--token=" & ServiceToken, "--base-url=" & serviceBaseUrl(), shareUrl])
     checkpoint(withoutPassword.output)
     check withoutPassword.code != 0
     check "is encrypted" in withoutPassword.output
     check "cannot recover it" in withoutPassword.output
 
-    let withPassword = runCt(["download", shareUrl,
+    let withPassword = runCt(["download",
       "--password-file=" & passwordFile,
-      "--token=" & ServiceToken, "--base-url=" & serviceBaseUrl()])
+      "--token=" & ServiceToken, "--base-url=" & serviceBaseUrl(), shareUrl])
     checkpoint(withPassword.output)
     check withPassword.code == 0
     let landed = withPassword.output.strip().splitLines()[^1]
@@ -863,8 +868,8 @@ suite "AS-4 — one sharing flow, driven through the shipped ct binary":
     let shareUrl = lastJsonLine(uploaded.output){"shareUrl"}.getStr()
     check shareUrl.len > 0
 
-    let downloaded = runCtSplit(["download", shareUrl,
-      "--token=" & ServiceToken, "--base-url=" & serviceBaseUrl()])
+    let downloaded = runCtSplit(["download",
+      "--token=" & ServiceToken, "--base-url=" & serviceBaseUrl(), shareUrl])
     checkpoint("stdout: " & downloaded.stdout)
     checkpoint("stderr: " & downloaded.stderr)
     check downloaded.code == 0
@@ -915,8 +920,8 @@ suite "AS-4 — one sharing flow, driven through the shipped ct binary":
       "--base-url=" & serviceBaseUrl()])
     check uploaded.code == 0
     let shareUrl = lastJsonLine(uploaded.output){"shareUrl"}.getStr()
-    let downloaded = runCtSplit(["download", shareUrl,
-      "--token=" & ServiceToken, "--base-url=" & serviceBaseUrl()])
+    let downloaded = runCtSplit(["download",
+      "--token=" & ServiceToken, "--base-url=" & serviceBaseUrl(), shareUrl])
     check downloaded.code == 0
     let recordingId = downloaded.stdout.strip()
     check recordingId.len == 36
@@ -955,8 +960,8 @@ suite "AS-4 — one sharing flow, driven through the shipped ct binary":
       check uploaded.code == 0
       let shareUrl = lastJsonLine(uploaded.output){"shareUrl"}.getStr()
       check shareUrl.len > 0
-      let downloaded = runCtSplit(["download", shareUrl,
-        "--token=" & ServiceToken, "--base-url=" & serviceBaseUrl()])
+      let downloaded = runCtSplit(["download",
+        "--token=" & ServiceToken, "--base-url=" & serviceBaseUrl(), shareUrl])
       checkpoint(downloaded.stderr)
       check downloaded.code == 0
       var view = sharingViewLine(downloaded.stderr)
@@ -993,8 +998,8 @@ suite "AS-4 — one sharing flow, driven through the shipped ct binary":
     # the binary would render by asking the same code the same question is not
     # enough here — so drive the binary and look at what it says on stderr and
     # stdout together.
-    let downloaded = runCt(["download", shareUrl,
-      "--token=" & ServiceToken, "--base-url=" & serviceBaseUrl()])
+    let downloaded = runCt(["download",
+      "--token=" & ServiceToken, "--base-url=" & serviceBaseUrl(), shareUrl])
     checkpoint(downloaded.output)
     check downloaded.code == 0
     check "members of the owning organisation" notin downloaded.output
@@ -1147,9 +1152,9 @@ suite "AS-4 — one sharing flow, driven through the shipped ct binary":
       serviceRecords[ids[0]]["objectKey"] =
         serviceRecords[ids[1]]["objectKey"]
 
-    let substituted = runCt(["download", links[0],
+    let substituted = runCt(["download",
       "--password-file=" & passwordFile,
-      "--token=" & ServiceToken, "--base-url=" & serviceBaseUrl()])
+      "--token=" & ServiceToken, "--base-url=" & serviceBaseUrl(), links[0]])
     checkpoint(substituted.output)
     # It opens — that is the residual, and pretending otherwise would be the
     # overstatement this campaign exists to avoid.
