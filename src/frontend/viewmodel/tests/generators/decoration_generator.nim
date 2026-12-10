@@ -1,8 +1,9 @@
 ## decoration_generator.nim — PLAT-28's POPULATION: anchored documents carrying
 ## SENTINELS, and the five edit kinds the laws are quantified over.
 ##
-## NOT-A-TEST-LANE-FILE: the population's constructor, its classifier and
-## `LAW-D1`'s oracle. The assertions are in
+## NOT-A-TEST-LANE-FILE: the population's constructor and its classifier.
+## `LAW-D1`'s oracle, which the sentinels are planted for, is
+## `../oracles/decoration_oracle.nim`, re-exported here. The assertions are in
 ## `../unit/test_editor_decoration_laws.nim`.
 ##
 ## =========================================================================
@@ -17,12 +18,22 @@
 ## both sides agree and the test measure nothing, and no assertion about the
 ## ANSWER can see it.
 ##
-## So the oracle here is `string.find`. It walks the new document looking for a
+## So the oracle is `string.find`. It walks the new document looking for a
 ## literal marker and reports the byte it is at. It knows nothing about change
 ## sets, sections, sides or `mapPos`; it could be written by somebody who had
 ## never read `change_set.nim`. **The suite arms this with a SOURCE SCAN on the
 ## oracle's own body** (§30a's only available instrument) rather than with an
 ## assertion about its answer.
+##
+## **IT LIVES IN `../oracles/decoration_oracle.nim`, NOT HERE.** This module
+## imports `anchor`, `change_set`, `decoration` and `transaction` to build the
+## population, so a helper defined here and called from the oracle could reach
+## `mapAnchor` under a name the source scan does not list, and the scan would
+## stay green. The oracle's module imports only the standard library, and the
+## suite checks its transitive import closure as well as its text. The oracle
+## therefore takes a `SentinelSite` and a `MarkerSide`, never an `Anchor`;
+## `markerSideOf` below is the one translation, and it reads the anchor's
+## declared side and nothing else.
 ##
 ## =========================================================================
 ## TWO SENTINELS PER SITE, BECAUSE A SIDE IS NOT OBSERVABLE WITH ONE
@@ -78,26 +89,18 @@
 ## `classifyChange` READS A BUILT CHANGE SET BACK and says what it found.
 ## Nothing in this file labels its own output (§34's third rule, §30).
 
-import std/options
-
 import ../../editor/anchor
 import ../../editor/change_set
 import ../../editor/decoration
 import ../../editor/transaction
 import ../corpus/unicode_corpus
+import ../oracles/decoration_oracle
 import ./change_generator
 
-export change_generator, decoration, transaction, unicode_corpus
+export change_generator, decoration, decoration_oracle, transaction,
+  unicode_corpus
 
 type
-  SentinelSite* = object
-    ## One anchored point of a generated document.
-    index*: int
-    left*, right*: string
-    blockStart*, anchorPos*, blockEnd*: int
-      ## In the document AS BUILT. After an edit these are stale by design —
-      ## re-finding them is the oracle's job, not a field's.
-
   AnchorDoc* = object
     ## A corpus window with sentinel sites planted in it.
     docId*: string
@@ -153,30 +156,6 @@ const
 
 func leftMarker*(k: int): string = MarkerPrefix & "L" & $k & "]]"
 func rightMarker*(k: int): string = MarkerPrefix & "R" & $k & "]]"
-
-func occurrences*(hay, needle: string): int =
-  ## **THE ORACLE'S COUNTER, AND IT IS DELIBERATELY NAIVE.** A linear scan with
-  ## no index, no cache and no knowledge of the edit. See the header.
-  if needle.len == 0: return 0
-  var i = 0
-  while i + needle.len <= hay.len:
-    if hay[i ..< i + needle.len] == needle:
-      inc result
-      i += needle.len
-    else:
-      inc i
-
-func findMarker*(hay, needle: string): int =
-  ## **THE ORACLE.** `-1` when the marker is not there. Also deliberately
-  ## naive; `strutils.find` would be faster and would still be an oracle, and
-  ## this is spelled out so the source scan that grades the oracle has a body
-  ## to read rather than a call to somebody else's.
-  result = -1
-  if needle.len == 0: return
-  var i = 0
-  while i + needle.len <= hay.len:
-    if hay[i ..< i + needle.len] == needle: return i
-    inc i
 
 proc plantSentinels*(d: GenDoc; sites = SitesPerDoc): AnchorDoc =
   ## A generated window with `sites` sentinel blocks planted at cluster
@@ -266,20 +245,13 @@ func anchorsOf*(ad: AnchorDoc): seq[Anchor] =
 func siteOfAnchor*(a: Anchor): int = a.id div 2
 func sideIndexOfAnchor*(a: Anchor): int = a.id mod 2
 
-func oracleOf*(ad: AnchorDoc; a: Anchor; newDoc: string): Option[int] =
-  ## **`LAW-D1`'s ORACLE.** `none` means *"the text this anchor sat in is
-  ## gone"*; a value is the byte the anchor's own marker now begins (or ends)
-  ## at.
-  ##
-  ## Two `find`s and one addition. No change set, no section, no side
-  ## arithmetic — the SIDE picks which marker to look for and nothing else.
-  let s = ad.sites[siteOfAnchor(a)]
-  if a.side == sideBefore:
-    let i = findMarker(newDoc, s.left)
-    if i < 0: none(int) else: some(i + s.left.len)
-  else:
-    let i = findMarker(newDoc, s.right)
-    if i < 0: none(int) else: some(i)
+func markerSideOf*(a: Anchor): MarkerSide =
+  ## Which of its site's markers an anchor sticks to, for `oracleOf`: a
+  ## `sideBefore` anchor sticks to the text before it, so its answer is where
+  ## the LEFT marker ends; a `sideAfter` anchor's is where the RIGHT one
+  ## begins. The oracle is handed this and the site, never the anchor — see
+  ## the header.
+  if a.side == sideBefore: msLeft else: msRight
 
 # ---------------------------------------------------------------------------
 # The five edit kinds

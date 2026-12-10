@@ -72,6 +72,8 @@ import ../../../../common/assertion_tally
 
 import ../../editor/history
 import ../generators/history_generator
+import ../generators/oracle_closure
+import ../oracles/history_oracle
 
 # ---------------------------------------------------------------------------
 # Counted assertions
@@ -83,7 +85,9 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 3296
+const ExpectedAssertions = 3302
+  ## +6 on 2026-12-10: the oracle's import CLOSURE and the same gate refusing
+  ## the generator, three assertions each, beside the body scan.
   ## +1 on 2026-10-24: PLAT-70 Part C's `find_match.nim` joined the
   ## editor directory, one more module scanned.
   ## **AND AGAIN ON 2026-09-20: PLAT-33 ADDED `collab_text.nim`, THE SEVENTH
@@ -153,25 +157,14 @@ const ForbiddenInOracle = ["rebase", "mapPos", "mapSelection", "invert",
 
 const ForbiddenInOracleCount = 9
 
-proc withoutMarkers(doc: string; markers: seq[string]): string =
-  ## **THE ORACLE.** The document you get by removing these exact substrings.
-  ##
-  ## A local edit inserts a unique marker; undoing it must remove exactly that
-  ## marker and nothing else. So the expected document after k undos is the
-  ## final document with the k newest markers deleted — computed here by
-  ## `find` and slicing, which is a different KIND of computation from the one
-  ## under test. Nothing in this body maps a position, inverts a change set or
-  ## rebases anything, and the case "the oracle is not a second call to the
-  ## model" asserts that by reading this routine's own source.
-  result = doc
-  for m in markers:
-    let i = result.find(m)
-    if i < 0: return "ORACLE-FAILED: " & m & " is not in the document"
-    result = result[0 ..< i] & result[i + m.len ..< result.len]
+# `withoutMarkers`, THE ORACLE, is `../oracles/history_oracle.nim`'s: a module
+# of its own that imports only `std`, so that what it can call is bounded by
+# what that module imports. Two cases below hold it to that — one reads its
+# body, one walks its module's import closure.
 
-const OracleSource = staticRead("test_editor_history_laws.nim")
-  ## This file, read at compile time so the scan below has a subject on every
-  ## backend including the ones with no filesystem at run time.
+const OracleSource = staticRead("../oracles/history_oracle.nim")
+  ## The oracle's module, read at compile time so the scan below has a subject
+  ## on every backend including the ones with no filesystem at run time.
 
 proc bodyOf(src, opening: string): string =
   ## The text of one routine, from its `proc` line to the next line at column
@@ -281,6 +274,21 @@ for shape in StreamShape:
        ", interleaved remotes ", Facts[shape].interleaved,
        ", mapEvent reached ", Facts[shape].mapped, " time(s)"
 
+# ---------------------------------------------------------------------------
+# What the oracle can REACH — its module's import closure, asked at compile
+# time (`../generators/oracle_closure.nim` says why at compile time)
+# ---------------------------------------------------------------------------
+
+const OracleModule = moduleDefining(withoutMarkers)
+  ## The file the compiler found `withoutMarkers` in. Read off the symbol
+  ## rather than written down, so the closure check follows the oracle the
+  ## laws call wherever it is moved.
+const OracleClosure = runClosureGate(OracleModule)
+const GeneratorModule = moduleDefining(genStream)
+  ## The population's module, which imports the history layer by design: the
+  ## twin the closure check must REFUSE.
+const GeneratorClosure = runClosureGate(GeneratorModule)
+
 # ===========================================================================
 suite "PLAT-32 — the suite's own non-vacuity":
 # ===========================================================================
@@ -314,13 +322,43 @@ suite "PLAT-32 — the suite's own non-vacuity":
     # claim that can be checked is about the PRODUCER, so this reads the
     # oracle's own body.
     counted ForbiddenInOracle.len == ForbiddenInOracleCount
-    let body = bodyOf(OracleSource, "proc withoutMarkers(")
+    let body = bodyOf(OracleSource, "proc withoutMarkers*(")
     counted body.len > 80              # NON-VACUITY FIRST (§4)
     counted body.contains("find")
     let code = codeOnly(body)
     for spelling in ForbiddenInOracle:
       checkpoint("the oracle must not reach " & spelling)
       counted not code.contains(spelling)
+
+  test "THE ORACLE CANNOT REACH THE HISTORY LAYER — on its module's import CLOSURE":
+    # The case above reads the oracle's own body, and a helper defined beside
+    # it under a spelling `ForbiddenInOracle` does not hold walks straight past
+    # it. What the oracle can CALL is bounded by what its module can IMPORT, so
+    # this asks the shared extractor, through `ci/test/oracle-import-closure.sh`,
+    # whether the transitive import closure of the module that defines
+    # `withoutMarkers` holds any module of the editor model. The count is this
+    # suite's own walk of that directory, so a gate denying a different set —
+    # or none — does not pass.
+    checkpoint("the oracle is defined in " & OracleModule)
+    checkpoint(OracleClosure.output)
+    counted OracleClosure.exitCode == 0
+    counted OracleClosure.output.contains(
+      "OK  oracle-reaches-no-model-module: none of " &
+      $EditorDirModules.len & " model module(s)")
+    counted OracleClosure.output.contains(
+      "oracle-import-closure: 4 check(s), 0 failing")
+
+  test "the same gate REFUSES the generator, whose closure does reach the history layer":
+    # The twin: one gate, one runner, and a module whose closure is known to
+    # reach `history.nim`. Without it, a gate that passed every module — a
+    # moved script, a walk that read nothing — would satisfy the case above.
+    checkpoint("the generator is " & GeneratorModule)
+    checkpoint(GeneratorClosure.output)
+    counted GeneratorClosure.exitCode == 1
+    counted GeneratorClosure.output.contains(
+      "VIOLATION oracle-reaches-no-model-module")
+    counted GeneratorClosure.output.contains(
+      "src/frontend/viewmodel/editor/history.nim")
 
   test "§30a — the ONE rebase primitive is called once, by name, with no flag":
     # PLAT-25 put `mapOver` behind `rebase` and made it private with exactly

@@ -54,10 +54,12 @@
 ##    red too. One direction alone is satisfied by a population that never
 ##    deleted anything.
 ##
-## 6. **THE ORACLE IS NOT THE MAPPING FUNCTION.** `decoration_generator`'s
+## 6. **THE ORACLE IS NOT THE MAPPING FUNCTION.** `decoration_oracle`'s
 ##    `findMarker` is a byte-by-byte scan of the new document for a literal
-##    marker. It is slow on purpose. See that file's header for why each site
-##    carries TWO markers rather than one.
+##    marker. It is slow on purpose. See `decoration_generator`'s header for
+##    why each site carries TWO markers rather than one. The oracle has a
+##    module of its own, importing only `std`, and the suite checks both its
+##    text and its transitive import closure.
 ##
 ## ARMING: `run-plat28-decoration-mutations.py`.
 
@@ -75,6 +77,7 @@ import ../../editor/wrap
 import ../corpus/unicode_corpus
 import ../generators/change_generator
 import ../generators/decoration_generator
+import ../generators/oracle_closure
 
 # ---------------------------------------------------------------------------
 # Counted assertions
@@ -86,7 +89,9 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 1286
+const ExpectedAssertions = 1292
+  ## +6 on 2026-12-10: the oracle's import CLOSURE and the same gate refusing
+  ## the generator, three assertions each, beside the body scan.
   ## +2 on 2026-10-24: PLAT-70 Part C's `find_match.nim` joined the editor
   ## directory, so the §35 scan covers one more module.
   ## **AND AGAIN ON 2026-09-20: PLAT-33 ADDED `collab_text.nim`, THE SEVENTH
@@ -252,7 +257,9 @@ proc buildPopulation() =
               inc pop.sideAtBoundary
         for a in anchors:
           let m = a.mapAnchor(cs)
-          let o = oracleOf(ad, a, newDoc)
+          # The oracle is handed the anchor's site and the marker its side
+          # sticks to, never the anchor: see `decoration_oracle`'s header.
+          let o = oracleOf(ad.sites[siteOfAnchor(a)], markerSideOf(a), newDoc)
           var agreed = false
           if o.isSome:
             agreed = m.fate == mapSurvived and m.landingOf == o.get
@@ -1067,7 +1074,7 @@ const
   InlaySource = staticRead("../../editor/inlay.nim")
   RowProjectionSource = staticRead("../../editor/row_projection.nim")
   WrapSource = staticRead("../../editor/wrap.nim")
-  GeneratorSource = staticRead("../generators/decoration_generator.nim")
+  OracleSource = staticRead("../oracles/decoration_oracle.nim")
 
 const ScannedModules = ["brackets.nim", "folding.nim", "word_classifier.nim", "anchor.nim", "change_set.nim", "collab_text.nim",
                     "decoration.nim",
@@ -1128,14 +1135,12 @@ const OracleForbidden = ["mapPos", "mapAnchor", "changeSet", "ChangeSet",
   ## nothing and satisfy every "must not contain" written over it (§4), and
   ## that is the arm.
 
-const OracleRegionStart = "func occurrences*(hay, needle: string): int ="
-const OracleRegionEnd = "# The five edit kinds"
-
 proc oracleRegion(): string =
-  let a = GeneratorSource.find(OracleRegionStart)
-  let b = GeneratorSource.find(OracleRegionEnd)
-  if a < 0 or b < 0 or b <= a: return ""
-  codeOnly(GeneratorSource[a ..< b])
+  ## The oracle's module, code only, and ALL of it: the oracle has a module of
+  ## its own (`../oracles/decoration_oracle.nim`), so a helper defined beside
+  ## it is in the scanned text too. What a text scan cannot see is a helper in
+  ## ANOTHER module, and that is the import-closure case's job.
+  codeOnly(OracleSource)
 
 const AllowedCoreImports = ["import std/options", "import std/strutils",
                             "import ./anchor", "import ./change_set",
@@ -1162,6 +1167,18 @@ proc raises(body: proc ()): bool =
     false
   except CatchableError:
     true
+
+# What the oracle can REACH — its module's import closure, asked at compile
+# time (`../generators/oracle_closure.nim` says why at compile time).
+const OracleModule = moduleDefining(oracleOf)
+  ## The file the compiler found `oracleOf` in. Read off the symbol rather than
+  ## written down, so the closure check follows the oracle the law calls
+  ## wherever it is moved.
+const OracleClosure = runClosureGate(OracleModule)
+const GeneratorModule = moduleDefining(genChange)
+  ## The population's module, which imports the mapping by design: the twin
+  ## the closure check must REFUSE.
+const GeneratorClosure = runClosureGate(GeneratorModule)
 
 suite "PLAT-28 — the suite's own non-vacuity":
 
@@ -1204,7 +1221,7 @@ suite "PLAT-28 — the suite's own non-vacuity":
     counted region.len > 400
     counted region.contains("func findMarker*")
     counted region.contains("func oracleOf*")
-    counted region.contains("proc plantSentinels*")
+    counted region.contains("func occurrences*")
     counted OracleForbidden.len == 8
     for forbidden in OracleForbidden:
       checkpoint("the oracle must not spell " & forbidden)
@@ -1212,6 +1229,37 @@ suite "PLAT-28 — the suite's own non-vacuity":
     # AND THE THING IT MUST SPELL, so the scan is two-sided: the oracle's whole
     # content is a literal search of the NEW DOCUMENT.
     counted region.contains("hay[i ..< i + needle.len] == needle")
+
+  test "THE ORACLE CANNOT REACH THE MAPPING — on its module's import CLOSURE":
+    # The case above reads the oracle's own text, and a helper defined beside
+    # it under a name `OracleForbidden` does not hold walks straight past it.
+    # What the oracle can CALL is bounded by what its module can IMPORT, so
+    # this asks the shared extractor, through `ci/test/oracle-import-closure.sh`,
+    # whether the transitive import closure of the module that defines
+    # `oracleOf` holds any module of the editor model — `anchor.nim`'s
+    # `mapAnchor` and `change_set.nim`'s `mapPos` above all. The count is this
+    # suite's own walk of that directory, so a gate denying a different set —
+    # or none — does not pass.
+    checkpoint("the oracle is defined in " & OracleModule)
+    checkpoint(OracleClosure.output)
+    counted OracleClosure.exitCode == 0
+    counted OracleClosure.output.contains(
+      "OK  oracle-reaches-no-model-module: none of " &
+      $EditorDirModules.len & " model module(s)")
+    counted OracleClosure.output.contains(
+      "oracle-import-closure: 4 check(s), 0 failing")
+
+  test "the same gate REFUSES the generator, whose closure does reach the mapping":
+    # The twin: one gate, one runner, and a module whose closure is known to
+    # reach `anchor.nim`. Without it, a gate that passed every module — a
+    # moved script, a walk that read nothing — would satisfy the case above.
+    checkpoint("the generator is " & GeneratorModule)
+    checkpoint(GeneratorClosure.output)
+    counted GeneratorClosure.exitCode == 1
+    counted GeneratorClosure.output.contains(
+      "VIOLATION oracle-reaches-no-model-module")
+    counted GeneratorClosure.output.contains(
+      "src/frontend/viewmodel/editor/anchor.nim")
 
   test "the scan's subject list is the directory, not a list somebody maintains":
     # §35, and the arm is one character in the extension it filters on.

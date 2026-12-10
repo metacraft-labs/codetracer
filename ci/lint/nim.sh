@@ -923,6 +923,28 @@ lint_step "Plugin reactive boundary: a plugin cannot reach a raw reactive primit
 lint_step "Editor import closure: no async, no I/O, no clock in the editor model" \
 	bash ci/test/editor-import-closure.sh
 
+# THE SENTINEL ORACLES CANNOT REACH THE EDITOR MODEL: LAW-D1's, LAW-V5's and
+# LAW-H1's.
+#
+# Each of those laws compares the model with an oracle, and the comparison is
+# worth something only while the oracle cannot call the thing it grades. Each
+# law suite scans its oracle's text for the model's spellings, and a text scan
+# misses a helper under any other name. So every oracle has a module of its own
+# under `src/frontend/viewmodel/tests/oracles/` that imports only `std`, and
+# this gate walks each one's transitive import closure through the same
+# extractor as the step above, failing on any module of the editor model in it.
+# The law suites ask the same question at compile time of their own oracle, and
+# of their generator, which must be refused. This step runs whether or not a
+# suite is compiled, and it covers every module in that directory, so an oracle
+# added there is held to the rule without being listed here.
+#
+# The contract suite runs first, for the reason the blocks above give.
+lint_step "Oracle import closure: contract suite" \
+	bash ci/test/oracle-import-closure-test.sh
+
+lint_step "Oracle import closure: no sentinel oracle reaches the editor model" \
+	bash ci/test/oracle-import-closure.sh src/frontend/viewmodel/tests/oracles/*.nim
+
 # The front-end layering (codetracer-pm spec/Architecture/Front-End-Layering.md):
 # the editing and docking-layout cores import nothing of CodeTracer, ViewModels
 # import no view and no live service, and nothing below the views imports one.

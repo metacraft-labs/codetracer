@@ -82,6 +82,15 @@ times per step, every one in `c`; their killers are the web suite and
 `test_plat29_inline_values.nim`'s wire case, which reads what the terminal
 host writes to the real server through a `tee` tap.
 
+AND SINCE 2026-12-10, THE ORACLE'S OWN MODULE (`G4`). LAW-V5's oracle moved
+out of the generator into `tests/oracles/async_oracle.nim`, which imports only
+the standard library. The generator imports `reconcile`, so a helper beside
+the oracle could call it under a name the body scan does not forbid, and every
+case of every suite stayed green. `G2` follows the oracle's classifier there,
+and `G4` plants exactly that helper; its killer is the import-closure case,
+which asks `ci/test/oracle-import-closure.sh` what the oracle's module can
+reach.
+
 COUNT THE ARMS BY THEIR `subject`, NOT BY THEIR NAME, which is PLAT-28's own
 correction. `U4`'s subject is the EXAMPLES SUITE even though the defect it
 performs is a population defect; `A1`'s subject is the ADMISSION TABLE even
@@ -111,6 +120,9 @@ ROOT = HERE.parents[4]            # .../codetracer
 VERSION = "src/frontend/viewmodel/editor/document_version.nim"
 RECONCILE = "src/frontend/viewmodel/editor/reconcile.nim"
 GENERATOR = "src/frontend/viewmodel/tests/generators/async_generator.nim"
+# LAW-V5's oracle and its classifier, in a module of their own that imports
+# only `std` (see the docstring's 2026-12-10 paragraph).
+ORACLE = "src/frontend/viewmodel/tests/oracles/async_oracle.nim"
 LAWS = "src/frontend/viewmodel/tests/unit/test_editor_async_laws.nim"
 EX = "src/frontend/viewmodel/tests/unit/test_editor_async_examples.nim"
 CLOSURE = "src/frontend/viewmodel/tests/unit/test_editor_async_closure.nim"
@@ -156,7 +168,8 @@ STATE_VM = "src/frontend/viewmodel/viewmodels/state_vm.nim"
 # sent at; the web's request-identity wiring above no longer carries them.
 STOPLOADER = "src/frontend/viewmodel/sdk/stop_loader.nim"
 
-TOUCHED = [VERSION, RECONCILE, GENERATOR, LAWS, EX, CLOSURE, GATE, ADMISSION,
+TOUCHED = [VERSION, RECONCILE, GENERATOR, ORACLE, LAWS, EX, CLOSURE, GATE,
+           ADMISSION,
            EDSTATE, PRODUCER, FILEIO, VALUES, T_PRODUCER, T_FILES, T_VALUES,
            STOPS, STORE, HEADLESS, CLOSURE_LIB, DAP, STATE_UI, T_WEB,
            MAIN_DAP, T_ROUTING, STATE_VM, STOPLOADER]
@@ -215,6 +228,8 @@ N_CLAMP = "NO CLAMP REPAIRS A VERSION — every unreachable path RAISES"
 N_FORGOTTEN = "A FORGOTTEN VERSION IS A COUNTED OUTCOME, NOT AN EXCEPTION"
 N_LAWSET = "the law set's cardinality is asserted and every law names its killer"
 N_ORACLE = "THE ORACLE IS NOT THE RECONCILER — §30a, on the BODY"
+N_CLOSURE = ("THE ORACLE CANNOT REACH THE RECONCILER — on its module's import "
+             "CLOSURE")
 N_RECON = "THE RECONCILER OWNS NO MAPPING OF ITS OWN — §30a, from the other side"
 N_DIR = "the scan's subject list is the directory, not a list somebody maintains"
 N_NOTINT = "THE VERSION IS NOT AN INT — arithmetic on it does not compile"
@@ -276,7 +291,8 @@ NAMED_CASES = [
     W_INORDER, W_MIRROR, W_MOVE, W_WEB, W_WEB_OVERTAKEN, W_WEB_SESSION,
     W_WEB_REPEAT, W_WEB_STATUS, W_NATIVE_WIRE, R_SESSIONS,
     V1_CLASS1, V2_INLINE_DROP, V2_TREE_MAP, V3, V4, V5_SIDES, V5_ORACLE,
-    N_CLAMP, N_FORGOTTEN, N_LAWSET, N_ORACLE, N_RECON, N_DIR, N_NOTINT,
+    N_CLAMP, N_FORGOTTEN, N_LAWSET, N_ORACLE, N_CLOSURE, N_RECON, N_DIR,
+    N_NOTINT,
     P_SEED, P_SHAPES, P_CLASSIFIERS, P_HIST,
     E_STORM, E_ZERO, E_FORGOTTEN, E_CARRIED, E_REFUSED, E_LATENCY,
     C_REAL, C_R1, C_R2, C_R3, C_R4, C_R5, C_R6, C_R7, C_R8, C_R9, C_CONTROL,
@@ -480,7 +496,7 @@ ARMS = [
         "empty ones and satisfy nothing that could notice",
     ),
     Arm(
-        "G2", GENERATOR,
+        "G2", ORACLE,
         "  if not a.present: return esDestroy\n",
         "  if true: return esOutside\n",
         P_CLASSIFIERS,
@@ -502,6 +518,37 @@ ARMS = [
         "reconciler that is behaving perfectly. It is the arm that proves the "
         "histogram is an equality against something independent rather than "
         "against the model's own output",
+    ),
+    Arm(
+        "G4", ORACLE,
+        "proc oracleSite*(text: string; site: AsyncSite): SiteView =\n",
+        "import ../../editor/reconcile\n"
+        "\n"
+        "proc siteFrom(text: string; site: AsyncSite): SiteView =\n"
+        "  let l = text.find(site.leftMarker)\n"
+        "  let r = text.find(site.rightMarker)\n"
+        "  if l < 0 or r < 0 or r < l:\n"
+        "    return SiteView(present: false)\n"
+        "  var rep = initStalenessReport()\n"
+        "  let vd = initVersionedDocument(text)\n"
+        "  let held = reconcile(vd, producerResult(pkTreeSitter, vd.version,\n"
+        "    text.len, l + site.leftMarker.len, r), rep)\n"
+        "  SiteView(present: true, regionFrom: held.value.evidenceFrom,\n"
+        "           regionTo: held.value.evidenceTo,\n"
+        "           blockFrom: l, blockTo: r + site.rightMarker.len,\n"
+        "           text: text[held.value.evidenceFrom ..< held.value.evidenceTo])\n"
+        "\n"
+        "proc oracleSite*(text: string; site: AsyncSite): SiteView =\n"
+        "  if true: return siteFrom(text, site)\n",
+        N_CLOSURE,
+        "**THE ORACLE ASKS THE RECONCILER, THROUGH A HELPER WHOSE NAME NO "
+        "FORBIDDEN LIST HOLDS.** `siteFrom` finds the two markers itself and "
+        "asks `reconcile` where the region is, and `oracleSite` returns what "
+        "it says. Nothing the body scan forbids is spelled, so that scan stays "
+        "green. While the oracle lived in the generator, which already imports "
+        "`reconcile`, the helper needed no import and every case of every "
+        "suite stayed green. In the oracle's own module it needs one, and the "
+        "import-closure case is the one that sees it",
     ),
 
     # =======================================================================

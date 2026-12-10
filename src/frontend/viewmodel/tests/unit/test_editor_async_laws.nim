@@ -79,6 +79,7 @@ import ../../editor/change_set
 import ../../editor/document_version
 import ../../editor/reconcile
 import ../generators/async_generator
+import ../generators/oracle_closure
 
 # ---------------------------------------------------------------------------
 # Counted assertions
@@ -90,7 +91,10 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 1784
+const ExpectedAssertions = 1792
+  ## +8 on 2026-12-10: the oracle's import CLOSURE (three), the same gate
+  ## refusing the generator (three) and the gate's contract suite (two) —
+  ## the cases beside the body scan in the non-vacuity suite.
   ## +2 on 2026-10-24: PLAT-70 Part C's `find_match.nim` joined the editor
   ## directory, so the §35 scan covers one more module.
   ## **+1 ON 2026-09-23: `-` on a version is asserted refused** (the case
@@ -259,7 +263,7 @@ drivePopulation()
 const
   ReconcileSource = staticRead("../../editor/reconcile.nim")
   VersionSource = staticRead("../../editor/document_version.nim")
-  GeneratorSource = staticRead("../generators/async_generator.nim")
+  OracleSource = staticRead("../oracles/async_oracle.nim")
 
 const ScannedModules = ["brackets.nim", "folding.nim", "word_classifier.nim", "anchor.nim", "change_set.nim", "collab_text.nim",
                     "decoration.nim",
@@ -305,14 +309,12 @@ const OracleForbidden = ["mapPos", "ChangeSet", "changeSet", "sections",
   ## nothing and satisfy every "must not contain" written over it (§4), and
   ## that is the arm.
 
-const OracleRegionStart = "proc oracleSite*(text: string; site: AsyncSite)"
-const OracleRegionEnd = "proc expectedOutcome*"
-
 proc oracleRegion(): string =
-  let a = GeneratorSource.find(OracleRegionStart)
-  let b = GeneratorSource.find(OracleRegionEnd)
-  if a < 0 or b <= a: return ""
-  codeOnly(GeneratorSource[a ..< b])
+  ## The oracle's module, code only, and ALL of it: the oracle has a module of
+  ## its own (`../oracles/async_oracle.nim`), so a helper defined beside it is
+  ## in the scanned text too. What a text scan cannot see is a helper in
+  ## ANOTHER module, and that is the import-closure case's job.
+  codeOnly(OracleSource)
 
 const ReconcileForbidden = ["skKeep", "skReplace", "posB", "s.insert.len",
                             "for s in cs.sections", "oldLen", "newLen"]
@@ -741,6 +743,22 @@ suite "PLAT-29 — the refusals, EXECUTED":
     counted raises(proc () =
       vd.forget(DocumentVersion(vd.version.ordinal + 5)))
 
+# ---------------------------------------------------------------------------
+# What the oracle can REACH — its module's import closure, asked at compile
+# time (`../generators/oracle_closure.nim` says why at compile time)
+# ---------------------------------------------------------------------------
+
+const OracleModule = moduleDefining(oracleSite)
+  ## The file the compiler found `oracleSite` in. Read off the symbol rather
+  ## than written down, so the closure check follows the oracle the laws call
+  ## wherever it is moved.
+const OracleClosure = runClosureGate(OracleModule)
+const GeneratorModule = moduleDefining(expectedOutcome)
+  ## The schedule's module, which imports the reconciler by design: the twin
+  ## the closure check must REFUSE.
+const GeneratorClosure = runClosureGate(GeneratorModule)
+const ClosureContract = runClosureGateContract()
+
 # ===========================================================================
 suite "PLAT-29 — the suite's own non-vacuity":
 # ===========================================================================
@@ -777,6 +795,47 @@ suite "PLAT-29 — the suite's own non-vacuity":
     for forbidden in OracleForbidden:
       checkpoint("the oracle must not spell " & forbidden)
       counted not region.contains(forbidden)
+
+  test "THE ORACLE CANNOT REACH THE RECONCILER — on its module's import CLOSURE":
+    # The case above reads the oracle's own text, and a helper defined beside
+    # it under a name `OracleForbidden` does not hold walks straight past it:
+    # a `siteFrom` that called `reconcile`, called from `oracleSite`, left
+    # that case green. What the oracle can CALL is bounded by what its module
+    # can IMPORT, so this asks the shared extractor, through
+    # `ci/test/oracle-import-closure.sh`, whether the transitive import
+    # closure of the module that defines `oracleSite` holds any module of the
+    # editor model. The count is this suite's own walk of that directory, so
+    # a gate denying a different set — or none — does not pass.
+    checkpoint("the oracle is defined in " & OracleModule)
+    checkpoint(OracleClosure.output)
+    counted OracleClosure.exitCode == 0
+    counted OracleClosure.output.contains(
+      "OK  oracle-reaches-no-model-module: none of " &
+      $EditorDirModules.len & " model module(s)")
+    counted OracleClosure.output.contains(
+      "oracle-import-closure: 4 check(s), 0 failing")
+
+  test "the same gate REFUSES the generator, whose closure does reach the reconciler":
+    # The twin: one gate, one runner, and a module whose closure is known to
+    # reach `reconcile.nim`. Without it, a gate that passed every module — a
+    # moved script, a walk that read nothing — would satisfy the case above.
+    checkpoint("the generator is " & GeneratorModule)
+    checkpoint(GeneratorClosure.output)
+    counted GeneratorClosure.exitCode == 1
+    counted GeneratorClosure.output.contains(
+      "VIOLATION oracle-reaches-no-model-module")
+    counted GeneratorClosure.output.contains(
+      "src/frontend/viewmodel/editor/reconcile.nim")
+
+  test "the closure gate fails every route a text scan misses — its contract, run":
+    # The gate's own suite: one synthetic tree per route (a helper hop, a
+    # newline-continued import, a one-line `when`, a symlinked alias, a line
+    # the extractor refuses, …) and a clean control. Run here, at compile
+    # time, so every lane that compiles this suite runs it too.
+    checkpoint(ClosureContract.output)
+    counted ClosureContract.exitCode == 0
+    counted ClosureContract.output.contains(
+      "oracle-import-closure contract: 11 case(s), 0 failing")
 
   test "THE RECONCILER OWNS NO MAPPING OF ITS OWN — §30a, from the other side":
     let body = codeOnly(ReconcileSource)

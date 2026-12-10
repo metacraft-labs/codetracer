@@ -1,10 +1,10 @@
 ## async_generator.nim — PLAT-29's POPULATION: documents carrying SENTINEL-
 ## bracketed evidence regions, the four edit shapes the reconciliation laws are
-## quantified over, and the oracle that says what should have happened.
+## quantified over, and what each shape should make the reconciler do.
 ##
-## NOT-A-TEST-LANE-FILE: the population's constructor, its classifier and the
-## reconciliation oracle. The assertions are in
-## `../unit/test_editor_async_laws.nim`.
+## NOT-A-TEST-LANE-FILE: the population's constructor and its classifier. The
+## oracle they are built around is `../oracles/async_oracle.nim`, re-exported
+## here. The assertions are in `../unit/test_editor_async_laws.nim`.
 ##
 ## =========================================================================
 ## THE ORACLE IS A SENTINEL RE-SCAN AND IT MUST NOT BE THE RECONCILER
@@ -31,8 +31,15 @@
 ##
 ## Nothing in `oracleSite` names a change set, a section, a side or `mapPos`.
 ## It could be written by somebody who had never read `change_set.nim`, and
-## `test_editor_async_laws.nim` asserts that on its BODY with a forbidden-token
-## list whose cardinality is asserted.
+## `test_editor_async_laws.nim` asserts that on its module's code with a
+## forbidden-token list whose cardinality is asserted.
+##
+## **IT LIVES IN `../oracles/async_oracle.nim`, NOT HERE**, because this module
+## imports `change_set` and `reconcile` — the schedule's intent and the edits
+## need them — and a scan of the oracle's text cannot see a helper, defined
+## beside it under an unlisted name, that calls the reconciler. In a module
+## that imports only `std`, reaching the reconciler takes an import, and the
+## suite asserts that module's import closure holds none of the model.
 ##
 ## =========================================================================
 ## THE EDIT RULE THAT MAKES THE ORACLE TOTAL
@@ -78,38 +85,17 @@ import ../../editor/change_set
 import ../../editor/reconcile
 import ./change_generator
 import ../corpus/unicode_corpus
+import ../oracles/async_oracle
 
 export change_generator
 export reconcile
+export async_oracle
 
 type
-  EditShape* = enum
-    ## What happened to a site between a request being issued and its answer
-    ## arriving. Closed; the suite sweeps every member.
-    esNone      ## nothing was applied — the `roApplied` arm
-    esOutside   ## an edit that touched no site
-    esInside    ## an edit strictly inside one site's region
-    esDestroy   ## an edit that removed one site's whole block
-
-  AsyncSite* = object
-    ## One evidence region, bracketed by two sentinels.
-    index*: int
-    leftMarker*, rightMarker*: string
-    regionText*: string
-      ## The bytes between the markers AT THE MOMENT THE SITE WAS BUILT. The
-      ## oracle compares against this and against nothing derived.
-
   AsyncDoc* = object
     id*: string
     text*: string
     sites*: seq[AsyncSite]
-
-  SiteView* = object
-    ## Where a site is in SOME document, found by re-scanning for its markers.
-    present*: bool
-    regionFrom*, regionTo*: int   ## the half-open evidence region
-    blockFrom*, blockTo*: int     ## the whole `[[L..]] … [[R..]]` span
-    text*: string                 ## the bytes between the markers
 
 const
   SitesPerDoc* = 3
@@ -146,48 +132,6 @@ func shapeName*(s: EditShape): string =
   of esOutside: "an edit outside every site"
   of esInside: "an edit inside the region"
   of esDestroy: "the region deleted"
-
-# ---------------------------------------------------------------------------
-# THE ORACLE — `string.find` and `==`, and nothing else
-# ---------------------------------------------------------------------------
-
-proc oracleSite*(text: string; site: AsyncSite): SiteView =
-  ## Where `site` is in `text`, by looking for its two markers.
-  ##
-  ## **THIS IS THE ORACLE.** It knows nothing about change sets, sections,
-  ## sides or positions-that-moved; it re-reads the document that is in front
-  ## of it and reports what it finds. That is what makes it evidence about the
-  ## reconciler rather than a second call to it.
-  ##
-  ## Deliberately naive and deliberately slow: two whole-document scans per
-  ## site per step. A faster version would have to remember where the markers
-  ## used to be, and remembering where something used to be is the reconciler's
-  ## job.
-  let l = text.find(site.leftMarker)
-  let r = text.find(site.rightMarker)
-  if l < 0 or r < 0 or r < l:
-    return SiteView(present: false)
-  let regionFrom = l + site.leftMarker.len
-  SiteView(present: true, regionFrom: regionFrom, regionTo: r,
-           blockFrom: l, blockTo: r + site.rightMarker.len,
-           text: text[regionFrom ..< r])
-
-proc oracleShape*(before, after: string; site: AsyncSite): EditShape =
-  ## What the ORACLE says happened to `site` between two documents.
-  ##
-  ## The classifier, and it is not the constructor: it reads two documents and
-  ## reports, and `witnessShape` in the suite compares its verdict against the
-  ## shape the schedule asked for. A generator that labelled its own output
-  ## would make the label true by construction, which is §34's third rule and
-  ## the defect `G3` performs in PLAT-28's harness.
-  let b = oracleSite(before, site)
-  let a = oracleSite(after, site)
-  if not a.present: return esDestroy
-  if not b.present: return esDestroy   # unreachable under the edit rule; see
-                                       # the suite's totality case
-  if a.text != b.text: return esInside
-  if before == after: return esNone
-  esOutside
 
 proc expectedOutcome*(shape: EditShape; rule: StaleRule): ReconcileOutcome =
   ## What the reconciliation of a result issued before `shape` happened MUST
