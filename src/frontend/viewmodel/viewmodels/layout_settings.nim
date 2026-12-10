@@ -20,7 +20,9 @@
 ##     OQ-T9), `ambiguous-width` (auto | narrow | wide), `colors` (auto |
 ##     truecolor | 256 | 16 | mono), `terminal-probe` (on | off),
 ##     `reduce-motion` (auto | on | off), `screen-reader` (auto | on | off,
-##     PLAT-72) and `terminal-hints` (on | off).
+##     PLAT-72), `terminal-hints` (on | off) and `clipboard-osc52` (auto |
+##     on | off: whether a copy is also written to the terminal's clipboard
+##     with OSC 52, §8 — writes only; a paste never asks the terminal).
 ##     They are the TERMINAL's (`isTerminalSetting`): the window front-end
 ##     draws with real fonts and offers none of them. Any of them may be
 ##     scoped to one terminal by a `[terminal "<glob>"]` section of the
@@ -72,6 +74,12 @@ type
     lsPointerShapes = "pointer-shapes"
     lsScreenReader = "screen-reader"
     lsTerminalHints = "terminal-hints"
+    lsClipboardOsc52 = "clipboard-osc52"
+      ## Terminal-Adaptation §5.3 / §8: whether a copy is also written to the
+      ## terminal's clipboard with OSC 52. `auto` is §8's rule (the
+      ## terminal's identity, or tmux's `set-clipboard`); `on` and `off`
+      ## override it. It governs WRITES only: a paste takes the in-app
+      ## register and never asks the terminal for its clipboard.
     lsMultiClickInterval = "multi-click-interval"
     lsWordSeparators = "word-separators"
     lsResizeStep = "resize-step"
@@ -99,6 +107,8 @@ type
     screenReader*: string
       ## PLAT-72 (Terminal-Adaptation §9.4 SR-D1): `auto`, `on`, `off`.
     terminalHints*: string
+    clipboardOsc52*: string
+      ## §5.3 / §8: `auto`, `on`, `off`.
 
   ScopedSettings* = object
     ## A `[terminal "<glob>"]` section: the settings it scopes to the
@@ -160,7 +170,7 @@ const
     glyphs: "auto", modernUnicode: "off", ambiguousWidth: "auto",
     colors: "auto", terminalProbe: "on", reduceMotion: "auto",
     pointerShapes: "auto", screenReader: "auto",
-    terminalHints: "on")
+    terminalHints: "on", clipboardOsc52: "auto")
     ## §5.3's defaults. `modern-unicode` is `off` (the user's decision).
 
 func defaultLayoutSettings*(overflowMarkers = true): LayoutSettings =
@@ -179,14 +189,14 @@ func isTerminalSetting*(which: LayoutSetting): bool =
   ## PLAT-71: a setting only the terminal front-end has (§5.3).
   which in {lsModernUnicode, lsGlyphs, lsAmbiguousWidth, lsColors,
             lsTerminalProbe, lsReduceMotion, lsPointerShapes, lsScreenReader,
-            lsTerminalHints}
+            lsTerminalHints, lsClipboardOsc52}
 
 func isOnOff*(which: LayoutSetting): bool =
   ## Whether the setting is on / off (else it takes `settingValues`).
   which notin {lsScrollbarThickness, lsScrollbarClick, lsModernUnicode,
                lsGlyphs, lsAmbiguousWidth, lsColors, lsReduceMotion,
-               lsPointerShapes, lsScreenReader, lsMultiClickInterval,
-               lsWordSeparators, lsResizeStep}
+               lsPointerShapes, lsScreenReader, lsClipboardOsc52,
+               lsMultiClickInterval, lsWordSeparators, lsResizeStep}
 
 func settingValues*(which: LayoutSetting): seq[string] =
   ## The words the setting takes, in the order the omnibox lists them.
@@ -202,6 +212,7 @@ func settingValues*(which: LayoutSetting): seq[string] =
   of lsReduceMotion: result = @["auto", "on", "off"]
   of lsPointerShapes: result = @["auto", "on", "off"]
   of lsScreenReader: result = @["auto", "on", "off"]
+  of lsClipboardOsc52: result = @["auto", "on", "off"]
   of lsMultiClickInterval: result = @["300", "400", "500", "600"]
   of lsResizeStep: result = @["5", "10", "20"]
   of lsWordSeparators:
@@ -290,6 +301,7 @@ func valueText*(s: LayoutSettings; which: LayoutSetting): string =
   of lsPointerShapes: s.terminal.pointerShapes
   of lsScreenReader: s.terminal.screenReader
   of lsTerminalHints: s.terminal.terminalHints
+  of lsClipboardOsc52: s.terminal.clipboardOsc52
   of lsMultiClickInterval: $s.multiClickIntervalMs
   of lsWordSeparators: s.wordSeparators
   of lsResizeStep: $s.resizeStepPercent
@@ -323,6 +335,7 @@ proc assignValue*(s: var LayoutSettings; which: LayoutSetting;
   of lsPointerShapes: s.terminal.pointerShapes = v
   of lsScreenReader: s.terminal.screenReader = v
   of lsTerminalHints: s.terminal.terminalHints = v
+  of lsClipboardOsc52: s.terminal.clipboardOsc52 = v
   of lsMultiClickInterval: s.multiClickIntervalMs = parseInt(v)
   of lsWordSeparators: s.wordSeparators = v
   of lsResizeStep: s.resizeStepPercent = parseInt(v)
@@ -543,6 +556,7 @@ func settingCommandLabel*(which: LayoutSetting; value: string): string =
     of lsPointerShapes: "Pointer shapes"
     of lsScreenReader: "Screen reader"
     of lsTerminalHints: "Terminal hints"
+    of lsClipboardOsc52: "Terminal clipboard (OSC 52)"
     of lsMultiClickInterval: "Multi-click interval"
     of lsWordSeparators: "Word separators"
     # The layout gestures' settings (Layout-Gestures §5.5); their omnibox

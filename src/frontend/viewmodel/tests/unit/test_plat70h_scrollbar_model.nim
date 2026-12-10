@@ -46,6 +46,7 @@ func listedWords(which: LayoutSetting): int =
   of lsPointerShapes: 3
   of lsScreenReader: 3
   of lsTerminalHints: 2
+  of lsClipboardOsc52: 3
   # The editor pointer's.
   of lsMultiClickInterval: 4
   of lsWordSeparators: 2

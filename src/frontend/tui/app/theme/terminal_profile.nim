@@ -98,6 +98,10 @@ type
     screenReader*: Option[bool]
       ## `screen-reader` (§9.4 SR-D1): `auto` says nothing, so the hints of
       ## SR-D2 decide below every rank.
+    clipboardOsc52*: Option[bool]
+      ## `clipboard-osc52` (§5.3, §8): whether a copy is also written to the
+      ## terminal's clipboard with OSC 52. `auto` says nothing, so §8's rule
+      ## (the identity, or tmux's `set-clipboard`) decides below every rank.
 
   ScopedChoices* = object
     ## A `[terminal "<glob>"]` section (§5.3, OQ-T6).
@@ -150,11 +154,13 @@ proc merge*(above, below: TerminalChoices): TerminalChoices =
   if above.reduceMotion.isSome: result.reduceMotion = above.reduceMotion
   if above.pointerShapes.isSome: result.pointerShapes = above.pointerShapes
   if above.screenReader.isSome: result.screenReader = above.screenReader
+  if above.clipboardOsc52.isSome: result.clipboardOsc52 = above.clipboardOsc52
 
 proc isEmpty*(c: TerminalChoices): bool =
   c.glyphs.isNone and c.modernUnicode.isNone and c.ambiguousWidth.isNone and
     c.colors.isNone and c.probe.isNone and c.reduceMotion.isNone and
-    c.pointerShapes.isNone and c.screenReader.isNone
+    c.pointerShapes.isNone and c.screenReader.isNone and
+    c.clipboardOsc52.isNone
 
 # ---------------------------------------------------------------------------
 # Glob matching for `[terminal "<glob>"]`

@@ -148,6 +148,7 @@ where listed, a `CODETRACER_TUI_*` variable.
 | `reduce-motion` | `auto`, `on`, `off` | `auto`: reduced over a slow link |
 | `pointer-shapes` | `auto`, `on`, `off` | `auto`: where the terminal answers or is known to take them |
 | `screen-reader` | `auto`, `on`, `off` | `auto`: on when `ACCESSIBLE` is set, or Speakup speaks on the Linux console (`CODETRACER_TUI_SCREEN_READER`) |
+| `clipboard-osc52` | `auto`, `on`, `off` | `auto`: a copy is sent to the terminal as OSC 52 and said to reach your clipboard where the terminal is known to take it (or tmux passes it on, `set-clipboard on`); `off` sends none. A paste (`Ctrl+V`) always takes CodeTracer's own copy: the terminal's clipboard is never read |
 | `terminal-hints` | `on`, `off` | `on` |
 
 **With a screen reader** (Orca, NVDA, Narrator, VoiceOver, Speakup), turn on

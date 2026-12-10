@@ -66,6 +66,14 @@ proc choicesOf*(which: LayoutSetting; word: string;
       var v: bool
       if not parseOnOffWord(word, v): return false
       into.screenReader = some(v)
+  of lsClipboardOsc52:
+    # §8: `auto` leaves the write to the identity rule; `on` / `off` decide.
+    if word.strip.toLowerAscii == "auto":
+      into.clipboardOsc52 = none(bool)
+    else:
+      var v: bool
+      if not parseOnOffWord(word, v): return false
+      into.clipboardOsc52 = some(v)
   else:
     return false
   true
@@ -84,6 +92,7 @@ proc choicesOf*(words: TerminalSettingWords): TerminalChoices =
   discard choicesOf(lsReduceMotion, words.reduceMotion, result)
   discard choicesOf(lsPointerShapes, words.pointerShapes, result)
   discard choicesOf(lsScreenReader, words.screenReader, result)
+  discard choicesOf(lsClipboardOsc52, words.clipboardOsc52, result)
 
 proc prefsOf*(s: LayoutSettings): TerminalPrefs =
   ## Ranks 4 and 5: the `[terminal "<glob>"]` sections and the global

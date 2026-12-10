@@ -49,14 +49,18 @@ import ../../../../common/assertion_tally
 # (`CT_SPECS_DIR`, or the workspace sibling, at the `spec/` layout).
 import ../../../test_support/spec_documents
 
+import codetracer_embed   # `lsClipboardOsc52`, the remembered file's words
+
 import ../cli
 import ../theme/capabilities
+import ../theme/terminal_report
+import ../theme/terminal_settings
 import ../views/borders
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 457
+const ExpectedAssertions = 469
 
 const
   LandedThroughMilestone = 14
@@ -522,22 +526,69 @@ suite "CTUI-11 Tier 1: capability resolution":
       initCapabilityFlags())
     ck not dumb.kittyKeyboard
 
-  test "a paste asks the terminal for its clipboard except where it would prompt":
-    # kitty and Ghostty answer an OSC 52 read with a permission prompt by
-    # default (measured 2026-10-24), which takes the keys typed after the
-    # paste — so they are not asked; every other terminal is.
-    let env = proc(term: string; program = ""): TerminalEnv =
-      initTerminalEnv(term = term, termProgram = program, lang = "en_US.UTF-8")
-    ck resolveCapabilities(env("xterm-256color"),
-                           initCapabilityFlags()).clipboardRead
-    ck resolveCapabilities(env("foot"), initCapabilityFlags()).clipboardRead
-    let kitty = resolveCapabilities(env("xterm-kitty"), initCapabilityFlags())
-    ck not kitty.clipboardRead and kitty.clipboardReadFrom == csEnvironment
-    ck not resolveCapabilities(env("xterm-ghostty", "ghostty"),
-                               initCapabilityFlags()).clipboardRead
-    ck not resolveCapabilities(env("xterm-256color", "ghostty"),
-                               initCapabilityFlags()).clipboardRead
-    ck describe(kitty).contains("clipboard-read=off(environment)")
+  test "clipboard-osc52 decides the OSC 52 write; nothing reads the clipboard":
+    # Terminal-Adaptation §8: a paste takes the in-app register and no
+    # terminal is ever asked for its clipboard, so the profile has no read
+    # axis and `describe` names none. §5.3's `clipboard-osc52` (auto | on |
+    # off) overrides §8's WRITE rule from any rank of §5.2; `auto` says
+    # nothing at its rank, so the rank below — or §8's rule — decides.
+    let env = proc(term: string; tmux = ""): TerminalEnv =
+      initTerminalEnv(term = term, tmux = tmux, lang = "en_US.UTF-8")
+    let flags = initCapabilityFlags()
+    var wantOn, wantOff, unset = TerminalChoices()
+    ck choicesOf(lsClipboardOsc52, "on", wantOn) and
+       wantOn.clipboardOsc52 == some(true)
+    ck choicesOf(lsClipboardOsc52, "off", wantOff) and
+       wantOff.clipboardOsc52 == some(false)
+    ck choicesOf(lsClipboardOsc52, "auto", unset) and unset.isEmpty
+    ck not choicesOf(lsClipboardOsc52, "sideways", unset)
+    let scopedTo = proc(glob: string; c: TerminalChoices): TerminalPrefs =
+      TerminalPrefs(scoped: @[ScopedChoices(glob: glob, choices: c)])
+    # `auto`: §8's identity rule decides, and no write is withheld.
+    let xterm = resolveCapabilities(env("xterm-256color"), flags)
+    ck xterm.clipboard == ClipboardInAppOnly and
+       xterm.clipboardFrom == csDefault and not xterm.osc52Off
+    let foot = resolveCapabilities(env("foot"), flags)
+    ck foot.clipboard == "osc52" and foot.clipboardFrom == csIdentity and
+       not foot.osc52Off
+    ck not describe(foot).contains("clipboard-read")
+    # `on` from `:set` (rank 1): the copy reaches the terminal's clipboard…
+    let xtermOn = resolveCapabilities(env("xterm-256color"), flags,
+                                      session = wantOn)
+    ck xtermOn.clipboard == "osc52" and xtermOn.clipboardFrom == csSetting and
+       xtermOn.clipboardNote == ":set" and not xtermOn.osc52Off
+    # …through tmux inside tmux, whatever its `set-clipboard` answered.
+    ck resolveCapabilities(env("tmux-256color", "/tmp/tmux-0/default,1,0"),
+                           flags, session = wantOn).clipboard ==
+       "osc52 via tmux"
+    # `off` in a `[terminal "foot"]` section (rank 4) withholds the write
+    # from foot, a terminal §8 writes to…
+    let footOff = resolveCapabilities(env("foot"), flags,
+                                      prefs = scopedTo("foot", wantOff))
+    ck footOff.osc52Off and footOff.clipboard == ClipboardInAppOnly
+    ck footOff.clipboardFrom == csSetting and
+       footOff.clipboardNote == "[terminal \"foot\"]"
+    ck "Clipboard    in-app only   (setting: [terminal \"foot\"])" in
+       profileReport(footOff)
+    # …a section for another terminal does not reach it…
+    let elsewhere = resolveCapabilities(env("foot"), flags,
+                                        prefs = scopedTo("kitty*", wantOff))
+    ck elsewhere.clipboard == "osc52" and not elsewhere.osc52Off
+    # …and a `:set` above the section wins (§5.2).
+    let overruled = resolveCapabilities(env("foot"), flags, session = wantOn,
+                                        prefs = scopedTo("foot", wantOff))
+    ck not overruled.osc52Off and overruled.clipboardNote == ":set"
+    # The flag (rank 2) and the remembered global setting (rank 5) speak too.
+    let flagged = parseTuiCommand(@["--clipboard-osc52=off", "trace"])
+    ck flagged.kind == tckOpenTrace and
+       flagged.flags.choices.clipboardOsc52 == some(false)
+    let byFlag = resolveCapabilities(env("foot"), flagged.flags)
+    ck byFlag.osc52Off and byFlag.clipboardFrom == csFlag
+    let remembered = decodeLayoutSettings("clipboard-osc52=off\n")
+    ck remembered.ok
+    let byGlobal = resolveCapabilities(env("foot"), flags,
+                                       prefs = prefsOf(remembered.settings))
+    ck byGlobal.osc52Off and byGlobal.clipboardNote == "setting"
 
   test "the resolved set is ONE value, and it names why each axis resolved":
     # CTUI-11's first contract. `describe` is what a user and a failure message

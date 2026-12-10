@@ -63,8 +63,9 @@ proc profileReport*(caps: TerminalCapabilities): seq[string] =
              (if caps.palette == pkTerminal: ", palette terminal" else: "")
   result.add pad("Mouse") & (if caps.mouse: "SGR, any-motion" else: "off") &
              "   (" & $caps.mouseFrom & ")"
+  # §8: the write's axis only; a paste never reads the terminal's clipboard.
   result.add pad("Clipboard") & caps.clipboard & "   (" &
-             $caps.clipboardFrom & ")"
+             sourceText(caps.clipboardFrom, caps.clipboardNote) & ")"
   result.add pad("Sync output") & yesNo(caps.synchronizedOutput) & "   (" &
              sourceText(caps.syncFrom, caps.syncNote) & ")"
   result.add pad("Graphemes") &
@@ -136,7 +137,7 @@ proc profileJson*(caps: TerminalCapabilities): JsonNode =
     "syncOutput": axis(%caps.synchronizedOutput, caps.syncFrom, caps.syncNote),
     "graphemeMode": axis(%caps.graphemeMode,
                          (if caps.graphemeMode: csProbe else: csDefault)),
-    "clipboard": axis(%caps.clipboard, caps.clipboardFrom),
+    "clipboard": axis(%caps.clipboard, caps.clipboardFrom, caps.clipboardNote),
     "rttMs": axis(%caps.rttMs, caps.rttFrom),
     "linkConservative": axis(%caps.linkConservative, caps.rttFrom),
     "reduceMotion": axis(%caps.reduceMotion, caps.reduceMotionFrom),

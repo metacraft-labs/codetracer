@@ -7218,10 +7218,14 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   variable captured in a closure is `lent` there and refused ("cannot be
   captured as it would violate memory safety"). `ci/test/web-bundle-assets.sh`
   (run by the browser gates) is the web compile check.
-- OSC 52 (`app/clipboard_read`): copy writes `ESC ] 52 ; c ; <b64> BEL`;
-  paste asks `ESC ] 52 ; c ; ? BEL` and waits 300 ms; a terminal that stays
-  silent is not asked again (libvterm never answers — the pty suites answer
-  it themselves when they test the answered path).
+- OSC 52 in the TUI is WRITE-ONLY: a copy writes `ESC ] 52 ; c ; <b64> BEL`
+  (`main.nim`'s frame epilogue) unless `clipboard-osc52` is `off`
+  (`TerminalCapabilities.osc52Off`); a paste takes the in-app register
+  (`TuiApp.pasteBuffer`) at once and never writes `ESC ] 52 ; c ; ?`
+  (Terminal-Adaptation §8). `clipboard-osc52` (auto | on | off) is a
+  terminal setting like the others: `:set`, the remembered file's
+  `[terminal "<glob>"]` sections, and the generic `--clipboard-osc52=` flag.
+  `tests/real_terminal/test_clipboard_osc52_pty.nim` holds both.
 - THE PROGRAM MENU FROM THE KEYBOARD (CUA-Keymap.md §3.8): `Alt` pressed and
   released alone is the canonical key name `Alt` (row → `menu.toggle`,
   Linux/Windows), recognised by `viewmodel/keymap/alt_tap` from the desktop's

@@ -103,8 +103,12 @@ const
     ## An OSC/DCS/APC string longer than this is dropped rather than held: a
     ## reply to this program's queries is a few dozen bytes.
   MaxClipboardReplyBytes* = 4 * 1024 * 1024
-    ## PLAT-68: …except the answer to the OSC 52 clipboard read
-    ## (`app/clipboard_read`), which is text a user copied.
+    ## PLAT-68: …except an OSC 52 clipboard answer (`ESC ] 52 ;`), which
+    ## carries text a user copied. The TUI never asks for one
+    ## (Terminal-Adaptation §8: a paste takes the in-app register), but a
+    ## terminal can still send one — late, or to a read another program in
+    ## the same terminal made — and it is framed whole and dropped, never cut
+    ## at `MaxStringBytes` with its tail typed as keys.
     ## A CSI longer than this is not a sequence, it is a stuck terminal or a
     ## paste of binary. Dropped rather than accumulated, so one bad byte cannot
     ## make the front-end stop responding to the keyboard for the rest of the
@@ -141,11 +145,12 @@ type
       ## flag 1 makes the terminal send Alt+<key> — and the Esc key itself —
       ## as `CSI … u`, so `ESC ]`, `ESC P` and `ESC _` can then only begin a
       ## terminal's REPLY, and are framed as one whether or not a query is
-      ## outstanding. That is what keeps a LATE answer out of the document: a
-      ## terminal that asks the user before it lets a program read the
-      ## clipboard (kitty's and Ghostty's defaults) answers the OSC 52 read
-      ## after the paste's wait has run out, and before this, outside the
-      ## reply window, its bytes were typed as text.
+      ## outstanding. That is what keeps a LATE answer out of the document: an
+      ## answer that arrives after its query's window — measured with an OSC
+      ## 52 clipboard answer, which a terminal that asks the user first
+      ## (kitty's and Ghostty's defaults) sends seconds later; the TUI itself
+      ## no longer reads the clipboard (Terminal-Adaptation §8) — was, before
+      ## this, outside the reply window, typed as text.
     unsolicited*: bool
       ## The string being framed began OUTSIDE the reply window (§4.3): an
       ## `ESC ]` / `ESC P` / `ESC _` whose next byte begins a reply's shape

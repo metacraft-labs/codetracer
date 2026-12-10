@@ -9,9 +9,8 @@
 ##
 ##   * `a` in the session's activity gives the composer's field the focus;
 ##   * typed characters go into the field, Backspace and the word delete edit
-##     it, a paste asks the terminal for its clipboard (OSC 52) and takes
-##     the first line of its answer, or of the internal clipboard when the
-##     terminal does not answer;
+##     it, a paste takes the first line of the in-app register at once (the
+##     terminal's clipboard is never read: Terminal-Adaptation §8);
 ##   * Enter sends the instruction (the source's record) and the field starts
 ##     afresh; the cancel key gives the focus back to the activity, sends
 ##     nothing and keeps the text;
@@ -23,11 +22,11 @@
 ## installs its hooks; the runtime, its router and its keymaps are the real
 ## ones. A live server's session tab is `test_ctf_m3_agent_harbor_activity_tui`.
 
-import std/[base64, strutils, unittest]
+import std/[strutils, unittest]
 import isonim/core/owner
 import nim_agents_isonim_viewmodels
 
-import ../app/[runtime, tui_app, agent_harbor_hooks, clipboard_read]
+import ../app/[runtime, tui_app, agent_harbor_hooks]
 import ../app/views/agent_session_view
 import ../app/theme/capabilities
 import ../../viewmodel/keymap/[editing_keymap, keymap_router]
@@ -126,40 +125,33 @@ suite "the composer's field, through the terminal's keys":
       check composers.composerOf(Session).text.val == "add a "
       disposeRoot()
 
-  test "a paste asks the terminal, and takes its answer's first line":
-    createRoot proc(disposeRoot: proc()) =
-      let source = newScriptedActionSource()
-      let (rt, composers) = newRuntime(bkCua, source, Session)
-      rt.app.pasteBuffer = "the internal clipboard"
-      rt.keys("a")
-      rt.keys(CtrlV)
-      # Held while the terminal is asked for its clipboard (OSC 52).
-      check rt.clipboardRead.pending.active
-      check composers.composerOf(Session).text.val == ""
-      # The terminal's answer, as the main loop takes it (`takeClipboardReply`).
-      let reply = decodeClipboardReply(ClipboardReplyPrefix & "c;" &
-                                       encode("run the tests\nthen stop") & "\a")
-      check reply.ok
-      check rt.completePaste(reply.ok, reply.text, 0)
-      check composers.composerOf(Session).text.val == "run the tests"
-      check source.record.len == 0
-      disposeRoot()
-
-  test "a terminal that does not answer: the internal clipboard's first line":
+  test "a paste takes the in-app register's first line at once":
+    # Terminal-Adaptation §8: the terminal is never asked for its clipboard
+    # (no OSC 52 read), so nothing is held for an answer: the field has the
+    # text as soon as the key is handled, and the next paste takes it again.
     createRoot proc(disposeRoot: proc()) =
       let source = newScriptedActionSource()
       let (rt, composers) = newRuntime(bkCua, source, Session)
       rt.app.pasteBuffer = "run the tests\nthen stop"
       rt.keys("a")
       rt.keys(CtrlV)
-      check rt.clipboardRead.pending.active
-      # The wait ran out (`clipboardReadDue`).
-      check rt.completePaste(false, "", 0)
       check composers.composerOf(Session).text.val == "run the tests"
-      # Not asked again: the next paste is taken at once.
       rt.keys(CtrlV)
-      check not rt.clipboardRead.pending.active
       check composers.composerOf(Session).text.val == "run the testsrun the tests"
+      # A paste writes nothing to the terminal (`clipboard` is the OSC 52
+      # write a copy hands the next frame).
+      check rt.app.clipboard == ""
+      check source.record.len == 0
+      disposeRoot()
+
+  test "an empty register pastes nothing":
+    createRoot proc(disposeRoot: proc()) =
+      let source = newScriptedActionSource()
+      let (rt, composers) = newRuntime(bkCua, source, Session)
+      rt.keys("a")
+      rt.keys(CtrlV)
+      check composers.composerOf(Session).text.val == ""
+      check rt.app.clipboard == ""
       check source.record.len == 0
       disposeRoot()
 

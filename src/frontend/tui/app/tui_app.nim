@@ -234,14 +234,14 @@ type
       ## copy button).
     clipboard*: string
       ## PLAT-50: text a click copied (Copy, the status bar's location),
-      ## handed to the terminal's clipboard by the next frame (OSC 52) and
-      ## cleared.
+      ## handed to the terminal's clipboard by the next frame (OSC 52, unless
+      ## `clipboard-osc52` is off) and cleared.
     pasteBuffer*: string
-      ## PLAT-68: THE INTERNAL CLIPBOARD — the last text this session copied
-      ## or cut (kept, unlike `clipboard`, which is the one-shot OSC 52
-      ## write), and the text a terminal answered to an OSC 52 READ. `Ctrl+V`
-      ## pastes it; a terminal's own paste (bracketed paste) still arrives
-      ## as text.
+      ## PLAT-68: THE INTERNAL CLIPBOARD (the in-app register) — the last
+      ## text this session copied or cut (kept, unlike `clipboard`, which is
+      ## the one-shot OSC 52 write). `Ctrl+V` pastes it at once: the
+      ## terminal's clipboard is never READ (Terminal-Adaptation §8). A
+      ## terminal's own paste (bracketed paste) still arrives as text.
     findOwner*: string
       ## PLAT-68: the scope element the open find widget belongs to — the
       ## editor or list it searches — named when `find.open` ran, so its
