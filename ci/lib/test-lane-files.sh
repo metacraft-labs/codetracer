@@ -39,7 +39,12 @@
 # USAGE
 #   source ci/lib/test-lane-files.sh
 #   test_lane_ids                    # every lane id, one per line
-#   test_lane_files <id>             # the lane's files, sorted, one per line
+#   test_lane_files <id>             # the lane's files, sorted, one per line;
+#                                    # non-zero, listing nothing, when the
+#                                    # list cannot be made (an unknown id, or
+#                                    # a suite that `vm-unit`'s JS-only
+#                                    # classifier cannot classify), so check
+#                                    # its status
 #   test_lane_file_skip_reason <file> <uname-s> # empty when eligible
 #   test_lane_backend <id>           # "c" or "js"
 #   test_lane_extra_flags <id>       # extra nim flags (may be empty)
