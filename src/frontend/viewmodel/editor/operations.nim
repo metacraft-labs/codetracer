@@ -624,16 +624,12 @@ proc fullDerivation(text: SharedText; settings: WrapSettings):
   ## Everything, from the text. The line index is computed ONCE and shared by
   ## both contexts — `initOpCtx` and `initDisplayCtx` each computed it,
   ## identically.
-  derivationSpanBytes = text.text.len
-  when defined(js):
-    let store = toTextStore(text.text)
-    let cache = initWrapCache(text.text, settings)
-  else:
-    # PLAT-94 deliverable 3: the line index is the handle's own rope (built
-    # once, and the rope every later edit of this document moves), and an
-    # unwrapped view's line metrics are measured as its lines are shown.
-    let store = storeOf(text)
-    let cache = initWrapCacheLazy(text, settings)
+  derivationSpanBytes = text.textLen
+  # PLAT-94 deliverable 3: the line index is the handle's own rope (built
+  # once, and the rope every later edit of this document moves), and an
+  # unwrapped view's line metrics are measured as its lines are shown.
+  let store = storeOf(text)
+  let cache = initWrapCacheLazy(text, settings)
   (ref DerivedDocument)(
     text: text, settings: settings,
     ctx: OpCtx(text: text, store: shared(store),
@@ -647,7 +643,7 @@ func isContinuationByte(c: char): bool {.inline.} =
 
 template srcLen(s: string): int = s.len
 template srcByte(s: string; i: int): char = s[i]
-when not defined(js):
+when true:
   template srcLen(r: Rope): int = rope.len(r)
   template srcByte(r: Rope; i: int): char = char(rope.byteAt(r, i))
 
@@ -702,7 +698,7 @@ proc incrementalDerivation(prev: ref DerivedDocument; text: SharedText;
   ## answered from the bytes around a position (`selection_ops`). Nothing
   ## here is proportional to the document but the scan for the edit itself.
   ## `test_op_env_memo.nim` holds the whole of this to `fullDerivation`.
-  when not defined(js):
+  when true:
     # PLAT-94: an edit's handle may hold only a rope. With the commit's hint
     # the derivation needs the bytes at the edit's edges and its touched
     # lines, all read from the ropes; the flat text is never built.
@@ -750,7 +746,7 @@ proc incrementalDerivation(prev: ref DerivedDocument; text: SharedText;
   var (p, q) = (0, 0)
   if hint.isNil:
     (p, q) = editBetween(old, doc)
-    when not defined(js):
+    when true:
       # PLAT-94 deliverable 3: a document that shares little with the memo's
       # (another file of the same settings) is derived whole, which measures
       # its lines lazily; splicing it in measured every line of the span.
@@ -1330,7 +1326,7 @@ proc withSelection(st: EditorState; ranges: seq[SelectionRange];
   result = st
   result.selection = editorSelection(ranges, primary)
 
-when not defined(js):
+when true:
   const EditedTextMaxBytes = 64 * 1024
     ## The largest change (deleted plus inserted bytes) applied to the rope
     ## instead of building the flat document.
@@ -1438,7 +1434,7 @@ proc commitChange*(st: EditorState; cs: ChangeSet;
     if newSelection.isSome:
       result.selection = newSelection.get
     return
-  when not defined(js):
+  when true:
     # PLAT-94: an edit of a document already held as a rope is applied to
     # the rope, O(log n) per changed range, and the new handle has no flat
     # bytes until something reads the whole text. A large change (a paste,
@@ -2141,7 +2137,7 @@ proc applyHistoryStep(st: EditorState; step: HistoryStep): EditorState =
   ## clearing and `undo-selection` after an `undo` reports real history.
   result = st
   var onRope = false
-  when not defined(js):
+  when true:
     # PLAT-94: an undo is an edit like any other; a small one moves the
     # rope and leaves the flat text unbuilt, and the commit hint lets the
     # derivation follow it as it follows a keystroke.

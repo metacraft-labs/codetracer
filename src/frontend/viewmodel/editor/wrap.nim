@@ -732,7 +732,7 @@ proc initWrapCache*(doc: string; settings: WrapSettings): WrapCache =
   linesMeasured += ms.len
   wrapCacheOfMetrics(doc, settings, ms)
 
-when not defined(js):
+when true:
   proc initWrapCacheLazy*(text: SharedText; settings: WrapSettings): WrapCache =
     ## `initWrapCache` for an UNWRAPPED view, measuring no line: each line is
     ## one row, so the row and byte prefix sums need only the lines' lengths,
@@ -1248,7 +1248,7 @@ func displayGoalOf(ctx: DisplayCtx; r: SelectionRange; at: DisplayPos): int =
   if r.goalColumn.isSome: r.goalColumn.get else: at.column
 
 when defined(js):
-  func doc*(c: DisplayCtx): string {.importjs: "#.text.text".}
+  func doc*(c: DisplayCtx): string {.importjs: "ctSharedFlat(#.text)".}
 else:
   func doc*(c: DisplayCtx): lent string = c.text.text
 

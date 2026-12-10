@@ -143,7 +143,7 @@ proc clusterBoundariesOf*(s: string): seq[int] =
   if result[^1] != s.len: result.add s.len
 
 when defined(js):
-  func doc*(c: OpCtx): string {.importjs: "#.text.text".}
+  func doc*(c: OpCtx): string {.importjs: "ctSharedFlat(#.text)".}
     ## The document: the handle's bytes, not a copy (the JS backend copies a
     ## string into a routine's result).
 else:
@@ -208,7 +208,7 @@ proc prevBoundaryIn*(doc: string; pos: int): int =
   ## The largest cluster boundary of `doc` strictly below `pos`, or 0.
   if pos <= 0: 0 else: boundaryAtOrBeforeIn(doc, min(pos, doc.len + 1) - 1)
 
-when not defined(js):
+when true:
   proc lineBytesAround(ctx: OpCtx; pos: int): tuple[first: int; bytes: string] =
     ## The line holding `pos` (`0 <= pos < len`) and its terminator, read from
     ## the line index (a rope) instead of the flat document: PLAT-94, a handle
@@ -244,21 +244,18 @@ proc boundaries*(ctx: OpCtx): seq[int] =
 
 proc prevBoundary*(ctx: OpCtx; pos: int): int =
   ## The largest cluster boundary strictly below `pos`, or 0.
-  when defined(js): prevBoundaryIn(ctx.doc, pos)
-  else:
+  when true:
     flatOrLocal(ctx, prevBoundaryIn(ctx.doc, pos),
                 (if pos <= 0: 0
                  else: localBoundary(ctx, min(pos, ctx.store.len + 1) - 1, false)))
 
 proc nextBoundary*(ctx: OpCtx; pos: int): int =
   ## The smallest cluster boundary strictly above `pos`, or the document end.
-  when defined(js): nextBoundaryIn(ctx.doc, pos)
-  else: flatOrLocal(ctx, nextBoundaryIn(ctx.doc, pos), localBoundary(ctx, pos, true))
+  when true: flatOrLocal(ctx, nextBoundaryIn(ctx.doc, pos), localBoundary(ctx, pos, true))
 
 proc boundaryAtOrBefore*(ctx: OpCtx; pos: int): int =
   ## The largest cluster boundary not above `pos`. `pos` itself when it is one.
-  when defined(js): boundaryAtOrBeforeIn(ctx.doc, pos)
-  else:
+  when true:
     flatOrLocal(ctx, boundaryAtOrBeforeIn(ctx.doc, pos),
                 localBoundary(ctx, pos, false))
 

@@ -101,14 +101,11 @@ type
     ## On JavaScript the flat string is the only form (the desktop's core
     ## moves to wasm, PLAT-95), so the field keeps its name there: the
     ## importjs patterns that read `#.text.text` depend on it.
-    when defined(js):
-      text*: string
-    else:
-      flat: string
-      hasFlat: bool
-      tree: rope.Rope
-      hasTree: bool
-      flatFromBase: proc (): string {.closure.}
+    flat: string
+    hasFlat: bool
+    tree: rope.Rope
+    hasTree: bool
+    flatFromBase: proc (): string {.closure.}
         ## Set on an edit's handle whose base had flat bytes: builds this
         ## handle's flat bytes as the edit applied to the base's (one block
         ## copy, as fast as the edit used to be), instead of from the rope.
@@ -132,17 +129,40 @@ var flatMaterialisations* = 0
   ## How many times a handle built its flat string from its rope: a whole-
   ## document copy. PLAT-94's keystroke budget is zero of them per key.
 
-func sharedText*(text: sink string): SharedText =
-  ## A new handle over `text`, which is taken, not copied.
-  when defined(js):
-    SharedText(text: text)
-  else:
-    SharedText(flat: text, hasFlat: true)
-
 when defined(js):
-  func textLen*(s: SharedText): int = s.text.len
-  proc sliceText*(s: SharedText; a, b: int): string = s.text[a ..< b]
-  proc byteOf*(s: SharedText; i: int): char = s.text[i]
+  # On JavaScript a string is an array the backend copies into anything it
+  # constructs or returns, so the handle is built as a literal over the
+  # caller's array and the flat text is read through `ctSharedFlat`, which
+  # builds it once (from the edit's base or the rope) and returns the array
+  # itself. The literal carries an empty rope; `ropeOf` builds the real one.
+  func sharedText*(text: sink string): SharedText {.importjs:
+    "({flat: #, hasFlat: true, tree: {root: null}, hasTree: false, flatFromBase: null})".}
+
+  proc materialiseShared(s: SharedText) {.exportc: "ctMaterialiseShared".} =
+    var built: string
+    if s.flatFromBase != nil:
+      built = s.flatFromBase()
+      s.flatFromBase = nil
+    else:
+      built = rope.text(s.tree)
+    {.emit: "`s`.flat = `built`; `s`.hasFlat = true;".}
+    inc flatMaterialisations
+
+  {.emit: """
+function ctSharedFlat(s) {
+  if (s === null || s === undefined) return [];
+  if (!s.hasFlat) ctMaterialiseShared(s);
+  return s.flat;
+}
+""".}
+
+  func text*(s: SharedText): string {.importjs: "ctSharedFlat(#)".}
+    ## The whole document as one string: the handle's own array, built from
+    ## the rope the first time a rope-only handle is asked.
+else:
+  func sharedText*(text: sink string): SharedText =
+    ## A new handle over `text`, which is taken, not copied.
+    SharedText(flat: text, hasFlat: true)
 
 when not defined(js):
   func text*(s: SharedText): lent string =
@@ -161,7 +181,8 @@ when not defined(js):
         when defined(probeMat): writeStackTrace()
     s.flat
 
-  func ropeOf*(s: SharedText): lent rope.Rope =
+when true:
+  func ropeOf*(s: SharedText): rope.Rope =
     ## The document as a rope, built from the flat string on first use (once
     ## per document opened; an edit hands its rope on, see `editedText`).
     if not s.hasTree:
@@ -203,7 +224,7 @@ proc toTextStore*(text: string): TextStore =
   ## Construction. Not one of the seven.
   TextStore(doc: rope.initRope(text))
 
-when not defined(js):
+when true:
   proc storeOf*(s: SharedText): TextStore =
     ## Construction over a document handle's rope (PLAT-94): the store shares
     ## the rope's nodes, so it costs nothing once the rope exists, and a

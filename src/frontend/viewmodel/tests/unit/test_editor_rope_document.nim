@@ -8,8 +8,8 @@
 ## Backspace, motions and undo read only the edit's edges, its lines and the
 ## caret's line, so a run of them builds the flat document zero times.
 ##
-## Native only: on JavaScript the flat string is the document's only form
-## (the desktop's core moves to wasm, PLAT-95), and there is nothing to count.
+## On both backends: JavaScript holds the document as a rope too (PLAT-95,
+## the desktop's JavaScript core), so the same counts hold there.
 
 import std/[strutils, unittest]
 
@@ -32,7 +32,7 @@ template ropeOnly(t: SharedText): bool =
   ## no such query, and reads as a handle that always has them.
   when compiles(hasFlatText(t)): not hasFlatText(t) else: false
 
-when not defined(js):
+when true:
   suite "a keystroke builds no flat document":
     test "100 keys at 200,000 lines build the flat text zero times":
       var lines = newSeqOfCap[string](200_000)
@@ -88,9 +88,9 @@ when not defined(js):
       else:
         check false                         # no index over the handle
 
-else:
+when true:
   suite "a keystroke builds no flat document":
-    test "on JavaScript the flat string stays the document's only form":
+    test "a small edit reads back as the right text":
       var d = initEditingDocument("rope.nim", "let a = 1\nlet b = 2", bkCua,
                                   terminalWrapSettings(), 50, DesktopDelivery)
       d.moveCaretTo(1, 4)
@@ -98,7 +98,7 @@ else:
       check d.state.doc == "let a = 1\nlet xb = 2"
       check d.state.doc == d.timeline.text
 
-when not defined(js):
+when true:
   suite "opening a file measures the lines it shows":
     test "a 200,000-line file and a screen of motions measure a few chunks":
       # PLAT-94 deliverable 3: an unwrapped view's line metrics are measured

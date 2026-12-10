@@ -356,11 +356,7 @@ func defaultComments*(): LanguageComments =
 let emptyDocumentText = text_store.sharedText("")
 
 when defined(js):
-  func sharedText(s: string): string {.importjs: "#".}
-    ## `s` itself: a binding of a string copies it on the JS backend, and the
-    ## bytes behind `doc` are never written.
-
-  func doc*(st: EditorState): string {.importjs: "(#.docText ?? {text: []}).text".}
+  func doc*(st: EditorState): string {.importjs: "ctSharedFlat(#.docText)".}
     ## The document. The bytes the state holds, not a copy of them. An
     ## import rather than a Nim body: the JS backend copies a string into a
     ## routine's `result`, and a `let` bound to this call takes the array
@@ -370,7 +366,7 @@ when defined(js):
     ## Install `text` as the document. It is TAKEN, not copied: the caller
     ## hands over bytes nobody writes afterwards (every caller installs a
     ## freshly built document).
-    st.docText = DocumentText(text: sharedText(text))
+    st.docText = text_store.sharedText(text)
 else:
   func textOf(st: EditorState): DocumentText {.inline.} =
     {.cast(noSideEffect).}:

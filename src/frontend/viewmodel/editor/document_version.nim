@@ -157,9 +157,13 @@ proc initVersionedDocument*(text: string;
   ## session is exactly the collision the version exists to make impossible.
   VersionedDocument(docText: sharedText(text), cur: at, oldest: at, log: @[])
 
-func text*(vd: VersionedDocument): lent string =
-  ## The text at `cur`; the timeline's own bytes, not a copy.
-  vd.docText.text
+when defined(js):
+  func text*(vd: VersionedDocument): string {.importjs: "ctSharedFlat(#.docText)".}
+    ## The text at `cur`; the timeline's own array, not a copy.
+else:
+  func text*(vd: VersionedDocument): lent string =
+    ## The text at `cur`; the timeline's own bytes, not a copy.
+    vd.docText.text
 func version*(vd: VersionedDocument): DocumentVersion = vd.cur
 func oldestKnownVersion*(vd: VersionedDocument): DocumentVersion = vd.oldest
 func historyLen*(vd: VersionedDocument): int = vd.log.len

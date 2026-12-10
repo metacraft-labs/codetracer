@@ -58,7 +58,7 @@ type
     textLen*: int
     version*: DocumentVersion
     built*: bool
-    when not defined(js):
+    when true:
       store: TextStore
         ## PLAT-94 deliverable 4: on the native backends a view's index over
         ## the core's document handle IS the handle's rope (`storeOf`), so a
@@ -89,15 +89,12 @@ template viewSlice(s: SharedText; a, b: int): string = s.sliceText(a, b)
 proc buildLineIndex*(text: SharedText; version: DocumentVersion): LineIndex =
   ## A view's index over the core's document handle: natively the handle's
   ## rope, shared (PLAT-94 deliverable 4); on JavaScript the flat index.
-  when defined(js):
-    buildLineIndex(text.text, version)
-  else:
-    LineIndex(textLen: text.textLen, version: version, built: true,
-              store: storeOf(text), hasStore: true)
+  LineIndex(textLen: text.textLen, version: version, built: true,
+            store: storeOf(text), hasStore: true)
 
 proc updatedLineIndex*[T](old: LineIndex; cs: ChangeSet; text: T;
                           version: DocumentVersion): LineIndex =
-  when T is SharedText and not defined(js):
+  when T is SharedText:
     # The handle's rope already holds the edit: the new index is that rope,
     # O(1), whatever the edit did to the lines below it.
     return buildLineIndex(text, version)
@@ -140,20 +137,15 @@ proc updatedLineIndex*[T](old: LineIndex; cs: ChangeSet; text: T;
   result.version = version
   result.built = true
 
-template storeBacked(ix: LineIndex): bool =
-  when defined(js): false else: ix.hasStore
+template storeBacked(ix: LineIndex): bool = ix.hasStore
 
 func lineCount*(ix: LineIndex): int =
-  when not defined(js):
-    if ix.hasStore: return ix.store.lineCount
+  if ix.hasStore: return ix.store.lineCount
   ix.starts.len
 
 func storeLineStart(ix: LineIndex; line0: int): int =
-  when not defined(js):
-    {.cast(noSideEffect).}:
-      result = ix.store.offsetOf(textPos(line0, 0))
-  else:
-    result = 0
+  {.cast(noSideEffect).}:
+    result = ix.store.offsetOf(textPos(line0, 0))
 
 func lineStart*(ix: LineIndex; line0: int): int =
   ## The offset of 0-based `line0`, clamped to the document.
@@ -178,10 +170,9 @@ proc allStarts*(ix: LineIndex): seq[int] =
 
 func lineOfOffset*(ix: LineIndex; offset: int): int =
   ## The 0-based line holding `offset` (binary search, or the store's).
-  when not defined(js):
-    if ix.hasStore:
-      {.cast(noSideEffect).}:
-        return ix.store.posOf(clamp(offset, 0, ix.textLen)).line
+  if ix.hasStore:
+    {.cast(noSideEffect).}:
+      return ix.store.posOf(clamp(offset, 0, ix.textLen)).line
   if ix.starts.len == 0: return 0
   let off = clamp(offset, 0, ix.textLen)
   var lo = 0
