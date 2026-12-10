@@ -57,7 +57,7 @@ suite "the scroll margin":
 
 suite "the view around one key":
 
-  test "before the key, a page becomes the pane's height and the caret's line is noted":
+  test "before a key, a page becomes the pane's height; the caret is noted":
     var d = keyedDocument(5)
     check d.viewportRows == DefaultViewportRows
     let v = d.beginKeyViewport(12)
@@ -68,7 +68,7 @@ suite "the view around one key":
     check d.beginKeyViewport(0).rows == 1
     check d.viewportRows == 1
 
-  test "a page motion scrolls the view by the caret's move: the caret keeps its row":
+  test "a page scrolls the view by the caret's move: the caret keeps its row":
     var d = keyedDocument(4)                    # the window's fourth row
     let v = d.beginKeyViewport(10)
     discard d.applyNamed("move-page-down", OpArgs(), 1)
@@ -76,7 +76,8 @@ suite "the view around one key":
     check d.viewportTopAfterKey(v, 1, ["move-page-down"]) == 11
     # The operation is found among the others a key ran (a count's repeats,
     # the operator's discharge), and the selecting forms page too.
-    check d.viewportTopAfterKey(v, 1, ["cancel-operator", "extend-page-down"]) == 11
+    check d.viewportTopAfterKey(v, 1,
+                                ["cancel-operator", "extend-page-down"]) == 11
     let up = d.beginKeyViewport(10)
     discard d.applyNamed("select-page-up", OpArgs(), 2)
     check d.caretLine == 4
@@ -98,7 +99,7 @@ suite "the view around one key":
     check e.viewportTopAfterKey(w, 1, ["move-line-down"]) == 1
     check e.viewportTopAfterKey(w, 1, ["move-page-down"]) == 2
 
-  test "near the end the view stops at the last full window and the caret goes on":
+  test "near the end the view stops at the last full window; the caret goes on":
     var d = keyedDocument(95)
     let v = d.beginKeyViewport(10)
     discard d.applyNamed("move-page-down", OpArgs(), 1)
