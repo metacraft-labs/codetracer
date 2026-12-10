@@ -187,17 +187,32 @@ proc containerBytes(path: string): seq[byte] =
     result[i] = byte(raw[i])
 
 
-proc recordedPaths(container: string): seq[string] =
+proc recordedPaths(bytes: seq[byte]): Result[seq[string], string] =
   ## The container's source paths: its ``paths.dat`` records, in id order.
   ## ``meta.dat`` carries no path list (internal-files.md §"``meta.dat``
   ## carries no path list").
-  var opened = openNewTrace(container)
-  doAssert opened.isOk, "openNewTrace: " & opened.error
-  var reader = opened.get()
-  for id in 0'u64 ..< reader.pathCount():
-    let p = reader.path(id)
-    doAssert p.isOk, "path " & $id & ": " & p.error
-    result.add p.get()
+  ##
+  ## Read with the declared reader from the container bytes the test has
+  ## already read (``openNewTraceFromBytes``, then ``pathCount`` and
+  ## ``path(id)``).  Every id is read and every string kept as the reader
+  ## returns it.  A table that does not read is returned as the reader's
+  ## error, for the test to fail on by name; it is never asserted here, which
+  ## would end the test before its span and ViewModel checks, and never
+  ## answered as an empty table.
+  let opened = openNewTraceFromBytes(bytes)
+  if opened.isErr:
+    return err("the declared reader does not open the container: " &
+      opened.error)
+  let reader = opened.get()
+  let count = reader.pathCount()
+  var paths: seq[string] = @[]
+  for id in 0'u64 ..< count:
+    let entry = reader.path(id)
+    if entry.isErr:
+      return err("path " & $id & " of " & $count & " does not read: " &
+        entry.error)
+    paths.add(entry.get())
+  ok(paths)
 
 proc metaValue(span: SpanRecord; key: string): string =
   for (k, v) in span.metadata:
@@ -291,18 +306,23 @@ suite "RS-M9 JavaScript request panel":
     # ONE container for the whole session: one Node process served all seven
     # requests. The fixture records the app and leaves the in-process HTTP
     # driver runnable but uninstrumented, so body-parser awaits cannot put
-    # client steps inside a server request range.
-    check recordedPaths(FixtureContainer).len == 1
-    var recordedPaths: seq[string] = @[]
-    for p in recordedPaths(FixtureContainer):
-      recordedPaths.add(p.replace('\\', '/'))
-    var sawApp = false
-    var sawDriver = false
-    for p in recordedPaths:
-      if p.endsWith(DemoAppSuffix): sawApp = true
-      if p.endsWith(DriverSuffix): sawDriver = true
-    check sawApp
-    check not sawDriver
+    # client steps inside a server request range.  A path table that does
+    # not read fails here by name, and the span and ViewModel checks below
+    # still run.
+    let paths = recordedPaths(bytes)
+    if paths.isErr:
+      checkpoint("paths.dat does not read: " & paths.error)
+    check paths.isOk
+    if paths.isOk:
+      check paths.get().len == 1
+      var sawApp = false
+      var sawDriver = false
+      for p in paths.get():
+        let normalized = p.replace('\\', '/')
+        if normalized.endsWith(DemoAppSuffix): sawApp = true
+        if normalized.endsWith(DriverSuffix): sawDriver = true
+      check sawApp
+      check not sawDriver
 
     # --- decode with the production reader ------------------------------
     let readerRes = initSpanStreamReader(bytes)

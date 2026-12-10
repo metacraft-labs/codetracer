@@ -25,6 +25,13 @@
 ## language and naming the field, so one run tells you which recorder broke
 ## and which key it broke on.
 ##
+## That includes a violation that keeps a check from running at all, such as
+## a container whose source-path table does not read: it is reported as that
+## language's violation, and the run goes on to the rest of that language and
+## to every language after it.
+## ``request_span_conformance_reports_unreadable_path_tables`` holds the
+## aggregate to this over a damaged private copy of the fixtures.
+##
 ## ## Why it lives here
 ##
 ## The suite has to read six containers produced by six different repos.
@@ -56,6 +63,8 @@
 ## * ``meta.dat`` bit 13 is set and the span-stream files exist;
 ## * the production reader decodes the stream, and ``spantype.ns`` names
 ##   ``web-request`` with exactly the settled span ids;
+## * the source-path table (``paths.dat``) reads through the declared reader
+##   from the same container bytes;
 ## * every settled record is a ``web-request``, not open, not external, flat
 ##   (``parent_span_id == 0``) and shares the container's timeline;
 ## * ``span_id``s are unique, positive and strictly increasing, and the rows
@@ -124,7 +133,7 @@
 ## Compile and run:
 ##   nim c -r src/tests/gui/tests/request-panel/request_span_conformance_test.nim
 
-import std/[json, options, os, sequtils, strutils, tables, unittest]
+import std/[json, options, os, sequtils, strutils, tables, tempfiles, unittest]
 import request_span_languages
 import vm_test_helpers
 import isonim/core/[signals, computation, owner]
@@ -136,7 +145,9 @@ import viewmodels/request_panel_vm
 import views/isonim_request_panel_view
 
 import results
+import codetracer_ctfs/base40
 import codetracer_ctfs/container
+import codetracer_ctfs/types as ctfs_types
 import codetracer_trace_writer/meta_dat
 import codetracer_trace_writer/span_stream
 import codetracer_trace_writer/new_trace_reader
@@ -214,17 +225,35 @@ proc containerBytes(path: string): seq[byte] =
     result[i] = byte(raw[i])
 
 
-proc recordedPaths(container: string): seq[string] =
+proc recordedPaths(bytes: seq[byte]): Result[seq[string], string] =
   ## The container's source paths: its ``paths.dat`` records, in id order.
   ## ``meta.dat`` carries no path list (internal-files.md §"``meta.dat``
   ## carries no path list").
-  var opened = openNewTrace(container)
-  doAssert opened.isOk, "openNewTrace: " & opened.error
-  var reader = opened.get()
-  for id in 0'u64 ..< reader.pathCount():
-    let p = reader.path(id)
-    doAssert p.isOk, "path " & $id & ": " & p.error
-    result.add p.get()
+  ##
+  ## Read with the declared reader from the container bytes the suite has
+  ## already read (``openNewTraceFromBytes``, then ``pathCount`` and
+  ## ``path(id)``), so the table is the one the other checks of the language
+  ## see.  Every id is read and every string kept as the reader returns it.
+  ##
+  ## A table that does not read is returned as the reader's error.  It is
+  ## never asserted, because the caller is the cross-language aggregate,
+  ## which must report it as that language's violation and go on checking;
+  ## and never answered as an empty table, which a container with no sources
+  ## would also give.
+  let opened = openNewTraceFromBytes(bytes)
+  if opened.isErr:
+    return err("the declared reader does not open the container: " &
+      opened.error)
+  let reader = opened.get()
+  let count = reader.pathCount()
+  var paths: seq[string] = @[]
+  for id in 0'u64 ..< count:
+    let entry = reader.path(id)
+    if entry.isErr:
+      return err("path " & $id & " of " & $count & " does not read: " &
+        entry.error)
+    paths.add(entry.get())
+  ok(paths)
 
 proc hasMeta(span: SpanRecord; key: string): bool =
   for (k, _) in span.metadata:
@@ -793,83 +822,253 @@ proc checkViewModel(d: Diagnostics; lang: LanguageRow;
     dispose()
 
 # ---------------------------------------------------------------------------
+# The aggregate: the shared assertion set over every language's fixture
+# ---------------------------------------------------------------------------
+
+type
+  ConformanceRun = object
+    ## What one pass of the shared assertion set over a fixture root found.
+    failures: seq[string]
+      ## Every violation, each prefixed with its language's id in brackets
+      ## (``[suite]`` for the run as a whole).
+    checkedLanguages: int
+      ## How many languages' spans were checked.
+
+proc reports(run: ConformanceRun; prefix: string): bool =
+  ## True when one of the run's violations starts with ``prefix``.
+  run.failures.anyIt(it.startsWith(prefix))
+
+proc runConformance(fixturesRoot: string): ConformanceRun =
+  ## Run the shared assertion set over the fixture of every ``LanguageRows``
+  ## entry under ``fixturesRoot`` and return what it found.  It does not stop
+  ## at a violation: every language is checked and every violation of every
+  ## language is returned, so one run names every recorder that broke.
+  ##
+  ## ``request_span_conformance_all_languages`` runs it over the checked-in
+  ## fixtures.  ``request_span_conformance_reports_unreadable_path_tables``
+  ## runs it over a damaged private copy of them, which is what holds the
+  ## aggregate itself to that promise.
+  var failures: seq[string] = @[]
+  var checkedLanguages = 0
+
+  for lang in LanguageRows:
+    checkpoint("conformance: " & lang.id)
+    let d = Diagnostics(lang: lang.id, items: @[])
+    let containerPath =
+      fixturesRoot / lang.fixtureDir / lang.containerFile
+
+    # --- the declaration itself has to be coherent ----------------------
+    # A handler fidelity with no `handlerSourceSuffix` would make the
+    # "resolves into the recorded application" check vacuous: every path
+    # ends with the empty string.  Assert it here so the declaration cannot
+    # be weakened by omission.
+    case lang.fidelity
+    of sfHandlerColumnAware, sfHandlerLineOnly:
+      d.want("declaration", lang.handlerSourceSuffix.len > 0,
+        "fidelity is " & $lang.fidelity & " but handlerSourceSuffix is " &
+        "empty, which would make the source-resolution check vacuous")
+    of sfOrderedCoordinateOnly, sfNoStepStream:
+      d.want("declaration", lang.handlerSourceSuffix.len == 0,
+        "fidelity is " & $lang.fidelity & " but handlerSourceSuffix is '" &
+        lang.handlerSourceSuffix & "' — this recorder resolves no source")
+    d.want("declaration", lang.fidelityNote.len > 0,
+      "every fidelity below sfHandlerColumnAware must carry the reason it " &
+      "is legitimate")
+
+    if not fileExists(containerPath):
+      d.note("fixture", "missing container " & containerPath &
+        " — regenerate it with `direnv exec ../" & lang.recorderRepo &
+        " just record-request-panel-fixture`")
+      failures.add(d.items)
+      continue
+
+    # No recorder may leave a sidecar next to the container it recorded.
+    for stray in sidecarsUnder(fixturesRoot / lang.fixtureDir):
+      d.note("fixture", "a sidecar manifest sits beside the container: " &
+        stray)
+
+    let bytes = containerBytes(containerPath)
+    var settled: seq[SpanRecord] = @[]
+    checkStream(d, lang, bytes, settled)
+
+    if settled.len > 0:
+      # The source-path table, which the binding check resolves steps
+      # through.  A table that does not read is this language's violation,
+      # reported here by name.  It does not end the run (the rest of this
+      # language and every language after it are still checked), and it is
+      # not read as an empty table: the binding check, whose prerequisite it
+      # is, does not run on a path count the recording does not have.
+      let paths = recordedPaths(bytes)
+      if paths.isErr:
+        d.note("paths", "the source-path table does not read (" &
+          paths.error & "), so the binding check, which resolves steps to " &
+          "source files through it, did not run")
+
+      for i, span in settled:
+        let prev =
+          if i == 0: none(SpanRecord) else: some(settled[i - 1])
+        checkSpan(d, lang, i, span, prev)
+      checkFixtureAggregates(d, lang, settled)
+      if paths.isOk:
+        checkBindingsResolvable(d, lang, containerPath, paths.get().len,
+          settled)
+      checkContiguityAgainstThreadSwitches(d, lang, containerPath, settled)
+      checkViewModel(d, lang, settled)
+      checkedLanguages += 1
+
+    failures.add(d.items)
+
+  # Every language must actually have been checked: an empty run that
+  # reports no failures would be a green suite that asserts nothing.
+  if checkedLanguages != LanguageRows.len:
+    failures.add("[suite] only " & $checkedLanguages & " of " &
+      $LanguageRows.len & " language fixtures produced any spans to check")
+
+  ConformanceRun(failures: failures, checkedLanguages: checkedLanguages)
+
+# ---------------------------------------------------------------------------
+# A damaged private copy of the fixtures
+# ---------------------------------------------------------------------------
+
+proc shortenMember(container, member: string; by: int): Result[void, string] =
+  ## Truncate the internal file ``member`` of the container at ``container``
+  ## by its last ``by`` bytes, in place: lower the ``Size`` of its root
+  ## directory entry (24 bytes of ``Size``, ``MapBlock`` and base40 ``Name``,
+  ## each a little-endian u64; ``ctfs-container.md`` §1) and leave its data
+  ## blocks alone, which is what a short write leaves behind.
+  ##
+  ## The edit is checked through the production reader rather than trusted:
+  ## the member must read back exactly ``by`` bytes shorter and otherwise
+  ## unchanged.  That also refuses a container whose members are not found
+  ## through a root directory (a compact one, or one compressed whole).
+  var bytes: seq[byte]
+  try:
+    bytes = containerBytes(container)
+  except IOError as e:
+    return err("reading " & container & ": " & e.msg)
+  let (blockSize, maxEntries) = declaredGeometry(bytes)
+  let before = ? readInternalFile(bytes, member, blockSize, maxEntries)
+  if by <= 0 or by > before.len:
+    return err("cannot shorten the " & $before.len & "-byte " & member &
+      " by " & $by & " byte(s)")
+  let name = base40Encode(member)
+  let firstEntry = containerHeaderSize(bytes)
+  var entry = -1
+  for slot in 0 ..< int(headerRootEntryCount(bytes)):
+    let at = firstEntry + slot * FileEntrySize
+    if at + FileEntrySize > bytes.len:
+      break
+    if readU64LE(bytes, at + 16) == name:
+      entry = at
+      break
+  if entry < 0:
+    return err(member & " has no root directory entry in " & container)
+  writeU64LE(bytes, entry, uint64(before.len - by))
+  let after = ? readInternalFile(bytes, member, blockSize, maxEntries)
+  if after != before[0 ..< before.len - by]:
+    return err(member & " of " & container & " does not read back " & $by &
+      " byte(s) shorter after its size was lowered")
+  var raw = newString(bytes.len)
+  for i, b in bytes:
+    raw[i] = char(b)
+  try:
+    writeFile(container, raw)
+  except IOError as e:
+    return err("writing " & container & ": " & e.msg)
+  ok()
+
+type
+  DamagedFixtures = object
+    ## What ``damageFixtureCopy`` did to its copy, by language id.
+    unreadablePaths: seq[string]
+      ## The languages whose ``paths.dat`` lost its last byte.
+    planted: string
+      ## The later language that was given a defect of its own.
+
+proc damageFixtureCopy(root: string): Result[DamagedFixtures, string] =
+  ## Copy every ``LanguageRows`` fixture under ``root`` and damage the copy;
+  ## the checked-in fixtures are only read.
+  ##
+  ## * The first column-aware language and the first line-only one lose the
+  ##   last byte of ``paths.dat``.  The declared reader refuses the former
+  ##   when it opens the container, because a column-aware open decodes every
+  ##   path record's line table, and the latter only when its last path is
+  ##   read, so between them they take both ways a path-table read fails.
+  ## * The last language, which comes after both, gets a separate defect of
+  ##   its own: a sidecar manifest beside its container.
+  var columnAware, lineOnly = -1
+  for i, lang in LanguageRows:
+    if columnAware < 0 and lang.fidelity == sfHandlerColumnAware:
+      columnAware = i
+    if lineOnly < 0 and lang.fidelity == sfHandlerLineOnly:
+      lineOnly = i
+  if columnAware < 0 or lineOnly < 0:
+    return err("LanguageRows declares no column-aware or no line-only " &
+      "language to take a path table from")
+  let planted = LanguageRows.high
+  if planted <= max(columnAware, lineOnly):
+    return err("the last language, " & LanguageRows[planted].id & ", does " &
+      "not come after both damaged ones, so it cannot show that the " &
+      "languages after a failure are still checked")
+
+  let source = currentSourcePath.parentDir / "fixtures"
+  try:
+    for lang in LanguageRows:
+      copyDir(source / lang.fixtureDir, root / lang.fixtureDir)
+  except CatchableError as e:
+    return err("copying the fixtures to " & root & ": " & e.msg)
+
+  var damaged = DamagedFixtures(planted: LanguageRows[planted].id)
+  for i in [columnAware, lineOnly]:
+    let lang = LanguageRows[i]
+    ? shortenMember(root / lang.fixtureDir / lang.containerFile, "paths.dat", 1)
+    damaged.unreadablePaths.add(lang.id)
+  let sidecar = root / LanguageRows[planted].fixtureDir / SidecarNames[0]
+  try:
+    writeFile(sidecar, "{}\n")
+  except IOError as e:
+    return err("writing " & sidecar & ": " & e.msg)
+  ok(damaged)
+
+# ---------------------------------------------------------------------------
 # request_span_conformance_all_languages
 # ---------------------------------------------------------------------------
 
 suite "RS-M12 cross-language request-span conformance":
 
   test "request_span_conformance_all_languages":
-    let fixturesRoot = currentSourcePath.parentDir / "fixtures"
-    var failures: seq[string] = @[]
-    var checkedLanguages = 0
-
-    for lang in LanguageRows:
-      checkpoint("conformance: " & lang.id)
-      let d = Diagnostics(lang: lang.id, items: @[])
-      let containerPath =
-        fixturesRoot / lang.fixtureDir / lang.containerFile
-
-      # --- the declaration itself has to be coherent ----------------------
-      # A handler fidelity with no `handlerSourceSuffix` would make the
-      # "resolves into the recorded application" check vacuous: every path
-      # ends with the empty string.  Assert it here so the declaration cannot
-      # be weakened by omission.
-      case lang.fidelity
-      of sfHandlerColumnAware, sfHandlerLineOnly:
-        d.want("declaration", lang.handlerSourceSuffix.len > 0,
-          "fidelity is " & $lang.fidelity & " but handlerSourceSuffix is " &
-          "empty, which would make the source-resolution check vacuous")
-      of sfOrderedCoordinateOnly, sfNoStepStream:
-        d.want("declaration", lang.handlerSourceSuffix.len == 0,
-          "fidelity is " & $lang.fidelity & " but handlerSourceSuffix is '" &
-          lang.handlerSourceSuffix & "' — this recorder resolves no source")
-      d.want("declaration", lang.fidelityNote.len > 0,
-        "every fidelity below sfHandlerColumnAware must carry the reason it " &
-        "is legitimate")
-
-      if not fileExists(containerPath):
-        d.note("fixture", "missing container " & containerPath &
-          " — regenerate it with `direnv exec ../" & lang.recorderRepo &
-          " just record-request-panel-fixture`")
-        failures.add(d.items)
-        continue
-
-      # No recorder may leave a sidecar next to the container it recorded.
-      for stray in sidecarsUnder(fixturesRoot / lang.fixtureDir):
-        d.note("fixture", "a sidecar manifest sits beside the container: " &
-          stray)
-
-      let bytes = containerBytes(containerPath)
-      var settled: seq[SpanRecord] = @[]
-      checkStream(d, lang, bytes, settled)
-
-      if settled.len > 0:
-        var pathCount = 0
-        let metaRaw = readInternalFile(bytes, "meta.dat")
-        if metaRaw.isOk:
-          let metaRes = readMetaDat(metaRaw.get())
-          if metaRes.isOk:
-            pathCount = recordedPaths(containerPath).len
-
-        for i, span in settled:
-          let prev =
-            if i == 0: none(SpanRecord) else: some(settled[i - 1])
-          checkSpan(d, lang, i, span, prev)
-        checkFixtureAggregates(d, lang, settled)
-        checkBindingsResolvable(d, lang, containerPath, pathCount, settled)
-        checkContiguityAgainstThreadSwitches(d, lang, containerPath, settled)
-        checkViewModel(d, lang, settled)
-        checkedLanguages += 1
-
-      failures.add(d.items)
-
-    # Every language must actually have been checked: an empty run that
-    # reports no failures would be a green suite that asserts nothing.
-    if checkedLanguages != LanguageRows.len:
-      failures.add("[suite] only " & $checkedLanguages & " of " &
-        $LanguageRows.len & " language fixtures produced any spans to check")
-
-    if failures.len > 0:
+    let run = runConformance(currentSourcePath.parentDir / "fixtures")
+    if run.failures.len > 0:
       checkpoint("request-span conformance violations (" &
-        $failures.len & "):\n  " & failures.join("\n  "))
+        $run.failures.len & "):\n  " & run.failures.join("\n  "))
       fail()
+
+  test "request_span_conformance_reports_unreadable_path_tables":
+    # The aggregate held to its own promise.  A container whose source-path
+    # table does not read is a violation of THAT language, reported by name
+    # like any other.  It is not a reason to stop: the rest of that language
+    # and every language after it are still checked, and the one run reports
+    # all of it.  Nor does an unreadable table read as an empty one.
+    let root = createTempDir("ct-request-span-conformance-", "")
+    try:
+      let damaged = damageFixtureCopy(root)
+      if damaged.isErr:
+        checkpoint("could not prepare the damaged fixture copy: " &
+          damaged.error)
+      check damaged.isOk
+      if damaged.isOk:
+        let run = runConformance(root)
+        checkpoint("reported (" & $run.failures.len & "):\n  " &
+          run.failures.join("\n  "))
+        # Each unreadable path table, as its own language's violation...
+        for id in damaged.get().unreadablePaths:
+          check run.reports("[" & id & "] paths: ")
+        # ...the defect planted in a later language, in the same run...
+        check run.reports("[" & damaged.get().planted & "] fixture: " &
+          "a sidecar manifest sits beside the container")
+        # ...and every language's spans were checked, the two whose path
+        # tables did not read among them.
+        check run.checkedLanguages == LanguageRows.len
+        check not run.reports("[suite]")
+    finally:
+      removeDir(root)
