@@ -97,6 +97,7 @@ import replay_prerequisite
 import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import corpus_row_pins
+import plat35_quarantine
 import std/[algorithm, json, options, os, sequtils, sets, strutils, tables,
             times, unittest]
 
@@ -1085,22 +1086,9 @@ let tier4Reviews = tier4Doc["reviews"]
 # both-directions suite at the end are reading ONE value (§30). A tree with no
 # `knownRed` block at all is a tree with an empty quarantine, which the cases
 # grade exactly as they grade a present one — an absent block must not become
-# an absent check.
-proc knownRedOrEmpty(doc: JsonNode): JsonNode =
-  ## AN ABSENT BLOCK IS AN EMPTY QUARANTINE, not an absent check. The cases
-  ## below then assert that NOTHING scores below 4, which is the right thing to
-  ## assert about a tree with nothing quarantined — and the far date makes "it
-  ## has not expired" trivially true, because a permission nobody is using
-  ## cannot expire. A `KeyError` here instead would be a crash that reads as a
-  ## harness fault rather than as a verdict.
-  ##
-  ## Trap 13: this is a `proc` and it calls `check` nowhere.
-  if doc.hasKey("knownRed"): return doc["knownRed"]
-  result = newJObject()
-  result["declaredKnownRed"] = newJInt(0)
-  result["expiresOn"] = newJString("9999-12-31")
-  result["scenarios"] = newJObject()
-
+# an absent check. The reader, `knownRedOrEmpty`, and the expiry rule,
+# `quarantineExpired`, are in `plat35_quarantine.nim`, where
+# `test_plat35_quarantine.nim` exercises them without a replay engine.
 let knownRedDoc = knownRedOrEmpty(tier4Doc)
 let quarantinedScenarios = knownRedDoc["scenarios"]
 
@@ -1323,14 +1311,24 @@ suite "PLAT-35: THE QUARANTINE is exact, attributed and dated":
     # is the PERMISSION. On `expiresOn` this goes red, and the remedy is to
     # fix the defect or to re-file the quarantine with a new owner and a new
     # date — a deliberate edit somebody defends, which is the point.
+    #
+    # **THE DATE EXPIRES A PERMISSION IN USE, AND ONLY ONE.** Once the last
+    # quarantined defect is fixed and its entry deleted, the block keeps its
+    # old date over an empty `scenarios` map, and there is nothing left to fix
+    # or re-file. A bare comparison of the two dates would turn this case red
+    # from the day after that old date with nothing quarantined, so the
+    # verdict is `quarantineExpired`'s, which never expires an empty
+    # quarantine.
     let expires = knownRedDoc["expiresOn"].getStr
     let today = now().format("yyyy-MM-dd")
-    checkpoint("quarantine expires " & expires & "; today is " & today)
-    if today > expires:
+    checkpoint("quarantine expires " & expires & "; today is " & today &
+               "; " & $quarantinedScenarios.len & " scenario(s) quarantined")
+    let expired = quarantineExpired(knownRedDoc, today)
+    if expired:
       checkpoint("the quarantine has expired. Fix the defects it names, or " &
                  "re-file it with a new owner and a new date. Extending it " &
                  "silently is the thing a date exists to prevent.")
-    ck today <= expires
+    ck not expired
 
 # ---------------------------------------------------------------------------
 # TIER 1 — the determinism canary, WITHIN each renderer, never across
