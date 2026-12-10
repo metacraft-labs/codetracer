@@ -66,6 +66,18 @@
 ## 7. **§10.3 — NO MUTATION ARM MAY QUOTE A COUNT.** Every count constant here
 ##    is named, and the harness's needle scan rejects an arm whose needle
 ##    contains one of those names or one of their values.
+##
+## 8. **THE MARKER POPULATION ONLY INSERTS, SO IT IS ONE POPULATION OF TWO.**
+##    Every local edit `genStream` builds inserts a marker, and a history that
+##    files a local edit's inversion with the deleted text dropped passes it:
+##    an insertion's inversion restores no text. The second population
+##    (`genTokenStream`) edits a document seeded with unique tokens — local
+##    DELETIONS of one whole token, REPLACEMENTS of one token by a fresh one,
+##    and MIXED GROUPS that do both inside one grouping window — with remote
+##    edits before, between and after the tokens the local events own and
+##    never inside one. Its oracle, `reverseTokenEvent`, is token surgery by
+##    `find` and slicing, and the same source scan reads its body. Arm `M16`
+##    drops a local deletion's inverted text and dies in its cells alone.
 
 import std/[options, os, strutils, unittest]
 import ../../../../common/assertion_tally
@@ -83,7 +95,10 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 3296
+const ExpectedAssertions = 5095
+  ## +1799 on 2026-12-10: the second population — local deletions,
+  ## replacements and mixed groups — with its realisation checks, its
+  ## `LAW-H1` / `LAW-H2` cells and the scan of its oracle's two bodies.
   ## +1 on 2026-10-24: PLAT-70 Part C's `find_match.nim` joined the
   ## editor directory, one more module scanned.
   ## **AND AGAIN ON 2026-09-20: PLAT-33 ADDED `collab_text.nim`, THE SEVENTH
@@ -168,6 +183,45 @@ proc withoutMarkers(doc: string; markers: seq[string]): string =
     let i = result.find(m)
     if i < 0: return "ORACLE-FAILED: " & m & " is not in the document"
     result = result[0 ..< i] & result[i + m.len ..< result.len]
+
+proc reverseTokenEvent(doc: string; ev: TokenEvent): string =
+  ## **THE SECOND ORACLE**, over the second population: `doc` with one local
+  ## event taken back, by token surgery.
+  ##
+  ## A deleted token goes back between the two neighbours it had when it was
+  ## deleted, and a replacement's fresh token is swapped back for the token it
+  ## replaced. The edits are taken back newest first, so a mixed group swaps
+  ## its fresh token back BEFORE its deleted token looks for that token as its
+  ## right neighbour. Only `find` and slicing over the strings the generator
+  ## recorded — the same KIND of computation as `withoutMarkers`, and the same
+  ## scan reads this body to say so.
+  result = doc
+  for i in countdown(ev.edits.len - 1, 0):
+    let e = ev.edits[i]
+    if e.fresh.len > 0:
+      let at = result.find(e.fresh)
+      if at < 0: return "ORACLE-FAILED: " & e.fresh & " is not in the document"
+      result = result[0 ..< at] & e.token &
+        result[at + e.fresh.len ..< result.len]
+    else:
+      let at = result.find(e.left & e.right)
+      if at < 0:
+        return "ORACLE-FAILED: " & e.left & " and " & e.right &
+          " are not neighbours"
+      let cut = at + e.left.len
+      result = result[0 ..< cut] & e.token & result[cut ..< result.len]
+
+proc tokenCaret(doc: string; ev: TokenEvent): int =
+  ## The caret an event of the second population recorded BEFORE it: the
+  ## generator puts it at the start of the event's first token, so in `doc` it
+  ## is wherever `find` says that token starts.
+  doc.find(ev.edits[0].token)
+
+const OracleOpenings = ["proc withoutMarkers(", "proc reverseTokenEvent(",
+                        "proc tokenCaret("]
+  ## Every oracle body the §30a scan reads. Declared AFTER the three routines:
+  ## `bodyOf` answers the FIRST occurrence of an opening, and a list written
+  ## above them would be found instead of them.
 
 const OracleSource = staticRead("test_editor_history_laws.nim")
   ## This file, read at compile time so the scan below has a subject on every
@@ -281,6 +335,75 @@ for shape in StreamShape:
        ", interleaved remotes ", Facts[shape].interleaved,
        ", mapEvent reached ", Facts[shape].mapped, " time(s)"
 
+# ---------------------------------------------------------------------------
+# The second population — local deletions, replacements and mixed groups
+# ---------------------------------------------------------------------------
+
+proc tokenStreamFor(d: GenDoc; kind: TokenEditKind;
+                    shape: StreamShape): TokenStream =
+  var r = initRng(Seed xor uint32(0x7c00 + ord(kind) * 131 + ord(shape) * 17))
+  genTokenStream(d, r, kind, shape)
+
+type TokenFacts = object
+  drawn: int
+  realised: int
+    ## Streams whose every event the TRANSACTIONS say is of the drawn kind.
+  events: int
+  remotes: int
+  interleaved: int
+  mapped: int
+  realisedSites: array[TokenSite, int]
+    ## Read back from the remote transactions (`tokenRemoteSites`).
+  meantSites: array[TokenSite, int]
+    ## What the constructor aimed at (`TokenStream.sites`).
+  mismatches: int
+    ## Ways the recorded surgery disagrees with the transactions.
+  collisions: int
+    ## Tokens that occur twice, or not the number of times they should.
+  raised: int
+    ## The same remedy as `ShapeFacts.raised`: a raise out here happens before
+    ## `unittest` prints a line, so it is caught, counted and asserted zero.
+
+proc tokenFactsFor(kind: TokenEditKind; shape: StreamShape): TokenFacts =
+  for d in ClassDocs:
+    inc result.drawn
+    try:
+      let ts = tokenStreamFor(d, kind, shape)
+      let kinds = tokenEventKinds(ts)
+      var asDrawn = kinds.len == ts.events.len
+      for k in kinds:
+        if k != kind: asDrawn = false
+      if asDrawn: inc result.realised
+      result.events += kinds.len
+      result.remotes += ts.remotes.len
+      result.interleaved += ts.stream.interleavedRemotes
+      for site in tokenRemoteSites(ts): inc result.realisedSites[site]
+      for site in ts.sites: inc result.meantSites[site]
+      result.mismatches += tokenEditMismatches(ts).len
+      result.collisions += tokenCollisions(ts).len
+      result.mapped += runStream(ts.stream).mappedSteps
+    except CatchableError:
+      inc result.raised
+      echo "TOKEN POPULATION RAISED in ", d.id, " ", kind, " x ", shape, ": ",
+           getCurrentExceptionMsg()
+
+let TokenFactsOf = block:
+  var xs: array[TokenEditKind, array[StreamShape, TokenFacts]]
+  for kind in TokenEditKind:
+    for shape in TokenShapes:
+      xs[kind][shape] = tokenFactsFor(kind, shape)
+  xs
+
+for kind in TokenEditKind:
+  for shape in TokenShapes:
+    let f = TokenFactsOf[kind][shape]
+    echo "TOKEN POPULATION ", kind, " x ", shape, ": drawn ", f.drawn,
+         ", realised ", f.realised, ", events ", f.events,
+         ", remotes ", f.remotes, " (before ", f.realisedSites[tsBefore],
+         ", between ", f.realisedSites[tsBetween],
+         ", after ", f.realisedSites[tsAfter], ")",
+         ", mapEvent reached ", f.mapped, " time(s)"
+
 # ===========================================================================
 suite "PLAT-32 — the suite's own non-vacuity":
 # ===========================================================================
@@ -314,13 +437,17 @@ suite "PLAT-32 — the suite's own non-vacuity":
     # claim that can be checked is about the PRODUCER, so this reads the
     # oracle's own body.
     counted ForbiddenInOracle.len == ForbiddenInOracleCount
-    let body = bodyOf(OracleSource, "proc withoutMarkers(")
-    counted body.len > 80              # NON-VACUITY FIRST (§4)
-    counted body.contains("find")
-    let code = codeOnly(body)
-    for spelling in ForbiddenInOracle:
-      checkpoint("the oracle must not reach " & spelling)
-      counted not code.contains(spelling)
+    # Both populations' oracles, and the caret half of the second one.
+    counted OracleOpenings.len == 3
+    for opening in OracleOpenings:
+      checkpoint(opening)
+      let body = bodyOf(OracleSource, opening)
+      counted body.len > 80              # NON-VACUITY FIRST (§4)
+      counted body.contains("find")
+      let code = codeOnly(body)
+      for spelling in ForbiddenInOracle:
+        checkpoint("the oracle must not reach " & spelling)
+        counted not code.contains(spelling)
 
   test "§30a — the ONE rebase primitive is called once, by name, with no flag":
     # PLAT-25 put `mapOver` behind `rebase` and made it private with exactly
@@ -466,6 +593,117 @@ suite "PLAT-32 — LAW-H2: redo is generated, not stored":
         while run.session.redo(): discard
         counted run.session.doc == doc0
         counted run.session.selection == sel0
+
+# ===========================================================================
+suite "PLAT-32 — the second population: local deletions, replacements and mixed groups":
+# ===========================================================================
+
+  test "the token population was built WITHOUT RAISING":
+    for kind in TokenEditKind:
+      for shape in TokenShapes:
+        checkpoint($kind & " x " & $shape & " raised " &
+                   $TokenFactsOf[kind][shape].raised & " time(s)")
+        counted TokenFactsOf[kind][shape].raised == 0
+
+  test "§34 — every token stream REALISED the edit kind it was drawn for":
+    # An EQUALITY per kind and shape, read back from the transactions' own
+    # change sets. A constructor whose deletions quietly became insertions
+    # would put this population back to the marker population's blind spot
+    # with every law below still green.
+    counted TokenEditKindCount == 3
+    counted TokenShapes.len == 2
+    for kind in TokenEditKind:
+      for shape in TokenShapes:
+        let f = TokenFactsOf[kind][shape]
+        checkpoint($kind & " x " & $shape)
+        counted f.drawn == CorpusClassCount
+        counted f.realised == f.drawn
+        counted f.events == f.drawn * TokenEvents
+        # The record the oracle reads is what the transactions did.
+        counted f.mismatches == 0
+
+  test "remote edits land BEFORE, BETWEEN and AFTER the local events, never inside a token":
+    # Two-sided, like the marker population: none on the local-only arm, and
+    # on the interleaved arm every remote edit has a local event to be mapped
+    # past and every site is realised as written — one per stream each.
+    counted TokenSiteCount == 3
+    for kind in TokenEditKind:
+      checkpoint($kind)
+      let local = TokenFactsOf[kind][ssLocalOnly]
+      counted local.remotes == 0
+      counted local.interleaved == 0
+      counted local.mapped == 0
+      let inter = TokenFactsOf[kind][ssInterleaved]
+      counted inter.remotes == inter.drawn * (TokenEvents - 1)
+      counted inter.interleaved == inter.remotes
+      counted inter.mapped == inter.remotes
+      for site in TokenSite:
+        checkpoint($kind & " x " & $site)
+        counted inter.meantSites[site] == inter.drawn
+        counted inter.realisedSites[site] == inter.meantSites[site]
+      # Every token unique in every document, and every one the final
+      # document should hold is there whole.
+      for shape in TokenShapes:
+        counted TokenFactsOf[kind][shape].collisions == 0
+
+  for kind in TokenEditKind:
+    for shape in TokenShapes:
+      test "LAW-H1 x " & $kind & " x " & $shape:
+        for d in ClassDocs:
+          checkpoint(d.id)
+          let ts = tokenStreamFor(d, kind, shape)
+          checkpoint(describe(ts))
+          var run = runStream(ts.stream)
+          let n = ts.events.len
+          counted n == TokenEvents
+          # ONE event per local event: a mixed group's two transactions are
+          # one, which is the product's grouping asserted rather than copied.
+          counted run.events == n
+          var expected = run.session.doc
+          var k = 0
+          while run.session.undo():
+            inc k
+            counted k <= n
+            if k > n: break
+            let ev = ts.events[n - k]
+            expected = reverseTokenEvent(expected, ev)
+            counted run.session.doc == expected
+            # AND THE SELECTION THE EVENT RECORDED BEFORE IT, wherever the
+            # token it started at is now.
+            counted run.session.selection ==
+              caretSelection(tokenCaret(expected, ev))
+            if shape == ssLocalOnly:
+              counted run.session.doc in run.session.visited
+            note lawH1
+          counted k == n
+          # Theirs is still there, and with it removed what is left is the
+          # seeded document — string surgery again, not replay.
+          for tok in ts.remotes:
+            counted run.session.doc.contains(tok)
+          counted withoutMarkers(run.session.doc, ts.remotes) == ts.stream.start
+
+      test "LAW-H2 x " & $kind & " x " & $shape:
+        for d in ClassDocs:
+          checkpoint(d.id)
+          let ts = tokenStreamFor(d, kind, shape)
+          var run = runStream(ts.stream)
+          let sel0 = run.session.selection
+          var docs = @[run.session.doc]
+          while run.session.undo(): docs.add run.session.doc
+          let k = docs.len - 1
+          counted k == ts.events.len
+          var back = 0
+          while run.session.redo():
+            inc back
+            counted back <= k
+            if back > k: break
+            # Each redo restores the document the matching undo left behind —
+            # so a no-op undo answered by a no-op redo cannot pass.
+            counted run.session.doc == docs[k - back]
+          counted back == k
+          counted run.session.doc == docs[0]
+          counted run.session.selection == sel0
+          note lawH2, 2
 
 # ===========================================================================
 suite "PLAT-32 — LAW-H3: a remote transaction creates no event, and enters both branches":

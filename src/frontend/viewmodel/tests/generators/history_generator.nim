@@ -74,6 +74,17 @@
 ## by class id rather than by index" is exactly the shape that lets a corpus
 ## which grows a tenth class arrive in one suite and be silently cut off at
 ## nine in the other.
+##
+## =========================================================================
+## A SECOND POPULATION, BECAUSE EVERY LOCAL EDIT ABOVE IS AN INSERTION
+## =========================================================================
+##
+## `genStream`'s local edits insert markers, and an insertion's inversion has
+## no text to restore. `genTokenStream`, at the end of this file, edits a
+## document seeded with unique tokens — local deletions, replacements and
+## mixed groups, with remote edits before, between and after them — so that
+## an undo which loses deleted text has a cell that sees it. Why, and how it
+## is read back, is written out there.
 
 import std/[options, strutils]
 
@@ -544,3 +555,503 @@ proc streamDocs*(seed: uint32): seq[GenDoc] =
 
 proc streamCorpusClassCount*(): int =
   corpusClassIds().len
+
+# ===========================================================================
+# THE SECOND POPULATION — local deletions, replacements and mixed groups
+# ===========================================================================
+#
+# Every local edit `genStream` builds INSERTS a marker, and the suite's oracle
+# removes the marker again. That grades half of what an undo history does. The
+# inversion of an insertion is a deletion, and it needs no text; the inversion
+# of a DELETION has to put back the bytes the edit removed, and the history
+# only has those bytes because it read them out of the document when it
+# recorded the event. A history that keeps the extent of a local edit and drops
+# the text it deleted passes every cell of the marker population, and that was
+# measured rather than argued: with `history.record` filing each event with
+# its inverted sections' spans and none of their text, all 49 cases of the law
+# suite and all 59 of the example suite stayed green (codetracer 67e14451a).
+# The redo path does not rescue it — undoing an insertion IS a deletion —
+# because a redo event is made by `recordStep`, and the mutation is in
+# `record`.
+#
+# So this population edits a document SEEDED WITH UNIQUE TOKENS:
+#
+#   * a DELETION removes one whole token;
+#   * a REPLACEMENT swaps one token for a fresh unique token;
+#   * a MIXED GROUP does both inside one grouping window — it deletes a token
+#     and then replaces the token that now starts where the deleted one was, two
+#     transactions the history must coalesce into ONE event whose inversion is
+#     the composition of both.
+#
+# Remote edits insert unique tokens of their own BEFORE, BETWEEN and AFTER the
+# tokens the local events own, never inside a token and never touching a token
+# a local event owns. Where an undo puts text back is then never a question of
+# which side of somebody else's insertion it lands on — that question is
+# `LAW-H6`'s, and it is asserted as a position over a case built for it.
+#
+# The suite's oracle over this population is token surgery: a deleted token
+# goes back between the two neighbours it had when it was deleted, and a
+# replacement's fresh token is swapped back for the old one. `find` and
+# slicing, over the strings recorded here, and nothing from the model.
+#
+# The constructor's own labels (`TokenStream.drawn`, `TokenStream.sites`) are
+# what it MEANT. The suite compares them with what the transactions say they
+# did (`tokenEventKinds`, `tokenRemoteSites`) and checks the recorded surgery
+# against the bytes each transaction removed (`tokenEditMismatches`).
+
+type
+  TokenEditKind* = enum
+    ## The declared classes of the second population. Every one is drawn on
+    ## every corpus class.
+    tekDeletion      ## one whole token removed
+    tekReplacement   ## one token swapped for a fresh unique token
+    tekMixed         ## a deletion and a replacement inside one grouping window
+
+  TokenSite* = enum
+    ## Where a remote edit lands relative to the regions the local events
+    ## already on the branch own.
+    tsBefore    ## before every one of them
+    tsBetween   ## after one and before another
+    tsAfter     ## after every one of them
+
+  TokenEdit* = object
+    ## One local transaction's token surgery, recorded for the oracle.
+    token*: string
+      ## The token the transaction removed, or swapped out.
+    fresh*: string
+      ## The token it swapped in; "" for a deletion.
+    left*, right*: string
+      ## A deletion's neighbours when it was made — both tokens, so the
+      ## oracle can find where the deleted token goes back by `find`.
+
+  TokenEvent* = object
+    ## One local EVENT: one transaction, or two for a mixed group.
+    edits*: seq[TokenEdit]
+
+  TokenStream* = object
+    stream*: HistoryStream
+      ## The transactions: a selection-only one that puts the caret at the
+      ## start of the event's first token, then the event's edits, and the
+      ## remote edits between events.
+    drawn*: TokenEditKind
+      ## What the constructor MEANT every event to be. Compared with
+      ## `tokenEventKinds`; never read by the oracle.
+    seeded*: seq[string]
+      ## The tokens the document was seeded with, in document order.
+    events*: seq[TokenEvent]
+      ## Oldest first.
+    remotes*: seq[string]
+      ## The tokens remote edits inserted, oldest first.
+    sites*: seq[TokenSite]
+      ## Where the constructor MEANT each remote edit to land. Compared with
+      ## `tokenRemoteSites`.
+
+const
+  TokenEditKindCount* = ord(high(TokenEditKind)) - ord(low(TokenEditKind)) + 1
+  TokenSiteCount* = ord(high(TokenSite)) - ord(low(TokenSite)) + 1
+    ## Derived from the enums, like `StreamShapeCount`, and asserted by the
+    ## suite as cardinalities.
+  TokenEvents* = TokenSiteCount + 1
+    ## Local events per token stream: one more than there are sites, because
+    ## the interleaved arm puts a remote edit after every local event but the
+    ## first and `TokenSiteOrder` lands one on each site. A DERIVATION and not
+    ## a literal, as `GroupingKinds` is: the mutation harness refuses a needle
+    ## that contains a declared count's value, and an existing arm's needle
+    ## already holds the digit a literal here would be.
+  TokenSlotStride = 4
+    ## Seeded tokens per SLOT. The event that takes a slot owns its first two
+    ## tokens (a mixed group needs a pair) and nothing owns the other two, so
+    ## between any two owned regions there is a token boundary that touches
+    ## neither — the boundary a remote edit lands on BETWEEN them. At a stride
+    ## of three the two regions of adjacent slots are separated by one token
+    ## whose two edges both touch an owned token, and "between" has nowhere to
+    ## land.
+  SeedTokens = TokenSlotStride * TokenEvents + 1
+    ## The tokens a stream's document is seeded with. The `+ 1` is token 0,
+    ## the left neighbour of slot 0's first token.
+  TokenGuardOpen = "{<}"
+  TokenGuardClose = "{>}"
+    ## The run of seeded tokens is bracketed by two tokens nothing edits, so
+    ## the first and the last seeded token have a TOKEN on either side.
+  TokenShapes* = [ssLocalOnly, ssInterleaved]
+    ## The two stream shapes this population is drawn in. `ssLocalOnly` is the
+    ## arm on which the published form of `LAW-H1` — *the document is one the
+    ## stream visited* — is exact; `ssInterleaved` has a remote edit after
+    ## every local event but the first.
+  TokenSiteOrder = [tsBetween, tsBefore, tsAfter]
+    ## The site of the k-th remote edit of a stream, WRITTEN OUT rather than
+    ## drawn, so every interleaved stream lands one remote edit on each site
+    ## and the suite asserts the per-site count as an equality. `tsBetween`
+    ## goes first because the first remote edit follows the SECOND local
+    ## event, which is the first point at which two owned regions exist.
+
+func seedToken(i: int; cluster: string): string =
+  "{s" & $i & ":" & cluster & "}"
+
+func freshToken(k: int; cluster: string): string =
+  "{n" & $k & ":" & cluster & "}"
+
+func remoteToken(k: int): string =
+  "{r" & $k & "}"
+
+proc tokenCluster(d: GenDoc; i: int): string =
+  ## The `i`-th grapheme cluster of the class window, wrapped. A local token
+  ## carries one, so the bytes a deletion removes are that class's own text —
+  ## a ZWJ sequence, a regional-indicator pair, an ill-formed byte — rather
+  ## than ASCII.
+  let n = d.boundaries.len - 1
+  if n <= 0: return ""
+  let k = i mod n
+  d.text[d.boundaries[k] ..< d.boundaries[k + 1]]
+
+proc freshTokenFor(d: GenDoc; k: int): string =
+  ## The `k`-th fresh token a stream over `d` swaps in: unique by `k`, and
+  ## carrying the class cluster that follows the seeded tokens' own.
+  freshToken(k, tokenCluster(d, SeedTokens + k))
+
+func slotFirst(slot: int): int =
+  ## The index of the first seeded token slot `slot` owns.
+  1 + TokenSlotStride * slot
+
+proc spanOf(doc, token: string): (int, int) =
+  let at = doc.find(token)
+  if at < 0:
+    raise newException(ValueError,
+      "token population: " & token & " is not in the document")
+  (at, at + token.len)
+
+func siteOf(pos: int; anchors: seq[int]): TokenSite =
+  ## Where `pos` sits relative to the owned regions, each given by the start
+  ## of a token inside it. **THE ONE PREDICATE**: the constructor aims with it
+  ## and `tokenRemoteSites` reads back with it, so the two cannot disagree
+  ## about what "between" means. A remote position never touches an owned
+  ## token, so it is never EQUAL to an anchor and the comparisons are strict.
+  if anchors.len == 0: return tsBefore
+  var lo = anchors[0]
+  var hi = anchors[0]
+  for a in anchors:
+    lo = min(lo, a)
+    hi = max(hi, a)
+  if pos < lo: tsBefore
+  elif pos > hi: tsAfter
+  else: tsBetween
+
+proc eventAnchors(doc: string; events: openArray[TokenEvent]): seq[int] =
+  ## The start, in `doc`, of every token that marks a region a local event
+  ## owns: each replacement's fresh token and each deletion's right
+  ## neighbour, wherever it is still in the document. (A mixed group's
+  ## deletion names the token its own replacement then swapped out; that one
+  ## is gone, and the fresh token stands in the same place.)
+  for ev in events:
+    for e in ev.edits:
+      for tok in [e.fresh, e.right]:
+        if tok.len > 0:
+          let at = doc.find(tok)
+          if at >= 0: result.add at
+
+proc safeRemotePositions(doc: string; present, owned: seq[string]): seq[int] =
+  ## Every grapheme-cluster boundary of `doc` that is inside no token and is
+  ## not an edge of a token a local event owns. A deletion's collapse point is
+  ## the left edge of its right neighbour, which the event owns, so it is
+  ## excluded by the same rule.
+  var spans: seq[(int, int)] = @[]
+  for tok in present:
+    let at = doc.find(tok)
+    if at >= 0: spans.add (at, at + tok.len)
+  var edges: seq[int] = @[]
+  for tok in owned:
+    let at = doc.find(tok)
+    if at >= 0:
+      edges.add at
+      edges.add at + tok.len
+  for p in clusterBoundaries(doc):
+    var ok = p notin edges
+    for (a, b) in spans:
+      if p > a and p < b: ok = false
+    if ok: result.add p
+
+proc addTokenEdit(s: var HistoryStream; doc: var string; tr: Transaction) =
+  let after = tr.changes.apply(doc)
+  s.steps.add StreamStep(tr: tr, docBefore: doc, docAfter: after)
+  doc = after
+
+proc deleteToken(s: var HistoryStream; doc: var string; x: string;
+                 present: seq[string]; userEvent: UserEvent;
+                 timeMs: int64): TokenEdit =
+  ## Remove `x` whole, recording the tokens on either side of it.
+  let (a, b) = spanOf(doc, x)
+  var left = ""
+  var right = ""
+  for tok in present:
+    if tok == x: continue
+    let at = doc.find(tok)
+    if at < 0: continue
+    if at + tok.len == a: left = tok
+    if at == b: right = tok
+  if left.len == 0 or right.len == 0:
+    raise newException(ValueError,
+      "token population: " & x & " does not have a token on both sides")
+  addTokenEdit(s, doc, localTransaction(doc, a, b, "", userEvent, timeMs,
+                                        some(caretSelection(a))))
+  TokenEdit(token: x, fresh: "", left: left, right: right)
+
+proc replaceToken(s: var HistoryStream; doc: var string; y, fresh: string;
+                  userEvent: UserEvent; timeMs: int64): TokenEdit =
+  ## Swap `y` for `fresh`, with the caret left after the fresh token.
+  let (a, b) = spanOf(doc, y)
+  addTokenEdit(s, doc, localTransaction(doc, a, b, fresh, userEvent, timeMs,
+                                        some(caretSelection(a + fresh.len))))
+  TokenEdit(token: y, fresh: fresh)
+
+proc tokenPattern(shape: StreamShape): seq[StepKind] =
+  ## `L L R L R L R` for `ssInterleaved`, `L L L L` for `ssLocalOnly` —
+  ## written out, not drawn, like `kindPattern`.
+  for e in 0 ..< TokenEvents:
+    result.add stLocal
+    if shape == ssInterleaved and e > 0: result.add stRemote
+
+proc genTokenStream*(d: GenDoc; r: var Rng; kind: TokenEditKind;
+                     shape: StreamShape): TokenStream =
+  ## A stream of `TokenEvents` local events of `kind` over a window of a
+  ## corpus document seeded with unique tokens, with remote edits between
+  ## them when `shape` is `ssInterleaved`.
+  ##
+  ## Which slot each event takes is drawn, and so is where the run of seeded
+  ## tokens is cut into the window and where in its site a remote edit lands;
+  ## the event kinds and the remote sites are written out.
+  if shape notin TokenShapes:
+    raise newException(ValueError,
+      "token population: no token stream of shape " & $shape)
+  var seeded: seq[string] = @[]
+  for i in 0 ..< SeedTokens:
+    seeded.add seedToken(i, tokenCluster(d, i))
+  var run = TokenGuardOpen
+  for tok in seeded: run.add tok
+  run.add TokenGuardClose
+  let cut = d.boundaries[r.rand(d.boundaries.len - 1)]
+  let start = d.text[0 ..< cut] & run & d.text[cut ..< d.text.len]
+  result = TokenStream(
+    stream: HistoryStream(docId: d.id, start: start, intended: shape,
+                          steps: @[]),
+    drawn: kind, seeded: seeded, events: @[], remotes: @[], sites: @[])
+
+  var doc = start
+  var present = @[TokenGuardOpen, TokenGuardClose] & seeded
+  var owned: seq[string] = @[]
+  for slot in 0 ..< TokenEvents:
+    owned.add seeded[slotFirst(slot)]
+    owned.add seeded[slotFirst(slot) + 1]
+  var order: seq[int] = @[]
+  for slot in 0 ..< TokenEvents: order.add slot
+  for i in countdown(order.high, 1):
+    # The draw is taken BEFORE the swap, never inside it: the JS backend
+    # evaluates a `swap` argument's location once to read and once to write,
+    # so `swap(order[i], order[r.rand(i)])` draws twice there and hands back a
+    # sequence with a slot repeated and a slot missing, while C still shuffles.
+    let j = r.rand(i)
+    swap(order[i], order[j])
+
+  var t: int64 = 0
+  var events = 0
+  var freshCount = 0
+  for step in tokenPattern(shape):
+    case step
+    of stLocal:
+      let x = seeded[slotFirst(order[events])]
+      let y = seeded[slotFirst(order[events]) + 1]
+      # The caret goes to the start of the event's first token, so the
+      # selection the event records BEFORE it is a position the oracle can
+      # find again by `find`.
+      t += NewGroupDelayMs * 2
+      let (xAt, _) = spanOf(doc, x)
+      result.stream.steps.add StreamStep(
+        tr: transaction(identityChangeSet(doc.len), some(caretSelection(xAt)),
+                        @[],
+                        @[Annotation(kind: anUserEvent, userEvent: ueSelect),
+                          Annotation(kind: anTime, timeMs: t)]),
+        docBefore: doc, docAfter: doc)
+      # Every transaction of one event carries ONE timestamp, which is also
+      # how `localMarkers` and `tokenEventKinds` read events back.
+      t += 1
+      var ev = TokenEvent(edits: @[])
+      case kind
+      of tekDeletion:
+        ev.edits.add deleteToken(result.stream, doc, x, present, ueDelete, t)
+      of tekReplacement:
+        let fresh = freshTokenFor(d, freshCount)
+        inc freshCount
+        ev.edits.add replaceToken(result.stream, doc, x, fresh, ueInput, t)
+        present.add fresh
+        owned.add fresh
+      of tekMixed:
+        # One user event for both halves: grouping joins only edits of the
+        # same kind, and the deletion's collapse point is the left edge of
+        # `y`, so the replacement is ADJACENT to the deletion's inversion.
+        ev.edits.add deleteToken(result.stream, doc, x, present, ueInput, t)
+        let fresh = freshTokenFor(d, freshCount)
+        inc freshCount
+        ev.edits.add replaceToken(result.stream, doc, y, fresh, ueInput, t)
+        present.add fresh
+        owned.add fresh
+      result.events.add ev
+      inc events
+    of stRemote:
+      let k = result.remotes.len
+      let site = TokenSiteOrder[k mod TokenSiteOrder.len]
+      let anchors = eventAnchors(doc, result.events)
+      var candidates: seq[int] = @[]
+      for p in safeRemotePositions(doc, present, owned):
+        if siteOf(p, anchors) == site: candidates.add p
+      if candidates.len == 0:
+        raise newException(ValueError,
+          "token population: no position " & $site & " the local events in " &
+          d.id)
+      let at = candidates[r.rand(candidates.len - 1)]
+      let tok = remoteToken(k)
+      addTokenEdit(result.stream, doc, remoteTransaction(doc, at, at, tok))
+      result.remotes.add tok
+      result.sites.add site
+      present.add tok
+    of stSelection:
+      discard
+
+# ---------------------------------------------------------------------------
+# Reading the second population back
+# ---------------------------------------------------------------------------
+
+proc tokenEventKinds*(ts: TokenStream): seq[TokenEditKind] =
+  ## The kind of every local EVENT, read back from its transactions' own
+  ## change sets: one event per timestamp, as `localMarkers` reads them. A
+  ## changed range that removes bytes and inserts none is a deletion, one
+  ## that removes and inserts is a replacement, and an event holding both is a
+  ## mixed group. A range that only inserts has no class here and RAISES —
+  ## this population has no insertions, and one arriving is the population
+  ## regressing to the one above.
+  var removes = 0
+  var swaps = 0
+  var open = false
+  var currentTime = int64.low
+  template flush() =
+    if removes > 0 and swaps > 0: result.add tekMixed
+    elif removes > 0: result.add tekDeletion
+    elif swaps > 0: result.add tekReplacement
+    else:
+      raise newException(ValueError,
+        "token population: an event that changes nothing")
+    removes = 0
+    swaps = 0
+  for st in ts.stream.steps:
+    if st.stepKind != stLocal: continue
+    let t = timeOf(st.tr)
+    if open and t != currentTime: flush()
+    open = true
+    currentTime = t
+    for rg in changedRanges(st.tr.changes, individual = true):
+      if rg.toA == rg.fromA:
+        raise newException(ValueError,
+          "token population: a local INSERTION in " & ts.stream.docId)
+      if rg.inserted.len == 0: inc removes
+      else: inc swaps
+  if open: flush()
+
+proc tokenRemoteSites*(ts: TokenStream): seq[TokenSite] =
+  ## Where every remote edit landed, read back from the remote transaction's
+  ## own change set and the document it applied to, relative to the local
+  ## events already behind it.
+  var behind = 0
+  var lastTime = int64.low
+  for st in ts.stream.steps:
+    case st.stepKind
+    of stLocal:
+      let t = timeOf(st.tr)
+      if t != lastTime:
+        inc behind
+        lastTime = t
+    of stRemote:
+      var at = -1
+      for rg in changedRanges(st.tr.changes):
+        at = rg.fromA
+        break
+      if at < 0:
+        # `siteOf` would read "no position" as BEFORE every owned region and
+        # agree with a constructor that meant `tsBefore`.
+        raise newException(ValueError,
+          "token population: a remote transaction that changes nothing in " &
+          ts.stream.docId)
+      if behind > ts.events.len:
+        raise newException(ValueError,
+          "token population: more local events than were recorded")
+      result.add siteOf(at, eventAnchors(st.docBefore,
+                                         ts.events.toOpenArray(0, behind - 1)))
+    of stSelection:
+      discard
+
+proc tokenEditMismatches*(ts: TokenStream): seq[string] =
+  ## Every way the recorded surgery disagrees with the transactions it
+  ## describes. The oracle reads the record, so the record is CHECKED against
+  ## the bytes each transaction actually removed and inserted, and a deletion's
+  ## neighbours against the document it was made in.
+  var edits: seq[TokenEdit] = @[]
+  for ev in ts.events:
+    for e in ev.edits: edits.add e
+  var i = 0
+  for st in ts.stream.steps:
+    if st.stepKind != stLocal: continue
+    if i >= edits.len:
+      result.add "a local transaction with no recorded edit"
+      continue
+    let e = edits[i]
+    inc i
+    var ranges = 0
+    for rg in changedRanges(st.tr.changes, individual = true):
+      inc ranges
+      let removed = st.docBefore[rg.fromA ..< rg.toA]
+      if removed != e.token:
+        result.add "removed " & removed & ", recorded " & e.token
+      if rg.inserted != e.fresh:
+        result.add "inserted " & rg.inserted & ", recorded " & e.fresh
+      if e.fresh.len == 0:
+        let l = rg.fromA - e.left.len
+        let rEnd = rg.toA + e.right.len
+        if l < 0 or st.docBefore[l ..< rg.fromA] != e.left:
+          result.add e.token & ": recorded left neighbour " & e.left &
+            " is not on its left"
+        if rEnd > st.docBefore.len or st.docBefore[rg.toA ..< rEnd] != e.right:
+          result.add e.token & ": recorded right neighbour " & e.right &
+            " is not on its right"
+    if ranges != 1:
+      result.add "a local transaction with " & $ranges & " changed ranges"
+  if i != edits.len:
+    result.add $(edits.len - i) & " recorded edit(s) with no transaction"
+
+proc tokenCollisions*(ts: TokenStream): seq[string] =
+  ## Every document of the stream in which a token occurs more than once, and
+  ## every token the final document holds a number of times other than the
+  ## one the stream implies: once for a token nothing removed, never for one a
+  ## local event removed. A remote edit that landed INSIDE a token splits it,
+  ## and shows up here as a token that is not there.
+  var removed: seq[string] = @[]
+  var fresh: seq[string] = @[]
+  for ev in ts.events:
+    for e in ev.edits:
+      removed.add e.token
+      if e.fresh.len > 0: fresh.add e.fresh
+  if ts.seeded.len != SeedTokens:
+    result.add $ts.seeded.len & " seeded tokens, expected " & $SeedTokens
+  let all = @[TokenGuardOpen, TokenGuardClose] & ts.seeded & fresh & ts.remotes
+  var docs = @[ts.stream.start]
+  for st in ts.stream.steps: docs.add st.docAfter
+  for doc in docs:
+    for tok in all:
+      if doc.count(tok) > 1:
+        result.add tok & " occurs " & $doc.count(tok) & " times"
+  let final = docs[^1]
+  for tok in all:
+    let want = if tok in removed: 0 else: 1
+    if final.count(tok) != want:
+      result.add tok & " occurs " & $final.count(tok) & " times in the final " &
+        "document, expected " & $want
+
+func describe*(ts: TokenStream): string =
+  ts.stream.docId & " " & $ts.drawn & " x " & $ts.stream.intended & " " &
+    $ts.events.len & " events, " & $ts.remotes.len & " remote"

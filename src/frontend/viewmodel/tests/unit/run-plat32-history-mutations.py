@@ -66,6 +66,21 @@ Verification-Harness-Traps, applied rather than cited:
            count constant out of the subjects and REJECTS an arm whose needle
            contains one of their names or one of their values.
 
+THE SECOND POPULATION, AND THE ARM ITS ABSENCE LET THROUGH
+-----------------------------------------------------------
+Every local edit of the marker population INSERTS, and an insertion's
+inversion restores no text — so `M16`, which files a local edit's event with
+its inverted sections' spans and none of their text, left every case of both
+suites green when it was first performed (codetracer 67e14451a: 49 of 49 law
+cases, 59 of 59 example cases). The redo path did not catch it either:
+undoing an insertion is a deletion, but its redo event is made by
+`recordStep`, and the arm is in `record`. The second population — local
+DELETIONS, REPLACEMENTS and MIXED GROUPS over a document seeded with unique
+tokens, with an oracle that is token surgery by `find` and slicing — is what
+kills it, and nothing of the marker population does. `G5` turns that
+population's deletions back into insertions, which is the shape of the gap
+it closes.
+
 BOTH SUITES RUN FOR EVERY ARM. They share `history.nim` and the generator, so
 an arm on either can redden either; running only "the suite an arm belongs to"
 would be the harness deciding in advance which case is allowed to notice, which
@@ -161,6 +176,16 @@ SEL_UNDO = "undo-selection restores the selection and leaves the document alone"
 REDO_BEFORE = "rebased redo x rsAtEdge x remote BEFORE the undo"
 REDO_AFTER = "rebased redo x rsAtEdge x remote AFTER the undo"
 
+# The second population: local deletions, replacements and mixed groups.
+H1_TOKEN_DELETION = "LAW-H1 x tekDeletion x ssLocalOnly"
+H1_TOKEN_MIXED = "LAW-H1 x tekMixed x ssInterleaved"
+H2_TOKEN_REPLACEMENT = "LAW-H2 x tekReplacement x ssInterleaved"
+TOKEN_BUILT = "the token population was built WITHOUT RAISING"
+TOKEN_REALISED = ("§34 — every token stream REALISED the edit kind it was "
+                  "drawn for")
+TOKEN_SITES = ("remote edits land BEFORE, BETWEEN and AFTER the local events, "
+               "never inside a token")
+
 VOCAB_UNDO = "VOCAB undo and redo walk the event history"
 VOCAB_REFUSE = "VOCAB undo REFUSES on an empty history, by name"
 VOCAB_SEL = "VOCAB undo-selection is a SELECTION walk and moves no text"
@@ -180,6 +205,8 @@ NAMED_CASES = [
     GATE_MINE, GATE_CONTROL, TWO_EVENTS, SEL_UNDO, REDO_BEFORE, REDO_AFTER,
     VOCAB_UNDO, VOCAB_REFUSE, VOCAB_SEL, VOCAB_REDO_SEL, VOCAB_GROUP,
     VOCAB_GONE, ISOLATED_SEL, SEL_REBASED, CLASSIFIER_SCAN,
+    H1_TOKEN_DELETION, H1_TOKEN_MIXED, H2_TOKEN_REPLACEMENT,
+    TOKEN_BUILT, TOKEN_REALISED, TOKEN_SITES,
 ]
 
 
@@ -424,6 +451,28 @@ ARMS = [
         "not do it",
     ),
 
+    Arm(
+        "M16", HISTORY,
+        "    st = st.addChanges(ev.get, timeOf(t))\n",
+        "    var lost = ev.get\n"
+        "    var spans: seq[Edit] = @[]\n"
+        "    for r in changedRanges(lost.changes, individual = true):\n"
+        "      spans.add Edit(fromPos: r.fromA, toPos: r.toA, insert: \"\")\n"
+        "    lost.changes = changeSet(lost.changes.length, spans)\n"
+        "    st = st.addChanges(lost, timeOf(t))\n",
+        H1_TOKEN_DELETION,
+        "**A LOCAL DELETION'S INVERTED TEXT IS DROPPED.** `record` files the "
+        "event with every section of its inversion kept at its extent and "
+        "emptied of text, so undo removes what an edit inserted and never puts "
+        "back what it deleted. Every edit of the marker population is an "
+        "insertion, whose inversion has no text to lose, and the redo path is "
+        "`recordStep`'s, not `record`'s — so this arm was invisible to both "
+        "suites until the second population existed: performed at codetracer "
+        "67e14451a it left all of them green. It dies on the first undo of a "
+        "token deletion, with no remote edit anywhere, and only in that "
+        "population's cells",
+    ),
+
     # =======================================================================
     # THE POPULATION
     # =======================================================================
@@ -485,6 +534,21 @@ ARMS = [
         "annotation list that happens to agree on today's constructors. It is "
         "the re-derivation §30a is about, in a classifier: correct today, and "
         "invisible to every assertion about what the streams ANSWER",
+    ),
+    Arm(
+        "G5", GENERATOR,
+        '  addTokenEdit(s, doc, localTransaction(doc, a, b, "", userEvent, '
+        'timeMs,\n',
+        '  addTokenEdit(s, doc, localTransaction(doc, a, a, x, userEvent, '
+        'timeMs,\n',
+        TOKEN_REALISED,
+        "**THE SECOND POPULATION'S DELETIONS BECOME INSERTIONS** — the "
+        "population put back into the marker population's blind spot, which "
+        "is the gap it exists to close. The token is inserted a second time "
+        "where it starts instead of being removed, so the stream is still "
+        "well-formed, still interleaved and still the drawn length. What "
+        "refuses it is the per-kind EQUALITY between the kind drawn and the "
+        "kind the transactions' own change sets say they are",
     ),
 
     # =======================================================================
@@ -648,8 +712,13 @@ COUNT_CONSTANT = re.compile(
     r"^[ \t]*(?:const[ \t]+)?(ExpectedAssertions|ExpectedCases|"
     r"ForbiddenInOracleCount|StreamShapeCount|RemoteSiteCount|StreamSteps|"
     r"GroupingKeystrokes|GroupingKinds|Keystrokes|FuzzRounds|"
-    r"MaxHistoryDepth|MaxSelectionsPerEvent|NewGroupDelayMs|LawCount)\*?"
+    r"MaxHistoryDepth|MaxSelectionsPerEvent|NewGroupDelayMs|LawCount|"
+    r"TokenEvents|TokenEditKindCount|TokenSiteCount)\*?"
     r"[ \t]*=[ \t]*(\d+)", re.M)
+# The second population's three counts are DERIVATIONS today, so none of them
+# matches; they are listed so that a literal written for one later is declared
+# here the moment it is written, as `StreamShapeCount` and `RemoteSiteCount`
+# are.
 # THE NAME LIST AND THE VALUE LIST ARE NOT THE SAME LIST, AND THE SPLIT IS
 # DELIBERATE — it was taken after this scan refused three arms on its first run.
 #
@@ -692,6 +761,10 @@ def declared_counts() -> dict:
 CASE_TEMPLATES = [
     ('test "LAW-H1 x " & $shape:', LAWS, "THE LAW-H1 CELL"),
     ('test "LAW-H6 x " & $shape:', LAWS, "THE LAW-H6 CELL"),
+    ('test "LAW-H1 x " & $kind & " x " & $shape:', LAWS,
+     "THE LAW-H1 CELL OF THE SECOND POPULATION"),
+    ('test "LAW-H2 x " & $kind & " x " & $shape:', LAWS,
+     "THE LAW-H2 CELL OF THE SECOND POPULATION"),
     ('test "FUZZ-4 x corpus class " & $(classIndex + 1):', LAWS,
      "THE FUZZ-4 CELL"),
     ('test "delivery " & order.id & " x " & $site:', EX,
