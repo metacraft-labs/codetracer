@@ -79,6 +79,7 @@ get-default-org
 trace
 gfx-replay
 doctor
+plugins
 # The launcher hands `completion` and `__complete` to the help-delegate
 # itself; `completion` is declared because ct-describe-commands lists it.
 completion
