@@ -1714,6 +1714,22 @@ test_lane_files() {
 		# removes.
 		echo src/frontend/tests/index_startup_state_test.nim
 		#
+		# `index_config_user_only_settings_test.nim` loads the desktop's
+		# configuration (`index/config.loadConfig`) for a folder whose
+		# `.config.yaml` names an Agent Harbor server, an agent command, a
+		# replay backend and the other user-only settings
+		# (`common/user_only_settings`), with the environment's Harbor key set,
+		# and asserts each comes from the user's own configuration (or the
+		# shipped default), while ordinary settings still come from the
+		# folder. The main process's real Agent Harbor follower then runs over
+		# that configuration with `fetch` recorded: no request goes to the
+		# folder's server, and with a server in the user's configuration (the
+		# control) the follower's requests carry the environment's key there.
+		# Needs a scratch `CODETRACER_HOME` (it writes the user's
+		# configuration and refuses to run without one); writes only there
+		# and under `mkdtemp` directories.
+		echo src/frontend/tests/index_config_user_only_settings_test.nim
+		#
 		# `host_session_guard_test.nim` holds `ct host`'s admission rule to
 		# the cases one end-to-end run cannot reach: a supervisor's secret
 		# (used, removed from the environment, refused when weak without

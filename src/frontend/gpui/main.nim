@@ -18025,12 +18025,13 @@ proc runOpen(cmd: GpuiCommand): int =
   gMenu = newMenuVM(nativeFrontEndMenu("CodeTracer"))
   refreshGpuiMenuAvailability()
   # CTF-M3: the Agent Harbor server this window follows, chosen as the
-  # terminal chooses it (`CODETRACER_AGENT_HARBOR_URL`, the configuration's
-  # `agentHarbor.baseUrl`, the local daemon's published endpoint), sending
+  # terminal chooses it (`CODETRACER_AGENT_HARBOR_URL`, the user's own
+  # configuration's `agentHarbor.baseUrl`, never a folder's `.config.yaml`,
+  # then the local daemon's published endpoint), sending
   # only what CodeTracer's own surfaces set (OPERATOR DIRECTION 2026-11-27).
   # None found: nothing of Agent Harbor is drawn.
   if opensWindow(cmd):
-    let source = newAgentHarborSource(chooseConfiguredServer(getCurrentDir()))
+    let source = newAgentHarborSource(chooseConfiguredServer())
     if not source.isNil:
       gAgentHarbor = newAgentHarborWindow(source)
   defer:

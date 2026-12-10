@@ -6,7 +6,7 @@ import
   ./layout_config_repair,
   ./mode_default_layout,
   ../../common/[ paths, ct_logging, trace_source_paths, review_source_paths,
-                 config_file_write ]
+                 config_file_write, user_only_settings ]
 
 type
   ServerData* = object
@@ -434,6 +434,66 @@ proc findConfig(folder: cstring, configPath: cstring): cstring =
       else:
         current = parent
 
+proc jsonTextOf(value: js): cstring {.importjs: """(function (v) {
+  try { return JSON.stringify(v); } catch (e) { return '\u0000unserializable'; }
+})(#)""".}
+  ## `value` as JSON text, to compare two settings; `undefined` for an
+  ## absent one. A value JSON cannot hold (a YAML alias cycle) gets a fixed
+  ## text instead of stopping the load: the comparison only feeds the log.
+
+proc removeKey(obj: js; key: cstring) {.importjs: "(delete #[#])".}
+
+proc isPlainObject(value: js): bool {.importjs:
+  "(function (v) { return v !== null && typeof v === 'object' && !Array.isArray(v); })(#)".}
+
+proc userConfigFile(): cstring =
+  ## The user's own configuration file, `<config dir>/.config.yaml`.
+  cstring(userConfigDir / configPath)
+
+proc isUserConfigFile(file: cstring): bool =
+  ## Whether `file` is the user's own configuration file, and not one found
+  ## in or above the opened folder.
+  file.len > 0 and nodePath.resolve(file) == nodePath.resolve(userConfigFile())
+
+proc keepUserOnlySettings*(config: Config; user: js): seq[cstring] =
+  ## Gives every user-only setting (`common/user_only_settings`) of `config`,
+  ## read from a file other than the user's own, the value `user` (the user's
+  ## configuration, `readUserOnlySettingsSource`) has; a setting `user` leaves
+  ## out is removed. Returns the settings whose value that changed, for the
+  ## log. Each setting is taken whole, so a folder's file never pairs a value
+  ## of its own (a server) with one of the user's (the key).
+  let target = cast[js](config)
+  if not isPlainObject(target):
+    return
+  for key in UserOnlySettings:
+    let name = cstring(key)
+    let own = if isPlainObject(user): user[name] else: jsUndefined
+    if jsonTextOf(target[name]) != jsonTextOf(own):
+      result.add name
+    if own.isUndefined:
+      removeKey(target, name)
+    else:
+      target[name] = own
+
+proc readUserOnlySettingsSource(): Future[js] {.async.} =
+  ## Where the user-only settings come from: the user's own configuration
+  ## file, else (no such file, or one that cannot be read or parsed) the
+  ## shipped default compiled into the app (`config.defaultConfigYaml`).
+  ## Writes nothing, and never reads a file found in or above a folder.
+  let file = userConfigFile()
+  if fs.existsSync(file):
+    let (text, err) = await fsreadFileWithErr(file)
+    if err.isNil:
+      try:
+        let parsed = yaml.load(text)
+        if isPlainObject(parsed):
+          return parsed
+      except:
+        discard
+    warnPrint "config: the user configuration ", file, " could not be read; ",
+      "the shipped defaults apply to the settings only it may give"
+  return yaml.load(cstring(defaultConfigYaml))
+
 proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring"", send: bool = false): Future[Config] {.async.} =
   var file = findConfig(startOptions.folder, configPath)
   if file.len == 0:
@@ -460,6 +520,16 @@ proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring""
     quit(1)
   try:
     let config = cast[Config](yaml.load(s))
+    if not isUserConfigFile(file):
+      # A file found walking up from the opened folder can come with a
+      # checkout: it gives no user-only setting (`common/user_only_settings`),
+      # so the Agent Harbor server the key below is sent to, the agent it
+      # runs and the programs and files the app uses stay the user's.
+      let user = await readUserOnlySettingsSource()
+      for name in keepUserOnlySettings(config, user):
+        warnPrint "config: ", file, " sets `", name, "`, which only the user ",
+          "configuration (", userConfigFile(), ") may set; the user ",
+          "configuration's value is used"
     config.shortcutMap = initShortcutMap(config.bindings)
     # The developer setting's per-launch override (`common/config.nim`,
     # `sharedEditor`): `1` turns the shared editor on, `0` off.

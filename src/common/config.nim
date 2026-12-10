@@ -1,9 +1,11 @@
 ## keep this in sync with types.nim Config def
 ## a file with config code for the c backend, used mostly by ui_data for repl/tests
 
-import std / [ strutils, sequtils, streams, strformat, os ]
+import std / [ strutils, sequtils, streams, strformat, os, macros ]
 import json_serialization/std/tables, yaml
-import .. / common / [paths, types, config_file_write]
+import .. / common / [paths, types, config_file_write, user_only_settings]
+
+export user_only_settings
 
 type
   RRBackendConfig* = object
@@ -149,7 +151,9 @@ type
     ## The `agentHarbor:` block (codetracer-pm
     ## DeepReview/Agentic-Coding-Integration.md §6.8): the Agent Harbor server
     ## a worktree agent session is started on. An empty `baseUrl` means none
-    ## is configured.
+    ## is configured. A user-only setting (`user_only_settings`): only the
+    ## user's own configuration gives it, so a `.config.yaml` found walking
+    ## up from a folder never names the server the key is sent to.
     baseUrl* {.defaultVal: "".}: string
     apiKey* {.defaultVal: "".}: string
     agent* {.defaultVal: "".}: string
@@ -387,6 +391,80 @@ proc parseConfig*(raw: string): Config =
   result[] = config
   result.shortcutMap = initShortcutMap(config.bindings)
 
+const shippedDefaultConfigText = staticRead("../config/default_config.yaml")
+  ## The shipped default configuration, compiled in: what the user-only
+  ## settings are when the user has no configuration file of their own, or
+  ## one that cannot be read.
+
+proc isUserConfigFile*(file: string): bool =
+  ## Whether `file` is the user's own configuration file
+  ## (`userConfigFilePath`), and not one found in or above a folder. A path
+  ## that cannot be resolved (`absolutePath` reads the working directory,
+  ## which may be gone) counts as another file: the user's values are then
+  ## applied over it, which leaves the user's own file unchanged anyway.
+  if file.len == 0:
+    return false
+  try:
+    normalizedPath(absolutePath(file)) ==
+      normalizedPath(absolutePath(userConfigFilePath()))
+  except CatchableError:
+    false
+
+macro fieldOf(obj: typed; name: static string): untyped =
+  ## `obj.<name>`, for a field name known at compile time.
+  newDotExpr(obj, ident(name))
+
+proc configFieldNames(): seq[string] {.compileTime.} =
+  var probe: ConfigObject
+  for name, _ in fieldPairs(probe):
+    result.add name
+
+static:
+  # A listed setting that is not a field of the schema would silently stay
+  # a folder's to give.
+  for key in UserOnlySettings:
+    doAssert key in configFieldNames(),
+      "user-only setting `" & key & "` is not a field of ConfigObject"
+
+proc keepUserOnlySettings*(config: Config; user: Config): seq[string] =
+  ## Gives every user-only setting (`common/user_only_settings`) of `config`,
+  ## read from a file other than the user's own, the value it has in `user`
+  ## (the user's configuration, `readUserConfig`). Returns the settings whose
+  ## value that changed, so the caller can say which ones it did not take.
+  if config.isNil or user.isNil:
+    return
+  for name, value in fieldPairs(config[]):
+    when name in UserOnlySettings:
+      if value != fieldOf(user[], name):
+        result.add name
+        value = fieldOf(user[], name)
+
+proc readUserConfig*(): Config =
+  ## The user's own configuration: `<config dir>/.config.yaml`, or the
+  ## shipped default when there is no such file or it cannot be read. Writes
+  ## nothing, and never reads a `.config.yaml` found in or above a folder:
+  ## this is where the user-only settings come from.
+  let file = userConfigFilePath()
+  if fileExists(file):
+    try:
+      return parseConfig(readFile(file))
+    except CatchableError as e:
+      stderr.writeLine "warning: the user configuration ", file,
+        " could not be read (", e.msg, "); the shipped defaults apply to ",
+        "the settings only it may give"
+  parseConfig(shippedDefaultConfigText)
+
+proc applyUserOnlySettings*(config: Config; file: string) =
+  ## When `file`, the file `config` was read from, is not the user's own,
+  ## gives every user-only setting of `config` the user's value, and says on
+  ## stderr which settings `file` gave another value.
+  if config.isNil or isUserConfigFile(file):
+    return
+  for key in keepUserOnlySettings(config, readUserConfig()):
+    stderr.writeLine "warning: ", file, " sets `", key, "`, which only the ",
+      "user configuration (", userConfigFilePath(), ") may set; ",
+      "the user configuration's value is used"
+
 proc loadConfig*(folder: string, inTest: bool): Config =
   # ignore inTest from now: TODO eventually remove?
   var file = findConfig(folder, configPath)
@@ -409,6 +487,11 @@ proc loadConfig*(folder: string, inTest: bool): Config =
     quit(1)
   try:
     var c = parseConfig(raw)
+
+    # A file found walking up from `folder` can come with a checkout: it
+    # gives no user-only setting (`common/user_only_settings`), so a folder
+    # never chooses the program `ct` runs or the server it connects to.
+    applyUserOnlySettings(c, file)
 
     # Auto-discover ct-native-replay from PATH if not configured.
     if c.rrBackend.path == "":

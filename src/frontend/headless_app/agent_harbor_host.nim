@@ -15,10 +15,12 @@
 ## they land on, or of one another front-end stepped to, is what
 ## `takeInboxRequest` hands the front-end to open as a tab.
 ##
-## The server is, in order: `CODETRACER_AGENT_HARBOR_URL`, the configuration's
-## `agentHarbor.baseUrl`, and the local Agent Harbor daemon's published
-## endpoint. The first two are the server CodeTracer also starts agent
-## sessions on, with their API key; the local daemon is called without one.
+## The server is, in order: `CODETRACER_AGENT_HARBOR_URL`, the user's own
+## configuration's `agentHarbor.baseUrl` (a user-only setting: a folder's
+## `.config.yaml` never names it), and the local Agent Harbor daemon's
+## published endpoint. The first two are the server CodeTracer also starts
+## agent sessions on, with their API key; the local daemon is called without
+## one.
 ## With none of them a front-end has no Agent Harbor source and draws nothing
 ## of it.
 ##
@@ -94,25 +96,23 @@ proc chooseServer*(configBaseUrl, configApiKey: string;
       origin: soLocalDaemon)
   AgentHarborServerChoice(found: false, origin: soNone, reason: local.reason)
 
-proc configuredAgentHarbor*(folder: string): tuple[baseUrl, apiKey: string] =
-  ## The `agentHarbor:` block of the CodeTracer configuration that applies to
-  ## `folder` (its nearest `.config.yaml`, else the user's), read without
-  ## writing anything; empty when there is none or it cannot be read.
-  var file = findConfig(folder, configPath)
-  if file.len == 0:
-    file = userConfigDir / configPath
-  if not fileExists(file): return
+proc configuredAgentHarbor*(): tuple[baseUrl, apiKey: string] =
+  ## The `agentHarbor:` block of the user's own CodeTracer configuration
+  ## (`common/config.readUserConfig`: `<config dir>/.config.yaml`, else the
+  ## shipped default), read without writing anything; empty when it cannot
+  ## be read. `agentHarbor` is a user-only setting
+  ## (`common/user_only_settings`): a `.config.yaml` in or above the folder
+  ## a front-end runs in never chooses the server, nor receives the key.
   try:
-    let config = parseConfig(readFile(file))
+    let config = readUserConfig()
     if not config.isNil:
       result = (config.agentHarbor.baseUrl, config.agentHarbor.apiKey)
   except CatchableError:
     discard
 
-proc chooseConfiguredServer*(folder: string;
-                             env: EnvLookup = processEnv()): AgentHarborServerChoice =
-  ## `chooseServer` over the configuration that applies to `folder`.
-  let configured = configuredAgentHarbor(folder)
+proc chooseConfiguredServer*(env: EnvLookup = processEnv()): AgentHarborServerChoice =
+  ## `chooseServer` over the user's own configuration.
+  let configured = configuredAgentHarbor()
   chooseServer(configured.baseUrl, configured.apiKey, env)
 
 proc newAgentHarborSource*(choice: AgentHarborServerChoice): AgentHarborSource =

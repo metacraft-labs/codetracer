@@ -2350,6 +2350,9 @@ type
   Config* = ref object
     # The config object is the schema for config yaml files
     # keep it in sync with common/config.nim definition
+    # The user-only settings (`common/user_only_settings`) hold the user's
+    # own configuration's values, with the per-launch overrides applied over
+    # them (`index/config.loadConfig`).
     theme*:                   cstring
     version*:                 cstring
     flow*:                    FlowConfigObjWrapper
@@ -2380,7 +2383,9 @@ type
     agentHarbor*:             AgentHarborConfig
       ## `agentHarbor:` (Agentic-Coding-Integration.md §6.8); nil when the
       ## file has none. `index/config` applies `CODETRACER_AGENT_HARBOR_URL`
-      ## and `CODETRACER_AGENT_HARBOR_API_KEY` over it.
+      ## and `CODETRACER_AGENT_HARBOR_API_KEY` over it. A user-only setting
+      ## (`common/user_only_settings`): `index/config` takes it from the
+      ## user's own configuration, never from a folder's `.config.yaml`.
       ## `sharedEditor:` (see `common/config.nim`): the editor pane draws the
       ## shared editing core, or Monaco when it is `false`. js-yaml leaves it
       ## undefined in a config written before it existed, which
