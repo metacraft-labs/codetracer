@@ -9,7 +9,7 @@
 ## it did not shape itself.  Nothing here is mocked: every case reads a real
 ## file through the real reader.
 
-import std/[os, posix, strutils, unittest]
+import std/[json, os, posix, strutils, unittest]
 
 import results
 from codetracer_ctfs/types import nil
@@ -339,7 +339,8 @@ const
                "/workspace/project/src/util.c"]
 
 proc buildMetaDat(version: uint16, extFlags: uint32 = 0,
-                  withPathList = false, argsCount = 0'u64): string =
+                  withPathList = false, argsCount = 0'u64,
+                  flags = 0'u16): string =
   ## A complete ``meta.dat`` body stamped with an explicit version, laid out
   ## as version 7 (``internal-files.md`` §"Metadata (meta.dat)"):
   ## ``flags_ext`` always present, nothing after ``recorder_id``.
@@ -347,9 +348,13 @@ proc buildMetaDat(version: uint16, extFlags: uint32 = 0,
   ## ``withPathList`` appends the path list versions 3 to 5 wrote after
   ## ``recorder_id``; versions 6 and 7 have none, and a reader must not look
   ## for one.
+  ##
+  ## ``flags`` is the flag word. Only bits that add no block of their own
+  ## belong here, such as the ``paths.dat`` record-layout bits 4 and 14: the
+  ## body below carries none of the optional blocks bits 0-3 announce.
   result.add "CTMD"
   result.putU16Le(version)
-  result.putU16Le(0)  # flags — no optional blocks
+  result.putU16Le(flags)
   result.putU32Le(extFlags)
   result.putVarString(RecordingId)
   result.putVarString(Program)
@@ -364,9 +369,14 @@ proc buildMetaDat(version: uint16, extFlags: uint32 = 0,
 proc writeContainerWithMetaDat(root: string, name: string, version: uint16,
                                extFlags: uint32 = 0,
                                withPathList = false,
-                               paths: seq[string] = SrcPaths): string =
+                               paths: seq[string] = SrcPaths,
+                               flags = 0'u16): string =
+  ## A container holding ``meta.dat`` and, when ``paths`` is not empty, a
+  ## ``paths.dat`` / ``paths.off`` table with one record per element of
+  ## ``paths``, taken as the record's bytes (``pathsTable``).
   result = root / name
-  var files = @[("meta.dat", buildMetaDat(version, extFlags, withPathList))]
+  var files = @[("meta.dat",
+    buildMetaDat(version, extFlags, withPathList, flags = flags))]
   if paths.len > 0:
     let (dat, off) = pathsTable(paths)
     files.add ("paths.dat", dat)
@@ -752,3 +762,203 @@ suite "CTFS filemap versions":
     writeMinimalCtfs(ctPath, @[("filemap.bin", filemap)])
     let output = captureStdout(proc () = discard materializeCtfsSources(ctPath, root))
     check output.contains("unsupported CTFS filemap version 3")
+
+# ---------------------------------------------------------------------------
+# paths.dat records and path ids
+# ---------------------------------------------------------------------------
+
+proc sidecarPaths(dir: string): seq[string] =
+  ## ``dir``'s ``paths.json`` sidecar as a list.  A missing sidecar raises,
+  ## which fails the test that read it.
+  parseJson(readFile(dir / "paths.json")).to(seq[string])
+
+proc filemapOfSources(sources: seq[(string, string)]): string =
+  ## A version 2 filemap of source entries only, each ``(member, path)``: the
+  ## source's bytes are the container member ``member``, recorded under
+  ## ``path``.  The identity fields are zero and no stat tuple follows; the
+  ## reader skips both.
+  result.add "FMAP"
+  result.putU16Le(2)
+  result.putU16Le(uint16(sources.len))
+  for (member, path) in sources:
+    result.putU64Le(base40Encode(member))
+    result.add char(2) # source file
+    result.add char(0) # flags: no stat tuple
+    for _ in 0 ..< 16: result.add char(0) # content_hash
+    result.putU64Le(0)                     # file_size
+    result.putVarString(path)
+    result.putVarString("/workspace/project")
+
+suite "CTFS paths.dat path ids":
+  ## A recorded path's identity is its path id, the index of its record in
+  ## ``paths.dat``.  Record ``i`` is the bytes from ``offset[i]`` to
+  ## ``offset[i+1]`` (``codetracer-trace-format-spec`` ``internal-files.md``
+  ## §"Variable-Size Record Table"), so a record of no bytes is still record
+  ## ``i``, and ``paths.json`` keeps one entry per id, in id order, an empty
+  ## one included.  Dropping an empty record moves every later path to the id
+  ## below its own, and the Rust reader of the same table
+  ## (``InterningTables::read_source_paths``, which keeps it) then disagrees
+  ## with the sidecar about every one of them.
+  ##
+  ## Every ``check`` is in a test body, never in a helper proc: on a stock Nim
+  ## a failing ``check`` inside a helper proc does not fail its test.
+
+  test "an empty bare record keeps its path id, and the paths after it keep theirs":
+    let root = getTempDir() / "ctfs-empty-path-id-" & $getCurrentProcessId()
+    removeDir(root)
+    createDir(root)
+    defer: removeDir(root)
+
+    # meta.dat sets neither bit 4 nor bit 14, so each record is the bare path
+    # bytes: paths.dat is "a.pyb.py" and paths.off is [0, 4, 4, 8].
+    let ct = writeContainerWithMetaDat(root, "trace.ct", 7,
+      paths = @["a.py", "", "b.py"])
+    let outDir = root / "out"
+    createDir(outDir)
+
+    check materializeCtfsSources(ct, outDir)
+    let sidecar = sidecarPaths(outDir)
+    check sidecar == @["a.py", "", "b.py"]
+    # The reader's other entry point answers from the same table.
+    let recorded = readCtfsMetaDat(ct).paths
+    check recorded == @["a.py", "", "b.py"]
+    # The empty id names no file, so nothing is written for it.  This
+    # container has no filemap.bin, the only member that yields a files/
+    # payload, so no files/ entry may appear at all.
+    check not dirExists(outDir / "files")
+    check not fileExists(outDir / "files")
+
+  test "empty bare records keep their ids at either end of the table and in a run":
+    let root = getTempDir() / "ctfs-empty-path-ids-" & $getCurrentProcessId()
+    removeDir(root)
+    createDir(root)
+    defer: removeDir(root)
+
+    block edgesAndRun:
+      # paths.off is [0, 0, 4, 4, 4, 8, 8]: an empty record first, two in a
+      # row, and one that ends exactly where paths.dat does.
+      const Expected = @["", "a.py", "", "", "b.py", ""]
+      let ct = writeContainerWithMetaDat(root, "edges.ct", 7, paths = Expected)
+      let outDir = root / "edges-out"
+      createDir(outDir)
+      check materializeCtfsSources(ct, outDir)
+      let sidecar = sidecarPaths(outDir)
+      check sidecar == Expected
+      let recorded = readCtfsMetaDat(ct).paths
+      check recorded == Expected
+
+    block onlyRecordEmpty:
+      # A table of one record, and that one empty: paths.dat is an empty
+      # member and paths.off is [0, 0].  It still names path id 0, so it
+      # still gets a sidecar holding that id's one, empty, entry.
+      let ct = writeContainerWithMetaDat(root, "one.ct", 7, paths = @[""])
+      let outDir = root / "one-out"
+      createDir(outDir)
+      let recorded = readCtfsMetaDat(ct).paths
+      check recorded == @[""]
+      check materializeCtfsSources(ct, outDir)
+      let sidecar = sidecarPaths(outDir)
+      check sidecar == @[""]
+
+  test "a framed record keeps an empty path, and a framed record of no bytes is refused":
+    ## Under meta.dat bit 14 a record is ``path_len, path, line_count``, and
+    ## under bit 4 (Layout A) ``path_len, path, line_count, line_lengths``, so
+    ## an empty PATH is still a record of two bytes or more, and it was always
+    ## kept.  A record of NO bytes cannot hold that framing: every framed
+    ## record states its ``line_count`` (``internal-files.md`` §"``paths.dat``
+    ## line-count table" and §"``paths.dat`` Layout A").  Such a container is
+    ## refused, by record, as the Rust reader refuses it; skipping the record
+    ## instead renumbered every later path, as it did in the bare layout.
+    let root = getTempDir() / "ctfs-framed-empty-" & $getCurrentProcessId()
+    removeDir(root)
+    createDir(root)
+    defer: removeDir(root)
+
+    proc lineCountRecord(path: string, lineCount: uint64): string =
+      result.putLeb128(uint64(path.len))
+      result.add path
+      result.putLeb128(lineCount)
+
+    proc layoutARecord(path: string, lineLength: uint64): string =
+      # One line.  Its length is below 64 and the first entry is absolute, so
+      # its zigzag form is twice the length.
+      result.putLeb128(uint64(path.len))
+      result.add path
+      result.putLeb128(1)
+      result.putLeb128(lineLength * 2)
+
+    for (flags, layout) in [(0x4000'u16, "line-count table (bit 14)"),
+                            (0x10'u16, "Layout A (bit 4)")]:
+      checkpoint(layout)
+      let records =
+        if flags == 0x4000'u16:
+          @[lineCountRecord("a.py", 3), lineCountRecord("", 1),
+            lineCountRecord("b.py", 2)]
+        else:
+          @[layoutARecord("a.py", 5), layoutARecord("", 1),
+            layoutARecord("b.py", 7)]
+
+      let kept = writeContainerWithMetaDat(root, "kept-" & $flags & ".ct", 7,
+        paths = records, flags = flags)
+      let keptOut = root / ("kept-out-" & $flags)
+      createDir(keptOut)
+      check materializeCtfsSources(kept, keptOut)
+      let sidecar = sidecarPaths(keptOut)
+      check sidecar == @["a.py", "", "b.py"]
+
+      # The same table with its middle record emptied: paths.off now holds a
+      # record of no bytes where a framed record must be.
+      let empty = writeContainerWithMetaDat(root, "empty-" & $flags & ".ct", 7,
+        paths = @[records[0], "", records[2]], flags = flags)
+      let emptyOut = root / ("empty-out-" & $flags)
+      createDir(emptyOut)
+      var materialized = true
+      let output = captureStdout(proc () =
+        materialized = materializeCtfsSources(empty, emptyOut))
+      check not materialized
+      check not fileExists(emptyOut / "paths.json")
+      check output.contains("ct host: warning: failed to decode CTFS " &
+        "paths.dat: CTFS paths.dat record 1 is empty")
+      check refusal(empty).contains("CTFS paths.dat record 1 is empty")
+
+  test "the files/ payload skips an empty recorded path instead of writing it":
+    ## A filemap source is written to ``files/<safePayloadPath(path)>``.  An
+    ## empty recorded path has no place there: ``safePayloadPath("")`` is
+    ## ``""``, and ``files/`` joined with ``""`` is ``files`` itself.  Written
+    ## anyway, the entry's bytes replaced the ``files/`` directory with a
+    ## regular file, no later source could be written beneath it, and the
+    ## failure dropped every filemap path from ``paths.json``.  The empty path
+    ## ids of ``paths.dat`` keep their entries; only the write is skipped.
+    let root = getTempDir() / "ctfs-empty-path-payload-" &
+      $getCurrentProcessId()
+    removeDir(root)
+    createDir(root)
+    defer: removeDir(root)
+
+    const Source = "int main(void) { return 0; }\n"
+    let (dat, off) = pathsTable(@["a.py", "", "b.py"])
+    let ct = root / "trace.ct"
+    writeMinimalCtfs(ct, @[
+      ("meta.dat", buildMetaDat(7)),
+      ("paths.dat", dat),
+      ("paths.off", off),
+      # The entry with the empty path comes first, so that writing it would
+      # turn files/ into a regular file before the real source is reached.
+      ("filemap.bin", filemapOfSources(@[
+        ("s/0002", ""), ("s/0001", "/workspace/project/src/main.c")])),
+      ("s/0001", Source),
+      ("s/0002", "bytes recorded under an empty path\n")])
+    let outDir = root / "out"
+    createDir(outDir)
+
+    var materialized = false
+    let output = captureStdout(proc () =
+      materialized = materializeCtfsSources(ct, outDir))
+    check materialized
+    check output == ""
+    # The path ids of paths.dat keep their entries, the empty one included,
+    # and the filemap's one named source follows them.
+    let sidecar = sidecarPaths(outDir)
+    check sidecar == @["a.py", "", "b.py", "/workspace/project/src/main.c"]
+    check dirExists(outDir / "files")
+    check readFile(outDir / "files" / "workspace/project/src/main.c") == Source
