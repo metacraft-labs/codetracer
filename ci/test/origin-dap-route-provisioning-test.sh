@@ -83,5 +83,8 @@ for wf in "${files[@]}"; do
 	done < <(routed_languages "$langs")
 done
 
-[ "$checked" -gt 0 ] || { echo "FAIL no Windows origin-DAP workflow routes any language"; exit 1; }
+[ "$checked" -gt 0 ] || {
+	echo "FAIL no Windows origin-DAP workflow routes any language"
+	exit 1
+}
 exit "$fail"

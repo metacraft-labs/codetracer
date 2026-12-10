@@ -80,6 +80,8 @@ done
 check "the dump was taken while the stalled build was alive (its process is in build-tree.txt)" \
 	"build-tree.txt: $(cat "$diag/daemon-stall/build-tree.txt" 2>/dev/null)" \
 	grep -q "sleep 600" "$diag/daemon-stall/build-tree.txt"
+# The single quotes are deliberate: $1 is the inner bash's argument.
+# shellcheck disable=SC2016
 check "the stalled build is gone after the attempt" \
 	"the fake build's 'sleep 600' (pid $(cat "$work/hang.pid" 2>/dev/null)) is still running" \
 	bash -c '[ -s "$1" ] && ! kill -0 "$(cat "$1")" 2>/dev/null' _ "$work/hang.pid"

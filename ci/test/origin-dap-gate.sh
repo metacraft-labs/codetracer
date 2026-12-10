@@ -367,7 +367,7 @@ expect_checkout_refused() { # label, expected reason prefix, job text
 	if reason="$(check_windows_checkout_contract "$3")"; then
 		fail "the Windows checkout contract accepted a job $1"
 	fi
-	[[ "$reason" == "$2"* ]] ||
+	[[ $reason == "$2"* ]] ||
 		fail "the Windows checkout contract refused a job $1 for the wrong reason: $reason"
 }
 

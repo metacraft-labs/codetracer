@@ -26,7 +26,7 @@
 set -uo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-cd "$repo"
+cd "$repo" || exit 2
 
 story="panel/event-log/populated|Event Log"
 sizes="1600x1000,1600x1000@2"

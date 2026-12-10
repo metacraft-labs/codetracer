@@ -25,8 +25,16 @@ SELECT="$REPO_ROOT/ci/repro-lock-build-input-siblings.sh"
 WORKFLOW="$REPO_ROOT/.github/workflows/launcher-recorder-e2e.yml"
 
 pass=0 failn=0
-ok() { pass=$((pass + 1)); echo "  ok   $1"; }
-fail() { failn=$((failn + 1)); echo "  FAIL $1"; shift; for l in "$@"; do echo "       $l"; done; }
+ok() {
+	pass=$((pass + 1))
+	echo "  ok   $1"
+}
+fail() {
+	failn=$((failn + 1))
+	echo "  FAIL $1"
+	shift
+	for l in "$@"; do echo "       $l"; done
+}
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -80,12 +88,14 @@ JSON
 printf 'PRIVATE_SIBLING_CODETRACER_LAUNCHER=%s\n' "$la_rev" >"$ct/ci/toolchain.pin"
 
 resolve() { # $1 = self, $2.. = planned names
-	local self="$1"; shift
+	local self="$1"
+	shift
 	bash "$ct/ci/launcher-recorder-e2e-resolve-siblings.sh" --ct-dir "$ct" --self "$self" --planned "$(printf '%s\n' "$@")" 2>"$tmp/err"
 }
 
 # --- 1. classification -------------------------------------------------------
-out="$(resolve codetracer-native-recorder codetracer codetracer-launcher codetracer-native-recorder codetracer-trace-format-nim codetracer-native-backend)"; rc=$?
+out="$(resolve codetracer-native-recorder codetracer codetracer-launcher codetracer-native-recorder codetracer-trace-format-nim codetracer-native-backend)"
+rc=$?
 want_private="codetracer-launcher=$la_rev
 codetracer-native-backend=$nb_rev"
 got_private="$(sed -n '/^private<<LRC_PRIVATE_EOF$/,/^LRC_PRIVATE_EOF$/p' <<<"$out" | sed '1d;$d')"
@@ -95,14 +105,16 @@ else
 	fail "native edge resolves from the locks and homes" "rc=$rc" "got private: $got_private" "$(cat "$tmp/err")"
 fi
 
-out="$(resolve codetracer-python-recorder codetracer codetracer-launcher codetracer-python-recorder codetracer-trace-format-nim)"; rc=$?
+out="$(resolve codetracer-python-recorder codetracer codetracer-launcher codetracer-python-recorder codetracer-trace-format-nim)"
+rc=$?
 if [ "$rc" -eq 0 ] && grep -qx 'off-lock=codetracer-python-recorder' <<<"$out" && ! grep -q 'codetracer-trace-format-nim=' <<<"$out"; then
 	ok "a public flake input that repro.lock pins (trace-format-nim) comes from the lock, and a build-input caller is the off-lock override"
 else
 	fail "python edge: lock before flake home, caller is the off-lock override" "rc=$rc" "$out"
 fi
 
-out="$(resolve codetracer codetracer-launcher codetracer-python-recorder DemoVideoScript)"; rc=$?
+out="$(resolve codetracer codetracer-launcher codetracer-python-recorder DemoVideoScript)"
+rc=$?
 if [ "$rc" -eq 0 ] && grep -qx 'test-siblings=DemoVideoScript' <<<"$out" && grep -qx 'off-lock=' <<<"$out"; then
 	ok "a test-lock member is named for test-siblings; codetracer calling itself has no off-lock sibling"
 else
@@ -110,27 +122,37 @@ else
 fi
 
 # --- 2. negative control: a gate sibling no lock pins -----------------------
-out="$(resolve codetracer-native-recorder codetracer-launcher not-a-pinned-repo)"; rc=$?
+out="$(resolve codetracer-native-recorder codetracer-launcher not-a-pinned-repo)"
+rc=$?
 if [ "$rc" -ne 0 ] && grep -q 'gate sibling not-a-pinned-repo: no lock and no home pins it' "$tmp/err"; then
 	ok "NEGATIVE CONTROL: a gate sibling no lock and no home pins fails, by name"
 else
 	fail "a gate sibling no lock pins must fail" "rc=$rc" "$(cat "$tmp/err")"
 fi
 printf 'PRIVATE_SIBLING_CODETRACER_LAUNCHER=dev\n' >"$ct/ci/toolchain.pin"
-out="$(resolve codetracer-native-recorder codetracer-launcher)"; rc=$?
+out="$(resolve codetracer-native-recorder codetracer-launcher)"
+rc=$?
 if [ "$rc" -ne 0 ]; then ok "a private home that records a branch, not a 40-hex revision, fails"; else fail "a branch in a private home must fail" "$out"; fi
 printf 'PRIVATE_SIBLING_CODETRACER_LAUNCHER=%s\n' "$la_rev" >"$ct/ci/toolchain.pin"
 
 # --- 3. the workflow wires it the way the script assumes --------------------
-grep -q 'exclude: ${{ steps.plan.outputs.self }}' "$WORKFLOW" &&
-	ok "the workflow excludes the calling repo from provisioning" ||
+# shellcheck disable=SC2016 # literal workflow expressions
+if grep -q 'exclude: ${{ steps.plan.outputs.self }}' "$WORKFLOW"; then
+	ok "the workflow excludes the calling repo from provisioning"
+else
 	fail "the workflow excludes the calling repo from provisioning" "no 'exclude: \${{ steps.plan.outputs.self }}' in $WORKFLOW"
-grep -q 'CODETRACER_OFF_LOCK_SIBLING: ${{ steps.resolve.outputs.off-lock }}' "$WORKFLOW" &&
-	ok "the core build's only off-lock sibling is the resolver's, i.e. the caller" ||
+fi
+# shellcheck disable=SC2016 # literal workflow expressions
+if grep -q 'CODETRACER_OFF_LOCK_SIBLING: ${{ steps.resolve.outputs.off-lock }}' "$WORKFLOW"; then
+	ok "the core build's only off-lock sibling is the resolver's, i.e. the caller"
+else
 	fail "the core build's off-lock sibling comes from the resolver" "not found in $WORKFLOW"
-grep -q 'CODETRACER_REQUIRE_LOCKED_SIBLINGS: "1"' "$WORKFLOW" &&
-	ok "the core build requires every other build input at its locked revision" ||
+fi
+if grep -q 'CODETRACER_REQUIRE_LOCKED_SIBLINGS: "1"' "$WORKFLOW"; then
+	ok "the core build requires every other build input at its locked revision"
+else
 	fail "the core build requires locked siblings" "not found in $WORKFLOW"
+fi
 if grep -nE '^\s+[A-Za-z0-9_.-]+=[0-9a-f]{40}' "$WORKFLOW" >"$tmp/literal"; then
 	fail "the workflow writes no sibling revision of its own" "$(cat "$tmp/literal")"
 else
@@ -139,7 +161,7 @@ fi
 
 # --- 4. build-once's agreement check ----------------------------------------
 agree() { (cd "$ct" && CODETRACER_OFF_LOCK_SIBLING="$1" GITHUB_STEP_SUMMARY="$tmp/summary" bash ci/sibling-lock-agreement.sh "$ct") >"$tmp/agree" 2>&1; }
-agree "" && ok "every build input at its locked revision: accepted" || fail "all-locked must pass" "$(cat "$tmp/agree")"
+if agree ""; then ok "every build input at its locked revision: accepted"; else fail "all-locked must pass" "$(cat "$tmp/agree")"; fi
 
 new_py="$(advance codetracer-python-recorder)"
 if ! agree ""; then ok "a build input off its lock with NO override fails"; else fail "an unacknowledged mismatch must fail" "$(cat "$tmp/agree")"; fi

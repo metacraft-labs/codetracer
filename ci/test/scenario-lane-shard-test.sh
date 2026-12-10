@@ -68,7 +68,10 @@ legs="$(sed -n 's/.*{leg: \([a-z-]*\)-[0-9]*-of-[0-9]*, lane: \([a-z-]*\), shard
 [ -n "$legs" ] || fail "scenario-lanes.yml has no scenario lane leg"
 while read -r run lane_name n; do
 	lane="$root/src/tests/scenarios/lanes/$lane_name.lane.yaml"
-	[ -f "$lane" ] || { fail "scenario-lanes.yml: leg $run runs no lane ($lane_name)"; continue; }
+	[ -f "$lane" ] || {
+		fail "scenario-lanes.yml: leg $run runs no lane ($lane_name)"
+		continue
+	}
 	all="$(sed -n '/^applicable:/,/^[^ ]/{s/^ *- //p}' "$lane" | sort)"
 	got=""
 	for i in $(seq 1 "$n"); do

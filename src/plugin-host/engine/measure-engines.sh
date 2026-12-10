@@ -19,9 +19,18 @@ jobs=""
 modules=()
 while [ $# -gt 0 ]; do
 	case "$1" in
-	--module) modules+=(--module "$2"); shift 2 ;;
-	--jobs) jobs="-j$2"; shift 2 ;;
-	*) echo "unknown argument: $1" >&2; exit 2 ;;
+	--module)
+		modules+=(--module "$2")
+		shift 2
+		;;
+	--jobs)
+		jobs="-j$2"
+		shift 2
+		;;
+	*)
+		echo "unknown argument: $1" >&2
+		exit 2
+		;;
 	esac
 done
 
@@ -35,11 +44,11 @@ git -C "${here}" rev-parse HEAD 2>/dev/null || true
 
 cd "${here}"
 echo "== build the bench (both engines)"
-cargo build --locked --release ${jobs} --target-dir "${target}/both" --bin ct-wasm-engine-bench
+cargo build --locked --release ${jobs:+"${jobs}"} --target-dir "${target}/both" --bin ct-wasm-engine-bench
 
 echo "== build one probe per engine"
 for engine in wasmtime wasmi; do
-	cargo build --locked --release ${jobs} --target-dir "${target}/${engine}" \
+	cargo build --locked --release ${jobs:+"${jobs}"} --target-dir "${target}/${engine}" \
 		--no-default-features --features "${engine}" --bin ct-wasm-engine-probe
 done
 

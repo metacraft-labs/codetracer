@@ -66,14 +66,18 @@ echo "--- C ---"
 if nim c "${common[@]}" --nimcache:"${cache_root}/c" -o:"${out}/suite_c" "${suite}" >"${out}/build-c.log" 2>&1; then
 	run_backend c "${out}/suite_c"
 else
-	echo "  FAIL: c: the suite did not build"; tail -20 "${out}/build-c.log"; failures=$((failures + 1))
+	echo "  FAIL: c: the suite did not build"
+	tail -20 "${out}/build-c.log"
+	failures=$((failures + 1))
 fi
 
 echo "--- nim js ---"
 if nim js "${common[@]}" -d:nodejs --nimcache:"${cache_root}/js" -o:"${out}/suite_js.js" "${suite}" >"${out}/build-js.log" 2>&1; then
 	run_backend js node "${out}/suite_js.js"
 else
-	echo "  FAIL: js: the suite did not build"; tail -20 "${out}/build-js.log"; failures=$((failures + 1))
+	echo "  FAIL: js: the suite did not build"
+	tail -20 "${out}/build-js.log"
+	failures=$((failures + 1))
 fi
 
 echo "--- wasm32 ---"
@@ -85,7 +89,9 @@ if nim c "${common[@]}" --cpu:wasm32 --os:linux -d:emscripten \
 	--nimcache:"${cache_root}/wasm" -o:"${out}/suite_wasm.js" "${suite}" >"${out}/build-wasm.log" 2>&1; then
 	run_backend wasm node "${out}/suite_wasm.js"
 else
-	echo "  FAIL: wasm: the suite did not build"; tail -20 "${out}/build-wasm.log"; failures=$((failures + 1))
+	echo "  FAIL: wasm: the suite did not build"
+	tail -20 "${out}/build-wasm.log"
+	failures=$((failures + 1))
 fi
 
 if [ "${failures}" -eq 0 ]; then

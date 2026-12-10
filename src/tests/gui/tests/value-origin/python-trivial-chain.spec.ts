@@ -111,4 +111,3 @@ test("e2e_origin_python_trivial_chain_a11y", async ({ ctPage }) => {
     `a11y violations on Origin Chain Panel: ${JSON.stringify(results.violations, null, 2)}`,
   ).toEqual([]);
 });
-

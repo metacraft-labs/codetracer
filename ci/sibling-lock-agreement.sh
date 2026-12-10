@@ -20,7 +20,7 @@ ct_dir="$(cd "${1:-$(dirname "$0")/..}" && pwd)"
 override="${CODETRACER_OFF_LOCK_SIBLING:-}"
 lock="$ct_dir/repro.lock"
 
-if [[ "$override" == *[,[:space:]]* ]]; then
+if [[ $override == *[,[:space:]]* ]]; then
 	echo "sibling-lock-agreement: CODETRACER_OFF_LOCK_SIBLING names more than one sibling ('$override'); exactly one is allowed" >&2
 	exit 1
 fi

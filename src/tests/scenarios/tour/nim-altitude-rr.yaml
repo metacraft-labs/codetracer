@@ -99,4 +99,3 @@ steps:
         settle: false
       - wait: { until: { at: 'editor[file="main.nim"]', assert: "stopped-at(40)" }, timeout: 60s }
         dwell: 1500ms
-

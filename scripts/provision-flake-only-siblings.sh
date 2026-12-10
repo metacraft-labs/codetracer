@@ -109,6 +109,7 @@ while IFS='=' read -r name rev; do
 	{
 		printf 'provision-flake-only-siblings: could not clone %s at %s (the revision flake.lock locks).\n' "$name" "$rev"
 		printf '  It is a private repository, so the clone needs credentials. Tried:\n%s' "$tried"
+		# shellcheck disable=SC2016 # literal backticks around a command to run
 		printf '  Fix: run `gh auth login`, or add an ssh key for github.com, then re-run the build.\n'
 		printf '  Or clone it yourself: git clone %s/%s %s && git -C %s checkout --detach %s\n' "$remote_org" "$name" "$dest" "$dest" "$rev"
 	} >&2

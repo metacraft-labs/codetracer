@@ -235,4 +235,3 @@ func controlForOperation*(operation: string): string =
   of "debugger.continue": "continue"
   of "debugger.reverse-continue": "reverse-continue"
   else: ""
-

@@ -34,5 +34,3 @@ viewport-wrap-80/long-lines-10kB       1004308.0    978222.0   1123846.0        
 type-char/line-1MB                      962854.6    892495.8    980132.0        4175      330000  OVER CEILING
 word-right/line-1MB                    1109757.6   1099324.1   1130208.9        4175      400000  OVER CEILING
 caret-reads/line-1MB                     47905.8     42079.6     49995.2        1044       12000  OVER CEILING
-
-

@@ -78,6 +78,17 @@ lint_step "concurrent dev-shell entries install one set of Git checks" \
 lint_step "nix develop .#pre-commit leaves the Reprobuild hook dispatchers alone" \
 	bash ci/test/pre-commit-shell-keeps-dispatchers-test.sh
 
+# Every hook nix/pre-commit.nix declares passes over ALL files, and no fixer
+# hook rewrites a committed file: `prek run --all-files`, made here on the pull
+# requests that promote `agents`. devShells.default supplies the hooks' tools
+# and links .pre-commit-config.yaml. The test leaves out clippy and
+# cargo-check, by name in its result: they compile src/db-backend, whose path
+# dependencies are submodules and a sibling checkout, and lint-rust
+# (ci/lint/rust.sh) owns that crate's build and lint state. 79 s on a 4-core
+# container (2026-12-10).
+lint_step "every pre-commit hook passes over all files and rewrites nothing" \
+	bash ci/test/pre-commit-all-files-test.sh
+
 lint_step "nix flake check" flake_check
 
 lint_summary

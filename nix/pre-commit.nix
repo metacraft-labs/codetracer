@@ -103,6 +103,29 @@
     # `styles.txt`), so every snapshot would have failed on the commit that
     # adds it. Re-record them with `SNAP_RECORD=1`, never through a hook.
     "^src/frontend/tui/tests/snapshots/"
+
+    # THE W3C APG ORACLE, VENDORED BYTE FOR BYTE.
+    #
+    # src/frontend/tests/vendor/aria-practices/ holds five scripts and the
+    # licence copied verbatim from w3c/aria-practices. Its PROVENANCE.md --
+    # ours, and still checked -- names the upstream commit and says not to
+    # edit them. MEASURED, 2026-12-10, on a whole-tree run: markdownlint
+    # fails the licence on MD041 (its first line is not a heading), which
+    # `--fix` cannot repair and an edit would make differ from upstream's.
+    # Take a newer upstream commit by copying it, never through a hook.
+    "^src/frontend/tests/vendor/aria-practices/(LICENSE\\.md|[^/]+\\.js)$"
+
+    # PLAT-38'S KEYSTROKE RECORD, a capture pinned by its digest.
+    #
+    # ci/test/plat38-keystroke.sh writes the record with Python's
+    # `json.dump(..., indent=1)`, which ends it without a newline, and
+    # src/frontend/gpui/tests/plat38-input-mutation-control.sha256 pins its
+    # SHA-256. MEASURED, 2026-12-10, on a whole-tree run: end-of-file-fixer
+    # appended the newline, ci/test/mutation-control-drift.sh then failed it
+    # as NEW DRIFT, and the harness refuses to grade until it is re-graded.
+    # Every re-take would meet the same hook. Re-take it with the harness,
+    # never through a hook.
+    "^src/tests/visual/plat38-keystrokes\\.json$"
   ];
 
   hooks = {
@@ -143,41 +166,28 @@
 
     # Shell hooks.
     #
-    # THESE TWO DISAGREE WITH EACH OTHER ON REAL FILES, AND ONLY ONE OF THEM
-    # RUNS IN CI. shellcheck is enforced by ci/lint/bash.sh (`shellcheck
-    # ci/**/*.sh` and the per-directory steps below it). shfmt is NOT invoked
-    # anywhere in ci/ or .github/ -- pre-commit is its only enforcement, and
-    # pre-commit only ever sees the files a commit touches. So an unformatted
-    # script can sit on dev indefinitely: as of 37fe0a75, 34 of the 366 tracked
-    # *.sh files are listed by `shfmt -l -ln auto -s`.
+    # THESE TWO DISAGREE WITH EACH OTHER ON REAL FILES. shellcheck is enforced
+    # by ci/lint/bash.sh (`shellcheck ci/**/*.sh` and the per-directory steps
+    # below it). shfmt runs at commit time on the files a commit touches, and
+    # over every file in ci/test/pre-commit-all-files-test.sh (lint-nix), which
+    # fails when any fixer would rewrite a committed file. Before that test, an
+    # unformatted script could sit on a branch indefinitely: on `agents` at
+    # 67e14451a, shfmt rewrote 21 scripts in a whole-tree run.
     #
     # That matters because of how the two tools interact. `-s` rewrites an
     # escaped double-quoted string into a single-quoted one:
     #
     #     echo "a \`b\` c"   ->   echo 'a `b` c'
     #
-    # and if the string also contains a `$`, shellcheck then reports SC2016
-    # ("expressions don't expand in single quotes"). shellcheck exits 1 on a
-    # note, so CI fails. Of the 34 files above, 9 are clean under shellcheck
-    # today and acquire SC2016 the moment shfmt formats them:
-    #
-    #     ci/test/backend-manager-check-phase-test.sh    ci/test/web-bundle-assets.sh
-    #     ci/test/grep-q-pipefail-gate.sh                ci/verdict/workspace-lock-freshness-test.sh
-    #     ci/test/shell-gate-coverage.sh                 scripts/build-desktop-component.sh
-    #     ci/test/shell-gate-coverage-test.sh            scripts/require-runtime-assets.sh
-    #     scripts/test-python-version-alignment.sh
-    #
-    # Each is a trap for whoever next edits one: pre-commit's `shfmt -w`
-    # reformats the file they touched, and CI then fails on an SC2016 they did
-    # not write, in a line they did not change. The fix is per-file and is
-    # already the established pattern here -- accept shfmt's form and add an
-    # explicit `# shellcheck disable=SC2016` with a sentence saying why, as
-    # ci/test/nimsuggest-check.sh, ci/test/windows-install-root-test.sh,
-    # ci/test/stale-artefact-guards-test.sh and ci/test/vm-js-lane-test.sh all
-    # do. Do NOT resolve it by widening an exclusion or lowering shellcheck's
-    # severity; the nine are listed here so the work can be done file by file,
-    # in the change that touches each file anyway, rather than as one
-    # unreviewable whitespace commit.
+    # and if the string also contains a `$` or a backtick, shellcheck then
+    # reports SC2016 ("expressions don't expand in single quotes"). shellcheck
+    # exits 1 on a note, so CI fails, on a line the committer did not write.
+    # The fix is per-file and is the established pattern here -- accept
+    # shfmt's form and add an explicit `# shellcheck disable=SC2016` with a
+    # sentence saying why, as ci/test/nimsuggest-check.sh,
+    # ci/register-git-credential-helper.sh and
+    # scripts/record-visual-replay-fixture.sh do. Do NOT resolve it by
+    # widening an exclusion or lowering shellcheck's severity.
     shellcheck.enable = true;
     shfmt.enable = true;
 
@@ -262,7 +272,21 @@
     # 4.3.0 / pre-commit-hooks 6.0.0 entry points: a *text* `foo.ct` is
     # rewritten under `\.ct/` and under no exclude at all, and skipped under
     # `\.ct($|/)`; a *binary* `foo.ct` is untouched in all three cases.
-    trim-trailing-whitespace.enable = true;
+    trim-trailing-whitespace = {
+      enable = true;
+      # THE BOOK'S CAPTURES ARE A TERMINAL'S BYTES. A page under
+      # docs/book-isonim/content/ cites a capture between
+      # `<!-- capture scenario=... -->` markers, and ci/test/docs-captures.sh
+      # writes the scenario's TermAssert render there verbatim, a blank row
+      # kept as the row's width in spaces. `just docs-captures --check`
+      # (tui-tests) compares the block with a fresh render byte for byte.
+      # MEASURED, 2026-12-10, on a whole-tree run: this hook stripped 78
+      # lines, every one inside the two captures of
+      # usage_guide/nim-compile-time-tracing.md, which that check would then
+      # fail. The TermAssert snapshots are excluded above for the same
+      # reason. Re-capture with `just docs-captures`, never through a hook.
+      excludes = [ "^docs/book-isonim/content/" ];
+    };
     end-of-file-fixer.enable = true;
     check-yaml.enable = true;
     check-added-large-files = {

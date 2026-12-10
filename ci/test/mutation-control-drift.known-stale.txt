@@ -1483,3 +1483,9 @@ src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/test/vm
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	tools/cua-keymap-extractor.py	fd211cdc0fbb42e5618881f8d06d424a4b3401fbf46bf2ff3659ed0984ad291a	57a07b97f71b0ff2c65b224ea8460af7746b45a8c6ddf7af5262e4e8bc46e9d4
 
 src/frontend/viewmodel/tests/unit/plat24-text-store-mutation-control.sha256	src/frontend/viewmodel/editor/rope.nim	1ec42d993801844fa009a642ae953658c5e151bce3f9641e5ffa49aeb4818b46	a9f1cd26e9433cf1912cea620c6b97d3a07178dd5cb3cfd27655c8dee428c1e1
+
+# 2026-12-10, the whole-tree pre-commit run (ci/test/pre-commit-all-files-test.sh):
+# shfmt formats ci/test/frame-renderer-suite.sh, the suite the plat18 marshalling
+# arms are graded by: three `;`-joined commands each move to their own lines,
+# and nothing else changes. The harness owes a re-grade for those bytes.
+src/frontend/viewmodel/tests/unit/plat18-marshalling-mutation-control.sha256	ci/test/frame-renderer-suite.sh	cab52ac3e3b08841dd1d8ba25c33c084944309a352b030bdc939d053a8983ed5	aceba44378fe925ead30ef314cb4d730ca093581ed09c9877374bd10fb68cd6e
