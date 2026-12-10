@@ -619,17 +619,24 @@ var derivationSpanBytes* = 0
   ## holds a keystroke's derivation to — the span of the edit, not the
   ## length of the document.
 
+proc derivationOver(text: SharedText; settings: WrapSettings;
+                    cache: sink WrapCache): ref DerivedDocument
+
 proc fullDerivation(text: SharedText; settings: WrapSettings):
                    ref DerivedDocument =
   ## Everything, from the text. The line index is computed ONCE and shared by
   ## both contexts — `initOpCtx` and `initDisplayCtx` each computed it,
   ## identically.
+  derivationOver(text, settings, initWrapCacheLazy(text, settings))
+
+proc derivationOver(text: SharedText; settings: WrapSettings;
+                    cache: sink WrapCache): ref DerivedDocument =
+  ## A derivation of `text` whose view cache is `cache`.
   derivationSpanBytes = text.textLen
   # PLAT-94 deliverable 3: the line index is the handle's own rope (built
   # once, and the rope every later edit of this document moves), and an
   # unwrapped view's line metrics are measured as its lines are shown.
   let store = storeOf(text)
-  let cache = initWrapCacheLazy(text, settings)
   (ref DerivedDocument)(
     text: text, settings: settings,
     ctx: OpCtx(text: text, store: shared(store),
@@ -823,6 +830,47 @@ proc derivedFor(text: SharedText; settings: WrapSettings): ref DerivedDocument =
        lastDerived.text.text != text.text:
     memoFront(incrementalDerivation(lastDerived, text), replacing = lastDerived)
   lastDerived
+
+var preparing: tuple[text: SharedText, settings: WrapSettings,
+                     wrap: LazyWrapBuilder]
+  ## The one derivation `prepareDerivedStep` is building in slices.
+
+var prepareStepBytes* = 0
+  ## The bytes of text the last `prepareDerivedStep` read: a slice's cost.
+
+proc prepareDerivedStep*(text: SharedText; settings: WrapSettings;
+                         budget: int): bool =
+  ## Derive `text` at `settings` as an operation would, about `budget`
+  ## bytes of the work at a time (`prepareStepBytes`); true once the memo
+  ## holds the derivation. The line index (the handle's rope) is built
+  ## first, then an unwrapped view's line lengths; the last step installs
+  ## the derivation. A wrapping view's wrap cache is built whole in that
+  ## step: it measures every line's clusters.
+  ##
+  ## Nothing an operation sees depends on how far this got: an operation
+  ## on `text` before the last step derives it as it always has, finishing
+  ## the rope from where the slices stopped (`ropeOf`); the line lengths
+  ## read so far are dropped.
+  prepareStepBytes = 0
+  for e in derivedMemo:
+    if e.text == text and e.settings == settings:
+      return true
+  if not text.hasRopeText:
+    let before = rope.leafedBytes
+    discard buildTreeStep(text, budget)
+    prepareStepBytes = rope.leafedBytes - before
+    return false
+  if preparing.wrap == nil or preparing.text != text or
+     preparing.settings != settings:
+    preparing = (text, settings, newLazyWrapBuilder(text, settings))
+  let before = preparing.wrap.scannedBytes
+  let done = preparing.wrap.buildStep(budget)
+  prepareStepBytes = preparing.wrap.scannedBytes - before
+  if not done: return false
+  let cache = preparing.wrap.finish()
+  preparing = (nil, settings, nil)
+  memoFront(derivationOver(text, settings, cache))
+  true
 
 proc memoEntryOf(text: SharedText): ref DerivedDocument =
   ## The memo's derivation of `text`, or nil. Right after an edit the memo

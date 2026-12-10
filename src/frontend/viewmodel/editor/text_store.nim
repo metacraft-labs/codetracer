@@ -110,6 +110,10 @@ type
         ## handle's flat bytes as the edit applied to the base's (one block
         ## copy, as fast as the edit used to be), instead of from the rope.
         ## Cleared once used, so a handle keeps at most one base alive.
+    building: rope.RopeBuilder
+        ## The rope part-built by `buildTreeStep` (a host preparing the
+        ## document in slices); `ropeOf` finishes it rather than starting
+        ## over. Nil when no sliced build is under way.
 
   TextStore* = object
     ## The editor ViewModel's document storage. A value: assignment copies,
@@ -136,7 +140,7 @@ when defined(js):
   # builds it once (from the edit's base or the rope) and returns the array
   # itself. The literal carries an empty rope; `ropeOf` builds the real one.
   func sharedText*(text: sink string): SharedText {.importjs:
-    "({flat: #, hasFlat: true, tree: {root: null}, hasTree: false, flatFromBase: null})".}
+    "({flat: #, hasFlat: true, tree: {root: null}, hasTree: false, flatFromBase: null, building: null})".}
 
   proc materialiseShared(s: SharedText) {.exportc: "ctMaterialiseShared".} =
     var built: string
@@ -187,9 +191,26 @@ when true:
     ## per document opened; an edit hands its rope on, see `editedText`).
     if not s.hasTree:
       {.cast(noSideEffect).}:
-        s.tree = rope.initRope(s.flat)
+        if s.building != nil:
+          s.tree = rope.finish(s.building, s.flat)
+          s.building = nil
+        else:
+          s.tree = rope.initRope(s.flat)
         s.hasTree = true
     s.tree
+
+  proc buildTreeStep*(s: SharedText; budget: int): bool =
+    ## Build the handle's rope by about `budget` bytes more (`ropeOf` in
+    ## slices), resuming where the last step stopped. True once the rope
+    ## exists. A handle is never written, so the bytes a step resumes over
+    ## are the ones the earlier steps cut.
+    if s.hasTree: return true
+    if s.building == nil: s.building = rope.newRopeBuilder()
+    if rope.buildStep(s.building, s.flat, budget):
+      s.tree = rope.finish(s.building, s.flat)
+      s.building = nil
+      s.hasTree = true
+    s.hasTree
 
   func hasFlatText*(s: SharedText): bool = s.hasFlat
     ## Whether `text` is free: the flat bytes exist.

@@ -545,6 +545,26 @@ proc prepareDerivation*(d: EditingDocument) =
   ## memo hit.
   discard initOpEnv(d.state.docText, d.keySettings, d.viewportRows)
 
+var prepareSteps* = 0
+  ## How many `prepareDerivationStep` calls ran: a host's slices.
+
+proc prepareDerivationStep*(d: EditingDocument; budgetBytes: int): bool =
+  ## `prepareDerivation` in slices, for a host that prepares in idle time
+  ## under a deadline: each call reads about `budgetBytes` of the text
+  ## (`operations.prepareStepBytes` says how much it did) and returns
+  ## whether the document is prepared. The line index is built first, then
+  ## the view's line lengths; a wrapping view's wrap cache is built whole by
+  ## the last call.
+  ##
+  ## The progress belongs to the document's text: a key typed between two
+  ## slices finishes the line index from where they stopped (correct; the
+  ## rest of the work is paid by that key), and its edit carries the index
+  ## on, so the next call returns true at once. Text replaced wholesale is a
+  ## new document, prepared from the start. Repeating a call that returned
+  ## true is a memo hit.
+  inc prepareSteps
+  prepareDerivedStep(d.state.docText, d.keySettings, budgetBytes)
+
 func docChangedFrom(st: EditorState; before: SharedText): bool =
   ## Whether the document is no longer the one `before` names. A handle is
   ## never written, so the same handle is the same document and the check

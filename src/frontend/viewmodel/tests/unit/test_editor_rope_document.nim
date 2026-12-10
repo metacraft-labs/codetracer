@@ -14,7 +14,7 @@
 import std/[strutils, unittest]
 
 import ../../editing_core
-import ../../editor/[editor_state, operations, text_store]
+import ../../editor/[editor_state, operations, text_store, rope]
 import ../../keymap/context_keys
 import ../../../view_vocabulary/editor_dom_frame
 import ../../editor/wrap
@@ -142,3 +142,80 @@ when true:
       discard d.applyKey(editScopeOf(d), "x", tick(40))
       echo "    first key derived ", derivationSpanBytes, " bytes"
       check derivationSpanBytes <= 64
+
+when true:
+  suite "a document prepared in slices":
+    proc sliceLines(tag: string; n: int): string =
+      var lines = newSeqOfCap[string](n)
+      for i in 1 .. n:
+        lines.add "proc " & tag & "_" & $i & "(x: int): int = x - " & $i
+      lines.join("\n")
+
+    proc lineStarts(s: string): seq[int] =
+      result = @[0]
+      for i, c in s:
+        if c == '\n': result.add i + 1
+
+    const Slice = 64 * 1024
+
+    test "each slice does its budget's work, and the slices prepare the document":
+      # A host prepares a large file in idle time, a few milliseconds at a
+      # time: each slice must stop near its budget, and the slices together
+      # must leave the first key nothing but its edit to derive.
+      var d = initEditingDocument("sliced.nim", sliceLines("sliced", 100_000),
+                                  bkCua, terminalWrapSettings(), 50,
+                                  DesktopDelivery)
+      let total = d.state.docText.textLen
+      var steps, largest = 0
+      while true:
+        let done = d.prepareDerivationStep(Slice)
+        largest = max(largest, prepareStepBytes)
+        inc steps
+        if done or steps > 10_000: break
+      echo "    ", steps, " slices for ", total, " bytes, the largest ", largest
+      # Two passes over the text (the line index, then the view's line
+      # lengths), each slice stopping at its budget's leaf or line end.
+      check largest <= Slice + MaxLeafBytes
+      check steps >= 2 * (total div (Slice + MaxLeafBytes))
+      check steps <= 2 * (total div Slice + 2)
+      check d.prepareDerivationStep(Slice)        # prepared: nothing left
+      d.moveCaretTo(50_000, 4)
+      derivationSpanBytes = 0
+      discard d.applyKey(editScopeOf(d), "x", tick(40))
+      check derivationSpanBytes <= 64
+
+    test "a key typed between two slices edits the right text and resumes the work":
+      var d = initEditingDocument("midway.nim", sliceLines("midway", 100_000),
+                                  bkCua, terminalWrapSettings(), 50,
+                                  DesktopDelivery)
+      let total = d.state.docText.textLen
+      for _ in 0 ..< 3:
+        check not d.prepareDerivationStep(Slice)
+      # Past what the slices reached, so the edit lands in text not yet cut.
+      # (`moveCaretTo` is a test's helper and reads the text whole; the
+      # count starts after it.)
+      d.moveCaretTo(89_999, 4)
+      let caret = lineStarts(d.state.doc)[89_999] + 4
+      # Built new: on JavaScript `doc` is the document's own array, and an
+      # `insert` into it would edit the document.
+      let expected = d.state.doc[0 ..< caret] & "x" & d.state.doc[caret .. ^1]
+      let built = leafedBytes
+      discard d.applyKey(editScopeOf(d), "x", tick(40))
+      # The key finished the line index from where the slices stopped: at
+      # most the rest of the text, not all of it again.
+      check leafedBytes - built <= total - 3 * Slice
+      check d.state.doc == expected
+      var st: RopeStats
+      check checkInvariants(d.state.docText.ropeOf, st) == ""
+      # The derivation the key left is the edited text's.
+      let starts = lineStarts(expected)
+      var n = 0
+      check derivedLineCount(d.state.docText, n) and n == starts.len
+      for line in [0, 1, 4_096, 89_998, 89_999, 90_000, starts.len - 1]:
+        var off = -1
+        check derivedLineStart(d.state.docText, line, off) and off == starts[line]
+      check d.caretLine == 90_000       # 1-based
+      # And the next slice finds the document prepared.
+      let more = leafedBytes
+      check d.prepareDerivationStep(Slice)
+      check leafedBytes == more
