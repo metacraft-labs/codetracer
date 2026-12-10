@@ -55,6 +55,7 @@ import {
   timed,
 } from "./performance-limits";
 import { deploymentModeFromEnv, type DeploymentMode } from "./deployment-mode";
+import { checkedElectronArgs, ctElectronArgsValue, directElectronArgv } from "./electron-switches";
 import { ensureCtMcr, recordingNeedsCtMcr } from "./sibling-provisioning";
 import { assertHomeFitsSocketBound, scratchBase } from "./socket-path-bound";
 
@@ -514,6 +515,23 @@ interface CodetracerOptions {
    */
   launchEnv: Record<string, string>;
   /**
+   * Extra Chromium switches for an Electron launch, after the harness's own
+   * (`makeCleanEnv`'s `CODETRACER_ELECTRON_ARGS`), e.g.
+   * `--force-device-scale-factor=1.046875` for a window whose device scale
+   * is that fraction from its first frame.
+   *
+   * Through `ct` they reach Electron in `CODETRACER_ELECTRON_ARGS`, which
+   * `ct` splits on whitespace (`src/ct/launch/electron.nim`), so each entry
+   * must be one `--switch` or `--switch=value` without whitespace; the
+   * launch refuses anything else. On Windows, where the harness starts
+   * `electron.exe` itself, they go on its command line instead.
+   *
+   * Per test, through `test.use`, for the reason `launchEnv` is. A web
+   * launch has no Electron to pass them to and refuses a non-empty list,
+   * rather than running the spec without them.
+   */
+  electronArgs: string[];
+  /**
    * JavaScript run in every renderer document of an Electron launch BEFORE
    * the app's own scripts, or "" for none.
    *
@@ -923,6 +941,18 @@ let activePrefixOverride = "";
 /** #862: the running test's `launchEnv` (see that option), or {}. */
 let activeLaunchEnv: Record<string, string> = {};
 
+/** The running test's `electronArgs` (see that option), or []. */
+let activeElectronArgs: string[] = [];
+
+/**
+ * The command line of an Electron launch the harness starts ITSELF
+ * (Windows: `electron.exe`, see `electronExePath`): the running test's
+ * `electronArgs`, the prefix as the app directory, then `appArgs`.
+ */
+function directElectronLaunchArgs(appArgs: readonly string[] = []): string[] {
+  return directElectronArgv(activeElectronArgs, codetracerPrefix, appArgs);
+}
+
 /** The running test's `rendererInitScript` (see that option), or "". */
 let activeRendererInitScript = "";
 
@@ -1067,28 +1097,15 @@ function makeCleanEnv(
   // instance from starting.  With "window" policy the new process always
   // opens its own window instead of delegating to an existing instance.
   env.CODETRACER_NEW_TRACE_POLICY = "window";
-  // Prevent the GPU process from crashing fatally during long-running tests
-  // (e.g. Python traces that take ~40s to load).  The GPU process on some
-  // systems (nVidia + Wayland) crashes and after a few retries Electron
-  // terminates with "GPU process isn't usable. Goodbye."
-  // --in-process-gpu runs the GPU code in the main process, avoiding the
-  // separate GPU process crash/restart cycle entirely.
   // Remove Wayland env vars so Electron does not attempt the Wayland
   // backend when running under Xvfb.  Even with --ozone-platform-hint=x11,
   // Electron may try Wayland first if WAYLAND_DISPLAY is set, causing
   // "Failed to initialize Wayland platform" and process exit.
   delete env.WAYLAND_DISPLAY;
   delete env.XDG_SESSION_TYPE;
-  env.CODETRACER_ELECTRON_ARGS = [
-    "--no-sandbox",
-    "--no-zygote",
-    "--disable-gpu",
-    "--disable-gpu-compositing",
-    "--disable-dev-shm-usage",
-    "--in-process-gpu",
-    // Force X11 backend so Electron does not attempt Wayland first.
-    "--ozone-platform-hint=x11",
-  ].join(" ");
+  // The harness's Chromium switches (the GPU and X11 ones are explained in
+  // `electron-switches.ts`), then the running test's own `electronArgs`.
+  env.CODETRACER_ELECTRON_ARGS = ctElectronArgsValue(activeElectronArgs);
   if (extra) {
     Object.assign(env, extra);
   }
@@ -1537,7 +1554,7 @@ async function launchTraceElectron(
   // which prevents Playwright from connecting via CDP.  Launch Electron
   // directly and pass the app directory so it picks up package.json.
   const launchExe = (isWindows && electronExePath) ? electronExePath : launchCt();
-  const launchArgs = (isWindows && electronExePath) ? [codetracerPrefix] : [];
+  const launchArgs = (isWindows && electronExePath) ? directElectronLaunchArgs() : [];
 
   const { result: app, durationMs: launchMs } = await timed(
     "electron launch",
@@ -1695,7 +1712,7 @@ async function launchTraceFolderElectron(traceFolderPath: string): Promise<Launc
   );
 
   const launchExe = (isWindows && electronExePath) ? electronExePath : launchCt();
-  const launchArgs = (isWindows && electronExePath) ? [codetracerPrefix] : [];
+  const launchArgs = (isWindows && electronExePath) ? directElectronLaunchArgs() : [];
 
   const { result: app, durationMs: launchMs } = await timed(
     "electron launch trace folder",
@@ -2045,7 +2062,7 @@ async function launchWelcomeScreen(
   console.log("# launching welcome screen");
 
   const welcomeExe = (isWindows && electronExePath) ? electronExePath : launchCt();
-  const welcomeArgs = (isWindows && electronExePath) ? [codetracerPrefix] : [];
+  const welcomeArgs = (isWindows && electronExePath) ? directElectronLaunchArgs() : [];
 
   const app = await _electron.launch({
     executablePath: welcomeExe,
@@ -2095,7 +2112,7 @@ async function launchEditMode(
 
   const editExe = (isWindows && electronExePath) ? electronExePath : launchCt();
   const editArgs = (isWindows && electronExePath)
-    ? [codetracerPrefix, "edit", folderPath]
+    ? directElectronLaunchArgs(["edit", folderPath])
     : ["edit", folderPath];
 
   const app = await _electron.launch({
@@ -2142,7 +2159,7 @@ async function launchDeepReview(jsonPath: string): Promise<LaunchResult> {
   // parses, which is unchanged and is not the retired option.
   const drExe = (isWindows && electronExePath) ? electronExePath : launchCt();
   const drArgs = (isWindows && electronExePath)
-    ? [codetracerPrefix, "--deepreview", jsonPath]
+    ? directElectronLaunchArgs(["--deepreview", jsonPath])
     : ["review", jsonPath];
 
   const app = await _electron.launch({
@@ -2212,6 +2229,7 @@ export const test = base.extend<
   codetracerPrefixOverride: [process.env.CODETRACER_TEST_PREFIX ?? "", { option: true }],
   configTheme: ["", { option: true }],
   launchEnv: [{}, { option: true }],
+  electronArgs: [[], { option: true }],
   rendererInitScript: ["", { option: true }],
   showTestMovementCounter: [false, { option: true }],
 
@@ -2303,6 +2321,7 @@ export const test = base.extend<
         codetracerPrefixOverride,
         configTheme,
         launchEnv,
+        electronArgs,
         rendererInitScript,
         showTestMovementCounter,
       },
@@ -2312,6 +2331,12 @@ export const test = base.extend<
       let result: LaunchResult;
       activePrefixOverride = codetracerPrefixOverride;
       activeLaunchEnv = launchEnv;
+      if (deploymentMode === "web" && electronArgs.length > 0) {
+        throw new Error(
+          `electronArgs (${electronArgs.join(" ")}) are Electron switches; a web launch has no Electron to pass them to`,
+        );
+      }
+      activeElectronArgs = checkedElectronArgs(electronArgs);
       activeRendererInitScript = rendererInitScript;
       activeShowTestMovementCounter = showTestMovementCounter;
 
