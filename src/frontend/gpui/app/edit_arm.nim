@@ -7,12 +7,20 @@
 ## `EditBuffer` holds — and ONE route from a GPUI keystroke into it:
 ##
 ##   GPUI `keystroke.key` + modifiers
-##     → `gpui_keys.canonicalKeyOfGpui`           (the product's key names)
-##     → `editing_core.applyKey(editScopeOf(doc))` (the call the terminal makes)
+##     → `gpui_keys.canonicalKeyOfGpui`   (the product's key names)
+##     → `keymap_router.route`            (the window's router: the base, the
+##                                          user's `keybindings.json` rows,
+##                                          the pushed layers; `gpui/main`)
+##     → `applyResolved`                  (`editing_core.applyResolved`, the
+##                                          call the terminal's edit view
+##                                          makes)
 ##
-## There is no second dispatch. The scope is `editing_core.editScopeOf`, the
-## rule the terminal's `edit_binding.editingScope` also calls, so the two
-## front-ends cannot disagree about whether a printable key is text.
+## There is no second dispatch: a character or an operation of the editing
+## vocabulary is the document's, every other operation is the window's. The
+## document's own keymap (`applyCanonicalKey`, `editScopeOf`) is the model
+## API a headless suite drives the arm with, as the terminal keeps
+## `applyEditKey`; it knows nothing of the user's rows, so no window key goes
+## through it.
 ##
 ## ## SAVING IS A HOST INTENT
 ##
@@ -26,7 +34,8 @@
 ## ## READ-ONLY IS STILL REFUSED
 ##
 ## Nothing here reaches `commitChange` or edits `doc.state.doc`: every change
-## goes through `applyKey`, which is where the transaction filters run. A
+## goes through the core's `applyResolved` or `applyKey`, which is where the
+## transaction filters run. A
 ## document whose filters refuse a change stays unchanged, and
 ## `test_gpui_edit_arm.nim` asserts that from this arm (PLAT-34 took the other
 ## route once, and a read-only buffer accepted a keystroke).
@@ -107,16 +116,12 @@ proc save*(arm: GpuiEditArm): bool =
     arm.status = "could not write " & arm.path & ": " & e.msg
     false
 
-proc applyCanonicalKey*(arm: GpuiEditArm; name: string;
-                        nowMs: int64): GpuiKeyResult =
-  ## One canonical key into the core — THE route, whichever front-end the key
-  ## came from. Exported so a headless run can drive the same path.
+proc settle(arm: GpuiEditArm; name: string;
+            applied: KeyApplication): GpuiKeyResult =
+  ## The arm's bookkeeping after one key reached the core, however it was
+  ## resolved: the change count, the view following the caret, and the save
+  ## the key asked for (`SaveOperation`, a host intent).
   result.name = name
-  if name.len == 0:
-    result.outcome = eoIgnored
-    return
-  inc arm.keys
-  let applied = arm.doc.applyKey(editScopeOf(arm.doc), name, nowMs)
   result.outcome = applied.outcome
   if applied.outcome == eoChanged:
     inc arm.changes
@@ -125,13 +130,46 @@ proc applyCanonicalKey*(arm: GpuiEditArm; name: string;
   if SaveOperation in applied.operations:
     result.saved = arm.save()
 
+template counted(arm: GpuiEditArm; name: string;
+                 core: KeyApplication): GpuiKeyResult =
+  ## One key through the core, by either route: counted FIRST, then `core`
+  ## (the core's call, evaluated after the count), then `settle`d.
+  inc arm.keys
+  settle(arm, name, core)
+
+proc applyResolved*(arm: GpuiEditArm; name: string; res: EditingResolution;
+                    nowMs: int64): GpuiKeyResult =
+  ## **THE WINDOW'S ROUTE.** The key `name`, already resolved by the window's
+  ## router (`keymap_router.route`: the base, the user's `keybindings.json`
+  ## rows, the pushed layers), run on the document: a character or an
+  ## operation of the editing vocabulary (`editing_core.applyResolved`), as
+  ## the terminal's edit view runs its keys. The caller dispatches every
+  ## other operation (a namespaced one is the window's, not the document's).
+  arm.counted(name, arm.doc.applyResolved(res, nowMs))
+
+proc unnamedKey*(arm: GpuiEditArm; key: string): GpuiKeyResult =
+  ## A GPUI keystroke `canonicalKeyOfGpui` has no name for: nothing is done,
+  ## and the editor's notice says so.
+  arm.status = "no key name for GPUI keystroke '" & key & "'"
+  GpuiKeyResult(name: "", outcome: eoIgnored)
+
+proc applyCanonicalKey*(arm: GpuiEditArm; name: string;
+                        nowMs: int64): GpuiKeyResult =
+  ## One canonical key through the DOCUMENT'S OWN KEYMAP (`editScopeOf`), with
+  ## no router: no user rows and no pushed layers. The model API a headless
+  ## suite drives the arm with, as the terminal keeps `applyEditKey`; the
+  ## window's keys go through `applyResolved`.
+  if name.len == 0:
+    return GpuiKeyResult(name: name, outcome: eoIgnored)
+  arm.counted(name, arm.doc.applyKey(editScopeOf(arm.doc), name, nowMs))
+
 proc applyGpuiKey*(arm: GpuiEditArm; key: string; modifiers: openArray[string];
                    nowMs: int64): GpuiKeyResult =
-  ## One GPUI keystroke: decoded, then `applyCanonicalKey`.
+  ## One GPUI keystroke: decoded, then `applyCanonicalKey` (the model API;
+  ## the window resolves its keys with the router first).
   let name = canonicalKeyOfGpui(key, modifiers)
   if name.len == 0:
-    arm.status = "no key name for GPUI keystroke '" & key & "'"
-    return GpuiKeyResult(name: "", outcome: eoIgnored)
+    return arm.unnamedKey(key)
   arm.applyCanonicalKey(name, nowMs)
 
 proc togglePoint*(arm: GpuiEditArm; line: int) =

@@ -736,9 +736,11 @@ ARMS = [
         "    if openEditFile(res.path):\n",
         "    if res.path.len < 0:\n",
         E_CREATE, "a created file is not opened in the editor"),
+    # GE7 RE-AIMED 2026-12-10: the Edit window's key handler (`editKey`)
+    # asks the Files field itself, before the router.
     Arm("GE7", GPUIMAIN,
-        "  if filesFieldKey(key, mods):\n    return true\n",
-        "  if false:\n    return true\n",
+        "  if filesFieldKey(key, mods):\n    return\n",
+        "  if false:\n    return\n",
         E_CREATE, "the name field takes no keys (they type into the editor)"),
     Arm("GE8", GPUIMAIN,
         "  drawOmnibarResults(r)\n  drawPopovers(r)\n",
@@ -761,9 +763,12 @@ ARMS = [
         "     action notin {caFileCreate, caFileRename, caFileDelete, caFileEdit,\n                   caAgentAttachUpload,",
         "     action notin {\n                   caAgentAttachUpload,",
         E_CREATE, "an Edit window runs no Files entry (no session)"),
+    # GE12 RE-AIMED 2026-12-10: an Edit window's keys all go through the
+    # router, and the menu's dismissal runs from the window's operation
+    # table, as a replay window's does; the Edit window's own gate is gone.
     Arm("GE12", GPUIMAIN,
-        "  editDismissalRoutes(key, mods, \"context-menu.close\")\n",
-        "  false\n",
+        "  menu.bindOp(\"context-menu.close\", act do:\n    gCtxMenu.close()\n",
+        "  menu.bindOp(\"context-menu.close\", act do:\n    discard\n",
         E_MENU, "Esc does not close an Edit window's menu"),
     Arm("GL3", GPUILEAVES,
         "      result.add (ftlField, i, row.depth + 1)\n",

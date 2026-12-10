@@ -1498,6 +1498,10 @@ test_lane_files() {
 		# tree a screen reader reads, a forced-colours theme — what only a
 		# browser decides about the editor's DOM.
 		echo src/frontend/tests/shared_editor_chromium_test.nim
+		# …the user's keybindings.json rows for editing operations, reaching a
+		# writable shared editor through the desktop's one key listener
+		# (`ui/key_router`), pressed through the browser's input pipeline…
+		echo src/frontend/tests/shared_editor_user_keybindings_chromium_test.nim
 		# …and its language features against the dev shell's real
 		# `nimlangserver`, spoken to over stdio by the runner.
 		echo src/frontend/tests/shared_editor_lsp_chromium_test.nim

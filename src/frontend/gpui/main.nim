@@ -1389,80 +1389,19 @@ proc redrawEditor() =
 proc cancelWindowGesture(): bool
   ## PLAT-47: `Esc` during a layout gesture (defined with the gestures below).
 
-proc editOverlayKey(key: string; mods: seq[string]): bool
-  ## K19: forward-declared; defined with Edit mode's Files tree.
 proc leaveFilesField(r: GpuiRenderer)
-  ## K19: likewise.
+  ## K19: forward-declared; defined with Edit mode's Files tree.
 
 proc routeWindowKey(r: GpuiRenderer; key: string; mods: seq[string])
   ## PLAT-68: forward-declared; defined with the router below.
 proc showPluginsRecovery(r: GpuiRenderer)
   ## Extensibility-Model §11.7.6: forward-declared for `windowKey`; defined
   ## with the plugins' pump.
-proc editKeyInert(name: string): bool
-  ## PLAT-68 (Mode-Transitions §8.1): FORWARD-DECLARED; defined with the
-  ## router's section beside `routeWindowKey`.
 
-proc editWindowRoutesKey(key: string; mods: seq[string]): bool
-  ## PLAT-68 (Mode-Transitions §8.1): FORWARD-DECLARED; defined with the
-  ## router's section beside `routeWindowKey`.
-
-proc editDismissalRoutes(key: string; mods: seq[string];
-                         operation: string): bool
-  ## Input-Routing-And-Keymaps §6: FORWARD-DECLARED; defined beside
-  ## `editWindowRoutesKey`.
-
-proc editKey(key: string; mods: seq[string]) =
-  ## One key of an EDIT window's editor pane: its `keydown` listener's body,
-  ## and what `--window-ops`' `key:` dispatches in an edit window (the editor
-  ## holds the focus there).
-  # The capture's sentinel ends the loop whatever the key does here: `F12` is
-  # a replay-only key, which `editKeyInert` takes before the document sees
-  # it, so a check after the key's handling never ran in an Edit window.
-  let sentinel = probeSentinel.len > 0 and key == probeSentinel
-  defer:
-    if sentinel: gpui_quit()
-  if openArm.isNil: return
-  # K19: the Files pane's name field or Delete question takes the keys
-  # while it is open; an open right-click menu closes on `Esc`.
-  if editOverlayKey(key, mods):
-    return
-  # Find in Files, which Edit mode docks and which searches the project: its
-  # keys (`Ctrl+Shift+F`, the next / previous result) and the omnibox's
-  # `:grep` line they open are the window router's, as in a replay window.
-  # OQ-F7: so are the in-document find's — `/` and `?` under Vim and
-  # Kakoune, `Ctrl+F` under CUA, every key while the widget is open, and a
-  # committed search's browsing.
-  if editWindowRoutesKey(key, mods):
-    return
-  # A key that runs an operation only in a replay (`F12`, step out) is inert
-  # here AND SAYS SO on the status bar — the router's answer for this window's
-  # scope path in Edit mode — instead of reaching the document as nothing.
-  if editKeyInert(canonicalKeyOfGpui(key, mods)):
-    if editTrace:
-      # Traced like a key the document handled, so a window lane's record
-      # still lists every key that arrived (the sentinel `F12` is one).
-      stderr.writeLine("edit-key " & key & " -> " &
-                       canonicalKeyOfGpui(key, mods) & " inert 0.0ms")
-    return
-  # PLAT-47: the key the router resolves to `layout.cancel-drag` (`Esc`, or
-  # the user's rebinding) cancels a layout gesture in flight, and is not typed.
-  if editDismissalRoutes(key, mods, "layout.cancel-drag"):
-    return
-  block:
-    let started = epochTime()
-    let applied = openArm.applyGpuiKey(key, mods, int64(started * 1000))
-    if applied.outcome != eoIgnored or applied.saved or
-       openArm.status.len > 0:
-      redrawEditor()
-    let handledMs = (epochTime() - started) * 1000
-    handlerMs.add handledMs
-    if editTrace:
-      # `CODETRACER_GPUI_EDIT_TRACE=1`: one line per key, for diagnosing a
-      # window lane (which keys arrived, what the core did, what it cost).
-      stderr.writeLine("edit-key " & key & " -> " & applied.name & " " &
-                       $applied.outcome & " " & formatFloat(handledMs,
-                       ffDecimal, 1) & "ms")
+proc editKey(key: string; mods: seq[string])
+  ## One key of an EDIT window's editor pane, through the shared router:
+  ## FORWARD-DECLARED for the pane's listener; defined with the router's
+  ## section, beside `routeWindowKey`.
 
 proc editKeyHandler(el: GpuiElement): GpuiEventHandler =
   ## The editor pane's `keydown` listener. Built by a separate proc so `el`
@@ -2630,6 +2569,26 @@ proc markPaneScope(r: GpuiRenderer; pane: GpuiElement; id: string) =
   ## PLAT-68: a pane is a scope element of the focus chain.
   r.setAttribute(pane, ScopeKindAttribute, $ekPane)
   r.setAttribute(pane, ScopeIdAttribute, id)
+
+proc markTabScope(r: GpuiRenderer; container: GpuiElement) =
+  ## PLAT-68: the session tab's container is a scope element of the focus
+  ## chain, between the window and its panes.
+  r.setAttribute(container, ScopeKindAttribute, $ekTab)
+  r.setAttribute(container, ScopeIdAttribute, "tab:1")
+
+proc markLeafScopes(r: GpuiRenderer; container: GpuiElement) =
+  ## The scope elements of a leaf tree drawn with no window around it (the
+  ## headless `--edit-keys` run): the container as the session tab's, and
+  ## each pane, as `launchWindow` marks them. A key's scope path is then the
+  ## one a window gives it (`windowScopePath`), down to the editor, so the
+  ## editor's tables (and the user's rows in them) apply.
+  markTabScope(r, container)
+  for i in 0 ..< childCount(container):
+    let pane = nthChild(container, i)
+    if not pane.isNil:
+      let id = getAttribute(pane, "data-ct-pane")
+      if id.len > 0:
+        markPaneScope(r, pane, id)
 
 proc armPaneKeys(r: GpuiRenderer; pane: GpuiElement)
   ## PLAT-68: forward-declared; defined beside the pointer.
@@ -7244,15 +7203,6 @@ proc filesFieldKey(key: string; mods: seq[string]): bool =
     discard
   redrawPaneOf(r, paneFileTree)
   true
-
-proc editOverlayKey(key: string; mods: seq[string]): bool =
-  ## An Edit window's key before its editor: the Files pane's open name field
-  ## or question, then the key that closes an open right-click menu (which
-  ## the window draws over the editor): `Esc`, or whatever the user bound
-  ## `context-menu.close` to, asked of the router.
-  if filesFieldKey(key, mods):
-    return true
-  editDismissalRoutes(key, mods, "context-menu.close")
 
 proc leaveFilesField(r: GpuiRenderer) =
   ## A press elsewhere while the name field or the question is open:
@@ -13338,10 +13288,11 @@ proc windowScopePath(): ScopePath =
     let activity = gAgentHarbor.activityScopePath(gWelcomeTabs)
     if activity.len > 0:
       return activity
-  if chain.len == 0:
-    result = @[window]
-  else:
-    result = chain
+  # A focus chain with no window element above it (a leaf tree drawn with no
+  # window root, the headless `--edit-keys` run) is still the window's: its
+  # global table and the layers the window owns apply to it.
+  result = if chain.len > 0 and chain[0].kind == ekWindow: chain
+           else: @[window] & chain
   # PLAT-52: a press in the Terminal Output pane gives it the keys, though no
   # element of it holds the window's focus.
   if gTerminal.focused:
@@ -14495,112 +14446,6 @@ func decodePercent(text: string): string =
       result.add text[i]
       inc i
 
-const EditWindowRoutedOperations = ["search.find-in-files",
-  "search.next-result", "search.previous-result",
-  "build.run", "problems.next", "problems.previous",
-  "palette.quick-open-file", "palette.open-commands",
-  ToggleWordWrapOperation]
-  ## The window operations an Edit window's keys run through the router
-  ## rather than typing into the document: Find in Files' (it searches the
-  ## project in Edit mode, Find-And-Incremental-Search.md §5.1); the build
-  ## task picker, `F8` / `Shift+F8` and the omnibox's own keys
-  ## (Build-Output-Pane.md §3.9, §3.11, §3.12); and `Alt+Z`'s soft word wrap,
-  ## which is the editor PANE's (its rows), not the document's.
-
-proc editWindowRoutesKey(key: string; mods: seq[string]): bool =
-  ## An Edit window's key that the window router takes instead of the
-  ## document: any key while the omnibox is open (its `:grep` line), and the
-  ## keys of `EditWindowRoutedOperations`.
-  if openArm.isNil:
-    return false
-  var r: GpuiRenderer
-  # A text shown over the window (About CodeTracer, a `:plugins` report) owns
-  # every key here as it does in a replay window (`handleTopKey`): `Esc`,
-  # `Enter` or `q` close it and the arrows scroll it. Without this the editor
-  # under it took the keys and the text could only be dismissed by a press.
-  if gContent.open:
-    discard handleTopKey(r, key, mods)
-    return true
-  if not gOmnibar.isNil and gOmnibar.isOpen:
-    routeWindowKey(r, key, mods)
-    return true
-  # OQ-F7: the open find widget's field takes every key (typing, its
-  # toggles, `Enter`, `Escape`), as in a replay window.
-  if gFind.open and gFind.owner == "editor:" & openArm.path:
-    routeWindowKey(r, key, mods)
-    return true
-  let name = canonicalKeyOfGpui(key, mods)
-  if name.len == 0:
-    return false
-  syncOverlayLayers()
-  var probe = gRouter
-  let mode = if gFindBrowsing: nmSearch else: nmNormal
-  let res = probe.route(windowSessionFacts(), windowScopePath(), mode,
-                        name, int64(epochTime() * 1000))
-  if res.kind == erOperation and (res.operation in EditWindowRoutedOperations or
-     res.operation.startsWith("find.") or
-     (gFindBrowsing and res.operation == "modal.return-to-normal")):
-    routeWindowKey(r, key, mods)
-    return true
-  # A committed search's browsing ends at the first key that is not one of
-  # its own (the terminal's SEARCH mode leaves on any other key too).
-  gFindBrowsing = false
-  false
-
-proc editDismissalRoutes(key: string; mods: seq[string];
-                         operation: string): bool =
-  ## An Edit window's key on a transient surface — an open right-click menu
-  ## (`context-menu.close`), a layout gesture in flight
-  ## (`layout.cancel-drag`): when the router, with that surface's layer
-  ## pushed (`syncOverlayLayers`), resolves the key to the surface's
-  ## dismissal `operation`, the key runs through the router and is taken
-  ## (Input-Routing-And-Keymaps §6). So `Esc` closes it, and so does the key
-  ## a user bound the operation to in `keybindings.json`, as in a replay
-  ## window. Any other key is the caller's.
-  if openArm.isNil:
-    return false
-  let live = case operation
-             of "context-menu.close": gCtxMenu.open
-             of "layout.cancel-drag": gGestures.active or gGestures.revealing
-             else: false
-  let name = canonicalKeyOfGpui(key, mods)
-  if not live or name.len == 0:
-    return false
-  syncOverlayLayers()
-  var probe = gRouter
-  let res = probe.route(windowSessionFacts(), windowScopePath(), nmNormal,
-                        name, int64(epochTime() * 1000))
-  if res.kind != erOperation or res.operation != operation:
-    return false
-  var r: GpuiRenderer
-  routeWindowKey(r, key, mods)
-  true
-
-proc editKeyInert(name: string): bool =
-  ## An EDIT window's key, asked of the shared router without effect (its
-  ## editing goes on through the document, `editKey`): when it resolves to an
-  ## operation that only a replay runs (`nrDisabled`), its note goes on the
-  ## status bar, as the terminal puts it on its status line, and the key is
-  ## taken. Any other key clears a note the previous one left.
-  if name.len == 0 or openArm.isNil:
-    return false
-  let facts = windowSessionFacts()
-  let path = windowScopePath()
-  var probe = gRouter
-  let res = probe.route(facts, path, nmNormal, name, int64(epochTime() * 1000))
-  traceGesture("edit key " & name & " at " & $path & " -> " &
-               describeResolution(res))
-  var r: GpuiRenderer
-  if res.kind == erNothing and res.reason == nrDisabled:
-    let note = gRouter.inertNote(res, facts, path, nmNormal)
-    traceGesture("inert " & note)
-    # The Edit window has no status bar: its editor's notice is where it
-    # says what a key did (`wrote main.py`), so the note goes there.
-    openArm.status = note
-    redrawEditor()
-    return true
-  false
-
 proc probeWindowResolution(key: string; mods: seq[string]): EditingResolution =
   ## What the keystroke WOULD resolve to here, with no effect — the router
   ## copied, nothing run.
@@ -14645,7 +14490,7 @@ proc routeWindowKey(r: GpuiRenderer; key: string; mods: seq[string]) =
   # and leave the revealed pane standing).
   # The router decides which key that is, with the gesture's layer pushed
   # (`syncOverlayLayers`): `Esc`, or the key the user bound
-  # `layout.cancel-drag` to, as in an Edit window (`editDismissalRoutes`).
+  # `layout.cancel-drag` to, as in an Edit window (`editKey`).
   if gGestures.active or gGestures.revealing:
     syncOverlayLayers()
     var probe = gRouter
@@ -14746,6 +14591,124 @@ proc routeWindowKey(r: GpuiRenderer; key: string; mods: seq[string]) =
       discard drawArrangement(r)
       return
     runWindowOperation(r, res, nowMs)
+
+proc editKey(key: string; mods: seq[string]) =
+  ## One key of an EDIT window's editor pane: its `keydown` listener's body,
+  ## and what `--window-ops`' `key:` dispatches in an edit window (the editor
+  ## holds the focus there).
+  ##
+  ## THE SHARED ROUTER RESOLVES THE KEY, ONCE (Input-Routing-And-Keymaps
+  ## §6.1), for this window's scope path and facts: the user's
+  ## `keybindings.json` rows first, then the base keymap, with the open
+  ## surfaces' layers pushed (`syncOverlayLayers`). The answer runs as it
+  ## does in the terminal's Edit view:
+  ##
+  ## * a character, or an operation of the editing vocabulary, on the open
+  ##   document (`GpuiEditArm.applyResolved`, the editing core's
+  ##   `applyResolved`);
+  ## * a namespaced operation through the window's operation tables
+  ##   (`runWindowOperation`): Find in Files, the build task picker, the
+  ##   in-document find, a layout gesture's cancel, the right-click menu's
+  ##   keys;
+  ## * an operation only a replay runs is inert, and the editor's notice
+  ##   says so.
+  ##
+  ## The document's own keymap is not asked: it is the base alone, so a key
+  ## it resolved never saw the user's rows (a `join-lines` row on
+  ## `Ctrl+Alt+J` did nothing, a rebound `Ctrl+Shift+K` still deleted the
+  ## line).
+  # The capture's sentinel ends the loop whatever the key does here: `F12`
+  # is a replay-only key, inert here, so a check after the key's handling
+  # would never run in an Edit window.
+  let sentinel = probeSentinel.len > 0 and key == probeSentinel
+  defer:
+    if sentinel: gpui_quit()
+  if openArm.isNil: return
+  # K19: the Files pane's name field or Delete question takes the keys
+  # while it is open (the model's own field, which no keymap binds).
+  if filesFieldKey(key, mods):
+    return
+  var r: GpuiRenderer
+  # A text shown over the window (About CodeTracer, a `:plugins` report) owns
+  # every key here as it does in a replay window (`handleTopKey`): `Esc`,
+  # `Enter` or `q` close it and the arrows scroll it.
+  if gContent.open:
+    discard handleTopKey(r, key, mods)
+    return
+  # The omnibox (Find in Files' `:grep` line) and the open find widget's
+  # field take every key, typing included, through the window's route
+  # (OQ-F7), as in a replay window.
+  if (not gOmnibar.isNil and gOmnibar.isOpen) or
+     (gFind.open and gFind.owner == "editor:" & openArm.path):
+    routeWindowKey(r, key, mods)
+    focusEditKeys()
+    return
+  let name = canonicalKeyOfGpui(key, mods)
+  if name.len == 0:
+    discard openArm.unnamedKey(key)
+    redrawEditor()
+    return
+  let started = epochTime()
+  let nowMs = int64(started * 1000)
+  # The user's file changed since it loaded: the key resolves under the new
+  # rows (the window's loop has no frame hook of its own to poll from).
+  pollKeybindings()
+  syncOverlayLayers()
+  let facts = windowSessionFacts()
+  let path = windowScopePath()
+  let mode = if gFindBrowsing: nmSearch else: nmNormal
+  let res = gRouter.route(facts, path, mode, name, nowMs)
+  traceGesture("edit key " & name & " at " & $path & " -> " &
+               describeResolution(res))
+  # Layout-Gestures §5.3: a key the arrange mode's layers do not bind ends
+  # the mode, and is the resolution it already is.
+  if gArrange.isOpen and res.kind != erPending and
+     not isArrangeLayer(res.layer):
+    arrangeEvent(r, aeUnboundKey)
+  # A committed search's browsing ends at the first key that is not one of
+  # its own (the terminal's SEARCH mode leaves on any other key too).
+  if res.kind != erOperation or not (res.operation.startsWith("find.") or
+                                     res.operation == "modal.return-to-normal"):
+    gFindBrowsing = false
+  if res.kind == erNothing and res.reason == nrDisabled:
+    # Mode-Transitions §8.1: an operation only a replay runs (`F12`, step
+    # out) is inert in Edit mode, AND SAYS SO. The Edit window has no status
+    # bar: its editor's notice is where it says what a key did (`wrote
+    # main.py`), so the note goes there.
+    let note = gRouter.inertNote(res, facts, path, mode)
+    traceGesture("inert " & note)
+    openArm.status = note
+    redrawEditor()
+    if editTrace:
+      # Traced like a key the document handled, so a window lane's record
+      # still lists every key that arrived (the sentinel `F12` is one).
+      stderr.writeLine("edit-key " & key & " -> " & name & " inert 0.0ms")
+    return
+  if res.kind == erOperation and '.' in res.operation:
+    # A product operation: the window's, never typed into the document.
+    # Whatever pane it focused (`F6`, `layout.focus-pane(...)`), the keys
+    # stay with the editor's listener (`focusEditKeys`), as after a press on
+    # the Files pane: the Edit window's other panes hear no keys.
+    runWindowOperation(r, res, nowMs)
+    focusEditKeys()
+    return
+  if res.kind == erCharacter and (path.len == 0 or path[^1].kind != ekEditor):
+    # Text is typed where the editor has the keys; the fields that take
+    # text elsewhere were given their keys above.
+    return
+  block:
+    let applied = openArm.applyResolved(name, res, nowMs)
+    if applied.outcome != eoIgnored or applied.saved or
+       openArm.status.len > 0:
+      redrawEditor()
+    let handledMs = (epochTime() - started) * 1000
+    handlerMs.add handledMs
+    if editTrace:
+      # `CODETRACER_GPUI_EDIT_TRACE=1`: one line per key, for diagnosing a
+      # window lane (which keys arrived, what the core did, what it cost).
+      stderr.writeLine("edit-key " & key & " -> " & applied.name & " " &
+                       $applied.outcome & " " & formatFloat(handledMs,
+                       ffDecimal, 1) & "ms")
 
 proc refreshStateOrigins() =
   ## PLAT-51: the value-origin chains open in the Variables pane, read at
@@ -15305,8 +15268,7 @@ proc paintWindowChrome(root: GpuiElement) {.cdecl.} =
   # the window, the session tab's container, each pane.
   r.setAttribute(root, ScopeKindAttribute, $ekWindow)
   r.setAttribute(root, ScopeIdAttribute, "window")
-  r.setAttribute(container, ScopeKindAttribute, $ekTab)
-  r.setAttribute(container, ScopeIdAttribute, "tab:1")
+  markTabScope(r, container)
   gContainer = container
   gPanes = initTable[string, GpuiElement]()
   for pane in leaves:
@@ -17515,8 +17477,8 @@ proc runEdit(cmd: GpuiCommand): int =
   gLeafSet = leafSet
   # PLAT-68: the shared router, under the session's base and the user's
   # `keybindings.json` (read, never written: the one-time import of older
-  # configurations is the replay window's), so the edit window can ask it
-  # whether a key is inert in Edit mode (`editKeyInert`).
+  # configurations is the replay window's). Every key of the edit window is
+  # resolved by it (`editKey`).
   let preference = sessionKeymap(cmd.keymap)
   gRouter = initKeymapRouter(preference.model, GpuiDelivery,
                              case preference.reason
@@ -17534,6 +17496,9 @@ proc runEdit(cmd: GpuiCommand): int =
       stderr.writeLine("codetracer-gpui: --edit-keys: there is no open " &
                        "document to type into")
       return 1
+    # The keys are resolved for the scope path a window gives them
+    # (`editKey`), so the tree carries the scope elements a window's does.
+    markLeafScopes(r, drawn.root)
     armEditorPane(r)
     let win = gpui_create_window("codetracer-gpui --edit-keys",
                                  cdouble(cmd.width), cdouble(cmd.height))

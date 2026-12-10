@@ -194,12 +194,16 @@ ARMS = [
      [(PLAN, PLAN_TOKENS)],
      "GPUI paints the current match on another token (the selection's)"),
     # ---- OQ-F7: the folder window ------------------------------------------------------------
-    ("F1", [(GPUI_MAIN, "     res.operation.startsWith(\"find.\") or",
-             "     false or")],
+    # F1 / F2 RE-AIMED 2026-12-10: every key of the folder window is
+    # resolved by the router (`editKey`); a namespaced answer is the window's,
+    # and the open find field is handed its keys before the router.
+    ("F1", [(GPUI_MAIN, "  if res.kind == erOperation and '.' in res.operation:",
+             "  if res.kind == erOperation and '.' in res.operation and\n"
+             "     not res.operation.startsWith(\"find.\"):")],
      [(PLAN, PLAN_F7)],
      "the folder window's `/` reaches the document, not the router (OQ-F7's defect)"),
-    ("F2", [(GPUI_MAIN, "  if gFind.open and gFind.owner == \"editor:\" & openArm.path:\n    routeWindowKey(r, key, mods)\n    return true",
-             "  if false:\n    routeWindowKey(r, key, mods)\n    return true")],
+    ("F2", [(GPUI_MAIN, "     (gFind.open and gFind.owner == \"editor:\" & openArm.path):",
+             "     (false and gFind.open and gFind.owner == \"editor:\" & openArm.path):")],
      [(PLAN, PLAN_F7)],
      "the folder window's open find field does not take the keys typed into it"),
     ("F3", [(EDIT_ARM, "  for m in find.marksInWindow(arm.doc, arm.viewportTop, viewportHeight):",

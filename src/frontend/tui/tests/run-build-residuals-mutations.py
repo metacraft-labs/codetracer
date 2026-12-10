@@ -191,8 +191,11 @@ ARMS = [
      "§3.11: GPUI's Ctrl+Shift+B opens nothing"),
     # G2 RE-AIMED 2026-12-01: the window also routes `find.*` (and Escape
     # while browsing find results) through the same gate.
-    ("G2", [(GPUI_MAIN, "  if res.kind == erOperation and (res.operation in EditWindowRoutedOperations or",
-             "  if false and (res.operation in EditWindowRoutedOperations or")],
+    # G2 RE-AIMED 2026-12-10: every key of the Edit window is resolved by the
+    # router (`editKey`), and every namespaced operation it answers is the
+    # window's; the list of routed operations is gone.
+    ("G2", [(GPUI_MAIN, "  if res.kind == erOperation and '.' in res.operation:",
+             "  if false and res.kind == erOperation and '.' in res.operation:")],
      [(PLAN, None)],
      "the Edit window's keys never reach the window"),
     ("G3", [(GPUI_MAIN, "  if not gProblems.isNil and gEditorSurface.path.len > 0:",

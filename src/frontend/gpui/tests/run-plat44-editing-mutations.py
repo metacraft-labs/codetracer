@@ -62,11 +62,14 @@ ARMS = [
      [SUITE_ARM], "a shifted letter decodes as the unshifted one"),
     ("K2", KEYS, "  if \"control\" in modifiers: result.incl kmodCtrl",
      "  discard", [SUITE_ARM], "Ctrl+s decodes as `s`: saving types an s"),
+    # A1 RE-AIMED 2026-12-10: the window resolves its keys with the router
+    # and runs them through `applyResolved`; the document's own keymap is the
+    # model API `SUITE_ARM` drives, one `counted` call.
     ("A1", ARM,
-     "  let applied = arm.doc.applyKey(editScopeOf(arm.doc), name, nowMs)",
-     "  let applied = arm.doc.applyKey(EditingScope(model: arm.doc.model, "
+     "  arm.counted(name, arm.doc.applyKey(editScopeOf(arm.doc), name, nowMs))",
+     "  arm.counted(name, arm.doc.applyKey(EditingScope(model: arm.doc.model, "
      "product: pmEdit, pane: epEditor, mode: arm.doc.state.mode, "
-     "textEntry: true), name, nowMs)",
+     "textEntry: true), name, nowMs))",
      [SUITE_ARM], "the GPUI arm's own scope: every printable key is text"),
     ("A2", ARM, "    result.saved = arm.save()", "    result.saved = true",
      [SUITE_ARM, SUITE_SHIPPED], "save is reported and not performed"),

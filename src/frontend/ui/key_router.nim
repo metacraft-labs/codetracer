@@ -26,7 +26,12 @@
 ##      key a second time. A key the router does not resolve, a character,
 ##      and the operations a DOM element performs natively (a field's
 ##      editing keys, the palette's and Monaco's find widget's own) are left
-##      alone.
+##      alone — except in a WRITABLE SHARED EDITOR (the `sharedEditor`
+##      developer setting), whose characters and editing operations the core
+##      runs from this one resolution (`SharedEditor.applyResolved`), as the
+##      terminal's edit view does. Its document's own keymap is not asked
+##      first: it knows nothing of the user's `keybindings.json`, whose rows
+##      only the router lays over the base.
 ##
 ## The menus, the toolbar's tooltips and the shortcuts dialog show the chord
 ## that RUNS an action here (`chordForAction`, the router's `chordFor`), so a
@@ -685,47 +690,33 @@ proc runSharedEditor(res: EditingResolution): NativeKind =
       return nkHandled
   nkLeaveToElement
 
-proc routeSharedEditorKey(name: string; ev: JsObject): bool =
-  ## A key for a WRITABLE shared editor, as GPUI's edit window takes one
-  ## (`gpui/main.editKey`): the router is asked first, without effect, and
-  ## keeps the keys that resolve to an operation outside the document
-  ## (stepping, the palette, panes, find); every other key — a character, an
-  ## editing chord, a modal key of Vim or Kakoune — is the document's own
-  ## keymap's (`EditingDocument.applyKey`). Answers whether the key was taken.
-  let ed = textFocusedSharedEditor()
-  if ed.isNil or ed.readOnly:
-    return false
-  ed.syncModel(deskRouter.base)
-  var probe = deskRouter
-  let routed = probe.route(desktopFacts(), desktopScopePath(), nmNormal, name,
-                           int64(now()))
-  if routed.kind == erOperation and
-     ('.' in routed.operation or routed.operation in HostIntents) and
-     not (ed.embeddedField and routed.isNativeBaseOperation):
-    # Save is the host's (`HostIntents`), as GPUI's edit arm saves.
-    # A field's own operation (the input table's: `Enter` is
-    # `input.commit`) is left to the element, and in an embedded field (a
-    # tracepoint editor) the element IS this document: its keymap answers,
-    # as Monaco answers in Monaco's tracepoint editor. Leaving it to the DOM
-    # instead dropped the key, and `Enter` there added no line.
-    return false
-  let own = ed.probeKey(name)
+proc runEmbeddedFieldKey(key: string): NativeKind =
+  ## `key`, which the router left to the focused field (a base row of the
+  ## input table: `Enter` is `input.commit`, Base-Keymaps §6.2), when that
+  ## field is a shared editor's EMBEDDED FIELD (a tracepoint editor,
+  ## `SharedEditor.embeddedField`). That element IS a document, so it performs
+  ## the key itself, with its own keymap, as Monaco performs it in Monaco's
+  ## tracepoint editor; leaving it to the DOM dropped the key, and `Enter`
+  ## there added no line. The router was asked first, so a user's row for the
+  ## key has already won (KL-11): only the keys the router gives the element
+  ## reach this. The text area's `copy` / `cut` / `paste` stay the browser's
+  ## events, which carry the clipboard. `nkLeaveToElement` for every other
+  ## element, and for a key the field's document does not take.
+  let field = textFocusedSharedEditor()
+  if key.len == 0 or field.isNil or not field.embeddedField or field.readOnly:
+    return nkLeaveToElement
+  field.syncModel(deskRouter.base)
+  let own = field.probeKey(key)
   if own.kind == erOperation and own.operation in SharedEditorNativeOperations:
-    # The text area's `copy` / `cut` / `paste` event carries the clipboard.
-    return true
-  let applied = ed.applyKeyName(name)
+    return nkLeaveToElement
+  let applied = field.applyKeyName(key)
   if applied.outcome == eoIgnored and applied.resolution == erNothing:
-    return false
-  # A typed character is text, not an operation the desktop traces (Monaco's
-  # typing leaves `__ctKeyTrace` empty too); every other key the document
-  # ran is traced as the document's.
-  if applied.resolution != erCharacter:
-    traceOperation("shared-editor:" & name & " -> " & applied.operations.join(","))
-  discard ev.preventDefault()
-  discard ev.stopImmediatePropagation()
-  true
+    return nkLeaveToElement
+  nkHandled
 
-proc runDesktopOperation(res: EditingResolution): NativeKind
+proc runDesktopOperation(res: EditingResolution; key = ""): NativeKind
+  ## `key` is the canonical key that resolved to `res`, when a key did (the
+  ## listener's `routeKey`); "" for the palette, a pointer press and `:wincmd`.
 
 proc runPaletteOperation*(operation, argument: string) =
   ## A palette entry's catalogued operation (PLAT-70 Part B: **Show Detail**,
@@ -819,7 +810,7 @@ proc nestedOfOperation(operation: string): (NtOp, NtDirection) =
     else: NtOp.ntoShrink
   (op, dir)
 
-proc runDesktopOperation(res: EditingResolution): NativeKind =
+proc runDesktopOperation(res: EditingResolution; key = ""): NativeKind =
   ## **THE DESKTOP'S DISPATCH** of a resolved operation.
   let op = if res.argument.len > 0: res.operation & "(" & res.argument & ")"
            else: res.operation
@@ -837,9 +828,10 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
     let ed = focusedSharedEditor()
     if not ed.isNil and ed.findCommand(res.operation):
       return nkHandled
-  # The DOM element's own operations stay its own.
+  # The DOM element's own operations stay its own — performed by the
+  # element, which for a shared editor's embedded field is its document.
   if res.isNativeBaseOperation:
-    return nkLeaveToElement
+    return runEmbeddedFieldKey(key)
   # An operation the desktop answers rather than runs (`Ctrl+Enter` on a
   # list, CUA-Keymap.md §3.6): said on the status bar, and the key stopped.
   let answer = desktopAnswerOf(res.operation, desktopScopePath(),
@@ -1134,9 +1126,6 @@ proc routeKey(name: string; ev: JsObject) =
     sharedFocus.closeFindWidget(restore = false)
     stop(ev)
     return
-  if not menuIsOpen() and not contextMenuIsOpen() and
-     routeSharedEditorKey(name, ev):
-    return
   let path = desktopScopePath()
   let facts = desktopFacts()
   # An open program menu owns its keys, as on the terminal and GPUI; the
@@ -1177,7 +1166,7 @@ proc routeKey(name: string; ev: JsObject) =
       # keeps it — a collapsed region's boundary opens its menu on Shift+F10,
       # which is reverse step over where there is something to step.
       return
-    handled = runDesktopOperation(res) == nkHandled
+    handled = runDesktopOperation(res, name) == nkHandled
   of erNothing:
     # Mode-Transitions.md §8.1: a key whose operation has no meaning in this
     # product mode is inert AND SAYS SO, on the surface the user is looking
@@ -1198,7 +1187,17 @@ proc routeKey(name: string; ev: JsObject) =
       # reaches Monaco through `runMonaco`, by operation name.
       handled = true
   of erCharacter:
-    discard
+    # Text for a WRITABLE shared editor's text area (its own, or an
+    # embedded field's) is typed by the editing core, from this
+    # resolution, as the terminal's edit view types it — and the text
+    # area's own `input` does not type it a second time. Every other text
+    # element (a field, Monaco, a read-only editor) takes the character
+    # itself.
+    let ed = textFocusedSharedEditor()
+    if not ed.isNil and not ed.readOnly:
+      ed.syncModel(deskRouter.base)
+      discard ed.applyResolved(res)
+      handled = true
   if handled:
     stop(ev)
 

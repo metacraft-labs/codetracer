@@ -1918,8 +1918,12 @@ proc syncModel*(ed: SharedEditor; base: BaseKeymap) =
     ed.doc.switchModel(base)
 
 proc applyKeyName*(ed: SharedEditor; name: string): KeyApplication =
-  ## One canonical key through the document's own keymap — the call the
-  ## terminal's and GPUI's edit arms make (`editScopeOf`).
+  ## One canonical key through the document's own keymap (`editScopeOf`),
+  ## which knows nothing of the user's `keybindings.json`. The desktop's key
+  ## listener resolves every key with the router and runs the answer with
+  ## `applyResolved`; this is only for a key the router left to an embedded
+  ## field, whose document performs it as an element performs its own keys
+  ## (`key_router.runEmbeddedFieldKey`).
   var app: KeyApplication
   discard ed.runCoreStep("keyboard", proc(d: var EditingDocument): EditingOutcome =
     app = d.applyKey(editScopeOf(d), name, int64(nowMs()))
@@ -1933,7 +1937,9 @@ proc probeKey*(ed: SharedEditor; name: string): EditingResolution =
   resolveKey(ed.doc.state, km, editScopeOf(ed.doc), name, int64(nowMs()))
 
 proc applyResolved*(ed: SharedEditor; res: EditingResolution): KeyApplication =
-  ## An operation the router resolved, run by the core.
+  ## An operation (or a character) the router resolved — the base, the
+  ## user's rows, the pushed layers — run by the core, as the terminal's edit
+  ## view runs its keys (`editing_core.applyResolved`).
   var app: KeyApplication
   discard ed.runCoreStep("keyboard", proc(d: var EditingDocument): EditingOutcome =
     app = d.applyResolved(res, int64(nowMs()))
