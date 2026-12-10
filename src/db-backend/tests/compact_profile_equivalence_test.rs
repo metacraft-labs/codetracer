@@ -34,6 +34,7 @@ use codetracer_trace_types::{
 
 use db_backend::ctfs_trace_reader::CTFSTraceReader;
 use db_backend::ctfs_trace_reader::ctfs_container::{CtfsProfile, CtfsReader, write_compact_ctfs, write_minimal_ctfs};
+use db_backend::ctfs_trace_reader::recorded_entry::RecordedEntryRefusal;
 use db_backend::db::CellChange;
 use db_backend::expr_loader::ExprLoader;
 use db_backend::source_access::HostSourceReads;
@@ -643,6 +644,13 @@ fn probes() -> Vec<Probe> {
                 .collect::<Vec<_>>()
                 .join("|")
         }),
+        // The entry call the recording declares in `entry.dat`, validated when
+        // the container was opened. The corpus holds a recording that declares
+        // one (`declared_entry`), so this compares a PRESENT identity, which
+        // the compact container has to carry and validate against its own
+        // chunk-content streams exactly as the full one does, and not only two
+        // absences.
+        ("recorded_entry", |r| format!("{:?}", r.recorded_entry())),
     ]
 }
 
@@ -655,6 +663,10 @@ fn probes() -> Vec<Probe> {
 struct Recording {
     name: &'static str,
     events: Vec<TraceLowLevelEvent>,
+    /// When the recording declares its entry call: the number of leading
+    /// `events` after which the writer is told to mark its active call as the
+    /// program's entry, so the container carries an `entry.dat` member.
+    entry_mark_after: Option<usize>,
 }
 
 /// The second source file shape 2 and 3 register, so path resolution has more
@@ -830,19 +842,108 @@ fn minimal_recording() -> Vec<TraceLowLevelEvent> {
     ]
 }
 
+/// Shape 4 — a recording that DECLARES its entry call, so the container
+/// carries `entry.dat`. The `<toplevel>` root runs code of its own before
+/// `main` opens, the case a recorder declares its entry for, and `main`'s body
+/// spans several chunks, so the identity is validated against multi-chunk call
+/// and step streams, which the compact container stores as chunk content.
+///
+/// Returns the events and how many of them the writer has taken when it is
+/// told to mark its active call, `main`, just opened, as the entry.
+fn declared_entry_recording() -> (Vec<TraceLowLevelEvent>, usize) {
+    let int_type = TypeId(1);
+    let mut events: Vec<TraceLowLevelEvent> = vec![
+        TraceLowLevelEvent::Path(PathBuf::from(SRC)),
+        TraceLowLevelEvent::Type(TypeRecord {
+            kind: TypeKind::None,
+            lang_type: "None".to_string(),
+            specific_info: TypeSpecificInfo::None,
+        }),
+        TraceLowLevelEvent::Type(TypeRecord {
+            kind: TypeKind::Int,
+            lang_type: "Int".to_string(),
+            specific_info: TypeSpecificInfo::None,
+        }),
+        TraceLowLevelEvent::Function(FunctionRecord {
+            path_id: PathId(0),
+            line: Line(1),
+            name: "<toplevel>".to_string(),
+        }),
+        TraceLowLevelEvent::Function(FunctionRecord {
+            path_id: PathId(0),
+            line: Line(20),
+            name: "main".to_string(),
+        }),
+        TraceLowLevelEvent::Call(CallRecord {
+            function_id: FunctionId(0),
+            args: vec![],
+        }),
+    ];
+    // The root's own code, before the entry call opens.
+    for line in 1..=3 {
+        events.push(TraceLowLevelEvent::Step(StepRecord {
+            path_id: PathId(0),
+            line: Line(line),
+        }));
+    }
+    events.push(TraceLowLevelEvent::Call(CallRecord {
+        function_id: FunctionId(1),
+        args: vec![],
+    }));
+    let entry_mark_after = events.len();
+    for i in 0..USER_STEPS {
+        events.push(TraceLowLevelEvent::Step(StepRecord {
+            path_id: PathId(0),
+            line: Line(20 + (i % 5) as i64),
+        }));
+        events.push(TraceLowLevelEvent::VariableName(format!("var_{i}")));
+        events.push(TraceLowLevelEvent::Value(FullValueRecord {
+            variable_id: VariableId(i),
+            value: ValueRecord::Int {
+                i: (i * 3) as i64,
+                type_id: int_type,
+            },
+        }));
+    }
+    events.push(TraceLowLevelEvent::Return(ReturnRecord {
+        return_value: ValueRecord::Int {
+            i: 7,
+            type_id: int_type,
+        },
+    }));
+    // The root runs on after the entry call returns.
+    events.push(TraceLowLevelEvent::Step(StepRecord {
+        path_id: PathId(0),
+        line: Line(4),
+    }));
+    events.push(TraceLowLevelEvent::Return(ReturnRecord {
+        return_value: ValueRecord::None { type_id: TypeId(0) },
+    }));
+    (events, entry_mark_after)
+}
+
 fn corpus() -> Vec<Recording> {
+    let (declared_entry_events, entry_mark_after) = declared_entry_recording();
     vec![
         Recording {
             name: "one_path",
             events: one_path_recording(),
+            entry_mark_after: None,
         },
         Recording {
             name: "two_paths_calls_events",
             events: two_path_recording(),
+            entry_mark_after: None,
         },
         Recording {
             name: "minimal",
             events: minimal_recording(),
+            entry_mark_after: None,
+        },
+        Recording {
+            name: "declared_entry",
+            events: declared_entry_events,
+            entry_mark_after: Some(entry_mark_after),
         },
     ]
 }
@@ -862,6 +963,18 @@ const STREAM_CHUNK: usize = 4;
 /// MATERIALISES its breakpoint index: that is the branch the equivalence arm
 /// measures, and the arm that stores the index adds it back itself.
 fn write_full_recording(dir: &Path, name: &str, events: &[TraceLowLevelEvent]) -> PathBuf {
+    write_full_recording_marking_entry(dir, name, events, None)
+}
+
+/// [`write_full_recording`], with the writer told to mark its active call as
+/// the program's entry once it has taken the first `entry_mark_after` events,
+/// when that is `Some`, so the container also carries `entry.dat`.
+fn write_full_recording_marking_entry(
+    dir: &Path,
+    name: &str,
+    events: &[TraceLowLevelEvent],
+    entry_mark_after: Option<usize>,
+) -> PathBuf {
     use codetracer_trace_writer::ctfs_writer::CtfsTraceWriter;
     use codetracer_trace_writer::trace_writer::TraceWriter;
 
@@ -872,6 +985,12 @@ fn write_full_recording(dir: &Path, name: &str, events: &[TraceLowLevelEvent]) -
     TraceWriter::set_workdir(&mut writer, dir);
     TraceWriter::begin_writing_trace_events(&mut writer, &stem).expect("begin the recording");
     let mut events = events.to_vec();
+    if let Some(at) = entry_mark_after {
+        let mut rest = events.split_off(at);
+        TraceWriter::append_events(&mut writer, &mut events);
+        TraceWriter::mark_current_call_as_entry(&mut writer).expect("mark the active call as the entry");
+        events = std::mem::take(&mut rest);
+    }
     TraceWriter::append_events(&mut writer, &mut events);
     TraceWriter::finish_writing_trace_events(&mut writer).expect("finish the recording");
     let written = stem.with_extension("ct");
@@ -986,7 +1105,12 @@ fn test_compact_and_full_answer_every_query_identically() {
         //     chunks stored as their content, behind a §1d directory, so a
         //     difference below is a difference in the LOADER and not in the
         //     recording.
-        let full_path = write_full_recording(dir.path(), &format!("ccp5_{label}_full"), &recording.events);
+        let full_path = write_full_recording_marking_entry(
+            dir.path(),
+            &format!("ccp5_{label}_full"),
+            &recording.events,
+            recording.entry_mark_after,
+        );
         let members = compact_members_of(&full_path);
         let compact_path = write_compact(dir.path(), &format!("ccp5_{label}_compact"), &members);
 
@@ -1035,6 +1159,28 @@ fn test_compact_and_full_answer_every_query_identically() {
             members.len(),
             declared.len(),
         );
+
+        // (4a) A recording that declares its entry is READ as declaring it: the
+        //      call the writer marked, entered at that call's first step.
+        //      Without this, the `recorded_entry` probe could be comparing two
+        //      absences.
+        if recording.entry_mark_after.is_some() {
+            let entry = full_reader
+                .recorded_entry()
+                .unwrap_or_else(|| panic!("{label}: the recording declares its entry, but none was read"));
+            let call = i64::try_from(entry.call_key)
+                .ok()
+                .and_then(|key| full_reader.call(CallKey(key)))
+                .unwrap_or_else(|| panic!("{label}: the declared entry {entry:?} names no call"));
+            assert_eq!(
+                (
+                    full_reader.function(call.function_id).map(|f| f.name.as_str()),
+                    u64::try_from(call.step_id.0).ok()
+                ),
+                (Some("main"), Some(entry.entry_step)),
+                "{label}: the declared entry must be the call the writer marked, at its first step"
+            );
+        }
 
         // (5) THE OMNISCIENCE HALF, measured rather than assumed. CCP-3 is
         //     deferred, so a compact container may carry its derived indexes;
@@ -1097,6 +1243,25 @@ fn test_compact_and_full_answer_every_query_identically() {
             full_ctfs.member_names_in_order(),
             "{label}: the fault must not change the member set — that is what makes it silent"
         );
+        // A recording that declares its entry is the exception: its
+        // `entry.dat` is validated against the step stream when the container
+        // is opened, and the cut takes away steps its calls still own, so the
+        // fault is not silent there. The open REFUSES the container, naming
+        // the member. That is the checked reader catching it, not the
+        // comparison, so it is said and not counted as a control.
+        if recording.entry_mark_after.is_some() {
+            let refusal = CTFSTraceReader::open(&broken_path)
+                .expect_err("a cut step stream under a declared entry must be refused when it is opened");
+            let refusal = refusal
+                .downcast_ref::<RecordedEntryRefusal>()
+                .unwrap_or_else(|| panic!("{label}: the refusal must be the typed entry.dat one, got: {refusal}"));
+            assert!(
+                refusal.reader_refusal.starts_with("entry.dat: "),
+                "{label}: the refusal must name entry.dat: {refusal}"
+            );
+            println!("  control: {label} declares its entry, so the cut step stream is refused at open: {refusal}");
+            continue;
+        }
         let broken_reader =
             CTFSTraceReader::open(&broken_path).expect("the broken container OPENS; that is the whole point of it");
         assert!(
