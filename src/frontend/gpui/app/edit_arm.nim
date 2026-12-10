@@ -62,12 +62,17 @@ type
       ## Of those, how many changed the document.
     saves*: int
     viewportTop*: int
-      ## The first line the pane shows. Follows the caret with the minimal
-      ## scroll every front-end uses (`editing_core.followedViewportTop`);
-      ## until this field existed the GPUI pane always showed line 1, so a
-      ## caret moved below the fold edited text nobody could see.
+      ## The first line the pane shows. After a key it is what the shared
+      ## sequence answers (`editing_core.viewportTopAfterKey`, which the
+      ## terminal's editor pane runs too): a page motion scrolls it by the
+      ## lines the page took the caret, and every key ends with the minimal
+      ## follow (`editing_core.followedViewportTop`). Until this field existed
+      ## the GPUI pane always showed line 1, so a caret moved below the fold
+      ## edited text nobody could see.
     viewportRows*: int
-      ## The pane's height in rows, set by the host from its window size.
+      ## The pane's height in rows, set by the host from its window size
+      ## (`surfaceOf`). It is also a page: each key hands it to the document
+      ## (`editing_core.beginKeyViewport`).
 
   GpuiKeyResult* = object
     name*: string
@@ -116,12 +121,16 @@ proc applyCanonicalKey*(arm: GpuiEditArm; name: string;
     result.outcome = eoIgnored
     return
   inc arm.keys
+  # The view around the key is the terminal's sequence, from the shared
+  # ViewModel: a page is the pane's height now, and a page motion scrolls the
+  # view with the caret, which keeps its row on the screen.
+  let view = arm.doc.beginKeyViewport(arm.viewportRows)
   let applied = arm.doc.applyKey(editScopeOf(arm.doc), name, nowMs)
   result.outcome = applied.outcome
   if applied.outcome == eoChanged:
     inc arm.changes
-  arm.viewportTop = followedViewportTop(arm.viewportTop, caretLine(arm.doc),
-                                        arm.viewportRows)
+  arm.viewportTop = arm.doc.viewportTopAfterKey(view, arm.viewportTop,
+                                                applied.operations)
   if SaveOperation in applied.operations:
     result.saved = arm.save()
 

@@ -9584,9 +9584,10 @@ proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
   let caretBefore = (buf.caretLine, buf.caretColumn)
   # A page is the pane's height NOW: the document was opened with the height
   # of the pane at that moment, and the terminal (or the layout) may have
-  # resized it since.
-  let paneRows = max(1, rt.sourcePaneRows())
-  buf.doc.viewportRows = paneRows
+  # resized it since. The view around the key is the shared sequence
+  # (`editing_core.beginKeyViewport` / `viewportTopAfterKey`), which GPUI's
+  # edit arm runs too.
+  let view = buf.doc.beginKeyViewport(rt.sourcePaneRows())
   # Overwrite mode (the Insert key): a typed character takes the place of
   # the one under the caret.
   if res.kind == erCharacter and not rt.app.editSession.isNil and
@@ -9600,13 +9601,11 @@ proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
     let copied = buf.doc.clipboardText
     if copied.len > 0:
       rt.copyToClipboard(copied, $copied.countLines & " line(s)")
-  if res.kind == erOperation and res.operation in PageOperations:
-    # PageUp / PageDown scroll the view with the caret, which keeps its row
-    # on the screen; the follow below then only acts on a caret that was
-    # off-screen.
-    buf.viewportTop = pagedViewportTop(buf.viewportTop, caretBefore[0],
-                                       buf.caretLine, paneRows, buf.lineCount)
-  buf.followCaret(paneRows, rt.app.editorSettings.scrollMarginOf)
+  # PageUp / PageDown scroll the view with the caret, which keeps its row on
+  # the screen; then the minimal follow, which after a page only acts on a
+  # caret that was off-screen.
+  buf.viewportTop = buf.doc.viewportTopAfterKey(view, buf.viewportTop,
+    applied.operations, rt.app.editorSettings.scrollMarginOf)
   if rt.app.modes.product == pmDebug:
     rt.syncCaretFrom(buf)
     # M73 (#840): and the window the Debug pane DRAWS follows the caret too.

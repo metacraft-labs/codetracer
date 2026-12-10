@@ -659,10 +659,12 @@ proc applyResolved*(d: var EditingDocument; res: EditingResolution;
 func followedViewportTop*(top, caretLine, rows: int; margin = 0): int =
   ## The first visible line after the minimal scroll that brings `caretLine`
   ## into a `rows`-high window starting at `top` — ONE rule for every
-  ## front-end (the terminal's `edit_binding.followCaret` and GPUI's edit arm
-  ## both call it). MINIMAL: the caret entering from the bottom moves the
-  ## window by one line, not to the middle, because a jump on every keystroke
-  ## near an edge is what makes an editor feel broken. 1-based lines.
+  ## front-end (the terminal's `edit_binding.followCaret` calls it, and so
+  ## does `viewportTopAfterKey`, the view after a key that the terminal's
+  ## editor pane and GPUI's edit arm both run). MINIMAL: the caret entering
+  ## from the bottom moves the window by one line, not to the middle, because
+  ## a jump on every keystroke near an edge is what makes an editor feel
+  ## broken. 1-based lines.
   ##
   ## `margin` is the scroll margin (Vim's `scrolloff`, VS Code's
   ## `cursorSurroundingLines`, Emacs's `scroll-margin`): how many lines the
@@ -685,8 +687,9 @@ func followedViewportTop*(top, caretLine, rows: int; margin = 0): int =
 const PageOperations* = ["move-page-up", "move-page-down", "extend-page-up",
                           "extend-page-down", "select-page-up",
                           "select-page-down"]
-  ## The page motions' generated forms: the operations after which a
-  ## front-end scrolls its view by the caret's move (`pagedViewportTop`).
+  ## The page motions' generated forms: the operations after which the view
+  ## scrolls by the caret's move (`pagedViewportTop`, run for every front end
+  ## by `viewportTopAfterKey`).
 
 func pagedViewportTop*(top, caretBefore, caretAfter, rows,
                        lineCount: int): int =
@@ -697,8 +700,9 @@ func pagedViewportTop*(top, caretBefore, caretAfter, rows,
   ## under the caret. Clamped so the window neither starts above the first
   ## line nor leaves rows empty below the last one; near either end of the
   ## document the caret moves inside a view that cannot scroll further.
-  ## 1-based lines. A front-end still applies `followedViewportTop` after it,
-  ## for a caret that was off-screen before the move.
+  ## 1-based lines. `followedViewportTop` still runs after it, for a caret
+  ## that was off-screen before the move: `viewportTopAfterKey` is that
+  ## sequence, and a front end calls it rather than these two.
   if rows <= 0:
     return top
   let last = max(1, lineCount - rows + 1)
@@ -945,6 +949,70 @@ proc caretFollowOf*(d: EditingDocument): CaretFollow =
   let (text, byteCol) = d.caretLineText
   CaretFollow(line: d.caretLine,
               column: columnAt(text, byteCol, d.viewPolicy), armed: true)
+
+# ---------------------------------------------------------------------------
+# THE VERTICAL VIEW AROUND ONE KEY
+#
+# `followView` above is the horizontal view's one rule; this is the vertical
+# view's, for a key that reached the document. The SEQUENCE is the shared
+# part, not only the two rules in it (`pagedViewportTop`,
+# `followedViewportTop`): a page is the pane's height at the moment of the
+# key, a page motion scrolls the view by the lines it took the caret, and
+# only then does the minimal follow run. When each front end sequenced the
+# rules itself, GPUI's edit arm ran the follow alone: a page was the
+# document's `DefaultViewportRows` whatever the pane showed, the caret ended
+# on the pane's last row, and the next page jumped. The terminal's editor
+# pane (`tui/app/runtime.runEditorOperation`) and GPUI's edit arm
+# (`gpui/app/edit_arm.applyCanonicalKey`) both call these two now.
+# ---------------------------------------------------------------------------
+
+type
+  KeyViewport* = object
+    ## What `beginKeyViewport` noted about the pane just before a key reached
+    ## the document, for `viewportTopAfterKey` to read just after it.
+    rows*: int
+      ## The pane's height in rows, at least 1: the key's page, and the
+      ## height of the window the caret is kept in.
+    caretBefore*: int
+      ## The caret's 1-based line before the key.
+
+proc beginKeyViewport*(d: var EditingDocument; paneRows: int): KeyViewport =
+  ## **BEFORE A KEY REACHES THE DOCUMENT.** A page is the pane's height at
+  ## the moment of the key, as a desktop editor's is, so the document's page
+  ## motions are given the pane's rows NOW: the document was opened with the
+  ## height of the pane at that moment (or with `DefaultViewportRows`), and
+  ## the window, the terminal or the layout may have resized the pane since.
+  ## The caret's line is noted for `viewportTopAfterKey`.
+  let rows = max(1, paneRows)
+  d.viewportRows = rows
+  KeyViewport(rows: rows, caretBefore: d.caretLine)
+
+func ranPageMotion(operations: openArray[string]): bool =
+  ## Whether a key ran a page motion: the operation decides, not the key, so
+  ## Emacs's `C-v` and a Vim count in front of a page motion page the view as
+  ## `PageDown` does.
+  for op in operations:
+    if op in PageOperations:
+      return true
+  false
+
+proc viewportTopAfterKey*(d: EditingDocument; before: KeyViewport; top: int;
+                          operations: openArray[string]; margin = 0): int =
+  ## **AFTER THE KEY**: the first line the pane shows, given the first line it
+  ## showed before the key (`top`) and the named operations the key ran (a
+  ## `KeyApplication`'s `operations`).
+  ##
+  ## A page motion (`PageOperations`) scrolls the view by the lines it took
+  ## the caret, so the caret keeps its row on the screen
+  ## (`pagedViewportTop`). Then the minimal follow, with the scroll margin
+  ## (`followedViewportTop`), which is all that runs after any other key and
+  ## which after a page only acts on a caret that was off-screen before it.
+  ## Pure over the document; the caller stores the answer as its pane's top.
+  result = top
+  if ranPageMotion(operations):
+    result = pagedViewportTop(result, before.caretBefore, d.caretLine,
+                              before.rows, d.lineCount)
+  result = followedViewportTop(result, d.caretLine, before.rows, margin)
 
 func offsetAt*(d: EditingDocument; line, column: int): int =
   ## The byte offset of the 0-based (line, cluster column), clamped into the
