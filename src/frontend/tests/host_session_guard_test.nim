@@ -5,13 +5,16 @@
 ## (`src/tests/ct_host/test_ct_host_socket_requires_session_secret_and_origin.nim`)
 ## cannot reach from outside one run: a supervisor's secret (accepted, removed
 ## from the environment, never printed, refused when weak without being
-## quoted), the origin lists for each kind of bind address, and
-## `CODETRACER_HOST_ALLOWED_ORIGINS`.
+## quoted), the origin lists for each kind of bind address,
+## `CODETRACER_HOST_ALLOWED_ORIGINS`, and the host of the printed URL for each
+## kind of bind address (the end-to-end suite binds loopback only).
 ##
 ## What is real: the module's own code under node, with node's `crypto`, `os`
 ## and `URL`. Requests are plain objects with the two fields the guard reads
 ## (`headers`, `url`), the shape node's `http.IncomingMessage` has; the
-## end-to-end suite sends real ones.
+## end-to-end suite sends real ones. Two cases replace `os.hostname` while
+## they run, to pin the host name a wildcard bind prints: one with capitals,
+## and ones that are no URL host.
 ##
 ## Lane: `main-process` (`nim js -d:nodejs -d:ctIndex -d:server`).
 
@@ -22,7 +25,7 @@ import ../index/host_session_guard
 
 # One line: `ci/lib/run-nim-test-lane.sh` reads this spelling as the runtime
 # assertion count.
-const ExpectedAssertions = 43
+const ExpectedAssertions = 69
 
 var countedAssertions = 0
 
@@ -35,6 +38,15 @@ proc unsetEnv(key: cstring) {.importjs: "(delete process.env[#])".}
 proc envIsSet(key: cstring): bool {.importjs: "(process.env[#] !== undefined)".}
 proc fakeRequest(url: cstring; headers: JsObject): JsObject {.importjs:
   "({ url: #, headers: # })".}
+# Node's `os.hostname` answers `name` until `restoreHostName` puts back the
+# function this returns. The guard looks `os.hostname` up on every call, so
+# it sees the replacement.
+proc replaceHostName(name: cstring): JsObject {.importjs: """(function (name) {
+  var os = require('os'), real = os.hostname;
+  os.hostname = function () { return name; };
+  return real;
+})(#)""".}
+proc restoreHostName(real: JsObject) {.importjs: "(require('os').hostname = #)".}
 
 const Supplied = "supervisor-chosen-secret-0123456789-abcdefghij"
 
@@ -44,6 +56,17 @@ proc headers(pairs: openArray[(string, string)]): JsObject =
   result = newJsObject()
   for (k, v) in pairs:
     result[k.cstring] = v.cstring
+
+proc hostPart(url: string): string =
+  ## The `<host>` of a printed `http://<host>:<port>[/?…]` URL, or "" when
+  ## the URL has no such shape. The port follows the last `:` of the
+  ## authority, so an IPv6 literal keeps its brackets and its colons.
+  const scheme = "http://"
+  if not url.startsWith(scheme):
+    return ""
+  let authority = url[scheme.len .. ^1].split('/')[0]
+  let colon = authority.rfind(':')
+  if colon <= 0: "" else: authority[0 ..< colon]
 
 suite "ct host session secret":
   setup:
@@ -135,6 +158,60 @@ suite "ct host origins":
                     "https://localhost:4000", "http://localhost:4000/"]:
       ck guard.refusal(fakeRequest(cstring("/?ct_session=" & Supplied),
         headers({"origin": foreign}))) == "origin not allowed"
+
+# The `127.0.0.1` cases of the printed URL are in "ct host session secret"
+# above. The cases here use a supplied secret, so the URL is exactly
+# `http://<host>:<port>` and is compared whole; one generated-secret URL is
+# checked by its start.
+suite "ct host URL":
+  setup:
+    unsetEnv(SessionSecretEnv.cstring)
+    unsetEnv(AllowedOriginsEnv.cstring)
+
+  test "a bind address is the URL's host, in brackets when it is an IPv6 literal":
+    setEnv(SessionSecretEnv.cstring, Supplied.cstring)
+    let guard = newHostSessionGuard()
+    ck guard.sessionUrl("::1", 4000) == "http://[::1]:4000"
+    ck guard.sessionUrl("[::1]", 4000) == "http://[::1]:4000"
+    ck guard.sessionUrl("fd00::7", 4000) == "http://[fd00::7]:4000"
+    ck guard.sessionUrl("10.1.2.3", 4000) == "http://10.1.2.3:4000"
+    # And a page opened at that URL passes the origin check.
+    for bindAddress in ["::1", "fd00::7", "10.1.2.3"]:
+      ck guard.sessionUrl(bindAddress, 4000) in pageOriginsFor(bindAddress, 4000)
+    let generated = newHostSessionGuard()
+    ck generated.sessionUrl("::1", 4000).startsWith(
+      "http://[::1]:4000/?" & SessionQueryParam & "=")
+
+  test "a wildcard bind is never the URL's host: no client can connect to it":
+    setEnv(SessionSecretEnv.cstring, Supplied.cstring)
+    let guard = newHostSessionGuard()
+    for wildcard in ["0.0.0.0", "::", "[::]"]:
+      let url = guard.sessionUrl(wildcard, 4000)
+      ck hostPart(url) notin ["", "0.0.0.0", "::", "[::]"]
+      ck url in pageOriginsFor(wildcard, 4000)
+
+  test "a wildcard bind's URL names the machine's host name, as its page origins list it":
+    setEnv(SessionSecretEnv.cstring, Supplied.cstring)
+    let guard = newHostSessionGuard()
+    let real = replaceHostName("CT-Host.Example")
+    try:
+      for wildcard in ["0.0.0.0", "::"]:
+        ck guard.sessionUrl(wildcard, 4000) == "http://ct-host.example:4000"
+        ck "http://ct-host.example:4000" in pageOriginsFor(wildcard, 4000)
+    finally:
+      restoreHostName(real)
+
+  test "a host name that is no URL host gives way to the loopback address":
+    setEnv(SessionSecretEnv.cstring, Supplied.cstring)
+    let guard = newHostSessionGuard()
+    for name in ["", "not a host name"]:
+      let real = replaceHostName(name.cstring)
+      try:
+        for wildcard in ["0.0.0.0", "::"]:
+          ck guard.sessionUrl(wildcard, 4000) == "http://127.0.0.1:4000"
+          ck "http://127.0.0.1:4000" in pageOriginsFor(wildcard, 4000)
+      finally:
+        restoreHostName(real)
 
 whenEveryTestRan "assertion count":
   echo "CHECKS: " & $countedAssertions
