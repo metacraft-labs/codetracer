@@ -42,8 +42,11 @@ import ../../keymap/[overlay_rows, pointer_rows]
 
 const ExpectedAssertions = 1301
   ## +44 on 2026-12-10, measured: eleven motion declarations (33 vocabulary
-  ## operations) in the per-base coverage sweep — CUA and Emacs file them,
-  ## as VS Code and GNU Emacs bind none of their forms by default.
+  ## operations) in the per-base coverage sweep — CUA and Emacs file them.
+  ## VS Code binds none of them by default. GNU Emacs binds `M-a` and `M-e`
+  ## to its sentence motions, which the Emacs base does not take: Emacs ends
+  ## a sentence at two spaces by default (`sentence-end-double-space`), and
+  ## its `M-e` goes to a sentence's end, which no declaration provides.
   ## +2 on 2026-12-07, measured: the arrange mode's entry rows, CUA's
   ## `Ctrl+K A` and Emacs's `Ctrl+X W A` — one `when` assertion per shipped row;
   ## +17: Layout-Gestures §5.4's eight CUA and nine Emacs rows.

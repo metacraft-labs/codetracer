@@ -19,7 +19,7 @@ import ../../keymap/kakoune_keymap
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a static assertion count when a suite dies before printing.
-const ExpectedAssertions = 139
+const ExpectedAssertions = 164
 
 var countedAssertions = 0
 
@@ -58,6 +58,17 @@ proc lands(before, op, after: string; args = OpArgs()): bool =
          res.refusal, ", caret ", res.state.selection.mainRange.head,
          " (expected ", expected, " — ", after.escape, ")"
 
+proc staysPut(before, op: string; args = OpArgs()): bool =
+  ## Whether `op` runs from the caret of `before` and leaves it where it was:
+  ## a motion with nowhere to go that is not refused either.
+  let (text, at) = marked(before)
+  let res = runAt(text, at, op, args)
+  result = res.outcome == ooNoOp and res.state.selection.mainRange.head == at
+  if not result:
+    echo "  ", op, " from ", before.escape, ": ", res.outcome, " ",
+         res.refusal, ", caret ", res.state.selection.mainRange.head,
+         " (expected it to stay at ", at, ")"
+
 proc refuses(before, op: string; why: RefusalReason; args = OpArgs()): bool =
   let (text, at) = marked(before)
   let res = runAt(text, at, op, args)
@@ -76,22 +87,70 @@ proc published(name: string; cat: OpCategory; arg: ArgKind): bool =
          (if i < 0: "absent" else: $vocabulary()[i].category & " " &
                                    $vocabulary()[i].arg)
 
+const
+  BindingDoc = "alpha x beta. Gamma x delta\n\nepsilon x\n"
+    ## A document on which every motion bound below ACTS from `BindingCaret`:
+    ## an `x` on each side of it, words and WORDs around it, a sentence
+    ## start before it and a blank line after it.
+  BindingCaret = 14
+    ## Before `Gamma`. A visual selection runs from `VisualAnchor` to here.
+  VisualAnchor = 10
+
+proc bindingState(mode: EditingMode): EditorState =
+  result = initEditorState(BindingDoc)
+  result.mode = mode
+  result.selection =
+    if mode in {emVisual, emVisualLine}: singleSelection(VisualAnchor, BindingCaret)
+    else: caretSelection(BindingCaret)
+
 proc resolvesTo(km: EditingKeymap; model: BaseKeymap; mode: EditingMode;
                 keys: seq[string]; operation: string;
                 args = OpArgs()): bool =
-  ## Whether the key sequence, typed into a fresh editor in `mode`, runs
-  ## `operation` — the resolver and the executor this product runs, not a
-  ## lookup in the table.
-  var st = initEditorState("alpha beta. Gamma x\n\ndelta x\n")
-  st.mode = mode
-  if mode in {emVisual, emVisualLine}:
-    st.selection = singleSelection(0, 3)
+  ## Whether the key sequence, typed into an editor in `mode`, runs
+  ## `operation` with `args` — the resolver and the executor this product
+  ## runs, not a lookup in the table. The operation must ACT from
+  ## `BindingCaret`, and the keys must leave the selection the operation
+  ## itself leaves when it is called with `args`: a binding that dropped its
+  ## argument names the right operation and is refused, and fails here.
+  let st = bindingState(mode)
   let scope = EditingScope(model: model, mode: mode)
-  let (_, performed) = driveKeys(st, km, scope, keys, wrapSettings(WrapColumn))
-  result = operation in performed
+  let (after, performed) = driveKeys(st, km, scope, keys, wrapSettings(WrapColumn))
+  let direct = applyOperation(st, operation, args, wrapSettings(WrapColumn))
+  let got = after.selection.mainRange
+  let want = direct.state.selection.mainRange
+  result = operation in performed and direct.outcome == ooActed and
+           got.anchor == want.anchor and got.head == want.head
   if not result:
-    echo "  ", keys.join(" "), " in ", mode, ": ", performed,
-         " (expected ", operation, ")"
+    echo "  ", keys.join(" "), " in ", mode, ": ", performed, ", selection ",
+         got.anchor, "..", got.head, " (expected ", operation, " to act and ",
+         "leave ", want.anchor, "..", want.head, "; it ", direct.outcome, ")"
+
+proc operatorGives(km: EditingKeymap; keys: seq[string]; operation: string;
+                   after: string): bool =
+  ## Whether the operator keys, typed in normal mode at `BindingCaret`, run
+  ## `operation` as their range and leave the document `after`.
+  let st = bindingState(emNormal)
+  let scope = EditingScope(model: bkVim, mode: emNormal)
+  let (res, performed) = driveKeys(st, km, scope, keys, wrapSettings(WrapColumn))
+  result = operation in performed and res.doc == after
+  if not result:
+    echo "  ", keys.join(" "), ": ", performed, ", ", res.doc.escape,
+         " (expected ", operation, " and ", after.escape, ")"
+
+proc keysGive(before: string; keys: seq[string]; after: string): bool =
+  ## Whether the Vim keys, typed in normal mode with the caret where `before`
+  ## spells it, leave the document `after`.
+  let (text, at) = marked(before)
+  var st = initEditorState(text)
+  st.mode = emNormal
+  st.selection = caretSelection(at)
+  let scope = EditingScope(model: bkVim, mode: emNormal)
+  let (res, performed) = driveKeys(st, vimKeymap().keymap, scope, keys,
+                                   wrapSettings(WrapColumn))
+  result = res.doc == after
+  if not result:
+    echo "  ", keys.join(" "), " from ", before.escape, ": ", performed, ", ",
+         res.doc.escape, " (expected ", after.escape, ")"
 
 suite "the declarations":
   test "each is published in its category, with its argument":
@@ -131,7 +190,10 @@ suite "word-end-left — VS Code's cursorWordEndLeft, Vim's ge":
   test "at a line's start it continues from the previous line's end":
     # Monaco steps to the previous line's end first, and from there the word
     # ending AT that end is the caret's own, so the one before it is next.
+    # Vim's `ge` lands on that end instead — after `bar` in the first case,
+    # after `foo` in the second — and these two cases pin where they differ.
     ck lands("foo bar\n|baz", "move-word-end-left", "foo| bar\nbaz")
+    ck lands("foo\n|\nbar", "move-word-end-left", "|foo\n\nbar")
     ck lands("foo |bar", "move-word-end-left", "foo| bar")
     ck lands("  |foo", "move-word-end-left", "|  foo")
 
@@ -190,13 +252,35 @@ suite "find-char and till-char — Vim's f t F T":
     ck lands("xaxb|", "move-find-char-backward", "xa|xb", OpArgs(ch: "x"))
     ck lands("xa|xb", "move-find-char-backward", "|xaxb", OpArgs(ch: "x"))
     ck lands("xaxb|", "move-till-char-backward", "xax|b", OpArgs(ch: "x"))
-    ck lands("xax|b", "move-till-char-backward", "x|axb", OpArgs(ch: "x"))
+    ck lands("xa|xb", "move-till-char-backward", "x|axb", OpArgs(ch: "x"))
+
+  test "T looks from the caret, as Vim's T does":
+    # Vim's cursor is the cluster after the caret, and Vim's `Tx` with the
+    # `x` just before it stands still; so `dTx` there deletes nothing.
+    ck staysPut("xax|b", "move-till-char-backward", OpArgs(ch: "x"))
+    ck staysPut("xx|b", "move-till-char-backward", OpArgs(ch: "x"))
+    ck keysGive("xax|b", @["d", "T", "x"], "xaxb")
+    ck keysGive("xx|b", @["d", "T", "x"], "xxb")
+    ck keysGive("xax|b", @["d", "F", "x"], "xab")
+    ck keysGive("|axb", @["d", "t", "x"], "xb")
+
+  test "f looks from the caret, the cluster at it included":
+    # Vim's `f` never matches the character under its cursor, the cluster
+    # after the caret; this core's does, because the caret an `f` leaves
+    # stands past its match and the next `f` must reach an adjacent one. So
+    # from the first `x` of `xxb`, Vim's `dfx` deletes both and this one
+    # deletes the first. These pin the core's rule.
+    ck keysGive("|xxb", @["d", "f", "x"], "xb")
+    ck keysGive("x = |\"foo\" + y", @["d", "f", "\""], "x = foo\" + y")
+    ck lands("|xbcxd", "move-find-char-forward", "x|bcxd", OpArgs(ch: "x"))
+    ck lands("|axxb", "move-find-char-forward", "ax|xb", OpArgs(ch: "x"))
+    ck lands("ax|xb", "move-find-char-forward", "axx|b", OpArgs(ch: "x"))
 
   test "the search stays on the caret's line":
     ck refuses("|ab\nx", "move-find-char-forward", rrNoMatch, OpArgs(ch: "x"))
     ck refuses("x\nab|", "move-find-char-backward", rrNoMatch, OpArgs(ch: "x"))
     ck refuses("|abx", "move-find-char-forward", rrNoMatch, OpArgs(ch: "q"))
-    ck refuses("abx|", "move-till-char-backward", rrNoMatch, OpArgs(ch: "x"))
+    ck refuses("x\nab|", "move-till-char-backward", rrNoMatch, OpArgs(ch: "x"))
 
   test "the character is a whole grapheme cluster":
     # `e` + U+0301 is one cluster, `é`, and it is not an `e`.
@@ -244,6 +328,18 @@ suite "sentence-forward and sentence-backward — Vim's ) and (":
     ck lands("He said \"Hi.\" |Then (so?)  went", "move-sentence-forward",
              "He said \"Hi.\" Then (so?)  |went")
 
+  test "a single quote and a bracket close a sentence too":
+    ck lands("|She wrote 'done.' Next", "move-sentence-forward",
+             "She wrote 'done.' |Next")
+    ck lands("|See [a.] Then", "move-sentence-forward", "See [a.] |Then")
+    ck lands("|It's here. Now", "move-sentence-forward", "It's here. |Now")
+
+  test "one line break is not a boundary without an end mark":
+    ck lands("|One\nTwo three. Four", "move-sentence-forward",
+             "One\nTwo three. |Four")
+    ck lands("One\nTwo three. |Four", "move-sentence-backward",
+             "|One\nTwo three. Four")
+
   test "a mark not followed by a blank ends nothing":
     ck lands("|e.g.x and 3.14 end", "move-sentence-forward",
              "e.g.x and 3.14 end|")
@@ -256,6 +352,26 @@ suite "sentence-forward and sentence-backward — Vim's ) and (":
     ck lands("One\n\n|Two", "move-sentence-backward", "One\n|\nTwo")
     ck lands("One\n|\nTwo", "move-sentence-backward", "|One\n\nTwo")
     ck lands("One\n\n  |Two", "move-sentence-backward", "One\n|\n  Two")
+
+  test "going back, a run of blank lines bounds the paragraph at its last":
+    # As `paragraph-backward` lands, and Vim's `(`; going forward the first
+    # blank line is the boundary, as `paragraph-forward` lands.
+    ck lands("One\n\n\n|Two", "move-sentence-backward", "One\n\n|\nTwo")
+    ck lands("One\n\n|\nTwo", "move-sentence-backward", "|One\n\n\nTwo")
+    ck lands("|One\n\n\nTwo", "move-sentence-forward", "One\n|\n\nTwo")
+    ck lands("One\n|\n\nTwo", "move-sentence-forward", "One\n\n\n|Two")
+    ck lands("One\n\n\n|Two", "move-paragraph-backward", "One\n\n|\nTwo")
+
+  test "the document's leading blanks do not start a sentence":
+    # Vim's `)` from them goes to the end of the first sentence; `(` from
+    # there goes to the document's start.
+    ck lands("|  Lead. Two", "move-sentence-forward", "  Lead. |Two")
+    ck lands("  Lead. |Two", "move-sentence-backward", "|  Lead. Two")
+
+  test "a start that would split a cluster is not one":
+    # A space followed by U+0301 is one cluster, so no sentence starts inside it.
+    ck lands("|One. \u0301x. Two", "move-sentence-forward",
+             "One. \u0301x. |Two")
 
   test "paragraph-forward is not a sentence motion":
     ck lands("|One. Two\n\nThree", "move-paragraph-forward",
@@ -280,16 +396,18 @@ suite "the Vim base binds them":
     for (key, decl) in [("f", "find-char-forward"), ("t", "till-char-forward"),
                         ("F", "find-char-backward"),
                         ("T", "till-char-backward")]:
-      ck resolvesTo(km, bkVim, emNormal, @[key, "x"], "move-" & decl)
-      ck resolvesTo(km, bkVim, emVisual, @[key, "x"], "extend-" & decl)
+      ck resolvesTo(km, bkVim, emNormal, @[key, "x"], "move-" & decl,
+                    OpArgs(ch: "x"))
+      ck resolvesTo(km, bkVim, emVisual, @[key, "x"], "extend-" & decl,
+                    OpArgs(ch: "x"))
 
   test "after an operator they are the select form":
-    ck resolvesTo(km, bkVim, emNormal, @["d", "t", "x"],
-                  "select-till-char-forward")
-    ck resolvesTo(km, bkVim, emNormal, @["d", "f", "x"],
-                  "select-find-char-forward")
-    ck resolvesTo(km, bkVim, emNormal, @["c", "W"],
-                  "select-long-word-start-right")
+    ck operatorGives(km, @["d", "t", "x"], "select-till-char-forward",
+                     "alpha x beta. x delta\n\nepsilon x\n")
+    ck operatorGives(km, @["d", "f", "x"], "select-find-char-forward",
+                     "alpha x beta.  delta\n\nepsilon x\n")
+    ck operatorGives(km, @["c", "W"], "select-long-word-start-right",
+                     "alpha x beta. x delta\n\nepsilon x\n")
 
   test "( and )":
     ck resolvesTo(km, bkVim, emNormal, @[")"], "move-sentence-forward")

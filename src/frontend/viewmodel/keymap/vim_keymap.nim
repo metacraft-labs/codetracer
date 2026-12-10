@@ -239,6 +239,11 @@ proc buildVimKeymap(): EditingKeymap =
   motionRows(r, @["Right"], "char-right")
   motionRows(r, @["w"], "group-right")
   motionRows(r, @["b"], "group-left")
+  # `ge` is VS Code's `cursorWordEndLeft`, which agrees with Vim's `ge`
+  # except from a line's first column: Monaco steps to the end of the line
+  # above before it looks, so the word ending there counts as the caret's own
+  # and the landing is the word end before it (from an empty line under
+  # `foo`, the start of `foo`), where Vim lands on that line's last word end.
   motionRows(r, @["g", "e"], "word-end-left")
   # The WORD motions: a run of non-blanks, so `W` steps over `foo.bar` where
   # `w` stops at the `.`.

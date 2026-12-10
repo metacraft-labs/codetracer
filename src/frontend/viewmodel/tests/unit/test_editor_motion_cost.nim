@@ -15,7 +15,7 @@
 import std/[strutils, times, unittest]
 
 import ../../editing_core
-import ../../editor/[editor_state, selection, wrap]
+import ../../editor/[editor_state, operations, selection, wrap]
 import ../../keymap/context_keys
 
 const DesktopDelivery = KeyDelivery(frontEnd: feDesktop, platform: pkLinux,
@@ -79,3 +79,38 @@ suite "a keystroke copies the document once":
         template firstByte(s: string): pointer =
           when compiles(unsafeAddr s[0]): unsafeAddr s[0] else: nil
         check firstByte(d.timeline.text) == firstByte(d.state.docText.text)
+
+suite "a sentence motion reads bytes, not clusters":
+  test "( and ) across 200,000 lines with no sentence end":
+    # No `.`, `!` or `?` and no blank line, so `)` from the middle reads to
+    # the document's end and `(` to its start: the worst case either has
+    # (8,977,789 bytes). Walking clusters, with a line lookup at every
+    # boundary, cost ~25.6 s for the two together on the unit lane's native
+    # build, ~73 s on node and ~4.6 s in a release build. The byte scan reads
+    # each byte it passes a few times at most.
+    var lines = newSeqOfCap[string](200_000)
+    for i in 1 .. 200_000:
+      lines.add "    let value_" & $i & " = compute(" & $i & ", other)"
+    let text = lines.join("\n")
+    var st = initEditorState(text)
+    st.selection = caretSelection(text.len div 2)
+    let settings = wrapSettings(80)
+    # The first operation derives the document's line index: the cost of
+    # opening it, not of a motion.
+    discard applyOperation(st, "move-char-right", OpArgs(), settings)
+    let start = epochTime()
+    let forward = applyOperation(st, "move-sentence-forward", OpArgs(), settings)
+    let backward = applyOperation(st, "move-sentence-backward", OpArgs(),
+                                  settings)
+    let ms = (epochTime() - start) * 1000.0
+    echo "    ( and ) over 200,000 lines with no sentence end: ", ms, " ms"
+    check forward.state.selection.mainRange.head == text.len
+    check backward.state.selection.mainRange.head == 0
+    # The two together cost ~53 ms natively on the unit lane's build, ~14 ms
+    # in a release build and ~200-230 ms on node. The bounds leave more than
+    # ten times that for a loaded host, and the cluster walk misses them by
+    # more than twenty times on either backend.
+    when defined(js):
+      check ms < 3_000.0
+    else:
+      check ms < 1_000.0

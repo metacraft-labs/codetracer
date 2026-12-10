@@ -3127,11 +3127,18 @@ proc charOnLine(env: OpEnv; r: SelectionRange; ch: string;
   ## Vim (`dfx` deletes the `x`), so `find-char-forward` lands PAST the
   ## cluster and `till-char-forward` (exclusive of it) lands before it;
   ## backward, `F` lands before the cluster and `T` past it, so `dFx` takes
-  ## the `x` and `dTx` does not. `f` looks from the caret, because the caret
-  ## a previous `f` left is past ITS match; `t` looks past the cluster at the
-  ## caret, because the caret a previous `t` left is before its match — so
-  ## repeating either goes on to the next occurrence instead of standing
-  ## still. `F` and `T` mirror the two.
+  ## the `x` and `dTx` does not.
+  ##
+  ## **WHERE EACH LOOKS.** Vim's cursor is the cluster after the caret, and
+  ## `t`, `F` and `T` look where Vim's do: `t` past the cluster at the caret,
+  ## `F` and `T` back from the caret. So a `T` whose character is the
+  ## cluster just before the caret stands still, as Vim's `Tx` does, and
+  ## `dTx` there deletes nothing. `f` looks from the caret, the cluster at
+  ## the caret included, because the caret a previous `f` left stands past
+  ## ITS match: a repeated `f` then reaches an adjacent occurrence (`fx fx`
+  ## over `xx`). The price is a first `f` with the caret just before an
+  ## occurrence: it takes that occurrence, where Vim's `f`, which never
+  ## matches the character under its cursor, takes the next one.
   ##
   ## An argument that is not one cluster is refused as missing: there is no
   ## character to find.
@@ -3153,13 +3160,8 @@ proc charOnLine(env: OpEnv; r: SelectionRange; ch: string;
       if bs[i] >= fromCol and text[bs[i] ..< bs[i + 1]] == ch:
         return landing(start + (if till: bs[i] else: bs[i + 1]))
   else:
-    var limit = col
-    if till:
-      limit = -1
-      for b in bs:
-        if b < col: limit = b
     for i in countdown(bs.len - 2, 0):
-      if bs[i + 1] <= limit and text[bs[i] ..< bs[i + 1]] == ch:
+      if bs[i + 1] <= col and text[bs[i] ..< bs[i + 1]] == ch:
         return landing(start + (if till: bs[i + 1] else: bs[i]))
   refusedLanding(r, rrNoMatch)
 
@@ -3179,61 +3181,160 @@ proc mTillCharBackward(env: OpEnv; st: EditorState; r: SelectionRange;
                        args: OpArgs): MotionLanding =
   env.charOnLine(r, args.ch, forward = false, till = true)
 
-# --- Sentences: Vim's `(` `)`, Emacs's `M-a` `M-e` ----------------------------
+# --- Sentences: Vim's `(` `)` -------------------------------------------------
+# Vim's definition (`:help sentence`, https://vimhelp.org/motion.txt.html#sentence):
+# a sentence ends at a `.`, `!` or `?` followed by the end of a line or by a
+# space or tab, with any number of `)`, `]`, `"` and `'` allowed between the
+# mark and the blank, so `3.14` and `e.g.x` end nothing. A paragraph boundary
+# is a sentence boundary too, and the paragraph boundary is this module's
+# own: a blank line, the one `paragraph-forward` lands on going forward (the
+# first of a run) and `paragraph-backward` going back (the last of a run).
+#
+# **A BYTE SCAN, LINE BY LINE.** Every delimiter is ASCII, and no byte of a
+# multi-byte UTF-8 character is, so the scan reads the flat document's bytes
+# and never cuts a character. A start that would split a grapheme cluster (a
+# space followed by a combining mark is ONE cluster) is not a start. Walking
+# clusters with a line lookup at every boundary cost seconds per key on a
+# large file with no sentence end; this is one pass over the bytes between
+# the caret and the landing, and no allocation.
 
 const
-  SentenceEnders = [".", "!", "?"]
-  SentenceClosers = [")", "]", "\"", "'"]
+  SentenceEnders = {'.', '!', '?'}
+  SentenceClosers = {')', ']', '"', '\''}
+  SentenceGaps = {' ', '\t'}
+    ## What must follow an end mark and its closers, on the same line.
+  LineBlanks = {' ', '\t', '\v', '\r', '\f'}
+    ## What `isBlankLine` strips: a line of nothing else is blank.
 
-proc sentenceStartAt(env: OpEnv; p: int): bool =
-  ## Whether a sentence starts at boundary `p` (`0 < p < len`). Vim's
-  ## definition (`:help sentence`, https://vimhelp.org/motion.txt.html#sentence):
-  ## a sentence ends at a `.`, `!` or `?` followed by the end of a line or by
-  ## a space or tab, with any number of `)`, `]`, `"` and `'` allowed between
-  ## the mark and the blank — so `3.14` and `e.g.x` end nothing — and a
-  ## paragraph boundary is a sentence boundary too. The paragraph boundary is
-  ## `paragraph-forward`'s, a blank line after a non-blank one, so the two
-  ## motions agree on where a paragraph ends; and the first non-blank after
-  ## blank lines begins the next paragraph's first sentence.
-  let line = env.lineOf(p)
-  if env.lineStartOf(line) == p and line > 0 and
-     isBlankLine(env.lineTextOf(line)) and
-     not isBlankLine(env.lineTextOf(line - 1)):
-    return true
-  if env.catAt(p) == ccSpace: return false
-  var q = p
-  var newlines = 0
-  while q > 0:
-    let b = env.ctx.prevBoundary(q)
-    if env.catAt(b) != ccSpace: break
-    newlines += env.ctx.doc[b ..< q].count('\n')
-    q = b
-  if q == p: return false
-  if q == 0 or newlines >= 2: return true
-  var t = q
-  while t > 0:
-    let b = env.ctx.prevBoundary(t)
-    let c = env.ctx.doc[b ..< t]
-    if c in SentenceEnders: return true
-    if c notin SentenceClosers: return false
-    t = b
-  false
+type SentenceLine = object
+  ## One line of the flat document, as the sentence motions read it.
+  a, e: int
+    ## Its first byte, and the byte after its last: its `\n`, or the
+    ## document's end.
+  firstNonBlank: int
+    ## Its first byte outside `LineBlanks`; `e` when the line is blank.
+
+func sentenceLineAt(doc: string; a: int): SentenceLine =
+  var e = doc.find('\n', a)
+  if e < 0: e = doc.len
+  var f = a
+  while f < e and doc[f] in LineBlanks: inc f
+  SentenceLine(a: a, e: e, firstNonBlank: f)
+
+func lineStartBefore(doc: string; a: int): int =
+  ## The first byte of the line before the one starting at `a` (`a > 0`).
+  var i = a - 2
+  while i >= 0 and doc[i] != '\n': dec i
+  i + 1
+
+func isBlank(l: SentenceLine): bool = l.firstNonBlank >= l.e
+
+func endsSentence(doc: string; l: SentenceLine): bool =
+  ## Whether the line's text ends with an end mark and its closers: then the
+  ## sentence ends with the line, and the next non-blank begins one.
+  var j = l.e
+  while j > l.a and doc[j - 1] in LineBlanks: dec j
+  while j > l.a and doc[j - 1] in SentenceClosers: dec j
+  j > l.a and doc[j - 1] in SentenceEnders
+
+func startAfter(doc: string; l: SentenceLine; after: int): int =
+  ## The first sentence start an end mark makes inside the line beyond
+  ## `after`: the first non-blank after the mark, its closers and a space or
+  ## tab. -1 when there is none. A plain function and not an iterator: an
+  ## inline iterator's `string` parameter is a copy of the whole document.
+  var i = l.firstNonBlank
+  while i < l.e:
+    if doc[i] in SentenceEnders:
+      var j = i + 1
+      while j < l.e and doc[j] in SentenceClosers: inc j
+      if j < l.e and doc[j] in SentenceGaps:
+        var s = j
+        while s < l.e and doc[s] in LineBlanks: inc s
+        if s < l.e and s > after: return s
+        i = s
+      else:
+        i = j
+    else:
+      inc i
+  -1
+
+func startBefore(doc: string; l: SentenceLine; before: int): int =
+  ## The last sentence start an end mark makes inside the line before
+  ## `before`, as `startAfter` finds them; -1 when there is none.
+  result = -1
+  var i = l.firstNonBlank
+  while i < l.e:
+    if doc[i] in SentenceEnders:
+      var j = i + 1
+      while j < l.e and doc[j] in SentenceClosers: inc j
+      if j < l.e and doc[j] in SentenceGaps:
+        var s = j
+        while s < l.e and doc[s] in LineBlanks: inc s
+        if s >= before: return
+        if s < l.e: result = s
+        i = s
+      else:
+        i = j
+    else:
+      inc i
+
+proc isClusterStart(env: OpEnv; p: int): bool =
+  env.ctx.boundaryAtOrBefore(p) == p
 
 proc sentenceForward(env: OpEnv; pos: int): int =
-  ## The next sentence start after the caret, or the document's end.
-  let n = env.ctx.doc.len
-  var p = env.ctx.nextBoundary(pos)
-  while p < n and not env.sentenceStartAt(p):
-    p = env.ctx.nextBoundary(p)
-  p
+  ## The first sentence start after `pos`, or the document's end: the first
+  ## blank line after a non-blank one, the first non-blank after a blank line
+  ## or after a line that ends a sentence, or the first non-blank after an
+  ## end mark inside a line. The document's own start is not one: from
+  ## leading blanks, `)` goes to the end of the first sentence, as Vim's does.
+  template doc: untyped = env.ctx.doc
+  var l = sentenceLineAt(doc, env.lineStartOf(env.lineOf(pos)))
+  var hasPrev = l.a > 0
+  var prev = if hasPrev: sentenceLineAt(doc, lineStartBefore(doc, l.a))
+             else: SentenceLine()
+  while true:
+    if l.isBlank:
+      if hasPrev and not prev.isBlank and l.a > pos: return l.a
+    else:
+      let f = l.firstNonBlank
+      if hasPrev and (prev.isBlank or endsSentence(doc, prev)) and f > pos and
+         env.isClusterStart(f):
+        return f
+      var s = startAfter(doc, l, pos)
+      while s >= 0 and not env.isClusterStart(s): s = startAfter(doc, l, s)
+      if s >= 0: return s
+    if l.e >= doc.len: return doc.len
+    prev = l
+    hasPrev = true
+    l = sentenceLineAt(doc, l.e + 1)
 
 proc sentenceBackward(env: OpEnv; pos: int): int =
-  ## The start of the sentence the caret is in, or of the one before when the
-  ## caret is already at a start; the document's start at the last.
-  var p = env.ctx.prevBoundary(pos)
-  while p > 0 and not env.sentenceStartAt(p):
-    p = env.ctx.prevBoundary(p)
-  p
+  ## The last sentence start before `pos`, or the document's start. Going
+  ## back, the blank line that bounds a paragraph is the LAST of a run, the
+  ## one just above the paragraph, as `paragraph-backward` and Vim's `(`
+  ## land.
+  template doc: untyped = env.ctx.doc
+  var l = sentenceLineAt(doc, env.lineStartOf(env.lineOf(pos)))
+  var hasNext = l.e < doc.len
+  var next = if hasNext: sentenceLineAt(doc, l.e + 1) else: SentenceLine()
+  while true:
+    let hasPrev = l.a > 0
+    let prev = if hasPrev: sentenceLineAt(doc, lineStartBefore(doc, l.a))
+               else: SentenceLine()
+    if l.isBlank:
+      if hasNext and not next.isBlank and l.a < pos: return l.a
+    else:
+      var s = startBefore(doc, l, pos)
+      while s >= 0 and not env.isClusterStart(s): s = startBefore(doc, l, s)
+      if s >= 0: return s
+      let f = l.firstNonBlank
+      if hasPrev and (prev.isBlank or endsSentence(doc, prev)) and f < pos and
+         env.isClusterStart(f):
+        return f
+    if not hasPrev: return 0
+    next = l
+    hasNext = true
+    l = prev
 
 proc mSentenceForward(env: OpEnv; st: EditorState; r: SelectionRange;
                       args: OpArgs): MotionLanding =

@@ -9024,3 +9024,10 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   parse unless `NODE_NO_WARNINGS=1` is set. Monaco comes from `CT_MONACO_DIR`
   when it is set (a monaco-editor 0.54.0 package), else from the nearest
   `node_modules/monaco-editor`.
+- A scan over the flat document (`env.ctx.doc`; 9 MB at 200,000 lines) must
+  hand it to a `func` or `proc`, not to an inline `iterator`: the iterator's
+  `string` parameter was a fresh copy of the whole document at every call, and
+  one call per line made `(` and `)` take 125 s there (2026-12-10; hence
+  `operations.startAfter` / `startBefore`). A line lookup in the rope
+  (`lineOf`, `lineStartOf`) at every cluster of such a scan costs seconds as
+  well: find each line's end once, with `find('\n', ...)`.
