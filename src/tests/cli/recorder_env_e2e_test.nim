@@ -15,6 +15,23 @@
 ## lands.  So this runs the shipped `ct`, the real `db-backend-record` and the
 ## real `ct-native-replay`, with the recorder replaced at the end of the chain.
 ##
+## ## What it covers
+##
+## * The switches `--use-interpose` and `--portable` arrive as
+##   `CT_INTERPOSE=on` and `CT_PORTABLE=on`.
+## * The valued option `--mode=<mode>` arrives as `CT_MODE=<mode>`.  Until
+##   2026-12-10 `ct record` refused `--mode`, so the instrumented recording
+##   mode was reachable only by setting `CT_MODE` by hand.
+## * `--mode` takes only the values ct-mcr takes (`hook`, `instrumented`),
+##   and only the native MCR route takes it: `--mode=bogus`, and `--mode` with
+##   `--backend=rr`, are refused by name before the recorder is started.
+##
+## Each delivered case also asserts that no recorder option is in the
+## recorder's argv, before `--` or after it, alone or as `<option>=<value>`
+## (that argv carries the recorded program's argv after `--`, which is where
+## an option appended anywhere up the chain lands), and that the program and
+## exactly its arguments follow `--`.
+##
 ## Mocking justification (workspace policy on mock objects): the RECORDER is
 ## replaced, through `ct-native-replay`'s own override `CODETRACER_CT_MCR_CMD`,
 ## by a shell script that writes the argv and the environment it receives to
@@ -32,7 +49,7 @@
 ## Compile and run:
 ##   nim c -r src/tests/cli/recorder_env_e2e_test.nim
 
-import std/[os, osproc, strutils, unittest]
+import std/[os, osproc, sequtils, strutils, unittest]
 
 proc repoRoot(): string =
   currentSourcePath.parentDir.parentDir.parentDir.parentDir
@@ -44,16 +61,32 @@ proc ctBinary(): string =
   result = getEnv("CODETRACER_BUILD_DIR", repoRoot() / "src" / "build-debug-repro") /
            "bin" / "ct"
 
-proc runCase(): seq[string] =
-  ## The failures, by name; empty when the options arrived as their twins and
-  ## the program's argv is exactly what was written.
-  template need(cond: bool, msg: string) =
-    if not cond: result.add msg
+type
+  ChainRun = object
+    ## What one `ct record` line did, through the real chain.
+    missing: string      ## non-empty: a prerequisite is missing (FAILS the row)
+    exitCode: int        ## `ct record`'s exit code
+    output: string       ## what `ct record` printed, stdout and stderr merged
+    invoked: bool        ## the recorder stub was started
+    program: string      ## the program the line records
+    args: seq[string]    ## the recorder's argv, one element per argument
+    env: seq[string]     ## the `CT_` variables the recorder got, `NAME=value`
+
+proc recordThroughChain(ctOptions: openArray[string]): ChainRun =
+  ## Runs `ct record -o <out> <ctOptions> <program> alpha beta` with only the
+  ## recorder replaced, and reports what reached the recorder's door.
   let ct = ctBinary()
   if not (fileExists(ct) and fileExists(ct.parentDir / "db-backend-record") and
           findExe("ct-native-replay").len > 0):
-    return @["PREREQUISITE MISSING: ct and db-backend-record at " &
-             ct.parentDir & ", and ct-native-replay on PATH"]
+    result.missing = "PREREQUISITE MISSING: ct and db-backend-record at " &
+                     ct.parentDir & ", and ct-native-replay on PATH"
+    return
+  # A real native program for `ct` to recognise and send to the MCR backend;
+  # it never runs (the stub does not run it).
+  result.program = findExe("true")
+  if result.program.len == 0:
+    result.missing = "PREREQUISITE MISSING: `true` on PATH"
+    return
   let work = getTempDir() / ("ct_recorder_env_e2e_" & $getCurrentProcessId())
   removeDir(work)
   createDir(work)
@@ -66,37 +99,88 @@ proc runCase(): seq[string] =
     "env | grep '^CT_' | sed 's/^/ENV /'; } > " & quoteShell(capture) & "\n" &
     "exit 1\n")
   setFilePermissions(stub, {fpUserRead, fpUserWrite, fpUserExec})
-  # A real native program for `ct` to recognise and send to the MCR backend;
-  # it never runs (the stub does not run it).
-  let prog = findExe("true")
-  if prog.len == 0: return @["PREREQUISITE MISSING: `true` on PATH"]
+  var options = ""
+  for option in ctOptions:
+    options.add " " & quoteShell(option)
   let cmd = "cd " & quoteShell(work) &
     " && CODETRACER_CT_MCR_CMD=" & quoteShell(stub) &
     " timeout 300 " & quoteShell(ct) &
-    " record -o " & quoteShell(work / "out") &
-    " --backend=mcr --use-interpose --portable " &
-    quoteShell(prog) & " alpha beta 2>&1"
-  let (output, _) = execCmdEx(cmd)
-  if not fileExists(capture):
-    return @["the recorder stub was never invoked; ct said:\n" & output]
-  var args, env: seq[string]
-  for line in readFile(capture).splitLines:
-    if line.startsWith("ARG "): args.add line[4 .. ^1]
-    elif line.startsWith("ENV "): env.add line[4 .. ^1]
-  let seen = " (recorder argv " & $args & ", CT_ env " & $env & ")"
+    " record -o " & quoteShell(work / "out") & options & " " &
+    quoteShell(result.program) & " alpha beta 2>&1"
+  (result.output, result.exitCode) = execCmdEx(cmd)
+  result.invoked = fileExists(capture)
+  if result.invoked:
+    for line in readFile(capture).splitLines:
+      if line.startsWith("ARG "): result.args.add line[4 .. ^1]
+      elif line.startsWith("ENV "): result.env.add line[4 .. ^1]
+
+proc deliveredFailures(run: ChainRun;
+                       wantEnv, notInArgv: openArray[string]): seq[string] =
+  ## The failures, by name; empty when the recorder was started with every
+  ## `wantEnv` variable, no `notInArgv` word is in its argv, and the program's
+  ## argv is exactly what was written.
+  template need(cond: bool, msg: string) =
+    if not cond: result.add msg
+  if run.missing.len > 0:
+    return @[run.missing]
+  if not run.invoked:
+    return @["the recorder stub was never invoked; ct said:\n" & run.output]
+  let seen = " (recorder argv " & $run.args & ", CT_ env " & $run.env & ")"
   # The options arrive as their twins ...
-  need("CT_INTERPOSE=on" in env, "CT_INTERPOSE=on did not reach the recorder" & seen)
-  need("CT_PORTABLE=on" in env, "CT_PORTABLE=on did not reach the recorder" & seen)
-  # ... and nowhere in the argv, before `--` or after it.
-  for flag in ["--interpose", "--use-interpose", "--portable"]:
-    need(flag notin args, flag & " is in the recorder's argv" & seen)
+  for variable in wantEnv:
+    need(variable in run.env, variable & " did not reach the recorder" & seen)
+  # ... and nowhere in the argv, before `--` or after it, alone or with a
+  # value attached.
+  for word in notInArgv:
+    let leaked = run.args.anyIt(it == word or it.startsWith(word & "="))
+    need(not leaked, word & " is in the recorder's argv" & seen)
   # The program and exactly its arguments follow `--`.
-  let dd = args.find("--")
-  need(dd >= 0 and args[dd + 1 .. ^1] == @[prog, "alpha", "beta"],
-       "the program's argv is not exactly [" & prog & ", alpha, beta]" & seen)
+  let dd = run.args.find("--")
+  need(dd >= 0 and run.args[dd + 1 .. ^1] == @[run.program, "alpha", "beta"],
+       "the program's argv is not exactly [" & run.program & ", alpha, beta]" &
+       seen)
+
+proc refusedFailures(run: ChainRun; mustSay: openArray[string]): seq[string] =
+  ## The failures, by name; empty when `ct record` exited 1 without starting
+  ## the recorder, and its message holds every `mustSay` fragment.
+  template need(cond: bool, msg: string) =
+    if not cond: result.add msg
+  if run.missing.len > 0:
+    return @[run.missing]
+  need(not run.invoked, "the recorder was started (argv " & $run.args &
+       ", CT_ env " & $run.env & ")")
+  need(run.exitCode == 1, "ct record exited " & $run.exitCode & ", not 1")
+  for fragment in mustSay:
+    need(fragment in run.output,
+         "ct record did not say `" & fragment & "`; it said:\n" & run.output)
 
 suite "ct record: recorder options arrive at ct-mcr as environment twins":
   test "--use-interpose and --portable reach the recorder; the program's argv is untouched":
-    let failures = runCase()
+    let failures = deliveredFailures(
+      recordThroughChain(["--backend=mcr", "--use-interpose", "--portable"]),
+      wantEnv = ["CT_INTERPOSE=on", "CT_PORTABLE=on"],
+      notInArgv = ["--interpose", "--use-interpose", "--portable"])
+    for f in failures: checkpoint(f)
+    check failures.len == 0
+
+  test "--mode=instrumented reaches the recorder as CT_MODE=instrumented; --mode is in no argv":
+    let failures = deliveredFailures(
+      recordThroughChain(["--backend=mcr", "--mode=instrumented"]),
+      wantEnv = ["CT_MODE=instrumented"],
+      notInArgv = ["--mode", "instrumented"])
+    for f in failures: checkpoint(f)
+    check failures.len == 0
+
+  test "--mode with a value ct-mcr does not take is refused by name; the recorder never starts":
+    let failures = refusedFailures(
+      recordThroughChain(["--backend=mcr", "--mode=bogus"]),
+      mustSay = ["--mode must be 'hook' or 'instrumented', got 'bogus'"])
+    for f in failures: checkpoint(f)
+    check failures.len == 0
+
+  test "--mode on a backend other than MCR is refused by name; the recorder never starts":
+    let failures = refusedFailures(
+      recordThroughChain(["--backend=rr", "--mode=instrumented"]),
+      mustSay = ["--mode requires the MCR backend; current backend is 'rr'"])
     for f in failures: checkpoint(f)
     check failures.len == 0

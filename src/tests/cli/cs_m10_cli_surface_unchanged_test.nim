@@ -567,6 +567,9 @@ proc recordCases(): seq[Case] =
   c.valueOption(["--with-diff"], ["last-commit", "HEAD~1"], [], pre, post)
   c.valueOption(["--store-trace-folder-for-pid"], ["123", "0"], ["pid", "1e3"], pre, post)
   c.switchOption(["--upload"], pre, post)
+  # `--mode` (2026-12-10): any word parses; `record` refuses a value ct-mcr
+  # does not take, which is not the loader's business.
+  c.valueOption(["--mode"], ["instrumented", "hook", "bogus"], [], pre, post)
   c.switchOption(["--use-interpose"], pre, post)
   c.switchOption(["--server"], pre, post)
   c.switchOption(["--portable"], pre, post)

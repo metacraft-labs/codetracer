@@ -364,6 +364,14 @@ type
 
       recordUpload*: bool
 
+      # `--mode=hook|instrumented`: the MCR recorder's recording mode.  It
+      # reaches ct-mcr as `CT_MODE`, through the recorder-option table in
+      # src/ct/trace/recorder_env.nim, never as a flag; `record` refuses a
+      # value ct-mcr does not take, and every route but the native MCR one.
+      # An `Option`, so that an empty `--mode=` is refused for its value
+      # rather than read as "not given".
+      recordMode*: Option[string]
+
       # P7.1: visual recording flag. When set, the recorder
       # captures graphics API activity in addition to the native
       # execution trace. Only supported by the MCR backend; the
@@ -796,6 +804,7 @@ proc toCodetracerConf*(c: CtCli): CodetracerConf =
     result.recordWithDiff = c.`record`.recordWithDiff
     result.recordStoreTraceFolderForPid = c.`record`.recordStoreTraceFolderForPid
     result.recordUpload = c.`record`.recordUpload
+    result.recordMode = c.`record`.recordMode
     result.recordUseInterpose = c.`record`.recordUseInterpose
     result.recordServer = c.`record`.recordServer
     result.recordPortable = c.`record`.recordPortable
