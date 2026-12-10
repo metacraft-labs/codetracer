@@ -62,7 +62,11 @@ import ./fixtures/fixture_provider
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 527
+const ExpectedAssertions = 528
+  ## 527 -> 528 (2026-12-10): the omnibar's frame case reads its row-2
+  ## result from the omnibar's own ranking rather than a fixed label, and
+  ## also asserts that the Debug menu's step commands are among the framed
+  ## rows (+1).
   ## 515 -> 527 (2026-11-29): the session header left the row. The narrow
   ## case moved from 80 to 30 columns (at 80 every control now fits, and its
   ## priority-prefix loop counts the controls shown), a new 80-column case
@@ -379,10 +383,27 @@ suite "PLAT-48: the omnibar":
     for ch in ":step":
       discard rt.handleToken($ch, 0)
     let rows = rt.visible()
+    # What the omnibar ranked, best first. The frame is held to this rather
+    # than to a label picked in advance: the omnibar ranks one index of every
+    # command the shell offers (`omnibarIndexOf`: the menu's, the layout
+    # settings', the tables'...), so which entry comes first for a short
+    # query moves whenever that index grows. Since the layout settings gained
+    # `Resize step: 5` / `10` / `20`, those rank above the Debug menu's
+    # `Debug › Step …` items for `step` (their match starts nearer the
+    # label's start, `fuzzyScore`); this case read a fixed `Debug › Step` on
+    # row 2 and went red then.
+    let labels = rt.app.omnibar.resultLabels()
+    checkpoint("ranked for `:step`: " & labels.join(" | "))
     # PLAT-50: the results are framed (the dropdown surface's border on row
     # 1), the first result on row 2.
     ck rows[1].contains("┌")
-    ck rows[2].contains("Debug › Step")
+    ck labels.len > 0 and rows[2].contains(labels[0])
+    # And the Debug menu's step commands are among the rows under the field,
+    # spelled as the menu's own path.
+    var debugStep = false
+    for r in 2 ..< 2 + min(labels.len, OmnibarResultRows):
+      debugStep = debugStep or rows[r].contains("Debug › Step")
+    ck debugStep
     discard rt.handleToken(Esc, 0)
     ck not rt.app.omnibar.isOpen
 
