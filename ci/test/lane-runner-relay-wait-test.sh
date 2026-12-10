@@ -64,6 +64,10 @@ SH
 chmod +x "${work}/bin/nim"
 file=src/frontend/tui/tests/test_lane_relay_stub.nim
 echo 'echo "stub"' >"${work}/${file}"
+# The `tui` lane's prerequisites gate, which the runner runs before any other
+# file of the lane (`test_lane_prerequisites_gate`) and refuses to do without;
+# the stub `nim` makes it pass.
+echo 'echo "stub"' >"${work}/src/frontend/tui/tests/test_tui_build_prerequisites.nim"
 
 echo "the lane runner with a relay-shaped job in its shell"
 pidfile="${work}/relay.pid"

@@ -48,6 +48,10 @@
 #                                    # execution; empty = the runner owns it
 #   test_lane_run_library_path <id>  # extra LD_LIBRARY_PATH directories for
 #                                    # the run (may be empty)
+#   test_lane_prerequisites_gate <id>   # the file the runner runs FIRST in
+#                                       # every run of the lane (may be empty)
+#   test_lane_prerequisites_recipe <id> # the `just` recipe that provides
+#                                       # what that gate checks
 #
 # All paths are repo-relative. Callers must run from the repo root.
 
@@ -783,6 +787,53 @@ test_lane_run_library_path() {
 	esac
 }
 
+# test_lane_prerequisites_gate ID — the one file that checks what EVERY other
+# file of the lane needs in order to compile and link, or empty.
+#
+# ci/lib/run-nim-test-lane.sh compiles and runs it FIRST in every run of the
+# lane — the whole lane, a NIM_TEST_LANE_SHARD=i/n shard, a --file run — and
+# when it fails, stops the run there, before any other file is compiled, and
+# names `just <test_lane_prerequisites_recipe>`. When the gate is one of the
+# run's own files it runs once, first, and is counted; otherwise it is run and
+# reported but not counted, so the shards still count each file once.
+#
+# WHY. A prerequisite that every file needs fails every file, each on its own
+# and far from its cause. The three lanes below link `isonim_tui`, so a grammar
+# archive built before a grammar was added
+# (build/grammars/libcodetracer_tui_grammars.a without tree-sitter-toml) fails
+# every one of their suites at the link step — "undefined reference to
+# `tree_sitter_toml'" — while the suite that names the cause and
+# `just tui-prereqs` was just one file of the `tui` lane: in one shard of a
+# sharded run, in no --file run, and in `tui-native` and `tui-real-terminal`
+# not at all.
+#
+# A gate must import nothing that needs the prerequisites it checks — it is the
+# one file that still links when they are missing — and it is RUN even in a
+# --compile-only run, since a gate compiled and not run establishes nothing.
+# `test_tui_build_prerequisites.nim`'s header says why it qualifies.
+#
+# The GPUI lanes link no terminal renderer (see `gpui-shell`), so they declare
+# no gate: a stale TUI archive must not stop them, and
+# `ci/test/lane-prerequisites-gate-test.sh` checks that it does not.
+test_lane_prerequisites_gate() {
+	case "$1" in
+	tui | tui-native | tui-real-terminal)
+		echo "src/frontend/tui/tests/test_tui_build_prerequisites.nim"
+		;;
+	*) echo "" ;;
+	esac
+}
+
+# test_lane_prerequisites_recipe ID — the `just` recipe that provides what the
+# lane's prerequisites gate checks, or empty. The runner names it when the gate
+# fails; the gate's own report names it too, per prerequisite.
+test_lane_prerequisites_recipe() {
+	case "$1" in
+	tui | tui-native | tui-real-terminal) echo "tui-prereqs" ;;
+	*) echo "" ;;
+	esac
+}
+
 # test_lane_extra_flags ID — extra `nim` flags the lane's files need. Each
 # non-empty answer must say what breaks without it.
 test_lane_extra_flags() {
@@ -976,13 +1027,14 @@ test_lane_extra_flags() {
 		#       the answer; this reads that record.
 		#
 		#       READ AT LANE TIME, NOT WRITTEN HERE, and the file's absence is
-		#       deliberately NOT fatal here: without it the suites that link
-		#       `isonim_tui` fail at the link step, while
+		#       deliberately NOT fatal here: the runner runs
 		#       `test_tui_build_prerequisites.nim` — which imports no product
-		#       code precisely so that it still runs — reports the real cause
-		#       and names `just tui-prereqs`. Failing in this function instead
-		#       would take that diagnosis away and replace it with a lane that
-		#       could not start.
+		#       code precisely so that it still runs — FIRST in every run of
+		#       these lanes, shards and --file runs included
+		#       (`test_lane_prerequisites_gate`), and it reports the missing
+		#       record and names `just tui-prereqs` before any suite reaches the
+		#       link step. Failing in this function instead would take that
+		#       diagnosis away and replace it with a lane that could not start.
 		#
 		# Each flag has to be ONE shell word: the runner splits this answer on
 		# whitespace into an argv array, so `--passL:"-L a"` would arrive as

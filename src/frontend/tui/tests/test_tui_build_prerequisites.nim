@@ -48,6 +48,17 @@
 ## would redden it, and a parser that started ACCEPTING the flag while the
 ## source still spelled it differently would not. Calling the parser asks the
 ## question that matters.
+##
+## ## The lane runner runs it first, in every run
+##
+## `ci/lib/run-nim-test-lane.sh` compiles and runs this file BEFORE any other
+## file of the `tui`, `tui-native` and `tui-real-terminal` lanes — the whole
+## lane, every `NIM_TEST_LANE_SHARD` shard, every `--file` run — and stops the
+## run when it fails, naming `just tui-prereqs`
+## (`test_lane_prerequisites_gate` in `ci/lib/test-lane-files.sh`). As one
+## file of the `tui` lane it reached one shard only, and no `--file` run: the
+## other shards reported a stale grammar archive as link errors in every
+## suite. The import rule above is what makes running it first possible.
 
 # `std/times` is here for the `<` on `Time` that the freshness comparison
 # needs; `std/os` returns `Time` values but does not export the comparison.

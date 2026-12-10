@@ -50,12 +50,23 @@
 #     or suites that compile but assert nothing, is not a pass — it is the same
 #     invisible-coverage failure this whole area is about.
 #
+#   * A lane may declare a PREREQUISITES GATE (`test_lane_prerequisites_gate`
+#     in ci/lib/test-lane-files.sh): the one file that checks what every other
+#     file of the lane needs in order to compile and link. It is compiled and
+#     RUN FIRST in every run (the whole lane, a shard, a --file run), and when
+#     it fails the run stops there, before any other file is compiled, naming
+#     the recipe that provides the prerequisites
+#     (`test_lane_prerequisites_recipe`). The lanes that link `isonim_tui`
+#     declare src/frontend/tui/tests/test_tui_build_prerequisites.nim and
+#     `just tui-prereqs`. See "THE PREREQUISITES GATE RUNS FIRST" below.
+#
 # Usage:
 #   bash ci/lib/run-nim-test-lane.sh <lane-id> [--compile-only] [--list-shard]
 #                                    [--file <path>]
 #
 # --file <path> runs ONE of the lane's files, with exactly the lane's flags,
-# environment and scoring. A path that is not one of the lane's files is
+# environment and scoring (after the lane's prerequisites gate, when it
+# declares one). A path that is not one of the lane's files is
 # refused (exit 2), so the option cannot run a file under flags its lane does
 # not give it. The PHP recorder's downstream lane
 # (ci/test/php-recorder-consumers.sh) runs one vm-native suite this way.
@@ -192,6 +203,33 @@ if [ -n "${_ct_lane_recipes}" ]; then
 		for _ct_r in ${_ct_lane_recipes}; do
 			echo "    just ${_ct_r}"
 		done
+	} >&2
+	exit 2
+fi
+
+# THE LANE'S PREREQUISITES GATE, when it declares one: the file this runner
+# compiles and runs before any other file of the lane, in every run, and whose
+# failure ends the run ("THE PREREQUISITES GATE RUNS FIRST", above the file
+# loop). Resolved here so that a gate which is declared and ABSENT is refused
+# before anything is compiled: running the lane without it would bring back
+# exactly the report the gate exists to replace. A lane data file without the
+# function (the fixture lanes of this runner's own tests) declares no gate.
+_ct_gate=""
+_ct_gate_recipe=""
+if declare -F test_lane_prerequisites_gate >/dev/null; then
+	_ct_gate="$(test_lane_prerequisites_gate "${lane}")"
+fi
+if [ -n "${_ct_gate}" ] && declare -F test_lane_prerequisites_recipe >/dev/null; then
+	_ct_gate_recipe="$(test_lane_prerequisites_recipe "${lane}")"
+fi
+if [ -n "${_ct_gate}" ] && [ ! -f "${_ct_gate}" ]; then
+	{
+		echo "run-nim-test-lane.sh: lane '${lane}' declares the prerequisites gate"
+		echo "    ${_ct_gate}"
+		echo "  (test_lane_prerequisites_gate in ci/lib/test-lane-files.sh), and it does"
+		echo "  not exist. Every run of the lane runs it first: without it, a missing or"
+		echo "  stale prerequisite fails each file on its own, at the link step, and"
+		echo "  nothing names the cause."
 	} >&2
 	exit 2
 fi
@@ -540,10 +578,12 @@ lane_full_output() {
 # ONE FILE, in a subshell: its report goes to <i>.out and <i>.err, and its
 # tallies (and times) to <i>.res, written when the subshell exits, whichever
 # branch it leaves by -- each `exit 0` below is the old loop's `continue`.
-# `lane_one_file` runs `lane_file_body` in that subshell.
+# `lane_one_file` runs `lane_file_body` in that subshell. A third argument
+# `run` runs the file even in a compile-only run: the lane's prerequisites
+# gate (see "THE PREREQUISITES GATE RUNS FIRST").
 lane_file_body() {
 	# Not `local`: the EXIT trap reads them after the function has returned.
-	idx="$1" f="$2"
+	idx="$1" f="$2" run_anyway="${3:-}"
 	files=0 failed=0 passed=0 total_oks=0 total_skips=0 total_checks=0
 	declared_files=0 undeclared_files=0 platform_skipped=0
 	_ct_started="$(_ct_now)"
@@ -723,7 +763,7 @@ printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
 	fi
 	_ct_compiled="$(_ct_now)"
 
-	if [ "${compile_only}" -eq 1 ]; then
+	if [ "${compile_only}" -eq 1 ] && [ "${run_anyway}" != run ]; then
 		echo "COMPILES (not executed)"
 		passed=$((passed + 1))
 		exit 0
@@ -997,40 +1037,47 @@ printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
 	esac
 }
 lane_one_file() {
-	(lane_file_body "$1" "$2") >"${_ct_pool_dir}/$1.out" 2>"${_ct_pool_dir}/$1.err"
+	(lane_file_body "$1" "$2" "${3:-}") >"${_ct_pool_dir}/$1.out" 2>"${_ct_pool_dir}/$1.err"
+}
+
+# lane_take_report PREFIX FILE — print the report FILE's subshell left at
+# PREFIX.{out,err,res}, add its tallies to the lane's and its row to the
+# timings, and remove it.
+lane_take_report() {
+	local r="$1" f="$2"
+	local res_files res_passed res_failed res_oks res_skips res_checks
+	local res_declared res_undeclared res_platform t0 t1 t2 outcome
+	cat "${r}.out"
+	cat "${r}.err" >&2
+	IFS=$'\t' read -r res_files res_passed res_failed res_oks res_skips res_checks \
+		res_declared res_undeclared res_platform t0 t1 t2 <"${r}.res"
+	files=$((files + res_files))
+	passed=$((passed + res_passed))
+	failed=$((failed + res_failed))
+	total_oks=$((total_oks + res_oks))
+	total_skips=$((total_skips + res_skips))
+	total_checks=$((total_checks + res_checks))
+	declared_files=$((declared_files + res_declared))
+	undeclared_files=$((undeclared_files + res_undeclared))
+	platform_skipped=$((platform_skipped + res_platform))
+	if [ "${res_failed}" -gt 0 ]; then
+		outcome=failed
+	elif [ "${res_platform}" -gt 0 ]; then
+		outcome=skipped
+	else
+		outcome=passed
+	fi
+	awk -v f="${f}" -v o="${outcome}" -v a="${t0}" -v b="${t1}" -v c="${t2}" \
+		'BEGIN { printf "%s\t%s\t%.1f\t%.1f\n", f, o, b - a, c - b }' >>"${_ct_timings}"
+	rm -f "${r}.out" "${r}.err" "${r}.res"
 }
 
 # Print every finished report that is next in file order, and add its
 # tallies to the lane's.
 _ct_next=0
 lane_flush() {
-	local r res_files res_passed res_failed res_oks res_skips res_checks
-	local res_declared res_undeclared res_platform t0 t1 t2 outcome
 	while [ "${_ct_next}" -lt "${_ct_count}" ] && [ -f "${_ct_pool_dir}/${_ct_next}.res" ]; do
-		r="${_ct_pool_dir}/${_ct_next}"
-		cat "${r}.out"
-		cat "${r}.err" >&2
-		IFS=$'\t' read -r res_files res_passed res_failed res_oks res_skips res_checks \
-			res_declared res_undeclared res_platform t0 t1 t2 <"${r}.res"
-		files=$((files + res_files))
-		passed=$((passed + res_passed))
-		failed=$((failed + res_failed))
-		total_oks=$((total_oks + res_oks))
-		total_skips=$((total_skips + res_skips))
-		total_checks=$((total_checks + res_checks))
-		declared_files=$((declared_files + res_declared))
-		undeclared_files=$((undeclared_files + res_undeclared))
-		platform_skipped=$((platform_skipped + res_platform))
-		if [ "${res_failed}" -gt 0 ]; then
-			outcome=failed
-		elif [ "${res_platform}" -gt 0 ]; then
-			outcome=skipped
-		else
-			outcome=passed
-		fi
-		awk -v f="${_ct_files[${_ct_next}]}" -v o="${outcome}" -v a="${t0}" -v b="${t1}" -v c="${t2}" \
-			'BEGIN { printf "%s\t%s\t%.1f\t%.1f\n", f, o, b - a, c - b }' >>"${_ct_timings}"
-		rm -f "${r}.out" "${r}.err" "${r}.res"
+		lane_take_report "${_ct_pool_dir}/${_ct_next}" "${_ct_files[${_ct_next}]}"
 		_ct_next=$((_ct_next + 1))
 	done
 }
@@ -1041,6 +1088,98 @@ while read -r f; do
 done < <(lane_run_files)
 _ct_count="${#_ct_files[@]}"
 printf 'file\toutcome\tcompile_s\trun_s\n' >"${_ct_timings}"
+
+# THE PREREQUISITES GATE RUNS FIRST, AND A FAILED GATE ENDS THE RUN.
+#
+# A prerequisite that every file of a lane needs fails every file, each on its
+# own and far from the cause. A TUI grammar archive built before
+# tree-sitter-toml was vendored fails every suite that links `isonim_tui`
+# with
+#
+#     undefined reference to `tree_sitter_toml'
+#
+# and the file that names the cause and its remedy
+# (src/frontend/tui/tests/test_tui_build_prerequisites.nim) used to be one of
+# the lane's files like any other, 152nd of 203 at 67e14451a: in one shard of
+# NIM_TEST_LANE_SHARD=i/n, in no --file run, and in a whole-lane run only after
+# the 151 files before it had failed to link. Every other shard reported a
+# row of unrelated-looking link failures and no diagnosis.
+#
+# So the gate runs HERE, before the loop, in every run, and alone (before any
+# pooled file starts). It is the same per-file run as every other file's —
+# the lane's flags, nimcache, CODETRACER_HOME, user-state guard and scoring —
+# with one difference: it is RUN even in a --compile-only run, because a gate
+# that is compiled and not run establishes nothing, and what it checks is
+# what the compiles are about to need. When it fails, its whole report is
+# printed and the run ends, naming the recipe that provides the
+# prerequisites; no other file is compiled.
+#
+# EXACTLY ONCE, AND COUNTED ONLY WHERE IT BELONGS. When the gate is one of this
+# run's own files (its shard, the whole `tui` lane, `--file` of the gate), this
+# IS its run: it leaves the list, and its report and tallies come first. When
+# it is not (another shard, a --file run of another file, a lane such as
+# `tui-real-terminal` that has the gate but not the file), it is reported here
+# and not counted, so the n shards still count each file once and a --file run
+# still counts its one file. `ci/test/lane-prerequisites-gate-test.sh` holds the
+# runner to all of this.
+if [ -n "${_ct_gate}" ]; then
+	_ct_gate_own=""
+	_ct_rest=()
+	for _ct_f in ${_ct_files[@]+"${_ct_files[@]}"}; do
+		if [ "${_ct_f}" = "${_ct_gate}" ]; then
+			_ct_gate_own=1
+		else
+			_ct_rest+=("${_ct_f}")
+		fi
+	done
+	if [ -n "${_ct_gate_own}" ]; then
+		echo "    (prerequisites gate, run first: ${_ct_gate})"
+	else
+		echo "    (prerequisites gate, run first: ${_ct_gate};"
+		echo "     not one of this run's files, so it is not counted below)"
+	fi
+	lane_one_file gate "${_ct_gate}" run
+	_ct_gate_r="${_ct_pool_dir}/gate"
+	# Field 3 of a report's tallies is its failed-file count. No tallies at all
+	# means its subshell was killed before it could write them: not a pass.
+	_ct_gate_failed=1
+	if [ -f "${_ct_gate_r}.res" ]; then
+		IFS=$'\t' read -r _ _ _ct_gate_failed _ <"${_ct_gate_r}.res"
+	fi
+	if [ "${_ct_gate_failed}" != 0 ]; then
+		cat "${_ct_gate_r}.out" 2>/dev/null
+		cat "${_ct_gate_r}.err" >&2 2>/dev/null
+		{
+			echo ""
+			echo "ERROR: lane '${lane}': its prerequisites gate failed, so this run stopped"
+			echo "       before compiling any of its other ${#_ct_rest[@]} file(s)."
+			if [ -f "${_ct_gate_r}.res" ]; then
+				echo "       gate: ${_ct_gate} (its report is above)"
+			else
+				echo "       gate: ${_ct_gate} (it left no report: was its run killed?)"
+			fi
+			echo "       Every file of this lane needs what the gate checks in order to"
+			echo "       compile and link. Run without it, each would fail on its own,"
+			echo "       typically at the link step, with an error that does not name the cause."
+			if [ -n "${_ct_gate_recipe}" ]; then
+				echo "       For a missing or stale prerequisite, run"
+				echo "         just ${_ct_gate_recipe}"
+				echo "       and then this run again."
+			fi
+		} >&2
+		exit 1
+	fi
+	if [ -n "${_ct_gate_own}" ]; then
+		lane_take_report "${_ct_gate_r}" "${_ct_gate}"
+	else
+		cat "${_ct_gate_r}.out"
+		cat "${_ct_gate_r}.err" >&2
+		rm -f "${_ct_gate_r}.out" "${_ct_gate_r}.err" "${_ct_gate_r}.res"
+	fi
+	_ct_files=(${_ct_rest[@]+"${_ct_rest[@]}"})
+	_ct_count="${#_ct_files[@]}"
+fi
+
 _ct_pids=""
 _ct_i=0
 while [ "${_ct_i}" -lt "${_ct_count}" ]; do

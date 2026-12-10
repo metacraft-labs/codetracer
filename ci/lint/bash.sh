@@ -906,6 +906,17 @@ lint_step "contract suite: a test lane's user-state guard names the file that to
 lint_step "contract suite: a test lane does not wait for its own RunQuota relay" \
 	bash ci/test/lane-runner-relay-wait-test.sh
 
+# A lane that links isonim_tui runs its prerequisites gate FIRST in every run
+# (the whole lane, each NIM_TEST_LANE_SHARD shard, each --file run), and a
+# stale grammar archive stops the run there, naming `just tui-prereqs`, before
+# any suite is compiled. As one file of the `tui` lane the gate reached one
+# shard only; every other shard reported `undefined reference to
+# tree_sitter_toml` link failures and no cause. The suite runs the real runner
+# and lane data over a scratch tree, with a `nim` stub that links the way ld
+# does. Pure bash, git and python3.
+lint_step "contract suite: a TUI lane's prerequisites gate runs first in every shard and --file run" \
+	bash ci/test/lane-prerequisites-gate-test.sh
+
 # No committed lock file names a path on the machine that wrote it (a
 # /home/ checkout or a /tmp/ worktree instead of a sibling's remote): one
 # landed on agents and was fixed in 44f2a89ac1e. Pure grep, with a planted
