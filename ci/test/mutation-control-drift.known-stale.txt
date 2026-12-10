@@ -1409,7 +1409,7 @@ src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/fro
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/gpui/tests/test_plat68c_gpui_plan.nim	8bdc9c19bd3c0acd394eb9d7a740746958ed6ce8b45fe994b810bbbd375dbd72	5affcea0f68f747af7a85d88c2c2b51e34b3a86cb231cd10f5eb2f1046f0b3fa
 # 2026-12-09, the justfile gained the test-no-nim-shm-queue recipe and runs it in
 # test-ct-test-certificates: plat17-wasm's justfile digest owes a re-grade for those bytes.
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	f2d4826e1c6ac0c15dbf3506fdf1255a33dc6a61ae7df5ec3f340f6b2a18aa41	24d9e52b71660e331d8684cbd08eac1fe943a95ea5927dbb45cb140494cccedc
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	f2d4826e1c6ac0c15dbf3506fdf1255a33dc6a61ae7df5ec3f340f6b2a18aa41	f9c43f2efcb23a0a59a73d519ec39775dcfccf76cea49288082417b7b698a5dc
 
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/editor/document_version.nim	366223893ff746d30951593b4fc8a79c773a4fadcb2a638c18ae057e2991005a	924f0ffb49e3d0d6d5c03bf5753fd7d67ca48610253ac5449d88cdff94f93f60
 
