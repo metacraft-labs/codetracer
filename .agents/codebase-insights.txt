@@ -4910,6 +4910,23 @@ THE `system` SURFACE SWEEP NEEDS NIM'S LOCATION, NOT A RUNNING NIM (2026-09-11)
   (`CorpusBoundaries`); before that the `vm-unit-js` run of
   `test_editor_change_algebra.nim` took 5 m 55 s, after it 7.7 s, same output.
 
+- Every editor-model generator (change, selection, decoration, wrap, async,
+  history, schedule, vocabulary) exports `shrinkCandidates`/`shrink`/`describe`
+  for the inputs its law and fuzz cells draw, and every cell over a DRAWN input
+  shrinks its FIRST failing input and checkpoints
+  `report(shrinkFailure(input, fails))`: the original beside its locally
+  minimal reduction (`viewmodel/tests/generators/shrinking.nim`, the §4.5
+  shrinking rule). FUZZ-6 (wrap) does not shrink yet; cells over fixed,
+  hand-built inputs have nothing to shrink. Rules when you add a cell: the
+  `fails` predicate re-states the SAME law over a candidate and never draws
+  from the suite's PRNG (capture what the cell drew instead, or a red run moves
+  every later population); the cell runner takes the property as a parameter,
+  so the suite's planted failure drives the real runner; and an input that
+  fails a law's PRECONDITION (`requires` in the history suite) fails its cell
+  but is never accepted by the shrinker, which would otherwise minimise the
+  failure by deleting what the law needs. A green run must draw exactly what
+  it drew before, on both backends.
+
 - A cluster-aligned WINDOW of a corpus document is not automatically of that
   document's class: the first window cut from `c7-illformed-long` contained no
   ill-formed byte at all. `change_generator.classWitness` searches forward for a
