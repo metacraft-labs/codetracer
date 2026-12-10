@@ -755,4 +755,278 @@ mod tests {
             other => panic!("expected ChannelClosed, got: {other}"),
         }
     }
+
+    // -----------------------------------------------------------------------
+    // Both ends of the override range, the launch arguments the daemon sends,
+    // and the ways the wait for the first stop may end.
+    // -----------------------------------------------------------------------
+
+    /// The range is inclusive at both ends (the documented `1..=3600`): an
+    /// operator who sets the maximum gets the maximum, not a refusal.
+    #[test]
+    fn dap_init_timeout_accepts_both_ends_of_its_range() {
+        assert_eq!(
+            super::dap_init_timeout_from(Some("1")),
+            Ok(Duration::from_secs(1))
+        );
+        assert_eq!(
+            super::dap_init_timeout_from(Some("3600")),
+            Ok(Duration::from_secs(3600))
+        );
+        assert_eq!(
+            super::open_trace_deadline_secs(Some("3600"), 30),
+            3600 * 4 + 30
+        );
+    }
+
+    /// A backend that answers `initialize`, `launch` and `configurationDone`
+    /// with success, sends `before_config_done` just before the
+    /// `configurationDone` response and `after_config_done` after it, and
+    /// returns the requests it received.  It then drops its end of the
+    /// channel, so a handshake that keeps waiting for a message that was
+    /// already sent ends at once with `ChannelClosed` instead of waiting out
+    /// its timeout: no test here depends on how long anything takes.
+    async fn scripted_backend(
+        mut rx: UnboundedReceiver<Value>,
+        tx: UnboundedSender<Value>,
+        before_config_done: Vec<Value>,
+        after_config_done: Vec<Value>,
+    ) -> Vec<Value> {
+        let mut requests = Vec::new();
+        for command in ["initialize", "launch", "configurationDone"] {
+            let Some(request) = rx.recv().await else {
+                return requests;
+            };
+            assert_eq!(request["command"], command, "the handshake order");
+            if command == "configurationDone" {
+                for msg in &before_config_done {
+                    let _ = tx.send(msg.clone());
+                }
+            }
+            let _ = tx.send(json!({
+                "type": "response",
+                "command": command,
+                "request_seq": request["seq"],
+                "success": true,
+                "body": {},
+            }));
+            requests.push(request);
+        }
+        for msg in after_config_done {
+            let _ = tx.send(msg);
+        }
+        requests
+    }
+
+    /// Runs the handshake for `trace_folder` against [`scripted_backend`].
+    async fn run_scripted(
+        trace_folder: &Path,
+        opts: &DapLaunchOptions,
+        before_config_done: Vec<Value>,
+        after_config_done: Vec<Value>,
+    ) -> (Result<DapInitResult, DapInitError>, Vec<Value>) {
+        let (to_backend_tx, mut from_backend_rx, from_backend_tx, to_backend_rx) = make_channels();
+        let backend = tokio::spawn(scripted_backend(
+            to_backend_rx,
+            from_backend_tx,
+            before_config_done,
+            after_config_done,
+        ));
+        let result = run_dap_init(
+            &to_backend_tx,
+            &mut from_backend_rx,
+            trace_folder,
+            Duration::from_secs(30),
+            opts,
+        )
+        .await;
+        drop(to_backend_tx);
+        (result, backend.await.expect("the scripted backend"))
+    }
+
+    fn stopped(reason: &str) -> Value {
+        json!({"type": "event", "event": "stopped", "body": {"reason": reason, "threadId": 1}})
+    }
+
+    /// The `arguments` of the `launch` request the handshake sends for
+    /// `trace_folder` with `opts`.
+    async fn launch_arguments(trace_folder: &Path, opts: &DapLaunchOptions) -> Value {
+        let (result, requests) =
+            run_scripted(trace_folder, opts, vec![], vec![stopped("entry")]).await;
+        result.expect("the handshake succeeds");
+        let launch = requests
+            .iter()
+            .find(|r| r["command"] == "launch")
+            .expect("a launch request was sent");
+        launch["arguments"].clone()
+    }
+
+    /// The `trace_file` launch argument for a folder holding `files` (and the
+    /// directories in `dirs`).
+    async fn trace_file_for(files: &[&str], dirs: &[&str]) -> String {
+        let folder = tempfile::tempdir().expect("a scratch trace folder");
+        for file in files {
+            std::fs::write(folder.path().join(file), b"x").expect("write a trace file");
+        }
+        for dir in dirs {
+            std::fs::create_dir(folder.path().join(dir)).expect("make a trace subdirectory");
+        }
+        let args = launch_arguments(folder.path(), &DapLaunchOptions::default()).await;
+        args["trace_file"]
+            .as_str()
+            .expect("trace_file is a string")
+            .to_string()
+    }
+
+    /// A legacy materialized `trace.bin` is loaded ahead of a CTFS container
+    /// in the same folder.
+    #[tokio::test]
+    async fn launch_names_trace_bin_ahead_of_a_container() {
+        assert_eq!(
+            trace_file_for(&["trace.bin", "ruby.ct"], &[]).await,
+            "trace.bin"
+        );
+    }
+
+    /// A CTFS container is advertised under the name its recorder gave it
+    /// (`ruby.ct`, `noir_test.ct`), not a hard-coded `trace.ct`; other files
+    /// in the folder are not containers.
+    #[tokio::test]
+    async fn launch_names_the_container_its_recorder_wrote() {
+        assert_eq!(
+            trace_file_for(&["noir_test.ct", "trace_metadata.json"], &[]).await,
+            "noir_test.ct"
+        );
+    }
+
+    /// An rr or TTD replay-worker bundle carries a metadata-only `.ct`
+    /// sidecar that must not be advertised as the trace file: the launch
+    /// names the canonical `trace.ct` and the backend takes the replay-worker
+    /// path.
+    #[tokio::test]
+    async fn a_replay_worker_bundles_sidecar_is_not_the_trace_file() {
+        assert_eq!(trace_file_for(&["program.ct"], &["rr"]).await, "trace.ct");
+        assert_eq!(
+            trace_file_for(&["program.ct", "ttd-trace-manifest.json"], &[]).await,
+            "trace.ct"
+        );
+        // An `rr` FILE is not an rr bundle: the container is still used.
+        assert_eq!(
+            trace_file_for(&["program.ct", "rr"], &[]).await,
+            "program.ct"
+        );
+    }
+
+    /// With nothing to load the launch names `trace.ct`, so the backend's
+    /// error names the canonical file.
+    #[tokio::test]
+    async fn launch_names_trace_ct_for_a_folder_without_a_trace() {
+        assert_eq!(trace_file_for(&[], &[]).await, "trace.ct");
+    }
+
+    /// The launch carries the folder, the worker for rr recordings and the
+    /// session's host-read setting exactly as given; a setting the caller did
+    /// not give is left out (the desktop GUI's behaviour).
+    #[tokio::test]
+    async fn launch_carries_the_folder_worker_and_host_read_setting() {
+        use crate::session::HostSourceReads;
+        let folder = tempfile::tempdir().expect("a scratch trace folder");
+        let worker = PathBuf::from("/opt/codetracer/bin/ct-native-replay");
+
+        let args = launch_arguments(
+            folder.path(),
+            &DapLaunchOptions {
+                ct_rr_worker_exe: Some(worker.clone()),
+                host_source_reads: Some(HostSourceReads::Refused),
+            },
+        )
+        .await;
+        assert_eq!(args["traceFolder"], json!(folder.path().to_string_lossy()));
+        assert_eq!(args["program"], "main");
+        assert_eq!(args["pid"], json!(std::process::id()));
+        assert_eq!(args["ctRRWorkerExe"], json!(worker.to_string_lossy()));
+        assert_eq!(args["hostSourceReads"], json!(false));
+
+        let args = launch_arguments(
+            folder.path(),
+            &DapLaunchOptions {
+                ct_rr_worker_exe: None,
+                host_source_reads: Some(HostSourceReads::Allowed),
+            },
+        )
+        .await;
+        assert_eq!(args.get("ctRRWorkerExe"), None);
+        assert_eq!(args["hostSourceReads"], json!(true));
+
+        let args = launch_arguments(folder.path(), &DapLaunchOptions::default()).await;
+        assert_eq!(args.get("hostSourceReads"), None);
+    }
+
+    /// `ct/launch-failed` is the backend's answer that a launch it already
+    /// acknowledged cannot succeed: the handshake ends with its (trimmed)
+    /// reason as soon as it arrives instead of waiting for a stop that is not
+    /// coming.  The `ct/notification` the backend sends with it is not what
+    /// ends the wait.
+    #[tokio::test]
+    async fn a_launch_failure_event_ends_the_handshake_with_its_reason() {
+        let folder = tempfile::tempdir().expect("a scratch trace folder");
+        let (result, _) = run_scripted(
+            folder.path(),
+            &DapLaunchOptions::default(),
+            vec![],
+            vec![
+                json!({"type": "event", "event": "ct/notification",
+                       "body": {"kind": "Error", "text": "container version 9 is not supported"}}),
+                json!({"type": "event", "event": LAUNCH_FAILED_EVENT,
+                       "body": {"message": "  container version 9 is not supported \n"}}),
+                stopped("too-late"),
+            ],
+        )
+        .await;
+        match result {
+            Err(DapInitError::LaunchRefused { message }) => {
+                assert_eq!(message, "container version 9 is not supported");
+            }
+            other => panic!("expected LaunchRefused, got: {other:?}"),
+        }
+    }
+
+    /// An error notification on a trace that opened (a recorded error event
+    /// at the first step), and a `ct/launch-failed` event that states no
+    /// reason, do not abort a working launch.
+    #[tokio::test]
+    async fn an_error_notification_or_an_empty_refusal_does_not_abort_a_launch() {
+        let folder = tempfile::tempdir().expect("a scratch trace folder");
+        let (result, _) = run_scripted(
+            folder.path(),
+            &DapLaunchOptions::default(),
+            vec![],
+            vec![
+                json!({"type": "event", "event": "ct/notification",
+                       "body": {"kind": "Error", "text": "the program raised at its first step"}}),
+                json!({"type": "event", "event": LAUNCH_FAILED_EVENT, "body": {"message": "  "}}),
+                stopped("entry"),
+            ],
+        )
+        .await;
+        let init = result.expect("the launch succeeds");
+        assert_eq!(init.stopped_event["body"]["reason"], "entry");
+    }
+
+    /// A backend may send its first `stopped` event before it answers
+    /// `configurationDone`; that event is the one the handshake returns
+    /// rather than waiting for a second stop.
+    #[tokio::test]
+    async fn a_stop_that_arrives_before_configuration_done_is_used() {
+        let folder = tempfile::tempdir().expect("a scratch trace folder");
+        let (result, _) = run_scripted(
+            folder.path(),
+            &DapLaunchOptions::default(),
+            vec![stopped("early")],
+            vec![],
+        )
+        .await;
+        let init = result.expect("the early stop completes the handshake");
+        assert_eq!(init.stopped_event["body"]["reason"], "early");
+    }
 }
