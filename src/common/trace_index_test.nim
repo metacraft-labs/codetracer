@@ -139,6 +139,19 @@ proc runHelperScenario(scenario, name: string):
   defer: removeDir(home)
   runScenario(helperBin, scenario, home)
 
+template checkScenarioPasses(scenario, name: string) =
+  ## Run ``scenario`` in a fresh profile and require it to report PASS; the
+  ## helper's own diagnostics are printed when it does not.  A helper that did
+  ## not compile fails here too (``helper compiles`` names that failure).
+  check helperBin.len > 0
+  if helperBin.len > 0:
+    let (ok, stdoutStr, stderrStr) = runHelperScenario(scenario, name)
+    if not ok or "PASS" notin stdoutStr:
+      echo "stdout: ", stdoutStr
+      echo "stderr: ", stderrStr
+    check ok
+    check "PASS" in stdoutStr
+
 suite "M-REC-2 — trace_index schema and UUIDv7 newID":
 
   test "helper compiles":
@@ -393,3 +406,24 @@ suite "M-REC-2 — trace_index schema and UUIDv7 newID":
         echo "stderr: ", stderrStr
       check ok
       check "PASS" in stdoutStr
+
+
+suite "trace_index lookups and recent folders":
+
+  test "a recording-id prefix is case-insensitive, and LIKE wildcards match nothing":
+    checkScenarioPasses("short-prefix-normalization", "prefnorm")
+
+  test "an ambiguous prefix lists exactly RECORDING_ID_PREFIX_MATCH_CAP candidates":
+    checkScenarioPasses("short-prefix-cap", "prefcap")
+
+  test "findByPath matches an output folder through trailing and Windows separators":
+    checkScenarioPasses("find-by-path-separators", "findbypath")
+
+  test "findByProgramPattern matches the end of the recorded program path":
+    checkScenarioPasses("find-by-program-pattern", "findbyprogram")
+
+  test "findRecentTraces is newest first, ties broken by the later id, and 0 means all":
+    checkScenarioPasses("recent-traces-order", "recenttraces")
+
+  test "recent folders are newest first, and update/remove accept the add spellings":
+    checkScenarioPasses("recent-folders-upkeep", "recentfolderupkeep")

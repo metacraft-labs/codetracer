@@ -15,7 +15,10 @@
 ## ``recent-folder-trailing-separators``, ``lang-name-roundtrip``,
 ## ``migrate-legacy-db``, ``retired-lang-rows``, ``observed-axes-round-trip``,
 ## ``profile`` (the isolation pin: where this process resolves its index),
-## ``delete-recording``, ``delete-interrupted``, ``sweep-deleted``.
+## ``delete-recording``, ``delete-interrupted``, ``sweep-deleted``,
+## ``short-prefix-normalization``, ``short-prefix-cap``,
+## ``find-by-path-separators``, ``find-by-program-pattern``,
+## ``recent-traces-order``, ``recent-folders-upkeep``.
 
 import std/[algorithm, options, os, strutils, strformat]
 
@@ -849,6 +852,193 @@ proc scenarioSweepDeleted() =
     fail("the sweep removed an unmarked folder (a recording being written)")
   echo "PASS"
 
+# ---------------------------------------------------------------------------
+# Lookups and recent folders -- what the CLI relies on
+#
+# Every order asserted below is decided by data the scenario writes, never by
+# the clock: ``recordTrace`` stamps ``recorded_at`` with the current DAY and
+# ``addRecentFolder`` stamps ``last_opened`` with the current second, so a
+# scenario that needs an order pins those columns itself.
+# ---------------------------------------------------------------------------
+
+proc recordRow(id, program, outputFolder: string) =
+  ## A minimal index row with the program and output folder a lookup reads.
+  discard trace_index.recordTrace(
+    id, program = program, args = @[], compileCommand = "", env = "",
+    workdir = "/tmp", lang = LangNoir, sourceFolders = "",
+    lowLevelFolder = "", outputFolder = outputFolder, test = false,
+    imported = false, shellID = -1, rrPid = 0, exitCode = 0,
+    calltrace = false, calltraceMode = CalltraceMode.NoInstrumentation)
+
+proc execOnIndex(statement: string; args: varargs[string]) =
+  ## Run one statement against the trace index this process materialized.
+  var db = open(traceIndexDbPath(), "", "", "")
+  defer: db.close()
+  db.exec(sql(statement), args)
+
+proc recentTraceIds(limit: int): seq[string] =
+  for trace in trace_index.findRecentTraces(limit, test = false):
+    result.add(trace.recordingId)
+
+proc recentFolderPaths(limit: int): seq[string] =
+  for folder in trace_index.findRecentFolders(limit, test = false):
+    result.add(folder.path)
+
+proc scenarioShortPrefixNormalization() =
+  ## A typed prefix is lower-cased before the lookup (hex digits name the same
+  ## id in either case), and a prefix holding anything but ``[0-9a-f-]``
+  ## matches nothing -- in particular the SQL ``LIKE`` wildcards ``%`` and
+  ## ``_`` must not widen it into a match on some other recording's id.
+  discard trace_index.newID(test = false)
+  let id = "01949fcc-7d92-7e9c-aaaa-bbbbbbbbbbbb"
+  insertRecording(id)
+  let upper = trace_index.findByRecordingIdPrefix("01949FCC", test = false)
+  if not upper.isOk:
+    fail("the upper-case prefix 01949FCC did not resolve; error=" &
+         $upper.error)
+  if upper.trace.recordingId != id:
+    fail("01949FCC resolved to " & upper.trace.recordingId)
+  for wild in ["0194____", "%%%%%%%%", "01949fc%", "01949fcc_"]:
+    let res = trace_index.findByRecordingIdPrefix(wild, test = false)
+    if res.isOk:
+      fail("the prefix " & wild.escape() & " resolved to " &
+           res.trace.recordingId)
+    if res.error != trace_index.rieNotFound:
+      fail("the prefix " & wild.escape() & " answered " & $res.error &
+           ", expected rieNotFound")
+  echo "PASS"
+
+proc scenarioShortPrefixCap() =
+  ## More recordings share the prefix than ``RECORDING_ID_PREFIX_MATCH_CAP``:
+  ## the ambiguity lists exactly that many candidates, smallest id first.
+  discard trace_index.newID(test = false)
+  var ids: seq[string] = @[]
+  for i in 0 .. RECORDING_ID_PREFIX_MATCH_CAP + 1:
+    let id = "01949fcc-" & align($i, 4, '0') & "-7e9c-aaaa-bbbbbbbbbbbb"
+    insertRecording(id)
+    ids.add(id)
+  let res = trace_index.findByRecordingIdPrefix("01949fcc", test = false)
+  if res.isOk:
+    fail("expected ambiguity for '01949fcc'; got match " &
+         res.trace.recordingId)
+  if res.error != trace_index.rieAmbiguous:
+    fail("expected rieAmbiguous; got " & $res.error)
+  let expected = ids.sorted[0 ..< RECORDING_ID_PREFIX_MATCH_CAP]
+  if res.matches != expected:
+    fail("expected the " & $RECORDING_ID_PREFIX_MATCH_CAP &
+         " smallest ids " & $expected & "; got " & $res.matches)
+  echo "PASS"
+
+proc scenarioFindByPathSeparators() =
+  ## ``ct trace-metadata --path`` finds a recording by its output folder
+  ## however the separators are spelled: a trailing separator, and Windows
+  ## backslashes against a stored forward-slash folder (or the reverse), name
+  ## the same folder.  A parent of the folder is a different folder.
+  discard trace_index.newID(test = false)
+  let posix = "01949fcc-7d92-7e9c-aaaa-000000000001"
+  let forward = "01949fcc-7d92-7e9c-aaaa-000000000002"
+  let backward = "01949fcc-7d92-7e9c-aaaa-000000000003"
+  recordRow(posix, "/tmp/posix-app", "/tmp/ct-find-by-path/posix")
+  recordRow(forward, "/tmp/forward-app", "C:/ct-find-by-path/forward")
+  recordRow(backward, "/tmp/backward-app", "C:\\ct-find-by-path\\backward\\")
+  for (query, expected) in [
+      ("/tmp/ct-find-by-path/posix", posix),
+      ("/tmp/ct-find-by-path/posix/", posix),
+      ("C:\\ct-find-by-path\\forward", forward),
+      ("C:\\ct-find-by-path\\forward\\", forward),
+      ("C:/ct-find-by-path/backward", backward),
+      ("C:\\ct-find-by-path\\backward", backward)]:
+    let found = trace_index.findByPath(query, test = false)
+    if found.isNil:
+      fail("findByPath(" & query.escape() & ") found nothing")
+    if found.recordingId != expected:
+      fail("findByPath(" & query.escape() & ") found " &
+           found.recordingId & ", expected " & expected)
+  if not trace_index.findByPath("/tmp/ct-find-by-path", test = false).isNil:
+    fail("a parent of a recording's output folder matched the recording")
+  echo "PASS"
+
+proc scenarioFindByProgramPattern() =
+  ## ``ct trace-metadata --program <name>`` names a recorded program by the
+  ## END of its path, so a bare executable name finds the recording of
+  ## ``/opt/.../bin/<name>``.
+  discard trace_index.newID(test = false)
+  let id = "01949fcc-7d92-7e9c-aaaa-000000000004"
+  recordRow(id, "/opt/ct-pattern/bin/sample-app", "/tmp/ct-pattern-out")
+  for pattern in ["sample-app", "bin/sample-app",
+                  "/opt/ct-pattern/bin/sample-app"]:
+    let found = trace_index.findByProgramPattern(pattern, test = false)
+    if found.isNil:
+      fail("findByProgramPattern(" & pattern.escape() & ") found nothing")
+    if found.recordingId != id:
+      fail("findByProgramPattern(" & pattern.escape() & ") found " &
+           found.recordingId)
+  if not trace_index.findByProgramPattern("other-app", test = false).isNil:
+    fail("a program that was never recorded matched")
+  echo "PASS"
+
+proc scenarioRecentTracesOrder() =
+  ## ``findRecentTraces`` answers newest first -- by ``recorded_at``, then by
+  ## the later ``recording_id`` when two share a stamp -- and a limit of 0 or
+  ## less means no limit.
+  discard trace_index.newID(test = false)
+  let oldest = "01949fcc-0000-7e9c-aaaa-000000000001"
+  let tieLow = "01949fcc-0001-7e9c-aaaa-000000000001"
+  let tieHigh = "01949fcc-0002-7e9c-aaaa-000000000001"
+  for id in [tieHigh, oldest, tieLow]:
+    insertRecording(id)
+  for (id, stamp) in [(oldest, "2000/01/01"), (tieLow, "2000/01/02"),
+                      (tieHigh, "2000/01/02")]:
+    execOnIndex("UPDATE recordings SET recorded_at = ? WHERE recording_id = ?",
+                stamp, id)
+  let newestFirst = @[tieHigh, tieLow, oldest]
+  for limit in [0, -1]:
+    let got = recentTraceIds(limit)
+    if got != newestFirst:
+      fail("findRecentTraces(" & $limit & ") = " & $got &
+           ", expected every recording newest first: " & $newestFirst)
+  let two = recentTraceIds(2)
+  if two != newestFirst[0 .. 1]:
+    fail("findRecentTraces(2) = " & $two & ", expected " &
+         $newestFirst[0 .. 1])
+  echo "PASS"
+
+proc scenarioRecentFoldersUpkeep() =
+  ## Recent folders come back most recently opened first, and a limit keeps
+  ## the newest.  Every spelling ``addRecentFolder`` accepts -- a trailing
+  ## ``/`` or ``\`` (#575) -- also reaches the stored row through
+  ## ``updateRecentFolder`` and ``removeRecentFolder``.  The root folder stays
+  ## ``/``: stripping stops before the path would become empty.
+  discard trace_index.newID(test = false)
+  for path in ["/", "/tmp/rf-a/", "/tmp/rf-b", "C:\\rf\\c\\", "/tmp/rf-d"]:
+    trace_index.addRecentFolder(path, test = false)
+  for (path, stamp) in [("/", "2000/01/01 00:00:01"),
+                        ("/tmp/rf-a", "2000/01/01 00:00:03"),
+                        ("/tmp/rf-b", "2000/01/01 00:00:02"),
+                        ("C:\\rf\\c", "2000/01/01 00:00:05"),
+                        ("/tmp/rf-d", "2000/01/01 00:00:04")]:
+    execOnIndex("UPDATE recent_folders SET last_opened = ? WHERE path = ?",
+                stamp, path)
+  let all = recentFolderPaths(0)
+  if all != @["C:\\rf\\c", "/tmp/rf-d", "/tmp/rf-a", "/tmp/rf-b", "/"]:
+    fail("recent folders, most recently opened first: " & $all)
+  let newest = recentFolderPaths(2)
+  if newest != @["C:\\rf\\c", "/tmp/rf-d"]:
+    fail("the two most recently opened folders: " & $newest)
+  # Opening it again through the trailing-separator spelling makes it the
+  # most recent: the clock is past 2000 whatever it says.
+  trace_index.updateRecentFolder("/tmp/rf-b/", test = false)
+  let reopened = recentFolderPaths(1)
+  if reopened != @["/tmp/rf-b"]:
+    fail("updateRecentFolder(\"/tmp/rf-b/\") did not reach /tmp/rf-b: " &
+         "the most recent folder is " & $reopened)
+  trace_index.removeRecentFolder("/tmp/rf-a/", test = false)
+  trace_index.removeRecentFolder("C:\\rf\\c\\", test = false)
+  let remaining = recentFolderPaths(0)
+  if remaining != @["/tmp/rf-b", "/tmp/rf-d", "/"]:
+    fail("removing through the trailing-separator spellings left " &
+         $remaining)
+  echo "PASS"
 when isMainModule:
   if paramCount() < 1:
     fail("usage: trace_index_test_helper <scenario>")
@@ -876,5 +1066,11 @@ when isMainModule:
   of "delete-recording": scenarioDeleteRecording()
   of "delete-interrupted": scenarioDeleteInterrupted()
   of "sweep-deleted": scenarioSweepDeleted()
+  of "short-prefix-normalization": scenarioShortPrefixNormalization()
+  of "short-prefix-cap": scenarioShortPrefixCap()
+  of "find-by-path-separators": scenarioFindByPathSeparators()
+  of "find-by-program-pattern": scenarioFindByProgramPattern()
+  of "recent-traces-order": scenarioRecentTracesOrder()
+  of "recent-folders-upkeep": scenarioRecentFoldersUpkeep()
   else:
     fail("unknown scenario: " & paramStr(1))
