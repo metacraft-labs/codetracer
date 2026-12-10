@@ -412,6 +412,207 @@ fn test_origin_python_loop_variable_empty_loop() {
     assert_terminator_kind(chain, TerminatorKind::Literal, "the chain ends at `last = None`");
 }
 
+/// A parameter's value is the argument that the call which entered the
+/// function passed for it, read from the statement that made the call. Here
+/// the argument is passed by keyword (`scale(prices, factor=rate)`), which
+/// the first positional argument of the line does not show.
+#[test]
+fn test_origin_python_caller_argument_by_keyword() {
+    let Some(version) = require_python_recorder() else {
+        return;
+    };
+    let scenario = "caller_argument_on_call_line";
+    let config = python_config(
+        scenario,
+        &version,
+        fixture_line("python", scenario, "main.py", "return scaled"),
+        "factor",
+    );
+    let Some(result) = run_or_skip(scenario, &config) else {
+        return;
+    };
+    let chain = &result.chain;
+    assert_parameter_pass(chain, 0, "factor", "rate", "main", "scale");
+    assert_hop_writes(
+        chain,
+        1,
+        "rate",
+        fixture_line("python", scenario, "main.py", "rate = 2"),
+        "2",
+    );
+}
+
+/// The call that entered `total` is not the first call of its line:
+/// `print(total(sizes))` calls `print` with `total(sizes)`, and `total` with
+/// `sizes`.
+#[test]
+fn test_origin_python_caller_argument_of_an_inner_call() {
+    let Some(version) = require_python_recorder() else {
+        return;
+    };
+    let scenario = "caller_argument_on_call_line";
+    let config = python_config(
+        scenario,
+        &version,
+        fixture_line("python", scenario, "main.py", "return sum(values)"),
+        "values",
+    );
+    let Some(result) = run_or_skip(scenario, &config) else {
+        return;
+    };
+    assert_parameter_pass(&result.chain, 0, "values", "sizes", "main", "total");
+}
+
+/// `map` calls `double` back from `print(list(map(double, sizes)))`, and no
+/// call on that line is made through the name `double`, so the line does not
+/// show which value `v` was. The chain stops at the parameter instead of
+/// naming another call's argument (`list(map(double, sizes))`, the argument
+/// of the line's first call).
+#[test]
+fn test_origin_python_callback_parameter_ends_the_chain() {
+    let Some(version) = require_python_recorder() else {
+        return;
+    };
+    let scenario = "caller_argument_on_call_line";
+    let config = python_config(
+        scenario,
+        &version,
+        fixture_line("python", scenario, "main.py", "return v * 2"),
+        "v",
+    );
+    let Some(result) = run_or_skip(scenario, &config) else {
+        return;
+    };
+    let chain = &result.chain;
+    assert!(
+        chain.hops.is_empty()
+            && (
+                chain.terminator.kind,
+                chain.terminator.expression.as_str(),
+                chain.terminator.function.as_deref()
+            ) == (TerminatorKind::UnknownSource, "v", Some("double")),
+        "the chain of a parameter the call line does not show must end at the parameter, got:\n{}",
+        describe_chain(chain)
+    );
+}
+
+/// A method's parameters after `self` take the call's arguments in order:
+/// `basket.add(unit_price)` binds `price`, the second parameter, to the
+/// first argument.
+#[test]
+fn test_origin_python_method_parameter_after_self() {
+    let Some(version) = require_python_recorder() else {
+        return;
+    };
+    let scenario = "method_receiver";
+    let config = python_config(
+        scenario,
+        &version,
+        fixture_line("python", scenario, "main.py", "self.prices.append(price)"),
+        "price",
+    );
+    let Some(result) = run_or_skip(scenario, &config) else {
+        return;
+    };
+    let chain = &result.chain;
+    assert_parameter_pass(chain, 0, "price", "unit_price", "main", "Basket.add");
+    assert_hop_writes(
+        chain,
+        1,
+        "unit_price",
+        fixture_line("python", scenario, "main.py", "unit_price = 3"),
+        "3",
+    );
+}
+
+/// A method's `self` is the object the call is made on: the loop in
+/// `Basket.total` iterates `self.prices`, and `self` is `basket`, on which
+/// `print(basket.total())` calls the method.
+#[test]
+fn test_origin_python_method_receiver_is_the_calls_object() {
+    let Some(version) = require_python_recorder() else {
+        return;
+    };
+    let scenario = "method_receiver";
+    let config = python_config(
+        scenario,
+        &version,
+        fixture_line("python", scenario, "main.py", "amount += price"),
+        "price",
+    );
+    let Some(result) = run_or_skip(scenario, &config) else {
+        return;
+    };
+    let chain = &result.chain;
+    let loop_line = i64::from(fixture_line("python", scenario, "main.py", "for price in self.prices:"));
+    let loop_hop = chain.hops.first().map(|hop| {
+        (
+            hop.kind,
+            hop.location.line,
+            hop.source_expr.as_str(),
+            hop.source_variable.as_deref(),
+        )
+    });
+    assert_eq!(
+        loop_hop,
+        Some((OriginKind::IndexAccess, loop_line, "self.prices", Some("self"))),
+        "hop 0 must be the loop header binding `price` to an element of `self.prices`:\n{}",
+        describe_chain(chain)
+    );
+    assert_parameter_pass(chain, 1, "self", "basket", "main", "Basket.total");
+}
+
+/// Assert that hop `index` passes the argument `source` of a call in
+/// `from_function` to the parameter `target` of `to_function`.
+fn assert_parameter_pass(
+    chain: &OriginChain,
+    index: usize,
+    target: &str,
+    source: &str,
+    from_function: &str,
+    to_function: &str,
+) {
+    if let Err(why) = check_parameter_pass(chain, index, target, source, from_function, to_function) {
+        panic!("{why}:\n{}", describe_chain(chain));
+    }
+}
+
+/// [`assert_parameter_pass`], as a result.
+fn check_parameter_pass(
+    chain: &OriginChain,
+    index: usize,
+    target: &str,
+    source: &str,
+    from_function: &str,
+    to_function: &str,
+) -> Result<(), String> {
+    let found = chain.hops.get(index).map(|hop| {
+        (
+            hop.kind,
+            hop.target_expr.as_str(),
+            hop.source_expr.as_str(),
+            hop.source_variable.as_deref(),
+            hop.frame_transition
+                .as_ref()
+                .map(|t| (t.from_function.as_str(), t.to_function.as_str())),
+        )
+    });
+    let expected = (
+        OriginKind::ParameterPass,
+        target,
+        source,
+        Some(source),
+        Some((from_function, to_function)),
+    );
+    if found == Some(expected) {
+        Ok(())
+    } else {
+        Err(format!(
+            "hop {index} must pass `{source}` from `{from_function}` to the parameter `{target}` of `{to_function}`"
+        ))
+    }
+}
+
 /// Assert that hop `index` is the write `target = source_expr` on `line`.
 fn assert_hop_writes(chain: &OriginChain, index: usize, target: &str, line: u32, source_expr: &str) {
     let found = chain
@@ -529,8 +730,9 @@ fn test_failing_fixture_is_recorded_only_when_it_fails_as_meant() {
 }
 
 /// Whether the chain goes `values` in `mean` ← (parameter pass) `values` in
-/// `summarize` ← (the loop header, an element of `groups.items()`) `groups`,
-/// and on with `groups`, which entered `summarize` as its parameter.
+/// `summarize` ← (the loop header, an element of `groups.items()`) `groups`
+/// ← (parameter pass) `groups` in `main`, the argument of
+/// `summarize(groups)` on the line `for k, v in summarize(groups).items():`.
 fn loop_variable_reaches_collection(chain: &OriginChain, loop_line: i64) -> Result<(), String> {
     let into_mean = chain.hops.first().ok_or("the chain has no hops")?;
     if into_mean.kind != OriginKind::ParameterPass || called_function(into_mean) != Some("mean") {
@@ -557,19 +759,9 @@ fn loop_variable_reaches_collection(chain: &OriginChain, loop_line: i64) -> Resu
         return Err("a tuple-unpacked loop target is classified with confidence 0.7 (spec §6.1.5)".into());
     }
 
-    let into_summarize = chain
-        .hops
-        .get(2)
-        .ok_or("the chain must go on with `groups` after the loop hop")?;
-    if into_summarize.target_expr != "groups"
-        || into_summarize.kind != OriginKind::ParameterPass
-        || called_function(into_summarize) != Some("summarize")
-    {
-        return Err(
-            "after the loop hop the chain must follow `groups` into its caller, as `summarize`'s parameter".into(),
-        );
-    }
-    Ok(())
+    // The line that called `summarize` calls `.items()` on its result too;
+    // `summarize` was entered by the inner call, whose argument is `groups`.
+    check_parameter_pass(chain, 2, "groups", "groups", "main", "summarize")
 }
 
 /// The function a parameter-pass hop enters.

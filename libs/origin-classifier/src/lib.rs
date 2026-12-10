@@ -11,7 +11,10 @@
 //!
 //! - [`parse_assignment`]: parse a single source-line into an
 //!   [`AssignmentAst`]; [`parse_binding`] also accepts a loop header
-//!   (`for x in xs:`) when it is what binds a given variable.
+//!   (`for x in xs:`) when it is what binds a given variable;
+//!   [`parse_call_sites`] lists the calls of a Python statement with
+//!   their arguments, so a callee's parameter can be traced to the
+//!   argument its call passed.
 //! - [`classify`]: match the AST against a prioritised list of
 //!   patterns (built-ins plus user-defined overrides) and return an
 //!   [`OriginKind`], a target locator, a continuation locator, a
@@ -32,7 +35,10 @@ pub mod classify;
 pub mod kinds;
 pub mod patterns;
 
-pub use ast::{parse_assignment, parse_binding, parse_call_arguments, AssignmentAst, NodeLocator};
+pub use ast::{
+    parse_assignment, parse_binding, parse_call_arguments, parse_call_sites, AssignmentAst,
+    CallSite, NodeLocator,
+};
 pub use classify::{classify, Classification, ClassificationSource};
 pub use kinds::{Lang, OriginKind};
 pub use patterns::{

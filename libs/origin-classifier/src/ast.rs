@@ -263,6 +263,107 @@ pub fn parse_call_arguments(line: &str, lang: Lang) -> Option<Vec<String>> {
     Some(out)
 }
 
+/// One call expression of a source statement, as [`parse_call_sites`] reads
+/// it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CallSite {
+    /// The name the call is made through: `f` in `f(x)`, and `m` in
+    /// `obj.m(x)`. `None` when the called expression is not a name
+    /// (`handlers[kind](x)`, `make()(x)`).
+    pub callee_name: Option<String>,
+    /// The object a method-style call is made on: `obj` in `obj.m(x)`,
+    /// `super()` in `super().m(x)`. `None` for a call through a plain name.
+    pub receiver: Option<String>,
+    /// The positional arguments' source text, in order. An unpacked
+    /// argument keeps its star (`*rest`).
+    pub positional: Vec<String>,
+    /// The keyword arguments, as `(name, value text)`, in order.
+    pub keywords: Vec<(String, String)>,
+    /// Whether the call unpacks a mapping into keyword arguments (`**opts`),
+    /// which can bind any parameter `keywords` does not name.
+    pub unpacks_keywords: bool,
+}
+
+/// Parse `statement` and return every call expression in it, in the order
+/// Python makes them: a call's arguments (and the object it is made on)
+/// are evaluated before the call itself, left to right, so
+/// `total(scale(xs, 2))` yields `scale(xs, 2)` then `total(…)`, and
+/// `summarize(groups).items()` yields `summarize(groups)` then `….items()`.
+///
+/// `None` for a language other than Python, or when the statement does not
+/// parse at all. The db-backend Value-Origin walk uses it to find, on the
+/// line that made a call, the call that entered a given function and the
+/// argument that call passed for one of its parameters; unlike
+/// [`parse_call_arguments`], which reads only the first call of a line, it
+/// sees every call, and keyword arguments too.
+///
+/// Calls that a branch skips (`a(x) if c else a(y)`) are listed all the
+/// same: the source alone does not say which ones ran.
+pub fn parse_call_sites(statement: &str, lang: Lang) -> Option<Vec<CallSite>> {
+    if lang != Lang::Python {
+        return None;
+    }
+    let mut parser = Parser::new();
+    parser.set_language(&lang.tree_sitter_language()).ok()?;
+    let tree = parser.parse(statement, None)?;
+    let mut sites = Vec::new();
+    collect_python_calls(tree.root_node(), statement, &mut sites);
+    Some(sites)
+}
+
+/// Push the calls under `node` onto `out` in evaluation order (post-order:
+/// a call's subexpressions first, then the call).
+fn collect_python_calls(node: Node<'_>, source: &str, out: &mut Vec<CallSite>) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        collect_python_calls(child, source, out);
+    }
+    if node.kind() == "call" {
+        out.push(python_call_site(node, source));
+    }
+}
+
+/// Read one tree-sitter-python `call` node: its `function` field (a name, an
+/// `attribute`, or anything else) and its `arguments` field (an
+/// `argument_list`, or the bare `generator_expression` of `f(x for x in xs)`).
+fn python_call_site(call: Node<'_>, source: &str) -> CallSite {
+    let text = |node: Node<'_>| source[node.byte_range()].to_string();
+    let mut site = CallSite::default();
+    if let Some(function) = call.child_by_field_name("function") {
+        match function.kind() {
+            "identifier" => site.callee_name = Some(text(function)),
+            "attribute" => {
+                site.callee_name = function.child_by_field_name("attribute").map(text);
+                site.receiver = function.child_by_field_name("object").map(text);
+            }
+            _ => {}
+        }
+    }
+    match call.child_by_field_name("arguments") {
+        Some(arguments) if arguments.kind() == "argument_list" => {
+            let mut cursor = arguments.walk();
+            for argument in arguments.named_children(&mut cursor) {
+                match argument.kind() {
+                    "keyword_argument" => {
+                        if let (Some(name), Some(value)) = (
+                            argument.child_by_field_name("name"),
+                            argument.child_by_field_name("value"),
+                        ) {
+                            site.keywords.push((text(name), text(value)));
+                        }
+                    }
+                    "dictionary_splat" => site.unpacks_keywords = true,
+                    "comment" => {}
+                    _ => site.positional.push(text(argument)),
+                }
+            }
+        }
+        Some(generator) => site.positional.push(text(generator)),
+        None => {}
+    }
+    site
+}
+
 fn locate_call<'a>(root: Node<'a>) -> Option<Node<'a>> {
     let mut cursor = root.walk();
     walk_call(&mut cursor)

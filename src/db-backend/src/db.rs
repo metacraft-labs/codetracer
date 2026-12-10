@@ -3531,8 +3531,8 @@ use crate::task::{
 };
 use codetracer_trace_types::Line as TraceLine;
 use origin_classifier::{
-    AssignmentAst, Classification, Lang as ClassifierLang, PatternSet, parse_assignment, parse_binding,
-    parse_call_arguments,
+    AssignmentAst, CallSite, Classification, Lang as ClassifierLang, PatternSet, parse_assignment, parse_binding,
+    parse_call_arguments, parse_call_sites,
 };
 
 pub struct MaterializedOriginChainContext<'a> {
@@ -3570,6 +3570,22 @@ enum BackwardScanOutcome {
     BudgetExhausted { current_step: StepId, steps_scanned: u64 },
     /// Wall-clock deadline tripped.
     WallClockTripped { current_step: StepId, steps_scanned: u64 },
+}
+
+/// What `resolve_caller_argument` found for a parameter at its call.
+#[derive(Debug)]
+enum CallerArgument {
+    /// The argument the caller passed (`expr`, its source text), the caller's
+    /// frame, and the step the walk resumes from there.
+    Resolved {
+        expr: String,
+        caller_frame: CallKey,
+        caller_step: StepId,
+    },
+    /// The statement that made the call does not show the argument: the
+    /// function was called back (`map(f, xs)`), through another name, or
+    /// implicitly, or the value came from `*args`, `**kwargs` or a default.
+    Unresolved,
 }
 
 impl MaterializedReplaySession {
@@ -3804,7 +3820,11 @@ impl MaterializedReplaySession {
                         meta_dat_sources_root,
                     );
                     match resolved {
-                        Some((arg_name, caller_frame, caller_step)) => {
+                        Some(CallerArgument::Resolved {
+                            expr: arg_name,
+                            caller_frame,
+                            caller_step,
+                        }) => {
                             // Synthesise a ParameterPass hop for the
                             // transition.
                             let function_name = self.function_name_for_call(current_frame);
@@ -3880,6 +3900,17 @@ impl MaterializedReplaySession {
                             current_frame = caller_frame;
                             current_step = caller_step;
                             continue;
+                        }
+                        Some(CallerArgument::Unresolved) => {
+                            // The value entered as this parameter, but the
+                            // call that passed it does not show which
+                            // argument it was. Any other variable of the
+                            // caller would be a guess, so the chain stops at
+                            // the parameter.
+                            terminator = Terminator::new(TerminatorKind::UnknownSource);
+                            terminator.expression = current_var_name.clone();
+                            terminator.function = Some(self.function_name_for_call(current_frame));
+                            break;
                         }
                         None => {
                             terminator = Terminator::new(TerminatorKind::ParameterAtRecordStart);
@@ -4703,18 +4734,24 @@ impl MaterializedReplaySession {
     /// Given the callee frame `callee_frame` and the parameter name
     /// `param_name` that the chain is following, walks back to the
     /// `Call` event for `callee_frame`, finds the argument with that
-    /// name, and returns the (argument name, caller frame, caller step)
-    /// triple the chain should resume from.
+    /// name, and returns the argument expression, the caller frame and
+    /// the caller step the chain should resume from. `None` when
+    /// `param_name` is not one of the call's parameters.
     ///
     /// The trace records `call.args[i].variable_id` as the *callee's*
     /// parameter binding, which means its `variable_name` is the
     /// parameter's name (e.g. `p`) and not the caller's expression
     /// text (e.g. `value`). To recover the caller's expression we
     /// parse the call site's source line and pick out the matching
-    /// positional argument. When the call line cannot be parsed (e.g.
-    /// inlined complex expression, missing source bundle) we fall back
-    /// to the parameter name — the chain will then terminate at
-    /// `UnknownSource` rather than walking the wrong variable.
+    /// argument.
+    ///
+    /// For a Python caller only the statement that made the call is read
+    /// (see [`Self::python_caller_argument`]); when it does not show the
+    /// argument the result is [`CallerArgument::Unresolved`]. For the other
+    /// languages, when the call line cannot be parsed (e.g. inlined complex
+    /// expression, missing source bundle) we fall back to the parameter
+    /// name — the chain will then terminate at `UnknownSource` rather than
+    /// walking the wrong variable.
     fn resolve_caller_argument(
         &self,
         callee_frame: CallKey,
@@ -4722,7 +4759,7 @@ impl MaterializedReplaySession {
         _callee_entry_step: StepId,
         expr_loader: &mut ExprLoader,
         meta_dat_sources_root: Option<&Path>,
-    ) -> Option<(String, CallKey, StepId)> {
+    ) -> Option<CallerArgument> {
         let call = self.reader.call(callee_frame)?;
         // The trace format already aligns the call's `args` (in
         // declaration order) with the callee's parameters because the
@@ -4734,9 +4771,28 @@ impl MaterializedReplaySession {
             .iter()
             .position(|a| self.var_name_matches(a.variable_id, param_name))?;
         let caller_frame = call.parent_key;
-        let caller_step = self
-            .nearest_prior_step_in_frame(call.step_id, caller_frame)
-            .unwrap_or(StepId(call.step_id.0 - 1));
+        let call_site_step = self.nearest_prior_step_in_frame(call.step_id, caller_frame);
+
+        // Python's recorder starts a step when a line starts, so the
+        // caller's last step before the callee's entry is the statement
+        // that made the call. Its text says which argument the call passed;
+        // the statements before it say nothing about this call.
+        if let Some(site_step) = call_site_step
+            && self.step_classifier_lang(site_step) == Some(ClassifierLang::Python)
+        {
+            let argument = self
+                .source_statement_at(site_step, expr_loader, meta_dat_sources_root)
+                .and_then(|statement| self.python_caller_argument(callee_frame, arg_index, site_step, &statement));
+            return Some(match argument {
+                Some(expr) => CallerArgument::Resolved {
+                    expr,
+                    caller_frame,
+                    caller_step: site_step,
+                },
+                None => CallerArgument::Unresolved,
+            });
+        }
+        let caller_step = call_site_step.unwrap_or(StepId(call.step_id.0 - 1));
 
         // Try to recover the caller's argument expression text by
         // parsing the call site line. This is necessary because the
@@ -4752,13 +4808,13 @@ impl MaterializedReplaySession {
         let caller_expr = caller_arg.as_ref().map(|(expr, _step)| expr.clone());
         let caller_step = caller_arg.map(|(_expr, step)| step).unwrap_or(caller_step);
 
-        Some((
+        Some(CallerArgument::Resolved {
             // Prefer the caller-side textual expression when we found
             // one; otherwise fall back to the parameter name. The
             // fallback is a conservative degradation — the chain will
             // hit `UnknownSource` in the caller's frame rather than
             // silently following the wrong variable.
-            caller_expr.unwrap_or_else(|| {
+            expr: caller_expr.unwrap_or_else(|| {
                 self.reader
                     .variable_name(call.args[arg_index].variable_id)
                     .unwrap_or("")
@@ -4766,7 +4822,110 @@ impl MaterializedReplaySession {
             }),
             caller_frame,
             caller_step,
-        ))
+        })
+    }
+
+    /// The argument a Python caller passed for the parameter at `arg_index`
+    /// of `callee_frame`, read from `statement`, the statement that made the
+    /// call (at `call_site_step`), or `None` when that statement does not
+    /// show it.
+    ///
+    /// The call that entered the function is the one made through its name
+    /// (the Python recorder names a function by its `co_qualname`, e.g.
+    /// `Basket.add`, so the name is the part after the last dot), or for a
+    /// constructor (`__init__`, `__new__`) through its class's name. A line
+    /// can make several calls — the digest fixture's
+    /// `for k, v in summarize(groups).items():` enters `summarize` through
+    /// its inner call, not the outer `.items()` — and it can call the same
+    /// function more than once (`fib(n - 1) + fib(n - 2)`); the argument
+    /// then comes from the call whose turn it was, counting the caller's
+    /// calls to the function since the statement started.
+    ///
+    /// `None` covers a function the statement does not call by name: one
+    /// called back by `map` or `sorted`, through another name
+    /// (`handler(payload)`, a decorator's wrapper), or implicitly (a
+    /// property, an operator method). The walk then stops at the parameter
+    /// rather than following some other call's argument.
+    fn python_caller_argument(
+        &self,
+        callee_frame: CallKey,
+        arg_index: usize,
+        call_site_step: StepId,
+        statement: &str,
+    ) -> Option<String> {
+        let call = self.reader.call(callee_frame)?;
+        let qualname = self.function_name_for_call(callee_frame);
+        let callee = PythonCallee::from_qualname(&qualname);
+        let params: Vec<&str> = call
+            .args
+            .iter()
+            .map(|arg| self.reader.variable_name(arg.variable_id).unwrap_or(""))
+            .collect();
+        let sites = parse_call_sites(statement, ClassifierLang::Python)?;
+        let arguments: Vec<Option<String>> = sites
+            .iter()
+            .filter(|site| callee.is_entered_by(site))
+            .map(|site| python_argument_for_parameter(site, &callee, &params, arg_index))
+            .collect();
+        match arguments.as_slice() {
+            [] => None,
+            [only] => only.clone(),
+            [first, rest @ ..] if rest.iter().all(|argument| argument == first) => first.clone(),
+            several => several
+                .get(self.call_ordinal_since(callee_frame, call_site_step)?)
+                .cloned()
+                .flatten(),
+        }
+    }
+
+    /// The position of `callee_frame` among the calls its caller made to the
+    /// same function since `since_step` (0 for the first): which of a
+    /// statement's calls to one function entered this frame, since Python
+    /// makes a statement's calls in the order [`parse_call_sites`] lists
+    /// them.
+    fn call_ordinal_since(&self, callee_frame: CallKey, since_step: StepId) -> Option<usize> {
+        let call = self.reader.call(callee_frame)?;
+        let caller = self.reader.call(call.parent_key)?;
+        caller
+            .children_keys
+            .iter()
+            .filter_map(|key| self.reader.call(*key))
+            .filter(|sibling| {
+                sibling.function_id == call.function_id
+                    && sibling.step_id > since_step
+                    && sibling.step_id <= call.step_id
+            })
+            .position(|sibling| sibling.key == callee_frame)
+    }
+
+    /// The classifier language of the source file `step` is in.
+    fn step_classifier_lang(&self, step: StepId) -> Option<ClassifierLang> {
+        let record = self.reader.step(step)?;
+        classifier_lang_for_path(self.reader.path(record.path_id)?)
+    }
+
+    /// The whole statement that starts on `step`'s source line (continuation
+    /// lines included, see [`complete_statement`]), read from the step's own
+    /// source version. `None` when the source is unavailable.
+    fn source_statement_at(
+        &self,
+        step: StepId,
+        expr_loader: &mut ExprLoader,
+        meta_dat_sources_root: Option<&Path>,
+    ) -> Option<String> {
+        let record = self.reader.step(step).copied()?;
+        let path_str = self.reader.path(record.path_id)?.to_string();
+        let probe_path = expr_loader.source_probe_path(self.reader.workdir(), &path_str);
+        let row = record.line.0.max(0) as usize;
+        let version = self.reader.path_version_ordinal(record.path_id);
+        let (line_text, origin) = expr_loader.get_source_line_v2(&probe_path, row, meta_dat_sources_root, version);
+        if origin == SourceOrigin::Unavailable || line_text.trim().is_empty() {
+            return None;
+        }
+        Some(complete_statement(line_text, |next| {
+            let (text, from) = expr_loader.get_source_line_v2(&probe_path, row + next, meta_dat_sources_root, version);
+            (from != SourceOrigin::Unavailable).then_some(text)
+        }))
     }
 
     /// The frame that called `frame`, and its last step before the call, when
@@ -5462,6 +5621,112 @@ fn complete_statement(first: String, mut more: impl FnMut(usize) -> Option<Strin
         }
     }
     first
+}
+
+/// The function a Python frame runs, as its qualified name (`co_qualname`,
+/// which the Python recorder records as the function's name) describes it:
+/// `summarize`, `Basket.add`, `main.<locals>.helper`.
+#[derive(Debug, PartialEq, Eq)]
+struct PythonCallee<'a> {
+    /// The function's own name: `add` in `Basket.add`.
+    name: &'a str,
+    /// The class the function is defined in, when it is a method: `Basket`
+    /// in `Basket.add`. `None` for a module-level or nested function
+    /// (`main.<locals>.helper`).
+    class: Option<&'a str>,
+}
+
+impl<'a> PythonCallee<'a> {
+    fn from_qualname(qualname: &'a str) -> Self {
+        let mut parts = qualname.rsplit('.');
+        let name = parts.next().unwrap_or(qualname);
+        let class = parts.next().filter(|part| !part.is_empty() && !part.starts_with('<'));
+        PythonCallee { name, class }
+    }
+
+    /// `__init__` or `__new__`, which a call through the class's name runs.
+    fn is_constructor(&self) -> bool {
+        matches!(self.name, "__init__" | "__new__")
+    }
+
+    /// Whether `site` is a call through the class's name that constructs an
+    /// object with this function: `Basket(…)` for `Basket.__init__`.
+    fn is_constructed_by(&self, site: &CallSite) -> bool {
+        self.is_constructor()
+            && self.class.is_some()
+            && site.receiver.is_none()
+            && site.callee_name.as_deref() == self.class
+    }
+
+    /// Whether `site` can be the call that entered this function: one made
+    /// through its name, or a constructor call through its class's name.
+    fn is_entered_by(&self, site: &CallSite) -> bool {
+        site.callee_name.as_deref() == Some(self.name) || self.is_constructed_by(site)
+    }
+}
+
+/// The source text of the argument `site` passed for the parameter at
+/// `index` of `params` (the callee's parameters as the Python recorder
+/// records them: the positional ones first, in order), or `None` when the
+/// call does not spell it out.
+///
+/// A keyword argument names its parameter. A positional one is counted
+/// from the first parameter the call's own arguments fill: a method's
+/// first parameter (`self`, `cls`) is bound to the object the call is made
+/// on — `basket.add(price)` binds `self` to `basket` and `price` to the
+/// first argument — unless the method is called through its class with the
+/// object written out (`Basket.add(basket, price)`). `super().m(…)` is made
+/// on the caller's own `self` (or `cls`). A constructor call (`Basket(…)`)
+/// binds `self` to the object it builds, which no argument names.
+///
+/// `None` also when an unpacked argument (`*args`) comes at or before the
+/// parameter's position, so the source does not say which value lands
+/// there; when the parameter took its default; and when a method's `self`
+/// is bound without a receiver in the call (`add = basket.add; add(3)`),
+/// since the source does not show the object then.
+fn python_argument_for_parameter(
+    site: &CallSite,
+    callee: &PythonCallee<'_>,
+    params: &[&str],
+    index: usize,
+) -> Option<String> {
+    let param = *params.get(index)?;
+    if let Some((_, value)) = site.keywords.iter().find(|(name, _)| name == param) {
+        return Some(value.clone());
+    }
+    let first_is_implicit = match params.first() {
+        Some(&first @ ("self" | "cls")) => {
+            if callee.is_constructed_by(site) {
+                if index == 0 {
+                    return None;
+                }
+                true
+            } else if callee.name == "__new__" {
+                // A static method: `super().__new__(cls)` writes `cls` out.
+                false
+            } else {
+                let receiver = site.receiver.as_deref()?;
+                if first == "self" && Some(receiver) == callee.class {
+                    false
+                } else if index == 0 {
+                    return Some(if receiver.starts_with("super(") {
+                        first.to_string()
+                    } else {
+                        receiver.to_string()
+                    });
+                } else {
+                    true
+                }
+            }
+        }
+        _ => false,
+    };
+    let position = index.checked_sub(usize::from(first_is_implicit))?;
+    let written = site.positional.get(..=position)?;
+    if written.iter().any(|argument| argument.starts_with('*')) {
+        return None;
+    }
+    written.last().cloned()
 }
 
 /// Parse `line` as the statement that wrote `name`, accepting a loop header
@@ -6922,5 +7187,173 @@ mod writer_statement_tests {
             assert!(writes("line = line.strip()", "line", from_previous_step));
             assert!(!writes("line = line.strip()", "lines", from_previous_step));
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod python_caller_argument_tests {
+    //! Which argument a Python call passed for a parameter, read from the
+    //! statement that made the call.
+
+    use super::{PythonCallee, python_argument_for_parameter};
+    use origin_classifier::{CallSite, Lang as ClassifierLang, parse_call_sites};
+
+    /// The argument the call in `statement` that enters `qualname` passed
+    /// for `param` of `params`, when exactly one call enters it.
+    fn argument(statement: &str, qualname: &str, params: &[&str], param: &str) -> Option<String> {
+        let callee = PythonCallee::from_qualname(qualname);
+        let sites = parse_call_sites(statement, ClassifierLang::Python).expect("a Python statement");
+        let entering: Vec<&CallSite> = sites.iter().filter(|site| callee.is_entered_by(site)).collect();
+        assert_eq!(
+            entering.len(),
+            1,
+            "`{statement}` must make exactly one call that enters `{qualname}`, found {entering:?}"
+        );
+        let index = params.iter().position(|p| *p == param).expect("param is one of params");
+        python_argument_for_parameter(entering[0], &callee, params, index)
+    }
+
+    #[test]
+    fn a_qualified_name_gives_the_function_and_its_class() {
+        let callee = |name, class| PythonCallee { name, class };
+        assert_eq!(PythonCallee::from_qualname("summarize"), callee("summarize", None));
+        assert_eq!(PythonCallee::from_qualname("Basket.add"), callee("add", Some("Basket")));
+        assert_eq!(
+            PythonCallee::from_qualname("main.<locals>.helper"),
+            callee("helper", None)
+        );
+        assert_eq!(
+            PythonCallee::from_qualname("main.<locals>.Basket.__init__"),
+            callee("__init__", Some("Basket"))
+        );
+    }
+
+    /// The digest fixture: `summarize` is entered by the inner call, whose
+    /// argument is `groups`, not by the line's outer `.items()`.
+    #[test]
+    fn the_call_through_the_functions_name_is_the_one_that_entered_it() {
+        assert_eq!(
+            argument(
+                "for k, v in summarize(groups).items():",
+                "summarize",
+                &["groups"],
+                "groups"
+            )
+            .as_deref(),
+            Some("groups")
+        );
+        assert_eq!(
+            argument("print(total(sizes))", "total", &["values"], "values").as_deref(),
+            Some("sizes")
+        );
+    }
+
+    #[test]
+    fn a_keyword_argument_names_its_parameter() {
+        let params = ["values", "factor"];
+        let statement = "sizes = scale(prices, factor=rate)";
+        assert_eq!(argument(statement, "scale", &params, "factor").as_deref(), Some("rate"));
+        assert_eq!(
+            argument(statement, "scale", &params, "values").as_deref(),
+            Some("prices")
+        );
+    }
+
+    #[test]
+    fn a_method_binds_self_to_the_object_the_call_is_made_on() {
+        let params = ["self", "price"];
+        assert_eq!(
+            argument("basket.add(unit_price)", "Basket.add", &params, "self").as_deref(),
+            Some("basket")
+        );
+        assert_eq!(
+            argument("basket.add(unit_price)", "Basket.add", &params, "price").as_deref(),
+            Some("unit_price")
+        );
+        assert_eq!(
+            argument("print(basket.total())", "Basket.total", &["self"], "self").as_deref(),
+            Some("basket")
+        );
+    }
+
+    #[test]
+    fn a_method_called_through_its_class_takes_self_as_written() {
+        let params = ["self", "price"];
+        let statement = "Basket.add(basket, unit_price)";
+        assert_eq!(
+            argument(statement, "Basket.add", &params, "self").as_deref(),
+            Some("basket")
+        );
+        assert_eq!(
+            argument(statement, "Basket.add", &params, "price").as_deref(),
+            Some("unit_price")
+        );
+    }
+
+    #[test]
+    fn super_is_the_callers_own_self() {
+        let params = ["self", "size"];
+        let statement = "super().__init__(size)";
+        assert_eq!(
+            argument(statement, "Shape.__init__", &params, "self").as_deref(),
+            Some("self")
+        );
+        assert_eq!(
+            argument(statement, "Shape.__init__", &params, "size").as_deref(),
+            Some("size")
+        );
+    }
+
+    #[test]
+    fn a_constructor_call_fills_the_parameters_after_self() {
+        let params = ["self", "x", "y"];
+        let statement = "origin = Point(0, offset)";
+        assert_eq!(
+            argument(statement, "Point.__init__", &params, "y").as_deref(),
+            Some("offset")
+        );
+        assert_eq!(argument(statement, "Point.__init__", &params, "self"), None);
+    }
+
+    #[test]
+    fn a_classmethod_binds_cls_to_the_class_it_is_called_on() {
+        let params = ["cls", "prices"];
+        let statement = "basket = Basket.of(prices)";
+        assert_eq!(
+            argument(statement, "Basket.of", &params, "cls").as_deref(),
+            Some("Basket")
+        );
+        assert_eq!(
+            argument(statement, "Basket.of", &params, "prices").as_deref(),
+            Some("prices")
+        );
+    }
+
+    #[test]
+    fn what_the_call_does_not_spell_out_is_not_guessed() {
+        // `*args` before the parameter's position.
+        assert_eq!(argument("total(*parts)", "total", &["values"], "values"), None);
+        // The parameter took its default.
+        assert_eq!(
+            argument("scale(prices)", "scale", &["values", "factor"], "factor"),
+            None
+        );
+        // A bound method called through another name: the object is not in
+        // the source.
+        assert_eq!(
+            argument("add(unit_price)", "Basket.add", &["self", "price"], "price"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_function_the_statement_does_not_call_by_name_is_not_entered_by_it() {
+        let callee = PythonCallee::from_qualname("double");
+        let sites = parse_call_sites("print(list(map(double, sizes)))", ClassifierLang::Python).unwrap();
+        assert!(sites.iter().all(|site| !callee.is_entered_by(site)), "{sites:?}");
+        let callee = PythonCallee::from_qualname("Handler.__init__");
+        let sites = parse_call_sites("handlers[kind](payload)", ClassifierLang::Python).unwrap();
+        assert!(sites.iter().all(|site| !callee.is_entered_by(site)), "{sites:?}");
     }
 }
