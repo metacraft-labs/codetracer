@@ -44,7 +44,13 @@ import ../platform/platform
 import ../platform/paths
 import ./node_certificate_host
 import ./main_process_wire
+import ./window_ipc
 import ../../../common/config_file_write
+
+# `RendererIpc` and the window's `rendererIpc` live in the host-free
+# `window_ipc`, so a module that only talks to the main process need not
+# import this one; re-exported for the callers and suites that reach them here.
+export window_ipc
 
 # ---------------------------------------------------------------------------
 # Node and Electron bindings
@@ -135,36 +141,39 @@ proc nodePlatform(): cstring =
 # reads (`index/content_id_service.nim`, which computes them in a worker
 # thread so neither this thread nor main's event loop waits for git), and
 # `fs.watch` (`index/renderer_fs_watch.nim`: the desktop's watchers live in
-# main). Both go through `rendererIpc`.
-
-type
-  RendererIpc* = ref object
-    ## The renderer's half of Electron's IPC, reduced to what this facade
-    ## uses: send on a channel, and listen on one. `ipcRenderer`'s listener
-    ## receives `(event, payload)`; `listen`'s handler receives the payload.
-    send*: proc(channel: cstring; payload: JsObject)
-    listen*: proc(channel: cstring; handler: proc(payload: JsObject))
-
-var rendererIpc*: RendererIpc = nil
-  ## The IPC this facade talks to the main process over. Nil until first
-  ## used, when it becomes Electron's `ipcRenderer`; a suite installs its own
-  ## before the first call (a recorder, or a loopback to the main process's
-  ## modules running in the same node process).
+# main). Both go through the window's `rendererIpc` (`window_ipc`).
 
 proc electronIpcSend(channel: cstring; payload: JsObject)
   {.importjs: "require('electron').ipcRenderer.send(#, #)".}
 proc electronIpcListen(channel: cstring; handler: proc(payload: JsObject))
   {.importjs: "require('electron').ipcRenderer.on(#, function (event, payload) { (#)(payload); })".}
 
-proc mainProcessIpc*(): RendererIpc =
-  ## The IPC to the main process: `rendererIpc`, Electron's `ipcRenderer`
-  ## unless a suite installed its own.
+proc installElectronIpc*() =
+  ## Makes Electron's `ipcRenderer` the window's IPC (`rendererIpc`), unless
+  ## one is installed already (a suite's).
+  ##
+  ## The renderer's Electron arm calls it as it loads (`ui_js.nim`), and only
+  ## when the runtime says the page runs in an Electron renderer
+  ## (`lib/electron_presence.inElectron`): the same bundle is served to a
+  ## browser by `ct host`, where `require` is not defined and the bindings
+  ## below would throw on their first use.
   if rendererIpc.isNil:
     rendererIpc = RendererIpc(
       send: proc(channel: cstring; payload: JsObject) =
         electronIpcSend(channel, payload),
       listen: proc(channel: cstring; handler: proc(payload: JsObject)) =
         electronIpcListen(channel, handler))
+
+proc mainProcessIpc*(): RendererIpc =
+  ## The IPC to the main process: `rendererIpc`, Electron's `ipcRenderer`
+  ## unless a suite installed its own.
+  ##
+  ## For this facade's operations, which only an Electron renderer reaches:
+  ## without Electron, `newDesktopElectronPlatform` builds the web profile's
+  ## refusing facades instead, so none of them is called. A module that a
+  ## browser page runs as well reads `rendererIpc` instead, which stays nil
+  ## there.
+  installElectronIpc()
   rendererIpc
 
 type

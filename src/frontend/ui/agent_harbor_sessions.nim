@@ -10,11 +10,14 @@
 ##
 ## What the bar holds, what a press names and what everything says are pure
 ## (`viewmodels/agent_harbor_tab_records`, `agent_harbor_strip_views`);
-## this module owns the window's half: the feed over Electron's IPC
-## (`viewmodel/host/agent_harbor_window_feed`), redrawing the bar when the
-## strip changes, the menu, and the session view's DOM. `ui/session_tabs`
-## draws the bar. Desktop only: the web front-end has no main process to
-## follow a server for it.
+## this module owns the window's half: the feed over the IPC to the window's
+## main process (`viewmodel/host/agent_harbor_window_feed`, over
+## `viewmodel/host/window_ipc`), redrawing the bar when the strip changes,
+## the menu, and the session view's DOM. `ui/session_tabs` draws the bar.
+## Desktop only: the web front-end has no main process to follow a server for
+## it, and neither has a browser page running the desktop's `ui.js` (`ct
+## host` serves it), where the feed is never started
+## (`startAgentHarborSessions`).
 ##
 ## The activity takes the keys and presses by the terminal's rule
 ## (`input/agent_harbor_activity_input`): its element is the
@@ -46,6 +49,12 @@
 # imports it; `ui_js` installs it in the desktop's arm only
 # (`installCaptionBarSessions`), and the caption bar asks whether a window has
 # Agent Harbor rather than which deployment it is in.
+#
+# That arm is also what `ct host` and the dev server serve to a browser, so
+# this module must load and draw where there is no main process and no
+# `require`: it reaches the main process only through the host-free
+# `window_ipc`, never through `desktop_electron`, and starts the feed only
+# once the window's IPC is known (`startAgentHarborSessions`).
 when not defined(js):
   {.error: "ui/agent_harbor_sessions is the desktop renderer's".}
 
@@ -56,7 +65,7 @@ import kdom except Location
 import nim_agents_isonim_viewmodels
 import ../context_menu_item
 from ../viewmodel/views/context_menu_bridge import showContextMenu
-import ../viewmodel/host/[desktop_electron, agent_harbor_window_feed]
+import ../viewmodel/host/[window_ipc, agent_harbor_window_feed]
 import ../viewmodel/views/isonim_agent_harbor_inbox_view
 import ../headless_app/[agent_harbor_strip_views, agent_harbor_timelines,
                         agent_harbor_words]
@@ -307,11 +316,20 @@ proc openFromInbox(id: string) =
   console.log cstring"agent harbor: the inbox's session is not listed: ", cstring id
 
 proc startAgentHarborSessions*(onChange: proc()) =
-  ## Starts the window's feed once; `onChange` redraws the caption bar.
-  if not feed.isNil: return
+  ## Starts the window's feed once, over the window's IPC to its main process
+  ## (`window_ipc.rendererIpc`); `onChange` redraws the caption bar.
+  ##
+  ## Nothing starts while that IPC is not known. The feed is served by the
+  ## Electron main process (D92), and the desktop's `ui.js` also runs in a
+  ## browser (`ct host` serves it), which has no main process and no
+  ## `require`: there the IPC is never installed (`ui_js.nim` installs
+  ## Electron's only under `inElectron`), the strip stays empty and the bar
+  ## draws the recordings' tabs alone. The bar asks on every draw, so an IPC
+  ## installed later is followed from the next one.
+  if not feed.isNil or rendererIpc.isNil: return
   routeActivityInput()
   redraw = onChange
-  feed = newAgentHarborWindowFeed(mainProcessIpc())
+  feed = newAgentHarborWindowFeed(rendererIpc)
   feed.start(proc(source: AgentHarborDataSource) =
     let window = feed
     timelines = newOpenedTimelines(source,

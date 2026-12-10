@@ -1287,6 +1287,12 @@ test_lane_files() {
 		# keeping its nodes across a redraw that changes nothing, so a press
 		# on "+" whose release comes after a redraw still clicks it.
 		echo src/frontend/tests/session_tab_strip_redraw_test.nim
+		# `agent_harbor_strip_without_main_process_test.nim` holds the desktop
+		# renderer's session strip, in a page with no Electron main process
+		# (the `ui.js` that `ct host` serves to a browser), to drawing the
+		# recording's tab without starting the Agent Harbor feed, and a window
+		# with a main process to starting the feed over it.
+		echo src/frontend/tests/agent_harbor_strip_without_main_process_test.nim
 		# `calm_subtab_layout_test.nim` holds a same-workspace recording
 		# sub-tab to opening with its recording's layout, the debugger's
 		# panels and no Constraints pane, not the workspace's arrangement.

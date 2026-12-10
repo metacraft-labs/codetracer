@@ -26,9 +26,13 @@
 ## With no server, the feed says why (`reason`) and makes no source. `close`
 ## unsubscribes; the main process stops its follower with the last window.
 ##
-## The IPC is `desktop_electron`'s `RendererIpc` (Electron's `ipcRenderer`
-## in the app; a loopback to the main process's modules in
-## `src/frontend/tests/agent_harbor_window_feed_test.nim`). JavaScript only.
+## The feed takes its host as an interface: the window's IPC to its main
+## process, `window_ipc.RendererIpc` (Electron's `ipcRenderer` in the app; a
+## loopback to the main process's modules in
+## `src/frontend/tests/agent_harbor_window_feed_test.nim`). It imports nothing
+## of Electron, so a page with no main process can load it: the desktop
+## renderer's `ui.js`, which `ct host` serves to a browser. It is started only
+## where there is a main process (`ui/agent_harbor_sessions`). JavaScript only.
 
 when not defined(js):
   {.error: "agent_harbor_window_feed is the desktop renderer's (JS).".}
@@ -38,7 +42,7 @@ import std/jsffi
 import nim_agents/agent_harbor/inbox_cursor
 import nim_agents_isonim_viewmodels/agent_harbor/[data_source, host_fed_source]
 import ../../headless_app/agent_harbor_words
-import ./desktop_electron
+import ./window_ipc
 import ./main_process_wire
 
 export agent_harbor_words
@@ -52,7 +56,14 @@ type
     reason*: string     ## why there is no server, when not found
     started, closed: bool
 
+const NoMainProcessReason =
+  "this window has no main process to follow an Agent Harbor server"
+  ## `reason` for a feed made with no IPC (`newAgentHarborWindowFeed(nil)`).
+
 proc newAgentHarborWindowFeed*(ipc: RendererIpc): AgentHarborWindowFeed =
+  ## A window's feed over `ipc`, its IPC to the main process. Nil `ipc` makes
+  ## a feed that starts nothing and says why (`NoMainProcessReason`): there is
+  ## no main process to ask.
   AgentHarborWindowFeed(ipc: ipc)
 
 proc source*(feed: AgentHarborWindowFeed): AgentHarborDataSource =
@@ -80,7 +91,12 @@ proc start*(feed: AgentHarborWindowFeed;
             onSource: proc(source: AgentHarborDataSource)) =
   ## Subscribes. `onSource` is called once, with the window's source, when
   ## the main process names the server it follows; never when there is none.
+  ## A feed with no IPC subscribes to nothing and says why.
   if feed.started or feed.closed: return
+  if feed.ipc.isNil:
+    feed.found = false
+    feed.reason = NoMainProcessReason
+    return
   feed.started = true
   let target = feed
   feed.ipc.listen(cstring(AgentHarborServerChannel), proc(payload: JsObject) =

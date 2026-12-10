@@ -129,8 +129,18 @@ from viewmodel/viewmodels/build_output_model import BuildSnapshot
 # wasm modules and nothing else, so there is no web arm to write.
 when not defined(ctWeb):
   import ui/agentic_worktree_test_hooks
+  # The window's IPC to its Electron main process (`window_ipc.rendererIpc`),
+  # installed only where there is one. This arm is also what `ct host` and the
+  # dev server serve to a browser, which has no main process and no `require`;
+  # so the runtime is asked (`inElectron`), not the build, and in a browser the
+  # IPC stays nil and what needs the main process is not started.
+  from viewmodel/host/desktop_electron import installElectronIpc
+  if inElectron:
+    installElectronIpc()
   # The caption bar's Agent Harbor sessions and inbox (CTF-M3, CTF-M7): its
-  # half of the caption bar, and the inbox's keys (`Alt+]` / `Alt+[`).
+  # half of the caption bar, and the inbox's keys (`Alt+]` / `Alt+[`). Their
+  # feed is the main process's: without the IPC above it is never started,
+  # and the strip draws the recordings' tabs alone.
   import ui/agent_harbor_sessions
   installCaptionBarSessions()
 
