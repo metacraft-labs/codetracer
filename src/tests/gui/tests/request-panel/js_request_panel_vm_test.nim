@@ -88,6 +88,7 @@
 
 import std/[json, options, os, strutils, tables, unittest]
 import vm_test_helpers
+import span_presence_hint
 import isonim/core/[signals, computation, owner]
 import isonim/testing/mock_dom
 import backend/mock_backend
@@ -277,15 +278,17 @@ suite "RS-M9 JavaScript request panel":
     check fileExists(FixtureContainer)
     let bytes = containerBytes(FixtureContainer)
 
-    # --- the recording declares a span stream ---------------------------
-    # The span stream is found by presence: spans.dat is created lazily, after
-    # meta.dat is written, so bit 13 is never set from meta.dat version 6 on
-    # (internal-files.md §"Stream-presence flags are a hint, not a gate").
+    # --- the recording carries a span stream ----------------------------
+    # The span stream is found by presence (``hasSpanStreamFiles``).
+    # ``meta.dat`` bit 13 is only a hint of it, which a writer may leave clear
+    # or set (internal-files.md §"Stream-presence flags are a hint, not a
+    # gate"), so its value is not asserted; that the decoder reports it as the
+    # raw header stores it is (``span_presence_hint.nim``).
     let metaRaw = readInternalFile(bytes, "meta.dat")
     check metaRaw.isOk
     let meta = readMetaDat(metaRaw.get())
     check meta.isOk
-    check not meta.get().hasSpanStream
+    check spanHintFidelityError(metaRaw.get(), meta.get()) == ""
     check hasSpanStreamFiles(bytes)
 
     # ONE container for the whole session: one Node process served all seven

@@ -7,8 +7,10 @@
 ## ``codetracer-specs/Planned-Features/Request-Panel-Live-Sessions.milestones.org``
 ## §RS-M4:
 ##
-## a) the produced container has a span stream and declares ``meta.dat`` bit 13
-##    (``FlagHasSpanStream``); and
+## a) the produced container has a span stream, found by the presence of
+##    ``spans.dat``, and its ``meta.dat`` bit 13 (``FlagHasSpanStream``) — a
+##    hint, not asserted either way — decodes exactly as the raw header stores
+##    it; and
 ## b) a ViewModel built over it renders the expected rows.
 ##
 ## Its purpose is to guard the recipe against rot.  It calls
@@ -37,8 +39,8 @@
 ## (``codetracer-trace-format-nim``'s ``multi_stream_writer`` +
 ## ``span_stream``), onto a real filesystem, and read back through the
 ## production Nim reader (``initSpanStreamReader`` / ``settledSpans`` — the same
-## API ``src/ct/cli/print_trace.nim`` ships).  Bit 13 is asserted from the
-## container's own ``meta.dat``, and the ground truth for every row is the
+## API ``src/ct/cli/print_trace.nim`` ships).  Bit 13 is read from the
+## container's own ``meta.dat`` bytes, and the ground truth for every row is the
 ## producer's INPUT table (``DemoRequests``), never a re-read of the container,
 ## so a writer bug cannot make the expectations agree with themselves.
 ##
@@ -73,6 +75,7 @@
 
 import std/[json, options, os, strutils, tables, unittest]
 import vm_test_helpers
+import span_presence_hint
 import isonim/core/[signals, computation, owner]
 import isonim/testing/mock_dom
 import backend/mock_backend
@@ -232,10 +235,12 @@ suite "RS-M4 demo recipe":
     check metaRaw.isOk
     let meta = readMetaDat(metaRaw.get())
     check meta.isOk
-    # The span stream is found by presence: spans.dat is created lazily, after
-    # meta.dat is written, so bit 13 is never set from meta.dat version 6 on
-    # (internal-files.md "Stream-presence flags are a hint, not a gate").
-    check not meta.get().hasSpanStream
+    # The span stream is found by presence (``hasSpanStreamFiles``).
+    # ``meta.dat`` bit 13 is only a hint of it, which a writer may leave clear
+    # or set (internal-files.md "Stream-presence flags are a hint, not a
+    # gate"), so its value is not asserted; that the decoder reports it as the
+    # raw header stores it is (``span_presence_hint.nim``).
+    check spanHintFidelityError(metaRaw.get(), meta.get()) == ""
     check hasSpanStreamFiles(bytes)
     check meta.get().recordingId == DemoRecordingId
 

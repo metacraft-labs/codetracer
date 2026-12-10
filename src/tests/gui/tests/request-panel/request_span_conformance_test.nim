@@ -53,7 +53,9 @@
 ##
 ## The universal contract (no waiver possible, asserted for every language):
 ##
-## * ``meta.dat`` bit 13 is set and the span-stream files exist;
+## * the span-stream files exist, and ``meta.dat`` bit 13 — a hint a writer
+##   may leave clear or set, so its value is not asserted — decodes exactly
+##   as the raw header stores it (``span_presence_hint.nim``);
 ## * the production reader decodes the stream, and ``spantype.ns`` names
 ##   ``web-request`` with exactly the settled span ids;
 ## * every settled record is a ``web-request``, not open, not external, flat
@@ -80,6 +82,11 @@
 ## * the rows render through the real store, the real ``RequestPanelVM`` and
 ##   the real IsoNim view, and double-clicking a row seeks to that row's own
 ##   ``start_step``.
+##
+## Because the bit is a hint, the second test,
+## ``request_span_presence_hint_is_not_a_gate``, runs that whole contract
+## over every fixture twice, with bit 13 clear and with it set, and requires
+## both to pass and to decode to the same spans.
 ##
 ## Declared per language (see ``LanguageRows`` for the value and the reason):
 ##
@@ -126,6 +133,7 @@
 
 import std/[json, options, os, sequtils, strutils, tables, unittest]
 import request_span_languages
+import span_presence_hint
 import vm_test_helpers
 import isonim/core/[signals, computation, owner]
 import isonim/testing/mock_dom
@@ -316,11 +324,13 @@ proc checkStream(d: Diagnostics; lang: LanguageRow; bytes: seq[byte];
     return
   let meta = metaRes.get()
 
-  # The span stream is found by presence: spans.dat is created lazily, after
-  # meta.dat is written, so a version 6 writer never sets bit 13 (internal-
-  # files.md "Stream-presence flags are a hint, not a gate").
-  d.want("meta.dat", not meta.hasSpanStream,
-    "FlagHasSpanStream (bit 13) is set by a writer that cannot know it at open")
+  # The span stream is found by presence (`hasSpanStreamFiles`).  `meta.dat`
+  # bit 13 is only a hint of it, which a writer may leave clear or set
+  # (internal-files.md "Stream-presence flags are a hint, not a gate"), so
+  # its value is not asserted; that the decoder reports it as the raw header
+  # stores it is (`span_presence_hint.nim`).
+  let hintError = spanHintFidelityError(metaRaw.get(), meta)
+  d.want("meta.dat", hintError.len == 0, hintError)
   d.want("meta.dat", hasSpanStreamFiles(bytes),
     "spans.dat / spans.idx are missing from the container")
 
@@ -792,6 +802,33 @@ proc checkViewModel(d: Diagnostics; lang: LanguageRow;
 
     dispose()
 
+proc checkContainer(d: Diagnostics; lang: LanguageRow;
+                    containerPath: string): seq[SpanRecord] =
+  ## The whole per-container assertion set, run over the container at
+  ## ``containerPath``.  Returns its settled web-request spans; empty when
+  ## none could be read, which ``checkStream`` has already reported.
+  let bytes = containerBytes(containerPath)
+  var settled: seq[SpanRecord] = @[]
+  checkStream(d, lang, bytes, settled)
+
+  if settled.len > 0:
+    var pathCount = 0
+    let metaRaw = readInternalFile(bytes, "meta.dat")
+    if metaRaw.isOk:
+      let metaRes = readMetaDat(metaRaw.get())
+      if metaRes.isOk:
+        pathCount = recordedPaths(containerPath).len
+
+    for i, span in settled:
+      let prev =
+        if i == 0: none(SpanRecord) else: some(settled[i - 1])
+      checkSpan(d, lang, i, span, prev)
+    checkFixtureAggregates(d, lang, settled)
+    checkBindingsResolvable(d, lang, containerPath, pathCount, settled)
+    checkContiguityAgainstThreadSwitches(d, lang, containerPath, settled)
+    checkViewModel(d, lang, settled)
+  settled
+
 # ---------------------------------------------------------------------------
 # request_span_conformance_all_languages
 # ---------------------------------------------------------------------------
@@ -839,26 +876,7 @@ suite "RS-M12 cross-language request-span conformance":
         d.note("fixture", "a sidecar manifest sits beside the container: " &
           stray)
 
-      let bytes = containerBytes(containerPath)
-      var settled: seq[SpanRecord] = @[]
-      checkStream(d, lang, bytes, settled)
-
-      if settled.len > 0:
-        var pathCount = 0
-        let metaRaw = readInternalFile(bytes, "meta.dat")
-        if metaRaw.isOk:
-          let metaRes = readMetaDat(metaRaw.get())
-          if metaRes.isOk:
-            pathCount = recordedPaths(containerPath).len
-
-        for i, span in settled:
-          let prev =
-            if i == 0: none(SpanRecord) else: some(settled[i - 1])
-          checkSpan(d, lang, i, span, prev)
-        checkFixtureAggregates(d, lang, settled)
-        checkBindingsResolvable(d, lang, containerPath, pathCount, settled)
-        checkContiguityAgainstThreadSwitches(d, lang, containerPath, settled)
-        checkViewModel(d, lang, settled)
+      if checkContainer(d, lang, containerPath).len > 0:
         checkedLanguages += 1
 
       failures.add(d.items)
@@ -872,4 +890,97 @@ suite "RS-M12 cross-language request-span conformance":
     if failures.len > 0:
       checkpoint("request-span conformance violations (" &
         $failures.len & "):\n  " & failures.join("\n  "))
+      fail()
+
+  # -------------------------------------------------------------------------
+  # request_span_presence_hint_is_not_a_gate
+  #
+  # `meta.dat` bit 13 is a HINT of the span stream, never a gate
+  # (internal-files.md "Stream-presence flags are a hint, not a gate"): a
+  # writer that creates `spans.dat` lazily leaves it clear, and one that
+  # knows its stream when it writes `meta.dat` may set it.  So every
+  # recording must meet the whole assertion set above with the bit either
+  # way, and must decode to the same spans either way.  Each fixture is
+  # checked twice, with the bit clear and with it set
+  # (`span_presence_hint.nim`'s `withSpanStreamHint`); one of the two images
+  # is the recording itself, and the other differs from it in that one bit.
+  # -------------------------------------------------------------------------
+
+  test "request_span_presence_hint_is_not_a_gate":
+    let fixturesRoot = currentSourcePath.parentDir / "fixtures"
+    let scratch = getTempDir() / ("ct-rs-span-hint-" & $getCurrentProcessId())
+    removeDir(scratch)
+    createDir(scratch)
+    defer: removeDir(scratch)
+    var failures: seq[string] = @[]
+    var checkedLanguages = 0
+
+    for lang in LanguageRows:
+      checkpoint("span hint: " & lang.id)
+      let containerPath =
+        fixturesRoot / lang.fixtureDir / lang.containerFile
+      if not fileExists(containerPath):
+        failures.add("[" & lang.id & "] fixture: missing container " &
+          containerPath)
+        continue
+      let recorded = containerBytes(containerPath)
+
+      var decoded: array[bool, seq[SpanRecord]]
+      var checkedBoth = true
+      for hint in [false, true]:
+        let state = if hint: "set" else: "clear"
+        let d = Diagnostics(lang: lang.id & ", bit 13 " & state, items: @[])
+        let imageRes = withSpanStreamHint(recorded, hint)
+        if imageRes.isErr:
+          d.note("meta.dat", "cannot write bit 13 into the image: " &
+            imageRes.error)
+          failures.add(d.items)
+          checkedBoth = false
+          continue
+        let image = imageRes.get()
+
+        # The provocation has to be real: the image differs from the
+        # recording in at most the one byte that holds bit 13, and the
+        # `meta.dat` the suites read from it carries the bit as asked.
+        var changedBytes = 0
+        if image.len == recorded.len:
+          for i in 0 ..< image.len:
+            if image[i] != recorded[i]:
+              inc changedBytes
+        d.want("image", image.len == recorded.len and changedBytes <= 1,
+          "the image is " & $image.len & " bytes and differs from the " &
+          $recorded.len & "-byte recording in " & $changedBytes &
+          " of them; only the flags byte that holds bit 13 may differ")
+        let metaRaw = readInternalFile(image, "meta.dat")
+        if metaRaw.isErr:
+          d.note("meta.dat", "unreadable in the image: " & metaRaw.error)
+        else:
+          let stored = rawSpanStreamHint(metaRaw.get())
+          d.want("meta.dat", stored.isOk and stored.get() == hint,
+            "the image's raw header does not have bit 13 " & state)
+
+        let imagePath = scratch / (lang.id & "-bit13-" & state & ".ct")
+        writeFile(imagePath, image)
+        decoded[hint] = checkContainer(d, lang, imagePath)
+        if decoded[hint].len == 0:
+          checkedBoth = false
+        failures.add(d.items)
+
+      if checkedBoth:
+        if decoded[false] != decoded[true]:
+          failures.add("[" & lang.id & "] spans.dat: the recording decodes " &
+            "to different spans with bit 13 set than with it clear; a hint " &
+            "must not change what is read")
+        checkedLanguages += 1
+
+    # Every language must have been checked both ways: a run that skipped
+    # one would pass without having shown anything about it.
+    if checkedLanguages != LanguageRows.len:
+      failures.add("[suite] only " & $checkedLanguages & " of " &
+        $LanguageRows.len & " language fixtures were checked with bit 13 " &
+        "both clear and set")
+
+    if failures.len > 0:
+      checkpoint("span-hint violations (" & $failures.len & "):\n  " &
+        failures.join("\n  "))
       fail()

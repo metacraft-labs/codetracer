@@ -89,6 +89,7 @@
 
 import std/[json, options, os, strutils, tables, unittest]
 import vm_test_helpers
+import span_presence_hint
 import isonim/core/[signals, computation, owner]
 import isonim/testing/mock_dom
 import backend/mock_backend
@@ -234,11 +235,14 @@ suite "RS-M10 native request panel":
     # `spans.dat` / `spans.idx`, never by `meta.dat`'s bit-13 hint (trace-format
     # spec, internal-files.md "Stream-presence flags are a hint, not a gate").
     # Discovery appends the stream after `meta.dat` was written and leaves the
-    # bit clear, so presence is what this checks.
+    # bit clear, so presence is what this checks.  The hint's value is not
+    # asserted; that the decoder reports it as the raw header stores it is
+    # (`span_presence_hint.nim`).
     let metaRaw = readInternalFile(bytes, "meta.dat")
     check metaRaw.isOk
     let meta = readMetaDat(metaRaw.get())
     check meta.isOk
+    check spanHintFidelityError(metaRaw.get(), meta.get()) == ""
     check hasSpanStreamFiles(bytes)
 
     # A ct-mcr recording of a C program carries no source-step streams; the
