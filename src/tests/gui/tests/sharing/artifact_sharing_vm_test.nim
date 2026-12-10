@@ -69,7 +69,13 @@ proc sampleArtifact(kind: ArtifactKind,
       platform = "linux-x86_64",
       recordedAtUnixMs = 1_766_000_000_000'i64,
       visibility = visibility,
-      protection = protection)
+      protection = protection,
+      # Declared, so the portability fact is among the facts every suite here
+      # sees; the wording is what `ct upload` declares when `ct-mcr` is absent.
+      portability = RecordingPortability(verdict: pvNotSelfContained,
+        reason: "ct-mcr was not found (not at CODETRACER_CT_MCR_CMD, beside " &
+          "ct, or on PATH), so the trace was uploaded as it was recorded, " &
+          "and nothing checked that it carries the files it used"))
   of akReviewDataset:
     reviewDatasetArtifact(
       artifactId = SampleDatasetId,
@@ -916,6 +922,34 @@ suite "AS-4 — the surface's own formatting is exact":
       checkpoint(fact.label)
       check fact.value.len > 0
     check "Platform" notin renderSharingView(view)
+
+  test "a recording's portability is shown only when it was declared":
+    # `ct upload` declares on the recording whether the trace it sent carries
+    # the files it used, and the person at the terminal is told what the
+    # result line tells a script.  A record nobody declared — every record the
+    # service returns — says nothing either way rather than guessing.
+    let undeclared = recordingArtifact(
+      recordingId = SampleRecordingId, tenantId = SampleTenantId,
+      program = "sudoku", langName = "LangNoir", byteSize = 10)
+    for fact in artifactFacts(undeclared.metadata):
+      checkpoint(fact.label)
+      check fact.label != "Self-contained"
+    for (verdict, answer) in [(pvSelfContained, "yes"),
+        (pvNotSelfContained, "no")]:
+      checkpoint($verdict)
+      let declared = recordingArtifact(
+        recordingId = SampleRecordingId, tenantId = SampleTenantId,
+        program = "sudoku", langName = "LangNoir", byteSize = 10,
+        portability = RecordingPortability(verdict: verdict,
+          reason: "the reason"))
+      let facts = artifactFacts(declared.metadata)
+      check facts.len > 0
+      if facts.len > 0:
+        check facts[^1].label == "Self-contained"
+        check facts[^1].value == answer & " — the reason"
+      # Last, so a listing row's two identifying facts are unchanged.
+      check artifactSummary(declared.metadata) ==
+        artifactSummary(undeclared.metadata)
 
   test "the id is called the same thing whatever the kind":
     # It used to be "Recording ID" on one path and "Artifact ID" on the other,

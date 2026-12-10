@@ -593,31 +593,69 @@ proc countSlices*(slicesDir: string): int =
     if kind in {pcFile, pcLinkToFile} and path.endsWith(".ct"):
       result.inc
 
-proc enrichMcrTraceIfNeeded*(outputFolder: string, noPortable: bool = false): bool =
+type
+  McrEnrichmentStatus* = enum
+    ## How an attempt to make a recording portable ended — one value per exit
+    ## from `enrichMcrTrace`, so a caller can say what happened instead of
+    ## collapsing six outcomes into "it did not work".
+    mesSkipped
+      ## `noPortable`: the caller asked for the trace as it was recorded.
+    mesNoContainer
+      ## The folder holds no CTFS container, so there was nothing to export.
+    mesCtMcrMissing
+      ## `findCtMcrBinary` found no `ct-mcr`.
+    mesExportFailed
+      ## `ct-mcr export --portable` exited non-zero.
+    mesExportIncomplete
+      ## It exited 0, but the export lost a member of the recording, so the
+      ## original was kept (`exportKeptEveryMember`).
+    mesReplaceFailed
+      ## The verified export could not be moved over the original.
+    mesEnriched
+      ## The recording was replaced by its verified portable export.
+
+  McrEnrichment* = object
+    ## The outcome of `enrichMcrTrace`.
+    status*: McrEnrichmentStatus
+    detail*: string
+      ## For the failure arms, what failed: the exit code, the member the
+      ## export lost, the OS error.  Empty otherwise.
+
+proc enrichMcrTrace*(outputFolder: string, noPortable: bool = false):
+    McrEnrichment =
   ## If `outputFolder` contains an MCR trace (.ct file with CTFS magic), run
-  ## `ct-mcr export --portable` to add binaries and debug symbols in-place.
-  ##
-  ## Returns true if enrichment was performed successfully.
+  ## `ct-mcr export --portable` to add binaries and debug symbols in-place,
+  ## and say how that ended.
   ##
   ## When `noPortable` is true, enrichment is skipped unconditionally
   ## (for users who want to upload a lightweight trace).
   ##
-  ## If ct-mcr is not installed, the function prints a warning and returns
-  ## false — the upload continues with the non-enriched trace.
+  ## If ct-mcr is not installed, or the export fails or is incomplete, the
+  ## function prints a warning and leaves the trace as it was — the upload
+  ## continues with the non-enriched trace, and the returned status is how
+  ## `upload.nim` tells whoever receives it that it is not self-contained.
+  ##
+  ## NOTE: a source-level (e.g. Python) recording is a CTFS container too, so
+  ## `findCtFileInFolder`'s magic check cannot tell it from an MCR one and
+  ## this runs on it.
+  ## `mesEnriched` therefore says what happened to the CONTAINER, not that the
+  ## recording is portable: an export bundles native images, never a source
+  ## recorder's files.  `upload.recordingPortabilityFor` decides portability
+  ## from the recording's backend first, and consults this only for MCR.
   if noPortable:
-    return false
+    return McrEnrichment(status: mesSkipped)
 
   let ctFilePath = findCtFileInFolder(outputFolder)
   if ctFilePath.len == 0:
     # No CTFS .ct file found — not an MCR trace, nothing to enrich.
-    return false
+    return McrEnrichment(status: mesNoContainer)
 
   let ctMcr = findCtMcrBinary()
   if ctMcr.len == 0:
     echo "WARNING: MCR trace detected but ct-mcr binary not found."
     echo "  The trace will be uploaded without portable binaries/symbols."
     echo "  Install ct-mcr or set CODETRACER_CT_MCR_CMD to enable enrichment."
-    return false
+    return McrEnrichment(status: mesCtMcrMissing)
 
   # Run ct-mcr export --portable in-place. The --portable flag causes ct-mcr
   # to read the .ct, resolve referenced binaries from the local system, and
@@ -638,7 +676,8 @@ proc enrichMcrTraceIfNeeded*(outputFolder: string, noPortable: bool = false): bo
     if fileExists(enrichedPath):
       try: removeFile(enrichedPath)
       except OSError: discard
-    return false
+    return McrEnrichment(status: mesExportFailed,
+      detail: "exit code " & $exitCode)
 
   # Exit 0 is NOT "nothing was lost".
   #
@@ -659,7 +698,7 @@ proc enrichMcrTraceIfNeeded*(outputFolder: string, noPortable: bool = false): bo
     if fileExists(enrichedPath):
       try: removeFile(enrichedPath)
       except OSError: discard
-    return false
+    return McrEnrichment(status: mesExportIncomplete, detail: kept.reason)
 
   # Replace the original .ct with the enriched version.
   try:
@@ -669,6 +708,13 @@ proc enrichMcrTraceIfNeeded*(outputFolder: string, noPortable: bool = false): bo
     if fileExists(enrichedPath):
       try: removeFile(enrichedPath)
       except OSError: discard
-    return false
+    return McrEnrichment(status: mesReplaceFailed, detail: e.msg)
 
-  return true
+  McrEnrichment(status: mesEnriched)
+
+proc enrichMcrTraceIfNeeded*(outputFolder: string,
+    noPortable: bool = false): bool =
+  ## `enrichMcrTrace`, for a caller that only needs to know whether the trace
+  ## was replaced by its verified portable export (`ct host`, and the suites
+  ## that pin the export's behaviour).  The upload path uses the full outcome.
+  enrichMcrTrace(outputFolder, noPortable).status == mesEnriched

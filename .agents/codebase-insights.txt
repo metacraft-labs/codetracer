@@ -2083,6 +2083,15 @@ not code style.
 * The platform is `artifactPlatformToken(hostOS, hostCPU)`, not the literal
   `"linux-x86_64"` it used to be on every machine. An untaught host pair yields
   `""` — an absence, never a guess.
+* Whether the uploaded trace is self-contained is declared on the result line
+  (`portability`: `selfContained`, `reason`, `sentToService` — `false` for
+  recordings, whose bodies are frozen) and on the artifact's
+  `metadata.portability`; `upload_portability_test.nim` pins both. There is
+  no `--json` flag: that line is printed whenever stdout is not a terminal.
+  The verdict (`upload.recordingPortabilityFor`) asks the BACKEND first,
+  because `enrichMcrTrace` cannot be trusted alone: its CTFS-magic check also
+  matches a source-level (Python) container, so `ct-mcr export` runs on one,
+  and a pre-split upload sends `.ct_slices/`, which the export never rewrites.
 
 ## `totalSlices` counts PIECES, not uploaded objects (AS-2; a caught regression)
 

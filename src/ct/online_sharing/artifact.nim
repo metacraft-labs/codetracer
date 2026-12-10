@@ -324,6 +324,78 @@ proc readClosedEnumField*[E: enum](node: JsonNode, fieldName: string,
   (parsed.get, "")
 
 # ---------------------------------------------------------------------------
+# Whether a recording replays away from the machine that made it
+# ---------------------------------------------------------------------------
+#
+# A native recording refers to the files its program used (its libraries, any
+# file it mapped) and replays only where they still exist unchanged, unless
+# the trace carries them ("Portable traces" in
+# `docs/book/src/reference/ct_cli.md`).  Whoever is handed an uploaded
+# recording needs to know which of the two they got WITHOUT replaying it, and
+# the only party that can tell them is the uploader: it is the one that ran
+# (or could not run) the portable export, and the one that knows which backend
+# made the recording.  So the uploader declares it, on the recording's
+# metadata, and `ct upload` reports it on its machine-readable result line.
+
+type
+  PortabilityVerdict* = enum
+    ## The uploader's answer, as a closed set.
+    pvUndeclared = "undeclared"
+      ## Nobody said.  The zero value, so every record written before the
+      ## declaration existed — and every record the service returns, since the
+      ## recording kind's frozen request bodies do not carry it — reads as
+      ## this rather than as either answer.
+    pvSelfContained = "self-contained"
+      ## The trace carries the files it used: the backend's own mechanism put
+      ## them there and the upload sent that trace.
+    pvNotSelfContained = "not-self-contained"
+      ## CodeTracer could not establish that the trace carries the files it
+      ## used — the backend has no portable mechanism yet, or the portable
+      ## export was skipped, missing or failed, or the upload sent parts the
+      ## export does not rewrite.  Count on it replaying only where those
+      ## files still exist unchanged.
+
+  RecordingPortability* = object
+    ## One recording's declaration: the verdict, and why.
+    verdict*: PortabilityVerdict
+    reason*: string
+      ## One sentence a person can act on: which backend, which step, what
+      ## happened.  Empty only when the verdict is `pvUndeclared`.
+
+proc isDeclared*(portability: RecordingPortability): bool =
+  portability.verdict != pvUndeclared
+
+proc portabilityToJson*(portability: RecordingPortability): JsonNode =
+  ## The declaration's wire form: `{"selfContained": <bool>, "reason": …}`.
+  ##
+  ## A boolean rather than the verdict's token, because the question a reader
+  ## asks — "can I replay this elsewhere?" — has two answers, and the third
+  ## value (`pvUndeclared`) is spelled by leaving the key out.  Callers write
+  ## it only for a declared verdict; asked for an undeclared one this returns
+  ## JSON `null`, so it can never be read back as either answer.
+  case portability.verdict
+  of pvUndeclared: newJNull()
+  of pvSelfContained, pvNotSelfContained:
+    %*{
+      "selfContained": portability.verdict == pvSelfContained,
+      "reason": portability.reason,
+    }
+
+proc portabilityFromJson*(node: JsonNode): RecordingPortability =
+  ## Read a declaration back.  Anything but an object whose `selfContained` is
+  ## a JSON boolean reads as `pvUndeclared`: a malformed declaration must not
+  ## be promoted to "self-contained", and "not declared" already tells a
+  ## reader not to count on it.
+  if node.isNil or node.kind != JObject:
+    return RecordingPortability(verdict: pvUndeclared)
+  let flag = node{"selfContained"}
+  if flag.isNil or flag.kind != JBool:
+    return RecordingPortability(verdict: pvUndeclared)
+  RecordingPortability(
+    verdict: (if flag.getBool(): pvSelfContained else: pvNotSelfContained),
+    reason: node{"reason"}.getStr())
+
+# ---------------------------------------------------------------------------
 # The artifact
 # ---------------------------------------------------------------------------
 
@@ -355,6 +427,11 @@ type
         ## When the run happened — distinct from `createdAtUnixMs`, which is
         ## when the *store* learned about it.  A recording uploaded a week
         ## later has two different, both meaningful, timestamps.
+      portability*: RecordingPortability
+        ## Whether the payload carries the files the recording used, as the
+        ## uploader determined it (`upload.recordingPortabilityFor`).  Stays
+        ## on this machine: it is not in `serviceVisibleMetadataFields`,
+        ## because the recording kind's request bodies are frozen.
     of akReviewDataset:
       commitSha*: string
         ## The head commit the review describes.
@@ -518,7 +595,8 @@ proc recordingArtifact*(recordingId, tenantId, program, langName: string,
     recordedAtUnixMs: int64 = 0,
     createdAtUnixMs: int64 = 0,
     visibility: ArtifactVisibility = avTenant,
-    protection: ArtifactProtection = apNone): Artifact =
+    protection: ArtifactProtection = apNone,
+    portability: RecordingPortability = RecordingPortability()): Artifact =
   ## Describe a local recording as an artifact of the recording kind.
   ##
   ## This is the constructor the pre-AS-1 upload path now goes through, and it
@@ -534,13 +612,17 @@ proc recordingArtifact*(recordingId, tenantId, program, langName: string,
   ## see the defect note in `upload.nim`), and inventing them would put a
   ## fabricated fact into a listing.  Neither is required by validation for
   ## exactly that reason.
+  ##
+  ## `portability` defaults to undeclared for the same reason: only the upload
+  ## path, which ran (or could not run) the portable export, can answer it.
   let metadata = ArtifactMetadata(
     kind: akRecording,
     recordingId: recordingId,
     program: program,
     langName: langName,
     platform: platform,
-    recordedAtUnixMs: recordedAtUnixMs)
+    recordedAtUnixMs: recordedAtUnixMs,
+    portability: portability)
   Artifact(
     artifactId: recordingId,
     kind: akRecording,
@@ -628,6 +710,17 @@ proc serviceVisibleMetadataFields*(kind: ArtifactKind): seq[string] =
     # be as sensitive as the diff itself, and none of which is encrypted.
     @["commitSha", "baseCommitSha", "fileCount", "recordingCount",
       "sessionTitle"]
+
+proc portabilityReachesService*(kind: ArtifactKind): bool =
+  ## Whether an uploader's portability declaration travels to the service.
+  ##
+  ## Derived from `serviceVisibleMetadataFields` rather than declared again, so
+  ## it cannot disagree with the list `artifact_store_roundtrip_test.nim`
+  ## checks against the bytes that cross the socket.  For the recording kind
+  ## the answer is `false`: its bodies are frozen, so the declaration stays on
+  ## this machine and `ct upload` says so instead of letting a caller assume
+  ## the service holds it.
+  "portability" in serviceVisibleMetadataFields(kind)
 
 proc serviceVisibleTransferFacts*(): seq[string] =
   ## The facts every artifact reveals to the service whatever its kind and
@@ -914,15 +1007,19 @@ proc metadataToJson*(metadata: ArtifactMetadata): JsonNode =
   ## does not say how it serialises does not compile.
   case metadata.kind
   of akRecording:
-    %*{
+    result = %*{
       "recordingId": metadata.recordingId,
       "program": metadata.program,
       "lang": metadata.langName,
       "platform": metadata.platform,
       "recordedAtUnixMs": metadata.recordedAtUnixMs,
     }
+    # Written only when declared, so a record that never had a declaration
+    # serialises byte for byte as it did before the field existed.
+    if metadata.portability.isDeclared:
+      result["portability"] = portabilityToJson(metadata.portability)
   of akReviewDataset:
-    %*{
+    result = %*{
       "commitSha": metadata.commitSha,
       "baseCommitSha": metadata.baseCommitSha,
       "fileCount": metadata.fileCount,
@@ -942,7 +1039,8 @@ proc metadataFromJson*(kind: ArtifactKind, node: JsonNode): ArtifactMetadata =
       program: node{"program"}.getStr(),
       langName: node{"lang"}.getStr(),
       platform: node{"platform"}.getStr(),
-      recordedAtUnixMs: node{"recordedAtUnixMs"}.getBiggestInt())
+      recordedAtUnixMs: node{"recordedAtUnixMs"}.getBiggestInt(),
+      portability: portabilityFromJson(node{"portability"}))
   of akReviewDataset:
     ArtifactMetadata(
       kind: akReviewDataset,

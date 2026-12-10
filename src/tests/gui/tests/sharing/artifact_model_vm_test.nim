@@ -566,3 +566,64 @@ suite "AS-1 — the artifact id is a kind-neutral UUIDv7":
           # the id's shape rather than the recording binding.
           artifact.metadata.recordingId = bad
         check validateArtifact(artifact).isSome
+
+suite "A recording's portability declaration is kept with its record":
+  ## `ct upload` declares on a recording's metadata whether the trace it sent
+  ## carries the files it used (`upload.recordingPortabilityFor`).  The record
+  ## is how that declaration is read back, so it has to survive the round
+  ## trip — and nothing that is not a declaration may read as one, least of
+  ## all as "self-contained".
+
+  test "both answers round-trip, byte for byte":
+    for verdict in [pvSelfContained, pvNotSelfContained]:
+      checkpoint($verdict)
+      var original = sampleArtifact(akRecording)
+      original.metadata.portability = RecordingPortability(
+        verdict: verdict, reason: "the reason")
+      let record = original.toJson()
+      let declared = record["metadata"]{"portability"}
+      check not declared.isNil
+      if not declared.isNil:
+        check declared{"selfContained"}.getBool(
+          verdict != pvSelfContained) == (verdict == pvSelfContained)
+        check declared{"reason"}.getStr() == "the reason"
+      let parsed = parseArtifact(record)
+      check parsed.error == ""
+      check parsed.artifact.metadata.portability.verdict == verdict
+      check parsed.artifact.metadata.portability.reason == "the reason"
+      check $parsed.artifact.toJson() == $record
+
+  test "an undeclared recording serialises exactly as before the declaration":
+    # Every record already written, and every record the service returns,
+    # carries no declaration; its wire form must not grow a key for it.
+    let metadata = sampleArtifact(akRecording).toJson()["metadata"]
+    var keys: seq[string] = @[]
+    for key, _ in metadata.pairs:
+      keys.add key
+    check keys == @["recordingId", "program", "lang", "platform",
+      "recordedAtUnixMs"]
+    check parseArtifact(sampleArtifact(akRecording).toJson()).artifact.
+      metadata.portability.verdict == pvUndeclared
+
+  test "nothing but a boolean declaration reads as one":
+    for malformed in [newJNull(), %*"self-contained", %*[true],
+        %*{"selfContained": "true"}, %*{"selfContained": 1},
+        %*{"reason": "no verdict"}]:
+      checkpoint($malformed)
+      var record = sampleArtifact(akRecording).toJson()
+      record["metadata"]["portability"] = malformed
+      let parsed = parseArtifact(record)
+      check parsed.error == ""
+      check parsed.artifact.metadata.portability.verdict == pvUndeclared
+      check not parsed.artifact.metadata.portability.isDeclared
+
+  test "the recording kind does not send the declaration to the service":
+    # Its request bodies are frozen, so the declaration stays on this machine
+    # — and `ct upload`'s result line says so (`sentToService`), derived from
+    # the same list the wire is checked against.
+    check "portability" notin serviceVisibleMetadataFields(akRecording)
+    check not portabilityReachesService(akRecording)
+    check "portability" notin $buildArtifactUploadUrlBody(
+      recordingArtifact(SampleRecordingId, SampleTenantId, "sudoku",
+        "LangNoir", 10, portability = RecordingPortability(
+          verdict: pvSelfContained, reason: "the reason")), "trace.zip")

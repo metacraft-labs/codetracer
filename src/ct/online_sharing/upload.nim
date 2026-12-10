@@ -22,7 +22,7 @@ import std/[
   algorithm, terminal, options, strutils, strformat,
   os, json, oids, sugar
 ]
-import ../../common/[ trace_index, types ]
+import ../../common/[ trace_index, types, lang ]
 import ../utilities/[ zip, types, progress_update ]
 import ../../common/[ config, paths ]
 import ../cli/interactive_replay
@@ -191,6 +191,115 @@ proc reviewDatasetTarget*(datasetDir: string, tenantId: string,
     parts: @[part],
     cleanupPaths: @[packed, scratchDir]), "")
 
+# ---------------------------------------------------------------------------
+# Is the uploaded trace self-contained?
+# ---------------------------------------------------------------------------
+#
+# The upload goes ahead whether or not the trace carries the files it used
+# (making `ct upload` refuse is a separate decision), so the least it owes
+# whoever receives the trace is to SAY which it is — on the machine-readable
+# result line and on the stored artifact, not only in a console `WARNING:` that
+# reaches nobody but the person at the uploader's terminal.  The two facts the
+# answer depends on are both on this side of the wire: which backend made the
+# recording, and how the portable export just went.
+
+const
+  UploadedAsRecorded = "so the trace was uploaded as it was recorded, and " &
+    "nothing checked that it carries the files it used"
+  NotImplementedYet = "the trace does not carry the files it used, so it " &
+    "replays only where those files still exist unchanged"
+    ## The consequence `portable_route.nim` warns of when `ct record --upload`
+    ## meets a backend without a portable mechanism, in the same words.
+
+proc recordingPortabilityFor*(approach: RecordingApproach,
+    languageName: string, enrichment: McrEnrichment,
+    slicedUpload: bool): RecordingPortability =
+  ## Whether the payload an upload sends carries the files the recording used.
+  ##
+  ## Pure in its arguments so every row is assertable without an upload.
+  ## `approach` is how the recording was made (`Trace.approach`),
+  ## `languageName` the language a reason may name, `enrichment` what
+  ## `enrichMcrTrace` just did, and `slicedUpload` whether the payload is the
+  ## pre-split slices rather than the whole recording folder.
+  ##
+  ## The backend decides first, as it does for `ct record --portable`
+  ## (`src/ct/trace/portable_route.nim`): a backend with no portable mechanism
+  ## yields a trace that is not self-contained however the export went — and
+  ## the export does run on a source-level recording, whose CTFS container it
+  ## cannot tell from an MCR one, so trusting its exit status would declare a
+  ## Python trace portable because `ct-mcr` copied its container.  A verdict of
+  ## "self-contained" is given only where a backend's mechanism is known to
+  ## have produced the bytes that were sent.
+  template notSelfContained(why: string): RecordingPortability =
+    RecordingPortability(verdict: pvNotSelfContained, reason: why)
+
+  case approach
+  of raInstrumentedRuntime, raVmEmulation:
+    let made =
+      if approach == raInstrumentedRuntime: "made by an instrumented runtime"
+      else: "made by emulation"
+    let what =
+      if languageName.len > 0 and languageName != UnknownToken:
+        languageName & " recordings " & made
+      else:
+        "recordings " & made
+    return notSelfContained("portable traces are not implemented for " &
+      what & " yet: " & NotImplementedYet)
+  of raTtd:
+    return notSelfContained("portable traces are not implemented for the " &
+      "'" & token(raTtd) & "' backend yet: " & NotImplementedYet)
+  of raUnknown:
+    return notSelfContained("the backend that made this recording is not " &
+      "known, so CodeTracer cannot tell whether the trace carries the files " &
+      "it used")
+  of raRr, raMcr:
+    discard
+
+  if slicedUpload:
+    # `ct-mcr record --split` writes the slices beside the full container, and
+    # `ct-mcr export --portable` rewrites the full container only; the upload
+    # sends the slices.  So whatever the export did, it did to bytes that were
+    # not sent.
+    return notSelfContained("the upload sent the pre-split slices " &
+      "`ct-mcr record --split` wrote, and `ct-mcr export --portable` " &
+      "rewrites only the full trace, so nothing checked that the slices " &
+      "carry the files the recording used")
+
+  if approach == raRr:
+    # `ct-native-replay record` packs every rr recording, and a failed pack
+    # fails the recording (`portable_route.nim`, the rr row).
+    return RecordingPortability(verdict: pvSelfContained,
+      reason: "every rr recording is packed when it is recorded: `rr pack` " &
+        "copies every file the trace mapped into it")
+
+  case enrichment.status
+  of mesEnriched:
+    RecordingPortability(verdict: pvSelfContained,
+      reason: "`ct-mcr export --portable` added the binaries and debug " &
+        "symbols the recording used, and the export was checked to keep " &
+        "every member of the recording")
+  of mesSkipped:
+    notSelfContained("--no-portable was given, " & UploadedAsRecorded)
+  of mesNoContainer:
+    notSelfContained("the recording's folder holds no trace container for " &
+      "`ct-mcr export --portable` to make portable, " & UploadedAsRecorded)
+  of mesCtMcrMissing:
+    notSelfContained("ct-mcr was not found (not at CODETRACER_CT_MCR_CMD, " &
+      "beside ct, or on PATH), " & UploadedAsRecorded)
+  of mesExportFailed:
+    notSelfContained("`ct-mcr export --portable` failed (" &
+      enrichment.detail & "), " & UploadedAsRecorded)
+  of mesExportIncomplete:
+    notSelfContained("`ct-mcr export --portable` lost part of the " &
+      "recording (" & enrichment.detail & "), " & UploadedAsRecorded)
+  of mesReplaceFailed:
+    notSelfContained("the portable export could not replace the " &
+      "recording (" & enrichment.detail & "), " & UploadedAsRecorded)
+
+proc recordingLanguageName(trace: Trace): string =
+  ## The language a portability reason names: "Python", "Ruby", …
+  displayName(sourceLanguageOf(trace.lang))
+
 proc uploadFile(
   trace: Trace,
   traceZipPath: string,
@@ -200,6 +309,7 @@ proc uploadFile(
   protection: ArtifactProtection = apNone,
   secret: string = "",
   visibility: ArtifactVisibility = avTenant,
+  portability: RecordingPortability = RecordingPortability(),
 ): UploadedInfo {.raises: [KeyError, Exception].} =
   ## Uploads a single-file recording payload through the generic store.
   ##
@@ -233,7 +343,8 @@ proc uploadFile(
       partCount = 1,
       platform = hostArtifactPlatformToken(),
       visibility = visibility,
-      protection = protection)
+      protection = protection,
+      portability = portability)
 
     let stored = client.storeArtifact(
       tenantId, artifact, @[part], bearerToken, secret = secret)
@@ -281,7 +392,8 @@ proc uploadSplitTraceFallback(trace: Trace, slicesDir: string,
     baseUrl: Option[string] = none(string),
     protection: ArtifactProtection = apNone,
     secret: string = "",
-    visibility: ArtifactVisibility = avTenant): UploadedInfo =
+    visibility: ArtifactVisibility = avTenant,
+    portability: RecordingPortability = RecordingPortability()): UploadedInfo =
   ## Fallback for servers that do not support the upload-session API.
   ## Zips the slices directory (store-only, no compression since CTFS files
   ## are already internally compressed) and uploads as a single file.
@@ -302,7 +414,8 @@ proc uploadSplitTraceFallback(trace: Trace, slicesDir: string,
   var uploadInfo = UploadedInfo()
   try:
     uploadInfo = uploadFile(
-      trace, outputZip, org, token, baseUrl, protection, secret, visibility)
+      trace, outputZip, org, token, baseUrl, protection, secret, visibility,
+      portability)
   except CatchableError as e:
     echo "uploadSplitTrace fallback error: ", e.msg
     uploadInfo.exitCode = 1
@@ -320,7 +433,8 @@ proc uploadSplitTrace*(trace: Trace, slicesDir: string,
     omniscientDbMode: OmniscientDbMode = OmniscientDbMode.off,
     protection: ArtifactProtection = apNone,
     secret: string = "",
-    visibility: ArtifactVisibility = avTenant): UploadedInfo =
+    visibility: ArtifactVisibility = avTenant,
+    portability: RecordingPortability = RecordingPortability()): UploadedInfo =
   ## Upload a recording that is already split into slices, as a **slice-set
   ## payload** through the generic store.
   ##
@@ -373,7 +487,8 @@ proc uploadSplitTrace*(trace: Trace, slicesDir: string,
       partCount = parts.len,
       platform = hostArtifactPlatformToken(),
       visibility = visibility,
-      protection = protection)
+      protection = protection,
+      portability = portability)
 
     # M31 — forward the client-controlled omniscient-DB upload mode on the
     # CS-M7 ``/finalize`` body.  ``off`` is signalled by sending nothing, so a
@@ -406,7 +521,8 @@ proc uploadSplitTrace*(trace: Trace, slicesDir: string,
           " has no effect on the legacy single-file upload path " &
           "(needs the upload-session API)."
       return uploadSplitTraceFallback(
-        trace, slicesDir, org, token, baseUrl, protection, secret, visibility)
+        trace, slicesDir, org, token, baseUrl, protection, secret, visibility,
+        portability)
 
     if stored.error.len > 0:
       echo "error: refusing to upload: " & stored.error
@@ -532,8 +648,13 @@ proc uploadTrace*(trace: Trace, org: Option[string],
   # Detect and enrich MCR traces before upload. This adds binaries and
   # debug symbols to the .ct container so the trace is self-contained
   # and can be replayed on a different machine (e.g. the CI server).
-  let enriched = enrichMcrTraceIfNeeded(trace.outputFolder, noPortable)
-  if enriched:
+  #
+  # The OUTCOME is kept, not just whether it worked: when the export is
+  # skipped, missing or fails the upload still goes ahead, and the outcome is
+  # what the uploaded artifact and the result line declare the trace by
+  # (`recordingPortabilityFor`).
+  let enrichment = enrichMcrTrace(trace.outputFolder, noPortable)
+  if enrichment.status == mesEnriched:
     echo "MCR trace detected: added portable payload (binaries + symbols)"
 
   # Check for pre-split slices. When ct-mcr record --split is used, the trace
@@ -548,7 +669,9 @@ proc uploadTrace*(trace: Trace, org: Option[string],
         echo "MCR trace with pre-split slices detected"
         return uploadSplitTrace(
           trace, slicesDir, org, token, baseUrl, omniscientDbMode,
-          protection, secret, visibility)
+          protection, secret, visibility,
+          recordingPortabilityFor(trace.approach,
+            recordingLanguageName(trace), enrichment, slicedUpload = true))
 
   # Full upload: zip the entire outputFolder and upload as one file.
   # try to generate a unique path, so even if we don't remove it/clean it up
@@ -575,7 +698,9 @@ proc uploadTrace*(trace: Trace, org: Option[string],
   var uploadInfo = UploadedInfo(kind: akRecording)
   try:
     uploadInfo = uploadFile(
-      trace, outputZip, org, token, baseUrl, protection, secret, visibility)
+      trace, outputZip, org, token, baseUrl, protection, secret, visibility,
+      recordingPortabilityFor(trace.approach, recordingLanguageName(trace),
+        enrichment, slicedUpload = false))
   except CatchableError as e:
     echo "uploadTrace error: ", e.msg
     uploadInfo.exitCode = 1
@@ -621,6 +746,21 @@ proc uploadResultJson*(info: UploadedInfo,
     # the recording kind, and silently.
     "accessRecordSentToService": kindCarriesAccessRecord(info.kind),
   }
+  # Whether the uploaded trace is self-contained — replays on a machine that
+  # does not have the files it used.  Only a recording can depend on files it
+  # does not carry, so only a recording declares it.
+  # Reported here because the uploader is the only party that can answer: it
+  # ran (or could not run) the portable export and knows which backend made
+  # the recording.  Same shape as the stored record's `metadata.portability`,
+  # plus whether the service was told, which for the recording kind's frozen
+  # request bodies is `false` — said, like `accessRecordSentToService`, rather
+  # than left for a caller to assume.
+  if info.kind == akRecording and info.artifact.metadata.kind == akRecording:
+    let portability = info.artifact.metadata.portability
+    if portability.isDeclared:
+      var declared = portabilityToJson(portability)
+      declared["sentToService"] = newJBool(portabilityReachesService(info.kind))
+      body["portability"] = declared
   if info.shareUrl.len > 0:
     body["shareUrl"] = newJString(info.shareUrl)
   if info.uploadSessionId.len > 0:

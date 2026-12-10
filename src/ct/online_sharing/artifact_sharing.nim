@@ -272,6 +272,17 @@ proc artifactFacts*(metadata: ArtifactMetadata): seq[ArtifactSharingLine] =
     addFact "Language", metadata.langName
     addFact "Platform", metadata.platform
     addFact "Recorded", formatUnixMsUtc(metadata.recordedAtUnixMs)
+    # Last, so `artifactSummary`'s two identifying facts are unchanged; and
+    # only when the uploader declared it, like every other absent fact.  The
+    # person at the terminal is told what the result line tells a script.
+    let portability = metadata.portability
+    case portability.verdict
+    of pvUndeclared: discard
+    of pvSelfContained, pvNotSelfContained:
+      let answer = (if portability.verdict == pvSelfContained: "yes" else: "no")
+      addFact "Self-contained",
+        (if portability.reason.len > 0: answer & " — " & portability.reason
+         else: answer)
   of akReviewDataset:
     addFact "Session", metadata.sessionTitle
     addFact "Commit", metadata.commitSha
