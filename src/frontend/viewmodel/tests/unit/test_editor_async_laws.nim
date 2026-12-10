@@ -265,8 +265,8 @@ const ScannedModules = ["brackets.nim", "folding.nim", "word_classifier.nim", "a
                     "decoration.nim",
                         "document_version.nim", "editor_state.nim",
                         "find_match.nim", "history.nim",
-                        "inlay.nim", "operations.nim", "range_set.nim",
-                        "reconcile.nim", "rope.nim", "row_projection.nim",
+                        "inlay.nim", "line_rows.nim", "operations.nim",
+                        "range_set.nim", "reconcile.nim", "rope.nim",
                         "selection.nim", "selection_ops.nim",
                         "seq_line_store.nim", "text_store.nim",
                         "transaction.nim", "wrap.nim"]

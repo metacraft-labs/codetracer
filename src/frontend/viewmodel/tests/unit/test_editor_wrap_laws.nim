@@ -108,7 +108,12 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 3194
+const ExpectedAssertions = 3196
+  ## +2 on 2026-12-10: the projection onto `EditorRow` is two modules now,
+  ## the core's `line_rows.nim` (one `import` line) and the ViewModel's
+  ## `row_projection.nim` (three), and the import-line scan reads both where it
+  ## read the one module's three lines: four lines and one more non-vacuity
+  ## check, against three lines before.
   ## +270 on 2026-12-06: each of the 90 bijection cells also gives its own
   ## verdict on `LAW-C1`, `LAW-C2` and `LAW-C3` (three checks a cell), so a
   ## cell run alone, as `ct test` runs every case, fails on a violation it
@@ -1190,7 +1195,12 @@ const
   RangeSetSource = staticRead("../../editor/range_set.nim")
   DecorationSource = staticRead("../../editor/decoration.nim")
   InlaySource = staticRead("../../editor/inlay.nim")
-  RowProjectionSource = staticRead("../../editor/row_projection.nim")
+  LineRowsSource = staticRead("../../editor/line_rows.nim")
+  RowProjectionSource = staticRead("../../row_projection.nim")
+    ## NOT a module of the directory below: the projection onto `EditorRow` is
+    ## a ViewModel module beside `editing_core.nim`, over the core's
+    ## `line_rows.nim`. It is read only by the import-line scan that guards
+    ## what `editor_surface.nim` can reach through it.
   DocumentVersionSource = staticRead("../../editor/document_version.nim")
   ReconcileSource = staticRead("../../editor/reconcile.nim")
   EditorStateSource = staticRead("../../editor/editor_state.nim")
@@ -1213,8 +1223,8 @@ const ScannedModules = ["brackets.nim", "folding.nim", "word_classifier.nim", "a
                         "decoration.nim",
                         "document_version.nim", "editor_state.nim",
                         "find_match.nim", "history.nim",
-                        "inlay.nim", "operations.nim", "range_set.nim",
-                        "reconcile.nim", "rope.nim", "row_projection.nim",
+                        "inlay.nim", "line_rows.nim", "operations.nim",
+                        "range_set.nim", "reconcile.nim", "rope.nim",
                         "selection.nim", "selection_ops.nim",
                         "seq_line_store.nim", "text_store.nim",
                         "transaction.nim", "wrap.nim"]
@@ -1260,7 +1270,7 @@ const OtherModules = block:
   xs.add ("range_set.nim", RangeSetSource)
   xs.add ("decoration.nim", DecorationSource)
   xs.add ("inlay.nim", InlaySource)
-  xs.add ("row_projection.nim", RowProjectionSource)
+  xs.add ("line_rows.nim", LineRowsSource)
   xs.add ("document_version.nim", DocumentVersionSource)
   xs.add ("reconcile.nim", ReconcileSource)
   xs.add ("editor_state.nim", EditorStateSource)
@@ -1397,8 +1407,10 @@ suite "PLAT-27 — the suite's own non-vacuity":
     # which is a width table and a segmenter, not a renderer.
     counted codeOnly(WrapSource).contains("import isonim_tui/text/width")
     counted codeOnly(SelectionSource).contains("import isonim_tui/text/width")
-    # PLAT-28's `row_projection.nim` reaches NEITHER, and that is load-bearing
-    # rather than tidy: it is callable from
+    # PLAT-28's projection — its core half `line_rows.nim`, which the
+    # ViewModel's `row_projection.nim` decodes into `EditorRow`s — names
+    # NEITHER on an `import` line, and that is load-bearing rather than tidy:
+    # it is callable from
     # `frontend/view_vocabulary/editor_surface.nim`, which the `gpui-shell`
     # lane compiles WITHOUT isonim_tui flags. An import there would put the
     # terminal's width table into the GPUI front-end's compile.
@@ -1407,7 +1419,8 @@ suite "PLAT-27 — the suite's own non-vacuity":
     # own filed gap `PLAT28-DG4` — and a substring scan over the module cannot
     # tell a dependency from a sentence about one. Whether a module IMPORTS
     # something is a question about its import lines.
-    for (name, src) in [("row_projection.nim", RowProjectionSource),
+    for (name, src) in [("line_rows.nim", LineRowsSource),
+                        ("row_projection.nim", RowProjectionSource),
                         ("decoration.nim", DecorationSource)]:
       checkpoint(name)
       var importLines = 0

@@ -75,7 +75,13 @@ ANCHOR = "src/frontend/viewmodel/editor/anchor.nim"
 RANGESET = "src/frontend/viewmodel/editor/range_set.nim"
 DECORATION = "src/frontend/viewmodel/editor/decoration.nim"
 INLAY = "src/frontend/viewmodel/editor/inlay.nim"
-PROJECTION = "src/frontend/viewmodel/editor/row_projection.nim"
+# The row projection is two modules since 2026-12-10: the editor core's
+# `line_rows.nim` makes the generic rows (the window's numbering, the held
+# state, the decorations as data), and the ViewModel's `row_projection.nim`
+# reads CodeTracer's mark, pointer and flow classes out of them. `W1`/`W2`
+# edit the first and `M12` edits the second.
+PROJECTION = "src/frontend/viewmodel/row_projection.nim"
+LINE_ROWS = "src/frontend/viewmodel/editor/line_rows.nim"
 WRAP = "src/frontend/viewmodel/editor/wrap.nim"
 GENERATOR = "src/frontend/viewmodel/tests/generators/decoration_generator.nim"
 LAWS = "src/frontend/viewmodel/tests/unit/test_editor_decoration_laws.nim"
@@ -85,8 +91,8 @@ EDSTATE = "src/frontend/viewmodel/editor/editor_state.nim"
 OPERATIONS = "src/frontend/viewmodel/editor/operations.nim"
 
 TOUCHED = [EDSTATE, OPERATIONS,
-           ANCHOR, RANGESET, DECORATION, INLAY, PROJECTION, WRAP, GENERATOR,
-           LAWS, EX]
+           ANCHOR, RANGESET, DECORATION, INLAY, LINE_ROWS, PROJECTION, WRAP,
+           GENERATOR, LAWS, EX]
 
 CONTROL_HASHES = HERE / "plat28-decoration-mutation-control.sha256"
 
@@ -557,7 +563,7 @@ ARMS = [
         "`O` and `u` a breakpoint sits one line below its code",
     ),
     Arm(
-        "W1", PROJECTION,
+        "W1", LINE_ROWS,
         "  let base = max(1, p.firstLine)\n",
         "  let base = 1\n",
         G_WINDOW,
@@ -567,7 +573,7 @@ ARMS = [
         "the file's line 3, and every breakpoint on the wrong row",
     ),
     Arm(
-        "W2", PROJECTION,
+        "W2", LINE_ROWS,
         "               line notin p.requested",
         "               true",
         G_WINDOW,

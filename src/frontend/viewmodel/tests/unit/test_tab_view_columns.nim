@@ -16,7 +16,8 @@
 import std/unittest
 
 import ../../editing_core
-import ../../editor/[row_projection, selection, wrap, decoration]
+import ../../editor/[selection, wrap, decoration]
+import ../../row_projection
 
 suite "tabs are drawn as wide as they are measured":
 

@@ -160,6 +160,65 @@ make_tree "${tree}"
 put "${tree}/ci/test/front-end-layering.allow" 'vm-imports-view src/frontend/viewmodel/viewmodels/word_wrap_setting.nim src/frontend/ui/flow.nim  # fixed since'
 run_case "a baseline line that matches no violation is red" 1
 
+# A CORE IMPORTS NO MODULE OF THIS REPOSITORY, NOT EVEN A BASELINED ONE.
+#
+# The baseline may still carry a core's import of an outside PACKAGE: moving a
+# module between repositories is a decision of its own, and the editor core's
+# `isonim_tui/text/width` lines wait on it. A module of THIS repository in a
+# core's imports is CodeTracer's code inside the core, and it is never waited
+# on: it moves to the ViewModel layer beside the core (the editor core's row
+# projection onto CodeTracer's `EditorRow` vocabulary was the last one). The
+# report ignores the baseline, so this reads the tree as it is, not as the
+# baseline excuses it. A resolved import is reported as a repository path
+# ending in `.nim`; an outside package is reported by its import spec.
+#
+# core_repository_imports DIR — prints DIR's core-imports-outside findings
+# whose imported side is a repository module. Returns 1, printing why, when
+# the report did not run over at least one module.
+core_repository_imports() {
+	local out rc summary
+	out="$(bash "${gate}" --report --root="$1" 2>"${scratch}/report.err")"
+	rc=$?
+	summary="$(awk '/^[0-9]+ violation\(s\) over [0-9]+ module\(s\)$/ && $4 > 0' "${scratch}/report.err")"
+	if [ "${rc}" -ne 0 ] || [ -z "${summary}" ]; then
+		echo "the report did not run (exit ${rc}): $(cat "${scratch}/report.err")"
+		return 1
+	fi
+	awk '$1 == "core-imports-outside" && $3 ~ /\.nim$/' <<<"${out}"
+}
+
+# check_core_repository_imports NAME DIR EXPECT(0|1) — EXPECT 0: DIR's cores
+# import no repository module; EXPECT 1: they import at least one.
+check_core_repository_imports() {
+	local name="$1" dir="$2" expect="$3" found rc
+	found="$(core_repository_imports "${dir}")"
+	rc=$?
+	if [ "${rc}" -eq 0 ] &&
+		{ { [ "${expect}" -eq 0 ] && [ -z "${found}" ]; } ||
+			{ [ "${expect}" -ne 0 ] && [ -n "${found}" ]; }; }; then
+		pass=$((pass + 1))
+		echo "ok    ${name}"
+	else
+		fail=$((fail + 1))
+		echo "FAIL  ${name} (expected $([ "${expect}" -eq 0 ] && echo none || echo a finding))"
+		awk '{ print "      | " $0 }' <<<"${found}"
+	fi
+}
+
+make_tree "${tree}"
+check_core_repository_imports "control: a clean tree's cores import no repository module" "${tree}" 0
+
+plant src/frontend/viewmodel/editor/text_store.nim 'import ../../../common/types'
+put "${tree}/ci/test/front-end-layering.allow" 'core-imports-outside src/frontend/viewmodel/editor/text_store.nim src/common/types.nim  # baselined'
+run_case "control: the gate itself is green on a baselined core import" 0
+check_core_repository_imports "a baselined core import of a repository module is still found" "${tree}" 1
+
+plant src/frontend/viewmodel/editor/text_store.nim 'import isonim_tui/text/width'
+put "${tree}/ci/test/front-end-layering.allow" 'core-imports-outside src/frontend/viewmodel/editor/text_store.nim isonim_tui/text/width  # baselined'
+check_core_repository_imports "a baselined core import of an outside package is not a repository module" "${tree}" 0
+
+check_core_repository_imports "the repository's cores import no repository module, baselined or not" "${root}" 0
+
 # And the real tree, against the committed baseline.
 out="$(bash "${gate}" 2>&1)"
 rc=$?

@@ -212,9 +212,9 @@ const ScannedModules = ["word_classifier.nim", "anchor.nim", "brackets.nim", "ch
                     "decoration.nim", "folding.nim",
                         "document_version.nim", "editor_state.nim",
                         "find_match.nim",
-                        "history.nim", "inlay.nim", "operations.nim",
-                        "range_set.nim", "reconcile.nim", "rope.nim",
-                        "row_projection.nim", "selection.nim",
+                        "history.nim", "inlay.nim", "line_rows.nim",
+                        "operations.nim", "range_set.nim", "reconcile.nim",
+                        "rope.nim", "selection.nim",
                         "selection_ops.nim", "seq_line_store.nim",
                         "text_store.nim", "transaction.nim", "wrap.nim"]
 

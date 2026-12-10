@@ -2,7 +2,8 @@
 ## population.
 ##
 ## Subjects: `viewmodel/editor/{anchor,range_set,decoration,inlay,
-## row_projection}.nim`, the seam `wrap.wrapCacheOfMetrics`, and
+## line_rows}.nim`, the ViewModel's `viewmodel/row_projection.nim`, the seam
+## `wrap.wrapCacheOfMetrics`, and
 ## `viewmodel/tests/generators/decoration_generator.nim` — the population,
 ## which is a subject like any other and is armed like one.
 ##
@@ -69,9 +70,9 @@ import ../../editor/change_set
 import ../../editor/decoration
 import ../../editor/inlay
 import ../../editor/range_set
-import ../../editor/row_projection
 import ../../editor/transaction
 import ../../editor/wrap
+import ../../row_projection
 import ../corpus/unicode_corpus
 import ../generators/change_generator
 import ../generators/decoration_generator
@@ -86,7 +87,15 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 1286
+const ExpectedAssertions = 1350
+  ## +64 on 2026-12-10: the projection onto `EditorRow` split into the core's
+  ## `line_rows.nim` and the ViewModel's `row_projection.nim`, so the scans
+  ## read six new modules where they read five: +5 in the clamp-and-raise
+  ## scan (one more module, the declared-total list's cardinality, and the
+  ## total module's no-`raise` half), +1 in the `wrapLine` scan, +3 for the
+  ## ViewModel half's own import allow-list, and +55 for the row-vocabulary
+  ## spelling scan (its list's cardinality, then six modules by nine
+  ## spellings).
   ## +2 on 2026-10-24: PLAT-70 Part C's `find_match.nim` joined the editor
   ## directory, so the §35 scan covers one more module.
   ## **AND AGAIN ON 2026-09-20: PLAT-33 ADDED `collab_text.nim`, THE SEVENTH
@@ -1065,7 +1074,13 @@ const
   RangeSetSource = staticRead("../../editor/range_set.nim")
   DecorationSource = staticRead("../../editor/decoration.nim")
   InlaySource = staticRead("../../editor/inlay.nim")
-  RowProjectionSource = staticRead("../../editor/row_projection.nim")
+  LineRowsSource = staticRead("../../editor/line_rows.nim")
+  RowProjectionSource = staticRead("../../row_projection.nim")
+    ## **THE PROJECTION ONTO `EditorRow` IS A VIEWMODEL MODULE**, beside
+    ## `editing_core.nim`, and the core keeps its generic half,
+    ## `line_rows.nim`: the rows, with their decorations as data. Both are
+    ## read — the core's half for what a core may import and spell, the
+    ## ViewModel's for the CodeTracer vocabulary that left the core with it.
   WrapSource = staticRead("../../editor/wrap.nim")
   GeneratorSource = staticRead("../generators/decoration_generator.nim")
 
@@ -1073,8 +1088,8 @@ const ScannedModules = ["brackets.nim", "folding.nim", "word_classifier.nim", "a
                     "decoration.nim",
                         "document_version.nim", "editor_state.nim",
                         "find_match.nim", "history.nim",
-                        "inlay.nim", "operations.nim", "range_set.nim",
-                        "reconcile.nim", "rope.nim", "row_projection.nim",
+                        "inlay.nim", "line_rows.nim", "operations.nim",
+                        "range_set.nim", "reconcile.nim", "rope.nim",
                         "selection.nim", "selection_ops.nim",
                         "seq_line_store.nim", "text_store.nim",
                         "transaction.nim", "wrap.nim"]
@@ -1105,8 +1120,16 @@ const NewModules = block:
   xs.add ("range_set.nim", RangeSetSource)
   xs.add ("decoration.nim", DecorationSource)
   xs.add ("inlay.nim", InlaySource)
+  xs.add ("line_rows.nim", LineRowsSource)
   xs.add ("row_projection.nim", RowProjectionSource)
   xs
+
+const TotalNewModules = ["line_rows.nim"]
+  ## The new modules that REFUSE NOTHING, so they hold no `raise` at all.
+  ## `line_rows.lineRowsOf` reads no class and parses no widget text — the
+  ## refusals of an unknown class or a malformed inline value are the
+  ## ViewModel's codec's, in `row_projection.nim` — and a total function with
+  ## a `raise` in it would be a refusal nobody declared.
 
 proc codeOnly(src: string): string =
   ## Comment lines dropped. Every header here DISCUSSES clamps, overlays and
@@ -1139,13 +1162,28 @@ proc oracleRegion(): string =
 
 const AllowedCoreImports = ["import std/options", "import std/strutils",
                             "import ./anchor", "import ./change_set",
-                            "import ./decoration", "import ./range_set",
-                            "import ../../../common/view_vocabulary/editor_rows"]
+                            "import ./decoration", "import ./range_set"]
   ## **THE WHOLE IMPORT SET THE FOUR STATE MODULES MAY HAVE.** Everything on it
-  ## is `std` or a sibling in this directory or the shared row vocabulary; none
-  ## of it reaches a renderer, a terminal text module, an event loop or a
-  ## filesystem. The list's cardinality is asserted, so an entry added to make a
-  ## scan pass is an edit somebody makes on purpose.
+  ## is `std` or a sibling in this directory; none of it reaches a renderer, a
+  ## terminal text module, an event loop or a filesystem — nor CodeTracer's
+  ## row vocabulary, which left the core with the projection onto `EditorRow`.
+  ## The list's cardinality is asserted, so an entry added to make a scan pass
+  ## is an edit somebody makes on purpose.
+
+const AllowedProjectionImports = ["import std/strutils",
+                                  "import ./editor/line_rows",
+                                  "import ../../common/view_vocabulary/editor_rows"]
+  ## The ViewModel's projection onto `EditorRow` imports the core's rows and
+  ## CodeTracer's row vocabulary — the import that makes it a ViewModel
+  ## module — and nothing else.
+
+const RowVocabularySpellings = ["editor_rows", "EditorRow", "EditorMark",
+                                "EditorPointer", "EditorFlowState",
+                                "EditorValue", "ct-mark-", "ct-pointer-",
+                                "ct-flow-"]
+  ## CodeTracer's row vocabulary as the projection spells it in code: the
+  ## module, its five types, and the prefixes of the classes the codec maps
+  ## them to.
 
 proc importLinesOf(src: string): seq[string] =
   ## Every `import` line of a module, comments stripped. `export` lines are not
@@ -1230,19 +1268,26 @@ suite "PLAT-28 — the suite's own non-vacuity":
     # nothing and a list that had been emptied would agree with each other
     # perfectly (§4). Forcing this edit is the whole job it does.
     counted ScannedModules.len == 23
-    counted NewModules.len == 5
+    # SIX SINCE THE PROJECTION ONTO `EditorRow` SPLIT: its generic half,
+    # `line_rows.nim`, stayed in the core and the vocabulary half moved to the
+    # ViewModel layer, and both are still read here.
+    counted NewModules.len == 6
 
   test "NO CLAMP REPAIRS AN ANCHOR — every unreachable path RAISES":
-    # §36a: *"an anchor clamped into range makes a fate look total"*. The five
-    # new modules contain no clamp at all, and the raises are EXECUTED rather
+    # §36a: *"an anchor clamped into range makes a fate look total"*. The new
+    # modules contain no clamp at all, and the raises are EXECUTED rather
     # than only scanned — a `raise` nobody has seen fire is a branch nobody has
-    # run.
+    # run. A module declared TOTAL holds no `raise`, and that half is asserted
+    # too, so the declaration cannot hide a refusal.
+    counted TotalNewModules.len == 1
     for (name, src) in NewModules:
       checkpoint(name)
       let code = codeOnly(src)
       counted code.len > 500
       counted not code.contains("clamp(")
-      counted code.contains("raise newException")
+      counted code.contains("raise newException") == (name notin TotalNewModules)
+      if name in TotalNewModules:
+        counted not code.contains("raise ")
     # THE ANCHOR'S OWN REFUSALS.
     counted raises(proc () = discard anchorAt(-1, sideBefore))
     # `position` REFUSES a non-survived fate rather than answering the landing:
@@ -1327,10 +1372,10 @@ suite "PLAT-28 — the suite's own non-vacuity":
       counted not codeOnly(src).contains("func wrapLine*(")
 
   test "`projectionLines` and `wrap.documentLines` agree over every corpus document":
-    # §30's remedy when a second copy genuinely cannot be avoided (see
-    # `row_projection.nim`'s header — importing `wrap` would put
-    # `isonim_tui/text/width` into the GPUI front-end's compile): grade the two
-    # copies against each other rather than trusting the comment.
+    # §30's remedy when a second copy exists (see `line_rows.projectionLines`,
+    # the copy the projection kept from when it imported nothing of `wrap`):
+    # grade the two copies against each other rather than trusting the
+    # comment.
     var linesCompared = 0
     for d in CorpusDocs:
       let a = wrap.documentLines(d.text)
@@ -1345,7 +1390,8 @@ suite "PLAT-28 — the suite's own non-vacuity":
 
   test "THE PROJECTION DOES NOT REACH A RENDERER OR THE TERMINAL'S TEXT MODULE":
     # PLAT-28's own version of PLAT-27's dependency-inversion scan, and it has
-    # a second job here: `row_projection.nim` is callable from
+    # a second job here: the projection (`line_rows.nim`, through the
+    # ViewModel's `row_projection.nim`) is callable from
     # `frontend/view_vocabulary/editor_surface.nim`, which the `gpui-shell`
     # lane compiles WITHOUT isonim_tui flags. An import added here would be a
     # terminal dependency in the GPUI front-end.
@@ -1359,10 +1405,10 @@ suite "PLAT-28 — the suite's own non-vacuity":
     # scan's answer). Extracting the imports and comparing them against an
     # ALLOW-LIST is also strictly stronger: it fails on a renderer import that
     # nobody thought to forbid.
-    counted AllowedCoreImports.len == 7
+    counted AllowedCoreImports.len == 6
     var importsChecked = 0
     for name in ["anchor.nim", "range_set.nim", "decoration.nim",
-                 "row_projection.nim"]:
+                 "line_rows.nim"]:
       var src = ""
       for (n, s) in NewModules:
         if n == name: src = s
@@ -1377,10 +1423,32 @@ suite "PLAT-28 — the suite's own non-vacuity":
         counted line in AllowedCoreImports
         inc importsChecked
     counted importsChecked >= 8
+    # AND THE PROJECTION'S VIEWMODEL HALF, AGAINST ITS OWN LIST: the core's
+    # rows and CodeTracer's row vocabulary, exactly.
+    counted AllowedProjectionImports.len == 3
+    let projectionImports = importLinesOf(RowProjectionSource)
+    counted projectionImports.len == AllowedProjectionImports.len
+    for line in projectionImports:
+      checkpoint("row_projection.nim: " & line)
+      counted line in AllowedProjectionImports
     # AND THE ASYMMETRY IS THE POINT: `inlay.nim` DOES reach the width module,
     # through `wrap`, because a cell is what it measures.
     counted codeOnly(InlaySource).contains("import ./wrap")
     counted codeOnly(WrapSource).contains("import isonim_tui/text/width")
+
+  test "CODETRACER'S ROW VOCABULARY IS SPELLED BY THE VIEWMODEL, NEVER BY THE CORE":
+    # The core keeps the rows with their decorations as data, and CodeTracer's
+    # marks, pointer and flow states enter it as decorations the ViewModel's
+    # `row_projection.nim` makes. An import scan cannot see a class NAME pasted
+    # back into a core module, so this reads the code, two-sidedly: the
+    # ViewModel's projection spells every entry — which is what keeps the list
+    # from going stale — and no core module spells any.
+    counted RowVocabularySpellings.len == 9
+    for (name, src) in NewModules:
+      let code = codeOnly(src)
+      for spelling in RowVocabularySpellings:
+        checkpoint(name & ": " & spelling)
+        counted code.contains(spelling) == (name == "row_projection.nim")
 
   test "THE SHRINKER EXISTS AND IS TESTED BY A PLANTED ALWAYS-FAILING PROPERTY":
     # §4.5: *"a failing property that reports a 400-transaction counterexample

@@ -2,8 +2,9 @@
 ## and `EditorRow` graded field by field against today's producer.
 ##
 ## Subjects: `viewmodel/editor/{anchor,range_set,decoration,inlay,
-## row_projection}.nim` and `frontend/view_vocabulary/editor_surface.nim` —
-## the LATTER as the CONTROL, driven rather than transcribed.
+## line_rows}.nim`, the ViewModel's `viewmodel/row_projection.nim`, and
+## `frontend/view_vocabulary/editor_surface.nim` — the LATTER as the CONTROL,
+## driven rather than transcribed.
 ##
 ## =========================================================================
 ## WHY THIS FILE CARRIES A `.nim.cfg`
@@ -66,8 +67,8 @@ import ../../editor/anchor
 import ../../editor/decoration
 import ../../editor/inlay
 import ../../editor/range_set
-import ../../editor/row_projection
 import ../../editor/wrap
+import ../../row_projection
 import ../../editor/editor_state
 import ../../editor/operations
 import ../../editor/collab_text
@@ -565,7 +566,7 @@ suite "PLAT-28 — where the projection and today's producer deliberately differ
     # decision and moved the SURFACE** — a lone CR is not a line terminator in
     # this editor, because the caret cannot be placed on a row the store does
     # not have — so `editorSurfaceForProject` now goes through
-    # `row_projection.projectionLinesFor` and both producers answer TWO. The
+    # `line_rows.projectionLinesFor` and both producers answer TWO. The
     # reason is in `editorSurfaceForProject`'s own header and in
     # `Architecture/Editor-ViewModel.md` §3.2.
     #
@@ -608,10 +609,8 @@ suite "PLAT-28 — where the projection and today's producer deliberately differ
     counted crDocs > 0
 
   test "PLAT28-DG4 — `valueWidth` IS A BYTE COUNT AND NOT A DISPLAY WIDTH, measured":
-    # `row_projection.nim` imports neither `wrap` nor `inlay` — that is what
-    # keeps it callable from `editor_surface.nim` without dragging
-    # `isonim_tui/text/width` into the `gpui-shell` lane — so it has no width
-    # function and `valueWidth` counts BYTES. On ASCII the two agree; on the
+    # `valueWidth` belongs to the inline-value codec (`row_projection.nim`),
+    # which measures nothing, so it counts BYTES. On ASCII the two agree; on the
     # corpus's CJK class they do not, and the difference is measured here
     # rather than left as a sentence in a header.
     let ascii = EditorValue(name: "n", value: "42")

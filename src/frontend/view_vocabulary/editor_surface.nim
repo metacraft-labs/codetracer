@@ -83,7 +83,7 @@ export product_mode
 # re-exported because it appears in this module's published signature: a caller
 # choosing `tlpKeep` over `tlpDropFinalEmpty` is making PLAT-28's decision, and
 # a decision a caller cannot spell is one it cannot make.
-import ../viewmodel/editor/row_projection
+import ../viewmodel/row_projection
 export row_projection.TrailingLinePolicy
 
 import ../../common/view_vocabulary
@@ -843,7 +843,7 @@ proc editorSurfaceForDocument*(d: EditingDocument; medium: string;
   result.rows = @[]
   # **THE TRAILING-LINE POLICY IS PLAT-28's, APPLIED BY PLAT-28's FUNCTION.**
   #
-  # `row_projection.projectionLinesFor` is the one place `TrailingLinePolicy`
+  # `line_rows.projectionLinesFor` is the one place `TrailingLinePolicy`
   # is applied; this function carried its own `splitLines`-and-drop until
   # PLAT-34, which was a third spelling of a decision that enum exists to make
   # once — and PLAT-28's case "THE TRAILING-LINE POLICY IS A NAMED DECISION

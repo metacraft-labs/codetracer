@@ -44,7 +44,8 @@ import ../app/source_binding
 import ../app/views/source_pane
 import ../host/tui_session
 import ./fixtures/fixture_provider
-import ../../viewmodel/editor/[inlay, row_projection, wrap]
+import ../../viewmodel/editor/[inlay, wrap]
+import ../../viewmodel/row_projection
 
 var CHECKS = 0
 template ck(cond: untyped) =
