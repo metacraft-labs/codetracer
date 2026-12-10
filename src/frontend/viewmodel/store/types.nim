@@ -1478,6 +1478,9 @@ type
   DeepReviewTraceContextEntry* = object
     id*: int
     label*: string
+    recordingId*: string
+      ## Mirrors ``DeepReviewTraceContext.recordingId``.  ``""`` when the
+      ## source did not carry an id (native exporter or synthesised fallback).
 
   DeepReviewFileEntry* = object
     path*: string
@@ -1640,7 +1643,7 @@ proc `==`*(a, b: AgentSessionsState): bool {.noSideEffect.} =
   true
 
 proc `==`*(a, b: DeepReviewTraceContextEntry): bool {.noSideEffect.} =
-  a.id == b.id and a.label == b.label
+  a.id == b.id and a.label == b.label and a.recordingId == b.recordingId
 
 proc `==`*(a, b: DeepReviewFileEntry): bool {.noSideEffect.} =
   a.path == b.path and
