@@ -214,6 +214,16 @@ pub struct CTFSTraceReader {
     /// a container whose events were loaded at open (a native event log)
     /// keeps its eagerly-built `db.events` and leaves this `None`.
     lazy_events_full: Option<std::sync::OnceLock<Vec<DbRecordEvent>>>,
+    /// Whether the eagerly-built `db.events` is in step order, checked once on
+    /// the first step-range lookup (`events_in_step_range`) that reads it.
+    ///
+    /// A writer appends events in step order, so it normally is, and a lookup
+    /// then binary-searches it. It is checked rather than assumed because the
+    /// native open path can append a second source's events after the first
+    /// (the terminal-event fallback), and a search over a list out of order
+    /// would skip events. `db.events` is never changed after construction, so
+    /// the answer stays true for the reader's life.
+    events_step_ordered: std::sync::OnceLock<bool>,
     /// M24c — the LAZY per-step value cache backing the borrowing
     /// `variables_at()` accessor on a PRODUCTION split bundle.
     ///
@@ -722,6 +732,14 @@ impl CTFSTraceReader {
         self.lazy_values.as_ref().map(|c| c.chunk_decompressions())
     }
 
+    /// Number of `events.dat` Zstd chunks the seekable I/O-event stream has
+    /// inflated so far, or `None` when no stream is attached. Counter-proof for
+    /// the bounded reads of a move's output events: a single-step move inflates
+    /// at most one chunk, where building the whole event list inflates all.
+    pub fn event_stream_chunk_decompressions(&self) -> Option<u64> {
+        self.event_stream.as_ref().map(|s| s.chunk_decompressions())
+    }
+
     /// Build a reader directly from a decoded `TraceLowLevelEvent` stream.
     ///
     /// CTFS is the canonical materialized-trace container, and the
@@ -754,6 +772,7 @@ impl CTFSTraceReader {
             value_stream: None,
             event_stream: None,
             lazy_events_full: None,
+            events_step_ordered: std::sync::OnceLock::new(),
             lazy_values: None,
             lazy_steps: None,
             lazy_steps_full: None,
@@ -1632,6 +1651,7 @@ impl CTFSTraceReader {
                 value_stream: None,
                 event_stream: None,
                 lazy_events_full: None,
+                events_step_ordered: std::sync::OnceLock::new(),
                 lazy_values,
                 lazy_steps_full: Some(std::sync::OnceLock::new()),
                 lazy_steps: Some(lazy_steps),
@@ -1976,6 +1996,7 @@ impl CTFSTraceReader {
             value_stream: None,
             event_stream: None,
             lazy_events_full: None,
+            events_step_ordered: std::sync::OnceLock::new(),
             lazy_values: None,
             lazy_steps: None,
             lazy_steps_full: None,
@@ -2937,6 +2958,7 @@ impl CTFSTraceReader {
             value_stream: None,
             event_stream: None,
             lazy_events_full: None,
+            events_step_ordered: std::sync::OnceLock::new(),
             // M24c — when set, `db.variables` is empty and step values are served
             // LAZILY from the seekable `values.dat` stream (built above). The
             // `value_stream` overlay itself is attached centrally by `open()`.
@@ -3041,6 +3063,7 @@ impl CTFSTraceReader {
             value_stream: None,
             event_stream: None,
             lazy_events_full: None,
+            events_step_ordered: std::sync::OnceLock::new(),
             lazy_values: None,
             lazy_steps: None,
             lazy_steps_full: None,
@@ -3427,6 +3450,33 @@ impl TraceReader for CTFSTraceReader {
 
     fn seekable_event_page(&self, start: usize, len: usize) -> Option<Vec<DbRecordEvent>> {
         self.event_stream.as_ref().map(|s| s.page(start, len))
+    }
+
+    fn events_in_step_range(&self, after: StepId, through: StepId) -> Vec<DbRecordEvent> {
+        if through.0 <= after.0 {
+            return Vec::new();
+        }
+        // Events that live only in `events.dat` (nothing materialized them at
+        // open) are read there: the stream scans just the chunks the range
+        // spans, from where its previous scan stopped, and never builds the
+        // whole list the borrowing `events()` would.
+        if self.lazy_events_full.is_some()
+            && let Some(stream) = self.event_stream.as_ref()
+        {
+            if let Some(events) = stream.events_in_step_range(after, through) {
+                return events;
+            }
+            // The stream read records out of step order, so a seek can miss a
+            // range's events: filter the whole list, which `events()` builds
+            // once and keeps.
+            return crate::trace_reader::events_in_step_range_of(self.events(), false, after, through);
+        }
+        // Events materialized at open are searched in place.
+        let events = &self.db.events;
+        let step_ordered = *self
+            .events_step_ordered
+            .get_or_init(|| crate::trace_reader::events_are_step_ordered(events));
+        crate::trace_reader::events_in_step_range_of(events, step_ordered, after, through)
     }
 
     // ── Secondary indices ───────────────────────────────────────────

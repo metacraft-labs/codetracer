@@ -897,41 +897,45 @@ impl Handler {
         Ok(raw_complete_move_event)
     }
 
+    /// The `output` events of the move that just ended: the terminal writes
+    /// recorded on the steps it passed over, `(previous_step_id, step_id]`.
+    ///
+    /// Only a forward move has any. The move's events come from
+    /// [`TraceReader::events_in_step_range`], which reads just the steps the
+    /// move covered rather than walking the trace's whole event list (on a
+    /// `.ct` whose events live in `events.dat`, that walk first decompressed
+    /// every chunk of the stream). Most single-step moves cover no event and
+    /// cost almost nothing here.
     fn prepare_output_events(&mut self) -> Result<Vec<DapMessage>, Box<dyn Error>> {
         if self.trace_kind == TraceKind::Recreator {
             warn!("prepare_output_events not implemented for rr");
             return Ok(vec![]); // TODO
         }
-
-        if self.step_id.0 > self.previous_step_id.0 {
-            let mut raw_output_events: Vec<dap::DapMessage> = vec![];
-            for event in self.reader.events().iter() {
-                if event.step_id.0 > self.previous_step_id.0 && event.step_id.0 <= self.step_id.0 {
-                    // different kind of if-s:
-                    //   upper if the event is in the range of the move
-                    //   this internal one: for which kinds do we produce dap events
-                    #[allow(clippy::collapsible_if)]
-                    if let Some(category) = terminal_output_category(event.kind) {
-                        let step = *self
-                            .reader
-                            .step(event.step_id)
-                            .expect("prepare_output_events: invalid step_id");
-                        info!("generate output event");
-                        let raw_output_event = self.dap_client.output_event(
-                            category,
-                            self.reader.path(step.path_id).unwrap_or(""),
-                            step.line.0 as usize,
-                            &event.content,
-                        )?;
-                        info!("raw output event: {:?}", raw_output_event);
-                        raw_output_events.push(raw_output_event);
-                    }
-                }
-            }
-            Ok(raw_output_events)
-        } else {
-            Ok(vec![])
+        if self.step_id.0 <= self.previous_step_id.0 {
+            return Ok(vec![]);
         }
+
+        let mut raw_output_events: Vec<dap::DapMessage> = vec![];
+        for event in self.reader.events_in_step_range(self.previous_step_id, self.step_id) {
+            // Of the move's events, only the terminal writes are output.
+            let Some(category) = terminal_output_category(event.kind) else {
+                continue;
+            };
+            let step = *self
+                .reader
+                .step(event.step_id)
+                .expect("prepare_output_events: invalid step_id");
+            info!("generate output event");
+            let raw_output_event = self.dap_client.output_event(
+                category,
+                self.reader.path(step.path_id).unwrap_or(""),
+                step.line.0 as usize,
+                &event.content,
+            )?;
+            info!("raw output event: {:?}", raw_output_event);
+            raw_output_events.push(raw_output_event);
+        }
+        Ok(raw_output_events)
     }
 
     fn prepare_eventual_error_event_message(&mut self) -> Option<String> {
