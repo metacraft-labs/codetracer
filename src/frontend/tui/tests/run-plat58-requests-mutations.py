@@ -275,7 +275,11 @@ ARMS = [
              "        handler: rowMenuHandler(vm, index, rmClearFilters))")],
      [(SPEC, None)],
      "N.5: every entry of the desktop's row menu runs Clear Filters"),
-    ("D2", [(DESKTOP_VIEW, "  if vm.pressRow(index, int64(epochTime() * 1000)) == rpActivate:",
+    # D2 RE-AIMED 2026-12-10: the desktop's counted press moved out of its view
+    # into the ViewModel (`RequestPanelVM.pressAndActivateRow`, the clock a
+    # parameter), so the pointer row's procedure (`input/pane_presses`) needs
+    # no view; same defect, and `VM` is compiled into the desktop's bundle.
+    ("D2", [(VM, "  if vm.pressRow(index, nowMs) == rpActivate:",
              "  if false:")],
      # The capture's double click is a real `dblclick`, which the row's own
      # handler also answers, so it no longer sees the press rule alone. The

@@ -30,7 +30,7 @@
 ## The bytes, from `hexdump -C` of the recorded transcript's line 2, are
 ## `20 20 e2 94 8c e2 94 80 20 73 72 63 2f …` — two spaces, `┌`, `─`, space,
 ## then the path. `parseRustLocation` requires `stripped.startsWith("-->")`
-## (`frontend/ui/build_location_parser.nim:116`) and therefore **never matches**.
+## (`frontend/viewmodel/viewmodels/build_location_parser.nim:116`) and therefore **never matches**.
 ##
 ## **And the failure is worse than a non-match**, which is why this suite exists
 ## rather than a one-line spec correction. The line falls through to
@@ -85,7 +85,7 @@
 import std/[strutils, unittest]
 
 import ../../store/types
-import ../../../ui/build_location_parser
+import ../../viewmodels/build_location_parser
 
 const RecordedNargoStderr =
   staticRead("../../../../../test-programs/noir_build_error/recorded-nargo-compile.stderr")
@@ -122,7 +122,7 @@ template startCount() =
 #
 # `parseNoirLocation` is the proc §11 needs and does not have. `declared` is
 # backend-portable and needs no import, because the matcher belongs in
-# `frontend/ui/build_location_parser.nim`, which this suite already imports —
+# `frontend/viewmodel/viewmodels/build_location_parser.nim`, which this suite already imports —
 # so this suite flips to green the moment that proc lands, with no edit here.
 # ---------------------------------------------------------------------------
 

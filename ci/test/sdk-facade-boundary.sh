@@ -316,24 +316,17 @@ UI_PATH_PATTERN="^src/frontend/ui/"
 # repo-relative path, each with the reason it is exempt.
 #
 # An allowlist rather than a softened rule, deliberately: see the NOTE below.
-UI_PATH_ALLOWLIST=(
-	# Zero imports, and nothing in it but integer arithmetic over
-	# `rrTicksForIterations` — which loop iteration a tick falls inside. No
-	# class name, no style string, no component, nothing a renderer would
-	# recognise. It lives under `ui/` only because it was factored out of
-	# `ui/flow.nim` to be testable on the C backend, which its own docstring
-	# says. `viewmodels/flow_vm.nim` imports it.
-	"src/frontend/ui/flow_loop_math.nim"
-	# One import (`std/strutils`), and nothing in it but text matching: the
-	# compiler-diagnostic location scanner (`parseBuildLocation`,
-	# `BuildLocationScanner`) — path, line, column, severity and sentence out
-	# of a line of build output. No class name, no style, no component. It is
-	# under `ui/` because the desktop's Build component was its first caller;
-	# since PLAT-56 the build ViewModel's reader (`viewmodels/
-	# build_output_model`, through `build_diagnostics`) reads every front-end's
-	# build with it, which is what puts it in the facade's graph.
-	"src/frontend/ui/build_location_parser.nim"
-)
+#
+# EMPTY. It named two modules, and both were pure: `flow_loop_math` (zero
+# imports; which loop iteration a tick falls inside, for `viewmodels/flow_vm`)
+# and `build_location_parser` (`std/strutils`; the compiler-diagnostic scanner
+# the build ViewModel's reader runs over every front-end's build). They were
+# under `ui/` only because the desktop called them first, and a ViewModel may
+# not import a view (`ci/test/front-end-layering.sh`, `vm-imports-view`), so
+# they moved to `src/frontend/viewmodel/viewmodels/` beside the ViewModels that
+# import them. That is the remedy for the next pure module found here too: move
+# it into the ViewModel layer rather than exempt it.
+UI_PATH_ALLOWLIST=()
 
 # Modules the SDK's graph must not contain, as POSIX ERE over the module spec
 # (for anything outside the repo) or the repo-relative path (for anything
@@ -386,8 +379,8 @@ FORBIDDEN_PATTERNS=(
 # into one inline CSS class per source line". §3.2's first row bans "any
 # rendering, ANY CSS, any component". An import-graph rule cannot see it,
 # precisely BECAUSE it has no imports: it presents to the graph exactly as
-# `flow_loop_math` does. And it is one `import` away from this graph, since
-# `viewmodels/flow_vm.nim` already imports its sibling from that directory.
+# `flow_loop_math` did. And it was one `import` away from this graph while
+# `viewmodels/flow_vm.nim` imported its sibling from that directory.
 # The same holds for `trace_redraw_policy` and `editor_decoration_layers`:
 # zero imports, and presentation policy rather than arithmetic.
 #
@@ -396,7 +389,9 @@ FORBIDDEN_PATTERNS=(
 # rule is that a SECOND exemption is a visible review event — someone has to
 # write down which `ui/` module they are pulling into an embeddable,
 # render-free package, and why. A correction one module wide gets a fix one
-# module wide.
+# module wide. (Both exemptions it ever held are gone: their modules moved to
+# the ViewModel layer, which is where a pure module that a ViewModel needs
+# belongs.)
 
 # Chain concepts. §3.2's last row bans "transaction, block, chain id,
 # generation" from this package outright.
@@ -544,7 +539,9 @@ nim_imports_open_unanalysable_log
 ui_path_exempt() {
 	local pattern="$1" item="$2" allowed
 	[ "${pattern}" = "${UI_PATH_PATTERN}" ] || return 1
-	for allowed in "${UI_PATH_ALLOWLIST[@]}"; do
+	# The `+` form, because the list is empty: under `set -u`, bash before 4.4
+	# calls an empty array's `[@]` unbound.
+	for allowed in ${UI_PATH_ALLOWLIST[@]+"${UI_PATH_ALLOWLIST[@]}"}; do
 		[ "${item}" = "${allowed}" ] && return 0
 	done
 	return 1
@@ -898,10 +895,12 @@ if [ "${facade_ok}" -eq 1 ]; then
 				violation_detail "${item} — ${reason}"
 				if [ "${pattern}" = "${UI_PATH_PATTERN}" ]; then
 					violation_detail "  If this module is genuinely free of rendering, CSS, components and"
-					violation_detail "  layout, the remedy is to add its exact path to UI_PATH_ALLOWLIST in"
-					violation_detail "  ci/test/sdk-facade-boundary.sh with the reason — NOT to widen or drop"
-					violation_detail "  the rule. Zero imports is not evidence: ui/flow_line_styles.nim has"
-					violation_detail "  zero imports and exports CSS class names."
+					violation_detail "  layout, the remedy is to move it into the ViewModel layer, as"
+					violation_detail "  flow_loop_math and build_location_parser were; failing that, add its"
+					violation_detail "  exact path to UI_PATH_ALLOWLIST in ci/test/sdk-facade-boundary.sh with"
+					violation_detail "  the reason — NOT to widen or drop the rule. Zero imports is not"
+					violation_detail "  evidence: ui/flow_line_styles.nim has zero imports and exports CSS"
+					violation_detail "  class names."
 				fi
 			fi
 		done

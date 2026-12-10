@@ -829,6 +829,17 @@ proc doubleClickRow*(vm: RequestPanelVM; index: int; nowMs: int64): bool =
   vm.jumpToHandler(index)
   true
 
+proc pressAndActivateRow*(vm: RequestPanelVM; index: int; nowMs: int64): bool =
+  ## A DOM front-end's press on held row `index` at `nowMs`, on the caller's
+  ## clock: counted by `pressRow`, so the second press on the same row in time
+  ## goes to its handler (`jumpToHandler`). Whether it did. The pointer row
+  ## `requests.select` (`input/pane_presses`) and the continuation of a click
+  ## the detail's resize displaced (`isonim_request_panel_view`) both run it,
+  ## so both count presses with one rule, on the clock their front-end reads.
+  if vm.pressRow(index, nowMs) == rpActivate:
+    vm.jumpToHandler(index)
+    return true
+
 proc moveSelection*(vm: RequestPanelVM; operation: string; page: int): int =
   ## The keyboard's `list.*` moves over the held rows: the new selected index
   ## (selected), or -1 when there is no row or `operation` is not a move.

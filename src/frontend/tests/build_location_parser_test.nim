@@ -4,7 +4,7 @@
 
 import
   std/[unittest, strutils],
-  ../ui/build_location_parser
+  ../viewmodel/viewmodels/build_location_parser
 
 suite "parseBuildLocation — Nim format":
   test "nim error with line and column":

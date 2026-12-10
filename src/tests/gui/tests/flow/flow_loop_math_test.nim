@@ -1,6 +1,6 @@
 ## flow_loop_math_test.nim
 ##
-## Headless tests for `frontend/ui/flow_loop_math` — the arithmetic behind the
+## Headless tests for `frontend/viewmodel/viewmodels/flow_loop_math` — the arithmetic behind the
 ## Omniscience loop controls (issues #593 "iteration counter stuck at 0" and
 ## #595 "arrow advances more than one iteration").
 ##
@@ -19,7 +19,7 @@
 
 import std/unittest
 
-import ../../../../frontend/ui/flow_loop_math
+import ../../../../frontend/viewmodel/viewmodels/flow_loop_math
 
 suite "activeIterationForTicks":
 

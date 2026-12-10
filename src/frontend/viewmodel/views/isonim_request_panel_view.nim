@@ -142,16 +142,9 @@ proc makeTabClickHandler*(vm: RequestPanelVM; tab: string): proc() =
   let captured = tab
   result = proc() = vm.setDetailTab(captured)
 
-proc pressAndActivateRow*(vm: RequestPanelVM; index: int): bool =
-  ## Both a row click and the continuation of a click displaced by the
-  ## detail resize use the ViewModel's one double-press rule.
-  if vm.pressRow(index, int64(epochTime() * 1000)) == rpActivate:
-    vm.jumpToHandler(index)
-    return true
-
 # A row's press is the pointer row `requests.select`, performed by the
 # front-end on the row's `data-request-index` (on a DOM front-end
-# `input/pane_presses`, by `pressAndActivateRow`). PLAT-58: a
+# `input/pane_presses`, by `RequestPanelVM.pressAndActivateRow`). PLAT-58: a
 # press is counted (`RequestPanelVM.pressRow`, the rule the terminal's and
 # GPUI's panes use): the second press on the same row in time goes to its
 # handler. The selection rebuilds the table body, so the browser's own
@@ -652,7 +645,7 @@ proc renderRequestPanel*[R, N](r: R; vm: RequestPanelVM): N =
         let idx = vm.selectedIndex.val
         let rows = vm.filteredRequests.val
         if idx >= 0 and idx < rows.len and rows[idx].id == id:
-          return pressAndActivateRow(vm, idx)
+          return vm.pressAndActivateRow(idx, int64(epochTime() * 1000))
       onCleanup(installRequestDetailGesture(panelRef, bodyContainer, detailContainer,
         activateDisplacedRow, RequestDoubleClickMs,
         proc() = keepSelectedRequestVisible(bodyContainer)))

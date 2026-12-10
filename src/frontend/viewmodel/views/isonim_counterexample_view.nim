@@ -23,7 +23,7 @@
 ##   against: a real file's line 1 exists and looks plausible.
 ##
 ## * **The loop control is the flow panel's control.** Same three affordances,
-##   same names, same arithmetic (`ui/flow_loop_math`) — see
+##   same names, same arithmetic (`viewmodels/flow_loop_math`) — see
 ##   `counterexample_session_vm`. There is no second slider.
 ##
 ## One generic tree for every renderer (Shared-DOM-Front-Ends D6), so the

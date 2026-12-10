@@ -41,6 +41,7 @@
 ## `main` ends in `emscripten_exit_with_live_runtime()`.
 
 import std/[json, options, strutils, tables]
+from std/times import epochTime
 
 import isonim/core/[signals, owner, computation, async_compat]
 import isonim/web/frame_renderer
@@ -457,7 +458,10 @@ proc ctwPress(operation, attrsJson: cstring): cint {.exportc.} =
   let attrs = try: parseJson($attrsJson) except CatchableError: newJObject()
   let reader: AttributeReader = proc(name: string): string =
     if attrs.kind == JObject: attrs{name}.getStr("") else: ""
-  result = cint(ord(performSessionPress(session.session, $operation, reader)))
+  # Pressed now, in wall-clock milliseconds, as the desktop's presses are
+  # (`input/dom_pane_presses`): a counted press compares it with the last one.
+  result = cint(ord(performSessionPress(session.session, $operation, reader,
+                                        int64(epochTime() * 1000))))
   ctwPump()
 
 # ---------------------------------------------------------------------------

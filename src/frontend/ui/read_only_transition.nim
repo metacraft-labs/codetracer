@@ -1,6 +1,6 @@
 ## What a read-only transition must DO, decided separately from doing it.
 ##
-## Like `ui/flow_line_styles.nim`, `ui/flow_loop_math.nim` and
+## Like `ui/flow_line_styles.nim`, `viewmodel/viewmodels/flow_loop_math.nim` and
 ## `ui/trace_redraw_policy.nim`, this module deliberately has **no imports**:
 ## `ui_js.nim` is JS-only and enormous, so the decision that the Debug → Edit
 ## transition turns on could not be exercised at all while it lived inline as

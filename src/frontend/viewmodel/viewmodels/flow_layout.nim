@@ -79,7 +79,7 @@
 
 import std/[algorithm, json, strutils, tables]
 
-import ../../ui/flow_loop_math
+import ./flow_loop_math
 import ../json_ints
 import ./flow_value_text
 export flow_loop_math

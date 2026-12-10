@@ -25,7 +25,7 @@ import
   origin_chain_runtime,
   # Pure loop-iteration arithmetic, factored out so it is testable on the C
   # backend — this module is JS-only. See flow_loop_math.nim.
-  flow_loop_math,
+  ../viewmodel/viewmodels/flow_loop_math,
   # How far the `.view-lines` watcher may re-render; testable on the C
   # backend. See flow_reload_gate.nim.
   flow_reload_gate,

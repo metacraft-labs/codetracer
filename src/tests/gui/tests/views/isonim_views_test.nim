@@ -8607,7 +8607,8 @@ suite "IsoNim Request Panel — selection":
 
       let body = findByClass(panel, "request-table-body")
       check body.children[1].press("requests", ekRow,
-        proc(op: string; attr: AttributeReader): bool = pressRequests(vm, op, attr))
+        proc(op: string; attr: AttributeReader): bool =
+          pressRequests(vm, op, attr, nowMs = 0))
 
       check vm.selectedIndex.val == 1
       check "selected" in body.children[1].attributes["class"]

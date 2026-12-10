@@ -33,7 +33,7 @@
 ##    program point, so Verno emits neither `StepKind::LoopIteration` nor
 ##    `iteration`, and deliverable 4's consumer half would otherwise be
 ##    untestable over an empty set. Its *arithmetic* is not trusted to it: the
-##    loop checks cross every answer against `ui/flow_loop_math`, which is the
+##    loop checks cross every answer against `viewmodels/flow_loop_math`, which is the
 ##    flow panel's own module and was written for a different panel years of
 ##    commits earlier.
 ##
@@ -61,7 +61,7 @@ import isonim/core/[signals, computation, owner]
 import isonim/testing/mock_dom
 
 import ../../../../ct_test/contracts
-import ../../../ui/flow_loop_math
+import ../../viewmodels/flow_loop_math
 import ../../viewmodels/project_actions
 import ../../viewmodels/verification_report
 import ../../viewmodels/verification_payload
@@ -529,7 +529,7 @@ suite "VN-M5 a bounded loop is driven by the flow panel's own loop control":
   test "the loop control moves the session, and its arithmetic is flow_loop_math's":
     # Deliverable 4's consumer half. "Not a parallel mechanism" is checked the
     # only way it can be: every answer this VM gives about iterations is
-    # cross-asserted against `ui/flow_loop_math`, the module `flow_vm` calls
+    # cross-asserted against `viewmodels/flow_loop_math`, the module `flow_vm` calls
     # for the Omniscience loop slider. Break that module and both panels move —
     # which the mutation harness demonstrates rather than assumes.
     startCount()

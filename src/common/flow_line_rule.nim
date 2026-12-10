@@ -14,7 +14,7 @@
 ## (Formerly the header of `ui/flow_line_styles.nim`.) Pure per-line rules for
 ## the Omniscience flow overlay.
 ##
-## Like `ui/flow_loop_math.nim`, `ui/trace_redraw_policy.nim` and
+## Like `viewmodel/viewmodels/flow_loop_math.nim`, `ui/trace_redraw_policy.nim` and
 ## `ui/editor_decoration_layers.nim`, this module deliberately has **no
 ## imports**: `ui/editor.nim` is JS-only (kdom plus the Monaco bindings), so
 ## the decision that turns a loaded flow window into one inline CSS class per

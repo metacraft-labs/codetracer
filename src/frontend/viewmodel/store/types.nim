@@ -579,9 +579,9 @@ type
 
   BuildLineSeverity* = enum
     ## Severity tag attached to a parsed build line. Matches the
-    ## ``BuildSeverity`` enum in ``frontend/ui/build_location_parser``;
-    ## kept independent so the ViewModel layer does not depend on the
-    ## legacy ui module.
+    ## ``BuildSeverity`` enum in ``viewmodels/build_location_parser``,
+    ## plus ``blsNone`` for a line with no diagnostic. (It was kept
+    ## independent while that scanner lived in the desktop's ``ui/``.)
     blsNone     ## No diagnostic — plain stdout / stderr line.
     blsError    ## Compiler error.
     blsWarning  ## Compiler warning.

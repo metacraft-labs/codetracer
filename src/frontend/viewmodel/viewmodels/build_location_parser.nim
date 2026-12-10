@@ -11,7 +11,12 @@
 ## - Go: `./main.go:42:5: undefined: fmt.Printlm`
 ##
 ## This module is intentionally free of UI / framework dependencies so that
-## it can be imported both by the build panel and by unit tests.
+## it can be imported both by the build panel and by unit tests. It lives in
+## the ViewModel layer because the build ViewModel's reader
+## (`build_output_model`, through `build_diagnostics`) reads every front-end's
+## build with it; the desktop's Build component (`ui/build.nim`), its first
+## caller, imports it from here, since a ViewModel may not import a view
+## (`ci/test/front-end-layering.sh`, rule `vm-imports-view`).
 ##
 ## ## Why the Noir matcher exists, and why severity needs a scanner
 ##

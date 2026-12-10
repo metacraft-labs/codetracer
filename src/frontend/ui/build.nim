@@ -1,4 +1,4 @@
-import ui_imports, ../[types, communication, event_helpers], build_location_parser, auto_hide, errors
+import ui_imports, ../[types, communication, event_helpers], ../viewmodel/viewmodels/build_location_parser, auto_hide, errors
 import session_viewmodels
 from ../platform_host import ctPlatform, ctAwaitSync
 from ../viewmodel/viewmodels/errors_vm import ErrorsVM

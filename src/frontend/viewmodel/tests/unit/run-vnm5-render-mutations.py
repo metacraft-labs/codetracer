@@ -58,7 +58,7 @@ VM = "src/frontend/viewmodel/viewmodels/counterexample_session_vm.nim"
 PANEL = "src/frontend/viewmodel/viewmodels/verification_vm.nim"
 PANEL_VIEW = "src/frontend/viewmodel/views/isonim_verification_view.nim"
 CX_VIEW = "src/frontend/viewmodel/views/isonim_counterexample_view.nim"
-LOOP_MATH = "src/frontend/ui/flow_loop_math.nim"
+LOOP_MATH = "src/frontend/viewmodel/viewmodels/flow_loop_math.nim"
 
 OPENS = "one action turns a failed obligation into a session on its first step"
 REFUSES = "nothing is offered where there is nothing to walk, and the refusal says so"

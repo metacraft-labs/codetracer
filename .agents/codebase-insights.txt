@@ -2733,15 +2733,19 @@ Two things about it that will otherwise surprise you:
 Two limits of that guard, both deliberate and both worth knowing before you
 trust it further than it goes:
 
-* **`src/frontend/ui/` is banned by PATH, with a one-entry allowlist**
-  (`UI_PATH_ALLOWLIST`), and the reason is written up at length in the script.
-  The short version: the rule was briefly deleted on the argument that the
-  import graph subsumes it, and that argument is false. `ui/flow_line_styles`,
+* **`src/frontend/ui/` is banned by PATH, with an allowlist that is now
+  empty** (`UI_PATH_ALLOWLIST`), and the reason is written up at length in the
+  script. The short version: the rule was briefly deleted on the argument that
+  the import graph subsumes it, and that argument is false. `ui/flow_line_styles`,
   `ui/editor_decoration_layers` and `ui/trace_redraw_policy` have **zero
   imports** and are presentation policy — the first exports `"line-flow-hit"`
   and friends — so they present to an import-graph rule exactly as the
-  genuinely-pure `ui/flow_loop_math` does. If the ban fires on you, add your
-  module's exact path to the allowlist with a reason; do not widen the rule.
+  genuinely-pure `flow_loop_math` does. The two modules the allowlist named
+  (`flow_loop_math`, `build_location_parser`) moved to
+  `src/frontend/viewmodel/viewmodels/` (2026-12-10), because a ViewModel may not
+  import a view either (`ci/test/front-end-layering.sh`). If the ban fires on a
+  genuinely pure module of yours, move it into the ViewModel layer; do not widen
+  the rule.
 * **The graph walk does not enter IsoNim.** It checks this repo's modules plus
   the *first-level* external specs they name, so "no rendering in the SDK
   graph" means "none in this repo, and none at IsoNim's entry points". A

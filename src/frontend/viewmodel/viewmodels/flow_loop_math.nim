@@ -21,6 +21,14 @@
 ##
 ## The second point is the whole reason this module exists — see
 ## `activeIterationForTicks`.
+##
+## Where it lives
+## --------------
+## In the ViewModel layer, beside its callers: `flow_vm`, `flow_layout` and
+## `counterexample_session_vm` decide with it, and the desktop's `ui/flow.nim`
+## imports it from here. It started under `ui/` because the desktop called it
+## first, and a ViewModel may not import a view (`ci/test/front-end-layering.sh`,
+## rule `vm-imports-view`).
 
 ## No import of `common_types/utils/constants` (where `FLOW_ITERATION_START`
 ## lives) is possible here: that file is `include`d into `common/common_types`

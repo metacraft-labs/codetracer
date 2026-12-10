@@ -328,7 +328,7 @@ export low_level_code_vm
 # counterexample a failed obligation opens, the pane's cursor, a press and
 # its row menu, which the terminal's and GPUI's panes draw as the desktop's
 # view does. Pure: `std/*`, `isonim/*`, `ct_test/contracts`,
-# `ui/flow_loop_math` and the verification modules; no process, no file.
+# `viewmodels/flow_loop_math` and the verification modules; no process, no file.
 import viewmodels/verification_vm
 export verification_vm
 import viewmodels/verification_report

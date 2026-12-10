@@ -1166,3 +1166,68 @@ proc changedFilesHeaderText*(vm: VCSVM): string =
     else: ""
   else:
     ""
+
+# ---------------------------------------------------------------------------
+# The host's callbacks, and the operations a press performs through them
+# ---------------------------------------------------------------------------
+
+type
+  VCSCallbacks* = object
+    ## What a host does for the VCS pane's controls (the desktop's `ui/vcs`,
+    ## Agent Harbor's changes pane). A nil field means no host: the control
+    ## does only its ViewModel half, if it has one, which is what the headless
+    ## renderers run. The view's own controls call through these, and so do a
+    ## DOM front-end's press procedures (`input/pane_presses.pressVcs`), which
+    ## is why they are here and not in the view: a ViewModel may not import a
+    ## view.
+    onToggleBranchDropdown*: proc()
+    onCheckoutBranch*: proc(branch: string)
+    onSelectCommit*: proc(index: int)
+    ## Toggle the accordion for commit at ``index``.
+    ## Collapses if already selected; selects + loads files otherwise.
+    ## Toggle accordion for commit at ``index``.
+    ## ``ctrl`` = Ctrl/Meta held → toggle individual without clearing others.
+    ## ``shift`` = Shift held → select range from last-clicked to ``index``.
+    ## Neither → exclusive select (clears others) or collapse if already sole.
+    onToggleCommitExpand*: proc(index: int; ctrl: bool; shift: bool)
+    ## A plain click on commit ``index``: open its whole-commit unified diff
+    ## (``target`` is ``commit:<hash>``) and expand it in the tree
+    ## (VCS-Panel.md, "Commit History", the owner's 2026-10-23 decision).
+    onOpenCommit*: proc(index: int; target: string)
+    ## Called when the scroll sentinel becomes visible so the next page of
+    ## commits can be appended.
+    onLoadMoreCommits*: proc()
+    ## Row click.  ``path`` is the repository-relative file path; ``target``
+    ## is what the click opens in unified-diff mode: ``file:<path>`` for a
+    ## working-tree or review row, and the commit's whole-commit document,
+    ## ``commit:<hash>``, for a row under an expanded commit — the host
+    ## scrolls that document to ``path`` (VCS-Panel.md, "Changed Files").  ``status`` is the row's diff status letter: the open
+    ## decision needs it (a deleted file has no source to open — see
+    ## ``VCSVM.openActionFor``), and only the row knows it, since row indices
+    ## mean different things in the changed-files list and in an expanded
+    ## commit's accordion.
+    onSelectFile*: proc(index: int; path, target, status: string)
+    onToggleUnifiedDiff*: proc()
+    ## The review's trace-context selector changed (DeepReview mode only).
+    ## ``id`` is the ``VCSTraceContextRow.id`` of the chosen context.
+    onSetTraceContext*: proc(id: int)
+    onRefresh*: proc()
+    onOpenFileDiff*: proc(target: string)
+
+proc invokeToggleCommitExpand*(vm: VCSVM; callbacks: VCSCallbacks;
+                               index: int; ctrl: bool; shift: bool) =
+  ## Toggle accordion for the given commit index.
+  ## Falls back to simple exclusive-select logic when no callback is registered
+  ## (unit tests / mock renderer), ignoring modifier keys in that case.
+  if callbacks.onToggleCommitExpand != nil:
+    callbacks.onToggleCommitExpand(index, ctrl, shift)
+  else:
+    let cur = vm.selectedCommitIndices.val
+    if cur == @[index]:
+      vm.selectedCommitIndices.val = @[]
+    else:
+      vm.selectedCommitIndices.val = @[index]
+
+proc invokeOpenFileDiff*(callbacks: VCSCallbacks; target: string) =
+  if callbacks.onOpenFileDiff != nil:
+    callbacks.onOpenFileDiff(target)

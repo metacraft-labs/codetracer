@@ -13,7 +13,7 @@
 ## 1. EVERY line goes through the caller's `BuildLocationScanner`, in order and
 ##    once — including the lines with no location, because `nargo` puts the
 ##    severity keyword on the line above the location (Edit-Mode-Toolbar.md
-##    EMT-A35b; `ui/build_location_parser`'s header).
+##    EMT-A35b; `build_location_parser`'s header).
 ## 2. A line is a row only where the stateless matcher places a location too
 ##    and the line does not mention `Hint` — the desktop's `matchLocation`
 ##    guard, kept as it is: a Nim `Hint:` line is chatter, not a problem.
@@ -33,7 +33,7 @@
 
 import std/strutils
 
-import ../../ui/build_location_parser
+import ./build_location_parser
 import ../store/types
 import ./errors_vm
 

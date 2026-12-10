@@ -93,7 +93,8 @@ document either side is asked to agree about.
 
 The loop checks in `../../unit/test_counterexample_session.nim` do not take this
 file's word for what an iteration is. Every answer the session gives about
-iterations is cross-asserted against **`src/frontend/ui/flow_loop_math.nim`** —
+iterations is cross-asserted against
+**`src/frontend/viewmodel/viewmodels/flow_loop_math.nim`** —
 `activeIterationForTicks`, `nextIteration`, `previousIteration` — which is the
 Omniscience flow panel's own loop arithmetic, written for a different panel and
 a different coordinate long before this milestone. `run-vnm5-render-mutations.py`

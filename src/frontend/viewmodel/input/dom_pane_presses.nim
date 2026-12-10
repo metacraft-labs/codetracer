@@ -16,6 +16,7 @@ when not defined(js):
   {.error: "viewmodel/input/dom_pane_presses is a DOM front-end's (JS).".}
 
 import std/[jsffi, json, strutils]
+from std/times import epochTime
 from kdom import nil
 
 import ./dom_pointer
@@ -77,6 +78,12 @@ when defined(ctWasmPanes):
       let entry = entries[i]
       if entry["enabled"].to(bool):
         result.add wasmMenuItem(entry)
+
+proc pressMs(): int64 =
+  ## When a press happens, in wall-clock milliseconds: the clock the Requests
+  ## panel's own row click counts presses on (`isonim_request_panel_view`), so
+  ## a press through the pointer keymap and one through the row agree.
+  int64(epochTime() * 1000)
 
 proc readerOf*(element: JsObject): AttributeReader =
   ## `name` on `element`, or on its nearest ancestor that carries it (a call's
@@ -155,7 +162,7 @@ proc installPanePresses*(vms: proc(): PaneVMs) =
           # (`web_core/web_core_host.js`'s `press`), on its ViewModels.
           if wasmPaneHosts(p.element):
             return wasmPanePress(cstring(op), p.element)
-        performPanePress(vms(), op, readerOf(p.element)))
+        performPanePress(vms(), op, readerOf(p.element), pressMs()))
   for pane in MenuPanes:
     closureScope:
       let paneKind = pane

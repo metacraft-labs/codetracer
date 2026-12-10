@@ -55,7 +55,7 @@ import ../store/[replay_data_store, types]
 # control in `ui/flow.nim`, so that both surfaces can never disagree about
 # which iteration a tick belongs to. `flow_loop_math` imports nothing and
 # compiles on both backends; see its header.
-import ../../ui/flow_loop_math
+import ./flow_loop_math
 import ./flow_layout
 import ./flow_value_text
 export flow_value_text

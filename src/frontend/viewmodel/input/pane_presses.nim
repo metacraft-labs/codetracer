@@ -15,6 +15,10 @@
 ## No DOM here: `dom_pane_presses` reads the attributes off the element the
 ## DOM's hit test found (`dom_pointer`), and a suite rendering a view under
 ## `MockRenderer` reads them off its mock node, so both run the same procedure.
+##
+## No view and no clock either: every operation is a ViewModel's, and a press
+## that is counted (`requests.select`) takes its time from the caller, as the
+## terminal's and GPUI's do (`nowMs`, on the front-end's clock).
 
 import std/[options, strutils]
 
@@ -23,10 +27,8 @@ import ../viewmodels/[calltrace_vm, event_log_vm, state_vm, filesystem_vm,
                       point_list_vm, terminal_output_vm, search_results_vm,
                       low_level_code_vm, request_panel_vm, constraints_vm,
                       pixel_history_vm]
-from ../views/isonim_request_panel_view import pressAndActivateRow
-from ../views/isonim_vcs_view import VCSCallbacks, invokeOpenFileDiff,
+from ../viewmodels/vcs_vm import VCSVM, VCSCallbacks, invokeOpenFileDiff,
   invokeToggleCommitExpand
-from ../viewmodels/vcs_vm import VCSVM
 import isonim/core/signals
 
 const
@@ -167,13 +169,13 @@ proc pressSearchResults*(vm: SearchResultsVM; operation: string;
   true
 
 proc pressRequests*(vm: RequestPanelVM; operation: string;
-                    attr: AttributeReader): bool =
-  ## K58: a press is counted (`RequestPanelVM.pressRow`): the second press on
-  ## the same row in time goes to its handler.
+                    attr: AttributeReader; nowMs: int64): bool =
+  ## K58: a press at `nowMs` is counted (`RequestPanelVM.pressRow`): the
+  ## second press on the same row in time goes to its handler.
   let index = intOf(attr, "data-request-index")
   if vm.isNil or index < 0 or operation != "requests.select":
     return false
-  discard pressAndActivateRow(vm, index)
+  discard vm.pressAndActivateRow(index, nowMs)
   true
 
 proc pressLowLevel*(vm: LowLevelCodeVM; operation: string;
@@ -242,10 +244,12 @@ proc paneVMsOf*(session: SessionViewModel): PaneVMs =
           requests: session.requestPanelVM)
 
 proc performPanePress*(vms: PaneVMs; operation: string;
-                       attr: AttributeReader): bool =
-  ## Performs `operation` on the element `attr` describes, over `vms`; false
-  ## when it is not one of `SessionPressOperations`, its pane is not mounted,
-  ## or the element is not one it acts on.
+                       attr: AttributeReader; nowMs: int64): bool =
+  ## Performs `operation` on the element `attr` describes, pressed at `nowMs`
+  ## (the front-end's clock, in milliseconds; a counted press compares it with
+  ## the last one), over `vms`; false when it is not one of
+  ## `SessionPressOperations`, its pane is not mounted, or the element is not
+  ## one it acts on.
   case operation.split('.')[0]
   of "calltrace": pressCalltrace(vms.calltrace, operation, attr)
   of "event-log": pressEventLog(vms.eventLog, operation, attr)
@@ -255,16 +259,16 @@ proc performPanePress*(vms: PaneVMs; operation: string;
   of "terminal-output":
     pressTerminalOutput(vms.terminalOutput, operation, attr)
   of "search": pressSearchResults(vms.searchResults, operation, attr)
-  of "requests": pressRequests(vms.requests, operation, attr)
+  of "requests": pressRequests(vms.requests, operation, attr, nowMs)
   of "low-level": pressLowLevel(vms.lowLevelCode, operation, attr)
   else: false
 
 proc performSessionPress*(session: SessionViewModel; operation: string;
-                          attr: AttributeReader): bool =
+                          attr: AttributeReader; nowMs: int64): bool =
   ## `performPanePress` over `session`'s ViewModels.
   if session.isNil:
     return false
-  performPanePress(paneVMsOf(session), operation, attr)
+  performPanePress(paneVMsOf(session), operation, attr, nowMs)
 
 proc pressVcs*(vm: VCSVM; callbacks: VCSCallbacks; operation: string;
                attr: AttributeReader): bool =

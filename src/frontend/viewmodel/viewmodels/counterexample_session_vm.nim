@@ -50,7 +50,7 @@
 ## Deliverable 4 says a bounded model's loop iterations are driven "through the
 ## **existing** loop controls, not a parallel mechanism". So the arithmetic
 ## here is not written here: `activeIterationForTicks`, `nextIteration` and
-## `previousIteration` are imported from `ui/flow_loop_math`, which is the
+## `previousIteration` are imported from `flow_loop_math`, which is the
 ## module the Omniscience flow panel's loop slider uses, and `flow_vm` calls
 ## the same three procs for the same three jobs. There is one implementation of
 ## "which iteration am I in" and of "what does the next-iteration arrow do" in
@@ -75,7 +75,7 @@ import std/options
 import isonim/core/[signals, computation, owner]
 import isonim/viewmodel
 
-import ../../ui/flow_loop_math
+import ./flow_loop_math
 import ../../../ct_test/contracts
 import ./verification_report
 import ./verification_payload
@@ -583,7 +583,7 @@ proc selectIteration*(vm: CounterexampleSessionVM; iteration: int) =
   vm.goToStep(info.stepForIterations[clamped])
 
 proc stepIterationForward*(vm: CounterexampleSessionVM) =
-  ## The "next iteration" arrow. `nextIteration` is `ui/flow_loop_math`'s, the
+  ## The "next iteration" arrow. `nextIteration` is `flow_loop_math`'s, the
   ## same proc `flow_vm.stepIterationForward` calls: one click is one
   ## iteration, never two (#595), and it end-stops rather than wrapping.
   let loop = vm.currentLoopInfo()

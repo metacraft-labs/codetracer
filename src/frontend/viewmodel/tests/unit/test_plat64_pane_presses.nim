@@ -171,6 +171,7 @@ suite "a press on a session pane's element runs its pointer row":
 
   test "every procedure answers only its own operation":
     for op in SessionPressOperations:
-      check not performSessionPress(nil, op, proc(name: string): string = "")
+      check not performSessionPress(nil, op, proc(name: string): string = "",
+                                    nowMs = 0)
     check "calltrace.go-to-call" in SessionPressOperations
     check "low-level.toggle-sync" in SessionPressOperations

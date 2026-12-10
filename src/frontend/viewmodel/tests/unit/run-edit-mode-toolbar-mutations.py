@@ -324,7 +324,7 @@ MUTATIONS: list[Mutation] = [
     # --- the four location parsers -----------------------------------------
     Mutation(
         "M17",
-        "src/frontend/ui/build_location_parser.nim",
+        "src/frontend/viewmodel/viewmodels/build_location_parser.nim",
         'if not stripped.startsWith("-->"):',
         'if not stripped.startsWith("==>"):',
         PARSERS,
@@ -333,7 +333,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "M18",
-        "src/frontend/ui/build_location_parser.nim",
+        "src/frontend/viewmodel/viewmodels/build_location_parser.nim",
         '  if "warning" in lower:',
         '  if "wrning" in lower:',
         PARSERS,

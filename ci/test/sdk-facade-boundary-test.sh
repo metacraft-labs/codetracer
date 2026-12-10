@@ -858,9 +858,9 @@ assert_fires "${t}" "facade-graph-no-rendering" \
 # invisible to every other rule here — they all match a module spec someone
 # imported — so if the path rule does not catch it, nothing does. This is the
 # real shape: `ui/flow_line_styles.nim` exports `FlowLineHitClass` and
-# `flowLineStyleClass()`, has zero imports, and sits in the same directory as
-# `ui/flow_loop_math.nim`, which `viewmodels/flow_vm.nim` already imports — so
-# in the real tree it is one `import` line away from the SDK graph. The
+# `flowLineStyleClass()`, has zero imports, and sat in the same directory as
+# `flow_loop_math.nim` while `viewmodels/flow_vm.nim` imported that from `ui/`
+# — so in the real tree it was one `import` line away from the SDK graph. The
 # synthetic trees below hang it off the store module instead, for the same
 # reason every other transitive case here does: it is the one internal the
 # baseline tree has.
@@ -889,7 +889,11 @@ assert_fires "${t}" "facade-graph-no-rendering" \
 	"src/frontend/ui/flow_line_styles.nim" \
 	"UI_PATH_ALLOWLIST"
 
-t="$(make_tree ui-allowlisted-arithmetic)"
+# The allowlist is empty: the two pure modules it exempted by exact name
+# (`flow_loop_math`, `build_location_parser`) moved out of `ui/` into the
+# ViewModel layer. So the same arithmetic is refused under `ui/` and admitted
+# where it lives now, with no exemption at all.
+t="$(make_tree ui-pure-arithmetic-is-not-exempt)"
 mkdir -p "${t}/consumer" "${t}/src/frontend/ui"
 cat >"${t}/consumer/pane.nim" <<'EOF'
 ## SDK-CONSUMER: fine.
@@ -906,8 +910,29 @@ EOF
 cat >>"${t}/src/frontend/viewmodel/store/replay_data_store.nim" <<'EOF'
 import ../../ui/flow_loop_math
 EOF
+assert_fires "${t}" "facade-graph-no-rendering" \
+	"a pure module under ui/ is not exempt: the old ui/flow_loop_math.nim path is refused" \
+	"src/frontend/ui/flow_loop_math.nim"
+
+t="$(make_tree viewmodel-pure-arithmetic)"
+mkdir -p "${t}/consumer" "${t}/src/frontend/viewmodel/viewmodels"
+cat >"${t}/consumer/pane.nim" <<'EOF'
+## SDK-CONSUMER: fine.
+import ../src/frontend/viewmodel/codetracer_embed
+EOF
+cat >"${t}/src/frontend/viewmodel/viewmodels/flow_loop_math.nim" <<'EOF'
+## Pure loop-iteration arithmetic. No imports at all.
+proc activeIterationForTicks*(rrTicksForIterations: openArray[int];
+                              locationTicks: int): int =
+  result = 0
+  for i, tick in rrTicksForIterations:
+    if tick <= locationTicks: result = i
+EOF
+cat >>"${t}/src/frontend/viewmodel/store/replay_data_store.nim" <<'EOF'
+import ../viewmodels/flow_loop_math
+EOF
 assert_clean "${t}" \
-	"the allowlisted ui/flow_loop_math.nim is exempt by exact name, not by softening the rule"
+	"the same arithmetic in the ViewModel layer, where flow_loop_math lives, needs no exemption"
 
 t="$(make_tree ui-allowlist-is-exact)"
 mkdir -p "${t}/consumer" "${t}/src/frontend/ui"
@@ -916,14 +941,14 @@ cat >"${t}/consumer/pane.nim" <<'EOF'
 import ../src/frontend/viewmodel/codetracer_embed
 EOF
 cat >"${t}/src/frontend/ui/flow_loop_math_helpers.nim" <<'EOF'
-## Named to look like the allowlisted module. It is not it.
+## Named to look like the module the allowlist once named. It is not it.
 const FlowLoopMarkerClass* = "loop-marker"
 EOF
 cat >>"${t}/src/frontend/viewmodel/store/replay_data_store.nim" <<'EOF'
 import ../../ui/flow_loop_math_helpers
 EOF
 assert_fires "${t}" "facade-graph-no-rendering" \
-	"the allowlist matches exact paths, so a neighbouring ui/ module does not inherit the exemption" \
+	"the allowlist matches exact paths, so a ui/ module named like an exempt one inherits nothing" \
 	"flow_loop_math_helpers"
 
 # ---------------------------------------------------------------------------
