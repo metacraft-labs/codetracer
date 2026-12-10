@@ -416,13 +416,18 @@ when defined(js):
       return
     sessionTabPressesInstalled = true
     for operation in SessionTabBarOperations:
-      let op = operation
-      registerElementOperation(op, proc(press: ElementPress): bool =
-        # The operation the router resolved is `op`; the element names it
-        # too, unless the press was a row's (a tab's `Click`).
-        runCarriedOperation(shownCallbacks, shownRecords, proc(name: string): string =
-          if name == OperationAttribute: op
-          else: attributeOf(press.element, name)))
+      # Each procedure keeps its own `op`: a closure made in a loop body
+      # shares that body's variables, so without `closureScope` every
+      # procedure ran the last operation listed (Next on the inbox), and no
+      # press on the bar did what it named.
+      closureScope:
+        let op = operation
+        registerElementOperation(op, proc(press: ElementPress): bool =
+          # The operation the router resolved is `op`; the element names it
+          # too, unless the press was a row's (a tab's `Click`).
+          runCarriedOperation(shownCallbacks, shownRecords, proc(name: string): string =
+            if name == OperationAttribute: op
+            else: attributeOf(press.element, name)))
 
   var openInNewWindowInstalled = false
 
