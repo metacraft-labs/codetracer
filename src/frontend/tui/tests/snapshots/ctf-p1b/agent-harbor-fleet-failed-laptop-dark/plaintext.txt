@@ -18,8 +18,8 @@
    failed orbit-labs/telemetry-ui · docs/config-3-migration…
    [exit] status=1
    Resumed by human
- ◌ feat/telemetry-retry-budget                                  Opencode 0.12.7                build-02                       —                                     47m         11h
-   failed meadow/paperboat · 6bba8783
+ ◌ paperboat · feat/telemetry-retry-budget                      Opencode 0.12.7                build-02                       —                                     47m         11h
+   failed meadow/paperboat · feat/telemetry-retry-budget · 6bb…
    workspace provisioning failed: disk quota exceeded
    Anti-halting resumed a stalled turn (idle turn)
  ◌ Shrink the parser's fuzz corpus without losing coverage      Gemini 1.8.2 ×2                mac-01                         Route cache on the new storag…     1h 46m         12h
