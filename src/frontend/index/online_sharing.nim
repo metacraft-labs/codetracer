@@ -12,7 +12,10 @@ import
   # `getStr("recording")` default here would be the same fallback-not-validator
   # mistake `Artifact-Store.md` §8 defect 10 records. The module is pure and
   # compiles on the JavaScript backend, which is why it can be imported here.
-  ../../ct/online_sharing/[ artifact ]
+  ../../ct/online_sharing/[ artifact ],
+  # The download box's text, read as ONE link or key and turned into the
+  # `ct download` argument vector. Pure; compiles on the JavaScript backend.
+  ../../ct/online_sharing/[ download_input ]
 
 when defined(ctIndex) or defined(ctTest) or defined(ctInCentralExtensionContext):
 
@@ -111,18 +114,52 @@ proc onUploadTraceFile*(sender: JsObject, response: UploadTraceArg) =
         }))
   )
 
-proc onDownloadTraceFile*(sender: js, response: jsobject(downloadKey = seq[cstring])) {.async.} =
-  # The download, and the recording it loads, answer the tab that asked.
-  startLoadFor(response.toJs)
-  let res = await readProcessOutput(
-    codetracerExe.cstring,
-    @[cstring"download"].concat(response.downloadKey)
-  )
+proc isJsString(value: JsObject): bool {.importjs: "(typeof # === 'string')".}
 
-  if res.isOk:
+proc downloadFailureMessage*(outcome: ProcessOutcome): string =
+  ## What the download box shows when `ct download` did not succeed: the
+  ## reason `ct download` gave on its `error:` line (it writes its refusals
+  ## there), else a general one. Exported for the main-process suites.
+  for stream in [$outcome.stdout, $outcome.stderr]:
+    for line in stream.splitLines():
+      let trimmed = line.strip()
+      if trimmed.startsWith("error:"):
+        let reason = trimmed["error:".len .. ^1].strip()
+        if reason.len > 0:
+          return reason
+  if outcome.spawnError.len > 0:
+    return "CodeTracer could not start the download: " & $outcome.spawnError
+  "The download did not succeed: the service could not be reached, or " &
+    "the link or key is not valid."
+
+proc onDownloadTraceFile*(sender: js, response: JsObject) {.async.} =
+  ## The welcome screen's "Download URL or key" box.
+  ##
+  ## The request carries the box's text as ONE value, `downloadUrl`. It is
+  ## checked again here (`download_input.downloadBoxSubmission`), because
+  ## this handler also answers the socket clients of `ct host`, and it
+  ## reaches `ct download` as the single argument `--url=<text>`
+  ## (`download_input.downloadCommandArgs`): never split into several
+  ## arguments, so nothing in it is read as an option. Which service the
+  ## link belongs to is checked by `ct download`, against the configured one.
+  # The download, and the recording it loads, answer the tab that asked.
+  startLoadFor(response)
+  let value = if response.isNil or response.isUndefined: jsUndefined
+              else: response[cstring"downloadUrl"]
+  let text = if isJsString(value): $value.to(cstring) else: ""
+  let checked = downloadBoxSubmission(text)
+  if not checked.ok:
+    mainWindow.webContents.send "CODETRACER::failed-download",
+      forLoadTab(js{errorMessage: cstring(checked.error)})
+    return
+  let outcome = await readProcessOutcome(
+    codetracerExe.cstring,
+    downloadCommandArgs(checked.input).mapIt(cstring(it)))
+
+  if outcome.exitCode == 0 and outcome.spawnError.len == 0:
     # M-REC-3: ``ct download`` prints the UUIDv7 recording-id of the
     # imported trace on stdout (one line).  Take it verbatim.
-    let recordingId = cstring(($res.value).strip())
+    let recordingId = cstring(($outcome.stdout).strip())
     # The download itself succeeded; a replay that then does not start is
     # reported as a load failure, not as a successful download.
     if await prepareForLoadingTrace(recordingId, nodeProcess.pid.to(int)):
@@ -131,7 +168,7 @@ proc onDownloadTraceFile*(sender: js, response: jsobject(downloadKey = seq[cstri
         forLoadTab(js{})
   else:
     mainWindow.webContents.send "CODETRACER::failed-download",
-      forLoadTab(js{errorMessage: cstring"codetracer server down or wrong download key"})
+      forLoadTab(js{errorMessage: cstring(downloadFailureMessage(outcome))})
 
 proc onDeleteOnlineTraceFile*(sender: js, response: DeleteTraceArg) {.async.} =
   # M-REC-8: forward the UUIDv7 ``recording_id`` via ``--id=`` (the

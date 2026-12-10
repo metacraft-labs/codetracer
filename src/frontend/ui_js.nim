@@ -4657,16 +4657,28 @@ proc onFailedDownload(
   sender: js,
   response: jsobject(errorMessage=cstring)
 ) =
-  data.ui.welcomeScreen.newDownload.status.kind = RecordError
-  data.ui.welcomeScreen.newDownload.status.errorMessage = response.errorMessage
-  data.ui.welcomeScreen.requestWelcomeScreenRender()
+  ## The download box's request failed or was refused. The reason is shown
+  ## in the box's error line, as for any other refused load. `newDownload`
+  ## is nil when the view was left (or never used) before the answer came.
+  let welcome = data.ui.welcomeScreen
+  if welcome.isNil:
+    return
+  if not welcome.newDownload.isNil:
+    welcome.newDownload.status.kind = RecordError
+    welcome.newDownload.status.errorMessage = response.errorMessage
+  welcome.refuseWelcomeLoad(response.errorMessage, preserveLoading = false)
+  welcome.requestWelcomeScreenRender()
 
 proc onSuccessfulDownload(
   sender: js,
   response: jsobject()
 ) =
-  data.ui.welcomeScreen.newDownload.status.kind = RecordSuccess
-  data.ui.welcomeScreen.requestWelcomeScreenRender()
+  let welcome = data.ui.welcomeScreen
+  if welcome.isNil:
+    return
+  if not welcome.newDownload.isNil:
+    welcome.newDownload.status.kind = RecordSuccess
+  welcome.requestWelcomeScreenRender()
 
 proc onWelcomeScreen(
   sender: js,

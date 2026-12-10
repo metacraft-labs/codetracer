@@ -709,6 +709,11 @@ const
     # HTTP, `Trace` and `langstring` so it can — so it is in `test-vm-native`
     # and `test-vm-js` alike.
     "src/tests/gui/tests/sharing/artifact_model_vm_test.nim",
+    # The welcome screen's "Download URL or key" box reads its text as ONE
+    # share link or key and hands it to `ct download` as the single argument
+    # `--url=<text>`. Pure and on both backends; the renderer and the main
+    # process run the same check.
+    "src/tests/gui/tests/sharing/download_box_input_vm_test.nim",
     # AS-2 — store and retrieve any declared kind through ONE transfer.
     #
     # Registered for the same reason as the model suite above and one more:

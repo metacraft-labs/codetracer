@@ -19,6 +19,9 @@ All notable changes to this project will be documented in this file.
   `remote.config` or the default), and a `--base-url` naming another server is
   used only together with `--confirm-base-url` and a `--token` for it: the
   sign-in `ct login` stored is sent to the configured server only.
+- **The "Download URL or key" box on the welcome screen takes one share link
+  or key.** Its text reaches `ct download` as one value; anything else is
+  refused with a message in the box.
 - **The default configuration no longer names a sharing server under
   `traceSharing`.** Only `traceSharing.enabled` remains; an existing
   configuration that still has `baseUrl`, `downloadApi`, `deleteApi` or

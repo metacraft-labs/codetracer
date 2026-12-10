@@ -1731,6 +1731,15 @@ test_lane_files() {
 		# session with neither seeing the other. Builds the `acme-tools` test
 		# package with the lane's `nim`; writes under its scratch directory.
 		echo src/frontend/tests/plugin_sessions_test.nim
+		#
+		# `download_box_main_process_test.nim` drives the welcome screen's
+		# download handler (`index/online_sharing.onDownloadTraceFile`) with a
+		# stand-in `ct` (`lib/stand_in_ct_prefix.nim`, a scratch
+		# `CODETRACER_PREFIX`): one link starts `ct download --url=<link>` and
+		# nothing else; text that is not one link or key starts nothing and is
+		# refused with a message. Needs `sh`; writes only under one `mkdtemp`
+		# directory, which it removes.
+		echo src/frontend/tests/download_box_main_process_test.nim
 		;;
 
 	frontend-native-units)

@@ -1687,7 +1687,9 @@ type
     errorMessage*: cstring
 
   NewDownloadRecord* = ref object
-    args*: seq[cstring]
+    input*: cstring
+      ## The "Download URL or key" box's text as typed: ONE value, never
+      ## split into words (`download_input.downloadBoxSubmission` reads it).
     status*: RecordStatus
 
   NewTraceRecord* = ref object

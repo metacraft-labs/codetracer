@@ -3,6 +3,8 @@ import
   ui_imports,
   ../[ types ]
 import std/json
+# The download box's text, read as ONE share link or key (pure; JS-safe).
+import ../../ct/online_sharing/download_input
 from ../viewmodel/backend/backend_service import BackendService, BackendFuture
 import ../viewmodel/store/replay_data_store
 from ../viewmodel/store/types import
@@ -137,7 +139,7 @@ proc newDefaultRecordForm(): NewTraceRecord =
 
 proc newDefaultDownloadRecord(): NewDownloadRecord =
   NewDownloadRecord(
-    args: @[],
+    input: cstring"",
     status: RecordStatus(kind: RecordInit)
   )
 
@@ -281,7 +283,7 @@ proc syncLegacyWelcomeScreenIntoVM*(self: WelcomeScreenComponent) =
   if self.newDownload.isNil:
     welcomeScreenVMInstance.setOnlineTraceInput("")
   else:
-    welcomeScreenVMInstance.setOnlineTraceInput(self.newDownload.args.mapIt($it).join(" "))
+    welcomeScreenVMInstance.setOnlineTraceInput($self.newDownload.input)
 
 proc requestWelcomeScreenRender*(self: WelcomeScreenComponent) =
   ## Refresh the direct IsoNim welcome screen mount after legacy state changes.
@@ -591,18 +593,29 @@ when defined(js):
       onOnlineTraceInputChange: proc(value: string) =
         if self.newDownload.isNil:
           self.newDownload = newDefaultDownloadRecord()
-        self.newDownload.args = value.split(" ").filterIt(it.len > 0).mapIt(cstring(it))
+        self.newDownload.input = cstring(value)
         self.syncLegacyWelcomeScreenIntoVM(),
       onSubmitOnlineTrace: proc(value: string) =
         self.loadError = cstring""
         if self.newDownload.isNil:
           self.newDownload = newDefaultDownloadRecord()
-        self.newDownload.args = value.split(" ").filterIt(it.len > 0).mapIt(cstring(it))
+        self.newDownload.input = cstring(value)
+        # The box holds ONE share link or key. Text that is anything else is
+        # refused here, with the reason in the box's error line, and nothing
+        # is sent; the main process checks the value again and hands it to
+        # `ct download` as the single argument `--url=<value>`.
+        let checked = downloadBoxSubmission(value)
+        if not checked.ok:
+          self.newDownload.status = RecordStatus(kind: RecordError,
+            errorMessage: cstring(checked.error))
+          self.refuseWelcomeLoad(cstring(checked.error),
+            preserveLoading = false)
+          return
         self.newDownload.status.kind = InProgress
         self.syncLegacyWelcomeScreenIntoVM()
         self.data.ipc.send(
             "CODETRACER::download-trace-file", js{
-              downloadKey: concat(self.newDownload.args),
+              downloadUrl: cstring(checked.input.text),
             }
         ),
     )
