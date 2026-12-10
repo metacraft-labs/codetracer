@@ -851,9 +851,11 @@ suite "the assessment is loud about two facts it may not choose between":
     # and no toolchain, so neither of the other two clash tests sees this
     # pair; it used to proceed as one target, to the Noir toolchain and the
     # wasm ISA.  `assessKind` never builds it (a directory's kinds come from
-    # its manifests, a file has at most one), but a recognizer can send it,
-    # so it is driven through the decision half directly and held to the
-    # rule the wire verdict applies.
+    # its manifests, a file has at most one).  A recognizer can send it, but
+    # a recognizer's set is judged by the wire verdict (`understand`, checked
+    # last here), never by this path.  The decision half is driven directly
+    # so that this path is held to the same rule anyway, and cannot start
+    # proceeding on a set the wire refuses.
     let pair = TargetKind(specific: @[KindNoirProject, KindWasmModule],
                           family: tfProjectDirectory)
     let a = assessmentForKind(pair, "/tmp/noir-and-wasm", LangNoir)
@@ -861,6 +863,8 @@ suite "the assessment is loud about two facts it may not choose between":
     check a.toolchain == tcUnknown
     check a.targetIsa == tiUnknown
     check a.recordingApproach == raUnknown
+    # The family test alone refuses it: one diagnostic, the family one.
+    check a.diagnostics.len == 1
     let text = a.diagnostics.join("\n")
     check "noir-project (project-directory)" in text
     check "wasm-module (prebuilt-artefact)" in text
@@ -868,15 +872,43 @@ suite "the assessment is loud about two facts it may not choose between":
     check(not pair.understand(UnderstoodSpecificKinds, a.producer).ok)
     check(not recorderToolFor(recorderSelectorFor(a, LangNoir)).supported)
 
-  test "an explicit --lang resolves a family clash from the language, not from either kind":
+  test "an explicit --lang resolves a family clash from --lang alone, and the note names the ISA it decided":
     let pair = TargetKind(specific: @[KindNoirProject, KindWasmModule],
                           family: tfProjectDirectory)
+    # `--lang noir`: a language, so the ISA is the language's.
     let a = assessmentForKind(pair, "/tmp/noir-and-wasm", LangNoir,
                               languageWasExplicit = true)
     check(not a.isAmbiguous)
     check a.toolchain == tcUnknown    # not the project kind's `tcNargo`
     check a.targetIsa == tiAcir       # Noir's, not the module's `tiWasm`
-    check "--lang" in a.diagnostics.join("\n")
+    check a.diagnostics.len == 1
+    check "--lang" in a.diagnostics[0]
+    check "the target ISA is acir, from `--lang`" in a.diagnostics[0]
+    # `--lang polkavm`: an ISA spelling.  It leaves the language to detection
+    # (`db_backend_record` passes the detected `Lang`, `LangUnknown` here)
+    # and decides the ISA itself, through `isaOverride`.  The note must name
+    # that ISA: it once said "the target ISA is the language's", which is
+    # false here.
+    let b = assessmentForKind(pair, "/tmp/noir-and-wasm", LangUnknown,
+                              languageWasExplicit = true,
+                              isaOverride = tiPolkaVm)
+    check(not b.isAmbiguous)
+    check b.toolchain == tcUnknown
+    check b.targetIsa == tiPolkaVm
+    check b.diagnostics.len == 1
+    check "the target ISA is polkavm, from `--lang`" in b.diagnostics[0]
+    check "language's" notin b.diagnostics[0]
+    # Defensive: neither caller passes an explicit language that gives no
+    # ISA and no override with it, but if one did, the note says the ISA is
+    # undetermined instead of naming the unknown token as a decision.
+    let c = assessmentForKind(pair, "/tmp/noir-and-wasm", LangUnknown,
+                              languageWasExplicit = true)
+    check(not c.isAmbiguous)
+    check c.targetIsa == tiUnknown
+    check c.toolchain == tcUnknown
+    check c.diagnostics.len == 1
+    check "the target ISA and the toolchain are left undetermined" in
+      c.diagnostics[0]
 
 # ---------------------------------------------------------------------------
 # LRS-5, second deletion round: a `--lang` spelling that names a TARGET ISA

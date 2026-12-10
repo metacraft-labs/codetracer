@@ -752,9 +752,10 @@ suite "LRS-2P: `codetracer.target-assessment.v1`, embedded and version-skewed":
     # refused ANY two known kinds, so this document -- the kind set
     # `assessFolderKind` itself builds for a wasm crate -- made `ct record`
     # exit 1 while the identical set built LOCALLY proceeded.  The two kinds
-    # name one toolchain (`tcCargo`) and one ISA (`tiWasm`), so they dispatch
-    # alike and the verdict is `krCompatible`: it proceeds, and it prints
-    # nothing, exactly as the local path prints nothing.
+    # describe one family (a project directory), name one toolchain
+    # (`tcCargo`) and leave one kind to decide the ISA (`tiWasm`), so they
+    # dispatch alike and the verdict is `krCompatible`: it proceeds, and it
+    # prints nothing, exactly as the local path prints nothing.
     let outcome = parseRecognitionDocument(
       assessmentDocument("/tmp/wasm-crate",
                          @[KindCargoProject, KindWasmCargoProject]))
@@ -769,7 +770,9 @@ suite "LRS-2P: `codetracer.target-assessment.v1`, embedded and version-skewed":
     # No ONE kind is picked for it: that would be the silent pick K2 forbids.
     check verdict.token == ""
     # And the local derivations answer the same set without a clash, which is
-    # the parity this case exists for.
+    # the parity this case exists for: all three clash tests of
+    # `kindsDispatchAlike` are empty.
+    check familyAmbiguity(a.kind).len == 0
     check toolchainAmbiguity(a.kind).len == 0
     check targetIsaAmbiguity(a.kind).len == 0
     check toolchainForKind(a.kind) == tcCargo

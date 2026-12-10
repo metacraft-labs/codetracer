@@ -107,11 +107,12 @@ func assessmentForKind*(kind: TargetKind, program: string, lang: Lang,
   ## `isaOverride` meaning what they mean there.
   ##
   ## Pure, and apart from the half that reads the filesystem (`assessKind`),
-  ## so that a kind set no local producer builds today can be driven through
-  ## the same refusal: kinds of two families, which only a protocol producer
-  ## could send.  That is how the tests hold this path to the rule the wire
-  ## verdict applies (`kindsDispatchAlike`), over every pair of kinds this
-  ## build understands.
+  ## so that the tests can drive it with kind sets `assessKind` never builds,
+  ## such as kinds of two families.  Such a set reaches `ct record` only from
+  ## a recognizer, and is judged there by the wire verdict (`understand`),
+  ## never by this path; driving it through this path anyway, over every pair
+  ## of kinds this build understands, is how the tests hold the two paths to
+  ## one rule (`kindsDispatchAlike`).
   let axes = axesOfLang(lang)
   result = TargetAssessment(
     schema: TargetAssessmentSchema,
@@ -130,34 +131,6 @@ func assessmentForKind*(kind: TargetKind, program: string, lang: Lang,
   let clashes = familyClash.len > 0 or isaClash.len > 0 or
                 toolchainClash.len > 0
   let refuse = clashes and not languageWasExplicit
-
-  if familyClash.len > 0:
-    # Unreachable from `assessKind` today, which builds a directory's kinds
-    # from its manifests only and gives a file at most one kind; the test is
-    # here so that the local path cannot drift from the shared rule.
-    result.diagnostics.add(
-      "target-assessment: the target is described by kinds of more than one " &
-      "family — " & familyClash.withFamilies.join(" and ") &
-      " — and no target is both; " &
-      (if refuse: RefusalMarker & "."
-       else: "`--lang` resolved it as " & displayName(axes.language) &
-             ", so the target ISA is the language's and the toolchain is " &
-             "left undetermined."))
-  if isaClash.len > 0:
-    result.diagnostics.add(
-      "target-assessment: the target is more than one kind that decides the " &
-      "target ISA — " & isaClash.join(" and ") & " — and " &
-      (if refuse: RefusalMarker & "."
-       else: "`--lang` resolved it as " & displayName(axes.language) & "."))
-  if toolchainClash.len > 0:
-    result.diagnostics.add(
-      "target-assessment: the directory carries more than one project " &
-      "manifest that names a toolchain — " & toolchainClash.join(" and ") &
-      " — and " &
-      (if refuse: RefusalMarker & ". Name the intended project explicitly " &
-                  "(`--lang`), or record from inside the one you mean."
-       else: "`--lang` resolved it as " & displayName(axes.language) &
-             "; the toolchain is left undetermined."))
 
   if refuse:
     # Nothing downstream may read a decision out of a refusal.
@@ -190,6 +163,46 @@ func assessmentForKind*(kind: TargetKind, program: string, lang: Lang,
       result.recordingApproach = axes.approach
     else:
       result.recordingApproach = defaultRecordingApproach(result.targetIsa)
+
+  # The diagnostics come after the decision, so that a note on a clash that
+  # `--lang` resolved reports what was decided rather than predicting it.
+  if familyClash.len > 0:
+    # Unreachable from `assessKind` today, which builds a directory's kinds
+    # from its manifests only and gives a file at most one kind; the test is
+    # here so that the local path cannot drift from the shared rule.
+    #
+    # Under `--lang` no kind decides anything (see above), so the ISA is the
+    # one `--lang` gave: the ISA it named (`isaOverride`, as for `--lang
+    # polkavm`, which leaves the language to detection), else its language's.
+    # The note names that ISA instead of naming the language.
+    let resolution =
+      if refuse: RefusalMarker & "."
+      elif result.targetIsa == tiUnknown:
+        "`--lang` resolved it, so no kind decides anything: the target ISA " &
+          "and the toolchain are left undetermined."
+      else:
+        "`--lang` resolved it, so no kind decides anything: the target ISA " &
+          "is " & token(result.targetIsa) & ", from `--lang`, and the " &
+          "toolchain is left undetermined."
+    result.diagnostics.add(
+      "target-assessment: the target is described by kinds of more than one " &
+      "family — " & familyClash.withFamilies.join(" and ") &
+      " — and no target is both; " & resolution)
+  if isaClash.len > 0:
+    result.diagnostics.add(
+      "target-assessment: the target is more than one kind that decides the " &
+      "target ISA — " & isaClash.join(" and ") & " — and " &
+      (if refuse: RefusalMarker & "."
+       else: "`--lang` resolved it as " & displayName(axes.language) & "."))
+  if toolchainClash.len > 0:
+    result.diagnostics.add(
+      "target-assessment: the directory carries more than one project " &
+      "manifest that names a toolchain — " & toolchainClash.join(" and ") &
+      " — and " &
+      (if refuse: RefusalMarker & ". Name the intended project explicitly " &
+                  "(`--lang`), or record from inside the one you mean."
+       else: "`--lang` resolved it as " & displayName(axes.language) &
+             "; the toolchain is left undetermined."))
 
   if axes.language != slUnknown:
     result.languages.add(AssessedLanguage(language: axes.language, fileCount: 0))

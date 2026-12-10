@@ -363,8 +363,9 @@ suite "the kind set obeys K1..K4":
     # beside `wasm-cargo-project` is one toolchain and one ISA -- this file
     # asserts both further down -- and `record_assessment` proceeds on the
     # same set when it builds it locally.  The rule is now one rule:
-    # `understand` refuses exactly when `toolchainAmbiguity` or
-    # `targetIsaAmbiguity` would make the local assessment refuse.
+    # `understand` refuses exactly when one of the three clash tests --
+    # `familyAmbiguity`, `toolchainAmbiguity`, `targetIsaAmbiguity` -- would
+    # make the local assessment refuse.
     let wasmCrate = TargetKind(
       specific: @[KindCargoProject, KindWasmCargoProject],
       family: tfProjectDirectory)
@@ -408,9 +409,9 @@ suite "the kind set obeys K1..K4":
     # clash tests (a project kind names a toolchain and no ISA, `wasm-module`
     # an ISA and no toolchain) and dispatched as one target; the wasm crate
     # (`cargo-project` + `wasm-cargo-project`, one family) is the compatible
-    # control, asserted above and counted below.
-    var pairs, compatible, crossFamily = 0
-    var wasmCrateCompatible = false
+    # control, asserted above and pinned below.
+    var pairs, crossFamily = 0
+    var compatiblePairs, refusedByFamilyAlone: seq[(string, string)] = @[]
     for i in 0 ..< UnderstoodSpecificKinds.len:
       for j in i + 1 ..< UnderstoodSpecificKinds.len:
         inc pairs
@@ -435,20 +436,36 @@ suite "the kind set obeys K1..K4":
           check(not v.ok)
           check local.isAmbiguous
           check familyAmbiguity(k) == @[a, b]
+          if toolchainAmbiguity(k).len == 0 and targetIsaAmbiguity(k).len == 0:
+            refusedByFamilyAlone.add((a, b))
         if localProceeds:
-          inc compatible
-          if [a, b] == [KindCargoProject, KindWasmCargoProject]:
-            wasmCrateCompatible = true
+          compatiblePairs.add((a, b))
     check pairs == UnderstoodSpecificKinds.len *
                    (UnderstoodSpecificKinds.len - 1) div 2
-    # Anti-vacuity in both directions: the loop saw compatible pairs (the
-    # wasm crate at least) and refused ones, and the family arm was reached.
-    check compatible >= 1
-    check compatible < pairs
-    check wasmCrateCompatible
-    check crossFamily >= 1
-    echo "    [pairs] ", pairs, " understood-kind pairs, ", compatible,
-      " dispatch alike, ", crossFamily, " span two families"
+    # The parity above cannot see a rule that is too lenient on both paths
+    # at once, so the outcome is pinned too.  The wasm crate is the ONLY pair
+    # that dispatches alike, as the doc of `kindsDispatchAlike` says: a table
+    # change that let another pair through (a toolchain shared by mistake)
+    # fails here, although both paths would agree on it.  A pair that is
+    # meant to dispatch alike is added here on purpose, in the same change.
+    check compatiblePairs == @[(KindCargoProject, KindWasmCargoProject)]
+    # And the pairs ONLY the family test refuses are `wasm-module` beside
+    # each manifest kind: the other ten of the eleven pairs that doc says
+    # pass the toolchain and ISA tests.  This is the reason the family test
+    # exists, so it is pinned rather than counted.
+    var manifestKinds: seq[string] = @[]
+    for row in ProjectMarkerKinds:
+      manifestKinds.add(row.kind)
+    check refusedByFamilyAlone.len == manifestKinds.len
+    for (a, b) in refusedByFamilyAlone:
+      checkpoint(a & " + " & b)
+      check KindWasmModule in [a, b]
+      let manifestKind = if a == KindWasmModule: b else: a
+      check manifestKind in manifestKinds
+    echo "    [pairs] ", pairs, " understood-kind pairs, ",
+      compatiblePairs.len, " dispatch alike, ", crossFamily,
+      " span two families, ", refusedByFamilyAlone.len,
+      " refused by the family test alone"
 
   test "every understood kind describes one family, and two families are a clash":
     # `familyForSpecificKind` must be total over the vocabulary this build

@@ -53,6 +53,15 @@ suite "kinds of different families never dispatch alike":
       # The producer's spelling order carries no meaning (the kind is a set).
       check not kindsDispatchAlike([KindWasmModule, project],
                                    tfProjectDirectory)
+      if project != KindWasmCargoProject:
+        # A manifest kind names a toolchain and no ISA, so beside
+        # `wasm-module` both other clash tests pass and only the family rule
+        # can refuse the pair. Checked so that this case keeps testing that
+        # rule, and not one of the other two, if a table changes.
+        let pair = TargetKind(specific: @[project, KindWasmModule],
+                              family: tfProjectDirectory)
+        check toolchainAmbiguity(pair).len == 0
+        check targetIsaAmbiguity(pair).len == 0
 
   test "the pair is refused whichever family the producer declared":
     for declared in TargetFamily:
