@@ -130,17 +130,22 @@ export function componentsCompiledAt(bundle) {
 //
 // The record, `storybook/dist/components.js.inputs.json`:
 //
-//   checkout the checkout the record was written for, relative to the
-//            directory the record is in (`../..`). Every path below that is
-//            inside the WORKSPACE, the checkout's parent directory where its
-//            siblings are, is written relative to this checkout
-//            (`src/frontend/ui.nim`, `../isonim/src/isonim.nim`, `.` for the
-//            checkout itself); any other path (a package under
-//            `~/.nimble/pkgs2` that every workspace shares, the user's Nim
-//            configuration) is absolute. The guard resolves them against the
-//            checkout the record is in when it runs (`inputNamer`), so a
-//            workspace copied to another path, or to another host, is
-//            compared with its own files and not with the building tree's.
+//   checkout the checkout the record was written for, relative to the real
+//            directory the record is in (`../..`). Every path below that the
+//            build reaches through the checkout's own relative paths is
+//            written relative to this checkout: one in the checkout
+//            (`src/frontend/ui.nim`, `.` for the checkout itself), one in a
+//            sibling in the WORKSPACE, the checkout's parent directory (a
+//            git checkout there, or a directory there that does not exist:
+//            `../isonim/src/isonim.nim`), and one directly in the workspace
+//            (a `nim.cfg` there). Any other path is the host's (a
+//            package under `~/.nimble/pkgs2` that every workspace shares, the
+//            user's Nim configuration) and is absolute (`inputNamer`). The
+//            guard resolves them against the checkout the record is in when it
+//            runs, so a workspace copied to another path is compared with its
+//            own files and not with the building tree's, and so is one copied
+//            to another host that has the host's files at the same paths. A
+//            host's file that is not there is refused, as any missing input.
 //   files    every input file, with a digest of its content (`fileDigest`):
 //            the modules (Nix store paths excepted: a store path is
 //            immutable), the literal `staticRead`/`slurp` targets beside them,
@@ -174,15 +179,22 @@ export function componentsCompiledAt(bundle) {
 //            `repos`). The walk itself still refuses a newer file the recipe
 //            chain did not record, even with the snapshot's bytes.
 //   repos    every git checkout other than this one that holds a module, and
-//            this one when it is in `dirs`: its HEAD and whether it had
-//            uncommitted changes to tracked files. A checkout that moved, or
-//            became dirty or clean, is refused. This catches a sibling switched
-//            to another commit whose changed files keep old mtimes. A checkout
-//            that is no longer a git checkout (a copy made without `.git`) has
-//            no HEAD to compare, so it is compared by content instead: every
-//            input in it must hold its recorded bytes, whatever its mtime,
-//            and, when it is in `dirs`, the walk must see the files of its
-//            `dirFiles` snapshot and no others, with the same bytes.
+//            this one when it is in `dirs`: its HEAD, whether it had
+//            uncommitted changes to tracked files, and, unless it is in
+//            `dirs`, `tracked`: the content digest of every file git tracked
+//            in it (`trackedContent`). A checkout that moved, or became dirty
+//            or clean, is refused. This catches a sibling switched to another
+//            commit whose changed files keep old mtimes, and an edit to a file
+//            the compile read that the record cannot name (a `staticRead`
+//            target the compiler found on its search path, a computed path
+//            into another checkout). A checkout that is no longer a git
+//            checkout (a copy made without `.git`) has no HEAD to compare, so
+//            it is compared by content instead, whatever the mtimes: every
+//            input in it must hold its recorded bytes, every file git tracked
+//            in it must hold the bytes it had (and one that was missing must
+//            still be missing), and, when it is in `dirs`, the walk must see
+//            the files of its `dirFiles` snapshot and no others, with the same
+//            bytes.
 //   fixtures the Agent Harbor fixture set the compile embedded: its root and a
 //            content digest of every file it embedded, taken over the paths as
 //            the record writes them, so that a copy at another path has the
@@ -193,9 +205,9 @@ export function componentsCompiledAt(bundle) {
 // is not a source of `storybook-static`: every recompile rewrites it.
 export const INPUTS_RECORD = "components.js.inputs.json";
 // Version 2 added `dirFiles`; version 3 names paths relative to the checkout
-// (`checkout`) and keeps a digest of each input file. A record of an older
-// version is refused as another format, so a bundle built by an older recipe is
-// rebuilt once.
+// (`checkout`) and keeps a digest of each input file and of each file git
+// tracks in a recorded checkout. A record of an older version is refused as
+// another format, so a bundle built by an older recipe is rebuilt once.
 export const INPUTS_RECORD_VERSION = 3;
 
 const REBUILD_REMEDY =
@@ -231,31 +243,71 @@ function isWithin(dir, path) {
   return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
 }
 
+// realAncestor(dir) -> the real path of `dir`, or, when it does not exist,
+// the real path of its nearest ancestor that does with the rest appended.
+function realAncestor(dir) {
+  try {
+    return realpathSync(dir);
+  } catch {
+    const parent = dirname(dir);
+    return parent === dir ? dir : join(realAncestor(parent), basename(dir));
+  }
+}
+
+// locate(path) -> `path` made absolute with the directories on its way
+// resolved to their real paths and its last component as written: a symbolic
+// link there stays the link, so that the check still reads through it and sees
+// it re-pointed, while a checkout reached through a link (`~/codetracer ->
+// ~/ws/codetracer`) gives the same names as its real path.
+function locate(path) {
+  const absolute = resolve(path);
+  const parent = dirname(absolute);
+  return parent === absolute ? absolute : join(realAncestor(parent), basename(absolute));
+}
+
 // inputNamer(repoRoot) -> name(path): how the input record writes `path`
-// (see `checkout` at `INPUTS_RECORD`). A path inside the workspace, the
-// checkout's parent directory, is written relative to the checkout, and any
-// other path absolutely. The checkout's path as given is tried first and its
-// real path second, because the compiler can list a module by either.
+// (see `checkout` at `INPUTS_RECORD`). What the build reaches through the
+// checkout's own relative paths is written relative to the checkout: a path in
+// the checkout, one directly in the workspace (the checkout's parent
+// directory, where `nim` also looks for configuration), and one in a sibling
+// (`../isonim`): a directory directly in the workspace that is a git checkout,
+// or that does not exist, as a private checkout that is not cloned does not.
+// Any other path belongs to the host (`~/.nimble`, `~/.config`, `/usr`, a
+// compiler install) and is written as it was given: when the workspace is the
+// home directory or `/`, the host's directories are in it, and they are the
+// hidden ones and the ones that are not git checkouts. Paths are compared by
+// their real directories
+// (`locate`), as the checkout is, because the recipe passes the checkout by
+// the path a shell reached it by, the compiler can list a module by either,
+// and the check runs from the real path.
 export function inputNamer(repoRoot) {
-  const roots = [...new Set([resolve(repoRoot), realOrSelf(repoRoot)])].map((checkout) => ({
-    checkout,
-    workspace: dirname(checkout),
-  }));
-  return (path) => {
-    const absolute = resolve(path);
-    for (const { checkout, workspace } of roots) {
-      if (isWithin(workspace, absolute)) return relative(checkout, absolute) || ".";
+  const checkout = realOrSelf(repoRoot);
+  const workspace = dirname(checkout);
+  const siblings = new Map(); // directory directly in the workspace -> is a sibling
+  const isSibling = (dir) => {
+    if (!siblings.has(dir)) {
+      siblings.set(dir, !basename(dir).startsWith(".") && (!existsSync(dir) || existsSync(join(dir, ".git"))));
     }
-    return absolute;
+    return siblings.get(dir);
+  };
+  return (path) => {
+    const located = locate(path);
+    if (isWithin(checkout, located)) return relative(checkout, located) || ".";
+    if (realOrSelf(located) === checkout) return "."; // a link to the checkout
+    if (located !== workspace && isWithin(workspace, located)) {
+      const top = join(workspace, relative(workspace, located).split(sep)[0]);
+      if (top === located || isSibling(top)) return relative(checkout, located);
+    }
+    return resolve(path);
   };
 }
 
 // inputResolver(recordPath, record) -> at(name): the file a path written in
 // the record at `recordPath` names now. A relative one is resolved against the
-// checkout the record is in (its `checkout`, relative to the record's own
-// directory), an absolute one is taken as it is.
+// checkout the record is in (its `checkout`, relative to the real directory of
+// the record, as it was written), an absolute one is taken as it is.
 function inputResolver(recordPath, record) {
-  const checkout = resolve(dirname(recordPath), record.checkout);
+  const checkout = resolve(realOrSelf(dirname(resolve(recordPath))), record.checkout);
   return (name) => (isAbsolute(name) ? name : resolve(checkout, name));
 }
 
@@ -276,26 +328,65 @@ export function fileDigest(path) {
   }
 }
 
+// gitIn(dir, ...args) -> what `git -C dir args` prints, asked of the checkout
+// at `dir` and of no other: GIT_CEILING_DIRECTORIES stops git's search for a
+// repository at `dir`, so a `.git` there that is not a valid one (an empty
+// directory a copy left) makes git fail instead of answering for a checkout
+// that encloses `dir`. GIT_OPTIONAL_LOCKS=0 keeps `git status` from
+// refreshing the index, so asking never writes to a shared checkout. Throws
+// when git fails.
+// See https://git-scm.com/docs/git#Documentation/git.txt-GITCEILINGDIRECTORIES.
+function gitIn(dir, ...args) {
+  return execFileSync("git", ["-C", dir, ...args], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    maxBuffer: 1024 * 1024 * 1024,
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_CEILING_DIRECTORIES: dirname(realOrSelf(dir)) },
+  });
+}
+
 // checkoutState(dir) -> { head, dirty } of the git checkout at `dir`, or null
 // when it is not one any more. `dirty` counts changes to TRACKED files only:
 // an untracked file is not compiled unless a module imports it, and then the
-// importing module's own change is what is seen. GIT_OPTIONAL_LOCKS=0 keeps
-// `git status` from refreshing the index, so checking a shared checkout never
-// writes to it.
+// importing module's own change is what is seen.
 export function checkoutState(dir) {
-  const git = (...args) =>
-    execFileSync("git", ["-C", dir, ...args], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
-    });
   try {
-    const head = git("rev-parse", "HEAD").trim();
-    const dirty = git("status", "--porcelain", "--untracked-files=no").trim().length > 0;
+    const head = gitIn(dir, "rev-parse", "HEAD").trim();
+    const dirty = gitIn(dir, "status", "--porcelain", "--untracked-files=no").trim().length > 0;
     return { head, dirty };
   } catch {
     return null;
   }
+}
+
+// trackedContent(dir) -> { <path relative to dir>: digest or null } for every
+// file git tracks in the checkout at `dir`: what `entryDigest` reads there
+// now, or null for a tracked file that is not there or cannot be read. A
+// submodule is left out: it is a checkout of its own. Throws when git fails.
+// It is what a checkout that is no longer a git checkout is compared with
+// (see `repos` at `INPUTS_RECORD`), so it holds the bytes, not git's object
+// ids: a checkout with line-ending conversion or a smudge filter has other
+// bytes than its objects.
+// See https://git-scm.com/docs/git-ls-files#_output.
+export function trackedContent(dir) {
+  const out = new Map(); // a Map turned into an object, see `snapshotCheckout`
+  for (const entry of gitIn(dir, "ls-files", "--stage", "-z").split("\0")) {
+    const tab = entry.indexOf("\t");
+    if (tab < 0) continue;
+    const rel = entry.slice(tab + 1);
+    // An unmerged path is listed once per stage; a gitlink (mode 160000) is a
+    // submodule.
+    if (entry.startsWith("160000 ") || out.has(rel)) continue;
+    const path = join(dir, rel);
+    let stat = null;
+    try {
+      stat = lstatSync(path);
+    } catch {
+      stat = null;
+    }
+    out.set(rel, stat === null ? null : entryDigest(path, stat));
+  }
+  return Object.fromEntries(out);
 }
 
 // fixtureDigest(names, at) -> a sha256 over each embedded file's path as the
@@ -576,10 +667,20 @@ export function collectStorybookInputs({
       digest: fixtureDigest(inputs, (written) => fileOf.get(written)),
     };
   }
+  // A checkout walked whole is compared by its walk (`dirFiles`) when it is no
+  // longer a git checkout, any other by the files git tracks in it.
   const repos = named(checkouts.values()).map(([written, path]) => {
     const state = checkoutState(path);
     if (state === null) throw new Error(`cannot read the git state of ${path}, which the bundle compiled from`);
-    return { path: written, ...state };
+    let tracked = null;
+    if (!dirs.has(realOrSelf(path))) {
+      try {
+        tracked = trackedContent(path);
+      } catch {
+        throw new Error(`cannot list the files git tracks in ${path}, which the bundle compiled from`);
+      }
+    }
+    return { path: written, ...state, tracked };
   });
   for (const f of files) absent.delete(f);
   // Each input with the digest of its bytes. Only a file not written since the
@@ -657,11 +758,11 @@ export function checkStorybookInputs(components, componentsAt) {
   const at = inputResolver(recordPath, record);
   for (const repo of record.repos) {
     const dir = at(repo.path);
-    // Asked only where the checkout's own `.git` is: `git -C` answers for any
-    // checkout that encloses the directory, which is not the one recorded.
+    // No `.git` there, or one git does not take for a repository (it is asked
+    // of this directory only, see `gitIn`): no HEAD to compare.
     const now = existsSync(join(dir, ".git")) ? checkoutState(dir) : null;
     if (now === null) {
-      requireUnchangedContent(record, repo.path, dir, at, refuse);
+      requireUnchangedContent(record, repo, dir, at, refuse);
       continue;
     }
     if (now.head !== repo.head) {
@@ -720,12 +821,13 @@ export function checkStorybookInputs(components, componentsAt) {
 // shape (`INPUTS_RECORD`).
 function isInputRecord(record) {
   const isPathList = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+  const isDigestMap = (value) =>
+    isObject(value) && Object.values(value).every((digest) => digest === null || typeof digest === "string");
   return (
     isObject(record) &&
     record.version === INPUTS_RECORD_VERSION &&
     typeof record.checkout === "string" &&
-    isObject(record.files) &&
-    Object.values(record.files).every((digest) => digest === null || typeof digest === "string") &&
+    isDigestMap(record.files) &&
     isPathList(record.absent) &&
     isPathList(record.dirs) &&
     isObject(record.dirFiles) &&
@@ -735,22 +837,26 @@ function isInputRecord(record) {
         isObject(repo) &&
         typeof repo.path === "string" &&
         typeof repo.head === "string" &&
-        typeof repo.dirty === "boolean",
+        typeof repo.dirty === "boolean" &&
+        (repo.tracked === null || isDigestMap(repo.tracked)),
     ) &&
     (record.fixtures === null ||
       (isObject(record.fixtures) && typeof record.fixtures.root === "string" && isPathList(record.fixtures.inputs)))
   );
 }
 
-// requireUnchangedContent(record, name, dir, at, refuse): the comparison for
-// the recorded checkout `name` (now at `dir`) when it is no longer a git
+// requireUnchangedContent(record, repo, dir, at, refuse): the comparison for
+// the recorded checkout `repo` (now at `dir`) when it is no longer a git
 // checkout, as in a copy made without `.git`: there is no HEAD or dirty flag
 // to compare, so its content is compared instead, whatever the mtimes. Every
-// input the record lists in it must hold its recorded bytes; and when it is
-// walked whole (`dirs`), every file the walk sees in it must be one its
-// `dirFiles` snapshot holds, with the same bytes, and every file the snapshot
-// holds must still be there. Refuses through `refuse` otherwise.
-function requireUnchangedContent(record, name, dir, at, refuse) {
+// input the record lists in it must hold its recorded bytes. Every file git
+// tracked in it (`tracked`) must hold the bytes it had, and one that was not
+// there must still not be: that is what the HEAD and the dirty flag vouched
+// for, including the files the compile read that the record cannot name.
+// And when it is walked whole (`dirs`), every file the walk sees in it must
+// be one its `dirFiles` snapshot holds, with the same bytes, and every file
+// the snapshot holds must still be there. Refuses through `refuse` otherwise.
+function requireUnchangedContent(record, repo, dir, at, refuse) {
   const lost = `was compiled from the checkout ${dir}, which is no longer a git checkout, and`;
   for (const [input, digest] of Object.entries(record.files)) {
     const file = at(input);
@@ -759,6 +865,20 @@ function requireUnchangedContent(record, name, dir, at, refuse) {
     if (digest === null) refuse(`${lost} its input ${file} was written after the compile started.`);
     if (fileDigest(file) !== digest) refuse(`${lost} its input ${file} has changed since it compiled.`);
   }
+  for (const [rel, digest] of Object.entries(repo.tracked ?? {})) {
+    const path = join(dir, rel);
+    let stat = null;
+    try {
+      stat = lstatSync(path);
+    } catch {
+      stat = null;
+    }
+    if ((stat === null ? null : entryDigest(path, stat)) === digest) continue;
+    if (digest === null) refuse(`${lost} ${path}, a tracked file that was missing when it compiled, now exists.`);
+    if (stat === null) refuse(`${lost} its tracked file ${path} is gone.`);
+    refuse(`${lost} its tracked file ${path} has changed since it compiled.`);
+  }
+  const name = repo.path;
   if (!record.dirs.includes(name)) return;
   const snapshot = new Map(Object.entries(isObject(record.dirFiles[name]) ? record.dirFiles[name] : {}));
   const seen = new Set();
@@ -806,8 +926,8 @@ function requireUnchangedContent(record, name, dir, at, refuse) {
 //   version      RECIPE_OUTPUTS_VERSION
 //   compiledAt   `componentsCompiledAt` of the bundle the outputs follow
 //   outputs      [{ path, mtimeMs, size, digest }], each `path` written as
-//                the input record writes paths (relative to its `checkout`
-//                inside the workspace), so that a copy of the tree reads it
+//                the input record writes the `dirs` entry it is in (relative
+//                to its `checkout`, see there), so that a copy of the tree reads it
 //                as its own file; an absolute one is taken as it is
 //
 // The walk then passes over a newer file only while its mtime, size and

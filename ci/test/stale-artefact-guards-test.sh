@@ -127,7 +127,7 @@ BUILD_SIBLINGS="${SUITE_ROOT}/scripts/build-siblings.sh"
 # Every contract this suite claims to check. A suite that silently runs fewer
 # assertions than it advertises is a suite that stops protecting anything, so
 # the count is asserted at the end and has to be changed deliberately.
-EXPECTED_ASSERTIONS=254
+EXPECTED_ASSERTIONS=264
 
 ASSERTIONS=0
 FAILURES=0
@@ -889,11 +889,13 @@ section "a bundle whose inputs are unchanged is fresh wherever and whenever it i
 #   * on the building host, a copy was compared with the BUILDING tree's
 #     files, so an edit made to the copy passed.
 #
-# The record now names an input inside the workspace relative to the checkout
-# (`../isonim/...` for a sibling) and keeps a content digest of each input; a
-# newer mtime is only a reason to compare that digest; and a checkout that is
-# no longer a git checkout is compared by the digests of what the compile read
-# from it. Content that changed is refused as before.
+# The record now names an input the build reaches through the checkout's own
+# relative paths relative to the checkout (`../isonim/...` for a sibling), and
+# a host's file (`~/.nimble/...`) by its path; it keeps a content digest of
+# each input; a newer mtime is only a reason to compare that digest; and a
+# checkout that is no longer a git checkout is compared by the digests of what
+# the compile read from it and of every file git tracked in it. Content that
+# changed is refused as before.
 #
 # A synthetic workspace like the one above, plus a checkout nested in this one
 # (as `libs/nim-regex` is in codetracer) and a package directory outside the
@@ -910,13 +912,16 @@ RL_GEN="${RL_WS}/gen"
 RL_FX="${RL_WS}/fixtures"
 RL_PKG="${RL}/pkgs/pkg-1.0"
 mkdir -p "${RL_CT}/storybook/dist" "${RL_CT}/storybook/storybook-static" "${RL_CT}/src/frontend" \
-	"${RL_SUB}/src" "${RL_SIB}/src" "${RL_GEN}/src" "${RL_GEN}/build" "${RL_FX}" "${RL_PKG}"
+	"${RL_SUB}/src" "${RL_SIB}/src" "${RL_SIB}/res" "${RL_GEN}/src" "${RL_GEN}/build" "${RL_FX}" "${RL_PKG}"
 printf 'x\n' >"${RL_CT}/storybook/dist/components.js"
 printf 'x\n' >"${RL_CT}/storybook/storybook-static/index.html"
 printf 'import pkg, sub\n' >"${RL_CT}/src/frontend/ui.nim"
 printf 'proc sub*() = discard\n' >"${RL_SUB}/src/sub.nim"
-printf 'const s = staticRead("data.txt")\n' >"${RL_SIB}/src/sib.nim"
+# `shared.txt` is not beside the module: the compiler finds it in `res/` on
+# its search path, so the record cannot name the file the compile read.
+printf 'const s = staticRead("data.txt")\nconst r = staticRead("shared.txt")\n' >"${RL_SIB}/src/sib.nim"
 printf 'd\n' >"${RL_SIB}/src/data.txt"
+printf 'r\n' >"${RL_SIB}/res/shared.txt"
 printf 'const g = staticRead(currentSourcePath().parentDir / "../build/map.json")\n' >"${RL_GEN}/src/gen.nim"
 printf '{"flex":1}\n' >"${RL_GEN}/build/map.json"
 printf 'build/\n' >"${RL_GEN}/.gitignore"
@@ -924,14 +929,15 @@ printf '{"files":{"one.json":{}}}\n' >"${RL_FX}/manifest.json"
 printf '{"v":1}\n' >"${RL_FX}/one.json"
 printf 'proc ok*(): bool = true\n' >"${RL_PKG}/pkg.nim"
 # Every input predates the compile, stated, and is stamped before it is
-# committed, so that `git status` sees clean checkouts.
+# committed, so that `git status` sees clean checkouts. The fixture set is in
+# a sibling checkout, as Agent Harbor's is.
 find "${RL}" -type f -exec touch -t 202001010000 {} +
-for rl_repo in "${RL_CT}" "${RL_SUB}" "${RL_SIB}" "${RL_GEN}"; do
+for rl_repo in "${RL_CT}" "${RL_SUB}" "${RL_SIB}" "${RL_GEN}" "${RL_FX}"; do
 	git -C "${rl_repo}" init -q
 	git -C "${rl_repo}" config user.email t@t.local
 	git -C "${rl_repo}" config user.name t
 done
-for rl_repo in "${RL_SUB}" "${RL_SIB}" "${RL_GEN}"; do
+for rl_repo in "${RL_SUB}" "${RL_SIB}" "${RL_GEN}" "${RL_FX}"; do
 	git -C "${rl_repo}" add -A
 	git -C "${rl_repo}" commit -qm "sources"
 done
@@ -960,6 +966,12 @@ const named = (p) => (/^sha256:[0-9a-f]{64}$/.test(r.files?.[p] ?? "") ? "digest
 console.log(r.checkout, named("../sib/src/data.txt"), named("libs/sub/src/sub.nim"), named(process.argv[2]));
 ' "${rl_record}" "${RL_PKG}/pkg.nim" 2>&1)" "../.. digest digest digest" \
 	"the record names inputs in the workspace relative to the checkout, a shared package by its path, each with a digest"
+assert_contains "$(node -e '
+const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+const tracked = (repo) => (repo.tracked === null ? "walked" : Object.keys(repo.tracked).sort().join(","));
+console.log(r.repos.map((repo) => repo.path + ":" + tracked(repo)).join(" "));
+' "${rl_record}" 2>&1)" "../gen:walked ../sib:res/shared.txt,src/data.txt,src/sib.nim libs/sub:src/sub.nim" \
+	"the record keeps the content of every file git tracks in a checkout it does not walk whole"
 
 # THE SECOND OBSERVED CASE, in the building tree. A build elsewhere
 # re-installs the shared package with the same bytes, and a checkout of
@@ -1001,6 +1013,19 @@ fs.writeFileSync(process.argv[1], JSON.stringify({ ...r, version: 2 }));
 run_expect_failure "an input record of the previous format is refused, so the bundle is rebuilt once" \
 	"has an input record of another format" -- check_rl "${RL_CT}"
 cp "${TEST_ROOT}/rl-record.saved" "${rl_record}"
+
+# A checkout reached through a symbolic link (`~/codetracer ->
+# ~/ws/codetracer`): the recipe records from the path the shell reached it by,
+# while the compiler lists modules by their real paths and a check can run from
+# either path.
+ln -s "${RL_CT}" "${RL}/ct-link"
+record_inputs "${RL}/ct-link" "${TEST_ROOT}/rl.deps" "${TEST_ROOT}/rl-fixture.json"
+assert_contains "$(check_rl "${RL_CT}")" "FRESH" \
+	"a bundle recorded through a link to its checkout is fresh from the checkout's real path"
+assert_contains "$(check_rl "${RL}/ct-link")" "FRESH" \
+	"...and from the link"
+rm "${RL}/ct-link"
+record_rl
 
 # THE FIRST OBSERVED CASE: the workspace copied without `.git`, its checkout
 # renamed, and checked where the building tree does not exist, as on another
@@ -1044,6 +1069,27 @@ run_expect_failure "a path whose absence chose the fixture set, present in the c
 	"${RL_BARE}/private/manifest.json did not exist" -- check_rl "${RL_BARE}/codetracer"
 rm -rf "${RL_BARE}/private"
 
+# A file the compile read that the record cannot name (`res/shared.txt`, found
+# on the search path). With `.git` the sibling's dirty flag vouched for it;
+# without, the content of every file git tracked there does.
+printf 'r2\n' >"${RL_BARE}/sib/res/shared.txt"
+touch -t 202001010000 "${RL_BARE}/sib/res/shared.txt"
+run_expect_failure "a tracked file the record cannot name, edited in the copy, is refused by its content" \
+	"its tracked file ${RL_BARE}/sib/res/shared.txt has changed" -- check_rl "${RL_BARE}/codetracer"
+rm "${RL_BARE}/sib/res/shared.txt"
+run_expect_failure "...and so is one removed from the copy" \
+	"its tracked file ${RL_BARE}/sib/res/shared.txt is gone" -- check_rl "${RL_BARE}/codetracer"
+printf 'r\n' >"${RL_BARE}/sib/res/shared.txt"
+touch -t 202001010000 "${RL_BARE}/sib/res/shared.txt"
+
+# A path outside the workspace is the host's, and the copy reads it where the
+# building host did. Where it is missing, as on a host without the shared
+# package, the copy is refused, as any missing input is.
+mv "${RL}/pkgs" "${RL}/pkgs.away"
+run_expect_failure "a copy checked where a shared input outside the workspace is missing is refused" \
+	"was compiled from ${RL_PKG}/pkg.nim, which is gone" -- check_rl "${RL_BARE}/codetracer"
+mv "${RL}/pkgs.away" "${RL}/pkgs"
+
 # A copy that keeps `.git` is compared by its own git state and its own walk.
 RL_GITC="${RL}/copied-with-git"
 cp -a "${RL_WS}" "${RL_GITC}"
@@ -1055,9 +1101,55 @@ run_expect_failure "a git-ignored file changed in the copy's walked checkout is 
 	"is older than ${RL_GITC}/gen/build/map.json" -- check_rl "${RL_GITC}/codetracer"
 printf '{"flex":1}\n' >"${RL_GITC}/gen/build/map.json"
 touch -t 202001010000 "${RL_GITC}/gen/build/map.json"
+# A `.git` that git does not take for a repository (an empty directory, as a
+# copy that leaves out the contents of `.git` makes) does not let git answer
+# for the checkout around it: the nested checkout is compared by content.
+rm -rf "${RL_GITC}/codetracer/libs/sub/.git"
+mkdir "${RL_GITC}/codetracer/libs/sub/.git"
+assert_contains "$(check_rl "${RL_GITC}/codetracer")" "FRESH" \
+	"a nested checkout whose .git the copy left empty is compared by content, not as the checkout around it"
 git -C "${RL_GITC}/sib" commit -q --allow-empty -m "a later sibling commit"
 run_expect_failure "the copy's sibling checkout moved to another commit is refused" \
 	"was compiled from ${RL_GITC}/sib at ${rl_sib_head:0:12}" -- check_rl "${RL_GITC}/codetracer"
+
+# A checkout whose parent directory is the home directory (`~/codetracer`):
+# the packages under `~/.nimble` are then in the workspace, but they are the
+# host's, and a copy of the checkout made elsewhere reads them where they are.
+HM="${TEST_ROOT}/home"
+HM_CT="${HM}/ct"
+HM_PKG="${HM}/.nimble/pkgs2/dot-1.0"
+mkdir -p "${HM_CT}/storybook/dist" "${HM_CT}/storybook/storybook-static" "${HM_CT}/src/frontend" "${HM_PKG}"
+printf 'x\n' >"${HM_CT}/storybook/dist/components.js"
+printf 'x\n' >"${HM_CT}/storybook/storybook-static/index.html"
+printf 'import dot\n' >"${HM_CT}/src/frontend/ui.nim"
+printf 'proc dot*() = discard\n' >"${HM_PKG}/dot.nim"
+find "${HM}" -type f -exec touch -t 202001010000 {} +
+git -C "${HM_CT}" init -q
+git -C "${HM_CT}" config user.email t@t.local
+git -C "${HM_CT}" config user.name t
+git -C "${HM_CT}" add src
+git -C "${HM_CT}" commit -qm "checkout sources"
+printf '%s\n' "${HM_CT}/src/frontend/ui.nim" "${HM_PKG}/dot.nim" >"${TEST_ROOT}/hm.deps"
+printf 'null\n' >"${TEST_ROOT}/hm-fixture.json"
+touch -t 202001020000 "${HM_CT}/storybook/dist/components.js" "${HM_CT}/storybook/dist/components.js.compiled"
+touch -t 202001030000 "${HM_CT}/storybook/storybook-static/index.html"
+record_inputs "${HM_CT}" "${TEST_ROOT}/hm.deps" "${TEST_ROOT}/hm-fixture.json"
+assert_contains "$(node -e '
+const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+console.log(Object.hasOwn(r.files, process.argv[2]) ? "absolute" : Object.keys(r.files).join(" "));
+' "${HM_CT}/storybook/dist/components.js.inputs.json" "${HM_PKG}/dot.nim" 2>&1)" "absolute" \
+	"a package in a hidden directory of the workspace, as ~/.nimble is in the home directory, is named by its path"
+mkdir -p "${TEST_ROOT}/elsewhere"
+cp -a "${HM_CT}" "${TEST_ROOT}/elsewhere/ct"
+assert_contains "$(check_rl "${TEST_ROOT}/elsewhere/ct")" "FRESH" \
+	"a copy of a checkout whose parent is the home directory reads the packages there where they are"
+# The bundle's directory a link to another place: the record finds its
+# checkout from where it really is.
+mv "${HM_CT}/storybook/dist" "${TEST_ROOT}/home-dist"
+ln -s "${TEST_ROOT}/home-dist" "${HM_CT}/storybook/dist"
+record_inputs "${HM_CT}" "${TEST_ROOT}/hm.deps" "${TEST_ROOT}/hm-fixture.json"
+assert_contains "$(check_rl "${HM_CT}")" "FRESH" \
+	"a bundle whose directory is a link to another place is fresh in the tree that built it"
 
 # ---------------------------------------------------------------------------
 section "A components build that Nim left unchanged is still a fresh build"
