@@ -752,29 +752,82 @@ proc paintTabRow(g: var StyledGrid; row, col: int; tabs: seq[string];
   ## drag, GoldenLayout's tab-drop PLACEHOLDER is in this strip before tab
   ## `gapAt` (`tabs.len`: after the last): `gapCells` blank cells open there
   ## and the tabs after it move right, as GoldenLayout's do.
+  ##
+  ## When all tabs exceed `width` the strip scrolls so the active tab is always
+  ## visible: `‹` appears at the left when earlier tabs are hidden, `›` at the
+  ## right when later ones are.
   let barRole = srTabBar
   let activeRole = if focused: srTabActiveFocused else: srTabActive
   let inactiveRole = srTabInactive
   g.fillSurface(row, col, width, 1, barRole)
-  if gapAt < 0 or gapCells <= 0:
-    let text = tabRow(tabs, active, width)
-    g.paint(row, col, text, CellStyle(role: barRole))
+  # Overflow: show only the tabs that fit, keeping the active one visible.
+  # Drag-and-drop (gapAt >= 0) uses the original full layout unchanged.
+  let totalW = tabStripCells(tabs, active)
+  let overflow = gapAt < 0 and totalW > width and width >= 4
+  let first = if overflow: tabStripFirst(tabs, active, width - 2) else: 0
+  if not overflow:
+    if gapAt < 0 or gapCells <= 0:
+      let text = tabRow(tabs, active, width)
+      g.paint(row, col, text, CellStyle(role: barRole))
+    else:
+      g.paint(row, col, spaces(width), CellStyle(role: barRole))
+    let shift = if gapAt >= 0 and gapCells > 0: gapCells + TabGapCells else: 0
+    for span in tabSpans(tabs, active):
+      let start = col + span.startCol + (if span.index >= gapAt and shift > 0:
+                                           shift else: 0)
+      let w = min(span.width, col + width - start)
+      if w <= 0:
+        continue
+      let tabRole = if span.index == active: activeRole else: inactiveRole
+      if shift > 0:
+        g.paint(row, start,
+                fitCells(tabLabel(tabs[span.index], span.index == active), w),
+                CellStyle(role: barRole))
+      g.fillSurface(row, start, w, 1, tabRole)
+      g.restyleRole(row, start, w, barRole, tabRole)
   else:
-    g.paint(row, col, spaces(width), CellStyle(role: barRole))
-  let shift = if gapAt >= 0 and gapCells > 0: gapCells + TabGapCells else: 0
-  for span in tabSpans(tabs, active):
-    let start = col + span.startCol + (if span.index >= gapAt and shift > 0:
-                                         shift else: 0)
-    let w = min(span.width, col + width - start)
-    if w <= 0:
-      continue
-    let tabRole = if span.index == active: activeRole else: inactiveRole
-    if shift > 0:
-      g.paint(row, start,
-              fitCells(tabLabel(tabs[span.index], span.index == active), w),
-              CellStyle(role: barRole))
-    g.fillSurface(row, start, w, 1, tabRole)
-    g.restyleRole(row, start, w, barRole, tabRole)
+    # Overflow rendering: left indicator, visible tabs, right indicator.
+    let leftW = if first > 0: 1 else: 0
+    let visSpans = tabSpansFrom(tabs, active, first, width)
+    # Build the text row for this scrolled view.
+    var line = if first > 0: g.glyphText(grOverflowLeft) else: ""
+    var cursor = leftW
+    for span in visSpans:
+      while cursor < span.startCol:
+        line.add ' '
+        inc cursor
+      line.add tabLabel(tabs[span.index], span.index == active)
+      cursor = span.startCol + span.width
+    # Right indicator when any tab is clipped on the right.
+    let allSpans = tabSpans(tabs, active)
+    let lastEnd = if allSpans.len > first:
+      allSpans[^1].startCol - allSpans[first].startCol + leftW + allSpans[^1].width
+    else: 0
+    let hasRight = lastEnd > width
+    if hasRight:
+      g.paint(row, col, fitCells(line, width - 1), CellStyle(role: barRole))
+      g.paint(row, col + width - 1, g.glyphText(grOverflowRight),
+              CellStyle(role: srChromeMuted, surface: barRole))
+    else:
+      g.paint(row, col, fitCells(line, width), CellStyle(role: barRole))
+    # Style each visible tab span.
+    for span in visSpans:
+      let start = col + span.startCol
+      if start < col or start >= col + width:
+        continue
+      let w = min(span.width, col + width - start)
+      if w <= 0:
+        continue
+      let tabRole = if span.index == active: activeRole else: inactiveRole
+      g.fillSurface(row, start, w, 1, tabRole)
+      g.restyleRole(row, start, w, barRole, tabRole)
+    # Style the overflow indicators with the muted chrome role.
+    if first > 0:
+      g.fillSurface(row, col, 1, 1, srChromeMuted)
+      g.restyleRole(row, col, 1, barRole, srChromeMuted)
+    if hasRight:
+      g.fillSurface(row, col + width - 1, 1, 1, srChromeMuted)
+      g.restyleRole(row, col + width - 1, 1, barRole, srChromeMuted)
 
 type
   PaneFrame* = object
