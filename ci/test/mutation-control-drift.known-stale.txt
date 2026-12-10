@@ -1378,7 +1378,6 @@ src/frontend/viewmodel/tests/unit/plat24-text-store-mutation-control.sha256	src/
 src/frontend/viewmodel/tests/unit/plat24-text-store-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_unicode_corpus.nim	6151a4ec7dc245ab30854ba12202984a880a6143c238680edf365cb10d62bd62	0e471ddecfabe9eac1d6376aa2994794eb4dfecad0bc18cb8b53502544541b76
 src/frontend/viewmodel/tests/unit/plat25-change-algebra-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_change_algebra.nim	528c2a076330a780c4e6a72c7700b4b104f753fbcfec86e837ddba8f4808824f	720a8574eb35f89b09cfaf407c134647e582d901958e30c34627bc8a579aaeb5
 src/frontend/viewmodel/tests/unit/plat25-change-algebra-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_change_examples.nim	741108c4639d8e4b4dd44774157716337fdf6f58d60925db6c1bba5a71d24b8d	5ca0d79f0b9aabdd93ff81a918bd356631e2b39130f1586a8ea73f0ebd5fc1f7
-src/frontend/viewmodel/tests/unit/plat26-selection-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_selection_laws.nim	3c8306a7ccace7e042e2ca480ccba036fcc5bf7cb66b4abca8bc0e1f7ba7e41e	f904c901df732b641c8df97d97f8e5b35b897acee16ea134e3b91d25775c0a80
 src/frontend/viewmodel/tests/unit/plat26-selection-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_selection_examples.nim	671c49ef1b0266e20e61939de1e2bf7f5e823295e1327a9ef95fc89941f55f07	51808b11de2cf4d664b1df811b96049eaa5a034942f300dde41d7fc50b838828
 src/frontend/viewmodel/tests/unit/plat27-coordinate-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_wrap_examples.nim	6cc228b82f72bee0a8cbc9215c512adab4bb2949cc30915349392d01e680c30f	6c175383a7f482396b750fcea678f5b3517cd868f05738e65d0da58468312a07
 src/frontend/viewmodel/tests/unit/plat28-decoration-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_decoration_examples.nim	beaae93de06dfb1807cce997976b991a7da10fceb90959878071cfec444e932f	47bddba53c3106e16002a33305447f5364888a598a9243eab0988d3b79675582
@@ -1483,3 +1482,11 @@ src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/test/vm
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	tools/cua-keymap-extractor.py	fd211cdc0fbb42e5618881f8d06d424a4b3401fbf46bf2ff3659ed0984ad291a	57a07b97f71b0ff2c65b224ea8460af7746b45a8c6ddf7af5262e4e8bc46e9d4
 
 src/frontend/viewmodel/tests/unit/plat24-text-store-mutation-control.sha256	src/frontend/viewmodel/editor/rope.nim	1ec42d993801844fa009a642ae953658c5e151bce3f9641e5ffa49aeb4818b46	a9f1cd26e9433cf1912cea620c6b97d3a07178dd5cb3cfd27655c8dee428c1e1
+
+# 2026-12-10, the editor-model property harnesses shrink a failing draw and
+# print both forms: each law and fuzz cell's runner takes its property as a
+# parameter and shrinks its first failing input, and each suite plants a
+# failure through that runner. Every subject below moved under its harness,
+# which owes a re-grade for these bytes. plat26's laws suite was already owed
+# since 2026-12-07 (1e9b6497b32) and moved again here.
+src/frontend/viewmodel/tests/unit/plat26-selection-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_selection_laws.nim	3c8306a7ccace7e042e2ca480ccba036fcc5bf7cb66b4abca8bc0e1f7ba7e41e	c9844e7d9764da1ac8fe419ba862d38e5f0efc5cc7ccc378df3f3ece2bf89f22

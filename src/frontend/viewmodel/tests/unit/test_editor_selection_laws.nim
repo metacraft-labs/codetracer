@@ -79,6 +79,7 @@ import ../../editor/selection
 import ../../editor/selection_ops
 import ../../editor/text_store
 import ../generators/selection_generator
+import ../generators/shrinking
 
 # ---------------------------------------------------------------------------
 # Counted assertions
@@ -90,7 +91,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 3453
+const ExpectedAssertions = 3488
   ## Asserted against the runtime tally after the last test (`whenEveryTestRan`). Update it
   ## deliberately, in the same commit as the checks that moved it.
 
@@ -158,10 +159,19 @@ type LawOutcome = object
   extra: int
   classes: set[SelClass]   ## which classes this cell actually drew — asserted
   failures: seq[string]
+  failedNotes: int
+    ## Every failed `note`, including those past the four `failures` keeps —
+    ## how the runner tells that THIS draw failed.
+  counterexample: Shrunk[SelDraw]
+  shrunk: string
+    ## §4.5: the cell's first failing draw and its locally minimal reduction,
+    ## as `report` prints them. Empty while nothing has failed.
 
 proc note(o: var LawOutcome; ok: bool; what: string) =
   inc o.checks
-  if not ok and o.failures.len < 4: o.failures.add what
+  if not ok:
+    inc o.failedNotes
+    if o.failures.len < 4: o.failures.add what
 
 proc mergeableAdjacentPair(rs: seq[SelectionRange]): int =
   ## The index of the first range still mergeable with its predecessor under
@@ -268,131 +278,190 @@ proc drawFor(k: int; cls: SelClass; r: var Rng): SelDraw =
 # THE LAW RUNNER
 # ===========================================================================
 
-proc runLaw(law: LawId; k: int; r: var Rng): LawOutcome =
+type
+  LawDraws = object
+    ## What a law cell drew for ONE selection draw beyond the draw itself,
+    ## kept so a shrinker can judge a SMALLER draw against the same operation
+    ## and the same change set without drawing again — a predicate that drew
+    ## would move the stream every later cell is measured over
+    ## (`shrinking.nim`'s header).
+    op: SelectionOp     ## `LAW-S3`'s operation
+    cs: ChangeSet       ## `LAW-S6`'s change set
+
+  LawJudge = proc (law: LawId; draw: SelDraw; drawn: LawDraws;
+                   o: var LawOutcome) {.nimcall.}
+    ## A law, as the check of one draw. `judgeLaw` is the real one. The
+    ## runner takes it as a parameter so that the case which PLANTS a failure
+    ## goes through the very runner the law cells use, shrink-on-failure path
+    ## included, rather than through a copy of it.
+
+proc ladderDraw(r: Rng; iter, k: int): SelDraw =
+  ## `LAW-S5`'s input, as a selection draw: K carets at display column 6 of
+  ## every fourth line of a ladder of alternating long and short lines built
+  ## out of corpus clusters. As a `SelDraw` it shrinks with the selection
+  ## generator's own reductions — a caret at a time.
+  ##
+  ## `r` is taken BY VALUE, as the law always took a copy: building the ladder
+  ## does not move the stream the cell's other draws come from.
+  var rr = r
+  let clsIdx = 1 + (iter mod 9)
+  let text = genAlternatingDoc(rr, clsIdx, 4 * k + 6, 9, 2)
+  let ctx = initOpCtx(text)
+  result = SelDraw(docId: "ladder-c" & $clsIdx, doc: text,
+                   boundaries: ctx.boundaries, primary: 0, k: k,
+                   intended: selCarets)
+  for i in 0 ..< k:
+    let line = i * 4
+    let lt = ctx.store.lineText(line)
+    result.ranges.add caret(ctx.store.offsetOf(textPos(line, 0)) +
+                            offsetAtColumn(lt, 6, ctx.policy))
+
+proc judgeLaw(law: LawId; draw: SelDraw; drawn: LawDraws; o: var LawOutcome) =
+  ## One law, checked on one draw. A pure function of its arguments, which is
+  ## what lets the shrinker ask it again about a smaller draw.
+  let why = describe(draw)
+  let sel = editorSelection(draw.ranges, draw.primary)
+  case law
+  of lawS1:
+    # IDEMPOTENT AND TOTAL. Total is the half that needs the violating
+    # classes: `editorSelection` must produce a value for every input the
+    # generator can build, not raise on the awkward ones.
+    o.note(sel.invariantViolation.len == 0,
+           "S1 not normalised: " & sel.invariantViolation & " :: " & why)
+    let again = editorSelection(sel.ranges, sel.primaryIndex)
+    o.note(again == sel, "S1 not idempotent: " & $sel & " -> " & $again &
+           " :: " & why)
+    o.note(sel.rangeCount >= 1 and sel.rangeCount <= draw.ranges.len,
+           "S1 range count " & $sel.rangeCount & " out of bounds: " & why)
+    o.note(sel.primaryIndex >= 0 and sel.primaryIndex < sel.rangeCount,
+           "S1 primary out of range: " & why)
+    # **CANONICAL FORM — the clause the published killer lands on.** Derived
+    # here, by this file's own predicate, so that dropping the touching merge
+    # in the constructor reddens this and nothing repairs it.
+    let bad = mergeableAdjacentPair(sel.ranges)
+    o.note(bad < 0,
+           "S1 output is not canonical: range " & $bad &
+           " is still mergeable with its predecessor in " & $sel &
+           " :: " & why)
+  of lawS2:
+    # THE PRIMARY SURVIVES — checked by CONTAINMENT of the pre-normalisation
+    # primary's head, which is not how `editorSelection` tracks it (it
+    # decrements an index per merge). Two derivations, deliberately.
+    let h = draw.ranges[draw.primary].head
+    let m = sel.mainRange
+    o.note(m.rangeFrom <= h and h <= m.rangeTo,
+           "S2 primary " & $m & " does not contain head " & $h & ": " & why)
+  of lawS3:
+    # TOTALITY OVER N RANGES, one operation per draw so the cell covers many
+    # over its draws. The dedicated per-operation sweep is a separate suite
+    # section over a different population.
+    let ctx = initOpCtx(draw.doc)
+    let op = drawn.op
+    let (docR, selR) = applyOp(ctx, op, sel)
+    let (docC, selC) = totalityControl(ctx, op, sel)
+    o.note(docR == docC, "S3 " & $op & " documents differ: " & why)
+    o.note(selR == selC, "S3 " & $op & " selections differ: " &
+           $selR & " vs " & $selC & " :: " & why)
+  of lawS4:
+    # A NON-EMPTY RANGE SHRINKS AWAY FROM AN EDGE INSERT.
+    for x in sel:
+      if x.isEmpty: continue
+      let atStart = changeSet(draw.doc.len, x.rangeFrom, x.rangeFrom, "@@")
+      let m1 = mapRange(x, atStart)
+      o.note(m1.rangeFrom == x.rangeFrom + 2,
+             "S4 start swallowed an insert: " & $x & " -> " & $m1 &
+             " :: " & why)
+      o.note(m1.byteLen == x.byteLen,
+             "S4 extent changed at the start: " & $x & " -> " & $m1 &
+             " :: " & why)
+      let atEnd = changeSet(draw.doc.len, x.rangeTo, x.rangeTo, "@@")
+      let m2 = mapRange(x, atEnd)
+      o.note(m2.rangeTo == x.rangeTo,
+             "S4 end swallowed an insert: " & $x & " -> " & $m2 &
+             " :: " & why)
+      o.note(m2.byteLen == x.byteLen,
+             "S4 extent changed at the end: " & $x & " -> " & $m2 &
+             " :: " & why)
+      inc o.extra
+  of lawS5:
+    # THE GOAL COLUMN IS STABLE UNDER VERTICAL MOTION. The draw is
+    # `ladderDraw`'s: a ladder of alternating long and short lines built out
+    # of corpus clusters, with the carets spaced far enough apart that one
+    # step down cannot merge them, so the law is about the column and not
+    # about the merge.
+    let ctx = initOpCtx(draw.doc)
+    let start = sel
+    var before: seq[int] = @[]
+    for x in start: before.add columnOfHead(ctx, x)
+    let (_, down) = applyOp(ctx, opMoveLineDown, start)
+    let (_, back) = applyOp(ctx, opMoveLineUp, down)
+    o.note(back.rangeCount == start.rangeCount,
+           "S5 the ladder merged: " & $start & " -> " & $back)
+    if back.rangeCount == start.rangeCount:
+      for i in 0 ..< back.rangeCount:
+        o.note(columnOfHead(ctx, back[i]) == before[i],
+               "S5 column " & $columnOfHead(ctx, back[i]) &
+               " != " & $before[i] & " at range " & $i)
+        o.note(landsOnClusterBoundary(ctx, back[i]),
+               "S5 landed mid-cluster: " & $back[i])
+    inc o.extra
+  of lawS6:
+    # MAPPING PRESERVES ORDER AND COUNT-OR-MERGE.
+    let cs = drawn.cs
+    let mapped = mapSelection(sel, cs)
+    o.note(mapped.invariantViolation.len == 0,
+           "S6 mapped set is not normalised: " &
+           mapped.invariantViolation & " :: " & why)
+    o.note(editorSelection(mapped.ranges, mapped.primaryIndex) == mapped,
+           "S6 mapped set does not normalise to itself: " & why)
+    o.note(mapped.rangeCount <= sel.rangeCount,
+           "S6 count rose from " & $sel.rangeCount & " to " &
+           $mapped.rangeCount & ": " & why)
+    # ORDER AND CANONICAL FORM. Two abutting NON-EMPTY ranges are a legal
+    # mapped result — that is the merge rule — so the claim is that nothing
+    # overlaps and nothing mergeable survived, not that everything is
+    # strictly separated.
+    let bad = mergeableAdjacentPair(mapped.ranges)
+    o.note(bad < 0,
+           "S6 mapped set is not canonical at range " & $bad & ": " &
+           $mapped & " :: " & why)
+    for i in 1 ..< mapped.rangeCount:
+      o.note(mapped[i].rangeFrom >= mapped[i - 1].rangeTo,
+             "S6 order lost: " & $mapped & " :: " & why)
+
+proc shrinkLawFailure(law: LawId; draw: SelDraw; drawn: LawDraws;
+                      judge: LawJudge): Shrunk[SelDraw] =
+  ## §4.5, for a law cell: its first failing draw, shrunk against the SAME
+  ## law and the same drawn operation and change set. The selection
+  ## generator's reductions keep the document, so `drawn.cs` stays a change
+  ## set over it.
+  shrinkFailure(draw, proc (d: SelDraw): bool =
+    var scratch: LawOutcome
+    judge(law, d, drawn, scratch)
+    scratch.failedNotes > 0)
+
+proc runLaw(law: LawId; k: int; r: var Rng;
+            judge: LawJudge = judgeLaw): LawOutcome =
   result.failures = @[]
   for iter in 0 ..< DrawsPerCell:
     let cls = SelClass(iter mod SelClassCount)
     let draw = drawFor(k, cls, r)
     inc result.draws
     result.classes.incl cls
-    let why = describe(draw)
-    let sel = editorSelection(draw.ranges, draw.primary)
+    # What the law draws beyond the selection, at the point in the stream it
+    # has always been drawn — so a green run draws exactly what it drew
+    # before the runner learned to shrink.
+    var drawn: LawDraws
     case law
-    of lawS1:
-      # IDEMPOTENT AND TOTAL. Total is the half that needs the violating
-      # classes: `editorSelection` must produce a value for every input the
-      # generator can build, not raise on the awkward ones.
-      result.note(sel.invariantViolation.len == 0,
-                  "S1 not normalised: " & sel.invariantViolation & " :: " & why)
-      let again = editorSelection(sel.ranges, sel.primaryIndex)
-      result.note(again == sel, "S1 not idempotent: " & $sel & " -> " & $again &
-                  " :: " & why)
-      result.note(sel.rangeCount >= 1 and sel.rangeCount <= draw.ranges.len,
-                  "S1 range count " & $sel.rangeCount & " out of bounds: " & why)
-      result.note(sel.primaryIndex >= 0 and sel.primaryIndex < sel.rangeCount,
-                  "S1 primary out of range: " & why)
-      # **CANONICAL FORM — the clause the published killer lands on.** Derived
-      # here, by this file's own predicate, so that dropping the touching merge
-      # in the constructor reddens this and nothing repairs it.
-      let bad = mergeableAdjacentPair(sel.ranges)
-      result.note(bad < 0,
-                  "S1 output is not canonical: range " & $bad &
-                  " is still mergeable with its predecessor in " & $sel &
-                  " :: " & why)
-    of lawS2:
-      # THE PRIMARY SURVIVES — checked by CONTAINMENT of the pre-normalisation
-      # primary's head, which is not how `editorSelection` tracks it (it
-      # decrements an index per merge). Two derivations, deliberately.
-      let h = draw.ranges[draw.primary].head
-      let m = sel.mainRange
-      result.note(m.rangeFrom <= h and h <= m.rangeTo,
-                  "S2 primary " & $m & " does not contain head " & $h & ": " & why)
-    of lawS3:
-      # TOTALITY OVER N RANGES, one operation per draw so the cell covers many
-      # over its draws. The dedicated per-operation sweep is a separate suite
-      # section over a different population.
-      let ctx = initOpCtx(draw.doc)
-      let op = SelectionOp(r.rand(SelectionOpCount - 1))
-      let (docR, selR) = applyOp(ctx, op, sel)
-      let (docC, selC) = totalityControl(ctx, op, sel)
-      result.note(docR == docC, "S3 " & $op & " documents differ: " & why)
-      result.note(selR == selC, "S3 " & $op & " selections differ: " &
-                  $selR & " vs " & $selC & " :: " & why)
-    of lawS4:
-      # A NON-EMPTY RANGE SHRINKS AWAY FROM AN EDGE INSERT.
-      for x in sel:
-        if x.isEmpty: continue
-        let atStart = changeSet(draw.doc.len, x.rangeFrom, x.rangeFrom, "@@")
-        let m1 = mapRange(x, atStart)
-        result.note(m1.rangeFrom == x.rangeFrom + 2,
-                    "S4 start swallowed an insert: " & $x & " -> " & $m1 &
-                    " :: " & why)
-        result.note(m1.byteLen == x.byteLen,
-                    "S4 extent changed at the start: " & $x & " -> " & $m1 &
-                    " :: " & why)
-        let atEnd = changeSet(draw.doc.len, x.rangeTo, x.rangeTo, "@@")
-        let m2 = mapRange(x, atEnd)
-        result.note(m2.rangeTo == x.rangeTo,
-                    "S4 end swallowed an insert: " & $x & " -> " & $m2 &
-                    " :: " & why)
-        result.note(m2.byteLen == x.byteLen,
-                    "S4 extent changed at the end: " & $x & " -> " & $m2 &
-                    " :: " & why)
-        inc result.extra
-    of lawS5:
-      # THE GOAL COLUMN IS STABLE UNDER VERTICAL MOTION. The document is a
-      # ladder of alternating long and short lines built out of corpus
-      # clusters; the carets are spaced far enough apart that one step down
-      # cannot merge them, so the law is about the column and not about the
-      # merge.
-      var rr = r
-      let clsIdx = 1 + (iter mod 9)
-      let text = genAlternatingDoc(rr, clsIdx, 4 * k + 6, 9, 2)
-      let ctx = initOpCtx(text)
-      var carets: seq[SelectionRange] = @[]
-      for i in 0 ..< k:
-        let line = i * 4
-        let lt = ctx.store.lineText(line)
-        carets.add caret(ctx.store.offsetOf(textPos(line, 0)) +
-                         offsetAtColumn(lt, 6, ctx.policy))
-      let start = editorSelection(carets, 0)
-      var before: seq[int] = @[]
-      for x in start: before.add columnOfHead(ctx, x)
-      let (_, down) = applyOp(ctx, opMoveLineDown, start)
-      let (_, back) = applyOp(ctx, opMoveLineUp, down)
-      result.note(back.rangeCount == start.rangeCount,
-                  "S5 the ladder merged: " & $start & " -> " & $back)
-      if back.rangeCount == start.rangeCount:
-        for i in 0 ..< back.rangeCount:
-          result.note(columnOfHead(ctx, back[i]) == before[i],
-                      "S5 column " & $columnOfHead(ctx, back[i]) &
-                      " != " & $before[i] & " at range " & $i)
-          result.note(landsOnClusterBoundary(ctx, back[i]),
-                      "S5 landed mid-cluster: " & $back[i])
-      inc result.extra
-    of lawS6:
-      # MAPPING PRESERVES ORDER AND COUNT-OR-MERGE.
-      let cs = genSimple(draw.doc, r)
-      let mapped = mapSelection(sel, cs)
-      result.note(mapped.invariantViolation.len == 0,
-                  "S6 mapped set is not normalised: " &
-                  mapped.invariantViolation & " :: " & why)
-      result.note(editorSelection(mapped.ranges, mapped.primaryIndex) == mapped,
-                  "S6 mapped set does not normalise to itself: " & why)
-      result.note(mapped.rangeCount <= sel.rangeCount,
-                  "S6 count rose from " & $sel.rangeCount & " to " &
-                  $mapped.rangeCount & ": " & why)
-      # ORDER AND CANONICAL FORM. Two abutting NON-EMPTY ranges are a legal
-      # mapped result — that is the merge rule — so the claim is that nothing
-      # overlaps and nothing mergeable survived, not that everything is
-      # strictly separated.
-      let bad = mergeableAdjacentPair(mapped.ranges)
-      result.note(bad < 0,
-                  "S6 mapped set is not canonical at range " & $bad & ": " &
-                  $mapped & " :: " & why)
-      for i in 1 ..< mapped.rangeCount:
-        result.note(mapped[i].rangeFrom >= mapped[i - 1].rangeTo,
-                    "S6 order lost: " & $mapped & " :: " & why)
+    of lawS3: drawn.op = SelectionOp(r.rand(SelectionOpCount - 1))
+    of lawS6: drawn.cs = genSimple(draw.doc, r)
+    else: discard
+    let judged = if law == lawS5: ladderDraw(r, iter, k) else: draw
+    let failedBefore = result.failedNotes
+    judge(law, judged, drawn, result)
+    if result.failedNotes > failedBefore and result.shrunk.len == 0:
+      result.counterexample = shrinkLawFailure(law, judged, drawn, judge)
+      result.shrunk = report(result.counterexample)
 
 # ===========================================================================
 # THE GENERATOR IS EVIDENCE — §4
@@ -523,6 +592,8 @@ suite "PLAT-26 — LAW-S1 ... LAW-S6, at K in {1, 2, 3, 7}":
         var r = initRng(Seed + uint32(ord(law)) * 1013'u32 + uint32(k) * 7919'u32)
         let o = runLaw(law, k, r)
         for f in o.failures: checkpoint(f)
+        # §4.5: the first failing draw, shrunk, beside the original.
+        if o.shrunk.len > 0: checkpoint(o.shrunk)
         counted o.failures.len == 0
         # THE POPULATION FLOOR. A cell that drew nothing satisfies every law
         # written over it (§4); a cell that made no comparison satisfies it
@@ -545,6 +616,13 @@ suite "PLAT-26 — LAW-S1 ... LAW-S6, at K in {1, 2, 3, 7}":
 # and the number of operations swept is asserted against the vocabulary's
 # cardinality so the sweep cannot silently shrink."*
 
+proc totalityDisagrees(op: SelectionOp; draw: SelDraw): bool =
+  ## `LAW-S3` for one primitive, as a predicate a shrinker can re-ask: the
+  ## rule and the control, computed exactly as the sweep below computes them.
+  let sel = editorSelection(draw.ranges, draw.primary)
+  let ctx = initOpCtx(draw.doc)
+  applyOp(ctx, op, sel) != totalityControl(ctx, op, sel)
+
 suite "PLAT-26 — LAW-S3: totality over N ranges, per primitive":
 
   for op in SelectionOp:
@@ -554,6 +632,7 @@ suite "PLAT-26 — LAW-S3: totality over N ranges, per primitive":
                         uint32(k) * 31'u32)
         var compared = 0
         var failures: seq[string] = @[]
+        var shrunk = ""
         for cls in SelClass:
           let d = docs[r.rand(docs.len - 1)]
           let draw = genSelDraw(d, r, cls, k)
@@ -567,7 +646,13 @@ suite "PLAT-26 — LAW-S3: totality over N ranges, per primitive":
           if selR != selC and failures.len < 4:
             failures.add "selection " & $selR & " vs " & $selC & ": " &
               describe(draw)
+          if (docR != docC or selR != selC) and shrunk.len == 0:
+            # §4.5: the first disagreeing draw, shrunk against the same
+            # primitive and printed beside the original.
+            shrunk = report(shrinkFailure(draw, proc (x: SelDraw): bool =
+              totalityDisagrees(op, x)))
         for f in failures: checkpoint(f)
+        if shrunk.len > 0: checkpoint(shrunk)
         counted failures.len == 0
         counted compared == SelClassCount
 
@@ -720,6 +805,26 @@ suite "PLAT-26 — a range maps at every boundary, both sides, both emptinesses"
 
 const VerticalSteps = 3
 
+proc goalColumnFails(draw: SelDraw): bool =
+  ## The goal-column cells below, as a predicate over their carets: N steps
+  ## down and N up must keep every caret, bring each back to the column it
+  ## started at, and land it on a cluster boundary. The same checks the cells
+  ## make, so the shrinker reduces exactly the failure the cell reported.
+  let ctx = initOpCtx(draw.doc)
+  var sel = editorSelection(draw.ranges, draw.primary)
+  let k = sel.rangeCount
+  var before: seq[int] = @[]
+  for x in sel: before.add columnOfHead(ctx, x)
+  for op in [opMoveLineDown, opMoveLineUp]:
+    for step in 1 .. VerticalSteps:
+      let (_, next) = applyOp(ctx, op, sel)
+      sel = next
+      if sel.rangeCount != k: return true
+  for i in 0 ..< k:
+    if columnOfHead(ctx, sel[i]) != before[i]: return true
+    if not landsOnClusterBoundary(ctx, sel[i]): return true
+  false
+
 suite "PLAT-26 — LAW-S5: the goal column over the corpus's nine classes":
 
   for clsIdx in 1 .. 9:
@@ -769,62 +874,147 @@ suite "PLAT-26 — LAW-S5: the goal column over the corpus's nine classes":
         # AND IT LANDED ON A GLYPH. A motion that lands mid-cluster is a
         # defect, and this is the class the corpus exists to catch it in.
         counted landsOnClusterBoundary(ctx, sel[i])
+      # §4.5: on a failure, the carets shrunk — a caret at a time, with the
+      # selection generator's own reductions — and printed beside the
+      # original. Computed only when the cell's predicate says it failed, so a
+      # green run does no more than it did.
+      let start = SelDraw(docId: "goal-ladder-c" & $clsIdx, doc: text,
+                          boundaries: ctx.boundaries, ranges: carets,
+                          primary: 0, k: k, intended: selCarets)
+      if goalColumnFails(start):
+        checkpoint(report(shrinkFailure(start, goalColumnFails)))
 
 # ===========================================================================
 # FUZZ-3 — the selection is ALWAYS normalised, checked after every step
 # ===========================================================================
 
-type FuzzOutcome = object
-  steps: int
-  problems: seq[string]
-  merges: int
-  edits: int
+type
+  FuzzOutcome = object
+    steps: int
+    problems: seq[string]
+    merges: int
+    edits: int
+    shrunk: string
+      ## §4.5: the failing round, shrunk, beside the original. Empty while
+      ## nothing has failed.
 
-proc runFuzz(clsIdx: int; r: var Rng; rounds, stepsPerRound: int): FuzzOutcome =
+  FuzzRound = object
+    ## One FUZZ-3 round as a RECORD that can be replayed: the starting
+    ## selection as a selection draw over the round's ladder — so its ranges
+    ## shrink with the selection generator's own reductions — and the
+    ## operations in the order they ran.
+    start: SelDraw
+    ops: seq[SelectionOp]
+
+  FuzzPlant = proc (step: int; op: SelectionOp;
+                    sel: EditorSelection): string {.nimcall.}
+    ## An extra problem to report after a step, or "". Nil in the real cells;
+    ## the planted-failure case passes one, so it drives THIS runner and its
+    ## shrink-on-failure path rather than a copy of them.
+
+proc fuzzStep(ctx: var OpCtx; sel: var EditorSelection; op: SelectionOp;
+              step: int; plant: FuzzPlant; o: var FuzzOutcome) =
+  ## One step of a FUZZ-3 stream and §9's checks after it.
+  let before = sel.rangeCount
+  let t = runOp(ctx, op, sel)
+  let after = t.changes.apply(ctx.doc)
+  if after.len != t.changes.newLength:
+    o.problems.add "step " & $step & ": byte length " & $after.len &
+      " is not the fold " & $t.changes.newLength
+  sel = t.selection.get
+  let v = sel.invariantViolation
+  if v.len > 0:
+    o.problems.add "step " & $step & " (" & $op & "): " & v
+  if sel.rangeCount > before:
+    o.problems.add "step " & $step & " (" & $op & "): range count rose " &
+      $before & " -> " & $sel.rangeCount
+  if sel.rangeCount < before: inc o.merges
+  if after != ctx.doc:
+    inc o.edits
+    ctx = initOpCtx(after)
+  for x in sel:
+    if x.rangeTo > ctx.doc.len:
+      o.problems.add "step " & $step & " (" & $op & "): " & $x &
+        " is outside a document of " & $ctx.doc.len & " bytes"
+  if plant != nil:
+    let p = plant(step, op, sel)
+    if p.len > 0: o.problems.add p
+
+proc replayRound(round: FuzzRound; plant: FuzzPlant): FuzzOutcome =
+  ## A round re-run from its record, with the same checks after every step,
+  ## stopping at the first problem — the shrinker's predicate.
+  var ctx = initOpCtx(round.start.doc)
+  var sel = editorSelection(round.start.ranges, round.start.primary)
+  for i, op in round.ops:
+    fuzzStep(ctx, sel, op, i + 1, plant, result)
+    inc result.steps
+    if result.problems.len > 0: return
+
+proc isValidRound(round: FuzzRound): bool = round.start.isValidDraw
+
+proc shrinkCandidates(round: FuzzRound): seq[FuzzRound] =
+  ## Smaller rounds: one operation fewer, then the starting selection reduced
+  ## by the selection generator's own candidates (a range fewer, a range
+  ## narrowed to a cluster boundary, a range collapsed to a caret). Every
+  ## candidate is smaller in operations or in the selection, so the loop ends.
+  result = @[]
+  for i in 0 ..< round.ops.len:
+    var c = round
+    c.ops.delete(i)
+    result.add c
+  for s in shrinkCandidates(round.start):
+    var c = round
+    c.start = s
+    result.add c
+
+proc shrink(round: FuzzRound; fails: proc (x: FuzzRound): bool): FuzzRound =
+  greedyShrink(round, shrinkCandidates, isValidRound, fails)
+
+proc describe(round: FuzzRound): string =
+  result = describe(round.start) & "ops=" & $round.ops.len & " ["
+  for i, op in round.ops:
+    if i > 0: result.add ", "
+    result.add $op
+  result.add "]"
+
+proc fuzzStart(ctx: OpCtx; clsIdx: int; r: var Rng): SelDraw =
+  ## The round's starting selection: four spans between drawn cluster
+  ## boundaries, and a drawn primary — drawn in the order the stream has
+  ## always drawn them.
+  var cs: seq[SelectionRange] = @[]
+  let bs = ctx.boundaries
+  for i in 0 ..< 4:
+    let a = bs[r.rand(bs.len - 1)]
+    let b = bs[r.rand(bs.len - 1)]
+    cs.add spanRange(a, b)
+  SelDraw(docId: "fuzz-ladder-c" & $clsIdx, doc: ctx.doc, boundaries: bs,
+          ranges: cs, primary: r.rand(3), k: 4,
+          intended: classifySelection(cs))
+
+proc runFuzz(clsIdx: int; r: var Rng; rounds, stepsPerRound: int;
+             plant: FuzzPlant = nil): FuzzOutcome =
   ## §9's invariant set, for selections: after EVERY step the selection is
   ## ordered, non-empty, its primary index is in range, and it is CANONICAL —
   ## nothing overlapping and no mergeable adjacent pair left. That is
   ## `invariantViolation` below, which is the canonical-form predicate; two
   ## abutting NON-EMPTY ranges are a legal state and the sweep must not report
   ## them. Seeded from the corpus, and the shortest breaking PREFIX is what
-  ## gets reported.
+  ## gets reported — and then, §4.5, that prefix SHRUNK, beside it.
   result.problems = @[]
   for round in 0 ..< rounds:
     let text = genAlternatingDoc(r, clsIdx, 12, 7, 2)
     var ctx = initOpCtx(text)
-    var sel = block:
-      var cs: seq[SelectionRange] = @[]
-      let bs = ctx.boundaries
-      for i in 0 ..< 4:
-        let a = bs[r.rand(bs.len - 1)]
-        let b = bs[r.rand(bs.len - 1)]
-        cs.add spanRange(a, b)
-      editorSelection(cs, r.rand(3))
+    var record = FuzzRound(start: fuzzStart(ctx, clsIdx, r))
+    var sel = editorSelection(record.start.ranges, record.start.primary)
     for step in 1 .. stepsPerRound:
       let op = SelectionOp(r.rand(SelectionOpCount - 1))
-      let before = sel.rangeCount
-      let t = runOp(ctx, op, sel)
-      let after = t.changes.apply(ctx.doc)
-      if after.len != t.changes.newLength:
-        result.problems.add "step " & $step & ": byte length " & $after.len &
-          " is not the fold " & $t.changes.newLength
-      sel = t.selection.get
-      let v = sel.invariantViolation
-      if v.len > 0:
-        result.problems.add "step " & $step & " (" & $op & "): " & v
-      if sel.rangeCount > before:
-        result.problems.add "step " & $step & " (" & $op & "): range count rose " &
-          $before & " -> " & $sel.rangeCount
-      if sel.rangeCount < before: inc result.merges
-      if after != ctx.doc:
-        inc result.edits
-        ctx = initOpCtx(after)
-      for x in sel:
-        if x.rangeTo > ctx.doc.len:
-          result.problems.add "step " & $step & " (" & $op & "): " & $x &
-            " is outside a document of " & $ctx.doc.len & " bytes"
+      record.ops.add op
+      fuzzStep(ctx, sel, op, step, plant, result)
       inc result.steps
-      if result.problems.len > 0: return
+      if result.problems.len > 0:
+        result.shrunk = report(shrinkFailure(record, proc (x: FuzzRound): bool =
+          replayRound(x, plant).problems.len > 0))
+        return
 
 var fuzzMerges = 0
 var fuzzEdits = 0
@@ -836,6 +1026,8 @@ suite "PLAT-26 — FUZZ-3: the selection is always normalised":
       var r = initRng(Seed xor 0xf3f3'u32 + uint32(clsIdx) * 104729'u32)
       let o = runFuzz(clsIdx, r, rounds = 3, stepsPerRound = 14)
       for p in o.problems: checkpoint(p)
+      # §4.5: the breaking prefix, shrunk, beside the original.
+      if o.shrunk.len > 0: checkpoint(o.shrunk)
       counted o.problems.len == 0
       counted o.steps == 42
       fuzzMerges += o.merges
@@ -1180,6 +1372,109 @@ suite "PLAT-26 — the shrinker reaches a known minimum":
     counted small.ranges.len == 1
     counted small.doc == draw.doc
     counted small.isValidDraw
+
+# ===========================================================================
+# §4.5 THROUGH THE HARNESS — a failing cell prints its counterexample SHRUNK
+# ===========================================================================
+#
+# The cases above test the shrinker. These test that the CELLS use it: each
+# plants a failure into the very runner the law and fuzz cells call — the
+# runner takes the property as a parameter for exactly this — and asserts that
+# what it reports is the original draw AND its locally minimal reduction, with
+# the reduction at the plant's known minimum.
+
+proc plantedS2(law: LawId; draw: SelDraw; drawn: LawDraws;
+               o: var LawOutcome) =
+  ## `LAW-S2`, made false for every draw of three or more ranges.
+  judgeLaw(law, draw, drawn, o)
+  o.note(draw.ranges.len < 3,
+         "planted: LAW-S2 refuses K >= 3 :: " & describe(draw))
+
+proc plantedEditStep(step: int; op: SelectionOp;
+                     sel: EditorSelection): string =
+  ## A FUZZ-3 problem at the first operation that EDITS, whatever came before.
+  if op in {opInsertText, opDeleteRange}:
+    "planted: step " & $step & " is the editing operation " & $op
+  else: ""
+
+suite "PLAT-26 — a failing cell reports its counterexample shrunk, beside the original":
+
+  test "a planted LAW-S2 failure at K >= 3 is reported shrunk to three ranges":
+    # The plant is the reproducer of a harness that did NOT shrink: `LAW-S2`
+    # false for K >= 3. Its minimal counterexample is arithmetic — exactly
+    # three ranges — and the selection generator's reductions can also empty
+    # every range, so the minimum is three CARETS. The cell's own seed is
+    # used, so the original is the draw the real cell sees.
+    for k in [3, 7]:
+      var r = initRng(Seed + uint32(ord(lawS2)) * 1013'u32 + uint32(k) * 7919'u32)
+      let o = runLaw(lawS2, k, r, plantedS2)
+      echo "  planted LAW-S2 x K=" & $k & " reports:\n" & o.shrunk.indent(4)
+      counted o.failures.len > 0                  # the plant reddened the cell
+      counted o.draws == DrawsPerCell
+      counted o.shrunk.contains("original:  ")
+      counted o.shrunk.contains("shrunk to: ")
+      let ex = o.counterexample
+      counted ex.original.ranges.len == k
+      counted ex.stillFails
+      counted ex.shrinkError.len == 0
+      # THE KNOWN MINIMUM, as numbers: three ranges, none of them covering a
+      # byte. And the report names that draw rather than another.
+      counted ex.shrunk.ranges.len == 3
+      var covered = 0
+      for x in ex.shrunk.ranges: covered += x.byteLen
+      counted covered == 0
+      counted o.shrunk.contains("shrunk to: " & describe(ex.shrunk))
+      # LOCALLY MINIMAL, by exhausting the reductions rather than trusting the
+      # loop that produced the result.
+      proc fails(d: SelDraw): bool =
+        var scratch: LawOutcome
+        plantedS2(lawS2, d, LawDraws(), scratch)
+        scratch.failedNotes > 0
+      var smallerAndStillFailing = 0
+      for cand in shrinkCandidates(ex.shrunk):
+        if cand.isValidDraw and fails(cand): inc smallerAndStillFailing
+      counted smallerAndStillFailing == 0
+
+  test "a planted FUZZ-3 failure is reported as ONE editing operation on ONE caret":
+    # The plant fails a stream at its first editing operation, so the
+    # breaking prefix the runner records ends with one; every operation
+    # before it can be dropped and every range but one removed and emptied.
+    # The known minimum: one operation, an editing one, over one caret.
+    var r = initRng(Seed xor 0xf3f3'u32 + uint32(1) * 104729'u32)
+    let o = runFuzz(1, r, rounds = 3, stepsPerRound = 14, plant = plantedEditStep)
+    echo "  planted FUZZ-3 x corpus class 1 reports:\n" & o.shrunk.indent(4)
+    counted o.problems.len > 0                   # the plant reddened the cell
+    counted o.shrunk.contains("original:  ")
+    counted o.shrunk.contains("shrunk to: ")
+    counted o.shrunk.contains("ops=1 [")
+    let oneEdit = o.shrunk.contains("ops=1 [opInsertText]") or
+                  o.shrunk.contains("ops=1 [opDeleteRange]")
+    counted oneEdit
+
+  test "the fuzz round's own shrinker reaches its known minimum, locally":
+    # The same plant, against `shrink` directly, so the minimum can be read
+    # off the value and LOCAL MINIMALITY asserted by exhausting the round's
+    # candidates — a check the report text cannot make.
+    var r = initRng(Seed xor 0x7a7a'u32)
+    let text = genAlternatingDoc(r, 3, 12, 7, 2)
+    let ctx = initOpCtx(text)
+    var round = FuzzRound(start: fuzzStart(ctx, 3, r))
+    for i in 0 ..< 12:
+      round.ops.add SelectionOp(i mod SelectionOpCount)
+    proc fails(x: FuzzRound): bool =
+      replayRound(x, plantedEditStep).problems.len > 0
+    counted fails(round)
+    counted round.ops.len == 12
+    let small = shrink(round, fails)
+    counted fails(small)
+    counted small.ops.len == 1
+    counted small.ops[0] in {opInsertText, opDeleteRange}
+    counted small.start.ranges.len == 1
+    counted small.start.ranges[0].isEmpty
+    var smallerAndStillFailing = 0
+    for cand in shrinkCandidates(small):
+      if cand.isValidRound and fails(cand): inc smallerAndStillFailing
+    counted smallerAndStillFailing == 0
 
 # ---------------------------------------------------------------------------
 # The tally
