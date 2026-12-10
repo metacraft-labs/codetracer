@@ -43,6 +43,7 @@
 import std/[strutils, tables, algorithm]
 
 import ../editor/wrap
+import ../editor/word_classifier
 
 export wrap.WrapSettings, wrap.DisplayRow
 
@@ -292,11 +293,36 @@ func wrapSettingsFor*(columns: int; policy: ColumnPolicy): WrapSettings =
   WrapSettings(wrapColumn: columns, policy: policy, breakAtWords: true)
 
 proc wrapRowsOf*(text: string; columns: int; policy: ColumnPolicy;
-                 line = 0): seq[DisplayRow] =
+                 line = 0; firstRow = 0; maxRows = high(int)): seq[DisplayRow] =
   ## One line's display rows at `columns` view columns (one row when
   ## `columns <= 0`), broken where `editor/wrap` breaks them, so a renderer
   ## and the display motions agree on every row.
-  wrapLine(lineMetrics(text, policy), line, columns, breakAtWords = true)
+  ##
+  ## **A SCREEN ASKS FOR THE ROWS IT DRAWS.** `firstRow` and `maxRows` select
+  ## rows `firstRow ..< firstRow + maxRows` of the line — the same rows, field
+  ## for field, as the whole list holds there — and the line is measured only
+  ## as far as they reach. Wrapping is greedy, so every row but the last of a
+  ## prefix of the line that ends at a cut (`word_classifier.isClusterCut`)
+  ## is a row of the whole line: the prefix is measured, doubled while it
+  ## holds too few rows, and the whole line is measured only when the rows
+  ## asked for reach its end. Drawing one screen of a one-megabyte line
+  ## wrapped all of it, ~100 ms a frame.
+  if maxRows <= 0 or firstRow < 0: return @[]
+  let want = if maxRows > high(int) - firstRow: high(int) else: firstRow + maxRows
+  if columns > 0 and want < high(int):
+    var budget = max(1024, (want + 2) * columns)
+    while budget < text.len:
+      let cut = cutAtOrAfter(text, 0, text.len, budget)
+      if cut >= text.len: break
+      let rows = wrapLine(lineMetrics(text[0 ..< cut], policy), line, columns,
+                          breakAtWords = true)
+      if rows.len - 1 >= want: return rows[firstRow ..< want]
+      budget = if budget > text.len div 2: text.len else: budget * 2
+  let rows = wrapLine(lineMetrics(text, policy), line, columns,
+                      breakAtWords = true)
+  if firstRow == 0 and want >= rows.len: return rows
+  if firstRow >= rows.len: return @[]
+  rows[firstRow ..< min(rows.len, want)]
 
 func rowOfByte*(rows: openArray[DisplayRow]; byteInLine: int): int =
   ## The index of the row that draws the character at `byteInLine` (a

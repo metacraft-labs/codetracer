@@ -149,6 +149,7 @@ import ./selection
 import ./selection_ops
 import ./text_store
 import ./rope
+import ./word_classifier
 
 export selection, selection_ops, text_store
 export widthMod.AmbiguousWidth   ## the enum, and with it `awNarrow`/`awWide`
@@ -235,10 +236,35 @@ type
     row*: int       ## GLOBAL display row index, 0-based
     column*: int    ## cells from the row's left edge
 
+  LinePiece = object
+    ## A stretch of a long line, measured on its own: its clusters' bytes are
+    ## counted from the piece's first byte and their columns from the column
+    ## the piece starts at, so a piece the edit did not touch moves with no
+    ## change to it. It begins and ends at `word_classifier.isClusterCut`
+    ## cuts, so its clusters are the line's.
+    byteLen: int
+    width: int
+    hasTab: bool      ## its width depends on the column it starts at
+    clusters: seq[ClusterCell]
+
+  PieceRef = ref LinePiece
+
   LineEntry = object
     ## One logical line: its cluster metrics and its display rows.
+    ##
+    ## **A LONG LINE OF A VIEW THAT DOES NOT WRAP IS KEPT IN PIECES**
+    ## (`PiecedLineBytes`): `pieces` holds its clusters, `metrics` only its
+    ## byte length and width, and the prefix sums say where each piece
+    ## starts. An edit re-measures the pieces it touched and moves the rest;
+    ## re-measuring the whole line cost a keystroke ~120 ms on a one-megabyte
+    ## line. `flatMetricsOf` gives the line's metrics whole for the questions
+    ## that want them.
     metrics: LineMetrics
     rows: seq[DisplayRow]
+    pieces: seq[PieceRef]
+    pieceByte: seq[int]     ## len == pieces.len + 1: the byte piece k starts at
+    pieceColumn: seq[int]   ## len == pieces.len + 1: the column it starts at
+    pieceCluster: seq[int]  ## len == pieces.len + 1: the clusters before it
 
   EntryRef = ref LineEntry
     ## By reference inside its chunk too: a splice that rebuilds a chunk
@@ -425,6 +451,27 @@ func expandTabs*(text: string; policy: ColumnPolicy;
       result.add c.text
     col += w
 
+var bytesMeasured* = 0
+  ## Every byte the module has segmented into clusters, ever: what the suite
+  ## bounds to show that an edit of a long line re-measures the pieces it
+  ## touched and not the line.
+
+proc measureInto(text: string; startColumn: int; policy: ColumnPolicy;
+                 clusters: var seq[ClusterCell]): tuple[width: int; hasTab: bool] =
+  ## Segment `text`, which starts at logical-line column `startColumn`, and
+  ## append its clusters with columns counted from `startColumn`.
+  {.cast(noSideEffect).}:
+    bytesMeasured += text.len
+  var col = startColumn
+  for c in graphemeClusters(text):
+    let w = cellsOf(c.text, col, policy)
+    clusters.add ClusterCell(startByte: c.start, stopByte: c.stop,
+                             cells: w, column: col - startColumn,
+                             blank: c.text == " " or c.text == "\t")
+    if c.text == "\t": result.hasTab = true
+    col += w
+  result.width = col - startColumn
+
 proc lineMetrics*(line: string; policy: ColumnPolicy): LineMetrics =
   ## Segment one logical line once and record every cluster's cells and column.
   ##
@@ -433,14 +480,31 @@ proc lineMetrics*(line: string; policy: ColumnPolicy): LineMetrics =
   ## the JS lane is where that shows up first.
   result.byteLen = line.len
   result.clusters = @[]
-  var col = 0
-  for c in graphemeClusters(line):
-    let w = cellsOf(c.text, col, policy)
-    result.clusters.add ClusterCell(startByte: c.start, stopByte: c.stop,
-                                    cells: w, column: col,
-                                    blank: c.text == " " or c.text == "\t")
-    col += w
-  result.width = col
+  result.width = measureInto(line, 0, policy, result.clusters).width
+
+const
+  PieceBytes* = 2048
+    ## About how many bytes of a long line one piece holds (`LinePiece`): an
+    ## edit re-measures one or two of them, ~0.1 ms natively.
+  PiecedLineBytes* = 2 * PieceBytes
+    ## A line longer than this, in a cache that does not wrap, is kept in
+    ## pieces.
+
+proc piecesOf(text: string; startColumn: int;
+              policy: ColumnPolicy): seq[PieceRef] =
+  ## `text` — a line, or a stretch of one between two cuts — measured in
+  ## pieces of about `PieceBytes`, each ending at a cut. The text starts at
+  ## logical-line column `startColumn`, which a tab's width depends on.
+  var a = 0
+  var col = startColumn
+  while a < text.len:
+    let b = if text.len - a <= PieceBytes + PieceBytes div 2: text.len
+            else: cutAtOrAfter(text, 0, text.len, a + PieceBytes)
+    let p = PieceRef(byteLen: b - a)
+    (p.width, p.hasTab) = measureInto(text[a ..< b], col, policy, p.clusters)
+    result.add p
+    col += p.width
+    a = b
 
 func continuationIndentOf*(m: LineMetrics; wrapColumn: int;
                            wrapIndent: WrapIndent; tabStop: int): int =
@@ -551,6 +615,36 @@ proc documentLines*(doc: string): seq[string] =
       start = i + 1
   result.add doc[start .. ^1]
 
+proc piecedEntry(pieces: sink seq[PieceRef]; line: int;
+                 settings: WrapSettings): EntryRef =
+  ## A line held in `pieces`, with its prefix sums and its one row.
+  result = EntryRef(pieces: pieces)
+  let n = result.pieces.len
+  result.pieceByte = newSeq[int](n + 1)
+  result.pieceColumn = newSeq[int](n + 1)
+  result.pieceCluster = newSeq[int](n + 1)
+  for k in 0 ..< n:
+    let p = result.pieces[k]
+    result.pieceByte[k + 1] = result.pieceByte[k] + p.byteLen
+    result.pieceColumn[k + 1] = result.pieceColumn[k] + p.width
+    result.pieceCluster[k + 1] = result.pieceCluster[k] + p.clusters.len
+  result.metrics = LineMetrics(byteLen: result.pieceByte[n],
+                               width: result.pieceColumn[n], clusters: @[])
+  result.rows = wrapLineWith(result.metrics, line, settings)
+
+func flatMetricsOf(e: LineEntry): LineMetrics =
+  ## The line's metrics whole: its own, or its pieces' joined.
+  if e.pieces.len == 0: return e.metrics
+  result.byteLen = e.metrics.byteLen
+  result.width = e.metrics.width
+  result.clusters = newSeqOfCap[ClusterCell](e.pieceCluster[^1])
+  for k, p in e.pieces:
+    for cl in p.clusters:
+      result.clusters.add ClusterCell(
+        startByte: cl.startByte + e.pieceByte[k],
+        stopByte: cl.stopByte + e.pieceByte[k], cells: cl.cells,
+        column: cl.column + e.pieceColumn[k], blank: cl.blank)
+
 const ChunkLines* = 256
   ## Lines per chunk of a `WrapCache`. A splice re-chunks the touched chunks
   ## and rebuilds one prefix entry per chunk, so the cost of a keystroke is
@@ -593,25 +687,46 @@ var linesMeasured* = 0
   ## (PLAT-94 deliverable 3): opening a file and showing a screen of it
   ## should measure that screen's lines, not the file's.
 
+proc measuredLine(ch: Chunk; j: int): EntryRef =
+  ## Line `j` of a pending chunk, measured from the chunk's document: whole,
+  ## or in pieces when it is long (`PiecedLineBytes`).
+  let a = ch.srcByte + ch.byteOff[j]
+  let n = ch.lines[j].metrics.byteLen
+  let text = ch.src.sliceText(a, a + n)
+  if n > PiecedLineBytes:
+    result = piecedEntry(piecesOf(text, 0, ch.settings.policy), 0, ch.settings)
+  else:
+    result = EntryRef(metrics: lineMetrics(text, ch.settings.policy))
+    result.rows = wrapLineWith(result.metrics, 0, ch.settings)
+  if result.rows.len != 1 or result.metrics.byteLen != n:
+    raise newException(WrapError,
+      "wrap cache: a pending chunk's line measured " & $result.rows.len &
+      " row(s) and " & $result.metrics.byteLen & " bytes; it was built as " &
+      "one row of " & $n & ". Only an unwrapped cache is lazy.")
+  {.cast(noSideEffect).}:
+    linesMeasured += 1
+
 proc fillChunk(ch: Chunk) =
   ## Measure a pending chunk's lines from its document (see `Chunk`).
   if not ch.pending: return
   for j in 0 ..< ch.lines.len:
-    let a = ch.srcByte + ch.byteOff[j]
-    let b = a + ch.lines[j].metrics.byteLen
-    let m = lineMetrics(ch.src.sliceText(a, b), ch.settings.policy)
-    let rows = wrapLineWith(m, 0, ch.settings)
-    if rows.len != 1 or m.byteLen != ch.lines[j].metrics.byteLen:
-      raise newException(WrapError,
-        "wrap cache: a pending chunk's line measured " & $rows.len &
-        " row(s) and " & $m.byteLen & " bytes; it was built as one row of " &
-        $ch.lines[j].metrics.byteLen & ". Only an unwrapped cache is lazy.")
-    ch.lines[j].metrics = m
-    ch.lines[j].rows = rows
-  {.cast(noSideEffect).}:
-    linesMeasured += ch.lines.len
+    let e = measuredLine(ch, j)
+    ch.lines[j].metrics = e.metrics
+    ch.lines[j].rows = e.rows
+    ch.lines[j].pieces = e.pieces
+    ch.lines[j].pieceByte = e.pieceByte
+    ch.lines[j].pieceColumn = e.pieceColumn
+    ch.lines[j].pieceCluster = e.pieceCluster
   ch.pending = false
   ch.src = nil
+
+proc carriedLines(ch: Chunk; j0, j1: int): seq[EntryRef] =
+  ## Lines `j0 ..< j1` of `ch`, for a splice that carries them into a new
+  ## chunk. A pending chunk's are measured for the new cache and the chunk
+  ## is left as it was, so the lines the splice replaces — a one-megabyte
+  ## line on the first keystroke after opening it — are not measured first.
+  for j in j0 ..< j1:
+    result.add(if ch.pending: measuredLine(ch, j) else: ch.lines[j])
 
 func entryRefAt(c: WrapCache; line: int): EntryRef =
   let k = c.chunkOfLine(line)
@@ -634,6 +749,11 @@ func lineStartAt(c: WrapCache; line: int): int =
   ## The document offset `line` begins at.
   let k = c.chunkOfLine(line)
   c.chunkByte[k] + c.chunks[k].byteOff[line - c.chunkLine[k]]
+
+func lineByteLenAt(c: WrapCache; line: int): int =
+  ## The line's byte length, without measuring a pending chunk.
+  let k = c.chunkOfLine(line)
+  c.chunks[k].lines[line - c.chunkLine[k]].metrics.byteLen
 
 func lineOfGlobalRow(c: WrapCache; row: int): int =
   let k = c.chunkRow.upperBound(row) - 1
@@ -784,8 +904,13 @@ proc rewrap*(c: WrapCache; wrapColumn: int): WrapCache =
   result.settings.wrapColumn = wrapColumn
   var lines = newSeq[EntryRef](c.lineCount)
   for i in 0 ..< c.lineCount:
-    lines[i] = EntryRef(metrics: c.entryAt(i).metrics)
-    lines[i].rows = wrapLineWith(lines[i].metrics, i, result.settings)
+    let e = c.entryRefAt(i)
+    if e.pieces.len > 0 and wrapColumn <= 0:
+      # Still unwrapped: the pieces are the line's at any width.
+      lines[i] = piecedEntry(e.pieces, i, result.settings)
+    else:
+      lines[i] = EntryRef(metrics: flatMetricsOf(e[]))
+      lines[i].rows = wrapLineWith(lines[i].metrics, i, result.settings)
   result.installChunks(chunked(lines))
 
 func settings*(c: WrapCache): WrapSettings = c.settings
@@ -793,7 +918,9 @@ func lineCount*(c: WrapCache): int = c.lineCount
 func rowCount*(c: WrapCache): int = c.chunkRow[^1]
 func firstRowOf*(c: WrapCache; line: int): int = c.rowBaseAt(line)
 func rowsInLine*(c: WrapCache; line: int): int = c.entryAt(line).rows.len
-func metricsOf*(c: WrapCache; line: int): LineMetrics = c.entryAt(line).metrics
+func metricsOf*(c: WrapCache; line: int): LineMetrics =
+  ## The line's metrics whole; a line held in pieces is joined (O(line)).
+  flatMetricsOf(c.entryAt(line))
 func lineStartOffset*(c: WrapCache; line: int): int = c.lineStartAt(line)
 
 proc refuseStaleCache*(c: WrapCache; doc: string) =
@@ -891,6 +1018,58 @@ template lenOf(r: Rope): int = rope.len(r)
 template byteOf(r: Rope; i: int): char = char(rope.byteAt(r, i))
 template sliceOf(r: Rope; a, b: int): string = rope.sliceBytes(r, a, b)
 
+func cutByte(r: Rope; i: int): char =
+  ## A rope as a `word_classifier` line source, for the cut tests below.
+  {.cast(noSideEffect).}:
+    result = char(rope.byteAt(r, i))
+
+proc splicedPieces[T](old: LineEntry; newDoc: T; s, n, ea, eb, delta: int;
+                      policy: ColumnPolicy): seq[PieceRef] =
+  ## The pieces of a long line after an edit of its bytes `ea ..< eb` (old
+  ## offsets in the line) that moved what follows by `delta`: the line now
+  ## holds `newDoc[s ..< s + n]`.
+  ##
+  ## The pieces the edit touched are re-measured between two piece edges
+  ## that are still cuts of the new line, at least a few bytes clear of the
+  ## edit so the code points beside each edge are the old ones. The pieces
+  ## before are kept as they are. The pieces after are kept and move by the
+  ## re-measured stretch's change of width — except that a tab's width
+  ## depends on its column, so after a move that is not a whole number of
+  ## tab stops the first piece holding a tab is re-measured too; past its
+  ## first tab the columns are back on the old grid, and the rest are kept.
+  const Clear = 8
+  let count = old.pieces.len
+  let last = s + n
+  var k0 = clamp(old.pieceByte.upperBound(ea) - 1, 0, count - 1)
+  while k0 > 0 and (old.pieceByte[k0] + Clear > ea or
+                    not isClusterCut(newDoc, s, last, s + old.pieceByte[k0])):
+    dec k0
+  var k1 = clamp(old.pieceByte.upperBound(eb) - 1, 0, count - 1)
+  while k1 < count - 1 and
+        (old.pieceByte[k1 + 1] < eb + Clear or
+         not isClusterCut(newDoc, s, last, s + old.pieceByte[k1 + 1] + delta)):
+    inc k1
+  result = old.pieces[0 ..< k0]
+  var col = old.pieceColumn[k0]
+  for p in piecesOf(sliceOf(newDoc, s + old.pieceByte[k0],
+                            s + old.pieceByte[k1 + 1] + delta), col, policy):
+    result.add p
+    col += p.width
+  let tabStop = cellsOf("\t", 0, policy)
+    ## A tab's cells at column 0: the tab size when tabs are expanded, and
+    ## then — only then — a tab's width depends on where it starts.
+  for k in k1 + 1 ..< count:
+    let p = old.pieces[k]
+    let shift = col - old.pieceColumn[k]
+    if p.hasTab and tabStop > 0 and shift mod tabStop != 0:
+      for q in piecesOf(sliceOf(newDoc, s + old.pieceByte[k] + delta,
+                                s + old.pieceByte[k + 1] + delta), col, policy):
+        result.add q
+        col += q.width
+    else:
+      result.add p
+      col += p.width
+
 proc updateWrapCacheOver[T](c: WrapCache; oldLen: int; cs: ChangeSet;
                             newDoc: T): WrapCache =
   ## `updateWrapCache`'s splice over any byte source: a string, or the new
@@ -941,30 +1120,36 @@ proc updateWrapCacheOver[T](c: WrapCache; oldLen: int; cs: ChangeSet;
   # The touched lines, found through the cache's own line starts rather than
   # by splitting the document: the line holding `loA` starts at the same
   # offset in both documents, and the new document's lines from there run
-  # to the line holding `hiB`.
+  # to the line holding `hiB`. Only the changed span is read for newlines:
+  # before it the first line's bytes are the old line's, after it the last
+  # line's are, and a line holds no newline — so on a one-megabyte line a
+  # keystroke reads the byte it typed, not the line.
   let firstLine = max(0, c.lineAtOffset(loA))
   let lastOldLine = max(0, c.lineAtOffset(hiA))
   let firstStart = c.lineStartAt(firstLine)
-  var touched: seq[string] = @[]
+  let delta = newLen - oldLen
+  let i = c.lineStartAt(lastOldLine) + c.lineByteLenAt(lastOldLine) + delta
+  var spans: seq[tuple[a, b: int]] = @[]
   var lineBegin = firstStart
-  var i = firstStart
-  while true:
-    if i == newLen or byteOf(newDoc, i) == '\n':
-      touched.add sliceOf(newDoc, lineBegin, i)
-      if i >= hiB or i == newLen: break
-      lineBegin = i + 1
-    inc i
-  let lastNewLine = firstLine + touched.len - 1
+  for k in max(firstStart, loB) ..< min(hiB, i):
+    if byteOf(newDoc, k) == '\n':
+      spans.add (lineBegin, k)
+      lineBegin = k + 1
+  spans.add (lineBegin, i)
+  let lastNewLine = firstLine + spans.len - 1
   # The line after the touched ones is the old line after `lastOldLine`,
   # moved by the length change; a splice that disagreed would leave the cache
   # describing other lines than the document's, so it RAISES rather than
   # carrying on (the same rule as the line count below).
-  let delta = newLen - oldLen
   if lastOldLine + 1 < c.lineCount and
      c.lineStartAt(lastOldLine + 1) + delta != i + 1:
     raise newException(WrapError,
       "wrap cache: the line after the edit starts at " & $(i + 1) &
       " and the carried line at " & $(c.lineStartAt(lastOldLine + 1) + delta))
+  if i > newLen or (i < newLen and byteOf(newDoc, i) != '\n'):
+    raise newException(WrapError,
+      "wrap cache: the edit's last line ends at byte " & $i &
+      " of a document of " & $newLen & ", and not at a newline")
 
   result.settings = c.settings
   result.docLen = newLen
@@ -977,19 +1162,36 @@ proc updateWrapCacheOver[T](c: WrapCache; oldLen: int; cs: ChangeSet;
   let cb = c.chunkOfLine(lastOldLine)
   var lines: seq[EntryRef] = @[]
   let chA = c.chunks[ca]
-  fillChunk(chA)
-  for j in 0 ..< firstLine - c.chunkLine[ca]:
-    lines.add chA.lines[j]
-  for k in 0 ..< touched.len:
-    let e = EntryRef(metrics: lineMetrics(touched[k], c.settings.policy))
-    e.rows = wrapLineWith(e.metrics, firstLine + k, c.settings)
+  for e in carriedLines(chA, 0, firstLine - c.chunkLine[ca]):
     lines.add e
+  for k in 0 ..< spans.len:
+    let (a, b) = spans[k]
+    let line = firstLine + k
+    if c.settings.wrapColumn <= 0 and b - a > PiecedLineBytes:
+      # A long line of a view that does not wrap: in pieces. An edit inside
+      # one line that was already in pieces re-measures the pieces it
+      # touched (`splicedPieces`); otherwise the line is measured whole.
+      let old = if spans.len == 1 and firstLine == lastOldLine and
+                   not chA.pending:
+                  chA.lines[firstLine - c.chunkLine[ca]]
+                else: nil
+      let pieces =
+        if not old.isNil and old.pieces.len > 0:
+          splicedPieces(old[], newDoc, a, b - a, loA - firstStart,
+                        hiA - firstStart, delta, c.settings.policy)
+        else:
+          piecesOf(sliceOf(newDoc, a, b), 0, c.settings.policy)
+      lines.add piecedEntry(pieces, line, c.settings)
+    else:
+      let e = EntryRef(metrics: lineMetrics(sliceOf(newDoc, a, b),
+                                            c.settings.policy))
+      e.rows = wrapLineWith(e.metrics, line, c.settings)
+      lines.add e
   let chB = c.chunks[cb]
-  fillChunk(chB)
-  for j in lastOldLine - c.chunkLine[cb] + 1 ..< chB.lines.len:
-    lines.add chB.lines[j]
-  linesRewrapped = touched.len
-  linesMeasured += touched.len
+  for e in carriedLines(chB, lastOldLine - c.chunkLine[cb] + 1, chB.lines.len):
+    lines.add e
+  linesRewrapped = spans.len
+  linesMeasured += spans.len
   var chunks = newSeqOfCap[Chunk](c.chunks.len + 2)
   for k in 0 ..< ca: chunks.add c.chunks[k]
   for ch in chunked(lines): chunks.add ch
@@ -1002,6 +1204,11 @@ proc updateWrapCacheOver[T](c: WrapCache; oldLen: int; cs: ChangeSet;
     raise newException(WrapError,
       "wrap cache: the splice produced " & $result.lineCount &
       " lines and ended at byte " & $i & " of a document of " & $newLen)
+  if result.lineCount != c.lineCount + (lastNewLine - lastOldLine):
+    raise newException(WrapError,
+      "wrap cache: the splice produced " & $result.lineCount &
+      " lines from " & $c.lineCount & ", replacing lines " & $firstLine &
+      ".." & $lastOldLine & " with " & $spans.len)
 
 
 proc updateWrapCache*(c: WrapCache; oldDoc: string; cs: ChangeSet;
@@ -1051,6 +1258,17 @@ func clusterIndexAtOrBefore(m: LineMetrics; byteInLine: int): int =
       hi = mid - 1
   best
 
+func clusterIndexIn(cl: openArray[ClusterCell]; byteInLine: int): int =
+  ## The index of the cluster of `cl` (ordered, contiguous) holding
+  ## `byteInLine`, which is inside them.
+  var lo = 0
+  var hi = cl.len - 1
+  while lo < hi:
+    let mid = (lo + hi + 1) div 2
+    if cl[mid].startByte <= byteInLine: lo = mid
+    else: hi = mid - 1
+  lo
+
 func columnOfByte*(m: LineMetrics; byteInLine: int): int =
   ## The logical-line display column at `byteInLine`. A byte that is NOT a
   ## cluster boundary answers with the column of the cluster it is inside —
@@ -1058,6 +1276,58 @@ func columnOfByte*(m: LineMetrics; byteInLine: int): int =
   ## boundary"*, decided here and once.
   let i = clusterIndexAtOrBefore(m, byteInLine)
   if i < 0: m.width else: m.clusters[i].column
+
+func entryColumnOfByte(e: LineEntry; byteInLine: int): int =
+  ## `columnOfByte` of the line `e`, whole or in pieces.
+  if e.pieces.len == 0: return columnOfByte(e.metrics, byteInLine)
+  if byteInLine >= e.metrics.byteLen: return e.metrics.width
+  let k = e.pieceByte.upperBound(max(0, byteInLine)) - 1
+  let p = e.pieces[k]
+  e.pieceColumn[k] +
+    p.clusters[clusterIndexIn(p.clusters, byteInLine - e.pieceByte[k])].column
+
+func caretFactsAt*(c: WrapCache; pos: TextPos):
+    tuple[clusters, column, width: int] =
+  ## What a front end reads about the caret at `pos`, from the line's
+  ## metrics rather than by segmenting the line again: how many of the line's
+  ## clusters start before it (its cluster column), the cells of those
+  ## clusters at the cache's policy (its display column, as
+  ## `selection.columnAt` counts it — a byte inside a cluster is past it),
+  ## and the line's width. A bisection, in a line of any length.
+  if pos.line < 0 or pos.line >= c.lineCount:
+    raise newException(WrapError,
+      "wrap: line " & $pos.line & " outside a document of " &
+      $c.lineCount & " line(s)")
+  let e = c.entryRefAt(pos.line)
+  let b = pos.column
+  if b < 0 or b > e.metrics.byteLen:
+    raise newException(WrapError,
+      "wrap: byte column " & $b & " outside line " & $pos.line &
+      " of " & $e.metrics.byteLen & " byte(s)")
+  result.width = e.metrics.width
+  if b == e.metrics.byteLen:
+    result.clusters = if e.pieces.len > 0: e.pieceCluster[^1]
+                      else: e.metrics.clusters.len
+    result.column = e.metrics.width
+    return
+  var cl: ClusterCell
+  if e.pieces.len > 0:
+    let k = e.pieceByte.upperBound(b) - 1
+    let p = e.pieces[k]
+    let i = clusterIndexIn(p.clusters, b - e.pieceByte[k])
+    cl = p.clusters[i]
+    cl.startByte += e.pieceByte[k]
+    cl.column += e.pieceColumn[k]
+    result.clusters = e.pieceCluster[k] + i
+  else:
+    let i = clusterIndexIn(e.metrics.clusters, b)
+    cl = e.metrics.clusters[i]
+    result.clusters = i
+  if cl.startByte == b:
+    result.column = cl.column
+  else:
+    result.clusters += 1
+    result.column = cl.column + cl.cells
 
 proc toDisplay*(c: WrapCache; pos: TextPos): DisplayPos =
   ## Logical → display. Total over every byte of every line.
@@ -1074,12 +1344,12 @@ proc toDisplay*(c: WrapCache; pos: TextPos): DisplayPos =
     raise newException(WrapError,
       "wrap: line " & $pos.line & " outside a document of " &
       $c.lineCount & " line(s)")
-  let m = c.entryAt(pos.line).metrics
-  if pos.column < 0 or pos.column > m.byteLen:
+  let e = c.entryRefAt(pos.line)
+  if pos.column < 0 or pos.column > e.metrics.byteLen:
     raise newException(WrapError,
       "wrap: byte column " & $pos.column & " outside line " & $pos.line &
-      " of " & $m.byteLen & " byte(s)")
-  let col = columnOfByte(m, pos.column)
+      " of " & $e.metrics.byteLen & " byte(s)")
+  let col = entryColumnOfByte(e[], pos.column)
   let rs = c.entryAt(pos.line).rows
   var idx = rs.len - 1
   for k in 0 ..< rs.len:
@@ -1111,10 +1381,25 @@ proc toLogical*(c: WrapCache; d: DisplayPos): TextPos =
     raise newException(WrapError,
       "wrap: display column " & $d.column & " outside row " & $d.row &
       " of width " & $r.width)
-  let m = c.entryAt(r.line).metrics
+  let e = c.entryRefAt(r.line)
   # A column inside a continuation row's indent names the row's first text
   # position, as a click in the indent does in every editor that indents.
   let target = r.startColumn + max(0, d.column - r.indent)
+  if e.pieces.len > 0:
+    # A line in pieces is one row (an unwrapped view): the piece whose
+    # columns reach past `target`, then the cluster in it, by bisection.
+    if target >= e.metrics.width: return textPos(r.line, r.endByte)
+    let k = e.pieceColumn.upperBound(target) - 1
+    let p = e.pieces[k]
+    let rel = target - e.pieceColumn[k]
+    var lo = 0
+    var hi = p.clusters.len - 1
+    while lo < hi:
+      let mid = (lo + hi) div 2
+      if p.clusters[mid].column + p.clusters[mid].cells > rel: hi = mid
+      else: lo = mid + 1
+    return textPos(r.line, e.pieceByte[k] + p.clusters[lo].startByte)
+  let m = e.metrics
   for cl in m.clusters:
     if cl.startByte < r.startByte: continue
     if cl.startByte >= r.endByte: break
@@ -1144,7 +1429,7 @@ func lastColumnOf*(c: WrapCache; row: int): int =
   ## thing for the same reason — `g$` lands ON the last character.
   let r = c.rowAt(row)
   if c.isLastRowOfLine(row): return r.width
-  let m = c.entryAt(r.line).metrics
+  let m = flatMetricsOf(c.entryAt(r.line))
   var best = r.indent
   for cl in m.clusters:
     if cl.startByte < r.startByte: continue
@@ -1175,8 +1460,8 @@ proc isDisplayClusterBoundary*(c: WrapCache; d: DisplayPos): bool =
   if d.column < 0 or d.column > r.width: return false
   if d.column < r.indent: return false
   let p = c.toLogical(d)
-  let m = c.entryAt(r.line).metrics
-  columnOfByte(m, p.column) == r.startColumn + d.column - r.indent
+  entryColumnOfByte(c.entryAt(r.line), p.column) ==
+    r.startColumn + d.column - r.indent
 
 func columnCanonical*(m: LineMetrics; byteInLine: int): int =
   ## The logical space's own representative of the point `byteInLine` sits at:

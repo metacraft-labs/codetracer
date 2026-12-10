@@ -880,6 +880,18 @@ proc caretLineText(d: EditingDocument): tuple[text: string; byteCol: int] =
                 else: n
   (d.state.docText.sliceText(lineStart, lineEnd), pos.column)
 
+proc caretFacts(d: EditingDocument; atViewPolicy: bool;
+                facts: var tuple[clusters, column, width: int]): bool =
+  ## The caret's cluster column, its column and its line's width from the
+  ## core's derived wrap cache (`operations.derivedCaretFacts`), when that is
+  ## of this document — and, with `atViewPolicy`, counted at `viewPolicy`.
+  ## Segmenting the caret's line instead cost ~170 ms a read on a
+  ## one-megabyte line.
+  var policy: ColumnPolicy
+  if not derivedCaretFacts(d.state.docText, d.caretPos, facts, policy):
+    return false
+  not atViewPolicy or policy == d.viewPolicy
+
 proc caretColumn*(d: EditingDocument): int =
   ## **0-based GRAPHEME-CLUSTER column within the caret's line.**
   ##
@@ -895,6 +907,11 @@ proc caretColumn*(d: EditingDocument): int =
   ## CJK cluster is one cluster and two columns; the horizontal view
   ## (Horizontal-Overflow.md §4.5) scrolls in view columns
   ## (`ViewColumnPolicy`), so its caret-follow reads that one.
+  ##
+  ## Read from the core's derived metrics of the line when there are some
+  ## (`caretFacts`): the clusters do not depend on the column policy.
+  var facts: tuple[clusters, column, width: int]
+  if d.caretFacts(false, facts): return facts.clusters
   let (text, byteCol) = d.caretLineText
   let metrics = lineMetrics(text, d.settings.policy)
   for i, c in metrics.clusters:
@@ -905,6 +922,8 @@ proc caretColumn*(d: EditingDocument): int =
 proc caretViewColumn*(d: EditingDocument): int =
   ## The caret's 0-based column in the horizontal view (`ViewColumnPolicy`):
   ## the column the view follows and the bar's mark.
+  var facts: tuple[clusters, column, width: int]
+  if d.caretFacts(true, facts): return facts.column
   let (text, byteCol) = d.caretLineText
   columnAt(text, byteCol, d.viewPolicy)
 
@@ -932,9 +951,13 @@ proc followView*(d: var EditingDocument; v: var HorizontalView;
   let before = v.leftCol
   v.setContent(max(d.contentCols, minContentCols))
   v.setViewport(viewportCols)
-  let (text, byteCol) = d.caretLineText
-  discard v.followCaret(f, d.caretLine, columnAt(text, byteCol, d.viewPolicy),
-                        lineViewWidth(text, d.viewPolicy))
+  var facts: tuple[clusters, column, width: int]
+  if d.caretFacts(true, facts):
+    discard v.followCaret(f, d.caretLine, facts.column, facts.width)
+  else:
+    let (text, byteCol) = d.caretLineText
+    discard v.followCaret(f, d.caretLine, columnAt(text, byteCol, d.viewPolicy),
+                          lineViewWidth(text, d.viewPolicy))
   v.leftCol != before
 
 proc caretFollowOf*(d: EditingDocument): CaretFollow =
@@ -942,6 +965,9 @@ proc caretFollowOf*(d: EditingDocument): CaretFollow =
   ## that PUT the view somewhere on purpose (a find cancelled, §3.5 of
   ## Find-And-Incremental-Search.md: both offsets restored exactly), so the
   ## next frame's caret-follow does not move the view off it again.
+  var facts: tuple[clusters, column, width: int]
+  if d.caretFacts(true, facts):
+    return CaretFollow(line: d.caretLine, column: facts.column, armed: true)
   let (text, byteCol) = d.caretLineText
   CaretFollow(line: d.caretLine,
               column: columnAt(text, byteCol, d.viewPolicy), armed: true)

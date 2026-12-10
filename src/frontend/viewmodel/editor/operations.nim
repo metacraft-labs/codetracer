@@ -859,6 +859,25 @@ proc derivedLineStart*(text: SharedText; line: int; offset: var int): bool =
   offset = e.ctx.store.offsetOf(textPos(line, 0))
   true
 
+proc derivedCaretFacts*(text: SharedText; pos: TextPos;
+                        facts: var tuple[clusters, column, width: int];
+                        policy: var ColumnPolicy): bool =
+  ## `wrap.caretFactsAt` for the caret at `pos` of the memoised `text`, and
+  ## the column policy its display column and width are counted at; false
+  ## when `text` has no derivation. A front end's reads after a keystroke
+  ## (cluster column, view column, the line's width) segmented the caret's
+  ## whole line: ~170 ms on a one-megabyte line.
+  ## A position the derivation does not hold (a caller's stale caret)
+  ## answers false too, so the caller reads its line instead.
+  let e = memoEntryOf(text)
+  if e.isNil: return false
+  try:
+    facts = e.display.cache.caretFactsAt(pos)
+  except WrapError:
+    return false
+  policy = e.settings.policy
+  true
+
 proc derivedLineCount*(text: SharedText; n: var int): bool =
   ## The document's line count from the derived line index; false when the
   ## memo holds no derivation of `text`.
@@ -2584,6 +2603,25 @@ proc lineTextAt(env: OpEnv; line: int): string =
   while result.len > 0 and result[^1] in {'\n', '\r'}:
     result.setLen(result.len - 1)
 
+func cutByte(t: SharedText; i: int): char =
+  ## The document as a `word_classifier` line source: a byte, read from
+  ## whichever form the handle holds (a rope after an edit).
+  {.cast(noSideEffect).}:
+    result = t.byteOf(i)
+
+func cutSlice(t: SharedText; a, b: int): string =
+  ## ... and a window of it.
+  {.cast(noSideEffect).}:
+    result = t.sliceText(a, b)
+
+proc lineContentLen(env: OpEnv; line: int): int =
+  ## `lineTextAt(line).len` without copying the line: its bytes less the
+  ## terminator and the carriage returns before it.
+  let a = env.lineStartOf(line)
+  result = env.ctx.store.lineLen(line)
+  while result > 0 and env.ctx.text.byteOf(a + result - 1) in {'\n', '\r'}:
+    dec result
+
 proc wordUnitAt(env: OpEnv; st: EditorState; offset: int; cell: bool):
     tuple[a, b: int] =
   let line = env.lineOf(offset)
@@ -2975,33 +3013,41 @@ proc mWordStartLeft(env: OpEnv; st: EditorState; r: SelectionRange;
                     args: OpArgs): MotionLanding =
   ## `word-start-left`: VS Code's `Ctrl+Left` (`cursorWordLeft`), the start of
   ## the previous word by `editor.wordSeparators` (`word_classifier.
-  ## wordStartLeft`, which transcribes Monaco). At a line's start it continues
-  ## on the line above, from its end — Monaco's `moveWordLeft`.
+  ## wordStartLeftOf`, which transcribes Monaco). At a line's start it
+  ## continues on the line above, from its end — Monaco's `moveWordLeft`.
   ##
   ## Not `group-left`: a group is a run of one character category, so from
   ## `foo |bar` that stops after the space instead of at `foo`.
+  ##
+  ## It reads a window of the line around the caret, not the line: a press
+  ## on a one-megabyte line copied and segmented all of it.
   var line = env.lineOf(r.head)
   var col = r.head - env.lineStartOf(line)
   if col == 0:
     if line == 0:
       return landing(0)
     dec line
-    col = env.lineTextAt(line).len
-  let text = env.lineTextAt(line)
-  landing(env.lineStartOf(line) + classifierOf(st).wordStartLeft(text, col))
+    col = env.lineContentLen(line)
+  let a = env.lineStartOf(line)
+  landing(classifierOf(st).wordStartLeftOf(env.ctx.text, a,
+                                           a + env.lineContentLen(line),
+                                           a + col))
 
 proc mWordEndRight(env: OpEnv; st: EditorState; r: SelectionRange;
                    args: OpArgs): MotionLanding =
   ## `word-end-right`: VS Code's `Ctrl+Right` (`cursorWordEndRight`), the end
-  ## of the next word (`word_classifier.wordEndRight`). At a line's end it
+  ## of the next word (`word_classifier.wordEndRightOf`). At a line's end it
   ## continues on the line below, from its start — Monaco's `moveWordRight`.
+  ## Like `mWordStartLeft`, it reads a window of the line around the caret.
   var line = env.lineOf(r.head)
   var col = r.head - env.lineStartOf(line)
-  if col >= env.lineTextAt(line).len and line < env.ctx.store.lineCount - 1:
+  if col >= env.lineContentLen(line) and line < env.ctx.store.lineCount - 1:
     inc line
     col = 0
-  let text = env.lineTextAt(line)
-  landing(env.lineStartOf(line) + classifierOf(st).wordEndRight(text, col))
+  let a = env.lineStartOf(line)
+  landing(classifierOf(st).wordEndRightOf(env.ctx.text, a,
+                                          a + env.lineContentLen(line),
+                                          a + col))
 
 func motionDecl(name: string; dd: bool; f: MotionProc;
                 arg = akNone): Declaration =

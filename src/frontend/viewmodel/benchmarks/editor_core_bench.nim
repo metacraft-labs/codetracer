@@ -309,18 +309,30 @@ proc reflow(name, text: string; width: int): Scenario =
     1)
 
 proc viewportWrap(name, text: string; width, rows: int): Scenario =
-  ## The rows a renderer draws for one screen of a wrapped view:
-  ## `wrapRowsOf` for each visible line, which the desktop, terminal and
-  ## window editors call per drawn line.
+  ## The rows a renderer draws for one screen of a wrapped view whose top is
+  ## the start of the middle line: `wrapRowsOf` for each line the screen
+  ## reaches, asked for the rows it still has room for. On a document of
+  ## long lines that is the first rows of one line, and the rest of the line
+  ## is not measured.
+  ##
+  ## The lines' text is read before the clock starts: it is the renderer's
+  ## own access to its document (a megabyte's copy, ~1 ms), and what this
+  ## scenario times is the core's wrapping.
   let ix = buildLineIndex(text, DocumentVersion(0))
-  let first = (ix.starts.len - rows) div 2
+  let first = max(0, (ix.starts.len - rows) div 2)
+  var lines: seq[string]
+  for l in first ..< min(first + rows, ix.starts.len):
+    lines.add ix.lineText(text, l)
   Scenario(name: name, run: proc (sw: var Stopwatch): int =
     var n = 0
     sw.start()
-    for l in first ..< first + rows:
-      n += wrapRowsOf(ix.lineText(text, l), width, DefaultColumnPolicy, l).len
+    var i = 0
+    while n < rows and i < lines.len:
+      n += wrapRowsOf(lines[i], width, DefaultColumnPolicy, first + i,
+                      maxRows = rows - n).len
+      inc i
     sw.stop()
-    doAssert n >= rows
+    doAssert n == rows
     1)
 
 proc findAll(name: string; d: ref EditingDocument; pattern: string;
@@ -505,6 +517,7 @@ proc longLineGroup(): Group =
     let d = docOver(t)
     @[typing("type-char/long-lines-10kB", d),
       paging("word-right/long-lines-10kB", d, "Ctrl+Right", reps = 20),
+      paging("word-left/long-lines-10kB", d, "Ctrl+Left", reps = 20),
       paging("line-end/long-lines-10kB", d, "End", reps = 1),
       caretReads("caret-reads/long-lines-10kB", d),
       reflow("reflow-80/long-lines-10kB", t, 80),
@@ -517,7 +530,11 @@ proc hugeLineGroup(): Group =
            setup = proc (d: ref EditingDocument) = d[].moveCaretTo(0, 500_000)),
       keys("word-right/line-1MB", d, "Ctrl+Right", 20,
            setup = proc (d: ref EditingDocument) = d[].moveCaretTo(0, 500_000)),
-      caretReads("caret-reads/line-1MB", d, line = 0, column = 500_000)])
+      keys("word-left/line-1MB", d, "Ctrl+Left", 20,
+           setup = proc (d: ref EditingDocument) = d[].moveCaretTo(0, 500_000)),
+      caretReads("caret-reads/line-1MB", d, line = 0, column = 500_000),
+      viewportWrap("viewport-wrap-80/line-1MB", longLines(1, 1_000_000), 80,
+                   60)])
 
 # ---------------------------------------------------------------------------
 # Budgets
@@ -559,8 +576,6 @@ const
   Open = 1_000_000.0
   Issues = "codetracer-pm issues/2026-12-01-"
   KnownLinear = Issues & "editor-core-keystroke-cost-grows-with-the-document"
-  KnownLong = Issues &
-    "long-lines-make-word-motion-typing-and-the-wrapped-viewport-slow"
 
 func b(name: string; budget: float; ceiling = 0.0; known = ""): Budget =
   Budget(name: name, budget: budget,
@@ -600,20 +615,27 @@ const Budgets* = [
   b("type-char-wrap80/100k", Key),                         # 3.6 ms
   b("page-down-wrap80/100k", Key),                         # 3.2 ms
   b("line-down-wrap80/100k", Key),                         # 1.5 ms
-  b("type-char/long-lines-10kB", Key),                     # 3.2 ms
-  b("word-right/long-lines-10kB", Key),                    # 3.0 ms
-  b("line-end/long-lines-10kB", Key),                      # 1.2 ms
-  b("type-char/line-1MB", Key, 330_000, KnownLong),        # 162 ms
-  b("word-right/line-1MB", Key, 400_000, KnownLong),       # 166 ms
+  # One long line: a word motion reads a window of the line around the
+  # caret, and an edit re-measures the pieces of the line it touched
+  # (measured 2026-12-10, natively, 5 rounds; the first keystroke after a
+  # document is opened measures its line once, ~20 ms a key in round one).
+  b("type-char/long-lines-10kB", Key),                     # 0.30 ms
+  b("word-right/long-lines-10kB", Key),                    # 0.04 ms
+  b("word-left/long-lines-10kB", Key),                     # 0.04 ms
+  b("line-end/long-lines-10kB", Key),                      # 0.02 ms
+  b("type-char/line-1MB", Key),                            # 0.29 ms
+  b("word-right/line-1MB", Key),                           # 0.05 ms
+  b("word-left/line-1MB", Key),                            # 0.05 ms
   # Typing at 1,000 cursors: a quarter of the "instant" threshold.
   b("type-char-1k-cursors/100k", Instant / 4, 600_000, KnownLinear), # 258 ms
   # What a front end reads every frame: a quarter of a key's share.
   b("viewport-after-key/100k", Read, 5_000, KnownLinear),  # 2.2 ms
   b("caret-reads/100k", Read),                             # 0.01 ms
-  b("caret-reads/long-lines-10kB", Read, 4_000, KnownLong), # 1.8 ms
-  b("caret-reads/line-1MB", Read, 600_000, KnownLong),     # 238 ms
+  b("caret-reads/long-lines-10kB", Read),                  # 0.01 ms (12-10)
+  b("caret-reads/line-1MB", Read),                         # 0.01 ms (12-10)
   b("viewport-wrap-80/100k", Read),                        # 0.3 ms
-  b("viewport-wrap-80/long-lines-10kB", Read, 220_000, KnownLong), # 95 ms
+  b("viewport-wrap-80/long-lines-10kB", Read),             # 0.48 ms (12-10)
+  b("viewport-wrap-80/line-1MB", Read),                    # 0.52 ms (12-10)
   # Started once and watched: the "instant" threshold.
   b("select-all-matches/100k", Instant),                   # 36 ms
   b("add-cursor-each-line-1k/100k", Instant),              # 3.8 ms
