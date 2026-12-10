@@ -88,7 +88,7 @@ struct Recorded {
 /// span chunks.
 fn events_of_iteration(i: usize) -> Vec<Recorded> {
     let step = i as i64 + 1;
-    if i % 2 == 0 {
+    if i.is_multiple_of(2) {
         return Vec::new();
     }
     let mut events = Vec::new();
