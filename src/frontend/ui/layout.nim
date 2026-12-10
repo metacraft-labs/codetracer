@@ -2497,6 +2497,14 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
   # second restore would duplicate every pinned panel in the strips.
   if not autoHideStateRestored:
     autoHideStateRestored = true
+    # Apply `autoHide:` config defaults before the saved-state restore so
+    # that `restoreAutoHideState` wins when the user has previously toggled
+    # the mode via the UI, while a fresh session picks up the config value
+    # (issue #810).
+    if not data.config.isNil and not data.config.autoHide.isNil and
+        not autoHideState.isNil:
+      autoHideState.leftMinimal  = data.config.autoHide.leftMinimal
+      autoHideState.rightMinimal = data.config.autoHide.rightMinimal
     let savedAutoHideState = requestSavedAutoHideState()
     if not savedAutoHideState.isNil and not savedAutoHideState.isUndefined:
       restoreAutoHideState(savedAutoHideState)
