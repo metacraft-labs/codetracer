@@ -1484,20 +1484,26 @@ proc eventJump*(s: HeadlessDebugSession; event: EventLogEntry) =
   ## sent for it.
   if event.noPosition:
     return
+  let rrTicks = if event.rrTicks != 0'u64: event.rrTicks else: event.eventIndex.uint64
+  let maxRRTicks = event.maxRRTicks
   let args = %*{
-    "kind": 0,
+    "kind": event.kind,
     "content": event.content,
-    "rrEventId": 0,
+    "rrEventId": event.eventIndex,
+    "eventId": event.eventIndex,
     "highLevelPath": event.file,
     "highLevelLine": event.line,
+    "line": event.line,
     "metadata": "",
-    "bytes": 0,
-    "stdout": true,
-    "directLocationRRTicks": event.rrTicks.int64,
+    "bytes": event.content.len,
+    "stdout": event.stdout,
+    "directLocationRRTicks": rrTicks.int64,
     "tracepointResultIndex": -1,
-    "eventIndex": 0,
+    "eventIndex": event.eventIndex,
     "base64Encoded": false,
-    "maxRRTicks": 0,
+    "maxRRTicks": maxRRTicks,
+    "sourceGeneration": event.sourceGeneration,
+    "sourceDigest": event.sourceDigest,
   }
   s.backend.sendDapRequestNoResponse("ct/event-jump", args)
   discard s.backend.waitForEvent("stopped")

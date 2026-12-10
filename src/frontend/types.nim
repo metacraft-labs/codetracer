@@ -2392,6 +2392,9 @@ type
       ## whatever the user typed, so they are read defensively
       ## (`index/window.windowLaunchOf`) and validated by
       ## `common/window_policy`, never trusted as typed here.
+    autoHide*:                AutoHideConfig
+      ## Default sidebar strip mode. nil in a config written before this
+      ## entry existed; read through layout.nim's `applyAutoHideConfigDefaults`.
 
   AgentHarborConfig* = ref object
     ## `agentHarbor:` (see `common/config.nim`), as js-yaml read it; nil in a
@@ -2401,6 +2404,15 @@ type
     agent*:     cstring
     agentArgs*: seq[cstring]
     model*:     cstring
+
+  AutoHideConfig* = ref object
+    ## `autoHide:` (see `common/config.nim`), as js-yaml read it. nil when
+    ## the config file was written before this entry existed. Read through
+    ## `autoHideConfigLeftMinimal` / `autoHideConfigRightMinimal`.
+    leftMinimal*: bool
+      ## Start the left sidebar collapsed to a thin line.
+    rightMinimal*: bool
+      ## Start the right sidebar collapsed to a thin line.
 
   VcsConfig* = ref object
     fileClickOpensFullFile*: bool
