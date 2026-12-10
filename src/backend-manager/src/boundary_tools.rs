@@ -765,4 +765,63 @@ mod tests {
             );
         });
     }
+
+    /// Each bound is inclusive: the API's own limits may be asked for as
+    /// they are, and a range of one record (`seq_from == seq_to`) is a range.
+    #[test]
+    fn limits_and_ranges_include_their_bounds() {
+        for (value, max) in [
+            (1, MAX_SESSIONS),
+            (MAX_SESSIONS, MAX_SESSIONS),
+            (MAX_EVENTS, MAX_EVENTS),
+        ] {
+            assert_eq!(
+                integer_arg(Some(&json!({"limit": value})), "limit", 1, max),
+                Ok(Some(value)),
+                "{value} of at most {max}"
+            );
+        }
+        assert_eq!(
+            integer_arg(
+                Some(&json!({"wait_seconds": 600})),
+                "wait_seconds",
+                0,
+                MAX_WAIT_SECONDS
+            ),
+            Ok(Some(600))
+        );
+        let mut q = Query::default();
+        range_args(Some(&json!({"seq_from": 5, "seq_to": 5})), 1, &mut q).unwrap();
+        assert_eq!(q.render(), "?seq_from=5&seq_to=5");
+    }
+
+    /// A recording id is exactly a UUID's 36 characters: one more is refused
+    /// as a tool argument and as a resource URI, even when it is a hex digit.
+    #[test]
+    fn a_recording_id_longer_than_a_uuid_is_refused() {
+        let id = "0192f3e4-7c4a-7b2e-9d1f-3a5b7c9e1f20";
+        assert!(recording_id_arg(Some(&json!({"recording_id": format!("{id}0")}))).is_err());
+        assert!(narrative_resource_id(&format!("boundary://{id}0/narrative")).is_none());
+    }
+
+    /// An experiment arm names both the experiment and the arm; an empty
+    /// side is refused as malformed before any request is made.
+    #[test]
+    fn an_experiment_arm_needs_both_sides() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            for arm in ["checkout=", "=B", "="] {
+                assert_eq!(
+                    list_boundary_sessions(Some(&json!({"site": "s", "experiment_arm": arm})))
+                        .await
+                        .unwrap_err(),
+                    BAD_ARM,
+                    "{arm:?}"
+                );
+            }
+        });
+    }
 }
