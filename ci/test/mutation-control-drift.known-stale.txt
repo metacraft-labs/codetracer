@@ -221,7 +221,7 @@ src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/fro
 # they were built from, and an off-pin revision runs only when
 # CT_SCENARIOS_OFF_PIN names it: ci/test/scenarios.sh, a suite the plat66
 # pack record grades by, moved again. Its re-grade stays owed.
-src/tests/scenarios/plat66-pack-mutation-control.sha256	ci/test/scenarios.sh	4edebac246b9c375f8b5e181b3fb621774088543476bea5c556b0e1d642c0e77	b790daf594e3f386bd9ce411ec7b26972c2f57184b1d331d959ccbb3af85ba1b
+src/tests/scenarios/plat66-pack-mutation-control.sha256	ci/test/scenarios.sh	4edebac246b9c375f8b5e181b3fb621774088543476bea5c556b0e1d642c0e77	d68fe09e2eaaeb87bd8f24a655e956d50d43784c67884e77afbdceead3590c96
 
 # The shared editor on every editor surface (ui/editor_surface: the macro
 # expansions, low-level views, a recording-with-diff's removed lines, the

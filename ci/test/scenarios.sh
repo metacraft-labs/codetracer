@@ -69,8 +69,8 @@ require() {
 # traced orphan to its tracer"), and every rr scenario that seeks lost its
 # replay at random -- while the only sign was a warning in the build log. So
 # a build refuses an off-pin sibling, and a program records the revisions it
-# was built from (${bin}/.siblings-<part>), which `run`, `lane` and `lint`
-# check before using it (built_on_pin).
+# was built from (a stamp beside it, stamp_of), which `run`, `lane` and
+# `lint` check before using it (built_on_pin).
 #
 # To build against a sibling's work in progress on purpose, name the exact
 # revision of that sibling:
@@ -88,21 +88,9 @@ require() {
 test_lock="${root}/ci/test/siblings/repro.lock"
 off_pin_allowed() { [ "${CT_SCENARIOS_ALLOW_OFF_PIN:-}" = 1 ]; }
 
-# The entries of CT_SCENARIOS_OFF_PIN, each "<sibling>=<full sha>". Anything
-# else stops the script before it does any work (exit 64): an abbreviated sha
-# is not matched as a prefix, so an entry admits one commit and no other.
+# The entries of CT_SCENARIOS_OFF_PIN (read_off_pin_entries, once the
+# siblings are known), each "<sibling>=<full sha>".
 off_pin_entries=()
-read_off_pin_entries() {
-	local entry
-	IFS=$', \t\n' read -r -d '' -a off_pin_entries <<<"${CT_SCENARIOS_OFF_PIN:-}" || true
-	for entry in ${off_pin_entries[@]+"${off_pin_entries[@]}"}; do
-		if ! [[ ${entry} =~ ^[A-Za-z0-9._-]+=([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
-			echo "scenarios: CT_SCENARIOS_OFF_PIN: '${entry}' is not <sibling>=<full commit sha>" >&2
-			exit 64
-		fi
-	done
-}
-read_off_pin_entries
 
 # off_pin_named <name> <rev>: CT_SCENARIOS_OFF_PIN names <rev> of <name>.
 off_pin_named() {
@@ -113,6 +101,19 @@ off_pin_named() {
 	return 1
 }
 
+# off_pin_with <name> <rev>: a CT_SCENARIOS_OFF_PIN that admits <rev> of
+# <name>: the current one's entries for every other sibling, and <rev> in
+# place of any it has for <name>. A refusal suggests it, so that following
+# the suggestion does not drop what the override already admitted.
+off_pin_with() {
+	local entry kept=()
+	for entry in ${off_pin_entries[@]+"${off_pin_entries[@]}"}; do
+		[ "${entry%%=*}" = "$1" ] || kept+=("${entry}")
+	done
+	kept+=("$1=$2")
+	echo "${kept[*]}"
+}
+
 # pin_of <name>: the revision the test lock pins <name> at; empty when it
 # pins none.
 pin_of() {
@@ -121,9 +122,23 @@ pin_of() {
 		sed 's/.*revision = "//; s/"$//' | head -n 1 || true
 }
 
-# head_of <dir>: the commit checked out at <dir>; "unknown" when it is not a
-# git checkout.
-head_of() { git -C "$1" rev-parse HEAD 2>/dev/null || echo unknown; }
+# head_of <dir>: the commit checked out at <dir>; "unknown" when <dir> is not
+# the top of a git checkout, or nothing is committed there. Only the top
+# counts: a directory inside another checkout (a sibling copied into a
+# subdirectory of one) would report that checkout's commit, which says
+# nothing of what is in the directory. And git is asked about <dir> alone:
+# GIT_DIR and the other variables git exports to a hook name a repository,
+# which would otherwise answer for every sibling. (`--local-env-vars` is
+# git's own list of them; `rev-parse HEAD` alone prints "HEAD" where nothing
+# is committed, hence `--verify`.)
+head_of() {
+	(
+		# shellcheck disable=SC2046 # one variable name per word is the point
+		unset $(git rev-parse --local-env-vars)
+		[ "$(git -C "$1" rev-parse --is-inside-work-tree --show-prefix 2>/dev/null)" = true ] &&
+			git -C "$1" rev-parse --verify -q 'HEAD^{commit}'
+	) || echo unknown
+}
 
 # pin_admits <name> <rev>: a program may be built from, and run from, <rev> of
 # <name>: the test lock pins <name> there, or pins no <name>, or
@@ -163,18 +178,19 @@ refuse_off_pin() {
 	fi
 	echo "scenarios: ${dir} is at ${rev:0:11}, but the test lock (ci/test/siblings/repro.lock) pins ${name} at ${pinned:0:11}" >&2
 	echo "  check it out at the pin (git -C ${dir} checkout --detach ${pinned}), or, to $4 that revision on purpose, set" >&2
-	echo "  CT_SCENARIOS_OFF_PIN=\"${name}=${rev}\"" >&2
+	echo "  CT_SCENARIOS_OFF_PIN=\"$(off_pin_with "${name}" "${rev}")\"" >&2
 	if off_pin_allowed; then
 		echo "  (CT_SCENARIOS_ALLOW_OFF_PIN=1 admits no sibling a program is built from: it admitted every revision of all of them at once)" >&2
 	fi
 	exit 3
 }
 
-# require_on_pin <name> <dir>: refuse a sibling checkout off its pin, unless
-# CT_SCENARIOS_OFF_PIN names the revision it is at.
+# require_on_pin <name> <dir> [<rev>]: refuse a sibling checkout off its pin,
+# unless CT_SCENARIOS_OFF_PIN names the revision it is at (<rev>, when the
+# caller has read it already).
 require_on_pin() {
-	local name="$1" dir="$2" head pinned
-	head="$(head_of "${dir}")"
+	local name="$1" dir="$2" head="${3:-}" pinned
+	[ -n "${head}" ] || head="$(head_of "${dir}")"
 	pin_admits "${name}" "${head}" || refuse_off_pin "${name}" "${dir}" "${head}" "build against"
 	pinned="$(pin_of "${name}")"
 	if [ -n "${pinned}" ] && [ "${head}" != "${pinned}" ]; then
@@ -231,6 +247,9 @@ require_editor_plugin() {
 	esac
 }
 
+# Every part `build` builds, in the order it builds them by default.
+all_parts=(dvs stage terminal gpui zgui playwright)
+
 # The siblings each part is built from: "<name> <dir>" pairs.
 siblings_of() {
 	case "$1" in
@@ -250,6 +269,38 @@ siblings_of() {
 		;;
 	playwright) echo "DemoVideoScript-Playwright ${dpw_root}" ;;
 	esac
+}
+
+# sibling_names: every sibling a part is built from, once each.
+sibling_names() {
+	local part
+	for part in "${all_parts[@]}"; do siblings_of "${part}"; done | awk '$1 != "" && !seen[$1]++ { print $1 }'
+}
+
+# read_off_pin_entries: CT_SCENARIOS_OFF_PIN into off_pin_entries. Entries
+# are separated by spaces or commas; empty ones (a doubled or trailing
+# comma) are dropped. Anything else that is not "<sibling>=<full sha>"
+# stops the script before it does any work (exit 64): an abbreviated sha is
+# not matched as a prefix, so an entry admits one commit and no other; and
+# a name that is no sibling's (misspelt, or an editor plugin's) would admit
+# nothing while it looked as if it did.
+read_off_pin_entries() {
+	local entry entries=() known
+	known=" $(sibling_names | tr '\n' ' ')"
+	IFS=$', \t\n' read -r -d '' -a entries <<<"${CT_SCENARIOS_OFF_PIN:-}" || true
+	for entry in ${entries[@]+"${entries[@]}"}; do
+		[ -n "${entry}" ] || continue
+		if ! [[ ${entry} =~ ^([A-Za-z0-9._-]+)=([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+			echo "scenarios: CT_SCENARIOS_OFF_PIN: '${entry}' is not <sibling>=<full commit sha>" >&2
+			exit 64
+		fi
+		if [[ ${known} != *" ${BASH_REMATCH[1]} "* ]]; then
+			echo "scenarios: CT_SCENARIOS_OFF_PIN: '${BASH_REMATCH[1]}' is not a sibling a scenario program is built from:${known% }" >&2
+			echo "  (an editor plugin is loaded, not built: CT_SCENARIOS_ALLOW_OFF_PIN=1 admits one off its pin)" >&2
+			exit 64
+		fi
+		off_pin_entries+=("${entry}")
+	done
 }
 
 # check_siblings <part>: refuse to build <part> from an off-pin sibling that
@@ -281,12 +332,47 @@ report_revisions() {
 	done <"$2"
 }
 
-# stamp_siblings <part>: record the revisions <part> was just built from, and
-# name them in the run log.
+# stamp_of <part>: where <part>'s stamp is kept: beside its output. The arm
+# is staged under the build directory (CT_SCENARIO_BUILD), so one stamp for
+# every build directory would vouch for an arm staged into another.
+stamp_of() {
+	case "$1" in
+	playwright) echo "${build_dir}/scenario-arm/.siblings-playwright" ;;
+	*) echo "${bin}/.siblings-$1" ;;
+	esac
+}
+
+# begin_build <part>: what a build of <part> does before it compiles. It
+# reads the revision of each sibling once, refuses one pin_admits does not,
+# and keeps them in building_from for stamp_siblings: read before the
+# compiler reads a source, so that a checkout which moves during the build
+# is caught by the next run, not stamped as what was built. And it removes
+# <part>'s stamp, so that a build which fails half way (gpui links two
+# programs) leaves no stamp to vouch for what it replaced: the next run
+# builds <part> again.
+building_from=""
+begin_build() {
+	local name dir rev
+	building_from=""
+	while read -r name dir; do
+		[ -n "${name}" ] || continue
+		rev="$(head_of "${dir}")"
+		require_on_pin "${name}" "${dir}" "${rev}"
+		building_from+="${name} ${rev}"$'\n'
+	done < <(siblings_of "$1")
+	rm -f "$(stamp_of "$1")"
+}
+
+# stamp_siblings <part>: record the revisions <part> was just built from (as
+# begin_build read them), and name them in the run log. The stamp is written
+# whole or not at all.
 stamp_siblings() {
-	mkdir -p "${bin}"
-	revisions_of "$1" >"${bin}/.siblings-$1"
-	report_revisions "built $1 from" "${bin}/.siblings-$1"
+	local stamp
+	stamp="$(stamp_of "$1")"
+	mkdir -p "$(dirname "${stamp}")"
+	printf '%s' "${building_from}" >"${stamp}.new"
+	mv -f "${stamp}.new" "${stamp}"
+	report_revisions "built $1 from" "${stamp}"
 }
 
 # output_of <part>: what building <part> makes.
@@ -312,7 +398,8 @@ output_of() {
 # current program built from a revision nothing admits is refused, as its
 # build would be.
 built_on_pin() {
-	local part="$1" stamp="${bin}/.siblings-$1" name dir head stamped stale=""
+	local part="$1" stamp name dir head stamped stale=""
+	stamp="$(stamp_of "${part}")"
 	[ -e "$(output_of "${part}")" ] && [ -f "${stamp}" ] || return 1
 	while read -r name dir; do
 		head="$(head_of "${dir}")"
@@ -350,7 +437,8 @@ parts_of() {
 	esac
 }
 
-# ensure_built <flavour>: every part the flavour uses, built on its pins.
+# ensure_built <flavour>: every part the flavour uses, built from the
+# revisions its siblings are at now (built_on_pin), or built again.
 ensure_built() {
 	local part
 	for part in $(parts_of "$1"); do
@@ -368,7 +456,7 @@ nim_common=(--hints:off --warnings:off --threads:on -d:release --assertions:on -
 
 build_dvs() {
 	require "DemoVideoScript" "${dvs_src}/dvs.nim"
-	check_siblings dvs
+	begin_build dvs
 	mkdir -p "${bin}"
 	nim c --hints:off --path:"${dvs_src}" -d:release \
 		--nimcache:"${nimcache}/scenario-dvs" -o:"${bin}/dvs" "${dvs_src}/dvs.nim"
@@ -382,7 +470,7 @@ build_stage() {
 
 build_terminal() {
 	require "DemoVideoScript-TermAssert" "${dta_src}/demo_video_script_termassert.nim"
-	check_siblings terminal
+	begin_build terminal
 	nim c "${nim_common[@]}" --path:"${ta_src}" --path:../TermAssertClient/src \
 		--path:../nim-libvterm/src --path:../nim-pty/src --path:"${dvs_src}" --path:"${dta_src}" \
 		--nimcache:"${nimcache}/scenario-termassert" \
@@ -392,7 +480,7 @@ build_terminal() {
 
 build_gpui() {
 	require "DemoVideoScript-GuiAssert" "${dga_src}/demo_video_script_guiassert.nim"
-	check_siblings gpui
+	begin_build gpui
 	nim c "${nim_common[@]}" --path:"${ga_src}" --path:"${dvs_src}" --path:"${dga_src}" \
 		--nimcache:"${nimcache}/scenario-guiassert" \
 		-o:"${bin}/dvs-guiassert-codetracer" "${S}/bindings/guiassert/dvs_guiassert_codetracer.nim"
@@ -407,7 +495,7 @@ build_zgui() {
 	# The zgui window (`codetracer-zgui`, `just build-zgui`), read by the same
 	# GuiAssert backend as the GPUI window, with the zgui binding.
 	require "DemoVideoScript-GuiAssert" "${dga_src}/demo_video_script_guiassert.nim"
-	check_siblings zgui
+	begin_build zgui
 	nim c "${nim_common[@]}" --path:"${ga_src}" --path:"${dvs_src}" --path:"${dga_src}" \
 		--nimcache:"${nimcache}/scenario-guiassert-zgui" \
 		-o:"${bin}/dvs-guiassert-codetracer-zgui" "${S}/bindings/guiassert/dvs_guiassert_codetracer_zgui.nim"
@@ -416,7 +504,7 @@ build_zgui() {
 
 build_playwright() {
 	require "DemoVideoScript-Playwright" "${dpw_root}/src/main.ts"
-	check_siblings playwright
+	begin_build playwright
 	# Playwright is the repository's own (node_modules, from the dev shell):
 	# the binding imports it from there, and the arm is staged beside a link
 	# to the same copy, so both drive one Playwright.
@@ -469,12 +557,14 @@ browser_of() {
 	esac
 }
 
+read_off_pin_entries
+
 case "${1:-}" in
 build)
 	# `build [dvs stage terminal gpui zgui playwright]`: all, or the named parts.
 	shift
 	parts=("$@")
-	[ "${#parts[@]}" -gt 0 ] || parts=(dvs stage terminal gpui zgui playwright)
+	[ "${#parts[@]}" -gt 0 ] || parts=("${all_parts[@]}")
 	for p in "${parts[@]}"; do "build_${p}"; done
 	;;
 lint)

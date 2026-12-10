@@ -25,8 +25,8 @@
 #     3. CONTROL: with CT_SCENARIOS_OFF_PIN naming that revision the same
 #        build goes ahead (so 2 is the check refusing, not the build
 #        failing), and says it is off the pin;
-#     4. `run` with that off-pin `dvs` and the opt-out unset rebuilds it,
-#        which refuses, and the off-pin program does not run;
+#     4. `run` with that off-pin `dvs` and no override refuses it (exit 3),
+#        and the off-pin program does not run;
 #     5. back at the pin, `run` rebuilds `dvs` from the pin and runs it,
 #        with the lane file's settle and stage limits (a stage given dvs's
 #        default 120 s instead of the lane's 300 s failed a first recording);
@@ -48,6 +48,12 @@
 #   before the editor-plugin check, every one of 7 to 12 fails.
 # =============================================================================
 set -euo pipefail
+# Forget the repository a caller's environment names: under a git hook or
+# `git rebase --exec`, GIT_DIR (and its siblings) would point every git
+# command below at that repository instead of the scratch ones made here.
+# `--local-env-vars` is git's own list of them.
+# shellcheck disable=SC2046 # one variable name per word is the point
+unset $(git rev-parse --local-env-vars)
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script="${SCENARIOS_SH:-${here}/scenarios.sh}"
@@ -137,7 +143,7 @@ chmod +x "\$out"
 EOF
 chmod +x "${scratch}/tools/nim"
 export PATH="${scratch}/tools:${PATH}"
-unset CT_SCENARIOS_ALLOW_OFF_PIN DVS_SRC DVS_PLAYWRIGHT_ROOT CT_SCENARIO_BUILD \
+unset CT_SCENARIOS_ALLOW_OFF_PIN CT_SCENARIOS_OFF_PIN DVS_SRC DVS_PLAYWRIGHT_ROOT CT_SCENARIO_BUILD \
 	CODETRACER_EL_PLUGIN CODETRACER_NVIM_PLUGIN
 
 failures=0
@@ -185,7 +191,7 @@ set +e
 sh_ run electron some.yaml >"${scratch}/4.log" 2>&1
 rc=$?
 set -e
-[ "${rc}" -ne 0 ] || fail "4: run used a dvs built off the pin: $(cat "${scratch}/4.log")"
+[ "${rc}" -eq 3 ] || fail "4: run with a dvs built off the pin exited ${rc}, not 3: $(cat "${scratch}/4.log")"
 [ "$(count "${runs}")" = "${before}" ] || fail "4: the off-pin dvs ran"
 
 # 5. Back at the pin, `run` rebuilds and runs.
