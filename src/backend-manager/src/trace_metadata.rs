@@ -78,20 +78,23 @@ pub struct TraceMetadata {
 ///
 /// The heuristic inspects the file extension:
 ///
-/// | Extension | Language  |
-/// |-----------|-----------|
-/// | `.nim`    | nim       |
-/// | `.rs`     | rust      |
-/// | `.c`      | c         |
-/// | `.cpp`    | cpp       |
-/// | `.py`     | python    |
-/// | `.go`     | go        |
-/// | `.wasm`   | wasm      |
-/// | `.rb`     | ruby      |
-/// | `.js`     | javascript|
-/// | `.ts`     | typescript|
-/// | `.java`   | java      |
-/// | `.pas`    | pascal    |
+/// | Extension             | Language   |
+/// |-----------------------|------------|
+/// | `.nim`                | nim        |
+/// | `.rs`                 | rust       |
+/// | `.c`                  | c          |
+/// | `.cpp`, `.cc`, `.cxx` | cpp        |
+/// | `.py`                 | python     |
+/// | `.go`                 | go         |
+/// | `.wasm`               | wasm       |
+/// | `.rb`                 | ruby       |
+/// | `.js`                 | javascript |
+/// | `.ts`                 | typescript |
+/// | `.java`               | java       |
+/// | `.pas`, `.pp`         | pascal     |
+/// | `.nr`                 | noir       |
+/// | `.sh`, `.bash`        | bash       |
+/// | `.zsh`                | zsh        |
 ///
 /// Falls back to `"unknown"` when the extension is not recognized.
 fn detect_language(program: &str) -> String {
@@ -119,6 +122,15 @@ fn detect_language(program: &str) -> String {
         // `meta.dat::program`, so the source-path fallback in
         // `read_trace_metadata` is the only hint that surfaces.
         "nr" => "noir",
+        // Shell scripts, recorded by the bash and zsh recorders.  These are
+        // the extensions and names `ct` itself uses (the `LANGS` table in
+        // `src/ct/utilities/language_detection.nim`, and `toCLang` in
+        // `src/common/common_lang.nim`).  `.sh` names no particular shell and
+        // reads as `bash`, as it does in `ct`; the extension is all this
+        // heuristic sees, so a `.sh` script recorded with the zsh recorder is
+        // reported as `bash` too.
+        "sh" | "bash" => "bash",
+        "zsh" => "zsh",
         _ => "unknown",
     }
     .to_string()
@@ -528,6 +540,18 @@ pub(crate) mod tests {
         assert_eq!(detect_language(""), "unknown");
     }
 
+    /// Shell scripts name their shell: `.sh` and `.bash` are `bash`, `.zsh`
+    /// is `zsh`, the spellings `ct` uses for the two shell recorders.
+    #[test]
+    fn test_detect_language_shell() {
+        assert_eq!(detect_language("x.sh"), "bash");
+        assert_eq!(detect_language("deploy.sh"), "bash");
+        assert_eq!(detect_language("/work/ci/deploy.sh"), "bash");
+        assert_eq!(detect_language("lib.bash"), "bash");
+        assert_eq!(detect_language("x.zsh"), "zsh");
+        assert_eq!(detect_language("/work/ci/x.zsh"), "zsh");
+    }
+
     #[test]
     fn test_read_trace_metadata_complete() {
         let dir = make_trace_dir(
@@ -677,5 +701,38 @@ pub(crate) mod tests {
         assert_eq!(meta.program, "/w/app.rb");
         assert_eq!(meta.source_files, vec!["/w/app.rb", "/w/lib.rb"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A shell recording reports its shell, not `unknown`.  The bash and zsh
+    /// recorders store the script's absolute path as `meta.dat`'s `program`
+    /// and every script that ran (the script and the files it sourced) in
+    /// `paths.dat`; `trace info`, `trace query` and the MCP server report the
+    /// language read here.  The last case is a script without an extension,
+    /// named by the file it sourced.
+    #[test]
+    fn test_read_trace_metadata_names_the_shell_of_a_shell_recording() {
+        let cases: [(&str, &str, &[&str], &str); 3] = [
+            (
+                "shell-bash",
+                "/work/deploy.sh",
+                &["/work/deploy.sh", "/work/lib/common.sh"],
+                "bash",
+            ),
+            ("shell-zsh", "/work/x.zsh", &["/work/x.zsh"], "zsh"),
+            (
+                "shell-sourced",
+                "/work/x",
+                &["/work/x", "/work/helpers.zsh"],
+                "zsh",
+            ),
+        ];
+        for (name, program, paths, language) in cases {
+            let dir = make_trace_dir(name, program, "/work", &[], paths);
+            let meta = read_trace_metadata(&dir).expect("read metadata");
+            assert_eq!(meta.language, language, "language of {program}");
+            assert_eq!(meta.program, program);
+            assert_eq!(meta.source_files, paths);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }
