@@ -957,7 +957,6 @@ src/frontend/tui/tests/plat83-ct-lens-mutation-control.sha256	src/frontend/tui/a
 # (ci/lib/test-lane-files.sh) moved; lines for already-stale entries above were
 # updated in place. These re-grades are owed.
 src/frontend/tui/tests/plat45-layout-mutation-control.sha256	src/frontend/gpui/layout_memory.nim	05c496653e1d4d88e2fceae9378ced06983d6989cf3a0851cb37c3c9eccb1d78	4c2a63ce74792cf16708c4f037d1bd50a1afd776ccff5aa6b73705d83093e57f
-src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	fcd729ea2cef64003f04d8f14450810a3efa7399d90d26cc1499c4a2f1515ae9	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466
 
 # 2026-12-01, find and replace in the shared find session: FindVM's replace,
 # history, defaults and bounded scan (find_vm.nim, find_match.nim) and the
@@ -1232,7 +1231,6 @@ src/frontend/tui/tests/plat70h-scrollbar-mutation-control.sha256	src/frontend/gp
 src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend/tui/tests/test_plat72_screen_reader.nim	5851899b55feb764532cd8d20f53c49d42388cc3e89e7be3664d35b37c3057cb	3677482f9725e69ba69761b9d6de5caca495a09259592e05b63b36195f601e3e
 src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat72_screen_reader_pty.nim	55bae92e0aef0aceb3962d3f301c3a45906a45c83925b733a2998c46d38429d6	e4483c0467e1fb1e2a419e21bf311eb4ae7a7393cace22ac76d9259516c68247
 src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_terminal_diagnostics_pty.nim	371467787c03bb1b47f730666ad0cd7c375d3365459f17232a8c2d287cf750d5	b9c8bcecacd11823445cc8fac61caf559e3a3e6b8dbb30e0ace94b8a16f3daf9
-src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_collab_examples.nim	5ed19dba8795a97e566e7aeb6ac94d3d237a6d2f2eb22709eb852e8bcf2912b5	ad86eb216187c9ad08577e8b2ad42f9b32832fe8d35f894e995a80c0b1e42cc9
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_front_end_differential.nim	593e0bfcdef0281096abb6434c60b054cbd8b5c4a7187952ade2bdd29d456730	660d32cba3db13fa9f068f3484cebb9d83df5c3acca94c7a5f03ce847bd7b2d5
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plat68_key_decoding.nim	a8e9df0a2bd6733d79f217a70813e0f76f968f796b1c4c319d4ab22f9615589a	59185c7d6e5a10cf5538b892cdca5b564635e8535886f0df46fa1e126594082d
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/gpui/tests/test_plat68_gpui_keys_plan.nim	99dc10f084b9d664dd2edd52fb2d0483b9d79534be21e6dba1e6118cf7162133	288b1433a466c1dd126c080b614e500c501cdf003f79f8329dafb03cd936862c
