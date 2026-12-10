@@ -66,6 +66,15 @@
 ## 7. **§10.3 — NO MUTATION ARM MAY QUOTE A COUNT.** Every count constant here
 ##    is named, and the harness's needle scan rejects an arm whose needle
 ##    contains one of those names or one of their values.
+##
+## 8. **§4.5 — A COUNTEREXAMPLE IS SHRUNK BEFORE IT IS PRINTED.** Every law
+##    cell and every FUZZ-4 cell runs through `runCell`, which shrinks its
+##    first failing input against the SAME law — re-asked of each candidate,
+##    drawing nothing — and checkpoints the original beside the locally
+##    minimal form. An input that fails a law's PRECONDITION is reported and
+##    never shrunk: a shrinker allowed to delete what a law needs would
+##    minimise every failure into a vacuous one. The shrinkers are tested at
+##    the end of this file, by plants whose minimum is arithmetic.
 
 import std/[options, os, strutils, unittest]
 import ../../../../common/assertion_tally
@@ -83,7 +92,11 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 3296
+const ExpectedAssertions = 4194
+  ## +898 on 2026-12-10, for §4.5's shrinking. Every law and FUZZ-4 cell now
+  ## runs through `runCell`, which adds a check of each cell's input count
+  ## and turns each law's preconditions into checks of their own (+124); the
+  ## shrinkers' plant tests at the end of the file are the other +774.
   ## +1 on 2026-10-24: PLAT-70 Part C's `find_match.nim` joined the
   ## editor directory, one more module scanned.
   ## **AND AGAIN ON 2026-09-20: PLAT-33 ADDED `collab_text.nim`, THE SEVENTH
@@ -281,6 +294,112 @@ for shape in StreamShape:
        ", interleaved remotes ", Facts[shape].interleaved,
        ", mapEvent reached ", Facts[shape].mapped, " time(s)"
 
+# ---------------------------------------------------------------------------
+# §4.5 — the law runner, and the one place a counterexample is shrunk
+# ---------------------------------------------------------------------------
+#
+# Every law cell and every FUZZ-4 cell hands its inputs and its law to
+# `runCell`. The law is a PARAMETER: the cells pass the real one, and the
+# shrinker's tests pass a plant through this same runner, so the code that
+# shrinks a red cell's counterexample is the code those tests watch work.
+
+type
+  Clause = object
+    ok: bool
+    what: string
+      ## What failed, and on which input. Built only for a failing clause, so
+      ## a green run formats nothing.
+
+  Verdict = object
+    ## One input, judged by one law.
+    clauses: seq[Clause]
+    unmet: int
+      ## Preconditions the INPUT did not meet. An input outside a law's domain
+      ## is a fault of the population, not a counterexample, and the shrinker
+      ## never accepts one: it would minimise a failure by deleting the very
+      ## thing the law needs — the local event an undo law undoes, the remote
+      ## change a drop cell drops by.
+    realised: int
+      ## The law's own count of what it exercised, handed to `note`.
+
+  Law[D] = proc (d: D; v: var Verdict) {.closure.}
+    ## A law as the judgement of ONE input. It records clauses and never calls
+    ## `check` (§29); `judged` asserts them, in the test body.
+
+  CellOutcome[D] = object
+    inputs: int
+    clauses: seq[Clause]
+    realised: int
+    counterexample: Shrunk[D]
+    shrunk: string
+      ## `report` of the first input the law failed on: the original and its
+      ## locally minimal reduction. Empty while nothing has failed.
+
+template holds(v: untyped; cond: bool; why: string) =
+  ## A clause of the law. `why` is evaluated only when the clause fails.
+  if cond: v.clauses.add Clause(ok: true)
+  else: v.clauses.add Clause(ok: false, what: why)
+
+template requires(v: untyped; cond: bool; why: string) =
+  ## A precondition on the INPUT. Counted like a clause; when it fails, the
+  ## input is outside the law's domain and is not a counterexample.
+  if cond: v.clauses.add Clause(ok: true)
+  else:
+    v.clauses.add Clause(ok: false, what: "outside the law's domain: " & why)
+    inc v.unmet
+
+proc judge[D](law: Law[D]; d: D): Verdict =
+  ## One input through one law. A law that RAISES has failed a clause, so a
+  ## raise is shrunk like any other counterexample instead of ending the cell.
+  try:
+    law(d, result)
+  except CatchableError as e:
+    result.clauses.add Clause(ok: false,
+                              what: "the law raised " & $e.name & ": " & e.msg)
+
+proc violated(v: Verdict): bool =
+  ## A counterexample: inside the law's domain, and a clause failed.
+  if v.unmet > 0: return false
+  for c in v.clauses:
+    if not c.ok: return true
+  false
+
+proc runCell[D](inputs: openArray[D]; law: Law[D]): CellOutcome[D] =
+  ## Every input through `law`; on the FIRST counterexample, shrink it against
+  ## the SAME law and keep both forms. The shrinker's predicate is `law`
+  ## re-asked of the candidate, so it draws nothing and asks what the cell
+  ## asked.
+  mixin describe
+  for d in inputs:
+    inc result.inputs
+    let v = judge(law, d)
+    result.realised += v.realised
+    for c in v.clauses:
+      result.clauses.add(
+        if c.ok: c
+        else: Clause(ok: false, what: c.what & "\n  on " & describe(d)))
+    if result.shrunk.len == 0 and v.violated:
+      result.counterexample = shrinkFailure(d,
+        proc (x: D): bool = judge(law, x).violated)
+      result.shrunk = report(result.counterexample)
+
+template judged(o: untyped; expectedInputs: int) =
+  ## A cell's assertions, made in the test body (§29): every clause is one
+  ## counted check, then the input count. The counterexample is registered as
+  ## a checkpoint BEFORE the first check that fails, so it prints with it.
+  if o.shrunk.len > 0: checkpoint(o.shrunk)
+  for c in o.clauses:
+    if not c.ok: checkpoint(c.what)
+    counted c.ok
+  counted o.inputs == expectedInputs
+
+proc streamsFor(shape: StreamShape): seq[HistoryStream] =
+  ## A law cell's population: one stream per corpus class, in class order.
+  for d in ClassDocs: result.add streamFor(d, shape)
+
+proc droppedStreams(): seq[HistoryStream] =
+  for d in ClassDocs: result.add droppedFor(d)
+
 # ===========================================================================
 suite "PLAT-32 — the suite's own non-vacuity":
 # ===========================================================================
@@ -395,43 +514,58 @@ suite "PLAT-32 — LAW-H1: undo returns to a state the stream passed through":
 
   for shape in StreamShape:
     test "LAW-H1 x " & $shape:
-      for d in ClassDocs:
-        checkpoint(d.id)
-        let s = streamFor(d, shape)
-        var run = runStream(s)
+      proc law(s: HistoryStream; v: var Verdict) =
         let marks = s.localMarkers
-        counted marks.len > 0
+        v.requires(marks.len > 0, "no local event to undo")
+        if marks.len == 0: return
+        v.requires(marks[0].len > 1, "the first local event inserted one byte")
+        var run = runStream(s)
         # **THE COALESCING PATH IS EXERCISED BY THIS POPULATION**, which it was
         # not on the first run: every local step is typed one byte at a time
         # inside the grouping window, so an event's inversion is a COMPOSITION
         # and `LAW-H1`'s published killer has somewhere to land. The number of
         # events is asserted against the number the generator's timestamps say
         # there should be.
-        counted run.events == marks.len
-        counted marks[0].len > 1
+        v.holds(run.events == marks.len,
+                "the product made " & $run.events & " event(s) of " &
+                $marks.len & " local marker(s)")
         var expected = run.session.doc
         var k = 0
         while run.session.undo():
           inc k
-          counted k <= marks.len
+          v.holds(k <= marks.len,
+                  "undo " & $k & " went past the " & $marks.len &
+                  " local event(s)")
+          if k > marks.len: break
           expected = withoutMarkers(expected, @[marks[marks.len - k]])
-          counted run.session.doc == expected
-          note lawH1
+          v.holds(run.session.doc == expected,
+                  "undo " & $k & " left " & run.session.doc.escape &
+                  ", the oracle says " & expected.escape)
+          inc v.realised
         # Every local event, and only those, was undoable.
-        counted k == marks.len
+        v.holds(k == marks.len,
+                $k & " undo(s) for " & $marks.len & " local event(s)")
         # **AND THE TWO-SIDED HALF: THEIRS IS STILL THERE.** A stack that simply
         # threw the document away would satisfy the equality above on a
         # local-only stream and fail here.
         for m in s.remoteMarkers:
-          counted run.session.doc.contains(m)
+          v.holds(run.session.doc.contains(m),
+                  "the remote " & m & " is gone after the undos")
         # With every remote marker removed as well, what is left is the document
         # the stream started from — asserted by string surgery, not by replay.
-        counted withoutMarkers(run.session.doc, s.remoteMarkers) == s.start
+        v.holds(withoutMarkers(run.session.doc, s.remoteMarkers) == s.start,
+                "without its remote markers the document is " &
+                withoutMarkers(run.session.doc, s.remoteMarkers).escape &
+                ", not the start")
         # `ssLocalOnly` is the arm that must NOT discriminate, and on it the
         # published form of the law — *the state is one the stream VISITED* — is
         # exact, so it is asserted in that form too.
         if shape == ssLocalOnly:
-          counted run.session.doc in run.session.visited
+          v.holds(run.session.doc in run.session.visited,
+                  "undoing everything left a document the stream never held")
+      let o = runCell(streamsFor(shape), law)
+      judged(o, CorpusClassCount)
+      note lawH1, o.realised
 
 # ===========================================================================
 suite "PLAT-32 — LAW-H2: redo is generated, not stored":
@@ -439,33 +573,43 @@ suite "PLAT-32 — LAW-H2: redo is generated, not stored":
 
   for shape in StreamShape:
     test "LAW-H2 x " & $shape:
-      for d in ClassDocs:
-        checkpoint(d.id)
-        let s = streamFor(d, shape)
+      proc law(s: HistoryStream; v: var Verdict) =
+        v.requires(s.localEvents > 0, "no local event to undo")
+        if s.localEvents == 0: return
         var run = runStream(s)
         let doc0 = run.session.doc
         let sel0 = run.session.selection
         var k = 0
         while run.session.undo(): inc k
-        counted k > 0
+        v.holds(k > 0, "nothing could be undone")
         var back = 0
         while run.session.redo(): inc back
-        counted back == k
+        v.holds(back == k, $back & " redo(s) after " & $k & " undo(s)")
         # **DOCUMENT AND SELECTION.** The selection is in the invariant because
         # an undo that restores text and not the caret is the defect §13.1 names,
         # and because the reference RECONSTRUCTS this selection rather than
         # storing it — a reconstruction that was measured wrong here.
-        counted run.session.doc == doc0
-        counted run.session.selection == sel0
-        note lawH2, 2
+        v.holds(run.session.doc == doc0,
+                "the redos ended on " & run.session.doc.escape & ", not " &
+                doc0.escape)
+        v.holds(run.session.selection == sel0,
+                "the redos ended at " & $run.session.selection & ", not " &
+                $sel0)
+        v.realised += 2
         # One more round trip, so "redo cannot drift from undo" is asserted over
         # a redo that was itself generated from a generated undo.
         var k2 = 0
         while run.session.undo(): inc k2
-        counted k2 == k
+        v.holds(k2 == k, $k2 & " undo(s) on the second trip, " & $k &
+                " on the first")
         while run.session.redo(): discard
-        counted run.session.doc == doc0
-        counted run.session.selection == sel0
+        v.holds(run.session.doc == doc0,
+                "the second trip ended on " & run.session.doc.escape)
+        v.holds(run.session.selection == sel0,
+                "the second trip ended at " & $run.session.selection)
+      let o = runCell(streamsFor(shape), law)
+      judged(o, CorpusClassCount)
+      note lawH2, o.realised
 
 # ===========================================================================
 suite "PLAT-32 — LAW-H3: a remote transaction creates no event, and enters both branches":
@@ -473,9 +617,9 @@ suite "PLAT-32 — LAW-H3: a remote transaction creates no event, and enters bot
 
   for shape in StreamShape:
     test "LAW-H3 x " & $shape:
-      for d in ClassDocs:
-        checkpoint(d.id)
-        let s = streamFor(d, shape)
+      proc law(s: HistoryStream; v: var Verdict) =
+        v.requires(s.localEvents > 0, "no local event to undo")
+        if s.localEvents == 0: return
         var session = initSession(s.start)
         var expectedDepth = 0
         var lastLocalTime = int64.low
@@ -492,15 +636,19 @@ suite "PLAT-32 — LAW-H3: a remote transaction creates no event, and enters bot
             if localTime != lastLocalTime:
               inc expectedDepth
               lastLocalTime = localTime
-            counted session.history.undoDepth == expectedDepth
-            note lawH3
+            v.holds(session.history.undoDepth == expectedDepth,
+                    "a local step left the depth at " &
+                    $session.history.undoDepth & ", not " & $expectedDepth)
+            inc v.realised
           of stRemote:
             lastLocalTime = int64.low
             # NO EVENT. The depth may FALL (a fully-mapped-away event is
             # dropped) and may never rise.
-            counted session.history.undoDepth <= beforeDepth
+            v.holds(session.history.undoDepth <= beforeDepth,
+                    "a remote step raised the depth from " & $beforeDepth &
+                    " to " & $session.history.undoDepth)
             expectedDepth = session.history.undoDepth
-            note lawH3
+            inc v.realised
           of stSelection: discard
         # **THE HALF THE PUBLISHED KILLER IS ABOUT.** *"Push it into the done
         # branch only"* leaves the UNDONE branch expressed over a document that
@@ -508,17 +656,25 @@ suite "PLAT-32 — LAW-H3: a remote transaction creates no event, and enters bot
         # everything, take a remote change, and redo.
         var undone = 0
         while session.undo(): inc undone
-        counted undone > 0
+        v.holds(undone > 0, "nothing could be undone")
         let afterUndo = session.doc
         let probe = remoteTransaction(session.doc, 0, 0, "<Z>")
         session.applyTransaction(probe)
-        counted session.doc == "<Z>" & afterUndo
+        v.holds(session.doc == "<Z>" & afterUndo,
+                "the probe left " & session.doc.escape)
         var redone = 0
         while session.redo(): inc redone
-        counted redone == undone
-        counted session.doc.startsWith("<Z>")
+        v.holds(redone == undone,
+                $redone & " redo(s) after " & $undone & " undo(s)")
+        v.holds(session.doc.startsWith("<Z>"),
+                "the redos moved the probe: " & session.doc.escape)
         for m in s.localMarkers:
-          counted session.doc.contains(m)
+          v.holds(session.doc.contains(m),
+                  "the redos did not bring back " & m & ": " &
+                  session.doc.escape)
+      let o = runCell(streamsFor(shape), law)
+      judged(o, CorpusClassCount)
+      note lawH3, o.realised
 
 # ===========================================================================
 suite "PLAT-32 — LAW-H4: a fully-mapped-away event is dropped, and its mapping inherited":
@@ -529,10 +685,8 @@ suite "PLAT-32 — LAW-H4: a fully-mapped-away event is dropped, and its mapping
       # The shape parameterises the stream that runs BEFORE the deliberate
       # collision, so the drop is exercised on a branch that has already been
       # mapped past other people's edits rather than only on a clean one.
-      for d in ClassDocs:
-        checkpoint(d.id)
-        let prefix = streamFor(d, shape)
-        var session = initSession(d.text)
+      proc law(prefix: HistoryStream; v: var Verdict) =
+        var session = initSession(prefix.start)
         for st in prefix.steps: session.applyTransaction(st.tr)
         let depthBefore = session.history.undoDepth
         # A local edit, then a remote change that deletes exactly what it
@@ -541,15 +695,21 @@ suite "PLAT-32 — LAW-H4: a fully-mapped-away event is dropped, and its mapping
         session.applyTransaction(
           localTransaction(session.doc, at, at, "<K>", ueInput,
                            NewGroupDelayMs * 100))
-        counted session.history.undoDepth == depthBefore + 1
+        v.holds(session.history.undoDepth == depthBefore + 1,
+                "the local <K> left the depth at " &
+                $session.history.undoDepth & ", below it " & $depthBefore)
         let killAt = session.doc.find("<K>")
-        counted killAt >= 0
+        v.holds(killAt >= 0, "<K> is not in " & session.doc.escape)
+        if killAt < 0: return
         session.applyTransaction(
           remoteTransaction(session.doc, killAt, killAt + 3, ""))
         # **DROPPED.**
-        counted session.history.undoDepth == depthBefore
-        counted not session.doc.contains("<K>")
-        note lawH4
+        v.holds(session.history.undoDepth == depthBefore,
+                "the mapped-away event was kept: depth " &
+                $session.history.undoDepth & ", not " & $depthBefore)
+        v.holds(not session.doc.contains("<K>"),
+                "the remote deletion left " & session.doc.escape)
+        inc v.realised
         # **AND ITS MAPPING INHERITED — which is the clause §13.2 calls "easy to
         # omit and impossible to notice".** Discard it and the branch below is
         # expressed over a document that no longer exists: the event beneath
@@ -557,10 +717,19 @@ suite "PLAT-32 — LAW-H4: a fully-mapped-away event is dropped, and its mapping
         # clamp) or undoes the wrong bytes.
         if depthBefore > 0:
           let marks = prefix.localMarkers
+          if marks.len == 0:
+            v.holds(false, "the branch is " & $depthBefore &
+                    " deep with no local marker in the stream")
+            return
           let expected = withoutMarkers(session.doc, @[marks[^1]])
-          counted session.undo()
-          counted session.doc == expected
-          note lawH4
+          v.holds(session.undo(), "the event beneath the drop did not undo")
+          v.holds(session.doc == expected,
+                  "the undo beneath the drop left " & session.doc.escape &
+                  ", the oracle says " & expected.escape)
+          inc v.realised
+      let o = runCell(streamsFor(shape), law)
+      judged(o, CorpusClassCount)
+      note lawH4, o.realised
 
 # ===========================================================================
 const GroupingKeystrokes = 5
@@ -574,10 +743,8 @@ suite "PLAT-32 — LAW-H5: grouping is two-sided":
 
   for shape in StreamShape:
     test "LAW-H5 x " & $shape:
-      for d in ClassDocs:
-        checkpoint(d.id)
-        let prefix = streamFor(d, shape)
-        var base = initSession(d.text)
+      proc law(prefix: HistoryStream; v: var Verdict) =
+        var base = initSession(prefix.start)
         for st in prefix.steps: base.applyTransaction(st.tr)
         let depth0 = base.history.undoDepth
 
@@ -588,8 +755,10 @@ suite "PLAT-32 — LAW-H5: grouping is two-sided":
           inside.applyTransaction(
             localTransaction(inside.doc, at, at, "x", ueInput,
                              NewGroupDelayMs * 1000 + int64(i)))
-        counted inside.history.undoDepth == depth0 + 1
-        note lawH5
+        v.holds(inside.history.undoDepth == depth0 + 1,
+                "keystrokes inside the window made " &
+                $(inside.history.undoDepth - depth0) & " event(s)")
+        inc v.realised
 
         # SPANNING it: one event each.
         var spanning = base
@@ -598,14 +767,20 @@ suite "PLAT-32 — LAW-H5: grouping is two-sided":
           spanning.applyTransaction(
             localTransaction(spanning.doc, at, at, "x", ueInput,
                              NewGroupDelayMs * int64(1000 + i * 2)))
-        counted spanning.history.undoDepth == depth0 + GroupingKeystrokes
-        note lawH5
+        v.holds(spanning.history.undoDepth == depth0 + GroupingKeystrokes,
+                "keystrokes spanning the window made " &
+                $(spanning.history.undoDepth - depth0) & " event(s)")
+        inc v.realised
 
         # The group undoes as ONE — which is the half a depth count alone does
         # not establish, because a depth of one is also what a stack that lost
         # four keystrokes reports.
-        counted inside.undo()
-        counted inside.doc == base.doc
+        v.holds(inside.undo(), "the group did not undo")
+        v.holds(inside.doc == base.doc,
+                "undoing the group left " & inside.doc.escape)
+      let o = runCell(streamsFor(shape), law)
+      judged(o, CorpusClassCount)
+      note lawH5, o.realised
 
 # ===========================================================================
 suite "PLAT-32 — LAW-H6: undo is position-correct after a remote edit":
@@ -613,10 +788,8 @@ suite "PLAT-32 — LAW-H6: undo is position-correct after a remote edit":
 
   for shape in StreamShape:
     test "LAW-H6 x " & $shape:
-      for d in ClassDocs:
-        checkpoint(d.id)
-        let prefix = streamFor(d, shape)
-        var session = initSession(d.text)
+      proc law(prefix: HistoryStream; v: var Verdict) =
+        var session = initSession(prefix.start)
         for st in prefix.steps: session.applyTransaction(st.tr)
 
         # **A KNOWN ASCII RUN TO MEASURE IN.** The corpus text is deliberately
@@ -648,20 +821,31 @@ suite "PLAT-32 — LAW-H6: undo is position-correct after a remote edit":
         let width = "<R>".len
         session.applyTransaction(
           remoteTransaction(session.doc, base + 6, base + 6, "<R>"))
-        counted session.undo()
+        v.holds(session.undo(), "the local <L> did not undo")
 
         # **ASSERTED AS A POSITION, NEVER AS A DOCUMENT EQUALITY.** §3.6 of the
         # conformance suite, in the table: *"two wrong rebases can produce the
         # same document, and a document comparison is satisfied by both of
         # them."* That is literally true here — the document below is asserted
         # too and is IDENTICAL under the killing mutation.
-        counted session.selection.rangeCount == 1
-        counted session.selection.mainRange.head == base + 4 + width
-        note lawH6
+        v.holds(session.selection.rangeCount == 1,
+                "the undo restored " & $session.selection.rangeCount &
+                " range(s)")
+        v.holds(session.selection.mainRange.head == base + 4 + width,
+                "the undo put the caret at " &
+                $session.selection.mainRange.head & ", not " &
+                $(base + 4 + width))
+        inc v.realised
         # The document half, which is what the position half is not.
-        counted not session.doc.contains("<L>")
-        counted session.doc.contains("<R>")
-        counted session.doc.endsWith("abc<R>defgh")
+        v.holds(not session.doc.contains("<L>"),
+                "the undo left <L>: " & session.doc.escape)
+        v.holds(session.doc.contains("<R>"),
+                "the undo took <R> with it: " & session.doc.escape)
+        v.holds(session.doc.endsWith("abc<R>defgh"),
+                "the pad reads " & session.doc.escape)
+      let o = runCell(streamsFor(shape), law)
+      judged(o, CorpusClassCount)
+      note lawH6, o.realised
 
 # ===========================================================================
 suite "PLAT-32 — the dropped-event case, constructed deliberately":
@@ -674,37 +858,59 @@ suite "PLAT-32 — the dropped-event case, constructed deliberately":
     # EQUALITY against the number drawn, which is the difference between §4b's
     # "no class is empty" and §34's "each draw realised the class it was drawn
     # for".
-    var drops = 0
-    var drawn = 0
-    for d in ClassDocs:
-      inc drawn
-      let s = droppedFor(d)
+    #
+    # The domain is read back from the stream (`killReach`): its last step is
+    # a remote change deleting the newest local event's whole text. A stream
+    # outside it is a generator that stopped building drops, reported as such
+    # and never shrunk — a shrinker free to delete the remote change would
+    # "minimise" every failure here to a stream with nothing to drop.
+    proc law(s: HistoryStream; v: var Verdict) =
+      v.requires(s.killReach >= 0,
+                 "the last step does not delete the newest local event")
+      if s.killReach < 0: return
       let run = runStream(s)
-      checkpoint(d.id & " dropped " & $run.droppedEvents)
-      counted run.droppedEvents == 1
-      drops += run.droppedEvents
-    counted drawn == CorpusClassCount
-    counted drops == drawn
+      v.holds(run.droppedEvents == 1,
+              "the remote deletion dropped " & $run.droppedEvents &
+              " event(s)")
+      v.realised += run.droppedEvents
+    let o = runCell(droppedStreams(), law)
+    judged(o, CorpusClassCount)
+    counted o.realised == o.inputs
 
   test "the event beneath a dropped one STILL UNDOES CORRECTLY":
-    for d in ClassDocs:
-      checkpoint(d.id)
-      let s = droppedFor(d)
+    proc law(s: HistoryStream; v: var Verdict) =
+      let reach = s.killReach
+      v.requires(reach > 0 and s.localEvents >= 2,
+                 "no event beneath a drop whose deletion reaches past it " &
+                 "(reach " & $reach & ", " & $s.localEvents &
+                 " local event(s))")
+      if reach <= 0 or s.localEvents < 2: return
       var run = runStream(s)
-      counted run.session.history.undoDepth == 1
-      counted not run.session.doc.contains(MarkerB)
-      counted run.session.doc.contains(MarkerA)
+      v.holds(run.session.history.undoDepth == 1,
+              "the drop left the depth at " &
+              $run.session.history.undoDepth)
+      v.holds(not run.session.doc.contains(MarkerB),
+              "the dropped marker survived: " & run.session.doc.escape)
+      v.holds(run.session.doc.contains(MarkerA),
+              "the marker beneath is gone: " & run.session.doc.escape)
       let beforeUndo = run.session.doc
-      counted run.session.undo()
+      v.holds(run.session.undo(), "the event beneath did not undo")
       # **THE INHERITED MAPPING IS A REAL DELETION HERE, AND THAT IS THE WHOLE
       # POINT.** The remote change removed `MarkerB` AND one byte of the
       # document beneath it, so the mapping the dropped event hands down is a
       # one-byte deletion rather than the identity. Discard it and the event
       # below is expressed over a document one byte too long — which is what
       # `history.pop` raises on, and what `M4` performs.
-      counted run.session.doc == withoutMarkers(beforeUndo, @[MarkerA])
-      counted run.session.doc.len == d.text.len - 1
-      counted run.session.doc != d.text
+      v.holds(run.session.doc == withoutMarkers(beforeUndo, @[MarkerA]),
+              "the undo left " & run.session.doc.escape & ", the oracle says " &
+              withoutMarkers(beforeUndo, @[MarkerA]).escape)
+      v.holds(run.session.doc.len == s.start.len - reach,
+              "the undo left " & $run.session.doc.len & " bytes of " &
+              $s.start.len & " after a reach of " & $reach)
+      v.holds(run.session.doc != s.start,
+              "the undo restored the start, through a deletion")
+    let o = runCell(droppedStreams(), law)
+    judged(o, CorpusClassCount)
 
   test "the NEGATIVE CONTROL: a remote change that does not map the event away drops nothing":
     # Without this the drop assertion is satisfied by a history that drops
@@ -811,6 +1017,12 @@ const FuzzRounds = 24
   ## hold on every class from the published seed — which is asserted per cell
   ## rather than hoped for.
 
+proc fuzzScriptFor(classIndex: int): FuzzScript =
+  ## FUZZ-4's draw for one corpus class, from that class's own PRNG — so the
+  ## shrinker's tests start from the very scripts the cells judge.
+  var r = initRng(Seed xor uint32(0x9e37 + classIndex))
+  genFuzzScript(ClassDocs[classIndex], r, FuzzRounds)
+
 suite "PLAT-32 — FUZZ-4 over the corpus classes":
 # ===========================================================================
 
@@ -820,81 +1032,288 @@ suite "PLAT-32 — FUZZ-4 over the corpus classes":
       # edits, undos and redos: the document after k undos is one the stream
       # visited, and `undo` then `redo` is the identity on document AND
       # selection.
-      let d = ClassDocs[classIndex]
-      var r = initRng(Seed xor uint32(0x9e37 + classIndex))
-      var session = initSession(d.text)
-      var undos = 0
-      var redos = 0
-      var remotes = 0
-      var locals = 0
-      var t: int64 = 0
-      for round in 0 ..< FuzzRounds:
-        t += NewGroupDelayMs * 2
-        # **BOUND TO A NAME, AND THAT IS NOT STYLE — IT IS A BACKEND
-        # DIVERGENCE, MEASURED.** `case <a call that draws>` evaluates its
-        # selector ONCE on the C backend and ONCE PER `of` ARM on `nim js`:
-        # a probe of three iterations over four arms counted 3 calls under
-        # `nim c` and 12 under `nim js`, and binding the value gave 3 on both.
-        # With the selector inline this stream consumed four draws per round on
-        # one backend and one on the other, so the two backends ran DIFFERENT
-        # populations from the same seed — and it showed up as one corpus class
-        # drawing no undos at all rather than as anything that says "the
-        # backends disagree".
-        #
-        # This is Verification-Harness-Traps §34's rule — *"bind a generated
-        # value to a name before you use two of its parts; if an expression
-        # mentions a generator call more than once, it is drawing more than
-        # once"* — arriving from a direction that rule does not cover: the
-        # expression mentions the generator ONCE and the code generator writes
-        # it four times.
-        let branch = r.rand(5)
-        case branch
-        of 0, 1:
-          let at = safePosition(session.doc, r.rand(session.doc.len))
-          session.applyTransaction(
-            localTransaction(session.doc, at, at, "<f" & $round & ">",
-                             ueInput, t))
-          inc locals
-        of 2:
-          let at = safePosition(session.doc, r.rand(session.doc.len))
-          session.applyTransaction(
-            remoteTransaction(session.doc, at, at, "<r" & $round & ">"))
-          inc remotes
-        of 3:
-          let doc0 = session.doc
-          let sel0 = session.selection
-          if session.undo():
-            inc undos
+      # The interleaving is drawn ONCE, into a value, by the generator — which
+      # draws exactly what this cell's own loop drew when the loop lived here
+      # (see `genFuzzScript` for why its selector is bound to a name). The law
+      # REPLAYS the script, so a red class can be shrunk by replaying smaller
+      # scripts, drawing nothing.
+      let script = fuzzScriptFor(classIndex)
+      proc law(s: FuzzScript; v: var Verdict) =
+        var session = initSession(s.start)
+        for op in s.ops:
+          let probe = applyFuzzOp(session, op)
+          if probe.undid:
             # UNDO THEN REDO IS THE IDENTITY ON DOCUMENT AND SELECTION.
-            counted session.redo()
-            counted session.doc == doc0
-            counted session.selection == sel0
-            inc redos
-            discard session.undo()
-        else:
-          discard session.redo()
-        # Totality: the document is always a string the session can still act on.
-        counted session.doc.len >= 0
+            v.holds(probe.redid, "an undo was taken and its redo refused")
+            v.holds(probe.docAfterRedo == probe.docBefore,
+                    "undo then redo left " & probe.docAfterRedo.escape &
+                    ", not " & probe.docBefore.escape)
+            v.holds(probe.selAfterRedo == probe.selBefore,
+                    "undo then redo left the selection at " &
+                    $probe.selAfterRedo & ", not " & $probe.selBefore)
+          # Totality: the document is always a string the session can still act on.
+          v.holds(session.doc.len >= 0, "the document has a negative length")
+        # Every remaining local marker can still be undone, one at a time, and the
+        # document ends with every remote marker still present.
+        var drained = 0
+        while session.undo(): inc drained
+        v.holds(drained == session.history.undoDepth + drained,
+                "the branch grew while it was drained")
+        v.holds(session.history.undoDepth == 0,
+                "undo refused with " & $session.history.undoDepth &
+                " event(s) on the branch")
+      let o = runCell([script], law)
+      judged(o, 1)
+      let tally = tallyFuzz(script)
       # **THE REALISED COUNTS, PER CLASS, ASSERTED.** A round that never drew an
       # undo would make this cell a test of insertion (§34).
       # **PRINTED, NOT ONLY CHECKPOINTED.** A checkpoint is shown for a FAILING
       # case only, so a backend comparison that reads two green runs sees no
       # numbers at all — which is how a divergence between the C and the JS
       # populations stays invisible until one of them happens to fail.
-      echo "FUZZ-4 class ", classIndex + 1, ": locals=", locals,
-           " remotes=", remotes, " undos=", undos, " redos=", redos,
-           " depth=", session.history.undoDepth
-      checkpoint("locals=" & $locals & " remotes=" & $remotes &
-                 " undos=" & $undos & " redos=" & $redos)
-      counted locals > 0
-      counted remotes > 0
-      counted undos > 0
-      # Every remaining local marker can still be undone, one at a time, and the
-      # document ends with every remote marker still present.
-      var drained = 0
-      while session.undo(): inc drained
-      counted drained == session.history.undoDepth + drained
-      counted session.history.undoDepth == 0
+      echo "FUZZ-4 class ", classIndex + 1, ": locals=", tally.locals,
+           " remotes=", tally.remotes, " undos=", tally.undos,
+           " redos=", tally.redos, " depth=", tally.depth
+      checkpoint("locals=" & $tally.locals & " remotes=" & $tally.remotes &
+                 " undos=" & $tally.undos & " redos=" & $tally.redos)
+      counted tally.locals > 0
+      counted tally.remotes > 0
+      counted tally.undos > 0
+
+# ---------------------------------------------------------------------------
+# §4.5 — plants whose minimum is known
+# ---------------------------------------------------------------------------
+#
+# A plant is a property chosen so that its smallest counterexample can be
+# worked out on paper. The shrinker is asked to find it from a LARGE drawn
+# input; the answer is compared as a number, and its local minimality is
+# checked here by trying every candidate of it — not by trusting the loop that
+# produced it.
+
+const PlantEvents = 3
+  ## The stream plant: "a stream holds fewer than this many local events".
+  ## Every local event is at least one transaction and nothing else is needed
+  ## to break it, so its smallest counterexample is this many events of ONE
+  ## transaction each: exactly this many steps, none of them remote.
+
+const PlantOps = 2
+  ## The FUZZ-4 plant: "a script holds fewer than this many local edits". Its
+  ## smallest counterexample is this many ops, every one a local edit
+  ## inserting ONE cluster.
+
+proc breaksStreamPlant(s: HistoryStream): bool = s.localEvents >= PlantEvents
+
+proc localOps(s: FuzzScript): int =
+  for op in s.ops:
+    if op.kind == foLocal: inc result
+
+proc breaksScriptPlant(s: FuzzScript): bool = s.localOps >= PlantOps
+
+proc insertedClusters(s: FuzzScript): int =
+  for op in s.ops:
+    if op.kind in {foLocal, foRemote}:
+      result += clusterBoundaries(op.text).len - 1
+
+proc plantStream(s: HistoryStream; v: var Verdict) =
+  ## The stream plant as a LAW, for `runCell`.
+  v.holds(not breaksStreamPlant(s),
+          "the plant: " & $s.localEvents & " local event(s)")
+
+proc plantScript(s: FuzzScript; v: var Verdict) =
+  ## The FUZZ-4 plant as a LAW, for `runCell`.
+  v.holds(not breaksScriptPlant(s),
+          "the plant: " & $s.localOps & " local edit(s)")
+
+proc deletedBytes(s: HistoryStream): int =
+  for st in s.steps:
+    for c in changedRangeSeq(st.tr.changes): result += c.toA - c.fromA
+
+proc smallerThan(c, s: HistoryStream): bool =
+  ## The stream shrinker's measure: fewer transactions, or as many and fewer
+  ## deleted bytes. Both are naturals, so no chain of candidates is endless.
+  c.steps.len < s.steps.len or
+    (c.steps.len == s.steps.len and c.deletedBytes < s.deletedBytes)
+
+proc textBytes(s: FuzzScript): int =
+  for op in s.ops: result += op.text.len
+
+proc smallerThan(c, s: FuzzScript): bool =
+  ## The script shrinker's measure: fewer ops, or as many and fewer inserted
+  ## bytes.
+  c.ops.len < s.ops.len or
+    (c.ops.len == s.ops.len and c.textBytes < s.textBytes)
+
+# ===========================================================================
+suite "PLAT-32 — the shrinker, held to plants whose minimum is known":
+# ===========================================================================
+
+  test "the shrinker reaches a known minimum — a stream of events":
+    # Every corpus class, from every shape holding more local events than the
+    # plant allows.
+    var reached = 0
+    for shape in [ssLocalOnly, ssLocalPlusRemote, ssInterleaved]:
+      for s in streamsFor(shape):
+        checkpoint("original:  " & s.describe)
+        counted breaksStreamPlant(s)
+        counted s.localEvents > PlantEvents       # bigger than the minimum
+        counted s.steps.len > PlantEvents
+        let small = shrink(s, breaksStreamPlant)
+        checkpoint("shrunk to: " & small.describe)
+        counted breaksStreamPlant(small)
+        counted small.localEvents == PlantEvents
+        counted small.steps.len == PlantEvents    # one transaction per event
+        counted small.remoteSteps == 0
+        counted isWellFormed(small)
+        counted small.start == s.start
+        counted small.docId == s.docId
+        # Every surviving marker is whole and is one the stream drew, so the
+        # oracle still takes the shrunk stream back to its window.
+        for m in small.localMarkers:
+          counted m in s.localMarkers
+        counted withoutMarkers(small.finalDoc, small.localMarkers) == s.start
+        # LOCALLY MINIMAL: no candidate of it still breaks the plant.
+        let cands = shrinkCandidates(small)
+        counted cands.len > 0
+        var stillBreaking = 0
+        for c in cands:
+          if isWellFormed(c) and breaksStreamPlant(c): inc stillBreaking
+        counted stillBreaking == 0
+        inc reached
+    counted reached == 3 * CorpusClassCount
+
+  test "the shrinker reaches a known minimum — a FUZZ-4 script":
+    var reached = 0
+    for classIndex in 0 ..< CorpusClassCount:
+      let s = fuzzScriptFor(classIndex)
+      checkpoint("original:  " & s.describe)
+      counted breaksScriptPlant(s)
+      counted s.localOps > PlantOps               # bigger than the minimum
+      let small = shrink(s, breaksScriptPlant)
+      checkpoint("shrunk to: " & small.describe)
+      counted breaksScriptPlant(small)
+      counted small.ops.len == PlantOps
+      counted small.localOps == PlantOps
+      counted small.insertedClusters == PlantOps  # one cluster per edit
+      counted isWellFormed(small)
+      counted small.start == s.start
+      let cands = shrinkCandidates(small)
+      counted cands.len > 0
+      var stillBreaking = 0
+      for c in cands:
+        if isWellFormed(c) and breaksScriptPlant(c): inc stillBreaking
+      counted stillBreaking == 0
+      inc reached
+    counted reached == CorpusClassCount
+
+  test "the shrinker terminates on a property nothing can satisfy away":
+    # A property EVERY input breaks. Every candidate is smaller than its
+    # parent by a measure that cannot fall forever, so the loop must end — and
+    # it must end on the smallest input there is, not at the step limit.
+    proc everyStream(s: HistoryStream): bool = true
+    proc everyScript(s: FuzzScript): bool = true
+    var streams: seq[HistoryStream] = @[]
+    for shape in StreamShape: streams.add streamsFor(shape)
+    streams.add droppedStreams()
+    for s in streams:
+      checkpoint(s.describe)
+      # Every candidate chains, keeps the window and is smaller.
+      var unfit = 0
+      for c in shrinkCandidates(s):
+        if not (isWellFormed(c) and c.start == s.start and c.smallerThan(s)):
+          checkpoint("an unfit candidate: " & c.describe)
+          inc unfit
+      counted unfit == 0
+      let small = shrink(s, everyStream)
+      counted small.steps.len == 0
+      counted small.finalDoc == s.start
+      counted shrinkCandidates(small).len == 0
+    counted streams.len == (StreamShapeCount + 1) * CorpusClassCount
+    for classIndex in 0 ..< CorpusClassCount:
+      let s = fuzzScriptFor(classIndex)
+      checkpoint(s.describe)
+      var unfit = 0
+      for c in shrinkCandidates(s):
+        if not (isWellFormed(c) and c.start == s.start and c.smallerThan(s)):
+          checkpoint("an unfit candidate: " & c.describe)
+          inc unfit
+      counted unfit == 0
+      let small = shrink(s, everyScript)
+      counted small.ops.len == 0
+      counted small.start == s.start
+      counted shrinkCandidates(small).len == 0
+
+  test "a planted failure through the harness is reported shrunk, with both forms":
+    # The plants go through `runCell`, the runner every law and FUZZ-4 cell
+    # above uses, so this watches the code that shrinks a real red cell's
+    # counterexample rather than a copy of it.
+    let o = runCell(streamsFor(ssInterleaved), plantStream)
+    var failing = 0
+    for c in o.clauses:
+      if not c.ok: inc failing
+    counted o.inputs == CorpusClassCount
+    counted failing == CorpusClassCount
+    counted o.shrunk.contains("original:  ")
+    counted o.shrunk.contains("shrunk to: ")
+    counted o.shrunk.contains(o.counterexample.original.describe)
+    counted o.shrunk.contains(o.counterexample.shrunk.describe)
+    # The FIRST failing input is the one shrunk, to the plant's minimum.
+    counted o.counterexample.original.docId == ClassDocs[0].id
+    counted o.counterexample.stillFails
+    counted o.counterexample.shrinkError.len == 0
+    counted o.counterexample.shrunk.localEvents == PlantEvents
+    counted o.counterexample.shrunk.steps.len == PlantEvents
+    echo "A PLANTED STREAM FAILURE, AS A RED CELL PRINTS IT:\n", o.shrunk
+
+    var scripts: seq[FuzzScript] = @[]
+    for classIndex in 0 ..< CorpusClassCount:
+      scripts.add fuzzScriptFor(classIndex)
+    let f = runCell(scripts, plantScript)
+    counted f.inputs == CorpusClassCount
+    counted f.shrunk.contains("original:  ")
+    counted f.shrunk.contains("shrunk to: ")
+    counted f.counterexample.original.docId == ClassDocs[0].id
+    counted f.counterexample.stillFails
+    counted f.counterexample.shrinkError.len == 0
+    counted f.counterexample.shrunk.ops.len == PlantOps
+    counted f.counterexample.shrunk.localOps == PlantOps
+    echo "A PLANTED FUZZ-4 FAILURE, AS A RED CELL PRINTS IT:\n", f.shrunk
+
+  test "a drop cell's precondition keeps the shrunk counterexample a drop":
+    # A plant every DROP breaks. Its smallest counterexample is still a drop —
+    # one local event and the remote change deleting it, two steps — because
+    # a candidate the remote change no longer deletes the event in is outside
+    # the domain, and the runner does not count it as failing.
+    proc plantDrop(s: HistoryStream; v: var Verdict) =
+      v.requires(s.killReach >= 0, "the last step deletes no local event")
+      if s.killReach < 0: return
+      v.holds(false, "the plant: every drop breaks it")
+    let o = runCell(droppedStreams(), plantDrop)
+    let small = o.counterexample.shrunk
+    let original = o.counterexample.original
+    counted o.inputs == CorpusClassCount
+    counted o.shrunk.contains("shrunk to: ")
+    counted o.counterexample.stillFails
+    counted original.steps.len > 2
+    counted small.steps.len == 2
+    counted small.localEvents == 1
+    counted small.remoteSteps == 1
+    counted small.killReach >= 0
+    counted small.killReach <= original.killReach
+    counted isWellFormed(small)
+    let cands = shrinkCandidates(small)
+    counted cands.len > 0
+    var stillFailing = 0
+    for c in cands:
+      if isWellFormed(c) and judge(plantDrop, c).violated: inc stillFailing
+    counted stillFailing == 0
+    # A stream with no drop in it is outside the domain: reported, and never
+    # handed to the shrinker.
+    let outside = runCell(streamsFor(ssLocalOnly), plantDrop)
+    var unmet = 0
+    for c in outside.clauses:
+      if not c.ok and c.what.startsWith("outside the law's domain"): inc unmet
+    counted unmet == CorpusClassCount
+    counted outside.shrunk.len == 0
 
 # ===========================================================================
 # PLAT-32 — the tally: whole-run checks, after every test

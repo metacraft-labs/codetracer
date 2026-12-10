@@ -81,9 +81,11 @@ import ../../editor/change_set
 import ../../editor/history
 import ./async_generator
 import ./change_generator
+import ./shrinking
 
 export change_generator
 export history
+export shrinking
 
 type
   StreamShape* = enum
@@ -460,6 +462,29 @@ proc genDroppedStream*(d: GenDoc; r: var Rng): HistoryStream =
   after = kill.changes.apply(doc)
   result.steps.add StreamStep(tr: kill, docBefore: doc, docAfter: after)
 
+proc killReach*(s: HistoryStream): int =
+  ## How far past the newest local event's text the stream's LAST step
+  ## deletes, when that step is a remote change deleting all of that text —
+  ## and -1 when it is not. `genDroppedStream` builds a reach of one byte.
+  ##
+  ## Read back from the transactions, as `classifyStream` is, and not taken
+  ## from the constructor: it is what a drop cell requires of a SHRUNK stream,
+  ## so that a reduction which stops the remote change from covering the event
+  ## is refused instead of being reported as the product failing to drop it.
+  if s.steps.len == 0: return -1
+  let last = s.steps[^1]
+  if last.stepKind != stRemote: return -1
+  let marks = s.localMarkers
+  if marks.len == 0: return -1
+  let top = marks[^1]
+  let at = last.docBefore.find(top)
+  if at < 0 or last.docBefore.find(top, at + 1) >= 0: return -1
+  let ranges = changedRangeSeq(last.tr.changes)
+  if ranges.len != 1: return -1
+  let c = ranges[0]
+  if c.fromA <= at and at + top.len <= c.toA: (c.toA - c.fromA) - top.len
+  else: -1
+
 # ---------------------------------------------------------------------------
 # The delivery-order family — 6 orders x 3 event shapes
 # ---------------------------------------------------------------------------
@@ -527,15 +552,305 @@ proc runStream*(s: HistoryStream): StreamRun =
 func visitedDocuments*(run: StreamRun): seq[string] =
   run.session.visited
 
-func describe*(s: HistoryStream): string =
+# ---------------------------------------------------------------------------
+# Shrinking a stream — §4.5
+# ---------------------------------------------------------------------------
+#
+# A stream that fails a law is shrunk before it is printed, and its natural
+# reductions are about EVENTS rather than bytes: drop a whole event, type a
+# burst in fewer transactions, narrow a deleted range by one cluster. Two
+# things are never reduced. A MARKER is never shortened: the oracle finds an
+# event's text with `find`, and half a marker is a string it cannot tell from
+# another marker, so the shrunk counterexample would be about the shrinker.
+# And the STARTING DOCUMENT is kept: it is the corpus window, whose clusters
+# are the interesting part of the input (§4.2).
+#
+# Dropping or narrowing a step changes the document every later step was
+# built on, so the later steps are RE-EXPRESSED, not replayed at their old
+# offsets: each one's range moves by exactly what the reduction added or
+# removed in front of it, and a candidate in which a later step reached into
+# the changed text is not produced at all. A later step therefore lands at the
+# same place relative to the text around it — a remote insertion that fell
+# between a local edit and the caret is still between them after the shrink.
+
+func eventSteps*(s: HistoryStream): seq[Slice[int]] =
+  ## The stream's EVENTS as runs of step indices — `collapsedKinds`' grouping
+  ## (a local burst is the consecutive local steps carrying one timestamp;
+  ## every other step is an event of its own), kept as index ranges so that a
+  ## reduction removes a whole event and never one byte of a marker.
+  var lastTime = int64.low
+  var lastKind = stSelection
+  for i, st in s.steps:
+    let k = st.stepKind
+    if k == stLocal:
+      let t = timeOf(st.tr)
+      if result.len > 0 and lastKind == stLocal and t == lastTime:
+        result[^1].b = i
+        continue
+      lastTime = t
+    lastKind = k
+    result.add i .. i
+
+func finalDoc*(s: HistoryStream): string =
+  ## The document the stream ends on, read off its last step.
+  if s.steps.len == 0: s.start else: s.steps[^1].docAfter
+
+proc isWellFormed*(s: HistoryStream): bool =
+  ## The invariant every constructor here establishes and every reduction
+  ## keeps: the steps CHAIN. Each change set is over exactly the document the
+  ## step before left, and produces exactly the document the next one starts
+  ## from. Exported because the shrinker's own test exhausts
+  ## `shrinkCandidates` against it instead of trusting the loop.
+  var doc = s.start
+  try:
+    for st in s.steps:
+      if st.docBefore != doc or st.tr.changes.length != doc.len: return false
+      if st.tr.changes.apply(doc) != st.docAfter: return false
+      doc = st.docAfter
+  except ChangeSetError:
+    return false
+  true
+
+type Region = object
+  ## What a reduction did to the document the later steps were built on: old
+  ## `[at, at + oldLen)` is new `[at, at + newLen)`, and every other byte is
+  ## unchanged. A position exactly AT `at` stays in front of the change.
+  at, oldLen, newLen: int
+
+func pointThrough(r: Region; pos: int; ok: var bool): int =
+  if pos <= r.at: pos
+  elif pos >= r.at + r.oldLen: pos - r.oldLen + r.newLen
+  else:
+    ok = false          # strictly inside text the reduction took away
+    pos
+
+proc selectionThrough(r: Region; sel: EditorSelection;
+                      ok: var bool): EditorSelection =
+  ## A step's selection, moved with the text under it. Every range keeps its
+  ## shape — caret or span, association, goal column.
+  var ranges: seq[SelectionRange] = @[]
+  for x in sel.ranges:
+    case x.kind
+    of srEmpty:
+      ranges.add caret(r.pointThrough(x.pos, ok), x.assoc, x.bidiLevel,
+                       x.goalColumn)
+    of srNonEmpty:
+      ranges.add spanRange(r.pointThrough(x.anchor, ok),
+                           r.pointThrough(x.head, ok), x.goalColumn)
+  if not ok or ranges.len == 0:
+    ok = false
+    return sel
+  editorSelection(ranges, sel.primaryIndex)
+
+proc rebuilt(s: HistoryStream; first, last: int; replacement: seq[Transaction];
+             region: Region): Option[HistoryStream] =
+  ## `s` with steps `first .. last` replaced by `replacement` (none: they are
+  ## dropped) and every later step re-expressed through `region`, which says
+  ## how the document after the replacement differs from the one after `last`.
+  ##
+  ## `none` when a later step cannot be re-expressed: its range reaches INTO
+  ## the changed text, or it is not a step this generator builds — more than
+  ## one replacement, or an effect that carries a position.
+  var steps = s.steps[0 ..< first]
+  var doc = if first == 0: s.start else: s.steps[first - 1].docAfter
+  var r = region
+  try:
+    for tr in replacement:
+      let after = tr.changes.apply(doc)
+      steps.add StreamStep(tr: tr, docBefore: doc, docAfter: after)
+      doc = after
+    for j in last + 1 ..< s.steps.len:
+      let old = s.steps[j].tr
+      for e in old.effects:
+        if e.carriesPositions: return none(HistoryStream)
+      let ranges = changedRangeSeq(old.changes)
+      if ranges.len > 1: return none(HistoryStream)
+      var changes = identityChangeSet(doc.len)
+      if ranges.len == 1:
+        let c = ranges[0]
+        if c.toA <= r.at:
+          # Wholly in front of the change: the step stays where it was, and
+          # moves the change by what it inserts and deletes.
+          changes = changeSet(doc.len, c.fromA, c.toA, c.inserted)
+          r.at += c.inserted.len - (c.toA - c.fromA)
+        elif c.fromA >= r.at + r.oldLen:
+          # Wholly behind it: moved by what the reduction added or removed.
+          let shift = r.newLen - r.oldLen
+          changes = changeSet(doc.len, c.fromA + shift, c.toA + shift,
+                              c.inserted)
+        else:
+          return none(HistoryStream)
+      var sel = old.selection
+      if sel.isSome:
+        var ok = true
+        let moved = r.selectionThrough(sel.get, ok)
+        if not ok: return none(HistoryStream)
+        sel = some(moved)
+      let tr = transaction(changes, sel, old.effects, old.annotations)
+      let after = tr.changes.apply(doc)
+      steps.add StreamStep(tr: tr, docBefore: doc, docAfter: after)
+      doc = after
+  except ChangeSetError, SelectionError:
+    return none(HistoryStream)
+  some(HistoryStream(docId: s.docId, start: s.start, intended: s.intended,
+                     steps: steps))
+
+proc withoutEvent(s: HistoryStream; ev: Slice[int]): Option[HistoryStream] =
+  ## `s` without one whole event. Its steps go newest first, each through the
+  ## region its own change set describes, so a burst typed a byte at a time
+  ## comes out the way it went in.
+  var cur = s
+  for i in countdown(ev.b, ev.a):
+    let ranges = changedRangeSeq(cur.steps[i].tr.changes)
+    if ranges.len > 1: return none(HistoryStream)
+    var region = Region()               # a selection-only step moved no text
+    if ranges.len == 1:
+      let c = ranges[0]
+      region = Region(at: c.fromA, oldLen: c.inserted.len,
+                      newLen: c.toA - c.fromA)
+    let next = rebuilt(cur, i, i, @[], region)
+    if next.isNone: return none(HistoryStream)
+    cur = next.get
+  some(cur)
+
+proc typedAsOne(s: HistoryStream; first, last: int): Option[HistoryStream] =
+  ## Steps `first .. last` of a burst typed as ONE transaction: the same text
+  ## at the same place, the caret where the last keystroke left it. Nothing
+  ## after them moves, because they leave the same document. `none` unless
+  ## each keystroke inserts where the one before ended, with the same
+  ## annotations and no effects — which is how `genStream` types a marker.
+  if last <= first: return none(HistoryStream)
+  let head = s.steps[first].tr
+  var at = 0
+  var text = ""
+  for i in first .. last:
+    let tr = s.steps[i].tr
+    let ranges = changedRangeSeq(tr.changes)
+    if ranges.len != 1 or tr.effects.len > 0 or
+       tr.annotations != head.annotations:
+      return none(HistoryStream)
+    let c = ranges[0]
+    if c.toA != c.fromA: return none(HistoryStream)
+    if i == first: at = c.fromA
+    elif c.fromA != at + text.len: return none(HistoryStream)
+    text.add c.inserted
+  try:
+    let merged = transaction(
+      changeSet(s.steps[first].docBefore.len, at, at, text),
+      s.steps[last].tr.selection, @[], head.annotations)
+    rebuilt(s, first, last, @[merged], Region())
+  except ChangeSetError:
+    none(HistoryStream)
+
+proc narrowed(s: HistoryStream; k, keepFrom, keepTo: int): Option[HistoryStream] =
+  ## Step `k` deleting only `[keepFrom, keepTo)` of the range it deleted, one
+  ## end at a time, with the same insertion. The bytes it no longer deletes
+  ## come back at that end of the insertion, and every later step is
+  ## re-expressed past them.
+  let st = s.steps[k]
+  let ranges = changedRangeSeq(st.tr.changes)
+  if ranges.len != 1: return none(HistoryStream)
+  for e in st.tr.effects:
+    if e.carriesPositions: return none(HistoryStream)
+  let c = ranges[0]
+  var region: Region
+  if keepFrom == c.fromA and keepTo < c.toA and keepTo >= keepFrom:
+    region = Region(at: c.fromA + c.inserted.len, newLen: c.toA - keepTo)
+  elif keepTo == c.toA and keepFrom > c.fromA and keepFrom <= keepTo:
+    region = Region(at: c.fromA, newLen: keepFrom - c.fromA)
+  else:
+    return none(HistoryStream)
+  var sel = st.tr.selection
+  if sel.isSome:
+    var ok = true
+    let moved = region.selectionThrough(sel.get, ok)
+    if not ok: return none(HistoryStream)
+    sel = some(moved)
+  try:
+    let tr = transaction(
+      changeSet(st.docBefore.len, keepFrom, keepTo, c.inserted), sel,
+      st.tr.effects, st.tr.annotations)
+    rebuilt(s, k, k, @[tr], region)
+  except ChangeSetError:
+    none(HistoryStream)
+
+proc shrinkCandidates*(s: HistoryStream): seq[HistoryStream] =
+  ## Smaller streams to try, the larger reductions first. Every candidate has
+  ## fewer transactions than `s`, or as many and fewer deleted bytes, so the
+  ## shrinker cannot run forever; every one chains (`isWellFormed`), keeps
+  ## `s`'s starting document, and keeps each surviving marker whole.
+  result = @[]
+  let events = eventSteps(s)
+  # Keep the first half of the events: nothing after them is left to move.
+  if events.len >= 2:
+    result.add HistoryStream(docId: s.docId, start: s.start,
+                             intended: s.intended,
+                             steps: s.steps[0 ..< events[events.len div 2].a])
+  # Drop one whole event, the newest first.
+  for e in countdown(events.high, 0):
+    let c = withoutEvent(s, events[e])
+    if c.isSome: result.add c.get
+  # Type a burst in fewer transactions: all of it at once, then its last two
+  # keystrokes as one — so a failure that needs coalescing stops at the
+  # smallest burst that still coalesces, which is two.
+  for ev in events:
+    if ev.b > ev.a:
+      let whole = typedAsOne(s, ev.a, ev.b)
+      if whole.isSome: result.add whole.get
+      if ev.b - ev.a >= 2:
+        let pair = typedAsOne(s, ev.b - 1, ev.b)
+        if pair.isSome: result.add pair.get
+  # Narrow a deleted range by one cluster, at either end.
+  for k in 0 ..< s.steps.len:
+    let ranges = changedRangeSeq(s.steps[k].tr.changes)
+    if ranges.len != 1: continue
+    let c = ranges[0]
+    var inner: seq[int] = @[]
+    for b in clusterBoundaries(s.steps[k].docBefore):
+      if b > c.fromA and b < c.toA: inner.add b
+    if inner.len == 0: continue
+    for (keepFrom, keepTo) in [(c.fromA, inner[^1]), (inner[0], c.toA)]:
+      let n = narrowed(s, k, keepFrom, keepTo)
+      if n.isSome: result.add n.get
+
+proc shrink*(s: HistoryStream;
+             fails: proc (s: HistoryStream): bool): HistoryStream =
+  ## A locally minimal failing stream: `greedyShrink` over
+  ## `shrinkCandidates`, keeping only candidates that chain and still fail.
+  ## Tested by planted properties with known minima in
+  ## `test_editor_history_laws.nim`.
+  greedyShrink[HistoryStream](s, shrinkCandidates, isWellFormed, fails)
+
+proc describe*(s: HistoryStream): string =
+  ## The stream, printed: its shape, its kinds as events, and then each event
+  ## where it happened — `L@12"<A>3"x4` is a local event inserting `<A>3` at
+  ## byte 12, typed in four transactions; `R@7-11""` is a remote change
+  ## deleting `[7, 11)`. Enough to rebuild a shrunk counterexample by hand.
   var kinds = ""
   for k in s.collapsedKinds:
     kinds.add(case k
               of stLocal: "L"
               of stRemote: "R"
               of stSelection: "S")
-  s.docId & " " & $s.intended & " [" & kinds & "] interleaved=" &
-    $s.interleavedRemotes
+  result = s.docId & " " & $s.intended & " [" & kinds & "] interleaved=" &
+    $s.interleavedRemotes & " | " & $s.steps.len & " tx:"
+  for ev in s.eventSteps:
+    let st = s.steps[ev.a]
+    result.add(case st.stepKind
+               of stLocal: " L"
+               of stRemote: " R"
+               of stSelection: " S")
+    let ranges = changedRangeSeq(st.tr.changes)
+    if ranges.len == 0:
+      if st.tr.selection.isSome and st.tr.selection.get.rangeCount > 0:
+        result.add "@" & $st.tr.selection.get.ranges[0].head
+      continue
+    result.add "@" & $ranges[0].fromA
+    if ranges[0].toA > ranges[0].fromA: result.add "-" & $ranges[0].toA
+    var text = ""
+    for i in ev.a .. ev.b: text.add insertedText(s.steps[i].tr.changes)
+    result.add escape(text)
+    if ev.b > ev.a: result.add "x" & $(ev.b - ev.a + 1)
 
 proc streamDocs*(seed: uint32): seq[GenDoc] =
   ## One generated document per corpus class, in class order — imported, not
@@ -544,3 +859,188 @@ proc streamDocs*(seed: uint32): seq[GenDoc] =
 
 proc streamCorpusClassCount*(): int =
   corpusClassIds().len
+
+# ---------------------------------------------------------------------------
+# FUZZ-4's input — a script of operations, drawn against a live session
+# ---------------------------------------------------------------------------
+#
+# FUZZ-4 interleaves local edits, remote edits, undos and redos at random, and
+# a position is drawn from the length of the document THEN, which depends on
+# what every undo and redo before it did. The interleaving used to exist only
+# as a loop in the suite's cell, so a failing class could be reported but not
+# re-run on a smaller input. `FuzzScript` is that loop's draws as ONE value:
+# the suite judges it, and the shrinker reduces it, by replaying it through
+# `applyFuzzOp` without touching the PRNG.
+
+type
+  FuzzOpKind* = enum
+    foLocal       ## a local insertion — one transaction, one event
+    foRemote      ## somebody else's insertion
+    foUndoProbe   ## undo; when one is taken, redo and then undo again
+    foRedo        ## redo, whatever the branch holds
+
+  FuzzOp* = object
+    kind*: FuzzOpKind
+    at*: int
+      ## Where a local or remote op inserts, passed through `safePosition`
+      ## against the document it meets. On the drawn script that changes
+      ## nothing (`at` was drawn that way); on a reduced one it keeps every
+      ## position inside the document and out of a marker.
+    text*: string     ## what a local or remote op inserts
+    timeMs*: int64    ## a local op's timestamp
+
+  FuzzScript* = object
+    ## One FUZZ-4 interleaving: everything needed to run it again,
+    ## deterministically, from the window it started on.
+    docId*: string
+    start*: string
+    ops*: seq[FuzzOp]
+
+  FuzzProbe* = object
+    ## What one op did to a session — observed, not judged; the suite's law
+    ## judges it. Only an undo probe fills it.
+    undid*, redid*: bool
+    docBefore*, docAfterRedo*: string
+    selBefore*, selAfterRedo*: EditorSelection
+
+  FuzzTally* = object
+    ## The counts FUZZ-4 prints and asserts per class, read off a replay.
+    locals*, remotes*, undos*, redos*, depth*: int
+
+proc applyFuzzOp*(session: var HistorySession; op: FuzzOp): FuzzProbe =
+  ## One op, applied to a real session. The ONE definition of what an op does:
+  ## the draw runs it to learn the next document, the suite's law runs it to
+  ## judge and the tally runs it to count, so the three cannot disagree about
+  ## the document an op met.
+  case op.kind
+  of foLocal:
+    let at = safePosition(session.doc, op.at)
+    session.applyTransaction(
+      localTransaction(session.doc, at, at, op.text, ueInput, op.timeMs))
+  of foRemote:
+    let at = safePosition(session.doc, op.at)
+    session.applyTransaction(remoteTransaction(session.doc, at, at, op.text))
+  of foUndoProbe:
+    result.docBefore = session.doc
+    result.selBefore = session.selection
+    if session.undo():
+      result.undid = true
+      result.redid = session.redo()
+      result.docAfterRedo = session.doc
+      result.selAfterRedo = session.selection
+      discard session.undo()
+  of foRedo:
+    discard session.redo()
+
+proc genFuzzScript*(d: GenDoc; r: var Rng; rounds: int): FuzzScript =
+  ## FUZZ-4's interleaving over one corpus window, `rounds` ops long. It draws
+  ## exactly what the suite's cell drew when this loop lived there — the same
+  ## calls, in the same order, against the same session states — so the
+  ## population, and every count FUZZ-4 prints from it, is unchanged.
+  ##
+  ## An op that RAISES ends the script, kept as its last op: nothing after it
+  ## can be drawn, and the suite's replay meets the same raise on the same op
+  ## and reports it as a failed clause, which it can then shrink.
+  result = FuzzScript(docId: d.id, start: d.text, ops: @[])
+  var session = initSession(d.text)
+  var t: int64 = 0
+  for round in 0 ..< rounds:
+    t += NewGroupDelayMs * 2
+    # The selector is BOUND TO A NAME before `case` reads it. Under `nim js`
+    # a `case` over a call evaluates the call once per `of` arm: written
+    # inline, this drew four times a round there and once under `nim c`, and
+    # one seed gave the two backends different populations.
+    let branch = r.rand(5)
+    var op: FuzzOp
+    case branch
+    of 0, 1:
+      let at = safePosition(session.doc, r.rand(session.doc.len))
+      op = FuzzOp(kind: foLocal, at: at, text: "<f" & $round & ">", timeMs: t)
+    of 2:
+      let at = safePosition(session.doc, r.rand(session.doc.len))
+      op = FuzzOp(kind: foRemote, at: at, text: "<r" & $round & ">")
+    of 3:
+      op = FuzzOp(kind: foUndoProbe)
+    else:
+      op = FuzzOp(kind: foRedo)
+    result.ops.add op
+    try:
+      discard applyFuzzOp(session, op)
+    except CatchableError:
+      break
+
+proc tallyFuzz*(s: FuzzScript): FuzzTally =
+  ## How many local and remote ops the script holds, how many undo probes were
+  ## taken (each one also redoes), and the branch depth it ends on.
+  var session = initSession(s.start)
+  for op in s.ops:
+    case op.kind
+    of foLocal: inc result.locals
+    of foRemote: inc result.remotes
+    of foUndoProbe, foRedo: discard
+    if applyFuzzOp(session, op).undid:
+      inc result.undos
+      inc result.redos
+  result.depth = session.history.undoDepth
+
+proc isWellFormed*(s: FuzzScript): bool =
+  ## Every insertion inserts something — an empty one would be a
+  ## selection-only transaction, a different kind of op — at a position that
+  ## is not negative; an undo or a redo carries no text.
+  for op in s.ops:
+    case op.kind
+    of foLocal, foRemote:
+      if op.text.len == 0 or op.at < 0: return false
+    of foUndoProbe, foRedo:
+      if op.text.len > 0: return false
+  true
+
+proc firstClusters(s: string; n: int): string =
+  ## The first `n` whole clusters of `s` — never half of one, or the shrunk
+  ## script would insert a broken code point the drawn one never did.
+  let bs = clusterBoundaries(s)
+  s[0 ..< bs[min(n, bs.len - 1)]]
+
+proc shrinkCandidates*(s: FuzzScript): seq[FuzzScript] =
+  ## Smaller scripts to try, the larger reductions first: keep the first half
+  ## of the ops, drop one op (the newest first), shorten one inserted text by
+  ## whole clusters. Every candidate has fewer ops, or as many and fewer
+  ## inserted bytes. The ops after a reduction run against whatever document
+  ## it leaves — a FUZZ-4 position is a draw over the document's length, not
+  ## a place in its text — and `applyFuzzOp` keeps each one valid there.
+  result = @[]
+  let n = s.ops.len
+  if n >= 2:
+    var c = s
+    c.ops = s.ops[0 ..< n div 2]
+    result.add c
+  for i in countdown(n - 1, 0):
+    var c = s
+    c.ops.delete(i)
+    result.add c
+  for i in 0 ..< n:
+    if s.ops[i].kind notin {foLocal, foRemote}: continue
+    let clusters = clusterBoundaries(s.ops[i].text).len - 1
+    if clusters >= 2:
+      var c = s
+      c.ops[i].text = firstClusters(s.ops[i].text, 1)
+      result.add c
+    if clusters >= 3:
+      var c = s
+      c.ops[i].text = firstClusters(s.ops[i].text, clusters - 1)
+      result.add c
+
+proc shrink*(s: FuzzScript; fails: proc (s: FuzzScript): bool): FuzzScript =
+  ## A locally minimal failing script, by the loop every shrinker here shares.
+  greedyShrink[FuzzScript](s, shrinkCandidates, isWellFormed, fails)
+
+proc describe*(s: FuzzScript): string =
+  ## The script, printed op by op: `L@12"<f3>"` inserts `<f3>` locally at
+  ## byte 12 (before `safePosition`), `R@…` remotely, `undo` is a probe.
+  result = s.docId & " " & $s.ops.len & " op(s):"
+  for op in s.ops:
+    case op.kind
+    of foLocal: result.add " L@" & $op.at & escape(op.text)
+    of foRemote: result.add " R@" & $op.at & escape(op.text)
+    of foUndoProbe: result.add " undo"
+    of foRedo: result.add " redo"
