@@ -178,6 +178,85 @@ suite "PLAT-44: the arm writes the core, and saves through the project writer":
     finally:
       removeDir(dir)
 
+proc longText(lines: int): string =
+  for i in 1 .. lines: result.add "line " & $i & "\n"
+
+suite "the editor's product keys: handed to the window, and the arm's halves":
+
+  test "F9 and Ctrl+Up come back for the window, the document untouched":
+    # The core hands a key of the product back instead of running it
+    # (`KeyApplication.productOperation`); the arm passes it on for the
+    # window to run. Dropping it here was why F9 and Ctrl+Up did nothing in
+    # the Edit window.
+    let arm = newGpuiEditArm("", ProjectFile, longText(100))
+    discard arm.surfaceOf(10)
+    for i in 1 .. 30:
+      discard arm.applyGpuiKey("down", [], int64(i))
+    let top = arm.viewportTop
+    let before = arm.text
+    let f9 = arm.applyGpuiKey("f9", [], 100)
+    ck f9.name == "F9"
+    ck f9.productOperation == "editor.toggle-breakpoint"
+    ck f9.outcome == eoIgnored
+    let up = arm.applyGpuiKey("up", ["control"], 101)
+    ck up.name == "Ctrl+Up"
+    ck up.productOperation == "editor.scroll-line-up"
+    ck arm.text == before
+    ck arm.viewportTop == top
+    ck caretLine(arm.doc) == 31
+    ck arm.points.len == 0
+    # THE CONTROL: a key of the editing vocabulary hands nothing back.
+    let down = arm.applyGpuiKey("down", [], 102)
+    ck down.productOperation == ""
+    ck caretLine(arm.doc) == 32
+
+  test "scrollLines moves the view, not the caret; a caret move brings it back":
+    let arm = newGpuiEditArm("", ProjectFile, longText(100))
+    ck arm.surfaceOf(10).rows[0].line == 1
+    ck arm.scrollLines(3)
+    ck caretLine(arm.doc) == 1
+    # Drawn again, the view stays where it was scrolled, the caret above it.
+    ck arm.surfaceOf(10).rows[0].line == 4
+    # Clamped at the first line...
+    ck arm.scrollLines(-10)
+    ck arm.viewportTop == 1
+    ck not arm.scrollLines(-1)
+    # ...and at the last page, which stays full.
+    ck arm.scrollLines(1000)
+    ck arm.viewportTop == arm.doc.lineCount - 10 + 1
+    ck arm.surfaceOf(10).rows.len == 10
+    # A key that does not move the caret leaves the view where it is…
+    discard arm.applyGpuiKey("c", ["control"], 1)
+    ck arm.surfaceOf(10).rows[0].line == arm.doc.lineCount - 10 + 1
+    # …and the caret's next move brings the view back to it.
+    discard arm.applyGpuiKey("right", [], 2)
+    ck arm.surfaceOf(10).rows[0].line == 1
+
+  test "an edit brings a scrolled view back to the caret":
+    let arm = newGpuiEditArm("", ProjectFile, longText(100))
+    discard arm.surfaceOf(10)
+    discard arm.scrollLines(20)
+    ck arm.surfaceOf(10).rows[0].line == 21
+    discard arm.applyGpuiKey("z", [], 1)
+    ck arm.text.startsWith("zline 1\n")
+    ck arm.surfaceOf(10).rows[0].line == 1
+
+  test "F9's half: the caret line's breakpoint, removed by a second toggle":
+    let arm = newGpuiEditArm("", ProjectFile, ProjectText)
+    discard arm.applyGpuiKey("down", [], 1)
+    let placed = arm.toggleBreakpointAtCaret()
+    ck placed.line == 2
+    ck placed.placed
+    ck arm.hasBreakpoint(2)
+    ck not arm.hasBreakpoint(1)
+    let rows = arm.surfaceOf(10).rows
+    ck rows.len >= 2 and rows[1].line == 2 and rows[1].mark == emBreakpoint
+    ck rows[0].mark == emNone
+    let removed = arm.toggleBreakpointAtCaret()
+    ck removed.line == 2
+    ck not removed.placed
+    ck not arm.hasBreakpoint(2)
+
 whenEveryTestRan "CHECKS":
   echo "CHECKS: ", CHECKS
   check CHECKS > 0

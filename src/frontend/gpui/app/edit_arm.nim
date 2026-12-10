@@ -14,6 +14,19 @@
 ## rule the terminal's `edit_binding.editingScope` also calls, so the two
 ## front-ends cannot disagree about whether a printable key is text.
 ##
+## ## A PRODUCT KEY IS HANDED TO THE WINDOW
+##
+## A base's editor table carries rows of the product beside the editing
+## vocabulary's: `F9` is `editor.toggle-breakpoint`, `Ctrl+Up` is
+## `editor.scroll-line-up`, `Ctrl+K T M` traces a macro. The core does not run
+## them; it hands them back (`KeyApplication.productOperation`), and so does
+## this arm (`GpuiKeyResult.productOperation`). The window runs them through
+## its operation tables, the runner its router's answers go to
+## (`main.runWindowOperation`). The two halves of such an operation that are
+## the open document's own live here: the view scrolled with the caret left
+## where it is (`scrollLines`) and the breakpoint at the caret
+## (`toggleBreakpointAtCaret`).
+##
 ## ## SAVING IS A HOST INTENT
 ##
 ## The core names `save` as an intent the host performs
@@ -68,12 +81,24 @@ type
       ## caret moved below the fold edited text nobody could see.
     viewportRows*: int
       ## The pane's height in rows, set by the host from its window size.
+    scrolledAtHead*: int
+      ## Where the caret was (its primary head, a byte offset) when the view
+      ## was last scrolled away from it (`scrollLines`), or -1 while the view
+      ## follows the caret. As long as the caret stays there, so does the
+      ## view: VS Code's `scrollLineUp` leaves the caret where it is, off the
+      ## screen if need be, and its next move brings the view back to it.
 
   GpuiKeyResult* = object
     name*: string
       ## The canonical name, or "" when the keystroke has none.
     outcome*: EditingOutcome
     saved*: bool
+    productOperation*: string
+      ## The operation of the PRODUCT the document's keymap resolved the key
+      ## to, with its argument when it has one (`name(argument)`): the core's
+      ## `KeyApplication.productOperation` (`editor.toggle-breakpoint` on `F9`,
+      ## `editor.scroll-line-up` on `Ctrl+Up`). The document is untouched and
+      ## the window runs it (the module header). Empty for every other key.
 
 const
   SaveOperation* = "save"
@@ -89,7 +114,7 @@ proc newGpuiEditArm*(root, path, text: string;
               doc: initEditingDocument(path, text, model,
                                        delivery = GpuiDelivery),
               loadedText: text, status: "", viewportTop: 1,
-              viewportRows: DefaultViewportRows)
+              viewportRows: DefaultViewportRows, scrolledAtHead: -1)
 
 proc text*(arm: GpuiEditArm): string = arm.doc.state.doc
 
@@ -107,10 +132,25 @@ proc save*(arm: GpuiEditArm): bool =
     arm.status = "could not write " & arm.path & ": " & e.msg
     false
 
+proc followCaret(arm: GpuiEditArm) =
+  ## The view after the minimal scroll that keeps the caret on it
+  ## (`editing_core.followedViewportTop`) — unless it was scrolled away from
+  ## the caret (`scrollLines`) and the caret has not moved since.
+  let head = arm.doc.state.primaryHead
+  if arm.scrolledAtHead >= 0 and head == arm.scrolledAtHead:
+    return
+  arm.scrolledAtHead = -1
+  arm.viewportTop = followedViewportTop(arm.viewportTop, caretLine(arm.doc),
+                                        arm.viewportRows)
+
 proc applyCanonicalKey*(arm: GpuiEditArm; name: string;
                         nowMs: int64): GpuiKeyResult =
   ## One canonical key into the core — THE route, whichever front-end the key
   ## came from. Exported so a headless run can drive the same path.
+  ##
+  ## A key the document's keymap resolves to an operation of the product
+  ## comes back in `productOperation`, for the window to run; the document and
+  ## its view are as they were.
   result.name = name
   if name.len == 0:
     result.outcome = eoIgnored
@@ -118,12 +158,31 @@ proc applyCanonicalKey*(arm: GpuiEditArm; name: string;
   inc arm.keys
   let applied = arm.doc.applyKey(editScopeOf(arm.doc), name, nowMs)
   result.outcome = applied.outcome
+  result.productOperation = applied.productOperation
+  if applied.productOperation.len > 0:
+    return
   if applied.outcome == eoChanged:
     inc arm.changes
-  arm.viewportTop = followedViewportTop(arm.viewportTop, caretLine(arm.doc),
-                                        arm.viewportRows)
+    # An edit shows the caret again, wherever the view was scrolled to.
+    arm.scrolledAtHead = -1
+  arm.followCaret()
   if SaveOperation in applied.operations:
     result.saved = arm.save()
+
+proc scrollLines*(arm: GpuiEditArm; lines: int): bool =
+  ## The view `lines` lines down (negative: up), the caret left where it is:
+  ## the Edit window's half of `editor.scroll-line-*`, `-half-page-*` and
+  ## `-page-*` (CUA's `Ctrl+Down` / `Ctrl+Up`, `Alt+PageDown` /
+  ## `Alt+PageUp`; VS Code's `scrollLineDown` / `scrollPageDown`). Clamped so
+  ## the last page stays full, as the Debug-mode editor's file view is. The
+  ## view stays there until the caret moves (`scrolledAtHead`). Answers
+  ## whether it moved.
+  let rows = max(1, arm.viewportRows)
+  let last = max(1, arm.doc.lineCount - rows + 1)
+  let top = clamp(arm.viewportTop + lines, 1, last)
+  result = top != arm.viewportTop
+  arm.viewportTop = top
+  arm.scrolledAtHead = arm.doc.state.primaryHead
 
 proc applyGpuiKey*(arm: GpuiEditArm; key: string; modifiers: openArray[string];
                    nowMs: int64): GpuiKeyResult =
@@ -143,6 +202,25 @@ proc togglePoint*(arm: GpuiEditArm; line: int) =
   arm.points.add EditorPoint(path: arm.doc.path, line: line, kind: epkBreakpoint,
                              enabled: true)
 
+proc hasBreakpoint*(arm: GpuiEditArm; line: int): bool =
+  ## Whether a breakpoint of this window is on `line`.
+  for p in arm.points:
+    if p.line == line and p.kind == epkBreakpoint:
+      return true
+  false
+
+proc toggleBreakpointAtCaret*(arm: GpuiEditArm):
+    tuple[line: int; placed: bool] =
+  ## `editor.toggle-breakpoint` (`F9`) in Edit mode: a breakpoint on the
+  ## caret's line, or none where there was one — the glyph column's press
+  ## (`togglePoint`) at the caret, where the terminal's Edit mode places it
+  ## too (`tui/app/runtime.nim`, `kaToggleBreakpoint`): setting a breakpoint
+  ## while editing is a normal thing to do. Answers the line and whether a
+  ## breakpoint is there now.
+  let line = caretLine(arm.doc)
+  arm.togglePoint(line)
+  (line, arm.hasBreakpoint(line))
+
 proc setPointEnabled*(arm: GpuiEditArm; line: int) =
   ## The glyph column's right press in Edit mode: enable / disable; nothing on a
   ## line with no breakpoint.
@@ -158,8 +236,7 @@ proc surfaceOf*(arm: GpuiEditArm; viewportHeight: int;
   ## highlights while it is open over this document (OQ-F7, the folder
   ## window's `/`), the closed session's otherwise.
   arm.viewportRows = viewportHeight
-  arm.viewportTop = followedViewportTop(arm.viewportTop, caretLine(arm.doc),
-                                        viewportHeight)
+  arm.followCaret()
   result = editorSurfaceForDocument(
     d = arm.doc, medium = GpuiMedium, mutableHere = true,
     viewportTop = arm.viewportTop, viewportHeight = viewportHeight,

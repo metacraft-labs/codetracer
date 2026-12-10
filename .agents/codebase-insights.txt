@@ -7819,8 +7819,11 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   element id or the pane `/` was typed in); elsewhere `Escape` is that pane's.
 - GPUI's EDIT window (`--edit`, `openArm`) delivers keys to the document's
   own resolution (`edit_arm.applyGpuiKey` -> `doc.applyKey`), NOT through
-  `gRouter.route`; only `editKeyInert` asks the router (for the inert-key
-  status-bar note). A replay window's keys go through `routeWindowKey`.
+  `gRouter.route`; the router is asked only by `editWindowRoutesKey` (window
+  rows), `editKeyInert` (the inert-key status-bar note) and
+  `editDismissalRoutes`, and a product operation the document hands back
+  runs through `runWindowOperation`. A replay window's keys go through
+  `routeWindowKey`.
 - GPUI's status bar is `drawFooter` (`data-ct-footer="status-bar"`); its
   transient note is `gStatusNote` (`data-ct-footer-note`).
 - The shortcut reference's text is `keymap_router.referenceLines` of
@@ -8129,6 +8132,14 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   EditWindowRoutedOperations (Find in Files') and keys while the omnibox is open
   go through the window router. gMenu/gOmnibar are created for the Edit window
   too since 2026-10-28; before that both were nil there (openOmnibar segfaulted).
+  A key the document's keymap resolves to a PRODUCT operation (F9, Ctrl+Up,
+  Alt+PageDown, Ctrl+K T M) comes back as `GpuiKeyResult.productOperation`
+  (the core's `KeyApplication.productOperation`) and editKey runs it through
+  `runWindowOperation`; until 2026-12-10 it was dropped and those keys did
+  nothing. Routing EVERY Edit-window key through the router (the desktop's
+  `routeSharedEditorKey` rule) is not a drop-in: in the Edit window's scope the
+  router answers Vim/Kakoune `s`, `t`, `f`, `Space` and insert-mode `Up` with
+  debugger, breakpoint and scroll rows (probe them with `--window-ops=probe:`).
 - Welcome Screen recent panels scroll to the focused row
   (native_welcome.shownFrom, used by GPUI welcome_leaf and TUI welcome_view);
   GPUI rows carry data-ct-welcome-index (the model's order, the keys' order).

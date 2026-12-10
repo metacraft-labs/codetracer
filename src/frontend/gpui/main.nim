@@ -1396,6 +1396,9 @@ proc leaveFilesField(r: GpuiRenderer)
 
 proc routeWindowKey(r: GpuiRenderer; key: string; mods: seq[string])
   ## PLAT-68: forward-declared; defined with the router below.
+proc runWindowOperation(r: GpuiRenderer; res: EditingResolution; nowMs: int64)
+  ## The window's dispatch of a resolved operation: forward-declared for
+  ## `editKey` (and `handleTopKey`); defined with the router below.
 proc showPluginsRecovery(r: GpuiRenderer)
   ## Extensibility-Model §11.7.6: forward-declared for `windowKey`; defined
   ## with the plugins' pump.
@@ -1451,9 +1454,21 @@ proc editKey(key: string; mods: seq[string]) =
     return
   block:
     let started = epochTime()
-    let applied = openArm.applyGpuiKey(key, mods, int64(started * 1000))
-    if applied.outcome != eoIgnored or applied.saved or
-       openArm.status.len > 0:
+    let nowMs = int64(started * 1000)
+    let applied = openArm.applyGpuiKey(key, mods, nowMs)
+    if applied.productOperation.len > 0:
+      # The document's own keymap resolved the key to an operation of the
+      # PRODUCT (`F9`, `Ctrl+Up`, `Ctrl+K T M`), which the core hands back
+      # instead of running: the window runs it, through the operation tables
+      # its router's answers go to. Whatever the operation is — no list here
+      # names them.
+      let (operation, argument) = splitOperation(applied.productOperation)
+      var r: GpuiRenderer
+      runWindowOperation(r, EditingResolution(kind: erOperation,
+                                              operation: operation,
+                                              argument: argument), nowMs)
+    elif applied.outcome != eoIgnored or applied.saved or
+         openArm.status.len > 0:
       redrawEditor()
     let handledMs = (epochTime() - started) * 1000
     handlerMs.add handledMs
@@ -8678,7 +8693,6 @@ proc runMenuOperation(operation, argument: string) =
                           else: "closed"))
 
 proc probeWindowResolution(key: string; mods: seq[string]): EditingResolution
-proc runWindowOperation(r: GpuiRenderer; res: EditingResolution; nowMs: int64)
 
 proc handleTopKey(r: GpuiRenderer; key: string;
                   mods: seq[string]): bool =
@@ -11766,6 +11780,21 @@ proc scrollEditorLines(r: GpuiRenderer; lines: int) =
   gSourceService.scrollWindowBy(lines)
   redrawSourceWindow(r)
 
+func scrollLinesOf(operation: string; rows: int): int =
+  ## How far an `editor.scroll-*` operation moves the view of an editor
+  ## `rows` rows tall, in lines (down positive): a line, half a page or a
+  ## page. 0 for any other operation. The Debug-mode editor's window and the
+  ## Edit mode document's view move by the same amounts.
+  let half = max(1, rows div 2)
+  case operation
+  of "editor.scroll-line-down": 1
+  of "editor.scroll-line-up": -1
+  of "editor.scroll-half-page-down": half
+  of "editor.scroll-half-page-up": -half
+  of "editor.scroll-page-down": rows
+  of "editor.scroll-page-up": -rows
+  else: 0
+
 proc centreEditorOnPointer(r: GpuiRenderer) =
   ## `.`: "Reset source scroll so the current execution pointer is
   ## centered" (§4.2). A file shown whole carries no pointer unless the
@@ -14247,6 +14276,18 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
   for o in Catalogue:
     if paletteQueryOf(o.name).ok:
       window.bindOp(o.name, act(openOmnibar(r, paletteQueryOf(c.name).query)))
+  window.bindOp("editor.toggle-breakpoint", act do:
+    # Edit mode (`F9`): the breakpoint goes on the edited document (an Edit
+    # window's, or a folder tab's), at the caret's line, where the Edit
+    # window's glyph-column press puts it and the arm draws it. The replay
+    # window's own editor has no open arm: it declines here, and the menu's
+    # route below sends the key to the session's breakpoints.
+    if openArm.isNil or not editorFocused():
+      return false
+    let (line, placed) = openArm.toggleBreakpointAtCaret()
+    let what = if placed: "breakpoint at " else: "removed the breakpoint at "
+    traceGesture(what & openArm.path & ":" & $line)
+    redrawEditor())
   window.bindOp("editor.toggle-inline-breakpoint", act do:
     let path = editorPath()
     let dp = editorDocumentOf(path)
@@ -14318,17 +14359,23 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
                  "editor.scroll-half-page-down", "editor.scroll-half-page-up",
                  "editor.scroll-page-down", "editor.scroll-page-up",
                  "editor.center-on-pointer"], act do:
-    if not editorFocused() or not debugSourceShown():
+    if not editorFocused():
       return false
-    let rows = max(1, editorRowsOf(gGeom))
-    case c.name
-    of "editor.center-on-pointer": centreEditorOnPointer(r)
-    of "editor.scroll-line-down": scrollEditorLines(r, 1)
-    of "editor.scroll-line-up": scrollEditorLines(r, -1)
-    of "editor.scroll-half-page-down": scrollEditorLines(r, max(1, rows div 2))
-    of "editor.scroll-half-page-up": scrollEditorLines(r, -max(1, rows div 2))
-    of "editor.scroll-page-down": scrollEditorLines(r, rows)
-    else: scrollEditorLines(r, -rows))
+    if not openArm.isNil and c.name != "editor.center-on-pointer":
+      # Edit mode (an Edit window, a folder tab): the edited document's view
+      # moves and its caret stays (`edit_arm.scrollLines`). It has no
+      # execution pointer to centre.
+      let rows = max(1, openArm.viewportRows)
+      if openArm.scrollLines(scrollLinesOf(c.name, rows)):
+        redrawEditor()
+      traceGesture("editor-vscroll top=" & $openArm.viewportTop)
+      return
+    if not debugSourceShown():
+      return false
+    if c.name == "editor.center-on-pointer":
+      centreEditorOnPointer(r)
+    else:
+      scrollEditorLines(r, scrollLinesOf(c.name, max(1, editorRowsOf(gGeom)))))
   # PLAT-70 Part B (Horizontal-Overflow.md §5.3, §5.2): the Event Log is the
   # table whose columns resize.
   window.bindOp("list.show-detail", act(showTableDetail(r)))
@@ -14506,6 +14553,18 @@ const EditWindowRoutedOperations = ["search.find-in-files",
   ## task picker, `F8` / `Shift+F8` and the omnibox's own keys
   ## (Build-Output-Pane.md §3.9, §3.11, §3.12); and `Alt+Z`'s soft word wrap,
   ## which is the editor PANE's (its rows), not the document's.
+  ##
+  ## These are rows of the WINDOW's tables, which the document's keymap never
+  ## reads (`editing_keymap.resolveKey` walks the `editor` table only), so
+  ## without this list their keys would reach the document and do nothing.
+  ## The editor table's own product rows (`F9`, `Ctrl+Up`, `Alt+PageDown`,
+  ## `Ctrl+K T M`, …) need no entry: the document resolves them and hands
+  ## them back (`GpuiKeyResult.productOperation`), and `editKey` runs them.
+  ## The router does not take every key here, as the desktop's
+  ## `routeSharedEditorKey` does, because its answer is the replay window's:
+  ## under Vim or Kakoune it reads `s`, `t`, `Space` or `Up` (insert mode) as
+  ## debugger, breakpoint or scroll rows, and those keys belong to the
+  ## document while a file is edited.
 
 proc editWindowRoutesKey(key: string; mods: seq[string]): bool =
   ## An Edit window's key that the window router takes instead of the
