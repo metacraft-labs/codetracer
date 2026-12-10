@@ -64,6 +64,13 @@ lint_step "a commit outside a package's inputs leaves its derivation alone" \
 lint_step "every flake package is built by a CI job or excepted" \
 	bash ci/test/flake-packages-built-test.sh
 
+# flake.nix offers the packages on macOS too, and every lane here is Linux,
+# where `nix flake check` evaluates only Linux outputs: the macOS `codetracer`
+# package must evaluate, so its Linux-only inputs (libbpf, elfutils, glibc,
+# the prebuilt ct-remote) stay out of it, and the Linux one must keep them.
+lint_step "the codetracer package evaluates on macOS and keeps its Linux-only inputs on Linux" \
+	bash ci/test/codetracer-package-evaluates-on-darwin.sh
+
 # The dev shells copy tree-sitter-nim's parser from the tree-sitter-nim-parser
 # package instead of generating it per checkout: it must be what `tree-sitter
 # generate` writes for the pinned grammar, and copied only for that grammar.
