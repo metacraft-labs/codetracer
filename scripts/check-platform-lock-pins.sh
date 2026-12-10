@@ -62,6 +62,21 @@
 # to compare, which is the honest reading and is also what the driver's own
 # recording-stub tests write.
 #
+# WHAT IT TELLS YOU TO RUN
+# ------------------------
+# Each difference is offered the one remedy that can fix it, because a printed
+# command that writes nothing sends you away believing it worked.
+#
+#   * A dependency BOTH files have, at different revisions: `repro lock update
+#     dep:<name> --to <repro.lock's revision>`, which works on any host.
+#   * A dependency only ONE file has -- one a new `uses:` brought into
+#     repro.lock, or one the native file still has after repro.lock dropped
+#     it: the arm64 darwin re-solve, and nothing else. `repro lock update`
+#     moves a pin a lock already has and cannot add or drop one, so for a
+#     dependency the native file lacks it writes nothing.
+#
+# These are told apart by the dependency's NAME, not its pin.
+#
 # USAGE
 # -----
 #   check-platform-lock-pins.sh [<native-lock>] [<canonical-lock>]
@@ -97,6 +112,11 @@ lock_deps() {
 		LC_ALL=C sort
 }
 
+# The `<name>`s of one file's non-self `deps`, space-separated, for awk.
+lock_dep_names() {
+	lock_deps "$1" | cut -d' ' -f1 | tr '\n' ' '
+}
+
 for f in "$native_lock" "$canonical_lock"; do
 	if [ ! -f "$f" ]; then
 		echo "check-platform-lock-pins.sh: no such lock: $f" >&2
@@ -104,17 +124,49 @@ for f in "$native_lock" "$canonical_lock"; do
 	fi
 done
 
-drift="$(LC_ALL=C comm -3 \
-	<(lock_deps "$canonical_lock") \
-	<(lock_deps "$native_lock") |
-	awk -v left="$(basename "$canonical_lock")" \
-		-v right="$(basename "$native_lock")" '
-		/^\t/ { sub(/^\t/, ""); print "    " right ": " $0; next }
-		      { print "    " left ": " $0 }')"
+canonical_name="$(basename "$canonical_lock")"
+native_name="$(basename "$native_lock")"
 
-if [ -z "$drift" ]; then
+# Every `<name> <revision>` one file has and the other lacks, as `comm -3`
+# prints it: a canonical one as it is, a native one after a tab.
+differences="$(LC_ALL=C comm -3 \
+	<(lock_deps "$canonical_lock") \
+	<(lock_deps "$native_lock"))"
+
+if [ -z "$differences" ]; then
 	exit 0
 fi
+
+drift="$(awk -v left="$canonical_name" -v right="$native_name" '
+	/^\t/ { sub(/^\t/, ""); print "    " right ": " $0; next }
+	      { print "    " left ": " $0 }' <<<"$differences")"
+
+# What can fix each difference (see WHAT IT TELLS YOU TO RUN above), as a
+# tag, a tab, and the line to print:
+#   moved  <name> <revision>  both files have the dependency; the native pin
+#                             moves to repro.lock's <revision>
+#   only   only in <file>: <name> <revision>
+#                             only <file> has it; only the arm64 darwin
+#                             re-solve adds it to the native file or drops it
+# The native half of a moved pin is the same fix and gets no line of its own.
+classified="$(awk -v left="$canonical_name" -v right="$native_name" \
+	-v left_names="$(lock_dep_names "$canonical_lock")" \
+	-v right_names="$(lock_dep_names "$native_lock")" '
+	BEGIN {
+		n = split(left_names, a, " ")
+		for (i = 1; i <= n; i++) in_left[a[i]] = 1
+		n = split(right_names, a, " ")
+		for (i = 1; i <= n; i++) in_right[a[i]] = 1
+	}
+	/^\t/ {
+		sub(/^\t/, "")
+		if (!($1 in in_left)) print "only\t    only in " right ": " $0
+		next
+	}
+	($1 in in_right) { print "moved\t" $0; next }
+	{ print "only\t    only in " left ": " $0 }' <<<"$differences")"
+moved="$(awk -F'\t' '$1 == "moved" { print $2 }' <<<"$classified")"
+only_one="$(awk -F'\t' '$1 == "only" { print $2 }' <<<"$classified")"
 
 {
 	echo "check-platform-lock-pins.sh: the two committed solve files pin"
@@ -123,17 +175,28 @@ fi
 	echo ""
 	printf '%s\n' "$drift"
 	echo ""
-	echo "  $(basename "$canonical_lock") is the one the commit hook and the"
+	echo "  $canonical_name is the one the commit hook and the"
 	echo "  pre-push gate keep current, so it is normally the right side."
 	# reprobuild abbaafb24 (the dev shell's repro) moves every committed solve
 	# file with repro.lock, in `repro lock update` and the commit-time re-pin,
-	# so a drift is a native lock written by an older repro or by hand.
-	echo "  To move the native file to repro.lock's revisions, on any host:"
-	LC_ALL=C comm -23 <(lock_deps "$canonical_lock") <(lock_deps "$native_lock") |
+	# so a moved pin is a native lock written by an older repro or by hand.
+	# Neither adds a dependency to the native file: one that `repro lock
+	# refresh` adds to repro.lock, for a new `uses:`, reaches the native file
+	# only through the native file's own re-solve.
+	if [ -n "$moved" ]; then
+		echo "  To move the pins both files have to repro.lock's revisions, on any host:"
 		while read -r dep rev; do
 			echo "    repro lock update dep:$dep --to $rev"
-		done
-	echo "  To re-solve the native file as a whole (packages too), on an arm64 darwin host:"
+		done <<<"$moved"
+	fi
+	if [ -n "$only_one" ]; then
+		echo "  Only one file has these. 'repro lock update' moves a pin that a"
+		echo "  lock already has; it cannot add a dependency or drop one:"
+		printf '%s\n' "$only_one"
+		echo "  Only a re-solve of the native file adds or drops them, on an arm64 darwin host:"
+	else
+		echo "  To re-solve the native file as a whole (packages too), on an arm64 darwin host:"
+	fi
 	# One line, so it can be copied as it stands -- and a trailing backslash
 	# inside a quoted echo is what shellcheck SC1003 reads as a mis-escaped
 	# quote.

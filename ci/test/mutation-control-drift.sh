@@ -480,9 +480,12 @@ fi
 # `agents` runs. Before reprobuild abbaafb24 its lock writers maintained only
 # repro.lock, and on 2026-11-30 four pins drifted within a day of a re-solve.
 # Since then `repro lock update` and the commit-time re-pin move
-# locks/arm64-macosx.lock with it, so a drift here is a native lock written by
-# an older repro or by hand. A revision is the same on every host, so the
-# remedy runs on this one.
+# locks/arm64-macosx.lock with it, so a moved pin here is a native lock written
+# by an older repro or by hand. A revision is the same on every host, so its
+# remedy runs on this one. Neither writer adds a dependency to the native lock
+# or drops one, though: a dependency only one lock has is left to the arm64
+# darwin re-solve, and the check lists it apart from the moves. Each is relayed
+# with its own remedy, so neither is told to run the other's.
 # ---------------------------------------------------------------------------
 echo "Step 6: the committed solve files pin the same source revisions"
 
@@ -496,8 +499,22 @@ elif pins_out="$(bash "${pins_check}" locks/arm64-macosx.lock repro.lock 2>&1)";
 else
 	printf '  [FAILED] %s\n' "the two committed locks pin different revisions"
 	printf '%s\n' "${pins_out}" | grep -E '^ +(repro|arm64-macosx)\.lock:' | sed 's/^ */             /'
-	detail "Move the native lock to repro.lock's revisions (any host), then commit it:"
-	printf '%s\n' "${pins_out}" | grep -E '^ +repro lock update ' | sed 's/^ */               /'
+	pins_moves="$(grep -E '^ +repro lock update ' <<<"${pins_out}")"
+	pins_only="$(grep -E '^ +only in ' <<<"${pins_out}")"
+	if [ -n "${pins_moves}" ]; then
+		detail "Move the pins both locks have to repro.lock's revisions (any host), then commit it:"
+		printf '%s\n' "${pins_moves}" | sed 's/^ */               /'
+	fi
+	if [ -n "${pins_only}" ]; then
+		detail "Only one lock has these, and 'repro lock update' cannot add or drop one:"
+		printf '%s\n' "${pins_only}" | sed 's/^ */               /'
+	fi
+	# The re-solve is the remedy for a dependency only one lock has, and the
+	# one left when the check offered no move at all.
+	if [ -n "${pins_only}" ] || [ -z "${pins_moves}" ]; then
+		detail "Re-solve the native lock on an arm64 darwin host, then commit it:"
+		grep -E '^ +repro lock refresh ' <<<"${pins_out}" | sed 's/^ */               /'
+	fi
 	n_pins=1
 	failures=$((failures + 1))
 fi
