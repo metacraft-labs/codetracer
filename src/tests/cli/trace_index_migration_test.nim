@@ -1494,6 +1494,37 @@ suite "trace_index schema version 2 — lang name to four-axis token":
     check snapshot(path) == before
     check tokenBackupsBeside(path).len == 0
 
+  test "a version-1 stamp over an INTEGER lang column is refused before anything is written":
+    ## The remap rewrites TEXT names, and only the 0 -> 1 rebuild makes the
+    ## column TEXT.  A database stamped 1 whose column is still INTEGER is one
+    ## that rebuild never ran on: it is refused by name, before a snapshot is
+    ## taken or a cell is rewritten, even though its cells hold valid names.
+    let path = makeLegacyDb(workDir("v2-integer-column"),
+                            @[("id-rust", "LangRust")])
+    block:
+      let db = open(path, "", "", "")
+      defer: db.close()
+      db.exec(sql("PRAGMA user_version = " &
+                  $TRACE_INDEX_SCHEMA_VERSION_LANG_NAMES))
+    check declaredLangType(path) == "INTEGER"
+    let before = snapshot(path)
+
+    let msg = migrateExpectingError(path)
+    check "declared TEXT" in msg
+    check "INTEGER" in msg
+    check snapshot(path) == before
+    check tokenBackupsBeside(path).len == 0
+
+  test "a version-1 database with no recordings is stamped without a snapshot":
+    ## There is nothing to remap in an empty table, so the 1 -> 2 step only
+    ## moves the version: no snapshot is written beside the database, just as
+    ## the 0 -> 1 step writes none for a new database.
+    let path = makeV1Db(workDir("v2-empty"), @[])
+    migrateAt(path)
+    check readSchemaVersionAt(path) == TRACE_INDEX_SCHEMA_VERSION
+    check verifyAt(path).len == 0
+    check tokenBackupsBeside(path).len == 0
+
   test "a pre-remap snapshot is written beside the database":
     ## The transaction makes the remap atomic against a crash or an error.
     ## It cannot protect against a remap that commits successfully while
