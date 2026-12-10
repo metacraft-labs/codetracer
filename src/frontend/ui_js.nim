@@ -36,7 +36,8 @@ import
       trace_log, terminal_output, shell,
       no_source, ui_imports, shortcuts, chord_display, step_list,
       request_panel, session_switch, tab_answer_routing, session_tabs, command, frame_viewer,
-      pixel_history, shader_debug, video_player, agentic_session_launcher],
+      pixel_history, shader_debug, video_player, agentic_session_launcher,
+      host_tabs],
   # `layout_config_repair` is dependency-free by design (its own header says
   # so) precisely so a non-Electron caller can use it; `onNoTrace` reads the
   # editor's declared width out of the layout config with it.
@@ -2429,6 +2430,14 @@ proc onDapReceiveEvent*(sender: JsObject, raw: JsObject) =
 proc onReady(event: dom.Event) =
   if cast[cstring](cast[js](dom.document).readyState) == cstring"complete":
     data.ui.pageLoaded = true
+    # Every tab's, not only the shown one's: a tab created before the page
+    # finished loading (a reloaded `ct host` page rebuilds the tabs the server
+    # resumed as soon as its socket is answered, `ui/host_tabs`) took the
+    # flag's value then, and builds its layout when first shown only once it
+    # is set (`session_switch.switchSession`).
+    for session in data.sessions:
+      if not session.isNil and not session.ui.isNil:
+        session.ui.pageLoaded = true
     data.tryInitLayout()
     cast[js](dom.document).onmousemove = followMouse
 
@@ -3480,7 +3489,8 @@ proc handleDapReplaySelected(response: JsObject; sendInitialize: bool) =
   let trace = response["trace"].to(Trace)
   # The replay the Backend Manager answered for this tab: its requests are
   # selected onto it from now on (`types.assignReplay`).
-  data.activeSession.assignReplay(response["replayId"].to(int))
+  data.activeSession.assignReplay(response["replayId"].to(int),
+                                  selectionRecording(response))
   data.activeSession.liveDebugSession = false
   # AND TELL THE VIEWMODEL, which is a separate statement from the line above
   # and was the missing half of the pair. `handleDapLiveSessionSelected` below
@@ -3512,7 +3522,8 @@ proc handleDapReplaySelected(response: JsObject; sendInitialize: bool) =
 
 proc handleDapLiveSessionSelected(response: JsObject; sendInitialize: bool) =
   let trace = response["trace"].to(Trace)
-  data.activeSession.assignReplay(response["replayId"].to(int))
+  data.activeSession.assignReplay(response["replayId"].to(int),
+                                  selectionRecording(response))
   data.activeSession.liveDebugSession = true
   if not shownSessionVM().isNil:
     shownSessionVM().store.setSessionMode(liveMcr)
@@ -3558,7 +3569,8 @@ proc onDapReplaySelected(sender: js; response: JsObject) =
     # Calm background sub-tab: record the replay id now and defer DapLaunch
     # until `onTraceLoaded` finishes building this sub-tab's layout and
     # SessionViewModels so the initial stop cannot race ahead of listeners.
-    data.activeSession.assignReplay(response["replayId"].to(int))
+    data.activeSession.assignReplay(response["replayId"].to(int),
+                                    selectionRecording(response))
     data.activeSession.pendingCalmReplaySelection = response
   elif dapSessionSelectionReady:
     handleDapReplaySelected(response, shouldInitializeForDapSelection())
@@ -3567,7 +3579,8 @@ proc onDapReplaySelected(sender: js; response: JsObject) =
     # trace load: the requests it sends meanwhile (its `initialize` and its
     # panes' first loads, `configureSessionMiddleware`) name the replay, and
     # the main process selects that replay for them (`types.assignReplay`).
-    data.activeSession.assignReplay(response["replayId"].to(int))
+    data.activeSession.assignReplay(response["replayId"].to(int),
+                                    selectionRecording(response))
     pendingDapReplaySelection = response
 
 proc onDapLiveSessionSelected(sender: js; response: JsObject) =
@@ -3576,7 +3589,8 @@ proc onDapLiveSessionSelected(sender: js; response: JsObject) =
     handleDapLiveSessionSelected(response, shouldInitializeForDapSelection())
   else:
     # As in `onDapReplaySelected`: the replay is the tab's at once.
-    data.activeSession.assignReplay(response["replayId"].to(int))
+    data.activeSession.assignReplay(response["replayId"].to(int),
+                                    selectionRecording(response))
     pendingDapLiveSelection = response
 
 proc attachLoadedTrace(session: ReplaySession; folder: string) =
@@ -8682,9 +8696,14 @@ when not defined(ctWeb):
     # still open and answers, so the duplicate mints an id of its own. Every
     # tab then answers for the id it settled on. A browser without
     # `BroadcastChannel` keeps the stored id (the behaviour before this).
+    #
+    # `done` is also told whether the id is the one this browser tab presented
+    # before (`resumed`: a reload), rather than one minted now (a first visit,
+    # or a duplicate): only a resumed client has tabs a reload can keep
+    # (`ui/host_tabs`).
     var resolvedHostClientId = cstring""
 
-    proc resolveHostClientIdThen(done: proc(id: cstring)) {.importjs: """(function (done) {
+    proc resolveHostClientIdThen(done: proc(id: cstring; resumed: bool)) {.importjs: """(function (done) {
   var key = 'codetracer.hostClientId';
   var channelName = 'codetracer.hostClient';
   var claimWindowMs = 250;
@@ -8718,7 +8737,7 @@ when not defined(ctWeb):
   if (typeof BroadcastChannel !== 'function') {
     var plain = stored || fresh();
     store(plain);
-    done(plain);
+    done(plain, !!stored);
     return;
   }
   var channel = new BroadcastChannel(channelName);
@@ -8726,7 +8745,7 @@ when not defined(ctWeb):
     var minted = fresh();
     store(minted);
     answerFor(channel, minted);
-    done(minted);
+    done(minted, false);
     return;
   }
   var me = fresh();
@@ -8740,7 +8759,7 @@ when not defined(ctWeb):
     var id = taken ? fresh() : stored;
     if (taken) store(id);
     answerFor(channel, id);
-    done(id);
+    done(id, !taken);
   }, claimWindowMs);
 })(#)""".}
 
@@ -8748,12 +8767,11 @@ when not defined(ctWeb):
 
     # THIS PAGE DOCUMENT'S ID, new on every page load and kept across the
     # socket's reconnects (`ct_page` in the handshake). The server keeps one
-    # session per replay tab of a client, and a reloaded page rebuilds only
-    # its first tab: a known client presenting another document has
-    # reloaded, and the server releases its other tabs' sessions; the same
-    # document is this page reconnecting after a network blip, with every
-    # tab still open, and keeps them all (Shared-DOM-Front-Ends D2,
-    # `index/host_clients.connect`).
+    # session per replay tab of a client. A known client presenting another
+    # document has reloaded: the server resumes the tabs the page lists in
+    # its tab manifest (`ct_tabs`, below) and releases the others' sessions.
+    # The same document is this page reconnecting after a network blip, with
+    # every tab still open, and keeps them all (`index/host_clients.connect`).
     proc newPageDocumentId(): cstring {.importjs: """(function () {
   if (window.crypto && typeof window.crypto.randomUUID === 'function') {
     return window.crypto.randomUUID();
@@ -8765,6 +8783,13 @@ when not defined(ctWeb):
   }).join('');
 })()""".}
     let pageDocumentId = newPageDocumentId()
+
+    # THE REPLAY TABS THIS PAGE'S PREVIOUS LOAD HAD (`ct_tabs` in the
+    # handshake): its stored tab manifest, which the server resumes the tabs
+    # of, or "" for none (`ui/host_tabs.beginHostTabs`). Set once, before the
+    # socket connects; a reconnect repeats it, and the server reads it only
+    # at a reload.
+    var hostTabManifest = cstring""
 
     proc startIPC =
       let host = domwindow.location.hostname.to(cstring)
@@ -8798,7 +8823,11 @@ when not defined(ctWeb):
         address,
         js{withCredentials: false, query: cstring(fmt"socketParam={parameters}&pathname={domwindow.location.pathname.to(cstring)}") & sessionQuery &
           cstring"&ct_client=" & encodeQueryValue(hostClientId()) &
-          cstring"&ct_page=" & encodeQueryValue(pageDocumentId)})
+          cstring"&ct_page=" & encodeQueryValue(pageDocumentId) &
+          (if hostTabManifest.len > 0:
+             cstring"&ct_tabs=" & encodeQueryValue(hostTabManifest)
+           else:
+             cstring"")})
       socketdebug = socket
       pageSocket = socket.toJs
       socket.on(cstring"disconnect") do (reason: cstring):
@@ -8925,8 +8954,19 @@ when not defined(ctWeb):
 })(#)""".}
 
     fetchDescriptorThen(proc() =
-      resolveHostClientIdThen(proc(id: cstring) =
+      resolveHostClientIdThen(proc(id: cstring; resumed: bool) =
         resolvedHostClientId = id
+        # The tab manifest (`ui/host_tabs`): read for the handshake, rebuilt
+        # tab by tab as the server's messages for the tabs it resumed arrive,
+        # and written whenever a tab's replay changes or a tab closes.
+        hostTabManifest = cstring(beginHostTabs(data, resumed))
+        restoreListedTab = proc(data: Data; tab: int): bool =
+          if not takeListedTab(tab):
+            return false
+          discard restoreSession(data, tab)
+          true
+        tabReplaysChanged = proc() =
+          writeHostTabManifest(data)
         startIPC()))
 
 

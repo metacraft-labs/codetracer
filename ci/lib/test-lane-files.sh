@@ -1339,6 +1339,11 @@ test_lane_files() {
 		# for the closed tab reaches no tab, and every request a tab sends names
 		# the replay the Backend Manager answered for it beside the tab's id.
 		echo src/frontend/tests/tab_session_ids_test.nim
+		# `host_tab_restore_test.nim` holds a `ct host` page to its half of a
+		# reload: it stores the replay tabs it has (its tab manifest), sends
+		# them after a reload, and rebuilds each tab the server resumed, hidden,
+		# under the id it had, its DAP events held until it is first shown.
+		echo src/frontend/tests/host_tab_restore_test.nim
 		# `source_revisions_across_recordings_test.nim`: a recording loaded in
 		# place of another (Ctrl+R) does not show the replaced recording's
 		# source at its stops.
@@ -1543,6 +1548,11 @@ test_lane_files() {
 		# reaches the tab owning the replay that sent it, and a tab with no
 		# replay is not run on another tab's.
 		echo src/frontend/tests/dap_replay_selection_test.nim
+		# `host_clients_reload_test.nim` holds `ct host`'s clients
+		# (`index/host_clients`) to a page reload: every replay tab the page
+		# lists is resumed at its replay and last position, only the omitted
+		# ones are released, and a reconnect of the same page keeps them all.
+		echo src/frontend/tests/host_clients_reload_test.nim
 		# `desktop_window_routing_test.nim` drives `index/window_routing.nim`
 		# and the DAP router with two desktop windows: an answer reaches the
 		# window that asked (across awaits), a replay's events reach every

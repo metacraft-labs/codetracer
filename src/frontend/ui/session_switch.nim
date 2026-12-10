@@ -231,15 +231,18 @@ proc switchSession*(data: Data, targetIndex: int)
   ## Forward declaration — defined below, called by createNewSession.
 
 proc initNewSessionObject(data: Data; welcomeScreen: bool;
-                          sourceSession: ReplaySession = nil): ReplaySession =
+                          sourceSession: ReplaySession = nil;
+                          id = -1): ReplaySession =
   ## Construct and register a fresh `ReplaySession` inheriting layout config
-  ## and service move hooks without changing the visible active tab.
+  ## and service move hooks without changing the visible active tab. `id`,
+  ## when not negative, is the id of a tab rebuilt under the id it had
+  ## (`restoreSession`).
   let index = data.sessions.len
   let refSession =
     if not sourceSession.isNil: sourceSession
     elif data.sessions.len > 0: data.activeSession
     else: nil
-  var session = newTabSession(data, data.ipc)
+  var session = newTabSession(data, data.ipc, id)
   session.services = Services(
     eventLog: EventLogService(),
     debugger: DebuggerService(
@@ -431,6 +434,19 @@ proc backgroundSubTabLayout*(session: ReplaySession;
   session.savedLayoutConfig = recordingLayout
   recordingLayout
 
+proc restoreSession*(data: Data; id: int): ReplaySession =
+  ## Rebuild, hidden, the tab `id` of the page's previous load: a reloaded
+  ## `ct host` page's tab that the server resumed (`ui/host_tabs`). It starts
+  ## as a "+" tab does, under the id it had, so the server's messages for it
+  ## and its mirror channel (`socket_transport.sessionSyncEventFor`) reach
+  ## it. The server's messages for it wait until it is first shown
+  ## (`tab_answer_routing.deliverTabAnswer`), its DAP events behind them
+  ## (`ReplaySession.holdEventsUntilShown`), and the tab is not switched to.
+  result = initNewSessionObject(data, welcomeScreen = true, id = id)
+  result.holdEventsUntilShown = true
+  clog "session_switch: rebuilt tab " & $id & ", which the server resumed"
+  refreshSessionTabBar()
+
 proc createNewSession*(data: Data) =
   ## Create a new, empty ReplaySession and switch to it.
   ##
@@ -565,6 +581,8 @@ proc closeSession*(data: Data, targetIndex: int) =
 
   # Remove the session from the list.
   data.sessions.delete(targetIndex)
+  # A `ct host` page no longer lists it in its tab manifest (`ui/host_tabs`).
+  notifyTabReplaysChanged()
 
   # Adjust activeSessionIndex after the deletion.
   if data.activeSessionIndex >= data.sessions.len:

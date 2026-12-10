@@ -116,6 +116,12 @@ when defined(server):
     ## different one from the client's last tells a reload from a reconnect
     ## (`host_clients.connect`).
     $handshakeQueryValue(socket, PageIdParameter.cstring)
+
+  proc handshakeTabManifest(socket: JsObject): string =
+    ## The replay tabs the socket's page listed (`ct_tabs`, its tab
+    ## manifest), unparsed, or "": a reload resumes the listed tabs
+    ## (`host_clients.connect`, which bounds and parses it).
+    $handshakeQueryValue(socket, TabManifestParameter.cstring)
   proc setInterval*(cb: proc(): void, delay: int): JsObject {.importjs: "setInterval(#, #)".}
 
   proc setupServer* =
@@ -435,7 +441,8 @@ when defined(server):
 
       # The client this socket serves: the id its page holds, or a new one.
       discard serverClients.connect(client, handshakeClientId(client.toJs),
-                                    handshakePageId(client.toJs))
+                                    handshakePageId(client.toJs),
+                                    handshakeTabManifest(client.toJs))
 
       # THE FACADE ENDPOINT, on the SAME socket — §6.1.
       #

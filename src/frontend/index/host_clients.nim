@@ -17,8 +17,8 @@
 ##   client that asked, a replay's answers and events go to the client that
 ##   owns the replay, and what the index says to no one in particular (the
 ##   startup's `init`, the trace it loaded) goes to every client;
-## * its own reconnect bootstrap, so a reload of that tab resumes ITS replay
-##   at ITS position (`bootstrap_cache`, ADR 0006).
+## * its own reconnect bootstrap, so a reload of that tab resumes ITS replays
+##   at THEIR positions (`bootstrap_cache`, ADR 0006).
 ##
 ## ONE SESSION PER REPLAY TAB (Shared-DOM-Front-Ends D2, owner decision
 ## 2026-10-30). A page's session tabs are independent sessions, so each of a
@@ -35,14 +35,25 @@
 ## (`CODETRACER::close-replay-session`), which closes its session
 ## (`forgetStoppedReplay`).
 ##
-## Only the first tab's messages are kept for the client's next socket: a
-## reloaded page rebuilds its first tab alone, so another tab's selection or
-## position would be replayed into a tab that no longer exists. For the same
-## reason a reload releases the client's other tabs. The page names its
-## document in the handshake (`ct_page`, one random id per page load): a known
-## client presenting another document has reloaded, and its tabs other than
-## the first are released; the same document is a reconnect of the same page
-## (a network blip), which keeps them all.
+## A RELOAD RESUMES EVERY TAB THE PAGE LISTS. The page names its
+## document in the handshake (`ct_page`, one random id per page load) and
+## lists its replay tabs there (`ct_tabs`, its tab manifest,
+## `host_tab_manifest`). A known client presenting another document has
+## reloaded: every listed tab whose session is still the client's is resumed,
+## and the client's tabs the manifest leaves out are released, their sessions
+## closed and their replays stopped (`releaseUnlistedTabs`); a reload without
+## a manifest keeps the first tab alone. The same document is a reconnect of
+## the same page (a network blip), which keeps every tab whatever its
+## handshake lists, and so does a handshake that names no document.
+##
+## Each tab's messages are kept for the client's next socket while its
+## session is kept: its replay selection, its last position, what its load
+## said (`bootstrap`, one list per tab, the first tab's with the client). A
+## reloaded page is sent every kept tab's, which it rebuilds its tabs from
+## (`connect`). A reconnect of the same document is sent the first tab's,
+## with the client's, as every new socket is, and each tab's session state
+## (`HostedPrimary.connectPage`), but not the later tabs' loads again: that
+## page still has them loaded, and a load sent again would run again.
 ##
 ## A second socket with the SAME id (a reload whose old socket has not closed
 ## yet, or a duplicated tab, which copies `sessionStorage`) takes the client
@@ -83,11 +94,13 @@ when not defined(js):
 import std/[asyncjs, jsffi, strutils, tables]
 
 import base_handlers, bootstrap_cache, served_client, electron_vars,
-  hosted_session, plugin_sessions
+  hosted_session, plugin_sessions, host_tab_manifest
 import ../viewmodel/sync/hosted_primary
 import ../viewmodel/sdk/debugger_session
 import ipc_subsystems/dap
 import ../../common/ct_logging
+
+export TabManifestParameter
 
 const
   ClientIdParameter* = "ct_client"
@@ -95,10 +108,10 @@ const
   PageIdParameter* = "ct_page"
     ## The socket handshake query parameter that names the page document
     ## (one per page load), which tells a reload from a reconnect.
-  MaxClientIdLength = 64
   FirstTab = 0
     ## The tab id of a page's first tab (`types.allocateSessionId`): the tab
-    ## that holds the client's startup replay and that a reload rebuilds.
+    ## that holds the client's startup replay, and the one a reload keeps
+    ## when its page lists no tabs.
   SelectionChannels = [cstring"CODETRACER::dap-replay-selected",
                        cstring"CODETRACER::dap-live-session-selected"]
     ## The messages that hand a page its replay: always one client's.
@@ -121,6 +134,12 @@ type
       ## The installed plugins beside `primary` (Extensibility-Model.md
       ## §11.2.1: one plugin-host process per primary session), their state
       ## sent to this client alone.
+    bootstrap: seq[BootstrapPayload]
+      ## What the index said to this tab alone (its replay selection, its
+      ## last position, what its load said), for the client's next socket
+      ## after a reload (`connect`): the reloaded page rebuilds the tab from
+      ## it. Empty for the first tab, whose messages the client keeps
+      ## (`HostClient.bootstrap`) beside those that name no tab.
 
   HostClient* = ref object
     id: string
@@ -135,7 +154,9 @@ type
       ## Every replay started for it, stopped when it is released.
     allocating: bool
     bootstrap: seq[BootstrapPayload]
-      ## What the index said to this client alone, for its next socket.
+      ## What the index said to this client's first tab, or to the client
+      ## without naming a tab, for its next socket. A later tab keeps its own
+      ## (`HostTab.bootstrap`).
     goneSinceMs: float
       ## When its last socket closed; 0 while it has one.
 
@@ -216,29 +237,23 @@ proc tabIdOf(payload: JsObject): int =
       return value.to(int)
   FirstTab
 
-proc forFirstTab(payload: cstring): bool =
-  ## Whether the serialized message `payload` is for the page's first tab
-  ## (or names none). One that does not parse is taken to be: it is kept as
-  ## it always was.
+proc tabOfPayload(payload: cstring): int =
+  ## The tab the serialized message `payload` is for (`tabIdOf`): the first
+  ## tab when it names none, or when it does not parse, which keeps it with
+  ## the client as such a message always was.
   var parsed: JsObject
   try:
     parsed = jsonParse(payload)
   except:
     # Bare `except:`: `JSON.parse` throws V8's own `SyntaxError`.
-    return true
-  tabIdOf(parsed) == FirstTab
+    return FirstTab
+  tabIdOf(parsed)
 
 proc normalizeClientId(raw: string): string =
   ## The client id a page presented, or "" when it is not one: 1 to 64 of
-  ## `[A-Za-z0-9_-]`. An id is not a credential (every admitted client holds
-  ## the session secret); the bound keeps a hostile value out of the table
-  ## and the logs.
-  if raw.len == 0 or raw.len > MaxClientIdLength:
-    return ""
-  for ch in raw:
-    if ch notin {'A'..'Z', 'a'..'z', '0'..'9', '_', '-'}:
-      return ""
-  raw
+  ## `[A-Za-z0-9_-]` (`host_tab_manifest.isHostId`, the grammar every id a
+  ## handshake carries follows).
+  if isHostId(raw): raw else: ""
 
 proc current(hc: HostClients): HostClient =
   ## The client whose request the running code is serving, or nil.
@@ -292,6 +307,25 @@ proc remember(cache: var seq[BootstrapPayload]; id, key, payload: cstring) =
       cache.forget(TraceLoadErrorChannel)
     upsertBootstrap(cache, BootstrapPayload(id: id, key: key, payload: payload))
 
+proc keepSelection(cache: var seq[BootstrapPayload]; channel: cstring;
+                   serialized: cstring; replayChanged: bool) =
+  ## Keep in a tab's `cache` that its replay is the one `serialized` selects,
+  ## in place of the selection it kept before.
+  if replayChanged:
+    # A cached move of the replay it held is not a position of this one.
+    cache.forget(DapEventChannel)
+  for other in SelectionChannels:
+    cache.forget(other)
+  cache.remember(channel, cstring"", serialized)
+
+proc forgetReplay(cache: var seq[BootstrapPayload]) =
+  ## Forget from a tab's `cache` the replay it held and that replay's last
+  ## position: the replay was stopped, and a next socket must not be handed
+  ## it.
+  for channel in SelectionChannels:
+    cache.forget(channel)
+  cache.forget(DapEventChannel)
+
 proc primaryIdFor(replayId: int): string =
   ## The id of the server's session over `replayId` on the shared host.
   ## Named by the replay, not the client, so a page learns nothing about
@@ -319,14 +353,12 @@ proc bindReplay(hc: HostClients; c: HostClient; tab: int; replayId: int;
   hc.owners[replayId] = c
   selection["replayId"] = replayId
   let serialized = jsonStringify(selection)
+  # Kept for the client's next socket, while the tab's session is kept: a
+  # reload or a reconnect resumes the tab with this replay.
   if tab == FirstTab:
-    # Kept for the client's next socket: a reload rebuilds this tab.
-    if previous != replayId:
-      # A cached move of the replay it held is not a position of this one.
-      c.bootstrap.forget(DapEventChannel)
-    for other in SelectionChannels:
-      c.bootstrap.forget(other)
-    c.bootstrap.remember(channel, cstring"", serialized)
+    c.bootstrap.keepSelection(channel, serialized, previous != replayId)
+  else:
+    t.bootstrap.keepSelection(channel, serialized, previous != replayId)
   if not c.socket.isNil:
     c.socket.emit(channel, serialized)
   # The server's own session over the replay, which the tab mirrors.
@@ -452,10 +484,18 @@ proc deliver(hc: HostClients; id: cstring; key: cstring; payload: cstring) =
       if not each.socket.isNil:
         each.socket.emit(id, payload)
   else:
-    # Only the first tab's are kept for the next socket: a reloaded page has
-    # no other tab to give them to (module doc).
-    if cacheable(id, key) and forFirstTab(payload):
-      c.bootstrap.remember(id, key, payload)
+    # Kept for the next socket by the tab it is for, while that tab's
+    # session is kept (module doc): the first tab's, and one that names no
+    # tab, with the client. A message for a tab that has no session (one
+    # that never got a replay) is not kept: no socket resumes that tab.
+    if cacheable(id, key):
+      let tab = tabOfPayload(payload)
+      if tab == FirstTab:
+        c.bootstrap.remember(id, key, payload)
+      else:
+        let t = c.tabOf(tab)
+        if not t.isNil:
+          t.bootstrap.remember(id, key, payload)
     if not c.socket.isNil:
       c.socket.emit(id, payload)
 
@@ -515,10 +555,9 @@ proc forgetStoppedReplay*(hc: HostClients; replayId: int) =
   infoPrint "ct host: client ", owner.id, " closed the session of tab ",
     $t.tab, " (replay ", $replayId, ")"
   if t.tab == FirstTab:
-    for channel in SelectionChannels:
-      owner.bootstrap.forget(channel)
-    owner.bootstrap.forget(DapEventChannel)
+    owner.bootstrap.forgetReplay()
   else:
+    # Its kept messages go with it.
     owner.tabs.delete(owner.tabs.find(t))
 
 proc installRouting*(hc: HostClients) =
@@ -538,33 +577,55 @@ proc dropSocket(hc: HostClients; c: HostClient; socket: WebSocket) =
     if not t.primary.isNil:
       t.primary.disconnectPage(socket.toJs)
 
-proc releaseLaterTabs(hc: HostClients; c: HostClient) =
-  ## Close the sessions of `c`'s tabs other than the first, and stop their
-  ## replays: its page reloaded, and a reloaded page has its first tab only.
-  var kept: seq[HostTab] = @[]
+proc releaseTab(hc: HostClients; c: HostClient; t: HostTab) =
+  ## Close the session of `c`'s tab `t` and stop its replay: its page
+  ## reloaded without it. The caller drops `t` from `c.tabs`, and its kept
+  ## messages with it.
+  t.closePrimary()
+  if t.replayId >= 0:
+    hc.owners.del(t.replayId)
+    let i = c.replays.find(t.replayId)
+    if i >= 0:
+      c.replays.delete(i)
+    if not hc.stopReplay.isNil:
+      hc.stopReplay(t.replayId)
+  if t.tab == FirstTab:
+    # The first tab's messages are kept with the client's own; its replay's
+    # are no one's now.
+    c.bootstrap.forgetReplay()
+  infoPrint "ct host: client ", c.id, " reloaded; released the session of tab ",
+    $t.tab, " (replay ", $t.replayId, ")"
+
+proc releaseUnlistedTabs(hc: HostClients; c: HostClient;
+                         manifest: TabManifest) =
+  ## `c`'s page reloaded, listing the tabs of `manifest`: resume each listed
+  ## tab whose session is still `c`'s, in the page's order, and release the
+  ## others (`releaseTab`). A page that listed none keeps the first tab
+  ## alone; a listed tab `c` does not hold is ignored (`resumedTabs`).
+  var held: seq[int] = @[]
   for t in c.tabs:
-    if t.tab == FirstTab:
-      kept.add t
-      continue
-    t.closePrimary()
-    if t.replayId >= 0:
-      hc.owners.del(t.replayId)
-      let i = c.replays.find(t.replayId)
-      if i >= 0:
-        c.replays.delete(i)
-      if not hc.stopReplay.isNil:
-        hc.stopReplay(t.replayId)
-    infoPrint "ct host: client ", c.id, " reloaded; released the session of tab ",
-      $t.tab, " (replay ", $t.replayId, ")"
+    held.add t.tab
+  let resumed = manifest.resumedTabs(held, FirstTab)
+  infoPrint "ct host: client ", c.id, " reloaded; its page lists tabs ",
+    $manifest.listedTabs(FirstTab), " and resumes ", $resumed, " of ", $held
+  var kept: seq[HostTab] = @[]
+  for tab in resumed:
+    kept.add c.tabOf(tab)
+  for t in c.tabs:
+    if t.tab notin resumed:
+      hc.releaseTab(c, t)
   c.tabs = kept
 
 proc connect*(hc: HostClients; socket: WebSocket; rawClientId: string;
-              rawPageId = ""): HostClient =
+              rawPageId = ""; rawTabs = ""): HostClient =
   ## Serve `socket` as the client its page names (`rawClientId`), or as a new
   ## client when it names none. Its page is sent what it missed: what the
-  ## index said to every client and what it said to this one. `rawPageId` is
-  ## the page document the socket names (`ct_page`): another document than
-  ## the client's last one is a reload, which keeps only the first tab.
+  ## index said to every client and what it said to this client, and, when
+  ## the page reloaded, what it said to each later tab it resumes.
+  ## `rawPageId` is the page document the socket names (`ct_page`): another
+  ## document than the client's last one is a reload, which resumes the tabs
+  ## `rawTabs` lists (`ct_tabs`, the page's tab manifest) and releases the
+  ## client's others (`releaseUnlistedTabs`).
   var id = normalizeClientId(rawClientId)
   let pageId = normalizeClientId(rawPageId)
   if id.len == 0:
@@ -582,9 +643,11 @@ proc connect*(hc: HostClients; socket: WebSocket; rawClientId: string;
     infoPrint "ct host: client ", id, " reconnected; its previous socket is superseded"
   else:
     infoPrint "ct host: client ", id, " reconnected"
+  var reloaded = false
   if pageId.len > 0:
     if c.pageId.len > 0 and c.pageId != pageId:
-      hc.releaseLaterTabs(c)
+      hc.releaseUnlistedTabs(c, parseTabManifest(rawTabs))
+      reloaded = true
     c.pageId = pageId
   c.socket = socket
   c.goneSinceMs = 0
@@ -592,12 +655,19 @@ proc connect*(hc: HostClients; socket: WebSocket; rawClientId: string;
   hc.ipc.addClientSocket(socket, proc(handler: JsObject): JsObject =
     wrapAsClient(store, handler))
   # What it missed: the shared messages, with its own in their place where
-  # both carry one.
+  # both carry one; then, for a reloaded page, each later tab's own, in its
+  # page's tab order. A reconnect of the same page still has its later tabs
+  # loaded (module doc).
   var missed = hc.shared
   for own in c.bootstrap:
     upsertBootstrap(missed, own)
-  replayBootstrap(missed, proc(event: cstring; payload: cstring) =
-    socket.emit(event, payload))
+  let emit = proc(event: cstring; payload: cstring) =
+    socket.emit(event, payload)
+  replayBootstrap(missed, emit)
+  if reloaded:
+    for t in c.tabs:
+      if t.tab != FirstTab:
+        replayBootstrap(t.bootstrap, emit)
   for t in c.tabs:
     if not t.primary.isNil:
       t.primary.connectPage(socket.toJs, t.tab)

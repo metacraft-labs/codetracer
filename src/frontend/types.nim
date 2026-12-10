@@ -2119,6 +2119,10 @@ type
     # process sends ``dap-replay-selected`` with the assigned replayId.
     # Used to stop the correct replay when the session is closed.
     replayId*:          int
+    # The recording that replay replays (`Trace.recordingId`), as the
+    # selection named it; empty while the tab has no replay. A `ct host` page
+    # lists it beside the tab's id in its tab manifest (`ui/host_tabs`).
+    recordingId*:       cstring
     # True while this session is driven by a live debugger launch.  The generic
     # DAP-initialized middleware must not also launch the trace folder as a
     # replay while this is set.
@@ -2161,6 +2165,14 @@ type
     # the tab is next shown (`ui/tab_answer_routing.deliverTabAnswer`,
     # `switchSession`). Dropped with the tab when it closes.
     pendingTabAnswers*: seq[PendingTabAnswer]
+    # A TAB REBUILT HIDDEN, NOT YET SHOWN: its DAP events wait in
+    # `pendingTabAnswers` behind the answers queued before them, as a
+    # reloaded `ct host` page's resumed tab is sent its load and then its
+    # last position (`ui/host_tabs`, `event_helpers.deliverDapEvent`), and
+    # run right after those answers when the tab is first shown
+    # (`tab_answer_routing.deliverPendingTabAnswers`); from then on they are
+    # delivered as they come.
+    holdEventsUntilShown*: bool
     # Same-workspace trace sub-tab metadata (Multi-Window-Tab-Management.md
     # §"Same-workspace trace sub-tabs and calm in-place loading").
     # `parentSessionId < 0` marks a top-level workspace tab; `>= 0` attaches
@@ -2521,7 +2533,8 @@ proc newReplaySession*(id: ReplaySessionId): ReplaySession =
   ## Create a new, minimally-initialized ReplaySession.
   ## The caller is responsible for populating the heavyweight fields
   ## (dapApi, services, etc.) after construction.
-  ReplaySession(id: id, replayId: -1, parentSessionId: -1)
+  ReplaySession(id: id, replayId: -1, recordingId: cstring"",
+                parentSessionId: -1)
 
 proc allocateSessionId*(data: Data): int =
   ## The id of a new tab of this window: its `ReplaySession.id` and its
@@ -2550,11 +2563,31 @@ proc allocateSessionId*(data: Data): int =
         result = max(result, open.dapApi.sessionId + 1)
   data.nextSessionId = result + 1
 
-proc assignReplay*(session: ReplaySession; replayId: int) =
+var tabReplaysChanged*: proc()
+  ## Called when a tab's replay changes (`assignReplay`) or a tab closes
+  ## (`session_switch.closeSession`). A `ct host` page rewrites its tab
+  ## manifest from it (`ui/host_tabs`); nil everywhere else.
+
+proc notifyTabReplaysChanged*() =
+  if not tabReplaysChanged.isNil:
+    tabReplaysChanged()
+
+proc reserveSessionId*(data: Data; id: int): int =
+  ## `id` as the id of a tab rebuilt under the id it had before — a reloaded
+  ## `ct host` page's tab that the server resumed (`ui/host_tabs`) — kept
+  ## past by the window's counter, so no later tab is given it
+  ## (`allocateSessionId`).
+  data.nextSessionId = max(data.nextSessionId, id + 1)
+  id
+
+proc assignReplay*(session: ReplaySession; replayId: int;
+                   recordingId = cstring"") =
   ## `replayId` is the replay `session`'s tab talks to from now on — the id
   ## the Backend Manager answered `ct/start-replay` with for it
   ## (`dap-replay-selected` / `dap-live-session-selected`) — or, when
-  ## negative, it has none (Stop, `ui/stop_command`).
+  ## negative, it has none (Stop, `ui/stop_command`). `recordingId` is the
+  ## recording that replay replays, when the caller knows it: kept with it
+  ## (`ReplaySession.recordingId`).
   ##
   ## Kept on the session (what closing the tab stops) AND on its `DapApi`,
   ## which names it on every request it sends (`dap.dispatchCtRequest`) so the
@@ -2566,8 +2599,13 @@ proc assignReplay*(session: ReplaySession; replayId: int) =
   if session.isNil:
     return
   session.replayId = if replayId < 0: -1 else: replayId
+  if replayId < 0:
+    session.recordingId = cstring""
+  elif recordingId.len > 0:
+    session.recordingId = recordingId
   if not session.dapApi.isNil:
     session.dapApi.setReplay(replayId)
+  notifyTabReplaysChanged()
 
 # --- end M0 helpers ---
 

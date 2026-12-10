@@ -3,7 +3,8 @@ import
   .. / common / ct_event,
   types,
   communication, dap,
-  lib/[ jslib ]
+  lib/[ jslib ],
+  ui/tab_answer_routing
 
 const HISTORY_JUMP_VALUE*: string = "history-jump"
 
@@ -130,7 +131,7 @@ when defined(ctRenderer):
     # on a `DapApi` with no handler for it and stayed empty with no reason.
     wireSessionNotifications(session.dapApi, session.viewsApi)
 
-  proc newTabSession*(data: Data; ipc: JsObject): ReplaySession =
+  proc newTabSession*(data: Data; ipc: JsObject; id = -1): ReplaySession =
     ## A new tab's session, named and given its DAP API and views mediator:
     ## the part of `session_switch.createNewSession` (the "+" button) that
     ## decides who the tab is to the main process. Here, rather than inline in
@@ -142,7 +143,14 @@ when defined(ctRenderer):
     ## is never one another tab of the window has held. It is the tab's id
     ## only; the replay the tab talks to is set when the Backend Manager
     ## answers one for it (`types.assignReplay`).
-    let sessionId = data.allocateSessionId()
+    ##
+    ## `id` (when not negative) rebuilds a tab under the id it had before: a
+    ## reloaded `ct host` page's tab that the server resumed (`ui/host_tabs`),
+    ## whose messages and mirror channel are named by that id. The counter is
+    ## kept past it (`types.reserveSessionId`).
+    let sessionId =
+      if id >= 0: data.reserveSessionId(id)
+      else: data.allocateSessionId()
     result = newReplaySession(ReplaySessionId(sessionId))
     attachSessionApis(result, sessionId, ipc)
 
@@ -176,6 +184,19 @@ proc dapApiForFrame*(data: Data; raw: JsObject): DapApi =
     return data.dapApi
   sessionDapApi(data, raw["sessionId"].to(int))
 
+proc sessionOfDapApi(data: Data; dapApi: DapApi): ReplaySession =
+  ## The open tab whose `DapApi` is `dapApi`, or nil.
+  for session in data.sessions:
+    if not session.isNil and session.dapApi == dapApi:
+      return session
+  nil
+
+proc receiveEventOrLog(dapApi: DapApi; event: cstring; body: JsObject) =
+  try:
+    receiveEvent(dapApi, event, body)
+  except ValueError:
+    console.log(cstring"dap: ignoring event for unmapped event type: ", event)
+
 proc deliverDapEvent*(data: Data; raw: JsObject) =
   ## Deliver one DAP event frame to the subscribers of the session it was
   ## tagged for (`dapApiForFrame`).
@@ -188,15 +209,32 @@ proc deliverDapEvent*(data: Data; raw: JsObject) =
   ## would end the wrong tab's busy state, and its other events would draw one
   ## replay's data into another's panes. An event for a tab that has been
   ## closed is dropped.
+  ##
+  ## An event for a tab the page's previous load listed, which the server
+  ## resumed, rebuilds that tab first (`tab_answer_routing.openTabIndex`).
+  ## An event for a tab rebuilt hidden and not yet shown waits behind the
+  ## answers queued before it (`ReplaySession.holdEventsUntilShown`) and runs
+  ## right after them, when the tab is first shown. That is not after all
+  ## the work those answers start: `ui_js.onTraceLoaded` sets up a tab's
+  ## session middleware after awaits, so an event can reach the tab before
+  ## its middleware is in place.
   if raw.isNil:
     return
   let event = raw["event"].to(cstring)
-  let dapApi = dapApiForFrame(data, raw)
+  var dapApi = dapApiForFrame(data, raw)
+  if dapApi.isNil and jsHasOwnKey(raw, cstring"sessionId"):
+    let index = data.openTabIndex(raw["sessionId"].to(int))
+    if index >= 0:
+      dapApi = data.sessions[index].dapApi
   if dapApi.isNil:
     console.log(cstring"dap: dropping event for a closed session: ", event,
       raw["sessionId"])
     return
-  try:
-    receiveEvent(dapApi, event, raw["body"])
-  except ValueError:
-    console.log(cstring"dap: ignoring event for unmapped event type: ", event)
+  let body = raw["body"]
+  let session = sessionOfDapApi(data, dapApi)
+  if not session.isNil and session.holdEventsUntilShown:
+    session.pendingTabAnswers.add(PendingTabAnswer(
+      message: cstring"CODETRACER::dap-receive-event",
+      deliver: proc() = receiveEventOrLog(dapApi, event, body)))
+    return
+  receiveEventOrLog(dapApi, event, body)
