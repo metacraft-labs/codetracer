@@ -1626,8 +1626,12 @@ proc search*(data: Data, mode: SearchMode, query: cstring = cstring"") =
         # The mode's prefix, as the branch below writes it for a palette
         # that is already open: `Find Symbol` chosen IN the palette closes it
         # first (`command.runChosen`) and lands here.
+        # Only into an empty field: the input is visible and focusable
+        # before this delay ends, and text typed into it meanwhile (`:wincmd
+        # o` typed as the palette appears) was replaced by the prefix.
         let prefix = paletteModePrefix(mode)
-        if query.len == 0 and prefix.len > 0:
+        if query.len == 0 and prefix.len > 0 and
+           data.ui.commandPalette.inputField.toJs.value.to(cstring).len == 0:
           data.ui.commandPalette.inputField.toJs.value = prefix
     discard windowSetTimeout(focusPaletteInput, 200)
 
