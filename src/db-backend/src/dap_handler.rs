@@ -7682,6 +7682,11 @@ impl Handler {
     /// A live recreator session's event log grows, so `ensure_events_loaded`
     /// reloads it on every call and drops the terminal caches built from the
     /// previous list; the terminal is then rebuilt from the reloaded one.
+    ///
+    /// Either way the terminal keeps only what the program wrote
+    /// ([`program_output_category`]): a correlation marker is recorded as an
+    /// empty standard-output write and is left out. Each kept write keeps
+    /// its own index in the event log (`event_index`), which event jumps use.
     fn ensure_terminal_events_loaded(&mut self) -> Result<(), Box<dyn Error>> {
         if self.trace_kind == TraceKind::Recreator {
             // Use the same events and recorded positions as ct/event-load,
@@ -7697,20 +7702,21 @@ impl Handler {
         }
 
         let write_events: Vec<ProgramEvent> = if let Some(ref all_events) = self.cached_events {
-            // Full cache already populated -- extract Write events from it.
+            // Full cache already populated -- extract the program's writes
+            // from it.
             all_events
                 .iter()
-                .filter(|e| terminal_output_category(e.kind).is_some())
+                .filter(|e| program_output_category(e.kind, &e.metadata).is_some())
                 .cloned()
                 .collect()
         } else {
-            // Fast path: scan the db event records for Write events only,
-            // skipping the expensive full load_events() pipeline.
+            // Fast path: scan the db event records for the program's writes
+            // only, skipping the expensive full load_events() pipeline.
             self.reader
                 .events()
                 .iter()
                 .enumerate()
-                .filter(|(_, record)| terminal_output_category(record.kind).is_some())
+                .filter(|(_, record)| program_output_category(record.kind, &record.metadata).is_some())
                 .map(|(i, record)| program_event_of_record(self.reader.as_ref(), record, i))
                 .collect()
         };
@@ -8793,6 +8799,29 @@ fn terminal_output_category(kind: EventLogKind) -> Option<&'static str> {
     }
 }
 
+/// The DAP output category of an I/O record that the program itself wrote
+/// (a standard-output or standard-error write, [`terminal_output_category`]),
+/// or `None` for any other record, a correlation marker's included.
+///
+/// The trace writers record a correlation marker as a standard-output write
+/// with no content and put the marker's fields in the record's metadata, as
+/// a [`MarkerPayload`](crate::correlation_markers::MarkerPayload): the trace
+/// format has no I/O kind that means "not program output". By its kind
+/// alone a marker is an empty write, and served as one it is an extra row in
+/// a `ct/load-terminal` page and an extra write in the list
+/// `ct/load-terminal-lines` maps positions onto. Its metadata is what tells
+/// it apart, so a view of the program's output decodes the metadata and
+/// leaves a marker out. The Event Log shows marker rows on purpose and does
+/// not filter its events through this.
+fn program_output_category(kind: EventLogKind, metadata: &str) -> Option<&'static str> {
+    let category = terminal_output_category(kind)?;
+    // Most writes carry no metadata; `decode` answers those without parsing.
+    if crate::correlation_markers::MarkerPayload::decode(metadata).is_some() {
+        return None;
+    }
+    Some(category)
+}
+
 /// Distinguishes the staging files of concurrent [`publish_bundled_source`]
 /// calls within one process; the process id distinguishes processes.
 static BUNDLED_SOURCE_STAGING_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -9209,8 +9238,9 @@ mod tests {
     // use event_db::{IndexInSingleTable, SingleTableId};
     // use futures::stream::Iter;
     use codetracer_trace_types::{
-        CallRecord, FieldTypeRecord, FullValueRecord, FunctionId, FunctionRecord, NONE_VALUE, StepId, StepRecord,
-        TraceLowLevelEvent, TraceMetadata, TypeId, TypeKind, TypeRecord, TypeSpecificInfo, ValueRecord, VariableId,
+        CallRecord, FieldTypeRecord, FullValueRecord, FunctionId, FunctionRecord, NONE_VALUE, RecordEvent, StepId,
+        StepRecord, TraceLowLevelEvent, TraceMetadata, TypeId, TypeKind, TypeRecord, TypeSpecificInfo, ValueRecord,
+        VariableId,
     };
     use codetracer_trace_writer::non_streaming_trace_writer::NonStreamingTraceWriter;
     use codetracer_trace_writer::trace_writer::TraceWriter;
@@ -9380,6 +9410,209 @@ mod tests {
             };
             assert_eq!(terminal_output_category(kind), expected, "{}", kind.name());
         }
+    }
+
+    /// The program's output is its standard-output and standard-error writes
+    /// less correlation markers: a record whose metadata decodes as a
+    /// `MarkerPayload` is a marker whatever its kind, and a write whose
+    /// metadata is anything else is still output.
+    #[test]
+    fn program_output_leaves_out_correlation_markers() {
+        // The fields the trace writers put in a marker's metadata; `format`
+        // and the `show_*` pair are optional and absent here.
+        let marker = r#"{"marker_id":3,"boundary_id":"orders","direction":"recv","key_text":"key","key_value":"7"}"#;
+        for kind in EventLogKind::ALL {
+            assert_eq!(
+                program_output_category(kind, ""),
+                terminal_output_category(kind),
+                "{} without metadata",
+                kind.name()
+            );
+            assert_eq!(
+                program_output_category(kind, marker),
+                None,
+                "{} carrying a marker",
+                kind.name()
+            );
+        }
+        // A tag, JSON that is not a marker's, and a truncated marker.
+        for metadata in ["ct-marker:abc", r#"{"fd":1}"#, &marker[..marker.len() - 1]] {
+            assert_eq!(
+                program_output_category(EventLogKind::Write, metadata),
+                Some("stdout"),
+                "{metadata}"
+            );
+            assert_eq!(
+                program_output_category(EventLogKind::WriteStderr, metadata),
+                Some("stderr"),
+                "{metadata}"
+            );
+        }
+    }
+
+    /// A trace whose program writes `a\n`, declares one correlation marker
+    /// and writes `b\n`, one record per step. The marker's record is the one
+    /// the trace writers make of a boundary crossing
+    /// (`register_correlation_marker_by_id_bytes` in codetracer-trace-format's
+    /// `ctfs_writer.rs`): a standard-output write with no content, whose
+    /// metadata holds the marker's fields as the JSON a `MarkerPayload`
+    /// decodes.
+    fn trace_with_a_marker_between_two_writes() -> Db {
+        let marker =
+            r#"{"marker_id":0,"boundary_id":"orders","direction":"send","key_text":"order.id","key_value":"42"}"#;
+        assert!(
+            crate::correlation_markers::MarkerPayload::decode(marker).is_some(),
+            "the fixture's marker metadata decodes as a MarkerPayload"
+        );
+        let workdir = PathBuf::from("/test/workdir");
+        let step = |line| {
+            TraceLowLevelEvent::Step(StepRecord {
+                path_id: PathId(0),
+                line: Line(line),
+            })
+        };
+        let write = |content: &str, metadata: &str| {
+            TraceLowLevelEvent::Event(RecordEvent {
+                kind: EventLogKind::Write,
+                metadata: metadata.to_string(),
+                content: content.to_string(),
+            })
+        };
+        let trace = vec![
+            TraceLowLevelEvent::Path(workdir.join("main.py")),
+            TraceLowLevelEvent::Function(FunctionRecord {
+                path_id: PathId(0),
+                line: Line(1),
+                name: "<top-level>".to_string(),
+            }),
+            TraceLowLevelEvent::Call(CallRecord {
+                function_id: FunctionId(0),
+                args: vec![],
+            }),
+            step(1),
+            write("a\n", ""),
+            step(2),
+            write("", marker),
+            step(3),
+            write("b\n", ""),
+        ];
+        let mut db = Db::new(&workdir);
+        TraceProcessor::new(&mut db).postprocess(&trace).unwrap();
+        db
+    }
+
+    /// Send one `command` request carrying `arguments` through `call` and
+    /// return the body of the response it answered. Asserts only that the
+    /// request succeeded; the test owns every assertion on the body.
+    fn response_body(
+        command: &str,
+        arguments: serde_json::Value,
+        call: impl FnOnce(dap::Request, mpsc::Sender<DapMessage>) -> Result<(), Box<dyn Error>>,
+    ) -> serde_json::Value {
+        let (sender, receiver) = mpsc::channel();
+        let request = dap::Request {
+            base: dap::ProtocolMessage {
+                seq: 1,
+                type_: "request".to_string(),
+            },
+            command: command.to_string(),
+            arguments,
+        };
+        call(request, sender).unwrap_or_else(|e| panic!("{command} failed: {e}"));
+        let response = receiver
+            .try_iter()
+            .find_map(|message| match message {
+                DapMessage::Response(response) => Some(response),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{command} sent no response"));
+        assert!(response.success, "{command} answered a failure: {response:?}");
+        response.body
+    }
+
+    /// A correlation marker is not program output. Its record is a
+    /// standard-output write with no content, told apart only by its
+    /// metadata, so the terminal leaves it out: `ct/load-terminal` answers the
+    /// program's two writes, each at its own place in the event log, and the
+    /// line view counts two writes. The Event Log keeps the marker's row.
+    ///
+    /// The terminal is built from the reader's records when it is asked for
+    /// first, and from the event log's list after `ct/event-load`; both are
+    /// checked.
+    #[test]
+    fn terminal_output_leaves_out_correlation_markers() {
+        let handler = || {
+            Handler::new(
+                TraceKind::Materialized,
+                RecreatorArgs::default(),
+                Box::new(trace_with_a_marker_between_two_writes()),
+            )
+        };
+        // `(content, stdout, eventIndex)` of each row.
+        let rows = |events: &serde_json::Value| -> Vec<(String, bool, u64)> {
+            events
+                .as_array()
+                .expect("an array of events")
+                .iter()
+                .map(|e| {
+                    (
+                        e["content"].as_str().expect("content").to_string(),
+                        e["stdout"].as_bool().expect("stdout"),
+                        e["eventIndex"].as_u64().expect("eventIndex"),
+                    )
+                })
+                .collect()
+        };
+        let expected = vec![("a\n".to_string(), true, 0), ("b\n".to_string(), true, 2)];
+
+        let mut terminal_first = handler();
+        let terminal = response_body("ct/load-terminal", serde_json::json!({}), |r, s| {
+            terminal_first.load_terminal(r, s)
+        });
+        assert_eq!(rows(&terminal), expected, "ct/load-terminal, built from the reader");
+
+        let mut events_first = handler();
+        let event_log = response_body(
+            "ct/event-load",
+            serde_json::json!({ "start": 0, "count": 100 }),
+            |r, s| events_first.event_load(r, s),
+        );
+        assert_eq!(
+            rows(&event_log["events"]).len(),
+            3,
+            "the Event Log keeps the marker's row: {event_log}"
+        );
+        let terminal = response_body("ct/load-terminal", serde_json::json!({}), |r, s| {
+            events_first.load_terminal(r, s)
+        });
+        assert_eq!(rows(&terminal), expected, "ct/load-terminal, built from the event log");
+
+        let lines = response_body(
+            "ct/load-terminal-lines",
+            serde_json::json!({ "start": 0, "count": 100 }),
+            |r, s| events_first.load_terminal_lines(r, s),
+        );
+        assert_eq!(lines["writes"], 2, "ct/load-terminal-lines counts writes: {lines}");
+        // `(write, content, eventIndex)` of each piece of text.
+        let segments: Vec<(u64, String, u64)> = lines["lines"]
+            .as_array()
+            .expect("lines")
+            .iter()
+            .flat_map(|line| line["segments"].as_array().cloned().unwrap_or_default())
+            .filter(|s| s["content"].as_str().is_some_and(|c| !c.is_empty()))
+            .map(|s| {
+                (
+                    s["write"].as_u64().expect("write"),
+                    s["content"].as_str().expect("content").to_string(),
+                    s["eventIndex"].as_u64().expect("eventIndex"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            segments,
+            vec![(0, "a".to_string(), 0), (1, "b".to_string(), 2)],
+            "ct/load-terminal-lines: {lines}"
+        );
     }
 
     #[test]
