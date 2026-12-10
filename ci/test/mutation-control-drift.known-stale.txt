@@ -505,7 +505,9 @@ src/frontend/tui/tests/plat64-input-routing-mutation-control.sha256	src/frontend
 
 # 2026-11-21, the terminal binding's Variables reader reads the column layout
 # (a fold glyph, then name, type and value), for the project-definitions port.
-src/tests/scenarios/plat66-pack-mutation-control.sha256	src/tests/scenarios/bindings/termassert/ct_tui_screen.nim	255a2526134d381474f695d7fd979d939f84bcbce60d0cffb1893725869e1816	70ff1450e41713c39ea75d5f88ac8bba71e415b5bc4fb5af5912ff690c48be43
+# 2026-12-10, an editor without the focus reads caret-line 0 and no line with
+# the caret, instead of both unreadable (arms T1/T2's needles are untouched).
+src/tests/scenarios/plat66-pack-mutation-control.sha256	src/tests/scenarios/bindings/termassert/ct_tui_screen.nim	255a2526134d381474f695d7fd979d939f84bcbce60d0cffb1893725869e1816	b57c0a63e012e9daec598251cba4a4f69cf281786a1f967bb60e48bd44d3a7df
 
 # CTF-P3 step 5 (the terminal Changes panel and Inbox) moved overlay_rows.nim and
 # scope_path.nim again (the `changes` and `inbox` scopes and their key rows; the

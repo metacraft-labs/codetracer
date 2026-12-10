@@ -10,12 +10,16 @@
 ## editor holds the focus, as on a real terminal.
 ##
 ## What is not drawn cannot be read. A property the screen does not show at
-## the moment (an editor's caret while it has no focus, a list's rows past the
-## box) is reported unreadable, so a scenario that needs it is `unsupported`
-## on this backend rather than answered from somewhere else.
+## the moment (a list's rows past the box) is reported unreadable, so a
+## scenario that needs it is `unsupported` on this backend rather than
+## answered from somewhere else. An absence the screen does show is a
+## reading, not a gap: an editor without the focus draws no caret, so its
+## `caret-line` is 0 and no line has the `caret` (the pack's definitions, and
+## the desktop binding's reading), and a scenario waiting for the caret waits
+## until it is drawn.
 ##
 ## The reader is a pure function of the screen (`ScreenGrid`), so it is
-## exercised by `test_ct_tui_screen.nim` on captured screens as well as live.
+## exercised by `ct_tui_screen_test.nim` on saved screens as well as live.
 
 import std/[algorithm, json, strutils, options, tables, sequtils]
 from std/sequtils import anyIt
@@ -334,6 +338,8 @@ proc readEditor(g: ScreenGrid; b: Box; t: var Tree; root: SurfaceNode) =
       let ch = $rs[k]
       if ch != " " and ch notin ["●", "◉", "○", "◆", "◇"]: pluginMark.add ch
     let isCurrent = marker == "▸"
+    # Without the focus no caret is drawn: no line has it, and the editor's
+    # `caret-line` stays 0 (a reading, as on the desktop; not unreadable).
     let isCaret = focused and caretRow == r
     if isCurrent: current = n
     if isCaret: caret = n
@@ -371,8 +377,6 @@ proc readEditor(g: ScreenGrid; b: Box; t: var Tree; root: SurfaceNode) =
                      "find-matches": matches.join(" "), "find-current": currentText,
                      "plugin-mark": pluginMark},
                   @[("number", $n)])
-    if not focused:
-      ln.unreadable["caret"] = "the editor does not hold the focus, so no caret is drawn"
     numbered.add (ln, r)
     t.add(ed, ln)
   for k, (ln, r) in numbered:
@@ -389,8 +393,6 @@ proc readEditor(g: ScreenGrid; b: Box; t: var Tree; root: SurfaceNode) =
                 "current-line": current, "caret-line": caret, "first-visible": first,
                 "last-visible": last, "text": texts}
   ed.focused = focused
-  if not focused:
-    ed.unreadable["caret-line"] = "the editor does not hold the focus, so no caret is drawn"
   ed.unreadable["read-only"] = "the terminal draws no read-only marker; the mode is on the status line"
 
 proc readList*(g: ScreenGrid; b: Box; t: var Tree; root: SurfaceNode;

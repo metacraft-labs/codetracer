@@ -1,0 +1,50 @@
+▕≡▏  ↶  ↷  ⇣  ↓  ⇡  ↑  ⏴  ⏵  ⏮   ■                                          ▕⌕ Navigate to file or run a :command          ▏  +
+ Files   VCS   Tests       ▏ nim-project/tracing.nim                                     the recording's source ▏ Variables   Scratchpad                   ▏ Call Trace   Agent Activity
+▼ source folders           ▏  1     import std/macros                                                           ▏                                          ▏
+  ▼ nim-project            ▏  2                                                                                 ▏                                          ▏
+      tracing.nim          ▏  3     macro twice(body: untyped): untyped =                                       ▏                                          ▏
+                           ▏  4       result = newStmtList(body, body)                                          ▏                                          ▏
+                           ▏  5                                                                                 ▏                                          ▏
+                           ▏  6     proc compute(n: int): int =                                                 ▏                                          ▏
+                           ▏  7       result = 0                                                                ▏                                          ▏
+                           ▏  8       for i in 1..n:                                                            ▏                                          ▏
+                           ▏  9         result += i * i                                                         ▏                                          ▏
+                           ▏ 10                                                                                 ▏                                          ▏
+                           ▏ 11     const squares = compute(3)                                                  ▏                                          ▏
+                           ▏ 12                                                                                 ▏                                          ▏
+                           ▏ 13     const                                                                       ▏                                          ▏
+                           ▏ 14       limit = 4                                                                 ▏                                          ▏
+                           ▏ 15       cubes = compute(limit)                                                    ▏                                          ▏
+                           ▏ 16                                                                                 ▏                                          ▏
+                           ▏ 17     static:                                                                     ▏                                          ▏
+                           ▏ 18  ▸    var acc = 0                                                               ▏                                          ▏
+                           ▏ 19       for i in 0..<limit:                                                       ▏                                          ▏
+                           ▏ 20         acc += i                                                                ▏                                          ▏
+                           ▏ 21       echo "acc=", acc                                                          ▏                                          ▏
+                           ▏ 22                                                                                 ▏                                          ▏
+                           ▏ 23     echo "after"                                                                ▏                                          ▏
+                           ▏ 24     let folded = static(compute(5))                                             ▏ Event Log   Terminal Output
+                           ▏ 25                                                                                 ▏
+                           ▏ 26     twice:                                                                      ▏
+                           ▏ 27       echo squares                                                              ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+                           ▏                                                                                    ▏
+ Nim | UTF-8   BUILD  PROBLEMS  FIND IN FILES  REQUESTS  NORMAL [DEBUG]                       /tmp/scenario/nim-project/tracing.nim:18  tick 0  extent 0..10  /tmp/scenario/nim-project/tracing.nim:18#0
