@@ -11804,6 +11804,10 @@ proc afterMove(r: GpuiRenderer) =
   ## A click moved the debugger: the window follows it, as a step does.
   gViewedFile = ""
   refreshReplayWindow(r)
+  ## Redraw the tab arrangement after the content update: navigation can change
+  ## focus state or the active-tab derived from gGeom, and the tab strip colours
+  ## set during drawArrangement must stay coherent with what was just drawn.
+  discard drawArrangement(r)
 
 proc flowAfterWindowTick() {.cdecl.} =
   ## The first stop's flow, asked for once the window has drawn its first
