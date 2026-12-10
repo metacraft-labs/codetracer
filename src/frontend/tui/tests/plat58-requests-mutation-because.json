@@ -12,7 +12,7 @@
   "G6": "\"requests: the handler of /api/users\" in trace",
   "G7": "plan.ids == @[\"6\"]",
   "P1": "pkTable in pv.entries",
-  "S1": "ids == @[2]",
+  "S1": "answered == @[2]",
   "T1": "rt.roleOf(y, statusCol) == want",
   "T10": "rt.app.requests.selected == DemoRequests.len - 1",
   "T11": "ids == @[2, 3, 4, 6]",

@@ -163,6 +163,10 @@ ARMS = [
      [(VMU, None)],
      "N.1: the duration is cut when the pane is narrow"),
     # ---- the store and the engine -------------------------------------------
+    # S1's OWN CHECK, 2026-12-10: since f56086db7 the store also applies the
+    # `ct/updated-http-requests` event the engine sends beside the poll's
+    # answer, so case 9's rows arrive with the answer dropped and S1 survived.
+    # Case 10 withholds that event's copy: only the answer can bring its rows.
     ("S1", [(STORE, "      s.applyRequestSpanDelta(responseBody(response))",
              "      s.applyRequestSpanDelta(response)")],
      [(TBL, None)],

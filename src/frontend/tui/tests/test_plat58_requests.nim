@@ -43,9 +43,15 @@
 ##      scrollbar is drawn;
 ##   9. THE LIVE TAIL — over a container that GROWS under the engine (the
 ##      producer's stages renamed into place), new rows arrive within a poll,
-##      an in-flight row shows `—` and settles in place.
+##      an in-flight row shows `—` and settles in place;
+##  10. THE POLL'S OWN ANSWER — the engine answers a tail poll on two
+##      channels, the DAP response and a `ct/updated-http-requests` event
+##      carrying the same delta, and the store applies both. Case 9 is
+##      satisfied by either, so here the event's copy is withheld: the rows can
+##      only have come from the store reading the answer, which this transport
+##      resolves with the whole DAP response (the delta is its `body`).
 ##
-## THE STAND-INS, and why neither is a mock: the live tail needs a session
+## THE STAND-INS, and why none is a mock: the live tail needs a session
 ## the store calls live, and no native front-end opens a live MCR session yet
 ## — so case 9 declares the session live through the store's own
 ## `setSessionMode(liveMcr)`, which is exactly what the desktop does when its
@@ -53,7 +59,10 @@
 ## container, its growth and the engine's tail are real. And time: the double
 ## press is judged on the clock the runtime is handed (`handleToken`'s
 ## `nowMs`), which this suite supplies — the clock IS the input of the rule
-## under test. Nothing else is stood in for.
+## under test. And one delivery, in case 10: the engine, its answer and its
+## event are real, and only the hand-over of the event's copy to the store is
+## held back, the state of a transport that does not carry the tail's event.
+## Nothing else is stood in for.
 
 import std/[json, os, strutils, tables, unittest]
 import ../../../common/assertion_tally
@@ -80,10 +89,14 @@ import ../app/views/styled_row
 import ../host/tui_session
 import ../../viewmodel/host/native_requests_host
 import ../../../tools/demo_request_session
+from isonim/core/async_compat import drainPlatformCallbacks
+from backend/stdio_backend import awaitDeferred, deferredInFlight,
+  takeUndelivered
+from store/replay_data_store import LoadRequestSpansSinceCommand
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 126
+const ExpectedAssertions = 134
 
 var countedAssertions = 0
 
@@ -264,6 +277,42 @@ proc surfaceOf(rt: TuiRuntime; row, col: int): SemanticRole =
       return span.style.surface
     at += w
   srNone
+
+const TailEvent = "ct/updated-http-requests"
+  ## The event the engine sends beside its answer to a tail poll
+  ## (`dap_handler.rs`, `load_request_spans_since`).
+
+template pollAnswerAlone(s: TuiSession; rt: TuiRuntime; nowMs: int64;
+                         withheld, answered: var seq[int]) =
+  ## One tail poll whose ANSWER is the only way a row can reach the store.
+  ##
+  ## The poll is left in flight (the transport's `deferredRequests`, which the
+  ## caller set) and read to its answer, which completes the store's future
+  ## and queues the `TailEvent` copy for the subscribers. That copy is taken
+  ## off the queue before anything delivers it — its spans' ids are returned
+  ## in `withheld`, every other event is put back — and only then do the
+  ## store's callbacks run. `answered` is the pane's rows after that.
+  ##
+  ## A template, so that its checks expand in the test body: `check` inside a
+  ## plain proc sets a global and leaves the test reporting `[OK]`.
+  let engine = s.session.backend
+  ck s.session.pollRequests(nowMs)          # the poll was due and sent ...
+  ck engine.deferredInFlight == 1           # ... and is left in flight
+  engine.awaitDeferred()                    # its event and its answer read
+  withheld = @[]
+  var others: seq[JsonNode] = @[]
+  for event in engine.takeUndelivered():
+    if event{"event"}.getStr == TailEvent:
+      for span in event{"body"}{"spans"}:
+        withheld.add span{"id"}.getInt
+    else:
+      others.add event
+  engine.undelivered = others & engine.undelivered
+  drainPlatformCallbacks()                  # the answer's callback runs
+  discard s.pumpRequests(rt, nowMs)         # not due again: reveal, repaint
+  answered = @[]
+  for r in rt.app.requests.rows:
+    answered.add r.id
 
 # ---------------------------------------------------------------------------
 
@@ -510,6 +559,30 @@ suite "PLAT-58 Tier 1: the Requests pane over a real engine":
     ck not settled.isOpen and settled.status == "200" and
        settled.duration == "940ms"
     s3.close()
+    removeDir(live)
+
+  test "10. the poll's own answer brings the rows, its event withheld":
+    # Case 9 cannot see the store read the poll's answer: the engine sends the
+    # same delta as `ct/updated-http-requests` first, and the store applies
+    # that event too, so the rows arrive whether or not the answer is read.
+    # Here each poll's event copy is withheld (`pollAnswerAlone`): a row on
+    # the pane can only have come from the answer — the whole DAP response
+    # this transport resolves with, whose delta is its `body`.
+    let live = demoSession("answer", through = 1)
+    let (rt4, s4) = open(live)
+    s4.session.session.store.setSessionMode(liveMcr)
+    s4.session.backend.deferredRequests.add LoadRequestSpansSinceCommand
+    var withheld, answered: seq[int] = @[]
+    # The first poll: a snapshot.
+    s4.pollAnswerAlone(rt4, 0, withheld, answered)
+    ck withheld == @[2]          # the event carried the row, and was withheld
+    ck answered == @[2]          # the answer brought it on its own
+    # The container grows; the next poll's answer is a delta, merged.
+    doAssert writeDemoRequestSession(live, 3).isOk
+    s4.pollAnswerAlone(rt4, 1_000, withheld, answered)
+    ck withheld == @[3, 4]
+    ck answered == @[2, 3, 4]
+    s4.close()
     removeDir(live)
 
   s.close()
