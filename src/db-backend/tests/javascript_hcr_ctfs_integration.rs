@@ -119,9 +119,12 @@
 //! stops (`test_harness::step_lines::check_hcr_step_lines`): every row of the
 //! module at a line its versions differ on must show the version that step
 //! ran, or be labelled unverified; and after the working tree is edited, no
-//! row may show the edited text as if it were recorded. This recorder writes
-//! the program's sources into the trace folder's `files/`, so the engine can
-//! answer from the recording's own copies.
+//! row may show the edited text as if it were recorded. This recorder records
+//! the reloaded module under its own file (`mymodule_v2.js`) and leaves the
+//! program directory as it was, so until the edit each row's file still holds
+//! the version its steps ran; the engine reads the rows from there and labels
+//! them unverified. The `files/` copies the recorder writes at exit are not
+//! used for these rows: nothing in them ties a copy to the version a step ran.
 
 mod test_harness;
 
@@ -634,7 +637,8 @@ fn test_javascript_hcr_ctfs_integration() {
     // directory keeps `mymodule.js` at v1, and the post-reload module is
     // recorded under `mymodule_v2.js`'s own path (both are listed for the
     // post-reload side, in case a recorder names the reloaded file instead).
-    // The recorder also writes `files/` copies of both at exit.
+    // The recorder also writes `files/` copies of both at exit, which the Step
+    // List does not read (see the module documentation).
     let fixture = ReloadFixture::read(
         &get_hcr_program_dir(),
         "mymodule.js",
