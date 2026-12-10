@@ -34,7 +34,7 @@ on:
         required: false
         default: ''
       shell_recorders_ref:
-        description: 'shell-recorders git ref to test against (default: agents, the branch flake.nix follows)'
+        description: 'shell-recorders git ref to test against (default: the commit flake.lock locks)'
         required: false
         default: ''
 
@@ -328,6 +328,17 @@ jobs:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
 
+      - name: Read the shell recorders' revision from flake.lock
+        # codetracer-shell-recorders is a root flake input that no repro lock
+        # declares, so flake.lock is the one place its revision is written.
+        # It is read here at run time, not copied into the entry below: a copy
+        # is a second home that the next flake.lock update leaves behind. The
+        # helper needs bash, jq and grep, which this self-hosted NixOS runner
+        # has before the dev shell (ci/test/sibling-provisioning-test.sh,
+        # section 5).
+        id: shell_recorders_pin
+        run: bash ci/lib/sibling-pin-outputs.sh rev=flake:codetracer-shell-recorders
+
       - name: Setup dev env
         # THE SIBLING SET THIS JOB NEEDS IS NOT THE SHELL RECORDERS' SIBLING
         # SET. The test command below runs `cargo test` from inside
@@ -353,10 +364,28 @@ jobs:
         # `ci/test/sibling-provisioning-test.sh` now fails when a job that runs
         # cargo against `src/db-backend` does not provision it.
         #
-        # `extra-siblings` carries the ONE sibling that is genuinely this job's
-        # own: the shell recorders under test. codetracer-trace-format /
-        # codetracer-trace-format-nim were in the hand-rolled list for the
-        # shell recorders' sake (`crates/ct-shell-trace-writer` path-depends on
+        # `extra-siblings` carries the siblings that are this job's own, each
+        # at the revision a lock gives it and never at a branch tip, so a
+        # re-run of one codetracer commit builds and tests the same trees:
+        #
+        #   * the shell recorders under test, at the commit flake.lock locks
+        #     (the step above), unless a dispatch names a ref;
+        #   * the thirteen recorders `just build-recorder-siblings` builds.
+        #     clone-siblings resolves a bare name against repro.lock only, so
+        #     the six repro.lock pins are bare. The other seven only the test
+        #     lock (ci/test/siblings/repro.lock) pins, and they are named at
+        #     its revisions. TO REFRESH one of those: move the test lock, then
+        #     copy its revision here; ci/test/sibling-provisioning-test.sh
+        #     fails while the two differ, and while any of these is named at a
+        #     branch.
+        #
+        # They were cloned with `clone-repo` at `ref: dev` (and the shell
+        # recorders at `agents` when no dispatch ref was given), so a recorder
+        # push could turn this job red or green with no codetracer change.
+        #
+        # codetracer-trace-format / codetracer-trace-format-nim were in the
+        # hand-rolled list for the shell recorders' sake
+        # (`crates/ct-shell-trace-writer` path-depends on
         # `codetracer_trace_types` and on `codetracer_trace_writer_nim`, whose
         # build.rs resolves the Nim FFI entry point as a sibling of the Rust
         # half) and the composite provisions both anyway -- db-backend needs
@@ -370,7 +399,22 @@ jobs:
           attic-token: ${{ secrets.ATTIC_TOKEN }}
           attic-cache: ${{ vars.ATTIC_CACHE }}
           extra-siblings: |
-            codetracer-shell-recorders=${{ github.event.inputs.shell_recorders_ref || 'agents' }}
+            codetracer-shell-recorders=${{ github.event.inputs.shell_recorders_ref || steps.shell_recorders_pin.outputs.rev }}
+            # repro.lock pins these.
+            codetracer-cairo-recorder
+            codetracer-cardano-recorder
+            codetracer-flow-recorder
+            codetracer-leo-recorder
+            codetracer-miden-recorder
+            codetracer-move-recorder
+            # Only the test lock pins these: its revisions.
+            codetracer-circom-recorder=ee312aabf44997266b88fef056d649fcdd2bf8fc
+            codetracer-evm-recorder=f143a7a57841faa509848200d7c8cb9c133a714e
+            codetracer-fuel-recorder=4f055b3e3e6810ee2635a60029fd6661d14d0fea
+            codetracer-php-recorder=4045ff4846be1ce4fa47e6f4025d5330b42a0cb5
+            codetracer-polkavm-recorder=a31fb825295bc6bd136fd6bf00a2b4e7456e9d95
+            codetracer-solana-recorder=e97a9c8ff9878f0754a4bcee0c6022e9efcd812e
+            codetracer-ton-recorder=dd2c5db56462b0806bad3908086b55f15a9a0f37
 
       - name: Build shell trace writer
         run: |
@@ -405,138 +449,17 @@ jobs:
             direnv exec "$RECORDER_DIR" \
               bash -c "cd '$RECORDER_DIR/ct_emulator' && nimble install --depsOnly -y"
 
-      - name: Mint a token for the clones below
-        # An installation token lives an hour, and the clones below come after
-        # 'Resolve ct_emulator nimble dependencies', which can take most of
-        # one on a cold runner: hand them a token minted here, not the job's first
-        # (ci/test/late-clone-token-test.py).
-        id: late_token
+      - name: Refresh the GitHub token before the recorder builds
+        # An installation token lives an hour, and the recorder builds below
+        # come after 'Resolve ct_emulator nimble dependencies', which can take
+        # most of one on a cold runner. The builds reach GitHub (the
+        # recorders' flake inputs through Nix, git dependencies through git)
+        # with the credentials 'Setup dev env' stored from the job's first
+        # token; this step mints a new token and puts it in their place.
         uses: ./.github/actions/refresh-github-token
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-
-      # The recorder siblings, cloned with `clone-repo` after the late token
-      # above. Each is cloned at its `dev` branch tip, NOT at a lock revision:
-      # moving one into a `siblings:` block (a bare name there takes the
-      # revision repro.lock or the test lock pins) is what would pin it.
-      # Same shape `test-non-gui` uses for the js recorder.
-      - name: Clone codetracer-cairo-recorder sibling
-        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
-        with:
-          repo: metacraft-labs/codetracer-cairo-recorder
-          ref: dev
-          path: ${{ github.workspace }}/../codetracer-cairo-recorder
-          submodules: "false"
-          gh-token: ${{ steps.late_token.outputs.token }}
-
-      - name: Clone codetracer-circom-recorder sibling
-        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
-        with:
-          repo: metacraft-labs/codetracer-circom-recorder
-          ref: dev
-          path: ${{ github.workspace }}/../codetracer-circom-recorder
-          submodules: "false"
-          gh-token: ${{ steps.late_token.outputs.token }}
-
-      - name: Clone codetracer-leo-recorder sibling
-        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
-        with:
-          repo: metacraft-labs/codetracer-leo-recorder
-          ref: dev
-          path: ${{ github.workspace }}/../codetracer-leo-recorder
-          submodules: "false"
-          gh-token: ${{ steps.late_token.outputs.token }}
-
-      - name: Clone codetracer-cardano-recorder sibling
-        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
-        with:
-          repo: metacraft-labs/codetracer-cardano-recorder
-          ref: dev
-          path: ${{ github.workspace }}/../codetracer-cardano-recorder
-          submodules: "false"
-          gh-token: ${{ steps.late_token.outputs.token }}
-
-      - name: Clone codetracer-solana-recorder sibling
-        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
-        with:
-          repo: metacraft-labs/codetracer-solana-recorder
-          ref: dev
-          path: ${{ github.workspace }}/../codetracer-solana-recorder
-          submodules: "false"
-          gh-token: ${{ steps.late_token.outputs.token }}
-
-      - name: Clone codetracer-fuel-recorder sibling
-        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
-        with:
-          repo: metacraft-labs/codetracer-fuel-recorder
-          ref: dev
-          path: ${{ github.workspace }}/../codetracer-fuel-recorder
-          submodules: "false"
-          gh-token: ${{ steps.late_token.outputs.token }}
-
-      - name: Clone codetracer-php-recorder sibling
-        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
-        with:
-          repo: metacraft-labs/codetracer-php-recorder
-          ref: dev
-          path: ${{ github.workspace }}/../codetracer-php-recorder
-          submodules: "false"
-          gh-token: ${{ steps.late_token.outputs.token }}
-
-      - name: Clone codetracer-evm-recorder sibling
-        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
-        with:
-          repo: metacraft-labs/codetracer-evm-recorder
-          ref: dev
-          path: ${{ github.workspace }}/../codetracer-evm-recorder
-          submodules: "false"
-          gh-token: ${{ steps.late_token.outputs.token }}
-
-      - name: Clone codetracer-flow-recorder sibling
-        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
-        with:
-          repo: metacraft-labs/codetracer-flow-recorder
-          ref: dev
-          path: ${{ github.workspace }}/../codetracer-flow-recorder
-          submodules: "false"
-          gh-token: ${{ steps.late_token.outputs.token }}
-
-      - name: Clone codetracer-miden-recorder sibling
-        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
-        with:
-          repo: metacraft-labs/codetracer-miden-recorder
-          ref: dev
-          path: ${{ github.workspace }}/../codetracer-miden-recorder
-          submodules: "false"
-          gh-token: ${{ steps.late_token.outputs.token }}
-
-      - name: Clone codetracer-move-recorder sibling
-        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
-        with:
-          repo: metacraft-labs/codetracer-move-recorder
-          ref: dev
-          path: ${{ github.workspace }}/../codetracer-move-recorder
-          submodules: "false"
-          gh-token: ${{ steps.late_token.outputs.token }}
-
-      - name: Clone codetracer-polkavm-recorder sibling
-        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
-        with:
-          repo: metacraft-labs/codetracer-polkavm-recorder
-          ref: dev
-          path: ${{ github.workspace }}/../codetracer-polkavm-recorder
-          submodules: "false"
-          gh-token: ${{ steps.late_token.outputs.token }}
-
-      - name: Clone codetracer-ton-recorder sibling
-        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
-        with:
-          repo: metacraft-labs/codetracer-ton-recorder
-          ref: dev
-          path: ${{ github.workspace }}/../codetracer-ton-recorder
-          submodules: "false"
-          gh-token: ${{ steps.late_token.outputs.token }}
 
       - name: Build recorder siblings
         # Each recorder is built in its own dev shell with its own `just`

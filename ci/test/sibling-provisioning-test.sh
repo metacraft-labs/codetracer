@@ -85,6 +85,15 @@
 #      workflow writes (a `siblings:` or `extra-siblings:` literal, a
 #      `|| '<sha>'` fallback, a branch ref, an `RR_BACKEND_REF:` literal)
 #      equals it. Step 1e; falsified by its own one-character controls.
+#      (codetracer-evm-recorder is public: repro.nim cannot declare it, so the
+#      test lock pins it, and that pin is its home.)
+#   3d. No sibling is cloned at a branch tip. A `siblings:` or
+#      `extra-siblings:` entry whose ref is a branch, or whose
+#      `${{ … || '<branch>' }}` falls back to one, counts against a ceiling of
+#      0 (1c). A `clone-repo` step of a repository repro.lock or the test lock
+#      pins names a commit or the caller's own `${{ }}` resolution, never a
+#      branch or no ref at all, unless CLONE_REPO_BRANCH_OUTSTANDING names it
+#      (1g; a list that only shrinks).
 #   4. Every workflow step that runs `./non-nix-build/build.sh` is preceded, in
 #      its own job, by a step that provisions `codetracer-trace-format`.
 #   5. Every workflow step that runs `ci/setup-rr-backend.sh` sets
@@ -290,6 +299,15 @@ echo "siblings: entries pin a reproducible revision"
 # 9 -> 0 (2026-12-04): the last two, `nim-everywhere=dev` and
 # `codetracer-ruby-recorder=dev`, are bare. Both are repro.lock members, and
 # 1c' now refuses any explicit ref for one. Nothing outstanding remains.
+#
+# Counted since 2026-12-10, at the same ceiling: an expression ref's quoted
+# `|| '<branch>'` fallback, which is what every push, pull request and schedule
+# run clones, and the entries of `extra-siblings:` blocks, which feed the same
+# `siblings:` input. Until then only literal `siblings:` entries were counted,
+# so cross-repo-tests.yml's
+# `codetracer-shell-recorders=${{ … || 'agents' }}` cloned a branch tip on
+# every run with the ceiling reading 0. It now falls back to the commit
+# flake.lock locks.
 readonly BRANCH_TIP_CEILING=0
 
 # Classify one sibling entry's ref text. Factored out of the scanner so it can
@@ -391,12 +409,17 @@ for wf in "${SIBLING_SOURCE_FILES[@]}"; do
 					# silent surprise when the author meant to pin something.
 					case "$ref" in
 					*'||'*)
-						# A branch fallback (`|| 'dev'`) is recorded for 1e
-						# only; the branch-tip ceiling counts literal entries.
+						# A branch fallback (`|| 'dev'`) is what every push,
+						# pull request and schedule run clones: a branch tip
+						# exactly as a literal `=dev` is. The ceiling counts
+						# it, and 1e reads it.
 						fallback="$(expr_fallback "$ref")"
 						case "$(classify_ref "$fallback")" in
 						sha) sha_entries+=("$wf_name:$line_no:${stripped%%=*}=$fallback") ;;
-						branch) branch_entries+=("$wf_name:$line_no:${stripped%%=*}=$fallback") ;;
+						branch)
+							branch_tip_entries+=("$wf_name:$line_no: '$stripped' (falls back to the branch '$fallback')")
+							branch_entries+=("$wf_name:$line_no:${stripped%%=*}=$fallback")
+							;;
 						esac
 						;;
 					*)
@@ -428,6 +451,54 @@ for wf in "${SIBLING_SOURCE_FILES[@]}"; do
 		BLOCK_REPOS+=("$block_repos")
 	fi
 done
+
+# The `extra-siblings:` blocks feed setup-db-backend-siblings' `siblings:`
+# input (1c), but the scanner above reads only `siblings:` blocks, so their
+# entries that name a revision are collected here: test-ui-tests-rr.yml and
+# gpui-window-captures.yml name codetracer-native-test-programs in one, and
+# cross-repo-tests.yml's recorder-tests its recorders. 1e reads all of them. A
+# branch ref, or an expression that falls back to one, is also a branch tip,
+# counted against the ceiling (1c) as it is in a `siblings:` block.
+extra_sibling_records=()
+while IFS= read -r rec; do
+	[ -n "$rec" ] || continue
+	rest="${rec#*:}"
+	where="${rec%%:*}:${rest%%:*}"
+	entry="${rest#*:}"
+	ref="${entry#*=}"
+	case "$(classify_ref "$ref")" in
+	sha) extra_sibling_records+=("$rec") ;;
+	branch)
+		extra_sibling_records+=("$rec")
+		branch_tip_entries+=("$where: '$entry'")
+		;;
+	expr)
+		fallback="$(expr_fallback "$ref")"
+		case "$(classify_ref "$fallback")" in
+		sha) extra_sibling_records+=("${rec%%=*}=$fallback") ;;
+		branch)
+			extra_sibling_records+=("${rec%%=*}=$fallback")
+			branch_tip_entries+=("$where: '$entry' (falls back to the branch '$fallback')")
+			;;
+		esac
+		;;
+	esac
+done < <(
+	for wf in "${SIBLING_SOURCE_FILES[@]}"; do
+		case "$wf" in
+		"$ACTIONS_DIR"/*) wf_name="${wf#"$ACTIONS_DIR"/}" ;;
+		*) wf_name="${wf##*/}" ;;
+		esac
+		awk -v wf="$wf_name" '
+			/^[[:space:]]*extra-siblings: *\|/ { match($0, /^[[:space:]]*/); key = RLENGTH; inb = 1; next }
+			inb {
+				if ($0 ~ /^[[:space:]]*$/) { inb = 0; next }
+				match($0, /^[[:space:]]*/); if (RLENGTH <= key) { inb = 0; next }
+				line = $0; sub(/#.*/, "", line); gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+				if (line ~ /=./) print wf ":" NR ":" line
+			}' "$wf"
+	done
+)
 
 if [ "${#bad_entries[@]}" -eq 0 ]; then
 	ok "all $entry_count sibling entries across $sibling_blocks blocks name a usable ref"
@@ -470,11 +541,24 @@ check_classify '0123456789abcdef0123456789abcdef0123456' branch
 check_classify '0123456789abcdef0123456789abcdef01234567' sha
 check_classify '' empty
 check_classify "$ACTIONS_EXPR_OPEN inputs.isonim_ref }}" expr
+# An expression's quoted fallback is what a push clones, and the ceiling counts
+# a branch there: expr_fallback must hand that literal to the classifier, and
+# nothing for a fallback that is not a quoted literal.
+check_fallback() { # $1 = ref text, $2 = expected class of its fallback
+	local got
+	got="$(classify_ref "$(expr_fallback "$1")")"
+	[ "$got" = "$2" ] || classifier_bad+=("classify_ref of expr_fallback '$1' = '$got', expected '$2'")
+}
+check_fallback "$ACTIONS_EXPR_OPEN github.event.inputs.shell_recorders_ref || 'agents' }}" branch
+check_fallback "$ACTIONS_EXPR_OPEN inputs.x || '0123456789abcdef0123456789abcdef01234567' }}" sha
+check_fallback "$ACTIONS_EXPR_OPEN inputs.x || '' }}" empty
+check_fallback "$ACTIONS_EXPR_OPEN inputs.x || steps.pin.outputs.rev }}" empty
+check_fallback "$ACTIONS_EXPR_OPEN inputs.x }}" empty
 
 if [ "${#classifier_bad[@]}" -eq 0 ]; then
-	ok "classify_ref separates branch tips from commit SHAs, expressions and the lock"
+	ok "classify_ref separates branch tips from commit SHAs, expressions and the lock, and reads an expression's quoted fallback"
 else
-	fail "classify_ref separates branch tips from commit SHAs, expressions and the lock" \
+	fail "classify_ref separates branch tips from commit SHAs, expressions and the lock, and reads an expression's quoted fallback" \
 		"the detector the assertions below depend on is broken, so they prove nothing" \
 		"${classifier_bad[@]}"
 fi
@@ -1882,6 +1966,8 @@ fi
 # The other `siblings:` blocks in this repo still carry `=dev` overrides from
 # the lock outage. Converting them is separate work; what must not happen
 # meanwhile is a NEW one appearing, which is what this ceiling prevents.
+# Counted: literal branch refs and `|| '<branch>'` fallbacks, in `siblings:`
+# and `extra-siblings:` blocks alike (see BRANCH_TIP_CEILING).
 # ---------------------------------------------------------------------------
 if [ "${#branch_tip_entries[@]}" -le "$BRANCH_TIP_CEILING" ]; then
 	ok "branch-tip sibling entries are within the ceiling (${#branch_tip_entries[@]} <= $BRANCH_TIP_CEILING)"
@@ -2083,6 +2169,202 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 1g. A `clone-repo` step of a repository a lock pins names no branch.
+#
+# Every public repository a CI job clones beside the checkout is pinned by
+# repro.lock or the test lock, so that one codetracer commit always tests the
+# same siblings. The checks above hold a `siblings:` entry to that; a
+# `clone-repo` step (`repo:` / `ref:`) was read only for the flake-pinned
+# siblings (1d).
+# cross-repo-tests.yml's recorder-tests cloned thirteen recorders that way,
+# every one pinned by the test lock and six by repro.lock as well, at
+# `ref: dev`: a re-run of one codetracer commit built whatever the recorders'
+# `dev` held that day, and a recorder push could turn the job red or green with
+# no codetracer change. The job now takes them from the locks through its
+# `extra-siblings:`.
+#
+# So a `clone-repo` step of a `metacraft-labs/<repo>` that either lock pins
+# names a 40-hex commit, or an expression (the caller's own resolution of a
+# pin, such as a `steps.<id>.outputs.<rev>` read from a lock), and not a
+# branch, and not no `ref:` at all, which clones the default branch's tip. A
+# report names the revision the lock pins.
+#
+# CLONE_REPO_BRANCH_OUTSTANDING names the clones that already did so when this
+# check arrived (2026-12-10), one `<workflow>:<repo>=<ref>` key per workflow,
+# repository and ref, with why each may stay for now. It only shrinks: a key
+# that no clone matches any more fails, so a change that converts a clone
+# deletes its key too. A new key is the defect this check exists to stop.
+# ---------------------------------------------------------------------------
+declare -A CLONE_REPO_BRANCH_OUTSTANDING=(
+	# Deliberate. The sidecar-retirement proof follows the recorders on
+	# purpose: a sidecar write path can come back through a recorder commit
+	# that touches nothing in this repository, so its nightly run clones each
+	# recorder at that recorder's own default branch (the workflow's header).
+	["request-panel-sidecar-retirement.yml:codetracer-beam-recorder=dev"]="deliberate: the recorder's default branch"
+	["request-panel-sidecar-retirement.yml:codetracer-php-recorder=dev"]="deliberate: the recorder's default branch"
+	["request-panel-sidecar-retirement.yml:codetracer-python-recorder=stable"]="deliberate: the recorder's default branch"
+	["request-panel-sidecar-retirement.yml:codetracer-ruby-recorder=dev"]="deliberate: the recorder's default branch"
+	# Outstanding: repro.lock pins these.
+	["codetracer.yml:codetracer-python-recorder=dev"]="outstanding: repro.lock pins it"
+	["codetracer.yml:codetracer-ruby-recorder=dev"]="outstanding: repro.lock pins it"
+	["codetracer.yml:codetracer-trace-format-nim=dev"]="outstanding: repro.lock pins it"
+	["codetracer.yml:codetracer-wasm-instrumenter=dev"]="outstanding: repro.lock pins it"
+	["codetracer.yml:nim-shm-gset=dev"]="outstanding: repro.lock pins it"
+	["codetracer.yml:runquota=dev"]="outstanding: repro.lock pins it"
+	["ct-build.yml:runquota=dev"]="outstanding: repro.lock pins it"
+	["gpui-window-captures.yml:runquota=dev"]="outstanding: repro.lock pins it"
+	["test-ui-tests-rr.yml:runquota=dev"]="outstanding: repro.lock pins it"
+	["test-ui-tests.yml:codetracer-python-recorder=dev"]="outstanding: repro.lock pins it"
+	["test-ui-tests.yml:codetracer-ruby-recorder=dev"]="outstanding: repro.lock pins it"
+	["tui-tests.yml:runquota=dev"]="outstanding: repro.lock pins it"
+	["viewmodel-tests-wasm-parity.yml:codetracer-trace-format-nim=dev"]="outstanding: repro.lock pins it"
+	["viewmodel-tests-wasm-parity.yml:runquota=dev"]="outstanding: repro.lock pins it"
+	["viewmodel-tests-wasm.yml:codetracer-trace-format-nim=dev"]="outstanding: repro.lock pins it"
+	["viewmodel-tests-wasm.yml:runquota=dev"]="outstanding: repro.lock pins it"
+	["viewmodel-tests.yml:codetracer-trace-format-nim=dev"]="outstanding: repro.lock pins it"
+	["viewmodel-tests.yml:runquota=dev"]="outstanding: repro.lock pins it"
+	["visual-replay-tools.yml:runquota=dev"]="outstanding: repro.lock pins it"
+	# Outstanding: the test lock pins these.
+	["codetracer.yml:codetracer-pm=latest"]="outstanding: the test lock pins it"
+	["codetracer.yml:test-certificates-spec=latest"]="outstanding: the test lock pins it"
+	["gpui-window-captures.yml:GuiAssert=agents"]="outstanding: the test lock pins it"
+	["tui-build.yml:codetracer-pm=latest"]="outstanding: the test lock pins it"
+	["tui-tests.yml:codetracer-pm=latest"]="outstanding: the test lock pins it"
+	["viewmodel-tests-wasm-parity.yml:codetracer-pm=latest"]="outstanding: the test lock pins it"
+	["viewmodel-tests-wasm.yml:codetracer-pm=latest"]="outstanding: the test lock pins it"
+	["viewmodel-tests.yml:codetracer-pm=latest"]="outstanding: the test lock pins it"
+)
+
+# locked_clone_repo_branch_defects <repro.lock> <test lock> <outstanding> <files...>
+#   -> one line per `clone-repo` step of a repository either lock pins whose
+#      ref is a branch or absent and whose `<file>:<repo>=<ref>` key is not in
+#      <outstanding> (comma-separated), then one line per <outstanding> key
+#      that no such step matches.
+locked_clone_repo_branch_defects() {
+	local root_lock="$1" test_lock="$2" outstanding="$3"
+	shift 3
+	local rec rest file line entry name ref pin lock key used=","
+	while IFS= read -r rec; do
+		[ -n "$rec" ] || continue
+		file="${rec%%:*}"
+		rest="${rec#*:}"
+		line="${rest%%:*}"
+		entry="${rest#*:}"
+		name="${entry%%=*}"
+		ref="${entry#*=}"
+		lock="repro.lock"
+		pin="$(lock_rev "$root_lock" "$name")"
+		if [ -z "$pin" ]; then
+			lock="the test lock"
+			pin="$(lock_rev "$test_lock" "$name")"
+		fi
+		# Not a sibling either lock pins (a private one, say: 1e's concern).
+		[ -n "$pin" ] || continue
+		# The caller's own resolution, or a commit: nothing follows a branch.
+		[ "${ref#\$\{\{}" = "$ref" ] || continue
+		if [ "${#ref}" -eq 40 ] && [ -z "${ref//[0-9a-f]/}" ]; then
+			continue
+		fi
+		key="$file:$name=$ref"
+		if [[ ",$outstanding," == *",$key,"* ]]; then
+			used="$used$key,"
+			continue
+		fi
+		if [ "$ref" = "<none>" ]; then
+			printf "%s:%s: clone-repo %s names no ref, so it clones the default branch's tip; %s pins it at %s\n" \
+				"$file" "$line" "$name" "$lock" "$pin"
+		else
+			printf "%s:%s: clone-repo %s at the branch '%s'; %s pins it at %s\n" \
+				"$file" "$line" "$name" "$ref" "$lock" "$pin"
+		fi
+	done < <(clone_repo_refs "$@")
+	local -a _keys
+	IFS=',' read -r -a _keys <<<"$outstanding"
+	for key in "${_keys[@]}"; do
+		[ -n "$key" ] || continue
+		[[ $used == *",$key,"* ]] ||
+			printf "'%s' is in CLONE_REPO_BRANCH_OUTSTANDING, but no clone-repo step of a repository a lock pins matches it; remove it\n" "$key"
+	done
+}
+
+# Negative control: a fixture with one lock of each kind, a clone of each
+# shape and one outstanding key that matches and one that does not. Exactly the
+# branch clone, the ref-less clone and the stale key are reported.
+lcr_fixture="$(mktemp -d)"
+cat >"$lcr_fixture/repro.lock" <<'FIXTURE'
+  { name = "alpha", coord_kind = "vcs", url = "https://github.com/x/alpha", revision = "1111111111111111111111111111111111111111", integrity = "" },
+FIXTURE
+cat >"$lcr_fixture/test.lock" <<'FIXTURE'
+  { name = "beta", coord_kind = "vcs", url = "https://github.com/x/beta", revision = "2222222222222222222222222222222222222222", integrity = "" },
+FIXTURE
+cat >"$lcr_fixture/planted.yml" <<'FIXTURE'
+jobs:
+  lane:
+    steps:
+      - name: A repository repro.lock pins, at a branch
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/alpha
+          ref: dev
+      - name: A repository the test lock pins, with no ref
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/beta
+      - name: At a commit
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/alpha
+          ref: 1111111111111111111111111111111111111111
+      - name: At the caller's resolution of the pin
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/beta
+          ref: ${{ steps.pins.outputs.beta }}
+      - name: A repository no lock pins
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/gamma
+          ref: dev
+      - name: Outstanding
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/beta
+          ref: latest
+FIXTURE
+lcr_ctl_raw="$(locked_clone_repo_branch_defects "$lcr_fixture/repro.lock" "$lcr_fixture/test.lock" \
+	"planted.yml:beta=latest,planted.yml:alpha=main" "$lcr_fixture/planted.yml")"
+rm -rf "$lcr_fixture"
+lcr_ctl="$(sed -n 's/^[^:]*:\([0-9]*\): clone-repo \([^ ]*\) .*/\1 \2/p; s/^'"'"'\([^'"'"']*\)'"'"' is in .*/stale \1/p' <<<"$lcr_ctl_raw" | paste -sd' ' -)"
+readonly LCR_EXPECTED='5 alpha 10 beta stale planted.yml:alpha=main'
+
+lcr_outstanding="$(
+	IFS=','
+	echo "${!CLONE_REPO_BRANCH_OUTSTANDING[*]}"
+)"
+lcr_defects=()
+while IFS= read -r hit; do
+	[ -n "$hit" ] && lcr_defects+=("$hit")
+done < <(locked_clone_repo_branch_defects "$REPRO_LOCK" "$TEST_LOCK" "$lcr_outstanding" "${SIBLING_SOURCE_FILES[@]}")
+if [ "$lcr_ctl" != "$LCR_EXPECTED" ] ||
+	[[ $lcr_ctl_raw != *"repro.lock pins it at 1111111111111111111111111111111111111111"* ]] ||
+	[[ $lcr_ctl_raw != *"the test lock pins it at 2222222222222222222222222222222222222222"* ]]; then
+	fail "no clone-repo step clones a repository a lock pins at a branch" \
+		"the scanner is broken: on a fixture it must report exactly" \
+		"  $LCR_EXPECTED" \
+		"(line, name; each with the lock's revision) and it reported" \
+		"  ${lcr_ctl_raw:-<nothing>}"
+elif [ "${#lcr_defects[@]}" -eq 0 ]; then
+	ok "no clone-repo step clones a repository a lock pins at a branch (${#CLONE_REPO_BRANCH_OUTSTANDING[@]} outstanding keys, each matched; planted clones caught)"
+else
+	fail "no clone-repo step clones a repository a lock pins at a branch" \
+		"a branch is whatever it points at when the job runs. Take the lock's" \
+		"revision: a bare siblings: entry for a repro.lock member; the test-siblings" \
+		"of provision-repro-lock-siblings, or '<name>=<the test lock's pin>', for a" \
+		"repository only the test lock pins:" \
+		"${lcr_defects[@]}"
+fi
+
+# ---------------------------------------------------------------------------
 # 1d'. flake.lock and repro.lock agree on every sibling both pin.
 #
 # A sibling locked by both is built twice from two answers to "which commit?":
@@ -2157,6 +2439,10 @@ fi
 #     (native-backend,             must not carry a second copy of it (1d says
 #      native-recorder,            the same of the `siblings:` SHA entries of
 #      visual-replay)              FLAKE_PINNED_SIBLINGS);
+#   * a test lock member        -> the test lock's revision. The check
+#     (evm-recorder, public)       after 1c' holds every `<name>=<rev>`
+#                                  copy of a sibling only the test lock
+#                                  pins to it, so it is not read again here;
 #   * anything else             -> ci/toolchain.pin's PRIVATE_SIBLING_<NAME>
 #                                  (upper case, '-' -> '_'), which every
 #                                  `<name>=<40-hex>` entry, literal or
@@ -2225,6 +2511,10 @@ private_sibling_pin_mismatches() {
 		name="${entry%%=*}"
 		ref="${entry#*=}"
 		[ -n "${UNLOCKED_SIBLINGS[$name]:-}" ] || continue
+		# A public sibling repro.nim cannot declare (codetracer-evm-recorder)
+		# has the test lock as its home; the check after 1c' compares every
+		# `<name>=<rev>` copy of it with that pin.
+		[ -z "$(lock_rev "$TEST_LOCK" "$name")" ] || continue
 		where="${rec%%:*}:$(cut -d: -f2 <<<"$rec")"
 		want="${is_flake_home[$name]:-}"
 		if [ -n "$want" ]; then
@@ -2244,41 +2534,8 @@ private_sibling_pin_mismatches() {
 	done
 }
 
-# The `extra-siblings:` blocks feed setup-db-backend-siblings' `siblings:`
-# input (1c), but the scanner above reads only `siblings:` blocks, so collect
-# their pinned entries here: codetracer.yml's test-ui-tests job names
-# codetracer-native-test-programs in one.
-extra_sibling_records=()
-while IFS= read -r rec; do
-	[ -n "$rec" ] || continue
-	entry="${rec#*:}"
-	entry="${entry#*:}"
-	ref="${entry#*=}"
-	case "$(classify_ref "$ref")" in
-	sha | branch) extra_sibling_records+=("$rec") ;;
-	expr)
-		fallback="$(expr_fallback "$ref")"
-		case "$(classify_ref "$fallback")" in
-		sha | branch) extra_sibling_records+=("${rec%%=*}=$fallback") ;;
-		esac
-		;;
-	esac
-done < <(
-	for wf in "${SIBLING_SOURCE_FILES[@]}"; do
-		case "$wf" in
-		"$ACTIONS_DIR"/*) wf_name="${wf#"$ACTIONS_DIR"/}" ;;
-		*) wf_name="${wf##*/}" ;;
-		esac
-		awk -v wf="$wf_name" '
-			/^[[:space:]]*extra-siblings: *\|/ { match($0, /^[[:space:]]*/); key = RLENGTH; inb = 1; next }
-			inb {
-				if ($0 ~ /^[[:space:]]*$/) { inb = 0; next }
-				match($0, /^[[:space:]]*/); if (RLENGTH <= key) { inb = 0; next }
-				line = $0; sub(/#.*/, "", line); gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
-				if (line ~ /=./) print wf ":" NR ":" line
-			}' "$wf"
-	done
-)
+# The `extra-siblings:` entries that name a revision were collected after the
+# `siblings:` scan in step 1 (extra_sibling_records).
 private_pin_records=("${sha_entries[@]}" "${branch_entries[@]}" "${extra_sibling_records[@]}")
 private_pin_checked=0
 for rec in "${private_pin_records[@]}"; do
@@ -2286,6 +2543,7 @@ for rec in "${private_pin_records[@]}"; do
 	entry="${entry#*:}"
 	name="${entry%%=*}"
 	[ -n "${UNLOCKED_SIBLINGS[$name]:-}" ] && [ -z "$(flake_rev "$name")" ] &&
+		[ -z "$(lock_rev "$TEST_LOCK" "$name")" ] &&
 		private_pin_checked=$((private_pin_checked + 1))
 done
 mapfile -t private_pin_mismatch_lines < <(private_sibling_pin_mismatches "$TOOLCHAIN_PIN" "${private_pin_records[@]}")
@@ -4054,7 +4312,10 @@ echo
 # 59 -> 60 (2026-12-05): clone-repo steps of a flake-pinned sibling are read too;
 # a commit ref joins the flake.lock check and branch refs stay under a ceiling
 # that only goes down (1d).
-readonly EXPECTED_ASSERTIONS=60
+# 60 -> 61 (2026-12-10): no clone-repo step of a repository either lock pins
+# names a branch beyond CLONE_REPO_BRANCH_OUTSTANDING (1g). `|| '<branch>'`
+# fallbacks and `extra-siblings:` entries count against the branch-tip ceiling.
+readonly EXPECTED_ASSERTIONS=61
 if [ "$assertions" -ne "$EXPECTED_ASSERTIONS" ]; then
 	printf 'FAIL: ran %d assertions, expected %d\n' "$assertions" "$EXPECTED_ASSERTIONS"
 	failures=$((failures + 1))

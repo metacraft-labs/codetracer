@@ -170,8 +170,9 @@
 
     codetracer-shell-recorders = {
       # `/agents`, the recorder's agent mainline, like the other
-      # codetracer-family inputs. cross-repo-tests.yml's shell-recorders job
-      # clones the same branch when no dispatch ref is given.
+      # codetracer-family inputs. cross-repo-tests.yml's recorder-tests job
+      # clones the commit flake.lock locks for it when no dispatch ref is
+      # given.
       url = "github:metacraft-labs/codetracer-shell-recorders/agents";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.codetracer-trace-format-nim.follows = "codetracer-trace-format-nim";
