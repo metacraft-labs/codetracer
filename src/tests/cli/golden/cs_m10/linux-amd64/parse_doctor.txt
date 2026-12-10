@@ -1,4 +1,4 @@
-# ct doctor: 15 argv cases through ct's loader (the parse probe)
+# ct doctor: 57 argv cases through ct's loader (the parse probe)
 
 ### 1: no arguments
 argv: ct "doctor"
@@ -18,6 +18,8 @@ PARSED
   newWindow = false
   cmd = doctor
   doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -40,6 +42,8 @@ PARSED
   newWindow = false
   cmd = doctor
   doctorLanguage = "lang1"
+  doctorLang = ""
+  doctorJson = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -64,7 +68,973 @@ Unrecognized option 'a'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 5: unknown long option
+### 5: --lang <v>
+argv: ct "doctor" "--lang" "python"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = "python"
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 6: --lang=<v>
+argv: ct "doctor" "--lang=python"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = "python"
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 7: --lang:<v>
+argv: ct "doctor" "--lang:python"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = "python"
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 8: --lang python
+argv: ct "doctor" "--lang" "python"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = "python"
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 9: --lang=python
+argv: ct "doctor" "--lang=python"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = "python"
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 10: --lang ruby
+argv: ct "doctor" "--lang" "ruby"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = "ruby"
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 11: --lang=ruby
+argv: ct "doctor" "--lang=ruby"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = "ruby"
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 12: --lang\x20
+argv: ct "doctor" "--lang" ""
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 13: --lang=
+argv: ct "doctor" "--lang="
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 14: --lang empty
+argv: ct "doctor" "--lang" ""
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 15: --lang= (empty)
+argv: ct "doctor" "--lang="
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 16: --lang= <v> (next word)
+argv: ct "doctor" "--lang=" "python"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = "python"
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 17: --lang -x (value starts with -)
+argv: ct "doctor" "--lang" "-x"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = "-x"
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 18: --lang --x (value starts with --)
+argv: ct "doctor" "--lang" "--x"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = "--x"
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 19: --lang --new-tab <v> (an option between it and its value)
+argv: ct "doctor" "--lang" "--new-tab" "python"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = "python"
+  doctorLang = "--new-tab"
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 20: --lang repeated, last wins
+argv: ct "doctor" "--lang" "python" "--lang" ""
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 21: --lang missing value (last)
+argv: ct "doctor" "--lang"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+The option '\e[34m--lang\e[0m' requires a value\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 22: --LANG <v> (style variant)
+argv: ct "doctor" "--LANG" "python"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = "python"
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 23: --l_ang <v> (style variant)
+argv: ct "doctor" "--l_ang" "python"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = "python"
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 24: --json
+argv: ct "doctor" "--json"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 25: --json=true
+argv: ct "doctor" "--json=true"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 26: --json=false
+argv: ct "doctor" "--json=false"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 27: --json=on
+argv: ct "doctor" "--json=on"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 28: --json=off
+argv: ct "doctor" "--json=off"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 29: --json=yes
+argv: ct "doctor" "--json=yes"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 30: --json=no
+argv: ct "doctor" "--json=no"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 31: --json=1
+argv: ct "doctor" "--json=1"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 32: --json=0
+argv: ct "doctor" "--json=0"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 33: --json=maybe
+argv: ct "doctor" "--json=maybe"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+Error while processing the \e[34mjson=maybe\e[0m parameter: 'maybe' is not a valid boolean value. Supported values are on/off, yes/no, true/false or 1/0\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 34: --json=
+argv: ct "doctor" "--json="
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 35: --json:false
+argv: ct "doctor" "--json:false"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 36: --json false (next word)
+argv: ct "doctor" "--json" "false"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = "false"
+  doctorLang = ""
+  doctorJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 37: --json twice
+argv: ct "doctor" "--json" "--json"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 38: --no-json
+argv: ct "doctor" "--no-json"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+Unrecognized option 'no-json'\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 39: --JSON (style variant)
+argv: ct "doctor" "--JSON"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 40: --j_son (style variant)
+argv: ct "doctor" "--j_son"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 41: --lang with the positional
+argv: ct "doctor" "--lang" "ruby" "lang1"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = "lang1"
+  doctorLang = "ruby"
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 42: --json with the positional
+argv: ct "doctor" "--json" "lang1"
+env: (none)
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = "lang1"
+  doctorLang = ""
+  doctorJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 43: env <APP>_LANG=ruby
+argv: ct "doctor"
+env: <APP>_LANG="ruby"
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = "ruby"
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 44: env <APP>_JSON=on
+argv: ct "doctor"
+env: <APP>_JSON="on"
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = true
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 45: env CODETRACER_LANG (read later, not by the loader)
+argv: ct "doctor"
+env: CODETRACER_LANG="ruby"
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 46: env CODETRACER_JSON (read later, not by the loader)
+argv: ct "doctor"
+env: CODETRACER_JSON="on"
+exit: 0
+--- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = doctor
+  doctorLanguage = ""
+  doctorLang = ""
+  doctorJson = false
+VALIDATED replayInteractive = false
+--- stderr
+--- end
+
+### 47: unknown long option
 argv: ct "doctor" "--bogus" "lang1"
 env: (none)
 exit: 1
@@ -74,7 +1044,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 6: unknown long option with value
+### 48: unknown long option with value
 argv: ct "doctor" "--bogus=1" "lang1"
 env: (none)
 exit: 1
@@ -84,7 +1054,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 7: unknown short option
+### 49: unknown short option
 argv: ct "doctor" "-Z" "lang1"
 env: (none)
 exit: 1
@@ -94,7 +1064,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 8: lone -
+### 50: lone -
 argv: ct "doctor" "-" "lang1"
 env: (none)
 exit: 1
@@ -104,7 +1074,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 9: lone -- then a word
+### 51: lone -- then a word
 argv: ct "doctor" "--" "w" "lang1"
 env: (none)
 exit: 1
@@ -114,7 +1084,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 10: --=v
+### 52: --=v
 argv: ct "doctor" "--=v" "lang1"
 env: (none)
 exit: 1
@@ -124,7 +1094,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 11: extra positional
+### 53: extra positional
 argv: ct "doctor" "lang1" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 1
@@ -134,7 +1104,7 @@ The subcommand 'doctor' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 12: global --cwd after the command
+### 54: global --cwd after the command
 argv: ct "doctor" "--cwd" "/w" "lang1"
 env: (none)
 exit: 0
@@ -152,11 +1122,13 @@ PARSED
   newWindow = false
   cmd = doctor
   doctorLanguage = "lang1"
+  doctorLang = ""
+  doctorJson = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 13: global --new-tab after the command
+### 55: global --new-tab after the command
 argv: ct "doctor" "--new-tab" "lang1"
 env: (none)
 exit: 0
@@ -174,11 +1146,13 @@ PARSED
   newWindow = false
   cmd = doctor
   doctorLanguage = "lang1"
+  doctorLang = ""
+  doctorJson = false
 VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 14: --version after the command
+### 56: --version after the command
 argv: ct "doctor" "--version" "lang1"
 env: (none)
 exit: 0
@@ -189,7 +1163,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 15: -h after the command
+### 57: -h after the command
 argv: ct "doctor" "-h" "lang1"
 env: (none)
 exit: 0

@@ -37,7 +37,11 @@ const
   PortableEnvVar* = "CODETRACER_PORTABLE"
   McrPortableEnvVar* = "CT_PORTABLE"
 
-proc parseOnOff(v: string): tuple[ok: bool, on: bool] =
+proc parseOnOff*(v: string): tuple[ok: bool, on: bool] =
+  ## An on/off environment value: `on`/`off` canonical, `1`/`0`,
+  ## `true`/`false` and `yes`/`no` accepted, case-insensitively.  `ok` is
+  ## false for anything else, which the caller refuses naming its variable.
+  ## Also `ct doctor`'s parser for `CODETRACER_JSON`.
   case v.strip().toLowerAscii()
   of "on", "1", "true", "yes": (true, true)
   of "off", "0", "false", "no": (true, false)

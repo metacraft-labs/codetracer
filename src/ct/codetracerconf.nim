@@ -139,7 +139,7 @@ type
     # only ever references the user-facing CLI. See P7.1 spec.
     trace,         ## ct trace <sub> — graphics extraction / portable export
     `gfx-replay`,  ## ct gfx-replay — forwards to ``ct_gfx_player``
-    doctor,        ## ct doctor [<lang>] — recorder readiness probe
+    doctor,        ## ct doctor [<lang>] [--lang <lang>] [--json] — recorder readiness probe
     plugins,       ## ct plugins [status] — installed plugins and their faults
 
     # M7 (CodeTracer Launcher campaign): help delegate subcommands.
@@ -637,11 +637,15 @@ type
       gfxReplayBackend*: string
 
     # P7.1 ``ct doctor`` probes recorder readiness. When a
-    # language argument is supplied (``ct doctor python``) the
-    # probe is targeted; without an argument, every known
-    # recorder is probed.
+    # language is named (``ct doctor python``, ``--lang python`` or
+    # ``CODETRACER_LANG``) the probe is targeted; without one, every
+    # language ``ct record`` can record is probed.  ``--json`` (or
+    # ``CODETRACER_JSON``) prints the report as one JSON object.  The
+    # twins are read by ``doctor.parseDoctorOptions``, not here.
     of StartUpCommand.doctor:
       doctorLanguage*: string
+      doctorLang*: string
+      doctorJson*: bool
 
     # Extensibility-Model.md §11.6.5: `ct plugins status` prints what the
     # Plugins pane shows, from what is on disk.
@@ -968,6 +972,8 @@ proc toCodetracerConf*(c: CtCli): CodetracerConf =
   of CtCliCommand.`doctor`:
     result = CodetracerConf(cmd: StartUpCommand.`doctor`)
     result.doctorLanguage = c.`doctor`.doctorLanguage
+    result.doctorLang = c.`doctor`.doctorLang
+    result.doctorJson = c.`doctor`.doctorJson
   of CtCliCommand.`plugins`:
     result = CodetracerConf(cmd: StartUpCommand.`plugins`)
     result.pluginsAction = c.`plugins`.pluginsAction

@@ -53,7 +53,7 @@ ct <command> [options] [<program>] [<args>]
 | `ct help`             | Display help information                                                          |
 | `ct list`             | List every artifact CodeTracer holds: recordings and review datasets alike       |
 | `ct console`          | Open the interactive console                                                      |
-| `ct doctor <lang>`    | Probe recorder-readiness for a language (currently `python`; more languages soon) |
+| `ct doctor [<lang>]`  | Check that `ct record` can record each language here (`--json` for CI)            |
 
 #### Online Sharing
 
@@ -240,19 +240,38 @@ ct gfx-replay --gfx-stream <dir> [--http --port <N>] [--backend <BACKEND>]
 
 ### ct doctor
 
-Probes recorder-readiness for a language: reports the interpreter or runtime that would be used and whether the matching recorder package is installed and importable.
+Checks that `ct record` can record each language on this machine. For each language it looks for the recorder, and for the language runtime the recorder runs under, where `ct record` would look; runs the recorder's version mode, which has 10 seconds to answer; and says what is missing and how to fix it. Native languages (C, C++, Rust, Go, ...) report `ct-native-replay` and the backend it records them with.
 
 ```
-ct doctor <language>
+ct doctor [<language>] [--lang <language>] [--json]
 ```
 
 **Arguments:**
 
-| Argument     | Description                                                                                  |
-| ------------ | -------------------------------------------------------------------------------------------- |
-| `<language>` | Recorder to probe. Currently `python` is wired; more recorders will land in future releases. |
+| Argument     | Description                                                                                                              |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `<language>` | Probe only this language, as `--lang` does. `ct doctor terminal` prints the terminal's capability report instead.        |
 
-Run this when `ct record` fails with a recorder import error to confirm which interpreter `ct` is targeting and whether the recorder package is present.
+**Options:**
+
+| Option              | Environment          | Description                                                                                                         |
+| ------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `--lang <language>` | `CODETRACER_LANG`    | Probe only this language. Every `ct record --lang` spelling works (`python`, `py`, `ruby`, `js`, `rust`, `wasm`). |
+| `--json`            | `CODETRACER_JSON=on` | Print the report as one JSON object on stdout, and nothing else.                                                  |
+
+Without a language every language `ct record` can record is probed. The exit code is 0 when every probed language is ready, 1 when at least one is not, and 2 for an argument error such as an unknown language.
+
+The JSON report has a `schema` (1), a `ready` flag and one entry per language:
+
+```json
+{"schema":1,"ready":true,"languages":[{"language":"bash","ready":true,"checks":[
+  {"category":"recorder-presence","status":"pass","detail":"/usr/bin/codetracer-bash-recorder"},
+  {"category":"recorder-version","status":"pass","detail":"codetracer-bash-recorder 0.1.0"}]}]}
+```
+
+A check's `category` is `recorder-presence`, `recorder-version`, `language-runtime` or `backend-reachability`; its `status` is `pass`, `fail` or `skip` (with the reason in `detail`). A failed check also has a `reason` (`not-found`, `timeout`, `bad-version-output` or `unreachable`) and a `remedy`. A language is ready when none of its checks failed.
+
+Run this when `ct record` cannot find a recorder, or in CI before recording, to see which interpreter and recorders `ct` will use.
 
 ### ct trace exec
 

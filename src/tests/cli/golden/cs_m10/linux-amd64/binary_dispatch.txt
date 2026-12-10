@@ -1,4 +1,4 @@
-# the dispatch before the loader, and every parse case that did not reach runInitial, through ct: 1001 cases
+# the dispatch before the loader, and every parse case that did not reach runInitial, through ct: 1004 cases
 
 ### 1: --deepreview x (retired)
 argv: ct "--deepreview" "x"
@@ -9739,7 +9739,37 @@ Unrecognized option 'a'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 963: doctor 5: unknown long option
+### 963: doctor 21: --lang missing value (last)
+argv: ct "doctor" "--lang"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+The option '\e[34m--lang\e[0m' requires a value\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 964: doctor 33: --json=maybe
+argv: ct "doctor" "--json=maybe"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+Error while processing the \e[34mjson=maybe\e[0m parameter: 'maybe' is not a valid boolean value. Supported values are on/off, yes/no, true/false or 1/0\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 965: doctor 38: --no-json
+argv: ct "doctor" "--no-json"
+env: (none)
+exit: 1
+--- stdout
+--- stderr
+Unrecognized option 'no-json'\e[0m
+Try \e[36mct --help\e[0m for more information.
+--- end
+
+### 966: doctor 47: unknown long option
 argv: ct "doctor" "--bogus" "lang1"
 env: (none)
 exit: 1
@@ -9749,7 +9779,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 964: doctor 6: unknown long option with value
+### 967: doctor 48: unknown long option with value
 argv: ct "doctor" "--bogus=1" "lang1"
 env: (none)
 exit: 1
@@ -9759,7 +9789,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 965: doctor 7: unknown short option
+### 968: doctor 49: unknown short option
 argv: ct "doctor" "-Z" "lang1"
 env: (none)
 exit: 1
@@ -9769,7 +9799,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 966: doctor 8: lone -
+### 969: doctor 50: lone -
 argv: ct "doctor" "-" "lang1"
 env: (none)
 exit: 1
@@ -9779,7 +9809,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 967: doctor 10: --=v
+### 970: doctor 52: --=v
 argv: ct "doctor" "--=v" "lang1"
 env: (none)
 exit: 1
@@ -9789,7 +9819,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 968: doctor 11: extra positional
+### 971: doctor 53: extra positional
 argv: ct "doctor" "lang1" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 1
@@ -9799,7 +9829,7 @@ The subcommand 'doctor' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 969: doctor 14: --version after the command
+### 972: doctor 56: --version after the command
 argv: ct "doctor" "--version" "lang1"
 env: (none)
 exit: 0
@@ -9810,7 +9840,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 970: doctor 15: -h after the command
+### 973: doctor 57: -h after the command
 argv: ct "doctor" "-h" "lang1"
 env: (none)
 exit: 0
@@ -9819,7 +9849,7 @@ exit: 0
 --- stderr
 --- end
 
-### 971: help-delegate 2: ct-describe-commands a word
+### 974: help-delegate 2: ct-describe-commands a word
 argv: ct "ct-describe-commands" "w"
 env: (none)
 exit: 1
@@ -9829,7 +9859,7 @@ The subcommand 'ct-describe-commands' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 972: help-delegate 3: ct-describe-commands two words
+### 975: help-delegate 3: ct-describe-commands two words
 argv: ct "ct-describe-commands" "w" "v"
 env: (none)
 exit: 1
@@ -9839,7 +9869,7 @@ The subcommand 'ct-describe-commands' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 973: help-delegate 4: ct-describe-commands an option
+### 976: help-delegate 4: ct-describe-commands an option
 argv: ct "ct-describe-commands" "--x"
 env: (none)
 exit: 1
@@ -9849,7 +9879,7 @@ Unrecognized option 'x'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 974: help-delegate 6: ct-help a word
+### 977: help-delegate 6: ct-help a word
 argv: ct "ct-help" "w"
 env: (none)
 exit: 1
@@ -9859,7 +9889,7 @@ The subcommand 'ct-help' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 975: help-delegate 7: ct-help two words
+### 978: help-delegate 7: ct-help two words
 argv: ct "ct-help" "w" "v"
 env: (none)
 exit: 1
@@ -9869,7 +9899,7 @@ The subcommand 'ct-help' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 976: help-delegate 8: ct-help an option
+### 979: help-delegate 8: ct-help an option
 argv: ct "ct-help" "--x"
 env: (none)
 exit: 1
@@ -9879,7 +9909,7 @@ Unrecognized option 'x'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 977: help-delegate 9: ct-complete (retired)
+### 980: help-delegate 9: ct-complete (retired)
 argv: ct "ct-complete" "record" ""
 env: (none)
 exit: 1
@@ -9889,7 +9919,7 @@ ct has no such subcommand\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 978: help-delegate 10: ct-completions (retired)
+### 981: help-delegate 10: ct-completions (retired)
 argv: ct "ct-completions" "bash"
 env: (none)
 exit: 1
@@ -9899,7 +9929,7 @@ ct has no such subcommand\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 979: help-delegate 11: help bare
+### 982: help-delegate 11: help bare
 argv: ct "help"
 env: (none)
 exit: 0
@@ -9908,7 +9938,7 @@ exit: 0
 --- stderr
 --- end
 
-### 980: help-delegate 12: help record
+### 983: help-delegate 12: help record
 argv: ct "help" "record"
 env: (none)
 exit: 0
@@ -9917,7 +9947,7 @@ exit: 0
 --- stderr
 --- end
 
-### 981: help-delegate 13: HELP
+### 984: help-delegate 13: HELP
 argv: ct "HELP"
 env: (none)
 exit: 0
@@ -9926,7 +9956,7 @@ exit: 0
 --- stderr
 --- end
 
-### 982: help-delegate 14: he_lp
+### 985: help-delegate 14: he_lp
 argv: ct "he_lp"
 env: (none)
 exit: 0
@@ -9935,7 +9965,7 @@ exit: 0
 --- stderr
 --- end
 
-### 983: first-refusal 1: value, then an unknown long option
+### 986: first-refusal 1: value, then an unknown long option
 argv: ct "print" "--limit" "abc" "--bogus" "t.jsonl"
 env: (none)
 exit: 1
@@ -9945,7 +9975,7 @@ Error while processing the \e[34mlimit=abc\e[0m parameter: invalid integer: abc\
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 984: first-refusal 2: value, then an unknown short option
+### 987: first-refusal 2: value, then an unknown short option
 argv: ct "print" "t.jsonl" "--limit" "abc" "-Z"
 env: (none)
 exit: 1
@@ -9955,7 +9985,7 @@ Error while processing the \e[34mlimit=abc\e[0m parameter: invalid integer: abc\
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 985: first-refusal 3: unknown option, then a value
+### 988: first-refusal 3: unknown option, then a value
 argv: ct "print" "--bogus" "--limit" "abc" "t.jsonl"
 env: (none)
 exit: 1
@@ -9965,7 +9995,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 986: first-refusal 4: value, then a missing value
+### 989: first-refusal 4: value, then a missing value
 argv: ct "print" "--limit" "abc" "t.jsonl" "--filter"
 env: (none)
 exit: 1
@@ -9975,7 +10005,7 @@ Error while processing the \e[34mlimit=abc\e[0m parameter: invalid integer: abc\
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 987: first-refusal 5: value, then a stray word
+### 990: first-refusal 5: value, then a stray word
 argv: ct "print" "--limit" "abc" "a" "b"
 env: (none)
 exit: 1
@@ -9985,7 +10015,7 @@ Error while processing the \e[34mlimit=abc\e[0m parameter: invalid integer: abc\
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 988: first-refusal 6: switch value, then an integer value
+### 991: first-refusal 6: switch value, then an integer value
 argv: ct "print" "--verify=maybe" "-n" "abc" "t.jsonl"
 env: (none)
 exit: 1
@@ -9995,7 +10025,7 @@ Error while processing the \e[34mverify=maybe\e[0m parameter: 'maybe' is not a v
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 989: first-refusal 7: integer value, then a switch value
+### 992: first-refusal 7: integer value, then a switch value
 argv: ct "print" "-n" "abc" "--verify=maybe" "t.jsonl"
 env: (none)
 exit: 1
@@ -10005,7 +10035,7 @@ Error while processing the \e[34mlimit=abc\e[0m parameter: invalid integer: abc\
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 990: first-refusal 8: two switch values
+### 993: first-refusal 8: two switch values
 argv: ct "install" "--json=maybe" "--bpf=nah"
 env: (none)
 exit: 1
@@ -10015,7 +10045,7 @@ Error while processing the \e[34mjson=maybe\e[0m parameter: 'maybe' is not a val
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 991: first-refusal 9: global switch value, then an unknown option after the command
+### 994: first-refusal 9: global switch value, then an unknown option after the command
 argv: ct "--new-tab=maybe" "list" "--bogus"
 env: (none)
 exit: 1
@@ -10025,7 +10055,7 @@ Error while processing the \e[34mnew-tab=maybe\e[0m parameter: 'maybe' is not a 
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 992: first-refusal 10: global switch value, then an unknown option before the command
+### 995: first-refusal 10: global switch value, then an unknown option before the command
 argv: ct "--new-tab=maybe" "--bogus" "list"
 env: (none)
 exit: 1
@@ -10035,7 +10065,7 @@ Error while processing the \e[34mnew-tab=maybe\e[0m parameter: 'maybe' is not a 
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 993: first-refusal 11: global switch value, then an unknown command
+### 996: first-refusal 11: global switch value, then an unknown command
 argv: ct "--new-tab=maybe" "frob"
 env: (none)
 exit: 1
@@ -10045,7 +10075,7 @@ Error while processing the \e[34mnew-tab=maybe\e[0m parameter: 'maybe' is not a 
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 994: first-refusal 12: integer value, then an unknown option
+### 997: first-refusal 12: integer value, then an unknown option
 argv: ct "host" "--port" "x" "--bogus"
 env: (none)
 exit: 1
@@ -10055,7 +10085,7 @@ Error while processing the \e[34mport=x\e[0m parameter: invalid integer: x\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 995: first-refusal 13: two integer values
+### 998: first-refusal 13: two integer values
 argv: ct "trace-metadata" "--limit" "x" "--record-pid" "y"
 env: (none)
 exit: 1
@@ -10065,7 +10095,7 @@ Error while processing the \e[34mlimit=x\e[0m parameter: invalid integer: x\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 996: first-refusal 14: enum value, then a missing value
+### 999: first-refusal 14: enum value, then a missing value
 argv: ct "upload" "--omniscient-db=bad" "--id"
 env: (none)
 exit: 1
@@ -10075,7 +10105,7 @@ Error while processing the \e[34momniscient-db=bad\e[0m parameter: Invalid enum 
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 997: first-refusal 15: enum value in another style, then an unknown option
+### 1000: first-refusal 15: enum value in another style, then an unknown option
 argv: ct "upload" "--omniscient-db=PRE_prepared" "--bogus"
 env: (none)
 exit: 1
@@ -10085,7 +10115,7 @@ Error while processing the \e[34momniscient-db=PRE_prepared\e[0m parameter: Inva
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 998: first-refusal 16: record: integer value, then an unknown option
+### 1001: first-refusal 16: record: integer value, then an unknown option
 argv: ct "record" "--store-trace-folder-for-pid" "x" "--bogus" "prog"
 env: (none)
 exit: 1
@@ -10095,7 +10125,7 @@ Error while processing the \e[34mstore-trace-folder-for-pid=x\e[0m parameter: in
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 999: first-refusal 17: ci exec: two switch values
+### 1002: first-refusal 17: ci exec: two switch values
 argv: ct "ci" "exec" "--record=nope" "--monitor-processes=x" "cmd"
 env: (none)
 exit: 1
@@ -10105,7 +10135,7 @@ Error while processing the \e[34mrecord=nope\e[0m parameter: 'nope' is not a val
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 1000: first-refusal 18: value on the command line, value in the environment
+### 1003: first-refusal 18: value on the command line, value in the environment
 argv: ct "print" "--limit" "abc" "t.jsonl"
 env: <APP>_VERIFY="maybe"
 exit: 1
@@ -10115,7 +10145,7 @@ Error while processing the \e[34mlimit=abc\e[0m parameter: invalid integer: abc\
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 1001: first-refusal 19: unknown option on the command line, value in the environment
+### 1004: first-refusal 19: unknown option on the command line, value in the environment
 argv: ct "print" "--bogus" "t.jsonl"
 env: <APP>_LIMIT="ten"
 exit: 1

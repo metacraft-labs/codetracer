@@ -546,6 +546,19 @@ proc positionalCases(cmd: string; names: seq[string]; extraOpts: proc (c: var se
   c.commonTail(pre, vals)
   c
 
+proc doctorOptions(c: var seq[Case]; pre, post: seq[string]) =
+  ## `ct doctor`'s two options.  Their `CODETRACER_*` twins are read by
+  ## `doctor.parseDoctorOptions` after the loader, so the loader's parse is
+  ## pinned as NOT reading them.
+  c.valueOption(["--lang"], ["python", "ruby", ""], [], pre, @[])
+  c.switchOption(["--json"], pre, @[])
+  c.add "--lang with the positional", pre & @["--lang", "ruby"] & post
+  c.add "--json with the positional", pre & @["--json"] & post
+  c.add "env <APP>_LANG=ruby", pre, @[("<APP>_LANG", "ruby")]
+  c.add "env <APP>_JSON=on", pre, @[("<APP>_JSON", "on")]
+  c.add "env CODETRACER_LANG (read later, not by the loader)", pre, @[("CODETRACER_LANG", "ruby")]
+  c.add "env CODETRACER_JSON (read later, not by the loader)", pre, @[("CODETRACER_JSON", "on")]
+
 proc recordCases(): seq[Case] =
   var c: seq[Case]
   let pre = @["record"]
@@ -891,7 +904,7 @@ proc groups(): seq[Group] =
   result.add Group(name: "start_backend", title: "ct start_backend", cases: startBackendCases())
   result.add Group(name: "trace", title: "ct trace", cases: traceCases())
   result.add Group(name: "gfx-replay", title: "ct gfx-replay", cases: gfxReplayCases())
-  result.add Group(name: "doctor", title: "ct doctor", cases: positionalCases("doctor", @["lang"]))
+  result.add Group(name: "doctor", title: "ct doctor", cases: positionalCases("doctor", @["lang"], doctorOptions))
   result.add Group(name: "help-delegate", title: "ct help and the help-delegate commands", cases: helpDelegateCases())
   result.add Group(name: "first-refusal", title: "two refusals in one line: the first in argv order is printed", cases: firstRefusalCases())
 

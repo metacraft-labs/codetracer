@@ -679,21 +679,29 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
         conf.gfxReplayPort,
         conf.gfxReplayBackend))
     of StartupCommand.doctor:
-      # P7.1: recorder readiness probe.  See ``doctor.nim``.
-      #
+      # P7.1: recorder readiness probe.  See ``doctor.nim``, which also
+      # resolves ``--lang`` / ``--json`` against their environment twins
+      # (``CODETRACER_LANG``, ``CODETRACER_JSON``).  An argument error
+      # exits 2 with nothing on stdout, so a ``--json`` caller never
+      # parses an error as a report.
+      let doctorOptions = doctorOptionsFromCli(
+        conf.doctorLanguage, conf.doctorLang, conf.doctorJson)
+      if doctorOptions.error.len > 0:
+        stderr.writeLine "ct doctor: " & doctorOptions.error
+        quit(ExitUsage)
       # ``ct doctor terminal`` (CodeTracer-TUI-Terminal-Adaptation.md §10.1):
       # the TERMINAL's report and glyph test card, which only the terminal
       # front-end can produce — it negotiates with the terminal it runs in.
       # ``terminal`` is reserved beside the language names, and the TUI
       # binary is EXEC'd (not spawned) because it needs this process's tty.
-      if conf.doctorLanguage.toLowerAscii == "terminal":
+      if doctorOptions.terminal:
         let tui = resolveTuiBinary("codetracer-tui")
         if tui.len == 0:
           echo "ct doctor terminal: codetracer-tui was not found; set " &
                "CODETRACER_TUI_BIN or build it with `just build-tui`"
           quit(1)
         execHandoff(tui, @["--capabilities", "--card"])
-      quit(doctorCommand(conf.doctorLanguage))
+      quit(doctorCommand(doctorOptions))
     of StartupCommand.plugins:
       # Extensibility-Model.md §11.6.5: the Plugins pane's report from disk.
       quit(pluginsCommand(conf.pluginsAction))

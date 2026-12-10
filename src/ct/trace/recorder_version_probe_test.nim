@@ -120,3 +120,67 @@ suite "recorder --version probe":
     check recorderVersionLine(path) == ""
     check recorderVersionLine(dir / "absent") == ""
     check recorderVersionLine("") == ""
+
+suite "runBounded: what a time-limited run did":
+  # `ct doctor` reports WHY a program did not answer, so the runner keeps
+  # "could not be run", "did not finish in time" and "exited with a status"
+  # apart.  `recorderVersionLine` above is built on it and folds them into "".
+
+  test "a program that runs reports its status and everything it printed":
+    let dir = scratchDir("bounded-status")
+    let exe = writeScript(dir, "tool",
+      "echo to-stdout\necho to-stderr >&2\nexit 3\n")
+    let run = runBounded([exe, "--version"], 5_000)
+    check run.started
+    check not run.timedOut
+    check run.exited
+    check run.exitCode == 3
+    check "to-stdout" in run.output
+    check "to-stderr" in run.output
+    check run.error == ""
+
+  test "a file that is missing or not executable is not started, and says which":
+    let dir = scratchDir("bounded-not-started")
+    let path = dir / "tool"
+    writeFile(path, "#!/bin/sh\necho should-not-run\n")
+    setFilePermissions(path, {fpUserRead, fpUserWrite})
+    let notExecutable = runBounded([path], 5_000)
+    check not notExecutable.started
+    check "not executable" in notExecutable.error
+    let absent = runBounded([dir / "absent"], 5_000)
+    check not absent.started
+    check "does not exist" in absent.error
+    let empty = runBounded(newSeq[string](), 5_000)
+    check not empty.started
+
+  test "a program exec refuses is not started (not an exit status 127 it chose)":
+    # The interpreter line names a file that does not exist, so `execve`
+    # fails in the child after the fork; the runner reports that as a
+    # program that could not be run.
+    let dir = scratchDir("bounded-exec-refused")
+    let exe = dir / "tool"
+    writeFile(exe, "#!" & (dir / "no-such-interpreter") & "\necho never\n")
+    setFilePermissions(exe, {fpUserRead, fpUserWrite, fpUserExec})
+    let run = runBounded([exe], 5_000)
+    check not run.started
+    check run.error.len > 0
+    # A program that RUNS and exits 127 is a status, not a refusal.
+    let chooses127 = writeScript(dir, "exits-127", "exit 127\n")
+    let ran = runBounded([chooses127], 5_000)
+    check ran.started
+    check ran.exited
+    check ran.exitCode == 127
+
+  test "a program that outlives the limit is stopped and reported as timed out":
+    let sleepExe = findExe("sleep", followSymlinks = false)
+    require sleepExe.len > 0
+    let dir = scratchDir("bounded-timeout")
+    let exe = writeScript(dir, "tool", "exec " & quoteShell(sleepExe) & " 30\n")
+    let started = epochTime()
+    let run = runBounded([exe], 500)
+    let elapsed = epochTime() - started
+    checkpoint("returned after " & formatFloat(elapsed, ffDecimal, 2) & " s")
+    check run.started
+    check run.timedOut
+    check not run.exited
+    check elapsed < 0.5 + 4.0

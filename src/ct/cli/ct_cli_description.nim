@@ -263,6 +263,8 @@ cliConfiguration(CtCli, "ct", exported = true):
     flag gfxReplayPort is Option[int], perSource = [cli = "port"], help = "Port for the HTTP player " & "(only meaningful with --http).", env = ["PORT"]
     flag gfxReplayBackend is string, perSource = [cli = "backend"], help = "Rendering backend selector " & "(e.g. 'software' or 'hardware').", env = ["BACKEND"]
   subcmd "doctor":
+    flag doctorLang is string, perSource = [cli = "lang"], help = "Probe only this language " & "(any `ct record --lang` spelling: " & "python, ruby, js, rust, wasm, ...). " & "Also CODETRACER_LANG.", env = ["LANG"]
+    boolFlag doctorJson is bool, perSource = [cli = "json"], default = false, help = "Print the report as one JSON " & "object on stdout. Also " & "CODETRACER_JSON=on.", env = ["JSON"]
     pos doctorLanguage is string, required = false, help = "Recorder to probe " & "(python, ruby, javascript, ...), or `terminal` for this " & "terminal's capability report and glyph test card. " & "Omit to probe every known recorder.", env = ["DOCTORLANGUAGE"]
   subcmd "plugins":
     pos pluginsAction is string, required = false, help = "status (the default): every installed plugin, whether it is enabled, its grants, why a package did not load, and the last session's plugin faults.", env = ["PLUGINSACTION"]
