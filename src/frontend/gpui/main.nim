@@ -7644,6 +7644,12 @@ proc closeWelcomeTabAt(r: GpuiRenderer; index: int) =
     # session list and keeps running (nothing is stopped).
     discard gAgentHarbor.closeSessionTab(gWelcomeTabs, index)
   else:
+    let closing = gWelcomeTabs.tabs[index]
+    if closing.kind == wtkFolder:
+      # Its files are closed with it: the core lets their documents go.
+      let arm = gFolderArms.getOrDefault(closing.serial)
+      releaseFolder(gFolderArms, gEditArms, closing.serial,
+                    if arm.isNil: closing.folder else: arm.root)
     gWelcomeTabs.closeWelcomeTab(index)
   if index < gWelcomes.len:
     gWelcomes.delete(index)

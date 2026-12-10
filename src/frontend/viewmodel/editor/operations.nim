@@ -872,6 +872,36 @@ proc prepareDerivedStep*(text: SharedText; settings: WrapSettings;
   memoFront(derivationOver(text, settings, cache))
   true
 
+proc memoHolds*(text: SharedText): bool =
+  ## Whether the core still keeps anything derived from `text`'s document:
+  ## any version of it (`sameDocument`), since the memo is keyed by the
+  ## handle an operation last read, which an edit has since replaced.
+  for e in derivedMemo:
+    if sameDocument(e.text, text): return true
+  (not lastDerived.isNil and sameDocument(lastDerived.text, text)) or
+    (not lastCommit.isNil and (sameDocument(lastCommit.before, text) or
+                               sameDocument(lastCommit.after, text))) or
+    sameDocument(preparing.text, text)
+
+proc forgetDerivations*(text: SharedText) =
+  ## Drop what the core keeps of the document `text`: its derivations in the
+  ## memo, the last commit's hint when it names it, and a sliced prepare of
+  ## it. The memo keeps the last few documents' derivations so switching
+  ## back to a file is cheap, which also keeps a CLOSED document's whole
+  ## derivation alive until other documents push it out (about 80 MB at
+  ## 100,000 lines on JavaScript). A host closing a document calls this.
+  var kept: seq[ref DerivedDocument] = @[]
+  for e in derivedMemo:
+    if not sameDocument(e.text, text): kept.add e
+  derivedMemo = kept
+  if not lastDerived.isNil and sameDocument(lastDerived.text, text):
+    lastDerived = if kept.len > 0: kept[0] else: nil
+  if not lastCommit.isNil and (sameDocument(lastCommit.before, text) or
+                               sameDocument(lastCommit.after, text)):
+    lastCommit = nil
+  if sameDocument(preparing.text, text):
+    preparing = (nil, preparing.settings, nil)
+
 proc memoEntryOf(text: SharedText): ref DerivedDocument =
   ## The memo's derivation of `text`, or nil. Right after an edit the memo
   ## holds the previous handle and the commit hint names this one: that
@@ -1403,12 +1433,14 @@ when true:
     for ch in cs.changedRanges(individual = true):
       rope.replaceBytes(r, ch.fromA + shift, ch.toA + shift, ch.inserted)
       shift += ch.inserted.len - (ch.toA - ch.fromA)
-    if base.hasFlatText:
-      let b = base
-      let edit = cs
-      sharedRope(r, proc (): string = edit.apply(b.text))
-    else:
-      sharedRope(r)
+    result =
+      if base.hasFlatText:
+        let b = base
+        let edit = cs
+        sharedRope(r, proc (): string = edit.apply(b.text))
+      else:
+        sharedRope(r)
+    continueLineage(result, base)
 
 proc commitChange*(st: EditorState; cs: ChangeSet;
                    newSelection = none(EditorSelection);
@@ -1520,6 +1552,7 @@ proc commitChange*(st: EditorState; cs: ChangeSet;
       st.doc, selBefore)
     result.mapPositionTables(st, cs)
     result.doc = newDoc
+    continueLineage(result.docText, st.docText)
     lastCommit = CommitHint(before: st.docText, after: result.docText, cs: cs)
   if newSelection.isSome:
     result.selection = newSelection.get
@@ -2199,6 +2232,7 @@ proc applyHistoryStep(st: EditorState; step: HistoryStep): EditorState =
   if not onRope:
     let before = st.doc
     result.doc = step.tr.changes.apply(before)
+    continueLineage(result.docText, st.docText)
     result.history = recordStep(step, before)
   result.selection =
     if step.tr.selection.isSome: step.tr.selection.get
