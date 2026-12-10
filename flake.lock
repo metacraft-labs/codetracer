@@ -5931,11 +5931,11 @@
     "io-mon": {
       "flake": false,
       "locked": {
-        "lastModified": 1796657790,
-        "narHash": "sha256-26ENiYr2pAB6AYaKX3sh0z+EM6nGSGiOjkQL6kdSP4Y=",
+        "lastModified": 1796847816,
+        "narHash": "sha256-gXSjMmORdrPAZ1wxsF6x7zxud+gkecpxECpfZQAFoW4=",
         "owner": "metacraft-labs",
         "repo": "io-mon",
-        "rev": "5693a90f732af6b9fb7b42802f57747efebfa2df",
+        "rev": "b6b4b79f9ea52f6c798cc8bab9e02caa471e986a",
         "type": "github"
       },
       "original": {
