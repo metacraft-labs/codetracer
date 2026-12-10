@@ -21,10 +21,13 @@
 ##      `readPanelReload`'s `done` has not run when the call returns, a
 ##      `setImmediate` scheduled right after it runs first, and with a git
 ##      that takes 0.2 s per call an interval timer keeps ticking until it
-##      answers — for about one git call per ROUND (the reads of a round run
-##      side by side), not one per read. The Electron process facade's
-##      `runLater` and `git_cli.gitReadLater` are held to the same, and to
-##      reporting what the child did.
+##      answers. The reads of a round run side by side: every git process of
+##      a round starts before any of them closes, and the second round starts
+##      once the first has closed, as node's own `spawn` and `close` events
+##      show (`lib/child_process_order`). Not the number of ticks: that grows
+##      with how long the host takes to run git, side by side or not. The
+##      Electron process facade's `runLater` and `git_cli.gitReadLater` are
+##      held to answering later too, and to reporting what the child did.
 ##   2. **The gathered state is the synchronous load's.** For a clean,
 ##      modified, staged, untracked, conflicted and detached repository, one
 ##      with several branches and commits, one with an expanded commit, one
@@ -75,6 +78,13 @@
 ## line per invocation to a log before `exec`ing it, so "no git ran" is
 ## counted rather than inferred. Neither changes what git answers.
 ##
+## While the slow reloads are read, claim 1 also records the child processes
+## they start: node's `child_process.spawn` is replaced by one that calls the
+## real `spawn` and returns its child, after listening to the child's `spawn`
+## and `close` events (`lib/child_process_order`). The reader gets the child
+## it would have got. A control runs both orders with short `node` children,
+## so the suite shows that the recording tells them apart.
+##
 ## Claim 3's and 4's target and folderless procs are the suite's own
 ## closures over variables: they are the inputs `requestPanelReload` reads,
 ## and the panel's (`VCSComponent.getWorkingDirectory`,
@@ -99,6 +109,7 @@ import ../lib/jslib
 import ../types
 import ../ui/git_cli
 import ../ui/vcs_reload
+import lib/child_process_order
 
 var checks = 0
 var failedChecks = 0
@@ -384,24 +395,38 @@ proc runCases() {.async.} =
     ck stdinKind == pkNotSupported, "process.runLater: stdin text is refused, not dropped"
 
   block:
+    let control = await childProcessOrderControl()
+    ck control.together == sideBySide(2) and control.inTurn == oneAfterAnother(2),
+       "control: the recording tells two children in turn (" &
+       control.inTurn.join(",") & ") from two side by side (" &
+       control.together.join(",") & ")"
     let slowBin = wrapperBin("slow-bin", "sleep 0.2\nexec '" & gitPath & "' \"$@\"\n")
     let savedPath = $getEnv(cstring"PATH")
     setEnv(cstring"PATH", cstring(slowBin & ":" & savedPath))
+    var children = recordChildProcesses()
     let slow = await gather(targetFor(repo))
+    let slowOrder = children.stopRecording()
+    children = recordChildProcesses()
     let slowExpanded = await gather(targetFor(repo, @[0]))
+    let expandedOrder = children.stopRecording()
     setEnv(cstring"PATH", cstring(savedPath))
     ck not slow.answeredInline and slow.ticks >= 10,
        "a slow git: the event loop ticked while the reload read (" & $slow.ticks & " ticks)"
-    # Six 0.2 s reads one after the other would leave ~240 ticks; side by
-    # side they leave ~40. 70 is the line, with slack for a busy host.
-    ck slow.ticks < 70,
+    # Side by side, all six git processes start before any of them closes;
+    # one after the other, each starts once the one before it has closed.
+    # The order of node's own events says which on any host. The ticks above
+    # cannot: they grow with how long the host takes to run git, and a busy
+    # host can give as many to six reads side by side as an idle one gives
+    # to two in turn.
+    ck slowOrder == sideBySide(6),
        "a slow git: the six reads of the first round ran side by side (" &
-       $slow.ticks & " ticks)"
-    # An expanded commit adds one round: ~80 ticks, where eight reads in
-    # turn would leave ~320.
-    ck slowExpanded.ticks >= 20 and slowExpanded.ticks < 140,
+       slowOrder.join(",") & ")"
+    # An expanded commit adds one round, its two reads side by side, started
+    # once the first round has closed: the commit an index names is known
+    # only from the first round's page.
+    ck slowExpanded.ticks >= 20 and expandedOrder == sideBySide(6) & sideBySide(2),
        "a slow git, one commit expanded: two rounds, not eight reads in turn (" &
-       $slowExpanded.ticks & " ticks)"
+       $slowExpanded.ticks & " ticks; " & expandedOrder.join(",") & ")"
     ck slow.reads == clean.reads, "a slow git: the same answers"
 
   # -- claim 2 ----------------------------------------------------------
@@ -739,7 +764,7 @@ proc runCases() {.async.} =
     ck start >= 0 and adopt >= 0 and firstWrite > adopt,
        "agentic_session_launcher.syncVcs releases the panel's load before writing it"
 
-const ExpectedChecks = 71
+const ExpectedChecks = 72
 
 proc main() {.async.} =
   try:

@@ -17,8 +17,10 @@
 ##      `readRefreshSnapshot`'s `done` has not run when the call returns, a
 ##      `setImmediate` scheduled right after it runs first, and with a git
 ##      that takes 0.2 s per call an interval timer keeps ticking until it
-##      answers — and ticks for about ONE git call, not two, because the two
-##      reads run side by side.
+##      answers. The two reads run side by side: both git processes start
+##      before either closes, as node's own `spawn` and `close` events show
+##      (`lib/child_process_order`). Not the number of ticks: that grows with
+##      how long the host takes to run git, side by side or not.
 ##   2. **The snapshot says whether anything changed.** Read twice over an
 ##      unchanged repository it is the same string; it differs after an edit,
 ##      after staging, after a commit and after a branch switch, and an
@@ -58,6 +60,13 @@
 ## "the loop ran while git did" is a certainty rather than a race, without
 ## changing what git answers.
 ##
+## While the slow snapshot is read, claim 1 also records the child processes
+## it starts: node's `child_process.spawn` is replaced by one that calls the
+## real `spawn` and returns its child, after listening to the child's `spawn`
+## and `close` events (`lib/child_process_order`). The reader gets the child
+## it would have got. A control runs both orders with short `node` children,
+## so the suite shows that the recording tells them apart.
+##
 ## Claim 4's working-directory and folderless procs are the suite's own
 ## closures over two variables: they are the inputs `requestRefreshCheck`
 ## reads, and the panel's (`VCSComponent.getWorkingDirectory`,
@@ -79,6 +88,7 @@ import ../viewmodel/host/electron_profile
 import ../viewmodel/host/desktop_electron
 import ../types
 import ../ui/git_cli
+import lib/child_process_order
 
 var checks = 0
 var failedChecks = 0
@@ -212,18 +222,28 @@ proc runCases() {.async.} =
     makeDir(slowBin)
     writeText(slowBin & "/git", "#!/bin/sh\nsleep 0.2\nexec '" & gitPath & "' \"$@\"\n")
     discard nodeFs.chmodSync(cstring(slowBin & "/git"), 0o755)
+    let control = await childProcessOrderControl()
+    ck control.together == sideBySide(2) and control.inTurn == oneAfterAnother(2),
+       "control: the recording tells two children in turn (" &
+       control.inTurn.join(",") & ") from two side by side (" &
+       control.together.join(",") & ")"
     let savedPath = $getEnv(cstring"PATH")
     setEnv(cstring"PATH", cstring(slowBin & ":" & savedPath))
+    let children = recordChildProcesses()
     let slow = await read(repo)
+    let order = children.stopRecording()
     setEnv(cstring"PATH", cstring(savedPath))
     ck not slow.answeredInline and slow.ticks >= 10,
        "a slow git: the event loop ticked while the snapshot was read (" &
        $slow.ticks & " ticks)"
-    # Two 0.2 s reads one after the other would leave ~80 ticks; side by
-    # side they leave ~40. 70 is the line between, with slack for a busy
-    # host on either side.
-    ck slow.ticks < 70,
-       "a slow git: the two reads ran side by side (" & $slow.ticks & " ticks)"
+    # Side by side, both git processes start before either closes; one
+    # after the other, the second starts once the first has closed. The
+    # order of node's own events says which on any host. The ticks above
+    # cannot: they grow with how long the host takes to run git, and a busy
+    # host can give as many to the two reads side by side as an idle one
+    # gives to the two in turn.
+    ck order == sideBySide(2),
+       "a slow git: the two reads ran side by side (" & order.join(",") & ")"
     ck slow.snapshot == clean.snapshot, "a slow git: the same snapshot"
 
   # -- claim 2 ----------------------------------------------------------
@@ -403,7 +423,7 @@ proc runCases() {.async.} =
        "folderless before the follow-up: only the first check's two reads ran git (" &
        $invoked() & " invocations)"
 
-const ExpectedChecks = 33
+const ExpectedChecks = 34
 
 proc main() {.async.} =
   try:
