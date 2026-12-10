@@ -121,10 +121,62 @@ proc deriveWorkdir(program: string): string =
 
   getCurrentDir()
 
+const
+  RrCaptureDirName* = "rr"
+    ## The directory rr's own trace occupies in a capture folder:
+    ## `ct-native-replay record` writes it beside a metadata-only `trace.ct`.
+  TtdCaptureManifestName* = "ttd-trace-manifest.json"
+    ## The manifest a TTD capture folder carries.
+
+proc nativeCaptureApproach*(folder: string): RecordingApproach =
+  ## The native replay recorder that made the capture in `folder`, from what
+  ## it left there: rr's trace directory (`rr/`) or a TTD manifest.
+  ## `raUnknown` when the folder holds neither -- an MCR or a materialized
+  ## recording, whose approach comes from elsewhere.
+  ##
+  ## This is the evidence the backend-manager routes a folder to the replay
+  ## worker on (`is_replay_worker_bundle` in
+  ## `src/backend-manager/src/dap_init.rs`), so the registered cell and the
+  ## replay route read the same fact.  Nothing else records the recorder: the
+  ## CTFS `meta.dat` of an rr capture names the program and its sources only,
+  ## and a capture's `trace.ct` makes `ct import` call any such folder
+  ## db-kind.
+  if dirExists(folder / RrCaptureDirName):
+    raRr
+  elif fileExists(folder / TtdCaptureManifestName):
+    raTtd
+  else:
+    raUnknown
+
+func withCaptureApproach*(axes: TargetAxes,
+                          capturedBy: RecordingApproach): TargetAxes =
+  ## `axes` as made by the recorder `capturedBy` names, when that is a native
+  ## replay recorder (`isNativeReplay`): the native ISA and that approach,
+  ## replacing whatever a per-language default or the db-kind wasm rule had
+  ## guessed.  Any other `capturedBy` (in particular `raUnknown`, "the folder
+  ## does not say") leaves `axes` unchanged.
+  ##
+  ## A capture whose language nothing recognised keeps its cell too: the
+  ## evidence says which recorder ran, not what was recorded, and the
+  ## all-sentinel `unknown` already replays natively.
+  result = axes
+  if isNativeReplay(capturedBy) and axes.language != slUnknown:
+    result.targetIsa = tiNative
+    result.approach = capturedBy
+
 proc detectTraceAxes*(program: string, paths: seq[string],
-                      traceKind: string): TargetAxes =
+                      traceKind: string,
+                      capturedBy: RecordingApproach = raUnknown): TargetAxes =
   ## Infer a recording's [Lang] from its recorded `program` identifier
   ## and captured source `paths`.
+  ##
+  ## `capturedBy` is the recorder the capture folder says made it
+  ## (`nativeCaptureApproach`).  When it is rr or TTD it decides the ISA and
+  ## the approach (`withCaptureApproach`), because it is a fact about this
+  ## recording where everything below is a default: an rr capture of a Nim
+  ## binary is `nim-native-unknown-rr`, where the language's default approach
+  ## made it `nim-native-unknown-mcr`, and an rr capture of a C binary is
+  ## `c-native-unknown-rr`, where the db-kind rule below made it wasm.
   ##
   ## The CTFS `meta.dat` stores both the recorded `program` argument (the
   ## path the user typed to ``ct record``, e.g. ``path/to/main.nim``) and
@@ -162,7 +214,9 @@ proc detectTraceAxes*(program: string, paths: seq[string],
   ##   no longer rounded to its neighbour.
   ## * an rr/MCR container is untouched: `traceKind != "db"` leaves the
   ##   per-language fallback ISA and `raMcr`, which is what `LangRust` /
-  ##   `LangC` / `LangCpp` decomposed to before.
+  ##   `LangC` / `LangCpp` decomposed to before.  The trace kind alone does
+  ##   not say rr: `ct record` hands MCR recordings over as kind `rr` too.
+  ##   Only `capturedBy` does.
   var detectedLang = detectLangFromPath(program)
   if detectedLang == LangUnknown:
     # A recorded binary names no language, so the captured sources decide. A
@@ -201,7 +255,7 @@ proc detectTraceAxes*(program: string, paths: seq[string],
     # visible as the two axes it always was.
     axes.targetIsa = tiWasm
     axes.approach = raVmEmulation
-  axes
+  axes.withCaptureApproach(capturedBy)
 
 proc detectTraceLang*(program: string, paths: seq[string],
                       traceKind: string): Lang =
@@ -342,10 +396,10 @@ proc importTrace*(
       # (`dap_server.rs::resolve_replay_trace_path`); a copy without it
       # left only the container, which the worker read as an MCR recording
       # and refused ("ct-mcr binary not found"). Carry the rr trace across.
-      let rrSource = recordingSourceFolder / "rr"
+      let rrSource = recordingSourceFolder / RrCaptureDirName
       if dirExists(rrSource) and recordingSourceFolder != outputFolder and
-          not dirExists(outputFolder / "rr"):
-        copyDir(rrSource, outputFolder / "rr")
+          not dirExists(outputFolder / RrCaptureDirName):
+        copyDir(rrSource, outputFolder / RrCaptureDirName)
     else:
       # M41: the materialized shape has no single container, so carry
       # the event stream and its sidecars across instead.  The replay
@@ -356,10 +410,17 @@ proc importTrace*(
 
   let paths: seq[string] = meta.paths
 
+  # The recorder the capture folder says made it (rr's `rr/`, a TTD
+  # manifest), which outranks the language's default approach: an rr capture
+  # of a Nim binary must not be registered as the Nim MCR flow's recording,
+  # which opens as a materialized trace.  A caller's observed `axesArg` is a
+  # fact already and is kept as given.
+  let capturedBy = nativeCaptureApproach(recordingSourceFolder)
   let axes =
     if axesArg.isSome: axesArg.get
-    elif langArg != LangUnknown: storageAxesOfLang(langArg)
-    else: detectTraceAxes(program, paths, traceKind)
+    elif langArg != LangUnknown:
+      storageAxesOfLang(langArg).withCaptureApproach(capturedBy)
+    else: detectTraceAxes(program, paths, traceKind, capturedBy)
   # The summary is derived from the axes rather than kept beside them, so the
   # row's label and the row's cell can never disagree.
   let lang = if langArg != LangUnknown and axesArg.isNone:

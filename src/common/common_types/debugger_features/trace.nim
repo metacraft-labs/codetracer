@@ -160,7 +160,8 @@ func usesMaterializedTraces*(trace: Trace): bool =
   ## say "wasm".  It now reads `Trace.approach`, which the `recordings.lang`
   ## cell carries per recording since trace_index schema version 2, with the
   ## language axis supplying the two stated exceptions
-  ## (`MaterializedSummaryExceptions`: a Nim MCR container IS materialized, a
+  ## (`MaterializedSummaryExceptions`: a container from either Nim flow IS
+  ## materialized -- an rr or TTD recording of a Nim program is not -- and a
   ## Lua one cannot exist).
   ##
   ## A `nil` trace is `false`: no recording is open, so nothing is materialized.

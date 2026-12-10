@@ -327,11 +327,15 @@ func langForStorageAxes*(axes: TargetAxes): tuple[found: bool, lang: Lang] =
 
 const
   MaterializedSummaryExceptions* = [
-    (language: slNim, materialized: true),
-    (language: slLua, materialized: false),
+    (language: slNim, approaches: {raMcr, raInstrumentedRuntime},
+     materialized: true),
+    (language: slLua,
+     approaches: {low(RecordingApproach) .. high(RecordingApproach)},
+     materialized: false),
   ]
     ## The two SOURCE LANGUAGES whose replay-side "is this a materialized
-    ## trace?" answer is NOT `producesMaterializedTrace(approach)`.
+    ## trace?" answer is NOT `producesMaterializedTrace(approach)` -- each for
+    ## the recording `approaches` it names, and only for those.
     ##
     ## **Re-keyed from `Lang` onto the language axis by LRS-5's second deletion
     ## round.**  The predicate below is now asked of a decoded *cell* (a
@@ -343,16 +347,30 @@ const
     ##
     ## Each is a deliberate decision, not an average:
     ##
-    ## * **`LangNim` — `true`.**  The decomposition says `tiNative` / `raMcr`,
-    ##   and MCR is native replay for C, C++ and Rust.  For Nim it is not: BOTH
-    ##   Nim flows — `nim e --trace:` for `.nims` AND `nim c` + `ct-mcr` for
-    ##   `.nim` — hand their container to `importTrace(..., traceKind = "db")`
-    ##   (`src/ct/db_backend_record.nim`, `recordNim`), so every Nim recording
-    ##   in the index IS opened as a materialized trace.  The per-value
-    ##   decomposition cannot see the extension; the record-side dispatch uses
-    ##   the assessment instead (`record_assessment.nim`), which does.
-    ## * **`LangLua` — `false`.**  The decomposition says an interpreted
-    ##   language is recorded by instrumenting its runtime, which is how Lua
+    ## * **`LangNim` — `true`, for the approaches of the two Nim recorders.**
+    ##   The decomposition says `tiNative` / `raMcr`, and MCR is native replay
+    ##   for C, C++ and Rust.  For Nim it is not: BOTH Nim flows — `nim e
+    ##   --trace:` for `.nims` (`raInstrumentedRuntime`) AND `nim c` + `ct-mcr`
+    ##   for `.nim` (`raMcr`) — hand their container to `importTrace(...,
+    ##   traceKind = "db")` (`src/ct/db_backend_record.nim`, `recordNim`), so a
+    ##   Nim recording either flow made IS opened as a materialized trace.  The
+    ##   per-value decomposition cannot see the extension; the record-side
+    ##   dispatch uses the assessment instead (`record_assessment.nim`), which
+    ##   does.
+    ##
+    ##   The exception is limited to those two approaches because a Nim
+    ##   program has other recorders.  rr and TTD record a compiled Nim binary
+    ##   like any other native program (`ct record --backend rr main.nim`, or
+    ##   a capture `ct import` / `ct replay` registers): that recording has no
+    ##   materialized container and must open as a native replay one, so it
+    ##   answers as its approach does, `false`.  It used to be keyed on the
+    ##   language alone, and an rr recording of a Nim program opened with the
+    ##   materialized REPL and step-jump.  A recording whose approach is not
+    ##   known (`raUnknown`) is evidence of neither Nim flow and answers
+    ##   `false` too, as it does for every other language.
+    ## * **`LangLua` — `false`, whatever the approach.**  The decomposition
+    ##   says an interpreted language is recorded by instrumenting its
+    ##   runtime, which is how Lua
     ##   WOULD be recorded and is unavailable: no Lua recorder exists anywhere
     ##   (`recorderToolFor` declares it unsupported).  No materialized Lua trace
     ##   can therefore exist, and the replay-side answer stays `false`.  The gap
@@ -373,12 +391,13 @@ func materializedReplayFor*(language: SourceLanguage,
   ## native replay recording?
   ##
   ## `producesMaterializedTrace(approach)` with the two exceptions in
-  ## `MaterializedSummaryExceptions`.  Both arguments are facts a decoded
-  ## `recordings.lang` cell states outright, which is what lets the four
-  ## replay-side call sites stop asking a `Lang` summary a question the
-  ## summary could only answer while `LangRustWasm` existed.
+  ## `MaterializedSummaryExceptions`, each applying only to the approaches it
+  ## lists.  Both arguments are facts a decoded `recordings.lang` cell states
+  ## outright, which is what lets the four replay-side call sites stop asking
+  ## a `Lang` summary a question the summary could only answer while
+  ## `LangRustWasm` existed.
   for exception in MaterializedSummaryExceptions:
-    if exception.language == language:
+    if exception.language == language and approach in exception.approaches:
       return exception.materialized
   producesMaterializedTrace(approach)
 

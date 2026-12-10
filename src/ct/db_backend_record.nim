@@ -172,11 +172,22 @@ proc copyMacroSourcemaps(nimcacheDir, traceFolder: string) =
           getCurrentExceptionMsg()
 
 proc recordNim(
+    sel: RecorderSelector,
     program: string, args: seq[string],
     traceFolder: string,
     # M-REC-3: UUIDv7 recording-id string; empty == NO_RECORDING_ID.
     recordingId: string): Trace =
   ## Record a Nim program.
+  ##
+  ## ``sel`` is the selector the dispatcher chose this recorder with, and the
+  ## recording is registered under its axes, as ``recordDb`` registers its
+  ## own: ``(slNim, tiNimVm, raInstrumentedRuntime)`` for a ``.nims``,
+  ## ``(slNim, tiNative, raMcr)`` for a ``.nim``.  Both flows used to register
+  ## the ``LangNim`` summary alone, whose axes are the compiled flow's, so a
+  ## ``.nims`` recording was stored as ``nim-native-unknown-mcr``.  The flow
+  ## itself is still picked by the extension below; the selector agrees with
+  ## it by construction, because the assessment derives the ISA from the same
+  ## lower-cased extension (``record_assessment.assessKind``).
   ##
   ## Two flows, dispatched on the source extension:
   ##
@@ -204,6 +215,12 @@ proc recordNim(
   ## ``ct record example.nim`` flow is wired through.
   createDir(traceFolder)
   let ext = program.splitFile.ext.toLowerAscii
+  # The toolchain stays `tcUnknown`, as in `recordDb`: the selector does not
+  # carry one, and a guessed toolchain is not written.
+  let registeredAxes = some(TargetAxes(language: sel.language,
+                                       targetIsa: sel.targetIsa,
+                                       toolchain: tcUnknown,
+                                       approach: sel.approach))
 
   if nimCompilerExe().len == 0:
     echo "error: Nim compiler not found. Set CODETRACER_NIM_EXE_PATH or ensure `nim` is on PATH."
@@ -236,7 +253,8 @@ proc recordNim(
                          path: nimCompilerExe()),
         "", @[]):
       importTrace(traceFolder, recordingId, recordPid, LangNim,
-          DB_SELF_CONTAINED_DEFAULT, traceKind="db")
+          DB_SELF_CONTAINED_DEFAULT, traceKind="db",
+          axesArg = registeredAxes)
 
   # Default (``.nim`` and any other Nim-recognised extension we may add
   # later): compile to a native binary then hand off to MCR.
@@ -295,7 +313,8 @@ proc recordNim(
       "codetracer-native-recorder",
       @["build it with `cd ../codetracer-native-recorder && just build-ct-mcr`"]):
     importTrace(traceFolder, recordingId, recordPid, LangNim,
-        DB_SELF_CONTAINED_DEFAULT, traceKind="db")
+        DB_SELF_CONTAINED_DEFAULT, traceKind="db",
+        axesArg = registeredAxes)
 
 
 # rr patches for ruby/other vm-s: not supported now, instead
@@ -607,9 +626,10 @@ proc record(
       # native-binary flow or the M-nim VM tracer.  The SELECTOR already says
       # which (`tiNative` / `raMcr` versus `tiNimVm` / `raInstrumentedRuntime`),
       # and `requireRecorder(sel)` therefore demands `ct-mcr` only for the
-      # compiled flow.  recordNim re-reads the extension for the argv it owns.
+      # compiled flow.  recordNim re-reads the extension for the argv it owns,
+      # and registers the recording under this selector's axes.
       requireRecorder(sel)
-      return recordNim(executable, args, outputFolder, traceId)
+      return recordNim(sel, executable, args, outputFolder, traceId)
     elif sel.approach == raVmEmulation and sel.targetIsa in {tiAcir, tiWasm} and
          tool.supported:
       if sel.targetIsa == tiAcir:

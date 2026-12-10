@@ -1616,6 +1616,37 @@ suite "the recording's approach decides materialized replay, not its language":
         check materializedReplayFor(language, approach) ==
           producesMaterializedTrace(approach)
 
+  test "the Nim exception covers the two Nim flows, not an rr or TTD capture of a Nim binary":
+    ## The Nim exception exists because the two Nim recorders -- `nim c` +
+    ## `ct-mcr` for a `.nim`, `nim e --trace:` for a `.nims` -- both register
+    ## a container that opens as a materialized trace.  A Nim program can also
+    ## be recorded by rr or TTD (`ct record --backend rr main.nim`, or a
+    ## capture of a Nim binary that `ct import` / `ct replay` registers): that
+    ## recording is a native replay one like any other C-level capture, and
+    ## the replay must open it so -- the REPL, `lineStepJump` and the default
+    ## calltrace mode all ask this predicate.  The exception used to answer
+    ## for the language whatever the approach, so an rr recording of a Nim
+    ## program opened in materialized mode.
+    check(not materializedReplayFor(slNim, raRr))
+    check(not materializedReplayFor(slNim, raTtd))
+    # The approach a recording with no stated approach decodes to is not
+    # evidence of either Nim flow (`trace_metadata.nim` reads it as "not a
+    # materialized recording" for every language).
+    check(not materializedReplayFor(slNim, raUnknown))
+    # The two Nim flows keep their answer.
+    check materializedReplayFor(slNim, raMcr)
+    check materializedReplayFor(slNim, raInstrumentedRuntime)
+    # Through a Trace, which is what the replay-side readers hold.
+    check(not Trace(lang: LangNim, approach: raRr).usesMaterializedTraces)
+    check(not Trace(lang: LangNim, approach: raTtd).usesMaterializedTraces)
+    check Trace(lang: LangNim, approach: raInstrumentedRuntime).usesMaterializedTraces
+    # And through the calltrace mode a row with no stored mode defaults to.
+    let nimRr = TargetAxes(language: slNim, targetIsa: tiNative,
+                           toolchain: tcUnknown, approach: raRr)
+    check loadCalltraceMode("", nimRr) == CalltraceMode.NoInstrumentation
+    check loadCalltraceMode("", storageAxesOfLang(LangNim)) ==
+      CalltraceMode.FullRecord
+
   test "SITE 4: loadCalltraceMode's default reads the cell, not a Lang":
     ## `trace_index.loadCalltraceMode` — the fourth of the four sites the
     ## milestone names, and the only one reachable from a CLI lane.

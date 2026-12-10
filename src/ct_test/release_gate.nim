@@ -951,6 +951,13 @@ const
     # from recognition alone, so the program was recorded with `ct-mcr`
     # and nothing said so.  Only the real chain shows it.
     "src/tests/cli/record_nim_rr_backend_e2e_test.nim",
+    # The cell `ct` registers must name the recorder that made the
+    # recording, because the replay decides from it whether a recording is
+    # materialized: `ct record x.nims` was stored as the compiled `.nim`
+    # flow's cell, and `ct import` of an rr capture of a Nim binary as an
+    # MCR one, which opened as a materialized trace.  Through the real `ct`
+    # with stand-in recorders, reading the trace index back.
+    "src/tests/cli/record_registered_axes_test.nim",
   ]
 
   CliReviewGateTests* = [
