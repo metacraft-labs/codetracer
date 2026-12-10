@@ -266,7 +266,9 @@ proc keepRecent*(vd: var VersionedDocument; count: int) =
   if count < 0 or vd.log.len <= count: return
   let drop = vd.log.len - count
   vd.oldest = DocumentVersion(int(vd.oldest) + drop)
-  vd.log = vd.log[drop .. ^1]
+  # In place: a slice builds a second log and copies every change set into
+  # it, and a session past `count` changes trims on every keystroke.
+  for _ in 0 ..< drop: vd.log.delete(0)
 
 proc forget*(vd: var VersionedDocument; upTo: DocumentVersion) =
   ## Drop the change sets below `upTo`, making every version before it

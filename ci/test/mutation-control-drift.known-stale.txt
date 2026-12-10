@@ -1149,7 +1149,7 @@ src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/fro
 # 2026-12-09, the justfile gained the test-no-nim-shm-queue recipe and runs it in
 # test-ct-test-certificates: plat17-wasm's justfile digest owes a re-grade for those bytes.
 
-src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/editor/document_version.nim	366223893ff746d30951593b4fc8a79c773a4fadcb2a638c18ae057e2991005a	a3813cc68992bc31c753d380085c08cc3d4edb9efd2f4ff2753bc57aefadd29a
+src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/editor/document_version.nim	366223893ff746d30951593b4fc8a79c773a4fadcb2a638c18ae057e2991005a	98fe06d5aeafd6907f87a472182bdb42065dd48bc2434f589414449d8f2a470a
 
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	src/frontend/headless_app/auto_hide_hover.nim	0b4958cca008fcb95abaa5f2a2157cb461ed0b361fe1e0b702efc004cbbcf46f	absent
 
