@@ -32,6 +32,11 @@
 ## product itself puts on the `ct record` command line.  See
 ## `MaterializedBackendNames`.
 ##
+## A target that a dedicated recorder records (Python, Ruby, JavaScript, …)
+## never reaches the native rule.  `--backend` there takes `db` or
+## `materialized` and nothing else; `dedicatedRecorderBackendRefusal` refuses
+## the rest.
+##
 ## ## Why the host is a parameter
 ##
 ## `when defined(macosx)` cannot be tested from Linux, so the old shape could
@@ -194,6 +199,18 @@ proc mcrUnsuitableLines(lang: Lang; chosen: RecordingApproach; host: string;
       "         " & why,
       "         rr records it in about the program's own run time; rr is available on " & HostLinux & "."]
 
+proc normalizedBackendName*(requested: string): string =
+  ## A `--backend` value as every rule here compares it: surrounding
+  ## whitespace and letter case are not significant, so ` RR ` is `rr`.
+  requested.strip.toLowerAscii
+
+proc unrecognizedBackendLine(normalized: string): string =
+  ## The first line of the refusal of a value that names no recording backend
+  ## at all.  The native path and a dedicated recorder's path print the same
+  ## line, so a misspelling reads the same wherever it is caught and is never
+  ## reported as a backend that is merely unavailable.
+  "error: --backend " & normalized & " is not a recognized recording backend."
+
 proc availableElsewhere(host: string): string =
   ## "rr is available on linux; ttd is available on windows" — every backend
   ## this host cannot honour, and where it can be.
@@ -215,7 +232,7 @@ proc resolveNativeRecordingBackend*(requested: string, host: string;
   ## is used as given — including `mcr`, which is therefore a **pin** rather
   ## than a coincidence of the default; anything else is refused. A language
   ## MCR is not for (`McrUnsuitableLangs`) gets a note or a warning saying why.
-  let normalized = requested.strip.toLowerAscii
+  let normalized = normalizedBackendName(requested)
   if normalized.len == 0:
     let approach = defaultNativeRecordingApproachFor(lang, host)
     return NativeBackendSelection(
@@ -257,8 +274,7 @@ proc resolveNativeRecordingBackend*(requested: string, host: string;
     lines.add("error: --backend " & normalized &
       " cannot be honoured on this host.")
   else:
-    lines.add("error: --backend " & normalized &
-      " is not a recognized recording backend.")
+    lines.add(unrecognizedBackendLine(normalized))
   lines.add("       requested: " & normalized)
   lines.add("       host:      " & host)
   lines.add("       valid on " & host & ": " & valid.join(", "))
@@ -268,3 +284,42 @@ proc resolveNativeRecordingBackend*(requested: string, host: string;
     # whether `rr` was misspelled or merely unavailable here.
     lines.add("       (" & elsewhere & ")")
   NativeBackendSelection(ok: false, errorLines: lines)
+
+proc dedicatedRecorderBackendRefusal*(requested, language,
+                                      recorder: string): seq[string] =
+  ## `--backend` for a target that a DEDICATED recorder records: the
+  ## language's own recorder, which runs inside its runtime or emulates its VM
+  ## (Python, Ruby, JavaScript, PHP, Elixir, the shell recorders, the
+  ## smart-contract recorders; `recordsWithDedicatedRecorder` in
+  ## `recorder_dispatch.nim` decides which targets those are).
+  ##
+  ## Such a target takes `db` or `materialized`, which both name that
+  ## recorder, or no `--backend` at all; the result is then empty.  Anything
+  ## else is refused with the lines returned here, before anything is
+  ## recorded:
+  ##
+  ## * a native value (`rr`, `mcr`, `ttd`) names a recorder this target does
+  ##   not have.  It is refused by name, the way `--use-interpose` is refused
+  ##   for the same targets.
+  ## * any other value is a misspelling, and its first line is the one the
+  ##   native path prints for a misspelling (`unrecognizedBackendLine`).
+  ##
+  ## `language` and `recorder` are what the refusal names: the target's
+  ## language and the recorder that records it.  Until this existed the value
+  ## was not read at all on this path, so `ct record --backend rr example.py`
+  ## recorded with the Python recorder and said nothing.
+  let normalized = normalizedBackendName(requested)
+  if normalized.len == 0 or normalized in MaterializedBackendNames:
+    return @[]
+  var approach: RecordingApproach
+  let isNative = parseRecordingApproach(normalized, approach) and
+                 approach in NativeReplayApproaches
+  if isNative:
+    result.add("error: --backend " & normalized &
+      " is only supported for native recordings;")
+  else:
+    result.add(unrecognizedBackendLine(normalized))
+  result.add("       the detected language (" & language &
+    ") is recorded by a dedicated recorder (" & recorder & ").")
+  result.add("       valid for " & language & ": " &
+    MaterializedBackendNames.join(", ") & ", or no --backend")

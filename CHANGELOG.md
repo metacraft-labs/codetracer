@@ -24,6 +24,27 @@ All notable changes to this project will be documented in this file.
   carried the output, and not the output itself. Those messages now appear in
   the event log as trace log events.
 
+### Breaking changes
+
+- **`ct record --backend rr`, `mcr` or `ttd` is refused for a program that a
+  dedicated recorder records** — Python, Ruby, JavaScript, PHP, Elixir and
+  Erlang, shell scripts, Noir and the other smart-contract languages. The flag
+  used to be ignored there, so the program was recorded by its own recorder
+  whatever `--backend` named. `ct record` now stops before recording anything,
+  names the value, the detected language and its recorder, and exits non-zero:
+
+  ```
+  error: --backend rr is only supported for native recordings;
+         the detected language (Python) is recorded by a dedicated recorder (codetracer-python-recorder).
+         valid for Python: db, materialized, or no --backend
+  ```
+
+  `--backend db`, `--backend materialized` and no `--backend` record as
+  before. A misspelled value is refused as "not a recognized recording
+  backend", as it already was for a native program, and so is `plonky2`,
+  which `ct record` never passed on to the Noir recorder. A compiled Nim
+  program is not affected: `--backend rr` still records it with rr.
+
 ## 26.10.1 - 2026-10-01
 
 This is the first published release since 25.11.1 (26.08.1 was tagged but never

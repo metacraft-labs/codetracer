@@ -397,14 +397,21 @@ proc record*(lang: string,
   # for the reason the user actually got wrong rather than being reported as a
   # missing ct-native-replay installation.
   #
-  # It is scoped to the native path on purpose.  For a language with a
-  # dedicated recorder `--backend` names nothing the recorder can act on and
-  # has never been consulted; the desktop welcome screen relies on that, and
-  # sends `--backend db` for every recording whose target it did not classify
-  # as native (src/frontend/viewmodel/viewmodels/welcome_screen_vm.nim's
+  # The host rule is scoped to the native path on purpose.  A target with a
+  # dedicated recorder has a rule of its own, checked first and just as early:
+  # it takes `db` or `materialized`, which name its own recorder, or no
+  # `--backend`.  The desktop welcome screen sends `--backend db` for every
+  # recording whose target it did not classify as native
+  # (src/frontend/viewmodel/viewmodels/welcome_screen_vm.nim's
   # `effectiveRecordBackend` -> `recordBackendWireName` ->
-  # src/frontend/index/traces.nim:1066,1199).  That the flag is still ignored
-  # there is a SEPARATE gap, recorded in the design document, not closed here.
+  # src/frontend/index/traces.nim:1066,1199), so those recordings pass it.
+  # `rr`, `mcr` and `ttd` name a native recorder such a target does not have
+  # and are refused by name, and any other value is refused as a misspelling;
+  # the flag used to be ignored here, so `ct record --backend rr example.py`
+  # recorded with the Python recorder and said nothing.  The dispatch table's
+  # native row, a compiled `.nim` recorded with ct-mcr, is not a dedicated
+  # recorder: `honouringBackend` has already sent `--backend rr` / `ttd` for
+  # it to the native path.
   #
   # Scoping alone is NOT sufficient, which the NTR-2 review measured against
   # the shipped binary: the GUI's classification and the core's routing are
@@ -416,6 +423,21 @@ proc record*(lang: string,
   # reaches it too: `.lua` is not in `LANGS`, so it resolves to `LangUnknown`
   # and takes the native path exactly as before LRS-2B.  Only `--lang lua`
   # reaches the DECLARED-unsupported dispatch-table arm instead.
+  #
+  # The two disagree the other way round as well: the welcome screen calls
+  # ANY extensionless path native and sends its backend choice (`mcr` unless
+  # the user picks another), so a Noir project folder recorded from there
+  # reaches the dedicated-recorder rule below with `--backend mcr` and is
+  # refused by it.
+  if viaDispatchTable and recordsWithDedicatedRecorder(recorderSel):
+    let refusal = dedicatedRecorderBackendRefusal(recordBackend,
+      displayName(recorderSel), recorderToolFor(recorderSel).recorderLabel)
+    if refusal.len > 0:
+      # stderr, like the native path's refusal: stdout carries the
+      # `recordingId:` marker other parts of the product parse.
+      for line in refusal:
+        stderr.writeLine(line)
+      quit(1)
   let nativeBackend =
     if viaDispatchTable:
       ""

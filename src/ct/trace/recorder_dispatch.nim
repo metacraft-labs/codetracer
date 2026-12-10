@@ -633,6 +633,24 @@ proc recorderToolFor*(sel: RecorderSelector): RecorderTool =
     of tiUnknown, tiNative, tiInterpreted, tiNimVm, tiBeam, tiGdScriptVm:
       RecorderTool(supported: false, recorderLabel: "")
 
+proc recordsWithDedicatedRecorder*(sel: RecorderSelector): bool =
+  ## Is `sel` recorded by a DEDICATED recorder: the language's own recorder,
+  ## running inside its runtime (`raInstrumentedRuntime`: Python, Ruby,
+  ## JavaScript, PHP, Elixir, Erlang, the shell recorders, a `.nims`) or
+  ## emulating its VM (`raVmEmulation`: wasm, Noir, the smart-contract
+  ## recorders)?  `--backend` selects a native recorder, so such a target
+  ## takes only `db` or `materialized`
+  ## (`native_backend_selection.dedicatedRecorderBackendRefusal`).
+  ##
+  ## `false` for a native-replay selector, including the one this table
+  ## records itself: a compiled `.nim`, `(slNim, tiNative, raMcr)`, recorded
+  ## with ct-mcr, which `honouringBackend` sends to the native path for
+  ## `--backend rr` / `ttd`.  `false` too for a declared-unsupported cell
+  ## (Lua, GDScript): there is no recorder for `--backend` to name, and the
+  ## missing-recorder diagnostic refuses the target on its own.
+  sel.approach in {raInstrumentedRuntime, raVmEmulation} and
+    recorderToolFor(sel).supported
+
 proc serverSupport*(sel: RecorderSelector): ServerSupport =
   ## PURE: what ``ct record --server`` does for ``sel``.
   ##

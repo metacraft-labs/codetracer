@@ -77,7 +77,7 @@ ct record [options] <program> [-- <program-args>]
 | ----------------------------- | ------------------------------------------------------------ |
 | `--lang <LANG>`               | Override language detection (e.g., `noir`, `python`, `ruby`) |
 | `-o, --output-folder <DIR>`   | Output directory for trace files                             |
-| `--backend <BACKEND>`         | Recording backend (e.g., `plonky2` for Noir)                 |
+| `--backend <BACKEND>`         | Native recording backend: `mcr` (every host), `rr` (Linux) or `ttd` (Windows); a value the host cannot honour is refused. A program with a dedicated recorder (Python, Ruby, JavaScript, Noir, …) takes only `db` or `materialized` |
 | `-e, --export <ZIP>`          | Export trace as a zip archive                                |
 | `-c, --cleanup-output-folder` | Remove the output folder after export                        |
 | `--trace-kind <KIND>`         | Trace kind: `db` (default), `rr`, or `ttd`                   |

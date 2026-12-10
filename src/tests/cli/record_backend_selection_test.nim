@@ -36,17 +36,40 @@
 ## green and the default assertion red.  `defaultNativeRecordingBackend` exists
 ## as its own function so that mutation is a one-line, honest one.
 ##
+## ## A target with a dedicated recorder takes `db` or `materialized` only
+##
+## The last suite runs the shipped `ct`.  A Python, Ruby, JavaScript, PHP,
+## Elixir, shell or smart-contract program is recorded by that language's own
+## recorder, through the dispatch table, and `--backend` used to be read only
+## on the native path: `ct record --backend rr example.py` recorded with the
+## Python recorder and said nothing.  `db` and `materialized` name the
+## language's own recorder; `rr`, `mcr` and `ttd` name a native recorder that
+## program does not have and are refused by name before anything is recorded;
+## any other value gets the native path's "not a recognized recording backend"
+## refusal.  A compiled `.nim`, which the dispatch table records with ct-mcr,
+## keeps its rr route.
+##
 ## Mocking justification (workspace policy on mock objects): none. There is no
 ## mock in this file. It calls the production selection function directly; the
-## host is a parameter of that function rather than a thing to be faked.
+## host is a parameter of that function rather than a thing to be faked.  The
+## last suite runs the real `ct` and the real Python recorder; for the `.nim`
+## row it hides `ct-native-replay` by giving `ct` an empty `PATH`, which is a
+## real environment, not a test double.
+##
+## Prerequisites of the last suite (a missing one FAILS it, it never skips):
+## the built `ct` and `db-backend-record` (`just build-once`, or
+## `CODETRACER_E2E_CT_PATH`), and a Python interpreter that has
+## `codetracer_python_recorder` (`CODETRACER_PYTHON_INTERPRETER`, which the dev
+## shell's `scripts/detect-siblings.sh` exports).
 ##
 ## Compile and run:
 ##   nim c -r src/tests/cli/record_backend_selection_test.nim
 
-import std/[os, strutils, unittest]
+import std/[json, os, osproc, strutils, unittest]
 import ../../common/lang
 import ../../common/target_axes
 import ../../ct/trace/native_backend_selection
+import ../../ct/trace/recorder_dispatch
 
 type
   HonourableRow = object
@@ -402,3 +425,252 @@ suite "a Lean program is recorded with rr by default (MCR is not for it)":
       let selection = resolveNativeRecordingBackend("", HostLinux, lang)
       check selection.ok and selection.approach == raMcr
       check selection.noteLines.len == 0
+
+# ---------------------------------------------------------------------------
+# --backend for a target with a DEDICATED recorder: the rule, as a table
+# ---------------------------------------------------------------------------
+
+const DedicatedRecorderLangs = [
+  LangPythonDb, LangRubyDb, LangJavascript, LangPhp, LangElixir, LangErlang,
+  LangBash, LangZsh, LangNoir, LangSolidity, LangMove, LangCairo, LangCircom]
+  ## Languages whose programs a recorder of their own records: in the
+  ## runtime (Python, Ruby, JavaScript, PHP, Elixir, Erlang, bash, zsh) or by
+  ## emulating the VM (Noir and the smart-contract languages).
+
+suite "a target with a dedicated recorder takes db or materialized, and nothing else":
+
+  test "the languages with a recorder of their own are dedicated-recorder targets":
+    for lang in DedicatedRecorderLangs:
+      checkpoint($lang)
+      check recordsWithDedicatedRecorder(selectorOfLang(lang))
+    # A `.nims` too: the Nim compiler's script VM records it.
+    check recordsWithDedicatedRecorder(selector(slNim, tiNimVm, raInstrumentedRuntime))
+
+  test "native code, the compiled-Nim row and a missing recorder are not":
+    # The native path: C, C++, Rust, Go, and a target nothing recognised.
+    # Declared, but no recorder exists: Lua and GDScript, which the
+    # missing-recorder diagnostic refuses on its own.
+    for lang in [LangC, LangCpp, LangRust, LangGo, LangUnknown, LangLua,
+                 LangGdScript]:
+      checkpoint($lang)
+      check(not recordsWithDedicatedRecorder(selectorOfLang(lang)))
+    # The dispatch table's one native row: a compiled `.nim`, recorded with
+    # ct-mcr.  It is a real, supported recorder, and it is not a dedicated
+    # one, with or without the reroute `--backend rr` / `ttd` gives it.
+    let compiledNim = selector(slNim, tiNative, raMcr)
+    check recorderToolFor(compiledNim).supported
+    check(not recordsWithDedicatedRecorder(compiledNim))
+    for requested in ["rr", "ttd", "mcr", "db"]:
+      checkpoint("compiled .nim, --backend " & requested)
+      check(not recordsWithDedicatedRecorder(compiledNim.honouringBackend(requested)))
+
+  test "db, materialized and no --backend are accepted":
+    for spelling in ["", "  ", "db", "materialized", "DB", "  db  ",
+                     "Materialized"]:
+      checkpoint("--backend '" & spelling & "'")
+      check dedicatedRecorderBackendRefusal(spelling, "Python",
+        "codetracer-python-recorder").len == 0
+
+  test "rr, mcr and ttd are refused by name, naming the language and its recorder":
+    for lang in DedicatedRecorderLangs:
+      let sel = selectorOfLang(lang)
+      let language = displayName(sel)
+      let recorder = recorderToolFor(sel).recorderLabel
+      for requested in ["rr", "mcr", "ttd", "RR", " Ttd "]:
+        checkpoint(language & ", --backend '" & requested & "'")
+        let refusal = dedicatedRecorderBackendRefusal(requested, language,
+          recorder)
+        let value = requested.strip.toLowerAscii
+        check refusal.len > 0
+        if refusal.len > 0:
+          check refusal[0] == "error: --backend " & value &
+            " is only supported for native recordings;"
+        let text = refusal.join("\n")
+        check ("(" & language & ")") in text
+        check ("(" & recorder & ")") in text
+        check ("valid for " & language & ": db, materialized") in text
+
+  test "a misspelling gets the native path's first line":
+    # So a misspelling reads the same on both paths and is never reported as
+    # a backend the target merely cannot use.  `vm` and `instrumented` are
+    # recording approaches, not backend spellings, as on the native path.
+    for requested in ["nonsense", "mrc", "vm", "instrumented", "unknown"]:
+      checkpoint("--backend " & requested)
+      let refusal = dedicatedRecorderBackendRefusal(requested, "Python",
+        "codetracer-python-recorder")
+      check refusal.len > 0
+      if refusal.len > 0:
+        check refusal[0] ==
+          resolveNativeRecordingBackend(requested, HostLinux).errorLines[0]
+        check refusal[0] == "error: --backend " & requested &
+          " is not a recognized recording backend."
+
+  test "the refusal text":
+    check dedicatedRecorderBackendRefusal("rr", "Python",
+        "codetracer-python-recorder") == @[
+      "error: --backend rr is only supported for native recordings;",
+      "       the detected language (Python) is recorded by a dedicated recorder (codetracer-python-recorder).",
+      "       valid for Python: db, materialized, or no --backend",
+    ]
+
+# ---------------------------------------------------------------------------
+# --backend for a target with a DEDICATED recorder, through the shipped `ct`
+# ---------------------------------------------------------------------------
+
+const
+  DedicatedRecordTimeoutSeconds = 300
+    ## A refusal is immediate and a control records a three-line script;
+    ## bounded so a regression that hangs cannot wedge the lane.
+  DedicatedMarker = "ct-backend-selection-marker"
+    ## Printed by the recorded program, so "the recorder ran it" is visible
+    ## in the relayed output as well as in the sentinel file it writes.
+
+proc ctUnderTest(): string =
+  ## The binary `record_missing_recorder_test.nim` and the CLI smoke lane
+  ## run: `CODETRACER_E2E_CT_PATH`, else `$CODETRACER_BUILD_DIR/bin/ct`, else
+  ## the checkout's `src/build-debug-repro/bin/ct`.
+  result = getEnv("CODETRACER_E2E_CT_PATH", "")
+  if result.len == 0:
+    let checkout = currentSourcePath.parentDir.parentDir.parentDir.parentDir
+    result = getEnv("CODETRACER_BUILD_DIR",
+      checkout / "src" / "build-debug-repro") / "bin" / "ct"
+
+type
+  RecordRun = object
+    output: string     ## stdout and stderr, merged
+    exitCode: int
+    outDir: string     ## the `-o` folder the run was given
+
+proc writePythonProgram(dir: string): tuple[program, sentinel: string] =
+  ## `dir/example.py`, which writes `dir/program-ran` when it runs.  The file
+  ## tells "refused before anything was recorded" apart from "recorded, then
+  ## failed", which the exit status alone cannot.
+  result.sentinel = dir / "program-ran"
+  result.program = dir / "example.py"
+  writeFile(result.program,
+    "with open(" & $(%result.sentinel) & ", \"w\") as sentinel:\n" &
+    "    sentinel.write(\"ran\\n\")\n" &
+    "print(\"" & DedicatedMarker & "\")\n")
+
+proc ctRecord(ct, dir, program: string; backendArgs: seq[string];
+              unset: seq[string] = @[];
+              setVars: seq[(string, string)] = @[]): RecordRun =
+  ## `ct record <backendArgs> -o <dir>/out <program>`, with its own
+  ## `CODETRACER_HOME` inside `dir`, so nothing reaches the user's trace index
+  ## and whether a recording was made is a question about `dir` alone.
+  ## `env` applies `unset` and `setVars` to `ct` only: a `PATH` set in the
+  ## shell would hide `timeout` from the shell itself.
+  result.outDir = dir / "out"
+  var cmd = "timeout " & $DedicatedRecordTimeoutSeconds & " env"
+  for name in unset:
+    cmd.add(" -u " & name)
+  cmd.add(" CODETRACER_HOME=" & quoteShell(dir / "home"))
+  for (name, value) in setVars:
+    cmd.add(" " & name & "=" & quoteShell(value))
+  cmd.add(" " & quoteShell(ct) & " record")
+  for arg in backendArgs:
+    cmd.add(" " & quoteShell(arg))
+  cmd.add(" -o " & quoteShell(result.outDir) & " " & quoteShell(program) &
+    " 2>&1")
+  let (output, exitCode) = execCmdEx(cmd)
+  result.output = output
+  result.exitCode = exitCode
+
+proc freshDir(root, name: string): string =
+  result = root / name
+  removeDir(result)
+  createDir(result)
+
+suite "ct record --backend for a target with a dedicated recorder":
+  ## `example.py` is recorded by codetracer-python-recorder through the
+  ## dispatch table; `--backend` names a NATIVE recorder, so on this target
+  ## only `db` and `materialized` (the language's own recorder) mean
+  ## anything.  Each refusal is checked to happen before anything is recorded:
+  ## non-zero exit, the value named, no `-o` folder, and the program never ran.
+
+  let ct = ctUnderTest()
+  let scratch = getTempDir() / ("ct-backend-dedicated-" & $getCurrentProcessId())
+
+  test "the ct binary under test exists":
+    # A missing binary would make every refusal below pass vacuously.
+    if not fileExists(ct):
+      echo "ERROR: no ct binary at ", ct
+      echo "  build it with `just build-once`, or set CODETRACER_E2E_CT_PATH."
+    check fileExists(ct)
+
+  test "rr, mcr and ttd are refused by name, before anything is recorded":
+    require fileExists(ct)
+    for value in ["rr", "mcr", "ttd"]:
+      checkpoint("ct record --backend " & value & " example.py")
+      let dir = freshDir(scratch, "native-" & value)
+      let (program, sentinel) = writePythonProgram(dir)
+      let run = ctRecord(ct, dir, program, @["--backend", value])
+      checkpoint("ct output:\n" & run.output)
+      check run.exitCode != 0
+      # Named: the value, the language and the recorder that records it.
+      check ("--backend " & value) in run.output
+      check "Python" in run.output
+      check "codetracer-python-recorder" in run.output
+      # Before anything was recorded.
+      check not dirExists(run.outDir)
+      check not fileExists(sentinel)
+      check "recordingId:" notin run.output
+
+  test "a misspelling gets the native path's 'not a recognized recording backend' refusal":
+    require fileExists(ct)
+    let dir = freshDir(scratch, "misspelled")
+    let (program, sentinel) = writePythonProgram(dir)
+    let run = ctRecord(ct, dir, program, @["--backend", "nonsense"])
+    checkpoint("ct output:\n" & run.output)
+    check run.exitCode != 0
+    check "error: --backend nonsense is not a recognized recording backend." in
+      run.output
+    check not dirExists(run.outDir)
+    check not fileExists(sentinel)
+    check "recordingId:" notin run.output
+
+  test "db, materialized and no --backend record with the Python recorder":
+    # The controls: the values the desktop sends, and the plain invocation.
+    require fileExists(ct)
+    for backendArgs in [@["--backend", "db"], @["--backend", "materialized"],
+                        newSeq[string]()]:
+      let name = if backendArgs.len == 0: "none" else: backendArgs[1]
+      checkpoint("ct record " & backendArgs.join(" ") & " example.py")
+      let dir = freshDir(scratch, "control-" & name)
+      let (program, sentinel) = writePythonProgram(dir)
+      let run = ctRecord(ct, dir, program, backendArgs)
+      checkpoint("ct output:\n" & run.output)
+      # A failure here that says `codetracer_python_recorder` is not installed
+      # is a missing prerequisite: point CODETRACER_PYTHON_INTERPRETER at an
+      # interpreter that has it.
+      check run.exitCode == 0
+      check "recordingId:" in run.output
+      check DedicatedMarker in run.output
+      check fileExists(sentinel)
+      check dirExists(run.outDir)
+      check "only supported for native recordings" notin run.output
+      check "is not a recognized recording backend" notin run.output
+
+  test "--backend rr on a compiled .nim keeps its rr route":
+    # A compiled `.nim` is the dispatch table's one native row (ct-mcr), and
+    # `--backend rr` sends it to the native path, which records with rr
+    # through `ct-native-replay`.  An empty PATH hides `ct-native-replay`, so
+    # the native path stops at its installation guidance instead of recording;
+    # that guidance is the route showing.  It must not be the dedicated
+    # recorder's refusal, and it must not be the ct-mcr route either.
+    require fileExists(ct)
+    let dir = freshDir(scratch, "nim-rr")
+    let program = dir / "main.nim"
+    writeFile(program, "echo \"" & DedicatedMarker & "\"\n")
+    let emptyPath = dir / "empty-path"
+    createDir(emptyPath)
+    let run = ctRecord(ct, dir, program, @["--backend", "rr"],
+      unset = @["CODETRACER_CT_MCR_CMD", "CODETRACER_CT_MCR_PATH"],
+      setVars = @[("PATH", emptyPath)])
+    checkpoint("ct output:\n" & run.output)
+    check "only supported for native recordings" notin run.output
+    check "dedicated recorder" notin run.output
+    check "ct-native-replay" in run.output
+    check "ct-mcr" notin run.output
+
+  removeDir(scratch)
