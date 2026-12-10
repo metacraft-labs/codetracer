@@ -65,6 +65,24 @@
 # fails too, so the quarantine retires itself the moment the toolchain is
 # fixed.
 #
+# SELECTION (A FAST MODE)
+# -----------------------
+# A script may run a named subset of its steps -- ci/lint/nim.sh's `--fast`
+# mode, which the pre-push hook in nix/pre-commit.nix runs -- by calling
+#
+#   lint_select "a step name" "another step name" ...
+#
+# once, before its first lint_step. Every step is still declared and still
+# reaches the report: a step whose NAME is not selected does not run, is
+# printed and summarised as SKIPPED, and never decides the exit status. The
+# full run is unchanged, so the steps a selection skips are the ones the full
+# run (CI) still owns.
+#
+# A selected name that no lint_step declares FAILS the summary. The names are
+# the selection's keys, so renaming a step without its entry in the selection
+# would otherwise drop that step from the fast run in silence -- the defect
+# this file exists to prevent, arriving through the one list it does not own.
+#
 # A STEP BODY MAY BE A SHELL FUNCTION RUNNING SEVERAL COMMANDS UNDER `set -e`,
 # and the first one to fail decides the step. Getting that right took a specific
 # piece of care — see the comment on the errexit handling in lint_step, and
@@ -113,6 +131,14 @@ if [ -z "${_LINT_STEPS_SOURCED:-}" ]; then
 	_lint_step_verdicts=()
 	_lint_step_codes=()
 
+	# The selection (lint_select): the names to run, whether each was
+	# declared, and whether a selection is in force at all. Guarded with the
+	# record for the same reason: a second source must not lift a selection
+	# half-way through a run.
+	_lint_select_names=()
+	_lint_select_seen=()
+	_lint_select_on=0
+
 	# The shell that owns the record. Source time is the only moment at which
 	# "the shell whose arrays these are" is knowable, so it is captured here
 	# and compared against BASHPID at every entry point that depends on it.
@@ -138,6 +164,57 @@ _lint_record() {
 	_lint_step_names+=("$1")
 	_lint_step_verdicts+=("$2")
 	_lint_step_codes+=("$3")
+}
+
+# lint_select NAME... — run only the named steps (see SELECTION above).
+#
+# Misuse is recorded as a FAILED entry named `lint_select`, so it reaches the
+# summary and fails the run even under a caller without errexit, and no
+# selection is put in force: the steps then all run, which is slow but checks
+# everything. Refused: no names, a call after the first lint_step (the steps
+# already run would escape it), and a second call.
+lint_select() {
+	if ! _lint_in_owner_shell; then
+		printf 'lint-steps: lint_select called from a subshell; the selection would\n' >&2
+		printf 'apply to that subshell only. Call it in the shell that sourced\n' >&2
+		printf 'ci/lib/lint-steps.sh, before the first lint_step.\n' >&2
+		return 2
+	fi
+	local problem=""
+	if [ "$#" -eq 0 ]; then
+		problem="no step names given: a selection of nothing would skip every step"
+	elif [ "${_lint_select_on}" -eq 1 ]; then
+		problem="called twice: the second selection would replace the first"
+	elif [ "${#_lint_step_names[@]}" -gt 0 ]; then
+		problem="called after the first lint_step: the steps already run escape it"
+	fi
+	if [ -n "${problem}" ]; then
+		_lint_record "lint_select" FAILED 2
+		printf -- '--> FAILED (lint_select, exit 2, %s)\n' "${problem}"
+		return 0
+	fi
+	_lint_select_names=("$@")
+	_lint_select_seen=()
+	local i
+	for i in "${!_lint_select_names[@]}"; do
+		_lint_select_seen[i]=0
+	done
+	_lint_select_on=1
+	return 0
+}
+
+# _lint_selected NAME — true when NAME runs in this run: always without a
+# selection, and with one when NAME is in it (marking it declared).
+_lint_selected() {
+	[ "${_lint_select_on}" -eq 1 ] || return 0
+	local i
+	for i in "${!_lint_select_names[@]}"; do
+		if [ "${_lint_select_names[i]}" = "$1" ]; then
+			_lint_select_seen[i]=1
+			return 0
+		fi
+	done
+	return 1
 }
 
 # lint_step NAME COMMAND [ARGS...]
@@ -194,6 +271,14 @@ lint_step() {
 
 	local name="$1"
 	shift
+
+	# Not selected for this run: declared, reported, not run. One line rather
+	# than a banner, so a fast run's log is its checks and not forty headings.
+	if ! _lint_selected "${name}"; then
+		_lint_record "${name}" SKIPPED -
+		printf -- '--> SKIPPED (%s, not selected for this run)\n' "${name}"
+		return 0
+	fi
 
 	printf '\n'
 	_lint_rule
@@ -265,7 +350,7 @@ lint_step() {
 # Call this as the LAST line of a lint script, as `lint_summary` — under
 # `set -e` its non-zero return is what fails the job.
 lint_summary() {
-	local failed=0 quarantined=0 passed=0
+	local failed=0 quarantined=0 passed=0 skipped=0 undeclared=0
 	local i
 
 	# The mirrored subshell check. Here the records ARE visible — a subshell
@@ -296,6 +381,11 @@ lint_summary() {
 	fi
 
 	for i in "${!_lint_step_names[@]}"; do
+		if [ "${_lint_step_verdicts[$i]}" = SKIPPED ]; then
+			printf '  %-12s %s (not selected)\n' SKIPPED "${_lint_step_names[$i]}"
+			skipped=$((skipped + 1))
+			continue
+		fi
 		printf '  %-12s %s (exit %s)\n' \
 			"${_lint_step_verdicts[$i]}" \
 			"${_lint_step_names[$i]}" \
@@ -307,9 +397,29 @@ lint_summary() {
 		esac
 	done
 
-	printf '\n  %s step(s): %s OK, %s FAILED, %s QUARANTINED\n' \
-		"${#_lint_step_names[@]}" "${passed}" "${failed}" "${quarantined}"
+	# Without a selection the count line is exactly what it always was; the
+	# SKIPPED column exists only in a run that skipped something.
+	if [ "${skipped}" -gt 0 ]; then
+		printf '\n  %s step(s): %s OK, %s FAILED, %s QUARANTINED, %s SKIPPED\n' \
+			"${#_lint_step_names[@]}" "${passed}" "${failed}" "${quarantined}" "${skipped}"
+		printf '\n  Note: this run was a selection. The skipped steps were declared\n'
+		printf '  and not run; the full run of this script checks them.\n'
+	else
+		printf '\n  %s step(s): %s OK, %s FAILED, %s QUARANTINED\n' \
+			"${#_lint_step_names[@]}" "${passed}" "${failed}" "${quarantined}"
+	fi
 
+	# A selected name no step declared: the step it meant was renamed or
+	# removed, and the selection would otherwise shrink without anyone seeing.
+	if [ "${_lint_select_on}" -eq 1 ]; then
+		for i in "${!_lint_select_names[@]}"; do
+			if [ "${_lint_select_seen[i]}" -ne 1 ]; then
+				printf 'lint-steps: the selection names a step no lint_step declared: %s\n' \
+					"${_lint_select_names[i]}" >&2
+				undeclared=$((undeclared + 1))
+			fi
+		done
+	fi
 	# Deliberately not starting this note with a verdict word: the lines above
 	# are the machine-readable report, one per step, and a prose line that
 	# began "QUARANTINED ..." would read as a fourth step to anything counting
@@ -319,8 +429,15 @@ lint_summary() {
 		printf '  outside this repo, and each one names what would make it fatal again.\n'
 	fi
 
+	if [ "${undeclared}" -gt 0 ]; then
+		printf '\n%s selected step(s) were never declared: rename the selection entry\n' \
+			"${undeclared}" >&2
+		printf 'with its step, or remove it with the step.\n' >&2
+	fi
 	if [ "${failed}" -gt 0 ]; then
 		printf '\n%s FAILED\n' "${failed}" >&2
+	fi
+	if [ "${failed}" -gt 0 ] || [ "${undeclared}" -gt 0 ]; then
 		return 1
 	fi
 

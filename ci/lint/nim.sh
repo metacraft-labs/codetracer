@@ -18,6 +18,65 @@ set -uo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 
+# THE FAST MODE: `bash ci/lint/nim.sh --fast` runs only LINT_NIM_FAST_GATES,
+# the steps below that are cheap enough to run on every push. It is what the
+# `lint-nim-fast` pre-push hook in nix/pre-commit.nix runs, so a Nim change that
+# breaks an import boundary is refused before it reaches the remote; the full
+# stage (no argument) is the `lint-nim` CI job, and still runs every step.
+#
+# A fast gate is a source scan over the checked-out tree that needs no
+# compiler, no sibling checkout, no submodule and no network, is not a
+# contract suite (those run in CI: the planted trees cost far more than the
+# scan), takes seconds, and is GREEN ON `agents`. That last condition is not
+# a formality: a red gate in a push hook refuses every push, including the one
+# that would fix it, from everybody, until somebody does. Five cheap scans are
+# held out for exactly that reason and still run in CI; each joins this list in
+# the change that turns it green on `agents`:
+#
+#   Input routing: no view switches on a key name           0.9 s, red at 67e14451a
+#   Keymap clean code: one resolver, one decoder per device  2.9 s, red at 67e14451a
+#   Config write boundary: ... only by config_file_write     0.4 s, red at 67e14451a
+#   Editor import closure: no async, no I/O, no clock        3.1 s, red at 67e14451a
+#                                (and it needs the nim-regex submodule checked out)
+#   frontend reachability: exported symbols nothing reaches  6.4 s, red at 67e14451a
+#
+# The SDK facade gate (6.6 s here) stays in CI by design, not only because it is
+# red at 67e14451a too: on its own it would add two thirds to the twelve gates
+# below. Test-lane coverage (37 s), shell-gate coverage (20 s), the Show
+# Generated Code chain (17 s), the mutation-control digests (7 s) and the plugin
+# boundary (9 s, and it needs `nim`) are too slow.
+#
+# Measured one by one on 2026-12-10 at 67e14451a, on a 4-vCPU, 16 GB Linux VM,
+# warm. pre-commit-hook-inventory-test.sh drives a real push through the hook,
+# and lint_select fails the run if a name below matches no declared step.
+LINT_NIM_FAST_GATES=(
+	"tools this stage invokes are present"                                                  # 0.01 s
+	"frontend reachability: the ratchet's prose agrees with its threshold"                  # 0.01 s
+	"Front-end layering: the tree matches its baseline"                                     # 1.6 s
+	"Value presentation boundary: one pipeline, pure, with no surface bypassing it"         # 0.6 s
+	"TUI layer split: the decision half of each decide/perform pair does no I/O"            # 0.2 s
+	"TUI design tokens: no hand-written colour, no ANSI-name painting under tui/app"        # 0.8 s
+	"PLAT-39 oracle independence: the vision producer imports nothing from the application" # 2.6 s
+	"PLAT-40 production callers: every pane producer has a caller a user can reach"         # 0.4 s
+	"PLAT-35 answer independence: neither producer's answer is derived from the other's"    # 3.7 s
+	"ctWeb partition: the compile-time web fork is the recorded inventory"                  # 0.1 s
+	"DAP command sync: the allow-list names everything the engine dispatches"               # 0.05 s
+	"the stage left the developer's own CodeTracer state untouched"                         # 0.01 s
+)
+lint_nim_fast=0
+case "$*" in
+"") ;;
+--fast) lint_nim_fast=1 ;;
+*)
+	# Refused rather than ignored: a hook that passes file names, or a typo'd
+	# flag, would otherwise run the whole stage and look like the fast mode.
+	echo "usage: bash ci/lint/nim.sh [--fast]" >&2
+	echo "  given: $*" >&2
+	echo "  The stage scans the whole tree; it takes no file names." >&2
+	exit 2
+	;;
+esac
+
 # The pre-commit shellcheck hook runs without -x, so it cannot follow the
 # source and reports SC1091; the source= directive above still tells the -x
 # runs (ci/lint/bash.sh) where the library lives.
@@ -41,13 +100,22 @@ ct_user_state_stage_sandbox lint-nim bash ci/lint/nim.sh "$@"
 ct_export_scratch_codetracer_home lint-nim
 trap 'ct_remove_scratch_codetracer_home lint-nim' EXIT
 
+if [ "${lint_nim_fast}" -eq 1 ]; then
+	lint_select "${LINT_NIM_FAST_GATES[@]}"
+fi
+
 # See the note in ci/lint/bash.sh: the stage names its tools before it runs, so
 # a shell missing one says so by name instead of failing obscurely inside a
 # contract suite. `nimsuggest` is here for ci/test/nimsuggest-check.sh, python3
 # for ci/test/dap-command-sync.py, and `nim` and `node` for
-# ci/test/chromium-theme-build-dir-test.sh.
+# ci/test/chromium-theme-build-dir-test.sh. The fast mode runs none of those
+# three, so it does not ask for them.
+lint_nim_tools=(bash git python3 awk diff sha256sum perl)
+if [ "${lint_nim_fast}" -eq 0 ]; then
+	lint_nim_tools+=(nimsuggest nim node)
+fi
 lint_step "tools this stage invokes are present" \
-	bash ci/lib/require-tools.sh bash git python3 nimsuggest nim node awk diff sha256sum perl
+	bash ci/lib/require-tools.sh "${lint_nim_tools[@]}"
 
 # The contract suite runs before the guard it covers, and for the same reason
 # ci/lint/bash.sh executes scripts/resolve-sibling-rev-test.sh: a guard that has
@@ -929,9 +997,15 @@ lint_step "Editor import closure: no async, no I/O, no clock in the editor model
 # The contract suite plants each kind of violation in a synthetic tree first, so
 # a gate that has stopped seeing violations goes red here before it goes quiet
 # on the real tree; the suite's last case is the real tree against the
-# baseline, so the gate itself does not run twice.
+# baseline.
 lint_step "Front-end layering: the planted violations redden the gate, and the tree matches its baseline" \
 	bash ci/test/front-end-layering-test.sh
+
+# The gate alone, over the tree. It repeats the suite's last case (about two
+# seconds) so that the fast mode can run it without the suite's nine seconds of
+# planted trees: it is the gate the pre-push hook exists for.
+lint_step "Front-end layering: the tree matches its baseline" \
+	bash ci/test/front-end-layering.sh
 
 # PLAT-68: the CUA base keymap is VS Code's. Every row CUA-Keymap.md cites
 # from VS Code re-extracts from VS Code 1.105.0 (monaco-editor 0.54.0's ESM and

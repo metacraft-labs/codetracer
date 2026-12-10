@@ -106,6 +106,49 @@
   ];
 
   hooks = {
+    # THE LOCAL GATE, AND WHAT EACH CHECK IN IT COSTS.
+    #
+    # A commit runs the hooks below on its staged files; a push runs the ones
+    # in the `pre-push` stage over the pushed range (pre-commit diffs the
+    # remote's sha against the local one). Together they are kept to a few
+    # minutes on a warm checkout: full suites, whole-tree sweeps and the other
+    # long checks run in CI, never as a precondition of a commit or a push.
+    #
+    # So that the cost is decided where the check is, every hook records its
+    # measured duration in its own `description` -- a git-hooks.nix option that
+    # is metadata only and is not rendered into the generated config -- as
+    #
+    #   measured: <warm> warm[, <cold> cold[ (<note>)]]; <what ran>; <host>, <date>, at <commit>
+    #
+    # ci/test/pre-commit-hook-inventory-test.sh fails a hook with no record, a
+    # record in any other form, and a total of the warm figures over five
+    # minutes. Re-measure a hook when you change what it runs:
+    # `pre-commit run <id> --files <file> --verbose` prints its duration.
+
+    # LINT-NIM'S FAST GATES, AT PUSH TIME.
+    #
+    # Without this hook, a ViewModel module importing a view was committed and
+    # pushed with only trim-trailing-whitespace and check-added-large-files
+    # run, and only the `lint-nim` CI job could refuse it. `--fast` runs the
+    # stage's source scans that need no compiler, sibling or network and are
+    # green on `agents` (the list and each one's cost are in ci/lint/nim.sh,
+    # LINT_NIM_FAST_GATES); the contract suites and the slow scans stay in CI.
+    #
+    # It reads src/ and its own machinery under ci/, so a push touching
+    # neither skips it. It is passed no file names: the gates scan the whole
+    # tree, and nim.sh refuses arguments it does not know. The `cd` is the one
+    # the Rust hooks below explain.
+    lint-nim-fast = {
+      enable = true;
+      name = "lint-nim fast gates";
+      description = "measured: 12.6 s warm; ci/lint/nim.sh --fast over the whole tree through the pre-push stage, the median of three runs (12.2 to 13.3 s, and the scans keep no cache, so there is no separate cold cost), with the fast mode applied to the commit named; 4-vCPU Linux VM, 2026-12-10, at 67e14451a";
+      entry = "bash -c 'cd \"$(git rev-parse --show-toplevel)\" && exec bash ci/lint/nim.sh --fast'";
+      language = "system";
+      files = "^(src|ci)/";
+      pass_filenames = false;
+      stages = [ "pre-push" ];
+    };
+
     # Rust hooks — these always operate on `src/db-backend/Cargo.toml`
     # regardless of which nested .pre-commit-config.yaml symlink prek
     # is processing.  Without the cd-to-repo-root prefix, prek invokes
@@ -116,9 +159,14 @@
     # Wrapping in bash + `git rev-parse --show-toplevel` makes cwd
     # canonical before cargo runs.  Cargo itself comes from the Nix
     # dev shell PATH (fenix-combined toolchain in nix/shells/main.nix).
+    #
+    # The three were timed together, as one staged .rs file runs them: the
+    # db-backend builds only beside its sibling checkouts, which the VM the
+    # other hooks were timed on did not have.
     clippy = {
       enable = true;
       name = "clippy";
+      description = "measured: 16 s warm, 203 s cold (fresh target directory); cargo-check, clippy and rustfmt together on one staged .rs file; 32-core Linux workstation, 2026-12-09, at 0e0491385";
       entry = "bash -c 'cd \"$(git rev-parse --show-toplevel)\" && cargo clippy --manifest-path src/db-backend/Cargo.toml --all-targets -- -D warnings'";
       language = "system";
       files = "\\.rs$";
@@ -127,6 +175,7 @@
     cargo-check = {
       enable = true;
       name = "cargo-check";
+      description = "measured: 16 s warm, 203 s cold (fresh target directory); cargo-check, clippy and rustfmt together on one staged .rs file; 32-core Linux workstation, 2026-12-09, at 0e0491385";
       entry = "bash -c 'cd \"$(git rev-parse --show-toplevel)\" && cargo check --manifest-path src/db-backend/Cargo.toml --all-targets'";
       language = "system";
       files = "\\.rs$";
@@ -135,6 +184,7 @@
     rustfmt = {
       enable = true;
       name = "rustfmt";
+      description = "measured: 16 s warm, 203 s cold (fresh target directory); cargo-check, clippy and rustfmt together on one staged .rs file; 32-core Linux workstation, 2026-12-09, at 0e0491385";
       entry = "bash -c 'cd \"$(git rev-parse --show-toplevel)\" && cargo fmt --manifest-path src/db-backend/Cargo.toml -- --check'";
       language = "system";
       files = "\\.rs$";
@@ -178,19 +228,32 @@
     # severity; the nine are listed here so the work can be done file by file,
     # in the change that touches each file anyway, rather than as one
     # unreviewable whitespace commit.
-    shellcheck.enable = true;
-    shfmt.enable = true;
+    shellcheck = {
+      enable = true;
+      description = "measured: 0.19 s warm, 0.23 s cold; one staged script, ci/test/front-end-layering.sh; 4-vCPU Linux VM, 2026-12-10, at 67e14451a";
+    };
+    shfmt = {
+      enable = true;
+      description = "measured: 0.01 s warm; one staged script, ci/test/front-end-layering.sh; 4-vCPU Linux VM, 2026-12-10, at 67e14451a";
+    };
 
     # Nix formatter
-    nixfmt-rfc-style.enable = true;
+    nixfmt-rfc-style = {
+      enable = true;
+      description = "measured: 0.02 s warm; nix/pre-commit.nix; 4-vCPU Linux VM, 2026-12-10, at 67e14451a";
+    };
 
     # TOML formatter
-    taplo.enable = true;
+    taplo = {
+      enable = true;
+      description = "measured: 0.01 s warm, 0.02 s cold; config.toml; 4-vCPU Linux VM, 2026-12-10, at 67e14451a";
+    };
 
     # Spell checker for markdown
     cspell = {
       enable = true;
       name = "cspell (cached)";
+      description = "measured: 0.47 s warm, 1.2 s cold (no cache yet); one staged .md file, ci/runner/README.md; 4-vCPU Linux VM, 2026-12-10, at 67e14451a";
       entry = "cspell --no-progress --cache --no-must-find-files --config .cspell.json";
       language = "system";
       pass_filenames = true;
@@ -202,6 +265,7 @@
     markdownlint-fix = {
       enable = true;
       name = "markdownlint-cli2 (fix)";
+      description = "measured: 0.25 s warm, 0.27 s cold; one staged .md file, ci/runner/README.md; 4-vCPU Linux VM, 2026-12-10, at 67e14451a";
       entry = "markdownlint-cli2 --fix";
       language = "system";
       pass_filenames = true;
@@ -262,11 +326,24 @@
     # 4.3.0 / pre-commit-hooks 6.0.0 entry points: a *text* `foo.ct` is
     # rewritten under `\.ct/` and under no exclude at all, and skipped under
     # `\.ct($|/)`; a *binary* `foo.ct` is untouched in all three cases.
-    trim-trailing-whitespace.enable = true;
-    end-of-file-fixer.enable = true;
-    check-yaml.enable = true;
+    #
+    # trim-trailing-whitespace and check-added-large-files also run at push
+    # time, over the pushed range; their cost there is this one per file.
+    trim-trailing-whitespace = {
+      enable = true;
+      description = "measured: 0.03 s warm; one staged .nim file; 4-vCPU Linux VM, 2026-12-10, at 67e14451a";
+    };
+    end-of-file-fixer = {
+      enable = true;
+      description = "measured: 0.03 s warm; one staged .nim file; 4-vCPU Linux VM, 2026-12-10, at 67e14451a";
+    };
+    check-yaml = {
+      enable = true;
+      description = "measured: 0.08 s warm; .github/workflows/codetracer.yml, the largest YAML file; 4-vCPU Linux VM, 2026-12-10, at 67e14451a";
+    };
     check-added-large-files = {
       enable = true;
+      description = "measured: 0.05 s warm; one staged .nim file; 4-vCPU Linux VM, 2026-12-10, at 67e14451a";
       excludes = [ "^storybook/package-lock\\.json$" ];
     };
 
@@ -279,6 +356,7 @@
     workflow-size = {
       enable = true;
       name = "workflow files stay under GitHub's 512,000-byte limit";
+      description = "measured: 0.01 s warm; .github/workflows/codetracer.yml; 4-vCPU Linux VM, 2026-12-10, at 67e14451a";
       entry = "bash -c 'rc=0; for f in \"$@\"; do n=$(wc -c <\"$f\"); if [ \"$n\" -ge 512000 ]; then echo \"$f: $n bytes; GitHub starts no run of a workflow over 512,000 (docs/ci-server.md)\"; rc=1; fi; done; exit $rc' --";
       language = "system";
       files = "^\\.github/workflows/.*\\.ya?ml$";
@@ -287,6 +365,7 @@
     check-merge-conflict = {
       enable = true;
       name = "check merge conflict markers";
+      description = "measured: 0.01 s warm; one staged .nim file; 4-vCPU Linux VM, 2026-12-10, at 67e14451a";
       # Match exact conflict markers (7 chars), not RST-style headings like ==================
       #
       # ALL FOUR markers, and the fourth is the one that actually gets through.
@@ -314,6 +393,7 @@
     check-submodule-https-urls = {
       enable = true;
       name = "check submodule URLs are HTTPS";
+      description = "measured: 0.01 s warm; .gitmodules; 4-vCPU Linux VM, 2026-12-10, at 67e14451a";
       entry = ''
         bash -c '
           set -e

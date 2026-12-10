@@ -838,6 +838,20 @@ lint_step "contract suite: a dispatcher another hook manager displaced survives 
 lint_step "contract suite: the portable (non-Nix) pre-commit layer runs every declared hook" \
 	bash ci/test/portable-pre-commit-test.sh
 
+# What the local gate in nix/pre-commit.nix holds, and what it costs. The push
+# stage must run lint-nim's fast gates (`ci/lint/nim.sh --fast`): before it did,
+# a commit breaking the front-end layering went through `git push` with only
+# whitespace and file-size hooks run, and was refused by CI an hour later. Every
+# hook must also record its measured duration where it is declared, so the cost
+# of the gate is read off the file rather than rediscovered. The suite reads the
+# declaration through ci/dev/portable-pre-commit.py (each rule is shown to refuse
+# a mutated copy), then installs the real pre-push hook in a scratch repository
+# and pushes three commits through it: a ViewModel module importing a view is
+# refused, a harmless edit and a change outside src/ and ci/ go through.
+# python3 + git + tar + pre-commit; no nix, no network; about 40 s.
+lint_step "contract suite: the push runs lint-nim's fast gates, and every hook records its cost" \
+	bash ci/test/pre-commit-hook-inventory-test.sh
+
 # The macOS reprobuild drivers' daemon-cwd guards. Registered here because the
 # hazard is RUNNER-WIDE and cross-job: a driver that leaves a repro daemon
 # running poisons whatever runs next on that runner, so the job that fails is

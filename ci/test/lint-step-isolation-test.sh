@@ -32,7 +32,9 @@
 #   decided from all of them at the end, and a quarantined step is visible but
 #   not fatal. A7-A9 cover the two ways the ACCUMULATOR itself could lose a
 #   verdict it had already printed — a second `source` emptying the record, and
-#   a `lint_step` or `lint_summary` run in a subshell.
+#   a `lint_step` or `lint_summary` run in a subshell. A10 covers a selection
+#   (`lint_select`, the fast mode): a skipped step is still reported, and a
+#   selection naming a step nobody declares fails.
 #
 # Part B — every script in ci/lint/ is built on that contract and demonstrably
 #   survives total failure:
@@ -439,6 +441,73 @@ assert_contains "...and returns non-zero rather than an unreliable success" \
 	"SUBSHELL SUMMARY STATUS: 1" "${fixture_out}"
 assert_lacks "...and prints no report whose status cannot reach the job" \
 	"=== lint summary ===" "${fixture_out}"
+
+# ---------------------------------------------------------------------------
+# A10. A selection (`lint_select`, ci/lint/nim.sh's `--fast`) runs only its
+#      steps and hides none of the others.
+#
+#      A fast run that skipped a step in silence, or reported it OK, would be
+#      the old defect with a flag on it: a check the log says nothing about.
+#      So an unselected step is reported SKIPPED by name, never decides the
+#      exit status, and a selected name that no step declares fails the run —
+#      the selection's keys are step names, and a rename that leaves its entry
+#      behind would otherwise shrink the fast run without anyone seeing.
+# ---------------------------------------------------------------------------
+run_fixture '
+lint_select "picked, and green" "picked, and red"
+lint_step "picked, and green" true
+lint_step "not picked" bash -c "echo THE UNSELECTED STEP RAN; exit 1"
+lint_step "picked, and red" false
+lint_summary
+'
+assert_lacks "an unselected step does not run" \
+	"THE UNSELECTED STEP RAN" "${fixture_out}"
+assert_contains "...and is reported SKIPPED, by name" \
+	"SKIPPED      not picked (not selected)" "${fixture_out}"
+assert_nonzero "a selected red step still fails a selection run" \
+	"${fixture_rc}" "${fixture_out}"
+assert_contains "...and the count line counts the skipped step apart" \
+	"3 step(s): 1 OK, 1 FAILED, 0 QUARANTINED, 1 SKIPPED" "${fixture_out}"
+
+run_fixture '
+lint_select "picked"
+lint_step "picked" true
+lint_step "not picked, and it would be red" false
+lint_summary
+'
+assert_status "a skipped step never decides the exit status" \
+	0 "${fixture_rc}" "${fixture_out}"
+
+run_fixture '
+lint_select "picked" "renamed since"
+lint_step "picked" true
+lint_summary
+'
+assert_nonzero "a selected name that no step declares fails the run" \
+	"${fixture_rc}" "${fixture_out}"
+assert_contains "...naming the entry that matched nothing" \
+	"the selection names a step no lint_step declared: renamed since" "${fixture_out}"
+
+run_fixture '
+lint_step "already run" true
+lint_select "already run"
+lint_step "after it" true
+lint_summary
+'
+assert_nonzero "lint_select after the first lint_step fails the run" \
+	"${fixture_rc}" "${fixture_out}"
+assert_contains "...as a recorded step, so a caller without errexit sees it too" \
+	"FAILED       lint_select (exit 2)" "${fixture_out}"
+assert_contains "...and selects nothing, so the later step still runs" \
+	"OK           after it (exit 0)" "${fixture_out}"
+
+run_fixture '
+lint_step "one" true
+lint_step "two" false
+lint_summary
+'
+assert_lacks "without a selection the report has no SKIPPED column at all" \
+	"SKIPPED" "${fixture_out}"
 
 # ---------------------------------------------------------------------------
 # Part B — every ci/lint script is built on that contract and survives total
