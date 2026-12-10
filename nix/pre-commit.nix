@@ -122,7 +122,9 @@
     #
     # ci/test/pre-commit-hook-inventory-test.sh fails a hook with no record, a
     # record in any other form, and a total of the warm figures over five
-    # minutes. Re-measure a hook when you change what it runs:
+    # minutes. The total is an upper bound: a figure measured for several hooks
+    # at once is counted for each of them, as the Rust hooks' joint one is
+    # below. Re-measure a hook when you change what it runs:
     # `pre-commit run <id> --files <file> --verbose` prints its duration.
 
     # LINT-NIM'S FAST GATES, AT PUSH TIME.
@@ -162,7 +164,9 @@
     #
     # The three were timed together, as one staged .rs file runs them: the
     # db-backend builds only beside its sibling checkouts, which the VM the
-    # other hooks were timed on did not have.
+    # other hooks were timed on did not have. Each records the joint figure,
+    # so the local gate's total counts it three times -- a conservative upper
+    # bound until each hook is timed on its own beside the siblings.
     clippy = {
       enable = true;
       name = "clippy";

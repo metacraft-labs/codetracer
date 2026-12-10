@@ -85,6 +85,12 @@ UNIT_SECONDS = {"ms": 0.001, "s": 1.0, "min": 60.0}
 # "A few minutes": the sum of every hook's recorded warm duration. A commit runs
 # only the hooks whose files it stages and a push only the pre-push ones, so the
 # sum overstates any single commit or push; it is the ceiling, not the typical.
+#
+# It also counts a figure measured for several hooks at once for each of them,
+# deliberately. clippy, cargo-check and rustfmt were timed together (one staged
+# .rs file runs all three) and each records that joint figure, so the sum counts
+# it three times: a conservative upper bound, kept until each Rust hook is timed
+# on its own in a checkout that has the db-backend's sibling repositories.
 BUDGET_SECONDS = 300.0
 
 

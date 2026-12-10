@@ -1003,7 +1003,9 @@ lint_step "Front-end layering: the planted violations redden the gate, and the t
 
 # The gate alone, over the tree. It repeats the suite's last case (about two
 # seconds) so that the fast mode can run it without the suite's nine seconds of
-# planted trees: it is the gate the pre-push hook exists for.
+# planted trees: it is the gate the pre-push hook exists for. A full run
+# therefore runs the gate twice. If that grows past a few seconds, end the suite
+# before its real-tree case rather than drop this step.
 lint_step "Front-end layering: the tree matches its baseline" \
 	bash ci/test/front-end-layering.sh
 
