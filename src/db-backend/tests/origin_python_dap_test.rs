@@ -32,7 +32,7 @@ use std::path::PathBuf;
 use db_backend::task::{FrameTransitionKind, OriginChain, OriginHop, OriginKind, TerminatorKind};
 use origin_dap::{
     OriginQueryConfig, QueryOutcome, assert_has_frame_transition, assert_hop_count, assert_hop_kinds,
-    assert_min_confidence, assert_operand_names_include, assert_terminator_kind, fixture_source,
+    assert_min_confidence, assert_operand_names_include, assert_terminator_kind, fixture_line, fixture_source,
     load_fixture_and_query_or_skip, query_recording_at_breakpoint_hit, record_failing_python_fixture_or_skip,
     source_line,
 };
@@ -328,6 +328,101 @@ fn test_origin_python_walrus_in_condition() {
         ),
         "walrus_in_condition: expected a call-or-copy hop for `n`, got hops={:?}",
         chain.hops
+    );
+}
+
+/// Python's recorder snapshots variables when a line starts, so a loop
+/// header's binding is first seen at the NEXT step: the header is the writer
+/// of a value only when it is the line before the step where the value is
+/// first seen. At the header's own stops its target still holds the value
+/// some earlier statement wrote, and the three tests below ask there.
+///
+/// Here the body assigns the loop variable again. After the loop, `line` was
+/// first seen holding its value at the header's last stop (the one that ends
+/// the loop), and the body's `line = line.strip()` on the last iteration
+/// wrote it.
+#[test]
+fn test_origin_python_loop_variable_reassigned_in_body() {
+    let Some(version) = require_python_recorder() else {
+        return;
+    };
+    let scenario = "loop_variable_reassigned_in_body";
+    let config = python_config(
+        scenario,
+        &version,
+        fixture_line("python", scenario, "main.py", "return line"),
+        "line",
+    );
+    let Some(result) = run_or_skip(scenario, &config) else {
+        return;
+    };
+    let body_line = fixture_line("python", scenario, "main.py", "line = line.strip()");
+    assert_hop_writes(&result.chain, 0, "line", body_line, "line.strip()");
+}
+
+/// A loop variable asked at the header's first stop, before the loop binds
+/// it: its value is the one `x = 0` gave it.
+#[test]
+fn test_origin_python_loop_variable_prior_value_at_header() {
+    let Some(version) = require_python_recorder() else {
+        return;
+    };
+    let scenario = "loop_variable_prior_value_at_header";
+    let config = python_config(
+        scenario,
+        &version,
+        fixture_line("python", scenario, "main.py", "for x in limits:"),
+        "x",
+    );
+    let Some(result) = run_or_skip(scenario, &config) else {
+        return;
+    };
+    let chain = &result.chain;
+    assert_hop_writes(chain, 0, "x", fixture_line("python", scenario, "main.py", "x = 0"), "0");
+    assert_hop_kinds(chain, &[OriginKind::Literal], "the value before the loop is a literal");
+    assert_terminator_kind(chain, TerminatorKind::Literal, "the chain ends at `x = 0`");
+}
+
+/// A loop over an empty list binds nothing, so after it the target holds the
+/// value it had before the loop.
+#[test]
+fn test_origin_python_loop_variable_empty_loop() {
+    let Some(version) = require_python_recorder() else {
+        return;
+    };
+    let scenario = "loop_variable_empty_loop";
+    let config = python_config(
+        scenario,
+        &version,
+        fixture_line("python", scenario, "main.py", "return last"),
+        "last",
+    );
+    let Some(result) = run_or_skip(scenario, &config) else {
+        return;
+    };
+    let chain = &result.chain;
+    assert_hop_writes(
+        chain,
+        0,
+        "last",
+        fixture_line("python", scenario, "main.py", "last = None"),
+        "None",
+    );
+    assert_hop_kinds(chain, &[OriginKind::Literal], "the value before the loop is a literal");
+    assert_terminator_kind(chain, TerminatorKind::Literal, "the chain ends at `last = None`");
+}
+
+/// Assert that hop `index` is the write `target = source_expr` on `line`.
+fn assert_hop_writes(chain: &OriginChain, index: usize, target: &str, line: u32, source_expr: &str) {
+    let found = chain
+        .hops
+        .get(index)
+        .map(|hop| (hop.target_expr.as_str(), hop.location.line, hop.source_expr.as_str()));
+    assert_eq!(
+        found,
+        Some((target, i64::from(line), source_expr)),
+        "hop {index} must be the write `{target} = {source_expr}` on line {line}:\n{}",
+        describe_chain(chain)
     );
 }
 

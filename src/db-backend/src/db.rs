@@ -3530,7 +3530,10 @@ use crate::task::{
     Terminator, TerminatorKind,
 };
 use codetracer_trace_types::Line as TraceLine;
-use origin_classifier::{Classification, Lang as ClassifierLang, PatternSet, parse_binding, parse_call_arguments};
+use origin_classifier::{
+    AssignmentAst, Classification, Lang as ClassifierLang, PatternSet, parse_assignment, parse_binding,
+    parse_call_arguments,
+};
 
 pub struct MaterializedOriginChainContext<'a> {
     pub extension: Option<crate::cross_process_origin::CrossProcessExtension<'a>>,
@@ -4037,11 +4040,18 @@ impl MaterializedReplaySession {
             // `cross_process_origin::find_receive_marker_for_tail`
             // correlates marker firings against it with a ±1-step
             // tolerance sized for exactly this snapshot variance.
+            //
+            // A loop header counts as the writer only as the previous
+            // step's line (see `parse_writer_statement`), so pass 1 accepts
+            // ordinary assignments alone. `read_from_previous_step` records
+            // which pass found `line_text`, and the checks below parse the
+            // line the way that pass accepted it.
             let line_matches_target = classifier_lang
-                .and_then(|lang| parse_binding(&line_text, lang, &current_var_name))
+                .and_then(|lang| parse_writer_statement(&line_text, lang, &current_var_name, false))
                 .map(|ast| ast.targets_variable(&current_var_name))
                 .unwrap_or(false);
             let mut origin_step = last_change_step;
+            let mut read_from_previous_step = false;
             if !line_matches_target
                 && !line_mutates_variable(&line_text, &current_var_name)
                 && let Some((prev_step, prev_line_text, prev_origin)) = self.resolve_previous_frame_source_line(
@@ -4053,12 +4063,13 @@ impl MaterializedReplaySession {
                 )
                 && (line_mutates_variable(&prev_line_text, &current_var_name)
                     || classifier_lang
-                        .and_then(|lang| parse_binding(&prev_line_text, lang, &current_var_name))
+                        .and_then(|lang| parse_writer_statement(&prev_line_text, lang, &current_var_name, true))
                         .map(|ast| ast.targets_variable(&current_var_name))
                         .unwrap_or(false))
             {
                 line_text = prev_line_text;
                 source_origin = prev_origin;
+                read_from_previous_step = true;
                 // `prev_line_text` was read out of `probe_path` — the
                 // file `last_change_step` is in — so adopting the step
                 // for `location` is only sound when that step really is
@@ -4209,7 +4220,7 @@ impl MaterializedReplaySession {
             // it crossed a module boundary (`is_boundary_binding_name`): no line
             // assigns it, yet it was written, outside the source.
             if classifier_lang
-                .and_then(|lang| parse_binding(&line_text, lang, &current_var_name))
+                .and_then(|lang| parse_writer_statement(&line_text, lang, &current_var_name, read_from_previous_step))
                 .is_some_and(|ast| !ast.targets_variable(&current_var_name))
                 && !line_mutates_variable(&line_text, &current_var_name)
             {
@@ -4260,7 +4271,10 @@ impl MaterializedReplaySession {
             // byte offsets into that line, so the `slice` calls below
             // resolve correctly against `line_text`.
             let classification: Option<(Classification, String)> = classifier_lang
-                .and_then(|lang| parse_binding(&line_text, lang, &current_var_name).map(|ast| (ast, lang)))
+                .and_then(|lang| {
+                    parse_writer_statement(&line_text, lang, &current_var_name, read_from_previous_step)
+                        .map(|ast| (ast, lang))
+                })
                 .map(|(ast, lang)| {
                     metrics.classifier_hits += 1;
                     let c = origin_classifier::classify(&ast, &current_var_name, lang, patterns);
@@ -5448,6 +5462,32 @@ fn complete_statement(first: String, mut more: impl FnMut(usize) -> Option<Strin
         }
     }
     first
+}
+
+/// Parse `line` as the statement that wrote `name`, accepting a loop header
+/// only when `from_previous_step` says the line is the previous step's (the
+/// walk's second pass) rather than `last_change_step`'s own.
+///
+/// A loop header (`for key, values in groups.items():`) binds its targets
+/// after its own line event, so a recorder that snapshots at line entry
+/// (Python's `sys.monitoring`, spec §6.1.0) shows the new binding at the
+/// NEXT step. At the header's own step the target still holds the value it
+/// had before the header ran, which some earlier statement wrote: `x = 0`
+/// before `for x in xs:` (asked at the header's first stop), the body's
+/// `line = line.strip()` on the iteration before (asked after the loop), or
+/// `last = None` before a loop over an empty list. Accepting the header
+/// there named the loop's collection as the origin of every one of those.
+fn parse_writer_statement(
+    line: &str,
+    lang: ClassifierLang,
+    name: &str,
+    from_previous_step: bool,
+) -> Option<AssignmentAst> {
+    if from_previous_step {
+        parse_binding(line, lang, name)
+    } else {
+        parse_assignment(line, lang)
+    }
 }
 
 /// Whether `line` changes `name` through its own members: `name.append(v)`,
@@ -6851,5 +6891,36 @@ mod operand_display_text_tests {
             operand_display_text(&ValueRecord::None { type_id: TypeId(0) }, 0),
             "None"
         );
+    }
+}
+
+#[cfg(test)]
+mod writer_statement_tests {
+    //! A loop header binds its targets after its own line event, so under a
+    //! recorder that snapshots at line entry (Python) it is the statement
+    //! that wrote a value only as the line BEFORE the step where the value
+    //! is first seen, never as that step's own line.
+
+    use super::parse_writer_statement;
+    use origin_classifier::Lang as ClassifierLang;
+
+    fn writes(line: &str, name: &str, from_previous_step: bool) -> bool {
+        parse_writer_statement(line, ClassifierLang::Python, name, from_previous_step)
+            .is_some_and(|ast| ast.targets_variable(name))
+    }
+
+    #[test]
+    fn a_loop_header_writes_its_target_only_as_the_previous_steps_line() {
+        assert!(writes("for key, values in groups.items():", "values", true));
+        assert!(!writes("for key, values in groups.items():", "values", false));
+        assert!(!writes("for x in xs:", "x", false));
+    }
+
+    #[test]
+    fn an_assignment_writes_its_target_on_either_line() {
+        for from_previous_step in [false, true] {
+            assert!(writes("line = line.strip()", "line", from_previous_step));
+            assert!(!writes("line = line.strip()", "lines", from_previous_step));
+        }
     }
 }
