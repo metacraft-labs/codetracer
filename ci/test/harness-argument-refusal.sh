@@ -65,6 +65,15 @@ python3 ci/lib/mutant_schemata.py || {
 	exit 1
 }
 
+# The same for `ci/test/mutation-regrade-subject.py`, which re-records a
+# harness's whole control so that one subject can be graded: a signal in
+# mid-run must leave the control as it was, and the harness it runs must get
+# to restore its own subject.
+bash ci/test/mutation-regrade-subject-signal-test.sh || {
+	echo "FAIL: a re-grade stopped by a signal does not leave the control as it was" >&2
+	exit 1
+}
+
 # Attribution is the other mutation-harness contract: compiler-generated
 # counters must not change which assertion killed an arm.
 python3 ci/test/plat3-vocabulary-because-test.py || {

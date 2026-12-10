@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-# NOT-A-CI-GATE: a maintenance tool that re-grades a harness and records one
-# subject's digest (it pays a ledger line); it checks nothing in CI. The drift
-# gate, ci/test/mutation-control-drift.sh, is what CI runs over the ledger.
+# A maintenance tool, not a check: it re-grades a harness and records one
+# subject's digest (it pays a ledger line). CI runs it only to test it:
+# ci/test/mutation-regrade-subject-signal-test.sh runs its --self-test and
+# drives it over a stub harness. The drift gate,
+# ci/test/mutation-control-drift.sh, is what CI runs over the ledger.
 """mutation-regrade-subject.py — pay ONE ledger line: re-grade the arms a
 subject owes, and record that subject's digest alone.
 
@@ -24,33 +26,104 @@ This script is the supported path for that case:
   2. it runs the harness's `--record-control-hashes`, so the grade may start
      (the needle scan still gates it);
   3. it runs the harness with `--subject …`, grading those arms only;
-  4. whatever happened, it puts the saved control back, and then, only if
-     the grade exited 0, rewrites the lines of the named subjects (and only
-     those) to the digests they were graded at, and deletes their lines
-     from the drift ledger.
+  4. whatever happened — a refusal, a failed grade, or SIGTERM, SIGHUP or
+     SIGINT at any point after step 1 — it puts the saved control back, and
+     then, only if the grade exited 0, rewrites the lines of the named
+     subjects (and only those) to the digests they were graded at, and
+     deletes their lines from the drift ledger.
 
 The digests written are the ones taken BEFORE the grade started, and the
 script refuses to write them if a named subject changed while the grade
 ran. Every other subject keeps its old digest and its ledger line, so the
 gate still shows what is owed.
 
-Exit: the harness's own grade exit code, 2 for a usage error, and 3 when a
-subject moved during the grade.
+A signal is the likely way a long grade ends early, and Python's default
+SIGTERM and SIGHUP end the process without running `finally:`: the control
+used to keep every digest step 2 wrote. `harness_guard.restore_on_signal`
+now turns both into SystemExit before the control is read (SIGINT is
+KeyboardInterrupt already), so step 4 runs for all three. A harness running
+at that moment is stopped with SIGTERM, never SIGKILL, and waited for, so it
+restores its own subjects before the control is put back (`stop_harness`).
+
+Exit: 0 once the subjects are recorded and their lines paid. Otherwise
+nothing is recorded or paid, and the exit is the harness's own non-zero
+grade exit code, 2 for a usage error, 3 when a subject moved during the
+grade, or 128 + the signal's number when SIGTERM or SIGHUP stopped the run
+(SIGINT ends it as it ends any Python program: 130 to a shell).
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
+import signal
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "ci" / "lib"))
+from harness_guard import restore_on_signal  # noqa: E402
 from mutation_views import split_subject, view_digest  # noqa: E402
 
 LEDGER = ROOT / "ci" / "test" / "mutation-control-drift.known-stale.txt"
+
+# Seconds an interrupted run gives its harness to exit on its own before it
+# sends the harness SIGTERM (`stop_harness`).
+HARNESS_STOP_GRACE = 2.0
+
+# The signals `restore_on_signal` (SIGTERM, SIGHUP) and Python (SIGINT) turn
+# into an exception, so `finally:` runs for them.
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+
+@contextlib.contextmanager
+def signals_held():
+    """Hold STOP_SIGNALS back while the block runs. A write of the control
+    or the ledger in the block cannot be cut in half by one; a signal that
+    arrives meanwhile is delivered, and raises, when the block ends."""
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+def stop_harness(proc: subprocess.Popen,
+                 grace: float = HARNESS_STOP_GRACE) -> None:
+    """Wait, with STOP_SIGNALS held, until an interrupted harness has exited.
+
+    It is never sent SIGKILL, which is what `subprocess.run` answers an
+    exception with: SIGKILL skips the harness's own `finally:` restores and
+    leaves its mutant, and its backup, in the tree. A Ctrl-C, a hang-up or
+    `timeout` signals the whole process group, so the harness usually has
+    the signal already and is restoring; a second one could land inside its
+    `finally:`. It therefore gets `grace` seconds to exit by itself, then
+    SIGTERM, which a harness turns into its restores
+    (`harness_guard.restore_on_signal`, which `refuse_undeclared_arms`
+    installs, or a handler of its own), and is waited for without a limit.
+    A further signal to this process waits too; killing the harness ends
+    the wait. The caller writes the control back only after this returns,
+    so no write the harness makes can follow it."""
+    with signals_held():
+        try:
+            proc.wait(timeout=grace)
+        except subprocess.TimeoutExpired:
+            proc.send_signal(signal.SIGTERM)
+            proc.wait()
+
+
+def run_harness(argv: list) -> int:
+    """Run a harness command from the repository root; its exit code. When
+    the run is interrupted, the harness is stopped (`stop_harness`) before
+    the interruption goes on."""
+    proc = subprocess.Popen(argv, cwd=ROOT)
+    try:
+        return proc.wait()
+    except BaseException:
+        stop_harness(proc)
+        raise
 
 
 def digest(subject: str) -> str:
@@ -99,6 +172,9 @@ def pay_ledger(control_rel: str, subjects: list) -> int:
 
 
 def main(argv: list) -> int:
+    # Before the control is read: from here on SIGTERM and SIGHUP raise, so
+    # the `finally:` below puts the control back for them too.
+    restore_on_signal()
     ap = argparse.ArgumentParser()
     ap.add_argument("harness")
     ap.add_argument("--subject", action="append", default=[])
@@ -124,12 +200,13 @@ def main(argv: list) -> int:
         return 2
     before = {s: digest(s) for s in subjects}
     rc = 1
+    interrupted = False
     try:
-        rec = subprocess.run([sys.executable, str(harness),
-                              "--record-control-hashes"], cwd=ROOT)
-        if rec.returncode != 0:
+        rec = run_harness([sys.executable, str(harness),
+                           "--record-control-hashes"])
+        if rec != 0:
             print("mutation-regrade-subject: --record-control-hashes refused")
-            return rec.returncode
+            return rec
         if unknown:
             # A new subject is admitted only when the harness itself digests it.
             recorded = {ln.split(None, 1)[1] for ln in control.read_text().splitlines()
@@ -142,9 +219,19 @@ def main(argv: list) -> int:
         grade = [sys.executable, str(harness)]
         for s in subjects:
             grade += ["--subject", s]
-        rc = subprocess.run(grade, cwd=ROOT).returncode
+        rc = run_harness(grade)
+    except (KeyboardInterrupt, SystemExit):
+        interrupted = True
+        raise
     finally:
-        control.write_text(saved)
+        with signals_held():
+            control.write_text(saved)
+        if interrupted:
+            # The terminal a SIGHUP came from may be gone; the exit status
+            # still says what happened.
+            with contextlib.suppress(OSError):
+                print("mutation-regrade-subject: interrupted; the control is "
+                      "as it was and nothing is paid", flush=True)
     if rc != 0:
         print(f"mutation-regrade-subject: the grade exited {rc}; the control "
               "is as it was and nothing is paid")
@@ -159,8 +246,10 @@ def main(argv: list) -> int:
     for s in missing:
         if s in unknown:
             text += f"{before[s]}  {s}\n"
-    control.write_text(text)
-    paid = pay_ledger(control_rel, subjects)
+    # The record and its payment land together, or a signal waits for both.
+    with signals_held():
+        control.write_text(text)
+        paid = pay_ledger(control_rel, subjects)
     print(f"mutation-regrade-subject: recorded {len(before)} subject(s) in "
           f"{control_rel}; {paid} ledger line(s) paid")
     return 0
@@ -174,6 +263,18 @@ def _self_test() -> int:
           "  src/two.nim\n") and missing == []
     _, missing = rewrite_control(text, {"src/three.nim": "d" * 64})
     ok = ok and missing == ["src/three.nim"]
+    # A SIGTERM that arrives while signals are held raises only when the
+    # block ends, and as `restore_on_signal`'s SystemExit(128 + SIGTERM).
+    import os
+    restore_on_signal()
+    finished = False
+    try:
+        with signals_held():
+            os.kill(os.getpid(), signal.SIGTERM)
+            finished = True
+        ok = False
+    except SystemExit as stop:
+        ok = ok and finished and stop.code == 128 + signal.SIGTERM
     print("mutation-regrade-subject self-test: " + ("ok" if ok else "FAILED"))
     return 0 if ok else 1
 
