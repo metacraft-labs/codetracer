@@ -13,6 +13,8 @@ let
   # dead file that still names a version is a defect waiting to be revived
   # along with it.
   pythonEnv = import ../python.nix { inherit pkgs inputs; };
+
+  toolchainsPkgs = inputs'."codetracer-toolchains".packages;
 in
 with pkgs;
 mkShell {
@@ -141,8 +143,10 @@ mkShell {
     ourPkgs.nim-codetracer
     # nimble is required at build time by codetracer_trace_writer_nim's
     # build.rs to resolve the Nim FFI library's `.nimble` deps before
-    # `nim c` runs.
-    nimble
+    # `nim c` runs. It is the toolchains' nimble, not nixpkgs' `nimble`: the
+    # toolchains build clears a GIT_DIR exported by a git hook or
+    # `git bisect run` before its own git calls read it (see ci-base.nix).
+    toolchainsPkgs.nimble
 
     # TODO: uncomment when nim-devel builds from source work in nix
     # ourPkgs.nim-devel

@@ -56,7 +56,7 @@ TOOLCHAIN_MEASURED_ON=2026-10-23
 #
 # From the metacraft-labs/nim fork (`nix/packages/default.nix`'s `nim-fork`,
 # which is `inputs.reprobuild.packages.<system>.nim-fork`). It supplies `nim`,
-# `nimpretty` and `nim-gdb`; `nim-codetracer` (nixpkgs Nim 2.2.8) stays on
+# `nimpretty` and `nim-gdb`; `nim-codetracer` (Nim 2.2.8, toolchains) stays on
 # PATH behind it for `nimsuggest`, `nim2` and the other tools the fork does
 # not build — `nix/shells/ci-base.nix` records why the order matters.
 EXPECT_NIM_VERSION=2.3.1
@@ -129,7 +129,22 @@ EXPECT_RUSTC_COMMIT=ac68faa20
 # `ci/deploy/build-noir-wasm.sh` is one of those runs, so the browser's Noir
 # modules could not be rebuilt and `ide.codetracer.com` kept serving a tracer
 # that writes a version-6 `meta.dat` its own replay engine refuses.
-LOCK_CODETRACER_TOOLCHAINS=e830fd3211db97b07ab04612bc116a3cb1ceab6e
+#
+# Moved on 2026-12-10 from e830fd32 (committed 2026-10-04) to 0578abe5
+# (committed 2026-12-09) for the toolchains' nimble, which carries
+# nimble-scrub-git-env.patch (toolchains a3f782a) and which the dev shells
+# now use (ci/test/dev-shell-nimble-test.sh). RE-MEASURED 2026-12-10 on
+# x86_64-linux by derivation rather than with `--stamp`, which needs a built
+# `.#ci` shell: in `devShells.x86_64-linux.ci` the derivations that answer
+# `nim` (`nim-fork-2.3.1-codetracer`, built by `reprobuild`) and
+# `rustc`/`cargo` (`rust-mixed`, from `fenix`) are the same `.drv` before and
+# after the move, so no EXPECT_* value above can differ. nixpkgs stays at
+# 687f05a9. Of the toolchains packages this repository takes, on x86_64-linux
+# the move changes only `nimble` and `nim-2_2`, which is `nim-codetracer`
+# (it gains the toolchains' goto-exceptions-exit-procs.patch, 0148546);
+# `nim-codetracer` supplies `nimsuggest`, `nim2`, `nimgrep`, `testament` and
+# `nim_dbg`, not `nim`.
+LOCK_CODETRACER_TOOLCHAINS=0578abe5bb1092ac3f0c5402dd70e7760b2b7c10
 LOCK_FENIX=dd2c80d0b88463ccc0402c86e9e72dbb354ac091
 # Moved from 5e98f904 (ref `codetracer-temp`) to ca080a58 (ref `codetracer`).
 #

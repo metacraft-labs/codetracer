@@ -481,6 +481,12 @@ jobs:
       - name: The dev shell's codex-acp starts and answers initialize
         run: nix develop .#devShells.x86_64-linux.default --command just test-dev-shell-codex-acp
 
+      # The dev shells' nimble is the toolchains' one, which clears a GIT_DIR
+      # exported by a git hook or `git bisect run`: the header of
+      # ci/test/dev-shell-nimble-test.sh.
+      - name: The dev shells' nimble keeps an exported GIT_DIR out of its git calls
+        run: nix develop .#devShells.x86_64-linux.default --command just test-dev-shell-nimble
+
       # build-once.sh sources the cached dev-shell profile with THIS repository
       # as its working directory: scripts/test-build-once-profile-cwd.sh.
       - name: build-once prepares this checkout, whatever directory it runs from

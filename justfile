@@ -141,6 +141,15 @@ test-dev-shell-python-recorder-ffi-pair:
 test-dev-shell-codex-acp:
   bash ci/test/dev-shell-codex-acp-test.sh
 
+# Assert that the dev shells list the codetracer-toolchains `nimble` (not
+# nixpkgs' own), that the pinned toolchains revision patches it to clear a
+# GIT_DIR exported by a git hook or `git bisect run`, and that the built nimble
+# passes the toolchains' regression test for it. Evaluates the flake and builds
+# nimble, so it is slow and not part of the in-shell suites. See the header of
+# ci/test/dev-shell-nimble-test.sh.
+test-dev-shell-nimble:
+  bash ci/test/dev-shell-nimble-test.sh
+
 # Assert that build-once.sh sources the cached dev-shell profile (and so runs
 # its shellHook) inside this repository, not in the directory it is invoked
 # from. Runs the real script against a stub profile; no toolchain, a second.

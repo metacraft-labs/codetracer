@@ -310,8 +310,11 @@
 
         # ── The metacraft-labs/nim fork (codetracer-nim, Nim 2.3.1 devel) ──
         #
-        # `nim-codetracer` above is stock nixpkgs Nim (2.2.8 at the current
-        # toolchains pin). This is OUR compiler: the `codetracer` branch of
+        # `nim-codetracer` above is release Nim (2.2.8 at the current
+        # toolchains pin), built with nixpkgs' recipe and two small toolchains
+        # patches to `lib/system/excpt.nim` (excpt-cstring and
+        # goto-exceptions-exit-procs), neither of which is one of the fixes
+        # listed below. This is OUR compiler: the `codetracer` branch of
         # metacraft-labs/nim, which is where the Nim-side fixes CodeTracer
         # needs actually live. What it carries that stock 2.2.x does not:
         #

@@ -304,10 +304,22 @@ with pkgs;
     # shellHook below points `CODETRACER_NIMSUGGEST` at it for the PLAT-65
     # real-stack suites, the only consumers of its `traceExpand` /
     # `tracestatic` queries. `nimsuggest`, `nim2`, `nimgrep`, `testament` and
-    # `nim_dbg` still come from nixpkgs 2.2.8.
+    # `nim_dbg` still come from `nim-codetracer`: release Nim 2.2.8 as the
+    # toolchains build it (nixpkgs' recipe plus their excpt-cstring and
+    # goto-exceptions-exit-procs patches).
     ourPkgs.nim-fork
     ourPkgs.nim-codetracer
-    nimble
+    # nimble from the toolchains, NOT the `nimble` this `with pkgs;` scope
+    # would resolve to (nixpkgs' own). A git hook or `git bisect run` exports
+    # GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_PREFIX and GIT_EXEC_PATH,
+    # and git reads GIT_DIR before the working directory, so nixpkgs' nimble
+    # records the exported repository's revision in the `nimblemeta.json` of
+    # a package it installs from its own directory; a second install of the
+    # same pinned version then lands under a different checksum, and the
+    # compiler refuses the duplicate. The toolchains build carries
+    # nimble-scrub-git-env.patch, which clears those variables when nimble
+    # starts. ci/test/dev-shell-nimble-test.sh holds this.
+    toolchainsPkgs.nimble
 
     # Build runner (Linux only — `mkOptionals` below).
     just
