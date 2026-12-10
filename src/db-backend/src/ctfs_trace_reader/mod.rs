@@ -241,6 +241,76 @@ impl RecordedReturnValues {
     }
 }
 
+#[cfg(all(test, feature = "nim-reader"))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod recorded_return_values_tests {
+    use super::*;
+    use call_stream_source::RecordedReturnValue;
+
+    /// A decoded record of `function_id`, entered at `entry_step`, returning
+    /// the string `text`.
+    fn returning(function_id: usize, entry_step: i64, text: &str) -> Option<RecordedReturnValue> {
+        Some(RecordedReturnValue {
+            function_id: FunctionId(function_id),
+            entry_step: StepId(entry_step),
+            value: string(text),
+        })
+    }
+
+    fn string(text: &str) -> ValueRecord {
+        ValueRecord::String {
+            text: text.to_string(),
+            type_id: TypeId(1),
+        }
+    }
+
+    fn is_none(value: &ValueRecord) -> bool {
+        matches!(value, ValueRecord::None { .. })
+    }
+
+    /// A recorded value reaches only the call its record describes: same key,
+    /// same function, same entry step. Anything else keeps `None`.
+    #[test]
+    fn a_recorded_value_reaches_only_the_call_its_record_describes() {
+        let mut values = RecordedReturnValues {
+            values: vec![returning(3, 0, "a"), returning(4, 2, "b"), returning(5, 5, "c")],
+        };
+        assert_eq!(values.take(0, 3, 0), string("a"), "the record is the reported call");
+        assert!(
+            is_none(&values.take(1, 9, 2)),
+            "another function at the same key: not attached"
+        );
+        assert!(
+            is_none(&values.take(2, 5, 6)),
+            "the same function entered at another step: not attached"
+        );
+        assert!(
+            is_none(&values.take(3, 6, 9)),
+            "a call past the decoded records (a follow snapshot behind the Nim reader): None"
+        );
+    }
+
+    /// With no recorded values every call keeps `None`.
+    #[test]
+    fn without_recorded_values_every_call_keeps_none() {
+        let mut values = RecordedReturnValues::empty();
+        assert!(is_none(&values.take(0, 0, 0)));
+    }
+
+    /// A call stream that does not decode costs the return values, never the
+    /// open: every call keeps `None`.
+    #[test]
+    fn an_undecodable_call_stream_leaves_every_call_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("badcalls.ct");
+        ctfs_container::write_minimal_ctfs(&path, &[("calls.dat", b"\x01"), ("calls.idx", b"\x01")]).unwrap();
+        let mut ctfs = CtfsReader::from_bytes(std::fs::read(&path).unwrap()).unwrap();
+        let mut values = RecordedReturnValues::read(&mut ctfs, 2);
+        assert!(is_none(&values.take(0, 0, 0)));
+        assert!(is_none(&values.take(1, 0, 0)));
+    }
+}
+
 #[derive(Debug)]
 pub struct CTFSTraceReader {
     /// The fully-populated in-memory database, built from CTFS contents
