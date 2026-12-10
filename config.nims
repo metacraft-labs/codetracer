@@ -12,6 +12,9 @@ let workspaceRoot = repoRoot.parentDir()
 # nimOldCaseObjects on Nim 2.x; the warning suppressions match the old nim.cfg.
 switch("define", "nimOldCaseObjects")
 switch("warning", "LockLevel:off")
+# Every chronicles level is compiled in; ct's records choose theirs at run
+# time (`src/ct/utilities/ct_log.nim`, `--log-level`).
+switch("define", "chronicles_log_level=TRACE")
 
 # Paths that were previously in nim.cfg (deleted in dev when transitioning to
 # reprobuild-managed config).  They are re-declared here so that any nim
