@@ -39,6 +39,17 @@ template ck(cond: untyped) =
   inc CHECKS
   check(cond)
 
+const ExpectedAssertions = 431
+  ## Every `ck` one full run makes. Compared with `CHECKS` after the last
+  ## test (`whenEveryTestRan` at the end), so a case that returns before its
+  ## assertions fails the run, which `CHECKS > 0` could not see. Change it
+  ## in the same commit as the assertions it counts.
+  ##
+  ## It follows the committed `src/tests/visual/plat42-window.json`, the
+  ## `plat42-surfaces.json` model it is compared with, and
+  ## `test-programs/calc/main.py`: rows and chips are looped over, so
+  ## re-taking either record moves it.
+
 let repo = getEnv("CODETRACER_REPO_ROOT", getCurrentDir())
 let recordPath = repo / "src/tests/visual/plat42-window.json"
 
@@ -276,4 +287,4 @@ suite "PLAT-42: the four surfaces in a real window":
 
 whenEveryTestRan "CHECKS":
   echo "CHECKS: ", CHECKS
-  check CHECKS > 0
+  check CHECKS == ExpectedAssertions

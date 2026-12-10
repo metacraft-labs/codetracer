@@ -32,6 +32,22 @@ template ck(cond: untyped) =
   inc CHECKS
   check(cond)
 
+const ExpectedAssertions = 440
+  ## Every `ck` one full run makes over the pinned corpus, less the two per
+  ## pane cell that `frameCellAssertions` counts (below). Compared with
+  ## `CHECKS` after the last test (`whenEveryTestRan` at the end), so a case
+  ## that returns before its assertions fails the run, which `CHECKS > 0`
+  ## could not see. Change it in the same commit as the assertions it counts.
+  ##
+  ## It holds the scenario population fixed: `entry-shell` shows no variables
+  ## and the other five do, as `plat39-readings.json` records, so a recapture
+  ## that moves a scenario's stop moves this number too.
+
+var frameCellAssertions = 0
+  ## The `ck`s the window detector's cells make, two per located cell: a
+  ## number the captured frame decides, not this file. The case adds them
+  ## BEFORE it asserts, so one that stops early still falls short.
+
 const Scenarios = ["entry-shell", "stepped-editor", "advanced-state",
                    "returned-calltrace", "continued-event-log",
                    "breakpoint-editor"]
@@ -593,6 +609,7 @@ suite "PLAT-39 — the locator, and the thresholds it is built on":
       ck g.isRead
       var overlap = false
       let cs = g.value.cells
+      frameCellAssertions += 2 * cs.len
       for i in 0 ..< cs.len:
         ck cs[i].x >= 0 and cs[i].y >= 0
         ck cs[i].x + cs[i].w <= img.width and cs[i].y + cs[i].h <= img.height
@@ -855,4 +872,4 @@ suite "PLAT-39 DIFF-8 — the same scenario, two renderers, one reader":
 
 whenEveryTestRan "CHECKS":
   echo "CHECKS: ", CHECKS
-  check CHECKS > 0
+  check CHECKS == ExpectedAssertions + frameCellAssertions

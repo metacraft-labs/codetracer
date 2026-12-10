@@ -32,6 +32,12 @@ template ck(cond: untyped) =
   inc CHECKS
   check(cond)
 
+const ExpectedAssertions = 33
+  ## Every `ck` one full run makes. Compared with `CHECKS` after the last
+  ## test (`whenEveryTestRan` at the end), so a case that returns before its
+  ## assertions fails the run, which `CHECKS > 0` could not see. Change it
+  ## in the same commit as the assertions it counts.
+
 let repo = getEnv("CODETRACER_REPO_ROOT", getCurrentDir())
 
 proc nimIdent(s: string): string =
@@ -180,4 +186,4 @@ suite "PLAT-43: the selector is not a second resolver":
 
 whenEveryTestRan "CHECKS":
   echo "CHECKS: ", CHECKS
-  check CHECKS > 0
+  check CHECKS == ExpectedAssertions

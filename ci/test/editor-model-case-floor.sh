@@ -18,6 +18,8 @@
 #   bash ci/test/editor-model-case-floor.sh PLAT-36
 #   bash ci/test/editor-model-case-floor.sh PLAT-37
 #   bash ci/test/editor-model-case-floor.sh PLAT-38
+#   bash ci/test/editor-model-case-floor.sh --exact-counts          # every entry
+#   bash ci/test/editor-model-case-floor.sh --exact-counts PLAT-42  # one entry
 #
 # THIS FILE WAS `plat24-case-floor.sh` AND IT GREW AN ARGUMENT
 # ===========================================================
@@ -40,6 +42,25 @@
 #   * the CASE FLOOR lives in the milestone, on a line reading `FLOOR: <n>
 #     cases`, and is asserted against the `[OK]` count of the milestone's
 #     suites. That half is what this script is.
+#
+# THE FIRST HALF IS CHECKED HERE TOO, IN THE SOURCE, BEFORE ANYTHING RUNS
+# =======================================================================
+# The sentence "every suite named below declares it" was a promise nothing
+# checked, and sixteen of the suites in the table broke it: they declared no
+# `ExpectedAssertions` and ended with `check CHECKS > 0`. That check cannot
+# see a case that returned before its assertions, because every other case
+# keeps the tally above zero; only a comparison with the exact count can. So
+# before it reads the milestone file or compiles anything, this script reads
+# each named suite and fails BY NAME unless the suite
+#   * declares `const ExpectedAssertions = <n>`, exactly once and spelled the
+#     way `ci/lib/run-nim-test-lane.sh` reads it when a suite dies before
+#     printing `CHECKS:`, and
+#   * has a whole-run check (`whenEveryTestRan`) that prints `CHECKS:` and
+#     compares its tally with that constant (`== ExpectedAssertions`).
+# The check reads source only, so `--exact-counts` runs it alone — over every
+# entry of the table, or over one — with no compiler and no spec checkout.
+# The number itself is the suite's to keep: the suite fails when its own
+# tally disagrees, and this script fails when a suite reports a failure.
 #
 # WHY THIS IS A SCRIPT AND NOT A LINE IN `run-nim-test-lane.sh`
 # ============================================================
@@ -106,7 +127,79 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+self="${root}/ci/test/$(basename "${BASH_SOURCE[0]}")"
 cd "${root}"
+
+# exact_count_problem SUITE — print nothing when SUITE keeps the exact
+# assertion count described in the header, and one line naming what is
+# missing otherwise. A whole-run check is the `whenEveryTestRan` line plus the
+# lines indented deeper than it; comment lines in it are not read, so a
+# comparison that is only described in a comment does not count.
+exact_count_problem() {
+	local suite="$1" decls
+	if [ ! -f "${suite}" ]; then
+		echo "${suite}: not in the tree"
+		return
+	fi
+	# The lane's own spelling (`run-nim-test-lane.sh`): a declaration this
+	# accepts is one the lane can read back.
+	decls="$(grep -cE '^[[:space:]]*const[[:space:]]+ExpectedAssertions[[:space:]]*=[[:space:]]*[0-9]+' "${suite}" || true)"
+	if [ "${decls}" -ne 1 ]; then
+		echo "${suite}: ${decls} \`const ExpectedAssertions = <n>\` declarations, expected exactly 1"
+		return
+	fi
+	if ! awk '
+		function close_block() {
+			if (inside && compared && printed) found = 1
+			inside = 0; compared = 0; printed = 0
+		}
+		inside && /^[[:space:]]*$/ { next }
+		inside {
+			match($0, /^[[:space:]]*/)
+			if (RLENGTH > indent) {
+				if ($0 !~ /^[[:space:]]*#/) {
+					if ($0 ~ /==/ && $0 ~ /ExpectedAssertions/) compared = 1
+					if ($0 ~ /CHECKS:/) printed = 1
+				}
+				next
+			}
+			close_block()
+		}
+		/^[[:space:]]*whenEveryTestRan[[:space:]]*[("]/ {
+			match($0, /^[[:space:]]*/)
+			indent = RLENGTH
+			inside = 1
+		}
+		END { close_block(); exit found ? 0 : 1 }
+	' "${suite}"; then
+		echo "${suite}: no whole-run check (\`whenEveryTestRan\`) prints \`CHECKS:\` and compares the tally \`== ExpectedAssertions\`"
+	fi
+}
+
+EXACT_COUNTS_ONLY=0
+if [ "${1:-}" = "--exact-counts" ]; then
+	EXACT_COUNTS_ONLY=1
+	shift
+	if [ "$#" -eq 0 ]; then
+		# EVERY ENTRY, read from the table below through this same script, so
+		# the suite lists are spelled in one place. The entries are the `case`
+		# labels, found the way `just editor-model-case-floors` counts them; a
+		# parse that found none would satisfy everything written over it.
+		mapfile -t entries < <(grep -oE '^PLAT-[0-9]+\)$' "${self}" | tr -d ')')
+		if [ "${#entries[@]}" -eq 0 ]; then
+			echo "FAIL: no \`PLAT-<n>)\` table entry was found in ${self}"
+			exit 1
+		fi
+		failed_entries=()
+		for entry in "${entries[@]}"; do
+			echo "=== ${entry} ==="
+			bash "${self}" --exact-counts "${entry}" || failed_entries+=("${entry}")
+		done
+		echo "EXACT COUNTS: ${#entries[@]} table entries read, ${#failed_entries[@]} failed${failed_entries[0]:+: ${failed_entries[*]}}"
+		[ "${#failed_entries[@]}" -eq 0 ] || exit 1
+		exit 0
+	fi
+fi
 
 MILESTONE_ID="${1:-PLAT-24}"
 
@@ -677,6 +770,33 @@ LAW_SUITES=("${LAW_SUITES[@]:-}")
 # shape PLAT-29 already has and a single string would have applied the
 # renderer's link flags to a file that links neither.
 SUITE_FLAGS=("${SUITE_FLAGS[@]:-}")
+
+# THE EXACT ASSERTION COUNT, read from each suite's source before anything is
+# compiled or read from the spec checkout, neither of which it needs. Every
+# suite is read and every failure named, rather than stopping at the first.
+exact_count_failures=()
+for suite in "${SUITES[@]}"; do
+	problem="$(exact_count_problem "${suite}")"
+	if [ -n "${problem}" ]; then
+		exact_count_failures+=("${problem}")
+	fi
+done
+if [ "${#exact_count_failures[@]}" -ne 0 ]; then
+	echo "FAIL: ${#exact_count_failures[@]} of ${MILESTONE_ID}'s ${#SUITES[@]} suite(s) do not keep an exact assertion count:"
+	printf '      %s\n' "${exact_count_failures[@]}"
+	echo "      Declare 'const ExpectedAssertions = <n>' with the count a full run"
+	echo "      makes, and compare the tally with it after the last test:"
+	echo '        whenEveryTestRan "CHECKS":'
+	echo '          echo "CHECKS: ", CHECKS'
+	echo "          check CHECKS == ExpectedAssertions"
+	echo "      'check CHECKS > 0' cannot see a case that returned early."
+	exit 1
+fi
+echo "EXACT COUNTS: ${#SUITES[@]} of ${#SUITES[@]} suite(s) declare \`const ExpectedAssertions\` and compare it in \`whenEveryTestRan\`"
+if [ "${EXACT_COUNTS_ONLY}" -eq 1 ]; then
+	echo "OK: ${MILESTONE_ID}'s suites keep an exact assertion count (source only; the floor was not run)."
+	exit 0
+fi
 
 if [ ! -f "${SPEC_REL}" ]; then
 	echo "FAIL: the milestone file is not here: ${SPEC_REL}"

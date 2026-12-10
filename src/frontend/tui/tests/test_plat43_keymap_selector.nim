@@ -48,6 +48,14 @@ template ck(cond: untyped) =
   inc CHECKS
   check(cond)
 
+const ExpectedAssertions = 130
+  ## Every `ck` one full run makes. Compared with `CHECKS` after the last
+  ## test (`whenEveryTestRan` at the end), so a case that returns before its
+  ## assertions fails the run, which `CHECKS > 0` could not see. Change it
+  ## in the same commit as the assertions it counts.
+  ##
+  ## Several cases loop over `BaseKeymap`: a keymap added there moves it.
+
 const
   Cols = 120
   Rows = 40
@@ -324,4 +332,4 @@ suite "PLAT-43: DIFF-12 — a selected model is the model, not a fourth keymap":
 
 whenEveryTestRan "CHECKS":
   echo "CHECKS: ", CHECKS
-  check CHECKS > 0
+  check CHECKS == ExpectedAssertions

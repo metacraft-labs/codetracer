@@ -52,8 +52,20 @@ template ck(cond: untyped) =
   inc CHECKS
   check(cond)
 
+const ExpectedAssertions = 145
+  ## Every `ck` one full run makes. Compared with `CHECKS` after the last
+  ## test (`whenEveryTestRan` at the end), so a case that returns before its
+  ## assertions fails the run, which `CHECKS > 0` could not see. Change it
+  ## in the same commit as the assertions it counts.
+  ##
+  ## That is this build's count. The renderer-less child the last case
+  ## compiles (`-d:ctGpuiShimAbsent`) has no renderer half and is held to
+  ## `RendererlessAssertions` instead, so it fails only where it must.
+const RendererlessAssertions = 116
+  ## Every `ck` one full run of the `-d:ctGpuiShimAbsent` child makes.
+
 const
-  Doc = "def calc(n):\n    total = 0\n    for i in range(n):\n" &
+  Doc ="def calc(n):\n    total = 0\n    for i in range(n):\n" &
         "        total += i\n    return total\n"
   GridCols = 72
   GridRows = 16
@@ -316,4 +328,7 @@ suite "PLAT-44: DIFF-1 with both arms writing, from real keys":
 
 whenEveryTestRan "CHECKS":
   echo "CHECKS: ", CHECKS
-  check CHECKS > 0
+  when defined(ctGpuiShimAbsent):
+    check CHECKS == RendererlessAssertions
+  else:
+    check CHECKS == ExpectedAssertions

@@ -26,6 +26,12 @@ template ck(cond: untyped) =
   inc CHECKS
   check(cond)
 
+const ExpectedAssertions = 22
+  ## Every `ck` one full run makes. Compared with `CHECKS` after the last
+  ## test (`whenEveryTestRan` at the end), so a case that returns before its
+  ## assertions fails the run, which `CHECKS > 0` could not see. Change it
+  ## in the same commit as the assertions it counts.
+
 let repo = getEnv("CODETRACER_REPO_ROOT", getCurrentDir())
 let recordPath = repo / "src/tests/visual/plat42-frame-budget.json"
 const Viewports = ["1440x900", "2560x1440"]
@@ -67,4 +73,4 @@ suite "PLAT-42: the frame budget, measured and reported":
 
 whenEveryTestRan "CHECKS":
   echo "CHECKS: ", CHECKS
-  check CHECKS > 0
+  check CHECKS == ExpectedAssertions

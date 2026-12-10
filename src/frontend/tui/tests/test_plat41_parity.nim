@@ -66,6 +66,15 @@ template ck(cond: untyped) =
   inc CHECKS
   check(cond)
 
+const ExpectedAssertions = 142
+  ## Every `ck` one full run makes. Compared with `CHECKS` after the last
+  ## test (`whenEveryTestRan` at the end), so a case that returns before its
+  ## assertions fails the run, which `CHECKS > 0` could not see. Change it
+  ## in the same commit as the assertions it counts.
+  ##
+  ## It follows `plat41-readings.json`: the desktop's file-tree entries and
+  ## flow names are looped over, so re-taking the record moves it.
+
 let repo = getEnv("CODETRACER_REPO_ROOT", getCurrentDir())
 let rec = parseJson(readFile(repo / "src/tests/visual/plat41-readings.json"))
 
@@ -363,4 +372,4 @@ suite "PLAT-41 5 — the reader's constants are the product's own":
 
 whenEveryTestRan "CHECKS":
   echo "CHECKS: ", CHECKS
-  check CHECKS > 0
+  check CHECKS == ExpectedAssertions

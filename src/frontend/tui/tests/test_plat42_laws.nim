@@ -55,6 +55,15 @@ template ck(cond: untyped) =
   inc CHECKS
   check(cond)
 
+const ExpectedAssertions = 1743
+  ## Every `ck` one full run makes. Compared with `CHECKS` after the last
+  ## test (`whenEveryTestRan` at the end), so a case that returns before its
+  ## assertions fails the run, which `CHECKS > 0` could not see. Change it
+  ## in the same commit as the assertions it counts.
+  ##
+  ## Mostly `LAW-E1` and `LAW-E2` over the eighteen corpus documents and two
+  ## media: a document added to the corpus moves it.
+
 const
   CorpusSize = 18
   Cols = 200
@@ -323,4 +332,4 @@ suite "PLAT-42: the execution row's band and the one-line rows, read from the Ru
 
 whenEveryTestRan "CHECKS":
   echo "CHECKS: ", CHECKS
-  check CHECKS > 0
+  check CHECKS == ExpectedAssertions

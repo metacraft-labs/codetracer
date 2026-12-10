@@ -36,6 +36,15 @@ template ck(cond: untyped) =
   inc CHECKS
   check(cond)
 
+const ExpectedAssertions = 98
+  ## Every `ck` one full run makes. Compared with `CHECKS` after the last
+  ## test (`whenEveryTestRan` at the end), so a case that returns before its
+  ## assertions fails the run, which `CHECKS > 0` could not see. Change it
+  ## in the same commit as the assertions it counts.
+  ##
+  ## One per distinct key of `TaskSet` (`viewmodel/tests/generators/
+  ## keymap_task_set.nim`): a task with a new key moves it.
+
 const
   ProjectFile = "doc.txt"
   ProjectText = "alpha beta\ngamma\n"
@@ -180,4 +189,4 @@ suite "PLAT-44: the arm writes the core, and saves through the project writer":
 
 whenEveryTestRan "CHECKS":
   echo "CHECKS: ", CHECKS
-  check CHECKS > 0
+  check CHECKS == ExpectedAssertions

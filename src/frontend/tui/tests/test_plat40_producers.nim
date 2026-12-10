@@ -82,6 +82,16 @@ template ck(cond: untyped) =
   inc CHECKS
   check(cond)
 
+const ExpectedAssertions = 152
+  ## Every `ck` one full run makes. Compared with `CHECKS` after the last
+  ## test (`whenEveryTestRan` at the end), so a case that returns before its
+  ## assertions fails the run, which `CHECKS > 0` could not see. Change it
+  ## in the same commit as the assertions it counts.
+  ##
+  ## One per call-trace row of the `calc` recording (26 named rows, the two
+  ## `<…>` markers aside) and per row of `plat40-readings.json`, so a change
+  ## to `test-programs/calc/main.py` or a re-taken record moves it.
+
 let repo = getEnv("CODETRACER_REPO_ROOT", getCurrentDir())
 
 const
@@ -637,4 +647,4 @@ suite "PLAT-40 4 — DIFF-9: the surfaces that draw each pane, compared as domai
 
 whenEveryTestRan "CHECKS":
   echo "CHECKS: ", CHECKS
-  check CHECKS > 0
+  check CHECKS == ExpectedAssertions

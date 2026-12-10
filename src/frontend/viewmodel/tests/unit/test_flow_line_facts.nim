@@ -25,6 +25,7 @@
 ##     src/frontend/viewmodel/tests/unit/test_flow_line_facts.nim
 
 import std/[algorithm, json, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../viewmodels/flow_vm
 import ../../backend/[backend_service, mock_backend]
@@ -38,6 +39,20 @@ from ../../../../common/types import BranchState
 const
   FixtureJson = staticRead("../fixtures/flow/zk_shields_flow_window.json")
   DefaultConfigYaml = staticRead("../../../../config/default_config.yaml")
+
+var CHECKS = 0
+template ck(cond: untyped) =
+  inc CHECKS
+  check(cond)
+
+const ExpectedAssertions = 43
+  ## Every `ck` one full run makes. Compared with `CHECKS` after the last
+  ## test (`whenEveryTestRan` at the end), so a case that returns before its
+  ## assertions fails the run, which `CHECKS > 0` could not see. Change it
+  ## in the same commit as the assertions it counts.
+  ##
+  ## Two cases loop over the captured window (its taken lines, and its facts
+  ## in order), so re-capturing `zk_shields_flow_window.json` can move it.
 
 proc yamlFlowEnabled(raw: string): string =
   ## The value of `flow.enabled` in a flat two-level YAML file: the `enabled:`
@@ -80,19 +95,19 @@ suite "PLAT-42: the flow overlay's per-line facts":
       if line > first and line <= last and line notin comments and
          line notin expected:
         expected.add line
-    check expected.len > 0
+    ck expected.len > 0
     let facts = flowLineFacts(view)
     var hits = facts.positions(flskHit)
     hits.sort()
     expected.sort()
-    check hits == expected
+    ck hits == expected
     # This window records no arm extents, so nothing may be dimmed: a state
     # without a span is not a claim about any line.
-    check facts.positions(flskSkip).len == 0
+    ck facts.positions(flskSkip).len == 0
     # And the translation every medium uses agrees.
     for line in expected:
-      check flowStateOf(facts, line) == efsTaken
-    check notTakenLinesOf(facts).len == 0
+      ck flowStateOf(facts, line) == efsTaken
+    ck notTakenLinesOf(facts).len == 0
 
   test "a declined arm dims its interior, and its header counts as having run":
     # The captured window, with one if/else added inside the function's
@@ -105,16 +120,16 @@ suite "PLAT-42: the flow overlay's per-line facts":
       "table": {"3": FlowWireNotTakenOrdinal},
       "extents": {"3": {"firstLine": 4, "lastLine": 5}}}
     let facts = flowLineFacts(view)
-    check facts.positions(flskSkip) == @[4, 5]
-    check 3 in facts.positions(flskHit)
-    check 4 notin facts.positions(flskHit)
-    check flowStateOf(facts, 4) == efsNotTaken
-    check flowStateOf(facts, 3) == efsTaken
-    check notTakenLinesOf(facts) == @[4, 5]
+    ck facts.positions(flskSkip) == @[4, 5]
+    ck 3 in facts.positions(flskHit)
+    ck 4 notin facts.positions(flskHit)
+    ck flowStateOf(facts, 4) == efsNotTaken
+    ck flowStateOf(facts, 3) == efsTaken
+    ck notTakenLinesOf(facts) == @[4, 5]
     # One entry per line, in line order — `notTakenLinesOf` and every reader
     # of `styledLines` rely on it.
     for i in 1 ..< facts.len:
-      check facts[i - 1].position < facts[i].position
+      ck facts[i - 1].position < facts[i].position
 
   test "an Unknown header carries no claim, and a header outside the function is ignored":
     var view = parseJson(FixtureJson)["viewUpdate"]
@@ -122,28 +137,28 @@ suite "PLAT-42: the flow overlay's per-line facts":
     view["location"]["functionLast"] = %8
     view["relevantStepCount"] = %*[]
     view["branchesTaken"][0].elems[0] = %*{"table": {"3": 0, "40": 1}}
-    check flowLineFacts(view).len == 0
+    ck flowLineFacts(view).len == 0
 
   test "malformed input answers empty rather than raising":
-    check flowLineFacts(nil).len == 0
-    check flowLineFacts(%*[]).len == 0
-    check flowLineFacts(%*{}).len == 0
-    check flowLineFacts(%*{"branchesTaken": [], "location": {}}).len == 0
+    ck flowLineFacts(nil).len == 0
+    ck flowLineFacts(%*[]).len == 0
+    ck flowLineFacts(%*{}).len == 0
+    ck flowLineFacts(%*{"branchesTaken": [], "location": {}}).len == 0
 
   test "the wire ordinals of NotTaken and Taken are the enum's":
-    check FlowWireNotTakenOrdinal == ord(BranchState.NotTaken)
+    ck FlowWireNotTakenOrdinal == ord(BranchState.NotTaken)
     # `Taken` joined `NotTaken` as a `mixin`ed constant when the dimming rule
     # learned that an arm entered on ANY pass outranks the file-wide sweep's
     # claim that it was not (issue #758). Both are ordinals duplicated out of
     # the enum, so both are pinned to it here: a reordering of `BranchState`
     # would otherwise silently swap which arms are dimmed.
-    check FlowWireTakenOrdinal == ord(BranchState.Taken)
-    check FlowWireTakenOrdinal != FlowWireNotTakenOrdinal
+    ck FlowWireTakenOrdinal == ord(BranchState.Taken)
+    ck FlowWireTakenOrdinal != FlowWireNotTakenOrdinal
 
   test "the native hosts' overlay default is the shipped config's":
     let enabled = yamlFlowEnabled(DefaultConfigYaml)
-    check enabled in ["true", "false"]
-    check FlowOverlayShownByDefault == (enabled == "true")
+    ck enabled in ["true", "false"]
+    ck FlowOverlayShownByDefault == (enabled == "true")
 
 suite "the flow window as the inline-value layout reads it (Shared-DOM-Front-Ends D8)":
   # `flowLayoutWindowOf` is BlockTracer's window decoder, moved into the SDK so
@@ -153,9 +168,9 @@ suite "the flow window as the inline-value layout reads it (Shared-DOM-Front-End
   test "every recorded (line, expression, pass) reaches the layout window":
     let view = parseJson(FixtureJson)["viewUpdate"]
     let window = flowLayoutWindowOf(view)
-    check window.steps.len == view["steps"].len
-    check window.loops.len == view["loops"].len
-    check window.sourceLines.len == 0          # the source is the consumer's
+    ck window.steps.len == view["steps"].len
+    ck window.loops.len == view["loops"].len
+    ck window.sourceLines.len == 0          # the source is the consumer's
     # The naive reading of the wire, beside the decoder's.
     var wire, decoded: seq[string] = @[]
     for st in view["steps"]:
@@ -169,13 +184,13 @@ suite "the flow window as the inline-value layout reads it (Shared-DOM-Front-End
       for v in st.beforeValues: decoded.add $st.line & ":" & v.expression & ":beforeValues"
       for v in st.afterValues: decoded.add $st.line & ":" & v.expression & ":afterValues"
     wire.sort(); decoded.sort()
-    check wire.len > 0
-    check decoded == wire
+    ck wire.len > 0
+    ck decoded == wire
     # A real loop carries its passes' line tables.
     var withPasses = 0
     for loop in window.loops:
       if loop.iterationSteps.len > 0: inc withPasses
-    check withPasses >= 1
+    ck withPasses >= 1
 
   test "applying the window keeps it on the ViewModel with its file and function":
     let mock = newMockBackendService(autoRespond = true)
@@ -184,13 +199,17 @@ suite "the flow window as the inline-value layout reads it (Shared-DOM-Front-End
     let capture = parseJson(FixtureJson)
     vm.applyFlowUpdate(%*{"viewUpdates": [capture["viewUpdate"]],
                           "location": capture["viewUpdate"]["location"]})
-    check vm.layoutWindow.val.steps.len == capture["viewUpdate"]["steps"].len
-    check vm.windowPath.val.len > 0
-    check vm.windowPath.val.endsWith(".nr")
+    ck vm.layoutWindow.val.steps.len == capture["viewUpdate"]["steps"].len
+    ck vm.windowPath.val.len > 0
+    ck vm.windowPath.val.endsWith(".nr")
     vm.dispose()
     store.dispose()
 
   test "malformed input answers an empty window rather than raising":
-    check flowLayoutWindowOf(nil).steps.len == 0
-    check flowLayoutWindowOf(%*{"steps": 3}).steps.len == 0
-    check flowWindowReturnsOf(%*[]).len == 0
+    ck flowLayoutWindowOf(nil).steps.len == 0
+    ck flowLayoutWindowOf(%*{"steps": 3}).steps.len == 0
+    ck flowWindowReturnsOf(%*[]).len == 0
+
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS == ExpectedAssertions

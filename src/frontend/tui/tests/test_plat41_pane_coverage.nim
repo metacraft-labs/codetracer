@@ -55,6 +55,15 @@ template ck(cond: untyped) =
   inc CHECKS
   check(cond)
 
+const ExpectedAssertions = 157
+  ## Every `ck` one full run makes. Compared with `CHECKS` after the last
+  ## test (`whenEveryTestRan` at the end), so a case that returns before its
+  ## assertions fails the run, which `CHECKS > 0` could not see. Change it
+  ## in the same commit as the assertions it counts.
+  ##
+  ## The coverage cases loop over the pane sets of `view_vocabulary/
+  ## pane_views.nim`: a pane added to them moves it.
+
 proc allPanes(): set[PaneKind] =
   for p in PaneKind: result.incl p
 
@@ -383,4 +392,4 @@ suite "PLAT-41 — the five panes DRAW DATA, not only reports":
 
 whenEveryTestRan "CHECKS":
   echo "CHECKS: ", CHECKS
-  check CHECKS > 0
+  check CHECKS == ExpectedAssertions
