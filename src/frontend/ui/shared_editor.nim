@@ -286,6 +286,12 @@ type
       ## browser: a value or selection write re-lays the text area, an
       ## aria-label write updates the accessibility tree).
     textareaWrites*: int
+    textareaQueued: bool
+      ## A text-area sync is waiting for the next animation frame
+      ## (`scheduleTextarea`).
+    textareaSyncs*: int
+      ## Deferred text-area syncs run, for a suite to count (several keys in
+      ## one frame are one sync).
       ## The text area writes made, for a suite to count.
       ## Drawn lines tokenized from the nearest state (`lineTokenRuns`), for
       ## a suite to count.
@@ -1282,6 +1288,7 @@ proc renderOverviewRulerDom(ed: SharedEditor; vh: int) =
     ed.overviewRuler.appendChild(el)
 
 proc updateTextarea(ed: SharedEditor; measuredX = NaN)
+proc scheduleTextarea(ed: SharedEditor)
 proc updateWrapCols*(ed: SharedEditor): bool
 
 proc render*(ed: SharedEditor) =
@@ -1510,14 +1517,6 @@ proc render*(ed: SharedEditor) =
   ed.drawnGutter = nextGutter
   # ---- read: every x this frame needs, measured after one layout --------
   ed.renderPhase = cstring"read"
-  # The text area's x, at the caret, read here rather than after the last
-  # write, where reading it laid the whole viewport out a second time.
-  var textareaX = NaN
-  block:
-    let head = ed.primaryOffset
-    let l0 = ed.index.lineOfOffset(head)
-    if (l0 + 1) in lines:
-      textareaX = ed.xOfByteCol(l0 + 1, head - ed.index.lineStart(l0))
   type Rect = tuple[line1, row: int; cls, title, marker: string; x0, x1: float]
   var rects: seq[Rect] = @[]
   proc addRects(line1, fc, tc: int; cls, title, marker: string;
@@ -1758,7 +1757,7 @@ proc render*(ed: SharedEditor) =
     if not ed.fullWidthZonesLayer.isNil:
       ed.fullWidthZonesLayer.setStyle("width", cstring($max(0, ed.width) & "px"))
   ed.linesContent.setStyle("height", cstring($max(1, lay.contentHeight) & "px"))
-  ed.updateTextarea(textareaX)
+  ed.scheduleTextarea()
   ed.root.setAttr("data-ct-scrollbar-visibility", cstring($sbVis))
   ed.root.setAttr("data-ct-overview-ruler",
     cstring(if ed.chromeSettings.scrollbar.overviewRuler.enabled: "true" else: "false"))
@@ -1853,6 +1852,30 @@ proc updateTextarea(ed: SharedEditor; measuredX = NaN) =
   if ed.taDrawn.lineHeight != ed.lineHeight:
     ed.textarea.setStyle("height", cstring($ed.lineHeight & "px"))
     ed.taDrawn.lineHeight = ed.lineHeight
+
+proc scheduleTextarea(ed: SharedEditor) =
+  ## The hidden text area follows a frame on the next animation frame, not
+  ## inside it: a frame drawn for a keystroke runs inside the key's handler,
+  ## and writing a focused text area's value there makes the browser lay
+  ## out the lines the frame just drew (Monaco writes its text area in its
+  ## own render, on an animation frame). Several frames before the next one
+  ## are one sync. During an input method's composition nothing is written:
+  ## the composition is the text area's, and `compositionend` syncs it.
+  if ed.textareaQueued or ed.disposed: return
+  ed.textareaQueued = true
+  rafLater(proc() =
+    ed.textareaQueued = false
+    if ed.disposed or ed.composing: return
+    inc ed.textareaSyncs
+    ed.updateTextarea())
+
+proc flushTextarea*(ed: SharedEditor) =
+  ## A pending text-area sync, now (for a caller that reads the text area
+  ## in the same task).
+  if ed.textareaQueued and not ed.composing and not ed.disposed:
+    ed.textareaQueued = false
+    inc ed.textareaSyncs
+    ed.updateTextarea()
 
 # ---------------------------------------------------------------------------
 # Changes

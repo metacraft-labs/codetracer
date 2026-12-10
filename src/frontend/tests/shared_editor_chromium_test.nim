@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 319
+  ExpectedChecks = 323
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -270,6 +270,11 @@ proc caseImeComposition() {.async.} =
   ck str(ed.root.getAttribute(cstring"data-ct-composing")) == "true",
     "the editor shows a composition in progress"
   ck ed.text == Source, "nothing is committed while composing"
+  # A frame drawn during the composition does not overwrite it.
+  ed.render()
+  await settle()
+  ck ($ed.textarea.value.to(cstring)).contains("にほ"),
+    "the composition is still the text area's: " & $ed.textarea.value.to(cstring)
   await ctIme("", "日本")
   await settle()
   ck ed.text.startsWith("日本def"), "the commit went into the document: `" &
@@ -1449,6 +1454,7 @@ proc caseJumpLaysOutOnce() {.async.} =
   ck phasesWith(log, "write-measured") == 0,
     "no layout read after the frame's last write"
   ck phasesWith(log, "write") == 0, "no layout read while the lines are written"
+  await settle()
   ck ed.textarea.style.top.to(cstring) != cstring"" and
      ed.textarea.style.left.to(cstring) != cstring"",
     "the text area still sits at the caret"
@@ -1611,16 +1617,31 @@ proc caseTextareaWritesOnlyChanges() {.async.} =
   ed.focusEditor()
   discard facadeOf(ed).setPosition(js{lineNumber: 2, column: 3})
   ed.render()
+  await settle()
   let before = ed.textareaWrites
   ed.render()
   ed.render()
+  await settle()
   ck ed.textareaWrites == before, "two unchanged frames wrote the text area " &
     $(ed.textareaWrites - before) & " times"
+  # A keystroke's frame (drawn inside the key's handler) leaves the text
+  # area alone; the next animation frame syncs it, once for several keys.
+  let syncs = ed.textareaSyncs
   discard ed.applyKeyName("x")
   ed.render()
-  ck ed.textareaWrites > before, "a keystroke wrote the text area"
-  ck $ed.textarea.value.to(cstring) == "bexta", "the text area holds the typed line: " &
+  discard ed.applyKeyName("y")
+  ed.render()
+  ck ed.textareaWrites == before, "the keystrokes' frames wrote the text area " &
+    $(ed.textareaWrites - before) & " times"
+  await settle()
+  ck ed.textareaSyncs - syncs == 1, "two keys in one frame were " &
+    $(ed.textareaSyncs - syncs) & " syncs"
+  ck ed.textareaWrites > before, "the next frame wrote the text area"
+  ck $ed.textarea.value.to(cstring) == "bexyta", "the text area holds the typed line: " &
     $ed.textarea.value.to(cstring)
+  ck ed.textarea.selectionStart.to(int) == 4 and ed.textarea.selectionEnd.to(int) == 4,
+    "the text area's caret is the document's (after `bexy`): " &
+    $ed.textarea.selectionStart.to(int)
   endCase("the text area is written only when what it shows changed")
 
 proc caseAsciiColumnsWithoutLayout() {.async.} =
