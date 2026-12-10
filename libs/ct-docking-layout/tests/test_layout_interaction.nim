@@ -603,11 +603,11 @@ suite "dropTargetsFor — pure, and medium-free (§4.2)":
   test "a pointer over a container, or over nothing, offers nothing":
     let l = deepTree()
     # "1" is the inner row: a container has no region that is not some pane's,
-    # so a hit-test landing on one is not a drop location. The source is a
-    # pane the row does NOT hold, so a container that leaked through would
-    # produce candidates rather than being refused for an unrelated reason —
-    # a flat record's `pane` field defaults to `PaneKind.low`, and a check
-    # dragging `paneEditor` would be satisfied by the duplicate refusal.
+    # so a hit-test landing on one is not a drop location. In this VALID
+    # layout the kind guard in `dropTargetsFor` is not the only thing that
+    # says so: a container carries the empty id, which names no pane, so
+    # `apply` refuses every candidate built from one. The defective layout at
+    # the end of this case is where the guard alone decides.
     check dropTargetsFor(l, paneCalltrace,
                          LayoutPointer(path: "1", zone: dzCentre)).len == 0
     check dropTargetsFor(l, paneCalltrace,
@@ -617,6 +617,32 @@ suite "dropTargetsFor — pure, and medium-free (§4.2)":
     # A pane the layout does not have is not being dragged.
     check dropTargetsFor(l, paneScratchpad,
                          LayoutPointer(path: "0", zone: dzCentre)).len == 0
+    # A CONTAINER INSIDE A STACK, where only the kind guard decides. A stack
+    # holds panes, so this layout is defective (`validate` reports
+    # `lpStackChildNotPane`). But a layout is a flat record, so the value can
+    # exist, and `apply` takes it as it is. Without the guard, a pointer on
+    # the nested column would get the stack's tab slots: those candidates are
+    # anchored on the stack's first TAB, not on the container's empty id, and
+    # `apply` accepts every one. They would be offered for a region the
+    # pointer is not in.
+    let nested = initLayout(row([
+      pane(paneCalltrace, "Call Trace"),
+      stack([pane(paneState, "State"),
+             column([pane(paneEditor, "Editor"), pane(paneFlow, "Flow")])])]))
+    let problems = validate(nested, {})
+    check problems.len == 1
+    if problems.len == 1:
+      check problems[0].kind == lpStackChildNotPane
+      check problems[0].path == "1/1"
+    # Controls. The commands those slots would issue are legal...
+    for slot in 0 .. 2:
+      checkApplied apply(nested, cmdMoveTab(paneCalltrace, paneState, slot))
+    # ...and the same drag over a tab of that stack is offered targets, so the
+    # empty list below is the container's doing, not the source's.
+    check dropTargetsFor(nested, paneCalltrace,
+                         LayoutPointer(path: "1/0", zone: dzCentre)).len > 0
+    check dropTargetsFor(nested, paneCalltrace,
+                         LayoutPointer(path: "1/1", zone: dzCentre)).len == 0
 
   test "paths round-trip against the model's own spelling":
     let l = deepTree()

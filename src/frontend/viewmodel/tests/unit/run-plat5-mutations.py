@@ -257,6 +257,10 @@ MUTATIONS = [
     ),
     Mutation(
         "P13", INTER,
+        # 2026-12-10: the case's valid layouts cannot see this arm. A
+        # container carries the empty id, so `apply` refuses every candidate
+        # built from one. Its container-inside-a-stack layout is where only
+        # the guard decides.
         "  if node.isNil or node.kind != lnPane:\n"
         "    return\n"
         "  for candidate in intoStackCandidates",
