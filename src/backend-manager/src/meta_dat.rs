@@ -1711,11 +1711,23 @@ mod tests {
     /// A raw version 5 container of `blocks` 1024-byte blocks with the given
     /// `(slot, name, size, map_block)` entries.
     fn raw_v5(blocks: usize, entries: &[(usize, &str, u64, u64)]) -> Vec<u8> {
-        let mut buf = vec![0u8; blocks * 1024];
+        raw_container(1024, 8, blocks, entries)
+    }
+
+    /// A raw version 5 container of `blocks` blocks of `block_size` bytes
+    /// whose header declares `max_entries` root entries (`0`: auto-fill),
+    /// with the given `(slot, name, size, map_block)` entries.
+    fn raw_container(
+        block_size: u32,
+        max_entries: u32,
+        blocks: usize,
+        entries: &[(usize, &str, u64, u64)],
+    ) -> Vec<u8> {
+        let mut buf = vec![0u8; blocks * block_size as usize];
         buf[0..5].copy_from_slice(&CTFS_MAGIC);
         buf[5] = 5;
-        buf[8..12].copy_from_slice(&1024u32.to_le_bytes());
-        buf[12..16].copy_from_slice(&8u32.to_le_bytes());
+        buf[8..12].copy_from_slice(&block_size.to_le_bytes());
+        buf[12..16].copy_from_slice(&max_entries.to_le_bytes());
         for &(slot, name, size, map_block) in entries {
             let off = 16 + slot * 24;
             buf[off..off + 8].copy_from_slice(&size.to_le_bytes());
@@ -1925,6 +1937,200 @@ mod tests {
         ] {
             let err = read_meta_dat_from_ctfs(&v6(p, c, r)).unwrap_err();
             assert!(err.contains(what), "{what}: {err}");
+        }
+    }
+
+    // ── Edges of the header, the recording id and the flag-gated blocks ──
+
+    /// An input shorter than the magic and version is refused as short,
+    /// whatever its first bytes are: the parser never reads past its end.
+    #[test]
+    fn an_input_shorter_than_magic_and_version_is_refused_as_short() {
+        let buf = v7_bytes();
+        for len in 0..6 {
+            assert_eq!(
+                parse_meta_dat(&buf[..len]),
+                Err(MetaDatError::TooShort { got: len }),
+                "a {len}-byte input"
+            );
+        }
+    }
+
+    /// RFC 9562 §4.1 and §5.7: the variant nibble (index 19) is one of `8`,
+    /// `9`, `a`, `b`, and the hyphens sit at indices 8, 13, 18 and 23 — a
+    /// hex digit in a hyphen's place is not the canonical form.
+    #[test]
+    fn a_recording_id_needs_each_variant_and_each_hyphen_in_place() {
+        for variant in ["8", "9", "a", "b"] {
+            let mut id = TEST_RECORDING_ID.to_owned();
+            id.replace_range(19..20, variant);
+            assert!(is_canonical_uuid_v7(&id), "variant {variant}: {id}");
+        }
+        for at in [8usize, 13, 18, 23] {
+            let mut id = TEST_RECORDING_ID.to_owned();
+            id.replace_range(at..at + 1, "f");
+            assert!(!is_canonical_uuid_v7(&id), "no hyphen at {at}: {id}");
+        }
+        assert!(!is_canonical_uuid_v7(&format!("{TEST_RECORDING_ID}0")));
+        assert!(!is_canonical_uuid_v7(&TEST_RECORDING_ID[..35]));
+    }
+
+    /// Every flag-gated block reads back as written: the MCR counters in
+    /// their order (`total_events` before `total_checkpoints`), the
+    /// replay-launch byte either way, and the layout hash little-endian.
+    #[test]
+    fn the_flag_gated_blocks_read_back_as_written() {
+        for aslr_disabled in [true, false] {
+            let mut meta = fixture_minimal();
+            meta.flags =
+                FLAG_HAS_MCR_FIELDS | FLAG_HAS_REPLAY_LAUNCH_FIELDS | FLAG_HAS_LAYOUT_SNAPSHOT;
+            meta.mcr = Some(McrFields {
+                tick_source: 1,
+                total_threads: 2,
+                atomic_mode: 3,
+                total_events: 40_000,
+                total_checkpoints: 12,
+                start_time_unix_us: 1_700_000_000_000_000,
+                platform: "linux-x86_64".to_owned(),
+                tick_granularity: "instruction".to_owned(),
+                tick_source_str: "rdtsc".to_owned(),
+                atomic_mode_str: "seq".to_owned(),
+                start_time_str: "2023-11-14T22:13:20Z".to_owned(),
+                hook_profile: "default".to_owned(),
+                hook_strategies: vec!["plt".to_owned(), "inline".to_owned()],
+            });
+            meta.replay_launch = Some(ReplayLaunchFields { aslr_disabled });
+            meta.layout_snapshot = Some(LayoutSnapshotFields {
+                layout_hash: 0x0102_0304_0506_0708,
+                layout_fingerprint: vec![9, 8, 7],
+            });
+            let bytes = serialize_meta_dat(&meta);
+            // The hash is stored least significant byte first.
+            let hash_at = bytes.len() - 1 - 3 - 8;
+            assert_eq!(bytes[hash_at..hash_at + 8], [8, 7, 6, 5, 4, 3, 2, 1]);
+            let parsed = parse_meta_dat(&bytes).expect("every block parses");
+            assert_eq!(parsed, meta);
+        }
+    }
+
+    /// A header that announces the replay-launch block but ends before its
+    /// one byte is refused as short instead of being read past its end.
+    #[test]
+    fn a_replay_launch_block_without_its_byte_is_refused() {
+        let mut buf = v7_bytes();
+        buf[6..8].copy_from_slice(&FLAG_HAS_REPLAY_LAUNCH_FIELDS.to_le_bytes());
+        assert_eq!(
+            parse_meta_dat(&buf),
+            Err(MetaDatError::StringEof {
+                declared_len: 1,
+                remaining: 0,
+            })
+        );
+    }
+
+    // ── Container layouts the tests above leave open ──────────────────────
+
+    /// Every block size the format allows (`ctfs-container.md` §1: 1024,
+    /// 2048, 4096) is read, with a direct member's data at
+    /// `block * block_size`; any other size is refused by name.
+    #[test]
+    fn every_allowed_block_size_is_read() {
+        for block_size in [1024u32, 2048, 4096] {
+            let at = block_size as usize;
+            let mut raw = raw_container(block_size, 8, 2, &[(0, "meta.dat", 3, BIT63 | 1)]);
+            raw[at..at + 3].copy_from_slice(b"abc");
+            assert_eq!(
+                read_meta_dat_from_ctfs(&raw).unwrap(),
+                b"abc",
+                "{block_size}-byte blocks"
+            );
+        }
+        let raw = raw_container(512, 8, 4, &[(0, "meta.dat", 3, BIT63 | 1)]);
+        assert_eq!(
+            read_meta_dat_from_ctfs(&raw).unwrap_err(),
+            "invalid CTFS block size 512"
+        );
+    }
+
+    /// `max_entries = 0` (auto-fill) gives the root directory the rest of
+    /// block 0: (1024 - 16) / 24 = 42 entries, and the last of them is
+    /// searched like the first.
+    #[test]
+    fn an_auto_filled_directory_is_searched_to_its_last_entry() {
+        let last = (1024 - 16) / 24 - 1;
+        let mut raw = raw_container(1024, 0, 2, &[(last, "meta.dat", 3, BIT63 | 1)]);
+        raw[1024..1027].copy_from_slice(b"abc");
+        assert_eq!(read_meta_dat_from_ctfs(&raw).unwrap(), b"abc");
+    }
+
+    /// A header declaring more entries than the container holds is searched
+    /// as far as the container holds whole entries: a member of a short
+    /// container is still found.
+    #[test]
+    fn a_directory_declared_past_the_container_is_searched_as_far_as_it_goes() {
+        let mut raw = raw_container(1024, 100_000, 2, &[(0, "meta.dat", 3, BIT63 | 1)]);
+        raw[1024..1027].copy_from_slice(b"abc");
+        assert_eq!(read_meta_dat_from_ctfs(&raw).unwrap(), b"abc");
+        assert!(!ctfs_has_member(&raw, "absent").unwrap());
+    }
+
+    /// A member of exactly one block is direct (`ctfs-container.md` §2) and
+    /// read whole; a mapped member is read whole too, block by block.
+    #[test]
+    fn a_member_of_exactly_one_block_and_a_mapped_member_are_read_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let ct = dir.path().join("trace.ct");
+        let one_block: Vec<u8> = (0..1024u32).map(|i| (i % 253) as u8).collect();
+        let two_blocks: Vec<u8> = (0..2048u32).map(|i| (i % 241) as u8).collect();
+        write_minimal_ctfs(&ct, &[("meta.dat", &one_block), ("steps.dat", &two_blocks)]).unwrap();
+        let raw = std::fs::read(&ct).unwrap();
+        assert_ne!(
+            read_u64_at(&raw, 16 + 8).unwrap().unwrap() & BIT63,
+            0,
+            "a one-block member is direct"
+        );
+        assert_eq!(read_meta_dat_from_ctfs(&raw).unwrap(), one_block);
+        assert_eq!(
+            read_ctfs_internal_file(&raw, "steps.dat").unwrap(),
+            Some(two_blocks)
+        );
+    }
+
+    /// An empty member is present; it has no size to report (nothing to
+    /// derive an event count from), while a non-empty member reports its own.
+    #[test]
+    fn an_empty_member_is_present_without_a_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let ct = dir.path().join("trace.ct");
+        write_minimal_ctfs(&ct, &[("empty", &[]), ("steps.dat", &[1u8; 1500])]).unwrap();
+        let raw = std::fs::read(&ct).unwrap();
+        assert!(ctfs_has_member(&raw, "empty").unwrap());
+        assert!(ctfs_has_member(&raw, "steps.dat").unwrap());
+        assert!(!ctfs_has_member(&raw, "absent").unwrap());
+        assert_eq!(ctfs_internal_file_size(&raw, "empty").unwrap(), None);
+        assert_eq!(
+            ctfs_internal_file_size(&raw, "steps.dat").unwrap(),
+            Some(1500)
+        );
+        assert_eq!(ctfs_internal_file_size(&raw, "absent").unwrap(), None);
+    }
+
+    /// `paths.off` holds one offset more than `paths.dat` has records, so an
+    /// empty one is refused by name — as one whose length is not a multiple
+    /// of 8 is — rather than read as "minus one records".
+    #[test]
+    fn an_empty_or_ragged_paths_off_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let ct = dir.path().join("trace.ct");
+        for (off, len) in [(&[][..], 0usize), (&[0u8; 12][..], 12)] {
+            write_minimal_ctfs(&ct, &with_empty_tables(b"/a.rs", off)).unwrap();
+            let raw = std::fs::read(&ct).unwrap();
+            assert_eq!(
+                read_source_paths_from_ctfs(&raw, 0),
+                Err(format!(
+                    "paths.off: length {len} is not a non-zero multiple of 8"
+                ))
+            );
         }
     }
 }
