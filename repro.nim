@@ -913,7 +913,10 @@ package codeTracer:
     # repository root.  `ct` looks the Wasm recorder up only by its installed
     # name, `codetracer-wasm-recorder`, so the dev build is handed to it
     # through `CODETRACER_WASM_VM_PATH`; the directory stays on PATH for the
-    # test harnesses that drive `wazero` directly.
+    # test harnesses that drive `wazero` directly.  It is set unconditionally,
+    # like `CODETRACER_CT_MCR_CMD` above: an ambient value cannot be honoured
+    # here because `getEnv` is a runtime read, not a tracked solver input (see
+    # the `buildType` note at the top of this file).
     let wasmRecorder = siblingPath(workspaceRoot, "codetracer-wasm-recorder")
     if fileExists(wasmRecorder / "wazero"):
       setEnv "CODETRACER_WASM_VM_PATH", wasmRecorder / "wazero"
