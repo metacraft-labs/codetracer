@@ -134,6 +134,10 @@ proc normalize(state: var SharedSessionViewState) =
     panel.addTags.sort(cmp[string])
     panel.removedAddTags.sort(cmp[string])
   state.closedDriverLeases.sort(cmp[string])
+  state.driverLeaseHolders.sort(proc(a, b: DriverLeaseHolder): int =
+    result = cmp(a.leaseId, b.leaseId)
+    if result == 0:
+      result = cmp(a.principalId, b.principalId))
   state.capabilityGrants.sort(proc(a, b: CapabilityGrant): int = cmp(a.id, b.id))
   state.calltrace.expandedNodes.sort(proc(a, b: AddWinsSetEntry): int = cmp(a.id, b.id))
   state.statePane.expandedPaths.sort(proc(a, b: AddWinsSetEntry): int = cmp(a.id, b.id))
@@ -450,6 +454,45 @@ proc applyRevokeCapabilities(state: var SharedSessionViewState; op: ViewOpEnvelo
 proc driverLeaseId(op: ViewOpEnvelope): DriverLeaseId =
   getStrField(op.payload, ["leaseId"], "")
 
+proc driverLeaseGivenTo*(state: SharedSessionViewState; leaseId: DriverLeaseId;
+                         principalId: PrincipalId): bool =
+  ## True when an authorized request or grant gave `leaseId` to
+  ## `principalId`. This is what a release by the lease's own holder is
+  ## checked against: the release names a holder, and the session's records
+  ## decide whether that holder is real.
+  ##
+  ## The active driver register counts as a record of its own lease, so a
+  ## snapshot written before `driverLeaseHolders` existed still lets the
+  ## current driver release the lease it holds.
+  ##
+  ## Replicas agree on the answer because a holder's release always follows
+  ## the request or grant that gave the lease (the holder learned its lease
+  ## from that op), the same ordering the capability checks rely on. A
+  ## release naming a lease that was never given to its sender is refused on
+  ## every replica, whether or not that replica has seen the lease's grant.
+  if leaseId.len == 0 or principalId.len == 0:
+    return false
+  if state.activeDriver.leaseId == leaseId and
+      state.activeDriver.principalId == principalId:
+    return true
+  for holder in state.driverLeaseHolders:
+    if holder.leaseId == leaseId and holder.principalId == principalId:
+      return true
+  false
+
+proc recordDriverLeaseHolder(state: var SharedSessionViewState;
+                             leaseId: DriverLeaseId;
+                             principalId: PrincipalId): bool =
+  ## Adds the (lease, principal) pair once; true when it was new.
+  if leaseId.len == 0 or principalId.len == 0:
+    return false
+  for holder in state.driverLeaseHolders:
+    if holder.leaseId == leaseId and holder.principalId == principalId:
+      return false
+  state.driverLeaseHolders.add DriverLeaseHolder(
+    leaseId: leaseId, principalId: principalId)
+  true
+
 proc applyDriver(state: var SharedSessionViewState; op: ViewOpEnvelope): bool =
   case op.kind
   of vokReleaseDriver, vokRevokeDriver:
@@ -464,13 +507,19 @@ proc applyDriver(state: var SharedSessionViewState; op: ViewOpEnvelope): bool =
       result = true
   else:
     let leaseId = op.driverLeaseId
+    let holder = getStrField(op.payload, ["principalId"], op.principalId)
+    # Recorded before the closed and stamp checks below: a grant that loses to
+    # a newer one, or arrives after its lease was closed, still gave the lease
+    # to its holder, and a replica that applied the same ops in another order
+    # recorded the pair too. `driverLeaseGivenTo` reads these records.
+    result = state.recordDriverLeaseHolder(leaseId, holder)
     if leaseId.len == 0 or state.closedDriverLeases.containsString(leaseId):
-      return false
+      return
     if state.activeDriver.principalId.len > 0 and
         not op.stamp.isNewer(state.activeDriver.stamp):
-      return false
+      return
     state.activeDriver = DriverRegister(
-      principalId: getStrField(op.payload, ["principalId"], op.principalId),
+      principalId: holder,
       leaseId: leaseId,
       stamp: op.stamp,
     )
@@ -800,7 +849,12 @@ proc canApplyDriverOp(state: SharedSessionViewState; op: ViewOpEnvelope): bool =
     state.hasLiveCapability(op.principalId, capControlDebugger, "activeDriver",
       op.capabilityIds)
   of vokReleaseDriver:
-    op.principalId == op.driverPrincipalId or
+    # The lease's own holder may release it. The release names its holder
+    # in the payload, and that name has to be the sender's AND a holder the
+    # session recorded for this lease: naming yourself is not holding the
+    # lease. Anyone else needs the capability to change the driver.
+    (op.principalId == op.driverPrincipalId and
+      state.driverLeaseGivenTo(op.driverLeaseId, op.principalId)) or
       state.hasLiveCapability(op.principalId, capControlDebugger, "activeDriver",
         op.capabilityIds)
   of vokRevokeDriver:

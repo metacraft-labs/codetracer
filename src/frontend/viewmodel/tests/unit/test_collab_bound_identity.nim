@@ -22,11 +22,11 @@
 ## endpoint as, and the WebRTC frame codec with the DataChannel's remote
 ## identity passed as the glue passes it. No real network is involved.
 
-import std/[json, sequtils, strutils, unittest]
+import std/[algorithm, json, sequtils, strutils, unittest]
 
 import ../../backend/mock_backend
-import ../../collab/[authority, backend_snapshots, capabilities, reducer,
-  session_core, types]
+import ../../collab/[authority, backend_snapshots, capabilities, codec, reducer,
+  session_core, snapshot, types]
 import ../../collab/transport/[in_memory, webrtc]
 
 const
@@ -273,6 +273,140 @@ suite "collaboration: the peer identity comes from the connection, not the messa
     check fromTheDriver.status == asApplied
     check room.receiver.document.state.activeDriver.principalId.len == 0
     check room.receiver.remoteRejections.len == 1
+
+  test "naming yourself as a lease's holder does not release a lease the session gave to another participant":
+    let room = hostRoom()
+    # The guest's own name on the guest's own connection, so the connection
+    # check passes: what is wrong is the claim that the guest holds
+    # `lease-driver`, which the session gave to the driver.
+    let claim = envelope(vokReleaseDriver, Guest, "actor-guest",
+      "activeDriver", %*{"principalId": Guest, "leaseId": "lease-driver"})
+
+    let result = room.sendOp("guest", claim)
+
+    check result.status == asRejected
+    let state = room.receiver.document.state
+    check state.activeDriver.principalId == Driver
+    check state.activeDriver.leaseId == "lease-driver"
+    check "lease-driver" notin state.closedDriverLeases
+    room.receiver.checkLoggedAsSender(rmkViewOp, fromGuest, Guest, claim.opId)
+
+    # Control: the driver releases the lease it was given.
+    let own = room.sendOp("driver", envelope(vokReleaseDriver, Driver,
+      "actor-driver", "activeDriver",
+      %*{"principalId": Driver, "leaseId": "lease-driver"}))
+    check own.status == asApplied
+    check room.receiver.document.state.activeDriver.principalId.len == 0
+    check "lease-driver" in room.receiver.document.state.closedDriverLeases
+    check room.receiver.remoteRejections.len == 1
+
+  test "a lease nobody has been given cannot be closed ahead of its grant":
+    let room = hostRoom()
+    let early = room.sendOp("guest", envelope(vokReleaseDriver, Guest,
+      "actor-guest", "activeDriver",
+      %*{"principalId": Guest, "leaseId": "lease-next"}))
+    check early.status == asRejected
+    check "lease-next" notin room.receiver.document.state.closedDriverLeases
+
+    # The driver then takes that lease, and the grant takes effect.
+    let taken = room.sendOp("driver",
+      driverGrant(Driver, "actor-driver", Driver, "lease-next"))
+    check taken.status == asApplied
+    check room.receiver.document.state.activeDriver.principalId == Driver
+    check room.receiver.document.state.activeDriver.leaseId == "lease-next"
+
+  test "who holds each lease travels in the join snapshot, so a joiner agrees on a holder's release":
+    # The host lets the guest drive, then takes over with a newer lease: the
+    # guest's `lease-guest` is superseded but still the guest's to release.
+    # The guest holds no capability to change the driver, so only the record
+    # of its lease can let its release through.
+    var hostDocument = sessionDocument(Host)
+    check hostDocument.applyViewOp(
+      driverGrant(Host, "actor-host", Guest, "lease-guest")).status == asApplied
+    check hostDocument.applyViewOp(
+      driverGrant(Host, "actor-host", Host, "lease-host")).status == asApplied
+    check hostDocument.state.activeDriver.leaseId == "lease-host"
+    check not hostDocument.state.hasLiveCapability(Guest, capControlDebugger,
+      "activeDriver")
+
+    # The snapshot crosses the wire as JSON, as a join snapshot does.
+    var joinerDocument = parseSharedSessionSnapshot(
+      parseJson($hostDocument.snapshot.toJson)).documentFromSnapshot
+    check joinerDocument.state.driverLeaseHolders ==
+      hostDocument.state.driverLeaseHolders
+    check joinerDocument.state.driverLeaseGivenTo("lease-guest", Guest)
+    check not joinerDocument.state.driverLeaseGivenTo("lease-guest", Driver)
+
+    let release = envelope(vokReleaseDriver, Guest, "actor-guest",
+      "activeDriver", %*{"principalId": Guest, "leaseId": "lease-guest"})
+    check hostDocument.applyViewOp(release).status == asApplied
+    check joinerDocument.applyViewOp(release).status == asApplied
+    check $hostDocument.state.toJson == $joinerDocument.state.toJson
+    check "lease-guest" in joinerDocument.state.closedDriverLeases
+    check joinerDocument.state.activeDriver.leaseId == "lease-host"
+
+  test "a snapshot without lease records still lets the active driver release its own lease":
+    # A snapshot written before the records existed: the active driver
+    # register is the only record, and it vouches for its own lease alone.
+    # The guest drives here because it holds no capability to change the
+    # driver, so nothing but that register can let its release through.
+    var document = sessionDocument(Host)
+    check document.applyViewOp(
+      driverGrant(Host, "actor-host", Guest, "lease-guest")).status == asApplied
+    let node = document.snapshot.toJson
+    node["state"].delete("driverLeaseHolders")
+    var older = parseSharedSessionSnapshot(node).documentFromSnapshot
+    check older.state.driverLeaseHolders.len == 0
+    check older.state.activeDriver.principalId == Guest
+
+    check older.applyViewOp(envelope(vokReleaseDriver, "principal-viewer",
+      "actor-viewer", "activeDriver",
+      %*{"principalId": "principal-viewer", "leaseId": "lease-guest"})).status ==
+        asRejected
+    check older.applyViewOp(envelope(vokReleaseDriver, Guest, "actor-guest",
+      "activeDriver", %*{"principalId": Guest, "leaseId": "lease-guest"})).status ==
+        asApplied
+    check older.state.activeDriver.principalId.len == 0
+    check "lease-guest" in older.state.closedDriverLeases
+
+  test "lease records converge: replicas that apply the same lease ops in any order agree":
+    # Each holder's release follows the grant it releases, as it does in a
+    # session (the holder learned its lease from that grant); everything else
+    # may arrive in any order. The claim on `lease-b` names a holder the
+    # session never recorded and is refused in every order.
+    let base = initSharedSessionDocument(sessionId = Session,
+      traceIdentity = "bound-identity-trace", authorityPrincipalId = Host,
+      backendOwnerId = Host)
+    let grantA = driverGrant(Host, "actor-host", Driver, "lease-a")
+    let grantB = driverGrant(Host, "actor-host", Host, "lease-b")
+    let releaseA = envelope(vokReleaseDriver, Driver, "actor-driver",
+      "activeDriver", %*{"principalId": Driver, "leaseId": "lease-a"})
+    let claimB = envelope(vokReleaseDriver, Guest, "actor-guest",
+      "activeDriver", %*{"principalId": Guest, "leaseId": "lease-b"})
+    let ops = [grantA, grantB, releaseA, claimB]
+
+    var order = [0, 1, 2, 3]
+    var canonical: seq[string]
+    while true:
+      if order.find(0) < order.find(2):
+        var document = base
+        for index in order:
+          let outcome = document.applyViewOp(ops[index])
+          if index == 3:
+            check outcome.status == asRejected
+          else:
+            check outcome.status == asApplied
+        check document.state.activeDriver.principalId == Host
+        check document.state.activeDriver.leaseId == "lease-b"
+        check document.state.closedDriverLeases == @["lease-a"]
+        check document.state.driverLeaseHolders == @[
+          DriverLeaseHolder(leaseId: "lease-a", principalId: Driver),
+          DriverLeaseHolder(leaseId: "lease-b", principalId: Host)]
+        canonical.add $document.state.toJson
+      if not order.nextPermutation:
+        break
+    check canonical.len == 12
+    check canonical.deduplicate.len == 1
 
   test "the guest's own operation is accepted on its own connection":
     let room = hostRoom()

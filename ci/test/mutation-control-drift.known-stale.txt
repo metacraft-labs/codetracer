@@ -1489,3 +1489,10 @@ src/frontend/viewmodel/tests/unit/plat24-text-store-mutation-control.sha256	src/
 # connection (submitDebugCommand takes the sender), so plat33-collab owes a
 # re-grade for those bytes.
 src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_collab_authority_m4.nim	90e806948ca5c8d48000f53b2791a523d3855c8860060a4de41ab52d00b3c04f	6f8b3b79c8d7f7d3fc64733611114a8d92df39fc76495e505c855e912afd4e1c
+
+# 2026-12-10: fix(collab): a driver lease is released only by the principal
+# the session gave it to. reducer.nim records each lease's holder and checks a
+# release against that record; codec.nim carries the records in snapshots, so
+# plat33-collab owes a re-grade for both.
+src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	src/frontend/viewmodel/collab/reducer.nim	e9aa7ff2cb39ac81a555353a32957c044f142ec535679074e4e4381b9ec9267d	3b78f28216102b5e86b0f83f01cf84bbf3fd72c07120cde3d3c576abb436253e
+src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	src/frontend/viewmodel/collab/codec.nim	1811ffc24c3e85b511e2fbc2de89a4dd53a52c697902ad6e57d3f14dd341f282	0d645d43dd360a30c639e0a54c09abec03aeb010ea74914fce0528739fc6bb83

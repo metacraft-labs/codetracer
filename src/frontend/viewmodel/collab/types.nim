@@ -167,6 +167,14 @@ type
     leaseId*: DriverLeaseId
     stamp*: CollabStamp
 
+  DriverLeaseHolder* = object
+    ## One driver lease and the principal an authorized request or grant gave
+    ## it to. A release by a lease's own holder is checked against these
+    ## records, so who holds a lease comes from the session's history and not
+    ## from the release message.
+    leaseId*: DriverLeaseId
+    principalId*: PrincipalId
+
   AddWinsSetEntry* = object
     id*: string
     addTags*: seq[ViewOpId]
@@ -310,6 +318,10 @@ type
     capabilityGrants*: seq[CapabilityGrant]
     activeDriver*: DriverRegister
     closedDriverLeases*: seq[DriverLeaseId]
+    driverLeaseHolders*: seq[DriverLeaseHolder]
+      ## Grow-only: every authorized request or grant adds its (lease,
+      ## principal) pair, whether or not it became the active driver, so two
+      ## replicas that applied the same ops hold the same records in any order.
     focusedPanelId*: LwwStringRegister
     layout*: seq[LogicalPanel]
     calltrace*: SharedCalltraceViewState
