@@ -475,6 +475,133 @@ suite "the kind set obeys K1..K4":
     for v in TargetFamily:
       check token(v) in listed
 
+  test "the family tokens are the frozen wire spellings":
+    ## A family token is frozen for the life of a schema major version, and
+    ## the producer that writes it is a separate, PATH-discovered binary, so
+    ## each spelling is pinned literally: one derived from the enum would
+    ## follow a rename that every deployed producer would then disagree with.
+    const wire = [
+      (tfUnknown, "unknown"), (tfUnassessable, "unassessable"),
+      (tfSingleFile, "single-file"), (tfProjectDirectory, "project-directory"),
+      (tfPrebuiltArtefact, "prebuilt-artefact"), (tfCommand, "command"),
+      (tfExistingRecording, "existing-recording")]
+    var members = 0
+    for v in TargetFamily: inc members
+    check wire.len == members
+    for (family, spelling) in wire:
+      checkpoint(spelling)
+      check token(family) == spelling
+
+  test "the understood specific kinds keep their wire spellings":
+    ## The specific kinds travel on the wire too.  They are additive within a
+    ## major version, but renaming one is a removal plus an addition: a
+    ## producer still sending the old spelling would degrade to the family.
+    check @UnderstoodSpecificKinds == @[
+      "cargo-project", "noir-project", "cairo-project", "aiken-project",
+      "move-project", "sway-project", "foundry-project", "lean-project",
+      "crystal-project", "leo-project", "nimscript", "nim-source",
+      "wasm-cargo-project", "wasm-module"]
+
+  test "every diagnostic names the producer trimmed, and a blank one as (unnamed)":
+    ## `namedProducer` is how every refusal and degradation spells the
+    ## producer.  Surrounding whitespace is not part of the name, and a name
+    ## that is only whitespace is no name at all.
+    check namedProducer("ct-native-replay/0.9.0") == "ct-native-replay/0.9.0"
+    check namedProducer("  ct-native-replay/0.9.0\n") == "ct-native-replay/0.9.0"
+    check namedProducer("") == "(unnamed)"
+    check namedProducer(" \t\n") == "(unnamed)"
+    # And through the diagnostics a consumer actually prints.
+    let degraded = TargetKind(specific: @["cmake-project"],
+                              family: tfProjectDirectory)
+    check "Producer: p/1." in
+      degraded.understand(UnderstoodSpecificKinds, "  p/1  ").diagnostic
+    check "Producer: (unnamed)." in
+      degraded.understand(UnderstoodSpecificKinds, "   ").diagnostic
+    let refused = TargetKind(specific: @["x"], family: tfUnassessable)
+    check "Producer: p/1." in
+      refused.understand(UnderstoodSpecificKinds, "\tp/1\n").diagnostic
+    var decoded: TargetKind
+    var diag = ""
+    check(not parseKind([KindCargoProject], "some-future-family", " p/1 ",
+                        decoded, diag))
+    check "Producer: p/1." in diag
+
+  test "parseKind collapses a repeated specific kind and keeps the producer's order":
+    var decoded: TargetKind
+    var diag = ""
+    check parseKind([KindCargoProject, "cmake-project", KindCargoProject,
+                     "cmake-project"], "project-directory", "p", decoded, diag)
+    check diag == ""
+    check decoded.specific == @[KindCargoProject, "cmake-project"]
+    check decoded.family == tfProjectDirectory
+
+  test "a kind repeated in the set is one kind, never a collision":
+    ## The specific kinds are a SET (rule K1; `specificKinds` is its sorted,
+    ## deduplicated spelling), so naming a kind twice says nothing more than
+    ## naming it once: no resolution or derivation may count it twice.
+    let cargoTwice = TargetKind(specific: @[KindCargoProject, KindCargoProject],
+                                family: tfProjectDirectory)
+    let r = cargoTwice.resolveKind([KindCargoProject])
+    check r.status == krExact
+    check r.token == KindCargoProject
+    check r.candidates.len == 0
+    let verdict = cargoTwice.understand(UnderstoodSpecificKinds, "p/1")
+    check verdict.status == krExact
+    check verdict.ok
+    check verdict.diagnostic == ""
+    check toolchainForKind(cargoTwice) == tcCargo
+    check toolchainAmbiguity(cargoTwice).len == 0
+    let moduleTwice = TargetKind(specific: @[KindWasmModule, KindWasmModule],
+                                 family: tfSingleFile)
+    check targetIsaForAssessment(moduleTwice, slUnknown) == tiWasm
+    check targetIsaAmbiguity(moduleTwice).len == 0
+    let scriptTwice = TargetKind(specific: @[KindNimScript, KindNimScript],
+                                 family: tfSingleFile)
+    check targetIsaForAssessment(scriptTwice, slNim) == tiNimVm
+    check targetIsaAmbiguity(scriptTwice).len == 0
+    # ...and a kind repeated inside a real collision is named once.
+    let toolchainClash = TargetKind(
+      specific: @[KindCargoProject, KindNoirProject, KindCargoProject],
+      family: tfProjectDirectory)
+    check toolchainAmbiguity(toolchainClash).sorted ==
+      @[KindCargoProject, KindNoirProject].sorted
+    let isaClash = TargetKind(
+      specific: @[KindNimScript, KindNimSource, KindNimScript],
+      family: tfSingleFile)
+    check targetIsaAmbiguity(isaClash).sorted ==
+      @[KindNimScript, KindNimSource].sorted
+
+  test "each diagnostic is empty outside the outcome it reports":
+    ## A line printed on every run carries no information, so each of the
+    ## three diagnostics speaks only for its own outcome -- and the
+    ## degradation only when something was actually passed over.
+    let nothing: seq[string] = @[]
+    let exact = TargetKind(specific: @[KindCargoProject],
+                           family: tfProjectDirectory).resolveKind([KindCargoProject])
+    let bareFamily = TargetKind(specific: @[], family: tfSingleFile)
+    let familyOnly = bareFamily.resolveKind(UnderstoodSpecificKinds)
+    let ambiguous = TargetKind(specific: @[KindCargoProject, KindNoirProject],
+                               family: tfProjectDirectory).resolveKind(
+                                 UnderstoodSpecificKinds)
+    let refused = TargetKind(specific: @["x"],
+                             family: tfUnassessable).resolveKind(nothing)
+    check exact.status == krExact
+    check familyOnly.status == krFamilyOnly
+    check familyOnly.skipped.len == 0
+    check ambiguous.status == krAmbiguous
+    check refused.status == krRefused
+    for r in [exact, familyOnly, ambiguous, refused]:
+      checkpoint($r.status)
+      check r.degradationDiagnostic("p/1") == ""
+      check (r.unassessableDiagnostic("p/1").len > 0) == (r.status == krRefused)
+      check (r.ambiguityDiagnostic("p/1").len > 0) == (r.status == krAmbiguous)
+    # A family with nothing more specific proceeds, and silently.
+    let verdict = bareFamily.understand(UnderstoodSpecificKinds, "p/1")
+    check verdict.status == krFamilyOnly
+    check verdict.ok
+    check verdict.token == token(tfSingleFile)
+    check verdict.diagnostic == ""
+
 suite "the assessment composes with codetracer.target-recognition.v1":
 
   test "the schema string is a v1 name and is in the supported list":
@@ -717,6 +844,22 @@ suite "the project-marker kinds match the algorithm they were read from":
                                       family: tfSingleFile)) == tcNimScriptVm
     check toolchainForKind(TargetKind(specific: @[KindNimSource],
                                       family: tfSingleFile)) == tcNimC
+
+  test "every project kind implies one toolchain, and no two manifests share one":
+    ## `toolchainForKind` derives from the kind alone the one axis no `Lang`
+    ## can name.  Each of the ten manifests names its own toolchain; the wasm
+    ## crate is the one other kind that implies a manifest's toolchain (Cargo).
+    var seen: seq[Toolchain] = @[]
+    for row in ProjectMarkerKinds:
+      let tc = toolchainForKind(TargetKind(specific: @[row.kind],
+                                           family: tfProjectDirectory))
+      checkpoint(row.kind & " -> " & token(tc))
+      check tc != tcUnknown
+      check tc notin seen
+      seen.add(tc)
+    check seen.len == ProjectMarkerKinds.len
+    check toolchainForKind(TargetKind(specific: @[KindWasmCargoProject],
+                                      family: tfProjectDirectory)) == tcCargo
 
   test "targetIsaForAssessment refuses two ISA-deciding kinds (K2), and names them":
     let clash = TargetKind(specific: @[KindNimScript, KindNimSource],
