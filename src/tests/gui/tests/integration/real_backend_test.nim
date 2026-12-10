@@ -40,15 +40,19 @@
 ## - replay-server built, anywhere ``src/common/replay_server_path.nim``
 ##   searches (``REPLAY_SERVER_BIN`` overrides)
 ## - The Wasm test trace must exist: ``src/db-backend/trace/``
-## - For Python/Noir tests: ``ct`` binary must be built and recorders installed
+## - For Python/Noir tests: ``ct`` binary must be built and recorders installed.
+##   Each program is recorded once per run, into the active CodeTracer data
+##   directory (``$CODETRACER_HOME/data``, a scratch directory under every
+##   test harness), never into or out of the developer's own profile.
 ##
 ## Compile and run:
 ##   just test-vm-gui-headless   (or: nim c -r --path:src/frontend/viewmodel \
 ##                                src/tests/gui/tests/integration/real_backend_test.nim)
 
-import std/[json, os, unittest, strutils]
+import std/[json, os, osproc, sequtils, strutils, tables, unittest]
 import isonim/core/[signals, computation]
 import headless_session
+import ../../../../frontend/test_support/recording_fixtures
 import ../../../../common/replay_server_path   # the one search order
 import store/[replay_data_store, types]
 
@@ -574,94 +578,73 @@ suite "Real backend: full debugging workflow":
 # ---------------------------------------------------------------------------
 # Helper: locate or record a trace for a given test program
 # ---------------------------------------------------------------------------
+#
+# Every recording this suite opens lives in the ACTIVE CodeTracer data
+# directory, `ct_home.ctDataDir()`: `$CODETRACER_HOME/data`, which every test
+# harness points at a scratch directory of its own (the force-imported
+# `test_support/state_isolation`, `ci/lib/run-nim-test-lane.sh`). Finding a
+# recording there and resolving the id `ct record` prints are the shared
+# `test_support/recording_fixtures`, as in this lane's other suites
+# (noir_space_ship_test, language_smoke_test, multi_session_test).
+#
+# This file used to walk `getHomeDir() / ".local" / "share" / "codetracer"`
+# itself and to keep a cache of its own under
+# `getTempDir() / "ct-headless-test-traces"`. The harnesses move
+# `CODETRACER_HOME`, not `HOME`, so the walk replayed whatever recording the
+# developer's own data directory held under a matching name, and the cache
+# outlived the run, its recorder and its program. Sweep D of
+# `src/common/ct_home_isolation_test.nim` fails a test source that builds the
+# home data directory.
 
-proc findCtFile(dir: string): string =
-  ## Return the path to the first ``.ct`` file in ``dir``, or "" if none.
-  for kind, path in walkDir(dir):
-    if kind != pcFile:
-      continue
-    if path.endsWith(".ct"):
-      return path
-  return ""
+const recordTimeoutSec = 120
+  ## How long one ``ct record`` may run. A broken or hung recorder then fails
+  ## its case instead of stalling the lane.
 
-proc isUsableTraceDir(dir: string): bool =
-  ## Return true if ``dir`` contains a trace format the replay-server can open.
-  if fileExists(dir / "trace.bin"):
-    return true
-  if dirExists(dir / "rr"):
-    return true
-  if findCtFile(dir).len > 0:
-    return true
-  return false
+var recordedThisRun = initTable[(string, string), string]()
+  ## The recording this process made of each program, keyed by the program's
+  ## path and the ``--lang`` it was recorded with. ``ct record`` names a
+  ## recording after its id, not its program, so ``findExistingTrace`` cannot
+  ## find this run's own recordings by name: without this table every case
+  ## would record its program again.
 
-proc findExistingTrace(programPattern: string): string =
-  ## Search ``~/.local/share/codetracer/`` for a pre-recorded trace whose
-  ## metadata program field contains ``programPattern``.
-  ## Returns the trace directory path, or "" if not found.
-  ##
-  ## Considers ``trace.bin`` (DB), ``rr/`` (rr-replay), and CTFS ``.ct``
-  ## formats.  CTFS-only traces (no external metadata file) are skipped
-  ## during search because the metadata is embedded inside the container.
-  let baseDir = getHomeDir() / ".local" / "share" / "codetracer"
-  if not dirExists(baseDir):
-    return ""
-
-  # Iterate trace directories in reverse order (newer traces first).
-  for kind, path in walkDir(baseDir):
-    if kind != pcDir:
-      continue
-    # No `trace-` prefix filter here.  Commit 31812021 removed one from this
-    # file's twin because recordings stopped being named `trace-*` when M-REC-8
-    # moved them to UUIDv7 recording ids -- with the filter in place this proc
-    # matched nothing at all.  The fix never reached this copy, because this
-    # copy was the one no lane ran.
-    if not isUsableTraceDir(path):
-      continue
-    # M-REC-1.5: trace metadata lives in the CTFS `meta.dat` inside
-    # `trace.ct`.  This helper used to read it from sidecar JSONs;
-    # those are retired.  As a lightweight fallback, derive the
-    # program name from the trace folder name (recorders name the
-    # directory after the program), which is sufficient for the
-    # pattern-match-only logic below.  A full meta.dat reader would
-    # be more robust but pulls in heavier dependencies than the test
-    # helper warrants today.
-    let folderName = path.extractFilename()
-    let program = folderName
-    if programPattern in program:
-      return path
-  return ""
+proc recordTraceToDefaultLocation(programPath: string;
+                                  lang: string = ""): string =
+  ## Record ``programPath`` with ``ct record`` and no ``-o``, so that ``ct``
+  ## stores the recording in the active data directory under its recording
+  ## id, and return that directory, which ``recordingDirFromOutput`` resolves
+  ## from the ``recordingId:`` line ``ct`` prints. A recorder that fails or
+  ## times out raises ``IOError``; one that exits 0 without a usable
+  ## recording raises ``RecordingArtifactError``.
+  let ctBin = findCtBinary()
+  var args = @["record"]
+  if lang.len > 0:
+    args.add("--lang")
+    args.add(lang)
+  args.add(programPath)
+  let fullCmd = "timeout " & $recordTimeoutSec & " " & quoteShell(ctBin) &
+                " " & args.mapIt(quoteShell(it)).join(" ")
+  let (output, exitCode) = execCmdEx(fullCmd)
+  if exitCode != 0:
+    raise newException(IOError,
+      "ct record failed (exit " & $exitCode & "): " & output)
+  recordingDirFromOutput(output)
 
 proc findOrRecordTrace(testProgram: string; lang: string = "";
                        entryFile: string = "";
                        programPattern: string = ""): string =
-  ## Locate a pre-recorded trace for ``testProgram`` or record a fresh one.
-  ## Returns the path to the trace directory.
-  ##
-  ## First searches ``~/.local/share/codetracer/`` for existing traces whose
-  ## program field matches ``programPattern`` (or ``testProgram`` if not given).
-  ## Falls back to recording a fresh trace with ``ct record``.
+  ## Locate a recording of ``testProgram`` in the active CodeTracer data
+  ## directory (``ctDataDir()``, a scratch directory under every test
+  ## harness), or record one there. Returns the recording's directory.
   ##
   ## ``testProgram`` is the directory name under ``test-programs/``
-  ## (e.g. "py_sudoku_solver", "noir_space_ship").
+  ## (e.g. "py_console_logs", "noir_space_ship"). ``programPattern``
+  ## (``testProgram`` if not given) is matched against the names of the
+  ## recording directories already there.
   ##
   ## ``entryFile`` is the entry point file within the test program directory
   ## (e.g. "main.py" for Python).  If empty, the directory itself is passed
   ## to ``ct record`` (e.g. for Noir programs that use Nargo.toml).
   let pattern = if programPattern.len > 0: programPattern else: testProgram
-
-  # 1. Search for existing traces in the user's trace store.
-  let existing = findExistingTrace(pattern)
-  if existing.len > 0:
-    echo "  Using existing trace: ", existing
-    return existing
-
-  # 2. Check the temp cache from a previous test run.
-  let cacheDir = getTempDir() / "ct-headless-test-traces" / testProgram
-  if isUsableTraceDir(cacheDir):
-    echo "  Using cached trace: ", cacheDir
-    return cacheDir
-
-  # 3. Record a fresh trace.
   let thisFile = currentSourcePath()
   # SIX `parentDir`s, not five: this file lives at
   # src/tests/gui/tests/integration/, so five levels up lands on
@@ -674,9 +657,23 @@ proc findOrRecordTrace(testProgram: string; lang: string = "";
   let programDir = repoRoot / "test-programs" / testProgram
   let programPath = if entryFile.len > 0: programDir / entryFile
                     else: programDir
+
+  # 1. The recording an earlier case of this run made of the program.
+  let key = (programPath, lang)
+  if key in recordedThisRun:
+    return recordedThisRun[key]
+
+  # 2. A recording already in the active data directory whose name matches.
+  let existing = findExistingTrace(pattern)
+  if existing.len > 0:
+    echo "  Using existing trace: ", existing
+    return existing
+
+  # 3. Record a fresh one into the active data directory.
   echo "  Recording trace for: ", programPath
-  result = recordTrace(programPath, cacheDir, lang)
+  result = recordTraceToDefaultLocation(programPath, lang)
   echo "  Recorded trace to: ", result
+  recordedThisRun[key] = result
 
 proc stepToSourceFile(session: HeadlessDebugSession; pattern: string) =
   ## Step forward until the current file path contains ``pattern``.

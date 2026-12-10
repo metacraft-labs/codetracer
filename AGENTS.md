@@ -310,8 +310,10 @@ Full table: codetracer-specs `spec/Architecture/Per-User-State-Locations.md`.
   something, export a scratch `CODEX_HOME` as well, and to exercise the pane
   put the stub agent on `PATH` (`tests/agent-activity/acp-stub-agent-harness.ts`).
 - `src/common/ct_home_isolation_test.nim` fails a harness that stops setting it,
-  a suite that redirects a home variable without it, and a resolver that
-  ignores it.
+  a suite that redirects a home variable without it, a resolver that ignores
+  it, and a test that builds `~/.local/share/codetracer` from the home
+  directory itself instead of asking `ctDataDir()` (find a recording with
+  `src/frontend/test_support/recording_fixtures.nim`).
 
 ## Running the linter
 

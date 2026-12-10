@@ -32,7 +32,10 @@
 ##        C. no product source resolves a per-user location from an OS
 ##           variable without also going through `ct_home`;
 ##        C2. no CI script, `just` recipe or tool does either: the same rule
-##           over `ci/`, `scripts/`, `tools/` and the `justfile`.
+##           over `ci/`, `scripts/`, `tools/` and the `justfile`;
+##        D. no TEST source — the files sweep C leaves out, and the GUI
+##           suite's TypeScript — builds the developer's own CodeTracer data
+##           directory (`~/.local/share/codetracer`) from the home directory.
 ##
 ## The behavioural "the child lands in its scratch dir" pin for a SPAWNED
 ## process is `trace_index_test`'s "resolves its trace index INSIDE its scratch
@@ -195,6 +198,67 @@ proc generated(rel: string): bool =
     if part.startsWith("build") or part in ["node_modules", "target", "dist"] or
         "nimcache" in part:
       return true
+
+proc isTestSource(rel: string): bool =
+  ## Whether `rel`, a `.nim` or `.rs` source under `src/`, is a test, a test
+  ## helper or part of the test support tree. Sweep C reads every OTHER
+  ## source and sweep D reads these, through this one predicate, so no source
+  ## falls between the two.
+  let name = rel.extractFilename
+  "/tests/" in rel or "/test_support/" in rel or
+    name.endsWith("_test.nim") or name.startsWith("test_") or
+    name.endsWith("_test_helper.nim")
+
+const HomeDirSources = [
+  # Nim: the OS home directory (`userHomeDir` is `ct_home`'s spelling of it),
+  # or a path relative to it.
+  "getHomeDir(", "userHomeDir(", "expandTilde(", "getEnv(\"HOME\"",
+  "getEnv(\"USERPROFILE\"",
+  # Rust: `dirs::home_dir`, `std::env::home_dir`, the variables.
+  "home_dir(", "var(\"HOME\")", "var_os(\"HOME\")", "var(\"USERPROFILE\")",
+  "var_os(\"USERPROFILE\")",
+  # TypeScript: `os.homedir()`, the variables.
+  "homedir(", "env.HOME", "env[\"HOME\"]", "env.USERPROFILE",
+  # A home-relative path written into a literal, in any language.
+  "\"~/", "$HOME/", "${HOME}/"]
+
+const DataDirTail = ".local/share/codetracer"
+  ## The CodeTracer data directory below the home directory: where `ctDataDir`
+  ## puts recordings and the trace index when `CODETRACER_HOME` is unset.
+
+proc literalPath(code: string): string =
+  ## The double-quoted string literals of `code`, in order, joined with `/`:
+  ## a path read the way a test assembles one, whatever joins its parts (Nim's
+  ## `/`, `path.join(…)`, Rust's `.join(…)`) and however many lines the call
+  ## spans. `getHomeDir() / ".local" / "share" / "codetracer"` contributes
+  ## `.local/share/codetracer`. A literal never runs past its own line, so a
+  ## quote inside a Nim character literal (`'"'`) costs at most that line.
+  var parts: seq[string] = @[]
+  var i = 0
+  while i < code.len:
+    if code[i] != '"':
+      inc i
+      continue
+    var lit = ""
+    var j = i + 1
+    while j < code.len and code[j] notin {'"', '\n'}:
+      if code[j] == '\\' and j + 1 < code.len and code[j + 1] != '\n':
+        inc j
+      lit.add code[j]
+      inc j
+    parts.add lit
+    i = j + 1
+  parts.join("/")
+
+proc spellsHomeDataDir(code: string): bool =
+  ## Whether `code` reaches the home directory AND spells the CodeTracer data
+  ## directory below it — the developer's own `~/.local/share/codetracer`,
+  ## which `CODETRACER_HOME` does not move because nothing resolves it through
+  ## `ct_home`. A data path with no home directory in the file (a literal
+  ## `/home/dev/.local/share/codetracer/trace-7` handed to a pure function)
+  ## names nobody's directory and is not counted.
+  HomeDirSources.anyIt(it in code) and
+    (DataDirTail in code or DataDirTail in literalPath(code))
 
 suite "CODETRACER_HOME — this process":
 
@@ -430,12 +494,11 @@ suite "CODETRACER_HOME — the sweeps":
     var scanned, resolving = 0
     for path in walkDirRec(repoRoot / "src"):
       let rel = path.relativePath(repoRoot).replace('\\', '/')
-      if generated(rel) or "/tests/" in rel or "/test_support/" in rel:
+      if generated(rel):
         continue
-      let name = path.extractFilename
-      let ext = path.splitFile.ext
-      if ext notin [".nim", ".rs"] or name.endsWith("_test.nim") or
-          name.startsWith("test_") or name.endsWith("_test_helper.nim"):
+      # Tests are sweep D's: a test resolves its directories through the
+      # harness's scratch home, so "names ct_home somewhere" is too weak there.
+      if path.splitFile.ext notin [".nim", ".rs"] or isTestSource(rel):
         continue
       inc scanned
       let text = readFile(path)
@@ -536,3 +599,118 @@ suite "CODETRACER_HOME — the sweeps":
       " spell a per-user directory")
     check scanned > 500
     check resolving >= intentional.len + 2
+
+  test "D0: the home-data-directory detector reads each spelling a test uses":
+    ## Sweep D is only as good as `spellsHomeDataDir`, so its spellings are
+    ## pinned here, each next to a near miss that must NOT count.
+    const cases = [
+      # The component spelling `real_backend_test.nim` used, on one line …
+      ("let d = getHomeDir() / \".local\" / \"share\" / \"codetracer\"", true),
+      # … across statements, and across a wrapped call.
+      ("let home = getHomeDir()\nlet d = home / \".local\" / \"share\" /\n" &
+       "  \"codetracer\"", true),
+      ("let d = getHomeDir() / \".local/share\" / \"codetracer\"", true),
+      ("let d = expandTilde(\"~/.local/share/codetracer\")", true),
+      ("let d = getEnv(\"HOME\") & \"/.local/share/codetracer\"", true),
+      ("path.join(os.homedir(), \".local\", \"share\",\n" &
+       "  \"codetracer\")", true),
+      ("const d = `${os.homedir()}/.local/share/codetracer`;", true),
+      ("dirs::home_dir().unwrap().join(\".local\").join(\"share\")" &
+       ".join(\"codetracer\")", true),
+      # The scratch-home spelling every test should use.
+      ("let d = ctDataDir() / \"recording\"", false),
+      # A literal path handed to a pure function: nobody's directory.
+      ("check rootFor(\"/home/dev/.local/share/codetracer/trace-7\") == r",
+       false),
+      # The home directory, but not CodeTracer's data directory below it.
+      ("let s = getHomeDir() / \".local\" / \"state\"", false),
+      ("let v = getHomeDir() / \".vimrc\"", false)]
+    for (snippet, expected) in cases:
+      checkpoint(snippet)
+      check spellsHomeDataDir(snippet) == expected
+    # A comment that names the path is not code: sweep D reads `codeLines`.
+    let commented = "## Searches ``getHomeDir() / \".local/share/codetracer\"``"
+    check spellsHomeDataDir(commented)
+    check not spellsHomeDataDir(codeLines(commented, "x.nim").join("\n"))
+
+  test "D: no test builds the developer's own CodeTracer data directory":
+    ## WHY. Sweep C reads product sources only, and leaves every test, test
+    ## helper and `test_support/` module to the harness that isolates it. But
+    ## the harnesses isolate a test by setting `CODETRACER_HOME`, not `HOME`
+    ## (sweep A), so a test that builds `getHomeDir() / ".local" / "share" /
+    ## "codetracer"` ITSELF reads — or writes — the developer's real
+    ## recordings and trace index, under every harness. Until 2026-12-10
+    ## `src/tests/gui/tests/integration/real_backend_test.nim` did: it walked
+    ## that directory and replayed the first recording whose folder name
+    ## contained its program's, while `ctDataDir()` (`$CODETRACER_HOME/data`,
+    ## a scratch directory under every harness) was there to use instead.
+    ##
+    ## WHAT. A test source whose CODE reaches the home directory and spells
+    ## `.local/share/codetracer` below it fails (`spellsHomeDataDir`, pinned
+    ## by D0). A test finds the data directory through `ct_home.ctDataDir()`
+    ## (`ctUserDataDir()` in the GUI suite's `lib/ct-home.ts`;
+    ## `ct_home::area(Area::Data)` from `libs/ct-home` in Rust), and a
+    ## recording through `recording_fixtures.findExistingTrace`.
+    ##
+    ## ALLOWED sites are listed with their reason: ones that build the path
+    ## and never read or write the directory, or reach it only when
+    ## `CODETRACER_HOME` is unset, as `ct_home` itself does. An entry that no
+    ## longer matches fails: a stale exemption would excuse the next file to
+    ## take its name.
+    const allowed = [
+      ("src/common/ct_home_isolation_test.nim", "this suite: the needles " &
+       "above, and the case that compares each resolver, with " &
+       "CODETRACER_HOME unset, to the historical default it computes and " &
+       "never reads or writes"),
+      ("src/tests/gui/lib/ct-home.ts", "the GUI suite's spelling of " &
+       "ct_home: $CODETRACER_HOME/data first, which lib/fixtures.ts sets " &
+       "for every worker and every process it launches (sweep B); the home " &
+       "directory only when CODETRACER_HOME is unset, as ct_home does")]
+    var nimScanned, rsScanned, tsScanned, resolving = 0
+    var used: seq[string] = @[]
+    for path in walkDirRec(repoRoot / "src"):
+      let rel = path.relativePath(repoRoot).replace('\\', '/')
+      if generated(rel):
+        continue
+      let ext = path.splitFile.ext
+      if ext == ".nim" and isTestSource(rel):
+        inc nimScanned
+      elif ext == ".rs" and isTestSource(rel):
+        inc rsScanned
+      elif ext == ".ts" and rel.startsWith("src/tests/gui/"):
+        inc tsScanned
+      else:
+        continue
+      let code = codeLines(readFile(path), path).join("\n")
+      if not spellsHomeDataDir(code):
+        continue
+      inc resolving
+      let ok = allowed.anyIt(it[0] == rel)
+      if ok:
+        used.add rel
+      else:
+        checkpoint(rel & " builds the developer's own CodeTracer data " &
+          "directory (~/" & DataDirTail & ") from the home directory. The " &
+          "harnesses set CODETRACER_HOME, not HOME, so this reads the " &
+          "developer's real recordings and trace index. Use " &
+          "ct_home.ctDataDir() ($CODETRACER_HOME/data, a scratch directory " &
+          "under every harness) and recording_fixtures.findExistingTrace " &
+          "(ctUserDataDir() from lib/ct-home.ts in the GUI suite), or, if " &
+          "the site never reads or writes that directory, list it here " &
+          "with the reason.")
+      check ok
+    for (rel, reason) in allowed:
+      if rel notin used:
+        checkpoint("stale exemption " & rel & " (" & reason & "): it no " &
+          "longer builds the home data directory; remove the entry.")
+      check rel in used
+    checkpoint("scanned " & $nimScanned & " Nim, " & $rsScanned & " Rust and " &
+      $tsScanned & " TypeScript test sources; " & $resolving &
+      " build the home data directory")
+    # Anti-vacuity: each language's test tree is read (about 1400, 300 and
+    # 250 files when this was written), and the allowances above, one Nim and
+    # one TypeScript, prove the detector still sees a real spelling in each.
+    check nimScanned > 1000
+    check rsScanned > 100
+    check tsScanned > 100
+    check resolving >= allowed.len
