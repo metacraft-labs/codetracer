@@ -68,15 +68,31 @@ type
 const
   PeerSource = "src/frontend/viewmodel/tests/integration/collab_peer_process.nim"
   PeerBinary = "src/frontend/viewmodel/tests/integration/collab_peer_process"
+  PeerSourceRoot = "src/frontend/viewmodel"
+    ## The tree the peer process is built from (`collab/`, the view models,
+    ## the mock backend).
 
 proc containsOp(ops: openArray[ViewOpEnvelope]; opId: ViewOpId): bool =
   for op in ops:
     if op.opId == opId:
       return true
 
+proc peerBinaryIsCurrent(): bool =
+  ## The binary is reused only when no Nim source under `PeerSourceRoot` is
+  ## newer than it. Comparing against the peer's own source alone reused a
+  ## binary built before a change to `collab/`, and the peers then encoded
+  ## the shared state differently from this process, so the states never
+  ## matched. The binary is git-ignored, so a fresh checkout always builds.
+  if not fileExists(PeerBinary) or fileNewer(PeerSource, PeerBinary):
+    return false
+  for path in walkDirRec(PeerSourceRoot):
+    if path.splitFile.ext == ".nim" and fileNewer(path, PeerBinary):
+      return false
+  true
+
 proc compilePeerProcess(): string =
   doAssert fileExists(PeerSource), "missing " & PeerSource
-  if fileExists(PeerBinary) and not fileNewer(PeerSource, PeerBinary):
+  if peerBinaryIsCurrent():
     return PeerBinary
   let cmd = "nim c --out:" & quoteShell(PeerBinary) & " " & quoteShell(PeerSource)
   let exitCode = execShellCmd(cmd)
