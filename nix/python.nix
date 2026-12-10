@@ -45,12 +45,13 @@
 # WHAT THIS DOES NOT REACH — stated because a single source that silently
 # covers half the product is the same defect it is meant to fix:
 #
-#   * `.github/workflows/codetracer.yml`'s two `actions/setup-python@v5` steps
-#     (the `origin-dap-windows-*` lanes) carry the version as a YAML literal.
-#     `setup-python` runs BEFORE the recorder is checked out in those jobs, so
-#     it cannot read the file. It is therefore CHECKED rather than derived:
+#   * The two Windows origin-DAP lanes, in `.github/workflows/`
+#     `origin-dap-windows.yml` and `origin-dap-windows-nightly.yml`, carry the
+#     version as a literal in `uv venv --python 3.N`. That step runs BEFORE
+#     the recorder is checked out in those jobs, so it cannot read the file.
+#     It is therefore CHECKED rather than derived:
 #     `scripts/test-python-version-alignment.sh` (H1) fails when the literal
-#     and the declaration disagree.
+#     and the declaration disagree, and when it cannot find one.
 #   * `codetracer/env.ps1` — the native-Windows DIY environment — provisions no
 #     Python at all (zero occurrences of the word). On that lane `ct record
 #     x.py` resolves an interpreter via `src/ct/trace/record.nim:52-78`:
