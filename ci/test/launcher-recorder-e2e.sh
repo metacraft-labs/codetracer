@@ -236,6 +236,17 @@ note() { echo "  ..   $*"; }
 # codetracer-specs/Testing/Cross-Repo-CI-Integration.md, "NixOS Runner
 # Gotchas"), and a YAML library would be a new toolchain requirement on every
 # participating repo.
+#
+# Input outside the subset is a PARSE-ERROR and exit 3, never a partial
+# result: a tab, an unrecognised line, and a `- ` sequence item in the column
+# of the key just before it.  That last one is legal YAML when the key opens
+# the sequence (`runtime:` then `- ruby` at the same indent), but the reader
+# below closes a key's block on any line at the key's indent, so it took the
+# item for the key's sibling and filed it under the key's PARENT:
+# `discovery[]=ruby` instead of `discovery.runtime[]=ruby`.  The runtime list,
+# which is optional, then went missing with exit 0 and nothing downstream
+# could notice.  `keyind` is the column of the last key read: the line's own
+# indent for `key:`, two more for the `key` of `- key:`.
 # ---------------------------------------------------------------------------
 flatten_fixture() {
 	awk '
@@ -245,7 +256,7 @@ flatten_fixture() {
 			if (s ~ /^'"'"'.*'"'"'$/) return substr(s, 2, length(s) - 2)
 			return s
 		}
-		BEGIN { depth = 0; indents[0] = -1; paths[0] = "" }
+		BEGIN { depth = 0; indents[0] = -1; paths[0] = ""; keyind = -1 }
 		{
 			line = $0
 			sub(/\r$/, "", line)
@@ -258,8 +269,13 @@ flatten_fixture() {
 			parent = paths[depth]
 
 			if (rest ~ /^- /) {
+				if (ind == keyind) {
+					print "PARSE-ERROR: sequence item at the same indent as the key before it in line " NR ": " line > "/dev/stderr"
+					exit 3
+				}
 				item = trim(substr(rest, 3))
 				if (item ~ /^[A-Za-z0-9_.-]+:( |$)/) {
+					keyind = ind + 2
 					key = item; sub(/:.*$/, "", key)
 					val = item; sub(/^[A-Za-z0-9_.-]+:[ ]?/, "", val); val = trim(val)
 					idx = counter[parent]++
@@ -274,6 +290,7 @@ flatten_fixture() {
 			}
 
 			if (rest ~ /^[A-Za-z0-9_.-]+:/) {
+				keyind = ind
 				key = rest; sub(/:.*$/, "", key)
 				val = rest; sub(/^[A-Za-z0-9_.-]+:[ ]?/, "", val); val = trim(val)
 				np = (parent == "" ? key : parent "." key)

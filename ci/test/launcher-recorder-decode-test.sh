@@ -208,12 +208,12 @@ fi
 # with the remedy in its message.  Each case runs in a subshell, because the
 # loader's failure path is `die`, which exits.
 load_refuses() { # <hex> <out> -> 0 when the loader exits non-zero
-	( load_v4_golden "$1" "$2" ) >/dev/null 2>&1 && return 1
+	(load_v4_golden "$1" "$2") >/dev/null 2>&1 && return 1
 	return 0
 }
 names_remedy() { # <hex> <out> -> 0 when the loader's failure message names the golden
 	local err
-	err="$( (load_v4_golden "$1" "$2") 2>&1 )"
+	err="$( (load_v4_golden "$1" "$2") 2>&1)"
 	[[ $err == *"could not decode $1"* ]]
 }
 printf 'ABC\n' >"$TMP/m0-odd.hex"
@@ -550,6 +550,93 @@ sed 's/^  version-prefix: .*/  version-prefix-absent: "this recorder has no --ve
 	"$TMP/f-v4-ok.yml" >"$TMP/f-absent.yml"
 check "a fixture that DECLARES the missing --version is accepted" \
 	run_validate "$TMP/f-absent.yml"
+
+# M14: a sequence item in the column of the key that owns it is a parse error,
+# whichever key that is.  `key:` followed by `- item` at the key's indent is
+# legal YAML, but it is outside the subset every launcher-compat.yml documents
+# (nesting is two-space indentation), and the parser used to misread the item
+# as the key's SIBLING: it closed the key's block and filed the item under the
+# key's parent, exit 0.  Measured on the parser before this rule existed:
+#
+#     discovery:                    discovery.method=path-prepend
+#       method: path-prepend   ->   discovery[]=ruby
+#       runtime:
+#       - ruby
+#
+# `discovery.runtime` is optional, so nothing downstream missed it and the
+# driver went on without pinning the recorder's runtime.  The rule is asserted
+# at the PARSER's exit status (3, as for a tab or an unrecognised line), not
+# through validate_fixture: a required sequence lost this way is also rejected
+# later for being absent, and that unrelated rejection must not satisfy these
+# checks.
+flatten_status() { # <fixture-path> -> echoes flatten_fixture's exit status
+	flatten_fixture "$1" >"$TMP/m14.flat" 2>"$TMP/m14.err"
+	echo "$?"
+}
+parse_error_at() { # <fixture-path> <line-no> -> 0 when the parser exits 3 naming that line
+	[[ $(flatten_status "$1") == 3 ]] &&
+		grep -q "^PARSE-ERROR: .* line $2: " "$TMP/m14.err"
+}
+flattens_to() { # <fixture-path> <flat-line> -> 0 when it parses and emits that line
+	[[ $(flatten_status "$1") == 0 ]] && grep -qxF -- "$2" "$TMP/m14.flat"
+}
+# Each case is a document with the item in its key's column, rejected at the
+# item's line, and its control: the same document with the item indented two
+# more spaces, which must parse and keep the item under its key.
+m14_case() { # <stem> <where> <line-no> <document> <indented-document> <flat-line>
+	printf '%s' "$4" >"$TMP/m14-$1.yml"
+	printf '%s' "$5" >"$TMP/m14-$1-ok.yml"
+	check "M14: an item at the indent of $2 exits 3 with a PARSE-ERROR naming line $3" \
+		parse_error_at "$TMP/m14-$1.yml" "$3"
+	check "M14 (control): indented under $2, the item flattens to '$6'" \
+		flattens_to "$TMP/m14-$1-ok.yml" "$6"
+}
+m14_case runtime "a nested key (discovery.runtime)" 4 \
+	$'discovery:\n  method: path-prepend\n  runtime:\n  - ruby\nscenarios:\n  - id: a\n    kind: record\n' \
+	$'discovery:\n  method: path-prepend\n  runtime:\n    - ruby\nscenarios:\n  - id: a\n    kind: record\n' \
+	'discovery.runtime[]=ruby'
+m14_case top "a top-level key (scenarios)" 3 \
+	$'schema: launcher-compat/v1\nscenarios:\n- id: a\n  kind: record\n' \
+	$'schema: launcher-compat/v1\nscenarios:\n  - id: a\n    kind: record\n' \
+	'scenarios.0.kind=record'
+m14_case item-key "a key inside a sequence item" 4 \
+	$'scenarios:\n  - id: a\n    recorder-flag:\n    - -o\n' \
+	$'scenarios:\n  - id: a\n    recorder-flag:\n      - -o\n' \
+	'scenarios.0.recorder-flag[]=-o'
+m14_case item-head "the key that opens a sequence item" 3 \
+	$'scenarios:\n  - recorder-flag:\n    - -o\n' \
+	$'scenarios:\n  - recorder-flag:\n      - -o\n' \
+	'scenarios.0.recorder-flag[]=-o'
+m14_case deep "a key two mappings down" 5 \
+	$'scenarios:\n  - id: a\n    expect:\n      stdout-contains:\n      - "x"\n' \
+	$'scenarios:\n  - id: a\n    expect:\n      stdout-contains:\n        - "x"\n' \
+	'scenarios.0.expect.stdout-contains[]=x'
+# For `- key:` the column that counts is the KEY's, two right of the dash, so
+# a dash in the dash's own column is the next item.  One-key items in a row
+# are the case that tells the two columns apart.
+printf 'scenarios:\n  - id: a\n  - id: b\n' >"$TMP/m14-siblings.yml"
+check "M14 (control): consecutive one-key items are siblings, the second flattens to 'scenarios.1.id=b'" \
+	flattens_to "$TMP/m14-siblings.yml" 'scenarios.1.id=b'
+# The rule is "the indent of the last key", whether or not that key opened a
+# block: an item under a key that holds a value is not YAML at all, and was
+# filed under the parent the same way.
+printf 'discovery:\n  method: path-prepend\n  - ruby\n' >"$TMP/m14-valued.yml"
+check "M14: an item at the indent of a key that holds a value exits 3 with a PARSE-ERROR naming line 3" \
+	parse_error_at "$TMP/m14-valued.yml" 3
+
+# The defect as the driver met it: a COMPLETE fixture, which validate_fixture
+# accepted with the runtime gone.
+with_runtime() { # <src> <dst> <item-line> -> the fixture with a discovery.runtime block
+	awk -v item="$3" '{ print } /^  method: detect-siblings$/ { print "  runtime:"; print item }' "$1" >"$2"
+}
+with_runtime "$TMP/f-v4-ok.yml" "$TMP/m14-full.yml" "  - ruby"
+check_not "M14: a complete fixture whose discovery.runtime item sits at its key's indent is REJECTED" \
+	run_validate "$TMP/m14-full.yml"
+with_runtime "$TMP/f-v4-ok.yml" "$TMP/m14-full-ok.yml" "    - ruby"
+check "M14 (control): the same fixture with the item indented is accepted" \
+	run_validate "$TMP/m14-full-ok.yml"
+check "M14 (control): ... and keeps the runtime as discovery.runtime[]=ruby" \
+	flattens_to "$TMP/m14-full-ok.yml" 'discovery.runtime[]=ruby'
 
 # ---------------------------------------------------------------------------
 echo
