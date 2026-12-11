@@ -9,6 +9,7 @@ import std/[json, sequtils, strutils, tables, unittest]
 
 import plugin_host/protocol
 import ../../../../common/view_vocabulary/vocabulary
+import ../../../../common/key_names
 
 suite "§11.4.1: framing":
 
@@ -189,3 +190,185 @@ suite "§11.7.2: bindings and when clauses":
     check evalWhen("a && !b", ctx)
     check not evalWhen("a && b", ctx)
     check evalWhen("!!a", ctx)
+
+suite "§11.4.1: the frame cap is inclusive":
+
+  test "a frame of exactly 4 MiB is written and read; one byte more is not":
+    # The cap is the largest frame allowed, not the first one refused: a
+    # plugin that fills a frame to the limit must not be cut off at it.
+    let payload = newString(MaxProtocolFrameBytes)
+    let f = encodeFrame(payload)
+    check f.len == MaxProtocolFrameBytes + 4
+    var r: FrameReader
+    r.feed(f[0 ..< 4])
+    var frame: string
+    # The length alone is not oversize; the payload is simply not there yet.
+    check r.next(frame) == fsIncomplete
+    r.feed(f[4 .. ^1])
+    check r.next(frame) == fsFrame
+    check frame.len == MaxProtocolFrameBytes
+    check r.buffered == 0
+
+suite "§11.4.5: an epoch read from anything else":
+
+  test "an epoch that is missing, or not an object, is at no position":
+    for n in [JsonNode(nil), newJNull(), %*[1, 2], %"s", %*{}]:
+      let e = epochFrom(n)
+      check e.session == ""
+      check e.position == -1
+      check e.revision == -1
+    # An epoch is never current at "no position" by accident: a real one
+    # starts at position 0.
+    check not samePosition(epochFrom(nil), Epoch(session: "", position: 0))
+
+suite "§11.4.2: the handshake's refusals name what was wrong":
+
+  test "a first message that is not a hello is refused":
+    let c = checkProcessHello(%*{"type": "activated", "plugin": "acme.a"},
+                              "acme", @["acme.a"])
+    check not c.ok
+    check c.problems.len == 1
+    check c.problems[0].contains("'acme'")
+    check c.problems[0].contains("not a hello")
+    check c.pluginIds.len == 0
+    check not checkProcessHello(nil, "acme", @["acme.a"]).ok
+    check not checkProcessHello(%*["hello"], "acme", @["acme.a"]).ok
+
+  test "a process that says it is another package is refused, naming both":
+    let p = processHello("other", @[("acme.a", "1.0.0")])
+    let c = checkProcessHello(p, "acme", @["acme.a"])
+    check not c.ok
+    check c.problems.len == 1
+    check c.problems[0].contains("'acme'")
+    check c.problems[0].contains("'other'")
+
+  test "the process's features are read, and a hello without any has none":
+    let p = processHello("acme", @[("acme.a", "1.0.0")], @["autoAck", "x.y"])
+    let c = checkProcessHello(p, "acme", @["acme.a"])
+    check c.ok
+    check c.features == @["autoAck", "x.y"]
+    check checkProcessHello(processHello("acme", @[("acme.a", "1.0.0")]),
+                            "acme", @["acme.a"]).features.len == 0
+
+suite "§11.4.4: every required field, by name":
+
+  test "each attributed message type is a violation without each of its fields":
+    # The expectations are written out rather than read from
+    # `RequiredFields`: a loop over the table it checks agrees with any edit
+    # made to that table, a dropped field included.
+    let expected = @[
+      ("activated", @["plugin"]),
+      ("activation-failed", @["plugin", "reason"]),
+      ("action", @["plugin", "vm", "action"]),
+      ("publish-batch", @["plugin", "viewModel", "batch", "epoch"]),
+      ("view", @["plugin", "surface", "tree"]),
+      ("view-patch", @["plugin", "surface", "patch"]),
+      ("status", @["plugin", "item"]),
+      ("enablement", @["plugin", "op", "enabled"]),
+      ("context", @["plugin", "key"]),
+      ("push-layer", @["plugin", "token", "owner", "bindings"]),
+      ("pop-layer", @["plugin", "token"]),
+      ("ack", @["plugin", "id"]),
+      ("decorations", @["plugin", "document", "items"])]
+    check expected.len == RequiredFields.len
+    let reg = @["acme.a"]
+    for (name, fields) in expected:
+      var whole = %*{"type": name}
+      for f in fields:
+        whole[f] = if f == "plugin": %"acme.a" else: %"x"
+      check violation(whole, reg) == ""
+      for missing in fields:
+        if missing == "plugin": continue
+        var cut = %*{"type": name}
+        for f in fields:
+          if f != missing:
+            cut[f] = if f == "plugin": %"acme.a" else: %"x"
+        let why = violation(cut, reg)
+        checkpoint name & " without " & missing & ": " & why
+        check why.contains("without '" & missing & "'")
+
+  test "the replies a request is matched by carry its id":
+    let reg = @["acme.a"]
+    for t in ["answer", "rows", "done"]:
+      check violation(%*{"type": t, "plugin": "acme.a"}, reg).contains("without 'id'")
+      check violation(%*{"type": t, "plugin": "acme.a", "id": "r1"}, reg) == ""
+    # `error` names its request where it is matched, not on the wire.
+    check violation(%*{"type": "error", "plugin": "acme.a"}, reg) == ""
+
+  test "a log line and a progress report still name their plugin":
+    let reg = @["acme.a"]
+    check violation(%*{"type": "log", "message": "hi"}, reg).contains("names no plugin")
+    check violation(%*{"type": "progress"}, reg).contains("names no plugin")
+    check violation(%*{"type": "hello"}, reg) == ""
+
+suite "§11.4.4: the view codec keeps every field a plugin sets":
+
+  test "disabled options, a first-row highlight and a first-row selection survive":
+    let tree = viewTreeNode("root", "Root", @[
+      viewList("l", @[ViewOption(id: "a", label: "A"),
+                      ViewOption(id: "b", label: "B", disabled: true)],
+               highlight = 0),
+      viewSelect("s", @[ViewOption(id: "x", label: "X")], selected = 0)])
+    let back = decodeViewTree(tree.toJson)
+    check back.error == ""
+    let l = back.tree.children[0]
+    check l.options.len == 2
+    check not l.options[0].disabled
+    check l.options[1].disabled
+    check l.highlight == 0
+    let s = back.tree.children[1]
+    check s.selected == 0
+    check s.highlight == 0
+    # And a node that sets neither keeps "none" (-1), not row 0.
+    check back.tree.selected == -1
+    check back.tree.highlight == -1
+
+suite "§11.4.4, §11.4.7: patches":
+
+  test "the patched tree is held to the node budget as a whole":
+    # Each replacement fits on its own; together with the rest of the tree
+    # it does not.
+    let tree = viewTreeNode("root", "Root", @[viewText("a", ""), viewText("b", "")])
+    let patch = %*[{"id": "a", "node": viewTreeNode("a", "A", @[
+      viewText("a1", ""), viewText("a2", "")]).toJson}]
+    let refused = applyViewPatch(tree, patch, budget = 4)
+    check refused.error.contains("the patched tree has 5 nodes, more than 4")
+    let tree2 = viewTreeNode("root", "Root", @[viewText("a", ""), viewText("b", "")])
+    let fits = applyViewPatch(tree2, patch, budget = 5)
+    check fits.error == ""
+    check fits.nodes == 5
+    check countNodes(fits.tree) == 5
+
+  test "a patch that is not an array, or for a surface with no tree, is refused":
+    let tree = viewTreeNode("root", "Root", @[viewText("a", "old")])
+    let notArray = applyViewPatch(tree, %*{"id": "a", "node": viewText("a", "new").toJson})
+    check notArray.error.contains("not an array")
+    check tree.children[0].text == "old"
+    check applyViewPatch(nil, %*[]).error.contains("has no tree")
+    check applyViewPatch(tree, nil).error.contains("not an array")
+
+suite "§11.7.2: binding rows":
+
+  test "a row's op may be spelled `command`, and its scope defaults to the window":
+    # The manifest's own spelling (`"command": "watch.add-changed"`) is what
+    # plugin authors write; `op` wins when a row has both.
+    let rows = bindingsFrom(%*[
+      {"key": "F7", "command": "watch.add-changed", "when": "plugin.ct-lens.watch.hasChanges"},
+      {"key": "shift+f7", "op": "jump.mode", "command": "ignored", "scope": "ct-lens.jump/calls"}])
+    check rows.len == 2
+    check rows[0].op == "watch.add-changed"
+    check rows[0].scope == "window"
+    check rows[0].whenClause == "plugin.ct-lens.watch.hasChanges"
+    check rows[0].key == bindingKeyName("F7")
+    check rows[1].op == "jump.mode"
+    check rows[1].scope == "ct-lens.jump/calls"
+    check rows[1].whenClause == ""
+    check bindingsFrom(nil).len == 0
+    check bindingsFrom(%*{"key": "F7"}).len == 0
+
+  test "a binding row round-trips through its JSON form":
+    # The key is stored in its canonical spelling, which is what a row read
+    # back from the wire carries.
+    let row = PluginBinding(key: bindingKeyName("ctrl+alt+m"), op: "lens.mode",
+                            scope: "ct-lens.jump/calls", whenClause: "a && !b")
+    check bindingsFrom(%*[row.toJson]) == @[row]
