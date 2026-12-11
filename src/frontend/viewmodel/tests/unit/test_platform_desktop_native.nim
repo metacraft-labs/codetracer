@@ -26,7 +26,7 @@
 ##   nim c -r --path:src/frontend/viewmodel \
 ##     src/frontend/viewmodel/tests/unit/test_platform_desktop_native.nim
 
-import std/[os, strutils, times, unittest]
+import std/[algorithm, os, strutils, tempfiles, times, unittest]
 
 import ../../platform/platform
 import ../../host/desktop_native
@@ -51,6 +51,20 @@ proc awaitOutcome[T](future: PlatformFuture[PlatformOutcome[T]]
   drainPlatformCallbacks()
   doAssert settled, "a facade future never settled"
   captured
+
+template withCodetracerHome(dir: string; body: untyped) =
+  ## Runs `body` with `CODETRACER_HOME` set to `dir`, and puts the inherited
+  ## value (the private home `test_support/state_isolation` gives every test
+  ## program) back afterwards, whatever happens. The settings scopes resolve
+  ## their directory on every call, so a case under a home of its own starts
+  ## from empty scopes and can see every file it made.
+  let inherited = getEnv("CODETRACER_HOME")
+  putEnv("CODETRACER_HOME", dir)
+  try:
+    body
+  finally:
+    if inherited.len > 0: putEnv("CODETRACER_HOME", inherited)
+    else: delEnv("CODETRACER_HOME")
 
 suite "the desktop instantiation serves the filesystem facade for real":
 
@@ -105,6 +119,21 @@ suite "the desktop instantiation serves the filesystem facade for real":
     let dirStat = awaitOutcome(host.fs.stat(root / "sub"))
     check dirStat.ok
     check dirStat.value.kind == fekDirectory
+
+  test "stat says whether the file's owner may write it":
+    ## `FsStat.readOnly`, asserted in both directions: a stat that gave the
+    ## same answer for every file would pass either half on its own. The
+    ## permission bits decide, so the answer is the same when the suite runs
+    ## as root.
+    let path = root / "locked.txt"
+    check awaitOutcome(host.fs.writeText(path, "x")).ok
+    let writable = awaitOutcome(host.fs.stat(path))
+    check writable.ok
+    check not writable.value.readOnly
+    setFilePermissions(path, {fpUserRead, fpGroupRead, fpOthersRead})
+    let locked = awaitOutcome(host.fs.stat(path))
+    check locked.ok
+    check locked.value.readOnly
 
   test "exists answers over stat without inventing an error":
     check awaitOutcome(host.fs.writeText(root / "here.txt", "x")).ok
@@ -213,6 +242,28 @@ suite "the desktop instantiation runs real processes":
     check run.ok
     check run.value.stdout.strip() == "set-by-facade"
 
+  test "env adds to the inherited environment, and clearEnv starts from nothing":
+    ## `ProcessSpec.env` is "additions and overrides only": a child given one
+    ## variable still sees everything its parent has. `clearEnv` asks for the
+    ## opposite: the named variables and nothing else. `/bin/sh` by absolute
+    ## path, and `printf` a builtin, because a cleared environment has no PATH
+    ## and the case is about the child's environment, not the program search.
+    putEnv("CT_NS1_INHERITED", "from-the-parent")
+    try:
+      let script = "printf '%s|%s' \"$CT_NS1_INHERITED\" \"$CT_NS1_ADDED\""
+      let added = awaitOutcome(host.process.run(ProcessSpec(
+        command: "/bin/sh", args: @["-c", script],
+        env: @[(key: "CT_NS1_ADDED", value: "added")])))
+      check added.ok
+      check added.value.stdout == "from-the-parent|added"
+      let cleared = awaitOutcome(host.process.run(ProcessSpec(
+        command: "/bin/sh", args: @["-c", script],
+        env: @[(key: "CT_NS1_ADDED", value: "added")], clearEnv: true)))
+      check cleared.ok
+      check cleared.value.stdout == "|added"
+    finally:
+      delEnv("CT_NS1_INHERITED")
+
   test "a program that does not exist is pkNotFound, not a crash":
     let run = awaitOutcome(host.process.run(
       processSpec("ct-no-such-program-ns1")))
@@ -261,6 +312,33 @@ suite "the desktop instantiation runs real processes":
       inc turns
     check exited
     check observedCode == 0
+
+  test "a started child's exit is reported once, however often the host polls":
+    ## `pumpDesktopProcesses` runs on every turn of the host's loop, long after
+    ## a child has ended. Its `onExit` must fire once, since a second call
+    ## would report one run as two. The bound on the poll is a ceiling for a
+    ## wedged child, not a timing assertion: the loop ends at the first report.
+    var exits = 0
+    var last: ProcessExit
+    proc onOutput(chunk: ProcessOutputChunk) = discard
+    proc onExit(exit: ProcessExit) =
+      inc exits
+      last = exit
+    let started = awaitOutcome(host.process.start(
+      processSpec("sh", @["-c", "exit 0"]), onOutput, onExit))
+    check started.ok
+    var turns = 0
+    while exits == 0 and turns < 6000:
+      pumpDesktopProcesses()
+      sleep(10)
+      inc turns
+    check exits == 1
+    # More turns of the loop after the exit was reported: nothing new.
+    for _ in 0 ..< 5:
+      pumpDesktopProcesses()
+    check exits == 1
+    check last.exitCode == 0
+    check last.succeededExit
 
 suite "an empty workingDir means the platform's default, and the platform supplies it":
 
@@ -354,13 +432,74 @@ suite "the desktop instantiation serves settings against the real host":
     check present.ok
     check present.value == "value"
 
+  test "keys lists a scope's settings, narrowed to a prefix":
+    let home = createTempDir("ct-ns1-keys-", "")
+    try:
+      withCodetracerHome(home):
+        for key in ["ns1-keys.alpha", "ns1-keys.beta", "ns1-other"]:
+          check awaitOutcome(host.settings.set(ssSession, key, "v")).ok
+        let narrowed = awaitOutcome(host.settings.keys(ssSession, "ns1-keys."))
+        check narrowed.ok
+        check narrowed.value.sorted == @["ns1-keys.alpha", "ns1-keys.beta"]
+        let everything = awaitOutcome(host.settings.keys(ssSession, ""))
+        check everything.ok
+        check everything.value.sorted ==
+          @["ns1-keys.alpha", "ns1-keys.beta", "ns1-other"]
+        let unmatched = awaitOutcome(host.settings.keys(ssSession, "ns1-absent."))
+        check unmatched.ok
+        check unmatched.value.len == 0
+    finally:
+      removeDir(home)
+
+  test "a session setting stays under the CODETRACER_HOME it was written in":
+    ## `CODETRACER_HOME` relocates every per-user location, session settings
+    ## included. A setting written under one home is therefore not there
+    ## under another: two runs, or a test and the user's own session, never
+    ## read each other's settings. Only the session scope is written: a case
+    ## that wrote the user scope would, if that scope ignored the home, write
+    ## into the real configuration directory.
+    let first = createTempDir("ct-ns1-home-", "")
+    let second = createTempDir("ct-ns1-home-", "")
+    try:
+      withCodetracerHome(first):
+        check awaitOutcome(host.settings.set(
+          ssSession, "ns1-home-key", "written")).ok
+      withCodetracerHome(second):
+        let elsewhere = awaitOutcome(host.settings.get(ssSession, "ns1-home-key"))
+        check not elsewhere.ok
+        check elsewhere.error.kind == pkNotFound
+      withCodetracerHome(first):
+        let back = awaitOutcome(host.settings.get(ssSession, "ns1-home-key"))
+        check back.ok
+        check back.value == "written"
+        check awaitOutcome(host.settings.delete(ssSession, "ns1-home-key")).ok
+    finally:
+      removeDir(first)
+      removeDir(second)
+
   test "a key cannot escape its scope directory":
     ## `keyPath` sanitises, and this is the assertion that it does. A settings
-    ## store that can write anywhere is not a settings store.
-    check awaitOutcome(host.settings.set(
-      ssSession, "../../escaped", "should-not-escape")).ok
-    check not fileExists(getTempDir() / "escaped.txt")
-    discard awaitOutcome(host.settings.delete(ssSession, "../../escaped"))
+    ## store that can write anywhere is not a settings store. Under a home of
+    ## its own the case sees every file its writes made, wherever they went:
+    ## a key with `..` in it must land beside a plain key's file. Unsanitised,
+    ## `../../escaped` lands two directories above the scope's.
+    let home = createTempDir("ct-ns1-escape-", "")
+    try:
+      withCodetracerHome(home):
+        check awaitOutcome(host.settings.set(ssSession, "ns1-plain", "x")).ok
+        check awaitOutcome(host.settings.set(
+          ssSession, "../../escaped", "should-not-escape")).ok
+        check not fileExists(getTempDir() / "escaped.txt")
+        var written: seq[string]
+        for path in walkDirRec(home): written.add path
+        check written.len == 2
+        if written.len == 2:
+          check written[0].parentDir == written[1].parentDir
+        let back = awaitOutcome(host.settings.get(ssSession, "../../escaped"))
+        check back.ok
+        check back.value == "should-not-escape"
+    finally:
+      removeDir(home)
 
   test "the host environment is readable and reports an unset name honestly":
     let path = awaitOutcome(host.settings.environment("PATH"))
