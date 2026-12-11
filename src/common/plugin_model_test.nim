@@ -448,6 +448,249 @@ suite "PLAT-7: version ranges":
     ckRefused parseOne("acme.a", body = """
   "requires": { "core": "~1.0.0" }""").errors, pecBadVersionRange
 
+# ---------------------------------------------------------------------------
+# How an error reads, how much a version may say, the spelling and shape a
+# manifest must use, and what the resolver answers about plugins it refused
+# or never saw. Every error below feeds the sweep at the end of the file.
+# ---------------------------------------------------------------------------
+
+suite "diagnostics: an error reads plugin first, one per line":
+
+  test "render puts the plugin first and keeps even a one-character detail":
+    # `render`'s doc: "THE PLUGIN COMES FIRST. A reader scanning a column of
+    # these must be able to attribute every line without reading to the end
+    # of it." The detail, however short, ends the line.
+    let err = pluginError("acme.a", pecUnknownCapability, "x")
+    remember @[err]
+    ck render(err).startsWith("plugin 'acme.a': ")
+    ck render(err).contains(codeText(pecUnknownCapability))
+    ck render(err).endsWith(": x")
+
+  test "renderAll writes one error per line, in order":
+    # The column `render` is written for: one line per error, each
+    # attributable by its start.
+    let errs = @[pluginError("acme.a", pecMissingField, "first"),
+                 pluginError("acme.b", pecBadVersion, "second")]
+    remember errs
+    ck renderAll(errs).splitLines() == @[render(errs[0]), render(errs[1])]
+
+suite "manifest: a version is three short decimal components":
+
+  test "four components, an empty component or a long one are refused":
+    # `parseSemVer`'s doc: three decimal components, "refusing the rest
+    # rather than half-supporting it", and "a version component of a
+    # thousand digits is refused as too long rather than raising".
+    var v: SemVer
+    ck not parseSemVer("1.2.3.4", v)
+    ck not parseSemVer("1..0", v)
+    ck not parseSemVer("1.2.", v)
+    ck not parseSemVer("1234567890.0.0", v)
+    ck not parseSemVer("1" & "0".repeat(999) & ".0.0", v)
+    # Nine digits is the longest component accepted, and it is read exactly.
+    ck parseSemVer("123456789.0.0", v)
+    ck v == semver(123456789, 0, 0)
+    ckRefused parseOne("acme.x", "1.2.3.4").errors, pecBadVersion
+    ckRefused parseOne("acme.x", "1..0").errors, pecBadVersion
+
+  test "a manifest with no version is told the field is missing":
+    # `version` is required: leaving it out is a missing field, not a
+    # malformed value, so the author is told what to add.
+    let p = parseManifest("""{ "id": "acme.a" }""", "a.json")
+    remember p.errors
+    ck p.errors.len == 1
+    ck p.errors[0].code == pecMissingField
+
+  test "<= is the reflexive companion of <":
+    ck semver(1, 2, 3) <= semver(1, 2, 3)
+    ck semver(1, 2, 3) <= semver(1, 2, 4)
+    ck not (semver(1, 3, 0) <= semver(1, 2, 9))
+
+  test "an unconstrained range is described as '*', however it was made":
+    # `*` is "no constraint, said out loud" (`parseVersionRange`), and a
+    # range with no bounds, a default-constructed one included, is that
+    # range.
+    var r: VersionRange
+    ck parseVersionRange("*", r)
+    ck describe(r) == "*"
+    ck describe(VersionRange()) == "*"
+    ck semver(7, 0, 0).satisfies(VersionRange())
+
+suite "manifest: closed sets are matched by their own spelling":
+
+  test "a name in another letter case is unknown, not a near miss":
+    # The manifest module's rule: each closed set is matched by its own
+    # spellings, and "an unknown member of any of the four is a pecUnknown*
+    # error" with no "unrecognised, ignored" arm. Folding case would accept
+    # names that no vocabulary contains.
+    ckRefused parseOne("acme.a", body = """
+  "contributes": { "pane": [ { "id": "acme.a.pane", "views": ["table"] } ] }""").errors,
+      pecUnknownView
+    ckRefused parseOne("acme.a", body = """
+  "capabilities": ["Trace"]""").errors, pecUnknownCapability
+    ckRefused parseOne("acme.a", body = """
+  "contributes": { "Command": [ { "id": "acme.a.run" } ] }""").errors,
+      pecUnknownContribution
+    ckRefused parseOne("acme.a", body = """
+  "activation": [ { "event": "Trace-Opened" } ]""").errors,
+      pecUnknownActivation
+    ckRefused parseOne("acme.a", body = """
+  "contributes": { "pane": [ { "id": "acme.a.pane", "views": ["Text"],
+                               "nativeViews": ["GPUI"] } ] }""").errors,
+      pecUnknownFrontEnd
+    ckRefused parseOne("acme.a", body = """
+  "contributes": { "pane": [ { "id": "acme.a.pane", "views": ["Text"],
+                               "requirement": "Required" } ] }""").errors,
+      pecUnknownRequirement
+
+  test "the same names in their own spelling are accepted":
+    # The control for the case above: those refusals are about the
+    # spelling, not about the entries.
+    ckAccepted parseOne("acme.a", body = """
+  "capabilities": ["trace"],
+  "activation": [ { "event": "trace-opened" } ],
+  "contributes": {
+    "pane": [ { "id": "acme.a.pane", "views": ["Table"],
+                "nativeViews": ["gpui"], "requirement": "required" } ],
+    "command": [ { "id": "acme.a.run" } ]
+  }""")
+
+suite "manifest: a field of the wrong shape is refused, never read anyway":
+
+  test "a top level that is not an object is malformed, whatever it is":
+    for text in ["\"acme.a\"", "42", "true", "null"]:
+      ckRefused parseManifest(text, "scalar.json").errors, pecMalformedManifest
+
+  test "requires and capabilities of the wrong shape are malformed":
+    ckRefused parseOne("acme.a", body = """
+  "requires": []""").errors, pecMalformedManifest
+    ckRefused parseOne("acme.a", body = """
+  "requires": { "plugins": ["acme.b"] }""").errors, pecMalformedManifest
+    ckRefused parseOne("acme.a", body = """
+  "capabilities": "trace" """).errors, pecMalformedManifest
+
+  test "a contribution without an id is refused, not registered nameless":
+    ckRefused parseOne("acme.a", body = """
+  "contributes": { "command": [ { "title": "Run" } ] }""").errors,
+      pecMissingField
+
+  test "a plugin id holding the pane separator is refused with a true reason":
+    # parseManifest's own note: the pane-id wording says "more than one
+    # '/'", which is false about a plugin id holding one, so this refusal is
+    # worded for the plugin id. A refusal must be right about what it names.
+    let p = parseOne("acme/tool")
+    ckRefused p.errors, pecBadPluginId
+    var detail = ""
+    for e in p.errors:
+      if e.code == pecBadPluginId: detail = e.detail
+    ck detail.contains("'acme/tool'")
+    ck not detail.contains("more than one")
+
+  test "a pane activation needs its pane, and matches that pane only":
+    # `pane` is one of the events whose meaning is entirely in the argument
+    # (`EventsNeedingValue`), and matching is exact: a declared pane matches
+    # that pane and nothing else.
+    ckRefused parseOne("acme.a", body = """
+  "activation": [ { "event": "pane" } ]""").errors,
+      pecActivationValueMissing
+    let p = parseOne("acme.p", body = """
+  "activation": [ { "event": "pane", "value": "acme.p/acme.p.pane" } ],
+  "contributes": { "pane": [ { "id": "acme.p.pane", "views": ["Text"] } ] }""")
+    ckAccepted p
+    let r = resolveOf(p)
+    remember r.errors
+    ck plan(r, occurrence(aePane, "acme.p/acme.p.pane")) == @["acme.p"]
+    ck plan(r, occurrence(aePane, "acme.other/pane")).len == 0
+
+suite "resolution: what it answers about refused and unknown plugins":
+
+  test "an id the registry never saw is not loadable, and asking why is safe":
+    # `failureFor`'s doc: for an unknown id it answers an error whose code is
+    # `pecMissingDependency`, so that a diagnostic path cannot crash a host.
+    let r = resolveOf(parseOne("acme.a"))
+    remember r.errors
+    ck not r.isLoadable("acme.nobody")
+    let why = r.failureFor("acme.nobody")
+    remember @[why]
+    ck why.code == pecMissingDependency
+    ck why.plugin == "acme.nobody"
+
+  test "the failure shown beside a plugin is the first one found":
+    # `Resolution.failed`: "The FIRST error attributed to each plugin — what
+    # a user is shown beside that plugin's name." A manifest with two
+    # problems keeps the first; a refused plugin caught in a cycle keeps its
+    # own fault, and the cycle is still reported.
+    let two = parseManifest(
+      """{ "id": "acme.two", "capabilities": ["telepathy"] }""", "two.json")
+    let r = resolveOf(two)
+    remember r.errors
+    ck r.errors.len == 2
+    ck r.errors[1].code == pecUnknownCapability
+    ck r.failureFor("acme.two").code == pecMissingField
+    let a = parseOne("acme.a", body = """
+  "capabilities": ["telepathy"],
+  "requires": { "plugins": { "acme.b": "^1.0.0" } }""")
+    let b = parseOne("acme.b", body = """
+  "requires": { "plugins": { "acme.a": "^1.0.0" } }""")
+    let cyc = resolveOf(a, b)
+    remember cyc.errors
+    ck cyc.failureFor("acme.a").code == pecUnknownCapability
+    ck cyc.failureFor("acme.b").code == pecDependencyCycle
+    var cycleOnA = false
+    for e in cyc.errors:
+      if e.plugin == "acme.a" and e.code == pecDependencyCycle: cycleOnA = true
+    ck cycleOnA
+
+  test "a plugin that already failed collects no follow-on complaints":
+    # resolve(): "Only the REPORTING is suppressed for an already-failed
+    # plugin, so a manifest with a bad version does not also collect a
+    # dependency complaint about itself." The core requirement, likewise, is
+    # checked only for a plugin still standing.
+    let g = parseOne("acme.g", body = """
+  "capabilities": ["telepathy"],
+  "requires": { "core": ">=9.0.0",
+                "plugins": { "acme.gone": "^1.0.0", "acme.h": ">=2.0.0" } }""")
+    let h = parseOne("acme.h")
+    let r = resolveOf(g, h)
+    remember r.errors
+    var aboutG: seq[PluginErrorCode] = @[]
+    for e in r.errors:
+      if e.plugin == "acme.g": aboutG.add e.code
+    ck pecCoreTooOld notin aboutG
+    ck pecMissingDependency notin aboutG
+    ck pecVersionConflict notin aboutG
+    ck aboutG == @[pecUnknownCapability]
+    ck r.isLoadable("acme.h")
+
+  test "a plugin that failed has no closure to activate":
+    # `dependencyClosure` is "what an activation must walk"; a plugin that
+    # cannot load has nothing to walk, even when its dependencies are fine.
+    let a = parseOne("acme.a", body = """
+  "capabilities": ["telepathy"],
+  "requires": { "plugins": { "acme.b": "^1.0.0" } }""")
+    let b = parseOne("acme.b")
+    let r = resolveOf(a, b)
+    remember r.errors
+    ck not r.isLoadable("acme.a")
+    ck r.dependencyClosure("acme.a").len == 0
+    ck r.dependencyClosure("acme.b") == @["acme.b"]
+
+  test "the eager-reasons report covers exactly the plugins started eagerly":
+    # The activation module: "the set of plugins paid for at startup is
+    # exactly the set whose authors wrote down why, and `eagerReasonsIn` is
+    # what a `--why-slow` style report reads." A plugin that failed to load
+    # is never started, so its reason is not part of that report.
+    let broken = parseOne("acme.eager", body = """
+  "activation": [ { "event": "startup", "reason": "owns the command palette" } ],
+  "requires": { "plugins": { "acme.gone": "^1.0.0" } }""")
+    let fine = parseOne("acme.fine", body = """
+  "activation": [ { "event": "startup", "reason": "draws the gutter" } ]""")
+    let r = resolveOf(broken, fine)
+    remember r.errors
+    ck eagerPlan(r) == @["acme.fine"]
+    ck eagerReasonsIn(r).len == 1
+    ck not eagerReasonsIn(r).hasKey("acme.eager")
+    ck eagerReasonsIn(r)["acme.fine"] == "draws the gutter"
+
 suite "PLAT-7: every load-time error names the plugin":
 
   # A whole-run check, not a case: it sweeps what every case above
@@ -489,4 +732,4 @@ suite "PLAT-7: every load-time error names the plugin":
 
 whenEveryTestRan "the tally":
   # Written from a run. See the header, Verification-Harness-Traps §4c.
-  check countedAssertions == 210
+  check countedAssertions == 275
