@@ -48,7 +48,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 175
+const ExpectedAssertions = 185
   ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
@@ -518,6 +518,66 @@ suite "ct-test Noir nargo provider":
     counted "src/ct_test/noir_providers_test.nim" in laneScript
     let laneFiles = readFile("ci/lib/test-lane-files.sh")
     counted "src/ct_test/noir_providers_test.nim" in laneFiles
+
+  test "noir_nargo_list_tests_keeps_names_and_drops_warning_noise":
+    # `parseNargoListTests` is what
+    # `noir_nargo_selectors_equal_nargo_own_list_tests` compares the parser
+    # against. Pinned here on captured-shape text so the listing reader is
+    # checked even where `nargo` is absent: two fields per line, the second
+    # a `::`-joined Noir path, and the warning block nargo prints above the
+    # list (whose excerpt lines also split into two fields) contributes
+    # nothing.
+    let listed = parseNargoListTests("""
+warning: unused function helper
+   ┌─ src/main.nr:38:4
+   │
+38 │ fn helper() -> Field {
+   │    ------ unused function
+   │
+ct_test_noir_fixture passes_at_root
+ct_test_noir_fixture arithmetic::nested::nested_case
+ct_test_noir_fixture arithmetic::adds_two_fields
+""")
+    counted listed == @["arithmetic::adds_two_fields",
+        "arithmetic::nested::nested_case", "passes_at_root"]
+
+  test "noir_nargo_only_the_three_test_attribute_forms_make_a_test":
+    # Noir accepts exactly `#[test]`, `#[test(should_fail)]` and
+    # `#[test(should_fail_with = "…")]`. An attribute that is not one of them
+    # (here a stray trailing comma) makes no test — nargo rejects it — and a
+    # plain `#[test]` is not a should-fail test. The expected failure message
+    # is the literal's text, without its quotes.
+    let decls = parseNoirTestDeclarationsRelative("src/main.nr", """
+#[test(should_fail_with = "boom"),]
+fn malformed_attribute() {}
+
+#[test]
+fn plain_test() {}
+
+#[test(should_fail_with = "exact message")]
+fn fails_with_message() {}
+""")
+    counted decls.mapIt(it.name) == @["plain_test", "fails_with_message"]
+    counted decls.len == 2
+    if decls.len == 2:
+      counted(not decls[0].shouldFail)
+      counted decls[0].expectedFailure == ""
+      counted decls[1].shouldFail
+      counted decls[1].expectedFailure == "exact message"
+
+  test "noir_nargo_function_declarations_come_from_src_only":
+    # The Constraints pane places the functions `nargo info` names on the
+    # line that declares them; nargo compiles `src/` and nothing else, so a
+    # `.nr` file outside it declares nothing. A buffer that ends in a lone
+    # `/` (mid-edit) is still read to the end.
+    let decls = noirFunctionDeclarations(@[
+      NoirSourceFile(path: "src/main.nr",
+          content: "fn main() {}\n#[test]\nfn checks() {}\nlet x = 1 /"),
+      NoirSourceFile(path: "tests/helper.nr", content: "fn outside() {}\n"),
+      NoirSourceFile(path: "src/notes.txt", content: "fn not_noir() {}\n")])
+    counted decls.mapIt(it.name) == @["main", "checks"]
+    counted decls.mapIt(it.isTest) == @[false, true]
+    counted decls.mapIt(it.path) == @["src/main.nr", "src/main.nr"]
 
   whenEveryTestRan "noir_nargo_assertion_count_is_measured":
     # The count is asserted so that deleting or short-circuiting a check above
