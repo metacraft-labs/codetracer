@@ -749,9 +749,281 @@ suite "PLAT-8: the resolved address is judged, not the string":
                                  "symbols.example.com", "93.184.216.34",
                                  443).permitted
 
+# ---------------------------------------------------------------------------
+# The boundaries of the rules above, one case per boundary.
+# ---------------------------------------------------------------------------
+
+func codesOf(p: ParsedManifest): set[PluginErrorCode] =
+  ## Every error code one parse reported, so a case can ask for one by name.
+  for e in p.errors: result.incl e.code
+
+func declaring(fields: string): string =
+  ## The smallest manifest around `fields`, a JSON fragment that is empty or
+  ## starts with a comma.
+  "{\"id\": \"acme.decl\", \"version\": \"1.0.0\"" & fields & "}"
+
+func pairWith(statement: string): GrantSet =
+  ## `trace` + `socket:remote` on a declared host, acknowledged, with
+  ## `statement` as the author's explanation.
+  grants({capTrace, capSocketRemote},
+         hosts = @[DeclaredHost(host: "symbols.example.com", port: 443)],
+         egress = TraceEgressGrant(acknowledged: true, statement: statement))
+
+suite "an address literal is loopback only when it is one":
+
+  # `isLoopbackLiteral` is 127.0.0.0/8 and ::1. The bracketed spelling is
+  # how a host:port writes ::1, and it is the same address.
+  test "the bracketed spelling of ::1 is the loopback literal":
+    ck isLoopbackLiteral("[::1]")
+    ck isLoopbackLiteral("[0:0:0:0:0:0:0:1]")
+    ck not isLoopbackLiteral("[::2]")
+
+  # `acRemote` is "any other literal address": the eight-group spelling is
+  # loopback only when it is ::1 itself, so socket:local does not reach any
+  # other address written that way.
+  test "a full-form IPv6 address is loopback only when it is ::1":
+    ck classifyHost("2001:db8:0:0:0:0:0:1") == acRemote
+    ck not isLoopbackLiteral("0:0:0:0:0:0:1:1")
+    ck not decide(grants({capSocketLocal}), "acme.p",
+                  tcpOf("2001:db8:0:0:0:0:0:1", 9000)).permitted
+
+  # A dotted-quad octet has at most three digits. `0127.0.0.1` is not a
+  # spelling of 127.0.0.1 (inet_aton reads the leading zero as octal and
+  # makes it 87.0.0.1), so it must not be called loopback.
+  test "an octet of four digits is not a loopback octet":
+    ck not isLoopbackLiteral("0127.0.0.1")
+    ck classifyHost("0127.0.0.1") == acRemote
+
+  # The header: `localhost` is refused BY NAME. `localhost.` is the same name
+  # written fully qualified, so it is ambiguous too, and a declared host
+  # spelled that way is refused at load like `localhost` is.
+  test "'localhost.' is the ambiguous name too":
+    ck classifyHost("localhost.") == acAmbiguous
+    ck classifyHost("LOCALHOST.") == acAmbiguous
+    let p = parseManifest(declaring(", \"capabilities\": [\"socket:remote\"]" &
+                                    ", \"hosts\": [\"localhost.:9000\"]"), "t")
+    ck not p.isOk
+    ck pecBadDeclaration in codesOf(p)
+
+suite "a declared program is a bare name":
+
+  # `isBareExecutableName`: a name is a NAME, and everything else is refused
+  # rather than sanitised. A line break makes it something other than a
+  # program name, and would add a line to the one-line-per-grant list
+  # `describeGrants` shows the user; it is refused at load and on the spawn.
+  test "an executable name carrying a line break is not a bare name":
+    ck not isBareExecutableName("cat\nsh")
+    ck not isBareExecutableName("cat\r")
+    ck not decide(grants({capProcess}, execs = @["cat\nsh"], egress = Acked),
+                  "acme.p", spawnOf("cat\nsh")).permitted
+    let p = parseManifest(declaring(", \"capabilities\": [\"process\"]" &
+                                    ", \"executables\": [\"cat\\nsh\"]"), "t")
+    ck pecBadDeclaration in codesOf(p)
+
+suite "fs grants reach their declared roots, and nothing else does":
+
+  # `hasParentSegment`: only a whole component that IS `..` is a parent
+  # segment. A name that BEGINS with `..` is an ordinary name, as one that
+  # ends with it is.
+  test "a name that begins with '..' is not a '..' segment":
+    ck pathIsUnder("/srv/symbols/..cache/a.sym", "/srv/symbols")
+    ck pathIsUnder("/srv/symbols/.../a.sym", "/srv/symbols")
+    ck decide(grants({capFsRead}, reads = @["/srv/symbols"]), "acme.p",
+              IoRequest(kind: irReadPath,
+                        target: "/srv/symbols/..cache/a.sym")).permitted
+
+  # An empty string names no directory, so as a declared root it contains
+  # nothing, rather than every absolute path.
+  test "an empty declared root reaches nothing":
+    ck not pathIsUnder("/etc/shadow", "")
+    ck not decide(grants({capFsRead}, reads = @[""]), "acme.p",
+                  IoRequest(kind: irReadPath, target: "/etc/shadow")).permitted
+    ck not decide(grants({capFsWrite}, writes = @[""]), "acme.p",
+                  IoRequest(kind: irWritePath, target: "/etc/profile")).permitted
+
+  # fs:write reaches the declared writable roots only, as fs:read does the
+  # readable ones: a sibling sharing the root's prefix is not under it.
+  test "fs:write reaches its declared roots and nothing beside them":
+    let g = grants({capFsWrite}, writes = @["/srv/out"])
+    ck decide(g, "acme.p",
+              IoRequest(kind: irWritePath, target: "/srv/out/a.txt")).permitted
+    let d = decide(g, "acme.p",
+                   IoRequest(kind: irWritePath, target: "/srv/out-other/a.txt"))
+    ck not d.permitted
+    ck d.capability == capFsWrite
+    ck not decide(g, "acme.p",
+                  IoRequest(kind: irWritePath, target: "/etc/profile")).permitted
+
+  # The grants are per-kind and separate: a declared writable root is not
+  # itself a grant, and writing needs fs:write. The capabilities the header
+  # models as conferring every other (`SubsumingCapabilities`) are left out:
+  # what the SDK answers them is not what this case is about.
+  test "a declared writable root without fs:write permits no write":
+    let req = IoRequest(kind: irWritePath, target: "/srv/out/a.txt")
+    ck decide(grants({capFsWrite}, writes = @["/srv/out"]), "acme.p",
+              req).permitted
+    for c in Capability:
+      if c == capFsWrite or c in SubsumingCapabilities: continue
+      let d = decide(grants({c}, reads = @["/srv/out"], writes = @["/srv/out"]),
+                     "acme.p", req)
+      ck not d.permitted
+      ck d.capability == capFsWrite
+
+  # The header's invariant: reading recorded data through the SDK needs
+  # `trace`, and fs:read is not a way around it. As above, the subsuming
+  # capabilities are left out.
+  test "reading recorded data needs 'trace', and fs:read is not a way around it":
+    let req = IoRequest(kind: irReadTrace, target: "/srv/traces/run-1")
+    ck decide(grants({capTrace}), "acme.p", req).permitted
+    for c in Capability:
+      if c == capTrace or c in SubsumingCapabilities: continue
+      let d = decide(grants({c}, reads = @["/srv/traces"]), "acme.p", req)
+      ck not d.permitted
+      ck d.capability == capTrace
+
+suite "socket grants reach declared hosts, judged again after resolution":
+
+  # `acRemote` needs 'socket:remote' AND a declared-host match. A host that
+  # is not declared, or a declared host on a port it was not declared with,
+  # is refused; the refusal prints the declared set and names the host and
+  # port that were asked for.
+  test "socket:remote reaches declared hosts only":
+    let g = grants({capSocketRemote},
+                   hosts = @[DeclaredHost(host: "symbols.example.com",
+                                          port: 443)])
+    ck decide(g, "acme.p", tcpOf("symbols.example.com", 443)).permitted
+    let other = decide(g, "acme.p", tcpOf("203.0.113.9", 443))
+    ck not other.permitted
+    ck other.capability == capSocketRemote
+    ck "symbols.example.com:443" in other.reason
+    let wrongPort = decide(g, "acme.p", tcpOf("symbols.example.com", 80))
+    ck not wrongPort.permitted
+    ck "symbols.example.com:80" in wrongPort.reason
+
+  # The second pass: 'socket:remote' does not imply 'socket:local', so a
+  # declared name that RESOLVES to loopback is refused without socket:local,
+  # and the refusal names both the name and the address.
+  test "a declared name that resolves to loopback still needs socket:local":
+    let g = grants({capSocketRemote},
+                   hosts = @[DeclaredHost(host: "analyser.example.com",
+                                          port: AnyPort)])
+    for loopback in ["127.0.0.1", "::1"]:
+      let d = decideResolvedAddress(g, "acme.p", "analyser.example.com",
+                                    loopback, 9000)
+      ck not d.permitted
+      ck d.capability == capSocketLocal
+      ck "analyser.example.com" in d.reason
+      ck loopback in d.reason
+    # The control: with socket:local as well, the same address is permitted.
+    ck decideResolvedAddress(grants({capSocketLocal, capSocketRemote}),
+                             "acme.p", "analyser.example.com", "127.0.0.1",
+                             9000).permitted
+
+  # `describeGrants` never shows a capability without its declared set, and
+  # a declared host's port is part of that set: a host with a port permits
+  # that port only.
+  test "the socket:remote row shows each declared host with its port":
+    let text = describeGrants("acme.net", grants({capSocketRemote},
+      hosts = @[DeclaredHost(host: "symbols.example.com", port: 443),
+                DeclaredHost(host: "203.0.113.9", port: AnyPort)]))
+    ck "may connect to: symbols.example.com:443" in text
+    ck "203.0.113.9" in text
+
+suite "the trace-egress statement is an explanation":
+
+  # `MinTraceEgressStatement`: a statement shorter than sixteen characters
+  # is not a statement. What is counted is the explanation, so blanks around
+  # it do not count, and a statement of blanks explains nothing.
+  test "the statement needs sixteen characters, not counting surrounding blanks":
+    ck traceEgressPermitted(pairWith(Ack[0 ..< 16]))
+    ck not traceEgressPermitted(pairWith(Ack[0 ..< 15]))
+    ck not traceEgressPermitted(pairWith(" ".repeat(40)))
+    ck not traceEgressPermitted(pairWith("    " & Ack[0 ..< 15] & "    "))
+    ck traceEgressPermitted(pairWith("  " & Ack[0 ..< 16] & "  "))
+
+suite "the manifest checks every declared set against its grant":
+
+  # Both directions, per capability: a grant whose declared set is empty
+  # permits nothing, and a declaration without its grant reads to a user as
+  # a power the plugin has. 'process' and 'executables' are covered above;
+  # these are the other three pairs, each with the control that loads.
+  test "hosts, paths.read and paths.write each need their grant, and each grant its set":
+    for (cap, decl) in [
+        ("socket:remote", "\"hosts\": [\"symbols.example.com:443\"]"),
+        ("fs:read", "\"paths\": {\"read\": [\"/srv/symbols\"]}"),
+        ("fs:write", "\"paths\": {\"write\": [\"/srv/out\"]}")]:
+      let grantOnly = parseManifest(declaring(
+        ", \"capabilities\": [\"" & cap & "\"]"), "t")
+      ck not grantOnly.isOk
+      ck pecCapabilityWithoutDeclaration in codesOf(grantOnly)
+      let declOnly = parseManifest(declaring(", " & decl), "t")
+      ck not declOnly.isOk
+      ck pecDeclarationWithoutCapability in codesOf(declOnly)
+      let both = parseManifest(declaring(
+        ", \"capabilities\": [\"" & cap & "\"], " & decl), "t")
+      if not both.isOk:
+        checkpoint renderAll(both.errors)
+      ck both.isOk
+
+  # A declared host is 'host' or 'host:port'. A bare IPv6 literal is a host
+  # and is not split at its last colon; a port is in 1-65535, so 0 (which
+  # would read as "any port") and 65536 are refused; an empty entry names no
+  # host.
+  test "a declared host is a host, and its port is in 1-65535":
+    let v6 = parseManifest(declaring(", \"capabilities\": [\"socket:remote\"]" &
+                                     ", \"hosts\": [\"2001:db8::1\"]"), "t")
+    ck v6.isOk
+    ck v6.manifest.grants.declaresHost("2001:db8::1", 443)
+    ck v6.manifest.grants.declaresHost("2001:db8::1", 8443)
+    let edges = parseManifest(declaring(
+      ", \"capabilities\": [\"socket:remote\"]" &
+      ", \"hosts\": [\"a.example.com:1\", \"b.example.com:65535\"]"), "t")
+    ck edges.isOk
+    ck edges.manifest.grants.declaresHost("b.example.com", 65535)
+    for bad in ["a.example.com:0", "a.example.com:65536", "", "   "]:
+      let p = parseManifest(declaring(", \"capabilities\": [\"socket:remote\"]" &
+                                      ", \"hosts\": [\"" & bad & "\"]"), "t")
+      ck not p.isOk
+      ck pecBadDeclaration in codesOf(p)
+
+  # A declared path is absolute and carries no '..', a trailing one
+  # included: the refusal asks for the directory it resolves to.
+  test "a declared path is absolute and has no '..' segment, even at the end":
+    for bad in ["srv/symbols", "/srv/symbols/.."]:
+      let p = parseManifest(declaring(", \"capabilities\": [\"fs:read\"]" &
+                                      ", \"paths\": {\"read\": [\"" & bad &
+                                      "\"]}"), "t")
+      ck not p.isOk
+      ck pecBadDeclaration in codesOf(p)
+
+  # `"acknowledged": false` is not an acknowledgement, whatever the
+  # statement says, so the pair does not load.
+  test "an acknowledgement written as false is no acknowledgement":
+    let p = parseManifest(declaring(
+      ", \"capabilities\": [\"trace\", \"socket:remote\"]" &
+      ", \"hosts\": [\"symbols.example.com:443\"]" &
+      ", \"traceEgress\": {\"acknowledged\": false, \"statement\": \"" & Ack &
+      "\"}"), "t")
+    ck not p.isOk
+    ck pecTraceEgressNotAcknowledged in codesOf(p)
+
+  # A trace-egress entry on a plugin with no exfiltration path is refused
+  # whether it carries the acknowledgement or only the statement; the same
+  # plugin with no entry loads.
+  test "a trace-egress entry without the pair is refused whichever half it carries":
+    for entry in ["{\"acknowledged\": true}",
+                  "{\"acknowledged\": false, \"statement\": \"" & Ack & "\"}"]:
+      let p = parseManifest(declaring(", \"capabilities\": [\"trace\"]" &
+                                      ", \"traceEgress\": " & entry), "t")
+      ck not p.isOk
+      ck pecTraceEgressWithoutPair in codesOf(p)
+    ck parseManifest(declaring(", \"capabilities\": [\"trace\"]"), "t").isOk
+
 whenEveryTestRan "the tally":
   # Verification-Harness-Traps §4c. Written from a run; a suite that stops
   # asserting is a suite whose count moves. 193 before the 2026-09-09
   # verification repairs; 267 with F1's and F4's arms and their controls;
-  # 275 with the 2026-09-12 segment-vs-substring case for `pathIsUnder`.
-  check countedAssertions == 275
+  # 275 with the 2026-09-12 segment-vs-substring case for `pathIsUnder`;
+  # 380 with the boundary cases for each address class, declared set and
+  # refusal.
+  check countedAssertions == 380
