@@ -96,6 +96,32 @@ suite "a session reads its checkout's definitions":
     check d.visualisers.len == 0
     putEnv(userRootEnvVar, w.userRoot)
 
+  test "the user's own definitions are read from definitions/ under the launcher user root":
+    # §6: the user's own definitions live in `<user root>/definitions/`. The
+    # top of the user root holds the launcher's own files (registry, trust
+    # ledgers), so a definition-named file there is not one of the user's.
+    let w = newWorld("userdefs")
+    w.write(".codetracer/visualisers.toml", Visualisers)
+    check userDefinitionsRoot() == w.userRoot / UserDefinitionsSubdir
+    let userRules = Visualisers.replace("Matrix", "Vector")
+    createDir(w.userRoot / UserDefinitionsSubdir)
+    writeFile(w.userRoot / UserDefinitionsSubdir / "visualisers.toml", userRules)
+    writeFile(w.userRoot / "visualisers.toml", Visualisers.replace("Matrix", "Grid"))
+    # No `userRoot` argument: the product's default is what is under test.
+    let d = readCheckoutDefinitions(w.root)
+    var matched: seq[string] = @[]
+    for v in d.visualisers: matched.add v.typeMatch
+    # The user's rule and the project's are both read; the decoy at the top
+    # of the user root is not one of the user's definitions.
+    check "Vector" in matched
+    check "Matrix" in matched
+    check "Grid" notin matched
+    # A save to the user's own file is what the stamp sees, so a session
+    # reloads it.
+    writeFile(w.userRoot / UserDefinitionsSubdir / "visualisers.toml",
+              userRules & "\n# a longer file\n")
+    check readCheckoutDefinitions(w.root).stamp != d.stamp
+
   test "collections are resolved against the checkout's own files, per point":
     let w = newWorld("points")
     w.write("src/router.nim", Router)
@@ -146,6 +172,20 @@ suite "a session reads its checkout's definitions":
     check d.scopes == @["packages/net"]
     check d.visualisers.len == 1
 
+  test "two recorded files in one package list that package's scope once":
+    # Each scope is a `.codetracer/` the loaders scan; a package listed once
+    # per recorded file would have its rules read, and counted, twice.
+    let w = newWorld("onescope")
+    w.write("packages/net/src/router.nim", Router)
+    w.write("packages/net/src/client.nim", "discard\n")
+    w.write("packages/net/.codetracer/visualisers.toml", Visualisers)
+    let sources = [w.root / "packages/net/src/router.nim",
+                   w.root / "packages/net/src/client.nim"]
+    check packageScopesFor(w.root, sources) == @["packages/net"]
+    let d = readCheckoutDefinitions(w.root, sources)
+    check d.scopes == @["packages/net"]
+    check d.visualisers.len == 1
+
   test "the stamp changes when a definition file is edited, and only then":
     let w = newWorld("stamp")
     w.write(".codetracer/visualisers.toml", Visualisers)
@@ -153,6 +193,23 @@ suite "a session reads its checkout's definitions":
     check readCheckoutDefinitions(w.root).stamp == first
     w.write(".codetracer/visualisers.toml", Visualisers & "\n# a longer file\n")
     check readCheckoutDefinitions(w.root).stamp != first
+
+  test "the stamp changes when a package scope's definition file changes":
+    # The stamp covers every `.codetracer/` a load reads, the package scopes'
+    # included, so an edit there tells the session to reload. Each change
+    # below alters a size or creates a file: no clock granularity involved.
+    let w = newWorld("scopestamp")
+    w.write("packages/net/src/router.nim", Router)
+    w.write("packages/net/.codetracer/visualisers.toml", Visualisers)
+    let sources = [w.root / "packages/net/src/router.nim"]
+    let first = readCheckoutDefinitions(w.root, sources).stamp
+    check readCheckoutDefinitions(w.root, sources).stamp == first
+    w.write("packages/net/.codetracer/visualisers.toml",
+            Visualisers & "\n# a longer file\n")
+    let edited = readCheckoutDefinitions(w.root, sources).stamp
+    check edited != first
+    w.write("packages/net/.codetracer/points.toml", Points)
+    check readCheckoutDefinitions(w.root, sources).stamp != edited
 
 suite "the executable tier, as a session meets it":
 
@@ -230,6 +287,61 @@ suite "the executable tier, as a session meets it":
     check vis.computed.len == 1 and vis.computed[0].text == "2"
     check present(pair, StatePanelBudget,
                   presenters = withVisualisers(@[vis])).root.text == "2"
+
+  test "a revoked definition is pending again, not silently dropped":
+    # A revocation is a decision the user can revisit: the definition goes
+    # back to the pending list with the scan's reason, so the session shows
+    # it and can offer the review and the grant again.
+    let w = newWorld("revoked")
+    w.write(".codetracer/visualisers.wasm", echoLengthModule())
+    let digest = contentDigest(echoLengthModule())
+    check grantExecutableTier(w.userRoot, w.root, dfkVisualiserCode, digest,
+                              At) == ""
+    check readCheckoutDefinitions(w.root, trustRoot = w.userRoot).pending.len == 0
+    check revokeExecutableTier(w.userRoot, w.root, dfkVisualiserCode, At) == ""
+    let d = readCheckoutDefinitions(w.root, trustRoot = w.userRoot)
+    check d.executable.definitions.len == 0
+    check d.pending.len == 1
+    for p in d.pending:
+      check p.file == ".codetracer/visualisers.wasm"
+      check p.kind == dfkVisualiserCode
+      check p.scope == ""
+      check p.reason.contains("revoked")
+      check describeCheckout(d).contains("not run: " & p.file & " — " & p.reason)
+      # Reviewable, and granting again from the review admits it again.
+      let (review, _) = reviewPending(d, p)
+      check review.digest == digest
+      check grantExecutableTier(w.userRoot, w.root, p.kind, review.digest,
+                                At) == ""
+    let again = readCheckoutDefinitions(w.root, trustRoot = w.userRoot)
+    check again.pending.len == 0
+    check again.executable.definitions.len == 1
+
+  test "a package's own executable visualiser is preferred to the checkout root's":
+    # `admittedOf` hands back the admitted definition nearest the recorded
+    # program, the deepest scope. The ledger keeps one digest per checkout
+    # and kind, so both files carry the same module and the one granted
+    # digest admits both; the file each was read from tells them apart.
+    let w = newWorld("nearest")
+    w.write("packages/net/src/router.nim", Router)
+    w.write(".codetracer/visualisers.wasm", echoLengthModule())
+    w.write("packages/net/.codetracer/visualisers.wasm", echoLengthModule())
+    check grantExecutableTier(w.userRoot, w.root, dfkVisualiserCode,
+                              contentDigest(echoLengthModule()), At) == ""
+    let d = readCheckoutDefinitions(w.root,
+                                    [w.root / "packages/net/src/router.nim"],
+                                    trustRoot = w.userRoot)
+    check d.scopes == @["packages/net"]
+    check d.executable.definitions.len == 2
+    var found: ExecutableDefinition
+    let admitted = d.admittedOf(dfkVisualiserCode, found)
+    check admitted
+    check found.file == "packages/net/.codetracer/visualisers.wasm"
+    # And it is the package's that answers for the values on screen.
+    let value = PValue(kind: pvkString, typeName: "str", text: "hello")
+    let (vis, ran, _) = computedVisualiser(d, [value], w.userRoot)
+    check ran
+    check vis.id == "project:packages/net/.codetracer/visualisers.wasm#ct_visualise"
 
 suite "the trust ledger's identity and upkeep":
 
