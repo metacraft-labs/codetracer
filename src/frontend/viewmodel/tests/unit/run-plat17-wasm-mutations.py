@@ -993,13 +993,19 @@ def _env(extra: dict) -> dict:
     return e
 
 
+def keep_text(g, text: str) -> str:
+    """`text`, after keeping it in the run log under the grader's label."""
+    keep_run_output(g.label, text)
+    return text
+
+
 def run_grader(g: Grader) -> RunResult:
     CACHE_ROOT.mkdir(parents=True, exist_ok=True)
     if g.kind == "script":
         proc = subprocess.run(["bash", g.target, *g.argv], cwd=ROOT,
                               capture_output=True, text=True,
                               errors="replace", env=_env(g.env), timeout=5400)
-        return parse_script(proc.stdout + proc.stderr, proc.returncode)
+        return parse_script(keep_text(g, proc.stdout + proc.stderr), proc.returncode)
 
     stem = Path(g.target).stem
     cache = CACHE_ROOT / f"{g.kind}-{stem}"
@@ -1019,14 +1025,14 @@ def run_grader(g: Grader) -> RunResult:
     build = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
                            errors="replace", env=_env(g.env), timeout=5400)
     if build.returncode != 0:
-        return parse_nim(build.stdout + build.stderr, build.returncode, built=False)
+        return parse_nim(keep_text(g, build.stdout + build.stderr), build.returncode, built=False)
     # `2>&1` matters here more than usual: emscripten writes its
     # `warning: unsupported syscall` diagnostics to stderr, and a trap prints
     # its `RuntimeError: memory access out of bounds` there too — which is the
     # ONLY evidence arm P1 produces.
     proc = subprocess.run(run_cmd, cwd=ROOT, capture_output=True, text=True,
                           errors="replace", env=_env(g.env), timeout=5400)
-    return parse_nim(proc.stdout + proc.stderr, proc.returncode, built=True)
+    return parse_nim(keep_text(g, proc.stdout + proc.stderr), proc.returncode, built=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1157,6 +1163,7 @@ def enumerate_touched() -> int:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import keep_run_output, run_log_start, run_log_tag  # noqa: E402
 
 
 def main(argv: list[str]) -> int:
@@ -1240,6 +1247,8 @@ def main(argv: list[str]) -> int:
             if a.spare_grader is not None and a.spare_grader not in graders:
                 graders.append(a.spare_grader)
         control_runs = {}
+        run_log_start("plat17-wasm", ROOT)
+        run_log_tag("control")
         print("\n--- control pre-flight (the unmutated tree) ---", flush=True)
         for g in graders:
             res = run_grader(g)
@@ -1279,6 +1288,7 @@ def main(argv: list[str]) -> int:
                       f"resolving mid-run in {a.path}")
                 return 2
             path.write_text(original.replace(a.find, a.replace))
+            run_log_tag(a.id)
             try:
                 res = run_grader(a.grader)
                 spare = (run_grader(a.spare_grader)

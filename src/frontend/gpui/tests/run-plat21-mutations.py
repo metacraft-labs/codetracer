@@ -135,7 +135,7 @@ def emulator_dir() -> str | None:
 
 
 def suite_env(suite: str) -> dict:
-    env = dict(os.environ)
+    env = dict(SUITE_ENV.get(suite, os.environ))
     if suite == SUITE_CROSS:
         d = emulator_dir()
         if d:
@@ -715,6 +715,13 @@ def write_control_hashes():
 
 
 def run_suite(suite: str) -> tuple[int, str]:
+    """One run of `suite`, its output kept in the run log."""
+    rc, out = _run_suite(suite)
+    keep_run_output(suite, out, f"rc {rc}")
+    return rc, out
+
+
+def _run_suite(suite: str) -> tuple[int, str]:
     NIMCACHE.mkdir(parents=True, exist_ok=True)
     stem = Path(suite).stem
     flags = SUITE_CMD[suite]
@@ -787,6 +794,7 @@ def load_because() -> dict:
 def derive(selected: list[Arm]) -> int:
     derived = {}
     for arm in selected:
+        run_log_tag(arm.name)
         original = (REPO / arm.path).read_text()
         try:
             apply_patch(arm.path, arm.find, arm.replace)
@@ -835,6 +843,7 @@ def grade(selected: list[Arm]) -> int:
 
     results = []
     for arm in selected:
+        run_log_tag(arm.name)
         original = (REPO / arm.path).read_text()
         before = hashlib.sha256(original.encode()).hexdigest()
 
@@ -850,7 +859,7 @@ def grade(selected: list[Arm]) -> int:
             continue
 
         if "Error: " in out and "[OK]" not in out and "[FAILED]" not in out:
-            results.append((arm, "DID-NOT-COMPILE", ""))
+            results.append((arm, classify_unfinished_run(out), ""))
             continue
 
         v = verdict_for(out, arm.kills)
@@ -903,6 +912,25 @@ def grade(selected: list[Arm]) -> int:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import keep_run_output, run_log_start, run_log_tag  # noqa: E402
+from harness_guard import classify_unfinished_run  # noqa: E402
+from harness_guard import shim_suite_envs  # noqa: E402
+
+# The suites that load isonim-gpui's shim IN THE TEST PROCESS, by the lane
+# that owns each. They run with that lane's run library path
+# (`test_lane_run_library_path`), and a shim that is not built is a refusal,
+# not a run that could not start (`ci/lib/harness_guard.py`).
+SHIM_SUITES = {SUITE_GPUI: "gpui-shell", SUITE_CROSS: "tui"}
+SUITE_ENV = {}
+
+
+def prepare_suite_env():
+    envs, why = shim_suite_envs(SHIM_SUITES, root=REPO)
+    if envs is None:
+        print(f"REFUSING TO RUN: {why}")
+        return False
+    SUITE_ENV.update(envs)
+    return True
 
 
 def main() -> int:
@@ -935,6 +963,9 @@ def main() -> int:
         return rc
     if not check_control_hashes():
         return 3
+    if not prepare_suite_env():
+        return 2
+    run_log_start("plat21", REPO)
 
     # REFUSE rather than grade a suite that cannot start. See the header: an
     # environment in which every case of `test_cross_renderer_panes.nim` fails
