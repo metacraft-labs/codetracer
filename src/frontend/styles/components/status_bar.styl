@@ -665,7 +665,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     padding-bottom: STATUS_BAR_VERTICAL_PADDING // mirrors side-strip padding
     // Inset 1px top hairline: visually anchors the status bar without adding
     // to its outer height (preserving NOTIFICATION_STACK_BOTTOM clearance).
-    box-shadow: inset 0 1px 0 0 colors-ui-divider-subtle
+    box-shadow: inset 0 0.0625rem 0 0 colors-ui-divider-subtle
 
     &.ct-status-compact
       height: 1.5rem
@@ -919,7 +919,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
 
       &:not(:empty)
         padding-left: 0.55em
-        border-left: 1px solid colors-ui-divider-subtle
+        border-left: 0.0625rem solid colors-ui-divider-subtle
 
     .test-movement,
     .build-identity
