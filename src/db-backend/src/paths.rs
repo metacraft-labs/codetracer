@@ -50,8 +50,11 @@ pub static CODETRACER_PATHS: LazyLock<Mutex<Paths>> = LazyLock::new(|| Mutex::ne
 ///    and the `ct-native-replay` worker computing different socket
 ///    directories and failing handshake. It also keeps sockets off
 ///    `/tmp`, which routinely fills up during long debug sessions.
-/// 4. Fallback: the supplied `tmp_path` (preserves historical behaviour
-///    in environments without XDG / in unit tests).
+/// 4. Fallback: with `$CODETRACER_HOME` set, the supplied `tmp_path`
+///    (`$CODETRACER_HOME/tmp`); without it, on Unix, a private per-user
+///    `<tmp>/ct-<euid>/` created mode 0700 and refused when it is a symlink,
+///    another user's, or open to other users. The run directories are never
+///    put in the shared `<tmp>/codetracer/` (see `fallback_runtime_base_dir`).
 pub fn run_dir_for(tmp_path: &Path, run_id: &str) -> Result<PathBuf, Box<dyn Error>> {
     let base = socket_runtime_base_dir(tmp_path)?;
     let run_dir = base.join(format!("run-{run_id}"));
@@ -356,10 +359,6 @@ fn gc_stale_run_dirs_in(base: &Path, current_pid: u32, probe: &dyn PidLivenessPr
 }
 
 fn socket_runtime_base_dir(fallback_tmp: &Path) -> Result<PathBuf, Box<dyn Error>> {
-    // The cleaner `if let Ok(x) = ... && !x.is_empty()` let-chain form
-    // requires Rust edition 2024; this crate is currently on edition
-    // 2021 (`Cargo.toml`), so we nest the checks manually.  Revisit
-    // when the workspace bumps its edition.
     if let Ok(explicit) = env::var(CODETRACER_RUNTIME_DIR_ENV)
         && !explicit.is_empty()
     {
@@ -384,17 +383,76 @@ fn socket_runtime_base_dir(fallback_tmp: &Path) -> Result<PathBuf, Box<dyn Error
     {
         return Ok(base);
     }
-    Ok(fallback_tmp.to_path_buf())
+    fallback_runtime_base_dir(fallback_tmp)
 }
 
 /// Create and validate the short per-user directory used in a system-wide
-/// temporary parent.  This is the common primitive for Darwin's default and
-/// for the overlong-socket fallback.
+/// temporary parent.  This is the common primitive for Darwin's default, for
+/// the overlong-socket fallback and for the Unix fallback without
+/// `$CODETRACER_HOME` ([`fallback_runtime_base_dir`]).
 #[cfg(unix)]
 fn private_runtime_base_dir(parent: &Path, euid: u32) -> Result<PathBuf, Box<dyn Error>> {
     let dir = short_worker_runtime_dir(parent, euid);
     ensure_private_dir(&dir, euid)?;
     Ok(dir)
+}
+
+/// The last step of [`run_dir_for`]'s resolution: the base directory when
+/// neither `$CODETRACER_RUNTIME_DIR` nor a usable `$XDG_RUNTIME_DIR` names
+/// one (a service or CI runner without a login session, `sudo`, a container).
+///
+/// With `$CODETRACER_HOME` set, it is the caller's `fallback_tmp`,
+/// `$CODETRACER_HOME/tmp` (`ct_home::tmp_dir`): inside the directory the user
+/// chose for their own state. Without it, `fallback_tmp` is
+/// `<tmp>/codetracer`, ONE directory in the system temporary directory for
+/// every account on the machine. Whichever account created it first owned it,
+/// with the default mode, so every other user's replay server then failed at
+/// startup with `EACCES`, or kept its sockets and logs in a directory another
+/// account controls.
+///
+/// So on Unix the run directories go to a directory of the user's own,
+/// `<tmp>/ct-<euid>`: the one the macOS default and the long-socket fallback
+/// already use ([`private_runtime_base_dir`]), created mode 0700, and an
+/// existing one accepted only when `lstat(2)` shows a real directory (not a
+/// symlink) owned by this user and closed to group and others. One that fails
+/// those checks is an error naming it, and the replay server stops there: it
+/// never falls back to the shared directory. `<tmp>` is the system temporary
+/// directory (`$TMPDIR`, else `/tmp`), the parent `fallback_tmp` had.
+#[cfg(unix)]
+fn fallback_runtime_base_dir(fallback_tmp: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let euid = unsafe { libc::geteuid() };
+    fallback_runtime_base_dir_in(
+        fallback_tmp,
+        ct_home::codetracer_home().is_some(),
+        &env::temp_dir(),
+        euid,
+    )
+}
+
+/// [`fallback_runtime_base_dir`] with what it reads from the process given
+/// explicitly (for tests): whether `$CODETRACER_HOME` is set (non-empty), the
+/// system temporary directory, and the effective uid the directory must
+/// belong to.
+#[cfg(unix)]
+fn fallback_runtime_base_dir_in(
+    fallback_tmp: &Path,
+    codetracer_home_set: bool,
+    system_tmp: &Path,
+    euid: u32,
+) -> Result<PathBuf, Box<dyn Error>> {
+    if codetracer_home_set {
+        return Ok(fallback_tmp.to_path_buf());
+    }
+    private_runtime_base_dir(system_tmp, euid)
+}
+
+/// Windows keeps `fallback_tmp`: `%TEMP%` is already the user's own
+/// (`%LOCALAPPDATA%\Temp`), and the replay worker's endpoint manifests are
+/// looked up there.
+#[cfg(not(unix))]
+fn fallback_runtime_base_dir(fallback_tmp: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    Ok(fallback_tmp.to_path_buf())
 }
 
 /// `<xdg>/codetracer` when `$XDG_RUNTIME_DIR` (`xdg`) can hold it, else
@@ -640,7 +698,8 @@ pub const CODETRACER_RUNTIME_DIR_ENV: &str = "CODETRACER_RUNTIME_DIR";
 /// The worker (`ct-native-replay`, a separate program) resolves the same
 /// directory by its own copy of this logic, and the two copies' fallbacks
 /// differ: this one falls back to `$CODETRACER_HOME/tmp`
-/// (`ct_home::tmp_dir`), the worker's to `$TMPDIR/codetracer`. On a host
+/// (`ct_home::tmp_dir`), or without it to the private `<tmp>/ct-<euid>`
+/// (`fallback_runtime_base_dir`), the worker's to `$TMPDIR/codetracer`. On a host
 /// with `$XDG_RUNTIME_DIR` both use that and agree; without it (a CI
 /// runner's service, which has no login session) a test that set
 /// `CODETRACER_HOME` had the worker listen in one directory while this
@@ -1265,6 +1324,137 @@ mod tests {
             assert!(
                 error.contains("socket path too long") && error.contains(&run_id),
                 "{error}"
+            );
+        }
+    }
+
+    // `fallback_runtime_base_dir_in` (#694): where the run directories go when
+    // neither `$CODETRACER_RUNTIME_DIR` nor `$XDG_RUNTIME_DIR` names a usable
+    // directory. With `$CODETRACER_HOME` unset as well, they must go to a
+    // directory private to the user, never to the `<tmp>/codetracer` every
+    // account shares. No mocks: a temporary directory stands in for the
+    // system one, with this process's own uid. The replay server's own
+    // startup under the same conditions is `tests/run_dir_private_fallback_test.rs`.
+    #[cfg(unix)]
+    mod fallback_runtime_base_dir {
+        use super::super::fallback_runtime_base_dir_in;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        use std::path::{Path, PathBuf};
+
+        fn euid() -> u32 {
+            // SAFETY: geteuid has no preconditions and cannot fail.
+            unsafe { libc::geteuid() }
+        }
+
+        /// What the caller passes without `$CODETRACER_HOME`: the shared
+        /// `<tmp>/codetracer` (`ct_home::tmp_dir`).
+        fn shared(system_tmp: &Path) -> PathBuf {
+            system_tmp.join("codetracer")
+        }
+
+        fn private(system_tmp: &Path, euid: u32) -> PathBuf {
+            system_tmp.join(format!("ct-{euid}"))
+        }
+
+        #[test]
+        fn without_codetracer_home_the_base_is_a_new_private_directory_of_the_user() {
+            let system_tmp = tempfile::tempdir().unwrap();
+            let chosen = fallback_runtime_base_dir_in(&shared(system_tmp.path()), false, system_tmp.path(), euid())
+                .expect("the private directory is created");
+            assert_eq!(chosen, private(system_tmp.path(), euid()));
+            let metadata = std::fs::symlink_metadata(&chosen).unwrap();
+            assert!(metadata.file_type().is_dir(), "a real directory");
+            assert_eq!(metadata.uid(), euid(), "owned by the user");
+            assert_eq!(metadata.mode() & 0o7777, 0o700, "closed to group and others");
+            assert!(
+                !shared(system_tmp.path()).exists(),
+                "the shared directory is neither used nor created"
+            );
+            // The next replay server accepts the directory the first one made.
+            assert_eq!(
+                fallback_runtime_base_dir_in(&shared(system_tmp.path()), false, system_tmp.path(), euid()).unwrap(),
+                chosen
+            );
+        }
+
+        #[test]
+        fn a_symlink_planted_in_place_of_the_private_directory_is_refused() {
+            let system_tmp = tempfile::tempdir().unwrap();
+            // A target that would itself pass every check, so only the
+            // symlink can be the reason for the refusal.
+            let elsewhere = system_tmp.path().join("elsewhere");
+            std::fs::create_dir(&elsewhere).unwrap();
+            std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o700)).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, private(system_tmp.path(), euid())).unwrap();
+            let error = fallback_runtime_base_dir_in(&shared(system_tmp.path()), false, system_tmp.path(), euid())
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("not a directory"), "{error}");
+            assert!(
+                std::fs::symlink_metadata(private(system_tmp.path(), euid()))
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "the symlink is left as it was, not replaced"
+            );
+            assert_eq!(
+                std::fs::read_dir(&elsewhere).unwrap().count(),
+                0,
+                "nothing is created through the symlink"
+            );
+            assert!(
+                !shared(system_tmp.path()).exists(),
+                "no fall back to the shared directory"
+            );
+        }
+
+        #[test]
+        fn a_directory_owned_by_another_user_is_refused() {
+            let system_tmp = tempfile::tempdir().unwrap();
+            // The directory is ours, mode 0700; resolve as another uid, to
+            // whom it belongs to someone else (`chown` would need root).
+            let other = euid().wrapping_add(1);
+            let dir = private(system_tmp.path(), other);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let error = fallback_runtime_base_dir_in(&shared(system_tmp.path()), false, system_tmp.path(), other)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("is owned by uid"), "{error}");
+            assert!(
+                !shared(system_tmp.path()).exists(),
+                "no fall back to the shared directory"
+            );
+        }
+
+        #[test]
+        fn an_existing_directory_open_to_other_users_is_refused_and_left_unchanged() {
+            let system_tmp = tempfile::tempdir().unwrap();
+            let dir = private(system_tmp.path(), euid());
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let error = fallback_runtime_base_dir_in(&shared(system_tmp.path()), false, system_tmp.path(), euid())
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("open to other users"), "{error}");
+            assert_eq!(
+                std::fs::symlink_metadata(&dir).unwrap().mode() & 0o7777,
+                0o755,
+                "a directory that fails the check is reported, not silently re-permissioned"
+            );
+        }
+
+        #[test]
+        fn with_codetracer_home_its_tmp_directory_is_kept() {
+            let system_tmp = tempfile::tempdir().unwrap();
+            let home_tmp = system_tmp.path().join("home").join("tmp");
+            assert_eq!(
+                fallback_runtime_base_dir_in(&home_tmp, true, system_tmp.path(), euid()).unwrap(),
+                home_tmp
+            );
+            assert!(
+                !private(system_tmp.path(), euid()).exists(),
+                "no private directory is made in the system one"
             );
         }
     }
