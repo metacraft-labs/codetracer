@@ -36,7 +36,7 @@ import headless_app/file_tree_menu
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 70
+const ExpectedAssertions = 95
 
 var countedAssertions = 0
 
@@ -128,6 +128,45 @@ suite "native Files operations: Rename":
     ck readFile(p / "README.md") == "readme\n"
     removeDir(p)
 
+  test "a symbolic link inside the folder cannot carry Rename or Delete outside it":
+    # The module header: the folder an operation writes in is checked again
+    # after symbolic links are resolved, so a link inside the opened folder
+    # cannot carry an operation outside it. Both are refused and nothing
+    # outside the folder moves.
+    let p = project()
+    let elsewhere = createTempDir("ct-native-file-tree-out-", "")
+    writeFile(elsewhere / "kept.txt", "outside\n")
+    createSymlink(elsewhere, p / "out")
+    let renamed = renameFileTreeEntry(p / "out" / "kept.txt", "moved.txt", p)
+    ck renamed.error.contains("through a symbolic link") and renamed.path == ""
+    ck fileExists(elsewhere / "kept.txt") and
+       readFile(elsewhere / "kept.txt") == "outside\n"
+    ck not fileExists(elsewhere / "moved.txt")
+    let trash = p / ".trash-under-test"
+    let deleted = trashFileTreeEntry(p / "out" / "kept.txt", p, trash)
+    ck deleted.error.contains("through a symbolic link") and deleted.path == ""
+    ck fileExists(elsewhere / "kept.txt")
+    ck not dirExists(trash)
+    # `removeDir` removes the link `out` itself; it does not follow it.
+    removeDir(p)
+    removeDir(elsewhere)
+
+  test "Rename never replaces an empty folder, nor a file with a link":
+    let p = project()
+    # A folder onto an existing EMPTY folder (`docs/`).
+    let ontoEmpty = renameFileTreeEntry(p / "src", "docs", p)
+    ck ontoEmpty.error == alreadyExistsRefusal("docs")
+    ck fileExists(p / "src" / "main.py") and dirExists(p / "docs") and
+       not fileExists(p / "docs" / "main.py")
+    # A symbolic link (renamed as itself) onto an existing file.
+    createSymlink(p / "README.md", p / "link.md")
+    writeFile(p / "notes.md", "notes\n")
+    let linkOnto = renameFileTreeEntry(p / "link.md", "notes.md", p)
+    ck linkOnto.error == alreadyExistsRefusal("notes.md")
+    ck symlinkExists(p / "link.md") and not symlinkExists(p / "notes.md")
+    ck readFile(p / "notes.md") == "notes\n"
+    removeDir(p)
+
 suite "native Files operations: Delete moves to the trash":
 
   test "a file and a folder with its contents, into files/ with their info":
@@ -154,6 +193,46 @@ suite "native Files operations: Delete moves to the trash":
     ck readFile(trash / "files" / "lib" / "util.py") == "x = 1\n"
     removeDir(p)
 
+  test "an entry already in files/ is never overwritten: the next name is taken":
+    # An entry can sit in `files/` with no info file of its name (another
+    # tool put it there, or a move was interrupted). trashEntry's doc
+    # comment: it moves the new entry "without overwriting anything there".
+    let p = project()
+    let trash = p / ".trash-under-test"
+    createDir(trash / "files")
+    writeFile(trash / "files" / "README.md", "older\n")
+    let r = trashFileTreeEntry(p / "README.md", p, trash)
+    ck r.error == "" and r.path == trash / "files" / "README.md.2"
+    ck readFile(trash / "files" / "README.md") == "older\n"
+    ck fileExists(r.path) and readFile(r.path) == "readme\n"
+    ck not fileExists(p / "README.md")
+    # The name it could not use keeps no info file: an info file describes
+    # only the entry of its own name.
+    ck not fileExists(trash / "info" / "README.md.trashinfo")
+    ck fileExists(trash / "info" / "README.md.2.trashinfo")
+    removeDir(p)
+
+  test "two entries of one name: each info file keeps naming its own entry":
+    # The module header: an `info/<name>.trashinfo` is reserved exclusively
+    # first, so the second entry of a name never reuses - or removes - the
+    # first one's info file. The trash specification's `Path=` is the
+    # original path, escaped as in URLs
+    # (https://specifications.freedesktop.org/trash-spec/latest/).
+    proc infoText(path: string): string =
+      if fileExists(path): readFile(path) else: ""
+    let p = project()
+    let trash = p / ".trash-under-test"
+    ck trashFileTreeEntry(p / "src" / "main.py", p, trash).error == ""
+    writeFile(p / "main.py", "second\n")
+    ck trashFileTreeEntry(p / "main.py", p, trash).error == ""
+    ck infoText(trash / "info" / "main.py.trashinfo").contains(
+      "\nPath=" & (p / "src" / "main.py") & "\n")
+    ck infoText(trash / "info" / "main.py.2.trashinfo").contains(
+      "\nPath=" & (p / "main.py") & "\n")
+    ck readFile(trash / "files" / "main.py") == "print('main')\n" and
+       readFile(trash / "files" / "main.py.2") == "second\n"
+    removeDir(p)
+
   test "no trash: refused, and nothing is deleted":
     let p = project()
     let r = trashFileTreeEntry(p / "README.md", p, trash = "")
@@ -162,6 +241,39 @@ suite "native Files operations: Delete moves to the trash":
     ck trashFileTreeEntry(p, p, p / ".t").error.contains("opened folder itself")
     ck dirExists(p)
     removeDir(p)
+
+  test "the trash: an absolute XDG_DATA_HOME, else the home's; a relative one is ignored":
+    # ct-home-sweep: not codetracer state. XDG_DATA_HOME is redirected only to
+    # ask `homeTrashDir` where the freedesktop.org trash is, in this process;
+    # nothing is moved there. The trash is the desktop's, shared with every
+    # file manager, and CODETRACER_HOME does not move it by design.
+    #
+    # The XDG Base Directory specification: "All paths set in these
+    # environment variables must be absolute. If an implementation encounters
+    # a relative path in any of these variables it should consider the path
+    # invalid and ignore it."
+    # (https://specifications.freedesktop.org/basedir-spec/latest/)
+    let hadData = existsEnv("XDG_DATA_HOME")
+    let savedData = getEnv("XDG_DATA_HOME")
+    let home = getEnv("HOME")
+    when defined(macosx):
+      # macOS's trash is `~/.Trash`; XDG_DATA_HOME is not read there.
+      let homeTrash = if home.len == 0: "" else: home / ".Trash"
+    else:
+      let homeTrash =
+        if home.len == 0: "" else: home / ".local" / "share" / "Trash"
+    let data = createTempDir("ct-native-file-tree-xdg-", "")
+    putEnv("XDG_DATA_HOME", data)
+    when defined(macosx):
+      ck homeTrashDir() == homeTrash
+    else:
+      ck homeTrashDir() == data / "Trash"
+    putEnv("XDG_DATA_HOME", "relative/share")
+    ck homeTrashDir() == homeTrash
+    ck nativeTrashAvailable() == (homeTrash.len > 0)
+    if hadData: putEnv("XDG_DATA_HOME", savedData)
+    else: delEnv("XDG_DATA_HOME")
+    removeDir(data)
 
 suite "native Files operations: through the shared Files model":
 
