@@ -201,10 +201,12 @@ proc typeFind*(f: var FindVM; d: var EditingDocument; text: string): FindOutcome
   result.finish(f, wasOpen)
 
 proc runFindField*(f: var FindVM; d: var EditingDocument; operation: string;
-                   base: BaseKeymap; clipboard = ""): FindOutcome =
+                   base: BaseKeymap; clipboard = ""; nowMs = 0'i64): FindOutcome =
   ## The field's own editing operations (`input.*`), and its `Enter` /
   ## `Escape` where a base resolves them as the field's. `clipboard` is what
-  ## the front-end's clipboard holds, read for `input.paste` only.
+  ## the front-end's clipboard holds, read for `input.paste` only. `nowMs` is
+  ## the key's time, read when `Enter` in the replace field edits the
+  ## document (as `FindCall.nowMs` is for `find.replace-one`).
   let wasOpen = f.open
   result = FindOutcome(handled: true)
   case operation
@@ -222,8 +224,16 @@ proc runFindField*(f: var FindVM; d: var EditingDocument; operation: string;
     if pasted.len > 0 and pasted[0].len > 0:
       result.reveal = f.typeText(d, pasted[0])
   of "input.commit":
-    result.reveal = f.accept(d)
-    result.browsing = browsingAfterCommit(base)
+    if f.focus == ffReplace:
+      # The replace field's own `Enter` is Replace (`find.replace-one`,
+      # §3.8), as the desktop widget's is. CUA's find layer binds that key
+      # to Replace itself; Emacs's binds `Enter` for the find field only
+      # (isearch's exit, Emacs-Keymap §3.9), so under Emacs the key reaches
+      # the field — where an accept closed the session and replaced nothing.
+      result.reveal = f.replaceOne(d, nowMs)
+    else:
+      result.reveal = f.accept(d)
+      result.browsing = browsingAfterCommit(base)
   of "input.cancel":
     # Under CUA the field's Escape closes and keeps the match, as VS Code's
     # does; under the other bases it is a cancel, the selection back at the

@@ -145,7 +145,9 @@ proc findResolved(res: EditingResolution; nowMs: int64): bool =
       let pasted = if res.operation == "input.paste" and
                       not gZguiFind.clipboard.isNil: gZguiFind.clipboard()
                    else: ""
-      let o = gZguiFind.vm.runFindField(doc, res.operation, base, pasted)
+      # The key's time too: the replace field's `Enter` edits the document.
+      let o = gZguiFind.vm.runFindField(doc, res.operation, base, pasted,
+                                        nowMs)
       if not o.handled: return false
       f.applyOutcome(o, before)
       return true

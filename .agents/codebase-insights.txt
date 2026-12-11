@@ -7322,6 +7322,8 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   that asks only `regionIndexAt` lands on the pane under the overlay.
 - GPUI `--window-ops` key names are lower case (`enter`, `f4`) and the
   modifier is spelled `control`; `wait:<ms>` pumps a streaming search.
+  A chord is `key:<key>:<mod>+<mod>` (`key:h:control`, `key:%:alt`,
+  `key:enter:control+alt`); `key:ctrl+h` is not Ctrl+H and opens nothing.
 - Desktop `:grep foo`: `command_interpreter` must take
   `classifyOmnibarQuery(...).needle`; the query past its first character is
   `grep foo`.
@@ -8942,7 +8944,7 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   `tomlLineTokens` (a native tokenizer; Monaco has none);
   `test_toml_line_tokenizer.nim` holds it to the tree-sitter walk's class on
   every character.
-- In-document find (2026-12-03): the native front ends run `find.*` and the find field's `input.*` through `viewmodel/viewmodels/find_dispatch.nim` (`runFind`, `runFindField`, `typeFind`, `syncFindLayer`), which answers a `FindOutcome` (reveal line, origin to restore, find-layer push/pop, browsing start/end, message); GPUI only scrolls, focuses and draws it. Under Vim, the browsing `n` after a committed search resolves to the editor's `move-search-next`, not `find.next`. No front end calls `FindVM.continueScan` per frame yet (GPUI and the TUI rely on the keystroke's own scan budget); `findScanFrame` is that per-frame call.
+- In-document find (2026-12-03): the native front ends run `find.*` and the find field's `input.*` through `viewmodel/viewmodels/find_dispatch.nim` (`runFind`, `runFindField`, `typeFind`, `syncFindLayer`), which answers a `FindOutcome` (reveal line, origin to restore, find-layer push/pop, browsing start/end, message); GPUI only scrolls, focuses and draws it. Under Vim, the browsing `n` after a committed search resolves to the editor's `move-search-next`, not `find.next`. `findScanFrame` is the per-frame call that carries an unfinished count on (see the 2026-12-06 remark). `Enter` in the replace field is the field's own `input.commit` → `runFindField`, which replaces one when `focus == ffReplace` (2026-12-10): Emacs's find layer binds `Enter` for `findInputFocus` only, so under Emacs the replace field's `Enter` reaches the field, and an accept there closed the session and replaced nothing.
 - zgui's in-document find (2026-12-03) is `zgui/app/zgui_find.nim` on the editor key hooks (`zgui_editor_keys`): it syncs the find layer and sets `findWidgetVisible` in `beforeRoute`, and the layer's owner must be the id of the `ekEditor` element on the window's scope path ("editor"), not "editor:<path>" — a layer whose owner is not on the path is inactive, and CUA's Enter then resolved to `editor.toggle-tracepoint`. zgui has no frame loop: `onFrame` runs once per `requestEditorTick()`, so the bounded scan asks again while it has work. The widget is the shared `view_vocabulary/find_widget_view` (GPUI draws the same), and the marks are `editor_find_classes.findMatchRequests` through `ZguiEditorFrame.setDecorationLayer`.
 
 - THE DOCKING-LAYOUT CORE NAMES PANES BY OPAQUE ID (2026-12-07). The seven

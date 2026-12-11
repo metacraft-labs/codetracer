@@ -15,6 +15,12 @@
 ## and `Escape` on an empty field only closes — and the replace row carries
 ## VS Code's Preserve Case toggle, `AB` (OQ-F9).
 ##
+## Under Emacs the row opens on `Alt+%` (`query-replace`, Emacs-Keymap.md
+## §3.6). Its find layer binds `Enter` in the find field only (isearch's
+## exit), so `Enter` in the replace field is that field's own key — which the
+## desktop widget answers with Replace, and so must this one: it used to
+## close the session and replace nothing.
+##
 ## No mocks: the binary, the engine and the folder on disk are the product's.
 
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles,
@@ -26,7 +32,7 @@ import ../app/leaves   # the widget's attribute names
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 22
+const ExpectedAssertions = 31
 
 var countedAssertions = 0
 
@@ -168,6 +174,34 @@ suite "the replace row (folder window, CUA)":
     let plan = windowPlan("key:f:control,type:height,key:enter:alt", t)
     ck t.hasGesture("find: selected 4")
     ck plan.nodesWith(FindWidgetAttribute).len == 0
+
+suite "the replace row (folder window, Emacs)":
+  test "Alt+% shows the row; a second Alt+% gives its field the keys":
+    var t1, t2: string
+    let open = windowPlan("key:%:alt,type:area", t1, keymap = "emacs")
+    ck open.widget{"attributes"} != nil and
+         open.widget["attributes"].hasKey("data-ct-replace-field")
+    ck open.widget.attr("data-ct-find-focus") == "find"
+    ck open.widget.attr("data-ct-find-count") == "1 of 2"
+    let typed = windowPlan("key:%:alt,type:area,key:%:alt,type:size", t2,
+                           keymap = "emacs")
+    ck typed.widget.attr("data-ct-find-focus") == "replace"
+    ck typed.widget.attr("data-ct-replace-field") == "size"
+
+  test "Enter in the replace field replaces one and moves on, as the desktop's":
+    var t: string
+    let plan = windowPlan("key:%:alt,type:area,key:%:alt,type:size," &
+                          "key:enter", t, keymap = "emacs")
+    # Still open, the replace field still has the keys: a replace, not
+    # isearch's exit.
+    ck t.lastFind.field("open") == "true"
+    ck plan.widget.attr("data-ct-find-focus") == "replace"
+    # The first `area` is `size` now; the second, the only one left, is the
+    # current match (`size` is as long as `area`, so it has not moved).
+    ck plan.widget.attr("data-ct-find-count") == "1 of 1"
+    let second = FolderText.rfind("area")
+    ck t.lastFind.field("selection") == $second & "-" &
+                                          $(second + "area".len)
 
 suite "remembered queries (folder window, CUA)":
   test "Up in the field gives back an earlier query":
