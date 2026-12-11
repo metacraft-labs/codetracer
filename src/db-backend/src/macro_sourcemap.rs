@@ -912,4 +912,490 @@ mod tests {
         // A line of the expanded file no expansion owns (a blank separator).
         assert!(maps.stop_location(STEPS_EXPANDED, 6).is_none());
     }
+
+    // -- Expansion levels, nested expansions, parsing and loading ----------
+    //
+    // The sourcemaps built here go through `parse_macro_sourcemap`, the same
+    // parser the compiler's files go through.
+
+    use super::MacroExpansionUpdateKind::{
+        MacroUpdateCollapse, MacroUpdateCollapseAll, MacroUpdateExpand, MacroUpdateExpandAll,
+    };
+
+    /// The `nim_macro_steps` sourcemap as JSON, for tests that change a field.
+    fn nim_macro_steps_json() -> serde_json::Value {
+        serde_json::from_str(include_str!("../tests/data/nim_macro_steps.macro-sourcemap.json"))
+            .expect("the fixture is JSON")
+    }
+
+    fn sample_json_value() -> serde_json::Value {
+        serde_json::from_str(sample_json()).expect("the sample is JSON")
+    }
+
+    fn parsed(json: &serde_json::Value) -> MacroSourceMap {
+        parse_macro_sourcemap(&json.to_string()).expect("the sourcemap parses")
+    }
+
+    fn collection_of(maps: Vec<MacroSourceMap>) -> MacroSourceMapCollection {
+        MacroSourceMapCollection {
+            maps,
+            ..MacroSourceMapCollection::default()
+        }
+    }
+
+    /// Where a location is shown, and whether it is shown as an expansion.
+    fn shown(at: &Location) -> (&str, i64, bool) {
+        (at.high_level_path.as_str(), at.high_level_line, at.is_expanded)
+    }
+
+    /// `addTwice(counter, 3)` collapsed: its call site.
+    const CALL_SITE: (&str, i64, bool) = (STEPS_MAIN, 17, false);
+    /// `addTwice(counter, 3)` expanded: the stop's own line.
+    const EXPANDED_LINE: (&str, i64, bool) = (STEPS_EXPANDED, 3, true);
+
+    /// Sends `updates` for the call on `main.nim:17`, then shows its stop at
+    /// `expanded.nim:3`.
+    fn stop_after(updates: &[(MacroExpansionUpdateKind, usize)]) -> Location {
+        let mut maps = nim_macro_steps();
+        for &(kind, times) in updates {
+            maps.update_expansion(STEPS_MAIN, 17, &MacroExpansionLevelUpdate { kind, times });
+        }
+        maps.stop_location(STEPS_EXPANDED, 3)
+            .expect("expanded.nim:3 is addTwice's expansion")
+    }
+
+    /// Expand after Expand All leaves the call expanded: it counts levels from the top again.
+    #[test]
+    fn expand_after_expand_all_keeps_the_call_expanded() {
+        let at = stop_after(&[(MacroUpdateExpandAll, 1), (MacroUpdateExpand, 1)]);
+        assert_eq!(shown(&at), EXPANDED_LINE);
+    }
+
+    /// Expand All after a one-level Expand opens every level of the call.
+    #[test]
+    fn expand_all_after_expand_keeps_the_call_expanded() {
+        let at = stop_after(&[(MacroUpdateExpand, 1), (MacroUpdateExpandAll, 1)]);
+        assert_eq!(shown(&at), EXPANDED_LINE);
+    }
+
+    /// Expands add up: after two, the call stays expanded until it is collapsed twice.
+    #[test]
+    fn expands_accumulate_until_collapsed_as_often() {
+        let at = stop_after(&[(MacroUpdateExpand, 1), (MacroUpdateExpand, 1), (MacroUpdateCollapse, 1)]);
+        assert_eq!(shown(&at), EXPANDED_LINE);
+        let at = stop_after(&[
+            (MacroUpdateExpand, 1),
+            (MacroUpdateExpand, 1),
+            (MacroUpdateCollapse, 1),
+            (MacroUpdateCollapse, 1),
+        ]);
+        assert_eq!(shown(&at), CALL_SITE);
+    }
+
+    /// Collapse closes `times` levels; closing more levels than are open collapses the call.
+    #[test]
+    fn collapse_closes_the_levels_it_names() {
+        let at = stop_after(&[(MacroUpdateExpand, 2), (MacroUpdateCollapse, 1)]);
+        assert_eq!(shown(&at), EXPANDED_LINE);
+        let at = stop_after(&[(MacroUpdateExpand, 2), (MacroUpdateCollapse, 2)]);
+        assert_eq!(shown(&at), CALL_SITE);
+        let at = stop_after(&[(MacroUpdateExpand, 1), (MacroUpdateCollapse, 2)]);
+        assert_eq!(shown(&at), CALL_SITE);
+    }
+
+    /// Collapse after Expand All collapses the call back to its call site.
+    #[test]
+    fn collapse_after_expand_all_shows_the_call_site() {
+        let at = stop_after(&[(MacroUpdateExpandAll, 1), (MacroUpdateCollapse, 1)]);
+        assert_eq!(shown(&at), CALL_SITE);
+    }
+
+    /// Collapse All after Expand All collapses the call back to its call site.
+    #[test]
+    fn collapse_all_after_expand_all_shows_the_call_site() {
+        let at = stop_after(&[(MacroUpdateExpandAll, 1), (MacroUpdateCollapseAll, 1)]);
+        assert_eq!(shown(&at), CALL_SITE);
+    }
+
+    /// Expanding more levels than the call has shows its deepest level.
+    #[test]
+    fn expanding_past_the_deepest_level_stays_at_the_deepest_level() {
+        let mut maps = nim_macro_steps();
+        let opened = maps.update_expansion(
+            STEPS_MAIN,
+            17,
+            &MacroExpansionLevelUpdate {
+                kind: MacroUpdateExpand,
+                times: 2,
+            },
+        );
+        assert_eq!(shown(&opened), EXPANDED_LINE);
+        assert_eq!(opened.expansion_parents, vec![(STEPS_MAIN.to_string(), 17, 1)]);
+        let at = maps.stop_location(STEPS_EXPANDED, 3).expect("inside the expansion");
+        assert_eq!(at, opened);
+    }
+
+    /// An expanded stop carries its own expansion's id and line range.
+    #[test]
+    fn an_expanded_stop_carries_its_own_expansion_and_range() {
+        let mut maps = nim_macro_steps();
+        // The call on main.nim:19 expands to expanded.nim 14–17 (expansion 2).
+        maps.update_expansion(STEPS_MAIN, 19, &update(MacroUpdateExpand));
+        let at = maps
+            .stop_location(STEPS_EXPANDED, 16)
+            .expect("inside the third call's expansion");
+        assert_eq!(shown(&at), (STEPS_EXPANDED, 16, true));
+        assert_eq!(at.expansion_parents, vec![(STEPS_MAIN.to_string(), 19, 14)]);
+        assert_eq!(at.expansion_depth, 1);
+        assert_eq!(
+            (at.expansion_id, at.expansion_first_line, at.expansion_last_line),
+            (2, 14, 17)
+        );
+        // Each call keeps its own level: the first one is still collapsed.
+        let first = maps.stop_location(STEPS_EXPANDED, 3).expect("the first call");
+        assert_eq!(shown(&first), CALL_SITE);
+    }
+
+    /// A stop in an expanded call stays on its expanded line even where `topLevelLines` maps that line to the call.
+    #[test]
+    fn an_expanded_stop_on_a_top_level_line_stays_in_the_expanded_file() {
+        let mut maps = nim_macro_steps();
+        // `logValue` on main.nim:18 expands to expanded.nim 8–10, and
+        // `topLevelLines` maps expanded.nim:10 back to main.nim:18.
+        maps.update_expansion(STEPS_MAIN, 18, &update(MacroUpdateExpand));
+        let at = maps
+            .stop_location(STEPS_EXPANDED, 10)
+            .expect("inside the logValue expansion");
+        assert_eq!(shown(&at), (STEPS_EXPANDED, 10, true));
+        assert_eq!(at.expansion_parents, vec![(STEPS_MAIN.to_string(), 18, 8)]);
+        assert_eq!(
+            (at.expansion_id, at.expansion_first_line, at.expansion_last_line),
+            (1, 8, 10)
+        );
+    }
+
+    /// `topLevelLines` parse from both shapes: the compiler's `{Field1, Field2}` objects and `[path, line]` arrays.
+    #[test]
+    fn top_level_lines_parse_from_objects_and_arrays() {
+        let steps = parsed(&nim_macro_steps_json());
+        assert_eq!(steps.top_level_lines.len(), 2);
+        assert_eq!(steps.top_level_lines.get(&10), Some(&(STEPS_MAIN.to_string(), 18)));
+        assert_eq!(steps.top_level_lines.get(&23), Some(&(STEPS_MAIN.to_string(), 20)));
+        let sample = parse_macro_sourcemap(sample_json()).expect("the sample parses");
+        assert_eq!(sample.top_level_lines.get(&15), Some(&("original.nim".to_string(), 5)));
+    }
+
+    /// A line of the expanded file that `topLevelLines` maps to a source line resolves to that source line.
+    #[test]
+    fn a_top_level_line_resolves_to_its_source_line() {
+        let map = parse_macro_sourcemap(sample_json()).expect("the sample parses");
+        let at = map.resolve_expansion_to_location("/tmp/expanded.nim", 15, &MacroExpansionLevel::default());
+        assert_eq!(shown(&at), ("original.nim", 5, false));
+        assert!(at.expansion_parents.is_empty());
+    }
+
+    /// `topLevelLines` entries with no known origin (`"???"`) or no line (`<= 0`) are not followed.
+    #[test]
+    fn top_level_lines_without_a_known_origin_are_not_followed() {
+        let mut json = sample_json_value();
+        json["topLevelLines"]["16"] = serde_json::json!(["???", 7]);
+        json["topLevelLines"]["17"] = serde_json::json!(["original.nim", 0]);
+        json["topLevelLines"]["18"] = serde_json::json!(["original.nim", -4]);
+        let map = parsed(&json);
+        for line in [16, 17, 18] {
+            let at = map.resolve_expansion_to_location("/tmp/expanded.nim", line, &MacroExpansionLevel::default());
+            assert_eq!(shown(&at), ("/tmp/expanded.nim", line, false), "expanded.nim:{line}");
+        }
+    }
+
+    const NESTED_MAIN: &str = "/src/app/main.nim";
+    const NESTED_EXPANDED: &str = "/src/nimcache/expanded.nim";
+
+    /// A macro call on `main.nim:17` that expands to `expanded.nim` 1–5,
+    /// whose line 3 calls a second macro that expands to 30–32.
+    fn nested_map() -> MacroSourceMap {
+        let expansion = |first: i64, last: i64, site_file: &str, site_line: i64, name: &str| {
+            serde_json::json!({
+                "path": NESTED_EXPANDED,
+                "firstLine": first,
+                "lastLine": last,
+                "site": { "file": site_file, "line": site_line, "col": 3 },
+                "definition": { "file": NESTED_MAIN, "line": 2, "col": 6 },
+                "name": name,
+                "fromMacro": true
+            })
+        };
+        let at = |site_file: &str, site_line: i64, expansion_id: usize, entry_line: i64| {
+            let entry_col = if entry_line < 0 { -1 } else { 0 };
+            serde_json::json!({
+                "siteFile": site_file,
+                "siteLine": site_line,
+                "siteCol": 3,
+                "expansionId": expansion_id,
+                "entryExpandedLine": entry_line,
+                "entryExpandedCol": entry_col
+            })
+        };
+        parsed(&serde_json::json!({
+            "schema": 2,
+            "expansions": [
+                expansion(1, 5, NESTED_MAIN, 17, "outer"),
+                expansion(30, 32, NESTED_EXPANDED, 3, "inner")
+            ],
+            "locations": {
+                "2": at(NESTED_MAIN, 17, 0, -1),
+                "3": at(NESTED_MAIN, 17, 0, 31),
+                "4": at(NESTED_MAIN, 17, 0, -1),
+                "30": at(NESTED_EXPANDED, 3, 1, -1),
+                "31": at(NESTED_EXPANDED, 3, 1, -1),
+                "32": at(NESTED_EXPANDED, 3, 1, -1)
+            },
+            "expressionLocations": {},
+            "expandedFilename": NESTED_EXPANDED,
+            "expandedEntries": {
+                NESTED_MAIN: { "17": 3 },
+                NESTED_EXPANDED: { "3": 31 }
+            },
+            "topLevelLines": {}
+        }))
+    }
+
+    /// Each Expand opens one more layer of a nested expansion, and a stop inside follows that level.
+    #[test]
+    fn each_expand_opens_one_more_layer_of_a_nested_expansion() {
+        let map = nested_map();
+        // The call's entry is followed through the nested call to the inner expansion.
+        assert_eq!(
+            map.load_macro_expanded_entries(NESTED_MAIN, 17),
+            (NESTED_EXPANDED.to_string(), 31)
+        );
+        let mut maps = collection_of(vec![map]);
+
+        // One level: the outer expansion, at its line that calls the inner macro.
+        let outer = maps.update_expansion(NESTED_MAIN, 17, &update(MacroUpdateExpand));
+        assert_eq!(shown(&outer), (NESTED_EXPANDED, 3, true));
+        assert_eq!(outer.expansion_parents, vec![(NESTED_MAIN.to_string(), 17, 1)]);
+        assert_eq!(outer.expansion_depth, 1);
+        assert_eq!(
+            (
+                outer.expansion_id,
+                outer.expansion_first_line,
+                outer.expansion_last_line
+            ),
+            (0, 1, 5)
+        );
+        assert_eq!(maps.stop_location(NESTED_EXPANDED, 31).as_ref(), Some(&outer));
+
+        // Two levels: inside the inner expansion as well.
+        let inner = maps.update_expansion(NESTED_MAIN, 17, &update(MacroUpdateExpand));
+        assert_eq!(shown(&inner), (NESTED_EXPANDED, 31, true));
+        assert_eq!(
+            inner.expansion_parents,
+            vec![(NESTED_EXPANDED.to_string(), 3, 30), (NESTED_MAIN.to_string(), 17, 1)]
+        );
+        assert_eq!(inner.expansion_depth, 2);
+        assert_eq!(
+            (
+                inner.expansion_id,
+                inner.expansion_first_line,
+                inner.expansion_last_line
+            ),
+            (1, 30, 32)
+        );
+        assert_eq!(maps.stop_location(NESTED_EXPANDED, 31).as_ref(), Some(&inner));
+
+        maps.update_expansion(NESTED_MAIN, 17, &update(MacroUpdateCollapseAll));
+        let collapsed = maps.stop_location(NESTED_EXPANDED, 31).expect("the call site");
+        assert_eq!(shown(&collapsed), (NESTED_MAIN, 17, false));
+        assert!(collapsed.expansion_parents.is_empty());
+        assert_eq!(collapsed.expansion_depth, 0);
+    }
+
+    /// A level based on the deepest layer counts layers outward from the stop, ending at the call site.
+    #[test]
+    fn deepest_based_levels_count_layers_outward_from_the_stop() {
+        let map = nested_map();
+        let at = |level: usize| {
+            let level = MacroExpansionLevel {
+                base: MacroExpansionLevelBase::Deepest,
+                level,
+            };
+            map.resolve_expansion_to_location(NESTED_EXPANDED, 31, &level)
+        };
+        let deepest = at(0);
+        assert_eq!(
+            (shown(&deepest), deepest.expansion_depth),
+            ((NESTED_EXPANDED, 31, true), 2)
+        );
+        let one_out = at(1);
+        assert_eq!(
+            (shown(&one_out), one_out.expansion_depth),
+            ((NESTED_EXPANDED, 3, true), 1)
+        );
+        for level in [2, 3, 9] {
+            let call = at(level);
+            assert_eq!(
+                (shown(&call), call.expansion_depth),
+                ((NESTED_MAIN, 17, false), 0),
+                "Deepest level {level}"
+            );
+        }
+    }
+
+    const WINDOWS_MAIN: &str = r"C:\work\nim_macro_steps\main.nim";
+    const WINDOWS_EXPANDED: &str = r"C:\work\nimcache\expanded.nim";
+
+    /// `nim_macro_steps` with the paths a Windows build writes, so the
+    /// expanded file's path does not end in `/expanded.nim`.
+    fn nim_macro_steps_on_windows() -> MacroSourceMapCollection {
+        let json = include_str!("../tests/data/nim_macro_steps.macro-sourcemap.json")
+            .replace("/work/nimcache/expanded.nim", r"C:\\work\\nimcache\\expanded.nim")
+            .replace("/work/nim_macro_steps/main.nim", r"C:\\work\\nim_macro_steps\\main.nim");
+        collection_of(vec![parse_macro_sourcemap(&json).expect("the sourcemap parses")])
+    }
+
+    /// An expanded file whose path does not end in `/expanded.nim` still resolves stops and updates.
+    #[test]
+    fn an_expanded_file_with_backslash_paths_still_resolves() {
+        let mut maps = nim_macro_steps_on_windows();
+        let at = maps
+            .stop_location(WINDOWS_EXPANDED, 3)
+            .expect("expanded.nim:3 is addTwice's expansion");
+        assert_eq!(shown(&at), (WINDOWS_MAIN, 17, false));
+        // An update for a line of the expanded file itself (where a nested
+        // macro call would be) is resolved by the same map.
+        let opened = maps.update_expansion(WINDOWS_EXPANDED, 3, &update(MacroUpdateExpand));
+        assert_eq!(shown(&opened), (WINDOWS_EXPANDED, 3, true));
+        assert_eq!(opened.expansion_parents, vec![(WINDOWS_MAIN.to_string(), 17, 1)]);
+    }
+
+    /// Expanding a line of the user's file that is no macro call expands nothing.
+    #[test]
+    fn expanding_a_line_that_is_no_macro_call_expands_nothing() {
+        let mut maps = nim_macro_steps();
+        // Neither line is a macro call; expanded.nim:16 (the same number as
+        // main.nim:16) is inside the third call's expansion.
+        for line in [5, 16] {
+            let at = maps.update_expansion(STEPS_MAIN, line, &update(MacroUpdateExpand));
+            assert!(!at.is_expanded, "main.nim:{line}");
+            assert!(at.expansion_parents.is_empty(), "main.nim:{line}");
+        }
+    }
+
+    /// A stop is never moved to a call site the sourcemap gives no file or no line for.
+    #[test]
+    fn a_stop_whose_call_site_has_no_file_or_line_is_left_alone() {
+        let mut json = nim_macro_steps_json();
+        json["locations"]["3"]["siteLine"] = serde_json::json!(0);
+        json["locations"]["4"]["siteFile"] = serde_json::json!("");
+        let maps = collection_of(vec![parsed(&json)]);
+        assert!(maps.stop_location(STEPS_EXPANDED, 3).is_none());
+        assert!(maps.stop_location(STEPS_EXPANDED, 4).is_none());
+        // The other calls' stops still resolve.
+        let at = maps
+            .stop_location(STEPS_EXPANDED, 16)
+            .expect("the third call's expansion");
+        assert_eq!(shown(&at), (STEPS_MAIN, 19, false));
+    }
+
+    /// Only schema 2 parses: an older or a newer schema version is rejected.
+    #[test]
+    fn a_sourcemap_of_another_schema_version_is_rejected() {
+        let mut json = sample_json_value();
+        for schema in [1, 3] {
+            json["schema"] = serde_json::json!(schema);
+            assert!(parse_macro_sourcemap(&json.to_string()).is_none(), "schema {schema}");
+        }
+    }
+
+    /// Malformed `expressionLocations` keys are skipped and the well-formed ones still load.
+    #[test]
+    fn malformed_expression_location_keys_are_skipped() {
+        let mut json = sample_json_value();
+        let info = json["expressionLocations"]["10:7"].clone();
+        // The malformed keys (no colon, a bad line, a bad column) come first
+        // both as written and in sorted order.
+        let mut entries = serde_json::Map::new();
+        for key in ["!no-colon", "!x:1", "+1:x", "10:7", "12:3"] {
+            entries.insert(key.to_string(), info.clone());
+        }
+        json["expressionLocations"] = serde_json::Value::Object(entries);
+        let map = parsed(&json);
+        let mut keys: Vec<(i64, i64)> = map.expression_locations.keys().copied().collect();
+        keys.sort_unstable();
+        assert_eq!(keys, vec![(10, 7), (12, 3)]);
+    }
+
+    /// `MacroSourceMap::load` parses the file it reads, and fails for a missing or pre-schema-2 file.
+    #[test]
+    fn load_parses_a_sourcemap_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("macro_sourcemap_main.json");
+        std::fs::write(&path, sample_json()).expect("write the sourcemap");
+        let map = MacroSourceMap::load(&path).expect("a schema-2 file loads");
+        assert_eq!(map.expanded_filename, "/tmp/expanded.nim");
+        assert_eq!(
+            map.load_macro_expanded_entries("original.nim", 5),
+            ("/tmp/expanded.nim".to_string(), 10)
+        );
+        assert!(MacroSourceMap::load(&dir.path().join("missing.json")).is_err());
+        let old = dir.path().join("macro_sourcemap_old.json");
+        std::fs::write(&old, pre_m1_fixture()).expect("write the old sourcemap");
+        assert!(MacroSourceMap::load(&old).is_err());
+    }
+
+    /// A trace folder's `macro_sourcemap*.json` files load; other files and unreadable or unparsable ones are skipped.
+    #[test]
+    fn only_macro_sourcemap_json_files_are_loaded() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let write = |name: &str, expanded_filename: &str| {
+            let mut json = sample_json_value();
+            json["expandedFilename"] = serde_json::json!(expanded_filename);
+            std::fs::write(dir.path().join(name), json.to_string()).expect("write a sourcemap");
+        };
+        write("macro_sourcemap.json", "/a/expanded.nim");
+        write("macro_sourcemap_main.json", "/b/expanded.nim");
+        write("macro_sourcemap_main.json.bak", "/backup/expanded.nim");
+        write("trace_sourcemap.json", "/other/expanded.nim");
+        std::fs::write(dir.path().join("macro_sourcemap_broken.json"), "{ not json").expect("write");
+        std::fs::create_dir(dir.path().join("macro_sourcemap_dir.json")).expect("mkdir");
+        let maps = load_macro_sourcemaps(dir.path());
+        assert!(!maps.is_empty());
+        let mut loaded: Vec<&str> = maps.maps.iter().map(|m| m.expanded_filename.as_str()).collect();
+        loaded.sort_unstable();
+        assert_eq!(loaded, vec!["/a/expanded.nim", "/b/expanded.nim"]);
+    }
+
+    /// A trace folder with no sourcemaps, or no folder at all, gives an empty collection.
+    #[test]
+    fn a_trace_folder_without_sourcemaps_gives_an_empty_collection() {
+        assert!(MacroSourceMapCollection::default().is_empty());
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert!(load_macro_sourcemaps(dir.path()).is_empty());
+        assert!(load_macro_sourcemaps(&dir.path().join("missing")).is_empty());
+    }
+
+    /// A source location's expanded entry is looked up in every loaded map, including one that keeps the line number.
+    #[test]
+    fn expanded_entries_are_looked_up_across_all_maps() {
+        let mut lib = sample_json_value();
+        lib["expandedFilename"] = serde_json::json!("/lib/expanded.nim");
+        lib["expandedEntries"] = serde_json::json!({ "lib.nim": { "7": 7 } });
+        let maps = collection_of(vec![
+            parse_macro_sourcemap(sample_json()).expect("the sample parses"),
+            parsed(&lib),
+        ]);
+        assert_eq!(
+            maps.load_macro_expanded_entries("original.nim", 5),
+            ("/tmp/expanded.nim".to_string(), 10)
+        );
+        assert_eq!(
+            maps.load_macro_expanded_entries("lib.nim", 7),
+            ("/lib/expanded.nim".to_string(), 7)
+        );
+        assert_eq!(
+            maps.load_macro_expanded_entries("other.nim", 3),
+            ("other.nim".to_string(), 3)
+        );
+    }
 }
