@@ -21,6 +21,14 @@ use crate::{
 
 use super::TracepointInterpreter;
 
+// Recording-free tests, evaluated against a scripted replay session. They need
+// the real interpreter, which only exists with `syntax-highlight` (without it
+// `TracepointInterpreter` is a stub).
+#[cfg(feature = "syntax-highlight")]
+mod language;
+#[cfg(feature = "syntax-highlight")]
+mod scripted_session;
+
 #[test]
 fn log_array() -> Result<(), Box<dyn Error>> {
     const TEST_NAME: &str = "tracepoint_interpreter::tests::log_array";
