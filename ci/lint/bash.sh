@@ -246,6 +246,16 @@ lint_step "shellcheck: DeepReview design-review harness" \
 lint_step "contract suite: DeepReview design-review harness" \
 	bash tools/visual-review/deepreview-harness-test.sh
 
+# The StoryBook capture tool's static server, over real HTTP with Node alone,
+# so it belongs on this stock runner: it answers the `/favicon.ico` a full
+# Chromium asks for on a run's first page (answered 404, it was a console error
+# the render check's judge refused that capture over), any other file the
+# build lacks is still a 404, and nothing outside the build is served. The
+# capture run itself needs Playwright and a full Chromium, which this runner
+# does not carry: `just test-capture-storybook` runs both.
+lint_step "contract suite: the StoryBook capture tool's static server" \
+	node tools/visual-review/storybook-static-server-test.mjs
+
 # THE STALE-CAPTURE SWEEP (GOAL #100). Scripts that decide whether an artefact
 # may be reused, published or trusted by asking only whether a path EXISTS, when
 # what they need is that it is CURRENT. `scripts/docs/` and `browser-replay/` are
