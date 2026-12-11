@@ -68,7 +68,7 @@ import plugin_fixtures/desktop_only_plugin
 import plugin_fixtures/tool_surface_plugin
 import plugin_fixtures/throwing_view_plugin
 
-const ExpectedAssertions = 241  # Editor-Hosted-Front-Ends §E15: +2 for MACRO EXPANSION; PLAT-51: -2, `paneTimeline` removed from the whole-enum case; PLAT-45: +2 per each of the 5 new PaneKinds in the whole-enum case; PLAT-48: +2 each for PROBLEMS and REQUESTS; PLAT-60: +2 for LOW LEVEL CODE; PLAT-63: +2 for VERIFICATION
+const ExpectedAssertions = 249  # Editor-Hosted-Front-Ends §E15: +2 for MACRO EXPANSION; PLAT-51: -2, `paneTimeline` removed from the whole-enum case; PLAT-45: +2 per each of the 5 new PaneKinds in the whole-enum case; PLAT-48: +2 each for PROBLEMS and REQUESTS; PLAT-60: +2 for LOW LEVEL CODE; PLAT-63: +2 for VERIFICATION; +8 for the second-view refusal, the pane list and the off-report
   ## Written from a run, and asserted against the tally below.
   ## `ci/lib/run-nim-test-lane.sh` READS this name: a file that declares
   ## it AND fails when its own tally disagrees is a file whose assertion
@@ -883,6 +883,69 @@ suite "PLAT-9 §7: --no-extensions produces a working debugger":
     ck leaf.paneRefOf().classify(loaded).kind == prUnloadedExtension
     # And what a front-end would draw there says which extension is missing.
     ckHas describe(leaf.paneRefOf().classify(loaded)), "acme.unstable"
+
+suite "§6.1, §7: what the surface host refuses, reports and lists":
+
+  test "a plugin contributing two views for one surface is refused":
+    # The other half of `contributeView`'s refusal. A second view for a
+    # surface that already has one could never be rendered, so it is the
+    # same defect as a view for an undeclared surface, and it is refused the
+    # same way: as an activation fault naming the surface.
+    const OneSurface = """
+    {
+      "id": "acme.twice", "version": "1.0.0",
+      "activation": [ { "event": "trace-opened" } ],
+      "contributes": { "pane": [ { "id": "notes", "views": ["Text"] } ] }
+    }
+    """
+    let host = newPluginHost(semver(1, 0, 0), frontEnd = feTerminal)
+    discard host.register(OneSurface, "acme.twice", proc(ctx: PluginContext) =
+      ctx.contributeView("notes", proc(): ViewNode =
+        viewText("first", "first"))
+      ctx.contributeView("notes", proc(): ViewNode =
+        viewText("second", "second")))
+    host.resolveAll()
+    discard host.activateFor(TraceOpened)
+    ck not host.isActive("acme.twice")
+    ck host.activationFaults.len == 1
+    ckHas host.activationFaults[0], "two views for surface 'notes'"
+
+  test "panesOf lists a plugin's panes and none of its other surfaces":
+    # A layout places PANES. A marker is a rendering surface too, and it is
+    # registered beside the pane, but it is not something a layout can hold.
+    const PaneAndMarker = """
+    {
+      "id": "acme.tool", "version": "1.0.0",
+      "activation": [ { "event": "trace-opened" } ],
+      "contributes": {
+        "pane": [ { "id": "metrics", "views": ["Text"] } ],
+        "marker": [ { "id": "metrics-gutter", "views": ["Text"] } ]
+      }
+    }
+    """
+    let host = newPluginHost(semver(1, 0, 0), frontEnd = feTerminal)
+    discard host.register(PaneAndMarker, "acme.tool",
+                          proc(ctx: PluginContext) = discard)
+    host.resolveAll()
+    discard host.activateFor(TraceOpened)
+    ck host.surfaces.surfaceIds() ==
+      @["acme.tool/metrics", "acme.tool/metrics-gutter"]
+    ck host.surfaces.panesOf("acme.tool") == @["acme.tool/metrics"]
+    ck host.surfaces.panesOf("acme.other").len == 0
+
+  test "the report says extensions are off once, not once per layer":
+    # The host and its surface host both know the flag. The user is told
+    # once, first, by the host — a second copy of the same sentence further
+    # down reads as a second, different problem.
+    let host = newPluginHost(semver(1, 0, 0), frontEnd = feWeb,
+                             extensionsEnabled = false)
+    discard host.register(tool_surface_plugin.ManifestJson, "acme.disasm",
+                          newToolSurfacePlugin().activator())
+    host.resolveAll()
+    let report = host.report()
+    checkpoint(report)
+    ck report.count(NoExtensionsFlag) == 1
+    ck report.startsWith("extensions are disabled for this session")
 
 # ---------------------------------------------------------------------------
 # The counted-assertion tally (Verification-Harness-Traps §4c)
