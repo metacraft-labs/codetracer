@@ -1063,3 +1063,97 @@ fn written() {}
     check allMessages(nimResponse).contains("rust-libtest did not detect")
     check discoverExitCode(pyResponse) == 0
     check pyResponse.catalogs[0].provider.id == "python-pytest"
+
+  test "a lifetime or a spread attribute keeps a test's module path":
+    ## A lifetime is no character literal: reading `'a> {` as one hides the
+    ## brace, so the enclosing inline module closes early and every later test
+    ## loses its module path. An attribute may also spread over lines or pad
+    ## its brackets, as rustfmt-free code does, and still names the attribute.
+    let decls = parseRustTestDeclarations(rustRoot(), libFile(), """
+mod outer {
+    pub struct Holder<'a> {
+        pub value: &'a u8,
+    }
+
+    #[
+        test
+    ]
+    fn spread_attribute() {}
+
+    #[ ignore ]
+    #[test]
+    fn after_lifetimes() {}
+}
+""")
+    check decls.mapIt(it.selector) ==
+      @["outer::spread_attribute", "outer::after_lifetimes"]
+    check decls.mapIt(it.attrLine) == @[6, 12]
+    check decls.mapIt(it.line) == @[9, 13]
+    check decls.mapIt(it.ignored) == @[false, true]
+
+  test "a source that stops mid-declaration keeps its complete tests":
+    ## The file route serves editor buffers, which stop wherever the user is
+    ## typing: after `fn`, after `mod `, or inside a lifetime being written.
+    ## Scanning such a buffer must still find the complete tests before the
+    ## cut, and never index past its end.
+    for buffer in [
+        "#[test]\nfn complete() {}\n#[test]\nfn",
+        "#[test]\nfn complete() {}\nmod ",
+        "#[test]\nfn complete() {}\nfn borrow<'"]:
+      checkpoint(buffer)
+      check parseRustTestDeclarations(rustRoot(), libFile(), buffer).
+        mapIt(it.selector) == @["complete"]
+
+  test "discovery falls back to path conventions if Cargo rejects the manifest":
+    ## `cargo metadata` refuses a manifest it cannot parse (one mid-edit, or one
+    ## written for a newer Cargo) just as no `cargo` answers on the
+    ## Nix-fallback route. Discovery must then walk `src/` and `tests/` by the
+    ## path conventions instead of reporting an empty project.
+    let project = scratchCargoTree("unreadable-manifest", {
+      "Cargo.toml": "[package\nname = \"unreadable\"\n",
+      "src/lib.rs": PassingTestModule,
+      "tests/flat.rs": "#[test]\nfn flat() {}\n"})
+    defer: removeDir(project)
+    check rustFiles(project).mapIt(normalizedRelative(project, it)) ==
+      @["src/lib.rs", "tests/flat.rs"]
+    let discovered =
+      newRustLibtestM1Provider().provider.discoverProject(project)
+    checkpoint($discovered.value.diagnostics)
+    check discovered.value.sortedSelectors == @["flat", "tests::passes"]
+    check discovered.value.itemBySelector("tests::passes").file == "src/lib.rs"
+    check discovered.value.itemBySelector("flat").file == "tests/flat.rs"
+    check discovered.value.validateCatalog.valid
+
+  test "doc tests are fresh; a package with no library is not asked for any":
+    ## rustdoc lists a library's doc tests as the source stands now, so a doc
+    ## test unit is never stale. A package with no library has no doc tests:
+    ## `cargo test --doc` refuses it ("no library targets found"), and asking
+    ## anyway would put a false warning on an otherwise clean discovery.
+    let project = scratchCargoTree("doc-and-bin", {
+      "Cargo.toml": "[workspace]\n" &
+        "members = [\"crates/docs\", \"crates/app\"]\n" &
+        "resolver = \"2\"\n",
+      "crates/docs/Cargo.toml": "[package]\nname = \"docs\"\n" &
+        "version = \"0.1.0\"\nedition = \"2021\"\n",
+      "crates/docs/src/lib.rs": "/// ```\n" &
+        "/// assert_eq!(docs::answer(), 42);\n" &
+        "/// ```\npub fn answer() -> i32 { 42 }\n",
+      "crates/app/Cargo.toml": "[package]\nname = \"app\"\n" &
+        "version = \"0.1.0\"\nedition = \"2021\"\n",
+      "crates/app/src/main.rs": "fn main() {}\n" & PassingTestModule})
+    defer: removeDir(project)
+    let discovered =
+      newRustLibtestM1Provider().provider.discoverProject(project)
+    let catalog = discovered.value
+    checkpoint($catalog.diagnostics)
+    check catalog.diagnostics.len == 0
+    check catalog.sortedSelectors ==
+      @["crates/docs/src/lib.rs - answer (line 1)", "tests::passes"]
+    check catalog.itemBySelector("tests::passes").file ==
+      "crates/app/src/main.rs"
+    let doc = catalog.itemBySelector("crates/docs/src/lib.rs - answer (line 1)")
+    check doc.file == "crates/docs/src/lib.rs"
+    check DocTestTag in doc.tags
+    check not doc.stale
+    check doc.staleReason.len == 0
+    check catalog.validateCatalog.valid
