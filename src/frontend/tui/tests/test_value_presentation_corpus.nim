@@ -210,7 +210,10 @@ const
     ## itself the expected rendering. `scalarValuesSeen` below is its
     ## multiplier.
 
-  ChecksOracleSuite = 49
+  ChecksOracleSuite = 71
+    ## **71 SINCE 2026-12-10**: the Noir `Field` case adds eleven rows of two
+    ## assertions each, the scalar-identity oracle's answer and the presenter's,
+    ## both against the rendering written down.
     ## **49 SINCE 2026-09-23**: PLAT-42 adds one row to the byte-buffer case —
     ## the same values TYPED `int`, which a type veto now renders as a list.
     ## **47 UNTIL 2026-09-15**: PLAT-21's `gpui-panel` adds one iteration to the
@@ -246,11 +249,13 @@ proc brief(s: string): string =
   ## diagnostic that will be skipped.
   if s.len <= 120: s else: s[0 ..< 117] & "..."
 
-proc fieldElementText(text: string): string =
-  ## The number a `String`-carried field element denotes, spelled `0x` plus
-  ## its hex digits in lower case with the leading zeros dropped (`0x0` for
-  ## zero); "" when `text` is not a bare `0x<hex digits>` literal. Written
-  ## out here, not taken from the presenter, because it is the ORACLE for the
+proc hexLiteralText(text: string): string =
+  ## The number a bare `0x<hex digits>` literal denotes, spelled `0x` plus its
+  ## hex digits in lower case with the leading zeros dropped (`0x0` for zero);
+  ## "" when `text` is not such a literal. A hex scalar of any type but Noir's
+  ## `Field` (an Aztec address, say) renders this way, and so does a `Field`
+  ## too large for `noirFieldText`'s other two spellings. Written out here,
+  ## not taken from the presenter, because it is the ORACLE for the
   ## presenter's `pvkString` arm.
   if text.len < 3 or not text.startsWith("0x"):
     return ""
@@ -260,6 +265,124 @@ proc fieldElementText(text: string): string =
   let digits = text[2 .. ^1].strip(leading = true, trailing = false,
                                     chars = {'0'})
   "0x" & (if digits.len == 0: "0" else: digits.toLowerAscii())
+
+# ---------------------------------------------------------------------------
+# Noir `Field` elements, in the oracle's own arithmetic.
+#
+# The presenter turns a `Field`'s hex into decimal by accumulating decimal
+# digits, and finds its distance from the BN254 modulus by subtracting in hex
+# from a hex constant (`presenter.nim`, `formatNoirField`). The oracle divides
+# the hex numeral by ten instead, and subtracts in decimal from the modulus
+# written in decimal. Two different routes to one answer: a slip in either the
+# arithmetic or the constant on one side makes the two disagree, where reusing
+# the presenter's helpers here would make them agree on the slip.
+# ---------------------------------------------------------------------------
+
+const
+  Bn254ModulusDecimal =
+    "21888242871839275222246405745257275088548364400416034343698204186575808495617"
+    ## p, the order of BN254's scalar field and so the modulus of Noir's
+    ## default `Field`, in decimal: the group order `q` of
+    ## https://eips.ethereum.org/EIPS/eip-197, and in hex
+    ## `0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001`.
+  FieldProximityLimit = "1000000000000"
+    ## 10^12, the largest distance below p that renders as `p - <delta>`.
+  U64MaxDecimal = "18446744073709551615"
+    ## 2^64 - 1, the largest `Field` that renders in decimal.
+  CanonicalFieldHexDigits = 64
+    ## The hex digits of a field element as the Noir recorder writes it.
+
+proc decimalOfHexDigits(digits: string): string =
+  ## The decimal numeral for the hex numeral `digits` (no `0x`, no sign), by
+  ## LONG DIVISION BY TEN: each pass divides the whole hex numeral by ten, and
+  ## the remainder is the next decimal digit, least significant first.
+  var dividend: seq[int] = @[]
+  for c in digits:
+    dividend.add parseHexInt($c)
+  var leastSignificantFirst = ""
+  while dividend.len > 0:
+    var quotient: seq[int] = @[]
+    var remainder = 0
+    for nibble in dividend:
+      let current = remainder * 16 + nibble
+      remainder = current mod 10
+      if quotient.len > 0 or current div 10 > 0:
+        quotient.add current div 10
+    leastSignificantFirst.add char(ord('0') + remainder)
+    dividend = quotient
+  if leastSignificantFirst.len == 0:
+    return "0"
+  for i in countdown(leastSignificantFirst.high, 0):
+    result.add leastSignificantFirst[i]
+
+proc cmpDecimal(a, b: string): int =
+  ## Orders two decimal numerals written without leading zeros.
+  if a.len != b.len: cmp(a.len, b.len) else: cmp(a, b)
+
+proc subtractDecimal(minuend, subtrahend: string): string =
+  ## `minuend - subtrahend` for decimal numerals with `minuend >= subtrahend`,
+  ## by schoolbook subtraction, written without leading zeros.
+  var digits = newString(minuend.len)
+  var borrow = 0
+  for offset in 0 ..< minuend.len:
+    let m = minuend.high - offset
+    let s = subtrahend.high - offset
+    var d = ord(minuend[m]) - ord('0') - borrow
+    if s >= 0:
+      d -= ord(subtrahend[s]) - ord('0')
+    borrow = 0
+    if d < 0:
+      d += 10
+      borrow = 1
+    digits[m] = char(ord('0') + d)
+  let significant = digits.strip(leading = true, trailing = false,
+                                 chars = {'0'})
+  if significant.len == 0: "0" else: significant
+
+proc isNoirFieldType(typeName: string): bool =
+  ## Whether a recorded type name is Noir's `Field`, bare or path-qualified.
+  typeName == "Field" or typeName.endsWith("::Field")
+
+proc noirFieldText(text: string): string =
+  ## What a Noir `Field` whose payload is `text` renders as; "" when `text` is
+  ## not a bare `0x<hex digits>` literal. Since `b39e640be`:
+  ##
+  ##   * within 10^12 below p (`0 < p - v <= 10^12`, which is where a small
+  ##     NEGATIVE number lands in the field): `p - <delta> (0x<a>…<b>)`, where
+  ##     `<a>` and `<b>` are the first and last four of its 64 hex digits;
+  ##   * otherwise, up to 2^64 - 1: the number in decimal;
+  ##   * otherwise (a hash, say, or a payload that is not below p): normalised
+  ##     hex, as `hexLiteralText` spells it.
+  let hex = hexLiteralText(text)
+  if hex.len == 0:
+    return ""
+  let digits = hex[2 .. ^1]
+  let value = decimalOfHexDigits(digits)
+  if cmpDecimal(value, Bn254ModulusDecimal) < 0:
+    # Below p, so `delta` is at least 1 and `digits` at most 64 long.
+    let delta = subtractDecimal(Bn254ModulusDecimal, value)
+    if cmpDecimal(delta, FieldProximityLimit) <= 0:
+      let canonical = repeat('0', CanonicalFieldHexDigits - digits.len) &
+                      digits
+      return "p - " & delta & " (0x" & canonical[0 ..< 4] & "…" &
+             canonical[^4 .. ^1] & ")"
+  if cmpDecimal(value, U64MaxDecimal) <= 0: value else: hex
+
+proc scalarExpectation(a: PValue): string =
+  ## What arm 1c requires a recorded scalar to render as at
+  ## `TracepointBudget`: derived from the payload the adapter decoded, never
+  ## from the presenter, or "" when `a` is not a scalar the arm speaks for.
+  if a.text.len == 0:
+    return ""
+  case a.kind
+  of pvkInt, pvkFloat, pvkBool: a.text
+  of pvkString, pvkCString:
+    let number =
+      if isNoirFieldType(a.typeName): noirFieldText(a.text)
+      else: hexLiteralText(a.text)
+    if number.len > 0: number else: "\"" & a.text & "\""
+  of pvkChar: "'" & a.text & "'"
+  else: ""
 
 proc announceSkip(res: FixtureResolution): string =
   result = missingPrereqMessage(res.spec, res.detail)
@@ -429,30 +552,25 @@ suite "PLAT-2: one presentation, on real recordings":
           # suite die here: `""` is not `a.text`, and a changed sequence
           # delimiter reddens the corresponding oracle rows below.
           #
-          # A `String` that is a bare `0x…` hex literal is a field element
-          # (Noir's `Field`, Aztec's address), which the presenter shows as the
-          # number it is — unquoted, leading zeros stripped — since
-          # `abd8b41aa` (`presenter.nim`, `builtin.scalar`, `pvkString` arm).
+          # A `String` that is a bare `0x…` hex literal is a number, which the
+          # presenter shows unquoted (`presenter.nim`, `builtin.scalar`,
+          # `pvkString` arm). Since `abd8b41aa` that was normalised hex for
+          # every such literal. Since `b39e640be` a Noir `Field` is shown in
+          # DECIMAL instead, as `p - <delta> (0x…)` within 10^12 below the
+          # BN254 modulus, and as normalised hex only past 2^64 - 1; a hex
+          # literal of any other type (Aztec's address) keeps normalised hex.
           # The expectation is still derived from the adapter's payload, by
-          # `fieldElementText` below rather than by the presenter's own
-          # `normalisedHexLiteral`, so this arm keeps its independence.
-          if a.text.len > 0:
-            let scalarExpectation =
-              case a.kind
-              of pvkInt, pvkFloat, pvkBool: a.text
-              of pvkString, pvkCString:
-                let field = fieldElementText(a.text)
-                if field.len > 0: field else: "\"" & a.text & "\""
-              of pvkChar: "'" & a.text & "'"
-              else: ""
-            if scalarExpectation.len > 0:
-              inc scalarValuesSeen
-              let got = present(a, TracepointBudget).root.text
-              if got != scalarExpectation:
-                checkpoint(name & " (" & $a.kind & "): rendered '" &
-                           brief(got) & "', the adapter decoded '" &
-                           brief(scalarExpectation) & "'")
-              ck got == scalarExpectation
+          # `scalarExpectation` with arithmetic of its own rather than by the
+          # presenter's `formatNoirField`, so this arm keeps its independence.
+          let expectation = scalarExpectation(a)
+          if expectation.len > 0:
+            inc scalarValuesSeen
+            let got = present(a, TracepointBudget).root.text
+            if got != expectation:
+              checkpoint(name & " (" & $a.kind & "): rendered '" &
+                         brief(got) & "', the adapter decoded '" &
+                         brief(expectation) & "'")
+            ck got == expectation
 
           # 3. WHICH PRESENTER RENDERED IT, answerable for every value.
           let described = describeAttribution(present(a, StatePanelBudget))
@@ -582,6 +700,55 @@ proc oMap(): PValue =
          entries: @[PEntry(key: oStr("a"), val: oInt("1")),
                     PEntry(key: oStr("b"), val: oInt("2"))])
 
+type NoirFieldRow = tuple[what, typeName, payload, rendered: string]
+  ## One `String`-carried hex scalar as the Noir recorder delivers it: what it
+  ## is, its recorded type name, the payload the adapter decodes (64 lower-case
+  ## hex digits), and the rendering, WRITTEN DOWN.
+
+const NoirFieldRows: seq[NoirFieldRow] = @[
+  # `noir_space_ship`'s own values. `asteroid_masses_positive.[7]` is the one
+  # the scalar-identity arm (1c) failed on while it still expected hex.
+  ("asteroid_masses_positive.[7]", "Field",
+   "0x000000000000000000000000000000000000000000000000000000000000000e", "14"),
+  ("initial_shield", "Field",
+   "0x0000000000000000000000000000000000000000000000000000000000002710",
+   "10000"),
+  ("zero", "Field",
+   "0x0000000000000000000000000000000000000000000000000000000000000000", "0"),
+  # The decimal spelling ends at the largest 64-bit unsigned value; past it an
+  # element (a hash, say) is shown as normalised hex.
+  ("2^64 - 1", "Field",
+   "0x000000000000000000000000000000000000000000000000ffffffffffffffff",
+   "18446744073709551615"),
+  ("2^64", "Field",
+   "0x0000000000000000000000000000000000000000000000010000000000000000",
+   "0x10000000000000000"),
+  # Within 10^12 below the BN254 modulus p, which is where a small NEGATIVE
+  # number lands in the field, the value is shown as its distance from p,
+  # followed by the first and last four of its 64 hex digits.
+  ("p - 1", "Field",
+   "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000",
+   "p - 1 (0x3064…0000)"),
+  ("p - 250", "Field",
+   "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593efffff07",
+   "p - 250 (0x3064…ff07)"),
+  ("p - 10^12", "Field",
+   "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f4ab1b5af001",
+   "p - 1000000000000 (0x3064…f001)"),
+  ("p - 10^12 - 1", "Field",
+   "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f4ab1b5af000",
+   "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f4ab1b5af000"),
+  # p itself is no element's canonical spelling, and `p - 0` is not a distance
+  # the notation uses.
+  ("p", "Field",
+   "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001",
+   "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001"),
+  # A hex literal of any OTHER type keeps normalised hex.
+  ("an address", "AztecAddress",
+   "0x00000000000000000000000000000000000000000000000000000000000007d0",
+   "0x7d0"),
+]
+
 suite "PLAT-2: the renderings, written down":
 
   test "a scalar renders as its payload, and a string is quoted":
@@ -595,6 +762,28 @@ suite "PLAT-2: the renderings, written down":
     ck present(PValue(kind: pvkChar, text: "x", typeName: "char",
                       sourceKind: "Char"), TracepointBudget).root.text == "'x'"
     ck present(nil, TracepointBudget).root.text == "nil"
+
+  test "a Noir Field renders in decimal, and close to p as p minus a delta":
+    # The scalar-identity arm (1c) derives what a recorded scalar must render
+    # as with `scalarExpectation`. These rows hold that derivation, and the
+    # presenter, to answers written down, on values shaped exactly as the Noir
+    # recorder delivers them, so the arm's rule is checked on every run,
+    # including one on a machine that cannot record `noir_space_ship`.
+    for row in NoirFieldRows:
+      let v = PValue(kind: pvkString, text: row.payload,
+                     typeName: row.typeName, sourceKind: "String")
+      let derived = scalarExpectation(v)
+      let got = present(v, TracepointBudget).root.text
+      if got != derived:
+        # The corpus arm's own diagnostic, so a failure here reads as the one
+        # the recorded fixture prints.
+        checkpoint(row.what & " (" & $v.kind & "): rendered '" & got &
+                   "', the adapter decoded '" & derived & "'")
+      if derived != row.rendered:
+        checkpoint(row.what & ": the oracle derived '" & derived &
+                   "', written down '" & row.rendered & "'")
+      ck derived == row.rendered
+      ck got == row.rendered
 
   test "a sequence renders with its language's delimiters":
     # THE DELIMITER IS THE POINT. Changing `@[` to `<<` in the presenter left
