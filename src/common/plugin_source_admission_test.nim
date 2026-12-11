@@ -355,10 +355,36 @@ suite "PLAT-8: the std allow-list, measured rather than read":
       ck entry.primitive.len > 0
       ck entry.replacement.len > 0
 
+  # `isAllowedStdlibModule` is true only for a module on the allow-list. The
+  # module's header names modules it refuses (the nine refused twins above
+  # among them), says admitting `std/macros` would retire the FFI table, and
+  # says a module nobody has thought about is refused. The positive twin is
+  # an admitted module through the same predicate.
+  test "a module that is not on the allow-list is refused":
+    for spec in ["std/os", "std/osproc", "std/posix", "std/dynlib", "std/net",
+                 "std/streams", "std/syncio", "std/json", "std/asyncdispatch",
+                 "std/macros", "std/a-module-nobody-has-thought-about"]:
+      checkpoint("spec: " & spec)
+      ck not isAllowedStdlibModule(spec)
+    ck isAllowedStdlibModule("std/strutils")
+
+  # The gates read `PluginDeniedFfiPragmas` and match its names, by exact
+  # spelling, inside `{. … .}` spans. So each foreign-function escape the
+  # module's header names is on it as nim spells it: `importc`, `dynlib` and
+  # `header` from the membership rule, and `emit` from the paragraph on what a
+  # reflective module could synthesise.
+  test "the FFI denylist names each escape the module's header names":
+    var denied: seq[string] = @[]
+    for entry in PluginDeniedFfiPragmas:
+      denied.add entry.primitive
+    for pragma in ["importc", "dynlib", "header", "emit"]:
+      checkpoint("pragma: " & pragma)
+      ck pragma in denied
+
   whenEveryTestRan "the assertion count is what this file says it is":
     ## Verification-Harness-Traps §4c. Written from a run, and it fails until
     ## somebody moves it deliberately.
-    check countedAssertions == 164
+    check countedAssertions == 180
     # DECLARE THE TALLY TO THE LANE. `run-nim-test-lane.sh` reads
     # `CHECKS: <n>` out of a suite's OUTPUT; a file that prints none is
     # counted as unmeasured and named as such, because a CASE count is
