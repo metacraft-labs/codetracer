@@ -1,4 +1,4 @@
-import std/[json, options, os, osproc, sequtils, strutils, unittest]
+import std/[json, options, os, osproc, sequtils, strutils, tables, unittest]
 
 import certificate_issuance
 import contracts
@@ -539,3 +539,327 @@ func TestAlwaysFails(t *testing.T) {
       workingDir = crystalRoot())
     let crystalNode = parseJson(crystalOutput)
     check crystalNode["catalogs"][0]["provider"]["id"].getStr == "crystal-spec"
+
+  test "a dub manifest makes a D project, with or without sources yet":
+    ## `hasDProject` (the D provider's `detect`) claims a directory by its dub
+    ## manifest, `dub.json` or `dub.sdl`, and only failing that by a `.d`
+    ## source in it. A dub package has its manifest before it has a test,
+    ## and it must be claimed whether or not sources are there yet, because
+    ## the manifest is also what makes `dub test` its project command.
+    let base = getTempDir() / ("ct-m11-d-detect-" & $getCurrentProcessId())
+    removeDir(base)
+    defer: removeDir(base)
+    let manifestOnly = base / "manifest-only"
+    createDir(manifestOnly)
+    writeFile(manifestOnly / "dub.json", "{\"name\": \"calc\"}\n")
+    let manifestAndSource = base / "manifest-and-source"
+    createDir(manifestAndSource / "source")
+    writeFile(manifestAndSource / "dub.sdl", "name \"calc\"\n")
+    writeFile(manifestAndSource / "source" / "app.d",
+      "unittest { assert(1 + 1 == 2); }\n")
+    let sourceOnly = base / "source-only"
+    createDir(sourceOnly)
+    writeFile(sourceOnly / "calc.d", "unittest { assert(true); }\n")
+    let unrelated = base / "unrelated"
+    createDir(unrelated)
+    writeFile(unrelated / "README.md", "# not D\n")
+
+    let provider = newDUnittestM1Provider()
+    for root in [manifestOnly, manifestAndSource, sourceOnly]:
+      checkpoint("claimed: " & root)
+      check hasDProject(root)
+      check provider.provider.detect(root).value
+    check not hasDProject(unrelated)
+    check not provider.provider.detect(unrelated).value
+
+  test "only an existing *_test.go file is a Go test file":
+    ## `isGoTestFile` gates every Go discovery path: a path is a Go test file
+    ## only if it names an existing file AND ends in `_test.go`. The module's
+    ## other files are never parsed for tests, and a path that names no file
+    ## is not a test file either.
+    let project = scratchGoModule("ct-go-test-files", "calc_test.go", """
+package ctgotestfiles
+
+import "testing"
+
+func TestAdd(t *testing.T) {
+	if Add(2, 3) != 5 {
+		t.Fatalf("Add broke")
+	}
+}
+""")
+    defer: removeDir(project)
+    writeFile(project / "calc.go",
+      "package ctgotestfiles\n\nfunc Add(a, b int) int { return a + b }\n")
+    writeFile(project / "README.md", "# calc\n")
+
+    check isGoTestFile(project / "calc_test.go")
+    check not isGoTestFile(project / "calc.go")
+    check not isGoTestFile(project / "go.mod")
+    check not isGoTestFile(project / "missing_test.go")
+    check goFiles(project).mapIt(relativePath(it, project)) == @["calc_test.go"]
+    let packageSource = goFileCatalog(project, project / "calc.go")
+    check packageSource.value.items.len == 0
+    check packageSource.diagnostics.len == 1
+    if packageSource.diagnostics.len == 1:
+      check packageSource.diagnostics[0].message ==
+        "not a Go _test.go source file"
+    check newGoTestM1Provider().provider.discoverProject(
+      project).value.items.mapIt(it.selector) == @["TestAdd"]
+
+  test "the Go parser finds a declaration on the first line of its input":
+    ## `parseGoTestDeclarations` is exported and parses any text, not only a
+    ## whole file (which opens with a `package` clause), so a declaration on
+    ## the very first line must be found like any other, and its subtests
+    ## parented to it.
+    let decls = parseGoTestDeclarations(
+      "func TestFirstLine(t *testing.T) {\n" &
+      "\tt.Run(\"inner\", func(t *testing.T) {})\n" &
+      "}\n" &
+      "func BenchmarkAfter(b *testing.B) {\n" &
+      "}\n")
+    check decls.mapIt(it.selector) ==
+      @["TestFirstLine", "TestFirstLine/inner", "BenchmarkAfter"]
+    check decls.mapIt(it.kind) == @[gdkTest, gdkSubtest, gdkBenchmark]
+    if decls.len == 3:
+      check decls[0].line == 1
+      check decls[0].column == 1
+      check decls[1].parentSelector == "TestFirstLine"
+      check decls[2].line == 4
+
+  test "the Go parser unescapes quotes and backslashes in a subtest name":
+    ## A `t.Run` name is a Go string literal, so a quote or a backslash in it
+    ## is written escaped. The subtest's name and selector carry the
+    ## unescaped text, and an escaped quote does not end the name.
+    let decls = parseGoTestDeclarations("""
+package ctgoquoted
+
+import "testing"
+
+func TestQuoted(t *testing.T) {
+	t.Run("says \"hi\" from C:\\temp", func(t *testing.T) {})
+}
+""")
+    check decls.mapIt(it.name) == @["TestQuoted", "says \"hi\" from C:\\temp"]
+    check decls.mapIt(it.selector) ==
+      @["TestQuoted", "TestQuoted/says \"hi\" from C:\\temp"]
+
+type StubRecording = enum
+  ## What the stub `ct-mcr` below leaves in the recording's output root.
+  srTraceAtOutput    ## the trace at the `--output` path itself; prints nothing
+  srOnlyNonCtFile    ## a log beside `--output` and no `.ct` at all
+  srTraceElsewhere   ## `nested/run-1.ct` plus a log, and nothing at `--output`
+
+proc stubNativeRecorder(dir: string; behaviour: StubRecording;
+    outputRootLog: string): string =
+  ## A stub `ct-mcr` for `recordCommand`. It is a real executable launched
+  ## through the real `execCapturedShell`, with `recordCommand`'s argument
+  ## contract: `record --interpose --source <file> --output <path> -- <cmd>`.
+  ## It appends the output root it was given to `outputRootLog`, so the test
+  ## can remove what the provider created.
+  result = dir / ("ct-mcr-stub-" & $behaviour)
+  var body = "#!/bin/sh\n" &
+    "out=\"\"\nprev=\"\"\n" &
+    "for arg in \"$@\"; do\n" &
+    "  if [ \"$prev\" = \"--output\" ]; then out=\"$arg\"; fi\n" &
+    "  prev=\"$arg\"\n" &
+    "done\n" &
+    "root=\"${out%/*}\"\n" &
+    "printf '%s\\n' \"$root\" >> " & quoteShell(outputRootLog) & "\n"
+  case behaviour
+  of srTraceAtOutput:
+    body.add "printf 'ct-stub-trace' > \"$out\"\n"
+  of srOnlyNonCtFile:
+    body.add "printf 'recorder log\\n' > \"$root/notes.txt\"\n"
+  of srTraceElsewhere:
+    body.add "mkdir -p \"$root/nested\"\n" &
+      "printf 'ct-stub-trace' > \"$root/nested/run-1.ct\"\n" &
+      "printf 'recorder log\\n' > \"$root/a-recorder.log\"\n"
+  body.add "exit 0\n"
+  writeFile(result, body)
+  setFilePermissions(result, {fpUserExec, fpUserRead, fpUserWrite})
+
+suite "ct-test M11 native run and record paths, through stub tools":
+  ## `native_m11_common`'s run and record paths, driven end to end with stub
+  ## executables this file writes, as `m13_harness_outcomes_test.nim` does for
+  ## the M13 recorders. Nothing is mocked: the stubs are found the way the real
+  ## tools are and launched through the real `execCapturedShell`. They make
+  ## these cases independent of the host, which may lack `ct-mcr` (it is not
+  ## built here) or have Nix (which changes what a missing tool means).
+
+  test "a native run needs its tool on PATH, or Nix to supply it":
+    ## OWNS: `runCommand`'s missing-tool guard. A tool that is not on PATH is
+    ## still run when Nix can supply it (`commandWithNixFallback` wraps the
+    ## command in `nix shell`). With neither, nothing is run and the
+    ## diagnostic names the tool and the Nix packages that would supply it.
+    ## With the tool on PATH the command runs directly, Nix or no Nix. PATH
+    ## is pointed at directories of this test's own, so "no Nix here" is a
+    ## fact of the test, not of the host.
+    const tool = "ct-m11-stub-test-tool"
+    let base = getTempDir() / ("ct-m11-run-guard-" & $getCurrentProcessId())
+    let emptyBin = base / "empty-bin"
+    let stubBin = base / "stub-bin"
+    removeDir(base)
+    createDir(emptyBin)
+    createDir(stubBin)
+    let originalPath = getEnv("PATH")
+    defer:
+      putEnv("PATH", originalPath)
+      removeDir(base)
+    writeFile(stubBin / tool,
+      "#!/bin/sh\nprintf 'stub tool ran: %s\\n' \"$*\"\nexit 0\n")
+    setFilePermissions(stubBin / tool, {fpUserExec, fpUserRead, fpUserWrite})
+    let scope = TestScope(kind: tskFile, projectRoot: base,
+        file: base / "unit_test.go", selector: "unit_test.go")
+
+    # Neither the tool nor Nix: nothing runs, and the reason says what would.
+    putEnv("PATH", emptyBin)
+    let missing = runCommand("go-test", scope, @[tool, "test"], @["go"])
+    putEnv("PATH", originalPath)
+    check missing.value.len == 0
+    check missing.diagnostics.len == 1
+    if missing.diagnostics.len == 1:
+      check missing.diagnostics[0].severity == dsError
+      check missing.diagnostics[0].message.contains(
+        tool & " is required but was not found on PATH")
+      check missing.diagnostics[0].message.contains("nixpkgs#go")
+
+    # The tool and no Nix: it runs, as itself, and passes.
+    putEnv("PATH", stubBin)
+    let ran = runCommand("go-test", scope, @[tool, "test"], @["go"])
+    putEnv("PATH", originalPath)
+    if ran.diagnostics.len > 0:
+      checkpoint($ran.diagnostics)
+    check ran.diagnostics.len == 0
+    let started = ran.value.eventsOfKind(tekRunStarted)
+    check started.len == 1
+    if started.len == 1:
+      check started[0].message == commandLine(@[tool, "test"])
+    let output = ran.value.eventsOfKind(tekOutput)
+    check output.len == 1
+    if output.len == 1:
+      check output[0].output.contains("stub tool ran: test")
+    let finished = ran.value.eventsOfKind(tekTestFinished)
+    check finished.len == 1
+    if finished.len == 1:
+      check finished[0].status.get == tsPassed
+
+  test "the native recorder is found in a checkout beside the working one":
+    ## OWNS: where `nativeRecorderPrefix` finds `ct-mcr`, in order:
+    ## `CODETRACER_CT_MCR_CMD`, then `ct-mcr` on PATH, then a
+    ## `codetracer-native-recorder/ct_cli` build in or beside the working
+    ## directory or any directory above it. The last is how a workspace
+    ## that has built the recorder sibling records without installing it.
+    ## The debug build is preferred to the release one.
+    let base = getTempDir() / ("ct-m11-recorder-lookup-" &
+        $getCurrentProcessId())
+    let workspace = base / "workspace"
+    let cliDir = workspace / "codetracer-native-recorder" / "ct_cli"
+    let workingDir = workspace / "codetracer" / "src"
+    let emptyBin = base / "empty-bin"
+    removeDir(base)
+    createDir(cliDir)
+    createDir(workingDir)
+    createDir(emptyBin)
+    let originalDir = getCurrentDir()
+    let originalPath = getEnv("PATH")
+    let hadCommand = existsEnv("CODETRACER_CT_MCR_CMD")
+    let originalCommand = getEnv("CODETRACER_CT_MCR_CMD")
+    defer:
+      setCurrentDir(originalDir)
+      putEnv("PATH", originalPath)
+      if hadCommand: putEnv("CODETRACER_CT_MCR_CMD", originalCommand)
+      else: delEnv("CODETRACER_CT_MCR_CMD")
+      removeDir(base)
+    writeFile(cliDir / "ct_cli", "")
+    # Neither the variable nor a `ct-mcr` on PATH, whatever the host has.
+    delEnv("CODETRACER_CT_MCR_CMD")
+    putEnv("PATH", emptyBin)
+    setCurrentDir(workingDir)
+
+    let found = nativeRecorderPrefix()
+    check found.len == 1
+    if found.len == 1:
+      check sameFile(found[0], cliDir / "ct_cli")
+
+    writeFile(cliDir / "ct_cli-debug", "")
+    let preferred = nativeRecorderPrefix()
+    check preferred.len == 1
+    if preferred.len == 1:
+      check sameFile(preferred[0], cliDir / "ct_cli-debug")
+
+    # The variable outranks any build found on disk.
+    putEnv("CODETRACER_CT_MCR_CMD", "/opt/ct/bin/ct-mcr")
+    check nativeRecorderPrefix() == @["/opt/ct/bin/ct-mcr"]
+
+  test "a recording is read from the .ct artifact the recorder left, only":
+    ## OWNS: how `recordCommand` reads a recorder run that exited 0.
+    ##
+    ## * The trace at `--output` is the recording. A recorder that printed
+    ##   nothing adds no `tekOutput` (an empty one is not even a valid event).
+    ## * With nothing at `--output`, any non-empty `.ct` under the output root
+    ##   is the recording, wherever the recorder put it.
+    ## * A file that is not a `.ct` is never a recording. A recorder that left
+    ##   only a log produced nothing to replay, so the unit is `tsErrored`.
+    ##
+    ## The calls run in this order so that each case holds even if two of them
+    ## were given the same output root: the provider names it after the pid,
+    ## the second and the CPU time.
+    let base = getTempDir() / ("ct-m11-stub-record-" & $getCurrentProcessId())
+    removeDir(base)
+    createDir(base)
+    let outputRootLog = base / "output-roots.log"
+    let hadCommand = existsEnv("CODETRACER_CT_MCR_CMD")
+    let originalCommand = getEnv("CODETRACER_CT_MCR_CMD")
+    defer:
+      if hadCommand: putEnv("CODETRACER_CT_MCR_CMD", originalCommand)
+      else: delEnv("CODETRACER_CT_MCR_CMD")
+      if fileExists(outputRootLog):
+        for root in readFile(outputRootLog).splitLines:
+          if root.len > 0 and
+              splitPath(root).tail.startsWith("ct-m11-record-"):
+            removeDir(root)
+      removeDir(base)
+    let scope = TestScope(kind: tskFile, projectRoot: base,
+        file: base / "unit.d", selector: "unit.d", testId: "unit-1")
+
+    putEnv("CODETRACER_CT_MCR_CMD",
+      stubNativeRecorder(base, srOnlyNonCtFile, outputRootLog))
+    let logOnly = recordCommand("d-unittest", scope, @["true"], @[], "unit.d")
+    check logOnly.diagnostics.len == 1
+    if logOnly.diagnostics.len == 1:
+      check logOnly.diagnostics[0].message.contains(
+        "did not produce a non-empty .ct artifact")
+    check logOnly.value.eventsOfKind(tekRecordingCreated).len == 0
+    let erroredFinish = logOnly.value.eventsOfKind(tekTestFinished)
+    check erroredFinish.len == 1
+    if erroredFinish.len == 1:
+      check erroredFinish[0].status.get == tsErrored
+
+    putEnv("CODETRACER_CT_MCR_CMD",
+      stubNativeRecorder(base, srTraceElsewhere, outputRootLog))
+    let elsewhere = recordCommand("d-unittest", scope, @["true"], @[],
+        "unit.d")
+    check elsewhere.diagnostics.len == 0
+    let nested = elsewhere.value.eventsOfKind(tekRecordingCreated)
+    check nested.len == 1
+    if nested.len == 1 and nested[0].trace.isSome:
+      check nested[0].trace.get.recordingId == "run-1"
+      check fileExists(nested[0].trace.get.path / "run-1.ct")
+
+    putEnv("CODETRACER_CT_MCR_CMD",
+      stubNativeRecorder(base, srTraceAtOutput, outputRootLog))
+    let silent = recordCommand("d-unittest", scope, @["true"], @[], "unit.d")
+    check silent.diagnostics.len == 0
+    check silent.value.mapIt(it.kind) == @[tekRecordStarted, tekTestStarted,
+      tekRecordingCreated, tekTestFinished, tekRecordFinished]
+    let created = silent.value.eventsOfKind(tekRecordingCreated)
+    if created.len == 1 and created[0].trace.isSome:
+      let trace = created[0].trace.get
+      check trace.recordingId == "file"
+      check trace.entryPoint == "unit.d"
+      check trace.metadata.getOrDefault("catalogTestId", "") == "unit-1"
+      check trace.metadata.getOrDefault("artifactSize", "") ==
+        $"ct-stub-trace".len
+    for event in logOnly.value & elsewhere.value & silent.value:
+      check event.validateEvent.valid
