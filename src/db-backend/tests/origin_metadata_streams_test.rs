@@ -742,3 +742,153 @@ fn test_mode3_storage_overhead_under_5pct_on_micro_fixture() {
          originmeta={originmeta_size} source_exprs={source_exprs_size} varwrites={varwrites_size}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Boundaries and orderings the module documents but no test above pins.
+// ---------------------------------------------------------------------------
+
+/// The default-mode heuristic flips a Recreator trace from `on` to `lazy`
+/// only when the projected baseline EXCEEDS the budget: a baseline equal to
+/// the budget does not exceed it, so the default stays `on`. The boundary is
+/// the same for a custom budget.
+#[test]
+fn default_mode_heuristic_recreator_stays_on_at_exactly_the_budget() {
+    let v1 = OriginMetadataBudget::default_for_v1();
+    let at_budget = v1.max_baseline_compressed_bytes;
+    assert_eq!(
+        default_mode_for_trace_kind(IndexerTraceKind::Recreator, at_budget, v1),
+        OriginMode::On
+    );
+    assert_eq!(
+        default_mode_for_trace_kind(IndexerTraceKind::Recreator, at_budget + 1, v1),
+        OriginMode::Lazy
+    );
+
+    let custom = OriginMetadataBudget {
+        max_baseline_compressed_bytes: 4096,
+    };
+    assert_eq!(
+        default_mode_for_trace_kind(IndexerTraceKind::Recreator, 4096, custom),
+        OriginMode::On
+    );
+    assert_eq!(
+        default_mode_for_trace_kind(IndexerTraceKind::Recreator, 4097, custom),
+        OriginMode::Lazy
+    );
+}
+
+/// `varwrites.tc` keeps each variable's step ids ascending, so the
+/// last-write-before query can binary-search them, and `VarWrites::push`
+/// keeps that order even for changes that arrive out of step order. The order
+/// survives the on-disk round trip and the materialized indexer's output.
+#[test]
+fn varwrites_keep_steps_ascending_when_changes_arrive_out_of_order() {
+    let mut vw = VarWrites::new();
+    vw.push(VariableId(1), StepId(10));
+    vw.push(VariableId(1), StepId(5));
+    vw.push(VariableId(1), StepId(7));
+    vw.push(VariableId(2), StepId(3));
+    let ascending = [StepId(5), StepId(7), StepId(10)];
+    assert_eq!(vw.steps_for(VariableId(1)), Some(&ascending[..]));
+    assert_eq!(vw.steps_for(VariableId(2)), Some(&[StepId(3)][..]));
+
+    let decoded = VarWrites::decode(&vw.encode()).expect("decode");
+    assert_eq!(decoded.steps_for(VariableId(1)), Some(&ascending[..]));
+
+    let changes = vec![synth_change(3, 9, "a = 2", None), synth_change(3, 4, "a = 1", None)];
+    let output = MaterializedOriginIndexer::new().run(&changes);
+    assert_eq!(
+        output.varwrites.steps_for(VariableId(3)),
+        Some(&[StepId(4), StepId(9)][..])
+    );
+}
+
+/// The `originmeta.tc` header carries the keying-scheme tag so a reader
+/// knows how to interpret the keys. A materialized stream read back from its
+/// encoded bytes (as the materialized DAP loader does with
+/// `OriginMetadataDecoder::load`) keeps its scheme, its records and their
+/// source expressions.
+#[test]
+fn materialized_originmeta_round_trips_through_the_encoded_namespaces() {
+    // Listed in `(variable, step)` order, the order the encoder writes records
+    // in, so decoded records compare equal to the pushed ones. Source ids
+    // avoid 0, which the on-disk record reserves for "no source".
+    let changes = vec![
+        synth_change(1, 10, "a = 1", Some(path_a(OriginKind::Literal, None))),
+        synth_change(2, 12, "b = a", Some(path_a(OriginKind::TrivialCopy, Some(1)))),
+        synth_change(2, 15, "b = g()", None),
+    ];
+    let output = MaterializedOriginIndexer::new().run(&changes);
+    let meta_bytes = output.originmeta.encode();
+    let expr_bytes = output.source_exprs.encode();
+
+    let decoded = OriginMetaStream::decode(&meta_bytes).expect("decode");
+    assert_eq!(decoded.keying_scheme, KeyingScheme::Materialized);
+    assert_eq!(decoded.native_len(), 0);
+    assert_eq!(decoded.materialized_records(), output.originmeta.materialized_records());
+
+    let decoder = OriginMetadataDecoder::load(&meta_bytes, &expr_bytes).expect("load");
+    assert_eq!(decoder.keying_scheme(), KeyingScheme::Materialized);
+    let hop = decoder
+        .origin_metadata_at(OriginMetadataKey::Materialized {
+            variable_id: VariableId(2),
+            step_id: StepId(12),
+        })
+        .expect("(VariableId(2), StepId(12)) is covered");
+    assert_eq!(
+        OriginMetadataRecord::decode_kind(hop.kind),
+        Some(OriginKind::TrivialCopy)
+    );
+    assert_eq!(hop.source_var_id, Some(1));
+    assert_eq!(decoder.source_expr_text(hop.source_expr_idx), Some("b = a"));
+}
+
+/// Pre-classified native write to `0x4000` at `tick`, shaped like the native
+/// fixtures above.
+fn native_write_at(tick: u64, expr: &str, kind: OriginKind) -> NativeWrite {
+    NativeWrite {
+        address: 0x4000,
+        tick,
+        target_var_id: 11,
+        function_idx: 1,
+        source_expr_text: expr.to_string(),
+        kind,
+        source_var_id: None,
+        confidence: 1.0,
+    }
+}
+
+/// `(address, tick)` lookup key for the native keying scheme.
+fn native_key(address: u64, tick: u64) -> OriginMetadataKey {
+    OriginMetadataKey::Native { address, tick }
+}
+
+/// For native traces `origin_metadata_at` answers with the most recent record
+/// AT OR BEFORE the tick: a query at exactly a recorded tick resolves to that
+/// write's own record, a query between two writes to the earlier one, and a
+/// query before the first write to none.
+#[test]
+fn native_origin_metadata_at_resolves_a_write_at_exactly_the_queried_tick() {
+    let writes = [
+        native_write_at(10, "x = 1", OriginKind::Literal),
+        native_write_at(20, "x = y", OriginKind::TrivialCopy),
+    ];
+    let output = NativeOriginIndexer::new().run(&writes);
+    let decoder = OriginMetadataDecoder::from_stream(output.originmeta, output.source_exprs);
+
+    let rec_20 = decoder.origin_metadata_at(native_key(0x4000, 20)).expect("tick 20");
+    assert_eq!(
+        OriginMetadataRecord::decode_kind(rec_20.kind),
+        Some(OriginKind::TrivialCopy)
+    );
+    assert_eq!(decoder.source_expr_text(rec_20.source_expr_idx), Some("x = y"));
+    let rec_10 = decoder.origin_metadata_at(native_key(0x4000, 10)).expect("tick 10");
+    assert_eq!(
+        OriginMetadataRecord::decode_kind(rec_10.kind),
+        Some(OriginKind::Literal)
+    );
+
+    assert_eq!(decoder.origin_metadata_at(native_key(0x4000, 19)), Some(rec_10));
+    assert_eq!(decoder.origin_metadata_at(native_key(0x4000, 9)), None);
+    assert_eq!(decoder.origin_metadata_exact(native_key(0x4000, 20)), Some(rec_20));
+}
