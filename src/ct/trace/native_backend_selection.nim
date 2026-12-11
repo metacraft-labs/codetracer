@@ -72,10 +72,14 @@ const
     ## desktop's spelling for "record with the dedicated, materialized-trace
     ## recorder".  `recordBackendWireName` emits `db` and
     ## `recordBackendChoiceFromWireName` reads back both
-    ## (`src/frontend/viewmodel/viewmodels/welcome_screen_vm.nim`), and
-    ## `src/frontend/index/traces.nim:1066,1199` puts it on the `ct record`
-    ## command line for **every** recording whose target the GUI did not
-    ## classify as native.
+    ## (`src/frontend/viewmodel/viewmodels/welcome_screen_vm.nim`).  The
+    ## welcome screen's view model sends `db` for **every** recording whose
+    ## target it did not classify as native (`effectiveRecordBackend`), and
+    ## the backend dropdown sends it when Materialized is picked.  The
+    ## desktop's main process drops it for a target whose name says `ct`
+    ## records it with a recorder of its own (`desktopRecordBackend`,
+    ## `src/frontend/index/traces.nim`) and passes it on for every other
+    ## target, a native program, a `.lua` script and a folder among them.
     ##
     ## That set is *not* the same set as the core's
     ## `usesMaterializedTraces`, and the difference is not hypothetical: the

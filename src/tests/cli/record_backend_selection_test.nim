@@ -241,9 +241,12 @@ suite "NTR-2 / Q6: --backend refuses what the host cannot honour":
 
   test "the desktop's `db` sentinel is accepted and noted, never refused":
     # REGRESSION GUARD.  `db` is not a native backend and not a misspelling: it
-    # is what `recordBackendWireName` emits and what
-    # `src/frontend/index/traces.nim:1066,1199` puts on the `ct record` command
-    # line for EVERY recording whose target the GUI did not classify as native.
+    # is what `recordBackendWireName` emits, what the welcome screen's view
+    # model sends for EVERY recording whose target it did not classify as
+    # native (`effectiveRecordBackend`), and what the desktop's main process
+    # still passes to `ct record` for a target whose name does not say `ct`
+    # records it with a recorder of its own (`desktopRecordBackend`,
+    # `src/frontend/index/traces.nim`).
     #
     # The GUI's classification and the core's `usesMaterializedTraces` are
     # different functions and they disagree — a file with an unrecognised
