@@ -338,7 +338,7 @@ suite "release gate helpers":
       check claimsRecord(onlyCapability(name)) == name.startsWith("record-")
     check not claimsRecord(TestCapabilities())
 
-  test "fileContains looks in an existing file, and a missing file contains nothing":
+  test "fileContains reads an existing file; a missing one contains nothing":
     let dir = getTempDir() / ("ct-release-gate-helpers-" &
                               $getCurrentProcessId())
     createDir(dir)

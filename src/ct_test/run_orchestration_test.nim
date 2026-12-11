@@ -39,7 +39,8 @@
 ## real language adapter would supply it, so the orchestration under test is
 ## exercised end to end without depending on an external toolchain.
 
-import std/[atomics, json, options, os, osproc, sets, strutils, tables, unittest]
+import std/[atomics, json, options, os, osproc, sets, strutils, tables,
+            unittest]
 
 import contracts
 import discovery
@@ -484,8 +485,9 @@ suite "run-unit enumeration":
   test "a provider the registry does not know gets a file scope":
     ## Nothing is known about what an unregistered provider can run, so no
     ## single-test scope is assumed for it.
-    let units = enumerateRunUnits(fixtureResponse(@[fixtureItem("a", 2, false)]),
-                                  ProviderRegistry(providers: @[]))
+    let units = enumerateRunUnits(
+      fixtureResponse(@[fixtureItem("a", 2, false)]),
+      ProviderRegistry(providers: @[]))
     check units.len == 1
     if units.len == 1:
       check units[0].providerId == FixtureProviderId
@@ -823,7 +825,7 @@ suite "summary aggregation":
     check runExitCode(TestRunSummary(dispatchedUnits: 3)) == 2
     check runExitCode(TestRunSummary(dispatchedUnits: 3, skipped: 3)) == 2
 
-  test "only test-finished counts; other events carrying a status are not results":
+  test "only test-finished counts, not other events that carry a status":
     ## Real providers put a status on more than ``test-finished``. A failing
     ## example also gets a ``failure`` event, the run closes with a
     ## ``run-finished`` that carries the run's status, and a recording closes
@@ -878,7 +880,8 @@ suite "summary aggregation":
         RunUnitOutcome(events: @[finishedEvent(tsPassed)]),
         RunUnitOutcome(events: @[finishedEvent(tsPassed)])]))
     check summary.runVerdict == rvFailed
-    check "1 of 3 executed tests did not pass" in runVerdictReport(summary).message
+    check "1 of 3 executed tests did not pass" in
+      runVerdictReport(summary).message
 
   test "the all-skipped message counts the skipped tests, even just one":
     let one = summarize(TestRunResult(
@@ -897,7 +900,7 @@ suite "summary aggregation":
     check two.runVerdict == rvNothingExecuted
     check "all 2 that finished were skipped" in runVerdictReport(two).message
 
-  test "the no-finished-test message counts dispatched units, not discovered ones":
+  test "the no-finished-test message counts dispatched units":
     ## Four of the ten discovered tests were filtered out by the partition. The
     ## six that were dispatched are the ones a provider failed to report.
     let summary = summarize(TestRunResult(
@@ -906,7 +909,7 @@ suite "summary aggregation":
     check summary.runVerdict == rvNothingExecuted
     check "6 units were dispatched" in runVerdictReport(summary).message
 
-  test "a dispatch that was only partly refused is not reported as entirely refused":
+  test "a partly refused dispatch is not reported as entirely refused":
     ## One unit of three was refused. The other two reached a provider and
     ## finished nothing. Saying every unit was refused would send the operator
     ## to the providers' capabilities, not to the two that ran and said nothing.
@@ -1155,7 +1158,7 @@ suite "dispatch refusals and per-unit results":
         runnable.add unit.item.name
     check runnable == @["runs"]
 
-  test "each refusal is an error that names its cause, and the unit runs nothing":
+  test "each refusal is an error naming its cause; the unit runs nothing":
     let runResult = runUnits(registry, units, threads = 2)
     for (item, cause) in [(tagged, NotRunnableTag),
                           (refused, "cannot run a"),
@@ -1180,7 +1183,7 @@ suite "dispatch refusals and per-unit results":
       (providerId: RefusingProviderId, units: 1),
       (providerId: UnregisteredProviderId, units: 1)]
 
-  test "a unit is run by the provider that owns it, not the first one registered":
+  test "a unit is run by its own provider, not the first one registered":
     var twoProviders = ProviderRegistry(providers: @[
       newFixtureProvider(canRunSingle = true), newSecondProvider()])
     let first = ownedItem("first", FixtureProviderId, 1)
@@ -1220,7 +1223,7 @@ suite "dispatch refusals and per-unit results":
       check outcome.diagnostics[0].severity == dsWarning
       check outcome.diagnostics[0].message == "fixture warning for " & item.id
 
-  test "a read-set capture counts every unit whose provider ran, and no refused one":
+  test "read-set capture counts each unit whose provider ran, no refused one":
     ## ``run_read_capture``: a unit whose provider launched nothing through
     ## the shared launcher is counted unmonitored. That makes the read set
     ## "not captured" rather than a false "read nothing". A refused unit ran
@@ -1349,7 +1352,7 @@ suite "run events (--events)":
       check first.runId > previous
       previous = first.runId
 
-  test "units come out by test id, then provider id, whatever order they finished in":
+  test "units come out by test id, then provider id, in any finishing order":
     ## A worker pool can finish units in any order. Here they finished in a
     ## scrambled one, and two providers reported the same test id. The stream
     ## must still come out in its documented order.
@@ -1421,7 +1424,7 @@ suite "run events (--events)":
     check "--events <path>" in ctTestUsageMessage()
 
 suite "--partition on the command line":
-  test "a partition file that does not exist is an argument error, and runs nothing":
+  test "a missing partition file is an argument error, and runs nothing":
     ## ``ct-test test run`` reports a bad ``--partition`` as an argument error:
     ## the ``errors`` document and exit 1, before any test runs. A file that
     ## does not exist is a bad ``--partition`` too, and must not escape as an
