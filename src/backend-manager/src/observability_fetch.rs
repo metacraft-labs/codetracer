@@ -3031,4 +3031,380 @@ mod tests {
             vec![("k".to_string(), path)]
         );
     }
+
+    // -----------------------------------------------------------------
+    // What is asked of the gateway, and what is done with its answers.
+    // -----------------------------------------------------------------
+
+    /// A gateway that answers each request with the raw response routed to
+    /// its target, `404 Not Found` for any other, and records every
+    /// request head it is sent.
+    async fn spawn_routing_gateway(
+        routes: Vec<(String, Vec<u8>)>,
+    ) -> (Origin, std::sync::Arc<tokio::sync::Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let heads = std::sync::Arc::clone(&seen);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut head = Vec::new();
+                let mut buf = [0u8; 1024];
+                while find_subsequence(&head, b"\r\n\r\n").is_none() {
+                    match socket.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let head = String::from_utf8_lossy(&head).into_owned();
+                let target = head.split(' ').nth(1).unwrap_or_default().to_string();
+                heads.lock().await.push(head);
+                let answer = routes
+                    .iter()
+                    .find(|(route, _)| *route == target)
+                    .map_or_else(
+                        || b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nnot found".to_vec(),
+                        |(_, answer)| answer.clone(),
+                    );
+                let _ = socket.write_all(&answer).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        (origin(&format!("http://{addr}")), seen)
+    }
+
+    /// A `200 OK` answer carrying `body`.
+    fn ok_answer(body: &[u8]) -> Vec<u8> {
+        let mut answer =
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len()).into_bytes();
+        answer.extend_from_slice(body);
+        answer
+    }
+
+    /// Each object is asked of the range endpoint by its key, each segment
+    /// percent-encoded and the `/`s kept, for the whole object
+    /// (`Range: bytes=0-`), with no `Authorization` when there is no token;
+    /// the first lands at `trace.ct`, every other one in a single file
+    /// named after its key.
+    #[tokio::test]
+    async fn every_object_is_asked_for_by_its_key_and_lands_in_one_file() {
+        let manifest = json!({"recordingManifest": {"mcrSlices": [
+            {"sliceKey": "t/r/trace.ct"},
+            {"sliceKey": "t/r/seg ment#1.bin"},
+        ]}});
+        let (gateway, seen) = spawn_routing_gateway(vec![
+            (
+                "/api/v1/observability/gateway/manifests/rid%2F1".to_string(),
+                ok_answer(manifest.to_string().as_bytes()),
+            ),
+            (
+                "/api/v1/observability/gateway/ranges/rid%2F1/t/r/trace.ct".to_string(),
+                ok_answer(b"first"),
+            ),
+            (
+                "/api/v1/observability/gateway/ranges/rid%2F1/t/r/seg%20ment%231.bin".to_string(),
+                ok_answer(b"second"),
+            ),
+        ])
+        .await;
+        let dest = tempfile::tempdir().unwrap();
+        let keys = fetch_recording_into_dir(&gateway, "rid/1", &no_credentials(), dest.path())
+            .await
+            .unwrap();
+        assert_eq!(keys, vec!["t/r/trace.ct", "t/r/seg ment#1.bin"]);
+        let mut files: Vec<String> = std::fs::read_dir(dest.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        files.sort();
+        assert_eq!(files, vec!["t_r_seg_ment_1.bin.bin", "trace.ct"]);
+        assert_eq!(
+            std::fs::read(dest.path().join("trace.ct")).unwrap(),
+            b"first"
+        );
+        assert_eq!(
+            std::fs::read(dest.path().join("t_r_seg_ment_1.bin.bin")).unwrap(),
+            b"second"
+        );
+        let heads = seen.lock().await.clone();
+        assert_eq!(heads.len(), 3, "{heads:?}");
+        for head in &heads[1..] {
+            assert!(head.contains("\r\nRange: bytes=0-\r\n"), "{head}");
+        }
+        for head in &heads {
+            assert!(!head.contains("Authorization"), "{head}");
+        }
+    }
+
+    /// A refused manifest fetch quotes at most the first 512 bytes of the
+    /// gateway's answer.
+    #[tokio::test]
+    async fn a_refused_manifest_is_quoted_at_most_512_bytes() {
+        let mut answer =
+            b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 2000\r\n\r\n".to_vec();
+        answer.extend(std::iter::repeat_n(b'Z', 2000));
+        let gateway = spawn_canned_server(answer).await;
+        let dest = tempfile::tempdir().unwrap();
+        let err = fetch_recording_into_dir(&gateway, "t", &no_credentials(), dest.path())
+            .await
+            .unwrap_err();
+        assert!(
+            err.starts_with("gateway manifest fetch failed: HTTP 503 "),
+            "{err}"
+        );
+        assert_eq!(err.matches('Z').count(), ERROR_BODY_QUOTE_BYTES);
+    }
+
+    /// A manifest that names nothing fetchable fails the fetch instead of
+    /// producing an empty recording.
+    #[tokio::test]
+    async fn a_manifest_that_names_nothing_to_fetch_is_refused() {
+        let manifest = json!({"recordingManifest": {
+            "mcrSlices": [],
+            "materializedTraceArtifacts": [
+                {"artifactKey": "t/trace.json", "artifactKind": "materialized_trace_v1"},
+            ],
+        }});
+        let gateway = spawn_canned_server(ok_answer(manifest.to_string().as_bytes())).await;
+        let dest = tempfile::tempdir().unwrap();
+        let err = fetch_recording_into_dir(&gateway, "t", &no_credentials(), dest.path())
+            .await
+            .unwrap_err();
+        assert!(err.contains("contains no fetchable"), "{err}");
+        assert_eq!(std::fs::read_dir(dest.path()).unwrap().count(), 0);
+    }
+
+    /// An object or file object the gateway refuses, or answers with no
+    /// bytes, fails the fetch: its answer is never taken for the payload.
+    #[tokio::test]
+    async fn an_object_refused_or_answered_empty_fails_the_fetch() {
+        let digest = "b4453a2642aa01c472233bd68b73735a";
+        let manifest = json!({"recordingManifest": {
+            "mcrSlices": [{"sliceKey": "k.ct"}],
+            "fileObjects": [{"objectKey": "f", "relativePath": format!("cas/files/b4/{digest}")}],
+        }});
+        let refused =
+            b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\n\r\noops".to_vec();
+        for (slice, file_object, expected) in [
+            (refused, ok_answer(b"f"), "/k.ct returned HTTP 500"),
+            (
+                ok_answer(b""),
+                ok_answer(b"f"),
+                "object_key=k.ct returned 0 bytes",
+            ),
+            (
+                ok_answer(b"k"),
+                ok_answer(b""),
+                "file object cas/files/b4/b4453a2642aa01c472233bd68b73735a returned 0 bytes",
+            ),
+        ] {
+            let (gateway, _) = spawn_routing_gateway(vec![
+                (
+                    "/api/v1/observability/gateway/manifests/t".to_string(),
+                    ok_answer(manifest.to_string().as_bytes()),
+                ),
+                (
+                    "/api/v1/observability/gateway/ranges/t/k.ct".to_string(),
+                    slice,
+                ),
+                (
+                    "/api/v1/observability/gateway/ranges/t/f".to_string(),
+                    file_object,
+                ),
+            ])
+            .await;
+            let dest = tempfile::tempdir().unwrap();
+            let err = fetch_recording_into_dir(&gateway, "t", &no_credentials(), dest.path())
+                .await
+                .unwrap_err();
+            assert!(err.contains(expected), "{expected}: {err}");
+        }
+    }
+
+    /// An `https` gateway is refused before any connection, so a token is
+    /// never sent to it in the clear.
+    #[tokio::test]
+    async fn an_https_gateway_is_refused_before_connecting() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let gateway = origin(&format!("https://{}", listener.local_addr().unwrap()));
+        let dest = tempfile::tempdir().unwrap();
+        let err = fetch_recording_into_dir(&gateway, "t", &no_credentials(), dest.path())
+            .await
+            .unwrap_err();
+        assert!(
+            err.contains("HTTPS dive-in URLs are not yet supported"),
+            "{err}"
+        );
+        let accepted = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
+        assert!(accepted.is_err(), "the https gateway was spoken to");
+    }
+
+    /// A codetracer-ci API call goes to the path it names with the method it
+    /// names, sends the bearer only when there is one, declares a `POST`'s
+    /// empty body, and hands back the gateway's own status and body.
+    #[tokio::test]
+    async fn gateway_api_requests_reach_their_path_and_return_the_answer() {
+        let conflict = b"HTTP/1.1 409 Conflict\r\nContent-Length: 7\r\n\r\nclaimed".to_vec();
+        let (gateway, seen) = spawn_routing_gateway(vec![
+            ("/api/v1/claims?id=a%20b".to_string(), conflict),
+            ("/api/v1/sessions".to_string(), ok_answer(b"[]")),
+        ])
+        .await;
+        let bearer = GatewayCredentials::new("ct_ci_tok", None).unwrap();
+        let answer =
+            gateway_api_request_via(&gateway, &bearer, "POST", "/api/v1/claims?id=a%20b", 1024)
+                .await
+                .unwrap();
+        assert_eq!(
+            answer,
+            GatewayAnswer {
+                status: 409,
+                body: b"claimed".to_vec()
+            }
+        );
+        let answer =
+            gateway_api_request_via(&gateway, &no_credentials(), "GET", "/api/v1/sessions", 1024)
+                .await
+                .unwrap();
+        assert_eq!(
+            answer,
+            GatewayAnswer {
+                status: 200,
+                body: b"[]".to_vec()
+            }
+        );
+        let heads = seen.lock().await.clone();
+        assert_eq!(heads.len(), 2, "{heads:?}");
+        let (post, get) = (&heads[0], &heads[1]);
+        assert!(
+            post.starts_with("POST /api/v1/claims?id=a%20b HTTP/1.1\r\n"),
+            "{post}"
+        );
+        assert!(
+            post.contains("\r\nAuthorization: Bearer ct_ci_tok\r\n"),
+            "{post}"
+        );
+        assert!(post.contains("\r\nContent-Length: 0\r\n"), "{post}");
+        assert!(
+            get.starts_with("GET /api/v1/sessions HTTP/1.1\r\n"),
+            "{get}"
+        );
+        assert!(!get.contains("Authorization"), "{get}");
+        assert!(!get.contains("Content-Length"), "{get}");
+    }
+
+    /// A path that is not a plain absolute path of the gateway (another
+    /// host's, one that would end the request line, one with a fragment),
+    /// and any method but `GET` and `POST`, is refused before connecting.
+    #[tokio::test]
+    async fn gateway_api_requests_refuse_other_paths_and_methods_before_connecting() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let gateway = origin(&format!("http://{}", listener.local_addr().unwrap()));
+        for path in [
+            "//evil.example/api",
+            "/api/v1/x y",
+            "/api/v1/x\r\nX-Injected: 1",
+            "/api/v1/x\u{7f}",
+            "/api/v1/x#fragment",
+            "api/v1/x",
+        ] {
+            let err = gateway_api_request_via(&gateway, &no_credentials(), "GET", path, 1024)
+                .await
+                .unwrap_err();
+            assert!(err.contains("not a plain absolute path"), "{path:?}: {err}");
+        }
+        for method in ["DELETE", "PUT", "get"] {
+            let err = gateway_api_request_via(&gateway, &no_credentials(), method, "/api", 1024)
+                .await
+                .unwrap_err();
+            assert!(
+                err.contains("unsupported gateway method"),
+                "{method}: {err}"
+            );
+        }
+        let accepted = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
+        assert!(accepted.is_err(), "a refused request was sent");
+    }
+
+    /// Response headers are read up to 64 KiB, and an answer whose header
+    /// section runs past that is refused rather than read on.
+    #[tokio::test]
+    async fn response_headers_over_64_kib_are_refused() {
+        let mut answer = b"HTTP/1.1 200 OK\r\n".to_vec();
+        while answer.len() <= 70 * 1024 {
+            answer.extend_from_slice(format!("X-Pad: {}\r\n", "p".repeat(100)).as_bytes());
+        }
+        answer.extend_from_slice(b"\r\n");
+        let gateway = spawn_canned_server(answer).await;
+        let err = http_get(&gateway, "/m", &no_credentials(), None, 1024)
+            .await
+            .unwrap_err();
+        assert!(err.contains("HTTP headers exceeded 64 KiB"), "{err}");
+    }
+
+    /// A `Content-Length` is digits only: one with a sign is refused,
+    /// although the sign would parse.
+    #[test]
+    fn a_content_length_with_a_sign_is_refused() {
+        let h = |fields: &str| format!("HTTP/1.1 200 OK\r\n{fields}");
+        for refused in [
+            "Content-Length: +3",
+            "Content-Length: 3\r\nContent-Length: +3",
+        ] {
+            assert!(body_framing(&h(refused)).is_err(), "accepted {refused:?}");
+        }
+    }
+
+    /// Chunk data must be followed by CRLF: two other bytes there are
+    /// refused, not skipped as if they were the CRLF.
+    #[tokio::test]
+    async fn chunk_data_followed_by_other_bytes_is_refused() {
+        let err = decode(b"3\r\nabcXY0\r\n\r\n", BodyFraming::Chunked, 1024)
+            .await
+            .unwrap_err();
+        assert!(err.contains("chunk data not followed by CRLF"), "{err}");
+    }
+
+    /// The trailer section after the last chunk is bounded as a whole, not
+    /// only field by field.
+    #[tokio::test]
+    async fn a_trailer_section_over_its_limit_is_refused() {
+        // `n` trailer fields of 101 bytes each, CRLF included.
+        let trailers = |n: usize| -> String {
+            (0..n)
+                .map(|i| format!("X-Pad-{i:03}: {}\r\n", "p".repeat(88)))
+                .collect()
+        };
+        let fits = format!("1\r\nx\r\n0\r\n{}\r\n", trailers(100));
+        assert_eq!(
+            decode(fits.as_bytes(), BodyFraming::Chunked, 1024)
+                .await
+                .unwrap(),
+            b"x"
+        );
+        let over = format!("1\r\nx\r\n0\r\n{}\r\n", trailers(200));
+        let err = decode(over.as_bytes(), BodyFraming::Chunked, 1024)
+            .await
+            .unwrap_err();
+        assert!(err.contains("trailer section longer than"), "{err}");
+    }
+
+    /// A chunk-size line may be 1024 bytes long, its CRLF included, and not
+    /// one byte longer.
+    #[tokio::test]
+    async fn a_chunk_size_line_is_at_most_its_limit_crlf_included() {
+        // "1;" and the extension, then CRLF: 2 + 1020 + 2 bytes.
+        let at_limit = format!("1;{}\r\nx\r\n0\r\n\r\n", "e".repeat(1020));
+        assert_eq!(
+            decode(at_limit.as_bytes(), BodyFraming::Chunked, 1024)
+                .await
+                .unwrap(),
+            b"x"
+        );
+        let over = format!("1;{}\r\nx\r\n0\r\n\r\n", "e".repeat(1021));
+        let err = decode(over.as_bytes(), BodyFraming::Chunked, 1024)
+            .await
+            .unwrap_err();
+        assert!(err.contains("longer than 1024 bytes"), "{err}");
+    }
 }
