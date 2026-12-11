@@ -845,9 +845,13 @@ const INNER_HTML_BY_FILE = [
   ['src/frontend/ui/flow.nim', 1, 0],
   ['src/frontend/ui/hcr_live_edit_panel.nim', 0, 1],
   ['src/frontend/ui/layout.nim', 3, 0],
-  // TRIAGED 2026-12-07 (fb808972e): `setHtml`, whose one caller writes the
-  // find widget's literal markup. The line-number label it also took (a
-  // `lineNumbers` function's result: any string) now goes in as text.
+  // TRIAGED 2026-12-07 (fb808972e): `setHtml` whose callers write (a) the
+  // find widget's literal markup and (b) the gutter's line-number label.
+  // The label is `editorGutterLineHtml`'s output: integer line number,
+  // constant class names, run-test div from integer + string literals —
+  // no user input (triage 2026-12-11). textContent broke the gutter: the
+  // CSS lays out `.gutter-line` / `.gutter-highlight-active` / `.diff-line`
+  // inside `.line-numbers` and requires innerHTML.
   ['src/frontend/ui/shared_editor.nim', 0, 1],
   // HSF-X2 removed the VS Code extension's components, and with them
   // `ui/calltrace_extension.nim`'s, `ui/event_log.nim`'s and
