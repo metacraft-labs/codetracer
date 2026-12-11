@@ -3,13 +3,16 @@
 # to $GITHUB_OUTPUT (and stdout), for a workflow step to clone REPO at.
 #
 #   SOURCE flake  the single revision flake.lock locks metacraft-labs/REPO at
-#                 (the private siblings, which the public repro.lock cannot pin)
+#                 (the private siblings, which the public repro.lock cannot pin,
+#                 and a flake input no repro lock declares)
 #   SOURCE lock   the revision repro.lock pins REPO at
 #
 # Run from the codetracer checkout inside its dev shell: a raw step on the
-# nix-darwin runners has no jq, grep or sed. Moved here from the workflow
-# steps that each spelled it inline, which took codetracer.yml past GitHub's
-# 512,000-byte limit (ci/test/workflow-file-size-test.sh).
+# nix-darwin runners has no jq, grep or sed. A raw step on a self-hosted
+# NixOS runner may run it before the dev shell, whose PATH has bash, jq and
+# grep (ci/test/sibling-provisioning-test.sh, section 5). Moved here from the
+# workflow steps that each spelled it inline, which took codetracer.yml past
+# GitHub's 512,000-byte limit (ci/test/workflow-file-size-test.sh).
 set -euo pipefail
 out="${GITHUB_OUTPUT:-/dev/null}"
 for spec in "$@"; do
@@ -29,7 +32,7 @@ for spec in "$@"; do
 		exit 2
 		;;
 	esac
-	[[ "$rev" =~ ^[0-9a-f]{40}$ ]] || {
+	[[ $rev =~ ^[0-9a-f]{40}$ ]] || {
 		echo "::error::sibling-pin-outputs: no 40-hex revision for ${repo} in ${source}" >&2
 		exit 1
 	}
