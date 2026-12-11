@@ -1,8 +1,9 @@
-## ui_dispatch_test.nim — PLAT-1, the two EFFECTS the decision cannot perform.
+## ui_dispatch_test.nim — PLAT-1, the three EFFECTS the decision cannot perform.
 ##
 ## Subject: `src/ct/launch/ui_dispatch.nim` — reading `ui` out of the user's
 ## configuration (`codetracer-specs/CLI/ct/ui-selection.md` §5, layer 3) and
-## finding the component binary a handoff names (§3, §3.2).
+## finding the component binary a handoff names (§3, §3.2), then `exec`ing it
+## with the remaining arguments (§3).
 ##
 ## ## NO MOCKS
 ##
@@ -22,6 +23,11 @@
 ## `--ui=tui` is `src/tests/ui_selection/test_ct_ui_resolution.nim`, which
 ## requires the real binary by name.
 ##
+## The exec case cannot run `execHandoff` in this process, which it would
+## replace. It runs THIS program again as the process that execs (the child
+## mode at the top of the file), and what that process becomes is `/bin/sh`,
+## whose `printf` reports the arguments it was given.
+##
 ## ## THE CASE THIS FILE EXISTS FOR
 ##
 ## `src/config/default_config.yaml` — the file every installation starts from —
@@ -32,16 +38,37 @@
 ## `docs/tui-testing.md` rule 6: where the subject is a published table, read the
 ## publication.
 
-import std/[os, osproc, streams, strutils, unittest]
+import std/[os, osproc, streams, strtabs, strutils, unittest]
 import ../../common/assertion_tally
 
 import ui_dispatch
 import ../../common/config
+import ../../common/ct_home
+import ../../frontend/test_support/state_isolation
+
+const
+  ExecHandoffChildFlag = "--plat1-exec-handoff-child"
+    ## Makes this program the exec case's child; see the branch below.
+  HandoffShell = "/bin/sh"
+  HandoffArgs = ["-c", "printf '%s|' \"$@\"", "sh",
+                 "first", "", "with space", "last"]
+    ## What the child hands `execHandoff`. The shell prints each positional
+    ## argument after `sh` (its `$0`) followed by `|`, so the output shows
+    ## an empty argument, one holding a space, and whether the LAST one
+    ## arrived.
+  HandoffSeen = "first||with space|last|"
+
+# THE EXEC CASE'S CHILD. First, before any other top-level code: the scratch
+# tree below would be made by a process that never removes it (an exec'd
+# process runs no exit procedure), and a `suite` would read the flag as a
+# test filter. `execHandoff` does not return.
+if paramCount() == 1 and paramStr(1) == ExecHandoffChildFlag:
+  execHandoff(HandoffShell, @HandoffArgs)
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 44
+const ExpectedAssertions = 66
 
 var countedAssertions = 0
 
@@ -90,6 +117,45 @@ proc readUiFrom(dir: string): string =
     configuredUiValue()
   finally:
     setCurrentDir(previous)
+
+proc configFilesOnTheWalk(dir: string): seq[string] =
+  ## Every configuration file the walk up from `dir` meets, `dir` and the
+  ## filesystem root included: what has to be empty for the user's own
+  ## configuration to be the one `configuredUiValue` reads.
+  var current = dir
+  while true:
+    if fileExists(current / configPath):
+      result.add current / configPath
+    let parent = current.parentDir
+    if parent == current or parent.len == 0:
+      break
+    current = parent
+
+template withEnv(pairs: openArray[(string, string)]; body: untyped) =
+  ## Set (or, for "", DELETE) each variable for `body`, then put every one
+  ## back as it was, whatever `body` does.
+  block:
+    var saved: seq[(string, bool, string)] = @[]
+    for (k, v) in pairs:
+      saved.add((k, existsEnv(k), getEnv(k)))
+      if v.len == 0: delEnv(k) else: putEnv(k, v)
+    try:
+      body
+    finally:
+      for (k, had, old) in saved:
+        if had: putEnv(k, old) else: delEnv(k)
+
+proc writeExecutable(path: string) =
+  ## A real executable file: the resolver only ever needs one to EXIST, and
+  ## `PATH` lookup is about executables.
+  writeFile(path, "#!/bin/sh\nexit 0\n")
+  setFilePermissions(path, {fpUserRead, fpUserWrite, fpUserExec})
+
+proc handoffPlan(frontEnd: UiFrontEnd; component: string): UiPlan =
+  ## A handoff plan as `ui_selection` builds one: the component and its binary
+  ## share a name.
+  UiPlan(kind: upkHandoff, frontEnd: frontEnd, source: usFlag,
+         componentName: component, componentBin: component)
 
 suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
 
@@ -159,6 +225,37 @@ suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
     writeConfig(emptyFile, "")
     ck readUiFrom(emptyFile) == ""
 
+  test "a quoted empty value answers nothing, not the two quote characters":
+    # The quotes are the YAML spelling, not the value: `ui: ""` is the empty
+    # string, which is "no answer". Read as the two characters themselves it
+    # would be an unknown front-end, and `ct` would refuse to start.
+    var compared = 0
+    for body in ["ui: \"\"\n", "ui: ''\n", "ui: \"\"  # not chosen yet\n"]:
+      inc compared
+      let dir = scratch / ("quoted-empty-" & $compared)
+      writeConfig(dir, body)
+      let got = readUiFrom(dir)
+      checkpoint(body.strip() & " -> '" & got & "'")
+      ck got == ""
+    ck compared == 3
+
+  test "the FIRST top-level `ui` key answers, even when it is empty":
+    # The reader's rule: the first top-level key in the file wins, and an
+    # empty one is "no answer" for the file rather than "look further down".
+    # The last body is the positive twin: of two keys that both answer, the
+    # first does.
+    var compared = 0
+    for (body, wanted) in [("ui:\nui: tui\n", ""),
+                           ("ui:  # unset\nui: tui\n", ""),
+                           ("ui: webui\nui: tui\n", "webui")]:
+      inc compared
+      let dir = scratch / ("first-key-" & $compared)
+      writeConfig(dir, body)
+      let got = readUiFrom(dir)
+      checkpoint(body.strip() & " -> '" & got & "'")
+      ck got == wanted
+    ck compared == 3
+
   test "the NEAREST configuration wins, and stops the walk":
     # `common/config.findConfig` walks up from the working directory and stops
     # at the first file it finds. A reader that kept walking would let a config
@@ -181,6 +278,44 @@ suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
     # that "kept looking for an answer" would get wrong.
     writeConfig(inner, "theme: \"x\"\n")
     ck readUiFrom(inner) == ""
+
+  test "with no configuration on the walk, the user's own configuration answers":
+    # The second place `configuredUiValue` looks, as `findConfig` does: when
+    # nothing from the working directory up to the root holds a file, the one
+    # in the user's config directory (`userConfigDir`, which follows
+    # `CODETRACER_HOME`) is THE configuration.
+    #
+    # This case WRITES that file, so only where it is a test's own: under the
+    # scratch `CODETRACER_HOME` every test program is given
+    # (`test_support/state_isolation`). Anything already there is put back.
+    let userConfig = userConfigDir / configPath
+    let isolated = codetracerHomeIsTestScratch(codetracerHome()) and
+                   userConfigDir == ctHomeArea(chaConfig)
+    checkpoint("userConfigDir: " & userConfigDir & "  CODETRACER_HOME: " &
+               codetracerHome())
+    ck isolated
+    if isolated:
+      let project = scratch / "user-config" / "project"
+      createDir(project)
+      let hadDir = dirExists(userConfigDir)
+      let hadFile = fileExists(userConfig)
+      let previous = if hadFile: readFile(userConfig) else: ""
+      createDir(userConfigDir)
+      writeFile(userConfig, "ui: gpui\n")
+      try:
+        # The walk must really find nothing, or this would be the NEAREST
+        # case again.
+        let onTheWalk = configFilesOnTheWalk(project)
+        checkpoint("configuration files on the walk: " & $onTheWalk)
+        ck onTheWalk.len == 0
+        ck readUiFrom(project) == "gpui"
+        # THE CONTROL: a file on the walk, even one with no `ui` key, is THE
+        # configuration, and the user's is not read for a missing key.
+        writeConfig(project, "theme: \"x\"\n")
+        ck readUiFrom(project) == ""
+      finally:
+        if hadFile: writeFile(userConfig, previous) else: removeFile(userConfig)
+        if not hadDir: removeDir(userConfigDir)
 
   test "reading the configuration creates nothing and rewrites nothing":
     # `common/config.loadConfig` — the ordinary loader — CREATES
@@ -307,6 +442,57 @@ suite "PLAT-1 §3: finding the component the handoff names":
     ck answer == ""
     delEnv(componentsRootEnvVar)
 
+  test "a component that only PATH holds is found on PATH":
+    # The LAST step of the one search order (`resolveComponentBinary`: an
+    # override, an installed bundle, beside this binary, the developer build
+    # tree, then `PATH`). Every earlier step is made to find nothing: an
+    # override variable that is unset, an empty components root (which
+    # replaces the user, system and distro levels), and a binary name no
+    # install or build tree holds.
+    const unsetOverride = "CODETRACER_PLAT1_TEST_UNSET_BIN"
+    const component = "codetracer-plat1-path-only"
+    let binName = "ct-plat1-path-only-" & $getCurrentProcessId()
+    let pathDir = scratch / "path-only"
+    createDir(pathDir)
+    let onPath = pathDir / binName
+    writeExecutable(onPath)
+    let emptyRoot = scratch / "path-only-empty-root"
+    createDir(emptyRoot)
+    let nothingInstalled = @[(unsetOverride, ""), (componentDirEnvVar, ""),
+                             (componentsPathEnvVar, ""),
+                             (componentsRootEnvVar, emptyRoot)]
+    withEnv(nothingInstalled & @[("PATH", pathDir & PathSep & getEnv("PATH"))]):
+      let found = resolveComponentBinary(component, binName, unsetOverride)
+      checkpoint("with " & pathDir & " on PATH: '" & found & "'")
+      ck found == onPath
+    # THE CONTROL: the same call with PATH as it was answers "", so the answer
+    # above came from PATH and from no earlier step.
+    withEnv(nothingInstalled):
+      ck resolveComponentBinary(component, binName, unsetOverride) == ""
+
+  test "a handoff plan resolves the binary of its OWN front-end":
+    # `resolveHandoffBinary` is the one place a front-end picks its lookup.
+    # Each front-end's override names a different file, so a plan resolved
+    # with another front-end's lookup answers with that front-end's file.
+    let tuiBin = scratch / "handoff-tui"
+    let gpuiBin = scratch / "handoff-gpui"
+    let zguiBin = scratch / "handoff-zgui"
+    for path in [tuiBin, gpuiBin, zguiBin]:
+      writeExecutable(path)
+    withEnv([(tuiBinaryEnvVar, tuiBin), (gpuiBinaryEnvVar, gpuiBin),
+             (zguiBinaryEnvVar, zguiBin)]):
+      ck resolveHandoffBinary(handoffPlan(uiTui, "codetracer-tui")) == tuiBin
+      ck resolveHandoffBinary(handoffPlan(uiGpui, "codetracer-gpui")) == gpuiBin
+      ck resolveHandoffBinary(handoffPlan(uiZgui, "codetracer-zgui")) == zguiBin
+      # A plan that hands nothing off names no binary, although every
+      # override above is set.
+      for plan in [UiPlan(kind: upkInProcess, frontEnd: uiGpui),
+                   UiPlan(kind: upkRewrite, frontEnd: uiWebui),
+                   UiPlan(kind: upkUsageError, frontEnd: uiTui,
+                          message: "ct: refused")]:
+        checkpoint("plan kind " & $plan.kind)
+        ck resolveHandoffBinary(plan) == ""
+
   test "the scratch tree is removed":
     # Not a convenience: this suite writes bundles, symlinks and config files
     # under $TMPDIR, and a run that left them behind would make the next run's
@@ -314,6 +500,37 @@ suite "PLAT-1 §3: finding the component the handoff names":
     setCurrentDir(originalDir)
     removeDir(scratch)
     ck not dirExists(scratch)
+
+suite "PLAT-1 §3: the handoff becomes the component":
+
+  test "the handoff execs the binary with EVERY remaining argument, the last included":
+    # §3: the handoff "`exec`s it with the remaining arguments", and the last
+    # of them is the trace of `ct replay --ui=tui <trace>`. The child (the
+    # branch at the top of this file) execs `/bin/sh` with `HandoffArgs`, so
+    # what the shell prints is the argument list `execHandoff` passed on.
+    #
+    # The child's temporary directory is this case's own (the scratch tree
+    # is gone by now): what the child makes there at start-up
+    # (`test_support/state_isolation`) is never removed by the process an
+    # exec replaced it with, so it is removed here.
+    let childTmp = getTempDir() / ("plat1-exec-handoff-" & $getCurrentProcessId())
+    removeDir(childTmp)
+    createDir(childTmp)
+    let childEnv = newStringTable(modeCaseSensitive)
+    for name, value in envPairs():
+      childEnv[name] = value
+    childEnv["TMPDIR"] = childTmp
+    try:
+      let p = startProcess(getAppFilename(), args = [ExecHandoffChildFlag],
+                           env = childEnv, options = {poStdErrToStdOut})
+      let output = p.outputStream.readAll()
+      let rc = p.waitForExit()
+      p.close()
+      checkpoint("child exit " & $rc & ", output '" & output & "'")
+      ck rc == 0
+      ck output == HandoffSeen
+    finally:
+      removeDir(childTmp)
 
 # A run of one case (`ct test`) leaves the tree the case above removes; this
 # removes it, and is a no-op after that case.
