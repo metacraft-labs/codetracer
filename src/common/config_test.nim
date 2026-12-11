@@ -10,14 +10,16 @@
 ## The `traceSharing` section is the case in point: the shipped default now
 ## carries only `enabled`, and a file from an older release still carries
 ## `baseUrl`, `downloadApi`, `deleteApi` and `getUploadUrlApi`.  Both must
-## load.
+## load.  `deleteApi` is retired (`RetiredTraceSharingKeys`): the loader reads
+## past it, no code can read it, and `loadConfig` warns about it in one line.
 ##
 ## No mocks: each case parses real YAML text with the real loader
-## (`parseConfig`, the parsing half of `loadConfig`).  `loadConfig` itself is
-## not driven, because on a schema mismatch it would overwrite the config file
-## in the developer's own `~/.config/codetracer`.
+## (`parseConfig`, the parsing half of `loadConfig`).  The two cases that drive
+## `loadConfig` itself give it a folder of their own holding a `.config.yaml`,
+## which it finds before the user's file.  On a schema mismatch `loadConfig`
+## overwrites the file it loaded, so it is never pointed at the user's own.
 
-import std / [unittest, strutils]
+import std / [unittest, strutils, os, tempfiles]
 
 import config
 
@@ -55,6 +57,16 @@ proc traceSharingSection(text: string): string =
     if inside:
       result.add line & "\n"
 
+const legacyTraceSharing = """
+traceSharing:
+  enabled: true
+  baseUrl: "http://localhost:55504/api/codetracer/v1"
+  downloadApi: "/download"
+  deleteApi: "/delete"
+  getUploadUrlApi: "/get/upload/url"
+"""
+  ## The `traceSharing:` section of a config file from an older release.
+
 suite "config schema — traceSharing":
 
   test "the shipped default carries no sharing-service URLs":
@@ -69,19 +81,15 @@ suite "config schema — traceSharing":
     check config.traceSharing.baseUrl == ""
 
   test "a config from an older release, with the legacy keys, still loads":
-    let legacy = withTraceSharing("""
-traceSharing:
-  enabled: true
-  baseUrl: "http://localhost:55504/api/codetracer/v1"
-  downloadApi: "/download"
-  deleteApi: "/delete"
-  getUploadUrlApi: "/get/upload/url"
-""")
+    let legacy = withTraceSharing(legacyTraceSharing)
     check "getUploadUrlApi" in legacy
     let config = parseConfig(legacy)
     check config.traceSharing.enabled
     check config.traceSharing.baseUrl == "http://localhost:55504/api/codetracer/v1"
-    check config.traceSharing.deleteApi == "/delete"
+    check config.traceSharing.downloadApi == "/download"
+    check config.traceSharing.getUploadUrlApi == "/get/upload/url"
+    # `deleteApi` is read past, and there is no field left to read it from.
+    check not compiles(config.traceSharing.deleteApi)
 
   test "a config with traceSharing disabled and nothing else loads":
     let config = parseConfig(withTraceSharing("""
@@ -99,6 +107,68 @@ traceSharing:
   enabled: true
   notARealKey: 1
 """))
+
+suite "config schema — retired keys":
+
+  test "the retired deleteApi is accepted and named":
+    let legacy = withTraceSharing(legacyTraceSharing)
+    check "  deleteApi: \"/delete\"" in legacy
+    discard parseConfig(legacy)
+    check retiredConfigKeys(legacy) == @["traceSharing.deleteApi"]
+
+  test "a config without a retired key names none":
+    check retiredConfigKeys(shippedDefault).len == 0
+    let withoutDeleteApi = withTraceSharing(
+      legacyTraceSharing.replace("  deleteApi: \"/delete\"\n", ""))
+    check "deleteApi" notin withoutDeleteApi
+    discard parseConfig(withoutDeleteApi)
+    check retiredConfigKeys(withoutDeleteApi).len == 0
+
+  test "only the traceSharing section's deleteApi is the retired key":
+    check retiredConfigKeys("agentHarbor:\n  deleteApi: \"/delete\"\n").len == 0
+    check retiredConfigKeys("deleteApi: \"/delete\"\n").len == 0
+
+  test "text that does not parse names none, and does not raise":
+    check retiredConfigKeys("traceSharing: [unclosed").len == 0
+    check retiredConfigKeys("").len == 0
+
+  test "the warning is one line naming the file and the key":
+    let note = retiredConfigKeyNote("/home/u/.config.yaml", "traceSharing.deleteApi")
+    check note == "warning: /home/u/.config.yaml: traceSharing.deleteApi " &
+      "is deprecated and ignored; remove it from the file"
+    check '\n' notin note
+
+  test "loadConfig loads an older config, keeps it, and warns once":
+    let dir = createTempDir("ct-config-retired-", "")
+    defer: removeDir(dir)
+    let file = dir / ".config.yaml"
+    let legacy = withTraceSharing(legacyTraceSharing)
+    writeFile(file, legacy)
+    let notesPath = dir / "notes.txt"
+    var notes = open(notesPath, fmWrite)
+    let config = loadConfig(folder = dir, inTest = false, notes = notes)
+    notes.close()
+    # `check`, not `require`: std/unittest's `require` quits the whole
+    # program, which would hide this case's name and every case after it.
+    check not config.isNil
+    if not config.isNil:
+      check config.traceSharing.enabled
+      check config.traceSharing.downloadApi == "/download"
+    # Loaded, not recovered: the recovery path would have replaced the file.
+    check readFile(file) == legacy
+    check readFile(notesPath) ==
+      retiredConfigKeyNote(file, "traceSharing.deleteApi") & "\n"
+
+  test "loadConfig writes no warning for a config without a retired key":
+    let dir = createTempDir("ct-config-current-", "")
+    defer: removeDir(dir)
+    writeFile(dir / ".config.yaml", shippedDefault)
+    let notesPath = dir / "notes.txt"
+    var notes = open(notesPath, fmWrite)
+    let config = loadConfig(folder = dir, inTest = false, notes = notes)
+    notes.close()
+    check not config.isNil
+    check readFile(notesPath) == ""
 
 proc withoutWindow(): string =
   ## The shipped default with its `window:` section removed — the shape of

@@ -1,9 +1,21 @@
 ## keep this in sync with types.nim Config def
 ## a file with config code for the c backend, used mostly by ui_data for repl/tests
 
-import std / [ strutils, sequtils, streams, strformat, os ]
+import std / [ strutils, sequtils, streams, strformat, os, algorithm ]
 import json_serialization/std/tables, yaml
 import .. / common / [paths, types, config_file_write]
+
+const RetiredTraceSharingKeys* = ["deleteApi"]
+  ## `traceSharing` keys that config files written by older releases may still
+  ## carry and that nothing uses any more.  The loader accepts and ignores
+  ## them, and `loadConfig` warns about each one in one line.
+  ##
+  ## `deleteApi` was the endpoint of the delete step that `ct` and the
+  ## desktop no longer have: an uploaded recording is deleted in the web app.
+  ## Dropping a key from this list makes a file that still has it fail to
+  ## load, and `loadConfig` then REPLACES that file with the default one.  So
+  ## a key comes off this list only in a deliberate config cleanup, never as
+  ## a side effect.
 
 type
   RRBackendConfig* = object
@@ -26,9 +38,13 @@ type
     width* {.defaultVal: 1900.}:           int
     height* {.defaultVal: 1400.}:          int
 
-  TraceSharingConfigObj* = object
+  TraceSharingConfigObj* {.ignore: RetiredTraceSharingKeys.} = object
+    ## `ignore` (NimYAML, `yaml/annotations`): the loader reads past these
+    ## keys instead of refusing the file, and keeps refusing every other key
+    ## it does not know.  They are not fields, so no code can read them;
+    ## `loadConfig` names each one a file still carries (`retiredConfigKeys`).
     enabled*:               bool
-    ## The four keys below named a sharing service that no longer exists.
+    ## The three keys below named a sharing service that no longer exists.
     ## The shipped default config no longer carries them; they stay in the
     ## schema, each optional, so a config file written by an older release
     ## still loads (the loader is strict, and a key it does not know would
@@ -37,7 +53,6 @@ type
     baseUrl* {.defaultVal: "".}:          string
     getUploadUrlApi* {.defaultVal: "".}:  string
     downloadApi* {.defaultVal: "".}:      string
-    deleteApi* {.defaultVal: "".}:        string
 
   BuildPaneConfigObj* = object
     ## The `build:` block (codetracer-pm Build-Output-Pane.md §5.1, §3.8):
@@ -387,7 +402,52 @@ proc parseConfig*(raw: string): Config =
   result[] = config
   result.shortcutMap = initShortcutMap(config.bindings)
 
-proc loadConfig*(folder: string, inTest: bool): Config =
+proc retiredConfigKeys*(raw: string): seq[string] =
+  ## The retired keys (`RetiredTraceSharingKeys`) that the text of a config
+  ## file still carries, each as `traceSharing.<key>`, sorted.
+  ##
+  ## `parseConfig` reads past these keys without recording that they were
+  ## there.  So this reads the same text again, as a YAML node tree, only to
+  ## find them.  Text that does not parse yields none: `parseConfig` reports
+  ## that, and a warning must never be the reason a config fails to load.
+  var root: YamlNode
+  try:
+    load(raw, root)
+  except CatchableError:
+    return @[]
+  if root.isNil or root.kind != yMapping:
+    return @[]
+  for section, body in root.pairs:
+    if section.kind != yScalar or section.content != "traceSharing" or
+        body.isNil or body.kind != yMapping:
+      continue
+    for key, _ in body.pairs:
+      if key.kind == yScalar and key.content in RetiredTraceSharingKeys:
+        result.add "traceSharing." & key.content
+  result.sort()
+
+proc retiredConfigKeyNote*(file, key: string): string =
+  ## The one-line deprecation warning for the retired `key`
+  ## (`traceSharing.<key>`) found in the config file `file`.
+  fmt"warning: {file}: {key} is deprecated and ignored; remove it from the file"
+
+proc writeRetiredKeyNotes(notes: File, file, raw: string) {.raises: [].} =
+  ## Writes `retiredConfigKeyNote` to `notes` for each retired key in `raw`.
+  ## It never raises.  `loadConfig` calls it inside the `try` whose `except`
+  ## REPLACES the config file, so a warning that cannot be written is
+  ## dropped, not raised.
+  try:
+    for key in retiredConfigKeys(raw):
+      notes.writeLine(retiredConfigKeyNote(file, key))
+  except CatchableError:
+    discard
+
+proc loadConfig*(folder: string, inTest: bool, notes: File = stderr): Config =
+  ## The config for a `ct` command run in `folder`.  The first `.config.yaml`
+  ## found from `folder` upwards is used, else the user's.  `notes` receives
+  ## the one-line warnings for retired keys the file still carries.  It is
+  ## stderr by default, because stdout carries what other programs parse,
+  ## such as `ct record`'s `recordingId:` line.
   # ignore inTest from now: TODO eventually remove?
   var file = findConfig(folder, configPath)
   if file.len == 0:
@@ -409,6 +469,7 @@ proc loadConfig*(folder: string, inTest: bool): Config =
     quit(1)
   try:
     var c = parseConfig(raw)
+    writeRetiredKeyNotes(notes, file, raw)
 
     # Auto-discover ct-native-replay from PATH if not configured.
     if c.rrBackend.path == "":

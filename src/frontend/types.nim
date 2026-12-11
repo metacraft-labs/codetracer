@@ -2345,7 +2345,9 @@ type
     baseUrl*:             cstring
     getUploadUrlApi*:     cstring
     downloadApi*:         cstring
-    deleteApi*:           cstring
+    ## No `deleteApi`: `common/config.nim`'s `RetiredTraceSharingKeys` says
+    ## why.  js-yaml still reads it from an older config file, and nothing
+    ## here reads it back.
 
   Config* = ref object
     # The config object is the schema for config yaml files

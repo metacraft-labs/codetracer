@@ -267,7 +267,6 @@ proc defaultRendererConfig*(preset: ShortcutPresetId =
       of "enabled": result.traceSharing.enabled = yamlBool(entry.value)
       of "baseUrl": result.traceSharing.baseUrl = cstring(entry.value)
       of "downloadApi": result.traceSharing.downloadApi = cstring(entry.value)
-      of "deleteApi": result.traceSharing.deleteApi = cstring(entry.value)
       of "getUploadUrlApi":
         result.traceSharing.getUploadUrlApi = cstring(entry.value)
       else: discard

@@ -20,7 +20,6 @@ traceSharing:
   # for now local setup
   baseUrl: "http://localhost:55504/api/codetracer/v1"
   downloadApi: "/download"
-  deleteApi: "/delete"
   getUploadUrlApi: "/get/upload/url"
 
 # === feature settings

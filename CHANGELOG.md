@@ -16,6 +16,11 @@ All notable changes to this project will be documented in this file.
   `traceSharing`.** Only `traceSharing.enabled` remains; an existing
   configuration that still has `baseUrl`, `downloadApi`, `deleteApi` or
   `getUploadUrlApi` still loads.
+- **The desktop no longer offers to delete an uploaded recording.** The action
+  ran a `ct` command that does not exist, so it could only fail. An uploaded
+  recording is deleted in the web app. `traceSharing.deleteApi` is no longer
+  used: a configuration that still has it loads, and `ct` prints a one-line
+  warning on stderr naming the file and the key.
 
 ### Elixir and Erlang recordings
 
