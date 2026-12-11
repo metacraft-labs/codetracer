@@ -20,7 +20,7 @@ const
     ## recorder for.  This is the *same* list as the `record` / `run`
     ## lines of `resources/codetracer-desktop-capabilities`, and both are
     ## checked against the core's own tables
-    ## (`src/ct/utilities/language_detection.nim`'s `LANGS` +
+    ## (`src/common/common_lang.nim`'s `LANGS` +
     ## `src/ct/trace/recorder_dispatch.nim`) by
     ## `just test-desktop-capabilities`.  Keeping the two in sync matters
     ## because the capability file drives the launcher's *routing* while

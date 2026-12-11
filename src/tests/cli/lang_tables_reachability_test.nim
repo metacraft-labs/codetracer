@@ -87,7 +87,7 @@ const
     ## The members `langSpellings` deliberately gives NO input spelling, as
     ## its doc comment in `common_lang.nim` records: the sentinel, and the two
     ## shells, which `ct record` reaches through `LANGS`
-    ## (`src/ct/utilities/language_detection.nim`) instead -- "the gap is
+    ## (`src/common/common_lang.nim`) instead -- "the gap is
     ## recorded, not closed".  So `toLang("sh")` is `LangUnknown` although
     ## `getExtensionName(LangBash)` is `"sh"`.  Found by this suite's first
     ## run; asserted as an exact set below so it cannot grow silently.

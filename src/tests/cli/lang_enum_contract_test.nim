@@ -5,7 +5,8 @@
 ##
 ## ## 1. `detectLangFromPath` answers `LangUnknown`, it does not fall off its end
 ##
-## `src/ct/utilities/language_detection.nim`'s `detectLangFromPath` had no final
+## `detectLangFromPath` (then in `src/ct/utilities/language_detection.nim`, now
+## in `src/common/common_lang.nim`) had no final
 ## `return`.  Nim initialises `result` to the enum's zero value, `LangC` is
 ## ordinal 0, and so every path with an extension the table does not know was
 ## reported as **C**: `a.out`, `my.project`, `python3.11`, `libfoo.so.1`,

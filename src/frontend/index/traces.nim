@@ -1381,6 +1381,27 @@ proc onOpenTraceDialog*(sender: js, response: js) {.async.} =
     var traceResponse = answerFor(response, js{tracePath: selection})
     await onOpenLocalTrace(sender, traceResponse)
 
+proc desktopRecordBackend(target, requested: cstring): cstring =
+  ## The backend a desktop recording of `target` runs with when the renderer
+  ## asked for `requested`; "" for none.  It decides both the `--backend`
+  ## passed to `ct record` and whether `mcr` starts a live MCR session.
+  ##
+  ## The renderer sends the welcome screen's backend dropdown, which is for
+  ## native programs and reads MCR whatever the target is.  `ct record`
+  ## refuses `mcr`, `rr` and `ttd` by name for a program a recorder of its own
+  ## records, so for a Python, Ruby, JavaScript, shell, PHP or smart-contract
+  ## target the value is dropped here (`recordBackendForTarget`,
+  ## `src/common/common_lang.nim`) and `ct record` picks that recorder.  A
+  ## native target keeps the backend it was given.
+  if requested.isNil or requested.len == 0:
+    return cstring""
+  let targetPath = if target.isNil: "" else: $target
+  cstring(recordBackendForTarget(targetPath, $requested))
+
+proc backendArgs(backend: cstring): seq[cstring] =
+  ## `--backend <backend>` for `ct record`, or nothing for "".
+  if backend.len == 0: @[] else: @[cstring"--backend", backend]
+
 proc onRecordFromLaunch*(sender: js, response: js) {.async.} =
   ## Parse launch.json and send configurations to frontend for menu display
   # Every message of the load this starts answers the tab that asked.
@@ -1446,7 +1467,8 @@ proc onRecordWithLaunchConfig*(sender: js,
   infoPrint fmt"  CWD: {config.cwd}"
   infoPrint fmt"  codetracerExe: {codetracerExe}"
 
-  if response.recordBackend == cstring"mcr":
+  let recordBackend = desktopRecordBackend(config.program, response.recordBackend)
+  if recordBackend == cstring"mcr":
     let resolvedProgram = resolveLiveProgramPath(config.program, config.cwd)
     if isExecutableFile(resolvedProgram):
       let liveTrace = newLiveTrace(
@@ -1470,9 +1492,7 @@ proc onRecordWithLaunchConfig*(sender: js,
       return
 
   # Build record arguments
-  var recordArgs = @[config.program]
-  if not response.recordBackend.isNil and response.recordBackend.len > 0:
-    recordArgs = @[cstring"--backend", response.recordBackend].concat(recordArgs)
+  var recordArgs = backendArgs(recordBackend).concat(@[config.program])
   for arg in config.args:
     recordArgs.add(arg)
 
@@ -1678,11 +1698,6 @@ proc onNewRecord*(sender: js,
     return
   # TODO fix replay
   var recordArgs = response.args
-  let recordBackendArgs =
-    if not response.recordBackend.isNil and response.recordBackend.len > 0:
-      @[cstring"--backend", response.recordBackend]
-    else:
-      newSeq[cstring]()
   let selectedRecordTarget =
     if not response.filename.isNil and response.filename.len > 0:
       response.filename
@@ -1690,6 +1705,11 @@ proc onNewRecord*(sender: js,
       recordArgs[0]
     else:
       cstring""
+  # Decided on the target the user picked, before `ct build` below replaces
+  # a source file with the binary it builds.
+  let recordBackend = desktopRecordBackend(selectedRecordTarget,
+                                           response.recordBackend)
+  let recordBackendArgs = backendArgs(recordBackend)
   # LRS-5 (b), one of the four sites.  Two different questions share this
   # branch and they are now asked of two different things:
   #
@@ -1769,7 +1789,7 @@ proc onNewRecord*(sender: js,
   elif recordArgs.len == 0 and selectedRecordTarget.len > 0:
     recordArgs = @[selectedRecordTarget]
 
-  if response.recordBackend == cstring"mcr":
+  if recordBackend == cstring"mcr":
     let liveLaunch = liveProgramArgs(response.filename, recordArgs)
     let liveCwd = optionCwd(response.options)
     let resolvedProgram = resolveLiveProgramPath(liveLaunch.program, liveCwd)

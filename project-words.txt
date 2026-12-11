@@ -401,3 +401,4 @@ runquota
 relock
 cardano
 plonky
+cppdbg

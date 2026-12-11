@@ -49,27 +49,46 @@
 ## refusal.  A compiled `.nim`, which the dispatch table records with ct-mcr,
 ## keeps its rr route.
 ##
+## ## What the desktop passes
+##
+## The desktop's Record button sends its backend dropdown with every request,
+## and the dropdown is for native programs: it reads MCR whatever the program
+## is.  Forwarded as it was, it made every desktop recording of a script
+## `ct record --backend mcr app.py`, which the rule above refuses.  The
+## desktop's main process now passes `--backend` only to a program `ct`
+## records natively (`recordBackendForTarget`, `src/common/common_lang.nim`).
+## The last two suites hold that rule to `ct record`'s own decision, extension
+## by extension, and run the real `ct` with exactly what the desktop passes,
+## one script type at a time.  The handlers that apply the rule are run in
+## `src/frontend/tests/desktop_record_backend_test.nim`.
+##
 ## Mocking justification (workspace policy on mock objects): none. There is no
 ## mock in this file. It calls the production selection function directly; the
 ## host is a parameter of that function rather than a thing to be faked.  The
-## last suite runs the real `ct` and the real Python recorder; for the `.nim`
-## row it hides `ct-native-replay` by giving `ct` an empty `PATH`, which is a
-## real environment, not a test double.
+## suites that run `ct` run the real binary and the real recorders; for the
+## native rows they hide `ct-native-replay` by giving `ct` an empty `PATH`,
+## which is a real environment, not a test double.
 ##
-## Prerequisites of the last suite (a missing one FAILS it, it never skips):
-## the built `ct` and `db-backend-record` (`just build-once`, or
+## Prerequisites of the suites that run `ct` (a missing one FAILS them, it
+## never skips): the built `ct` and `db-backend-record` (`just build-once`, or
 ## `CODETRACER_E2E_CT_PATH`), and a Python interpreter that has
 ## `codetracer_python_recorder` (`CODETRACER_PYTHON_INTERPRETER`, which the dev
-## shell's `scripts/detect-siblings.sh` exports).
+## shell's `scripts/detect-siblings.sh` exports).  The Ruby, JavaScript, Bash
+## and PHP recorders are used when they are installed (on `PATH`, or
+## `CODETRACER_PHP_RECORDER_EXTENSION` for PHP); a missing one skips that
+## language's recording with the workspace's `MISSING-RECORDER SKIP:` marker,
+## as `record_dispatch_e2e_test.nim` does, and Python always records.
 ##
 ## Compile and run:
 ##   nim c -r src/tests/cli/record_backend_selection_test.nim
 
-import std/[json, os, osproc, strutils, unittest]
+import std/[json, os, osproc, strutils, tables, unittest]
 import ../../common/lang
 import ../../common/target_axes
 import ../../ct/trace/native_backend_selection
+import ../../ct/trace/record_assessment
 import ../../ct/trace/recorder_dispatch
+import ../../ct/utilities/language_detection
 
 type
   HonourableRow = object
@@ -513,6 +532,17 @@ suite "a target with a dedicated recorder takes db or materialized, and nothing 
       "       valid for Python: db, materialized, or no --backend",
     ]
 
+  test "the refusal calls a .nims NimScript, because a compiled .nim takes rr":
+    # "valid for Nim: db, materialized" would be false of a compiled `.nim`,
+    # which `--backend rr` records natively (the suite's native row above).
+    let nimScript = selector(slNim, tiNimVm, raInstrumentedRuntime)
+    check dedicatedRecorderSubject(nimScript) == "NimScript"
+    check displayName(nimScript) == "Nim"
+    for lang in DedicatedRecorderLangs:
+      checkpoint($lang)
+      let sel = selectorOfLang(lang)
+      check dedicatedRecorderSubject(sel) == displayName(sel)
+
 # ---------------------------------------------------------------------------
 # --backend for a target with a DEDICATED recorder, through the shipped `ct`
 # ---------------------------------------------------------------------------
@@ -629,6 +659,24 @@ suite "ct record --backend for a target with a dedicated recorder":
     check not fileExists(sentinel)
     check "recordingId:" notin run.output
 
+  test "a .nims is refused as NimScript, never as Nim":
+    # The refusal names what the backends it lists are valid for, and
+    # `--backend rr` IS valid for a compiled `.nim`.
+    require fileExists(ct)
+    let dir = freshDir(scratch, "nims-rr")
+    let program = dir / "build.nims"
+    writeFile(program, "echo \"" & DedicatedMarker & "\"\n")
+    let run = ctRecord(ct, dir, program, @["--backend", "rr"])
+    checkpoint("ct output:\n" & run.output)
+    check run.exitCode != 0
+    check "error: --backend rr is only supported for native recordings;" in
+      run.output
+    check "(NimScript)" in run.output
+    check "valid for NimScript: db, materialized, or no --backend" in run.output
+    check "valid for Nim:" notin run.output
+    check not dirExists(run.outDir)
+    check "recordingId:" notin run.output
+
   test "db, materialized and no --backend record with the Python recorder":
     # The controls: the values the desktop sends, and the plain invocation.
     require fileExists(ct)
@@ -672,5 +720,188 @@ suite "ct record --backend for a target with a dedicated recorder":
     check "dedicated recorder" notin run.output
     check "ct-native-replay" in run.output
     check "ct-mcr" notin run.output
+
+  removeDir(scratch)
+
+# ---------------------------------------------------------------------------
+# What the desktop passes: `recordBackendForTarget`, held to `ct record`
+# ---------------------------------------------------------------------------
+
+const
+  DesktopScriptTargets = [
+    "app.py", "tool.py", "APP.PY", "/srv/project/src/app.py", "app.rb",
+    "app.js", "app.mjs", "app.ts", "app.sh", "app.bash", "app.zsh",
+    "app.php", "app.ex", "app.exs", "app.erl", "app.hrl", "app.nims",
+    "main.nr", "App.sol", "app.move", "app.cairo", "app.circom", "app.leo",
+    "app.tolk", "app.ak", "app.cdc", "app.sw", "app.masm", "module.wasm"]
+    ## Programs `ct record` records with a recorder of its own: in the
+    ## runtime, or by emulating the VM.
+  DesktopNativeTargets = [
+    "main.c", "main.cpp", "main.rs", "main.go", "app.nim", "main.f90",
+    "app", "a.out", "app.exe", "myapp.bin", "script.lua", "/srv/project",
+    "/srv/project/", ""]
+    ## Native programs, and paths the rule cannot classify by name -- no
+    ## extension, a folder, an extension `ct record` does not route (`.lua`)
+    ## -- which keep the backend and leave the decision to `ct`.
+  ToLangGapExtensions = ["sh", "bash", "zsh", "mjs", "ts"]
+    ## Extensions `ct record` routes to a recorder of its own and `toLang`
+    ## (the `--lang` table) has no spelling for.  A rule built on `toLang`
+    ## passed `--backend mcr` with each of them.
+
+suite "the desktop passes --backend only to a program ct records natively":
+
+  test "a program ct records with a recorder of its own gets no --backend":
+    for target in DesktopScriptTargets:
+      for requested in ["mcr", "rr", "ttd", "db", "materialized", "nonsense", ""]:
+        checkpoint("'" & target & "' with '" & requested & "'")
+        check recordBackendForTarget(target, requested) == ""
+
+  test "a native program, or one the rule cannot classify by name, keeps it":
+    for target in DesktopNativeTargets:
+      for requested in ["mcr", "rr", "ttd", "db", ""]:
+        checkpoint("'" & target & "' with '" & requested & "'")
+        check recordBackendForTarget(target, requested) == requested
+
+  test "it agrees with ct record's own decision for every extension either table knows":
+    # `ct record`'s decision, made the way `src/ct/trace/record.nim` makes it
+    # for a file and no `--lang`: the language `detectTarget` finds, the
+    # assessment, the selector with the requested backend honoured, and the
+    # refusal when the dispatch table records the target with a dedicated
+    # recorder.  Every extension of BOTH tables is put to it: `LANGS`, which
+    # `ct record` routes with, and `LANG_SPELLINGS`, which `toLang` reads.
+    var extensions: seq[string] = @[]
+    for extension in LANGS.keys:
+      extensions.add(extension)
+    for (spelling, _) in LANG_SPELLINGS:
+      if spelling notin extensions:
+        extensions.add(spelling)
+    var refusedExtensions: seq[string] = @[]
+    var nativeRows = 0
+    for extension in extensions:
+      let program = "/srv/project/program." & extension
+      let detected = detectTarget(program, LangUnknown).lang
+      let assessment = assessRecordingTarget(program, detected)
+      for requested in ["mcr", "rr", "ttd"]:
+        let sel = recorderSelectorFor(assessment, detected).honouringBackend(requested)
+        let ctRefuses = recorderToolFor(sel).isDeclared and
+          recordsWithDedicatedRecorder(sel)
+        let passed = recordBackendForTarget(program, requested)
+        checkpoint("." & extension & ", --backend " & requested &
+          ": ct approach " & token(sel.approach) & ", ct refuses: " & $ctRefuses &
+          ", the desktop passes '" & passed & "'")
+        # The defect: a backend the desktop passes and `ct record` refuses.
+        if ctRefuses:
+          check passed == ""
+          if extension notin refusedExtensions:
+            refusedExtensions.add(extension)
+        # Native recording keeps the backend the user picked, and nothing
+        # else drops it.
+        check (passed == "") == sel.approach.producesMaterializedTrace
+        if not sel.approach.producesMaterializedTrace:
+          inc nativeRows
+    # Neither half may hold vacuously, and the extensions that broke are
+    # among the refused ones, so this is not passing because `ct` stopped
+    # refusing them.
+    checkpoint("refused: " & refusedExtensions.join(", "))
+    check nativeRows > 0
+    for extension in ToLangGapExtensions:
+      checkpoint("." & extension)
+      check extension in refusedExtensions
+      check toLang(extension) == LangUnknown
+
+# ---------------------------------------------------------------------------
+# What the desktop passes, through the shipped `ct`
+# ---------------------------------------------------------------------------
+
+type
+  DesktopScript = object
+    language: string
+    file: string
+    source: string
+    required: bool
+      ## Python is this file's prerequisite; every other recorder is used
+      ## when it is installed.
+
+const DesktopScripts = [
+  DesktopScript(language: "Python", file: "app.py", required: true,
+    source: "print(\"" & DedicatedMarker & "\")\n"),
+  DesktopScript(language: "Ruby", file: "app.rb",
+    source: "puts \"" & DedicatedMarker & "\"\n"),
+  DesktopScript(language: "JavaScript", file: "app.js",
+    source: "console.log(\"" & DedicatedMarker & "\");\n"),
+  DesktopScript(language: "Bash", file: "app.sh",
+    source: "echo " & DedicatedMarker & "\n"),
+  DesktopScript(language: "PHP", file: "app.php",
+    source: "<?php\necho \"" & DedicatedMarker & "\\n\";\n"),
+]
+
+proc ctContainersUnder(dir: string): seq[string] =
+  ## The CTFS containers (`*.ct`) a recording left under `dir`.
+  if dirExists(dir):
+    for path in walkDirRec(dir):
+      if path.endsWith(".ct"):
+        result.add(path)
+
+suite "the command the desktop runs records the program":
+  ## `ct record` with exactly the `--backend` the desktop passes for each
+  ## script type -- none -- records it with that language's own recorder:
+  ## exit 0, the recording id printed, the program run, a CTFS container
+  ## left in the `-o` folder.  The desktop's handlers are shown to pass
+  ## exactly these arguments by `desktop_record_backend_test.nim`.
+
+  let ct = ctUnderTest()
+  let scratch = getTempDir() / ("ct-backend-desktop-" & $getCurrentProcessId())
+
+  for script in DesktopScripts:
+    test script.language & ": ct record with the desktop's arguments records " &
+        script.file:
+      require fileExists(ct)
+      let dir = freshDir(scratch, script.file)
+      let program = dir / script.file
+      writeFile(program, script.source)
+      let backend = recordBackendForTarget(program, "mcr")
+      check backend == ""
+      let args = if backend.len == 0: newSeq[string]() else: @["--backend", backend]
+      let run = ctRecord(ct, dir, program, args)
+      checkpoint("ct record " & args.join(" ") & " " & script.file & ":\n" &
+        run.output)
+      if not script.required and run.exitCode != 0 and
+          "was not found" in run.output:
+        echo "MISSING-RECORDER SKIP: ", script.language, " -- ",
+          run.output.strip.splitLines[0]
+        skip()
+      else:
+        check run.exitCode == 0
+        check "recordingId:" in run.output
+        check DedicatedMarker in run.output
+        check ctContainersUnder(run.outDir).len > 0
+        check "only supported for native recordings" notin run.output
+
+  test "a native program keeps its backend, and ct takes it to the native path":
+    # The control: an executable native program with no extension -- a copy
+    # of `true` -- and `rr`, which the desktop passes on as `ct record
+    # --backend rr` (with `mcr` it starts a live MCR session instead, and
+    # `ct record` is not run).  An empty PATH hides `ct-native-replay`, so
+    # the native path stops at its installation guidance instead of
+    # recording; that guidance is the route showing.  It must not be the
+    # dedicated recorder's refusal.
+    require fileExists(ct)
+    let trueExe = findExe("true")
+    require trueExe.len > 0
+    let dir = freshDir(scratch, "native")
+    let program = dir / "app"
+    copyFile(trueExe, program)
+    setFilePermissions(program, {fpUserRead, fpUserWrite, fpUserExec})
+    let backend = recordBackendForTarget(program, "rr")
+    check backend == "rr"
+    let emptyPath = dir / "empty-path"
+    createDir(emptyPath)
+    let run = ctRecord(ct, dir, program, @["--backend", backend],
+      unset = @["CODETRACER_CT_MCR_CMD", "CODETRACER_CT_MCR_PATH"],
+      setVars = @[("PATH", emptyPath)])
+    checkpoint("ct output:\n" & run.output)
+    check "only supported for native recordings" notin run.output
+    check "dedicated recorder" notin run.output
+    check "ct-native-replay" in run.output
 
   removeDir(scratch)

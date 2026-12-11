@@ -9,7 +9,7 @@
 ##
 ##     1. FORWARD  — every `<cmd> .ext` the capability file declares has a
 ##        real dispatch path in the core: `.ext` is in
-##        `src/ct/utilities/language_detection.nim`'s `LANGS` table (so
+##        `src/common/common_lang.nim`'s `LANGS` table (so
 ##        `detectLangFromPath` produces a language for it), that language
 ##        reaches a recorder arm of `src/ct/db_backend_record.nim`'s
 ##        `record` chain, and `src/ct/trace/recorder_dispatch.nim` builds

@@ -199,7 +199,7 @@ proc mcrUnsuitableLines(lang: Lang; chosen: RecordingApproach; host: string;
       "         " & why,
       "         rr records it in about the program's own run time; rr is available on " & HostLinux & "."]
 
-proc normalizedBackendName*(requested: string): string =
+proc normalizedBackendName(requested: string): string =
   ## A `--backend` value as every rule here compares it: surrounding
   ## whitespace and letter case are not significant, so ` RR ` is `rr`.
   requested.strip.toLowerAscii

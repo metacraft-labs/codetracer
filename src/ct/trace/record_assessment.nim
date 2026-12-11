@@ -69,22 +69,10 @@ proc assessKind(program: string, language: SourceLanguage): TargetKind =
     # to either could disagree with the other.  Now the detector answers the
     # kind and this reads it.
     return assessFolderKind(program)
-  let ext = program.splitFile.ext.toLowerAscii
   if fileExists(program) or language != slUnknown:
-    if language == slNim and ext == ".nims":
-      TargetKind(specific: @[KindNimScript], family: tfSingleFile)
-    elif language == slNim and ext == ".nim":
-      TargetKind(specific: @[KindNimSource], family: tfSingleFile)
-    elif ext == ".wasm":
-      # LRS-5 (c): the extension is an ARTEFACT fact -- the same class of fact
-      # as the `.cargo/config.toml` `wasm32` marker above -- so it names a
-      # KIND and `targetIsaForAssessment` derives `tiWasm` from it.  This arm
-      # used to emit no specific kind at all, and the ISA then came from
-      # `axesOfLang(LangRustWasm)`: the route for a prebuilt module rode on a
-      # `Lang` member, which is why the member could not be deleted first.
-      TargetKind(specific: @[KindWasmModule], family: tfPrebuiltArtefact)
-    else:
-      TargetKind(specific: @[], family: tfSingleFile)
+    # A file's kind comes from its name, by the rule the desktop also reads
+    # to choose the `--backend` it passes (`singleFileTargetKind`).
+    singleFileTargetKind(program.splitFile.ext, language)
   else:
     TargetKind(specific: @[], family: tfUnknown)
 

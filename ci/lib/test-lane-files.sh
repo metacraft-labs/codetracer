@@ -1731,6 +1731,16 @@ test_lane_files() {
 		# session with neither seeing the other. Builds the `acme-tools` test
 		# package with the lane's `nim`; writes under its scratch directory.
 		echo src/frontend/tests/plugin_sessions_test.nim
+		#
+		# `desktop_record_backend_test.nim` runs the real `onNewRecord` (the
+		# welcome screen's Record button) and `onRecordWithLaunchConfig` with
+		# a stand-in `ct` that writes down its arguments, and asserts the
+		# command each kind of program is recorded with: a script `ct` records
+		# with a recorder of its own gets no `--backend` (the backend dropdown
+		# reads MCR, which `ct record` refuses for one), and a native program
+		# keeps the backend picked. Writes only under its own `mkdtemp`
+		# directories, which it removes.
+		echo src/frontend/tests/desktop_record_backend_test.nim
 		;;
 
 	frontend-native-units)

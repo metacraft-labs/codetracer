@@ -220,6 +220,16 @@ func displayName*(sel: RecorderSelector): string =
   elif sel.targetIsa != tiUnknown: token(sel.targetIsa)
   else: "unknown"
 
+func dedicatedRecorderSubject*(sel: RecorderSelector): string =
+  ## What `ct record`'s by-name `--backend` refusal calls a target a dedicated
+  ## recorder records (`dedicatedRecorderBackendRefusal`): `displayName`,
+  ## except that a `.nims` -- Nim run by the compiler's script VM, `tiNimVm`
+  ## -- is NimScript.  The refusal says which backends are valid for what it
+  ## names, and "valid for Nim: db, materialized" is false of a compiled
+  ## `.nim`, which takes `rr` and MCR.
+  if sel.language == slNim and sel.targetIsa == tiNimVm: "NimScript"
+  else: displayName(sel)
+
 func honouringBackend*(sel: RecorderSelector; requested: string): RecorderSelector =
   ## `sel` with an explicit `--backend rr` / `ttd` honoured.
   ##
@@ -389,7 +399,7 @@ proc instrumentedRuntimeTool(language: SourceLanguage): RecorderTool =
     # is false) and failed inside `ct-native-replay build`, blaming a build of
     # a script.  Declaring it here is what turns that into a diagnostic that
     # names Lua.  It is reached through `--lang lua` only: `.lua` is not in
-    # `LANGS` (`src/ct/utilities/language_detection.nim`), so a bare `ct record
+    # `LANGS` (`src/common/common_lang.nim`), so a bare `ct record
     # app.lua` resolves to `LangUnknown` first -- a separate gap in the
     # extension table, of the kind `.gd` had, recorded here and not closed.  `usesMaterializedTraces(LangLua)` stays `false`, deliberately
     # — see `MaterializedSummaryExceptions` in `common_lang.nim` — because no
@@ -648,8 +658,10 @@ proc recordsWithDedicatedRecorder*(sel: RecorderSelector): bool =
   ## `--backend rr` / `ttd`.  `false` too for a declared-unsupported cell
   ## (Lua, GDScript): there is no recorder for `--backend` to name, and the
   ## missing-recorder diagnostic refuses the target on its own.
-  sel.approach in {raInstrumentedRuntime, raVmEmulation} and
-    recorderToolFor(sel).supported
+  ##
+  ## The approach half is the one the desktop asks too, before it passes
+  ## `--backend` at all (`recordBackendForTarget`, `src/common/common_lang.nim`).
+  sel.approach.producesMaterializedTrace and recorderToolFor(sel).supported
 
 proc serverSupport*(sel: RecorderSelector): ServerSupport =
   ## PURE: what ``ct record --server`` does for ``sel``.

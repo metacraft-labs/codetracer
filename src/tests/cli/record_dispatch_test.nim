@@ -374,7 +374,7 @@ suite "ct record dispatch table":
     # The SEPARATE gap this note used to record — "`.gd` is NOT auto-detected"
     # — is now closed, and the case below is the one that closes it.  The
     # extension is registered in `LANGS`
-    # (`src/ct/utilities/language_detection.nim`), so a bare
+    # (`src/common/common_lang.nim`), so a bare
     # `ct record foo.gd` reaches this message instead of resolving to
     # `LangUnknown` and taking the native build path.
     const DeclaredUnsupported = {LangLua} + RecorderPendingLanguages

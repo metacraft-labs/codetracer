@@ -5,7 +5,7 @@
 # use common/lang or frontend/lang instead.
 
 import os
-import std/strutils
+import std/[strutils, tables]
 # Relative to THIS file, not to the module that includes it: Nim resolves a
 # relative import against the file the statement is written in, which is what
 # lets one include-d table reach the axes from both `src/common/lang.nim` and
@@ -13,6 +13,10 @@ import std/strutils
 # both backends (`target_axes_test.nim`, `target_axes_js_test.nim`).
 import ./target_axes
 export target_axes
+# `recordBackendForTarget` reads a file's kind the way `ct record`'s
+# assessment does (`singleFileTargetKind`).  Pure, and built on both backends
+# like `target_axes` (`target_axes_js_test.nim`).
+import ./target_assessment
 
 type
   Lang* = enum ## Identifies a programming language implementation
@@ -55,7 +59,7 @@ type
     ## **Ordinal 0 is the sentinel** (LRS-4, 2026-09-21).  Nim zero-initialises
     ## `result` to the enum's first member, so a proc over `Lang` that falls
     ## off its end used to answer "C" (`LangC` was 0) -- the defect the 22-line
-    ## comment on `detectLangFromPath` (`src/ct/utilities/language_detection.nim`)
+    ## comment on `detectLangFromPath` (further down this file)
     ## records, measured on seven real paths.  With `LangUnknown` first the
     ## same slip answers "unknown", which every caller already handles.  The
     ## reorder was possible only once no wire or storage boundary carried the
@@ -359,7 +363,7 @@ const
     ##   is made visible on the RECORD side instead: `ct record --lang lua
     ##   foo.lua` now reaches the "no recorder for Lua" diagnostic through the
     ##   assessment rather than attempting a native build of a script.  (`.lua`
-    ##   is not in `LANGS` -- `src/ct/utilities/language_detection.nim` -- so a
+    ##   is not in `LANGS` -- further down this file -- so a
     ##   bare `ct record foo.lua` still resolves to `LangUnknown` and never
     ##   reaches the arm; that missing registration is a separate gap in the
     ##   extension table, the same kind `.gd` had, and it is recorded, not
@@ -914,7 +918,7 @@ func langSpellings*(lang: Lang): seq[string] =
   ## Three members have NO spelling, each on purpose:
   ## * `LangUnknown` -- the sentinel; it is what a miss returns.
   ## * `LangBash` / `LangZsh` -- reachable by `ct record` through `LANGS`
-  ##   (`src/ct/utilities/language_detection.nim`, `sh`/`bash`/`zsh`), which
+  ##   (further down this file, `sh`/`bash`/`zsh`), which
   ##   is the extension-routing table the desktop capability file is derived
   ##   from, and NOT merged here for that reason: it must stay extension-only
   ##   and it carries routing rows (`wasm`, `ts`, `mjs`) that are not
@@ -1141,6 +1145,174 @@ static:
   for (name, _) in WasmLangSpellingIsa:
     doAssert toLang(name) != LangUnknown,
       "the wasm alias `" & name & "` must also resolve to its language"
+
+# The extension -> language table `ct record` / `ct run` detect a file with,
+# via `detectLangFromPath` below.  It lives in this included file, and not in
+# `src/ct/utilities/language_detection.nim` (which re-exports both), so that
+# the desktop reads the same rows: `recordBackendForTarget` below decides from
+# them whether the desktop passes its `--backend` to `ct record` at all, and a
+# second copy of the table is how the two would come to disagree.  `toLang`
+# is not that copy and must not become one: `LANG_SPELLINGS` is the `--lang`
+# table, it has no shell spelling, and the routing rows here (`wasm`, `ts`,
+# `mjs`) are not spellings of a language -- see `langSpellings`.
+#
+# Exported so that the capability-file conformance check
+# (ci/test/desktop_capabilities_dispatch_check.nim) can recompute the set of
+# extensions codetracer-desktop is allowed to declare in
+# `resources/codetracer-desktop-capabilities` from THIS table, rather than
+# from a second, drift-prone copy of it.
+const LANGS* = {
+  "c": LangC,
+  "cpp": LangCpp,
+  "rs": LangRust,
+  "nim": LangNim,
+  "nims": LangNim,
+  "go": LangGo,
+  "pas": LangPascal,
+  "f90": LangFortran,
+  "d": LangD,
+  "cr": LangCrystal,
+  "lean": LangLean,
+  "adb": LangAda,
+  "py": LangPythonDb,
+  "rb": LangRubyDb, # default for ruby for now
+  "nr": LangNoir,
+  # A prebuilt `.wasm` module.  The LANGUAGE here is a guess and is marked as
+  # one: a module may have been compiled from Rust, C++, or anything else, and
+  # nothing in the container says which.  Rust is the guess because it is the
+  # only wasm toolchain `ct record` builds for (`--target wasm32-wasip1`).
+  # What is NOT a guess is the ISA: `assessKind` reads the `.wasm` extension as
+  # `KindWasmModule` and `targetIsaForAssessment` answers `tiWasm` from the
+  # kind, so the route to `wazero` rides on the ARTEFACT.  Before LRS-5's
+  # second deletion round this row was `LangRustWasm` and the ISA came from
+  # the member -- see `record_dispatch_test`, "a prebuilt .wasm module
+  # dispatches to wazero, and the route rides on the ARTEFACT".
+  "wasm": LangRust,
+  "sol": LangSolidity,
+  "masm": LangMasm,
+  "sw": LangSway,
+  "move": LangMove,
+  "cairo": LangCairo,
+  "circom": LangCircom,
+  "leo": LangLeo,
+  "tolk": LangTolk,
+  "ak": LangAiken,
+  "cdc": LangCadence,
+  "sh": LangBash,
+  "bash": LangBash,
+  "zsh": LangZsh,
+  "js": LangJavascript,
+  "mjs": LangJavascript,
+  "ts": LangJavascript,
+  "ex": LangElixir,
+  "exs": LangElixir,
+  "erl": LangErlang,
+  "hrl": LangErlang,
+  "php": LangPhp,
+  # `.gd` was missing here while `src/common/lang.nim`'s `toLang` map already
+  # knew both `gd` and `gdscript`.  Two extension tables, only one of them
+  # updated, is drift this enum has suffered before — and the consequence was
+  # not a missing feature but a WRONG diagnostic.  Measured on the shipped
+  # binary: `ct record player.gd` fell through to `LangUnknown`, took the
+  # NATIVE branch of `src/ct/trace/record.nim`, and printed "Assuming recording
+  # language LangUnknown" followed by a complaint that `ct-native-replay` is
+  # not installed.  Installing it would not have helped, and nothing about the
+  # failure named GDScript.  With this entry the file reaches `LangGdScript`,
+  # whose `recorderToolFor` arm says what is actually missing — the patched
+  # Godot engine — see `src/ct/trace/recorder_dispatch.nim`.
+  "gd": LangGdScript,
+}.toTable()
+
+proc detectLangFromPath*(path: string): Lang =
+  ## Map a path's file extension onto a `Lang`, or `LangUnknown` when the
+  ## extension is not one this build knows.
+  ##
+  ## ## Why the final `return LangUnknown` is written out
+  ##
+  ## It used to be absent.  Nim initialises `result` to the enum's **zero
+  ## value**, and `LangC` was ordinal 0 until LRS-4 moved `LangUnknown` there
+  ## (2026-09-21; `LangC` is 1 now), so every path whose extension was not
+  ## in `LANGS` fell off the end of this proc and was reported as **C**.  That
+  ## is not a hypothetical: `a.out`, `my.project`, `python3.11`, `libfoo.so.1`,
+  ## `data.json`, `notes.txt` and `archive.tar.gz` all resolved to `LangC`.
+  ## Only a name with no dot at all reached the `ext.len <= 1` guard above and
+  ## produced `LangUnknown`.
+  ##
+  ## The damage was not cosmetic.  `detectTarget` treats any non-`LangUnknown`
+  ## answer as "detection succeeded" and stops the ladder there, so a confident
+  ## wrong `LangC` for an extensionless-but-dotted native binary pre-empted the
+  ## `ct-native-replay recognize` delegation entirely — `ct record ./a.out`
+  ## printed "Assuming recording language LangC" and never spawned the
+  ## recognizer.
+  ##
+  ## The explicit return is required **regardless of which value is ordinal
+  ## zero**.  A proc whose correctness depends on the enum's declaration order
+  ## is not correct; it is merely lucky, and the luck is invisible at the call
+  ## site.  `src/tests/cli/lang_enum_contract_test.nim` asserts the returned
+  ## value directly so a future reordering of `Lang` cannot quietly reintroduce
+  ## the defect.
+  ##
+  ## ## The `isWasm` parameter is gone (LRS-5, second deletion round)
+  ##
+  ## It used to route `.rs` / `.cpp` / `.c` through a second table,
+  ## `WASM_LANGS`, onto `LangRustWasm` / `LangCppWasm` whenever the recorded
+  ## artefact was a `.wasm` module.  That was an ISA fact written into a
+  ## language answer.  The ISA now has an axis of its own:
+  ## `targetIsaForArtefactPath` (`src/ct/utilities/language_detection.nim`) is
+  ## the same fact, stated as an ISA, and
+  ## the assessment reads the `.wasm` extension as `KindWasmModule`.  The
+  ## quirk that went with the second table -- a `.c` source in a wasm
+  ## recording was reported as C++, because there was no `LangCWasm` member to
+  ## report -- goes with it, deliberately: `.c` is `slC` on the language axis
+  ## and `tiWasm` on the ISA axis, which is what it always was.
+  let ext = path.splitFile.ext
+  if ext.len <= 1:
+    return LangUnknown
+
+  let extension = ext[1..^1].toLowerAscii()
+  if LANGS.hasKey(extension):
+    let known = LANGS[extension] # TODO detectLangFromTrace(traceId) ?
+    if known != LangUnknown:
+      return known
+
+  LangUnknown
+
+proc recordBackendForTarget*(target, requested: string): string =
+  ## The `--backend` value to put on `ct record <target>` when `requested`
+  ## was asked for: "" -- no `--backend` -- when `ct` records `target` with
+  ## a recorder of its own, and `requested` unchanged otherwise.  The rule the
+  ## desktop's main process applies to every recording it starts
+  ## (`desktopRecordBackend`, `src/frontend/index/traces.nim`).
+  ##
+  ## `--backend` names a NATIVE recorder (`mcr`, `rr`, `ttd`), and `ct record`
+  ## refuses one by name for a target a recorder of its own records, inside
+  ## its runtime or by emulating its VM (`recordsWithDedicatedRecorder`,
+  ## `src/ct/trace/recorder_dispatch.nim`): Python, Ruby, JavaScript and
+  ## TypeScript, PHP, the shells, Elixir and Erlang, a `.nims`, a `.wasm`
+  ## module, Noir and the smart-contract languages.  The desktop's backend
+  ## dropdown is for native programs and reads MCR whatever the target is, so
+  ## for those targets its value is dropped here instead of being forwarded to
+  ## be refused.  A native target keeps it: a C program or a compiled `.nim`
+  ## is recorded with the `rr` or MCR the user picked.
+  ##
+  ## The target is classified as `ct record` classifies a file, by its name:
+  ## the language from `LANGS` (`detectLangFromPath`, above -- the table
+  ## `ct record` reads, not `toLang`, which has no spelling for `.sh`,
+  ## `.bash`, `.zsh`, `.mjs` or `.ts`), the kind from the extension and the
+  ## language (`singleFileTargetKind`), and the approach from the two
+  ## (`recordingApproachForAssessment`).  What `ct` learns only by reading the
+  ## target is not seen here, so a path with no extension -- a folder, or a
+  ## program `ct` hands to its recognizer -- keeps `requested` and `ct`
+  ## decides; for a Noir project folder that decision is the by-name refusal.
+  ## `src/tests/cli/record_backend_selection_test.nim` holds this rule to
+  ## `ct record`'s own decision for every row of `LANGS`.
+  let language = axesOfLang(detectLangFromPath(target)).language
+  let approach = recordingApproachForAssessment(
+    singleFileTargetKind(target.splitFile.ext, language), language)
+  if approach.producesMaterializedTrace:
+    ""
+  else:
+    requested
 
 func isKnownLangSpelling*(spelling: string): bool =
   ## Does `--lang <spelling>` name ANYTHING this build knows -- a language

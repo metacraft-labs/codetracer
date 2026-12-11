@@ -818,6 +818,38 @@ const
     ## of every token that had ever been named.  `target_axes_test.nim` pins
     ## that every entry is a kind some production function actually acts on.
 
+func singleFileTargetKind*(extension: string;
+                           language: SourceLanguage): TargetKind =
+  ## The kind of a target that is ONE FILE, from its extension (as
+  ## `splitFile` gives it, with the dot; any case) and its language.
+  ##
+  ## * A `.nims` or a `.nim` is a kind only when the language IS Nim: a
+  ##   `.nims` handed to `--lang py` is, by the user's instruction, a Python
+  ##   target, and `nimscript` would then override the ISA of a language it
+  ##   does not belong to.
+  ## * A `.wasm` is a prebuilt module whatever the language says (LRS-5,
+  ##   precondition (c)): the extension is an ARTEFACT fact, of the same class
+  ##   as the `.cargo/config.toml` `wasm32` marker, so it names a kind and
+  ##   `targetIsaForAssessment` derives `tiWasm` from it instead of the route
+  ##   riding on a `Lang` member.
+  ## * Anything else is a single file with no specific kind, and its ISA is
+  ##   the language's fallback.
+  ##
+  ## The one place a file's kind is read from its name.  `ct record`'s
+  ## assessment uses it for a file (`assessKind`,
+  ## `src/ct/trace/record_assessment.nim`), and the desktop uses it to decide
+  ## which `--backend` a recording takes (`recordBackendForTarget`,
+  ## `src/common/common_lang.nim`), so the two cannot disagree about a file.
+  let ext = extension.toLowerAscii
+  if language == slNim and ext == ".nims":
+    TargetKind(specific: @[KindNimScript], family: tfSingleFile)
+  elif language == slNim and ext == ".nim":
+    TargetKind(specific: @[KindNimSource], family: tfSingleFile)
+  elif ext == ".wasm":
+    TargetKind(specific: @[KindWasmModule], family: tfPrebuiltArtefact)
+  else:
+    TargetKind(specific: @[], family: tfSingleFile)
+
 func targetIsaForAssessment*(kind: TargetKind,
                              lang: SourceLanguage): TargetIsa =
   ## **PRIMARY.**  The artefact's ISA, derived from the assessed KIND, with the

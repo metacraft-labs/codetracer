@@ -65,7 +65,7 @@ type
     ## ordinal 0, so a proc that fell off its end answered "C" — a defect that
     ## really happened and cost `ct record ./a.out` its recognizer delegation
     ## (the 22-line post-mortem on `detectLangFromPath` in
-    ## `src/ct/utilities/language_detection.nim`).  LRS-4 (2026-09-21) moved
+    ## `src/common/common_lang.nim`).  LRS-4 (2026-09-21) moved
     ## `LangUnknown` to ordinal 0 for exactly this reason, so `Lang` now has
     ## the property these axes were given from the start.  A zero-initialised
     ## `SourceLanguage` says "I do not know", which is the honest answer for a

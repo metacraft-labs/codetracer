@@ -132,7 +132,7 @@ suite "every axis token is present, distinct and well-formed":
   test "the sentinel is ordinal 0 on every axis":
     # `Lang` used to put `LangC` at ordinal 0, so a proc that fell off its end
     # answered "C" -- the defect documented on `detectLangFromPath` in
-    # `src/ct/utilities/language_detection.nim`.  LRS-4 put `LangUnknown` at 0
+    # `src/common/common_lang.nim`.  LRS-4 put `LangUnknown` at 0
     # (pinned by `lang_enum_contract_test`); these axes had the property from
     # the start.  A zero-initialised value on them says "not determined".
     check ord(slUnknown) == 0
@@ -545,7 +545,12 @@ suite "the project-marker kinds match the algorithm they were read from":
       "extracting assessFolderKind's project markers")
     let startIdx = source.find("proc assessFolderKind")
     check startIdx >= 0
-    let endIdx = source.find("\nconst LANGS*", startIdx)
+    # The body ends where the next declaration, `assessFolder`, begins.  The
+    # scan used to run on to `const LANGS*`, two procs further down, until the
+    # extension table moved to `src/common/common_lang.nim`; neither of those
+    # two procs tests a marker, so ending at `assessFolder` scans exactly the
+    # function the test is named after.
+    let endIdx = source.find("\nproc assessFolder*(", startIdx)
     check endIdx > startIdx
     let body = source[startIdx ..< endIdx]
 

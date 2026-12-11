@@ -27,11 +27,12 @@ All notable changes to this project will be documented in this file.
 ### Breaking changes
 
 - **`ct record --backend rr`, `mcr` or `ttd` is refused for a program that a
-  dedicated recorder records** — Python, Ruby, JavaScript, PHP, Elixir and
-  Erlang, shell scripts, Noir and the other smart-contract languages. The flag
-  used to be ignored there, so the program was recorded by its own recorder
-  whatever `--backend` named. `ct record` now stops before recording anything,
-  names the value, the detected language and its recorder, and exits non-zero:
+  dedicated recorder records** — Python, Ruby, JavaScript and TypeScript, PHP,
+  Elixir and Erlang, shell scripts, NimScript (`.nims`), Noir and the other
+  smart-contract languages. The flag used to be ignored there, so the program
+  was recorded by its own recorder whatever `--backend` named. `ct record` now
+  stops before recording anything, names the value, the detected language and
+  its recorder, and exits non-zero:
 
   ```
   error: --backend rr is only supported for native recordings;
@@ -40,10 +41,25 @@ All notable changes to this project will be documented in this file.
   ```
 
   `--backend db`, `--backend materialized` and no `--backend` record as
-  before. A misspelled value is refused as "not a recognized recording
-  backend", as it already was for a native program, and so is `plonky2`,
-  which `ct record` never passed on to the Noir recorder. A compiled Nim
-  program is not affected: `--backend rr` still records it with rr.
+  before. On these programs a misspelled value is refused too, with the same
+  "not a recognized recording backend" line the native path prints for a C
+  or Rust program, and so is `plonky2`, which `ct record` never passed on to
+  the Noir recorder. A compiled Nim program is not affected: `--backend rr`
+  still records it with rr, and any other value is still not read for it.
+
+  The desktop changes with it. Its Record button and launch configurations
+  send the backend dropdown, which is for native programs and reads MCR
+  whatever the program is, and the desktop used to pass it to `ct record` for
+  every recording. It now passes it only for a program `ct record` records
+  natively, judged from the file name by the same extension table `ct record`
+  uses: a script recorded from the desktop gets no `--backend` and is
+  recorded by its own recorder, and a script marked executable is no longer
+  started as a live MCR session of its interpreter. A folder, or a program
+  with no extension, still gets the dropdown's value, because its name does
+  not say what `ct record` will find there: a Noir project folder recorded
+  from the desktop, picked in the welcome screen's record form or named by a
+  launch configuration, is refused with the default MCR, and records with
+  Materialized picked in the dropdown.
 
 ## 26.10.1 - 2026-10-01
 

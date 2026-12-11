@@ -221,126 +221,13 @@ func folderAmbiguityLines*(folder: string, assessment: FolderAssessment): seq[st
       "inside the project you mean."]
 
 
-# The extension -> language table `ct record` / `ct run` detect with, via
-# `detectLangFromPath` below.  Exported so that the capability-file
-# conformance check (ci/test/desktop_capabilities_dispatch_check.nim) can
-# recompute the set of extensions codetracer-desktop is allowed to declare
-# in `resources/codetracer-desktop-capabilities` from THIS table, rather
-# than from a second, drift-prone copy of it.
-const LANGS* = {
-  "c": LangC,
-  "cpp": LangCpp,
-  "rs": LangRust,
-  "nim": LangNim,
-  "nims": LangNim,
-  "go": LangGo,
-  "pas": LangPascal,
-  "f90": LangFortran,
-  "d": LangD,
-  "cr": LangCrystal,
-  "lean": LangLean,
-  "adb": LangAda,
-  "py": LangPythonDb,
-  "rb": LangRubyDb, # default for ruby for now
-  "nr": LangNoir,
-  # A prebuilt `.wasm` module.  The LANGUAGE here is a guess and is marked as
-  # one: a module may have been compiled from Rust, C++, or anything else, and
-  # nothing in the container says which.  Rust is the guess because it is the
-  # only wasm toolchain `ct record` builds for (`--target wasm32-wasip1`).
-  # What is NOT a guess is the ISA: `assessKind` reads the `.wasm` extension as
-  # `KindWasmModule` and `targetIsaForAssessment` answers `tiWasm` from the
-  # kind, so the route to `wazero` rides on the ARTEFACT.  Before LRS-5's
-  # second deletion round this row was `LangRustWasm` and the ISA came from
-  # the member -- see `record_dispatch_test`, "a prebuilt .wasm module
-  # dispatches to wazero, and the route rides on the ARTEFACT".
-  "wasm": LangRust,
-  "sol": LangSolidity,
-  "masm": LangMasm,
-  "sw": LangSway,
-  "move": LangMove,
-  "cairo": LangCairo,
-  "circom": LangCircom,
-  "leo": LangLeo,
-  "tolk": LangTolk,
-  "ak": LangAiken,
-  "cdc": LangCadence,
-  "sh": LangBash,
-  "bash": LangBash,
-  "zsh": LangZsh,
-  "js": LangJavascript,
-  "mjs": LangJavascript,
-  "ts": LangJavascript,
-  "ex": LangElixir,
-  "exs": LangElixir,
-  "erl": LangErlang,
-  "hrl": LangErlang,
-  "php": LangPhp,
-  # `.gd` was missing here while `src/common/lang.nim`'s `toLang` map already
-  # knew both `gd` and `gdscript`.  Two extension tables, only one of them
-  # updated, is drift this enum has suffered before — and the consequence was
-  # not a missing feature but a WRONG diagnostic.  Measured on the shipped
-  # binary: `ct record player.gd` fell through to `LangUnknown`, took the
-  # NATIVE branch of `src/ct/trace/record.nim`, and printed "Assuming recording
-  # language LangUnknown" followed by a complaint that `ct-native-replay` is
-  # not installed.  Installing it would not have helped, and nothing about the
-  # failure named GDScript.  With this entry the file reaches `LangGdScript`,
-  # whose `recorderToolFor` arm says what is actually missing — the patched
-  # Godot engine — see `src/ct/trace/recorder_dispatch.nim`.
-  "gd": LangGdScript,
-}.toTable()
-
-proc detectLangFromPath*(path: string): Lang =
-  ## Map a path's file extension onto a `Lang`, or `LangUnknown` when the
-  ## extension is not one this build knows.
-  ##
-  ## ## Why the final `return LangUnknown` is written out
-  ##
-  ## It used to be absent.  Nim initialises `result` to the enum's **zero
-  ## value**, and `LangC` was ordinal 0 until LRS-4 moved `LangUnknown` there
-  ## (2026-09-21; `LangC` is 1 now), so every path whose extension was not
-  ## in `LANGS` fell off the end of this proc and was reported as **C**.  That
-  ## is not a hypothetical: `a.out`, `my.project`, `python3.11`, `libfoo.so.1`,
-  ## `data.json`, `notes.txt` and `archive.tar.gz` all resolved to `LangC`.
-  ## Only a name with no dot at all reached the `ext.len <= 1` guard above and
-  ## produced `LangUnknown`.
-  ##
-  ## The damage was not cosmetic.  `detectTarget` treats any non-`LangUnknown`
-  ## answer as "detection succeeded" and stops the ladder there, so a confident
-  ## wrong `LangC` for an extensionless-but-dotted native binary pre-empted the
-  ## `ct-native-replay recognize` delegation entirely — `ct record ./a.out`
-  ## printed "Assuming recording language LangC" and never spawned the
-  ## recognizer.
-  ##
-  ## The explicit return is required **regardless of which value is ordinal
-  ## zero**.  A proc whose correctness depends on the enum's declaration order
-  ## is not correct; it is merely lucky, and the luck is invisible at the call
-  ## site.  `src/tests/cli/lang_enum_contract_test.nim` asserts the returned
-  ## value directly so a future reordering of `Lang` cannot quietly reintroduce
-  ## the defect.
-  ##
-  ## ## The `isWasm` parameter is gone (LRS-5, second deletion round)
-  ##
-  ## It used to route `.rs` / `.cpp` / `.c` through a second table,
-  ## `WASM_LANGS`, onto `LangRustWasm` / `LangCppWasm` whenever the recorded
-  ## artefact was a `.wasm` module.  That was an ISA fact written into a
-  ## language answer.  The ISA now has an axis of its own:
-  ## `targetIsaForArtefactPath` below is the same fact, stated as an ISA, and
-  ## the assessment reads the `.wasm` extension as `KindWasmModule`.  The
-  ## quirk that went with the second table -- a `.c` source in a wasm
-  ## recording was reported as C++, because there was no `LangCWasm` member to
-  ## report -- goes with it, deliberately: `.c` is `slC` on the language axis
-  ## and `tiWasm` on the ISA axis, which is what it always was.
-  let ext = path.splitFile.ext
-  if ext.len <= 1:
-    return LangUnknown
-
-  let extension = ext[1..^1].toLowerAscii()
-  if LANGS.hasKey(extension):
-    let known = LANGS[extension] # TODO detectLangFromTrace(traceId) ?
-    if known != LangUnknown:
-      return known
-
-  LangUnknown
+# `LANGS`, the extension -> language table `ct record` / `ct run` detect a
+# file with, and `detectLangFromPath`, its lookup, live in
+# `src/common/common_lang.nim` (included by `../../common/lang`), so that the
+# desktop's main process classifies a file with the same rows when it decides
+# which `--backend` to pass (`recordBackendForTarget`).  Re-exported here for
+# the modules and checks that have always found them in this one.
+export lang.LANGS, lang.detectLangFromPath
 
 
 type

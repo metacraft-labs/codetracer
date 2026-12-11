@@ -253,7 +253,7 @@ suite "the spellings agree with the other tables over Lang":
     check toLang(toCLang(LangPythonDb)) == LangPythonDb
 
   test "the spellings do not disagree with `LANGS`, the ct record routing table":
-    ## `LANGS` (`language_detection.nim`) is deliberately a separate,
+    ## `LANGS` (`common_lang.nim`) is deliberately a separate,
     ## extension-only table (the desktop capability file is derived from it).
     ## The two may differ in COVERAGE but must not CONTRADICT: an extension
     ## both know resolves to the same member on both.  The one recorded
