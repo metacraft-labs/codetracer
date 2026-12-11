@@ -30,7 +30,7 @@ import ../../../../common/assertion_tally
 import ct_docking_layout/[layout_model, layout_gestures]
 import ../../host/nested_tiling_socket
 
-const ExpectedAssertions = 12
+const ExpectedAssertions = 27
 
 var countedAssertions = 0
 
@@ -119,6 +119,27 @@ proc waitEvents(c: NestedTilingClient; want: int; timeoutMs = 2000): seq[NestedE
   result = pending[0 ..< n]
   pending = pending[n .. ^1]
 
+proc drainHost(conn: Socket): tuple[messages: seq[NtMessage]; ended: bool] =
+  ## The host's side: every message the app has written so far, read without
+  ## waiting, and whether the app has closed its end.
+  conn.getFd.setBlocking(false)
+  var reader: FrameReader
+  while true:
+    var chunk = newString(4096)
+    let n = posix.recv(conn.getFd, addr chunk[0], chunk.len.cint, 0'i32)
+    if n > 0:
+      reader.feed(chunk[0 ..< n])
+    elif n == 0:
+      result.ended = true
+      break
+    elif errno != EINTR:
+      break    # EAGAIN: the app has written nothing more yet
+  var f = reader.next
+  while f.kind in {frMessage, frSkipped, frMalformed}:
+    if f.kind == frMessage:
+      result.messages.add f.message
+    f = reader.next
+
 suite "PLAT-98: the NESTED_TILING_SOCKET client over a real socket":
 
   test "no variable, or nobody listening, is no client":
@@ -180,6 +201,90 @@ suite "PLAT-98: the NESTED_TILING_SOCKET client over a real socket":
     ck log{"left"}.getStr == "at-edge" and log{"right"}.getStr == "handled" and
        log{"leftMs"}.getInt <= 50 and log{"rightMs"}.getInt <= 50
     ck not log{"hungInTime"}.getBool and log{"hungLate"}.getStr == "at-edge"
+    removeDir(dir)
+
+  test "the terminal's window: the multiplexer's pane, else the X11 window, else none":
+    # `terminalWindowsFromEnv`'s doc comment: a multiplexer's pane
+    # (`$TMUX_PANE`) when one tiles the terminal, else the terminal
+    # emulator's X11 window (`$WINDOWID`); empty when neither is known.
+    let saved = [("TMUX_PANE", existsEnv("TMUX_PANE"), getEnv("TMUX_PANE")),
+                 ("WINDOWID", existsEnv("WINDOWID"), getEnv("WINDOWID"))]
+    putEnv("TMUX_PANE", "%7")
+    putEnv("WINDOWID", "94371843")
+    ck terminalWindowsFromEnv() == @[NtWindow(handle: "%7", kind: hkMuxPane)]
+    delEnv("TMUX_PANE")
+    ck terminalWindowsFromEnv() == @[NtWindow(handle: "94371843", kind: hkX11)]
+    delEnv("WINDOWID")
+    ck terminalWindowsFromEnv().len == 0
+    for (name, had, value) in saved:
+      if had: putEnv(name, value) else: delEnv(name)
+
+  test "the host closing its end without bye closes the client":
+    # `poll`'s doc comment: the host closing the socket is `neClosed`. From
+    # then on the client is closed: later polls report nothing, and an op the
+    # app would pass outwards is not sent - `pass` answers false, so the app
+    # does what it does without a host.
+    let dir = createTempDir("nested-tiling-eof-", "")
+    let path = dir / "host.sock"
+    let server = newSocket(Domain.AF_UNIX, SockType.SOCK_STREAM,
+                           Protocol.IPPROTO_IP, buffered = false)
+    server.bindUnix(path)
+    server.listen()
+    let client = connectNestedTiling("codetracer",
+      @[NtWindow(handle: "w1", kind: hkXdgForeign)], path = path)
+    ck client.isSome
+    let c = client.get
+    var conn: Socket
+    server.accept(conn)
+    # The host reads the app's `hello` first, so closing is an orderly end
+    # of stream: closing with unread bytes resets the connection instead,
+    # which `poll` reports through its read-error branch, not this one.
+    let hello = drainHost(conn)
+    ck hello.messages.len == 1 and hello.messages[0].kind == nmHello and
+       not hello.ended
+    # The host welcomes the app, then goes away without `bye`.
+    conn.send encode(NtMessage(kind: nmWelcome, welcomeVersion: 1, budgetMs: 50))
+    conn.close()
+    let events = c.poll(1_000)
+    ck events.len == 2 and events[0].kind == neWelcome and
+       events[1].kind == neClosed
+    ck not c.isOpen
+    ck c.poll(2_000).len == 0
+    # Asked only of a client that says it is closed: one that wrongly stays
+    # open would wait for an answer from a host that is gone, and the case
+    # has already failed on `isOpen` above.
+    if not c.isOpen:
+      ck not c.pass("w1", noFocus, some(dirLeft))
+    server.close()
+    removeDir(dir)
+
+  test "close says bye to the host, then the client is closed":
+    # `close`'s doc comment: say `bye` and close. The host reads `bye`, then
+    # the end of the stream; the closed client sends and reads nothing more.
+    let dir = createTempDir("nested-tiling-bye-", "")
+    let path = dir / "host.sock"
+    let server = newSocket(Domain.AF_UNIX, SockType.SOCK_STREAM,
+                           Protocol.IPPROTO_IP, buffered = false)
+    server.bindUnix(path)
+    server.listen()
+    let client = connectNestedTiling("codetracer",
+      @[NtWindow(handle: "w1", kind: hkXdgForeign)], path = path)
+    ck client.isSome
+    let c = client.get
+    var conn: Socket
+    server.accept(conn)
+    ck drainHost(conn).messages.len == 1          # the app's `hello`
+    conn.send encode(NtMessage(kind: nmWelcome, welcomeVersion: 1, budgetMs: 50))
+    let welcome = c.poll(1_000)
+    ck welcome.len == 1 and welcome[0].kind == neWelcome and c.endpoint.isReady
+    c.close()
+    ck not c.isOpen
+    let after = drainHost(conn)
+    ck after.ended and after.messages.len == 1 and
+       after.messages[0].kind == nmBye
+    ck not c.pass("w1", noFocus, some(dirLeft)) and c.poll(2_000).len == 0
+    conn.close()
+    server.close()
     removeDir(dir)
 
 whenEveryTestRan "assertion count":
