@@ -158,3 +158,28 @@ fn nested_values_and_types_are_elided_and_restored_like_the_outer_ones() {
     assert_eq!(elided(whole.clone()), marked(wire.clone()), "on the wire");
     assert_eq!(restored(marked(wire)), whole, "read back");
 }
+
+/// Every view of an update is walked, not only the first one.
+#[test]
+fn the_values_of_every_view_are_elided_and_restored() {
+    let whole = json!({"viewUpdates": [
+        view(json!({"x": int_value("1")})),
+        view(json!({"y": int_value("2")}))
+    ]});
+    let wire = json!({"viewUpdates": [
+        view(json!({"x": int_on_wire("1")})),
+        view(json!({"y": int_on_wire("2")}))
+    ]});
+    assert_eq!(elided(whole.clone()), marked(wire.clone()), "on the wire");
+    assert_eq!(restored(marked(wire)), whole, "read back");
+}
+
+/// A view that carries no steps is passed over, and the views after it are
+/// still walked.
+#[test]
+fn a_view_without_steps_does_not_end_the_walk() {
+    let whole = json!({"viewUpdates": [{"loops": []}, view(json!({"x": int_value("1")}))]});
+    let wire = json!({"viewUpdates": [{"loops": []}, view(json!({"x": int_on_wire("1")}))]});
+    assert_eq!(elided(whole.clone()), marked(wire.clone()), "on the wire");
+    assert_eq!(restored(marked(wire)), whole, "read back");
+}
