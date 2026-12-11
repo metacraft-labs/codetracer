@@ -55,6 +55,24 @@
 ## nothing has to forward it: a spawned `db-backend`, `replay-server` or
 ## `ct-native-replay` resolves the same directories. A child whose env is
 ## built from scratch must copy it — `CodetracerHomeEnvVar` is the name.
+##
+## ## Every root is absolute
+##
+## No location depends on the directory a command happens to run in:
+##
+## * a relative `CODETRACER_HOME` is taken relative to the user's home
+##   directory (`userHomeDir`), never the current directory, so `ct`, a
+##   replay server it starts elsewhere and a recorder all resolve the same
+##   profile;
+## * a relative `XDG_*_HOME` is ignored, as the XDG Base Directory
+##   Specification requires ("All paths set in these environment variables
+##   must be absolute. If an implementation encounters a relative path in any
+##   of these variables it should consider the path invalid and ignore it.",
+##   https://specifications.freedesktop.org/basedir-spec/latest/), and the
+##   home-relative default is used.
+##
+## `libs/ct-home`, `native_state.nativeStateRoot` and the facade endpoint's
+## `defaultSettingsRoot` apply the same two rules.
 
 import std / [os, strutils]
 import env
@@ -79,12 +97,36 @@ type
     chaTmp = "tmp"
     chaLauncher = "launcher"
 
+proc userHomeDir*(): string =
+  ## The OS user's home directory: the fallback root when `CODETRACER_HOME` is
+  ## unset, and the base of a relative one. Nim's `getHomeDir` (`HOME` on
+  ## POSIX, `USERPROFILE` on Windows) on the C backend, node's `os.homedir()`
+  ## on the JS one, "" in the renderer (which has no filesystem of its own and
+  ## is told paths by the main process).
+  when defined(js):
+    when defined(ctRenderer):
+      ""
+    else:
+      $ctHomeNodeOs.homedir().to(cstring)
+  else:
+    getHomeDir()
+
+proc isAbsoluteRoot(path: string): bool =
+  ## Whether `path` is absolute on the platform this process runs on. On node
+  ## that is `path.isAbsolute`: Nim's own `isAbsolute` knows only `/`-rooted
+  ## paths there and would call `C:\ct-home` relative on a Windows host.
+  when defined(js) and not defined(ctRenderer):
+    ctHomeNodePath.isAbsolute(path.cstring).to(bool)
+  else:
+    isAbsolute(path)
+
 proc codetracerHome*(): string =
   ## The absolute value of `$CODETRACER_HOME`, or "" when it is unset or
-  ## empty. A relative value is resolved against this process's current
-  ## directory, so a child started elsewhere still agrees with its parent only
-  ## if the value was absolute — every harness in this repository sets an
-  ## absolute one.
+  ## empty. A relative value is taken relative to the user's home directory
+  ## (`userHomeDir`), never the current directory: every process — a child
+  ## started in another directory included — then resolves the same profile,
+  ## and nothing is written under whatever directory a command ran in. Every
+  ## harness in this repository sets an absolute value.
   let raw = env.get(CodetracerHomeEnvVar, "").strip()
   if raw.len == 0:
     return ""
@@ -92,9 +134,9 @@ proc codetracerHome*(): string =
     when defined(ctRenderer):
       raw
     else:
-      $ctHomeNodePath.resolve(raw.cstring).to(cstring)
+      $ctHomeNodePath.resolve(userHomeDir().cstring, raw.cstring).to(cstring)
   else:
-    absolutePath(raw)
+    if isAbsoluteRoot(raw): raw else: userHomeDir() / raw
 
 proc codetracerHomeIsSet*(): bool =
   codetracerHome().len > 0
@@ -111,22 +153,15 @@ proc ctHomeAreaOr*(area: CtHomeArea; legacy: string): string =
   let h = ctHomeArea(area)
   if h.len > 0: h else: legacy
 
-proc userHomeDir*(): string =
-  ## The OS user's home directory: the fallback root when `CODETRACER_HOME` is
-  ## unset. Nim's `getHomeDir` (`HOME` on POSIX, `USERPROFILE` on Windows) on
-  ## the C backend, node's `os.homedir()` on the JS one, "" in the renderer
-  ## (which has no filesystem of its own and is told paths by the main
-  ## process).
-  when defined(js):
-    when defined(ctRenderer):
-      ""
-    else:
-      $ctHomeNodeOs.homedir().to(cstring)
-  else:
-    getHomeDir()
+proc xdgBaseDir*(xdgVar: string): string =
+  ## `$<xdgVar>` (an `XDG_*_HOME` variable) when it is set to an absolute
+  ## path, else "": unset, empty and relative values alike count as unset
+  ## (see "Every root is absolute" above).
+  let xdg = env.get(xdgVar, "")
+  if xdg.len > 0 and isAbsoluteRoot(xdg): xdg else: ""
 
 proc xdgOrHome(xdgVar: string; homeRelative: openArray[string]): string =
-  let xdg = env.get(xdgVar, "")
+  let xdg = xdgBaseDir(xdgVar)
   if xdg.len > 0:
     return xdg
   result = userHomeDir()

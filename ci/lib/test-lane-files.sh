@@ -1645,6 +1645,11 @@ test_lane_files() {
 		# a real state directory, and reads it back as the next start does.
 		echo src/frontend/tests/word_wrap_state_test.nim
 		echo src/frontend/tests/config_file_write_node_test.nim
+		# `ct_home_node_roots_test.nim` resolves `common/ct_home`'s per-user
+		# roots in the node build the main process uses, from two working
+		# directories: a relative CODETRACER_HOME is taken from the home
+		# directory and a relative XDG_*_HOME is ignored.
+		echo src/frontend/tests/ct_home_node_roots_test.nim
 		#
 		# `index_serves_deployment_cache_classes_test.nim` asks the running
 		# server for two files and compares the `Cache-Control` it sends with

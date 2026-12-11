@@ -92,7 +92,9 @@ import ../index/content_id_worker
 # session in Agent Harbor") is one more capability the tabbed profile lacks, and
 # "the composed profile still explains every absence" checks each absence twice
 # (a degradation is declared, and it is not the placeholder).
-const ExpectedAssertions = 1033
+# +3 on 2026-12-11: "the default root never depends on the current directory"
+# (a relative CODETRACER_HOME, a relative XDG_CONFIG_HOME, an absolute control).
+const ExpectedAssertions = 1036
 var counted = 0
 var failedChecks = 0
 
@@ -163,6 +165,7 @@ proc nodeRequire(module: cstring): JsObject {.importjs: "require(#)".}
 proc setEnv(name, value: cstring) {.importjs: "process.env[#] = #".}
 
 proc unsetEnv(name: cstring) {.importjs: "delete process.env[#]".}
+proc envOrUndefined(name: cstring): JsObject {.importjs: "process.env[#]".}
 proc isMainThread(): bool {.importjs: "require('worker_threads').isMainThread".}
 proc thisBundle(): cstring {.importjs: "(__filename)@".}
 
@@ -1128,6 +1131,37 @@ proc main() {.async.} =
   # ---------------------------------------------------------------------------
 
   suite "settings keep three scopes apart, under the endpoint's own root":
+
+    test "the default root never depends on the current directory":
+      # `defaultSettingsRoot`: a relative CODETRACER_HOME is taken from the
+      # home directory, and a relative XDG_CONFIG_HOME is ignored (the XDG
+      # Base Directory Specification). Writes nothing.
+      let nodePath = nodeRequire("path")
+      let home = $(nodeOs.homedir().to(cstring))
+      proc under(parts: varargs[string]): string =
+        var joined = nodePath.join(cstring parts[0])
+        for part in parts[1 .. ^1]:
+          joined = nodePath.join(joined, cstring part)
+        $(joined.to(cstring))
+      let savedHome = envOrUndefined(cstring"CODETRACER_HOME")
+      let savedXdg = envOrUndefined(cstring"XDG_CONFIG_HOME")
+      proc restore(name: cstring; saved: JsObject) =
+        if saved.isUndefined: unsetEnv(name) else: setEnv(name, saved.to(cstring))
+      try:
+        setEnv(cstring"CODETRACER_HOME", cstring"rel-profile")
+        ck newFacadeEndpoint(tempRoot = workspace).settingsRoot ==
+          under(home, "rel-profile", "config", "endpoint")
+        unsetEnv(cstring"CODETRACER_HOME")
+        setEnv(cstring"XDG_CONFIG_HOME", cstring"rel/cfg")
+        ck newFacadeEndpoint(tempRoot = workspace).settingsRoot ==
+          under(home, ".config", "codetracer", "endpoint")
+        # Control: an absolute value is still honoured.
+        setEnv(cstring"XDG_CONFIG_HOME", cstring under(workspace, "xdg"))
+        ck newFacadeEndpoint(tempRoot = workspace).settingsRoot ==
+          under(workspace, "xdg", "codetracer", "endpoint")
+      finally:
+        restore(cstring"CODETRACER_HOME", savedHome)
+        restore(cstring"XDG_CONFIG_HOME", savedXdg)
 
     test "a value round-trips and the scopes do not see each other":
       ck (await answer("settings.set",

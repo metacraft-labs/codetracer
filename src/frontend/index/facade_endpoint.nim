@@ -530,18 +530,22 @@ type
       ## into `.git/objects` — is then refused rather than run.
 
 proc defaultSettingsRoot(): string =
-  # `$CODETRACER_HOME/config`, else `$XDG_CONFIG_HOME/codetracer`, else
-  # `~/.config/codetracer` — `common/ct_home.ctConfigDir`'s rule, spelt with
-  # this module's own node bindings (it imports nothing from `common/`).
+  ## `$CODETRACER_HOME/config`, else `$XDG_CONFIG_HOME/codetracer`, else
+  ## `~/.config/codetracer` — `common/ct_home.ctConfigDir`'s rule, spelt with
+  ## this module's own node bindings (it imports nothing from `common/`),
+  ## and with its absolute-root rules: a relative `CODETRACER_HOME` is taken
+  ## from the home directory, never the current one, and a relative
+  ## `XDG_CONFIG_HOME` is ignored (XDG Base Directory Specification). Plus
+  ## `endpoint`.
+  let home = $(nos.homedir().to(cstring))
   let ctHome = envValue("CODETRACER_HOME")
   if ctHome.len > 0:
-    return joinPath($(npath.resolve(cstring ctHome).to(cstring)), "config",
-                    "endpoint")
+    return joinPath($(npath.resolve(cstring home, cstring ctHome).to(cstring)),
+                    "config", "endpoint")
+  let xdg = if envIsSet("XDG_CONFIG_HOME"): envValue("XDG_CONFIG_HOME") else: ""
   let base =
-    if envIsSet("XDG_CONFIG_HOME") and envValue("XDG_CONFIG_HOME").len > 0:
-      envValue("XDG_CONFIG_HOME")
-    else:
-      joinPath($(nos.homedir().to(cstring)), ".config")
+    if xdg.len > 0 and npath.isAbsolute(cstring xdg).to(bool): xdg
+    else: joinPath(home, ".config")
   joinPath(base, "codetracer", "endpoint")
 
 proc newFacadeEndpoint*(settingsRoot = ""; tempRoot = "";

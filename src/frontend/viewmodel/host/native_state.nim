@@ -6,7 +6,10 @@
 ## `$CODETRACER_TUI_LAYOUT_DIR` if set, else `$CODETRACER_HOME/state`, else
 ## `$XDG_STATE_HOME/codetracer`, else `~/.local/state/codetracer`. The middle
 ## step is `common/ct_home.ctStateDir`'s rule, spelt here (this module imports
-## no more of `common/` than the dependency-free writer);
+## no more of `common/` than the dependency-free writer), with its two
+## absolute-root rules: a relative `CODETRACER_HOME` is taken from the home
+## directory, never the current one, and a relative `XDG_STATE_HOME` is
+## ignored (XDG Base Directory Specification);
 ## `src/common/ct_home_isolation_test.nim` pins that the two agree. The override keeps PLAT-6's name because it is
 ## the hook every Tier-2 suite already uses to point a spawned binary at a
 ## directory of its own; it overrides the whole root, not only the layout.
@@ -39,9 +42,10 @@ proc nativeStateRoot*(): string =
     return override
   let ctHome = getEnv(NativeCodetracerHomeEnvVar).strip()
   if ctHome.len > 0:
-    return absolutePath(ctHome) / "state"
+    let root = if ctHome.isAbsolute: ctHome else: getHomeDir() / ctHome
+    return root / "state"
   let stateHome = getEnv(NativeStateHomeEnvVar)
-  if stateHome.len > 0:
+  if stateHome.len > 0 and stateHome.isAbsolute:
     return stateHome / "codetracer"
   getHomeDir() / ".local" / "state" / "codetracer"
 

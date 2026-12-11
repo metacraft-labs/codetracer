@@ -27,6 +27,16 @@
 //! 2026-09-23 exactly that wrote test recordings into a developer's real trace
 //! index. Children inherit `CODETRACER_HOME` through the ordinary environment,
 //! so a spawned replay worker resolves the same directories as its parent.
+//!
+//! No root depends on the directory a process runs in, the same two rules as
+//! the Nim twin:
+//!
+//! * a relative `CODETRACER_HOME` is taken relative to the user's home
+//!   directory ([`user_home_dir`]), never the current directory;
+//! * a relative `XDG_*_HOME` is ignored ([`xdg_base_dir`]), as the XDG Base
+//!   Directory Specification requires
+//!   (<https://specifications.freedesktop.org/basedir-spec/latest/>), and the
+//!   home-relative default is used.
 
 use std::env;
 use std::ffi::OsString;
@@ -73,15 +83,39 @@ fn non_empty_var(name: &str) -> Option<OsString> {
     env::var_os(name).filter(|v| !v.is_empty())
 }
 
+/// The user's home directory, `HOME` (`USERPROFILE` on Windows, the
+/// variables Nim's `getHomeDir` reads), or `None` when it is unset, empty or
+/// not an absolute path.
+pub fn user_home_dir() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    non_empty_var(name)
+        .map(PathBuf::from)
+        .filter(|home| home.is_absolute())
+}
+
 /// `$CODETRACER_HOME` as an absolute path, or `None` when it is unset or empty.
-/// A relative value is resolved against the current directory.
+/// A relative value is taken relative to the user's home directory, never
+/// the current one, so every process, wherever it was started, resolves the
+/// same profile; with no absolute home directory to resolve it against, it
+/// is `None`.
 pub fn codetracer_home() -> Option<PathBuf> {
     let raw = PathBuf::from(non_empty_var(CODETRACER_HOME_ENV)?);
     if raw.is_absolute() {
         Some(raw)
     } else {
-        Some(env::current_dir().map(|cwd| cwd.join(&raw)).unwrap_or(raw))
+        user_home_dir().map(|home| home.join(&raw))
     }
+}
+
+/// `$<name>`, an `XDG_*_HOME` variable, when it is set to an absolute path;
+/// `None` when it is unset, empty or relative. The XDG Base Directory
+/// Specification: "All paths set in these environment variables must be
+/// absolute. If an implementation encounters a relative path in any of these
+/// variables it should consider the path invalid and ignore it."
+pub fn xdg_base_dir(name: &str) -> Option<PathBuf> {
+    non_empty_var(name)
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
 }
 
 /// `$CODETRACER_HOME/<area>`, or `None` when `CODETRACER_HOME` is unset.
@@ -111,12 +145,13 @@ pub fn tmp_dir() -> PathBuf {
 }
 
 /// The user's CodeTracer config directory: `$CODETRACER_HOME/config`, else
-/// `$XDG_CONFIG_HOME/codetracer`, else `$HOME/.config/codetracer`, else `None`
-/// (neither variable set — an unusual hermetic environment).
+/// `$XDG_CONFIG_HOME/codetracer` (an absolute value only), else
+/// `$HOME/.config/codetracer`, else `None` (neither variable set — an unusual
+/// hermetic environment).
 pub fn config_dir() -> Option<PathBuf> {
     area_or(Area::Config, || {
-        if let Some(xdg) = non_empty_var("XDG_CONFIG_HOME") {
-            return Some(PathBuf::from(xdg).join("codetracer"));
+        if let Some(xdg) = xdg_base_dir("XDG_CONFIG_HOME") {
+            return Some(xdg.join("codetracer"));
         }
         non_empty_var("HOME").map(|home| PathBuf::from(home).join(".config").join("codetracer"))
     })
@@ -316,6 +351,53 @@ mod tests {
         // An empty value is "unset", not "the current directory".
         env::set_var(CODETRACER_HOME_ENV, "");
         assert_eq!(codetracer_home(), None);
+    }
+
+    #[test]
+    fn a_relative_codetracer_home_is_taken_from_the_home_directory_not_the_cwd() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let home_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let _r = saving(&[CODETRACER_HOME_ENV, "XDG_CONFIG_HOME", home_var]);
+        let home = env::temp_dir().join("ct-home-crate-test-user-home");
+        env::set_var(home_var, &home);
+        env::set_var(CODETRACER_HOME_ENV, "rel-profile");
+        let expected = home.join("rel-profile");
+        assert_eq!(codetracer_home(), Some(expected.clone()));
+        for a in Area::ALL {
+            assert_eq!(area(a), Some(expected.join(a.dir_name())), "{a:?}");
+        }
+        assert_eq!(config_dir(), Some(expected.join("config")));
+        assert_eq!(tmp_dir(), expected.join("tmp"));
+        if let Ok(cwd) = env::current_dir() {
+            assert!(!codetracer_home().unwrap().starts_with(&cwd));
+        }
+        // With no absolute home directory there is nothing to resolve it
+        // against: it is not used, and never the current directory.
+        env::set_var(home_var, "relative-home");
+        assert_eq!(codetracer_home(), None);
+        env::remove_var(home_var);
+        assert_eq!(codetracer_home(), None);
+        // Control: an absolute value is used as given.
+        let absolute = env::temp_dir().join("ct-home-crate-test-absolute");
+        env::set_var(CODETRACER_HOME_ENV, &absolute);
+        assert_eq!(codetracer_home(), Some(absolute));
+    }
+
+    #[test]
+    fn a_relative_xdg_config_home_is_ignored() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _r = saving(&[CODETRACER_HOME_ENV, "XDG_CONFIG_HOME", "HOME"]);
+        env::remove_var(CODETRACER_HOME_ENV);
+        env::set_var("HOME", "/h");
+        env::set_var("XDG_CONFIG_HOME", "rel/cfg");
+        assert_eq!(
+            config_dir(),
+            Some(PathBuf::from("/h").join(".config").join("codetracer"))
+        );
+        // Control: an absolute value is honoured.
+        let absolute = env::temp_dir().join("ct-home-crate-test-xdg");
+        env::set_var("XDG_CONFIG_HOME", &absolute);
+        assert_eq!(config_dir(), Some(absolute.join("codetracer")));
     }
 
     #[test]
