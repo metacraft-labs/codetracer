@@ -237,6 +237,15 @@ proc refused*(s: TuiSession): bool =
   ## Debug mode, the Visual Replay panes alive.
   not s.isNil and not s.session.isNil and s.session.engineRefusal.len > 0
 
+proc endedNote*(s: TuiSession): string =
+  ## What an entry point answers once nothing may reach the engine (`ended`).
+  ## A session the engine refused was never *Stop*ped (`refused`): it keeps
+  ## saying why it has no debugger, in the words it opened with
+  ## (`sessionRefusedWords`), rather than M76's "the session has ended", which
+  ## would tell the user a Stop happened and to open the recording again.
+  if s.refused: sessionRefusedWords(s.session.engineRefusal)
+  else: EndedSessionNote
+
 proc ended*(s: TuiSession): bool =
   ## M76: whether the session's replay has ended — by this host's *Stop*
   ## (`stop`), or by any other caller of the session's `DebugControlsVM`
@@ -1018,7 +1027,7 @@ proc findInFiles*(s: TuiSession; rt: TuiRuntime; query: string): string =
   ## `:grep <query>`: the session's search (`SearchResultsVM.search`, which
   ## hands it to the runner). "" when it started, else why not.
   if s.ended:
-    return EndedSessionNote
+    return s.endedNote
   let vm = s.session.session.searchResultsVM
   if vm.isNil:
     return "this session has no Find in Files"
@@ -1108,7 +1117,7 @@ proc requestsAct*(s: TuiSession; rt: TuiRuntime;
   ## The pane's act done through the session's `RequestPanelVM` (and, for a
   ## move, the engine), the panes refreshed.
   if s.ended:
-    return RequestsActResult(note: EndedSessionNote)
+    return RequestsActResult(note: s.endedNote)
   let vm = s.session.requestsVM
   if vm.isNil:
     return RequestsActResult(note: "this session has no requests")
@@ -1489,7 +1498,7 @@ proc toggleMacroExpansion*(s: TuiSession; rt: TuiRuntime; path: string;
   ## stop inside the expansion is shown in it (or back on the call). The stop
   ## the debugger is at now keeps the place it was reported at.
   if s.ended:
-    return (false, false, EndedSessionNote)
+    return (false, false, s.endedNote)
   let vm = s.session.session.macroExpansionVM
   if vm.isNil:
     return (false, false, "this session has no macro expansions")
@@ -1564,7 +1573,7 @@ proc lowLevelAct*(s: TuiSession; rt: TuiRuntime;
   ## move, the engine — `sourceLineJump`, the move the desktop's click asks
   ## for), the panes refreshed.
   if s.ended:
-    return LowLevelActResult(note: EndedSessionNote)
+    return LowLevelActResult(note: s.endedNote)
   let vm = s.session.session.lowLevelCodeVM
   if vm.isNil:
     return LowLevelActResult(note: "this session has no low-level code")
@@ -1666,7 +1675,7 @@ proc pumpShell*(s: TuiSession; rt: TuiRuntime): bool =
 proc shellAct*(s: TuiSession; rt: TuiRuntime; act: ShellAct): ShellActResult =
   ## The pane's act done through the session's `ShellVM`, the pane refreshed.
   if s.ended:
-    return ShellActResult(note: EndedSessionNote)
+    return ShellActResult(note: s.endedNote)
   let vm = s.shellVM
   if vm.isNil:
     return ShellActResult(note: "this session has no shell")
@@ -1794,7 +1803,7 @@ proc showSearchResult*(s: TuiSession; rt: TuiRuntime; index: int): string =
   ## recording position does not move (Editor-Pane.md: a Find-in-Files row
   ## click deliberately does not). "" when it opened, else why not.
   if s.ended:
-    return EndedSessionNote
+    return s.endedNote
   let vm = s.session.session.searchResultsVM
   if vm.isNil:
     return "there are no search results"
@@ -1840,7 +1849,7 @@ proc showFileAt*(s: TuiSession; rt: TuiRuntime; path: string;
   ## Find in Files result is (`showSearchResult`); the recording position
   ## does not move. "" when it opened, else why not.
   if s.ended:
-    return EndedSessionNote
+    return s.endedNote
   rt.app.viewedFile = path
   s.showViewedFile(rt, force = true)
   if rt.app.viewedFile.len == 0:
@@ -1864,7 +1873,7 @@ proc toggleSearchOption*(s: TuiSession; rt: TuiRuntime;
   ## key in the field — and a search that ran runs again with it (the
   ## ViewModel's rule). The words the status line shows.
   if s.ended:
-    return EndedSessionNote
+    return s.endedNote
   let vm = s.session.session.searchResultsVM
   if vm.isNil:
     return "this session has no Find in Files"
@@ -1879,7 +1888,7 @@ proc stepSearchResult*(s: TuiSession; rt: TuiRuntime; delta: int): string =
   ## `search.next-result` / `search.previous-result`: the next / previous
   ## result, wrapping (`SearchResultsVM.stepResult`), shown.
   if s.ended:
-    return EndedSessionNote
+    return s.endedNote
   let vm = s.session.session.searchResultsVM
   if vm.isNil or vm.results.val.len == 0:
     return "there are no search results"
@@ -2597,7 +2606,7 @@ proc applyOutcome*(s: TuiSession; rt: TuiRuntime; outcome: RuntimeOutcome) =
     if outcome.paneClick.kind != pcNone or outcome.jumpsToCall or
        outcome.togglesCall or outcome.awaitsOrigin or outcome.awaitsMove or
        outcome.refreshesSession:
-      rt.app.notification = EndedSessionNote
+      rt.app.notification = s.endedNote
     return
   if outcome.paneClick.kind != pcNone:
     s.applyPaneClick(rt, outcome.paneClick)
@@ -2931,7 +2940,7 @@ proc seekToStartupTick*(s: TuiSession; rt: TuiRuntime; tick: int64): string =
   ## status bar: a clamp against the recording's bounds is reported there
   ## ("goto to tick 900 (clamped from 99999)") rather than silently obeyed.
   if s.ended:
-    return EndedSessionNote
+    return s.endedNote
   let outcome = dispatchAction(rt.dispatcher, rt.context, kaSeekToTick, $tick)
   if outcome.status == drDone:
     s.pumpMove()
@@ -3039,7 +3048,7 @@ proc header*(s: TuiSession; rt: TuiRuntime) =
 proc describe*(s: TuiSession): string =
   ## For a diagnostic: where the engine is and what the recording's extent is.
   if s.ended:
-    return EndedSessionNote
+    return s.endedNote
   s.session.getCurrentFile() & ":" & $s.session.getCurrentLine() &
     "  tick " & $s.session.getCurrentRRTicks() &
     "  extent " & (if s.bounds.known: $s.bounds.minTick & ".." & $s.bounds.maxTick
