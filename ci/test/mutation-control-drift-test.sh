@@ -533,6 +533,65 @@ expect_red "VIEWS: an entry naming a view nobody defines digests as absent, not 
 	"$(run_guard "${A}")" \
 	"NEW DRIFT" "subject: ${WF}#no-such-view"
 
+# --- PINS -------------------------------------------------------------------
+# Step 6 relays the remedies of scripts/check-platform-lock-pins.sh, so it must
+# relay each with the command that can fix it. `repro lock update` moves a pin
+# a lock already has, on any host; it cannot add a dependency the native lock
+# lacks, which only the arm64 darwin re-solve does. Here repro.lock pins dep-a
+# and dep-b, and the native lock has dep-a at another revision and no dep-b.
+PIN_A="a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+PIN_A0="a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+PIN_B="b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+RESOLVE="repro lock refresh . --lock locks/arm64-macosx.lock --platform=arm64-macosx"
+# `pins_lock PATH PLATFORM NAME@REVISION...` — a solve file in the layout
+# reprobuild writes: one `deps` record per line, the `self` record first.
+pins_lock() {
+	local path="$1" platform="$2" dep
+	shift 2
+	mkdir -p "$(dirname "${path}")"
+	{
+		printf 'schema = "reprobuild.solved-graph-lock.v3"\n\n[lock]\n'
+		printf 'platform = "%s"\npackages = []\ndeps = [\n' "${platform}"
+		printf '  { name = "fixture", self = "true", coord_kind = "vcs", revision = "%s" }' "${PIN_A0}"
+		for dep in "$@"; do
+			printf ',\n  { name = "%s", coord_kind = "vcs", revision = "%s" }' "${dep%@*}" "${dep#*@}"
+		done
+		printf '\n]\n'
+	} >"${path}"
+}
+
+stage "${A}"
+pins_lock "${A}/repro.lock" amd64-linux "dep-a@${PIN_A}" "dep-b@${PIN_B}"
+pins_lock "${A}/locks/arm64-macosx.lock" arm64-macosx "dep-a@${PIN_A0}"
+git -C "${A}" add -A
+pins_out="$(run_guard "${A}")"
+expect_red "PINS: a dependency the native lock lacks is relayed with the arm64 re-solve" \
+	"${pins_out}" \
+	"1 platform-lock pin drift" "repro.lock: dep-b ${PIN_B}" \
+	"repro lock update dep:dep-a --to ${PIN_A}" \
+	"only in repro.lock: dep-b ${PIN_B}" "${RESOLVE}"
+if grep -qF "repro lock update dep:dep-b" <<<"${pins_out}"; then
+	bad "PINS: dep-b is relayed with a 'repro lock update', which cannot add it"
+else
+	ok "PINS: no 'repro lock update' is relayed for the dependency the native lock lacks"
+fi
+
+# ...and a pin both locks have keeps its any-host move: a gate that sent every
+# drift to a Mac would be red here.
+stage "${A}"
+pins_lock "${A}/repro.lock" amd64-linux "dep-a@${PIN_A}" "dep-b@${PIN_B}"
+pins_lock "${A}/locks/arm64-macosx.lock" arm64-macosx "dep-a@${PIN_A0}" "dep-b@${PIN_B}"
+git -C "${A}" add -A
+pins_out="$(run_guard "${A}")"
+expect_red "PINS: a moved pin is relayed with its any-host move" \
+	"${pins_out}" \
+	"1 platform-lock pin drift" "repro lock update dep:dep-a --to ${PIN_A}"
+if grep -qF "only in " <<<"${pins_out}"; then
+	bad "PINS: a pin both locks have is relayed as a dependency only one has"
+else
+	ok "PINS: a pin both locks have is not relayed as a dependency only one has"
+fi
+
 # --- NO WRITER --------------------------------------------------------------
 # The ledger is edited by a person, deliberately, in the diff a reviewer reads.
 # A red run must leave it byte-for-byte as it was, and there is no flag to make

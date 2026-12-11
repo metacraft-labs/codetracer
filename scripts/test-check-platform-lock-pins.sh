@@ -6,7 +6,8 @@
 # A gate that cannot fail is indistinguishable from no gate, so each case below
 # states the wrong behaviour it detects and the refusals are asserted as hard
 # as the passes. A `check-platform-lock-pins.sh` that exited 0 unconditionally
-# passes two of these seven and fails the other five.
+# passes only the four cases that must not refuse (1, 2, 4 and 5) and fails
+# every other one.
 #
 # The fixtures are built by rewriting THIS checkout's committed `repro.lock`,
 # so the parsing under test meets the real file shape -- one `deps = [...]`
@@ -226,6 +227,167 @@ LOCALEFIXTURE
 		echo "ok: every drifted pin is named under $differing_locale" \
 			"(${#locale_targets[@]} of them)"
 	fi
+fi
+
+# 8. Each difference is offered the remedy that can fix it, and only that one.
+#
+#    `repro lock update dep:<dep> --to <rev>` re-pins a dependency that a lock
+#    already has, on any host. It never adds a dependency to a lock or removes
+#    one, so for a dependency only one of the two files has -- one that a new
+#    `uses:` brought into repro.lock, say -- it writes nothing. Only the arm64
+#    darwin re-solve adds or drops a dependency of the native file.
+#
+#    The defect: the "on any host" list was every repro.lock pin the native
+#    file lacked, so a dependency new to repro.lock was offered a
+#    `repro lock update` that does nothing, and a dependency only the native
+#    file has was offered nothing under that heading. Cases 3 and 7 assert
+#    that a drifted pin is NAMED; these assert what the refusal tells you to
+#    RUN for it, line for line.
+
+# Write a copy of a lock with some of its `deps` records changed. Each
+# operation acts on exactly one record, or the fixture fails:
+#   move:<name>:<rev>  the record's revision (and integrity) become <rev>
+#   drop:<name>        the record is removed
+#   add:<name>:<rev>   a record for <name> at <rev> is added
+# Usage: edit_lock SRC DST OP...
+edit_lock() {
+	python3 - "$@" <<'EDITLOCK'
+import re, sys, pathlib
+src, dst, ops = sys.argv[1], sys.argv[2], sys.argv[3:]
+text = pathlib.Path(src).read_text()
+def record(name):
+    # The records are found in the whole text: the deps array is one line in
+    # an old lock and one record per line in reprobuild 39e6f6bb0's layout.
+    # Most dependencies also have a `packages` record of the same name, which
+    # has no `revision`, so the field is what tells a deps record apart.
+    found = re.findall(r'\{[^{}]*name = "' + re.escape(name) +
+                       r'"[^{}]*revision = "[^{}]*\}', text)
+    if len(found) != 1:
+        raise SystemExit("fixture: %d deps records for %s" % (len(found), name))
+    return found[0]
+for op in ops:
+    kind, name, *rest = op.split(":")
+    if kind == "move":
+        rec = record(name)
+        rev = re.search(r'revision = "([^"]*)"', rec).group(1)
+        text = text.replace(rec, rec.replace(rev, rest[0]), 1)
+    elif kind == "drop":
+        # The record goes with the comma and the space or newline after it,
+        # so the array keeps its shape in either layout. The record dropped
+        # here is never the array's last one, which has no comma after it.
+        rec = record(name)
+        text, n = re.subn(re.escape(rec) + r',\s*', "", text, count=1)
+        if n != 1:
+            raise SystemExit("fixture: %s is the last deps record" % name)
+    elif kind == "add":
+        new = ('{ name = "%s", coord_kind = "vcs", url = "https://example.invalid/%s", '
+               'revision = "%s", integrity = "git-sha1:%s", version = "", '
+               'visibility = "public", participation = "", depends = "", tags = "" }, '
+               % (name, name, rest[0], rest[0]))
+        text, n = re.subn(r'(?m)^(deps = \[\s*)', lambda m: m.group(1) + new, text, count=1)
+        if n != 1:
+            raise SystemExit("fixture: no deps array to add %s to" % name)
+    else:
+        raise SystemExit("fixture: unknown operation " + op)
+pathlib.Path(dst).write_text(text)
+EDITLOCK
+}
+
+# Assert the remedy a refusal prints, command for command.
+#   $1 case  $2 native lock  $3 canonical lock
+#   $4 the `repro lock update` lines it must print, C-sorted ("" = none)
+#   $5 the `only in <file>: <dep> <rev>` lines it must print, C-sorted
+#      ("" = none): the dependencies it leaves to the arm64 darwin re-solve
+expect_remedy() {
+	local name="$1" native="$2" canonical="$3" want_updates="$4" want_only="$5"
+	local out rc=0 got_updates got_only n_refresh why=""
+	out="$(bash "$CHECK" "$native" "$canonical" 2>&1)" || rc=$?
+	got_updates="$(grep -E '^ +repro lock update ' <<<"$out" | sed 's/^ *//' |
+		LC_ALL=C sort || true)"
+	got_only="$(grep -E '^ +only in ' <<<"$out" | sed 's/^ *//' |
+		LC_ALL=C sort || true)"
+	n_refresh="$(grep -cxF "    $resolve_cmd" <<<"$out" || true)"
+	if [ "$rc" -ne 1 ]; then
+		why="expected exit 1, got $rc"
+	elif [ "$got_updates" != "$want_updates" ]; then
+		why="the 'repro lock update' lines are [${got_updates//$'\n'/; }];"
+		why="$why expected [${want_updates//$'\n'/; }]"
+	elif [ "$got_only" != "$want_only" ]; then
+		why="the dependencies left to the arm64 re-solve are"
+		why="$why [${got_only//$'\n'/; }]; expected [${want_only//$'\n'/; }]"
+	elif [ "$n_refresh" -ne 1 ]; then
+		why="the arm64 darwin re-solve is printed $n_refresh times, not once"
+	elif [ -z "$want_updates" ] && grep -qF 'on any host' <<<"$out"; then
+		why="it offers an 'on any host' remedy where no pin can be moved"
+	fi
+	if [ -n "$why" ]; then
+		echo "FAIL: $name: $why" >&2
+		printf '%s\n' "$out" | sed 's/^/    /' >&2
+		failures=$((failures + 1))
+		return
+	fi
+	echo "ok: $name"
+}
+
+resolve_cmd='repro lock refresh . --lock locks/arm64-macosx.lock --platform=arm64-macosx'
+# A second real dependency, to take out of the native file: the first non-self
+# record that is not the moved one. It sits at the front of the array, so it
+# is not the last record, and `edit_lock drop:` can take its comma with it.
+# The last awk reads its whole input rather than exiting at the match, so no
+# writer upstream can die of SIGPIPE under pipefail.
+gone_sibling="$(awk '/^deps = \[/{p=1} p{print} p&&/(^\]|\}\])$/{exit}' "$CANONICAL" |
+	tr '{' '\n' | grep -v 'self = "true"' |
+	sed -n 's/.*name = "\([^"]*\)".*revision = "\([^"]*\)".*/\1 \2/p' |
+	awk -v moved="$drift_sibling" '$1 != moved && !found { print; found = 1 }')"
+gone_rev="${gone_sibling#* }"
+gone_sibling="${gone_sibling%% *}"
+# Not in the committed lock: the dependency only the native file has.
+extra_sibling="ct-fixture-native-only"
+extra_rev="2222222222222222222222222222222222222222"
+zero_rev="0000000000000000000000000000000000000000"
+if [ -z "$gone_sibling" ] || [ "$gone_sibling" = "$gone_rev" ]; then
+	echo "FAIL: fixture: $CANONICAL has no second dependency to drop" >&2
+	failures=$((failures + 1))
+else
+	# Each native file is named as the real one is, so the remedy names it
+	# exactly as it would name locks/arm64-macosx.lock.
+	for c in moved-only mixed canonical-only native-only; do
+		mkdir -p "$work/$c"
+	done
+	edit_lock "$CANONICAL" "$work/moved-only/arm64-macosx.lock" \
+		"move:$drift_sibling:$zero_rev"
+	edit_lock "$CANONICAL" "$work/mixed/arm64-macosx.lock" \
+		"move:$drift_sibling:$zero_rev" "drop:$gone_sibling"
+	edit_lock "$CANONICAL" "$work/canonical-only/arm64-macosx.lock" \
+		"drop:$gone_sibling"
+	edit_lock "$CANONICAL" "$work/native-only/arm64-macosx.lock" \
+		"add:$extra_sibling:$extra_rev"
+
+	# 8a. The control: a pin both files have, at a different revision, keeps
+	#     its any-host move. Detects a fix that sends every drift to a Mac.
+	expect_remedy "a moved pin is moved on any host" \
+		"$work/moved-only/arm64-macosx.lock" "$CANONICAL" \
+		"repro lock update dep:$drift_sibling --to $drift_rev" ""
+
+	# 8b. The defect as found: repro.lock gained a dependency the native file
+	#     does not have, beside a pin that moved. The moved pin is offered
+	#     the any-host move; the new dependency only the re-solve.
+	expect_remedy "a dependency the native lock lacks is left to the arm64 re-solve" \
+		"$work/mixed/arm64-macosx.lock" "$CANONICAL" \
+		"repro lock update dep:$drift_sibling --to $drift_rev" \
+		"only in repro.lock: $gone_sibling $gone_rev"
+
+	# 8c. ...and with nothing else drifted, the re-solve is the only remedy:
+	#     no "on any host" heading, and no command that writes nothing.
+	expect_remedy "with only an added dependency, the re-solve is printed alone" \
+		"$work/canonical-only/arm64-macosx.lock" "$CANONICAL" \
+		"" "only in repro.lock: $gone_sibling $gone_rev"
+
+	# 8d. The other direction: a dependency only the native file has. No
+	#     `repro lock update` drops it either.
+	expect_remedy "a dependency only the native lock has is left to the arm64 re-solve" \
+		"$work/native-only/arm64-macosx.lock" "$CANONICAL" \
+		"" "only in arm64-macosx.lock: $extra_sibling $extra_rev"
 fi
 
 if [ "$failures" -ne 0 ]; then
