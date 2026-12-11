@@ -905,6 +905,100 @@ suite "PLAT-7: the other wrapped primitives are owned and budgeted too":
       ck host.contextFor("acme.counted").state.effects.len == 5
       disposeRoot()
 
+suite "what a nested run hands back, and the order of the release":
+
+  test "a nested run hands the outer run back its name, and the last run leaves none":
+    # The other half of the re-entrancy `a checkpoint still fires in an OUTER
+    # run after a nested one returns` asserts: what is restored is the whole
+    # outer run, its NAME included. The name is what the checkpoint's
+    # `PluginBudgetExceeded` message carries, and an outer run that came back
+    # under the nested run's name would blame the wrong effect.
+    createRoot proc(disposeRoot: proc()) =
+      var inNested, afterNested = ""
+      var runningAfterNested = false
+      var ctxSeen: PluginContext
+      let host = newPluginHost(CoreVersion, GenerousBudget)
+      host.register(trivialManifest("acme.names", """
+  "activation": [ { "event": "trace-opened" } ]"""), "names.json",
+        proc(ctx: PluginContext) =
+          ctxSeen = ctx
+          ctx.pluginRoot("outer", proc(disposeInner: proc()) =
+            ctx.pluginEffect("nested", proc() =
+              inNested = ctx.state.runEffect)
+            afterNested = ctx.state.runEffect
+            runningAfterNested = ctx.state.inRun))
+      host.resolveAll()
+      discard host.activateFor(occurrence(aeTraceOpened))
+      ck inNested == "nested"
+      ck afterNested == "outer"
+      ck runningAfterNested
+      ck not ctxSeen.isNil
+      ck not ctxSeen.state.inRun
+      ck ctxSeen.state.runEffect == ""
+      disposeRoot()
+
+  test "a nil scope contains nothing, wherever the question is asked":
+    # `withinScope` answers whether the AMBIENT owner is inside a plugin's
+    # scope. With no scope there is nothing to be inside — outside any root,
+    # and inside one.
+    ck not withinScope(nil)
+    createRoot proc(disposeRoot: proc()) =
+      ck not withinScope(nil)
+      disposeRoot()
+
+  test "deactivateAll releases a dependent before what it depends on":
+    # The order is observable: a plugin's own cleanup runs when its scope is
+    # released, so a dependent's cleanup still finds its dependency up.
+    createRoot proc(disposeRoot: proc()) =
+      var released: seq[string] = @[]
+      let host = newPluginHost(CoreVersion, GenerousBudget)
+      host.register(trivialManifest("acme.base"), "base.json",
+        proc(ctx: PluginContext) =
+          ctx.onPluginCleanup(proc() = released.add "acme.base"))
+      host.register(trivialManifest("acme.top", """
+  "requires": { "plugins": { "acme.base": "^1.0.0" } },
+  "activation": [ { "event": "trace-opened" } ]"""), "top.json",
+        proc(ctx: PluginContext) =
+          ctx.onPluginCleanup(proc() = released.add "acme.top"))
+      host.resolveAll()
+      discard host.activateFor(occurrence(aeTraceOpened))
+      ck host.activationLog == @["acme.base", "acme.top"]
+      ck host.deactivateAll() == 2
+      ck released == @["acme.top", "acme.base"]
+      disposeRoot()
+
+suite "§8.2: a dependency this backend cannot run":
+
+  test "a tool this backend cannot run is unsupported here, and missing where it could run":
+    # §8.2's dependency axis has two unusable values with different remedies
+    # (`degraded_state.PluginDependencyState`): `pdsAbsent` is answered by
+    # installing the tool, `pdsUnsupported` by using another front-end. The
+    # JS backend has no process support at all, so there a surface that needs
+    # a tool is UNSUPPORTED — telling its user to install the tool would be
+    # advice that cannot work. On a backend that can run it, the same
+    # surface's tool is merely missing.
+    createRoot proc(disposeRoot: proc()) =
+      let host = newPluginHost(CoreVersion, GenerousBudget)
+      host.register(trivialManifest("acme.needs", """
+  "capabilities": ["process"],
+  "executables": ["ct-lifecycle-missing-tool"],
+  "traceEgress": { "acknowledged": true,
+    "statement": "this suite's plugin declares a tool it never runs" },
+  "activation": [ { "event": "trace-opened" } ],
+  "contributes": { "pane": [ { "id": "disasm", "requirement": "optional",
+    "views": ["Text"], "needs": ["ct-lifecycle-missing-tool"],
+    "install": "ct install ct-lifecycle-missing-tool" } ] }"""), "needs.json",
+        proc(ctx: PluginContext) = discard)
+      host.resolveAll()
+      discard host.activateFor(occurrence(aeTraceOpened))
+      ck host.isActive("acme.needs")
+      let state = host.surfaces.dependencyState("acme.needs/disasm")
+      when defined(js):
+        ck state == pdsUnsupported
+      else:
+        ck state == pdsAbsent
+      disposeRoot()
+
 whenEveryTestRan "the tally":
   # Written from a run. Verification-Harness-Traps §4c.
-  check countedAssertions == 168
+  check countedAssertions == 181

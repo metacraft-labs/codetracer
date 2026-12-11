@@ -320,6 +320,33 @@ suite "PLAT-7: the budget is the host's, and a plugin cannot raise it":
       ck DefaultEffectBudget > initDuration(milliseconds = 0)
       disposeRoot()
 
+suite "what a budget violation says":
+
+  test "each violation is one line, plugin first, saying whether it was stopped mid-run":
+    # The two endings are different facts for an author: a body the host
+    # stopped at a checkpoint, and a body that ran to completion and was
+    # measured afterwards. The report names which one happened.
+    let stopped = BudgetViolation(plugin: "acme.a", effect: "scan",
+      observed: initDuration(milliseconds = 40),
+      budget: initDuration(milliseconds = 8), abortedMidRun: true)
+    let finished = BudgetViolation(plugin: "acme.b", effect: "render",
+      observed: initDuration(milliseconds = 12),
+      budget: initDuration(milliseconds = 8), abortedMidRun: false)
+    let a = describe(stopped)
+    let b = describe(finished)
+    checkpoint(a)
+    checkpoint(b)
+    ck a.startsWith("plugin 'acme.a': effect 'scan' used 40 ms against a 8 ms budget")
+    ck a.contains("(stopped at a checkpoint mid-run)")
+    ck not a.contains("ran to completion")
+    ck b.startsWith("plugin 'acme.b': effect 'render' used 12 ms against a 8 ms budget")
+    ck b.contains("(ran to completion; measured afterwards)")
+    ck not b.contains("mid-run")
+    ck a.endsWith("the plugin is suspended for this session")
+    # Every violation is listed, in order, one per line.
+    ck describeAll(@[stopped, finished]) == a & "\n" & b
+    ck describeAll(@[]) == ""
+
 whenEveryTestRan "the tally":
   # Written from a run. Verification-Harness-Traps §4c.
-  check countedAssertions == 45
+  check countedAssertions == 54
