@@ -7,9 +7,12 @@
 ##     to the same message (append-only revisions);
 ##   * a wrong magic, an unknown version and an oversize length close the
 ##     connection, and the reader stays closed;
+##   * a payload of exactly `NtMaxPayload` bytes is not oversize: `frameOf`
+##     frames it and the reader reads it without closing;
 ##   * an unknown type is skipped by its length and the next frame is read;
 ##   * a payload shorter than its type's fields, or with a code outside its
-##     table, is skipped as malformed and the stream stays in step;
+##     table (an optional's flag other than 0 or 1 included), is skipped as
+##     malformed and the stream stays in step;
 ##   * the header is the spec's bytes, and the varint is LEB128.
 
 import std/[options, strutils, unittest]
@@ -17,7 +20,7 @@ import ./assertion_tally
 
 import ct_docking_layout/nested_tiling_wire
 
-const ExpectedAssertions = 15
+const ExpectedAssertions = 20
 
 var countedAssertions = 0
 var lawChecks = 0
@@ -148,6 +151,44 @@ suite "Nested-Tiling-Protocol §6.2: the binary framing":
     let f = encode(NtMessage(kind: nmWelcome, welcomeVersion: 1, budgetMs: 300))
     ck f[0 .. 7] == "NT\x01\x02\x03\x00\x00\x00"
     ck f[8 .. ^1] == "\x01\xac\x02"    # 1, then 300 = 0b10_0101100
+
+  test "a payload of exactly NtMaxPayload bytes is framed and read back":
+    # The limit is inclusive: `frameOf` raises only past it, and the reader
+    # closes only over it. This answer is 1 (id) + 1 (result) + 3 (the
+    # LEB128 length of its detail) + 65 531 bytes of detail: the limit.
+    let m = NtMessage(kind: nmAnswer, answerId: 1, result: ntrRefused,
+                      detail: repeat('x', NtMaxPayload - 5))
+    ck payloadOf(m).len == NtMaxPayload
+    var r: FrameReader
+    r.feed(encode(m) & frameOf(42, newString(NtMaxPayload)))
+    let a = r.next
+    let b = r.next
+    ck a.kind == frMessage and a.message == m
+    ck b.kind == frSkipped and b.typeByte == 42 and not r.isClosed
+
+  test "an optional whose flag is neither 0 nor 1 makes the frame malformed":
+    # A `pass` ends with its optional `along`: a 0 flag, or a 1 flag and the
+    # u16. Every other flag is a code outside its table.
+    let bye = encode(NtMessage(kind: nmBye))
+    var flagged, malformed = true
+    for along in [none(uint16), some(513'u16)]:
+      let p = payloadOf(NtMessage(kind: nmPass, passWindow: "w", passOp: ntoMove,
+                                  passDirection: ntdLeft, passAlong: along))
+      let flagAt = if along.isSome: p.len - 3 else: p.len - 1
+      if p[flagAt] != (if along.isSome: '\x01' else: '\x00'):
+        flagged = false
+      for flag in 2 .. 255:
+        inc lawChecks
+        var bad = p
+        bad[flagAt] = char(flag)
+        var r: FrameReader
+        r.feed(frameOf(typeByteOf(nmPass), bad) & bye)
+        let f = r.next
+        if f.kind != frMalformed or f.typeByte != typeByteOf(nmPass) or
+            r.next.kind != frMessage:
+          malformed = false
+    ck flagged
+    ck malformed
 
 whenEveryTestRan "assertion count":
   echo "CHECKS: ", countedAssertions, " (", lawChecks, " law evaluations)"
