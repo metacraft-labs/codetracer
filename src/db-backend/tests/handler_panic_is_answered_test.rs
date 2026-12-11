@@ -24,6 +24,9 @@
 //!   left the thread's session half-changed, so the thread refuses every later
 //!   request by name until a `launch` loads the trace again, after which it
 //!   serves exactly as it did before the panic;
+//! * a tracepoint expression that has no value (a division by zero, a result
+//!   a 64-bit integer cannot hold) is an evaluation error in that tracepoint's
+//!   results, not a panic: the sweep, and the session, go on;
 //! * a `launch` whose setup panics reports the failure with the
 //!   `ct/launch-failed` event, as a failed launch does, and the requests after
 //!   it are answered rather than left waiting.
@@ -53,6 +56,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use codetracer_trace_types::TypeKind;
 use ct_dap_client::client::DapStdioClient;
 use ct_dap_client::protocol::{DapMessage, Event, Response};
 use ct_dap_client::types::launch::LaunchRequestArguments;
@@ -297,6 +301,115 @@ fn a_handler_panic_is_answered_and_the_thread_refuses_until_relaunched() {
     let _ = client.disconnect();
 }
 
+/// A tracepoint expression that has no value is an evaluation error in that
+/// tracepoint's results, and the tracepoint sweep and the session go on.
+///
+/// These expressions used to panic the evaluator (a zero divisor in every
+/// build, an overflow in a debug build), which ended the `ct/run-tracepoints`
+/// request and took the tracepoint thread's session with it: every later
+/// tracepoint, event-log or history request was refused until the trace was
+/// launched again. `i64::MIN` and `-1` are written as subtractions because
+/// the grammar reads a literal `-1` after an operator as a float.
+#[test]
+fn tracepoint_arithmetic_without_a_value_is_an_evaluation_error_and_the_session_keeps_serving() {
+    let (mut client, _home) = launched(None);
+    let mut transcript = Transcript::default();
+    transcript.send(&mut client, "ct/run-to-entry", json!({}), None);
+    let entry = transcript.last_event("ct/complete-move")["location"].clone();
+    let path = entry["path"].as_str().unwrap_or("").to_string();
+    let line = entry["line"].as_i64().unwrap_or(0);
+
+    const MIN: &str = "(0 - 9223372036854775807 - 1)";
+    let failing = [
+        ("log(1 / 0)".to_string(), "division by zero: 1 / 0"),
+        ("log(7 % 0)".to_string(), "division by zero: 7 % 0"),
+        (
+            format!("log({MIN} / (0 - 1))"),
+            "integer overflow: -9223372036854775808 / -1",
+        ),
+        (
+            format!("log({MIN} % (0 - 1))"),
+            "integer overflow: -9223372036854775808 % -1",
+        ),
+        (
+            "log(9223372036854775807 + 1)".to_string(),
+            "integer overflow: 9223372036854775807 + 1",
+        ),
+        (
+            "log(9223372036854775807 * 2)".to_string(),
+            "integer overflow: 9223372036854775807 * 2",
+        ),
+    ];
+    // Tracepoint `failing.len()` is the control: an expression with a value.
+    let control_id = failing.len();
+    let mut expressions: Vec<(usize, String)> = failing
+        .iter()
+        .enumerate()
+        .map(|(id, (expression, _))| (id, expression.clone()))
+        .collect();
+    expressions.push((control_id, "log(6 * 7)".to_string()));
+
+    transcript.send(
+        &mut client,
+        "ct/run-tracepoints",
+        session_with_tracepoints(&path, line, &expressions, true),
+        None,
+    );
+    let results = transcript.last_event("ct/tracepoint-results")["results"].clone();
+    let hits = |id: usize| -> Vec<serde_json::Value> {
+        results
+            .as_array()
+            .map(|stops| {
+                stops
+                    .iter()
+                    .filter(|stop| stop["tracepointId"].as_u64() == Some(id as u64))
+                    .map(|stop| stop["locals"][0]["Field1"].clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    for (id, (expression, message)) in failing.iter().enumerate() {
+        let values = hits(id);
+        assert!(
+            !values.is_empty(),
+            "{expression} at {path}:{line} must be evaluated at least once; results: {results}"
+        );
+        for value in &values {
+            assert_eq!(
+                value["kind"],
+                json!(TypeKind::Error as u8),
+                "{expression} must be an evaluation error, got {value}"
+            );
+            let msg = value["msg"].as_str().unwrap_or("");
+            assert!(msg.contains(message), "{expression}: expected {message:?}, got {msg:?}");
+        }
+    }
+    let control = hits(control_id);
+    assert!(
+        !control.is_empty() && control.iter().all(|value| value["i"] == json!("42")),
+        "the control `log(6 * 7)` must log 42 at every hit, got {control:?}"
+    );
+
+    // The tracepoint thread goes on serving: another sweep, and the event
+    // log, which the same thread serves; and so does the stable thread.
+    transcript.send(
+        &mut client,
+        "ct/run-tracepoints",
+        session_with_tracepoints(&path, line, &[(control_id, "log(6 * 7)".to_string())], true),
+        None,
+    );
+    let again = transcript.last_event("ct/tracepoint-results")["results"].clone();
+    assert!(
+        again.as_array().is_some_and(
+            |stops| !stops.is_empty() && stops.iter().all(|stop| stop["locals"][0]["Field1"]["i"] == json!("42"))
+        ),
+        "the sweep after the evaluation errors must log 42 at every hit, got {again}"
+    );
+    transcript.assert_each_answered_once(&mut client);
+    control_answers(&mut client, "after the tracepoint evaluation errors");
+    let _ = client.disconnect();
+}
+
 #[test]
 fn a_launch_whose_setup_panics_is_reported_and_later_requests_are_answered() {
     let (mut client, _home) = spawn(Some("launch"));
@@ -537,25 +650,56 @@ fn session_with_tracepoint(path: &str, line: i64, tracepoint_id: u64) -> serde_j
     json!({
         "session": {
             "id": 1,
-            "tracepoints": [{
-                "tracepointId": tracepoint_id,
-                "mode": 0,
-                "line": line.max(1),
-                "offset": 0,
-                "name": path,
-                "expression": "log(1)",
-                "lastRender": 0,
-                "isDisabled": false,
-                "isChanged": true,
-                "results": [],
-                "tracepointError": "",
-            }],
+            "tracepoints": [tracepoint(path, line, tracepoint_id, "log(1)")],
             "found": [],
             "lastCount": 0,
             "results": {},
         },
         "stopAfter": -1,
         "withLocals": false,
+    })
+}
+
+/// The arguments of `ct/run-tracepoints` for one tracepoint per
+/// `(tracepoint_id, expression)`, all at `path:line`; `with_locals` asks for
+/// the logged values in the `ct/tracepoint-results` event.
+fn session_with_tracepoints(
+    path: &str,
+    line: i64,
+    expressions: &[(usize, String)],
+    with_locals: bool,
+) -> serde_json::Value {
+    let tracepoints: Vec<serde_json::Value> = expressions
+        .iter()
+        .map(|(id, expression)| tracepoint(path, line, *id as u64, expression))
+        .collect();
+    json!({
+        "session": {
+            "id": 1,
+            "tracepoints": tracepoints,
+            "found": [],
+            "lastCount": 0,
+            "results": {},
+        },
+        "stopAfter": -1,
+        "withLocals": with_locals,
+    })
+}
+
+/// One tracepoint, `tracepoint_id`, evaluating `expression` at `path:line`.
+fn tracepoint(path: &str, line: i64, tracepoint_id: u64, expression: &str) -> serde_json::Value {
+    json!({
+        "tracepointId": tracepoint_id,
+        "mode": 0,
+        "line": line.max(1),
+        "offset": 0,
+        "name": path,
+        "expression": expression,
+        "lastRender": 0,
+        "isDisabled": false,
+        "isChanged": true,
+        "results": [],
+        "tracepointError": "",
     })
 }
 

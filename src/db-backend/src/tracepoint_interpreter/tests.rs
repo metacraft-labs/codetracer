@@ -15,11 +15,138 @@ use std::{
 use codetracer_trace_types::{StepId, TypeKind};
 
 use crate::{
-    ctfs_trace_reader::CTFSTraceReader, db::MaterializedReplaySession, lang::Lang, replay::ReplaySession,
-    task::StringAndValueTuple, trace_reader::TraceReader, value::Value,
+    ctfs_trace_reader::CTFSTraceReader,
+    db::{Db, MaterializedReplaySession},
+    in_memory_trace_reader::InMemoryTraceReader,
+    lang::Lang,
+    replay::ReplaySession,
+    task::StringAndValueTuple,
+    trace_reader::TraceReader,
+    value::Value,
 };
 
 use super::TracepointInterpreter;
+
+/// Evaluate tracepoint `index` of `interpreter` against the replay of an
+/// empty trace. That is enough for expressions over literals, which never
+/// ask the replay for a value, and needs no recorder.
+fn evaluate_over_literals(interpreter: &TracepointInterpreter, index: usize) -> Vec<StringAndValueTuple> {
+    let reader: Arc<dyn TraceReader> = Arc::new(InMemoryTraceReader::new(Db::new_for_test()));
+    let mut replay = MaterializedReplaySession::new(reader);
+    interpreter.evaluate(index, StepId(0), &mut replay, Lang::Unknown)
+}
+
+/// Compile `src` as the only tracepoint and evaluate it over literals.
+fn evaluate_literal_tracepoint(src: &str) -> Vec<StringAndValueTuple> {
+    let mut interpreter = TracepointInterpreter::new(1);
+    interpreter
+        .register_tracepoint(0, src)
+        .unwrap_or_else(|e| panic!("{src:?} must compile: {e}"));
+    evaluate_over_literals(&interpreter, 0)
+}
+
+/// `i64::MIN` and `-1` as integer expressions. A literal cannot carry the sign:
+/// the grammar's `float` token is `[+-]?[0-9]+...`, so `-1` written after an
+/// operator is read as a float, and `9223372036854775808` does not parse as an
+/// `i64`. A subtraction keeps both operands integers.
+const MIN: &str = "(0 - 9223372036854775807 - 1)";
+const MINUS_ONE: &str = "(0 - 1)";
+
+/// Integer arithmetic that has no `i64` result (a zero divisor, an overflow)
+/// is logged as an evaluation error naming the operation: the evaluation
+/// never panics, in any build profile, and never logs a wrapped number.
+#[test]
+fn integer_arithmetic_without_a_result_is_logged_as_an_evaluation_error() {
+    let cases = [
+        ("log(7 / 0)".to_string(), "7 / 0".to_string(), "division by zero: 7 / 0"),
+        ("log(7 % 0)".to_string(), "7 % 0".to_string(), "division by zero: 7 % 0"),
+        (
+            format!("log({MIN} / {MINUS_ONE})"),
+            format!("{MIN} / {MINUS_ONE}"),
+            "integer overflow: -9223372036854775808 / -1 does not fit in a 64-bit signed integer",
+        ),
+        (
+            format!("log({MIN} % {MINUS_ONE})"),
+            format!("{MIN} % {MINUS_ONE}"),
+            "integer overflow: -9223372036854775808 % -1 does not fit in a 64-bit signed integer",
+        ),
+        (
+            "log(9223372036854775807 + 1)".to_string(),
+            "9223372036854775807 + 1".to_string(),
+            "integer overflow: 9223372036854775807 + 1 does not fit in a 64-bit signed integer",
+        ),
+        (
+            "log(9223372036854775807 * 2)".to_string(),
+            "9223372036854775807 * 2".to_string(),
+            "integer overflow: 9223372036854775807 * 2 does not fit in a 64-bit signed integer",
+        ),
+        (
+            format!("log({MIN} - 1)"),
+            format!("{MIN} - 1"),
+            "integer overflow: -9223372036854775808 - 1 does not fit in a 64-bit signed integer",
+        ),
+        (
+            format!("log(-{MIN})"),
+            format!("-{MIN}"),
+            "integer overflow: -(-9223372036854775808) does not fit in a 64-bit signed integer",
+        ),
+    ];
+    for (src, expression, message) in cases {
+        let results = evaluate_literal_tracepoint(&src);
+        assert_eq!(results.len(), 1, "{src:?} logs one result, got {results:?}");
+        assert_eq!(results[0].field0, expression, "{src:?} names the failing operation");
+        let value = &results[0].field1;
+        assert_eq!(
+            value.kind,
+            TypeKind::Error,
+            "{src:?} must be an evaluation error, got {value:?}"
+        );
+        assert_eq!(value.typ.lang_type, "TracepointEvaluationError", "{src:?}");
+        assert_eq!(value.msg, message, "{src:?}");
+    }
+}
+
+/// The control: the same operators, on operands that have a result, log it.
+#[test]
+fn integer_arithmetic_with_a_result_is_logged_as_its_value() {
+    let src = format!(
+        "log(7 / 2)
+log((0 - 7) % 2)
+log(9223372036854775806 + 1)
+log({MIN} / 1)
+log(9223372036854775807 % {MINUS_ONE})
+log(6 * 7 - 1)"
+    );
+    let expected = vec![
+        var("7 / 2", int_val(3)),
+        var("(0 - 7) % 2", int_val(-1)),
+        var("9223372036854775806 + 1", int_val(i64::MAX)),
+        var(&format!("{MIN} / 1"), int_val(i64::MIN)),
+        var(&format!("9223372036854775807 % {MINUS_ONE}"), int_val(0)),
+        var("6 * 7 - 1", int_val(41)),
+    ];
+    check_equal(&evaluate_literal_tracepoint(&src), &expected);
+}
+
+/// An evaluation error ends only the tracepoint it occurs in: the same
+/// interpreter goes on evaluating the others, and the failing one again.
+#[test]
+fn an_evaluation_error_leaves_the_interpreter_serving() {
+    let mut interpreter = TracepointInterpreter::new(2);
+    interpreter
+        .register_tracepoint(0, "log(1 / 0)")
+        .expect("compile tracepoint 0");
+    interpreter
+        .register_tracepoint(1, "log(6 * 7)")
+        .expect("compile tracepoint 1");
+    for round in 0..2 {
+        let failed = evaluate_over_literals(&interpreter, 0);
+        assert_eq!(failed.len(), 1, "round {round}: {failed:?}");
+        assert_eq!(failed[0].field1.kind, TypeKind::Error, "round {round}: {failed:?}");
+        assert_eq!(failed[0].field1.msg, "division by zero: 1 / 0", "round {round}");
+        check_equal(&evaluate_over_literals(&interpreter, 1), &[var("6 * 7", int_val(42))]);
+    }
+}
 
 #[test]
 fn log_array() -> Result<(), Box<dyn Error>> {
