@@ -17,7 +17,7 @@ import ../../viewmodel/viewmodels/vcs_vm
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.
-const ExpectedAssertions = 14
+const ExpectedAssertions = 18
 
 var countedAssertions = 0
 
@@ -102,6 +102,32 @@ suite "the VCS read runs away from its caller":
     ck second.commitCount == 3
     w.stop()
     removeFile(release)
+
+  test "no directory is no read, whatever repository the process runs in":
+    # A session with no project folder asks with an empty directory, and the
+    # answer is "not a repository" without git being run: a git that did run
+    # would read the process's own working directory. So the case moves the
+    # process into a real repository first, where such a read would find one,
+    # and opens the gate so that such a git answers instead of hanging.
+    #
+    # It sits before "stop does not wait for a held git" on purpose: that case
+    # leaves a worker thread running git, and a spawn with a `workingDir`
+    # changes the whole process's directory around the spawn, so a case that
+    # depends on the process's directory must run while no such thread lives.
+    let wasReleased = fileExists(release)
+    writeFile(release, "")
+    let previousDir = getCurrentDir()
+    var read: VcsRefreshRead
+    setCurrentDir(repo)
+    try:
+      read = readNative("", 10)
+    finally:
+      setCurrentDir(previousDir)
+      if not wasReleased: removeFile(release)
+    ck read.directory == ""
+    ck read.commitCount == 10
+    ck not read.repository
+    ck not read.status.ok and not read.log.ok
 
   test "stop does not wait for a held git":
     let w = startVcsRefreshWorker()

@@ -25,7 +25,11 @@
 ##      compute";
 ##   5. a host whose profile lacks `capVcsRead` is refused, naming it;
 ##   6. the store roots follow Transport §2.1, and a root is readable through
-##      the existing `fs` operations.
+##      the existing `fs` operations;
+##   7. the facade's other reads and writes agree with git on the same kind of
+##      repository: every field of `log` (the author time in milliseconds),
+##      `unstage`, `diff` with and without `staged`, and the files a commit
+##      changed, a repository's first commit included.
 ##
 ## No mocks: the system git, real files, the shipped native instantiation.
 ## Every temporary directory is removed at the end of the suite, explicitly.
@@ -36,6 +40,7 @@ import ../../../../common/assertion_tally
 import ../../platform/platform
 import ../../host/native_vcs
 import ../../host/desktop_native
+import ../../host/native_vcs_details
 import ../../../../ct_test/certificate_store_roots
 from test_certificates/scopes as tcscopes import nil
 
@@ -481,6 +486,100 @@ suite "declaredScopes reads Tooling §3.1's declaration, as the reference librar
       ck refused.error.kind == pkNotSupported
       ck "capVcsRead" in refused.error.message
       ck "vcs.declaredScopes" in refused.error.message
+
+proc changedFilesOf(repo, hash: string): seq[string] =
+  ## `commitChangedFiles`, as the "<letter> <path>" rows a VCS pane draws.
+  for (status, path) in commitChangedFiles(repo, hash):
+    result.add status & " " & path
+
+suite "the native facade's history, index and diffs":
+
+  test "log answers every field of a commit, its author time in milliseconds":
+    let repo = newRepo()
+    put(repo, "a.txt", "one\n")
+    put(repo, "b.txt", "only the first commit touches this\n")
+    discard git(repo, "add", "-A")
+    # Fixed author times, in git's own `<seconds> <offset>` form, so the
+    # expectation does not depend on the clock.
+    let made1 = runIn(repo, "git", ["commit", "-q", "-m", "first"],
+                      env = [("GIT_AUTHOR_DATE", "1000000000 +0000")])
+    doAssert made1.code == 0, made1.output
+    put(repo, "a.txt", "two\n")
+    discard git(repo, "add", "-A")
+    let made2 = runIn(repo, "git",
+                      ["commit", "-q", "-m", "second", "-m", "the body"],
+                      env = [("GIT_AUTHOR_DATE", "1000000060 +0000")])
+    doAssert made2.code == 0, made2.output
+    let firstId = git(repo, "rev-parse", "HEAD~1")
+    let secondId = git(repo, "rev-parse", "HEAD")
+    for vcs in [desktop.vcs, tuiVcs]:
+      let history = awaitSync(vcs.log(repo, 10, ""))
+      ck history.ok and history.value.len == 2
+      if history.ok and history.value.len == 2:
+        let newest = history.value[0]
+        let oldest = history.value[1]
+        ck newest.id == secondId and oldest.id == firstId
+        ck newest.shortId.len > 0 and secondId.startsWith(newest.shortId)
+        ck newest.parents == @[firstId]
+        ck oldest.parents.len == 0
+        ck newest.authorName == "Content Facts Test"
+        ck newest.authorEmail == "content-facts@test.invalid"
+        ck newest.authoredAtMs == 1_000_000_060_000'i64
+        ck oldest.authoredAtMs == 1_000_000_000_000'i64
+        ck newest.subject == "second" and newest.body == "the body"
+      # A count and a path narrow the history the way `git log` does.
+      let latest = awaitSync(vcs.log(repo, 1, ""))
+      ck latest.ok and latest.value.len == 1
+      let touchingB = awaitSync(vcs.log(repo, 10, "b.txt"))
+      ck touchingB.ok and touchingB.value.len == 1 and
+         touchingB.value[0].id == firstId
+
+  test "unstage takes a change out of the index and keeps every edit in the working tree":
+    let repo = newRepo()
+    put(repo, "f.txt", "committed\n")
+    commitAll(repo)
+    put(repo, "f.txt", "staged\n")
+    ck awaitSync(desktop.vcs.stage(repo, @["f.txt"])).ok
+    ck git(repo, "diff", "--cached", "--name-only") == "f.txt"
+    # Edited again after staging: the working tree now holds a change the
+    # index has not seen, and unstaging must not touch it.
+    put(repo, "f.txt", "staged\nthen edited again\n")
+    ck awaitSync(desktop.vcs.unstage(repo, @["f.txt"])).ok
+    ck git(repo, "diff", "--cached", "--name-only") == ""
+    ck readFile(repo / "f.txt") == "staged\nthen edited again\n"
+
+  test "diff is the working tree's change, and with staged the index's":
+    # Both kinds of change at once: a clean repository's two diffs are both
+    # empty and cannot tell one from the other.
+    let repo = newRepo()
+    put(repo, "s.txt", "s\n")
+    put(repo, "w.txt", "w\n")
+    commitAll(repo)
+    put(repo, "s.txt", "s, staged\n")
+    discard git(repo, "add", "s.txt")
+    put(repo, "w.txt", "w, in the working tree only\n")
+    let working = awaitSync(desktop.vcs.diff(repo, @[], false, 3))
+    ck working.ok
+    ck "+w, in the working tree only" in working.value
+    ck "s, staged" notin working.value
+    let staged = awaitSync(desktop.vcs.diff(repo, @[], true, 3))
+    ck staged.ok
+    ck "+s, staged" in staged.value
+    ck "w, in the working tree only" notin staged.value
+
+  test "a commit's changed files are listed, its repository's first commit's too":
+    let repo = newRepo()
+    put(repo, "a.txt", "a\n")
+    put(repo, "src/b.nim", "b\n")
+    commitAll(repo, "root")
+    let rootCommit = git(repo, "rev-parse", "HEAD")
+    # The first commit has no parent to compare with: every file is new.
+    ck changedFilesOf(repo, rootCommit) == @["A a.txt", "A src/b.nim"]
+    put(repo, "a.txt", "a, changed\n")
+    discard git(repo, "rm", "-q", "src/b.nim")
+    commitAll(repo, "second")
+    let second = git(repo, "rev-parse", "HEAD")
+    ck changedFilesOf(repo, second) == @["M a.txt", "D src/b.nim"]
 
 suite "the host resolves the local certificate store's roots":
 
