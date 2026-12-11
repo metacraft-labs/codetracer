@@ -111,6 +111,10 @@ proc wireTerminalOutputScrubberHooks(vm: TerminalOutputVM) =
 
   # Live <-> Recorded toggle wired to real PTY session via Electron's
   # `CODETRACER::shell-session-*` IPC (`ct shell-session`).
+  when defined(ctRenderer):
+    var liveScrubEnv {.importjs: "(typeof process !== 'undefined' && process.env && process.env.CODETRACER_LIVE_SCRUB_HISTORY === '1')".}: bool
+    if liveScrubEnv:
+      capturedVm.captureLiveHistory = true
   if capturedVm.onLiveStartRequest.isNil:
     shell.externalShellSessionHandler = handleLivePtyMessage
     capturedVm.onLiveStartRequest = proc(): bool =

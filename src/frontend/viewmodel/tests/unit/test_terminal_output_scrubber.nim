@@ -25,7 +25,7 @@ import ../../viewmodels/[
 import ../../views/[isonim_terminal_output_view, isonim_cell_history_view]
 
 # Single-line declaration read by `ci/lib/run-nim-test-lane.sh`.
-const ExpectedAssertions = 225
+const ExpectedAssertions = 241
 
 var countedAssertions = 0
 
@@ -682,6 +682,62 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
     termVm.liveModel.hasLiveProcess = false
     discard termVm.switchToLive()
     ck NoLiveProcessMessage in collectText(termPanel)
+
+  test "reassembles chunked Kitty f=100 PNGs in Live & Recorded modes and captures live history across HCR":
+    let backend = newMockBackendService(autoRespond = true)
+    let store = createReplayDataStore(backend.toBackendService())
+    let termVm = createTerminalOutputVM(store)
+    termVm.captureLiveHistory = true
+    var ptyReplies: seq[string] = @[]
+    termVm.liveModel = newTerminalOutputModel(@[], cols = 80, rows = 24, hasLiveProcess = true)
+    termVm.liveModel.liveInputSink = proc(d: string) = ptyReplies.add d
+    termVm.hasLiveProcess.val = true
+    discard termVm.switchToLive()
+
+    let r = MockRenderer()
+    let termPanel = renderTerminalOutputPanel[MockRenderer, MockNode](r, termVm)
+
+    # Kitty capability probe (`a=q`) + DA1 fence reply automatically over live PTY
+    termVm.feedLiveOutput("\e_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\e\\\e[c")
+    ck ptyReplies.len == 2
+    ck ptyReplies[0] == "\e_Gi=31;OK\e\\"
+    ck ptyReplies[1] == "\e[?62;4c"
+
+    # Multi-chunk Kitty f=100 PNG (m=1 -> m=0) renders real <img> in Live mode!
+    termVm.setLiveElapsedMs(1_000'i64)
+    termVm.feedLiveOutput("\e[2;3H\e_Ga=T,f=100,i=4900,p=1,c=20,r=8,C=1,m=1,q=2;iVBORw0K\e\\")
+    ck termVm.liveModel.liveScreen.kittyPending
+    termVm.feedLiveOutput("\e_Gm=0,q=2;GgAAAANS\e\\")
+    ck not termVm.liveModel.liveScreen.kittyPending
+    ck termVm.liveModel.liveScreen.graphics.len == 1
+    ck termVm.liveModel.liveScreen.graphics[0].imageDataUri == "data:image/png;base64,iVBORw0KGgAAAANS"
+    let liveImgs = findAllByClass(termPanel, "terminal-graphics-img")
+    ck liveImgs.len == 1
+    ck liveImgs[0].attributes.getOrDefault("src", "") == "data:image/png;base64,iVBORw0KGgAAAANS"
+
+    # Mark HCR event, then emit updated Kitty PNG frame
+    termVm.setLiveElapsedMs(2_000'i64)
+    termVm.addHcrMarker(1, "reproos_settings.views")
+    termVm.setLiveElapsedMs(3_000'i64)
+    termVm.feedLiveOutput("\e_Ga=d,d=i,i=4900,q=2\e\\\e[2;3H\e_Ga=T,f=100,i=4900,p=1,c=20,r=8,C=1,m=0,q=2;UPDATEDPNG==\e\\")
+    ck termVm.liveModel.liveScreen.graphics[0].imageDataUri == "data:image/png;base64,UPDATEDPNG=="
+
+    # Scrubbing backward across the HCR marker replays BEFORE-HCR vs AFTER-HCR Kitty PNG!
+    let preHcrSlot = max(0, termVm.hcrMarkers.val[0].writeIndex - 1)
+    termVm.scrubToSlot(preHcrSlot)
+    ck termVm.paneMode.val == tmdRecorded
+    let replayBeforeImgs = findAllByClass(termPanel, "terminal-graphics-img")
+    ck replayBeforeImgs.len == 1
+    ck replayBeforeImgs[0].attributes.getOrDefault("src", "") == "data:image/png;base64,iVBORw0KGgAAAANS"
+
+    termVm.scrubToSlot(termVm.events.val.len - 1)
+    let replayAfterImgs = findAllByClass(termPanel, "terminal-graphics-img")
+    ck replayAfterImgs.len == 1
+    ck replayAfterImgs[0].attributes.getOrDefault("src", "") == "data:image/png;base64,UPDATEDPNG=="
+
+    # Translucent Raw ribbon includes collapsed KITTY chunk pills for active write
+    termVm.toggleRawOverlay()
+    ck findAllByAttr(termPanel, "data-raw-kind", "kitty").len >= 1
 
   whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions

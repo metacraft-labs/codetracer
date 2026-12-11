@@ -98,10 +98,10 @@ const
   MaxOscBytes = 4096
     ## An OSC string longer than this is cut (a title, a hyperlink, the Shell
     ## pane's action marks are far shorter); the rest is still consumed.
-  MaxStringCaptureBytes = 2048
-    ## Prefix kept from APC/DCS payloads (Kitty header + params, Sixel header
-    ## + band markers) so large images never bloat the scanner while still
-    ## reporting exact `payloadBytes` and placement geometry.
+  MaxStringCaptureBytes = 8192
+    ## Prefix kept from APC/DCS payloads (Kitty header + 4096B base64 chunk,
+    ## Sixel header + band markers) so full Kitty PNG chunks reassemble cleanly
+    ## while still bounding arbitrary DCS strings.
 
 proc flushParam(sc: var AnsiScanner; newGroup: bool) =
   if sc.groups.len == 0:
@@ -767,6 +767,10 @@ type
     payloadBytes*: int
     protocol*: TerminalGraphicsProtocol
     summary*: string
+    imageDataUri*: string
+      ## Optional `data:image/png;base64,...` payload assembled from Kitty
+      ## `f=100` chunks so the GUI composites the real pixel raster directly
+      ## onto `terminal-graphics-layer`.
     eventIndex*: int
     attribution*: CellWriteAttribution
 
@@ -799,6 +803,20 @@ type
     # Active terminal graphics placements (§5.4, Kitty APC / Sixel DCS).
     # Empty for non-graphical recordings (zero per-cell overhead).
     graphics*: seq[TerminalGraphicsPlacement]
+    kittyImages*: Table[uint32, string]
+      ## Stored Kitty `f=100` PNG `data:image/png;base64,...` payloads by id,
+      ## so `a=p` re-placements reuse uploaded images without re-transmitting.
+    kittyPending*: bool
+    kittyPendingId*: uint32
+    kittyPendingAction*: char
+    kittyPendingFormat*: int
+    kittyPendingCol*, kittyPendingRow*, kittyPendingCols*, kittyPendingRows*: int
+    kittyPendingPxW*, kittyPendingPxH*, kittyPendingBytes*: int
+    kittyPendingSummary*: string
+    kittyPendingBuf*: string
+    kittyReplies*: seq[string]
+      ## Terminal replies generated during `feed` (Kitty `a=q` OK + DA1 fence)
+      ## for live PTY hosts to write back to the child.
     # A LIVE terminal's extras (the Shell pane, CodeTracer-Shell.md §7.2). A
     # recorded program's screen keeps none of them (`scrollbackLimit` 0,
     # `onlcr` on), so the Terminal Output pane's reconstruction is unchanged.
@@ -976,13 +994,15 @@ func formatByteSize*(bytes: int): string =
 
 proc parseKittyControl*(payload: string; totalBytes: int):
     tuple[ok, isDelete, isContinuation: bool; id: uint32; action: char;
-          format, pxW, pxH, cols, rows: int; summary: string] =
+          format, pxW, pxH, cols, rows, more: int;
+          dataPayload, summary: string] =
   ## Parse Kitty Graphics Protocol APC payload (`G<k=v,...>;<base64>`).
   if payload.len == 0 or payload[0] != 'G':
     return
   result.ok = true
   let semi = payload.find(';')
   let header = if semi >= 0: payload[1 ..< semi] else: payload[1 .. ^1]
+  let dataPart = if semi >= 0 and semi + 1 < payload.len: payload[semi + 1 .. ^1] else: ""
   var mVal = 0
   var act = 'T'
   var fmt = 32
@@ -1020,9 +1040,15 @@ proc parseKittyControl*(payload: string; totalBytes: int):
   result.pxH = pxH
   result.cols = cVal
   result.rows = rVal
+  result.more = mVal
+  result.dataPayload = dataPart
   result.isDelete = hasAction and act == 'd'
   result.isContinuation = (not hasAction) and idVal == 0'u32 and pxW == 0 and pxH == 0 and cVal == 0 and rVal == 0 and mVal >= 0
-  var label = "KITTY a=" & $act & ",f=" & $fmt
+  var label =
+    if result.isContinuation:
+      "KITTY chunk m=" & $mVal
+    else:
+      "KITTY a=" & $act & ",f=" & $fmt
   if idVal > 0'u32: label.add ",i=" & $idVal
   if pxW > 0 and pxH > 0:
     label.add " " & $pxW & "x" & $pxH
@@ -1433,6 +1459,11 @@ proc csi(s: var TermScreen; t: AnsiToken; sink: CellWriteSink = nil) =
   of 'X':
     s.eraseRect(s.row, s.col, s.row, s.col + n1, sink)
     s.wrapPending = false
+  of 'c':
+    # Primary Device Attributes (DA1) query (`CSI c` or `CSI 0 c`): reply with
+    # VT220 + Sixel/graphics fence so live Kitty/graphics probes complete cleanly.
+    if t.private == '\0' and (t.params.len == 0 or t.csiParam(0, 0) == 0):
+      s.kittyReplies.add "\x1b[?62;4c"
   of '@':
     s.insertChars(n1, sink)
     s.wrapPending = false
@@ -1532,6 +1563,7 @@ proc feedImpl(s: var TermScreen; data: string; sink: CellWriteSink = nil) =
   s.sawAltLeave = false
   s.sawScreenControl = false
   s.oscSeen.setLen(0)
+  s.kittyReplies.setLen(0)
   for t in s.scanner.scanAnsi(data):
     if not sink.isNil:
       sink.curOffset = t.byteOffset
@@ -1580,7 +1612,12 @@ proc feedImpl(s: var TermScreen; data: string; sink: CellWriteSink = nil) =
         let k = parseKittyControl(t.text, t.payloadBytes)
         if k.ok:
           s.sawScreenControl = true
-          if k.isDelete:
+          if k.action == 'q' and not k.isContinuation:
+            # Kitty Graphics Protocol capability query (`a=q`): confirm support!
+            s.kittyReplies.add("\x1b_Gi=" & $k.id & ";OK\x1b\\")
+          elif k.isDelete:
+            s.kittyPending = false
+            s.kittyPendingBuf.setLen(0)
             if k.id > 0'u32:
               var kept: seq[TerminalGraphicsPlacement] = @[]
               for g in s.graphics:
@@ -1589,36 +1626,98 @@ proc feedImpl(s: var TermScreen; data: string; sink: CellWriteSink = nil) =
               s.graphics = kept
             else:
               s.graphics.setLen(0)
-          elif not k.isContinuation and k.action in {'T', 'p', 't'}:
-            if k.action in {'T', 'p'}:
-              let cols =
-                if k.cols > 0: k.cols
-                elif k.pxW > 0: max(1, (k.pxW + 7) div 8)
-                else: 1
-              let rows =
-                if k.rows > 0: k.rows
-                elif k.pxH > 0: max(1, (k.pxH + 15) div 16)
-                else: 1
-              let attr =
-                if not sink.isNil:
-                  buildAttribution(sink, s.col, s.row, t.byteOffset, t.byteLen)
-                else:
-                  CellWriteAttribution()
-              let placement = TerminalGraphicsPlacement(
-                id: k.id,
-                col: s.col,
-                row: s.row,
-                cols: min(cols, max(1, s.cols - s.col)),
-                rows: min(rows, max(1, s.rows - s.row)),
-                pixelWidth: k.pxW,
-                pixelHeight: k.pxH,
-                payloadBytes: t.payloadBytes,
-                protocol: tgpKitty,
-                summary: k.summary,
-                eventIndex: (if not sink.isNil: sink.ev.eventIndex else: -1),
-                attribution: attr,
-              )
-              s.applyGraphicsPlacement(placement, sink)
+          elif k.isContinuation:
+            if s.kittyPending:
+              s.kittyPendingBuf.add k.dataPayload
+              s.kittyPendingBytes += t.payloadBytes
+              if k.more == 0:
+                let dataUri =
+                  if s.kittyPendingFormat == 100 and s.kittyPendingBuf.len > 0:
+                    "data:image/png;base64," & s.kittyPendingBuf
+                  else:
+                    ""
+                if s.kittyPendingId > 0'u32 and dataUri.len > 0:
+                  s.kittyImages[s.kittyPendingId] = dataUri
+                if s.kittyPendingAction == 'T':
+                  let attr =
+                    if not sink.isNil:
+                      buildAttribution(sink, s.kittyPendingCol, s.kittyPendingRow,
+                                       t.byteOffset, t.byteLen)
+                    else:
+                      CellWriteAttribution()
+                  let placement = TerminalGraphicsPlacement(
+                    id: s.kittyPendingId,
+                    col: s.kittyPendingCol,
+                    row: s.kittyPendingRow,
+                    cols: min(s.kittyPendingCols, max(1, s.cols - s.kittyPendingCol)),
+                    rows: min(s.kittyPendingRows, max(1, s.rows - s.kittyPendingRow)),
+                    pixelWidth: s.kittyPendingPxW,
+                    pixelHeight: s.kittyPendingPxH,
+                    payloadBytes: s.kittyPendingBytes,
+                    protocol: tgpKitty,
+                    summary: s.kittyPendingSummary,
+                    imageDataUri: dataUri,
+                    eventIndex: (if not sink.isNil: sink.ev.eventIndex else: -1),
+                    attribution: attr,
+                  )
+                  s.applyGraphicsPlacement(placement, sink)
+                s.kittyPending = false
+                s.kittyPendingBuf.setLen(0)
+          elif k.action in {'T', 'p', 't'}:
+            let cols =
+              if k.cols > 0: k.cols
+              elif k.pxW > 0: max(1, (k.pxW + 7) div 8)
+              else: 1
+            let rows =
+              if k.rows > 0: k.rows
+              elif k.pxH > 0: max(1, (k.pxH + 15) div 16)
+              else: 1
+            if k.action in {'T', 't'} and k.more == 1:
+              s.kittyPending = true
+              s.kittyPendingId = k.id
+              s.kittyPendingAction = k.action
+              s.kittyPendingFormat = k.format
+              s.kittyPendingCol = s.col
+              s.kittyPendingRow = s.row
+              s.kittyPendingCols = cols
+              s.kittyPendingRows = rows
+              s.kittyPendingPxW = k.pxW
+              s.kittyPendingPxH = k.pxH
+              s.kittyPendingBytes = t.payloadBytes
+              s.kittyPendingSummary = k.summary
+              s.kittyPendingBuf = k.dataPayload
+            else:
+              s.kittyPending = false
+              s.kittyPendingBuf.setLen(0)
+              var dataUri = ""
+              if k.action in {'T', 't'} and k.format == 100 and k.dataPayload.len > 0:
+                dataUri = "data:image/png;base64," & k.dataPayload
+                if k.id > 0'u32:
+                  s.kittyImages[k.id] = dataUri
+              elif k.action == 'p' and k.id > 0'u32:
+                dataUri = s.kittyImages.getOrDefault(k.id, "")
+              if k.action in {'T', 'p'}:
+                let attr =
+                  if not sink.isNil:
+                    buildAttribution(sink, s.col, s.row, t.byteOffset, t.byteLen)
+                  else:
+                    CellWriteAttribution()
+                let placement = TerminalGraphicsPlacement(
+                  id: k.id,
+                  col: s.col,
+                  row: s.row,
+                  cols: min(cols, max(1, s.cols - s.col)),
+                  rows: min(rows, max(1, s.rows - s.row)),
+                  pixelWidth: k.pxW,
+                  pixelHeight: k.pxH,
+                  payloadBytes: t.payloadBytes,
+                  protocol: tgpKitty,
+                  summary: k.summary,
+                  imageDataUri: dataUri,
+                  eventIndex: (if not sink.isNil: sink.ev.eventIndex else: -1),
+                  attribution: attr,
+                )
+                s.applyGraphicsPlacement(placement, sink)
       of 'P':
         let sx = parseSixelControl(t.text, t.payloadBytes)
         if sx.ok:
@@ -1649,6 +1748,10 @@ proc feed*(s: var TermScreen; data: string) =
   ## Run `data` through the state machine, as the terminal received it (a
   ## line feed as CR LF — `control`).
   s.feedImpl(data, nil)
+
+proc isScannerGround*(s: TermScreen): bool =
+  ## True when the ANSI/APC/DCS scanner is not mid-escape-sequence.
+  s.scanner.state == asGround
 
 proc graphicsCovering*(s: TermScreen; col, row: int): seq[TerminalGraphicsPlacement] =
   ## Active Kitty/Sixel graphics placements covering cell `(col, row)` (§5.4).

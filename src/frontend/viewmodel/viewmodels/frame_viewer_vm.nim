@@ -312,6 +312,15 @@ proc loadFrameByIndex*(vm: FrameViewerVM; frame: int) =
       if vm.isCurrentFrameRequest(serial):
         vm.failFrame(message))
 
+proc reloadCurrentFrame*(vm: FrameViewerVM) =
+  ## Re-fetch the currently displayed frame and its draw-call list from the
+  ## visual replay player (e.g. after a live `reprobuild` hot reload updated
+  ## the target IsoNim app's rendered view).
+  if vm.isNil:
+    return
+  vm.drawCallsFrame = -1
+  vm.loadFrameByIndex(vm.currentFrame.val)
+
 proc loadFrameForDraw*(vm: FrameViewerVM; draw: int;
                        seekSource: bool = false;
                        sourceGeid: Option[uint64] = none(uint64)) =

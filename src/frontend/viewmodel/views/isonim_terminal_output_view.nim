@@ -161,9 +161,11 @@ when defined(js):
 
 .isonim-terminal-output .terminal-screen-grid-wrap {
   position: relative;
-  display: block;
-  width: 100%;
-  height: 100%;
+  display: inline-block;
+  width: fit-content;
+  height: fit-content;
+  min-width: 0;
+  min-height: 0;
 }
 
 .isonim-terminal-output .terminal-screen-grid {
@@ -1348,6 +1350,8 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   when defined(js):
     when N is isonim_dom.Element:
       wireScrubberTrackPointer(isonim_dom.Node(trackWrap), proc(frac: float; commit: bool) =
+        if vm.captureLiveHistory:
+          vm.materializeLiveHistory()
         let n = vm.events.val.len
         if vm.canSnapLive():
           if frac >= 0.93:
@@ -1530,6 +1534,69 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
       r.setStyle(marker, "left", formatFloat(hPct, ffDecimal, 2) & "%")
       r.appendChild(hcrMarks, marker)
 
+  proc renderGraphicsLayer(scr: TermScreen; liveMode: bool) =
+    # Kitty APC / Sixel DCS graphics overlays (§5.4) — composited in BOTH
+    # Live PTY mode (real PNG raster over reserved cells, click-through to PTY)
+    # and Recorded Replay mode (real PNG raster or fallback card, click -> Cell History).
+    if scr.graphics.len == 0:
+      return
+    for g in scr.graphics:
+      let gx = g.col
+      let gy = g.row
+      let card = el(r, "div", "terminal-graphics-overlay")
+      r.setAttribute(card, "data-graphics-protocol", $g.protocol)
+      r.setAttribute(card, "data-col", $gx)
+      r.setAttribute(card, "data-row", $gy)
+      r.setAttribute(card, "data-cols", $g.cols)
+      r.setAttribute(card, "data-rows", $g.rows)
+      r.setAttribute(card, "title",
+        if liveMode: g.summary
+        else: g.summary & " — click to inspect Cell History")
+      let leftPct = 100.0 * float(gx) / float(max(1, scr.cols))
+      let topPct = 100.0 * float(gy) / float(max(1, scr.rows))
+      let widthPct = 100.0 * float(max(1, g.cols)) / float(max(1, scr.cols))
+      let heightPct = 100.0 * float(max(1, g.rows)) / float(max(1, scr.rows))
+      r.setStyle(card, "position", "absolute")
+      r.setStyle(card, "left", formatFloat(leftPct, ffDecimal, 2) & "%")
+      r.setStyle(card, "top", formatFloat(topPct, ffDecimal, 2) & "%")
+      r.setStyle(card, "width", formatFloat(widthPct, ffDecimal, 2) & "%")
+      r.setStyle(card, "height", formatFloat(heightPct, ffDecimal, 2) & "%")
+      r.setStyle(card, "box-sizing", "border-box")
+      if g.imageDataUri.len > 0:
+        r.setAttribute(card, "data-has-image", "true")
+        r.setStyle(card, "pointer-events", if liveMode: "none" else: "auto")
+        r.setStyle(card, "cursor", if liveMode: "default" else: "pointer")
+        r.setStyle(card, "background", "transparent")
+        r.setStyle(card, "border", "none")
+        r.setStyle(card, "overflow", "hidden")
+        r.setStyle(card, "display", "flex")
+        r.setStyle(card, "align-items", "center")
+        r.setStyle(card, "justify-content", "center")
+        let img = el(r, "img", "terminal-graphics-img")
+        r.setAttribute(img, "src", g.imageDataUri)
+        r.setAttribute(img, "alt", g.summary)
+        r.setStyle(img, "width", "100%")
+        r.setStyle(img, "height", "100%")
+        r.setStyle(img, "object-fit", "contain")
+        r.setStyle(img, "display", "block")
+        r.setStyle(img, "pointer-events", "none")
+        r.appendChild(card, img)
+      else:
+        r.setStyle(card, "pointer-events", if liveMode: "none" else: "auto")
+        r.setStyle(card, "cursor", if liveMode: "default" else: "pointer")
+        r.setStyle(card, "border", "1px solid rgba(34,211,238,0.85)")
+        r.setStyle(card, "background", "rgba(34,211,238,0.14)")
+        r.setStyle(card, "border-radius", "4px")
+        r.setStyle(card, "display", "flex")
+        r.setStyle(card, "align-items", "center")
+        r.setStyle(card, "justify-content", "center")
+        r.setStyle(card, "font-size", "11px")
+        r.setStyle(card, "color", "#cffafe")
+        r.appendChild(card, r.createTextNode(g.summary))
+      if not liveMode:
+        wireOverlayClick[R, N](r, card, vm, gx, gy)
+      r.appendChild(graphicsLayer, card)
+
   # -- Screen grid & graphics overlays render effect (NO CSS SCALING!) --
   createRenderEffect proc() =
     let offered = vm.screenOffered.val
@@ -1553,48 +1620,14 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
         else: newTermScreen(vm.paneCols.val, vm.paneRows.val)
       r.setAttribute(grid, "data-write", "live")
       renderScreenRows[R, N](r, grid, liveScr, vm, -1, -1)
+      renderGraphicsLayer(liveScr, liveMode = true)
       return
     if vm.screen.isNil:
       return
     let screen = vm.shownScreen()
     r.setAttribute(grid, "data-write", $write)
     renderScreenRows[R, N](r, grid, screen, vm, selCol, selRow)
-
-    # Kitty APC / Sixel DCS graphics overlays (§5.4)
-    if screen.graphics.len > 0:
-      for g in screen.graphics:
-        let gx = g.col
-        let gy = g.row
-        let card = el(r, "div", "terminal-graphics-overlay")
-        r.setAttribute(card, "data-graphics-protocol", $g.protocol)
-        r.setAttribute(card, "data-col", $gx)
-        r.setAttribute(card, "data-row", $gy)
-        r.setAttribute(card, "data-cols", $g.cols)
-        r.setAttribute(card, "data-rows", $g.rows)
-        r.setAttribute(card, "title", g.summary & " — click to inspect Cell History")
-        let leftPct = 100.0 * float(gx) / float(max(1, screen.cols))
-        let topPct = 100.0 * float(gy) / float(max(1, screen.rows))
-        let widthPct = 100.0 * float(max(1, g.cols)) / float(max(1, screen.cols))
-        let heightPct = 100.0 * float(max(1, g.rows)) / float(max(1, screen.rows))
-        r.setStyle(card, "position", "absolute")
-        r.setStyle(card, "pointer-events", "auto")
-        r.setStyle(card, "cursor", "pointer")
-        r.setStyle(card, "left", formatFloat(leftPct, ffDecimal, 2) & "%")
-        r.setStyle(card, "top", formatFloat(topPct, ffDecimal, 2) & "%")
-        r.setStyle(card, "width", formatFloat(widthPct, ffDecimal, 2) & "%")
-        r.setStyle(card, "height", formatFloat(heightPct, ffDecimal, 2) & "%")
-        r.setStyle(card, "border", "1px solid rgba(34,211,238,0.85)")
-        r.setStyle(card, "background", "rgba(34,211,238,0.14)")
-        r.setStyle(card, "border-radius", "4px")
-        r.setStyle(card, "display", "flex")
-        r.setStyle(card, "align-items", "center")
-        r.setStyle(card, "justify-content", "center")
-        r.setStyle(card, "font-size", "11px")
-        r.setStyle(card, "color", "#cffafe")
-        r.setStyle(card, "box-sizing", "border-box")
-        r.appendChild(card, r.createTextNode(g.summary))
-        wireOverlayClick[R, N](r, card, vm, gx, gy)
-        r.appendChild(graphicsLayer, card)
+    renderGraphicsLayer(screen, liveMode = false)
 
   # -- Translucent Raw byte-event ribbon (directly behind scrubber bar!) --
   createRenderEffect proc() =
@@ -1608,8 +1641,23 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
     if not rawOn:
       return
     let tokens = vm.rawTokens()
-    let limit = min(tokens.len, 140)
-    for i in 0 ..< limit:
+    # Center the 140-token Raw ribbon window around the active write (or latest
+    # Kitty/Sixel graphic chunk in that write) so scrubbing large live PTY
+    # sessions always displays the exact CSI/SGR/KITTY pills for `shownW`!
+    var anchorIdx = -1
+    if shownW >= 0:
+      for idx, t in tokens:
+        if t.eventIndex == shownW:
+          if anchorIdx < 0: anchorIdx = idx
+          if t.kind in {rtKittyGraphics, rtSixelGraphics}:
+            anchorIdx = idx
+            break
+    let winStart =
+      if anchorIdx >= 0: max(0, min(anchorIdx - 18, max(0, tokens.len - 140)))
+      else: 0
+    let winEnd = min(tokens.len, winStart + 140)
+    var underCount = 0
+    for i in winStart ..< winEnd:
       let tok = tokens[i]
       let tokIdx = i
       let isCurWrite = (shownW >= 0 and tok.eventIndex == shownW)
@@ -1651,7 +1699,8 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
         r.appendChild(rawRibbonTop, pill)
 
       # Secondary synchronized byte/token layer directly behind the translucent glass bar
-      if i < 48:
+      if underCount < 48:
+        inc underCount
         let underTok = el(r, "span", "ct-raw-under-tok " & tense)
         let labelTxt =
           if tok.kind == rtText:

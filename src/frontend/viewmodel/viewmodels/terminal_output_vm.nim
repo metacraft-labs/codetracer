@@ -178,6 +178,15 @@ type
     selectedCellRow*: Signal[int]
     liveStatusMessage*: Signal[string]
     liveModel*: TerminalOutputModel
+    captureLiveHistory*: bool
+      ## When true, live PTY writes are coalesced at safe ANSI/Kitty frame
+      ## boundaries into `liveHistoryEvents` so dragging the scrubber backward
+      ## replays the live nested terminal session (including Kitty PNG frames!).
+    liveHistoryEvents*: seq[TerminalOutputEvent]
+    liveHistoryTimestampsMs*: seq[int64]
+    liveHistoryBuf*: string
+    liveHistoryLastFlushMs*: int64
+    liveHistoryMaterializedCount*: int
     onCellClick*: proc(col, row: int) {.closure.}
       ## Fired when a cell (or terminal graphic overlay) is clicked in Screen view.
     onLiveStartRequest*: proc(): bool {.closure.}
@@ -407,15 +416,74 @@ proc setLiveElapsedMs*(vm: TerminalOutputVM; ms: int64) =
   if vm.liveElapsedMs.val != clamped:
     vm.liveElapsedMs.val = clamped
 
+proc flushLiveHistoryChunk*(vm: TerminalOutputVM; force = false) =
+  ## Coalesce buffered live PTY bytes into a clean scrubbable event at safe
+  ## ANSI/Kitty boundaries (never splitting an escape or Kitty chunk mid-flight).
+  if vm.isNil or not vm.captureLiveHistory or vm.liveHistoryBuf.len == 0:
+    return
+  if not force and not vm.liveModel.isNil:
+    if vm.liveModel.liveScreen.kittyPending or
+       not vm.liveModel.liveScreen.isScannerGround():
+      return
+  let idx = vm.liveHistoryEvents.len
+  let ts = max(vm.liveElapsedMs.val, int64(idx) * 200'i64)
+  let ticks = uint64(1000 + idx * 100)
+  vm.liveHistoryEvents.add TerminalOutputEvent(
+    content: vm.liveHistoryBuf,
+    rrTicks: ticks,
+    eventIndex: idx,
+    logIndex: idx,
+    path: "codetracer-tui",
+    line: 1,
+    stdout: true,
+  )
+  vm.liveHistoryTimestampsMs.add ts
+  vm.liveHistoryBuf.setLen(0)
+  vm.liveHistoryLastFlushMs = ts
+
+proc updateHcrMarkerFractions(vm: TerminalOutputVM) =
+  let list = vm.hcrMarkers.val
+  if list.len == 0:
+    return
+  let denom = float(max(1, max(vm.events.val.len, vm.liveHistoryEvents.len)))
+  var updated = list
+  for i in 0 ..< updated.len:
+    if updated[i].writeIndex >= 0:
+      updated[i].fraction = clamp(float(updated[i].writeIndex) / denom, 0.06, 0.92)
+  vm.hcrMarkers.val = updated
+
+proc materializeLiveHistory*(vm: TerminalOutputVM) =
+  ## Materialize captured live PTY frames into `vm.events` + `vm.screen` so
+  ## outer Replay scrubbing & Raw byte-event inspection operate directly over
+  ## the real live PTY session (including Kitty PNG frames & HCR markers!).
+  if vm.isNil or not vm.captureLiveHistory:
+    return
+  vm.flushLiveHistoryChunk(force = false)
+  if vm.liveHistoryEvents.len == 0:
+    return
+  if vm.liveHistoryEvents.len == vm.liveHistoryMaterializedCount and
+     not vm.screen.isNil and vm.events.val.len == vm.liveHistoryEvents.len:
+    return
+  let cols = max(20, vm.paneCols.val)
+  let rows = max(6, vm.paneRows.val)
+  vm.eventTimestampsMs = vm.liveHistoryTimestampsMs
+  vm.setEvents(vm.liveHistoryEvents, cols = cols, rows = rows)
+  vm.liveHistoryMaterializedCount = vm.liveHistoryEvents.len
+  vm.updateHcrMarkerFractions()
+
 proc toggleRawOverlay*(vm: TerminalOutputVM) =
   ## Toggle translucent scrubber over the raw byte-event ribbon.
   if vm.isNil:
     return
+  if not vm.rawOverlayOpen.val and vm.captureLiveHistory:
+    vm.materializeLiveHistory()
   vm.rawOverlayOpen.val = not vm.rawOverlayOpen.val
 
 proc setRawOverlay*(vm: TerminalOutputVM; open: bool) =
   if vm.isNil:
     return
+  if open and vm.captureLiveHistory:
+    vm.materializeLiveHistory()
   vm.rawOverlayOpen.val = open
 
 proc addHcrMarker*(vm: TerminalOutputVM; generation: int; symbol: string;
@@ -423,15 +491,21 @@ proc addHcrMarker*(vm: TerminalOutputVM; generation: int; symbol: string;
   ## Record a live Hot Code Reload marker on the scrubber track.
   if vm.isNil:
     return
-  let n = vm.events.val.len
+  if vm.captureLiveHistory:
+    vm.flushLiveHistoryChunk(force = true)
+  let n = max(vm.events.val.len, vm.liveHistoryEvents.len)
   let ts = if elapsedMs >= 0: elapsedMs else: vm.liveElapsedMs.val
   let wIdx =
     if writeIndex >= 0: writeIndex
+    elif vm.captureLiveHistory and vm.paneMode.val == tmdLive:
+      max(0, vm.liveHistoryEvents.len)
     elif vm.paneMode.val == tmdLive: max(0, n)
     else: max(0, vm.shownWrite.val)
   let frac =
     if fraction >= 0.0 and fraction <= 1.0:
       fraction
+    elif vm.captureLiveHistory and n > 0:
+      clamp(float(wIdx) / float(max(1, n)), 0.06, 0.90)
     elif vm.paneMode.val == tmdLive:
       0.86
     elif n <= 1:
@@ -514,6 +588,8 @@ proc rawHexRows*(vm: TerminalOutputVM; bytesPerRow = 16): seq[HexDumpRow] =
   formatRawHexAscii(vm.events.val, vm.rawFilter.val, bytesPerRow)
 
 proc switchToRecorded*(vm: TerminalOutputVM; snapshotEventIndex = -1): bool =
+  if vm.captureLiveHistory:
+    vm.materializeLiveHistory()
   if vm.liveModel.isNil:
     vm.liveModel = newTerminalOutputModel(
       vm.events.val, cols = vm.paneCols.val, rows = vm.paneRows.val,
@@ -555,6 +631,24 @@ proc feedLiveOutput*(vm: TerminalOutputVM; data: string) =
   vm.liveModel.hasLiveProcess = true
   vm.hasLiveProcess.val = true
   vm.liveModel.feedLiveOutput(data)
+  # Reply automatically to Kitty capability queries (`a=q`) & DA1 fences!
+  if vm.liveModel.liveScreen.kittyReplies.len > 0:
+    let replies = vm.liveModel.liveScreen.kittyReplies
+    vm.liveModel.liveScreen.kittyReplies.setLen(0)
+    for rep in replies:
+      discard vm.liveModel.sendLiveKey(rep)
+  # Record coalesced live PTY frames for real outer-level scrubbing across HCR!
+  if vm.captureLiveHistory and data.len > 0:
+    vm.liveHistoryBuf.add data
+    if not vm.liveModel.liveScreen.kittyPending and
+       vm.liveModel.liveScreen.isScannerGround():
+      let elapsed = vm.liveElapsedMs.val
+      if vm.liveHistoryEvents.len == 0 or
+         vm.liveHistoryBuf.len >= 4096 or
+         (elapsed - vm.liveHistoryLastFlushMs) >= 160 or
+         ("\x1b_G" in vm.liveHistoryBuf):
+        vm.flushLiveHistoryChunk(force = false)
+        vm.updateHcrMarkerFractions()
   vm.liveVersion.val = vm.liveVersion.val + 1
 
 proc sendLiveInput*(vm: TerminalOutputVM; data: string): bool =
@@ -626,6 +720,13 @@ proc jumpToEvent*(vm: TerminalOutputVM; eventIndex: int) =
                                    rrTicks: fragment.rrTicks)
     if ev.eventIndex < 0:
       return
+  if vm.captureLiveHistory and vm.liveHistoryMaterializedCount > 0:
+    let evs = vm.events.val
+    for i, e in evs:
+      if e.eventIndex == ev.eventIndex:
+        vm.scrubPreview.val = i
+        vm.currentRRTicks.val = e.rrTicks
+        return
   vm.store.requestHistoricalNavigation("ct/event-jump", eventJumpArgs(ev))
 
 proc jumpToWrite*(vm: TerminalOutputVM; write: int) =
@@ -659,6 +760,10 @@ proc sendScrub(vm: TerminalOutputVM; write: int) =
   if vm.screen.isNil or write < 0 or write >= vm.screen.writes.len:
     return
   let ev = vm.screen.writes[write]
+  if vm.captureLiveHistory and vm.liveHistoryMaterializedCount > 0:
+    vm.scrubInFlight = false
+    vm.currentRRTicks.val = ev.rrTicks
+    return
   vm.scrubInFlight = ev.rrTicks != vm.lastTicks
   vm.store.requestHistoricalNavigation("ct/event-jump", eventJumpArgs(ev))
 
@@ -735,6 +840,9 @@ proc releaseScrub*(vm: TerminalOutputVM): int =
       vm.scrubPending = result
     else:
       vm.sendScrub(result)
+  if vm.captureLiveHistory and vm.liveHistoryMaterializedCount > 0:
+    vm.scrubSent = -1
+    return
   if not vm.scrubInFlight:
     vm.scrubSent = -1
     vm.scrubPreview.val = -1
@@ -753,7 +861,9 @@ proc scrubberMaxSlot*(vm: TerminalOutputVM): int =
   ## Maximum integer slot on the unified scrubber track.
   ## When LIVE is available, slot `n` (one past the last recorded write `n-1`)
   ## is the right-edge LIVE snap position.
-  let n = vm.events.val.len
+  let n =
+    if vm.captureLiveHistory: max(vm.events.val.len, vm.liveHistoryEvents.len)
+    else: vm.events.val.len
   if vm.canSnapLive():
     n
   else:
@@ -761,7 +871,9 @@ proc scrubberMaxSlot*(vm: TerminalOutputVM): int =
 
 proc scrubberCurrentSlot*(vm: TerminalOutputVM): int =
   ## Current integer slot on the unified scrubber track.
-  let n = vm.events.val.len
+  let n =
+    if vm.captureLiveHistory: max(vm.events.val.len, vm.liveHistoryEvents.len)
+    else: vm.events.val.len
   if vm.paneMode.val == tmdLive:
     vm.scrubberMaxSlot()
   else:
@@ -774,6 +886,8 @@ proc scrubToSlot*(vm: TerminalOutputVM; slot: int) =
   ## and seeks to that write.
   if vm.isNil:
     return
+  if vm.captureLiveHistory:
+    vm.materializeLiveHistory()
   let n = vm.events.val.len
   if vm.canSnapLive() and slot >= n:
     discard vm.switchToLive()
@@ -812,6 +926,8 @@ proc stepByteGroup*(vm: TerminalOutputVM; delta: int): int =
   ## cleanly into LIVE!
   if vm.isNil:
     return -1
+  if vm.captureLiveHistory:
+    vm.materializeLiveHistory()
   let n = vm.events.val.len
   if vm.paneMode.val == tmdLive:
     if delta < 0 and n > 0:

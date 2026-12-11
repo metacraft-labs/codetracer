@@ -1240,6 +1240,10 @@ proc syncVisualLayout*(s: TuiSession; rt: TuiRuntime) =
   else:
     s.refreshVisual(rt)
 
+var
+  visualReloadLastPollMs: int64 = 0
+  visualReloadLastToken: string = ""
+
 proc pumpVisual*(s: TuiSession; rt: TuiRuntime; nowMs: int64): bool =
   ## The idle tick: the player's answers applied, a held scrubber's
   ## coalesced frame asked for, playback advanced. Whether a pane changed.
@@ -1247,6 +1251,24 @@ proc pumpVisual*(s: TuiSession; rt: TuiRuntime; nowMs: int64): bool =
   if panes.isNil or (s.ended and not s.refused):
     return false
   var changed = s.visual.pump()
+  # Live `reprobuild` visual hot-reload watcher: when `REPRO_VISUAL_RELOAD_FILE`
+  # updates its generation token, re-fetch the current frame (and active pixel
+  # history, if any) in-place with zero restart of the TUI process.
+  let reloadPath = getEnv("REPRO_VISUAL_RELOAD_FILE", "")
+  if reloadPath.len > 0 and (nowMs - visualReloadLastPollMs) >= 180:
+    visualReloadLastPollMs = nowMs
+    if fileExists(reloadPath):
+      try:
+        let tok = readFile(reloadPath).strip()
+        if tok.len > 0 and tok != visualReloadLastToken:
+          visualReloadLastToken = tok
+          panes.frame.reloadCurrentFrame()
+          if panes.history.selectedPixel.val.isSome:
+            let px = panes.history.selectedPixel.val.get
+            panes.history.loadPixelHistory(px.x, px.y, panes.frame.currentFrame.val)
+          changed = true
+      except CatchableError:
+        discard
   if panes.player.pumpScrub(float(nowMs)):
     changed = true
   if panes.player.playState.val == Playing:
