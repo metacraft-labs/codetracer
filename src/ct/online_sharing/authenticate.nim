@@ -14,6 +14,7 @@
 ## - ``DesktopPortQuery``  = ``"desktop-port"``
 ## - ``DesktopTokenQuery`` = ``"desktop-cli-token"``
 
+import ../utilities/ct_output
 import std/[browsers, net, os, strformat, strutils, uri]
 import remote_config
 
@@ -64,9 +65,9 @@ proc authenticate*(remoteConfig: RemoteConfig, baseRemoteAddress: string) =
   # Build the auth URL that the browser will navigate to.
   let authUrl = authDesktopUrlFor(baseRemoteAddress, port)
 
-  echo "Opening browser for authentication..."
-  echo "If the browser does not open, navigate to:"
-  echo "  " & authUrl
+  outputLine "Opening browser for authentication..."
+  outputLine "If the browser does not open, navigate to:"
+  outputLine "  " & authUrl
 
   try:
     openDefaultBrowser(authUrl)
@@ -104,4 +105,4 @@ proc authenticate*(remoteConfig: RemoteConfig, baseRemoteAddress: string) =
   let successResponse = fmt"HTTP/1.1 302 Found\r\nLocation: {successRedirect}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
   client.send(successResponse)
 
-  echo "Authentication successful. Token saved."
+  outputLine "Authentication successful. Token saved."
