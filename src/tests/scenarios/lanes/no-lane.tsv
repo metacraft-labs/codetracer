@@ -1,7 +1,10 @@
-# Scenario files no lane lists, each with the reason (ci/test/scenario-lane-coverage.py).
+# Scenario files no lane a workflow runs lists, each with the reason (ci/test/scenario-lane-coverage.py).
 # A file here runs somewhere else, or is a known gap: a scenario written and never put in a
 # lane, which runs nowhere until it is. A gap row names the codetracer-pm issue that tracks it;
 # it leaves this file in the commit that adds the scenario to its lane.
+# Only a lane a workflow runs counts (`ci/test/scenarios.sh lane <lane>` or `just scenario-lane
+# <lane>` in .github/workflows): a scenario that only lanes with no CI job list is a gap too, and
+# its row leaves this file in the commit that gives one of those lanes a job.
 scenario	why
 docs/terminal-trace-macro.yaml	A documentation capture: ci/test/docs-captures.sh runs it for the captures docs/book-isonim names (nim-compile-time-tracing.md).
 tests/broken-trace-macro-expectation.yaml	Fails on purpose: ci/test/scenario-broken-run.sh runs it and checks the failure report.
@@ -11,3 +14,8 @@ tests/replay-idle-means-the-stop-is-shown.yaml	The pack mutation harness's own s
 wasm-panes/packaged-app-draws-its-panes-with-the-core.yaml	Runs against the packaged app in test-ui-tests.yml, not in a lane.
 agentic-coding/worktree-cancel-and-recover.yaml	Gap: stages agent-harbor, which no CI lane provides yet (codetracer-pm issues/2026-12-04-six-scenarios-run-in-no-lane.md).
 agentic-coding/worktree-session.yaml	Gap: stages agent-harbor, which no CI lane provides yet (codetracer-pm issues/2026-12-04-six-scenarios-run-in-no-lane.md).
+editor-hosted/debugger-controls.yaml	Gap: only the emacs and nvim lanes list it, and no CI workflow runs either lane yet.
+editor-hosted/generated-c-in-edit-mode.yaml	Gap: only the emacs and nvim lanes list it, and no CI workflow runs either lane yet.
+editor-hosted/generated-c-of-a-native-recording.yaml	Gap: only the emacs and nvim lanes list it, and no CI workflow runs either lane yet.
+editor-hosted/nim-static-block-tracing.yaml	Gap: only the emacs and nvim lanes list it, and no CI workflow runs either lane yet.
+editor-hosted/tests-from-the-source.yaml	Gap: only the emacs and nvim lanes list it, and no CI workflow runs either lane yet.
