@@ -973,6 +973,74 @@ mod tests {
         );
     }
 
+    /// Updating a key that is also a separator — the first key of a right-hand
+    /// node, copied up when that node split — replaces its descriptor: the
+    /// insert descends right of an equal separator, as the lookup does.
+    /// Updating every key of a tree that has split reaches every separator.
+    #[test]
+    fn updating_every_key_of_a_split_tree_replaces_each_descriptor() {
+        const KEYS: u64 = 1000;
+        let mut w = CowNamespaceWriter::new(CowLeafType::TypeA, false);
+        for k in 0..KEYS {
+            w.insert_and_commit(k, &k.to_le_bytes()).expect("insert");
+        }
+        for k in 0..KEYS {
+            w.insert_and_commit(k, &(k + 50_000).to_le_bytes()).expect("update");
+        }
+        assert_eq!(w.count(), KEYS, "an update added a key");
+
+        let image = w.serialize();
+        let r = CowNamespaceReader::open(&image, CowLeafType::TypeA).expect("open");
+        assert_eq!(r.key_count().expect("count"), KEYS as usize);
+        for k in 0..KEYS {
+            assert_eq!(
+                r.lookup(k).expect("lookup"),
+                &(k + 50_000).to_le_bytes(),
+                "key {k} kept its old descriptor"
+            );
+        }
+    }
+
+    /// Each commit publishes its root into the slot the published root is not
+    /// in, with a higher commit id, and leaves the previous commit in the other
+    /// slot: the double-buffered root of the module doc. A reloaded writer
+    /// continues the alternation.
+    #[test]
+    fn each_commit_publishes_into_the_slot_not_in_use() {
+        let slots = |image: &[u8]| {
+            (
+                (read_u64(image, OFF_ROOT0), read_u64(image, OFF_COMMIT0)),
+                (read_u64(image, OFF_ROOT1), read_u64(image, OFF_COMMIT1)),
+            )
+        };
+        let mut w = CowNamespaceWriter::new(CowLeafType::TypeA, false);
+        assert_eq!(slots(&w.serialize()), ((0, 0), (0, 0)));
+
+        w.insert_and_commit(1, &1u64.to_le_bytes()).expect("commit 1");
+        let first = w.committed_root();
+        assert_eq!(slots(&w.serialize()), ((first, 1), (0, 0)));
+
+        w.insert_and_commit(2, &2u64.to_le_bytes()).expect("commit 2");
+        let second = w.committed_root();
+        assert_eq!(slots(&w.serialize()), ((first, 1), (second, 2)));
+
+        w.insert_and_commit(3, &3u64.to_le_bytes()).expect("commit 3");
+        let third = w.committed_root();
+        assert_eq!(slots(&w.serialize()), ((third, 3), (second, 2)));
+
+        let mut reloaded = CowNamespaceWriter::load(&w.serialize(), CowLeafType::TypeA).expect("load");
+        reloaded.insert_and_commit(4, &4u64.to_le_bytes()).expect("commit 4");
+        let fourth = reloaded.committed_root();
+        assert_eq!(slots(&reloaded.serialize()), ((third, 3), (fourth, 4)));
+
+        let image = reloaded.serialize();
+        let r = CowNamespaceReader::open(&image, CowLeafType::TypeA).expect("open");
+        assert_eq!(r.commit_id(), 4);
+        for k in 1u64..=4 {
+            assert_eq!(r.lookup(k).expect("lookup"), &k.to_le_bytes());
+        }
+    }
+
     // ── bulk load ───────────────────────────────────────────────────────────
 
     /// Build `n` keys through `bulk_load` and read every one of them back out

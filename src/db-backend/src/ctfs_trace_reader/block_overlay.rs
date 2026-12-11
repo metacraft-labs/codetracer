@@ -1227,6 +1227,46 @@ mod tests {
         assert_eq!(reader.read_file("big.tc").unwrap(), big);
     }
 
+    /// A member of exactly one block's bytes is still "at most one block": it
+    /// is laid out as that data block, tagged with `CTFS_DIRECT`, with no
+    /// mapping block. One byte more needs a mapping block and two data blocks.
+    #[test]
+    fn test_overlay_writes_a_member_of_exactly_one_block_as_its_tagged_data_block() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("one-block.ct");
+        write_minimal_ctfs(&path, &[("meta.dat", b"m")]).unwrap();
+        let before = std::fs::metadata(&path).unwrap().len() / BLOCK_SIZE as u64;
+
+        let whole: Vec<u8> = (0..BLOCK_SIZE as u32).map(|i| (i % 253) as u8).collect();
+        let over: Vec<u8> = (0..(BLOCK_SIZE + 1) as u32).map(|i| (i % 241) as u8).collect();
+        let backing = Box::new(LocalFileSource::open(&path).unwrap());
+        let mut overlay = CtfsBlockOverlay::new(backing, OverlayMode::Persist).unwrap();
+        overlay.write_internal_file("whole.tc", &whole).unwrap();
+        assert_eq!(
+            overlay.next_free_block(),
+            before + 1,
+            "a member of exactly one block claims one block"
+        );
+        overlay.write_internal_file("over.tc", &over).unwrap();
+        assert_eq!(
+            overlay.next_free_block(),
+            before + 4,
+            "one byte more claims a mapping block and two data blocks"
+        );
+        let mut sink = FileBlockSink::open(&path).unwrap();
+        overlay.flush(&mut sink).unwrap();
+
+        let mut reader = CtfsReader::open(&path).unwrap();
+        assert_eq!(
+            reader.file_entry("whole.tc"),
+            Some((whole.len() as u64, CTFS_DIRECT | before)),
+            "a one-block member is its tagged data block"
+        );
+        assert_eq!(reader.file_entry("over.tc"), Some((over.len() as u64, before + 1)));
+        assert_eq!(reader.read_file("whole.tc").unwrap(), whole);
+        assert_eq!(reader.read_file("over.tc").unwrap(), over);
+    }
+
     // ── Root directories larger than block 0 (ctfs-container.md §1) ──────
 
     /// The entry count the MCR recorder declares when it takes periodic
@@ -1848,6 +1888,45 @@ mod tests {
             .unwrap();
         assert_eq!(overlay.find_file_entry("again.tc").unwrap(), Some(slot));
         assert_eq!(overlay.file_names().unwrap(), vec!["again.tc".to_string()]);
+    }
+
+    /// The last root block is a root block too: a raw write of block
+    /// `root_blocks - 1` drops the image, both when it is the only root block
+    /// (a directory that fits block 0) and when it ends the recorder's
+    /// 16-block checkpointing directory.
+    #[test]
+    fn test_overlay_raw_writes_of_the_last_root_block_drop_the_directory_image() {
+        let last = CHECKPOINTED_ROOT_ENTRIES as usize - 1;
+        for (max_root_entries, slot) in [(31, 0), (CHECKPOINTED_ROOT_ENTRIES, last)] {
+            let (raw, root_blocks) = root_region_container(5, max_root_entries, &[(slot, member_name(slot))]);
+            let mut overlay =
+                CtfsBlockOverlay::new(Box::new(InMemoryBlockSource::new(raw)), OverlayMode::InMemory).unwrap();
+            let name_at = entry_offset(16, slot) + FILE_ENTRY_NAME_OFFSET;
+            let (block, in_block) = ((name_at / BLOCK_SIZE) as u64, name_at % BLOCK_SIZE);
+            assert_eq!(block, root_blocks as u64 - 1, "slot {slot} is in the last root block");
+            assert_eq!(overlay.find_file_entry(&member_name(slot)).unwrap(), Some(slot));
+
+            let mut bytes = overlay.read_block(block).unwrap();
+            bytes[in_block..in_block + 8].copy_from_slice(&base40_encode("renamed.tc").unwrap().to_le_bytes());
+            overlay.write_block(block, bytes).unwrap();
+            assert_eq!(
+                overlay.find_file_entry("renamed.tc").unwrap(),
+                Some(slot),
+                "write_block of root block {block} of {root_blocks} kept a stale directory image"
+            );
+            assert!(!overlay.has_file(&member_name(slot)).unwrap());
+
+            overlay
+                .mutate_block(block, |b| {
+                    b[in_block..in_block + 8].copy_from_slice(&base40_encode("again.tc").unwrap().to_le_bytes());
+                })
+                .unwrap();
+            assert_eq!(
+                overlay.file_names().unwrap(),
+                vec!["again.tc".to_string()],
+                "mutate_block of root block {block} of {root_blocks} kept a stale directory image"
+            );
+        }
     }
 
     /// The overlay adds members to a closed container and keeps the root region

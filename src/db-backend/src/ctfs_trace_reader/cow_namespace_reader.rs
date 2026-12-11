@@ -521,4 +521,31 @@ mod tests {
             Some(CowNsError::TooShort)
         );
     }
+
+    /// The header's flags bit 0 names the leaf type, and a caller that opens
+    /// the image as the other type is refused by name instead of reading
+    /// 8-byte descriptors as 16-byte ones (or the reverse).
+    #[test]
+    fn rejects_a_leaf_type_the_header_does_not_declare() {
+        let type_a = single_leaf_image(&[(1, [4; 8])]);
+        assert_eq!(
+            CowNamespaceReader::open(&type_a, CowLeafType::TypeB).err(),
+            Some(CowNsError::LeafTypeMismatch {
+                expected: CowLeafType::TypeB,
+                found: CowLeafType::TypeA,
+            })
+        );
+        let mut type_b = type_a.clone();
+        type_b[OFF_FLAGS] = 0b1;
+        assert_eq!(
+            CowNamespaceReader::open(&type_b, CowLeafType::TypeA).err(),
+            Some(CowNsError::LeafTypeMismatch {
+                expected: CowLeafType::TypeA,
+                found: CowLeafType::TypeB,
+            })
+        );
+        // The fixture is otherwise valid: opened as its own type, it reads.
+        let r = CowNamespaceReader::open(&type_a, CowLeafType::TypeA).expect("open");
+        assert_eq!(r.lookup(1).expect("lookup"), &[4u8; 8]);
+    }
 }
