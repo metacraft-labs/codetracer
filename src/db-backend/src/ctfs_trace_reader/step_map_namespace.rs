@@ -752,6 +752,58 @@ mod tests {
         assert!(ns.step_ids_on_line(PathId(0), 1).is_none());
     }
 
+    /// The greatest line carrying a step in the half-open step range `[start,
+    /// end)`, across every path; 0 when no step is in range.
+    #[test]
+    fn max_line_in_step_range_is_the_greatest_line_with_a_step_in_range() {
+        let entries = vec![
+            (PathId(0), 10, vec![StepId(2), StepId(52)]),
+            (PathId(0), 11, vec![StepId(3)]),
+            (PathId(0), 20, vec![StepId(50)]),
+            (PathId(1), 15, vec![StepId(4)]),
+        ];
+        let ns = StepMapNamespace::parse(&serialize_step_map(&entries)).expect("parse");
+        assert_eq!(ns.max_line_in_step_range(StepId(0), StepId(60)), 20);
+        assert_eq!(
+            ns.max_line_in_step_range(StepId(0), StepId(50)),
+            15,
+            "the end of the range is exclusive"
+        );
+        assert_eq!(ns.max_line_in_step_range(StepId(2), StepId(4)), 11);
+        assert_eq!(ns.max_line_in_step_range(StepId(51), StepId(60)), 10);
+        assert_eq!(ns.max_line_in_step_range(StepId(5), StepId(50)), 0, "no step in range");
+        assert_eq!(
+            ns.max_line_in_step_range(StepId(60), StepId(0)),
+            0,
+            "an inverted range is empty"
+        );
+    }
+
+    /// A table covers a trace when it records exactly that trace's step ids,
+    /// 0 to `step_count - 1`; an empty table covers only an empty trace.
+    #[test]
+    fn covers_all_steps_only_when_every_step_id_is_recorded() {
+        let empty = StepMapNamespace::parse(&serialize_step_map(&[])).expect("parse");
+        assert!(empty.covers_all_steps(0));
+        assert!(
+            !empty.covers_all_steps(1),
+            "an empty table does not cover a trace with steps"
+        );
+
+        let entries = vec![
+            (PathId(0), 10, vec![StepId(0), StepId(2)]),
+            (PathId(1), 4, vec![StepId(1), StepId(3)]),
+        ];
+        let ns = StepMapNamespace::parse(&serialize_step_map(&entries)).expect("parse");
+        assert!(ns.covers_all_steps(4));
+        assert!(!ns.covers_all_steps(5), "step 4 is missing");
+        assert!(!ns.covers_all_steps(3), "step 3 is past the trace");
+
+        let shifted = vec![(PathId(0), 10, vec![StepId(1), StepId(2), StepId(3)])];
+        let ns = StepMapNamespace::parse(&serialize_step_map(&shifted)).expect("parse");
+        assert!(!ns.covers_all_steps(3), "step 0 is missing");
+    }
+
     // ── Version 2 (internal-files.md §"`step-map.ns`") ───────────────────
 
     fn varint(out: &mut Vec<u8>, mut v: u64) {

@@ -327,4 +327,21 @@ mod tests {
         let err = decode_snapshot_payload("cp0.mem", &members[0].1, &index).unwrap_err();
         assert!(err.contains("frame 1"), "{err}");
     }
+
+    /// The last frame may declare anything from one byte up to and INCLUDING
+    /// the chunk size, so a payload that is an exact multiple of the chunk size
+    /// (its last frame is a full chunk) decodes like any other.
+    #[test]
+    fn a_payload_of_exactly_one_whole_chunk_round_trips() {
+        let bytes = payload(SNAPSHOT_PAYLOAD_CHUNK_BYTES);
+        let members = encode_snapshot_payload("cp0.mem", &bytes).unwrap();
+        assert_eq!(
+            members.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
+            ["cp0.mzd", "cp0.mzi"],
+            "a payload of more than one block is written in the compressed form"
+        );
+        let decoded = decode_snapshot_payload("cp0.mem", &members[0].1, &members[1].1).unwrap();
+        assert_eq!(decoded.len(), bytes.len());
+        assert!(decoded == bytes, "the full last frame must inflate back to the payload");
+    }
 }

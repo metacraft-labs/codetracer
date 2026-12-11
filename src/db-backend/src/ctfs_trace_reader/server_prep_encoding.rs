@@ -368,4 +368,27 @@ mod tests {
         image.push(2u8); // tagSnapshot — must not silently truncate
         assert!(decode_memwrites(&image).is_err());
     }
+
+    /// The header's `write_count` must match the records the image carries: an
+    /// image cut at a record boundary (every remaining record still parses) or
+    /// one whose header claims an extra write is refused, never read as a
+    /// shorter write log.
+    #[test]
+    fn decode_refuses_a_write_count_that_disagrees_with_the_records() {
+        let image = encode_memwrites(&CollapsedMemwrites {
+            per_address: vec![(0x1000, vec![mw(10, 0xA, 8, 0, 1), mw(20, 0xB, 8, 1, 2)])],
+        });
+        assert_eq!(decode_memwrites(&image).expect("the untouched image decodes").len(), 2);
+
+        // Drop the last whole 42-byte record: what remains is well-framed.
+        let cut = &image[..image.len() - 42];
+        let err = decode_memwrites(cut).expect_err("a missing record must be refused");
+        assert!(err.contains("write_count 2 != decoded 1"), "{err}");
+
+        // Claim three writes in a header followed by two records.
+        let mut inflated = image.clone();
+        inflated[8..16].copy_from_slice(&3u64.to_le_bytes());
+        let err = decode_memwrites(&inflated).expect_err("an inflated count must be refused");
+        assert!(err.contains("write_count 3 != decoded 2"), "{err}");
+    }
 }

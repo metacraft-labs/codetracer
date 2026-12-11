@@ -1238,6 +1238,29 @@ mod tests {
         assert!(err.contains("must have end_wall_ns"), "unexpected error: {err}");
     }
 
+    /// Either end field alone refuses an open record; an open record with both
+    /// at 0 decodes.
+    #[test]
+    fn rejects_open_record_with_either_end_field_set() {
+        for (end_wall_ns, end_step) in [(5, 0), (0, 9)] {
+            let mut span = sample_span(1);
+            span.is_open = true;
+            span.end_wall_ns = end_wall_ns;
+            span.end_step = end_step;
+            let err = decode_span_record(&encode_span_record(&span))
+                .expect_err("an open record with an end field set must be refused");
+            assert!(err.contains("must have end_wall_ns"), "unexpected error: {err}");
+        }
+
+        let mut span = sample_span(1);
+        span.is_open = true;
+        span.end_wall_ns = 0;
+        span.end_step = 0;
+        let decoded = decode_span_record(&encode_span_record(&span)).expect("an open record with no end decodes");
+        assert!(decoded.is_open);
+        assert_eq!((decoded.end_wall_ns, decoded.end_step), (0, 0));
+    }
+
     #[test]
     fn rejects_trailing_bytes_inside_a_record() {
         let mut bytes = encode_span_record(&sample_span(1));
