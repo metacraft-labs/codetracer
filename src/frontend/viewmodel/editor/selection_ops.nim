@@ -377,6 +377,103 @@ proc applyRangeOp*(ctx: OpCtx; op: SelectionOp; r: SelectionRange): RangeOutcome
 # THE APPLY-ACROSS-RANGES HELPER — §7's fifth deliverable
 # ===========================================================================
 
+var changeByRangeFastEnabled* = true
+  ## Off, every call takes the general loop: how the differential test
+  ## compares the two paths on the same input.
+
+var changeByRangeFastPaths* = 0
+  ## How many `changeByRange` calls were reconciled by `fastReconcile`
+  ## rather than by the per-range rebase loop: what a test reads to know
+  ## which path a case took.
+
+func spanOf(r: SelectionRange): tuple[lo, hi: int] =
+  case r.kind
+  of srEmpty: (r.pos, r.pos)
+  of srNonEmpty: (r.lo, r.hi)
+
+func shifted(r: SelectionRange; d: int): SelectionRange =
+  result = r
+  case result.kind
+  of srEmpty: result.pos += d
+  of srNonEmpty:
+    result.lo += d
+    result.hi += d
+
+func effectSpan(e: Effect): tuple[has: bool; lo, hi: int] =
+  case e.kind
+  of efRevealRange: (true, e.rangeFrom, e.rangeTo)
+  of efMoveCaretTo: (true, e.caret, e.caret)
+  else: (false, 0, 0)
+
+func shiftedEffect(e: Effect; d: int): Effect =
+  case e.kind
+  of efRevealRange:
+    Effect(kind: efRevealRange, rangeFrom: e.rangeFrom + d, rangeTo: e.rangeTo + d)
+  of efMoveCaretTo: Effect(kind: efMoveCaretTo, caret: e.caret + d)
+  else: e
+
+type Reconciled = tuple[changes: ChangeSet; ranges: seq[SelectionRange];
+                         effects: seq[Effect]]
+
+proc fastReconcile(docLen: int; results: seq[RangeOutcome]): Option[Reconciled] =
+  ## The per-range results reconciled in ONE pass, when no result's edits
+  ## or positions come near another's: then rebasing each new result over
+  ## the accumulated ones is a shift by the length change of the edits
+  ## before it, and the change set is the edits taken together.
+  ##
+  ## The preconditions, checked here per call, in start-document
+  ## coordinates, for every result k after the first:
+  ##   * its edits begin strictly after every earlier result's last edit
+  ##     ends: no two touch, so no tie has an order to decide;
+  ##   * its range and positioned effects lie strictly after every earlier
+  ##     result's last edit, so the shift moves them whole;
+  ##   * every earlier result's range and positioned effects lie strictly
+  ##     before its edits, so its edits do not move them.
+  ## Anything else is `none`, and `changeByRange` takes its general loop.
+  ## Empty edits (nothing deleted, nothing inserted) change nothing and are
+  ## left out of both the checks and the change set.
+  var allEdits: seq[Edit] = @[]
+  var ranges = newSeqOfCap[SelectionRange](results.len)
+  var effects: seq[Effect] = @[]
+  var lastEditEnd = -1      # the end of the latest earlier edit (old coords)
+  var earlierReach = -1     # the furthest earlier position, as old coords
+  var shift = 0             # the earlier edits' total length change
+  for k in 0 ..< results.len:
+    template res: untyped = results[k]
+    var first = high(int)
+    var delta = 0
+    var anyEdit = false
+    for e in res.edits:
+      if e.toPos == e.fromPos and e.insert.len == 0: continue
+      if e.fromPos <= lastEditEnd: return none(Reconciled)
+      first = min(first, e.fromPos)
+      delta += e.insert.len - (e.toPos - e.fromPos)
+      anyEdit = true
+    if anyEdit and first <= earlierReach: return none(Reconciled)
+    let span = spanOf(res.range)
+    var lo = span.lo
+    var hi = span.hi
+    for e in res.effects:
+      let s = effectSpan(e)
+      if s.has:
+        lo = min(lo, s.lo)
+        hi = max(hi, s.hi)
+    if lo <= lastEditEnd: return none(Reconciled)
+    for e in res.edits:
+      if not (e.toPos == e.fromPos and e.insert.len == 0):
+        allEdits.add e
+        lastEditEnd = max(lastEditEnd, e.toPos)
+    # This result's furthest position, in old coordinates. A position past
+    # its own edits stands `delta` further on than in the old text, one
+    # before them does not; whichever is further is the bound kept.
+    earlierReach = max(earlierReach, max(hi, hi - delta))
+    if anyEdit: earlierReach = max(earlierReach, lastEditEnd)
+    ranges.add res.range.shifted(shift)
+    for e in res.effects: effects.add e.shiftedEffect(shift)
+    shift += delta
+  inc changeByRangeFastPaths
+  some((changeSet(docLen, allEdits), ranges, effects))
+
 proc changeByRange*(docLen: int; sel: EditorSelection;
                     f: proc (r: SelectionRange): RangeOutcome): Transaction =
   ## Run `f` over every range of `sel` and reconcile the results into ONE
@@ -394,25 +491,37 @@ proc changeByRange*(docLen: int; sel: EditorSelection;
   ## `change_set.nim`.
   if sel.rangeCount == 0:
     raise newException(SelectionError, "changeByRange: an empty selection")
-  let first = f(sel[0])
-  var changes = changeSet(docLen, first.edits)
-  var ranges = @[first.range]
-  var effects = first.effects
-  for i in 1 ..< sel.rangeCount:
-    let res = f(sel[i])
-    let newChanges = changeSet(docLen, res.edits)
-    let rb = rebase(changes, newChanges)
-    # `bOverA` is the new change re-expressed to apply after everything
-    # accumulated so far; `aOverB` is everything accumulated re-expressed to
-    # apply after the new change. The reference spells those two as
-    # `newChanges.map(changes)` and `changes.mapDesc(newChanges, true)`.
-    let newMapped = rb.bOverA
-    let mapBy = rb.aOverB
-    for j in 0 ..< ranges.len:
-      ranges[j] = mapRange(ranges[j], newMapped)
-    ranges.add mapRange(res.range, mapBy)
-    effects = mapEffects(effects, newMapped) & mapEffects(res.effects, mapBy)
-    changes = compose(changes, newMapped)
+  # Each range's result, computed once, against the start document.
+  var results = newSeqOfCap[RangeOutcome](sel.rangeCount)
+  for i in 0 ..< sel.rangeCount: results.add f(sel[i])
+  var changes: ChangeSet
+  var ranges: seq[SelectionRange]
+  var effects: seq[Effect]
+  let fast = if results.len > 1 and changeByRangeFastEnabled:
+               fastReconcile(docLen, results)
+             else: none(Reconciled)
+  if fast.isSome:
+    (changes, ranges, effects) = fast.get
+  else:
+    let first = results[0]
+    changes = changeSet(docLen, first.edits)
+    ranges = @[first.range]
+    effects = first.effects
+    for i in 1 ..< sel.rangeCount:
+      template res: untyped = results[i]
+      let newChanges = changeSet(docLen, res.edits)
+      let rb = rebase(changes, newChanges)
+      # `bOverA` is the new change re-expressed to apply after everything
+      # accumulated so far; `aOverB` is everything accumulated re-expressed to
+      # apply after the new change. The reference spells those two as
+      # `newChanges.map(changes)` and `changes.mapDesc(newChanges, true)`.
+      let newMapped = rb.bOverA
+      let mapBy = rb.aOverB
+      for j in 0 ..< ranges.len:
+        ranges[j] = mapRange(ranges[j], newMapped)
+      ranges.add mapRange(res.range, mapBy)
+      effects = mapEffects(effects, newMapped) & mapEffects(res.effects, mapBy)
+      changes = compose(changes, newMapped)
   transaction(changes, some(editorSelection(ranges, sel.primaryIndex)), effects)
 
 proc changeByRange*(doc: string; sel: EditorSelection;

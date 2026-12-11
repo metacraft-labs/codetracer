@@ -247,13 +247,13 @@ ARMS = [
     Arm(
         "M3", OPS,
         "    raise newException(SelectionError, \"changeByRange: an empty selection\")\n"
-        "  let first = f(sel[0])\n",
+        "  # Each range's result, computed once, against the start document.\n",
         "    raise newException(SelectionError, \"changeByRange: an empty selection\")\n"
         "  if sel.rangeCount > 0:\n"
         "    let only = f(sel[sel.primaryIndex])\n"
         "    return transaction(changeSet(docLen, only.edits),\n"
         "                       some(editorSelection([only.range], 0)), only.effects)\n"
-        "  let first = f(sel[0])\n",
+        "  # Each range's result, computed once, against the start document.\n",
         T_INSERT_K7,
         "**THE MILESTONE'S ONLY INTERESTING FAILURE MODE, PERFORMED.** The "
         "operation reads `s.ranges[s.primary]` and nothing else, which is "
