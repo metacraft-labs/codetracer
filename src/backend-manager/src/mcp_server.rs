@@ -4996,3 +4996,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
+
+/// Behaviour tests of the request handlers, against a stand-in daemon.
+#[cfg(all(test, unix))]
+mod handler_tests;
