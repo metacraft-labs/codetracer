@@ -398,23 +398,46 @@ if (!Math.trunc) {
 }
 
 var objectID_889192610 = [0];
-let __acpSdk;
-try {
-  __acpSdk = require('@agentclientprotocol/sdk');
-} catch (e) {
-  const path = require('path');
-  const candidates = [
-    path.join(process.cwd(), 'node_modules', '@agentclientprotocol', 'sdk'),
-    path.join(process.cwd(), 'node-packages', 'node_modules', '@agentclientprotocol', 'sdk')
-  ];
-  for (const c of candidates) {
-    try {
-      __acpSdk = require(c);
-      break;
-    } catch {}
-  }
-  if (!__acpSdk) throw e;
+function __ctAcpSdkStandIn() {
+  const noop = () => {};
+  return { PROTOCOL_VERSION: 0, ndJsonStream: noop };
 }
+
+function __ctLoadAcpSdk(fromDir) {
+  // { sdk, ready }: sdk is the module when it loaded synchronously, else
+  // null; ready is a promise of the module that rejects with the reason it
+  // could not be found or loaded.
+  if (typeof fromDir !== 'string' || fromDir.length === 0) {
+    return { sdk: null, ready: Promise.reject(new Error(
+      'the directory CodeTracer was loaded from is unknown, so its own ' +
+      '@agentclientprotocol/sdk cannot be located')) };
+  }
+  let file;
+  try {
+    file = require.resolve('@agentclientprotocol/sdk', { paths: [fromDir] });
+  } catch (e) {
+    return { sdk: null, ready: Promise.reject(e) };
+  }
+  try {
+    const sdk = require(file);
+    return { sdk: sdk, ready: Promise.resolve(sdk) };
+  } catch (e) {
+    if (e && (e.code === 'ERR_REQUIRE_ESM' || e.code === 'ERR_REQUIRE_ASYNC_MODULE')) {
+      return { sdk: null, ready: import(require('url').pathToFileURL(file).href) };
+    }
+    return { sdk: null, ready: Promise.reject(e) };
+  }
+}
+
+let __acpSdk = __ctAcpSdkStandIn();
+let __acpSdkLoadError = null;
+const __acpSdkReady = (function () {
+  const loaded = __ctLoadAcpSdk(typeof __dirname === 'string' ? __dirname : '');
+  if (loaded.sdk !== null) __acpSdk = loaded.sdk;
+  return loaded.ready.then(
+    (sdk) => { __acpSdk = sdk; return true; },
+    (e) => { __acpSdkLoadError = e; return false; });
+})();
 
 
 function isFatPointer_33557131(ti_33557132) {

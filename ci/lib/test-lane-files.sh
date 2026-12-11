@@ -1730,6 +1730,17 @@ test_lane_files() {
 		# and under `mkdtemp` directories.
 		echo src/frontend/tests/index_config_user_only_settings_test.nim
 		#
+		# `acp_sdk_resolution_test.nim` starts the main process's ACP module
+		# (`ct/acp/acp.nim`) in child node processes whose working folder
+		# ships a planted `@agentclientprotocol/sdk` (in `node_modules` and in
+		# `node-packages/node_modules`): with no SDK in the install, with the
+		# SDK beside it, with it only on `NODE_PATH`, and on a node without
+		# `require(esm)`. The planted package is never loaded, and the
+		# install's SDK completes an `initialize` round trip. Needs the SDK
+		# where the lane's node finds it (the dev shell's `NODE_PATH`);
+		# writes only under `mkdtemp` directories, which it removes.
+		echo src/frontend/tests/acp_sdk_resolution_test.nim
+		#
 		# `host_session_guard_test.nim` holds `ct host`'s admission rule to
 		# the cases one end-to-end run cannot reach: a supervisor's secret
 		# (used, removed from the environment, refused when weak without

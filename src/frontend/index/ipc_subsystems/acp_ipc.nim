@@ -784,6 +784,14 @@ proc ensureAcpConnection(): Future[void] {.async.} =
     return
 
   try:
+    # The SDK is loaded from CodeTracer's own install, possibly through a
+    # dynamic `import()` that is still settling (`acp.acpSdkReady`). When it
+    # could not be loaded there is no client to start: say why, once per
+    # attempt, instead of failing on the inert stand-in below.
+    if not (await acpSdkReady):
+      errorPrint "[acp_ipc]: error: the ACP SDK (@agentclientprotocol/sdk) ",
+        "could not be loaded from CodeTracer's install: ", acpSdkLoadError
+      return
     let (launchCmd, launchArgs) = resolveAcpLaunchConfig(
       $getEnv(cstring(AgentCommandEnvVar)),
       $getEnv(cstring(AgentArgsEnvVar)))

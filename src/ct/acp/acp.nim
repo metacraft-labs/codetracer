@@ -2,34 +2,68 @@ import std/[jsffi, asyncjs]
 
 # Lightweight Nim bindings for @agentclientprotocol/sdk (To be used as part of the main index process)
 
-# Try to require from several common locations so dev/prod builds both work.
+# Where the SDK comes from: CodeTracer's own install, never the working folder.
+#
+# The package is resolved the way Node resolves a dependency of THIS file
+# (https://nodejs.org/api/modules.html#all-together): the `node_modules`
+# folders from the directory this file was loaded from upwards (`__dirname`),
+# then the module search path the launchers set to the install's
+# `node_modules` (`NODE_PATH`: `ct/launch/electron.nim`, `ct/trace/host.nim`),
+# then Node's global folders. `require.resolve` with `paths` searches exactly
+# that list, and nothing relative to `process.cwd()`. `ct` is started from
+# inside whatever checkout the user is looking at, and a package found under
+# that folder is the checkout's code, not CodeTracer's: it is never loaded.
+#
+# The package is an ES module (`"type": "module"`). A runtime that can
+# `require()` an ES module loads it here, synchronously. One that cannot
+# (`ERR_REQUIRE_ESM`) loads the same resolved file through a dynamic
+# `import()` (https://nodejs.org/api/esm.html#import-expressions), which
+# settles later. `__acpSdkReady` resolves to `true` once `__acpSdk` is the
+# SDK, and to `false` when the SDK cannot be found or loaded; until then, and
+# after such a failure, `__acpSdk` is an inert stand-in so the main process
+# still boots. `__acpSdkLoadError` keeps the reason, which the first ACP
+# connection reports (`acp_ipc.ensureAcpConnection`).
 {.emit: """
-let __acpSdk;
-try {
-  __acpSdk = require('@agentclientprotocol/sdk');
-} catch (e) {
-  const path = require('path');
-  const candidates = [
-    path.join(process.cwd(), 'node_modules', '@agentclientprotocol', 'sdk'),
-    path.join(process.cwd(), 'node-packages', 'node_modules', '@agentclientprotocol', 'sdk')
-  ];
-  for (const c of candidates) {
-    try {
-      __acpSdk = require(c);
-      break;
-    } catch {}
+function __ctAcpSdkStandIn() {
+  const noop = () => {};
+  return { PROTOCOL_VERSION: 0, ndJsonStream: noop };
+}
+
+function __ctLoadAcpSdk(fromDir) {
+  // { sdk, ready }: sdk is the module when it loaded synchronously, else
+  // null; ready is a promise of the module that rejects with the reason it
+  // could not be found or loaded.
+  if (typeof fromDir !== 'string' || fromDir.length === 0) {
+    return { sdk: null, ready: Promise.reject(new Error(
+      'the directory CodeTracer was loaded from is unknown, so its own ' +
+      '@agentclientprotocol/sdk cannot be located')) };
   }
-  if (!__acpSdk) {
-    // ESM-only package — degrade gracefully so the main process still boots
-    const noop = () => {};
-    __acpSdk = {
-      PROTOCOL_VERSION: 0,
-      ndJsonStream: noop,
-      createServer: noop,
-      createClient: noop,
-    };
+  let file;
+  try {
+    file = require.resolve('@agentclientprotocol/sdk', { paths: [fromDir] });
+  } catch (e) {
+    return { sdk: null, ready: Promise.reject(e) };
+  }
+  try {
+    const sdk = require(file);
+    return { sdk: sdk, ready: Promise.resolve(sdk) };
+  } catch (e) {
+    if (e && (e.code === 'ERR_REQUIRE_ESM' || e.code === 'ERR_REQUIRE_ASYNC_MODULE')) {
+      return { sdk: null, ready: import(require('url').pathToFileURL(file).href) };
+    }
+    return { sdk: null, ready: Promise.reject(e) };
   }
 }
+
+let __acpSdk = __ctAcpSdkStandIn();
+let __acpSdkLoadError = null;
+const __acpSdkReady = (function () {
+  const loaded = __ctLoadAcpSdk(typeof __dirname === 'string' ? __dirname : '');
+  if (loaded.sdk !== null) __acpSdk = loaded.sdk;
+  return loaded.ready.then(
+    (sdk) => { __acpSdk = sdk; return true; },
+    (e) => { __acpSdkLoadError = e; return false; });
+})();
 """.}
 
 type
@@ -81,6 +115,16 @@ proc newAgentSideConnection*(toAgent: js; stream: AcpStream): AgentSideConnectio
   importjs: "(new __acpSdk.AgentSideConnection(#, #))".}
 
 let PROTOCOL_VERSION* {.importjs: "__acpSdk.PROTOCOL_VERSION".}: int
+
+let acpSdkReady* {.importjs: "__acpSdkReady".}: Future[bool]
+  ## Resolves to `true` once the SDK is loaded from CodeTracer's own install
+  ## and to `false` when it cannot be found or loaded there (the loader
+  ## above). Await it before the first use of the SDK: on a runtime that
+  ## cannot `require()` an ES module the SDK arrives through `import()`.
+
+let acpSdkLoadError* {.importjs: "(__acpSdkLoadError === null ? '' : String((__acpSdkLoadError && __acpSdkLoadError.message) || __acpSdkLoadError))".}: cstring
+  ## Why the SDK could not be loaded, once `acpSdkReady` resolved to
+  ## `false`; empty otherwise.
 
 proc settle*(request: Future[JsObject]): Future[JsObject] {.
   importjs: "(#).then((value) => ({ ok: true, value: value }), (error) => ({ ok: false, error: error }))".}
