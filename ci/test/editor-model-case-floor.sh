@@ -19,6 +19,10 @@
 #   bash ci/test/editor-model-case-floor.sh PLAT-37
 #   bash ci/test/editor-model-case-floor.sh PLAT-38
 #
+#   bash ci/test/editor-model-case-floor.sh --print-spec-path
+#     prints the milestone file the gate reads, as an absolute path, and gates
+#     nothing (see the option's block below).
+#
 # THIS FILE WAS `plat24-case-floor.sh` AND IT GREW AN ARGUMENT
 # ===========================================================
 # It was renamed rather than copied, deliberately. PLAT-25 needs the same
@@ -121,6 +125,23 @@ MILESTONE_ID="${1:-PLAT-24}"
 SPECS_DIR="${CT_SPECS_DIR:-../codetracer-pm}"
 SPEC_REL="${SPECS_DIR}/milestones/CodeTracer-Platform.milestones.org"
 LAWS_REL="${SPECS_DIR}/spec/Testing/Editor-Model-Conformance-Suite.md"
+
+# `--print-spec-path`: print the milestone file this gate reads, as an absolute
+# path, and gate nothing. A caller that has to read the SAME file asks here
+# rather than deriving the path again: `just editor-model-case-floors` compares
+# every published `FLOOR:` line with this table. The recipe used to read the
+# `SPEC_REL=` line above out of this file's text, which became the string
+# `${SPECS_DIR}/…` once that line named the checkout through a variable, so
+# it failed on every tree before its comparison
+# (ci/test/editor-model-case-floors-recipe-test.sh). A relative path is
+# relative to the checkout root, where this script has already `cd`ed.
+if [ "${MILESTONE_ID}" = "--print-spec-path" ]; then
+	case "${SPEC_REL}" in
+	/*) printf '%s\n' "${SPEC_REL}" ;;
+	*) printf '%s\n' "${root}/${SPEC_REL}" ;;
+	esac
+	exit 0
+fi
 
 case "${MILESTONE_ID}" in
 PLAT-24)

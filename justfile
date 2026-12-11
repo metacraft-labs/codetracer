@@ -7756,7 +7756,18 @@ editor-model-case-floors:
   # compared with the table's `case` labels, both directions. An empty
   # published set is a refusal: a parse that found nothing would satisfy the
   # comparison (§4).
-  spec="$(sed -n 's/^SPEC_REL="\(.*\)"$/\1/p' ci/test/editor-model-case-floor.sh)"
+  #
+  # The milestone file is the one the gate reads, so the gate says where it is
+  # (`CT_SPECS_DIR`, else the sibling checkout). Reading the gate's
+  # `SPEC_REL=` line with `sed` copied `${SPECS_DIR}/…` as text once that line
+  # named the checkout through a variable, and this check then failed on every
+  # tree before the comparison ran. ci/test/editor-model-case-floors-recipe-test.sh
+  # runs this body against a scratch workspace and a planted floor.
+  if ! spec="$(bash ci/test/editor-model-case-floor.sh --print-spec-path)"; then
+    echo "FAIL: ci/test/editor-model-case-floor.sh --print-spec-path did not answer:"
+    echo "${spec}"
+    exit 1
+  fi
   if [ ! -f "${spec}" ]; then
     echo "FAIL: the milestone file the gate reads (${spec:-<unset>}) is absent"
     exit 1
