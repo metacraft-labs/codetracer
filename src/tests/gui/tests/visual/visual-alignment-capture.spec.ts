@@ -74,8 +74,10 @@ import * as path from "path";
 
 import { test, expect, launchedCtPath } from "../../lib/fixtures";
 import {
+  bundleProvenance,
   captureIdentity,
   electronRendererFiles,
+  electronUiBundle,
 } from "../../lib/capture-identity";
 import { LayoutPage } from "../../page-objects/layout-page";
 import {
@@ -1168,19 +1170,17 @@ for (const scenario of definition.scenarios) {
       // but not in the run that reads it. `Editor-Model-Conformance-Suite.md`
       // §10.5 requires a case whose Electron side is not live to be labelled,
       // and a label with no date is a label nobody can age.
-      // THE BUNDLE THAT RAN: a prepared prefix's when the run uses one
-      // (`CODETRACER_TEST_PREFIX`, the fixture's `codetracerPrefixOverride`),
-      // `src/build-debug-repro`'s otherwise. Reading `src/build-debug-repro` under a
-      // prefix recorded a bundle the capture never loaded.
-      const uiBundle = path.join(
-        process.env.CODETRACER_TEST_PREFIX || path.join(repoRoot, "src", "build-debug-repro"),
-        "ui.js",
-      );
-      const provenance = {
-        capturedAt: new Date().toISOString(),
-        uiBundleBytes: fs.existsSync(uiBundle) ? fs.statSync(uiBundle).size : 0,
-        uiBundleMtime: fs.existsSync(uiBundle) ? fs.statSync(uiBundle).mtime.toISOString() : "",
-      };
+      // THE BUNDLE THAT RAN: the `ui.js` of the build whose `ct` this test
+      // launched (`launchedCtPath()`: a prepared prefix's when the run uses
+      // one, `CODETRACER_TEST_PREFIX` through the fixture's
+      // `codetracerPrefixOverride`; else `CODETRACER_E2E_CT_PATH`,
+      // `CODETRACER_BUILD_DIR` or `src/build-debug-repro`, in the fixture's
+      // order). The capture record's fingerprint below hashes the same file,
+      // so the bundle date and the fingerprint a tier-4 verdict is compared
+      // on name one build. Reading `src/build-debug-repro` under a prefix, or
+      // under a `CODETRACER_BUILD_DIR` naming another build, recorded a
+      // bundle the capture never loaded.
+      const provenance = bundleProvenance(electronUiBundle(launchedCtPath()));
       fs.writeFileSync(
         path.join(answersDir, `${scenario.id}.electron.json`),
         `${JSON.stringify({ ...answers, provenance }, null, 2)}\n`,
@@ -1468,15 +1468,8 @@ test.describe("PLAT-35 capture: an armed breakpoint and a tracepoint on one line
     expect(gutter?.value, "the combined line answers breakpoint+tracepoint").toContain(
       `${target}=breakpoint+tracepoint`,
     );
-    const uiBundle = path.join(
-      process.env.CODETRACER_TEST_PREFIX || path.join(repoRoot, "src", "build-debug-repro"),
-      "ui.js",
-    );
-    const provenance = {
-      capturedAt: new Date().toISOString(),
-      uiBundleBytes: fs.existsSync(uiBundle) ? fs.statSync(uiBundle).size : 0,
-      uiBundleMtime: fs.existsSync(uiBundle) ? fs.statSync(uiBundle).mtime.toISOString() : "",
-    };
+    // The bundle that ran, resolved as for the scenarios above.
+    const provenance = bundleProvenance(electronUiBundle(launchedCtPath()));
     fs.writeFileSync(
       path.join(answersDir, `${id}.electron.json`),
       `${JSON.stringify({ ...answers, provenance }, null, 2)}\n`,

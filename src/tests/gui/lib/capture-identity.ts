@@ -23,6 +23,14 @@
  * `rendererFingerprintRefusal` saying why, and the capture is not failed for
  * it: the gate refuses that field by name and quotes the reason.
  *
+ * The answers record beside it carries the bundle's date
+ * (`provenance.uiBundleMtime`), which the gate compares too. Both are taken
+ * from ONE build, the one whose `ct` the test launched: `electronUiBundle`
+ * names its `ui.js` for `bundleProvenance` to date, and `electronRendererFiles`
+ * hashes that same file. Resolved two ways, the date could name
+ * `src/build-debug-repro` while the fingerprint named a `CODETRACER_BUILD_DIR`
+ * build, and a verdict would be compared on two builds at once.
+ *
  * Node built-ins only, so the module runs outside Playwright too.
  */
 
@@ -76,14 +84,63 @@ export function fingerprintFiles(
 }
 
 /**
+ * The build a launched `ct` belongs to: the directory above its `bin/`, which
+ * holds the bundles that `ct` starts (`<build>/index.js`, and `<build>/ui.js`,
+ * `common/paths.nim`'s `userInterfacePath`). However the fixture resolved the
+ * `ct` (a prepared prefix, `CODETRACER_E2E_CT_PATH`, `CODETRACER_BUILD_DIR`
+ * or `src/build-debug-repro`), this is the build it ran.
+ */
+export function electronBuildDir(launchedCt: string): string {
+  return path.dirname(path.dirname(launchedCt));
+}
+
+/** The renderer bundle the launched `ct` loads: its build's `ui.js`. */
+export function electronUiBundle(launchedCt: string): string {
+  return path.join(electronBuildDir(launchedCt), "ui.js");
+}
+
+/**
  * The files that make up the Electron renderer a `ct` launches: the binary,
  * then the main-process and renderer bundles of the build it belongs to,
  * `<build>/index.js` and `<build>/ui.js` beside its `bin/`. The parity runner
  * names the same three.
  */
 export function electronRendererFiles(launchedCt: string): string[] {
-  const build = path.dirname(path.dirname(launchedCt));
-  return [launchedCt, path.join(build, "index.js"), path.join(build, "ui.js")];
+  return [
+    launchedCt,
+    path.join(electronBuildDir(launchedCt), "index.js"),
+    electronUiBundle(launchedCt),
+  ];
+}
+
+/** What an answers record says about the bundle that drew its picture. */
+export interface BundleProvenance {
+  capturedAt: string;
+  uiBundleBytes: number;
+  uiBundleMtime: string;
+}
+
+/**
+ * The provenance an answers record carries: when it was captured, and the
+ * size and mtime of `uiBundle` (pass `electronUiBundle` of the launched `ct`).
+ * A bundle that is not there is dated with nothing, `0` and `""`, which the
+ * gate never matches. `now` is a parameter so that a test can pin it.
+ */
+export function bundleProvenance(
+  uiBundle: string,
+  now: Date = new Date(),
+): BundleProvenance {
+  let stat: fs.Stats | undefined;
+  try {
+    stat = fs.statSync(uiBundle);
+  } catch {
+    stat = undefined;
+  }
+  return {
+    capturedAt: now.toISOString(),
+    uiBundleBytes: stat ? stat.size : 0,
+    uiBundleMtime: stat ? stat.mtime.toISOString() : "",
+  };
 }
 
 /**
