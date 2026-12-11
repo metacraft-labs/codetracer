@@ -436,3 +436,127 @@ add_test(NAME deliberate_success COMMAND ${CMAKE_COMMAND} -E true)
     check node["schemaVersion"].getInt == 1
     check node["catalogs"].len >= 1
     check node["catalogs"][0]["provider"]["id"].getStr == "cpp-gtest"
+
+  test "GoogleTest parser reports each macro as an unreconciled case":
+    ## `parseGoogleTestDeclarations` reads source text only. Every TEST,
+    ## TEST_F or TEST_P call becomes one case named in gtest's own filter
+    ## spelling "Suite.Name", located at the macro call (a call split over
+    ## several lines spans them) and tagged with its macro. Whether that
+    ## selector is one the built binary lists is decided afterwards, by the
+    ## file catalog (`gtestFileCatalog`, from `--gtest_list_tests` output), so
+    ## nothing straight from the parser may claim to be reconciled. The
+    ## Catch2 parser keeps the same contract.
+    let decls = parseGoogleTestDeclarations("""
+TEST(MathTest, AddsNumbers) {}
+TEST_P(ParamTest,
+       HandlesValue) {}
+""")
+    check decls.mapIt(it.selector) == @[
+      "MathTest.AddsNumbers", "ParamTest.HandlesValue"]
+    check decls.mapIt(it.parentSelector) == @["MathTest", "ParamTest"]
+    check decls.mapIt(it.tags) == @[@["test"], @["test_p"]]
+    check decls.mapIt(it.line) == @[1, 2]
+    check decls.mapIt(it.column) == @[1, 1]
+    check decls.mapIt(it.endLine) == @[1, 3]
+    check decls.allIt(not it.reconciled)
+
+    let catchDecls = parseCatch2Declarations("""
+TEST_CASE("adds") {
+  SECTION("zero") {}
+}
+""")
+    check catchDecls.mapIt(it.selector) == @["adds", "adds / zero"]
+    check catchDecls.allIt(not it.reconciled)
+
+  test "freshly discovered C++ catalog items are not stale":
+    ## A file catalog is built from the file as it is now, so none of its
+    ## items is stale. `stale` (with its `staleReason`) is how a consumer
+    ## such as the test explorer marks an item the source no longer has, and
+    ## it is copied into the run store's record of the test; a provider that
+    ## set it at discovery would mark every test of a file it just parsed as
+    ## out of date. `validateCatalog` only rejects a `staleReason` without
+    ## `stale`, so this is pinned here.
+    let gtestCatalog = gtestFileCatalog(gtestRoot(), gtestFile()).value
+    let catchCatalog = catch2FileCatalog(catchRoot(), catchFile()).value
+    check gtestCatalog.items.len == 3
+    check catchCatalog.items.len == 3
+    for item in gtestCatalog.items & catchCatalog.items:
+      checkpoint(item.id)
+      check not item.stale
+      check item.staleReason.len == 0
+
+  test "GoogleTest detection finds a TEST macro anywhere in a source file":
+    ## Detection does not need GoogleTest named in CMakeLists.txt or a direct
+    ## `#include <gtest/...>` (the include often comes through a project
+    ## header): a `TEST(` call written after other code in any C/C++ source
+    ## claims the project, and a project whose sources declare no gtest
+    ## macro is not claimed.
+    let scratch = getTempDir() / ("ct-cpp-gtest-detect-" &
+        $getCurrentProcessId())
+    removeDir(scratch)
+    defer: removeDir(scratch)
+    # One root per answer: the workspace file set is resolved once per root
+    # and memoized (`workspace_scope`), so each root is complete before it is
+    # first asked about.
+    let withTest = scratch / "with-test"
+    let withoutTest = scratch / "without-test"
+    createDir(withTest / "tests")
+    createDir(withoutTest / "src")
+    writeFile(withTest / "tests" / "math_test.cpp", """
+#include "test_support.h"
+
+int add(int left, int right) { return left + right; }
+
+TEST(MathTest, AddsNumbers) {
+  EXPECT_EQ(add(2, 3), 5);
+}
+""")
+    writeFile(withoutTest / "src" / "math.cpp",
+      "int add(int left, int right) { return left + right; }\n")
+    check hasGoogleTestProject(withTest)
+    check not hasGoogleTestProject(withoutTest)
+
+  test "GoogleTest list parser ignores lines printed before the first suite":
+    ## `--gtest_list_tests` output can start with lines that are not gtest's
+    ## listing: gtest_main's "Running main() from ..." and whatever the
+    ## binary prints before gtest lists anything (a custom main's banner, a
+    ## static initializer's log line). Only a line under a "Suite." header
+    ## names a test, so an early line must not become a selector with an
+    ## empty suite such as ".Initializing".
+    let output = """
+Running main() from gmock_main.cc
+Initializing test environment
+  using fixture data from ./data
+MathTest.
+  AddsNumbers
+  MultiLineMacro
+"""
+    check parseGTestListOutput(output) == @[
+      "MathTest.AddsNumbers", "MathTest.MultiLineMacro"]
+
+  test "Catch2 list parser reads a filtered listing":
+    ## Given a test spec, `--list-tests` prints "Matching test cases:" where
+    ## an unfiltered listing prints "All available test cases:", and it ends
+    ## with "N matching test case(s)". Either header opens the list of
+    ## names; neither a header nor the count is a test name.
+    let output = """
+Matching test cases:
+  multiplication works
+      [math][fast]
+  zero multiplication
+2 matching test cases
+"""
+    check parseCatch2ListOutput(output) == @[
+      "multiplication works", "zero multiplication"]
+
+  test "Catch2 names resolve escapes and never take in the closing quote":
+    ## A TEST_CASE name is the value of its C++ string literal: `\"` inside
+    ## it is a quote character of the name. While a name is being typed, an
+    ## editor that auto-closes `")` leaves a buffer ending in
+    ## `TEST_CASE("dir\")`; that last backslash has nothing left to escape,
+    ## so the name keeps it, and the literal's closing quote is never read
+    ## into the name.
+    let escaped = parseCatch2Declarations("TEST_CASE(\"says \\\"hi\\\"\") {}\n")
+    check escaped.mapIt(it.name) == @["says \"hi\""]
+    let typing = parseCatch2Declarations("TEST_CASE(\"dir\\\")")
+    check typing.mapIt(it.name) == @["dir\\"]
