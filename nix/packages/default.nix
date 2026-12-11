@@ -259,6 +259,40 @@
           --fish "$TMPDIR/ct-completion.fish"
       '';
 
+      # THE `codetracer` PACKAGE'S LINUX-ONLY INPUTS, taken only where they
+      # exist: libbpf and elfutils (below), glibc (`nimLibcPath`, below), and
+      # the prebuilt ct-remote, which the package and `runtimeDeps` take where
+      # `pkgs.lib.meta.availableOn` says it exists (x86_64-linux, `ctRemote`).
+      # flake.nix offers the package on macOS too, and each of them, taken on
+      # every platform, stopped its evaluation there:
+      #
+      #   error: Package 'libbpf-1.6.2' ... is not available on the requested
+      #          hostPlatform: hostPlatform.system = "aarch64-darwin"
+      #
+      # then the same for ct-remote, then for glibc (Nix reports only the
+      # first). On x86_64-linux the package's derivation is exactly what it was
+      # before they were made conditional: same inputs in the same order, same
+      # phases, so the same store path.
+      # ci/test/codetracer-package-evaluates-on-darwin.sh holds both sides.
+      #
+      # libbpf and libelf (elfutils), for the BPF process monitor `ct` links
+      # (src/ct/ci/libbpf_wrapper.nim: `-lbpf -lelf`), and the exports that
+      # point the C compiler at them. Linux-only, as is the monitor: `ct`
+      # imports it only `when defined(linux)` (src/ct/ci/ci_commands.nim).
+      bpfMonitorLibraries = pkgs.lib.optionals stdenv.hostPlatform.isLinux [
+        pkgs.libbpf
+        pkgs.elfutils
+      ];
+      bpfMonitorCompilerPaths = pkgs.lib.optionalString stdenv.hostPlatform.isLinux ''
+        # Ensure the C compiler can find libbpf headers for BPF backend modules
+        export C_INCLUDE_PATH="${pkgs.libbpf}/include''${C_INCLUDE_PATH:+:$C_INCLUDE_PATH}"
+        export LIBRARY_PATH="${pkgs.libbpf.out}/lib:${pkgs.elfutils.out}/lib''${LIBRARY_PATH:+:$LIBRARY_PATH}"
+      '';
+      # The value of the `-d:libcPath` define `ct` is compiled with: glibc on
+      # Linux, elsewhere `libc`, as non-nix-build/build_with_nim.sh passes it.
+      # No Nim module reads the define today.
+      nimLibcPath = if stdenv.hostPlatform.isLinux then "${pkgs.glibc.out}" else "libc";
+
       # The ``--path:`` flags that make those staged sources importable, as one
       # space-separated string a call site can drop in front of its own flags.
       #
@@ -1862,7 +1896,11 @@
             # The WASM plugin host: the prefix's `bin/ct-plugin-host`, which
             # the desktop's main process and `ct host` resolve (§11.9).
             ct-plugin-host
-            ctRemote
+          ]
+          # ct-remote where its prebuilt binary exists (x86_64-linux; see
+          # `ctRemote`), in its old place.
+          ++ pkgs.lib.optional (pkgs.lib.meta.availableOn stdenv.hostPlatform ctRemote) ctRemote
+          ++ [
             codetracer-electron
             node-modules-derivation
             stdenv.cc
@@ -2258,6 +2296,7 @@
             makeWrapper
             installShellFiles
           ];
+          # libbpf and elfutils on Linux only, in the place they always had.
           buildInputs = [
             cargo-stylus
             pkgs.rustc
@@ -2265,8 +2304,9 @@
             pkgs.libzip
             pkgs.openssl
             pkgs.libuv
-            pkgs.libbpf
-            pkgs.elfutils
+          ]
+          ++ bpfMonitorLibraries
+          ++ [
             pkgs.zstd
             # pkgs.zip
           ];
@@ -2277,10 +2317,7 @@
             echo ${runtimeDeps.outPath}/bin
             ls -al ${runtimeDeps.outPath}/bin
 
-            # Ensure the C compiler can find libbpf headers for BPF backend modules
-            export C_INCLUDE_PATH="${pkgs.libbpf}/include''${C_INCLUDE_PATH:+:$C_INCLUDE_PATH}"
-            export LIBRARY_PATH="${pkgs.libbpf.out}/lib:${pkgs.elfutils.out}/lib''${LIBRARY_PATH:+:$LIBRARY_PATH}"
-
+            ${bpfMonitorCompilerPaths}
             # `ct` is compiled with -d:ctTest and therefore imports the
             # incremental test runner.  In a normal workspace these are sibling
             # repos reached through src/ct_test/nim.cfg; in the Nix sandbox the
@@ -2303,7 +2340,7 @@
               -d:ssl \
               -d:ctTest -d:testing --hint[XDeclaredButNotUsed]:off \
               -d:codetracerPrefixConst=${runtimeDeps.outPath}/ \
-              -d:libcPath=${pkgs.glibc.out} \
+              -d:libcPath=${nimLibcPath} \
               -d:builtWithNix \
               -d:ctEntrypoint \
               -d:pathToNodeModules=${node-modules-derivation.outPath}/bin/node_modules \
@@ -2322,7 +2359,7 @@
               -d:ssl \
               -d:ctTest -d:testing --hint[XDeclaredButNotUsed]:off \
               -d:codetracerPrefixConst=${runtimeDeps.outPath}/ \
-              -d:libcPath=${pkgs.glibc.out} \
+              -d:libcPath=${nimLibcPath} \
               -d:builtWithNix \
               -d:ctEntrypoint \
               --passL:${pkgs.sqlite.out}/lib/libsqlite3.so.0 \
@@ -2418,7 +2455,7 @@
             # looks (`<bin>/../lib`).
             cp ${ct-io-mon}/bin/io-mon $out/bin/
             cp ${ct-io-mon}/lib/librepro_monitor_shim.* $out/lib/
-            cp -L ${ctRemote}/bin/ct-remote $out/bin/
+            ${pkgs.lib.optionalString (pkgs.lib.meta.availableOn stdenv.hostPlatform ctRemote) "cp -L ${ctRemote}/bin/ct-remote $out/bin/"}
 
             cp -r src/frontend/index.html $out/
             cp -r src/frontend/subwindow.html $out/
