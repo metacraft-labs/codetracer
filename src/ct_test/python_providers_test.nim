@@ -1,4 +1,4 @@
-import std/[json, os, osproc, sequtils, strutils, unittest]
+import std/[json, os, osproc, sequtils, strutils, tempfiles, unittest]
 
 import contracts
 import ct_test
@@ -252,3 +252,58 @@ suite "ct-test M5 Python pytest and unittest providers":
     check recordResult.value.len == 0
     check recordResult.diagnostics.len == 1
     check recordResult.diagnostics[0].message.contains("not wired in M5")
+
+proc writePythonProject(files: openArray[(string, string)]): string =
+  ## A throwaway project for the cases below, written under the temp dir so the
+  ## committed fixtures stay untouched. The caller removes it.
+  result = createTempDir("ct-test-python-", "")
+  for (relative, content) in files:
+    let path = result / relative
+    createDir(path.parentDir)
+    writeFile(path, content)
+
+suite "ct-test M5 Python providers: detection and malformed sources":
+  test "neither Python provider claims a workspace that does not exist":
+    # Detection runs for every workspace request. A root that is not there
+    # must be declined outright, not claimed as an (empty) pytest or unittest
+    # project.
+    let missing = getTempDir() /
+      ("ct-test-python-missing-" & $getCurrentProcessId())
+    check not dirExists(missing)
+    check not newPythonPytestM1Provider().provider.detect(missing).value
+    check not newPythonUnittestM1Provider().provider.detect(missing).value
+
+  test "unittest is not detected from test-named files that hold no TestCase":
+    # Any file whose name contains "test" is a unittest *candidate*; the
+    # project is only claimed when a candidate actually yields a TestCase test
+    # method. A pytest-style function in a test-named file is not one.
+    let root = writePythonProject([
+      ("tests/test_plain.py", "def test_plain():\n    assert True\n")])
+    defer: removeDir(root)
+    check not newPythonUnittestM1Provider().provider.detect(root).value
+    let plain = unittestFileCatalog(root, root / "tests/test_plain.py")
+    check plain.value.items.len == 0
+
+  test "single-line strings that read like tests are text, not declarations":
+    # A one-line string statement (a quick docstring) can read exactly like a
+    # test definition; it must stay text. A quote left open on its line (a
+    # syntax error the editor can still show) ends at that line, so the
+    # declarations after it keep their exact source lines.
+    let root = writePythonProject([
+      ("tests/test_strings.py",
+        "def test_real():\n" &
+        "    'def test_from_single_quotes(): pass'\n" &
+        "    \"def test_from_double_quotes(): pass\"\n" &
+        "BROKEN = 'never closed\n" &
+        "def test_after_broken_string():\n" &
+        "    assert True\n")])
+    defer: removeDir(root)
+    let catalog =
+      pytestFileCatalog(root, root / "tests/test_strings.py").value
+    check catalog.selectors == @[
+      "tests/test_strings.py::test_real",
+      "tests/test_strings.py::test_after_broken_string"]
+    check catalog.itemBySelector(
+      "tests/test_strings.py::test_real").range.startLine == 1
+    check catalog.itemBySelector(
+      "tests/test_strings.py::test_after_broken_string").range.startLine == 5
