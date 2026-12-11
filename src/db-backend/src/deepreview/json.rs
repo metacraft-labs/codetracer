@@ -398,3 +398,167 @@ pub struct CallNodeData {
     pub execution_count: u32,
     pub children: Vec<CallNodeData>,
 }
+
+#[cfg(test)]
+mod tests {
+    //! The JSON contract with the GUI's `deepreview.nim` types, which the GUI
+    //! reads with a `cast` over `JSON.parse` and no mapping layer: camelCase
+    //! names, `type` for a hunk line's kind, optional parts left out rather
+    //! than written as `null`, and older or partial datasets still readable.
+
+    use super::*;
+    use serde_json::json;
+
+    fn keys(value: &serde_json::Value) -> Vec<&str> {
+        let mut keys: Vec<&str> = value
+            .as_object()
+            .unwrap_or_else(|| panic!("not an object: {value}"))
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    /// A dataset with one of everything a collection always writes, and none
+    /// of the optional parts.
+    fn dataset() -> DeepReviewData {
+        DeepReviewData {
+            commit_sha: "1111111111111111111111111111111111111111".to_string(),
+            recording_count: 1,
+            files: vec![FileData {
+                path: "src/app.py".to_string(),
+                diff: FileDiffData {
+                    status: "M".to_string(),
+                    lines_added: 1,
+                    lines_removed: 0,
+                    hunks: vec![HunkData {
+                        new_start: 3,
+                        new_count: 1,
+                        lines: vec![HunkLineData {
+                            line_type: "added".to_string(),
+                            content: "x = 2".to_string(),
+                            old_line: 0,
+                            new_line: 3,
+                        }],
+                        ..HunkData::default()
+                    }],
+                },
+                flow: vec![FunctionFlowData {
+                    function_key: "main".to_string(),
+                    steps: vec![FlowStepData {
+                        line: 3,
+                        values: vec![VariableValueData {
+                            name: "x".to_string(),
+                            value: "2".to_string(),
+                            kind: "int".to_string(),
+                            ..VariableValueData::default()
+                        }],
+                        ..FlowStepData::default()
+                    }],
+                    ..FunctionFlowData::default()
+                }],
+                ..FileData::default()
+            }],
+            ..DeepReviewData::default()
+        }
+    }
+
+    #[test]
+    fn field_names_are_the_gui_types_camel_case_ones() {
+        let written = serde_json::to_value(dataset()).expect("serialize");
+        assert_eq!(
+            keys(&written),
+            vec![
+                "baseCommitSha",
+                "callTrace",
+                "collectionTimeMs",
+                "commitSha",
+                "files",
+                "recordingCount",
+                "sessionTitle",
+                "traceContexts",
+            ]
+        );
+        let file = &written["files"][0];
+        assert_eq!(
+            keys(&file["flags"]),
+            vec!["hasCoverage", "hasFlow", "hasSymbols", "isPartial", "isUnreachable"]
+        );
+        // `ui/unified_diff.nim` and `ui/editor.nim` switch on `type`.
+        assert_eq!(
+            keys(&file["diff"]["hunks"][0]["lines"][0]),
+            vec!["content", "newLine", "oldLine", "type"]
+        );
+    }
+
+    #[test]
+    fn what_a_collection_did_not_fill_is_left_out_rather_than_written_null() {
+        let written = serde_json::to_value(dataset()).expect("serialize");
+        for key in ["session", "testResults"] {
+            assert!(written.get(key).is_none(), "`{key}` written as {}", written[key]);
+        }
+        // A value without structure is written the way the native exporter
+        // writes every value.
+        let value = &written["files"][0]["flow"][0]["steps"][0]["values"][0];
+        assert_eq!(keys(value), vec!["kind", "name", "truncated", "value"]);
+    }
+
+    #[test]
+    fn a_dataset_reads_back_as_it_was_written() {
+        let bare = dataset();
+        let text = serde_json::to_string(&bare).expect("serialize");
+        assert_eq!(serde_json::from_str::<DeepReviewData>(&text).expect("read back"), bare);
+
+        let mut full = dataset();
+        full.test_results = vec![TestResultData {
+            test_name: "test_loop".to_string(),
+            passed: true,
+            duration_ms: 12,
+            trace_context_id: 0,
+        }];
+        full.session = Some(SessionRefData {
+            session_id: "s-1".to_string(),
+            backend: "acp".to_string(),
+            workspace_path: "/work".to_string(),
+            agent_command: "agent".to_string(),
+            agent_args: vec!["--stdio".to_string()],
+            ..SessionRefData::default()
+        });
+        full.files[0].flow[0].steps[0].values[0].structured = Some(Value::default());
+        let text = serde_json::to_string(&full).expect("serialize");
+        assert_eq!(serde_json::from_str::<DeepReviewData>(&text).expect("read back"), full);
+    }
+
+    #[test]
+    fn a_session_reference_needs_only_its_id_and_backend() {
+        // A harbor session has an endpoint and no agent command; nothing else
+        // is required of it.
+        let read: SessionRefData = serde_json::from_value(json!({
+            "sessionId": "s-1",
+            "backend": "harbor",
+            "endpoint": "https://harbor.example",
+        }))
+        .expect("read");
+        assert_eq!(
+            read,
+            SessionRefData {
+                session_id: "s-1".to_string(),
+                backend: "harbor".to_string(),
+                endpoint: "https://harbor.example".to_string(),
+                ..SessionRefData::default()
+            }
+        );
+    }
+
+    #[test]
+    fn a_test_result_without_a_trace_context_belongs_to_the_first() {
+        let read: TestResultData = serde_json::from_value(json!({
+            "testName": "test_loop",
+            "passed": false,
+            "durationMs": 7,
+        }))
+        .expect("read");
+        assert_eq!(read.trace_context_id, 0);
+    }
+}
