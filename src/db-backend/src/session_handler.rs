@@ -599,4 +599,73 @@ mod tests {
             Err(other) => panic!("unexpected error: {other}"),
         }
     }
+
+    /// `SessionHandler::new` takes exactly one handler per manifest entry,
+    /// in manifest order. Surplus handlers are a count mismatch too: if
+    /// they were dropped silently, a caller whose loaded handlers had
+    /// drifted out of line with the manifest's slots would go unnoticed.
+    #[test]
+    fn surplus_handlers_are_reported_as_a_count_mismatch() {
+        let manifest = SessionManifest::single_trace(PathBuf::from("/tmp/example.ct"));
+        let handlers = vec![make_synthetic_handler("first"), make_synthetic_handler("surplus")];
+        match SessionHandler::new(manifest, handlers) {
+            Ok(_) => panic!("expected HandlerCountMismatch"),
+            Err(SessionHandlerError::HandlerCountMismatch {
+                manifest_traces,
+                handlers_supplied,
+            }) => assert_eq!((manifest_traces, handlers_supplied), (1, 2)),
+            Err(other) => panic!("unexpected error: {other}"),
+        }
+    }
+
+    /// A composed thread id whose high bits name a slot past the 8-bit slot
+    /// budget belongs to no trace. Routing it must fail, so the DAP server
+    /// answers with an error, rather than land on the primary trace and
+    /// answer the request about the wrong recording.
+    #[test]
+    fn thread_id_naming_a_slot_beyond_the_budget_routes_to_no_trace() {
+        let manifest = make_two_trace_manifest();
+        let handler_a = make_synthetic_handler("trace-A");
+        let handler_b = make_synthetic_handler("trace-B");
+        let mut session = SessionHandler::new(manifest, vec![handler_a, handler_b]).unwrap();
+
+        // The slot bits of this id read 256: no session can hold that slot.
+        let beyond_slot_budget = 1i64 << 32;
+        assert!(session.handler_for_thread_id_mut(beyond_slot_budget).is_none());
+    }
+
+    /// The cross-process origin composer finds a sibling trace by its
+    /// recording id. The lookup answers only for the session's own
+    /// recordings: an id from outside the session has no slot, so the
+    /// composer stops at that boundary instead of continuing the walk in
+    /// the primary trace.
+    #[test]
+    fn recording_id_lookup_answers_only_for_the_sessions_recordings() {
+        let manifest = make_two_trace_manifest();
+        let handler_a = make_synthetic_handler("trace-A");
+        let handler_b = make_synthetic_handler("trace-B");
+        let session = SessionHandler::new(manifest, vec![handler_a, handler_b]).unwrap();
+
+        assert_eq!(session.slot_for_recording_id(&RecordingId::from("rec-B")), Some(1));
+        assert_eq!(
+            session.slot_for_recording_id(&RecordingId::from("rec-not-in-session")),
+            None
+        );
+    }
+
+    /// An inner thread id wider than the 24-bit budget cannot be composed
+    /// without spilling into the slot bits. The `ct/listProcesses` payload
+    /// must refuse it with `ThreadIdOverflow`, as the `threads` list does,
+    /// rather than advertise an id that names some other thread.
+    #[test]
+    fn process_list_refuses_an_inner_thread_id_beyond_the_budget() {
+        let manifest = SessionManifest::single_trace(PathBuf::from("/tmp/example.ct"));
+        let session = SessionHandler::new(manifest, vec![make_synthetic_handler("single")]).unwrap();
+
+        let too_wide = 1u32 << TRACE_SLOT_SHIFT;
+        match session.list_processes(|_| Ok(vec![(too_wide, "worker".to_string())])) {
+            Err(SessionHandlerError::ThreadIdOverflow { slot, inner }) => assert_eq!((slot, inner), (0, too_wide)),
+            other => panic!("expected ThreadIdOverflow, got {other:?}"),
+        }
+    }
 }
