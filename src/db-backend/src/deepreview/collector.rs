@@ -1101,4 +1101,43 @@ mod structure_cap_tests {
         assert_eq!(structure_caps(0), (2, 8));
         assert_eq!(structure_caps(usize::MAX), (8, 256));
     }
+
+    #[test]
+    fn the_default_value_length_gives_the_documented_depth_and_breadth() {
+        // "The default `max_value_chars` is in the low hundreds, so the depth
+        // lands at 3-4 and the breadth at 32-64".
+        let (depth, breadth) = structure_caps(super::CollectOptions::default().max_value_chars);
+        assert!((3..=4).contains(&depth), "depth {depth}");
+        assert!((32..=64).contains(&breadth), "breadth {breadth}");
+    }
+
+    #[test]
+    fn a_chain_of_references_is_cut_at_the_depth_cap() {
+        // A reference is an edge out of a value like an element is, and a
+        // linked structure is where an unbounded chain (or a cycle) hides.
+        fn chain(length: usize) -> Value {
+            let mut value = Value {
+                kind: TypeKind::Int,
+                i: "7".to_string(),
+                ..Default::default()
+            };
+            for _ in 0..length {
+                value = Value {
+                    kind: TypeKind::Ref,
+                    ref_value: Some(Box::new(value)),
+                    ..Default::default()
+                };
+            }
+            value
+        }
+        fn references(value: &Value) -> usize {
+            value.ref_value.as_ref().map_or(0, |inner| 1 + references(inner))
+        }
+        assert_eq!(references(&prune_to(&chain(6), 2, 32)), 2);
+        assert_eq!(
+            references(&prune_to(&chain(2), 4, 32)),
+            2,
+            "a short chain is kept whole"
+        );
+    }
 }
