@@ -611,4 +611,197 @@ mod tests {
         assert_eq!(chain.hops.len(), 1, "args.max_hops clamps the chain");
         assert!(chain.truncated, "truncated == true when budget caps the chain");
     }
+
+    // ── Watch-extent hint ───────────────────────────────────────────────
+
+    /// The hint's hex address may be written with either case of the
+    /// radix prefix; both spellings name the same address.
+    #[test]
+    fn hint_accepts_an_upper_case_hex_prefix() {
+        let hint = parse_watch_extent_hint("total@addr=0XDEADBEEF,size=4").expect("`0X` must parse like `0x`");
+        assert_eq!(hint.address, 0xDEAD_BEEF);
+        assert_eq!(hint.size, 4);
+    }
+
+    /// A zero-byte extent cannot hold a write, so `size=0` is widened to
+    /// the smallest extent that can: one byte.
+    #[test]
+    fn hint_with_a_zero_size_watches_one_byte() {
+        let hint = parse_watch_extent_hint("total@addr=0x10,size=0").expect("size=0 is still a hint");
+        assert_eq!(hint.address, 0x10);
+        assert_eq!(hint.size, 1);
+    }
+
+    /// `@addr=0xHEX,size=N` names both halves of the extent. A hint that
+    /// omits either half, or spells one that does not parse, is not a
+    /// hint: the caller then reports 6103 instead of watching a guessed
+    /// address (0) or a guessed width.
+    #[test]
+    fn hint_without_both_an_address_and_a_size_is_rejected() {
+        for name in [
+            "total@size=4",
+            "total@addr=0x10",
+            "total@addr=0xnothex,size=4",
+            "total@addr=0x10,size=four",
+        ] {
+            assert!(
+                parse_watch_extent_hint(name).is_none(),
+                "`{name}` must not yield a watch extent"
+            );
+        }
+    }
+
+    // ── Chain over memory that nothing wrote ────────────────────────────
+    //
+    // These tests query an address that no test in this crate writes,
+    // arms a data watch on, or pushes into the undo map, so every tier
+    // misses on the first hop whichever emulator build is linked. They
+    // pin what the algorithm reports when the walk ends, which is the
+    // part of the chain a caller sees when there is nothing to show.
+
+    /// An extent no write ever touched.
+    const UNWRITTEN_HINT: &str = "total@addr=0x7ffe5eed0000,size=8";
+    const UNWRITTEN_ADDR: &str = "0x7ffe5eed0000";
+
+    fn chain_over_unwritten_memory(step_id: i64, args_max_hops: u32, budget: OriginBudget) -> OriginChain {
+        let _guard = reset_nim_state();
+        let mut session = EmulatorReplaySession::new();
+        let args = make_args(UNWRITTEN_HINT, step_id, args_max_hops);
+        run_mcr_origin_chain(&mut session, &args, &budget).expect("a well-formed hint must yield a chain")
+    }
+
+    /// A name made only of whitespace names no variable, exactly like an
+    /// empty one: 6101, not the 6103 "needs an extent hint" refusal.
+    #[test]
+    fn whitespace_only_variable_name_yields_6101() {
+        let _guard = reset_nim_state();
+        let mut session = EmulatorReplaySession::new();
+        let args = make_args(" \t ", 100, 0);
+        let err = run_mcr_origin_chain(&mut session, &args, &default_budget()).unwrap_err();
+        assert_eq!(err.code, OriginErrorCode::InvalidVariablePath);
+    }
+
+    /// When no tier finds a write the chain ends at the recording start,
+    /// is complete (not truncated), and says which address and tick it
+    /// searched, so the terminator row is not blank.
+    #[test]
+    fn chain_over_never_written_memory_ends_at_recording_start() {
+        let chain = chain_over_unwritten_memory(5, 0, default_budget());
+        assert!(chain.hops.is_empty(), "nothing wrote the extent: {:?}", chain.hops);
+        assert_eq!(chain.terminator.kind, TerminatorKind::RecordingStart);
+        assert!(!chain.truncated, "a chain that reached the recording start is complete");
+        let expression = &chain.terminator.expression;
+        assert!(
+            expression.contains(UNWRITTEN_ADDR) && expression.contains("tick=5"),
+            "the terminator must name the searched address and tick; got `{expression}`"
+        );
+        assert_eq!(chain.query_variable, UNWRITTEN_HINT);
+        assert_eq!(chain.query_step_id, 5);
+    }
+
+    /// `OriginChain::confidence` is the minimum per-hop confidence. With
+    /// no hop to lower it, it stays at the top of the scale, which is
+    /// what every other origin backend reports for an empty chain.
+    #[test]
+    fn chain_without_hops_reports_full_confidence() {
+        let chain = chain_over_unwritten_memory(5, 0, default_budget());
+        assert!(chain.hops.is_empty());
+        assert_eq!(chain.confidence, 1.0);
+    }
+
+    /// A negative `step_id` means "the current step"; a fresh session is
+    /// at step 0, and the chain reports the step it was queried at, never
+    /// the negative sentinel.
+    #[test]
+    fn negative_step_id_reports_the_query_at_step_zero() {
+        let chain = chain_over_unwritten_memory(-1, 0, default_budget());
+        assert_eq!(chain.query_step_id, 0);
+        assert!(
+            chain.terminator.expression.contains("tick=0"),
+            "the walk starts at step 0; got `{}`",
+            chain.terminator.expression
+        );
+    }
+
+    /// A budget of zero hops still lets the walk look for one hop: the
+    /// chain is not reported as cut short by a budget that allowed
+    /// nothing.
+    #[test]
+    fn zero_hop_budget_still_examines_one_hop() {
+        let budget = OriginBudget {
+            max_hops: 0,
+            ..default_budget()
+        };
+        let chain = chain_over_unwritten_memory(5, 0, budget);
+        assert!(!chain.truncated, "the walk ran and reached the recording start");
+        assert_eq!(chain.terminator.kind, TerminatorKind::RecordingStart);
+    }
+
+    /// `max_hops: 0` in the request sets no per-request cap; the budget's
+    /// ceiling applies. It must not be read as "return at most 0 hops".
+    #[test]
+    fn zero_request_max_hops_leaves_the_budget_in_charge() {
+        let chain = chain_over_unwritten_memory(5, 0, default_budget());
+        assert!(!chain.truncated, "no cap was requested");
+        assert_ne!(chain.terminator.kind, TerminatorKind::OutOfBudget);
+    }
+
+    // ── Hop construction ────────────────────────────────────────────────
+
+    /// A write whose fields all differ, so a field rendered into the
+    /// wrong place of the hop is visible.
+    fn resolved_write(tier: HopTier) -> ResolvedWrite {
+        ResolvedWrite {
+            pc: 0x40_1234,
+            tick_before: 77,
+            address: 0x7ffd_0000_1000,
+            size: 4,
+            old_value: 0x2a,
+            tier,
+        }
+    }
+
+    /// The hop names the queried variable as its target, describes the
+    /// write it was built from (written address first, then the value it
+    /// held, the PC and the tick), and carries the step it was queried at.
+    #[test]
+    fn hop_describes_its_write_for_the_queried_variable() {
+        let hop = build_hop_from_write(&resolved_write(HopTier::Tier1), "total", 42);
+        assert_eq!(hop.kind, OriginKind::TrivialCopy);
+        assert_eq!(hop.target_expr, "total");
+        assert!(
+            hop.source_expr.starts_with("0x7ffd00001000 <- 0x2a"),
+            "the description must lead with the written address, then the old value; got `{}`",
+            hop.source_expr
+        );
+        assert!(
+            hop.source_expr.contains("pc=0x401234") && hop.source_expr.contains("tick=77"),
+            "the description must name the PC and tick of the write; got `{}`",
+            hop.source_expr
+        );
+        assert_eq!(hop.step_id, 42);
+    }
+
+    /// Each hop records which tier served it, under its own name.
+    #[test]
+    fn hop_provenance_names_the_tier_that_served_it() {
+        let provenance = |tier| {
+            build_hop_from_write(&resolved_write(tier), "total", 1)
+                .classification_provenance
+                .expect("every MCR hop carries provenance")
+        };
+        assert!(provenance(HopTier::Tier1).contains("tier-1"));
+        assert!(provenance(HopTier::Tier2).contains("tier-2"));
+        assert!(provenance(HopTier::Tier3DataWatch).contains("tier-3"));
+    }
+
+    /// Tier 1 and Tier 3 read the recorded per-instruction write
+    /// directly; Tier 2 reconstructs it by stepping backwards, so its
+    /// hops are reported with less confidence than theirs.
+    #[test]
+    fn reverse_step_hops_are_less_confident_than_recorded_writes() {
+        let confidence = |tier| build_hop_from_write(&resolved_write(tier), "total", 1).confidence;
+        assert!(confidence(HopTier::Tier2) < confidence(HopTier::Tier1));
+        assert_eq!(confidence(HopTier::Tier3DataWatch), confidence(HopTier::Tier1));
+    }
 }
