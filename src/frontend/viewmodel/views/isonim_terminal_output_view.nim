@@ -110,7 +110,7 @@ const
   SvgLinesView = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M2.75 4.25H13.25M2.75 8H10.75M2.75 11.75H12.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>"""
   SvgRawStream = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M5.5 4.5L2.25 8L5.5 11.5M10.5 4.5L13.75 8L10.5 11.5M8.75 3.5L7.25 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
   SvgCellPicker = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="8" cy="8" r="4.25" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75V4M8 12V14.25M1.75 8H4M12 8H14.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="8" r="1" fill="currentColor"/></svg>"""
-  SvgZoom = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="7" cy="7" r="4.25" stroke="currentColor" stroke-width="1.5"/><path d="M10.25 10.25L13.5 13.5M7 5.25V8.75M5.25 7H8.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>"""
+  SvgPrecision = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M4 3H2V13H4M12 3H14V13H12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 5.5V10.5M8 4.25V11.75M10.5 5.5V10.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>"""
 
 # ---------------------------------------------------------------------------
 # JS DOM helpers & CodeTracer Design System stylesheet injection
@@ -276,7 +276,7 @@ when defined(js):
   gap: 4px;
   width: 100%;
   height: 100%;
-  padding: 0 10px 3px 10px;
+  padding: 0 8px 4px 8px;
   overflow-x: auto;
   overflow-y: hidden;
   white-space: nowrap;
@@ -391,16 +391,16 @@ when defined(js):
 }
 
 .isonim-terminal-output .ct-term-scrubber-bar.raw-translucent .ct-term-zoom-window {
-  display: none;
+  display: none !important;
 }
 
 .isonim-terminal-output .ct-term-scrubber-bar.raw-translucent .ct-term-track-thumb {
-  width: 3px;
-  height: 19px;
-  top: -8px;
+  width: 8px;
+  height: 5px;
+  top: 50%;
   border-radius: 2px;
-  background: rgba(243, 243, 243, 0.92);
-  box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.92), 0 0 6px rgba(129, 140, 248, 0.55);
+  background: #f3f3f3;
+  box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.95), 0 0 5px rgba(129, 140, 248, 0.65);
 }
 
 /* Subtle zoom-window bracket on Scrubber 1 showing the range magnified by Scrubber 2 */
@@ -415,7 +415,18 @@ when defined(js):
   pointer-events: none;
 }
 
-/* Scrubber 2 (Precision Scrubber) bounds + micro-ticks */
+/* Scrubber 2 (Fine Time Scrubber) labels, bounds + micro-ticks */
+.isonim-terminal-output .ct-term-row-label {
+  font-family: "SpaceGrotesk", sans-serif;
+  font-size: 10px;
+  font-weight: 500;
+  color: #8c8c94;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  user-select: none;
+  flex: 0 0 auto;
+}
+
 .isonim-terminal-output .ct-term-precision-bound {
   font-family: "SpaceMono", "FiraMono", monospace;
   font-size: 9.5px;
@@ -1051,6 +1062,7 @@ proc attachSvgIcon[R, N](r: R; host: N; iconName, svgMarkup: string) =
   mixin createElement, setAttribute, appendChild
   when defined(js):
     when N is isonim_dom.Element:
+      r.setAttribute(host, "data-icon", iconName)
       setStaticSvgIconJs(isonim_dom.Node(host), cstring(svgMarkup))
       return
   let marker = r.createElement("span")
@@ -1544,14 +1556,20 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.appendChild(stepGroup, stepNextBtn)
   r.appendChild(precisionBar, stepGroup)
 
-  # Scrubber 2: Precision Scrubber (zoomed vicinity around current cursor)
+  # Scrubber 2: Fine Time Scrubber (zoomed time vicinity around current cursor)
+  let fineLabel = el(r, "span", "ct-term-row-label")
+  r.setAttribute(fineLabel, "data-scrubber-label", "fine")
+  r.setAttribute(fineLabel, "title", "Fine time scrubber within active precision window")
+  r.appendChild(fineLabel, r.createTextNode("Fine"))
+  r.appendChild(precisionBar, fineLabel)
+
   let precStartLbl = el(r, "span", "ct-term-precision-bound is-start")
   r.appendChild(precisionBar, precStartLbl)
 
   let precWrap = el(r, "div", "ct-term-track-wrap ct-term-precision-wrap")
   r.setAttribute(precWrap, "role", "slider")
   r.setAttribute(precWrap, "data-scrubber-role", "precision")
-  r.setAttribute(precWrap, "aria-label", "Precision terminal timeline scrubber")
+  r.setAttribute(precWrap, "aria-label", "Fine terminal timeline scrubber")
   let precRail = el(r, "div", "ct-term-track-rail")
   let precFill = el(r, "div", "ct-term-track-fill")
   let precTicks = el(r, "div", "ct-term-precision-ticks")
@@ -1573,18 +1591,24 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   let div2 = el(r, "span", "ct-term-divider")
   r.appendChild(precisionBar, div2)
 
-  # Slider 3: Zoom / Precision window width control
+  # Slider 3: Precision time-window span control (controls Fine scrubber granularity)
   let zoomGroup = el(r, "div", "ct-term-zoom-group")
   let zoomIcon = el(r, "span", "ct-term-zoom-icon")
-  r.setAttribute(zoomIcon, "title", "Precision scrubber zoom window")
-  attachSvgIcon[R, N](r, zoomIcon, "zoom", SvgZoom)
+  r.setAttribute(zoomIcon, "title", "Time-window precision span")
+  attachSvgIcon[R, N](r, zoomIcon, "precision", SvgPrecision)
   r.appendChild(zoomGroup, zoomIcon)
+
+  let precCtrlLabel = el(r, "span", "ct-term-row-label")
+  r.setAttribute(precCtrlLabel, "data-scrubber-label", "precision")
+  r.setAttribute(precCtrlLabel, "title", "Adjust time-window span of the Fine scrubber")
+  r.appendChild(precCtrlLabel, r.createTextNode("Precision"))
+  r.appendChild(zoomGroup, precCtrlLabel)
 
   let zoomWrap = el(r, "div", "ct-term-zoom-wrap")
   r.setAttribute(zoomWrap, "role", "slider")
   r.setAttribute(zoomWrap, "data-scrubber-role", "zoom")
-  r.setAttribute(zoomWrap, "aria-label", "Precision scrubber zoom level")
-  r.setAttribute(zoomWrap, "title", "Adjust Precision Scrubber zoom window width")
+  r.setAttribute(zoomWrap, "aria-label", "Time-window precision level")
+  r.setAttribute(zoomWrap, "title", "Adjust Fine scrubber time-window precision")
   let zoomRail = el(r, "div", "ct-term-track-rail")
   let zoomFill = el(r, "div", "ct-term-track-fill")
   let zoomThumb = el(r, "div", "ct-term-track-thumb")

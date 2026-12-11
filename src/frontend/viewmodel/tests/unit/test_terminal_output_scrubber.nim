@@ -25,7 +25,7 @@ import ../../viewmodels/[
 import ../../views/[isonim_terminal_output_view, isonim_cell_history_view]
 
 # Single-line declaration read by `ci/lib/run-nim-test-lane.sh`.
-const ExpectedAssertions = 320
+const ExpectedAssertions = 324
 
 var countedAssertions = 0
 
@@ -823,10 +823,16 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
     let r = MockRenderer()
     let panel = renderTerminalOutputPanel[MockRenderer, MockNode](r, termVm)
 
-    # All 3 scrubbers rendered (`coarse`, `precision`, `zoom`)
+    # All 3 scrubbers rendered (`coarse`, `precision`, `zoom`) with unambiguous time labels
     ck findAllByAttr(panel, "data-scrubber-role", "coarse").len == 1
     ck findAllByAttr(panel, "data-scrubber-role", "precision").len == 1
     ck findAllByAttr(panel, "data-scrubber-role", "zoom").len == 1
+    let fineLbls = findAllByAttr(panel, "data-scrubber-label", "fine")
+    let precLbls = findAllByAttr(panel, "data-scrubber-label", "precision")
+    ck fineLbls.len == 1 and collectText(fineLbls[0]) == "Fine"
+    ck precLbls.len == 1 and collectText(precLbls[0]) == "Precision"
+    ck findAllByAttr(panel, "data-icon", "precision").len == 1
+    ck findAllByAttr(panel, "data-icon", "zoom").len == 0
 
     # Default zoom (0.72) magnifies a tight window around write 30
     let wDefault = termVm.precisionWindowRange()

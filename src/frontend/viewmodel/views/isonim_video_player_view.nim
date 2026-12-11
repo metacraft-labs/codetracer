@@ -7,7 +7,7 @@
 ##
 ## Spec: codetracer-specs/GUI/Debugging-Features/Visual-Replay.md
 
-import std/[options, strformat]
+import std/[math, options, strformat, strutils]
 
 import isonim/core/[computation, signals]
 import isonim/dsl/[ui, components]
@@ -22,6 +22,518 @@ import ../viewmodels/visual_replay_client
 
 # The generic procs expand the DSL at their instantiation site.
 export signals, computation, components
+
+# Bespoke 12px/14px CodeTracer-aligned monochrome SVG icons (zero color emoji, shared visual language with Terminal Output)
+const
+  SvgVpStepBack = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M9.75 3.75L5.5 8L9.75 12.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
+  SvgVpStepFwd = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M6.25 3.75L10.5 8L6.25 12.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
+  SvgVpPixelPicker = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="8" cy="8" r="4.25" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75V4M8 12V14.25M1.75 8H4M12 8H14.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="8" r="1" fill="currentColor"/></svg>"""
+  SvgVpPrecision = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M4 3H2V13H4M12 3H14V13H12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 5.5V10.5M8 4.25V11.75M10.5 5.5V10.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>"""
+  SvgVpJumpStart = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M3.5 3.5V12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M12 3.75L6.5 8L12 12.25V3.75Z" fill="currentColor"/></svg>"""
+  SvgVpRewind = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M8 4L3 8L8 12V4ZM13.5 4L8.5 8L13.5 12V4Z" fill="currentColor"/></svg>"""
+  SvgVpFastForward = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M2.5 4L7.5 8L2.5 12V4ZM8 4L13 8L8 12V4Z" fill="currentColor"/></svg>"""
+  SvgVpJumpEnd = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M12.5 3.5V12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M4 3.75L9.5 8L4 12.25V3.75Z" fill="currentColor"/></svg>"""
+
+when defined(js):
+  const VideoPlayerScrubberCss = """
+/* Shared Loop-Iteration-Picker 2-row 3-Scrubber chrome for Visual Replay Video Player
+   (pixel-aligned with Terminal Output's `.ct-term-scrubber-dock`) */
+.isonim-video-player .video-player-transport {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border-top: 1px solid #3a3a3a;
+  background: #222222;
+  overflow: hidden;
+}
+
+.isonim-video-player .video-player-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #c8c8c8;
+  font-family: "SpaceGrotesk", sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-emoji: text;
+  line-height: 1;
+  cursor: pointer;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  user-select: none;
+  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+
+.isonim-video-player .video-player-button:hover {
+  background: #333333;
+  color: #f3f3f3;
+}
+
+.isonim-video-player .video-player-button:active,
+.isonim-video-player .video-player-button.pressed {
+  background: rgba(129, 140, 248, 0.26);
+  border-color: #818cf8;
+  color: #ffffff;
+}
+
+.isonim-video-player .video-player-divider {
+  width: 1px;
+  height: 11px;
+  background: #3a3a3a;
+  margin: 0 2px;
+  flex: 0 0 auto;
+}
+
+.isonim-video-player .video-player-selected-pixel {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 4px;
+  height: 20px;
+  line-height: 20px;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #8c8c94;
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.isonim-video-player .video-player-rate-badge {
+  margin-left: 2px;
+  padding: 0 6px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+  border: 1px solid rgba(129, 140, 248, 0.42);
+  background: rgba(129, 140, 248, 0.14);
+  color: #c7d2fe;
+  font-family: "SpaceGrotesk", sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+}
+
+.isonim-video-player .video-player-scrubber.ct-vp-scrubber-dock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 54px;
+  height: 54px;
+  min-height: 54px;
+  max-height: 54px;
+  padding: 0 !important;
+  box-sizing: border-box;
+  z-index: 6;
+  background: #222222;
+  border-top: 1px solid #3a3a3a;
+  overflow: hidden;
+}
+
+.isonim-video-player .video-player-scrubber.ct-vp-scrubber-dock.disabled {
+  opacity: 0.52;
+  pointer-events: none;
+}
+
+.isonim-video-player .ct-vp-scrubber-bar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  background: #222222;
+}
+
+.isonim-video-player .ct-vp-precision-bar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 27px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  background: #1e1e21;
+  border-top: 1px solid #2e2e32;
+}
+
+.isonim-video-player .ct-vp-step-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  flex: 0 0 auto;
+}
+
+.isonim-video-player .ct-vp-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #c8c8c8;
+  cursor: pointer;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+
+.isonim-video-player .ct-vp-icon-btn:hover {
+  background: #333333;
+  color: #f3f3f3;
+}
+
+.isonim-video-player .ct-vp-row-label {
+  font-family: "SpaceGrotesk", sans-serif;
+  font-size: 10px;
+  font-weight: 500;
+  color: #8c8c94;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  user-select: none;
+  flex: 0 0 auto;
+}
+
+.isonim-video-player .ct-vp-track-wrap {
+  position: relative;
+  flex: 1 1 64px;
+  min-width: 44px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
+  padding: 0 4px;
+  box-sizing: border-box;
+}
+
+.isonim-video-player .ct-vp-track-rail {
+  position: relative;
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: #565656;
+  overflow: visible;
+}
+
+.isonim-video-player .ct-vp-track-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+  background: #818cf8;
+  pointer-events: none;
+}
+
+.isonim-video-player .ct-vp-zoom-window {
+  position: absolute;
+  top: -3px;
+  height: 9px;
+  border-radius: 2px;
+  background: rgba(129, 140, 248, 0.16);
+  border: 1px solid rgba(129, 140, 248, 0.52);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.isonim-video-player .ct-vp-track-thumb {
+  position: absolute;
+  top: 50%;
+  width: 7px;
+  height: 14px;
+  border-radius: 3px;
+  transform: translate(-50%, -50%);
+  background: #f3f3f3;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  transition: background-color 100ms ease;
+}
+
+.isonim-video-player .ct-vp-track-wrap:hover .ct-vp-track-thumb {
+  background: #ffffff;
+}
+
+.isonim-video-player .video-player-scrub-ticks {
+  position: absolute;
+  inset: 0;
+  height: auto;
+  margin: 0;
+  pointer-events: none;
+}
+
+.isonim-video-player .video-player-scrub-tick {
+  position: absolute;
+  top: -2px;
+  width: 2px;
+  height: 7px;
+  border-radius: 1px;
+  background: rgba(250, 204, 21, 0.68);
+  transform: translateX(-50%);
+}
+
+.isonim-video-player .ct-vp-precision-bound {
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: #8c8c94;
+  min-width: 14px;
+  text-align: center;
+  flex: 0 0 auto;
+  user-select: none;
+}
+
+.isonim-video-player .ct-vp-precision-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.isonim-video-player .ct-vp-precision-tick {
+  position: absolute;
+  top: -2px;
+  width: 1px;
+  height: 7px;
+  background: rgba(243, 243, 243, 0.22);
+  transform: translateX(-50%);
+}
+
+.isonim-video-player .ct-vp-divider {
+  width: 1px;
+  height: 12px;
+  background: #3a3a3a;
+  flex: 0 0 auto;
+}
+
+.isonim-video-player .ct-vp-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.isonim-video-player .ct-vp-zoom-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  color: #919198;
+  flex: 0 0 auto;
+}
+
+.isonim-video-player .ct-vp-zoom-wrap {
+  position: relative;
+  width: 50px;
+  min-width: 34px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
+  padding: 0 3px;
+  box-sizing: border-box;
+  flex: 0 1 50px;
+}
+
+.isonim-video-player .ct-vp-zoom-wrap .ct-vp-track-thumb {
+  width: 6px;
+  height: 11px;
+  border-radius: 2.5px;
+}
+
+.isonim-video-player .ct-vp-zoom-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 3px;
+  border: 1px solid #3a3a3a;
+  background: #222222;
+  color: #c8c8ce;
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+}
+
+.isonim-video-player .ct-vp-readout-pill.video-player-scrub-labels {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 20px;
+  margin: 0 !important;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid #3a3a3a;
+  background: #222222;
+  color: #f3f3f3;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+}
+
+.isonim-video-player .video-player-frame-label {
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 10.5px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: #f3f3f3;
+  white-space: nowrap;
+}
+
+.isonim-video-player .video-player-draw-label {
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 9.5px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: #919198;
+  white-space: nowrap;
+}
+
+.isonim-video-player .video-player-draw-label:empty {
+  display: none;
+}
+
+.isonim-video-player .video-player-scrub-range,
+.isonim-video-player .video-player-precision-range,
+.isonim-video-player .video-player-zoom-range {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+/* Preserve light-theme Storybook contrast when body.theme-light is active */
+body.theme-light .isonim-video-player .video-player-transport,
+body.theme-light .isonim-video-player .video-player-scrubber.ct-vp-scrubber-dock,
+body.theme-light .isonim-video-player .ct-vp-scrubber-bar {
+  background: var(--video-player-chrome-bg, #d8dde6);
+  border-color: var(--video-player-chrome-border, #9aa3b5);
+}
+
+body.theme-light .isonim-video-player .ct-vp-precision-bar {
+  background: #ced4df;
+  border-top-color: rgba(0, 0, 0, 0.12);
+}
+
+body.theme-light .isonim-video-player .video-player-button,
+body.theme-light .isonim-video-player .ct-vp-icon-btn,
+body.theme-light .isonim-video-player .ct-vp-row-label,
+body.theme-light .isonim-video-player .ct-vp-precision-bound,
+body.theme-light .isonim-video-player .ct-vp-zoom-icon {
+  color: #353432;
+}
+
+body.theme-light .isonim-video-player .ct-vp-readout-pill,
+body.theme-light .isonim-video-player .ct-vp-zoom-label,
+body.theme-light .isonim-video-player .video-player-selected-pixel {
+  background: #eef0f4;
+  border-color: #9aa3b5;
+  color: #1d1c1a;
+}
+
+body.theme-light .isonim-video-player .video-player-frame-label {
+  color: #1d1c1a;
+}
+
+body.theme-light .isonim-video-player .ct-vp-track-rail {
+  background: #9aa3b5;
+}
+
+body.theme-light .isonim-video-player .ct-vp-track-thumb {
+  background: #1d1c1a;
+}
+"""
+
+  proc ensureVideoPlayerScrubberStyles(css: cstring) {.importjs: """
+    (function(css) {
+      if (typeof document === 'undefined' || !document.head) return;
+      var existing = document.getElementById('ct-video-player-scrubber-css');
+      if (existing) {
+        if (existing.textContent !== css) existing.textContent = css;
+        return;
+      }
+      var st = document.createElement('style');
+      st.id = 'ct-video-player-scrubber-css';
+      st.textContent = css;
+      document.head.appendChild(st);
+    })(#)""".}
+
+  proc setVpStaticSvgJs(host: isonim_dom.Element; svgMarkup: cstring) {.importjs: """
+    (function(host, svg) {
+      if (!host) return;
+      host.innerHTML = svg;
+    })(#, #)""".}
+
+  proc wireVpTrackPointer(
+      trackEl: isonim_dom.Element;
+      onEvent: proc(frac: float; phase: int)) {.importjs: """
+    (function(el, onEvent) {
+      if (!el || el.__ctVpTrackBound) return;
+      el.__ctVpTrackBound = true;
+      function fracFor(ev) {
+        var rect = el.getBoundingClientRect();
+        if (!rect || rect.width <= 0) return 0;
+        var pad = 4;
+        var span = Math.max(1, rect.width - pad * 2);
+        var rel = (ev.clientX - rect.left - pad) / span;
+        return Math.max(0, Math.min(1, rel));
+      }
+      el.addEventListener('pointerdown', function(ev) {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        if (el.setPointerCapture) {
+          try { el.setPointerCapture(ev.pointerId); } catch (_) {}
+        }
+        onEvent(fracFor(ev), 0);
+        function onMove(mv) { onEvent(fracFor(mv), 1); }
+        function onUp(up) {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
+          onEvent(fracFor(up), 2);
+        }
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+      });
+    })(#, #)""".}
+
+proc attachVpSvgIcon[R, N](r: R; host: N; iconName, svgMarkup: string) =
+  r.setAttribute(host, "data-icon", iconName)
+  when defined(js):
+    when N is isonim_dom.Element:
+      setVpStaticSvgJs(host, cstring(svgMarkup))
+  else:
+    discard svgMarkup
 
 ## Loupe geometry — keep these in lockstep with .video-player-loupe-canvas
 ## in styles/components/video_player.styl.
@@ -228,11 +740,29 @@ proc renderScrubTick[R, N](r: R; tick: proc(): ScrubTick): N =
          style = "left: " & $tick().leftPercent & "%"):
       text ""
 
+proc scrubberDockClass(vm: VideoPlayerVM): string =
+  if scrubDisabled(vm):
+    "video-player-scrubber ct-vp-scrubber-dock disabled"
+  else:
+    "video-player-scrubber ct-vp-scrubber-dock"
+
 proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
-  ## The panel's markup, for every renderer. The clear-frame ticks follow
-  ## ``FrameViewerVM.clearFrames`` reactively (``layoutScrubTicks`` maps
-  ## them to 0..100 % positions; legacy traces have none).
-  var ticks, scrub: N
+  ## The panel's markup, for every renderer. Uses the exact same 2-row
+  ## 3-Scrubber Loop-Iteration-Picker dock as Terminal Output:
+  ##   * Row 1: full-width Coarse frame scrubber + clear-frame ticks + readout pill
+  ##   * Row 2: `‹`/`›` 1-frame steppers + `Fine` time scrubber + `Precision`
+  ##            time-window span slider
+  mixin createElement, setAttribute, removeAttribute, clearChildren, appendChild,
+        createTextNode, setStyle
+  when defined(js):
+    ensureVideoPlayerScrubberStyles(cstring(VideoPlayerScrubberCss))
+  var
+    ticks, scrub, pickerBtn: N
+    jumpStartBtn, rewindBtn, fastForwardBtn, jumpEndBtn: N
+    coarseWrap, coarseFill, zoomWin, coarseThumb: N
+    stepPrevBtn, stepNextBtn: N
+    precStartLbl, precWrap, precFill, precTicks, precThumb, precRange, precEndLbl: N
+    precIcon, zoomWrap, zoomFill, zoomThumb, zoomRange, zoomLabel: N
   let panel = ui(r):
     tdiv(class = rootClassFor(vm, "video-player-component isonim-video-player")):
       ## --- Canvas area -----------------------------------------------------
@@ -299,83 +829,171 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
       tdiv(class = transportDisabledClass(vm)):
         button(class = "video-player-button video-player-jump-start",
                title = "Jump to start (Home)",
-               onclick = onJumpStartClick(vm)):
-          text "⏮"
+               onclick = onJumpStartClick(vm),
+               ref = jumpStartBtn):
+          text ""
         button(class = "video-player-button video-player-rewind",
                title = "Rewind / cycle reverse speed (J)",
-               onclick = onRewindClick(vm)):
-          text "⏪"
+               onclick = onRewindClick(vm),
+               ref = rewindBtn):
+          text ""
         button(class = "video-player-button video-player-play",
                title = "Play / Pause (Space)",
                onclick = onPlayClick(vm)):
           text playStateIcon(vm)
         button(class = "video-player-button video-player-fast-forward",
                title = "Fast forward / cycle speed (L)",
-               onclick = onFastForwardClick(vm)):
-          text "⏩"
+               onclick = onFastForwardClick(vm),
+               ref = fastForwardBtn):
+          text ""
         button(class = "video-player-button video-player-jump-end",
                title = "Jump to end (End)",
-               onclick = onJumpEndClick(vm)):
-          text "⏭"
+               onclick = onJumpEndClick(vm),
+               ref = jumpEndBtn):
+          text ""
         tdiv(class = "video-player-divider"):
           text ""
         button(class = "video-player-button video-player-step-draw-back",
                title = "Previous draw call (Shift+←)",
                onclick = onStepDrawBackClick(vm)):
-          text "⏷←"
+          text "d‹"
         button(class = "video-player-button video-player-step-draw-forward",
                title = "Next draw call (Shift+→)",
                onclick = onStepDrawForwardClick(vm)):
-          text "⏷→"
+          text "d›"
         tdiv(class = "video-player-divider"):
           text ""
         button(class = "video-player-button video-player-step-frame-back",
                title = "Previous frame (←)",
                onclick = onStepFrameBackClick(vm)):
-          text "⇕←"
+          text "f‹"
         button(class = "video-player-button video-player-step-frame-forward",
                title = "Next frame (→)",
                onclick = onStepFrameForwardClick(vm)):
-          text "⇕→"
+          text "f›"
         tdiv(class = "video-player-divider"):
           text ""
         button(class = pickerButtonClass(vm),
                title = "Pixel picker (P)",
-               onclick = onPickerClick(vm)):
-          text "🎯"
+               onclick = onPickerClick(vm),
+               ref = pickerBtn):
+          text ""
+        tdiv(class = "video-player-selected-pixel"):
+          text selectedPixelText(vm)
         tdiv(class = "video-player-rate-badge"):
           text rateBadge(vm)
         tdiv(class = "video-player-buffering",
              display = bufferingDisplay(vm),
              title = "Frame fetch behind playback rate"):
           text "●"
-      ## --- Scrub slider ----------------------------------------------------
-      tdiv(class = "video-player-scrubber"):
-        ## Clear-frame tick marks (Visual-Replay.md §Scrub Slider).
-        ## ``layoutScrubTicks`` (video_player_vm.nim) maps the frame
-        ## indices into 0..100 % positions across the track; each tick
-        ## is an absolutely-positioned div whose ``left: <pct>%`` is
-        ## set inline (CSS handles size + colour via
-        ## ``.video-player-scrub-tick``).  The seq is fed by
-        ## ``FrameViewerVM.clearFrames`` (M5-followup; populated by
-        ## ``loadInfo`` from the ``/info`` ``clearFrames`` field).
-        ## Empty input (legacy traces, no clear-frame metadata) →
-        ## no ticks via the helper's early return.
-        tdiv(class = "video-player-scrub-ticks", ref = ticks):
-          discard
-        input(class = "video-player-scrub-range",
-              `type` = "range",
-              min = "0",
-              max = maxFrameValue(vm),
-              value = currentFrameValue(vm),
-              ref = scrub)
-        tdiv(class = "video-player-scrub-labels"):
-          tdiv(class = "video-player-frame-label"):
-            text currentFrameLabel(vm)
-          tdiv(class = "video-player-draw-label"):
-            text currentDrawLabel(vm)
-          tdiv(class = "video-player-selected-pixel"):
-            text selectedPixelText(vm)
+      ## --- 2-Row 3-Scrubber Precision Timeline Dock ------------------------
+      tdiv(class = scrubberDockClass(vm)):
+        ## ROW 1: Full-width Coarse Frame Scrubber + Readout Pill
+        tdiv(class = "ct-vp-scrubber-bar"):
+          tdiv(class = "ct-vp-track-wrap ct-vp-coarse-wrap",
+               ref = coarseWrap):
+            tdiv(class = "ct-vp-track-rail"):
+              tdiv(class = "ct-vp-track-fill", ref = coarseFill):
+                discard
+              tdiv(class = "ct-vp-zoom-window", ref = zoomWin):
+                discard
+              tdiv(class = "video-player-scrub-ticks", ref = ticks):
+                discard
+              tdiv(class = "ct-vp-track-thumb", ref = coarseThumb):
+                discard
+            input(class = "video-player-scrub-range",
+                  `type` = "range",
+                  min = "0",
+                  max = maxFrameValue(vm),
+                  value = currentFrameValue(vm),
+                  ref = scrub)
+          tdiv(class = "ct-vp-readout-pill video-player-scrub-labels"):
+            tdiv(class = "video-player-frame-label"):
+              text currentFrameLabel(vm)
+            tdiv(class = "video-player-draw-label"):
+              text currentDrawLabel(vm)
+        ## ROW 2: `‹`/`›` 1-Frame Steppers + `Fine` Time Scrubber + `Precision` Time-Window Slider
+        tdiv(class = "ct-vp-precision-bar"):
+          tdiv(class = "ct-vp-step-group"):
+            button(class = "ct-vp-icon-btn ct-vp-step-prev",
+                   title = "Previous frame (←)",
+                   onclick = onStepFrameBackClick(vm),
+                   ref = stepPrevBtn):
+              text ""
+            button(class = "ct-vp-icon-btn ct-vp-step-next",
+                   title = "Next frame (→)",
+                   onclick = onStepFrameForwardClick(vm),
+                   ref = stepNextBtn):
+              text ""
+          span(class = "ct-vp-row-label",
+               title = "Fine time scrubber within active precision window"):
+            text "Fine"
+          span(class = "ct-vp-precision-bound is-start", ref = precStartLbl):
+            discard
+          tdiv(class = "ct-vp-track-wrap ct-vp-precision-wrap",
+               ref = precWrap):
+            tdiv(class = "ct-vp-track-rail"):
+              tdiv(class = "ct-vp-track-fill", ref = precFill):
+                discard
+              tdiv(class = "ct-vp-precision-ticks", ref = precTicks):
+                discard
+              tdiv(class = "ct-vp-track-thumb", ref = precThumb):
+                discard
+            input(class = "video-player-precision-range",
+                  `type` = "range",
+                  min = "0",
+                  max = maxFrameValue(vm),
+                  value = currentFrameValue(vm),
+                  ref = precRange)
+          span(class = "ct-vp-precision-bound is-end", ref = precEndLbl):
+            discard
+          span(class = "ct-vp-divider"):
+            discard
+          tdiv(class = "ct-vp-zoom-group"):
+            span(class = "ct-vp-zoom-icon",
+                 title = "Time-window precision span",
+                 ref = precIcon):
+              discard
+            span(class = "ct-vp-row-label",
+                 title = "Adjust time-window span of the Fine scrubber"):
+              text "Precision"
+            tdiv(class = "ct-vp-zoom-wrap",
+                 title = "Adjust Fine scrubber time-window precision",
+                 ref = zoomWrap):
+              tdiv(class = "ct-vp-track-rail"):
+                tdiv(class = "ct-vp-track-fill", ref = zoomFill):
+                  discard
+                tdiv(class = "ct-vp-track-thumb", ref = zoomThumb):
+                  discard
+              input(class = "video-player-zoom-range",
+                    `type` = "range",
+                    min = "0",
+                    max = "100",
+                    value = "72",
+                    ref = zoomRange)
+            span(class = "ct-vp-zoom-label", ref = zoomLabel):
+              discard
+
+  # Attach bespoke monochrome CodeTracer SVG icons (zero color emoji, identical to Terminal Output)
+  attachVpSvgIcon[R, N](r, jumpStartBtn, "jump-start", SvgVpJumpStart)
+  attachVpSvgIcon[R, N](r, rewindBtn, "rewind", SvgVpRewind)
+  attachVpSvgIcon[R, N](r, fastForwardBtn, "fast-forward", SvgVpFastForward)
+  attachVpSvgIcon[R, N](r, jumpEndBtn, "jump-end", SvgVpJumpEnd)
+  attachVpSvgIcon[R, N](r, pickerBtn, "pixel-picker", SvgVpPixelPicker)
+  attachVpSvgIcon[R, N](r, stepPrevBtn, "step-back", SvgVpStepBack)
+  attachVpSvgIcon[R, N](r, stepNextBtn, "step-fwd", SvgVpStepFwd)
+  attachVpSvgIcon[R, N](r, precIcon, "precision", SvgVpPrecision)
+
+  # Semantic role & accessibility attributes for all 3 scrubbers
+  r.setAttribute(coarseWrap, "role", "slider")
+  r.setAttribute(coarseWrap, "data-scrubber-role", "coarse")
+  r.setAttribute(coarseWrap, "aria-label", "Coarse visual replay timeline scrubber")
+  r.setAttribute(precWrap, "role", "slider")
+  r.setAttribute(precWrap, "data-scrubber-role", "precision")
+  r.setAttribute(precWrap, "aria-label", "Fine visual replay timeline scrubber")
+  r.setAttribute(zoomWrap, "role", "slider")
+  r.setAttribute(zoomWrap, "data-scrubber-role", "zoom")
+  r.setAttribute(zoomWrap, "aria-label", "Time-window precision level")
 
   # `disabled` is a boolean attribute: present at all, even empty, it
   # disables the slider, so it is set while the player has errored and
@@ -384,8 +1002,78 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
   createEffect proc() =
     if scrubDisabled(vm):
       r.setAttribute(scrub, "disabled", "disabled")
+      r.setAttribute(precRange, "disabled", "disabled")
+      r.setAttribute(zoomRange, "disabled", "disabled")
     else:
       r.removeAttribute(scrub, "disabled")
+      r.removeAttribute(precRange, "disabled")
+      r.removeAttribute(zoomRange, "disabled")
+
+  # Reactive 3-Scrubber geometry sync (Coarse + Fine + Precision)
+  createEffect proc() =
+    let maxFrame = vm.coarseMaxFrame()
+    let cur = vm.scrubPosition(scrubFrame)
+    let pct = vm.coarseProgressPct()
+    let zoomVal = vm.precisionZoom.val
+    let win = vm.precisionWindowRange()
+    let precPct = vm.precisionProgressPct()
+
+    r.setAttribute(coarseWrap, "aria-valuemin", "0")
+    r.setAttribute(coarseWrap, "aria-valuemax", $maxFrame)
+    r.setAttribute(coarseWrap, "aria-valuenow", $cur)
+    r.setStyle(coarseFill, "width", formatFloat(pct, ffDecimal, 2) & "%")
+    r.setStyle(coarseThumb, "left", formatFloat(pct, ffDecimal, 2) & "%")
+
+    # Active Fine time-window bracket on Coarse rail
+    if maxFrame > 0 and win.span > 0 and win.span < maxFrame:
+      let loPct = 100.0 * clamp(float(win.lo) / float(maxFrame), 0.0, 1.0)
+      let hiPct = 100.0 * clamp(float(win.hi) / float(maxFrame), 0.0, 1.0)
+      r.setStyle(zoomWin, "display", "block")
+      r.setStyle(zoomWin, "left", formatFloat(loPct, ffDecimal, 2) & "%")
+      r.setStyle(zoomWin, "width", formatFloat(max(2.0, hiPct - loPct), ffDecimal, 2) & "%")
+    else:
+      r.setStyle(zoomWin, "display", "none")
+
+    # Scrubber 2: Fine Time Scrubber
+    r.setAttribute(precWrap, "aria-valuemin", $win.lo)
+    r.setAttribute(precWrap, "aria-valuemax", $win.hi)
+    r.setAttribute(precWrap, "aria-valuenow", $cur)
+    r.setAttribute(precWrap, "data-window-lo", $win.lo)
+    r.setAttribute(precWrap, "data-window-hi", $win.hi)
+    r.setStyle(precFill, "width", formatFloat(precPct, ffDecimal, 2) & "%")
+    r.setStyle(precThumb, "left", formatFloat(precPct, ffDecimal, 2) & "%")
+    r.setAttribute(precRange, "min", $win.lo)
+    r.setAttribute(precRange, "max", $win.hi)
+    r.setAttribute(precRange, "value", $cur)
+
+    r.clearChildren(precStartLbl)
+    r.clearChildren(precEndLbl)
+    r.appendChild(precStartLbl, r.createTextNode($win.lo))
+    r.appendChild(precEndLbl, r.createTextNode($win.hi))
+
+    # Individual frame micro-ticks along Fine scrubber when zoomed in (<= 24 frames)
+    r.clearChildren(precTicks)
+    if win.span > 0 and win.span <= 24:
+      for k in 0 .. win.span:
+        let tick = r.createElement("span")
+        r.setAttribute(tick, "class", "ct-vp-precision-tick")
+        let tPct = 100.0 * (float(k) / float(win.span))
+        r.setStyle(tick, "left", formatFloat(tPct, ffDecimal, 2) & "%")
+        r.appendChild(precTicks, tick)
+
+    # Slider 3: Precision time-window span control
+    let zoomPct = 100.0 * clamp(zoomVal, 0.0, 1.0)
+    let zoomInt = int(round(zoomPct))
+    r.setAttribute(zoomWrap, "aria-valuemin", "0")
+    r.setAttribute(zoomWrap, "aria-valuemax", "100")
+    r.setAttribute(zoomWrap, "aria-valuenow", $zoomInt)
+    r.setStyle(zoomFill, "width", formatFloat(zoomPct, ffDecimal, 2) & "%")
+    r.setStyle(zoomThumb, "left", formatFloat(zoomPct, ffDecimal, 2) & "%")
+    r.setAttribute(zoomRange, "value", $zoomInt)
+    r.clearChildren(zoomLabel)
+    let spanTxt = if win.span > 0: $(win.span) & "f" else: "1f"
+    r.appendChild(zoomLabel, r.createTextNode(spanTxt))
+
   indexEach[ScrubTick, R, N](r, ticks,
     proc(): seq[ScrubTick] =
       layoutScrubTicks(vm.frameVm.clearFrames.val, vm.frameVm.frameCount.val),
@@ -721,25 +1409,62 @@ when defined(js):
       observeDevicePixelSize(parentOf(image), proc(width, height: int) =
         vm.setStageSize(width, height))
 
+    let capturedVm = vm
+    proc dispatchFrameScrub(frame, phase: int) =
+      if scrubDisabled(capturedVm): return
+      let now = nowMs()
+      case phase
+      of 0:
+        capturedVm.beginScrub(scrubFrame, frame, now)
+      of 1:
+        if not capturedVm.frameScrub.held:
+          capturedVm.beginScrub(scrubFrame, frame, now)
+        else:
+          discard capturedVm.dragScrub(scrubFrame, frame, now)
+      else:
+        # A keyboard change (or a programmatic one) arrives with no press:
+        # it is a whole drag of its own.
+        if not capturedVm.frameScrub.held:
+          capturedVm.beginScrub(scrubFrame, frame, now)
+        capturedVm.releaseScrub(scrubFrame, frame, now)
+
     let scrub = querySelector(panel, cstring".video-player-scrub-range")
     if not isNilElement(scrub):
-      let capturedVm = vm
-      setScrubRangeHandler(scrub, proc(frame, phase: int) =
-        let now = nowMs()
-        case phase
-        of 0:
-          capturedVm.beginScrub(scrubFrame, frame, now)
-        of 1:
-          if not capturedVm.frameScrub.held:
-            capturedVm.beginScrub(scrubFrame, frame, now)
-          else:
-            discard capturedVm.dragScrub(scrubFrame, frame, now)
-        else:
-          # A keyboard change (or a programmatic one) arrives with no press:
-          # it is a whole drag of its own.
-          if not capturedVm.frameScrub.held:
-            capturedVm.beginScrub(scrubFrame, frame, now)
-          capturedVm.releaseScrub(scrubFrame, frame, now))
+      setScrubRangeHandler(scrub, dispatchFrameScrub)
+
+    let precRange = querySelector(panel, cstring".video-player-precision-range")
+    if not isNilElement(precRange):
+      setScrubRangeHandler(precRange, dispatchFrameScrub)
+
+    let zoomRange = querySelector(panel, cstring".video-player-zoom-range")
+    if not isNilElement(zoomRange):
+      setScrubRangeHandler(zoomRange, proc(val, phase: int) =
+        discard phase
+        if scrubDisabled(capturedVm): return
+        capturedVm.setPrecisionZoom(float(val) / 100.0))
+
+    # Scrubber 1: Coarse full-timeline pointer track
+    let coarseWrap = querySelector(panel, cstring".ct-vp-coarse-wrap")
+    if not isNilElement(coarseWrap):
+      wireVpTrackPointer(coarseWrap, proc(frac: float; phase: int) =
+        let maxF = capturedVm.coarseMaxFrame()
+        let frame = int(round(clamp(frac, 0.0, 1.0) * float(maxF)))
+        dispatchFrameScrub(frame, phase))
+
+    # Scrubber 2: Fine time-window pointer track
+    let precWrap = querySelector(panel, cstring".ct-vp-precision-wrap")
+    if not isNilElement(precWrap):
+      wireVpTrackPointer(precWrap, proc(frac: float; phase: int) =
+        let frame = capturedVm.precisionFrameAtFrac(frac)
+        dispatchFrameScrub(frame, phase))
+
+    # Slider 3: Precision time-window span pointer track
+    let zoomWrap = querySelector(panel, cstring".ct-vp-zoom-wrap")
+    if not isNilElement(zoomWrap):
+      wireVpTrackPointer(zoomWrap, proc(frac: float; phase: int) =
+        discard phase
+        if scrubDisabled(capturedVm): return
+        capturedVm.setPrecisionZoom(frac))
 
     ## Loupe pixel-grid rendering. The JS side owns the mirror canvas and
     ## the per-frame blit; the Nim side drives it from a reactive effect

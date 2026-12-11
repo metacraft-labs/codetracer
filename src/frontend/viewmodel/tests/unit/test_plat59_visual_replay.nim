@@ -40,14 +40,16 @@
 ## answers for a real recording is the `tui` and `gpui-shell` lanes'
 ## `test_plat59_*` suites.
 
-import std/[json, options, strutils, unittest]
+import std/[json, options, strutils, tables, unittest]
 import ../../../../common/assertion_tally
 
 import isonim/core/[owner, signals, computation, async_compat]
+import isonim/testing/mock_dom
 
 import ../../backend/backend_service
 import ../../store/replay_data_store
 import ../../viewmodels/visual_replay_panes_vm
+import ../../views/[isonim_video_player_view, isonim_shader_debug_view]
 
 var asserted = 0
 
@@ -55,7 +57,7 @@ template ck(condition: untyped) =
   inc asserted
   check condition
 
-const ExpectedAssertions = 129
+const ExpectedAssertions = 160
 
 proc drain() = drainPlatformCallbacks()
 
@@ -458,6 +460,134 @@ suite "the panes joined":
     ck g.pixels.len == 0
     ck frameByFrameDrawUrl("http://player/", 3, 2) ==
       "http://player/frame?frame=3&draw=2"
+
+proc findAllByAttr(node: MockNode; attr, val: string): seq[MockNode] =
+  if node.isNil: return
+  if node.attributes.getOrDefault(attr, "") == val:
+    result.add node
+  for ch in node.children:
+    result.add findAllByAttr(ch, attr, val)
+
+proc findAllByClass(node: MockNode; cls: string): seq[MockNode] =
+  if node.isNil: return
+  if cls in node.attributes.getOrDefault("class", "").splitWhitespace():
+    result.add node
+  for ch in node.children:
+    result.add findAllByClass(ch, cls)
+
+proc collectText(node: MockNode): string =
+  if node.isNil: return ""
+  if node.kind == mnkText: return node.text
+  for ch in node.children:
+    result.add collectText(ch)
+
+suite "unified 3-scrubber precision timeline & shader debug polish":
+
+  test "VideoPlayerVM 3-scrubber precision window math & rock-steady anchor":
+    let (_, client) = newPlayer()
+    let vm = createVisualReplayPanesVM(client)
+    vm.frame.frameCount.val = 60
+    vm.frame.currentFrame.val = 30
+    # Default precisionZoom (0.72) narrows the Fine window around frame 30
+    let wDef = vm.player.precisionWindowRange()
+    ck wDef.span >= MinVideoPrecisionWindowFrames and wDef.span < 20
+    ck wDef.lo < 30 and wDef.hi > 30
+    # Precision = 0.0 spans the full timeline (0..59)
+    vm.player.setPrecisionZoom(0.0)
+    let wFull = vm.player.precisionWindowRange()
+    ck wFull.lo == 0 and wFull.hi == 59 and wFull.span == 59
+    # Precision = 1.0 narrows to MinVideoPrecisionWindowFrames (6f)
+    vm.player.setPrecisionZoom(1.0)
+    let wTight = vm.player.precisionWindowRange()
+    ck wTight.span == MinVideoPrecisionWindowFrames
+    ck wTight.lo <= 30 and wTight.hi >= 30
+    # Scrubbing inside the Fine window keeps anchor rock-steady
+    let leftFrame = vm.player.precisionFrameAtFrac(0.0)
+    let rightFrame = vm.player.precisionFrameAtFrac(1.0)
+    ck leftFrame == wTight.lo
+    ck rightFrame == wTight.hi
+    vm.player.scrubPrecisionFrac(0.0)
+    drain()
+    let wAfterInside = vm.player.precisionWindowRange()
+    ck wAfterInside.lo == wTight.lo and wAfterInside.hi == wTight.hi
+    # Coarse jump outside [lo..hi] re-centers smoothly
+    vm.frame.currentFrame.val = 5
+    let wRecentered = vm.player.precisionWindowRange()
+    ck wRecentered.lo <= 5 and wRecentered.hi >= 5 and wRecentered.lo != wTight.lo
+
+  test "isonim_video_player_view renders identical 2-row 3-scrubber chrome with Fine & Precision labels":
+    let (_, client) = newPlayer()
+    let vm = createVisualReplayPanesVM(client)
+    vm.frame.frameCount.val = 60
+    vm.frame.currentFrame.val = 30
+    vm.frame.clearFrames.val = @[0, 20, 45]
+    let r = MockRenderer()
+    let panel = renderVideoPlayerPanel[MockRenderer, MockNode](r, vm.player)
+    ck findAllByAttr(panel, "data-scrubber-role", "coarse").len == 1
+    ck findAllByAttr(panel, "data-scrubber-role", "precision").len == 1
+    ck findAllByAttr(panel, "data-scrubber-role", "zoom").len == 1
+    ck findAllByAttr(panel, "data-icon", "pixel-picker").len == 1
+    ck findAllByAttr(panel, "data-icon", "precision").len == 1
+    let rowLabels = findAllByClass(panel, "ct-vp-row-label")
+    ck rowLabels.len == 2
+    ck collectText(rowLabels[0]) == "Fine"
+    ck collectText(rowLabels[1]) == "Precision"
+    ck findAllByClass(panel, "video-player-scrub-tick").len == 3
+    ck "🎯" notin collectText(panel)
+
+  test "isonim_shader_debug_view syntax highlighter preserves text and classifies GLSL/WGSL tokens":
+    let sample = "  vec4 color = texture(uTex, vUv) * 0.5; // fade"
+    let toks = tokenizeShaderLine(sample)
+    var joined = ""
+    var kinds: seq[ShaderTokenKind] = @[]
+    for t in toks:
+      joined.add t.text
+      kinds.add t.kind
+    ck joined == sample
+    ck stkType in kinds
+    ck stkFunction in kinds
+    ck stkNumber in kinds
+    ck stkComment in kinds
+    let kwToks = tokenizeShaderLine("uniform float uAlpha; return color;")
+    var kwKinds: seq[ShaderTokenKind] = @[]
+    for t in kwToks: kwKinds.add t.kind
+    ck stkKeyword in kwKinds
+
+    # Render ShaderDebugPanel with MockRenderer and verify syntax spans + value rows
+    let (_, client) = newPlayer()
+    let vm = createVisualReplayPanesVM(client)
+    vm.shader.debugInfo.val = some(VisualReplayShaderDebugInfo(
+      shaderStage: "fragment",
+      entryPoint: "main",
+      sourceLines: @[
+        "#version 450",
+        "uniform float uAlpha;",
+        "vec4 color = texture(uTex, vUv) * 0.5; // fade",
+      ],
+      steps: @[
+        VisualReplayShaderStep(
+          stepIndex: 0,
+          instruction: "OpFMul %color %tex %0.5",
+          sourceLine: 3,
+          variables: @[
+            VisualReplayShaderValue(name: "color", valueType: "vec4", value: "(0.42, 0.71, 0.98, 1.00)"),
+            VisualReplayShaderValue(name: "uAlpha", valueType: "float", value: "0.500"),
+          ],
+          registers: @[
+            VisualReplayShaderValue(name: "%tex", valueType: "vec4", value: "(0.84, 1.42, 1.96, 2.00)"),
+          ],
+        ),
+      ],
+    ))
+    let r = MockRenderer()
+    let panel = renderShaderDebugPanel[MockRenderer, MockNode](r, vm.shader)
+    ck findAllByClass(panel, "shader-tok-keyword").len >= 1
+    ck findAllByClass(panel, "shader-tok-type").len >= 2
+    ck findAllByClass(panel, "shader-tok-function").len >= 1
+    ck findAllByClass(panel, "shader-tok-comment").len >= 1
+    ck findAllByClass(panel, "shader-debug-value-row").len == 3
+    let codeLines = findAllByClass(panel, "shader-debug-line-code")
+    ck codeLines.len == 3 and collectText(codeLines[2]) == "vec4 color = texture(uTex, vUv) * 0.5; // fade"
 
 whenEveryTestRan "every assertion ran":
   when not defined(js):

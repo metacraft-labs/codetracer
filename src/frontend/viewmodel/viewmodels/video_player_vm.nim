@@ -11,7 +11,7 @@
 ## Spec: codetracer-specs/GUI/Debugging-Features/Visual-Replay.md
 ## Milestones: codetracer-specs/GUI/Debugging-Features/Visual-Replay.milestones.org
 
-import std/options
+import std/[math, options]
 
 import isonim/core/[graph, owner, signals]
 import isonim/viewmodel
@@ -37,6 +37,10 @@ const
   ## doesn't flicker on a single fast frame.  Spec calls for "1 s"
   ## hysteresis; we use 1000 ms exactly.
   BufferingClearHysteresisMs* = 1_000
+
+  ## Tightest time-window span (in frames) for Scrubber 2 (Fine time scrubber)
+  ## when Slider 3 (Precision) is set to maximum (1.0).
+  MinVideoPrecisionWindowFrames* = 6
 
 type
   VideoPlayerDirection* = enum
@@ -174,6 +178,15 @@ type
     ## perceived rate stable instead of dropping every other frame at
     ## low rates.
     frameAccumulator*: float
+
+    ## 3-Scrubber Precision Time-Window state (shared visual & interaction model
+    ## with `TerminalOutputVM`):
+    ##   * Scrubber 1 (Coarse): full timeline `0 .. frameCount-1`
+    ##   * Scrubber 2 (Fine): time-zoomed vicinity around `precisionAnchor`
+    ##   * Slider 3 (Precision): controls time-window span in `[0.0 .. 1.0]`
+    ##     (`0.0` = full timeline, `1.0` = tightest `MinVideoPrecisionWindowFrames`).
+    precisionZoom*: Signal[float]
+    precisionAnchor*: int
 
 # ---------------------------------------------------------------------------
 # Pure state-machine helpers (no I/O, no signals — easy to unit-test).
@@ -850,6 +863,98 @@ proc scrubPosition*(vm: VideoPlayerVM; axis: ScrubAxis): int =
   of scrubFrame: vm.frameVm.currentFrame.val
   of scrubDraw: vm.frameVm.drawInFrame.val
 
+proc coarseMaxFrame*(vm: VideoPlayerVM): int =
+  ## Highest frame index on the Coarse scrubber (`0` when empty).
+  if vm.isNil: return 0
+  max(0, vm.frameVm.frameCount.val - 1)
+
+proc coarseProgressPct*(vm: VideoPlayerVM): float =
+  ## Percentage `[0.0 .. 100.0]` of the current frame along the Coarse scrubber.
+  let maxFrame = vm.coarseMaxFrame()
+  if maxFrame <= 0:
+    return 0.0
+  let cur = max(0, min(vm.scrubPosition(scrubFrame), maxFrame))
+  100.0 * (float(cur) / float(maxFrame))
+
+proc setPrecisionZoom*(vm: VideoPlayerVM; zoom: float) =
+  ## Adjust Slider 3 (Precision time-window control in `0.0 .. 1.0`).
+  ## Re-centers the Fine scrubber window around the current frame.
+  if vm.isNil:
+    return
+  let clamped = max(0.0, min(1.0, zoom))
+  vm.precisionAnchor = vm.scrubPosition(scrubFrame)
+  if abs(vm.precisionZoom.val - clamped) > 1e-4:
+    vm.precisionZoom.val = clamped
+
+proc precisionWindowSpan*(vm: VideoPlayerVM): int =
+  ## Frame span covered by Scrubber 2 (Fine time scrubber) at the current
+  ## `precisionZoom` level.
+  let maxFrame = vm.coarseMaxFrame()
+  if maxFrame <= 1:
+    return max(1, maxFrame)
+  let minSpan = min(maxFrame, MinVideoPrecisionWindowFrames)
+  let z = max(0.0, min(1.0, vm.precisionZoom.val))
+  let ratio = float(maxFrame) / float(max(1, minSpan))
+  let span = int(round(float(maxFrame) / pow(ratio, z)))
+  max(minSpan, min(maxFrame, span))
+
+proc precisionWindowRange*(vm: VideoPlayerVM): tuple[lo, hi, span: int] =
+  ## Active time-zoomed `[lo .. hi]` frame window around `precisionAnchor` for
+  ## Scrubber 2 (Fine time scrubber). Stays rock-steady while the cursor moves
+  ## inside `[lo .. hi]` (Fine dragging / 1-frame stepping), and re-centers
+  ## smoothly whenever the cursor leaves the window (Coarse scrubbing / jump).
+  let maxFrame = vm.coarseMaxFrame()
+  if maxFrame <= 0:
+    return (0, 0, 0)
+  let span = vm.precisionWindowSpan()
+  let cur = max(0, min(vm.scrubPosition(scrubFrame), maxFrame))
+  proc boundsFor(center: int): tuple[lo, hi: int] =
+    let half = span div 2
+    var lo = center - half
+    var hi = lo + span
+    if lo < 0:
+      lo = 0
+      hi = min(maxFrame, span)
+    elif hi > maxFrame:
+      hi = maxFrame
+      lo = max(0, maxFrame - span)
+    (lo, hi)
+  if vm.precisionAnchor < 0:
+    vm.precisionAnchor = cur
+  var (lo, hi) = boundsFor(vm.precisionAnchor)
+  if cur < lo or cur > hi:
+    vm.precisionAnchor = cur
+    (lo, hi) = boundsFor(cur)
+  (lo, hi, max(1, hi - lo))
+
+proc precisionProgressPct*(vm: VideoPlayerVM): float =
+  ## Percentage `[0.0 .. 100.0]` of the current frame within Scrubber 2's
+  ## time-zoomed `[lo .. hi]` window.
+  let win = vm.precisionWindowRange()
+  if win.span <= 0:
+    return 0.0
+  let cur = max(win.lo, min(win.hi, vm.scrubPosition(scrubFrame)))
+  100.0 * (float(cur - win.lo) / float(win.span))
+
+proc precisionFrameAtFrac*(vm: VideoPlayerVM; frac: float): int =
+  ## Map a normalized `[0.0 .. 1.0]` drag fraction on Scrubber 2 (Fine) to
+  ## the corresponding integer frame inside the active `[lo .. hi]` window.
+  if vm.isNil:
+    return 0
+  let win = vm.precisionWindowRange()
+  if win.span <= 0:
+    return win.lo
+  let clamped = max(0.0, min(1.0, frac))
+  win.lo + int(round(clamped * float(win.span)))
+
+proc scrubPrecisionFrac*(vm: VideoPlayerVM; frac: float) =
+  ## Convenience headless/pointer scrubber for Scrubber 2 (Fine): maps `frac`
+  ## into `[win.lo .. win.hi]` and seeks directly via `scrubTo`.
+  if vm.isNil:
+    return
+  let target = vm.precisionFrameAtFrac(frac)
+  vm.scrubTo(target)
+
 proc frameLabel*(vm: VideoPlayerVM): string =
   ## The frame shown, over the last frame's index (the desktop's label,
   ## Visual-Replay.md § Video Player Pane): `Frame 30 / 59`; the thumb's
@@ -1060,6 +1165,8 @@ proc createVideoPlayerVM*(frameVm: FrameViewerVM): VideoPlayerVM =
       scrubRevision: createSignal(0),
       frameScrub: ScrubGesture(requested: -1, position: -1),
       drawScrub: ScrubGesture(requested: -1, position: -1),
+      precisionZoom: createSignal(0.72),
+      precisionAnchor: -1,
       disposeProc: dispose,
     )
     vm
