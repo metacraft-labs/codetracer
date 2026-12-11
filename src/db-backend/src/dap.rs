@@ -987,9 +987,10 @@ fn install_browser_panic_net() {
 ///   gone and that it must start a new one, instead of waiting out a timeout
 ///   on each request.
 ///
-/// It is the browser counterpart of the native thread's poisoning, with one
-/// difference that the abort forces: a native thread can be relaunched, a
-/// trapped engine cannot.
+/// It is the browser counterpart of the native thread's recovery, with one
+/// difference that the abort forces: a native thread loads its trace again
+/// and goes on serving (see `dap_server::run_answering_panics`), while a
+/// trapped engine cannot be reloaded, so the client starts a new one.
 #[cfg(feature = "browser-transport")]
 fn browser_panic_net(info: &std::panic::PanicHookInfo<'_>) {
     use wasm_bindgen::{JsCast, JsValue, prelude::Closure};
