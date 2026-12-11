@@ -5686,7 +5686,7 @@ proc scrollbarDueMs*(rt: TuiRuntime): int64 =
 
 proc followCaretInSource(rt: TuiRuntime; buf: EditBuffer;
                          before: (int, int); outcome: var RuntimeOutcome;
-                         foldedBefore: seq[int] = @[]) =
+                         foldedBefore: seq[int]) =
   ## The read-only caret moved (a key, a find): the drawn window follows it
   ## by the least amount (`SourceVM.followCursor`), so it cannot leave the
   ## screen. `buf.followCaret` scrolls the DOCUMENT's own window, which the
@@ -5699,7 +5699,9 @@ proc followCaretInSource(rt: TuiRuntime; buf: EditBuffer;
   ## the window the new folds first (`tui_session.scrollSource`), so it
   ## holds the lines a fold pulled up into view instead of drawing them as
   ## loading. The caret stays on a drawn row, so the follow itself moves
-  ## nothing.
+  ## nothing. `foldedBefore` has no default: compared with none, any fold in
+  ## the document would make a key that moved nothing scroll the window back
+  ## to the caret.
   if buf.isNil or not buf.doc.isReadOnly or buf.path != rt.app.source.path or
      not rt.sourceWindowShown:
     return
