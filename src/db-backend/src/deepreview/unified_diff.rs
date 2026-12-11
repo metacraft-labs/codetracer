@@ -522,4 +522,198 @@ diff --git a/x.rb b/x.rb
         assert_eq!(parsed.files[0].review_path(), "src/a.py");
         assert_eq!(parsed.files[0].touched_new_lines(), vec![2, 3, 4]);
     }
+
+    #[test]
+    fn a_timestamp_after_a_path_is_not_part_of_it() {
+        // `diff -u` and `diff -uN` write `--- <path>\t<timestamp>`; an added
+        // file's base side is `/dev/null` with a timestamp after it.
+        let sides = |patch: &str| -> (String, String, String) {
+            let parsed = parse_unified_diff(patch);
+            assert_eq!(parsed.files.len(), 1, "{patch}");
+            let file = &parsed.files[0];
+            (file.old_path.clone(), file.new_path.clone(), file.diff.status.clone())
+        };
+        let modified = "\
+--- src/a.py\t2026-01-01 10:00:00.000000000 +0000
++++ src/a.py\t2026-01-02 10:00:00.000000000 +0000
+@@ -1 +1 @@
+-x = 1
++x = 2
+";
+        assert_eq!(sides(modified), ("src/a.py".into(), "src/a.py".into(), "M".into()));
+        let added = "\
+--- /dev/null\t1970-01-01 00:00:00.000000000 +0000
++++ src/new.py\t2026-01-02 10:00:00.000000000 +0000
+@@ -0,0 +1 @@
++y = 1
+";
+        assert_eq!(sides(added), (String::new(), "src/new.py".into(), "A".into()));
+    }
+
+    #[test]
+    fn mnemonic_prefixes_are_stripped_like_a_and_b() {
+        // `diff.mnemonicPrefix`: (i)ndex, (w)ork tree, (c)ommit, (o)bject.
+        let patch = "\
+diff --git i/src/x.rs w/src/x.rs
+--- i/src/x.rs
++++ w/src/x.rs
+@@ -1 +1 @@
+-a
++b
+diff --git c/src/y.rs i/src/y.rs
+--- c/src/y.rs
++++ i/src/y.rs
+@@ -1 +1 @@
+-a
++b
+diff --git o/src/z.rs w/src/z.rs
+--- o/src/z.rs
++++ w/src/z.rs
+@@ -1 +1 @@
+-a
++b
+";
+        let parsed = parse_unified_diff(patch);
+        let files: Vec<(&str, &str, &str)> = parsed
+            .files
+            .iter()
+            .map(|f| (f.old_path.as_str(), f.new_path.as_str(), f.diff.status.as_str()))
+            .collect();
+        assert_eq!(
+            files,
+            vec![
+                ("src/x.rs", "src/x.rs", "M"),
+                ("src/y.rs", "src/y.rs", "M"),
+                ("src/z.rs", "src/z.rs", "M"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pure_rename_and_a_mode_change_are_read_from_the_diff_git_line() {
+        // Neither has a `---` / `+++` pair: `diff --git` is the only place
+        // their paths appear.
+        let patch = "\
+diff --git a/old/name.py b/new/name.py
+similarity index 100%
+rename from old/name.py
+rename to new/name.py
+diff --git a/run.sh b/run.sh
+old mode 100644
+new mode 100755
+";
+        let parsed = parse_unified_diff(patch);
+        let files: Vec<(&str, &str, &str, usize)> = parsed
+            .files
+            .iter()
+            .map(|f| {
+                (
+                    f.old_path.as_str(),
+                    f.new_path.as_str(),
+                    f.diff.status.as_str(),
+                    f.diff.hunks.len(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            files,
+            vec![("old/name.py", "new/name.py", "R", 0), ("run.sh", "run.sh", "M", 0)]
+        );
+    }
+
+    #[test]
+    fn no_hunk_of_a_patch_without_diff_git_lines_is_lost() {
+        // `diff -ru` output: one `---` / `+++` pair per file and nothing
+        // else between them. Every hunk and every changed line is kept.
+        let patch = "\
+diff -ru a/x.py b/x.py
+--- a/x.py
++++ b/x.py
+@@ -1 +1 @@
+-x = 1
++x = 2
+diff -ru a/y.py b/y.py
+--- a/y.py
++++ b/y.py
+@@ -1 +1 @@
+-y = 1
++y = 2
+";
+        let parsed = parse_unified_diff(patch);
+        let hunks: usize = parsed.files.iter().map(|f| f.diff.hunks.len()).sum();
+        let added: u32 = parsed.files.iter().map(|f| f.diff.lines_added).sum();
+        let removed: u32 = parsed.files.iter().map(|f| f.diff.lines_removed).sum();
+        assert_eq!((hunks, added, removed), (2, 2, 2));
+        assert_eq!(parsed.files.last().map(ParsedFile::review_path), Some("y.py"));
+    }
+
+    #[test]
+    fn an_empty_line_inside_a_hunk_is_a_context_line() {
+        // Some tools drop the leading space of an empty context line.
+        let patch = "\
+--- a/x.py
++++ b/x.py
+@@ -1,3 +1,3 @@
+ a
+
+-b
++c
+";
+        let parsed = parse_unified_diff(patch);
+        let numbered: Vec<(&str, u32, u32)> = parsed.files[0].diff.hunks[0]
+            .lines
+            .iter()
+            .map(|l| (l.line_type.as_str(), l.old_line, l.new_line))
+            .collect();
+        assert_eq!(
+            numbered,
+            vec![("context", 1, 1), ("context", 2, 2), ("removed", 3, 0), ("added", 0, 3)]
+        );
+    }
+
+    #[test]
+    fn touched_lines_name_each_line_once() {
+        // Two hunks over the same lines of one file, as a hand-edited or
+        // concatenated patch can carry: each line is still one line.
+        let patch = "\
+diff --git a/x.py b/x.py
+--- a/x.py
++++ b/x.py
+@@ -1,2 +1,2 @@
+ a
+-b
++c
+@@ -1,2 +1,2 @@
+ a
+-c
++d
+";
+        let parsed = parse_unified_diff(patch);
+        assert_eq!(parsed.files.len(), 1);
+        assert_eq!(parsed.files[0].touched_new_lines(), vec![1, 2]);
+    }
+
+    #[test]
+    fn a_changed_line_keeps_its_marker_and_a_context_line_is_the_files_own_text() {
+        // The convention the GUI undoes (`vcs_vm.diffLineText`) and the sample
+        // datasets show: added and removed lines carry their `+` / `-`,
+        // context lines carry the file's text without the leading space.
+        let parsed = parse_unified_diff(MODIFY);
+        let content: Vec<(&str, &str)> = parsed.files[0].diff.hunks[0]
+            .lines
+            .iter()
+            .map(|l| (l.line_type.as_str(), l.content.as_str()))
+            .collect();
+        assert_eq!(
+            content,
+            vec![
+                ("context", "fn main() {"),
+                ("removed", "-    let x = 1;"),
+                ("added", "+    let x = 2;"),
+                ("added", "+    let y = x + 1;"),
+                ("context", "    println!(\"{}\", x);"),
+                ("context", "}"),
+            ]
+        );
+    }
 }
