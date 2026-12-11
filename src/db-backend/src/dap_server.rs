@@ -6097,4 +6097,132 @@ mod tests {
             assert!(answers(&responses).is_empty());
         }
     }
+
+    /// The helpers a task thread runs a request through on its way to a
+    /// handler: the session router's thread routing, the moves a `pause`
+    /// can stop, and the answer to a flow superseded while still queued.
+    mod request_routing {
+        use super::*;
+
+        fn request(command: &str, arguments: Value) -> dap::Request {
+            dap::Request {
+                base: ProtocolMessage {
+                    seq: 1,
+                    type_: "request".to_string(),
+                },
+                command: command.to_string(),
+                arguments,
+            }
+        }
+
+        /// A request's `threadId` is the session-composed id the router
+        /// routes by (`session_handler::compose_thread_id`), read as the
+        /// integer it is; a request without one, or with one that is not
+        /// an integer, names no thread and goes to the primary trace.
+        #[test]
+        fn a_requests_thread_id_is_read_as_the_integer_it_is() {
+            let in_second_trace = compose_thread_id(1, 1).expect("slot 1, thread 1 composes");
+            assert_eq!(
+                extract_thread_id_from_request(&request("stackTrace", json!({ "threadId": in_second_trace }))),
+                Some(in_second_trace)
+            );
+            assert_eq!(
+                extract_thread_id_from_request(&request("next", json!({ "threadId": 1 }))),
+                Some(1)
+            );
+            assert_eq!(extract_thread_id_from_request(&request("threads", json!({}))), None);
+            assert_eq!(
+                extract_thread_id_from_request(&request("next", json!({ "threadId": "1" }))),
+                None
+            );
+            assert_eq!(
+                extract_thread_id_from_request(&request("next", json!({ "threadId": u64::MAX }))),
+                None,
+                "an id past i64 names no thread"
+            );
+        }
+
+        /// The routing `threadId` the renderer stamps on every `ct/` request
+        /// is taken out before the trace's handler reads the arguments — most
+        /// `ct/` argument types refuse unknown fields, so a `ct/load-locals`
+        /// that kept it was refused. A standard DAP request keeps it: its
+        /// arguments carry a thread by definition, and `stackTrace` reads it.
+        #[test]
+        fn only_a_ct_request_loses_the_routing_thread_id() {
+            let thread_id = compose_thread_id(1, 1).expect("slot 1, thread 1 composes");
+            let ct = without_routing_thread_id(request(
+                "ct/load-locals",
+                json!({ "threadId": thread_id, "rrTicks": 3 }),
+            ));
+            assert_eq!(ct.arguments, json!({ "rrTicks": 3 }));
+
+            let standard = without_routing_thread_id(request("stackTrace", json!({ "threadId": thread_id })));
+            assert_eq!(standard.arguments, json!({ "threadId": thread_id }));
+        }
+
+        /// A `pause` stops the moves that traverse the recording until
+        /// something is found — continue and every step, in both
+        /// directions — and no other request.
+        #[test]
+        fn a_pause_can_stop_every_traversing_move_and_nothing_else() {
+            for command in [
+                "continue",
+                "reverseContinue",
+                "next",
+                "stepBack",
+                "stepIn",
+                "stepOut",
+                "ct/reverseStepIn",
+                "ct/reverseStepOut",
+            ] {
+                assert!(is_cancellable_move(command), "a pause must be able to stop `{command}`");
+            }
+            for command in [
+                "threads",
+                "stackTrace",
+                "ct/load-flow",
+                "ct/goto-ticks",
+                "setBreakpoints",
+                "pause",
+            ] {
+                assert!(!is_cancellable_move(command), "`{command}` is not a move a pause stops");
+            }
+        }
+
+        /// A `ct/load-flow` superseded while it is still queued never ran,
+        /// and its failure answer says so — "before this one started" — so
+        /// a client can tell it from a flow that was cut off while running.
+        #[test]
+        fn a_flow_superseded_in_the_queue_is_answered_as_never_started() {
+            let load_flow = |seq| dap::Request {
+                base: ProtocolMessage {
+                    seq,
+                    type_: "request".to_string(),
+                },
+                command: "ct/load-flow".to_string(),
+                arguments: json!({ "flowMode": "call", "location": Location::default() }),
+            };
+            let (to_thread, from_dispatcher) = mpsc::channel::<dap::Request>();
+            let (sender, responses) = mpsc::channel::<DapMessage>();
+            let mut backlog = std::collections::VecDeque::new();
+            to_thread.send(load_flow(20)).unwrap();
+            to_thread.send(load_flow(21)).unwrap();
+
+            let next = next_task_request(&from_dispatcher, &mut backlog, &sender).unwrap();
+            assert_eq!(next.base.seq, 21, "the newest flow runs");
+            let answered: Vec<DapMessage> = responses.try_iter().collect();
+            match &answered[..] {
+                [DapMessage::Response(response)] => {
+                    assert_eq!(response.request_seq, 20);
+                    assert!(!response.success);
+                    let message = response.message.as_deref().unwrap_or_default();
+                    assert!(
+                        message.contains("request 21") && message.contains("before this one started"),
+                        "{message}"
+                    );
+                }
+                other => panic!("one answer, for the superseded flow: {other:?}"),
+            }
+        }
+    }
 }
