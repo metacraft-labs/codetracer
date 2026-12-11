@@ -996,7 +996,7 @@ BECAUSE: dict = {
     # values (E4) or, once the form's submit navigates the page, every line
     # before the reload (E5).
     'E1': 'FAIL: a step crossed N operations for N rows (ceiling N) — unchanged writes are not elided',
-    'E2': 'parity js-direct/js-crossing EXPAND (rows): item 2 differs at character 439: " data-ct-cell=\\"call-trace|2|call\\" data-ct-full=\\"worker_2 #2(item=Record(id=2, stage=\'parse\'), budget=6)\\" data-ct-calle',
+    'E2': 'parity js-direct/js-crossing EXPAND (rows): item 2 differs at character 484: " data-ct-cell=\\"call-trace|2|call\\" data-ct-full=\\"worker_2 #2(item=Record(id=2, stage=\'parse\'), budget=6)\\" data-ct-calle',
     'E3': "FAIL: c: a child change makes the parent's next text write cross",
     'E4': 'FAIL: chromium/js: the log reads "click N\\nclick N\\nfocus\\ninput \\nblur \\nchange \\nsubmit go\\nkeydown ctrl+V\\npaste ls -la\\nkeydown ctrl+shift+ArrowDown\\nwheel down\\ninner"',
     'E5': 'FAIL: chromium/js: the log reads "keydown ctrl+V\\npaste ls -la\\nkeydown ctrl+shift+ArrowDown\\nwheel down\\ninner"',
