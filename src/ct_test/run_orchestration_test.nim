@@ -155,6 +155,32 @@ proc fixtureResponse(items: seq[TestItem]; workspaceRoot = "/tmp/ws"): DiscoverR
     diagnostics: @[])
 
 # ---------------------------------------------------------------------------
+# Several providers in one registry
+# ---------------------------------------------------------------------------
+#
+# A real workspace mixes providers in one queue, so a unit's owner is looked
+# up, never assumed.
+
+const SecondProviderId = "fixture-second"
+  ## A second provider that runs tests, and fails every one it runs.
+
+proc secondRun(scope: TestScope): ProviderResult[seq[TestEvent]] {.gcsafe.} =
+  ## One ``test-finished`` that FAILS, whatever the selector says, signed with
+  ## this provider's id. If ``fixtureRun`` ran the unit instead, it would
+  ## report a pass signed by the first provider, so the summary and the
+  ## events both show which provider really ran it.
+  ProviderResult[seq[TestEvent]](diagnostics: @[], value: @[TestEvent(
+    schemaVersion: TestEventSchemaVersion, kind: tekTestFinished,
+    providerId: SecondProviderId, runId: scope.testId, testId: scope.testId,
+    status: some(tsFailed), durationMs: 1)])
+
+proc newSecondProvider(): M1Provider =
+  var provider = TestProvider(info: fixtureInfo(canRunSingle = true))
+  provider.info.id = SecondProviderId
+  provider.run = secondRun
+  M1Provider(provider: provider, relevantConfigFiles: @[])
+
+# ---------------------------------------------------------------------------
 # Worker-heap hand-off stress (regression guard)
 # ---------------------------------------------------------------------------
 #
@@ -308,6 +334,27 @@ fixture-inproc/fixture/inproc/tests/a.fixture::a::pass
     check spec.mode == pmFile
     check spec.allowed == toHashSet(@["id-one", "id-two"])
 
+  test "parsePartitionArg names what is wrong with a file: spec":
+    ## The CLI prints this message as the run's argument error, so it must say
+    ## whether the path is missing or the file is. It must also be a
+    ## ``ValueError``: that is the type the CLI turns into the error document.
+    try:
+      discard parsePartitionArg("file:")
+      checkpoint "parsePartitionArg(\"file:\") raised nothing"
+      fail()
+    except ValueError as err:
+      check "requires a path" in err.msg
+    let missing = getTempDir() / ("ct-orch-part-missing-" &
+                                  $getCurrentProcessId() & ".txt")
+    removeFile(missing)
+    try:
+      discard parsePartitionArg("file:" & missing)
+      checkpoint "a missing partition file raised nothing"
+      fail()
+    except ValueError as err:
+      check "not found" in err.msg
+      check missing in err.msg
+
 suite "run-unit enumeration":
   test "single-capable provider builds tskSingle scopes":
     let items = @[fixtureItem("a", 2, false), fixtureItem("b", 3, true)]
@@ -343,6 +390,55 @@ suite "run-unit enumeration":
     let units = enumerateRunUnits(response, fixtureRegistry())
     check units.len == 3
 
+  test "an absolute file is kept, a missing one stays missing, in either scope":
+    ## Only a workspace-relative file is resolved against the workspace root.
+    ## A path that is already absolute is used as given, and an item with no
+    ## file is not handed the workspace root as if it were one. A file scope
+    ## carries the project root just as a single-test scope does.
+    let elsewhere = getTempDir() / "ct-orch-elsewhere" / "abs.fixture"
+    check isAbsolute(elsewhere)
+    var absolute = fixtureItem("abs", 2, false)
+    absolute.file = elsewhere
+    var fileless = fixtureItem("nofile", 3, false)
+    fileless.file = ""
+    let response = fixtureResponse(@[absolute, fileless])
+    for canRunSingle in [true, false]:
+      checkpoint "canRunSingle = " & $canRunSingle
+      let units = enumerateRunUnits(response, fixtureRegistry(canRunSingle))
+      check units.len == 2
+      if units.len == 2:
+        check units[0].scope.file == elsewhere
+        check units[1].scope.file == ""
+        for unit in units:
+          check unit.scope.projectRoot == response.workspaceRoot
+
+  test "a unit belongs to the provider its item names, else to its catalog's":
+    ## Units from several providers share one queue, so the owner travels
+    ## with the item. An item that names no owner belongs to the provider
+    ## whose catalog listed it.
+    var named = fixtureItem("named", 2, false)
+    named.providerId = SecondProviderId
+    var unnamed = fixtureItem("unnamed", 3, false)
+    unnamed.providerId = ""
+    let registry = ProviderRegistry(providers: @[
+      newFixtureProvider(canRunSingle = true), newSecondProvider()])
+    let units = enumerateRunUnits(fixtureResponse(@[named, unnamed]), registry)
+    check units.len == 2
+    if units.len == 2:
+      check units[0].providerId == SecondProviderId
+      check units[1].providerId == FixtureProviderId
+
+  test "a provider the registry does not know gets a file scope":
+    ## Nothing is known about what an unregistered provider can run, so no
+    ## single-test scope is assumed for it.
+    let units = enumerateRunUnits(fixtureResponse(@[fixtureItem("a", 2, false)]),
+                                  ProviderRegistry(providers: @[]))
+    check units.len == 1
+    if units.len == 1:
+      check units[0].providerId == FixtureProviderId
+      check units[0].scope.kind == tskFile
+      check units[0].scope.testId == ""
+
 suite "partition filtering":
   test "selects admitted units and counts the rest as skipped":
     let items = @[
@@ -367,6 +463,22 @@ suite "partition filtering":
     let (selected, skipped) = filterByPartition(units, emptyPartition())
     check selected.len == 2
     check skipped == 0
+
+  test "file-scoped units are matched by their test id":
+    ## A provider that cannot run single tests gets file scopes, which carry
+    ## no test id. The allow-list still lists test ids, so the filter has to
+    ## match them against the unit's item.
+    let items = @[fixtureItem("a", 2, false), fixtureItem("b", 3, true)]
+    let units = enumerateRunUnits(fixtureResponse(items),
+                                  fixtureRegistry(canRunSingle = false))
+    check units.len == 2
+    check units[0].scope.kind == tskFile
+    let (selected, skipped) = filterByPartition(units,
+      PartitionSpec(mode: pmFile, allowed: toHashSet(@[items[1].id])))
+    check skipped == 1
+    check selected.len == 1
+    if selected.len == 1:
+      check selected[0].item.id == items[1].id
 
 proc finishedEvent(status: TestResultStatus): TestEvent =
   TestEvent(
@@ -890,3 +1002,25 @@ suite "run events (--events)":
 
   test "the usage text names --events":
     check "--events <path>" in ctTestUsageMessage()
+
+suite "--partition on the command line":
+  test "a partition file that does not exist is an argument error, and runs nothing":
+    ## ``ct-test test run`` reports a bad ``--partition`` as an argument error:
+    ## the ``errors`` document and exit 1, before any test runs. A file that
+    ## does not exist is a bad ``--partition`` too, and must not escape as an
+    ## I/O error instead. As in the ``--events`` case above, ``--summary`` is
+    ## the witness that nothing ran.
+    let workspace = cliWorkspace("missing-partition")
+    let summaryPath = workspace & "-out" / "summary.json"
+    let missing = workspace & "-out" / "no-such-partition.txt"
+    removeDir(workspace & "-out")
+    try:
+      check runCtTest(@["test", "run", "--workspace", workspace,
+                        "--no-certificate", "--summary", summaryPath,
+                        "--partition", "file:" & missing],
+                      cliFixtureRegistry(), newDiscoveryCache()) ==
+        ExitTestsFailed
+      check not fileExists(summaryPath)
+    finally:
+      removeDir(workspace)
+      removeDir(workspace & "-out")
