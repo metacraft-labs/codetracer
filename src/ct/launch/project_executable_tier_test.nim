@@ -64,7 +64,7 @@ import ../../common/project_definitions
 import ./project_definitions_dir
 import ./grant_store
 
-const ExpectedAssertions = 199
+const ExpectedAssertions = 237
   ## Written from a run, and asserted against the tally at the end of the file.
 
 var countedAssertions = 0
@@ -265,6 +265,23 @@ suite "PLAT-13: cloning and opening a repository executes NOTHING":
     ckEq scan.definitions[0].digest, digest
     ckEq visualisedBy(w, scan), ExecutionNeedle
     ck describeScan(scan).contains("trusted: .codetracer/visualisers.wasm")
+
+  test "the description names the file of every refusal, and names it first":
+    # `render` puts the file first so a reader scanning a column can attribute
+    # every line without reading to its end, and `describeScan` is what that
+    # reader is shown. A refusal's detail is about the decision, not the file,
+    # so with two definitions refused a line made of the detail alone could
+    # not say which of the two it is about.
+    var w = newWorld("attributed")
+    discard w.writeExecutable(dfkVisualiserCode, needleModule())
+    discard w.writeExecutable(dfkDiffCode, byteEqualityDiffModule())
+    let scan = scanOf(w)
+    ckEq scan.problems.len, 2
+    let described = describeScan(scan)
+    ck described.contains("\n  .codetracer/visualisers.wasm: " &
+                          codeText(etcNoGrant) & ": ")
+    ck described.contains("\n  .codetracer/diffs.wasm: " &
+                          codeText(etcNoGrant) & ": ")
 
 # ---------------------------------------------------------------------------
 # 2. §2.3: by identity rather than by path
@@ -540,6 +557,43 @@ suite "PLAT-13: an executable definition is read from its own place only":
         text3 = d.visualiseWithCurrentTrust("v", w3.userRoot).text
       ckEq text3, ExecutionNeedle
 
+  test "a REVIEW does not read through a symlink either, so it offers no outside digest":
+    # A review is the one moment the host reads an ungranted file, and it keeps
+    # the reader's placement rule: a definition that does not resolve to itself
+    # is not read. A review that went on reading would hand the user the digest
+    # of bytes OUTSIDE the checkout to grant, beside a failure saying they were
+    # not read, so the missing digest and byte count are asserted with the
+    # failure, for both shapes of the link.
+    when defined(posix):
+      let bytes = needleModule()
+      # The file itself is the link.
+      var w = newWorld("reviewleaf")
+      let outside = w.root.parentDir / "outside.wasm"
+      writeFile(outside, bytes)
+      createSymlink(outside, w.root / definitionPath("", dfkVisualiserCode))
+      let leaf = reviewExecutableDefinition(w.root, "", dfkVisualiserCode)
+      ck leaf.failure.contains("rather than to itself")
+      ckEq leaf.digest, ""
+      ckEq leaf.bytes, 0
+      # `.codetracer` is the link. `O_NOFOLLOW` guards only the last component,
+      # so here the placement rule is all that stands in the way.
+      var w2 = newWorld("reviewdir")
+      discard w2.writeExecutable(dfkVisualiserCode, bytes)
+      let real = w2.root.parentDir / "elsewhere"
+      moveDir(w2.root / ProjectDefinitionDir, real)
+      createSymlink(real, w2.root / ProjectDefinitionDir)
+      let viaDir = reviewExecutableDefinition(w2.root, "", dfkVisualiserCode)
+      ck viaDir.failure.contains("rather than to itself")
+      ckEq viaDir.digest, ""
+      ckEq viaDir.bytes, 0
+      # THE TWIN: the same bytes in their own place are read, and the review
+      # answers the digest a grant is recorded over.
+      var w3 = newWorld("reviewplain")
+      let d3 = w3.writeExecutable(dfkVisualiserCode, bytes)
+      let plain = reviewExecutableDefinition(w3.root, "", dfkVisualiserCode)
+      ckEq plain.digest, d3
+      ckEq plain.bytes, bytes.len
+
   test "an oversized module is refused by its SIZE, before it is read":
     var w = newWorld("oversize")
     var big = needleModule()
@@ -551,6 +605,31 @@ suite "PLAT-13: an executable definition is read from its own place only":
     ckRefusedWith scan, ".codetracer/visualisers.wasm", etcMalformedModule
     ck describeScan(scan).contains("costs a stat rather than a read")
 
+  test "a module of exactly the bound is read and run: the bound is inclusive":
+    # The size refusal says "the bound is <MaxWasmBytes>", and the decoder
+    # refuses only what is LONGER than that, so a module of exactly
+    # `MaxWasmBytes` bytes is inside the bound. The case above sits one byte
+    # past it; this is its twin on the other side of the line.
+    var w = newWorld("atbound")
+    # A real module, padded to exactly the bound by one custom section (id 0),
+    # which the decoder skips by its length. The payload of zeros opens with
+    # an empty name, so the padding is a well-formed custom section.
+    let runnable = needleModule()
+    var padding = MaxWasmBytes - runnable.len - 1
+    while runnable.len + 1 + uleb(padding).len + padding > MaxWasmBytes:
+      dec padding
+    let exact = runnable & section(0, repeat('\0', padding))
+    ckEq exact.len, MaxWasmBytes
+    let digest = w.writeExecutable(dfkVisualiserCode, exact)
+    # The review a user decides from reads it as well.
+    ckEq reviewExecutableDefinition(w.root, "", dfkVisualiserCode).digest, digest
+    ckEq grantExecutableTier(w.userRoot, w.root, dfkVisualiserCode, digest, At), ""
+    let scan = scanOf(w)
+    ck not describeScan(scan).contains("the bound is")
+    ckEq scan.problems.len, 0
+    ckEq scan.definitions.len, 1
+    ckEq visualisedBy(w, scan), ExecutionNeedle
+
   test "a granted file that is not a module this build runs is refused by name":
     var w = newWorld("notmodule")
     let digest = w.writeExecutable(dfkVisualiserCode, importingModule())
@@ -560,12 +639,52 @@ suite "PLAT-13: an executable definition is read from its own place only":
     ckRefusedWith scan, ".codetracer/visualisers.wasm", etcMalformedModule
     ck describeScan(scan).contains("handed NOTHING")
 
+  test "a granted module that exports no entry point is reported and NOT admitted":
+    # It decodes and it is granted, so every refusal before this one passed;
+    # what is left is that the host would have nothing to call. The refusal
+    # names the export the host looks for, and the module is not among what
+    # may run: a reader that reported it and handed it on anyway would list
+    # it as trusted beside its own refusal.
+    var w = newWorld("noexport")
+    let digest = w.writeExecutable(dfkVisualiserCode,
+                                   moduleWithoutExport("ct_visualise_later"))
+    ckEq grantExecutableTier(w.userRoot, w.root, dfkVisualiserCode, digest, At), ""
+    let scan = scanOf(w)
+    ckRefusedWith scan, ".codetracer/visualisers.wasm", etcMissingExport
+    ck describeScan(scan).contains("it exports no '" & VisualiserExport & "'")
+    ckEq scan.definitions.len, 0
+    ck not describeScan(scan).contains("trusted:")
+    ckEq visualisedBy(w, scan), ""
+
   test "a definition in a package scope outside the checkout is refused":
     var w = newWorld("scope")
     let scan = loadCheckoutExecutableTier(w.root, w.userRoot,
                                           ["../elsewhere", "packages/ok"])
     ckRefusedWith scan, "../elsewhere/.codetracer", etcNotContained
     ckEq scan.definitions.len, 0
+
+  test "an escaping package scope is not READ, even where its bytes are granted":
+    # The case above checks the refusal; this one checks that the refused
+    # scope is then left alone. Nim's `/` folds "..", so a scan of
+    # "../elsewhere" would stat and read beside the checkout, and a grant is
+    # per checkout and per kind, not per scope: granted bytes found out there
+    # would pass every later step. So the bytes waiting there ARE the granted
+    # ones, shown to run from inside the checkout first, and only the scope
+    # check can refuse them.
+    var w = newWorld("scopeescape")
+    let digest = w.writeExecutable(dfkVisualiserCode, needleModule())
+    ckEq grantExecutableTier(w.userRoot, w.root, dfkVisualiserCode, digest, At), ""
+    ckEq visualisedBy(w, scanOf(w)), ExecutionNeedle
+    let outside = w.root / definitionPath("../elsewhere", dfkVisualiserCode)
+    ckEq outside,
+         w.root.parentDir / "elsewhere" / definitionPath("", dfkVisualiserCode)
+    createDir(outside.parentDir)
+    moveFile(w.root / definitionPath("", dfkVisualiserCode), outside)
+    let scan = loadCheckoutExecutableTier(w.root, w.userRoot, ["../elsewhere"])
+    ckRefusedWith scan, "../elsewhere/.codetracer", etcNotContained
+    ckEq scan.problems.len, 1
+    ckEq scan.definitions.len, 0
+    ckNoNeedle scan, visualisedBy(w, scan)
 
   test "an absent definition is not a problem and not a decision":
     var w = newWorld("absent")
@@ -659,6 +778,31 @@ suite "PLAT-13: the trust ledger is a real, locked, atomically written file":
     let scan = scanOf(w)
     ckEq scan.definitions.len, 0
     ckRefusedWith scan, ".codetracer/visualisers.wasm", etcNoGrant
+
+  test "a corrupted ledger row is reported, and costs only the grant it carried":
+    # `parseTrustLedger` keeps the rows that parsed and reports the rest, so a
+    # corrupted line costs the grants it carried and never manufactures one.
+    # The report has to reach the scan: without it "a row of the ledger could
+    # not be read" and "nothing was granted" read the same to whoever is shown
+    # them.
+    var w = newWorld("corruptrow")
+    let vis = w.writeExecutable(dfkVisualiserCode, needleModule())
+    let diff = w.writeExecutable(dfkDiffCode, byteEqualityDiffModule())
+    ckEq grantExecutableTier(w.userRoot, w.root, dfkVisualiserCode, vis, At), ""
+    # A grant for the diff that has lost its `when` field: four fields, which
+    # the parser refuses rather than guesses at, proved before it is relied on.
+    let ledger = projectTrustLedgerPath(w.userRoot)
+    writeFile(ledger, readFile(ledger) &
+      ["grant", checkoutIdentity(w.root), definitionFileName(dfkDiffCode),
+       diff].join($TrustFieldSeparator) & "\n")
+    ckEq loadProjectTrust(w.userRoot).problems.len, 1
+    let scan = scanOf(w)
+    ckRefusedWith scan, "<project trust ledger>", etcNoGrant
+    ck describeScan(scan).contains(ledger)
+    # The intact row still admits; the corrupted one granted nothing.
+    ckEq scan.definitions.len, 1
+    ckEq visualisedBy(w, scan), ExecutionNeedle
+    ckRefusedWith scan, ".codetracer/diffs.wasm", etcNoGrant
 
 # ---------------------------------------------------------------------------
 # 7. A handle somebody is already holding, and a checkout path nobody chose
