@@ -1,10 +1,20 @@
 ## Tests for the parallel-run + partition orchestration (run_orchestration.nim).
 ##
 ## Coverage:
-## * parsePartitionFile — comments, blanks, empty allow-list semantics.
-## * enumerateRunUnits — single vs. file scope selection by capability.
-## * filterByPartition — allow-list inclusion/exclusion + skip counting.
-## * summarize / summaryToJson — pass/fail/skip aggregation from events.
+## * parsePartitionFile / parsePartitionArg — comments, blanks, empty allow-list
+##   semantics, and the argument errors for a ``file:`` spec with no path or
+##   no file, which ``ct-test test run --partition`` reports.
+## * enumerateRunUnits — single vs. file scope selection by capability, the
+##   unit's owning provider, absolute and missing files, unknown providers.
+## * filterByPartition — allow-list inclusion/exclusion + skip counting, for
+##   single and file scopes alike.
+## * resolveThreadCount / runUnits — the explicit count, ``REPRO_TEST_THREADS``,
+##   the CPU-count default, and never more workers than units.
+## * Dispatch — canRunScope, isRunnableUnit, and the four refusals a run
+##   records before calling a provider; which provider runs a unit; the
+##   provider's own diagnostics; the read-set capture's per-unit counts.
+## * summarize / summaryToJson — pass/fail/skip aggregation from events, the
+##   documented exit statuses, and the counts the verdict messages give.
 ## * runUnits (integration) — an in-process provider whose ``run`` emits real
 ##   ``TestEvent`` streams is driven through the worker pool with and without a
 ##   partition file; exact executed/skipped/passed/failed counts and per-test
@@ -604,6 +614,15 @@ proc finishedEvent(status: TestResultStatus): TestEvent =
     providerId: FixtureProviderId, runId: "r", testId: "t",
     status: some(status))
 
+proc statusEvent(kind: TestEventKind; status: TestResultStatus): TestEvent =
+  ## An event other than ``test-finished`` that still carries a status, as
+  ## real providers' ``failure``, ``run-finished`` and ``record-finished``
+  ## events do.
+  TestEvent(
+    schemaVersion: TestEventSchemaVersion, kind: kind,
+    providerId: FixtureProviderId, runId: "r", testId: "t",
+    status: some(status), message: $status)
+
 suite "summary aggregation":
   test "executed counts finished TESTS, not dispatched units":
     ## The defect this pins: ``executed`` used to be ``dispatchedUnits``, so a
@@ -794,6 +813,129 @@ suite "summary aggregation":
       of ExitTestsFailed: check verdict == "failed"
       of ExitNothingExecuted: check verdict == "nothing-executed"
       else: check false
+
+  test "the exit statuses are the documented 0, 1 and 2":
+    ## CI lanes and the desktop host compare ``$?`` with these numbers, so
+    ## they are written out here rather than read from the constants under
+    ## test (the design doc's exit table).
+    check runExitCode(TestRunSummary(executed: 1, passed: 1)) == 0
+    check runExitCode(TestRunSummary(executed: 1, failed: 1)) == 1
+    check runExitCode(TestRunSummary(dispatchedUnits: 3)) == 2
+    check runExitCode(TestRunSummary(dispatchedUnits: 3, skipped: 3)) == 2
+
+  test "only test-finished counts; other events carrying a status are not results":
+    ## Real providers put a status on more than ``test-finished``. A failing
+    ## example also gets a ``failure`` event, the run closes with a
+    ## ``run-finished`` that carries the run's status, and a recording closes
+    ## with a ``record-finished`` that carries its own. The Ruby provider emits
+    ## all three. Counting any of them would count one test twice.
+    let summary = summarize(TestRunResult(
+      totalDiscovered: 2, dispatchedUnits: 2, threads: 1,
+      outcomes: @[
+        RunUnitOutcome(events: @[
+          statusEvent(tekFailure, tsFailed),
+          finishedEvent(tsFailed),
+          statusEvent(tekRunFinished, tsFailed)]),
+        RunUnitOutcome(events: @[
+          finishedEvent(tsPassed),
+          statusEvent(tekRecordFinished, tsPassed),
+          statusEvent(tekRunFinished, tsPassed)])]))
+    check summary.executed == 2
+    check summary.passed == 1
+    check summary.failed == 1
+    check summary.skipped == 0
+
+  test "a test-finished with no status is not counted, and the rest still are":
+    ## The contracts reject such an event (``validateEvent``). If a provider
+    ## emits one anyway, it is not a result, and it must not stop the
+    ## summary from counting the results that are there.
+    let summary = summarize(TestRunResult(
+      totalDiscovered: 2, dispatchedUnits: 2, threads: 1,
+      outcomes: @[
+        RunUnitOutcome(events: @[TestEvent(
+          schemaVersion: TestEventSchemaVersion, kind: tekTestFinished,
+          providerId: FixtureProviderId, runId: "r", testId: "t",
+          status: none(TestResultStatus))]),
+        RunUnitOutcome(events: @[finishedEvent(tsPassed)])]))
+    check summary.executed == 1
+    check summary.passed == 1
+    check summary.failed == 0
+    check summary.skipped == 0
+    check summary.runVerdict == rvPassed
+
+  test "summaryToJson reports the unrunnable count":
+    let node = summaryToJson(TestRunSummary(
+      totalDiscovered: 3, dispatchedUnits: 3, executed: 1, passed: 1,
+      unrunnableUnits: 2, threads: 1))
+    check node["unrunnable"].getInt == 2
+    check node["verdict"].getStr == "passed"
+
+  test "a failing run's message counts the failures out of the executed tests":
+    let summary = summarize(TestRunResult(
+      totalDiscovered: 3, dispatchedUnits: 3, threads: 1,
+      outcomes: @[
+        RunUnitOutcome(events: @[finishedEvent(tsFailed)]),
+        RunUnitOutcome(events: @[finishedEvent(tsPassed)]),
+        RunUnitOutcome(events: @[finishedEvent(tsPassed)])]))
+    check summary.runVerdict == rvFailed
+    check "1 of 3 executed tests did not pass" in runVerdictReport(summary).message
+
+  test "the all-skipped message counts the skipped tests, even just one":
+    let one = summarize(TestRunResult(
+      totalDiscovered: 1, dispatchedUnits: 1, threads: 1,
+      outcomes: @[RunUnitOutcome(events: @[finishedEvent(tsSkipped)])]))
+    check one.runVerdict == rvNothingExecuted
+    check "all 1 that finished were skipped" in runVerdictReport(one).message
+    # Three units were dispatched, two finished skipped and one finished
+    # nothing. The message counts the skipped tests, not the units.
+    let two = summarize(TestRunResult(
+      totalDiscovered: 3, dispatchedUnits: 3, threads: 1,
+      outcomes: @[
+        RunUnitOutcome(events: @[finishedEvent(tsSkipped)]),
+        RunUnitOutcome(events: @[finishedEvent(tsSkipped)]),
+        RunUnitOutcome(events: @[])]))
+    check two.runVerdict == rvNothingExecuted
+    check "all 2 that finished were skipped" in runVerdictReport(two).message
+
+  test "the no-finished-test message counts dispatched units, not discovered ones":
+    ## Four of the ten discovered tests were filtered out by the partition. The
+    ## six that were dispatched are the ones a provider failed to report.
+    let summary = summarize(TestRunResult(
+      totalDiscovered: 10, skippedByPartition: 4, dispatchedUnits: 6,
+      threads: 2, outcomes: newSeq[RunUnitOutcome](6)))
+    check summary.runVerdict == rvNothingExecuted
+    check "6 units were dispatched" in runVerdictReport(summary).message
+
+  test "a dispatch that was only partly refused is not reported as entirely refused":
+    ## One unit of three was refused. The other two reached a provider and
+    ## finished nothing. Saying every unit was refused would send the operator
+    ## to the providers' capabilities, not to the two that ran and said nothing.
+    let summary = summarize(TestRunResult(
+      totalDiscovered: 3, dispatchedUnits: 3, threads: 1,
+      outcomes: @[
+        RunUnitOutcome(providerId: "nim-unittest", unrunnable: true),
+        RunUnitOutcome(events: @[]),
+        RunUnitOutcome(events: @[])]))
+    check summary.unrunnableUnits == 1
+    check summary.runVerdict == rvNothingExecuted
+    let report = runVerdictReport(summary)
+    check "no provider reported a finished test" in report.message
+    check "cannot run them" notin report.message
+
+  test "the partial-coverage notice counts the executed tests":
+    for (executed, phrase) in [
+        (1, "This run's 1 executed test covers only the rest."),
+        (2, "This run's 2 executed tests cover only the rest.")]:
+      checkpoint "executed = " & $executed
+      var outcomes = @[RunUnitOutcome(providerId: "nim-unittest",
+                                      unrunnable: true)]
+      for _ in 1 .. executed:
+        outcomes.add RunUnitOutcome(events: @[finishedEvent(tsPassed)])
+      let summary = summarize(TestRunResult(
+        totalDiscovered: outcomes.len, dispatchedUnits: outcomes.len,
+        threads: 1, outcomes: outcomes))
+      check summary.runVerdict == rvPassed
+      check phrase in unrunnableNotice(summary)
 
 # ---------------------------------------------------------------------------
 # Integration: full worker-pool run via an in-process provider
@@ -1160,6 +1302,14 @@ proc finishedStatuses(text: string): Table[string, TestResultStatus] =
     if event.kind == tekTestFinished and event.status.isSome:
       result[event.testId] = event.status.get
 
+proc finishedOutcome(testId, providerId: string): RunUnitOutcome =
+  ## A unit's outcome as ``providerId`` would report it: one passing
+  ## ``test-finished`` for ``testId``.
+  RunUnitOutcome(providerId: providerId, testId: testId, events: @[TestEvent(
+    schemaVersion: TestEventSchemaVersion, kind: tekTestFinished,
+    providerId: providerId, runId: testId, testId: testId,
+    status: some(tsPassed))])
+
 suite "run events (--events)":
   setup:
     let items = @[
@@ -1198,6 +1348,20 @@ suite "run events (--events)":
       check events[unit * 4 + 3].kind == tekRunFinished
       check first.runId > previous
       previous = first.runId
+
+  test "units come out by test id, then provider id, whatever order they finished in":
+    ## A worker pool can finish units in any order. Here they finished in a
+    ## scrambled one, and two providers reported the same test id. The stream
+    ## must still come out in its documented order.
+    let runResult = TestRunResult(outcomes: @[
+      finishedOutcome("c", "fixture-a"),
+      finishedOutcome("a", "zeta"),
+      finishedOutcome("b", "fixture-a"),
+      finishedOutcome("a", "alpha")])
+    var order: seq[string] = @[]
+    for event in runEvents(runResult):
+      order.add event.testId & "@" & event.providerId
+    check order == @["a@alpha", "a@zeta", "b@fixture-a", "c@fixture-a"]
 
   test "the JSON Lines carry each test's real status":
     let statuses = finishedStatuses(runEventsJsonLines(
