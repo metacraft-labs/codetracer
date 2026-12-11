@@ -269,7 +269,8 @@ type
     ##
     ## DECLARED HERE EVEN THOUGH THE SELECTOR DOES NOT READ IT FROM
     ## HERE.  The prologue reads the key with a narrow reader
-    ## (`ct/launch/ui_dispatch.configuredUiValue`) because it runs
+    ## (`ct/launch/ui_dispatch.configuredUiValue`, which reads the user's
+    ## own file only: `ui` is a user-only setting) because it runs
     ## before any configuration is loaded; but NimYAML loads this schema
     ## strictly, so a user who writes `ui: tui` into their config would
     ## otherwise make `loadConfig` throw -- and its recovery path COPIES

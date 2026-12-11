@@ -4,6 +4,13 @@
 ## configuration (`codetracer-specs/CLI/ct/ui-selection.md` §5, layer 3) and
 ## finding the component binary a handoff names (§3, §3.2).
 ##
+## `ui` is read from the USER's configuration file only
+## (`<config dir>/.config.yaml`). A `.config.yaml` in or above the working
+## directory can come with whatever checkout `ct` is started in, so it never
+## chooses the front-end — and with `webui` it would choose to open a local
+## web server (`ct host`). This suite writes the user's file, so it runs only
+## with a scratch `CODETRACER_HOME` (the lane runner gives every file one).
+##
 ## ## NO MOCKS
 ##
 ## Both subjects are filesystem lookups, so every case here uses the real
@@ -41,7 +48,7 @@ import ../../common/config
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 44
+const ExpectedAssertions = 50
 
 var countedAssertions = 0
 
@@ -76,14 +83,31 @@ let
 removeDir(scratch)
 createDir(scratch)
 
+# This suite writes `<config dir>/.config.yaml`. It must never be the
+# developer's own: refuse to run unless the config dir lies in the scratch
+# `CODETRACER_HOME` the lane runner set up.
+let scratchHome = getEnv("CODETRACER_HOME")
+doAssert scratchHome.len > 0 and userConfigDir.startsWith(scratchHome),
+  "ui_dispatch_test writes a user configuration; it runs only with a " &
+  "scratch CODETRACER_HOME, but the config dir is " & userConfigDir
+
 proc writeConfig(dir, body: string) =
+  ## A FOLDER's configuration: `dir/.config.yaml`.
   createDir(dir)
   writeFile(dir / configPath, body)
 
+proc writeUserConfig(body: string) =
+  ## The USER's configuration, `<config dir>/.config.yaml`.
+  createDir(userConfigDir)
+  writeFile(userConfigFilePath(), body)
+
+proc removeUserConfig() =
+  removeFile(userConfigFilePath())
+
 proc readUiFrom(dir: string): string =
-  ## `configuredUiValue` as seen from `dir`. The working directory is the input
-  ## to the subject — `findConfig` walks up from it — so it is set rather than
-  ## passed.
+  ## `configuredUiValue` as seen from `dir`. The working directory is set
+  ## rather than passed: the subject must give the same answer wherever the
+  ## user stands, which is what the folder cases below vary.
   let previous = getCurrentDir()
   setCurrentDir(dir)
   try:
@@ -91,7 +115,21 @@ proc readUiFrom(dir: string): string =
   finally:
     setCurrentDir(previous)
 
-suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
+proc warningFrom(dir: string): string =
+  ## `ignoredFolderUiWarning` as seen from `dir`.
+  let previous = getCurrentDir()
+  setCurrentDir(dir)
+  try:
+    ignoredFolderUiWarning()
+  finally:
+    setCurrentDir(previous)
+
+# A working directory with no configuration file of its own; the user's
+# file is what each case writes.
+let plainDir = scratch / "plain"
+createDir(plainDir)
+
+suite "PLAT-1 §5 layer 3: reading `ui` out of the user's real configuration file":
 
   test "the scratch tree and the shipped default config both exist":
     # FIRST AND SEPARATELY, so a missing checkout file reports as itself rather
@@ -109,12 +147,12 @@ suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
                            ("ui: tui  # the terminal\n", "tui"),
                            ("theme: \"x\"\nui: tui\ndebug: true\n", "tui")]:
       inc compared
-      let dir = scratch / ("read-" & $compared)
-      writeConfig(dir, body)
-      let got = readUiFrom(dir)
+      writeUserConfig(body)
+      let got = readUiFrom(plainDir)
       checkpoint(body.strip() & " -> '" & got & "'")
       ck got == wanted
     ck compared == 6
+    removeUserConfig()
 
   test "THE SHIPPED DEFAULT CONFIG resolves to NO front-end":
     # `flow:` / `  ui: "parallel"` is in this file, and a reader that matched
@@ -124,16 +162,16 @@ suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
     # The trap is present in the bytes being read, so this is a statement about
     # a real file rather than about a hypothetical one.
     ck shipped.contains("  ui: \"parallel\"")
-    let dir = scratch / "shipped"
-    writeConfig(dir, shipped)
-    let got = readUiFrom(dir)
+    writeUserConfig(shipped)
+    let got = readUiFrom(plainDir)
     checkpoint("shipped default config -> '" & got & "'")
     ck got == ""
     # THE POSITIVE TWIN, in the same file: append a top-level key and it IS
     # found, so the "" above is about column zero and not about this reader
     # finding nothing at all.
-    writeConfig(dir, shipped & "\nui: tui\n")
-    ck readUiFrom(dir) == "tui"
+    writeUserConfig(shipped & "\nui: tui\n")
+    ck readUiFrom(plainDir) == "tui"
+    removeUserConfig()
 
   test "an indented `ui` key is never a front-end, whatever it is under":
     var compared = 0
@@ -142,45 +180,64 @@ suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
                  "somewhere:\n    ui: webui\n",
                  "  ui: tui\n"]:
       inc compared
-      let dir = scratch / ("indent-" & $compared)
-      writeConfig(dir, body)
-      checkpoint(body.strip() & " -> '" & readUiFrom(dir) & "'")
-      ck readUiFrom(dir) == ""
+      writeUserConfig(body)
+      checkpoint(body.strip() & " -> '" & readUiFrom(plainDir) & "'")
+      ck readUiFrom(plainDir) == ""
     ck compared == 4
+    removeUserConfig()
 
-  test "a config with no `ui` key, or an empty one, answers nothing":
-    let noKey = scratch / "no-key"
-    writeConfig(noKey, "theme: \"default_dark\"\ndebug: true\n")
-    ck readUiFrom(noKey) == ""
-    let empty = scratch / "empty-value"
-    writeConfig(empty, "ui:\n")
-    ck readUiFrom(empty) == ""
-    let emptyFile = scratch / "empty-file"
-    writeConfig(emptyFile, "")
-    ck readUiFrom(emptyFile) == ""
+  test "a config with no `ui` key, or an empty one, or none at all, answers nothing":
+    writeUserConfig("theme: \"default_dark\"\ndebug: true\n")
+    ck readUiFrom(plainDir) == ""
+    writeUserConfig("ui:\n")
+    ck readUiFrom(plainDir) == ""
+    writeUserConfig("")
+    ck readUiFrom(plainDir) == ""
+    removeUserConfig()
+    ck readUiFrom(plainDir) == ""
 
-  test "the NEAREST configuration wins, and stops the walk":
-    # `common/config.findConfig` walks up from the working directory and stops
-    # at the first file it finds. A reader that kept walking would let a config
-    # three directories up answer for a project that has one of its own — the
-    # setting would then depend on where the user stood.
+  test "a folder's configuration never chooses the front-end":
+    # `ct` is started from inside whatever checkout the user is looking at,
+    # and a `.config.yaml` in or above it can come with that checkout. With
+    # `ui: webui` it used to start `ct host` — a local web server — for the
+    # folder's say-so.
+    removeUserConfig()
     let outer = scratch / "walk"
     let inner = outer / "a" / "b"
     writeConfig(outer, "ui: webui\n")
     createDir(inner)
-    # From `outer/a/b` with no file of its own, the walk finds `outer`'s.
-    ck readUiFrom(inner) == "webui"
-    # …and a file at `outer/a` shadows it.
-    writeConfig(outer / "a", "ui: tui\n")
-    ck readUiFrom(inner) == "tui"
-    # …and one at `inner` shadows that.
-    writeConfig(inner, "ui: electron\n")
-    ck readUiFrom(inner) == "electron"
-    # A nearer file with NO key answers "" rather than deferring outward. That
-    # is the same rule stated from the other side, and it is the one a reader
-    # that "kept looking for an answer" would get wrong.
-    writeConfig(inner, "theme: \"x\"\n")
+    # From `outer/a/b`, a folder file above is not an answer…
     ck readUiFrom(inner) == ""
+    # …and neither is one in the working directory itself.
+    writeConfig(inner, "ui: webui\n")
+    ck readUiFrom(inner) == ""
+    # So no `ct host` is planned for `ct replay` there: the default front-end
+    # runs in process. CONTROL, so that is not vacuous: the same value in the
+    # USER's file does plan `ct host`.
+    let fromFolder = planUiSelection(["replay", "calc"], "", readUiFrom(inner))
+    checkpoint("folder webui -> " & $fromFolder.kind)
+    ck fromFolder.kind == upkInProcess and fromFolder.frontEnd != uiWebui
+    writeUserConfig("ui: webui\n")
+    let fromUser = planUiSelection(["replay", "calc"], "", readUiFrom(inner))
+    ck fromUser.kind == upkRewrite and fromUser.rewrittenArgs == @["host", "calc"]
+    # The user's value is the answer wherever the user stands, whatever the
+    # folder says…
+    writeUserConfig("ui: tui\n")
+    ck readUiFrom(inner) == "tui"
+    # …and a folder file with no `ui` key no longer hides it.
+    writeConfig(inner, "theme: \"x\"\n")
+    ck readUiFrom(inner) == "tui"
+    # The folder's ignored value is reported, naming its file.
+    writeConfig(inner, "ui: webui\n")
+    let warning = warningFrom(inner)
+    checkpoint("warning: '" & warning & "'")
+    ck warning.contains(inner / configPath) and warning.contains("`ui`") and
+       warning.contains(userConfigFilePath())
+    # No folder file: nothing to report. The user's own file, found by the
+    # walk from the config dir itself: nothing to report either.
+    ck warningFrom(plainDir) == ""
+    ck warningFrom(userConfigDir) == ""
+    removeUserConfig()
 
   test "reading the configuration creates nothing and rewrites nothing":
     # `common/config.loadConfig` — the ordinary loader — CREATES
@@ -188,22 +245,21 @@ suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
     # failure it REPLACES the user's file. §3.1 puts this read before any of
     # that, so it must have no effect at all. Asserted on a directory holding a
     # file this reader cannot parse.
-    let dir = scratch / "no-side-effects"
-    createDir(dir)
     let body = "this: is: not: yaml:\n\t- [\n"
-    writeFile(dir / configPath, body)
+    writeUserConfig(body)
     var before: seq[string] = @[]
-    for kind, path in walkDir(dir):
+    for kind, path in walkDir(userConfigDir):
       before.add path.lastPathPart
-    ck readUiFrom(dir) == ""
+    ck readUiFrom(plainDir) == ""
     var after: seq[string] = @[]
-    for kind, path in walkDir(dir):
+    for kind, path in walkDir(userConfigDir):
       after.add path.lastPathPart
     ck after == before
-    ck after.len == 1
+    ck configPath in after
     # Byte for byte: the file the reader could not use is the file that is
     # still there.
-    ck readFile(dir / configPath) == body
+    ck readFile(userConfigFilePath()) == body
+    removeUserConfig()
 
 suite "PLAT-1 §3: finding the component the handoff names":
 

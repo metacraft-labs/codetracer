@@ -1551,6 +1551,15 @@ test_lane_files() {
 		# stop a replay another window shows.
 		echo src/frontend/tests/desktop_window_routing_test.nim
 		echo src/frontend/tests/index_server_binds_loopback_test.nim
+		# `index_server_refuses_cross_origin_test.nim` starts the REAL
+		# `setupServer` with a supplied session secret and sends real
+		# requests with real `Origin` headers to both listeners: another
+		# site's (or an opaque `null`) origin is refused on the descriptor,
+		# a static file, the socket.io polling handshake and the WebSocket
+		# upgrade, a missing secret is refused on the session routes, and
+		# the socket server's CORS answer names the page's origin only. Each
+		# refusal has an admitted control on the same listener and path.
+		echo src/frontend/tests/index_server_refuses_cross_origin_test.nim
 		echo src/frontend/tests/facade_endpoint_verbs_test.nim
 		#
 		# `electron_vcs_content_id_async_test.nim` drives the Electron

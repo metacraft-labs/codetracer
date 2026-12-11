@@ -44,4 +44,9 @@ const UserOnlySettings* = [
     # loads.
   "telemetry",
     # The user's consent to sending usage data.
+  "ui",
+    # The front-end `ct` starts, and with `webui` whether it opens a local
+    # web server (`ct host`). The selector reads it from the user's file
+    # only (`ct/launch/ui_dispatch.configuredUiValue`); listed here so every
+    # loader treats a folder's `ui` the same way.
 ]

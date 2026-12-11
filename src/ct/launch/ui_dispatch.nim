@@ -67,65 +67,92 @@ const
   zguiBinaryEnvVar* = "CODETRACER_ZGUI_BIN"
     ## The same override for the zgui front-end's binary.
 
+proc topLevelUiValue(file: string): tuple[declared: bool, value: string] =
+  ## The first top-level (column zero) `ui` key in `file`: `declared` is
+  ## whether there is one, `value` its value with quotes and a trailing
+  ## comment removed ("" for an empty one). A file that does not exist or
+  ## cannot be read declares nothing: it is not an answer to "which
+  ## front-end", and refusing to start over it would make an unrelated
+  ## mistake fatal to every command.
+  var raw = ""
+  try:
+    if not fileExists(file):
+      return
+    raw = readFile(file)
+  except CatchableError:
+    return
+  for line in raw.splitLines():
+    # COLUMN ZERO ONLY — see the module header. `line[0]` is safe because an
+    # empty line cannot start with 'u'.
+    if not line.startsWith(UiConfigKey & ":"):
+      continue
+    var value = line[UiConfigKey.len + 1 .. ^1]
+    let hash = value.find('#')
+    if hash >= 0:
+      value = value[0 ..< hash]
+    value = value.strip()
+    if value.len >= 2 and
+       ((value[0] == '"' and value[^1] == '"') or
+        (value[0] == '\'' and value[^1] == '\'')):
+      value = value[1 ..< ^1]
+    # The FIRST top-level `ui` key wins.
+    return (declared: true, value: value)
+
 proc configuredUiValue*(): string =
-  ## §5's third layer: `ui = "<value>"` in the user's configuration.
+  ## §5's third layer: `ui = "<value>"` in the USER's configuration,
+  ## `<config dir>/.config.yaml` (`common/config.userConfigFilePath`).
   ##
-  ## Returns "" when there is no configuration file, when it has no top-level
-  ## `ui` key, or when anything at all goes wrong reading it. A configuration
-  ## file that cannot be read is not an answer to "which front-end", and
-  ## refusing to start over it would make an unrelated YAML mistake fatal to
-  ## every command.
+  ## Returns "" when the user has no configuration file, when it has no
+  ## top-level `ui` key or an empty one ("no answer" rather than "the empty
+  ## front-end"), or when anything at all goes wrong reading it.
   ##
-  ## The file is located the way `common/config.findConfig` locates it — walking
-  ## up from the working directory, then the user's config directory — but
-  ## WITHOUT its create-and-copy fallback. See the module header.
-  var candidates: seq[string] = @[]
+  ## A `.config.yaml` found in or above the working directory is never
+  ## consulted. `ct` is started from inside whatever checkout the user is
+  ## looking at, and such a file can come with that checkout: it must not
+  ## choose the front-end, and with it whether `ct` opens a local web server
+  ## (`webui` is `ct host`). `ui` is a user-only setting
+  ## (`common/user_only_settings`); `ignoredFolderUiSetting` finds a folder's
+  ## `ui` so the caller can say it was ignored. Read WITHOUT `loadConfig`'s
+  ## create-and-copy fallback, see the module header.
+  try:
+    topLevelUiValue(userConfigFilePath()).value
+  except CatchableError, Defect:
+    ""
+
+proc ignoredFolderUiSetting*(): tuple[file, value: string] =
+  ## The `ui` key that the `.config.yaml` `common/config.findConfig` would
+  ## read for the working directory (the first one found walking up from
+  ## it) declares, when that file is not the user's own: `configuredUiValue`
+  ## never takes it, and the caller says so. `file` is "" when there is no
+  ## such key. Reads only; creates and rewrites nothing.
   try:
     var current = getCurrentDir()
     while true:
-      candidates.add current / configPath
+      let candidate = current / configPath
+      if fileExists(candidate):
+        if isUserConfigFile(candidate):
+          return
+        let found = topLevelUiValue(candidate)
+        if found.declared:
+          return (file: candidate, value: found.value)
+        # The walk stops at the first file found, as `findConfig`'s does.
+        return
       let parent = current.parentDir
       if parent == current or parent.len == 0:
-        break
+        return
       current = parent
-    candidates.add userConfigDir / configPath
   except CatchableError, Defect:
-    return ""
+    return
 
-  for candidate in candidates:
-    var raw = ""
-    try:
-      if not fileExists(candidate):
-        continue
-      raw = readFile(candidate)
-    except CatchableError:
-      continue
-    for line in raw.splitLines():
-      # COLUMN ZERO ONLY — see the module header. `line[0]` is safe because an
-      # empty line cannot start with 'u'.
-      if not line.startsWith(UiConfigKey & ":"):
-        continue
-      var value = line[UiConfigKey.len + 1 .. ^1]
-      let hash = value.find('#')
-      if hash >= 0:
-        value = value[0 ..< hash]
-      value = value.strip()
-      if value.len >= 2 and
-         ((value[0] == '"' and value[^1] == '"') or
-          (value[0] == '\'' and value[^1] == '\'')):
-        value = value[1 ..< ^1]
-      # The FIRST top-level `ui` key in the FIRST configuration file found
-      # wins, and an empty one is "no answer" rather than "the empty
-      # front-end".
-      if value.len > 0:
-        return value
-      return ""
-    # A configuration file that exists and declares no `ui` key is still THE
-    # configuration: `findConfig`'s walk stops at the first file it finds, and
-    # continuing past it here would let a config file three directories up
-    # answer for a project that has one of its own.
+proc ignoredFolderUiWarning*(): string =
+  ## The line `ct` prints on stderr when the folder's configuration declares
+  ## a non-empty `ui` that `configuredUiValue` did not take
+  ## (`ignoredFolderUiSetting`); "" when there is none.
+  let ignored = ignoredFolderUiSetting()
+  if ignored.file.len == 0 or ignored.value.len == 0:
     return ""
-  ""
+  "warning: " & ignored.file & " sets `ui`, which only the user " &
+    "configuration (" & userConfigFilePath() & ") may set; it is ignored"
 
 proc resolveComponentBinary*(componentName, componentBin,
                              overrideEnvVar: string): string =

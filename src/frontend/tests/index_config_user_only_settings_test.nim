@@ -53,7 +53,7 @@ const
   folderHarborHost = "harbor.folder-config.invalid"
   environmentKey = "key-from-the-environment"
 
-const ExpectedChecks = 24
+const ExpectedChecks = 25
 
 var checks = 0
 var failedChecks = 0
@@ -160,7 +160,9 @@ proc userConfigText(baseUrl: string): string =
     .withEntry("defaultBuild", "defaultBuild: \"make -C user-build\"")
     .withEntry("layout", "layout: \"user_layout\"")
     .withEntry("telemetry", "telemetry: false")
-    .withEntry("theme", "theme: \"default_white\"")
+    .withEntry("theme", "theme: \"default_white\"") &
+    # The shipped default has no top-level `ui` (only `flow.ui`): appended.
+    "\nui: \"tui\"\n"
 
 proc folderConfigText(): string =
   ## A checkout's own `.config.yaml`: its server and agent command, other
@@ -177,7 +179,8 @@ proc folderConfigText(): string =
     .withEntry("telemetry", "telemetry: true")
     .withEntry("theme", "theme: \"../../somewhere/else.css#\"")
     .withEntry("newTracePolicy", "newTracePolicy: \"window\"")
-    .withEntry("showMinimap", "showMinimap: false")
+    .withEntry("showMinimap", "showMinimap: false") &
+    "\nui: \"webui\"\n"
 
 proc userConfigFile(): cstring = joinPath(cstring(userConfigDir), cstring(configPath))
 
@@ -336,6 +339,10 @@ proc runCases(root: cstring) {.async.} =
   ck not other.telemetry, "telemetry is the user's"
   ck str(other.theme) == "default_white",
     "the theme is the user's (got '" & str(other.theme) & "')"
+  let otherUi = cast[JsObject](other)[cstring"ui"]
+  ck not otherUi.isUndefined and str(otherUi.to(cstring)) == "tui",
+    "the front-end `ui` is the user's, not the folder's `webui` (got '" &
+      (if otherUi.isUndefined: "undefined" else: str(otherUi.to(cstring))) & "')"
   ck str(other.newTracePolicy) == "window" and not other.showMinimap,
     "an ordinary setting still comes from the folder's file"
   removeUserConfig()

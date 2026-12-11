@@ -120,8 +120,15 @@ try:
     block uiPrologue:
       let scan = scanUiArgs(args)
       let envUi = getEnv(UiEnvVar, "")
-      let configUi =
-        if uiNeedsConfig(scan, envUi): configuredUiValue() else: ""
+      let needsConfig = uiNeedsConfig(scan, envUi)
+      let configUi = if needsConfig: configuredUiValue() else: ""
+      if needsConfig:
+        # Only the user's configuration chooses the front-end (and with it
+        # whether a local web server starts); a folder's `ui` is ignored, and
+        # said to be.
+        let warning = ignoredFolderUiWarning()
+        if warning.len > 0:
+          stderr.writeLine(warning)
       let plan = planUiSelection(args, envUi, configUi)
       case plan.kind
       of upkUsageError:

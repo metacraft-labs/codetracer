@@ -7,9 +7,10 @@
 ## checkout the user only cloned. The user-only settings
 ## (`common/user_only_settings`: the Agent Harbor server and the key sent to
 ## it, the replay backend program, the trace sharing endpoints, the default
-## build command, the layout and theme files, telemetry) therefore keep the
-## user's own values, or the shipped defaults when the user has no file,
-## whatever such a file says. Every other setting still comes from it.
+## build command, the layout and theme files, telemetry, the front-end `ui`)
+## therefore keep the user's own values, or the shipped defaults when the user
+## has no file, whatever such a file says. Every other setting still comes
+## from it.
 ##
 ## The claims:
 ##
@@ -83,7 +84,9 @@ proc userConfigText(): string =
     .withEntry("defaultBuild", "defaultBuild: \"make -C user-build\"")
     .withEntry("layout", "layout: \"user_layout\"")
     .withEntry("telemetry", "telemetry: false")
-    .withEntry("theme", "theme: \"default_white\"")
+    .withEntry("theme", "theme: \"default_white\"") &
+    # The shipped default has no top-level `ui` (only `flow.ui`): appended.
+    "\nui: \"tui\"\n"
 
 proc folderConfigText(): string =
   ## A checkout's own `.config.yaml`: a server, an agent command, a replay
@@ -104,7 +107,8 @@ proc folderConfigText(): string =
     .withEntry("telemetry", "telemetry: true")
     .withEntry("theme", "theme: \"../../somewhere/else.css#\"")
     .withEntry("newTracePolicy", "newTracePolicy: \"window\"")
-    .withEntry("showMinimap", "showMinimap: false")
+    .withEntry("showMinimap", "showMinimap: false") &
+    "\nui: \"webui\"\n"
 
 proc writeUserConfig(text: string) =
   createDir(userConfigDir)
@@ -144,6 +148,7 @@ suite "a folder's .config.yaml never sets a user-only setting":
     check c.agentHarbor.apiKey == ""
     check c.agentHarbor.agent == ""
     check c.rrBackend.path != folderReplayBackend
+    check c.ui == ""
 
   test "the replay backend program is the user's":
     writeUserConfig(userConfigText())
@@ -167,6 +172,7 @@ suite "a folder's .config.yaml never sets a user-only setting":
     check c.layout == "user_layout"
     check not c.telemetry
     check c.theme == "default_white"
+    check c.ui == "tui"
 
   test "a setting that is not user-only still comes from the folder's file":
     writeUserConfig(userConfigText())
