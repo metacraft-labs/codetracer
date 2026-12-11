@@ -270,7 +270,7 @@ proc loadWrites*(vm: TerminalOutputVM) =
         # A JSON ARRAY of writes, which `responseBody` does not pass through.
         let body = if isResponseEnvelope(response): response.getOrDefault("body")
                    else: response
-        vm.setEvents(terminalEventsFromJson(body))
+        vm.setEvents(terminalEventsFromJson(body), cols = 104, rows = 28)
       else:
         vm.writesAsked = false,
     proc(message: string) =
@@ -356,7 +356,7 @@ proc rawHexRows*(vm: TerminalOutputVM; bytesPerRow = 16): seq[HexDumpRow] =
 
 proc switchToRecorded*(vm: TerminalOutputVM; snapshotEventIndex = -1): bool =
   if vm.liveModel.isNil:
-    vm.liveModel = newTerminalOutputModel(vm.events.val, hasLiveProcess = vm.hasLiveProcess.val)
+    vm.liveModel = newTerminalOutputModel(vm.events.val, cols = 104, rows = 28, hasLiveProcess = vm.hasLiveProcess.val)
   result = vm.liveModel.switchToRecorded(snapshotEventIndex)
   vm.paneMode.val = vm.liveModel.mode
   vm.liveStatusMessage.val = ""
@@ -366,7 +366,7 @@ proc switchToLive*(vm: TerminalOutputVM): tuple[ok: bool; reason: string] =
     if vm.onLiveStartRequest():
       vm.hasLiveProcess.val = true
   if vm.liveModel.isNil:
-    vm.liveModel = newTerminalOutputModel(vm.events.val, hasLiveProcess = vm.hasLiveProcess.val)
+    vm.liveModel = newTerminalOutputModel(vm.events.val, cols = 104, rows = 28, hasLiveProcess = vm.hasLiveProcess.val)
   vm.liveModel.hasLiveProcess = vm.hasLiveProcess.val
   result = vm.liveModel.switchToLive()
   vm.paneMode.val = vm.liveModel.mode
@@ -382,7 +382,7 @@ proc feedLiveOutput*(vm: TerminalOutputVM; data: string) =
   if vm.isNil:
     return
   if vm.liveModel.isNil:
-    vm.liveModel = newTerminalOutputModel(vm.events.val, hasLiveProcess = true)
+    vm.liveModel = newTerminalOutputModel(vm.events.val, cols = 104, rows = 28, hasLiveProcess = true)
   vm.liveModel.hasLiveProcess = true
   vm.hasLiveProcess.val = true
   vm.liveModel.feedLiveOutput(data)
@@ -504,6 +504,7 @@ proc landScrub(vm: TerminalOutputVM; rrTicks: uint64) =
     vm.sendScrub(pending)
   if not vm.scrubHeld and not vm.scrubInFlight:
     vm.scrubSent = -1
+    vm.scrubPreview.val = -1
 
 proc scrubTo*(vm: TerminalOutputVM; write: int) =
   ## The screen's scrubber is dragged onto write `write`. The scrubber is
@@ -535,7 +536,6 @@ proc releaseScrub*(vm: TerminalOutputVM): int =
   ## after the move in flight, if there is one. Answers the write, -1 when no
   ## scrub was in progress.
   result = vm.scrubPreview.val
-  vm.scrubPreview.val = -1
   vm.scrubHeld = false
   if result >= 0 and result != vm.scrubSent:
     if vm.scrubInFlight:
@@ -544,6 +544,7 @@ proc releaseScrub*(vm: TerminalOutputVM): int =
       vm.sendScrub(result)
   if not vm.scrubInFlight:
     vm.scrubSent = -1
+    vm.scrubPreview.val = -1
 
 proc cancelScrub*(vm: TerminalOutputVM) =
   if vm.actionSink.forwards("terminalOutput", "cancelScrub", %*{}):
@@ -727,7 +728,7 @@ proc createTerminalOutputVM*(store: ReplayDataStore): TerminalOutputVM =
               let body = if isResponseEnvelope(response):
                            response.getOrDefault("body")
                          else: response
-              vm.setEvents(terminalEventsFromJson(body)),
+              vm.setEvents(terminalEventsFromJson(body), cols = 104, rows = 28),
           proc(message: string) =
             vm.writesAsked = false)
 

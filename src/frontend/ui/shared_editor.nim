@@ -895,7 +895,11 @@ proc numberLabel(ed: SharedEditor; line1: int): cstring =
   if kind == cstring"off": return cstring""
   if kind != cstring"fn": return cstring($line1)
   let v = callFn(ed.lineNumbersFn, toJs(line1))
-  if isNilOrUndef(v): cstring($line1) else: jsStr(v)
+  if isNilOrUndef(v):
+    return cstring($line1)
+  var s = jsStr(v)
+  {.emit: [s, " = String(", s, ").replace(/<[^>]*>/g, '').trim();"].}
+  if s.len == 0: cstring($line1) else: s
 
 proc spanEl(ed: SharedEditor; s: FrameSpan): JsObject =
   let el = createEl("span")

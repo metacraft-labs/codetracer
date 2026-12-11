@@ -94,7 +94,7 @@ proc wireTerminalOutputScrubberHooks(vm: TerminalOutputVM) =
         let id = livePtyIdFor(capturedVm)
         if capturedVm.liveModel.isNil:
           capturedVm.liveModel = newTerminalOutputModel(
-            capturedVm.events.val, hasLiveProcess = true)
+            capturedVm.events.val, cols = 104, rows = 28, hasLiveProcess = true)
         capturedVm.liveModel.hasLiveProcess = true
         capturedVm.liveModel.liveInputSink = proc(bytes: string) =
           let text = cstring(bytes)
@@ -216,7 +216,7 @@ proc syncTerminalOutputVM(self: TerminalOutputComponent) =
   if vm.isNil or vm.windowed:
     return
   rememberTerminalViews(vm, self.data)
-  vm.setEvents(terminalOutputEventsOf(self.cachedEvents))
+  vm.setEvents(terminalOutputEventsOf(self.cachedEvents), cols = 104, rows = 28)
 
 proc syncTerminalOutputDebuggerPosition(rrTicks: int) =
   ## Mirror the debugger's rrTicks into the VM's ``currentRRTicks``

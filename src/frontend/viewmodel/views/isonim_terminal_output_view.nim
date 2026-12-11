@@ -122,15 +122,64 @@ when defined(js):
       var fit = function() {
         grid.style.transform = '';
         var gw = grid.scrollWidth, gh = grid.scrollHeight;
-        var bw = box.clientWidth, bh = box.clientHeight;
-        if (!gw || !gh || !bw || !bh) return;
-        var s = Math.min(1.0, Math.min(bw / gw, bh / gh));
+        var bw = box.clientWidth - 10, bh = box.clientHeight - 10;
+        if (!gw || !gh || bw <= 0 || bh <= 0) return;
+        var s = Math.min(1.65, Math.min(bw / gw, bh / gh));
         grid.style.transformOrigin = 'top left';
         grid.style.transform = 'scale(' + s + ')';
         grid.setAttribute('data-scale', String(Math.round(s * 1000) / 1000));
       };
+      if (!box.__ctGridFitObserved && typeof ResizeObserver === 'function') {
+        box.__ctGridFitObserved = true;
+        new ResizeObserver(function() { fit(); }).observe(box);
+      }
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fit);
       else fit();
+    })(#, #)""".}
+  proc wireLiveGridMouseDrag(grid: isonim_dom.Node;
+                             onEvt: proc(btn, col, row: int; pressed: bool)) {.importjs: """
+    (function(grid, onEvt) {
+      if (grid.__ctLiveMouseWired) return;
+      grid.__ctLiveMouseWired = true;
+      var dragging = false;
+      var lastCol = -1, lastRow = -1;
+      function hitCell(ev) {
+        var rect = grid.getBoundingClientRect();
+        var cols = parseInt(grid.getAttribute('data-cols') || '0', 10);
+        var rows = parseInt(grid.getAttribute('data-rows') || '0', 10);
+        if (!rect || rect.width <= 0 || rect.height <= 0 || cols <= 0 || rows <= 0) return null;
+        var col = Math.floor(((ev.clientX - rect.left) / rect.width) * cols);
+        var row = Math.floor(((ev.clientY - rect.top) / rect.height) * rows);
+        col = Math.max(0, Math.min(cols - 1, col));
+        row = Math.max(0, Math.min(rows - 1, row));
+        return { col: col, row: row };
+      }
+      grid.addEventListener('mousedown', function(ev) {
+        if (ev.button !== 0 || (ev.ctrlKey && ev.altKey)) return;
+        if (grid.getAttribute('data-write') !== 'live') return;
+        var c = hitCell(ev);
+        if (!c) return;
+        ev.preventDefault();
+        dragging = true;
+        lastCol = c.col; lastRow = c.row;
+        onEvt(0, c.col + 1, c.row + 1, true);
+      });
+      window.addEventListener('mousemove', function(ev) {
+        if (!dragging) return;
+        if (grid.getAttribute('data-write') !== 'live') { dragging = false; return; }
+        var c = hitCell(ev);
+        if (!c) return;
+        if (c.col !== lastCol || c.row !== lastRow) {
+          lastCol = c.col; lastRow = c.row;
+          onEvt(32, c.col + 1, c.row + 1, true);
+        }
+      });
+      window.addEventListener('mouseup', function(ev) {
+        if (!dragging) return;
+        dragging = false;
+        var c = hitCell(ev) || { col: Math.max(0, lastCol), row: Math.max(0, lastRow) };
+        onEvt(0, c.col + 1, c.row + 1, false);
+      });
     })(#, #)""".}
 
 proc keyToLiveBytes(key: string; ctrl, alt: bool): string =
@@ -235,12 +284,10 @@ proc wireRowCellClick[R, N](r: R; rowNode: N; vm: TerminalOutputVM;
   when defined(js):
     when N is isonim_dom.Element:
       r.addEventListener(rowNode, "click", proc(ev: isonim_dom.Event) =
-        let col = clickColInRow(ev, isonim_dom.Node(rowNode), totalCols)
         if vm.paneMode.val == tmdLive:
-          discard vm.sendLiveMouse(0, col, rowIdx, true)
-          discard vm.sendLiveMouse(0, col, rowIdx, false)
-        else:
-          vm.selectScreenCell(col, rowIdx))
+          return
+        let col = clickColInRow(ev, isonim_dom.Node(rowNode), totalCols)
+        vm.selectScreenCell(col, rowIdx))
     else:
       r.addEventListener(rowNode, "click", proc() =
         if vm.paneMode.val == tmdRecorded:
@@ -323,8 +370,9 @@ proc renderScreenRows[R, N](r: R; grid: N; screen: TermScreen;
         let selSpan = styledSpan(r, $runes[offset .. offset], run.attrs)
         r.setAttribute(selSpan, "class", "terminal-cell-selected")
         r.setAttribute(selSpan, "data-col", $selectedCol)
-        r.setStyle(selSpan, "outline", "1.5px solid #58a6ff")
-        r.setStyle(selSpan, "background-color", "rgba(88,166,255,0.28)")
+        r.setStyle(selSpan, "outline", "2px solid #58a6ff")
+        r.setStyle(selSpan, "box-shadow", "0 0 8px rgba(88,166,255,0.9)")
+        r.setStyle(selSpan, "background-color", "rgba(88,166,255,0.38)")
         r.setStyle(selSpan, "border-radius", "2px")
         r.appendChild(rowNode, selSpan)
         if offset + 1 < runes.len:
@@ -450,6 +498,11 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.setStyle(grid, "font-family", "\"SpaceMono\", monospace")
   r.setStyle(grid, "line-height", "1.25")
   r.setStyle(grid, "cursor", "pointer")
+  when defined(js):
+    when N is isonim_dom.Element:
+      wireLiveGridMouseDrag(isonim_dom.Node(grid), proc(btn, col, row: int; pressed: bool) =
+        if vm.paneMode.val == tmdLive:
+          discard vm.sendLiveMouse(btn, col, row, pressed))
 
   let graphicsLayer = el(r, "div", "terminal-graphics-layer")
   r.setStyle(graphicsLayer, "position", "absolute")
@@ -571,12 +624,12 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
     r.setStyle(toggle, "display", "flex")
     r.setStyle(screenButton, "display", displayIf(offered or isLive))
     r.setAttribute(screenButton, "class", "terminal-view-button" &
-                   (if screenShown and not isLive: " active" else: ""))
+                   (if screenShown: " active" else: ""))
     r.setAttribute(linesButton, "class", "terminal-view-button" &
                    (if lineShown: " active" else: ""))
     r.setAttribute(rawButton, "class", "terminal-view-button" &
                    (if rawShown: " active" else: ""))
-    styleToolbarBtn[R, N](r, screenButton, screenShown and not isLive)
+    styleToolbarBtn[R, N](r, screenButton, screenShown)
     styleToolbarBtn[R, N](r, linesButton, lineShown)
     styleToolbarBtn[R, N](r, rawButton, rawShown)
 
