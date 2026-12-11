@@ -32,13 +32,27 @@ const recordingIdEnvModuleDir = currentSourcePath().parentDir()
   ## regardless of the cwd the test is invoked from.  Passed to ``nim
   ## c`` as ``--path:`` so the helper can ``import recording_id_env``.
 
+const HelperSinkVar = "CT_LAUNCH_ENV_TEST_SINK"
+  ## Which sink the helper hands the guard: unset is the closure writing to
+  ## stderr that the original cases use; "stdout" is a closure writing to
+  ## stdout behind a "SINK:" marker, so the caller's sink is distinguishable
+  ## from the guard's own fallback; "none" passes no sink at all.
+
 const helperSrc = """
 import std/os
 import recording_id_env
 
 when isMainModule:
-  refuseLegacyRecordingIdEnv(
-    proc (msg: string) = stderr.writeLine(msg))
+  case getEnv("CT_LAUNCH_ENV_TEST_SINK", "")
+  of "stdout":
+    refuseLegacyRecordingIdEnv(proc (msg: string) =
+      stdout.writeLine("SINK:" & msg)
+      stdout.flushFile())
+  of "none":
+    refuseLegacyRecordingIdEnv()
+  else:
+    refuseLegacyRecordingIdEnv(
+      proc (msg: string) = stderr.writeLine(msg))
   let recId = getEnv(CurrentRecordingIdEnvVar, "")
   if recId.len > 0:
     echo "RECORDING_ID:" & recId
@@ -46,6 +60,10 @@ when isMainModule:
     echo "RECORDING_ID:<unset>"
   quit(0)
 """
+
+static:
+  # The helper spells the variable itself; this keeps the two in step.
+  doAssert ("getEnv(\"" & HelperSinkVar & "\"") in helperSrc
 
 let helperCache = getTempDir() / "ct-launch-env-helper-cache"
 
@@ -144,3 +162,41 @@ suite "M-REC-6 — CODETRACER_RECORDING_ID env var":
         ])
       check code != 0
       check "CODETRACER_TRACE_ID is retired" in stderrStr
+
+  test "the refusal names the replacement and tells the user what to do":
+    ## A refusal that stopped at "is retired" would leave the user guessing
+    ## what to change; the remedy is part of the message.
+    if helperBin.len == 0:
+      skip()
+    else:
+      let (code, _, stderrStr) = runHelper(
+        @[("CODETRACER_TRACE_ID", "01949fcc-7d92-7e9c-aaaa-bbbbbbbbbbbb")])
+      check code == 1
+      check "in favour of CODETRACER_RECORDING_ID (UUIDv7 recording-id)" in
+        stderrStr
+      check "Remove the legacy variable from the environment." in stderrStr
+
+  test "the message goes to the sink the caller passes, and only there":
+    ## The launcher passes its own sink; the guard must use it rather than
+    ## also writing to stderr behind the caller's back.
+    if helperBin.len == 0:
+      skip()
+    else:
+      let (code, stdoutStr, stderrStr) = runHelper(
+        @[("CODETRACER_TRACE_ID", "01949fcc-7d92-7e9c-aaaa-bbbbbbbbbbbb"),
+          (HelperSinkVar, "stdout")])
+      check code == 1
+      check "SINK:error: CODETRACER_TRACE_ID is retired" in stdoutStr
+      check "is retired" notin stderrStr
+
+  test "with no sink, the message goes to stderr":
+    ## The documented fallback for a caller that passes none.
+    if helperBin.len == 0:
+      skip()
+    else:
+      let (code, stdoutStr, stderrStr) = runHelper(
+        @[("CODETRACER_TRACE_ID", "01949fcc-7d92-7e9c-aaaa-bbbbbbbbbbbb"),
+          (HelperSinkVar, "none")])
+      check code == 1
+      check "error: CODETRACER_TRACE_ID is retired" in stderrStr
+      check "RECORDING_ID:" notin stdoutStr
