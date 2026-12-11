@@ -39,7 +39,8 @@
 use db_backend::correlation_index::{MarkerEventView, PairIndex};
 use db_backend::correlation_markers::{MarkerDirection, MarkerPayload};
 use db_backend::cross_process_origin::{
-    CrossProcessOutcome, SiblingChainResolver, SiblingContinuation, TraceIdentity, apply_cross_process_clause,
+    self, CrossProcessExtension, CrossProcessOutcome, MAX_BOUNDARY_HOPS, SiblingChainResolver, SiblingContinuation,
+    TraceIdentity, apply_cross_process_clause, apply_cross_process_clause_with_cap,
 };
 use db_backend::task::{Location, OriginChain, OriginHop, OriginKind, OriginMetrics, Terminator, TerminatorKind};
 
@@ -739,5 +740,223 @@ fn test_origin_cross_process_still_follows_a_return_over_a_different_boundary() 
         roles,
         vec!["frontend".to_string(), "backend".to_string(), "frontend".to_string()],
         "a return crossing over a different boundary is a real hop; spans={roles:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The composer's entry point, its hop cap, its ±1-step receive window and a
+// resolver that declines the sibling.
+// ---------------------------------------------------------------------------
+
+/// `run` is the entry point the materialized and omniscient dispatchers call
+/// after their single-trace walk. With an extension it applies the
+/// cross-process composer; without one it hands the chain back untouched.
+#[test]
+fn test_run_composes_only_when_an_extension_is_supplied() {
+    let pair_index = PairIndex::build(&[fe_recv_marker(12), be_send_marker(6)]);
+    let mut resolver_fn = fixture_a_resolver();
+    let extension = CrossProcessExtension {
+        current_identity: TraceIdentity::new(FE_RECORDING, "frontend"),
+        pair_index: &pair_index,
+        resolver: &mut resolver_fn as SiblingChainResolver,
+    };
+    let (chain, outcome) = cross_process_origin::run(make_frontend_chain(false), Some(extension));
+    assert!(matches!(outcome, CrossProcessOutcome::Extended), "got {outcome:?}");
+    assert_eq!(chain.hops.len(), 5, "2 frontend + 3 backend hops");
+    let roles: Vec<&str> = chain.cross_process_spans.iter().map(|s| s.role.as_str()).collect();
+    assert_eq!(roles, vec!["frontend", "backend"], "spans={roles:?}");
+
+    let (unchanged, outcome) = cross_process_origin::run(make_frontend_chain(false), None);
+    assert!(
+        matches!(outcome, CrossProcessOutcome::NoBoundaryFound),
+        "got {outcome:?}"
+    );
+    assert_eq!(unchanged.hops.len(), 2, "no extension: the hops are untouched");
+    assert!(
+        unchanged.cross_process_spans.is_empty(),
+        "no extension: no spans, got {:?}",
+        unchanged.cross_process_spans
+    );
+    assert!(unchanged.hops.iter().all(|h| h.correlation_transition.is_none()));
+    assert!(matches!(unchanged.terminator.kind, TerminatorKind::RecordingStart));
+}
+
+/// Drive the frontend -> backend crossing, then offer the composer a return
+/// crossing into the frontend over the different boundary `reply-queue` (the
+/// shape `test_origin_cross_process_still_follows_a_return_over_a_different_boundary`
+/// follows to three spans), with the composer capped at `max_hops`. Returns
+/// the chain, the outcome and the recordings the resolver was asked for.
+fn walk_return_crossing_with_cap(max_hops: usize) -> (OriginChain, CrossProcessOutcome, Vec<String>) {
+    let pair_index = PairIndex::build(&[
+        fe_recv_marker(12),
+        be_send_marker(5),
+        be_recv_marker_at_chain_tail("reply-queue", "k2", 4),
+        fe_send_marker_pointing_back("reply-queue", "k2", 20),
+    ]);
+    let mut requested: Vec<String> = Vec::new();
+    let mut resolver = |sibling_id: &str, _step: i64, _binding: Option<&str>| -> Option<SiblingContinuation> {
+        requested.push(sibling_id.to_string());
+        let (sibling_identity, sibling_hops) = if sibling_id == BE_RECORDING {
+            (TraceIdentity::new(BE_RECORDING, "backend"), fixture_a_backend_hops())
+        } else {
+            (
+                TraceIdentity::new(FE_RECORDING, "frontend"),
+                vec![make_hop(
+                    "request_id",
+                    20,
+                    "frontend/app.js",
+                    9,
+                    OriginKind::Computational,
+                    "const request_id = nextId()",
+                    0.9,
+                )],
+            )
+        };
+        Some(SiblingContinuation {
+            sibling_identity,
+            sibling_hops,
+            sibling_terminator: Terminator::new(TerminatorKind::Computational),
+            sibling_truncated: false,
+        })
+    };
+    let identity = TraceIdentity::new(FE_RECORDING, "frontend");
+    let (chain, outcome) = apply_cross_process_clause_with_cap(
+        make_frontend_chain(false),
+        &identity,
+        &pair_index,
+        &mut resolver as SiblingChainResolver,
+        max_hops,
+    );
+    (chain, outcome, requested)
+}
+
+/// `apply_cross_process_clause_with_cap` bounds the recursion: once
+/// `max_hops` crossings have been made it stops probing, keeps the chain
+/// built so far, reports `Extended` and sets `truncated`, so the caller knows
+/// the walk was cut short. The same walk under the default cap is the
+/// control: it makes the second crossing and is not truncated.
+#[test]
+fn test_origin_cross_process_hop_cap_stops_the_walk_and_flags_truncation() {
+    let (chain, outcome, requested) = walk_return_crossing_with_cap(1);
+    assert!(matches!(outcome, CrossProcessOutcome::Extended), "got {outcome:?}");
+    assert_eq!(
+        requested,
+        vec![BE_RECORDING.to_string()],
+        "a cap of one allows exactly one crossing"
+    );
+    let roles: Vec<&str> = chain.cross_process_spans.iter().map(|s| s.role.as_str()).collect();
+    assert_eq!(roles, vec!["frontend", "backend"], "spans={roles:?}");
+    assert_eq!(
+        chain.hops.len(),
+        5,
+        "2 frontend + 3 backend hops, nothing from a second crossing"
+    );
+    assert!(chain.truncated, "a walk stopped by the cap must say it was cut short");
+
+    let (uncapped, uncapped_outcome, uncapped_requested) = walk_return_crossing_with_cap(MAX_BOUNDARY_HOPS);
+    assert!(
+        matches!(uncapped_outcome, CrossProcessOutcome::Extended),
+        "got {uncapped_outcome:?}"
+    );
+    assert_eq!(
+        uncapped_requested.len(),
+        2,
+        "control: the uncapped walk makes both crossings"
+    );
+    assert_eq!(uncapped.cross_process_spans.len(), 3);
+    assert!(!uncapped.truncated);
+}
+
+/// Run the Fixture A crossing with the receive-side tail hop moved to
+/// `tail_step` (the receive marker fired at step 12). Returns the outcome and
+/// how many times the composer asked the resolver for the sibling chain.
+fn crossing_outcome_with_tail_at(tail_step: i64) -> (CrossProcessOutcome, usize) {
+    let pair_index = PairIndex::build(&[fe_recv_marker(12), be_send_marker(6)]);
+    let mut chain = make_frontend_chain(false);
+    // Hops are most-recent-first: the receive-side tail is the last one.
+    chain.hops.last_mut().expect("tail hop").step_id = tail_step;
+    let mut calls: usize = 0;
+    let mut fixture = fixture_a_resolver();
+    let mut resolver = |sibling_id: &str, step: i64, binding: Option<&str>| -> Option<SiblingContinuation> {
+        calls += 1;
+        fixture(sibling_id, step, binding)
+    };
+    let identity = TraceIdentity::new(FE_RECORDING, "frontend");
+    let (_chain, outcome) =
+        apply_cross_process_clause(chain, &identity, &pair_index, &mut resolver as SiblingChainResolver);
+    (outcome, calls)
+}
+
+/// The boundary test pairs the chain's tail hop with a receive-marker firing
+/// up to one step away in either direction (a recorder's line snapshot can
+/// lag the marker by a step) and no further.
+#[test]
+fn test_origin_cross_process_receive_marker_matches_within_one_step() {
+    for tail_step in [11, 12, 13] {
+        let (outcome, calls) = crossing_outcome_with_tail_at(tail_step);
+        assert!(
+            matches!(outcome, CrossProcessOutcome::Extended),
+            "tail hop at step {tail_step} is within one step of the marker (12); got {outcome:?}"
+        );
+        assert_eq!(calls, 1, "tail at step {tail_step}: the sibling is resolved once");
+    }
+    for tail_step in [10, 14] {
+        let (outcome, calls) = crossing_outcome_with_tail_at(tail_step);
+        assert!(
+            matches!(outcome, CrossProcessOutcome::NoBoundaryFound),
+            "tail hop at step {tail_step} is two steps from the marker (12); got {outcome:?}"
+        );
+        assert_eq!(calls, 0, "tail at step {tail_step}: no boundary, so no sibling query");
+    }
+}
+
+/// A resolver that returns `None` (the sibling recording is not loaded, say)
+/// is treated as a missing correlation: the chain closes cleanly with
+/// `RecordingStart`, gains no hops and no span for a recording the walk never
+/// entered, the terminator names the sibling, and the outcome says so.
+#[test]
+fn test_origin_cross_process_declined_sibling_closes_as_missing_correlation() {
+    let pair_index = PairIndex::build(&[fe_recv_marker(12), be_send_marker(6)]);
+    let chain = make_frontend_chain(false);
+    let original_hops = chain.hops.len();
+
+    let mut asked: Vec<String> = Vec::new();
+    let mut resolver = |sibling_id: &str, _step: i64, _binding: Option<&str>| -> Option<SiblingContinuation> {
+        asked.push(sibling_id.to_string());
+        None
+    };
+    let identity = TraceIdentity::new(FE_RECORDING, "frontend");
+    let (chain, outcome) =
+        apply_cross_process_clause(chain, &identity, &pair_index, &mut resolver as SiblingChainResolver);
+
+    assert!(
+        matches!(outcome, CrossProcessOutcome::MissingCorrelation),
+        "got {outcome:?}"
+    );
+    assert_eq!(
+        asked,
+        vec![BE_RECORDING.to_string()],
+        "the composer asks for the matched sender exactly once"
+    );
+    assert_eq!(
+        chain.hops.len(),
+        original_hops,
+        "a declined sibling contributes no hops"
+    );
+    let roles: Vec<&str> = chain.cross_process_spans.iter().map(|s| s.role.as_str()).collect();
+    assert_eq!(
+        roles,
+        vec!["frontend"],
+        "no span for a recording the walk never entered; spans={roles:?}"
+    );
+    assert!(
+        matches!(chain.terminator.kind, TerminatorKind::RecordingStart),
+        "got {:?}",
+        chain.terminator.kind
+    );
+    assert!(
+        chain.terminator.expression.contains(BE_RECORDING) && chain.terminator.expression.contains("not available"),
+        "terminator must name the unavailable sibling; got {:?}",
+        chain.terminator.expression
     );
 }
