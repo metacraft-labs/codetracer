@@ -1,4 +1,4 @@
-import std/[json, os, sets, strutils, sequtils]
+import std/[json, options, os, sets, strutils, sequtils]
 
 import source_paths
 
@@ -468,6 +468,98 @@ proc metaDatFlagWord(reader: CtfsReader): uint16 =
       return 0
   uint16(data[6].ord) or (uint16(data[7].ord) shl 8)
 
+type
+  RecordTable = object
+    ## A Variable-Size Record Table -- ``<table>.dat`` and ``<table>.off``
+    ## (``codetracer-trace-format-spec`` ``internal-files.md``
+    ## §"Variable-Size Record Table") -- whose offsets ``readRecordTable``
+    ## has checked against its data: record ``i`` is
+    ## ``dat[offsets[i] ..< offsets[i + 1]]``, for ``i`` below
+    ## ``offsets.len - 1``.
+    dat: string
+    offsets: seq[uint64]
+
+proc checkedRecordOffsets(table, offBytes: string,
+    dataLen: int): seq[uint64] =
+  ## The entries of ``<table>.off``, checked against the length of
+  ## ``<table>.dat`` the way the format requires a reader to check them
+  ## (``internal-files.md`` §"Variable-Size Record Table"): a table of ``N``
+  ## records has ``N + 1`` little-endian u64 entries, the first is ``0``,
+  ## none is less than the one before it, and the last is the data file's
+  ## length. An empty table is the single entry ``0`` over an empty data
+  ## file.
+  ##
+  ## Raises ``ValueError`` naming ``<table>.off`` and the rule it breaks.
+  ## Every entry is compared with the data length BEFORE anything converts
+  ## it to an ``int``, so an offset past the data -- however large -- is a
+  ## refusal and never a ``RangeDefect``.
+  ##
+  ## Equality of the last offset with the data length is the rule for a
+  ## finished table. While a writer is still appending, a reader following
+  ## the table can see the data run ahead of the last offset (the same
+  ## section, "Appending while a reader follows"), but the importer reads a
+  ## finished recording, and nothing it is given says that a table is still
+  ## growing, so it does not infer that from extra bytes.
+  let offName = table & ".off"
+  let datName = table & ".dat"
+  if offBytes.len == 0 or offBytes.len mod 8 != 0:
+    raise newException(ValueError,
+      offName & ": length " & $offBytes.len & " is not a non-empty " &
+      "multiple of 8 bytes; an offset table holds one u64 per record plus " &
+      "the data length, and an empty table is the single offset 0")
+  let count = offBytes.len div 8
+  result = newSeq[uint64](count)
+  for i in 0 ..< count:
+    let value = readU64Le(offBytes, i * 8)
+    if i == 0 and value != 0:
+      raise newException(ValueError,
+        offName & ": the first offset is " & $value & ", not 0")
+    if i > 0 and value < result[i - 1]:
+      raise newException(ValueError,
+        offName & ": offset " & $i & " (" & $value & ") is less than offset " &
+        $(i - 1) & " (" & $result[i - 1] & "); offsets never decrease")
+    if value > uint64(dataLen):
+      raise newException(ValueError,
+        offName & ": offset " & $i & " (" & $value & ") is past the end of " &
+        datName & " (" & $dataLen & " bytes)")
+    result[i] = value
+  if result[^1] != uint64(dataLen):
+    raise newException(ValueError,
+      offName & ": the last offset is " & $result[^1] & ", but " & datName &
+      " is " & $dataLen & " bytes long; a finished table's last offset is " &
+      "its data length")
+
+proc readRecordTable(reader: CtfsReader, table: string): Option[RecordTable] =
+  ## ``<table>.dat`` and ``<table>.off`` read as the one table they are, or
+  ## ``none`` when the container carries NEITHER member -- the one case that
+  ## means "no such table".
+  ##
+  ## Raises ``ValueError`` for a container that carries one member without
+  ## the other (naming both: the format requires a reader to refuse it
+  ## rather than read the missing half as empty, ``internal-files.md``
+  ## §"Interning Tables"), for a member that is present but cannot be read
+  ## (``readCtfsFile`` names it), and for an offset file that breaks a rule
+  ## of ``checkedRecordOffsets``.
+  proc incomplete(missing, carried: string): ref ValueError =
+    newException(ValueError,
+      missing & " missing from a container that carries " & carried &
+      ": the two are one table, carried together or not at all")
+
+  let datName = table & ".dat"
+  let offName = table & ".off"
+  let hasDat = reader.hasEntry(datName)
+  let hasOff = reader.hasEntry(offName)
+  if not hasDat and not hasOff:
+    return none(RecordTable)
+  if not hasOff:
+    raise incomplete(offName, datName)
+  if not hasDat:
+    raise incomplete(datName, offName)
+  let dat = reader.readCtfsFile(datName)
+  let offsets = checkedRecordOffsets(table, reader.readCtfsFile(offName),
+    dat.len)
+  some(RecordTable(dat: dat, offsets: offsets))
+
 proc extractInterningTablePaths(reader: CtfsReader): seq[string] =
   ## Decode the interning-table path list (``paths.dat`` +
   ## ``paths.off``) written by the current trace writer
@@ -497,23 +589,20 @@ proc extractInterningTablePaths(reader: CtfsReader): seq[string] =
   ## ``InterningTables::read_source_paths``, likewise answers one entry per
   ## record or refuses the table.
   ##
-  ## Returns an empty seq when the container carries no ``paths.dat``: it
-  ## then names no source path.
+  ## Returns an empty seq when the container carries neither ``paths.dat``
+  ## nor ``paths.off`` (it then names no source path) and for a valid empty
+  ## table. Raises ``ValueError`` (``readRecordTable``) for a container that
+  ## carries one of the two without the other, for a member that cannot be
+  ## read, and for an offset table that is malformed or does not end at the
+  ## data's length: a damaged path table is refused, never read as "no
+  ## paths" or as the records it still describes.
   result = @[]
-  var datBytes, offBytes: string
-  try:
-    datBytes = reader.readCtfsFile("paths.dat")
-    offBytes = reader.readCtfsFile("paths.off")
-  except CatchableError:
+  let table = reader.readRecordTable("paths")
+  if table.isNone:
     return @[]
-  if offBytes.len < 16 or offBytes.len mod 8 != 0:
-    # Need at least two offsets (the leading 0 plus one record end) to
-    # describe a single path.
-    return @[]
-  let offsetCount = offBytes.len div 8
-  var offsets = newSeq[uint64](offsetCount)
-  for i in 0 ..< offsetCount:
-    offsets[i] = readU64Le(offBytes, i * 8)
+  let datBytes = table.get.dat
+  let offsets = table.get.offsets
+  let offsetCount = offsets.len
   # Bits 4 and 14 each frame the record; they are mutually exclusive, and
   # a writer that sets both is rejected upstream. Both put the path bytes
   # behind a varint length, so one branch strips the framing for either.
@@ -769,7 +858,9 @@ proc parseCtfsMetaDat(data: string): CtfsMetaDat =
 proc readCtfsMetaDat*(ctFilePath: string): CtfsMetaDat =
   ## Read and parse the canonical ``meta.dat`` from a CTFS ``.ct`` file.
   ## Raises ``ValueError`` if the file cannot be opened, the internal
-  ## ``meta.dat`` entry is absent, or the payload fails to parse.
+  ## ``meta.dat`` entry is absent, the payload fails to parse, or the path
+  ## table (``paths.dat`` + ``paths.off``) is incomplete or malformed
+  ## (``extractInterningTablePaths``).
   let reader = openCtfs(ctFilePath)
   let data = reader.readCtfsFile("meta.dat")
   if data.len == 0:

@@ -962,3 +962,173 @@ suite "CTFS paths.dat path ids":
     check sidecar == @["a.py", "", "b.py", "/workspace/project/src/main.c"]
     check dirExists(outDir / "files")
     check readFile(outDir / "files" / "workspace/project/src/main.c") == Source
+
+# ---------------------------------------------------------------------------
+# paths.dat and paths.off: one table, carried together and checked together
+# ---------------------------------------------------------------------------
+
+proc offsetEntries(offsets: openArray[uint64]): string =
+  ## ``offsets`` as an offset file: one little-endian u64 per entry.
+  for offset in offsets:
+    result.putU64Le(offset)
+
+proc writePathTableContainer(root, name: string,
+                             members: seq[(string, string)]): string =
+  ## A current container whose ``meta.dat`` sets no flag bit, so each
+  ## ``paths.dat`` record is bare path bytes, holding ``members`` after
+  ## ``meta.dat`` (entry slot 0) in the order given.
+  result = root / name
+  writeMinimalCtfs(result, @[("meta.dat", buildMetaDat(7))] & members)
+
+proc importOutcome(ctPath, outDir: string): tuple[materialized: bool,
+                                                  output: string] =
+  ## What ``materializeCtfsSources`` answers for ``ctPath`` and what it
+  ## prints while doing so (its ``ct host: warning:`` lines).
+  createDir(outDir)
+  var materialized = false
+  let output = captureStdout(proc () =
+    materialized = materializeCtfsSources(ctPath, outDir))
+  (materialized, output)
+
+suite "CTFS paths.dat and paths.off are one table":
+  ## ``paths.dat`` and ``paths.off`` are one Variable-Size Record Table
+  ## (``codetracer-trace-format-spec`` ``internal-files.md`` §"Variable-Size
+  ## Record Table" and §"Interning Tables"). A reader refuses an offset file
+  ## that is not a non-empty multiple of 8 bytes, whose entries decrease,
+  ## whose first entry is not ``0``, or whose last entry is not the data
+  ## file's length; and it refuses a container that carries one member of
+  ## the pair without the other, rather than read the missing table as
+  ## empty. Only a container that carries NEITHER member names no source
+  ## path.
+  ##
+  ## The importer used to answer "no paths" for a missing or unreadable
+  ## ``paths.off`` and for an offset file of a ragged length -- without even
+  ## the warning it prints for a decode failure -- and it never compared the
+  ## last offset with the data length, so it imported a table cut short as
+  ## the records it still described. The backend's reader refuses those
+  ## containers, so the two readers answered the same file differently.
+
+  const TwoRecords = "a.pyb.py"
+    ## Two bare path records of four bytes each: offsets ``[0, 4, 8]``.
+
+  template checkRefused(root, name: string, members: seq[(string, string)],
+                        expected: openArray[string]) =
+    ## Both readers refuse the container built from ``members``, and both
+    ## say why: ``readCtfsMetaDat`` raises a ``ValueError`` whose message
+    ## holds every fragment of ``expected``, and ``materializeCtfsSources``
+    ## prints that message as its ``paths.dat`` warning and writes no
+    ## ``paths.json``.
+    ##
+    ## A template, not a proc: ``check`` marks the TEST failed only where the
+    ## ``test`` block's status variable is in scope, and from a proc it would
+    ## set the exit code while the test still printed ``[OK]``.
+    checkpoint(name)
+    let ct = writePathTableContainer(root, name & ".ct", members)
+    let message = refusal(ct)
+    for fragment in expected:
+      check fragment in message
+    let outDir = root / (name & "-out")
+    let (materialized, output) = importOutcome(ct, outDir)
+    check not materialized
+    check not fileExists(outDir / "paths.json")
+    check "ct host: warning: failed to decode CTFS paths.dat: " in output
+    for fragment in expected:
+      check fragment in output
+
+  test "a missing paths.off, a ragged one, or one that stops short is refused":
+    ## The three containers of the defect's confirmation plan, each with a
+    ## ``paths.dat`` of two records.
+    let root = getTempDir() / ("ctfs-path-table-refused-" &
+      $getCurrentProcessId())
+    removeDir(root)
+    createDir(root)
+    defer: removeDir(root)
+
+    # (a) paths.dat with no paths.off.
+    checkRefused(root, "no-off", @[("paths.dat", TwoRecords)],
+      ["paths.off", "missing", "paths.dat"])
+    # (b) a paths.off of 20 bytes: two and a half entries.
+    checkRefused(root, "ragged-off", @[("paths.dat", TwoRecords),
+      ("paths.off", offsetEntries([0'u64, 4, 8])[0 ..< 20])],
+      ["paths.off", "20", "multiple of 8"])
+    # (c) offsets [0, 4, 8] over a 12-byte paths.dat: the last offset is not
+    # the data length, so the table was cut short (or the data overrun) and
+    # its two records are not known to be the table's.
+    checkRefused(root, "short-off", @[("paths.dat", TwoRecords & "c.py"),
+      ("paths.off", offsetEntries([0'u64, 4, 8]))],
+      ["paths.off", "last offset is 8", "paths.dat is 12 bytes"])
+
+  test "every rule of the offset table is enforced":
+    let root = getTempDir() / "ctfs-path-table-rules-" & $getCurrentProcessId()
+    removeDir(root)
+    createDir(root)
+    defer: removeDir(root)
+
+    # The other half of the pair alone.
+    checkRefused(root, "no-dat", @[("paths.off", offsetEntries([0'u64]))],
+      ["paths.dat", "missing", "paths.off"])
+    # An empty offset file is not an empty table: that is the single offset 0.
+    checkRefused(root, "empty-off", @[("paths.dat", ""), ("paths.off", "")],
+      ["paths.off", "length 0", "multiple of 8"])
+    checkRefused(root, "first-not-zero", @[("paths.dat", TwoRecords),
+      ("paths.off", offsetEntries([2'u64, 4, 8]))],
+      ["paths.off", "first offset is 2"])
+    checkRefused(root, "decreasing", @[("paths.dat", TwoRecords),
+      ("paths.off", offsetEntries([0'u64, 6, 4, 8]))],
+      ["paths.off", "offset 2 (4)", "offset 1 (6)"])
+    checkRefused(root, "past-the-data", @[("paths.dat", TwoRecords),
+      ("paths.off", offsetEntries([0'u64, 4, 9]))],
+      ["paths.off", "offset 2 (9)", "paths.dat (8 bytes)"])
+    # An offset no ``int`` can hold is refused like any other past the data,
+    # not converted first.
+    checkRefused(root, "overflowed", @[("paths.dat", TwoRecords),
+      ("paths.off", offsetEntries([0'u64, 4, high(uint64)]))],
+      ["paths.off", "offset 2 (" & $high(uint64) & ")", "paths.dat (8 bytes)"])
+
+    # A paths.off that is present but cannot be read is not an absent one:
+    # its entry (slot 2, after meta.dat and paths.dat) names a size and a
+    # null mapping block.
+    let unreadable = writePathTableContainer(root, "unreadable-off.ct", @[
+      ("paths.dat", TwoRecords), ("paths.off", offsetEntries([0'u64, 4, 8]))])
+    patchEntry(unreadable, 2, 24, 0)
+    let message = refusal(unreadable)
+    check "paths.off" in message
+    check "null block pointer" in message
+    let (materialized, output) =
+      importOutcome(unreadable, root / "unreadable-off-out")
+    check not materialized
+    check "ct host: warning: failed to decode CTFS paths.dat: " in output
+    check "paths.off" in output
+    check "null block pointer" in output
+
+  test "a container with neither member, or an empty table, names no path":
+    ## The controls. These are the two containers that DO answer "no
+    ## paths", and they answer it quietly: refusing them would refuse every
+    ## recording that interns no source path.
+    let root = getTempDir() / "ctfs-path-table-valid-" & $getCurrentProcessId()
+    removeDir(root)
+    createDir(root)
+    defer: removeDir(root)
+
+    for (name, members) in [
+        ("absent", newSeq[(string, string)]()),
+        ("empty", @[("paths.dat", ""), ("paths.off", offsetEntries([0'u64]))])]:
+      checkpoint(name)
+      let ct = writePathTableContainer(root, name & ".ct", members)
+      check refusal(ct) == ""
+      check readCtfsMetaDat(ct).paths.len == 0
+      let outDir = root / (name & "-out")
+      let (materialized, output) = importOutcome(ct, outDir)
+      check not materialized
+      check not fileExists(outDir / "paths.json")
+      check output == ""
+
+    # And a whole table is still read, record for record.
+    let whole = writePathTableContainer(root, "whole.ct", @[
+      ("paths.dat", TwoRecords), ("paths.off", offsetEntries([0'u64, 4, 8]))])
+    check readCtfsMetaDat(whole).paths == @["a.py", "b.py"]
+    let outDir = root / "whole-out"
+    let (materialized, output) = importOutcome(whole, outDir)
+    check materialized
+    check readFile(outDir / "paths.json") == """["a.py","b.py"]"""
+    check output == ""
