@@ -36,8 +36,9 @@ The `active` version comes from `activeVersionAt`
 `<level>/active/<name>` (`:154`) and takes the text after the last `@` of
 the link's target. The user level is `<user root>/components/v1`
 (`src/ct/launch/component_roots.nim:89`, and `help_delegate.nim:461` in that
-module's own level list). Every reader of the choice goes through these two
-functions:
+module's own level list). Two functions apply the rule to a level, and every
+reader of the choice calls one of them (`--ui=` resolution is the exception;
+see "Related"):
 
 - `selectedVersionsAt` (`plugin_components.nim:206-255`, the call at `:245`)
   is read by `ct --help` and shell completion
