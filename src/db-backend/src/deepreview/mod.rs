@@ -20,3 +20,6 @@ pub mod cli;
 pub mod collector;
 pub mod json;
 pub mod unified_diff;
+
+#[cfg(test)]
+mod recording_tests;
