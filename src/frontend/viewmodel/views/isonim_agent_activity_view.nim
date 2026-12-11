@@ -980,32 +980,6 @@ proc renderMessage[R](r: R; vm: AgentActivityVM; componentId: int;
               span(class = "agent-diff-status-dot")
               span(class = "agent-diff-status-label"):
                 text filesChangedText(message.diffs.len)
-              tdiv(class = "agent-diff-actions"):
-                # A real button: Tab reaches it and Enter or Space press it (D-17).
-                button(class = "ct-button-md-secondary agent-diff-unified-btn",
-                       `type` = "button",
-                       onclick = proc() =
-                         if callbacks.onOpenFileDiff != nil:
-                           callbacks.onOpenFileDiff("unified:" & msgId)):
-                  span(class = "agent-diff-unified-icon")
-                  text AgentUnifiedDiffLabel
-                if diffState == adrPending:
-                  button(class = "ct-button-md-primary agent-diff-accept-btn",
-                         `type` = "button",
-                         `data-ct-operation` = AgentAcceptChangesOperation,
-                         `data-message-id` = msgId):
-                    text AgentAcceptChangesLabel
-                  button(class = "ct-button-md-secondary agent-diff-discard-btn",
-                         `type` = "button",
-                         `data-ct-operation` = AgentDiscardChangesOperation,
-                         `data-message-id` = msgId):
-                    text AgentDiscardChangesLabel
-                elif diffState == adrAccepted:
-                  span(class = "agent-diff-decision-badge agent-diff-decision-accepted"):
-                    text AgentDiffAcceptedLabel
-                else:
-                  span(class = "agent-diff-decision-badge agent-diff-decision-discarded"):
-                    text AgentDiffDiscardedLabel
             for diffValue in message.diffs:
               let diff = diffValue
               let (added, removed) = computeDiffStats(diff.original, diff.modified)

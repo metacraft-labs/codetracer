@@ -259,6 +259,40 @@ func commandToCtResponseEventKind*(command: string): CtEventKind =
   # Multi-process sessions (M42 §14.8)
   of "ct/listProcesses": CtListProcessesResponse
   of "ct/pairIndexLookup": CtPairIndexLookupResponse
+  # Navigation jumps and seeks (#762). The engine calls respond_dap after
+  # each of these, but the navigated-to position travels in the standard
+  # stopped / ct/complete-move event sequence, not in the response body.
+  # Mapping them to their own request kind produces a no-op fan-out (no
+  # handler is subscribed to the request kind on the receiving side) and
+  # stops the `ignoring response for unmapped command` log line.
+  of "ct/calltrace-jump": CtCalltraceJump
+  of "ct/event-jump": CtEventJump
+  of "ct/event-load": CtEventLoad
+  of "ct/goto-ticks": CtGotoTicks
+  of "ct/source-call-jump": CtSourceCallJump
+  of "ct/source-line-jump": CtSourceLineJump
+  of "ct/timeline-seek": CtTimelineSeek
+  of "ct/trace-jump": CtTraceJump
+  # `ct/load-terminal` data arrives via the `ct/loaded-terminal` event;
+  # the response is an empty acknowledgment → no-op fan-out.
+  of "ct/load-terminal": CtLoadTerminal
+  # `ct/search-calltrace` results travel as the `ct/calltrace-search-res`
+  # event (kind `CtCalltraceSearchResponse`, handled by middleware.nim).
+  # The response body duplicates that payload, so fan out as the request
+  # kind to avoid double-delivering to the search handler.
+  of "ct/search-calltrace": CtSearchCalltrace
+  # setBreakpoints: standard DAP response, fans out as the matching kind.
+  of "setBreakpoints": DapSetBreakpoints
+  # The four commands below (#762) call respond_dap AND emit a
+  # `ct/updated-*` event carrying the same body. Following the same
+  # pattern as `ct/collapse-calls` / `ct/expand-calls` above: map the
+  # response to the request's own kind, which no subscriber acts on, so
+  # the fan-out is a no-op. The ViewModel receives the payload exactly
+  # once, through the `ct/updated-*` event.
+  of "ct/load-calltrace-section": CtLoadCalltraceSection
+  of "ct/load-flow": CtLoadFlow
+  of "ct/load-history": CtLoadHistory
+  of "ct/update-table": CtUpdateTable
   else: raise newException(
     ValueError,
     "no ct event kind response for command: \"" & command & "\" defined")

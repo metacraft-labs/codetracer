@@ -489,7 +489,7 @@
     # every push. scripts/test-reprobuild-dependency-pins.sh
     # (`just test-reprobuild-dependency-pins`) enforces it.
     nim-shm-gset = {
-      url = "github:metacraft-labs/nim-shm-gset/fbb5cf93abbb4f51fc10d9f1d5f67fd3c02bddf7";
+      url = "github:metacraft-labs/nim-shm-gset/d0bef92147533b0767246dc37f0340c358c91e0d";
       flake = false;
     };
 
@@ -588,7 +588,7 @@
     # 2026-09-30) and have never been promoted to `dev`, whose tip has not
     # moved since 2026-09-29.
     reprobuild-packages = {
-      url = "github:metacraft-labs/reprobuild-packages/2b0f2d99b2ec4b17f232cadf2df88bf86596c63a";
+      url = "github:metacraft-labs/reprobuild-packages/bd86595b9222e451e730a62e9313419740a62086";
       flake = false;
     };
 

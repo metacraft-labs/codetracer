@@ -342,5 +342,14 @@ agentHarbor:
   agentArgs: []
   model: ""
 
+# Auto-hide sidebar strip mode.  Set `leftMinimal: true` or
+# `rightMinimal: true` to start the corresponding sidebar collapsed to a
+# thin line instead of a full tab strip.  The user's last manual choice
+# (the «/» toggle or the collapse button) overrides these once a choice
+# has been saved.
+autoHide:
+  leftMinimal: false
+  rightMinimal: false
+
 # TODO: Use this somehow
 version: "0.1alpha"

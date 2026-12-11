@@ -120,9 +120,12 @@ ARMS = [
      "  g.fillSurface(full.row, full.col, full.width, full.height, srSurfacePanel)\n"
      "  if region.pane == paneEditor and a.height > 1:",
      "  discard\n  if region.pane == paneEditor and a.height > 1:", TABLES, "panes are no longer filled with the panel surface"),
+    # Re-aimed 2026-12-11: 310a88492 (scroll the tab bar to keep the active
+    # tab visible) repeats the restyle in its overflow path; the needle
+    # carries the `else:` that follows the strip's own one. Same mutant.
     ("S3", SHELL,
-     "    g.restyleRole(row, start, w, barRole, tabRole)",
-     "    discard", TABLES, "tabs lose their active/inactive roles"),
+     "      g.restyleRole(row, start, w, barRole, tabRole)\n  else:",
+     "      discard\n  else:", TABLES, "tabs lose their active/inactive roles"),
     ("S4", SHELL,
      "    g.fillSurface(a.row + 1, a.col, inner, a.height - 1, srSurfaceEditor)",
      "    discard", TIER2,
