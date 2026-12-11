@@ -36,9 +36,11 @@
 ##    site says so the day it first runs against a container) and is why
 ##    `ui/git_cli.nim`'s three uses are WD1b work rather than a detail. The
 ##    decoding of a reply's VALUE is asserted in
-##    `test_container_platform_verbs.nim`, against a synchronous transport, and
-##    is deliberately not re-asserted here where it could only be asserted on
-##    one backend.
+##    `test_container_platform_verbs.nim`, against a synchronous transport.
+##    What THIS module adds on top of it — turning a reply frame into the
+##    response its call completes with, a payload or a refusal with its kind,
+##    message and detail — is asserted in the last suite, on the native and
+##    WASM backends only, because no other suite reaches that conversion.
 ## 4. **A version outside the server's range installs NOTHING** and carries
 ##    §6.5's sentence. Installing a platform and hoping is the failure mode
 ##    that negotiation exists to replace.
@@ -56,7 +58,8 @@
 ## frames the fake server sends are built with the REAL encoders, so a field
 ## name that drifts fails here rather than being agreed on by two fakes.
 ##
-## Runs in `vm-unit` (C) and `vm-unit-js` (node).
+## Runs in `vm-unit` (C) and `vm-unit-js` (node). The last suite runs on the
+## native and WASM backends only; its doc comment says why.
 
 import std/[json, strutils, unittest]
 import ../../../../common/assertion_tally
@@ -68,7 +71,8 @@ import ../../platform/browser_facades
 import ../../platform/endpoint_protocol
 import ../../host/container_boot
 
-const ExpectedAssertions = 61
+const ExpectedAssertions = when defined(js): 75 else: 81
+  ## Six more off the JS backend: the last suite is not compiled there.
 var counted = 0
 template ck(cond: untyped) =
   inc counted
@@ -206,6 +210,30 @@ suite "the handshake":
     ck notified == 1
     ck seenOutcome == cbInstalled
 
+  test "the settled callback fires for a refusal and for a malformed welcome too":
+    ## `beginContainerBoot` promises this: the callback fires on `cbRefused`
+    ## and `cbMalformed` deliberately, because those are the outcomes a user
+    ## has to be told about. The page shows `message` from inside this
+    ## callback, so a boot that notified only on success would fail silently.
+    var seen: seq[ContainerBootOutcome] = @[]
+    var said: seq[string] = @[]
+    let note = proc(b: ContainerBoot) =
+      seen.add(b.outcome)
+      said.add(b.message)
+    let stale = newFakeServer(servedProfile,
+                              min = EndpointContractVersion - 2,
+                              max = EndpointContractVersion - 1)
+    discard beginContainerBoot(channelOf(stale), inertTab(), note)
+    ck seen == @[cbRefused]
+    # `and` short-circuits inside `check`, so an empty `said` fails here
+    # rather than raising on the index.
+    ck said.len == 1 and said[0].contains("has not been updated")
+    let garbling = newFakeServer(servedProfile, autoWelcome = false)
+    discard beginContainerBoot(channelOf(garbling), inertTab(), note)
+    garbling.deliver("""{"kind":"welcome","contractMin":"one"}""")
+    ck seen == @[cbRefused, cbMalformed]
+    ck said.len == 2 and said[1].len > 0
+
 suite "calls travel, and replies find their own call":
   test "a facade call becomes a `call` frame on the channel":
     let server = newFakeServer(servedProfile)
@@ -279,6 +307,18 @@ suite "§6.5 — a bundle outside the range installs NOTHING":
     ck boot.platform.isNil
     ck boot.message.contains("Reload")
 
+  test "a range that strictly contains this build's version installs":
+    ## The inverse of the two cases above. Every other welcome in this file
+    ## names a single version (min = max), which a boot that read the range
+    ## backwards would accept as readily as one that read it right. A server
+    ## that serves the versions on both sides of this build's must install it.
+    let server = newFakeServer(servedProfile,
+                               min = EndpointContractVersion - 1,
+                               max = EndpointContractVersion + 1)
+    let boot = beginContainerBoot(channelOf(server), inertTab())
+    ck boot.outcome == cbInstalled
+    ck boot.platform.can(capFilesystemRead)
+
   test "a welcome this build cannot read is `cbMalformed`, not an exception":
     let server = newFakeServer(servedProfile, autoWelcome = false)
     let boot = beginContainerBoot(channelOf(server), inertTab())
@@ -321,6 +361,34 @@ suite "silence, and somebody else's traffic":
     ck boot.platform == installed
     ck boot.platform.can(capFilesystemRead)
     ck not boot.platform.can(capProcessSpawn)
+
+  test "a refusal is final: a later welcome, even one in range, installs nothing":
+    ## `onSettled` fires once, "the moment `outcome` stops being
+    ## `cbPending`", and the page acts on that one call: it shows the
+    ## refusal, or it installs the platform. A boot whose outcome changed
+    ## afterwards would hold a platform nobody installed while the user reads
+    ## the refusal. A malformed welcome is final in the same way.
+    let server = newFakeServer(servedProfile,
+                               min = EndpointContractVersion + 1,
+                               max = EndpointContractVersion + 2)
+    var notified = 0
+    let refused = beginContainerBoot(channelOf(server), inertTab(),
+      proc(b: ContainerBoot) = inc notified)
+    ck refused.outcome == cbRefused
+    let sentence = refused.message
+    server.deliver(welcomeFor(""))
+    ck refused.outcome == cbRefused
+    ck refused.platform.isNil
+    ck refused.message == sentence
+    ck notified == 1
+
+    let quiet = newFakeServer(servedProfile, autoWelcome = false)
+    let garbled = beginContainerBoot(channelOf(quiet), inertTab())
+    quiet.deliver("""{"kind":"welcome","contractMin":"one"}""")
+    ck garbled.outcome == cbMalformed
+    quiet.deliver(welcomeFor(""))
+    ck garbled.outcome == cbMalformed
+    ck garbled.platform.isNil
 
 suite "several sessions on ONE channel":
   # The WebUI drives several container sessions. Whether the transport gives
@@ -409,6 +477,60 @@ suite "several sessions on ONE channel":
     wire.broadcast(welcomeFor(""))
     ck unnamed.outcome == cbInstalled
     ck named.outcome == cbPending
+
+when not defined(js):
+  proc awaitOutcome[T](future: PlatformFuture[PlatformOutcome[T]]
+                      ): PlatformOutcome[T] =
+    ## Settle a facade future and hand back its outcome: the drain is here,
+    ## once, and `settled` is checked, as in the sibling container suites.
+    var captured: PlatformOutcome[T]
+    var settled = false
+
+    proc onValue(value: PlatformOutcome[T]) =
+      captured = value
+      settled = true
+
+    proc onFailure(message: string) =
+      captured = failed[T](pkTransport, "the future failed", message)
+      settled = true
+
+    future.onComplete(onValue, onFailure)
+    drainPlatformCallbacks()
+    doAssert settled, "a container call never settled"
+    captured
+
+  suite "what a reply RETURNS to the call it retires (native and WASM)":
+    # The suites above assert WHICH call a reply retires. What the call then
+    # returns is this module's own code too: `deliverReply` turns the frame
+    # into the response the call completes with — a success carrying its
+    # payload, or a refusal carrying its kind, message and detail. Not on the
+    # JS backend, for the reason `outstandingCalls`' doc comment gives: there a
+    # reply reaches its call through V8's microtask queue, which no
+    # synchronous caller can drain.
+    test "an ok reply returns its payload, a refusal its kind, message and detail":
+      let server = newFakeServer(servedProfile)
+      let boot = beginContainerBoot(channelOf(server), inertTab())
+      let readable = boot.platform.fs.readText("/w/main.nr")
+      # `absent`, not `missing`: capabilities.nim exports a `missing` proc.
+      let absent = boot.platform.fs.readText("/w/missing.nr")
+      let idReadable = decodeCall(server.sent[1]).id
+      let idAbsent = decodeCall(server.sent[2]).id
+      # Answered in the reverse of the order asked, so each value can only
+      # have come from its own reply.
+      server.deliver(encodeReply(ReplyFrame(
+        id: idAbsent, ok: false, errorKind: pkNotFound,
+        errorMessage: "read /w/missing.nr failed",
+        detail: "ENOENT: no such file or directory")))
+      server.deliver(encodeReply(ReplyFrame(
+        id: idReadable, ok: true, payload: %"fn main() {}")))
+      let answered = awaitOutcome(readable)
+      let refused = awaitOutcome(absent)
+      ck answered.ok
+      ck answered.value == "fn main() {}"
+      ck not refused.ok
+      ck refused.error.kind == pkNotFound
+      ck refused.error.message == "read /w/missing.nr failed"
+      ck refused.error.detail == "ENOENT: no such file or directory"
 
 whenEveryTestRan "assertion count":
   echo "CHECKS: " & $counted

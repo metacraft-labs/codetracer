@@ -30,7 +30,9 @@
 ## correct and collectively wrong. So every payload type here arrives as the
 ## return value of the facade call that is supposed to produce it.
 ##
-## Runs in `vm-unit` (C) and `vm-unit-js` (node).
+## Runs in `vm-unit` (C) and `vm-unit-js` (node). The case where the transport
+## itself fails runs on the native and WASM backends only; its doc comment
+## says why.
 
 import std/[json, strutils, unittest]
 import ../../../../common/assertion_tally
@@ -39,7 +41,9 @@ import ../../platform/platform
 import ../../platform/endpoint_codec
 import ../../host/container_platform
 
-const ExpectedAssertions = 450
+const ExpectedAssertions = when defined(js): 475 else: 479
+  ## Four more off the JS backend: the failed-transport case is not compiled
+  ## there.
 var counted = 0
 template ck(cond: untyped) =
   inc counted
@@ -279,6 +283,22 @@ suite "filesystem verbs":
       # have been invoked. A fake that called it would be asserting a feature
       # this module deliberately does not have.
       ck events == 0
+
+  test "fs.watch carries the recursive flag as a boolean, both ways":
+    ## A watch asked for ONE directory must not reach the endpoint as a
+    ## subtree watch, which would stream an event for every file below it.
+    ## The case above sends `true` only, and a client that sent a constant
+    ## would pass it.
+    withEndpoint:
+      proc onEvent(event: FsWatchEvent) = discard
+      for recursive in [true, false]:
+        nextPayload = encodeFsWatchHandle(FsWatchHandle("watch-8"))
+        let outcome = awaitOutcome(
+          remote.fs.watch("/w/src", recursive = recursive, onEvent))
+        ck seenVerb == "fs.watch"
+        ck seenArgs["recursive"].kind == JBool
+        ck jbool(seenArgs, "recursive") == recursive
+        ck outcome.ok
 
   test "fs.certificateStoreRoots takes no arguments and returns both roots":
     withEndpoint:
@@ -673,6 +693,24 @@ suite "version-control verbs":
       ck outcome.ok
       ck outcome.value == "@@ -1 +1 @@\n"
 
+  test "vcs.diff sends staged=false and zero context lines as given":
+    ## The case above sends `staged = true`. A client that always sent `true`
+    ## would pass it while showing the INDEX diff to a user who asked what is
+    ## unstaged in the working tree. Zero context lines is a valid request of
+    ## its own (hunks with no surrounding lines) and has to arrive as zero.
+    withEndpoint:
+      nextPayload = encodeText("")
+      let outcome = awaitOutcome(
+        remote.vcs.diff("/w", @[], staged = false, contextLines = 0))
+      ck seenVerb == "vcs.diff"
+      ck seenArgs["staged"].kind == JBool
+      ck not jbool(seenArgs, "staged")
+      ck seenArgs["contextLines"].kind == JInt
+      ck jint(seenArgs, "contextLines") == 0
+      ck seenArgs["paths"].kind == JArray
+      ck seenArgs["paths"].len == 0
+      ck outcome.ok
+
   test "vcs.stage sends a path list, and an empty one stays empty":
     withEndpoint:
       let outcome = awaitOutcome(remote.vcs.stage("/w", @["a.nr", "b.nr"]))
@@ -708,6 +746,18 @@ suite "version-control verbs":
       ck jstr(seenArgs, "repository") == "/w"
       ck jstr(seenArgs, "patch") == Awkward
       ck jbool(seenArgs, "reverse")
+      ck outcome.ok
+
+  test "vcs.applyPatch sends reverse=false, so applying a patch does not revert it":
+    ## The case above sends `reverse = true` only. A client that always sent
+    ## `true` would pass it and turn every "apply this hunk" into "undo it".
+    withEndpoint:
+      let outcome = awaitOutcome(
+        remote.vcs.applyPatch("/w", Awkward, reverse = false))
+      ck seenVerb == "vcs.applyPatch"
+      ck jstr(seenArgs, "patch") == Awkward
+      ck seenArgs["reverse"].kind == JBool
+      ck not jbool(seenArgs, "reverse")
       ck outcome.ok
 
   test "vcs.commit names author and email apart, and returns the commit":
@@ -1038,6 +1088,50 @@ suite "what the client reports, and what it refuses to invent":
       ck not outcome.ok
       ck outcome.error.kind == pkNotFound
       ck outcome.error.message == "no nargo in the container"
+
+  test "a refusal's detail arrives beside its message":
+    ## `RemoteResponse.detail` is the originating diagnostic (an errno's text,
+    ## git's stderr), kept apart from the message so that a container call is
+    ## no less debuggable than the same call made in-process. The
+    ## `withEndpoint` server never sends one, so this case answers with its
+    ## own: through the real reply codec, then `remoteErr`, the constructor a
+    ## transport answers a refusal with.
+    let refusing: RemoteTransport = proc(request: RemoteRequest
+                                        ): PlatformFuture[RemoteResponse] =
+      let heard = decodeReply(encodeReply(ReplyFrame(
+        id: 1, ok: false, errorKind: pkNotFound,
+        errorMessage: "read /w/missing.nr failed",
+        detail: "ENOENT: no such file or directory")))
+      newCompletedFuture(remoteErr(heard.errorKind, heard.errorMessage,
+                                   heard.detail))
+    let client = newContainerPlatform(refusing, containerProfile)
+    let outcome = awaitOutcome(client.fs.readText("/w/missing.nr"))
+    ck not outcome.ok
+    ck outcome.error.kind == pkNotFound
+    ck outcome.error.message == "read /w/missing.nr failed"
+    ck outcome.error.detail == "ENOENT: no such file or directory"
+
+  when not defined(js):
+    test "a transport that FAILS is pkTransport naming the verb, with the cause as detail":
+      ## `pkTransport` is the kind for a remote hop that failed: nothing
+      ## answered, so nothing the endpoint could have said is known. A
+      ## transport whose future fails (a dropped connection) has to surface as
+      ## that kind, naming the verb and keeping the cause, and not as
+      ## `pkFailed`, which says the endpoint tried the operation and it failed.
+      ##
+      ## Native and WASM only. `callRemote`'s JS arm chains `then` with no
+      ## rejection handler, so on that backend a failed transport future never
+      ## settles the call: `awaitOutcome` would stop on its never-settled
+      ## assertion.
+      let dropped: RemoteTransport = proc(request: RemoteRequest
+                                         ): PlatformFuture[RemoteResponse] =
+        newFailedFuture[RemoteResponse]("connection reset by peer")
+      let client = newContainerPlatform(dropped, containerProfile)
+      let outcome = awaitOutcome(client.fs.readText("/w/a.nr"))
+      ck not outcome.ok
+      ck outcome.error.kind == pkTransport
+      ck "fs.readText" in outcome.error.message
+      ck outcome.error.detail == "connection reset by peer"
 
   test "a failed reply that named no kind is pkFailed, never pkNone":
     ## `decodeReply`'s floor, observed through the facade: `pkNone` is the
