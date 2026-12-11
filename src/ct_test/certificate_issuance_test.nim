@@ -46,7 +46,10 @@
 ## ``getTempDir()`` MUST NOT be inside a git repository, or the "not a
 ## repository" cases would find the enclosing one. The fixture helper checks
 ## that and fails with an actionable message rather than mis-asserting. Scratch
-## directories are removed once the suite has run.
+## directories are removed once the suite has run. Two cases change one
+## environment variable around a single call — a ``PATH`` with no
+## ``ssh-keygen``, a ``TMPDIR`` whose name holds a quote — through
+## ``withEnv``, which restores it however the call ends.
 
 import std/[options, os, osproc, streams, strutils, times, unittest]
 
@@ -330,6 +333,48 @@ proc passingItems(files: openArray[string] = OneTest): seq[TestItem] =
   for i, file in files:
     result.add fixtureItem(file, "case" & $i, foPass)
 
+proc signedPayload(name: string): tuple[payload, publicKey, value: string] =
+  ## A canonical payload, its signature and the public key that checks it,
+  ## as a real signed run issues them: the signature comes from the
+  ## producer, never from this file.
+  let repo = committedRepo(name)
+  var options = unsignedOptions()
+  options.signingKeyPath = generateSigningKey(name & "-key")
+  options.keyId = "ct-test-suite-key"
+  let issuance = attest(repo, passingItems(), options).issuance
+  doAssert issuance.issued, issuance.message & " / " & issuance.remedy
+  (canonicalPayload(issuance.certificate),
+   readFile(options.signingKeyPath & ".pub").strip(),
+   issuance.certificate.signature.value)
+
+template withEnv(name, value: string; body: untyped) =
+  ## Run ``body`` with the environment variable ``name`` set to ``value``,
+  ## then put the variable back — its old value, or absent — however
+  ## ``body`` ends, so no later case runs under the change.
+  let hadValue = existsEnv(name)
+  let previous = getEnv(name)
+  putEnv(name, value)
+  try:
+    body
+  finally:
+    if hadValue: putEnv(name, previous)
+    else: delEnv(name)
+
+proc hasUtcZShape(stamp: string): bool =
+  ## Whether ``stamp`` is ``yyyy-MM-ddTHH:mm:ssZ``, character by character:
+  ## RFC 3339 in UTC, spelled with ``Z``. Written out rather than parsed, so
+  ## no parser's leniency can accept ``+00:00`` in its place.
+  const shape = "dddd-dd-ddTdd:dd:ddZ"
+  if stamp.len != shape.len:
+    return false
+  for i, expected in shape:
+    if expected == 'd':
+      if stamp[i] notin Digits:
+        return false
+    elif stamp[i] != expected:
+      return false
+  true
+
 proc removeScratchRoot() =
   ## Remove every scratch directory this run created. Called at module level
   ## once the suite has run — deliberately NOT from an exit hook.
@@ -387,6 +432,67 @@ suite "ct test certificate issuance":
     # (Standard.md §6). The key is omitted entirely rather than emitted empty.
     check not read.cert.isSigned
     check "key_id" notin issuance.document
+
+  test "the platform is claimed as os/arch":
+    ## Standard.md §3.1: `platform` is the platform the tests executed on,
+    ## "as `os/arch`". The case above compares the record with
+    ## `currentPlatform()`, which cannot notice that proc's own form
+    ## changing, so the form is pinned here on its own: the host's OS as
+    ## `currentPlatform` names it, one `/`, the host CPU.
+    let osName =
+      when defined(macosx): "macos"
+      elif defined(windows): "windows"
+      elif defined(linux): "linux"
+      else: hostOS
+    let expected = osName & "/" & hostCPU
+    check currentPlatform() == expected
+    check currentPlatform().count('/') == 1
+    when defined(linux) and defined(amd64):
+      check currentPlatform() == "linux/amd64"
+    let repo = committedRepo("platform-form")
+    let issuance = attest(repo, passingItems(), unsignedOptions()).issuance
+    checkpoint issuance.message & " / " & issuance.remedy
+    require issuance.issued
+    check issuance.certificate.platform == expected
+    check "\nplatform = \"" & expected & "\"\n" in issuance.document
+
+  test "an issued_at the producer chooses is UTC in the Z spelling":
+    ## Canonical-Payload.md §2 rule 11: `issued_at` is copied verbatim into
+    ## the signed bytes, and RFC 3339 spells one instant both as `Z` and as
+    ## `+00:00`, so producers MUST use `Z`. Every other case pins the stamp
+    ## through `IssuanceOptions.issuedAt`; this one leaves it empty, which
+    ## that field documents as "now, UTC, `Z`".
+    let repo = committedRepo("issued-at-now")
+    let issuance =
+      attest(repo, passingItems(), unsignedOptions(issuedAt = "")).issuance
+    checkpoint issuance.message & " / " & issuance.remedy
+    require issuance.issued
+    let stamp = issuance.certificate.issuedAt
+    checkpoint stamp
+    check hasUtcZShape(stamp)
+    check "\nissued_at = \"" & stamp & "\"\n" in issuance.document
+    let read = readCertificate(issuance.document)
+    check read.status == crsOk
+    check read.cert.issuedAt == stamp
+
+  test "a caller that names no issuer still gets a record with one":
+    ## Standard.md §3.1: `issuer` is a required field, which a producer MUST
+    ## emit and a verifier MUST reject a record without, while
+    ## `IssuanceOptions.issuer` is a deployment choice a caller may leave
+    ## empty. The producer then names itself, so the record still reads
+    ## back as a valid one.
+    let repo = committedRepo("default-issuer")
+    var options = unsignedOptions()
+    options.issuer = ""
+    let issuance = attest(repo, passingItems(), options).issuance
+    checkpoint issuance.message & " / " & issuance.remedy
+    require issuance.issued
+    check issuance.certificate.issuer.len > 0
+    check "\nissuer = \"\"\n" notin issuance.document
+    let read = readCertificate(issuance.document)
+    checkpoint read.detail
+    check read.status == crsOk
+    check read.cert.issuer == issuance.certificate.issuer
 
   test "a failing run issues none":
     let repo = committedRepo("failing")
@@ -1100,6 +1206,47 @@ suite "ct test certificate issuance":
     # The untracked file is outside the content: the same id as without it.
     check issuance.certificate.vcs.content == without.certificate.vcs.content
 
+  test "a read names its untracked file however the path is spelled":
+    ## Standard.md §3.2: a producer that knows its tests read an untracked
+    ## file MUST NOT issue. A read set holds absolute paths as the capture
+    ## recorded them (`ReadSet.paths`), and `judgeUntracked` places each in
+    ## the repository git reports (`VcsProbe.root`) by its resolved path: a
+    ## read through a symlinked checkout, or with `.` and `..` segments,
+    ## names the same untracked file as the plain path, and withholds as it
+    ## does. The read set is written out here because `judgeUntracked` is a
+    ## pure decision over values; the real capture is
+    ## `certificate_untracked_reads_test.nim`'s, and a run's own read set
+    ## stays private to the run.
+    let repo = committedRepo("read-set-spelling")
+    createDir(repo / "tests")
+    writeFile(repo / "tests" / "data.txt", "tracked\n")
+    discard git(repo, "add", "tests")
+    discard git(repo, "commit", "-q", "-m", "tests")
+    writeFile(repo / "scratch.log", "an untracked input\n")
+    let probe = probeVcs(repo)
+    require probe.determined
+    check probe.untrackedPaths == @["scratch.log"]
+    let root = probe.root
+    let link = scratchRoot / "read-set-link"
+    removeFile(link)
+    createSymlink(root, link)
+    # Spelled with `&`, because `os./` would normalise `.` and `..` itself.
+    for spelling in [root & "/scratch.log",          # plain: the control
+                     root & "/tests/../scratch.log",
+                     root & "/./scratch.log",
+                     link & "/scratch.log"]:
+      checkpoint spelling
+      let judged = judgeUntracked(umReads, root, probe.untrackedPaths,
+        ReadSet(captured: true, paths: @[spelling], source: "a test's reads"))
+      check judged.withhold
+      check judged.offending == @["scratch.log"]
+    # Control: a tracked file read through the same link implicates nothing.
+    let tracked = judgeUntracked(umReads, root, probe.untrackedPaths,
+      ReadSet(captured: true, paths: @[link & "/tests/data.txt"],
+              source: "a test's reads"))
+    check not tracked.withhold
+    check tracked.offending.len == 0
+
   test "untracked files present only when the run started are reported":
     ## Standard.md §3.2: `untracked` says whether untracked files were present
     ## when the commands executed. A file present when the first test was
@@ -1247,6 +1394,43 @@ suite "ct test certificate issuance":
     check verifyDetachedSignature(unsortedPayload, publicKey,
       issuance.certificate.signature.value).check == scInvalid
 
+  test "without ssh-keygen a signature is undecidable, never invalid":
+    ## `verifyDetachedSignature` returns scUndecidable, never scInvalid, when
+    ## the check could not be made, and no `ssh-keygen` is the first such
+    ## case its doc names: that lands as unverifiable, never as an invalid
+    ## signature (Verification.md §7), which would send an operator to
+    ## re-run tests over a configuration fault.
+    let signed = signedPayload("verify-without-ssh-keygen")
+    # Control: with `ssh-keygen` on PATH the same signature is valid.
+    check verifyDetachedSignature(signed.payload, signed.publicKey,
+                                  signed.value).check == scValid
+    let noTools = scratchDir("path-without-ssh-keygen")
+    var checked: tuple[check: SignatureCheck; detail: string]
+    withEnv("PATH", noTools):
+      checked = verifyDetachedSignature(signed.payload, signed.publicKey,
+                                        signed.value)
+    checkpoint checked.detail
+    check checked.check == scUndecidable
+    check "ssh-keygen" in checked.detail
+
+  test "a temporary directory whose name holds a quote still verifies":
+    ## `verifyDetachedSignature` stages its inputs in the temporary directory
+    ## and hands their paths to `ssh-keygen` through the shell, each quoted
+    ## by `shellQuote` (POSIX single-quote quoting: `'` becomes `'\''`). A
+    ## `'` in that directory's name is then an ordinary character of the
+    ## path, and a valid signature still verifies.
+    let signed = signedPayload("verify-quoted-tmpdir")
+    let quoted = scratchDir("tmp'dir")
+    var checked: tuple[check: SignatureCheck; detail: string]
+    withEnv("TMPDIR", quoted):
+      # What makes the case mean anything: the work directory really is
+      # under the quoted name.
+      check getTempDir().startsWith(quoted)
+      checked = verifyDetachedSignature(signed.payload, signed.publicKey,
+                                        signed.value)
+    checkpoint checked.detail
+    check checked.check == scValid
+
   test "commands are recorded in execution order":
     let repo = committedRepo("commands")
     let issuance = attest(repo, passingItems(), unsignedOptions(), @[
@@ -1288,6 +1472,34 @@ suite "ct test certificate issuance":
     check redactSecrets(["ct", "--signing-key=/home/me/.ssh/ct"]) ==
           @["ct", "--signing-key=" & RedactedArgument]
 
+  test "a secret flag is redacted whatever its letter case":
+    ## `redactSecrets` tests a substring of the LOWERCASED flag name, so a
+    ## flag spelled in capitals or mixed case names the same secret and its
+    ## value is replaced, in both spellings (Standard.md §3.3).
+    check redactSecrets(["ct", "test", "--TOKEN", "hunter2", "--json"]) ==
+          @["ct", "test", "--TOKEN", RedactedArgument, "--json"]
+    check redactSecrets(["ct", "--Password=hunter2", "run"]) ==
+          @["ct", "--Password=" & RedactedArgument, "run"]
+    check redactSecrets(["ct", "--API_KEY=abc123"]) ==
+          @["ct", "--API_KEY=" & RedactedArgument]
+    check redactSecrets(["ct", "test", "--Sign-Key", "/home/me/.ssh/ct"]) ==
+          @["ct", "test", "--Sign-Key", RedactedArgument]
+    # Control: ignoring case widens nothing else.
+    check redactSecrets(["ct", "test", "--WORKSPACE", "/srv/repo"]) ==
+          @["ct", "test", "--WORKSPACE", "/srv/repo"]
+    # And the argv a run publishes is the redacted one.
+    let repo = committedRepo("redact-any-case")
+    let issuance = attest(repo, passingItems(), unsignedOptions(), @[
+      @["ct", "test", "run", "--workspace", ".", "--TOKEN", "hunter2",
+        "--Password=correct-horse"]]).issuance
+    checkpoint issuance.message & " / " & issuance.remedy
+    require issuance.issued
+    check issuance.certificate.commands == @[@["ct", "test", "run",
+      "--workspace", ".", "--TOKEN", RedactedArgument,
+      "--Password=" & RedactedArgument]]
+    for secret in ["hunter2", "correct-horse"]:
+      check secret notin issuance.document
+
   test "a signed certificate does not publish the path of the key that signed it":
     let repo = committedRepo("no-key-leak")
     var options = unsignedOptions()
@@ -1302,6 +1514,44 @@ suite "ct test certificate issuance":
     check RedactedArgument in issuance.document
     # The key id is not a secret and stays legible, or nobody can check it.
     check "ct-test-suite-key" in issuance.document
+
+  test "a signed certificate names its key, so a consumer can check it":
+    ## `IssuanceOptions.keyId` identifies the signing key to a consumer's
+    ## key store, and Standard.md §3.1 requires `key_id` whenever a record
+    ## is signed. The id here is in no recorded argument, so only `key_id`
+    ## can carry it; and a consumer that registered the key under it, and
+    ## requires signatures, finds the tested commit covered.
+    let repo = committedRepo("signed-key-id")
+    let keyId = "suite-signing-key-2026-q4"
+    var options = unsignedOptions()
+    options.signingKeyPath = generateSigningKey("signed-key-id-key")
+    options.keyId = keyId
+    let issuance = attest(repo, passingItems(), options).issuance
+    checkpoint issuance.message & " / " & issuance.remedy
+    require issuance.issued
+    check issuance.certificate.isSigned
+    check issuance.certificate.keyId == keyId
+    check "\nkey_id = \"" & keyId & "\"\n" in issuance.document
+    check issuance.document.count(keyId) == 1
+    let read = readCertificate(issuance.document)
+    checkpoint read.detail
+    require read.status == crsOk
+    check read.cert.keyId == keyId
+
+    let publicKey = readFile(options.signingKeyPath & ".pub").strip()
+    let report = verifyCertificates(
+      EvaluatedState(repo: repo.lastPathPart,
+                     content: commitOracle(repo, "HEAD")),
+      Requirement(frameworksImplemented: @[CtTestFramework],
+                  framework: CtTestFramework, targets: OneTest,
+                  platforms: @[currentPlatform()], requireSignature: true),
+      [CandidateCertificate(name: "issued.toml", text: issuance.document)],
+      KeyStore(readable: true, keys: @[RegisteredKey(
+        keyId: keyId, publicKey: publicKey, status: ksActive)]),
+      sshKeygenSignatureVerifier())
+    checkpoint report.reason
+    check report.outcome == ocCovered
+    check report.rejected.len == 0
 
   test "no interface signs a caller-supplied record":
     ## Standard.md §6.2 — the single rule that makes every `ct test`
