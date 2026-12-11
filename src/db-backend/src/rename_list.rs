@@ -715,11 +715,190 @@ mod tests {
         assert!(!rename_list_enabled());
         unsafe { std::env::set_var(key, "no") };
         assert!(!rename_list_enabled());
+        // Surrounding whitespace does not hide an "off" value.
+        unsafe { std::env::set_var(key, "  Off\n") };
+        assert!(!rename_list_enabled());
         unsafe { std::env::set_var(key, "1") };
         assert!(rename_list_enabled());
         match orig {
             Some(v) => unsafe { std::env::set_var(key, v) },
             None => unsafe { std::env::remove_var(key) },
         }
+    }
+
+    /// A hand-written `scope = "..."` value is accepted regardless of the
+    /// case of `global` and of whitespace around the value, the function
+    /// name or the block line.
+    #[test]
+    fn scope_parse_tolerates_case_and_surrounding_whitespace() {
+        assert_eq!(Scope::parse("GLOBAL"), Some(Scope::Global));
+        assert_eq!(Scope::parse("  Global \t"), Some(Scope::Global));
+        assert_eq!(
+            Scope::parse("  function:  chunk "),
+            Some(Scope::Function("chunk".to_string()))
+        );
+        assert_eq!(Scope::parse("block:L 42 "), Some(Scope::Block(42)));
+        assert_eq!(Scope::parse(" block: 7"), Some(Scope::Block(7)));
+        // Whitespace alone is not a function name.
+        assert_eq!(Scope::parse("function:   "), None);
+    }
+
+    /// The canonical spelling of every scope kind is the documented on-disk
+    /// form, and it parses back to the same scope.
+    #[test]
+    fn to_canonical_string_uses_the_on_disk_form_and_round_trips() {
+        assert_eq!(Scope::Global.to_canonical_string(), "global");
+        assert_eq!(
+            Scope::Function("chunk".to_string()).to_canonical_string(),
+            "function:chunk"
+        );
+        assert_eq!(Scope::Block(42).to_canonical_string(), "block:L42");
+        for scope in [Scope::Global, Scope::Function("chunk".to_string()), Scope::Block(42)] {
+            assert_eq!(Scope::parse(&scope.to_canonical_string()), Some(scope.clone()));
+        }
+    }
+
+    /// Two entries with the same `(file, scope, from)` are ambiguous in a
+    /// function or block scope too, and the error names the scope in its
+    /// canonical form.  The same `from` in different scopes is not a
+    /// duplicate.
+    #[test]
+    fn duplicate_function_or_block_scoped_entries_surface_typed_errors() {
+        let dup_function = r#"
+            [[rename]]
+            file = "x.js"
+            scope = "function:chunk"
+            from = "t"
+            to = "first"
+
+            [[rename]]
+            file = "x.js"
+            scope = "function:chunk"
+            from = "t"
+            to = "second"
+        "#;
+        let err = RenameList::parse_toml(dup_function).expect_err("duplicate function-scoped entry");
+        assert!(
+            matches!(&err, RenameListError::DuplicateEntry { file, scope, from }
+                if file == "x.js" && scope == "function:chunk" && from == "t"),
+            "unexpected error: {err:?}"
+        );
+
+        let dup_block = r#"
+            [[rename]]
+            file = "x.js"
+            scope = "block:L42"
+            from = "t"
+            to = "first"
+
+            [[rename]]
+            file = "x.js"
+            scope = "block:42"
+            from = "t"
+            to = "second"
+        "#;
+        let err = RenameList::parse_toml(dup_block).expect_err("duplicate block-scoped entry");
+        assert!(
+            matches!(&err, RenameListError::DuplicateEntry { file, scope, from }
+                if file == "x.js" && scope == "block:L42" && from == "t"),
+            "unexpected error: {err:?}"
+        );
+
+        let distinct_scopes = r#"
+            [[rename]]
+            file = "x.js"
+            from = "t"
+            to = "global_t"
+
+            [[rename]]
+            file = "x.js"
+            scope = "function:chunk"
+            from = "t"
+            to = "chunk_t"
+
+            [[rename]]
+            file = "x.js"
+            scope = "function:zip"
+            from = "t"
+            to = "zip_t"
+
+            [[rename]]
+            file = "x.js"
+            scope = "block:L42"
+            from = "t"
+            to = "block_t"
+        "#;
+        let list = RenameList::parse_toml(distinct_scopes).expect("same name in distinct scopes is not a duplicate");
+        assert_eq!(list.len(), 4);
+        let zip = Scope::Function("zip".to_string());
+        assert_eq!(list.lookup("x.js", Some(&zip), "t"), Some("zip_t"));
+    }
+
+    /// `is_empty` and `len` account for entries of every scope kind, alone
+    /// and mixed.
+    #[test]
+    fn is_empty_and_len_count_entries_of_every_scope_kind() {
+        let only = |scope: &str| {
+            RenameList::parse_toml(&format!(
+                "[[rename]]\nfile = \"x.js\"\nscope = \"{scope}\"\nfrom = \"a\"\nto = \"alpha\"\n"
+            ))
+            .unwrap()
+        };
+        for scope in ["global", "function:f", "block:L3"] {
+            let list = only(scope);
+            assert!(!list.is_empty(), "a list holding one {scope} entry is not empty");
+            assert_eq!(list.len(), 1, "a list holding one {scope} entry has length 1");
+        }
+
+        let mixed = r#"
+            [[rename]]
+            file = "x.js"
+            from = "a"
+            to = "alpha"
+
+            [[rename]]
+            file = "y.js"
+            from = "a"
+            to = "alpha"
+
+            [[rename]]
+            file = "x.js"
+            scope = "function:f"
+            from = "a"
+            to = "alpha_f"
+
+            [[rename]]
+            file = "x.js"
+            scope = "block:L1"
+            from = "a"
+            to = "alpha_1"
+
+            [[rename]]
+            file = "x.js"
+            scope = "block:L2"
+            from = "a"
+            to = "alpha_2"
+
+            [[rename]]
+            file = "x.js"
+            scope = "block:L3"
+            from = "a"
+            to = "alpha_3"
+        "#;
+        let list = RenameList::parse_toml(mixed).unwrap();
+        assert!(!list.is_empty());
+        assert_eq!(list.len(), 6);
+    }
+
+    /// Bytes that are not UTF-8 are rejected as an I/O `InvalidData` error,
+    /// not decoded lossily into a different file.
+    #[test]
+    fn from_bytes_rejects_invalid_utf8_as_invalid_data() {
+        let err = RenameList::from_bytes(b"[[rename]]\nfile = \"\xff.js\"\nfrom = \"a\"\nto = \"alpha\"\n")
+            .expect_err("invalid UTF-8 must be rejected");
+        assert!(
+            matches!(&err, RenameListError::Io(e) if e.kind() == std::io::ErrorKind::InvalidData),
+            "unexpected error: {err:?}"
+        );
     }
 }
