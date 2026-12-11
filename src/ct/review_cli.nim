@@ -620,6 +620,9 @@ func materializedCollectorArgs*(plan: ReviewPlan): seq[string] =
 when not defined(js):
   import std/[os, osproc]
   import ../common/[paths, ct_state_dir]
+  # Only the installed-binary lookup: the module's checkout diagnostic
+  # shares a name with `missingReplayServerMessage` below.
+  from ../common/replay_server_path import InstalledExe, findInstalledExe
   import review_session
 
   const
@@ -638,14 +641,15 @@ when not defined(js):
     ## Unlike the native backend, the db-backend ships *with* CodeTracer, so
     ## the install-prefix path (`paths.dbBackendExe`, which the replay launch
     ## already uses) is the normal answer and `PATH` is only the fallback for a
-    ## development tree.  Returns "" when it is not installed; callers must
-    ## diagnose that rather than spawning an empty path.
+    ## development tree, on POSIX; on Windows the install directory is the
+    ## only place searched, and the working folder never is
+    ## (`replay_server_path.findInstalledExe`).  Returns "" when it is not
+    ## installed; callers must diagnose that rather than spawning an empty
+    ## path.
     result = getEnv(ReplayServerExeEnvVar, "")
     if result.len > 0:
       return
-    if dbBackendExe.len > 0 and fileExists(dbBackendExe):
-      return dbBackendExe
-    result = findExe("replay-server")
+    result = findInstalledExe(InstalledExe.ieReplayServer, [dbBackendExe.parentDir])
 
   func missingReplayServerMessage*(): string =
     ## Diagnostic for a materialized collection with no db-backend installed.
@@ -665,13 +669,14 @@ when not defined(js):
     ##
     ## Same discovery order the rest of ct uses for this backend (see
     ## `common/config.nim`, which auto-discovers it into `rrBackend.path`):
-    ## an explicit override, then the current name on `PATH`.  Returns ""
-    ## when it is not installed; callers must diagnose that rather than
+    ## an explicit override, then CodeTracer's own `bin`, then `PATH`, never
+    ## the working folder (`replay_server_path.findInstalledExe`).  Returns
+    ## "" when it is not installed; callers must diagnose that rather than
     ## spawning an empty path.
     result = getEnv(NativeReplayExeEnvVar, "")
     if result.len > 0:
       return
-    result = findExe("ct-native-replay")
+    result = findInstalledExe(InstalledExe.ieNativeReplay, [dbBackendExe.parentDir])
 
   func missingNativeReplayMessage*(verb: string): string =
     ## Diagnostic for `ct review <verb>` with no native backend installed.

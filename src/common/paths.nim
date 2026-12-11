@@ -327,7 +327,11 @@ let
   phpRecorderExtension* = env.get("CODETRACER_PHP_RECORDER_EXTENSION",
     codetracerPrefix / "lib" / "codetracer.so")
 
-  dbBackendExe* = codetracerPrefix / "bin" / "replay-server"
+  # `.exe` on Windows, where the file is `replay-server.exe`: without it,
+  # `fileExists(dbBackendExe)` never held there, and `ct review` fell back to
+  # a `PATH` search that probed the working folder first.
+  dbBackendExe* = codetracerPrefix / "bin" /
+    (when defined(windows): "replay-server.exe" else: "replay-server")
   backendManagerExe* = codetracerPrefix / "bin" / "session-manager"
   virtualizationLayersExe* = codetracerPrefix / "bin" / "virtualization-layers"
 

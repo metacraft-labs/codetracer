@@ -51,6 +51,34 @@
 ## Every candidate is tested for the BINARY, never for its directory: an output
 ## directory can exist, empty, on a checkout that was never built, so "the
 ## directory exists" answers the wrong question.
+##
+## ## An installed binary: the install directory, never the working folder
+##
+## The order above is a CHECKOUT's. An installed `ct` and the desktop find
+## their engines with `findInstalledExe`: `replay-server`, which ships with
+## CodeTracer in the install's `bin`, and `ct-native-replay`, which is
+## installed on its own and usually reached through `PATH`.
+##
+## `std/os.findExe` is not used for them. On Windows it probes the working
+## folder before any `PATH` entry, and accepts `.cmd` and `.bat` there, so
+## `ct` started inside a checkout holding a `replay-server.exe` or a
+## `ct-native-replay.cmd` ran that file; a relative `PATH` entry names the
+## working folder too. Repository contents never choose code, so:
+##
+## 1. The install directories come first, by absolute path only.
+## 2. On Windows, `replay-server` is taken from the install directory only.
+##    `ct-native-replay` then searches the `PATH` entries that are absolute
+##    (quotes removed, as `findExe` does); an empty, `.`, relative,
+##    drive-relative (`C:dir`) or root-relative (`\dir`) entry is skipped, as
+##    each names a folder relative to the working one. Only `.exe` is taken.
+## 3. On POSIX, `PATH` follows the install directory for both, with
+##    `findExe`'s rules: a bare name is never looked up in the working folder,
+##    a `~` entry is the home directory, and a hit's symlinks are followed to
+##    the file they end at.
+##
+## `installedExeCandidates` is pure: the platform's rules and its `PATH` come
+## in an `ExeSearchHost`, so a test on Linux can state the Windows order
+## (`replay_server_path_test.nim`).
 
 import std/[monotimes, os, osproc, streams, strutils, times]
 when defined(windows):
@@ -292,3 +320,153 @@ proc missingReplayServerMessage*(root = codetracerCheckoutRoot()): string =
     "(`just build-once`, or `cd src/db-backend && cargo build`). Searched: " &
     (if searched.len == 0: "(nothing: no checkout and no override)"
      else: searched.join(", "))
+
+# ---------------------------------------------------------------------------
+# An installed binary (see "An installed binary" in the module header).
+# ---------------------------------------------------------------------------
+
+type
+  InstalledExe* = enum
+    ## The engines an installed CodeTracer looks up by name.
+    ieReplayServer = "replay-server"
+      ## Ships with CodeTracer, in the install's `bin`.
+    ieNativeReplay = "ct-native-replay"
+      ## Installed on its own; reached through `PATH` unless it is beside
+      ## CodeTracer's own binaries.
+
+  ExeSearchHost* = object
+    ## What a lookup depends on apart from the filesystem: the platform's
+    ## rules and the `PATH` they apply to. `currentExeSearchHost` gives the
+    ## running process's; a test writes one to state another platform's
+    ## order.
+    windows*: bool
+      ## Windows rules: `.exe` file names, `\`-joined paths, drive-letter and
+      ## UNC absolute paths, quoted `PATH` entries.
+    pathEntries*: seq[string]
+      ## `PATH`, split at the platform's separator, in order.
+    homeDir*: string
+      ## The home directory a POSIX `PATH` entry starting with `~` names.
+
+  ExeCandidate* = object
+    path*: string
+    fromPath*: bool
+      ## Reached through a `PATH` entry rather than an install directory.
+
+func exeFileName*(exe: InstalledExe; host: ExeSearchHost): string =
+  ## The file name `exe` has on `host`: `replay-server.exe` on Windows, where
+  ## only an `.exe` is taken, and the bare name elsewhere.
+  if host.windows: $exe & ".exe" else: $exe
+
+func searchesPath*(exe: InstalledExe; host: ExeSearchHost): bool =
+  ## Whether `PATH` is searched after the install directories. On Windows
+  ## `replay-server`, which ships in the install directory, is taken from
+  ## there only; on POSIX `PATH` is a development tree's fallback for it.
+  ## `ct-native-replay`, installed on its own, is searched for on `PATH` on
+  ## both.
+  case exe
+  of ieReplayServer: not host.windows
+  of ieNativeReplay: true
+
+func isAbsoluteOn*(host: ExeSearchHost; path: string): bool =
+  ## Whether `path` names the same folder whatever the working folder is.
+  ## On Windows: `C:\dir`, `C:/dir` or a UNC `\\server\share`; NOT `C:dir`
+  ## (relative to drive C's current folder) or `\dir` (relative to the
+  ## current drive). On POSIX: a leading `/`.
+  if host.windows:
+    (path.len >= 3 and path[0] in {'A'..'Z', 'a'..'z'} and path[1] == ':' and
+       path[2] in {'\\', '/'}) or
+      (path.len >= 2 and path[0] in {'\\', '/'} and path[1] in {'\\', '/'})
+  else:
+    path.len > 0 and path[0] == '/'
+
+func joinOn(host: ExeSearchHost; dir, file: string): string =
+  ## `file` inside `dir`, with `host`'s separator.
+  let separators = if host.windows: {'\\', '/'} else: {'/'}
+  if dir.len > 0 and dir[^1] in separators:
+    dir & file
+  else:
+    dir & (if host.windows: '\\' else: '/') & file
+
+func installedExeCandidates*(exe: InstalledExe; installDirs: openArray[string];
+                             host: ExeSearchHost): seq[ExeCandidate] =
+  ## Every place `exe` may be on `host`, in the order it is preferred: each
+  ## absolute install directory, then the `PATH` entries `host`'s rules
+  ## allow (`searchesPath`). The working folder is never a candidate: an
+  ## install directory or a Windows `PATH` entry that is not absolute is
+  ## skipped. Duplicates keep their first position. Pure: nothing here
+  ## touches the filesystem or the environment.
+  let file = exeFileName(exe, host)
+  var seen: seq[string]
+  for dir in installDirs:
+    if host.isAbsoluteOn(dir):
+      let path = host.joinOn(dir, file)
+      if path notin seen:
+        seen.add path
+        result.add ExeCandidate(path: path, fromPath: false)
+  if not exe.searchesPath(host):
+    return
+  for raw in host.pathEntries:
+    var entry = raw
+    if host.windows:
+      if entry.len >= 2 and entry[0] == '"' and entry[^1] == '"':
+        entry = entry[1 .. ^2]
+      if not host.isAbsoluteOn(entry):
+        continue
+    else:
+      # `findExe`'s POSIX rules, kept: an empty entry is skipped, `~` is the
+      # home directory, and any other entry is used as written.
+      if entry.len == 0:
+        continue
+      if entry[0] == '~' and (entry.len == 1 or entry[1] == '/'):
+        entry =
+          if entry.len <= 2: host.homeDir
+          else: host.joinOn(host.homeDir, entry[2 .. ^1])
+    let path = host.joinOn(entry, file)
+    if path notin seen:
+      seen.add path
+      result.add ExeCandidate(path: path, fromPath: true)
+
+proc currentExeSearchHost*(): ExeSearchHost =
+  ## The running process's rules and `PATH`.
+  ExeSearchHost(windows: defined(windows),
+                pathEntries: getEnv("PATH").split(PathSep),
+                homeDir: getHomeDir())
+
+proc followSymlinkChain(path: string): string =
+  ## What `findExe` returns for a POSIX `PATH` hit: the file a chain of
+  ## symlinks ends at, each relative target read against the link's own
+  ## folder. Bounded, so a loop that `fileExists` let through cannot spin.
+  result = path
+  when defined(posix):
+    var hops = 0
+    while hops < 40 and symlinkExists(result):
+      let target = expandSymlink(result)
+      result = if target.isAbsolute: target else: result.parentDir / target
+      inc hops
+
+proc firstInstalledExe*(exe: InstalledExe; installDirs: openArray[string];
+                        host: ExeSearchHost;
+                        exists: proc(path: string): bool): ExeCandidate =
+  ## The first of `installedExeCandidates` that `exists` accepts, or a
+  ## candidate with an empty `path` when none is. `exists` is the
+  ## filesystem: `fileExists` for a real lookup, a simulated one in a test
+  ## (which resolves a relative path against a simulated working folder, so
+  ## a candidate that named the working folder would be seen to win).
+  for candidate in installedExeCandidates(exe, installDirs, host):
+    if exists(candidate.path):
+      return candidate
+
+proc findInstalledExe*(exe: InstalledExe; installDirs: openArray[string];
+                       host = currentExeSearchHost()): string =
+  ## The first of `installedExeCandidates` that exists as a file, or "" when
+  ## none does; callers diagnose "" rather than spawning an empty path. A
+  ## POSIX `PATH` hit is returned with its symlinks followed, as `findExe`
+  ## returned it.
+  let hit = firstInstalledExe(exe, installDirs, host,
+    proc(path: string): bool = fileExists(path))
+  if hit.path.len == 0:
+    ""
+  elif hit.fromPath and not host.windows:
+    followSymlinkChain(hit.path)
+  else:
+    hit.path

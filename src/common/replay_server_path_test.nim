@@ -14,6 +14,13 @@
 ## `issues/2026-09-29-replay-server-discovery-misses-the-repro-build-output-root.md`):
 ## a Repro-built engine and a stale cargo one side by side.
 ##
+## "an installed binary" states the order an INSTALLED `ct` follows
+## (`findInstalledExe`): the install directory first, and never the working
+## folder. Its Windows cases simulate a Windows host on any host: the rules
+## come in an `ExeSearchHost` and the filesystem in a predicate that resolves
+## a relative path against a simulated working folder, as Windows does. The
+## real Windows run of the lookup is not part of this suite.
+##
 ## The last suite is the regression guard: no Nim source under `src/` other
 ## than this module may build a `replay-server` candidate path of its own,
 ## because thirty private copies of the list are how the order diverged.
@@ -22,10 +29,11 @@ import std/[os, strutils, unittest]
 import assertion_tally
 
 import replay_server_path
+from paths import dbBackendExe
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 29
+const ExpectedAssertions = 42
 
 var countedAssertions = 0
 
@@ -178,6 +186,146 @@ suite "replay-server discovery order":
     let outside = getTempDir() / "ct_replay_server_abs_only"
     putEnv(BuildDirEnv, outside)
     ck replayServerCandidates("") == @[outside / "bin" / ReplayServerExe]
+
+suite "an installed binary: the install directory, never the working folder":
+  # A Windows host, simulated. `\` paths throughout, as a Windows `ct` sees
+  # them; the file names are built from the module's own spelling.
+  const
+    install = r"C:\Program Files\CodeTracer\bin"
+    workingFolder = r"C:\work\checkout"
+    tools = r"C:\Tools"
+    quotedTools = r"C:\Quoted Tools"
+  let windowsHost = ExeSearchHost(windows: true,
+    # Every PATH spelling that names the working folder or depends on it
+    # (empty, `.`, relative, drive-relative, root-relative), a quoted entry,
+    # an absolute one and a UNC one.
+    pathEntries: @["", ".", "bin", r"C:relative", r"\rooted",
+                   "\"" & quotedTools & "\"", tools, r"\\server\share\bin"],
+    homeDir: r"C:\Users\someone")
+  let server = exeFileName(ieReplayServer, windowsHost)
+  let native = exeFileName(ieNativeReplay, windowsHost)
+
+  proc windowsFs(files: openArray[string]): proc(path: string): bool =
+    ## A simulated Windows filesystem holding `files`. A relative path is
+    ## resolved against `workingFolder`, as Windows resolves it, so a
+    ## candidate that names the working folder (a bare file name, `.\x`,
+    ## `bin\x`) finds what was planted there.
+    let held = @files
+    result = proc(path: string): bool =
+      if windowsHost.isAbsoluteOn(path):
+        return path in held
+      var resolved = workingFolder
+      for part in path.split({'\\', '/'}):
+        if part.len > 0 and part != ".":
+          resolved.add '\\'
+          resolved.add part
+      resolved in held
+
+  proc pathsOf(candidates: seq[ExeCandidate]): seq[string] =
+    for candidate in candidates:
+      result.add candidate.path
+
+  test "Windows: replay-server's install copy wins over the working folder's and PATH's":
+    let fs = windowsFs([workingFolder & "\\" & server, tools & "\\" & server,
+                        install & "\\" & server])
+    ck firstInstalledExe(ieReplayServer, [install], windowsHost, fs).path ==
+      install & "\\" & server
+
+  test "Windows: replay-server comes from the install directory only":
+    # Neither the working folder's copy nor one on PATH is run instead.
+    let fs = windowsFs([workingFolder & "\\" & server, tools & "\\" & server])
+    ck firstInstalledExe(ieReplayServer, [install], windowsHost, fs).path == ""
+    ck installedExeCandidates(ieReplayServer, [install], windowsHost) ==
+      @[ExeCandidate(path: install & "\\" & server, fromPath: false)]
+
+  test "Windows: ct-native-replay searches the install directory, then absolute PATH entries":
+    ck pathsOf(installedExeCandidates(ieNativeReplay, [install], windowsHost)) ==
+      @[install & "\\" & native, quotedTools & "\\" & native,
+        tools & "\\" & native, r"\\server\share\bin" & "\\" & native]
+
+  test "Windows: ct-native-replay never comes from the working folder, and only as an .exe":
+    # The working folder holds both spellings `findExe` ran first, and `.`
+    # and `bin` on PATH name it too; an absolute PATH directory earlier than
+    # the hit holds only a `.cmd`.
+    let fs = windowsFs([workingFolder & "\\" & native,
+                        workingFolder & "\\" & $ieNativeReplay & ".cmd",
+                        workingFolder & "\\bin\\" & native,
+                        quotedTools & "\\" & $ieNativeReplay & ".cmd",
+                        tools & "\\" & native])
+    ck firstInstalledExe(ieNativeReplay, [install], windowsHost, fs).path ==
+      tools & "\\" & native
+
+  test "Windows: no PATH entry comes before the install directory":
+    let fs = windowsFs([tools & "\\" & native, install & "\\" & native])
+    ck firstInstalledExe(ieNativeReplay, [install], windowsHost, fs).path ==
+      install & "\\" & native
+
+  test "Windows: an install directory that is not absolute is not searched":
+    let fs = windowsFs([workingFolder & "\\bin\\" & server])
+    ck firstInstalledExe(ieReplayServer, ["bin", r"C:bin", r"\bin"],
+                         windowsHost, fs).path == ""
+
+  test "POSIX keeps findExe's PATH rules, after the install directory":
+    # Control: the Windows rules above are Windows's. On POSIX an empty
+    # entry is skipped, `~` is the home directory and any other entry is
+    # used as written, as `std/os.findExe` does; a relative install
+    # directory is still not searched.
+    let posixHost = ExeSearchHost(windows: false,
+      pathEntries: @["", "/usr/local/bin", "~/bin", "~", "relative/bin"],
+      homeDir: "/home/someone")
+    let name = exeFileName(ieReplayServer, posixHost)
+    ck pathsOf(installedExeCandidates(ieReplayServer,
+                                    ["/opt/codetracer/bin", "relative-install"],
+                                    posixHost)) ==
+      @["/opt/codetracer/bin/" & name, "/usr/local/bin/" & name,
+        "/home/someone/bin/" & name, "/home/someone/" & name,
+        "relative/bin/" & name]
+
+  test "on this host: never the working folder, the install directory first, PATH after":
+    # The real composition: this process's rules and PATH, the real
+    # filesystem, the real working folder.
+    let file = exeFileName(ieNativeReplay, currentExeSearchHost())
+    let scratch = getTempDir() / ("ct_installed_exe_" & $getCurrentProcessId())
+    removeDir(scratch)
+    let installDir = scratch / "install" / "bin"
+    let pathDir = scratch / "on-path"
+    let working = scratch / "working"
+    createDir(installDir)
+    createDir(pathDir)
+    createDir(working)
+    let savedPath = getEnv("PATH")
+    let savedDir = getCurrentDir()
+    try:
+      writeFile(working / file, "")
+      setCurrentDir(working)
+      putEnv("PATH", pathDir)
+      ck findInstalledExe(ieNativeReplay, [installDir]) == ""
+      writeFile(pathDir / file, "")
+      ck findInstalledExe(ieNativeReplay, [installDir]) == pathDir / file
+      writeFile(installDir / file, "")
+      ck findInstalledExe(ieNativeReplay, [installDir]) == installDir / file
+      removeFile(installDir / file)
+      removeFile(pathDir / file)
+      when defined(windows):
+        # Only an `.exe` is taken: a `.cmd` on PATH is not run.
+        writeFile(pathDir / ($ieNativeReplay & ".cmd"), "")
+        ck findInstalledExe(ieNativeReplay, [installDir]) == ""
+      else:
+        # A PATH hit is returned with its symlinks followed, as `findExe`
+        # returned it.
+        let target = scratch / "real" / file
+        createDir(target.parentDir)
+        writeFile(target, "")
+        createSymlink(target, pathDir / file)
+        ck findInstalledExe(ieNativeReplay, [installDir]) == target
+    finally:
+      setCurrentDir(savedDir)
+      putEnv("PATH", savedPath)
+      removeDir(scratch)
+
+  test "the installed replay-server path carries the platform's file name":
+    # `.exe` on Windows; without it the install check never held there.
+    ck dbBackendExe.extractFilename == ReplayServerExe
 
 proc buildsReplayServerCandidate(text: string,
                                   fixtureJoinExempt = false): bool =

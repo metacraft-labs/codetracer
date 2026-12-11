@@ -4,6 +4,7 @@
 import std / [ strutils, sequtils, streams, strformat, os, macros ]
 import json_serialization/std/tables, yaml
 import .. / common / [paths, types, config_file_write, user_only_settings]
+from replay_server_path import InstalledExe, findInstalledExe
 
 export user_only_settings
 
@@ -539,9 +540,12 @@ proc loadConfig*(folder: string, inTest: bool): Config =
     # never chooses the program `ct` runs or the server it connects to.
     applyUserOnlySettings(c, file)
 
-    # Auto-discover ct-native-replay from PATH if not configured.
+    # Auto-discover ct-native-replay if not configured: CodeTracer's own
+    # `bin`, then `PATH`, never the working folder (which `findExe` probes
+    # first on Windows; `replay_server_path.findInstalledExe`).
     if c.rrBackend.path == "":
-      let nativeReplayPath = findExe("ct-native-replay")
+      let nativeReplayPath = findInstalledExe(InstalledExe.ieNativeReplay,
+                                              [codetracerPrefix / "bin"])
       if nativeReplayPath != "":
         c.rrBackend.enabled = true
         c.rrBackend.path = nativeReplayPath
