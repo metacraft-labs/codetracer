@@ -26,26 +26,34 @@
 //!   with `unlinkat(2)`, which removes the name and never what a link names.
 //!   A symbolic link, or anything else that is not a regular file, refuses
 //!   the stream and is left as it is.
-//! * The new partial file is created with `O_CREAT | O_EXCL | O_NOFOLLOW`.
+//! * The new partial file is created with `O_CREAT | O_EXCL | O_NOFOLLOW`,
+//!   open for reading and writing.
 //! * When the session ends the file is moved into `<out_dir>` with
-//!   `renameat(2)`, between the two directory descriptors.
+//!   `renameat(2)`, between the two directory descriptors, once the partial
+//!   file's name is checked to still hold the file that was created.
 //!
-//! The trace writer (`codetracer_trace_writer`) and the CTFS appender open a
-//! container by path only.  [`PartialOutput::writer_path`] is the path they
-//! are given.  On Linux it goes through `/proc/self/fd/<partial directory>`
-//! (<https://man7.org/linux/man-pages/man5/proc_pid_fd.5.html>), so no name
-//! in `<out_dir>` is resolved again, and the file's own name is resolved in a
-//! directory only this user can write.  Elsewhere it is the joined path,
-//! checked against the descriptors before it is handed out and again before
-//! the recording is finished; that leaves the time between a check and the
-//! writer's open uncovered.
+//! Nothing reopens the partial file by name.  The trace writer lays the
+//! container out in the file that was created
+//! (`CtfsTraceWriter::begin_writing_trace_events_to_file`) and the CTFS
+//! appender adds the boundary log through it
+//! (`CtfsWriter::open_append_file`): both are given
+//! [`PartialOutput::writer_file`], a handle to that file.  So once the file
+//! exists, no name below `<out_dir>` is resolved again until the rename, on
+//! every platform: a link put where the partial file or the partial
+//! directory was, after the checks above, is never written through.
 //!
 //! Where there is no `openat(2)` (Windows), each name is checked with
-//! `symlink_metadata` before it is used, refusing links and every other
-//! reparse point.  That refuses what is there at the check, not what is put
-//! there between the check and the use.
+//! `symlink_metadata` before the file is created, refusing links and every
+//! other reparse point, and the file is created with `create_new`, which
+//! fails when anything, a dangling symbolic link included, is at its name
+//! (<https://doc.rust-lang.org/std/fs/struct.OpenOptions.html#method.create_new>).
+//! The partial directory is not held open there, so its name is resolved
+//! again when the file is created and when it is renamed; what is written
+//! goes through the created file's handle all the same.  The rename's check
+//! sees only that the name holds a regular file, not which one.
 
 use std::ffi::OsStr;
+use std::fs::File;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -81,15 +89,18 @@ impl PartialOutput {
         &self.path
     }
 
-    /// The path a writer that opens only by path is given to reach the file
-    /// [`Self::create`] made (see the module documentation).
-    pub fn writer_path(&self) -> &Path {
-        self.anchors.writer_path()
+    /// A handle to the file [`Self::create`] made, open for reading and
+    /// writing, for a writer to lay the recording out in.  It is the file
+    /// itself, not a name: nothing done through it resolves a path, so
+    /// whatever is put at a name below `<out_dir>` after the file was created
+    /// is never written through (see the module documentation).
+    pub fn writer_file(&self) -> io::Result<File> {
+        self.anchors.writer_file()
     }
 
     /// Fail unless the partial file's name still holds the file
-    /// [`Self::create`] made: run after a writer opened it by path, and before
-    /// it is opened by path again.
+    /// [`Self::create`] made.  [`Self::commit`] runs it before the rename, so
+    /// nothing but that file is moved into place.
     pub fn check_in_place(&self) -> io::Result<()> {
         self.anchors.check_in_place(&self.path)
     }
@@ -145,10 +156,11 @@ fn kind_refusal(path: &Path, found: &str, expected: &str) -> io::Error {
 mod imp {
     use super::{context, kind_refusal, link_refusal};
     use std::ffi::{CStr, CString, OsStr};
+    use std::fs::File;
     use std::io;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
     use std::os::unix::ffi::OsStrExt;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     /// `st_dev` and `st_ino`: which file a name or a descriptor reaches.
     type Identity = (libc::dev_t, libc::ino_t);
@@ -161,20 +173,16 @@ mod imp {
         partial_dir: OwnedFd,
         /// The partial file's name in `partial_dir`.
         name: CString,
-        /// The partial file this process created, held open for as long as
-        /// the recording is.  A file system may give a removed file's inode
-        /// number to the next file it creates (ext4 does at once); while
-        /// this descriptor is open the number stays this file's, so
-        /// comparing identities tells this file from a replacement.
-        _file: OwnedFd,
-        /// `_file`'s identity.
+        /// The partial file this process created, open for reading and
+        /// writing.  Writers are given duplicates of this descriptor, never
+        /// the file's name.  Held open for as long as the recording is, it
+        /// also keeps the file's inode number its own: a file system may give
+        /// a removed file's inode number to the next file it creates (ext4
+        /// does at once), and while this descriptor is open, comparing
+        /// identities tells this file from a replacement.
+        file: File,
+        /// `file`'s identity.
         identity: Identity,
-        /// What path-only writers open.
-        writer_path: PathBuf,
-        /// Whether `writer_path` goes through `partial_dir`'s descriptor;
-        /// when it does not, it is resolved from `<out_dir>`'s path again and
-        /// is checked as well as the name.
-        via_descriptor: bool,
     }
 
     impl Anchors {
@@ -196,29 +204,23 @@ mod imp {
                 )
             })
             .map_err(|e| context(e, "cannot open the output directory", out_dir))?;
-            let (partial_dir, dir) = open_partial_dir(&out_fd, dir_name, dir_path)?;
+            let partial_dir = open_partial_dir(&out_fd, dir_name, dir_path)?;
             let name = c_string(file_name)?;
             clear_leftover(&partial_dir, &name, path)?;
             let (file, identity) = create_file(&partial_dir, &name, path)?;
-            let (writer_path, via_descriptor) = match descriptor_path(&partial_dir, dir) {
-                Some(dir) => (dir.join(file_name), true),
-                None => (path.to_path_buf(), false),
-            };
-            let anchors = Self {
+            Ok(Self {
                 out_dir: out_fd,
                 partial_dir,
                 name,
-                _file: file,
+                file,
                 identity,
-                writer_path,
-                via_descriptor,
-            };
-            anchors.check_in_place(path)?;
-            Ok(anchors)
+            })
         }
 
-        pub(super) fn writer_path(&self) -> &Path {
-            &self.writer_path
+        pub(super) fn writer_file(&self) -> io::Result<File> {
+            // A duplicate of the descriptor (`F_DUPFD_CLOEXEC`): the same open
+            // file, reached without resolving any name.
+            self.file.try_clone()
         }
 
         pub(super) fn check_in_place(&self, path: &Path) -> io::Result<()> {
@@ -231,12 +233,6 @@ mod imp {
             let st = lstat_at(self.partial_dir.as_raw_fd(), &self.name).map_err(|_| moved())?;
             if !is(&st, libc::S_IFREG) || identity(&st) != self.identity {
                 return Err(moved());
-            }
-            if !self.via_descriptor {
-                let st = lstat_path(&self.writer_path).map_err(|_| moved())?;
-                if !is(&st, libc::S_IFREG) || identity(&st) != self.identity {
-                    return Err(moved());
-                }
             }
             Ok(())
         }
@@ -264,13 +260,12 @@ mod imp {
     }
 
     /// Make the partial directory when missing, open it without following a
-    /// link, and make sure only this user can put anything in it.  Returns
-    /// the descriptor and the directory's identity.
+    /// link, and make sure only this user can put anything in it.
     fn open_partial_dir(
         out_dir: &OwnedFd,
         dir_name: &OsStr,
         dir_path: &Path,
-    ) -> io::Result<(OwnedFd, Identity)> {
+    ) -> io::Result<OwnedFd> {
         let name = c_string(dir_name)?;
         // `mkdirat` never follows a link: an entry already at the name, a
         // link included, fails it with EEXIST, and the open below decides
@@ -331,7 +326,7 @@ mod imp {
                 dir_path.display()
             );
         }
-        Ok((dir, identity(&st)))
+        Ok(dir)
     }
 
     /// Remove a previous run's unfinished recording at `name`, refusing (and
@@ -385,8 +380,8 @@ mod imp {
     }
 
     /// Create the partial file at `name`, failing on any entry there.
-    /// Returns the open file and its identity.
-    fn create_file(dir: &OwnedFd, name: &CStr, path: &Path) -> io::Result<(OwnedFd, Identity)> {
+    /// Returns the file, open for reading and writing, and its identity.
+    fn create_file(dir: &OwnedFd, name: &CStr, path: &Path) -> io::Result<(File, Identity)> {
         // The permissions a recording always had: the umask applies.
         let mode: libc::c_uint = 0o666;
         // `O_EXCL` with `O_CREAT` already fails on any entry at the name, a
@@ -413,27 +408,7 @@ mod imp {
             }
         })?;
         let st = fstat(file.as_raw_fd()).map_err(|e| context(e, "cannot inspect", path))?;
-        Ok((file, identity(&st)))
-    }
-
-    /// `/proc/self/fd/<dir>`, when it reaches the directory `dir` holds.
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    fn descriptor_path(dir: &OwnedFd, expected: Identity) -> Option<PathBuf> {
-        let path = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
-        let c_path = c_string(path.as_os_str()).ok()?;
-        // SAFETY: an all-zero `stat` is a valid value to be overwritten.
-        let mut st: libc::stat = unsafe { std::mem::zeroed() };
-        // SAFETY: a NUL-terminated path and a `stat` this function owns.
-        if unsafe { libc::stat(c_path.as_ptr(), &mut st) } != 0 {
-            return None;
-        }
-        (is(&st, libc::S_IFDIR) && identity(&st) == expected).then_some(path)
-    }
-
-    /// No descriptor paths here: writers get the joined path.
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    fn descriptor_path(_dir: &OwnedFd, _expected: Identity) -> Option<PathBuf> {
-        None
+        Ok((File::from(file), identity(&st)))
     }
 
     /// The error for an `O_NOFOLLOW` open of `name` in `dir` that failed with
@@ -494,18 +469,6 @@ mod imp {
         Ok(st)
     }
 
-    /// `lstat(2)` of `path`.
-    fn lstat_path(path: &Path) -> io::Result<libc::stat> {
-        let c_path = c_string(path.as_os_str())?;
-        // SAFETY: an all-zero `stat` is a valid value to be overwritten.
-        let mut st: libc::stat = unsafe { std::mem::zeroed() };
-        // SAFETY: a NUL-terminated path and a `stat` this function owns.
-        if unsafe { libc::lstat(c_path.as_ptr(), &mut st) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(st)
-    }
-
     fn identity(st: &libc::stat) -> Identity {
         (st.st_dev, st.st_ino)
     }
@@ -533,14 +496,19 @@ mod imp {
 mod imp {
     use super::{context, kind_refusal, link_refusal};
     use std::ffi::OsStr;
+    use std::fs::File;
     use std::io;
     use std::path::{Path, PathBuf};
 
-    /// The paths the partial file is reached through: there is no
-    /// `openat(2)` here, so each is checked before it is used.
+    /// The partial file, and the paths it was reached through: there is no
+    /// `openat(2)` here, so each name is checked before the file is created.
     pub(super) struct Anchors {
         out_dir: PathBuf,
         path: PathBuf,
+        /// The partial file this process created, open for reading and
+        /// writing.  Writers are given duplicates of this handle, never the
+        /// file's path.
+        file: File,
     }
 
     impl Anchors {
@@ -582,7 +550,10 @@ mod imp {
                 Err(e) => return Err(context(e, "cannot inspect", path)),
             }
             // `create_new` fails on any entry at the name, a link included.
-            std::fs::OpenOptions::new()
+            // Read as well as write: the CTFS writer reads back the blocks it
+            // has written.
+            let file = std::fs::OpenOptions::new()
+                .read(true)
                 .write(true)
                 .create_new(true)
                 .open(path)
@@ -590,11 +561,14 @@ mod imp {
             Ok(Self {
                 out_dir: out_dir.to_path_buf(),
                 path: path.to_path_buf(),
+                file,
             })
         }
 
-        pub(super) fn writer_path(&self) -> &Path {
-            &self.path
+        pub(super) fn writer_file(&self) -> io::Result<File> {
+            // A duplicate of the handle (`DuplicateHandle`, same access): the
+            // same open file, reached without resolving its path again.
+            self.file.try_clone()
         }
 
         pub(super) fn check_in_place(&self, path: &Path) -> io::Result<()> {
@@ -630,39 +604,106 @@ mod imp {
     }
 }
 
+/// What the tests on every platform and the Unix ones share.
+#[cfg(test)]
+mod test_support {
+    use super::PartialOutput;
+    use std::ffi::OsStr;
+    use std::io::{Seek, SeekFrom, Write};
+
+    /// The partial directory's name in the tests.
+    pub(super) const DIR: &str = ".partial";
+
+    /// The partial file's name in the tests.
+    pub(super) fn name() -> &'static OsStr {
+        OsStr::new("frontend.ct")
+    }
+
+    /// Write `bytes` to the partial file the way the trace writer and the
+    /// CTFS appender do: through the handle they are given, from the first
+    /// byte, replacing what the file held.
+    pub(super) fn write_through(partial: &PartialOutput, bytes: &[u8]) {
+        let mut file = partial.writer_file().unwrap();
+        file.set_len(0).unwrap();
+        file.seek(SeekFrom::Start(0)).unwrap();
+        file.write_all(bytes).unwrap();
+    }
+}
+
+/// Writers reach the partial file through its handle on every platform:
+/// whatever is put at its name after the checks is never written through.
+/// A hard link and a regular file stand in for the replacement here, since
+/// every platform makes both without privileges; the Unix tests below put
+/// symbolic links there as well.
+#[cfg(test)]
+mod writer_file_tests {
+    use super::PartialOutput;
+    use super::test_support::{DIR, name, write_through};
+    use std::path::Path;
+    use tempfile::TempDir;
+
+    /// After the checks, move the partial file to `moved` and let `replace`
+    /// put something else at its name.
+    fn replace_partial_file(partial: &PartialOutput, moved: &Path, replace: impl FnOnce(&Path)) {
+        std::fs::rename(partial.path(), moved).unwrap();
+        replace(partial.path());
+    }
+
+    #[test]
+    fn a_hard_link_put_at_the_partial_name_after_the_checks_is_not_written_through() {
+        let out = TempDir::new().unwrap();
+        // In `<out>`: a hard link needs both names on one file system.
+        let precious = out.path().join("precious");
+        std::fs::write(&precious, b"kept").unwrap();
+        let partial = PartialOutput::create(out.path(), DIR, name()).unwrap();
+        let moved = out.path().join("moved.ct");
+        replace_partial_file(&partial, &moved, |at| {
+            std::fs::hard_link(&precious, at).unwrap()
+        });
+
+        write_through(&partial, b"recording");
+        assert_eq!(
+            std::fs::read(&precious).unwrap(),
+            b"kept",
+            "the recording was written through the partial file's name"
+        );
+        assert_eq!(std::fs::read(&moved).unwrap(), b"recording");
+    }
+
+    #[test]
+    fn another_file_put_at_the_partial_name_after_the_checks_is_not_written_through() {
+        let out = TempDir::new().unwrap();
+        let partial = PartialOutput::create(out.path(), DIR, name()).unwrap();
+        let moved = out.path().join("moved.ct");
+        replace_partial_file(&partial, &moved, |at| {
+            std::fs::write(at, b"another file").unwrap()
+        });
+
+        write_through(&partial, b"recording");
+        write_through(&partial, b"the recording, rewritten");
+        assert_eq!(
+            std::fs::read(partial.path()).unwrap(),
+            b"another file",
+            "the recording was written through the partial file's name"
+        );
+        assert_eq!(std::fs::read(&moved).unwrap(), b"the recording, rewritten");
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
+    use super::test_support::{DIR, name, write_through};
     use super::*;
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use tempfile::TempDir;
 
-    const DIR: &str = ".partial";
-
-    fn name() -> &'static OsStr {
-        OsStr::new("frontend.ct")
-    }
-
     /// `<out>/.partial/`, made the way an earlier run left it.
     fn partial_dir(out: &Path) -> PathBuf {
         let dir = out.join(DIR);
         std::fs::create_dir_all(&dir).unwrap();
         dir
-    }
-
-    /// Write `bytes` to the partial file the way the trace writer does: by
-    /// path, creating and truncating, following whatever it meets.
-    fn write_by_path(path: &Path, bytes: &[u8]) {
-        use std::io::Write;
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(path)
-            .unwrap()
-            .write_all(bytes)
-            .unwrap();
     }
 
     #[test]
@@ -685,7 +726,7 @@ mod tests {
         assert_eq!(stale.nlink(), 0, "the leftover was removed");
         assert_ne!(stale.len(), 0, "not truncated in place");
 
-        write_by_path(partial.writer_path(), b"recording");
+        write_through(&partial, b"recording");
         partial.check_in_place().unwrap();
         partial.commit(name()).unwrap();
         assert_eq!(
@@ -833,7 +874,7 @@ mod tests {
         symlink(&precious, out.path().join(name())).unwrap();
 
         let partial = PartialOutput::create(out.path(), DIR, name()).unwrap();
-        write_by_path(partial.writer_path(), b"recording");
+        write_through(&partial, b"recording");
         partial.commit(name()).unwrap();
         let landed = out.path().join(name());
         assert!(landed.symlink_metadata().unwrap().is_file());
@@ -841,11 +882,41 @@ mod tests {
         assert_eq!(std::fs::read(&precious).unwrap(), b"kept");
     }
 
-    /// The path writers are given reaches the file this process created even
-    /// when the partial directory is replaced by a link after it was opened.
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    /// A link put at the partial file's name after the checks is not written
+    /// through, and the rename refuses to move it into place.
     #[test]
-    fn the_writer_path_does_not_resolve_the_partial_directory_again() {
+    fn a_link_put_at_the_partial_file_after_the_checks_is_not_written_through() {
+        let out = TempDir::new().unwrap();
+        let elsewhere = TempDir::new().unwrap();
+        let precious = elsewhere.path().join("precious");
+        std::fs::write(&precious, b"kept").unwrap();
+        let partial = PartialOutput::create(out.path(), DIR, name()).unwrap();
+        let moved = out.path().join("moved.ct");
+        std::fs::rename(partial.path(), &moved).unwrap();
+        symlink(&precious, partial.path()).unwrap();
+
+        write_through(&partial, b"recording");
+        assert_eq!(
+            std::fs::read(&precious).unwrap(),
+            b"kept",
+            "the recording was written through the link"
+        );
+        assert_eq!(std::fs::read(&moved).unwrap(), b"recording");
+        let refusal = partial.commit(name()).unwrap_err();
+        assert!(refusal.to_string().contains("no longer holds"), "{refusal}");
+        assert!(!out.path().join(name()).exists(), "nothing lands");
+        assert_eq!(
+            std::fs::read_link(partial.path()).unwrap(),
+            precious,
+            "the link stays"
+        );
+    }
+
+    /// The partial directory replaced by a link after the checks is not
+    /// written through either: writers hold the file, and the rename the
+    /// directory, both opened before.
+    #[test]
+    fn a_link_put_for_the_partial_directory_after_the_checks_is_not_written_through() {
         let out = TempDir::new().unwrap();
         let elsewhere = TempDir::new().unwrap();
         let partial = PartialOutput::create(out.path(), DIR, name()).unwrap();
@@ -853,7 +924,7 @@ mod tests {
         std::fs::rename(out.path().join(DIR), &moved).unwrap();
         symlink(elsewhere.path(), out.path().join(DIR)).unwrap();
 
-        write_by_path(partial.writer_path(), b"recording");
+        write_through(&partial, b"recording");
         partial.check_in_place().unwrap();
         partial.commit(name()).unwrap();
         assert_eq!(

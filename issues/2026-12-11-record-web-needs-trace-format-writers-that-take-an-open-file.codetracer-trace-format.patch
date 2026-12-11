@@ -1,0 +1,822 @@
+From 611c79f2ce6c91544646ac25b6123c781997d543 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 20:46:35 +0000
+Subject: [PATCH] feat(writer): write a trace into a file the caller already
+ opened (#636)
+
+A recorder that creates its output file carefully (relative to a
+directory descriptor, with O_CREAT | O_EXCL | O_NOFOLLOW) could only hand
+the writers a path: CtfsTraceWriter::begin_writing_trace_events and
+CtfsWriter::open_append open their container by name. So the file was
+opened again after it had been checked, and a link or another file put at
+its name in between was written through. codetracer's record-web host is
+such a recorder.
+
+The writers now also take the file itself:
+
+- codetracer_ctfs: CtfsWriter::create_in_file lays a new container out in
+  an open file, from its first byte, discarding what it held (a refused
+  block size leaves it untouched). CtfsWriter::open_append_file appends
+  to a container through an open file, reading it from the first byte
+  whatever the file's position. create_with_compression and open_append
+  open the path and call them, so their behaviour and bytes are
+  unchanged.
+- codetracer_trace_writer: CtfsTraceWriter::begin_writing_trace_events_to_file
+  starts a trace in an open file; the container is byte-identical to the
+  one written by path. The compact-profile choice at finish reads and
+  rewrites the container through a second handle to the same file rather
+  than by path. That rewrite is in place, so a caller that must never
+  leave a partly rewritten file writes under a temporary name and renames
+  it afterwards. The second handle is released when the trace is
+  finished. A writer with in-memory output refuses a file. The start-up
+  both paths share moves into start_trace, and the block size (4096) and
+  root-entry count (31) every container declares become named constants.
+
+Tests, with real files and the production reader:
+- codetracer_ctfs/tests/container_in_an_open_file.rs: the same bytes as
+  create and as open_append; old content and the file position do not
+  matter; a refused block size leaves the file alone; a name replaced
+  after the open, by another file or (Unix) a symbolic link, is never
+  written through by the writer or the appender.
+- codetracer_trace_writer/tests/trace_in_an_open_file.rs: byte-identical
+  to the trace written by path, with and without a compact threshold; the
+  compact container replaces the full one through the file, with nothing
+  created beside it; a name replaced after the open by another file or
+  (Unix) a link is never written through; an in-memory writer refuses a
+  file.
+---
+ codetracer_ctfs/src/writer.rs                 |  40 +++-
+ .../tests/container_in_an_open_file.rs        | 209 +++++++++++++++++
+ codetracer_trace_writer/src/ctfs_writer.rs    | 214 ++++++++++++------
+ .../tests/trace_in_an_open_file.rs            | 189 ++++++++++++++++
+ 4 files changed, 588 insertions(+), 64 deletions(-)
+ create mode 100644 codetracer_ctfs/tests/container_in_an_open_file.rs
+ create mode 100644 codetracer_trace_writer/tests/trace_in_an_open_file.rs
+
+diff --git a/codetracer_ctfs/src/writer.rs b/codetracer_ctfs/src/writer.rs
+index 22e6f13..d98592a 100644
+--- a/codetracer_ctfs/src/writer.rs
++++ b/codetracer_ctfs/src/writer.rs
+@@ -228,6 +228,30 @@ impl CtfsWriter {
+     pub fn create_with_compression(path: &Path, block_size: u32, max_root_entries: u32, compression: CompressionMethod) -> Result<Self, CtfsError> {
+         ExtendedHeader::new(block_size, max_root_entries)?;
+         let file = OpenOptions::new().read(true).write(true).create(true).truncate(true).open(path)?;
++        Self::create_in_file(file, block_size, max_root_entries, compression)
++    }
++
++    /// Create a new CTFS container in a file the caller has already opened.
++    ///
++    /// The same container [`create_with_compression`](Self::create_with_compression)
++    /// writes, byte for byte, but no path is opened: every write, and every
++    /// read-back of a block already written, goes through `file`. A caller
++    /// that decided how the file is reached — created relative to a directory
++    /// descriptor, without following links, with particular permissions or
++    /// sharing — keeps that decision for the whole container, because nothing
++    /// resolves the name again.
++    ///
++    /// `file` must be open for reading as well as writing (the writer reads
++    /// back blocks it has emitted; see [`CtfsStore`]) and must not be in
++    /// append mode, where every write lands at the end whatever the position.
++    /// The container starts at its first byte: whatever the file held is
++    /// discarded, as `create` truncates. A block size the container may not
++    /// declare is refused before the file is touched, so a refused call
++    /// leaves the file as it was.
++    pub fn create_in_file(mut file: File, block_size: u32, max_root_entries: u32, compression: CompressionMethod) -> Result<Self, CtfsError> {
++        ExtendedHeader::new(block_size, max_root_entries)?;
++        file.set_len(0)?;
++        file.seek(SeekFrom::Start(0))?;
+         Self::create_in_store(Box::new(FileStore::new(file)), block_size, max_root_entries, compression)
+     }
+ 
+@@ -299,7 +323,21 @@ impl CtfsWriter {
+ 
+     /// Open an existing CTFS container for appending.
+     pub fn open_append(path: &Path) -> Result<Self, CtfsError> {
+-        let mut file = OpenOptions::new().read(true).write(true).open(path)?;
++        let file = OpenOptions::new().read(true).write(true).open(path)?;
++        Self::open_append_file(file)
++    }
++
++    /// Open an existing CTFS container for appending, through a file the
++    /// caller has already opened.
++    ///
++    /// What [`open_append`](Self::open_append) does once it has opened the
++    /// path, and nothing more: the container is read from the file's first
++    /// byte, whatever its current position, and every later read and write
++    /// goes through `file`, so the name it was opened by is never resolved
++    /// again. `file` must be open for reading and writing, and not in append
++    /// mode.
++    pub fn open_append_file(mut file: File) -> Result<Self, CtfsError> {
++        file.seek(SeekFrom::Start(0))?;
+ 
+         let header = Header::read_from(&mut file)?;
+         let ext_header = ExtendedHeader::read_from(&mut file)?;
+diff --git a/codetracer_ctfs/tests/container_in_an_open_file.rs b/codetracer_ctfs/tests/container_in_an_open_file.rs
+new file mode 100644
+index 0000000..0bc66eb
+--- /dev/null
++++ b/codetracer_ctfs/tests/container_in_an_open_file.rs
+@@ -0,0 +1,209 @@
++//! A container laid out in a file the caller has already opened
++//! (`CtfsWriter::create_in_file`, `CtfsWriter::open_append_file`) is the
++//! container `create` and `open_append` write by path, and every byte of it
++//! goes through that open file: the name the file was opened by is never
++//! resolved again. A caller that opened the file carefully — relative to a
++//! directory descriptor, without following links — therefore keeps that
++//! care for the whole container, even when the name is replaced while the
++//! container is written.
++//!
++//! No mocks: real files in a temporary directory, read back with the
++//! production reader.
++
++use std::fs::{File, OpenOptions};
++use std::io::{Seek, SeekFrom};
++use std::path::Path;
++
++use codetracer_ctfs::{CompressionMethod, CtfsError, CtfsReader, CtfsWriter};
++
++const BS: u32 = 4096;
++const ROOT_ENTRIES: u32 = 31;
++
++/// Deterministic, incompressible-looking bytes.
++fn bytes(seed: u64, n: usize) -> Vec<u8> {
++    let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
++    (0..n)
++        .map(|_| {
++            s ^= s << 13;
++            s ^= s >> 7;
++            s ^= s << 17;
++            (s >> 33) as u8
++        })
++        .collect()
++}
++
++/// Two members, one of them over several blocks, so the writer back-patches
++/// mapping blocks and reads back what it wrote.
++fn fill(writer: &mut CtfsWriter) {
++    let small = writer.add_file("meta.dat").unwrap();
++    writer.write(small, &bytes(1, 149)).unwrap();
++    let large = writer.add_file("steps.dat").unwrap();
++    writer.write(large, &bytes(2, 5 * BS as usize + 17)).unwrap();
++}
++
++/// A file open for reading and writing, the way a caller hands one in.
++fn open_rw(path: &Path) -> File {
++    OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).unwrap()
++}
++
++/// What `create` writes by path for the same members.
++fn written_by_path(dir: &Path) -> Vec<u8> {
++    let path = dir.join("by-path.ct");
++    let mut writer = CtfsWriter::create(&path, BS, ROOT_ENTRIES).unwrap();
++    fill(&mut writer);
++    writer.close().unwrap();
++    std::fs::read(path).unwrap()
++}
++
++fn assert_members(path: &Path) {
++    let mut reader = CtfsReader::open(path).unwrap();
++    assert_eq!(reader.read_file("meta.dat").unwrap(), bytes(1, 149));
++    assert_eq!(reader.read_file("steps.dat").unwrap(), bytes(2, 5 * BS as usize + 17));
++}
++
++#[test]
++fn a_container_created_in_an_open_file_is_the_one_create_writes() {
++    let dir = tempfile::tempdir().unwrap();
++    let path = dir.path().join("in-file.ct");
++    let mut writer = CtfsWriter::create_in_file(open_rw(&path), BS, ROOT_ENTRIES, CompressionMethod::None).unwrap();
++    fill(&mut writer);
++    writer.close().unwrap();
++
++    assert!(std::fs::read(&path).unwrap() == written_by_path(dir.path()), "the two containers differ");
++    assert_members(&path);
++}
++
++/// Whatever the handed-in file held, and wherever its position was, the
++/// container starts at its first byte and nothing of the old content stays.
++#[test]
++fn an_open_file_is_rewritten_from_its_first_byte() {
++    let dir = tempfile::tempdir().unwrap();
++    let path = dir.path().join("reused.ct");
++    std::fs::write(&path, bytes(9, 40 * BS as usize)).unwrap();
++    let mut file = open_rw(&path);
++    file.seek(SeekFrom::End(0)).unwrap();
++
++    let mut writer = CtfsWriter::create_in_file(file, BS, ROOT_ENTRIES, CompressionMethod::None).unwrap();
++    fill(&mut writer);
++    writer.close().unwrap();
++
++    assert!(std::fs::read(&path).unwrap() == written_by_path(dir.path()), "old content survived");
++}
++
++#[test]
++fn a_refused_block_size_leaves_the_open_file_as_it_was() {
++    let dir = tempfile::tempdir().unwrap();
++    let path = dir.path().join("kept.ct");
++    std::fs::write(&path, b"not to be touched").unwrap();
++    let r = CtfsWriter::create_in_file(open_rw(&path), 8192, ROOT_ENTRIES, CompressionMethod::None);
++    assert!(matches!(r, Err(CtfsError::InvalidBlockSize(8192))));
++    assert_eq!(std::fs::read(&path).unwrap(), b"not to be touched");
++}
++
++/// Move the file at `name` to `moved` and put a regular file holding
++/// `decoy` at `name`: what a writer that opened `name` again would meet.
++fn replace_name(dir: &Path, name: &str, moved: &str, decoy: &[u8]) {
++    std::fs::rename(dir.join(name), dir.join(moved)).unwrap();
++    std::fs::write(dir.join(name), decoy).unwrap();
++}
++
++#[test]
++fn the_container_lands_in_the_open_file_after_its_name_is_replaced() {
++    let dir = tempfile::tempdir().unwrap();
++    let mut writer = CtfsWriter::create_in_file(open_rw(&dir.path().join("trace.ct")), BS, ROOT_ENTRIES, CompressionMethod::None).unwrap();
++    replace_name(dir.path(), "trace.ct", "moved.ct", b"another file");
++    fill(&mut writer);
++    writer.close().unwrap();
++
++    assert_eq!(
++        std::fs::read(dir.path().join("trace.ct")).unwrap(),
++        b"another file",
++        "written through the name"
++    );
++    assert_members(&dir.path().join("moved.ct"));
++}
++
++#[test]
++fn appending_through_an_open_file_never_resolves_its_name() {
++    let dir = tempfile::tempdir().unwrap();
++    let path = dir.path().join("trace.ct");
++    let mut writer = CtfsWriter::create(&path, BS, ROOT_ENTRIES).unwrap();
++    fill(&mut writer);
++    writer.close().unwrap();
++
++    // Opened, then positioned anywhere but the start: the appender reads the
++    // container from the first byte all the same.
++    let mut file = open_rw(&path);
++    file.seek(SeekFrom::End(0)).unwrap();
++    replace_name(dir.path(), "trace.ct", "moved.ct", b"another file");
++    let mut appender = CtfsWriter::open_append_file(file).unwrap();
++    let extra = appender.add_file("boundary.log").unwrap();
++    appender.write(extra, &bytes(3, 2 * BS as usize + 1)).unwrap();
++    appender.close().unwrap();
++
++    assert_eq!(std::fs::read(&path).unwrap(), b"another file", "written through the name");
++    let moved = dir.path().join("moved.ct");
++    assert_members(&moved);
++    let mut reader = CtfsReader::open(&moved).unwrap();
++    assert_eq!(reader.read_file("boundary.log").unwrap(), bytes(3, 2 * BS as usize + 1));
++}
++
++#[test]
++fn appending_through_an_open_file_matches_appending_by_path() {
++    let dir = tempfile::tempdir().unwrap();
++    let mut containers = Vec::new();
++    for by_path in [true, false] {
++        let path = dir.path().join(format!("append-{by_path}.ct"));
++        let mut writer = CtfsWriter::create(&path, BS, ROOT_ENTRIES).unwrap();
++        fill(&mut writer);
++        writer.close().unwrap();
++        let mut appender = if by_path {
++            CtfsWriter::open_append(&path).unwrap()
++        } else {
++            CtfsWriter::open_append_file(open_rw(&path)).unwrap()
++        };
++        let extra = appender.add_file("boundary.log").unwrap();
++        appender.write(extra, &bytes(3, 700)).unwrap();
++        appender.close().unwrap();
++        containers.push(std::fs::read(&path).unwrap());
++    }
++    assert!(containers[0] == containers[1], "appending through the file and by path differ");
++}
++
++/// A symbolic link put where the file was is not followed either, by the
++/// writer or by the appender: the link's target keeps its bytes.
++#[cfg(unix)]
++#[test]
++fn a_link_put_at_the_name_is_not_written_through() {
++    let dir = tempfile::tempdir().unwrap();
++    let elsewhere = tempfile::tempdir().unwrap();
++    let target = elsewhere.path().join("precious");
++    std::fs::write(&target, b"kept").unwrap();
++    let path = dir.path().join("trace.ct");
++    let moved = dir.path().join("moved.ct");
++    // After the file is opened: move it aside and put a link at its name.
++    let swap_in_a_link = || {
++        std::fs::rename(&path, &moved).unwrap();
++        std::os::unix::fs::symlink(&target, &path).unwrap();
++    };
++
++    let mut writer = CtfsWriter::create_in_file(open_rw(&path), BS, ROOT_ENTRIES, CompressionMethod::None).unwrap();
++    swap_in_a_link();
++    fill(&mut writer);
++    writer.close().unwrap();
++    assert_eq!(std::fs::read(&target).unwrap(), b"kept", "the writer wrote through the link");
++    assert_members(&moved);
++
++    // The container back at its name, opened, and the link swapped in again.
++    std::fs::remove_file(&path).unwrap();
++    std::fs::rename(&moved, &path).unwrap();
++    let file = open_rw(&path);
++    swap_in_a_link();
++    let mut appender = CtfsWriter::open_append_file(file).unwrap();
++    let extra = appender.add_file("boundary.log").unwrap();
++    appender.write(extra, b"log").unwrap();
++    appender.close().unwrap();
++    assert_eq!(std::fs::read(&target).unwrap(), b"kept", "the appender wrote through the link");
++    assert_members(&moved);
++    assert_eq!(CtfsReader::open(&moved).unwrap().read_file("boundary.log").unwrap(), b"log");
++}
+diff --git a/codetracer_trace_writer/src/ctfs_writer.rs b/codetracer_trace_writer/src/ctfs_writer.rs
+index a1aa9bc..863f98e 100644
+--- a/codetracer_trace_writer/src/ctfs_writer.rs
++++ b/codetracer_trace_writer/src/ctfs_writer.rs
+@@ -27,6 +27,12 @@ use codetracer_trace_types::TraceLowLevelEvent;
+ /// stream and seekable-zstd.md §Configuration.
+ const DEFAULT_CALLS_ZSTD_LEVEL: i32 = 3;
+ 
++/// The block size of every container this writer lays out, wherever it
++/// lands (a path, an open file or memory), so the three give the same bytes.
++const CONTAINER_BLOCK_SIZE: u32 = 4096;
++/// The root-entry count every container this writer lays out declares.
++const CONTAINER_ROOT_ENTRIES: u32 = 31;
++
+ /// Where a [`CtfsTraceWriter`] lays its container out.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum CtfsOutput {
+@@ -56,8 +62,14 @@ pub struct CtfsTraceWriter {
+     output: CtfsOutput,
+     /// The finished container, when `output` is [`CtfsOutput::Memory`].
+     container_bytes: Option<Vec<u8>>,
+-    /// The `.ct` file being written, when `output` is [`CtfsOutput::File`].
++    /// The `.ct` file being written, when `output` is [`CtfsOutput::File`]
++    /// and the writer opened it by path.
+     ct_path: Option<std::path::PathBuf>,
++    /// The `.ct` file being written, when it was handed in already open
++    /// ([`begin_writing_trace_events_to_file`](CtfsTraceWriter::begin_writing_trace_events_to_file)):
++    /// a second handle to it, kept for the profile choice at finish, which
++    /// then reads and rewrites the container through it instead of by path.
++    ct_file: Option<std::fs::File>,
+     /// The raw-byte threshold under which the finished container is
+     /// converted to the compact profile; `0` writes the full profile always.
+     /// See [`with_compact_threshold`](CtfsTraceWriter::with_compact_threshold).
+@@ -353,6 +365,7 @@ impl CtfsTraceWriter {
+             output: CtfsOutput::File,
+             container_bytes: None,
+             ct_path: None,
++            ct_file: None,
+             compact_threshold: 0,
+             recording_id: None,
+             call_stream_builder: None,
+@@ -1635,6 +1648,109 @@ impl CtfsTraceWriter {
+         writer
+     }
+ 
++    /// [`TraceWriter::begin_writing_trace_events`] into a file the caller
++    /// has already opened, instead of one the writer creates by path.
++    ///
++    /// The container is the one `begin_writing_trace_events` would write, byte
++    /// for byte, laid out from `file`'s first byte (what the file held is
++    /// discarded). No path is opened for this trace at all: every write, every
++    /// read-back of a block, and the profile choice at finish when a compact
++    /// threshold is set go through `file`. So a caller that decided how the
++    /// file is reached — created relative to a directory descriptor without
++    /// following links, say — keeps that decision for the whole recording;
++    /// a name that is replaced after the file was opened is never written
++    /// through.
++    ///
++    /// `file` must be open for reading as well as writing, and not in append
++    /// mode ([`CtfsWriter::create_in_file`]). With a compact threshold, the
++    /// compact container replaces the full one in place, through `file`; a
++    /// caller that must never leave a partly rewritten file behind writes
++    /// under a temporary name and renames it once the trace is finished.
++    ///
++    /// Refused for a writer whose output is [`CtfsOutput::Memory`], which has
++    /// no file to write.
++    pub fn begin_writing_trace_events_to_file(&mut self, file: std::fs::File) -> Result<(), Box<dyn std::error::Error>> {
++        self.ct_path = None;
++        self.ct_file = None;
++        if self.output != CtfsOutput::File {
++            return Err("begin_writing_trace_events_to_file: this writer lays its container out in memory, not in a file".into());
++        }
++        // The container writer owns `file` and closes it at finish; the
++        // profile choice needs the file after that, so it keeps a handle of
++        // its own to the same open file.
++        let profile_handle = file.try_clone()?;
++        let writer = CtfsWriter::create_in_file(
++            file,
++            CONTAINER_BLOCK_SIZE,
++            CONTAINER_ROOT_ENTRIES,
++            codetracer_ctfs::CompressionMethod::None,
++        )?;
++        self.ct_file = Some(profile_handle);
++        self.start_trace(writer);
++        Ok(())
++    }
++
++    /// Start a trace in the container `writer` has just created: what
++    /// `begin_writing_trace_events` and
++    /// [`begin_writing_trace_events_to_file`](Self::begin_writing_trace_events_to_file)
++    /// share once the container exists.
++    fn start_trace(&mut self, writer: CtfsWriter) {
++        self.container_bytes = None;
++        self.ctfs_writer = Some(writer);
++
++        // Column-aware mode: arm the Nim-parity position space, step policy and
++        // exec-stream encoder, and leave `StepStreamBuilder` disarmed so only
++        // one of the two owns `steps.dat`.
++        self.position_space = PositionSpace::new(self.column_aware_active);
++        self.step_encoder = StepEncoder::new();
++        // The one `steps.dat` chunk encoder. The column-aware path writes into
++        // it directly; the line-only path through `StepStreamBuilder`.
++        let mut exec_encoder = ExecStreamEncoder::new(self.steps_chunk_size, EXEC_COMPRESSION_LEVEL);
++        if self.line_hits_requested {
++            exec_encoder.enable_line_hits();
++        }
++        self.exec_encoder = Some(exec_encoder);
++        self.calls_sink = Some(ChunkSink::new("calls.dat", self.calls_chunk_size, DEFAULT_CALLS_ZSTD_LEVEL));
++        self.values_sink = Some(ChunkSink::new("values.dat", self.values_chunk_size, DEFAULT_CALLS_ZSTD_LEVEL));
++        self.events_sink = Some(ChunkSink::new("events.dat", self.events_chunk_size, DEFAULT_CALLS_ZSTD_LEVEL));
++        self.members = None;
++        self.marker_labels = None;
++        self.correlation_markers.clear();
++        self.meta_committed = false;
++        self.interning_published = [(0, 0); 4];
++        self.interning_dirty = [false; 4];
++        self.write_error = None;
++        self.spans = None;
++        self.last_crossing_id = 0;
++        self.open_crossings.clear();
++        self.pending_line_lengths = None;
++
++        // Every stream is written: each event kind has exactly one stream to
++        // live in (`trace-events.md` §"Event Variants by Stream"), so a
++        // container missing one has lost that kind of event. There is no
++        // switch to turn one off.
++        self.call_stream_builder = Some(CallStreamBuilder::new());
++        // The line-only step builder; a column-aware trace uses `exec_encoder`.
++        self.step_stream_builder = if !self.column_aware_active {
++            Some(StepStreamBuilder::new())
++        } else {
++            None
++        };
++        self.step_map_builder = if !self.column_aware_active {
++            Some(crate::step_map::StepMapBuilder::new())
++        } else {
++            None
++        };
++        self.value_stream_builder = Some(ValueStreamBuilder::new());
++        self.io_event_stream_builder = Some(IoEventStreamBuilder::new());
++        // In column-aware mode `paths.dat` records are spec Layout A.
++        let mut tables = InterningTablesBuilder::new();
++        tables.set_column_aware(self.column_aware_active);
++        tables.set_line_count_table(self.line_count_table);
++        self.interning_tables_builder = Some(tables);
++        self.open_members();
++    }
++
+     /// Choose file-backed or in-memory output. Must be set before
+     /// `begin_writing_trace_events`.
+     pub fn with_output(mut self, output: CtfsOutput) -> Self {
+@@ -1694,11 +1810,17 @@ impl CtfsTraceWriter {
+ 
+     /// Replace the finished full container with its compact one when the
+     /// compact members total fewer than the threshold's raw bytes
+-    /// (`ctfs-container.md` §1e). A file is replaced through a sibling
+-    /// temporary and a rename, so it holds the full container or the compact
+-    /// one and never a partial write.
+-    fn choose_profile(&mut self) -> Result<(), Box<dyn std::error::Error>> {
++    /// (`ctfs-container.md` §1e). A file the writer opened by path is
++    /// replaced through a sibling temporary and a rename, so it holds the full
++    /// container or the compact one and never a partial write. A file handed
++    /// in open is read and rewritten in place through its handle: its name is
++    /// the caller's, and is not resolved again here.
++    ///
++    /// `handed_in` is the second handle to a file handed in open, taken out of
++    /// the writer by the finish that calls this.
++    fn choose_profile(&mut self, handed_in: Option<&mut std::fs::File>) -> Result<(), Box<dyn std::error::Error>> {
+         use crate::compact_profile::select_profile;
++        use std::io::{Read, Seek, SeekFrom, Write};
+         let choosing = |e: String| format!("choosing the container profile: {e}");
+         match self.output {
+             CtfsOutput::Memory => {
+@@ -1708,6 +1830,20 @@ impl CtfsTraceWriter {
+                 }
+             }
+             CtfsOutput::File => {
++                if let Some(file) = handed_in {
++                    let rewriting = |e: std::io::Error| format!("replacing the container with its compact one in place: {e}");
++                    let mut full = Vec::new();
++                    file.seek(SeekFrom::Start(0)).map_err(rewriting)?;
++                    file.read_to_end(&mut full).map_err(rewriting)?;
++                    let (profile, chosen, _) = select_profile(full, self.compact_threshold).map_err(choosing)?;
++                    if profile == codetracer_ctfs::compact::Profile::Compact {
++                        file.seek(SeekFrom::Start(0)).map_err(rewriting)?;
++                        file.write_all(&chosen).map_err(rewriting)?;
++                        file.set_len(chosen.len() as u64).map_err(rewriting)?;
++                        file.flush().map_err(rewriting)?;
++                    }
++                    return Ok(());
++                }
+                 let Some(ct_path) = self.ct_path.clone() else {
+                     return Ok(());
+                 };
+@@ -2474,6 +2610,7 @@ impl TraceWriter for CtfsTraceWriter {
+ 
+     fn begin_writing_trace_events(&mut self, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+         self.ct_path = None;
++        self.ct_file = None;
+         let writer = match self.output {
+             // Create .ct file at path (replace any existing extension). A path
+             // already named `.ct` (the C ABI's `<dir>/<program stem>.ct` for a
+@@ -2486,67 +2623,15 @@ impl TraceWriter for CtfsTraceWriter {
+                 } else {
+                     path.with_extension("ct")
+                 };
+-                let writer = CtfsWriter::create(&ct_path, 4096, 31)?;
++                let writer = CtfsWriter::create(&ct_path, CONTAINER_BLOCK_SIZE, CONTAINER_ROOT_ENTRIES)?;
+                 self.ct_path = Some(ct_path);
+                 writer
+             }
+-            CtfsOutput::Memory => CtfsWriter::create_in_memory(4096, 31, codetracer_ctfs::CompressionMethod::None)?,
+-        };
+-        self.container_bytes = None;
+-        self.ctfs_writer = Some(writer);
+-
+-        // Column-aware mode: arm the Nim-parity position space, step policy and
+-        // exec-stream encoder, and leave `StepStreamBuilder` disarmed so only
+-        // one of the two owns `steps.dat`.
+-        self.position_space = PositionSpace::new(self.column_aware_active);
+-        self.step_encoder = StepEncoder::new();
+-        // The one `steps.dat` chunk encoder. The column-aware path writes into
+-        // it directly; the line-only path through `StepStreamBuilder`.
+-        let mut exec_encoder = ExecStreamEncoder::new(self.steps_chunk_size, EXEC_COMPRESSION_LEVEL);
+-        if self.line_hits_requested {
+-            exec_encoder.enable_line_hits();
+-        }
+-        self.exec_encoder = Some(exec_encoder);
+-        self.calls_sink = Some(ChunkSink::new("calls.dat", self.calls_chunk_size, DEFAULT_CALLS_ZSTD_LEVEL));
+-        self.values_sink = Some(ChunkSink::new("values.dat", self.values_chunk_size, DEFAULT_CALLS_ZSTD_LEVEL));
+-        self.events_sink = Some(ChunkSink::new("events.dat", self.events_chunk_size, DEFAULT_CALLS_ZSTD_LEVEL));
+-        self.members = None;
+-        self.marker_labels = None;
+-        self.correlation_markers.clear();
+-        self.meta_committed = false;
+-        self.interning_published = [(0, 0); 4];
+-        self.interning_dirty = [false; 4];
+-        self.write_error = None;
+-        self.spans = None;
+-        self.last_crossing_id = 0;
+-        self.open_crossings.clear();
+-        self.pending_line_lengths = None;
+-
+-        // Every stream is written: each event kind has exactly one stream to
+-        // live in (`trace-events.md` §"Event Variants by Stream"), so a
+-        // container missing one has lost that kind of event. There is no
+-        // switch to turn one off.
+-        self.call_stream_builder = Some(CallStreamBuilder::new());
+-        // The line-only step builder; a column-aware trace uses `exec_encoder`.
+-        self.step_stream_builder = if !self.column_aware_active {
+-            Some(StepStreamBuilder::new())
+-        } else {
+-            None
+-        };
+-        self.step_map_builder = if !self.column_aware_active {
+-            Some(crate::step_map::StepMapBuilder::new())
+-        } else {
+-            None
++            CtfsOutput::Memory => {
++                CtfsWriter::create_in_memory(CONTAINER_BLOCK_SIZE, CONTAINER_ROOT_ENTRIES, codetracer_ctfs::CompressionMethod::None)?
++            }
+         };
+-        self.value_stream_builder = Some(ValueStreamBuilder::new());
+-        self.io_event_stream_builder = Some(IoEventStreamBuilder::new());
+-        // In column-aware mode `paths.dat` records are spec Layout A.
+-        let mut tables = InterningTablesBuilder::new();
+-        tables.set_column_aware(self.column_aware_active);
+-        tables.set_line_count_table(self.line_count_table);
+-        self.interning_tables_builder = Some(tables);
+-        self.open_members();
+-
++        self.start_trace(writer);
+         Ok(())
+     }
+ 
+@@ -2698,6 +2783,9 @@ impl TraceWriter for CtfsTraceWriter {
+             self.latch(result);
+         }
+ 
++        // A file handed in open is held only while its trace is written: the
++        // second handle goes with this finish, whatever its outcome.
++        let mut handed_in = self.ct_file.take();
+         if let Some(err) = self.write_error.take() {
+             self.ctfs_writer = None;
+             return Err(format!("the trace could not be written: {err}").into());
+@@ -2710,7 +2798,7 @@ impl TraceWriter for CtfsTraceWriter {
+                 CtfsOutput::Memory => self.container_bytes = Some(writer.finish_to_bytes()?),
+             }
+             if self.compact_threshold > 0 {
+-                self.choose_profile()?;
++                self.choose_profile(handed_in.as_mut())?;
+             }
+         }
+ 
+diff --git a/codetracer_trace_writer/tests/trace_in_an_open_file.rs b/codetracer_trace_writer/tests/trace_in_an_open_file.rs
+new file mode 100644
+index 0000000..61bb34f
+--- /dev/null
++++ b/codetracer_trace_writer/tests/trace_in_an_open_file.rs
+@@ -0,0 +1,189 @@
++//! `CtfsTraceWriter::begin_writing_trace_events_to_file` writes the trace
++//! into a file the caller has already opened, and never opens a path for it:
++//! the container is the one `begin_writing_trace_events` writes by path, byte
++//! for byte, and nothing reaches the file's name once it was opened — not the
++//! container's writes, and not the compact-profile choice at finish.
++//!
++//! That is what lets a recorder create its output file the careful way
++//! (relative to a directory descriptor, without following links) and keep
++//! that care for the whole recording: a name replaced while the recording
++//! runs is never written through.
++//!
++//! No mocks: the production writer, real files in a temporary directory, and
++//! the production reader.
++
++use std::fs::{File, OpenOptions};
++use std::path::{Path, PathBuf};
++
++use codetracer_trace_types::*;
++use codetracer_trace_writer::compact_profile::DEFAULT_RAW_BYTE_THRESHOLD;
++use codetracer_trace_writer::ctfs_writer::CtfsTraceWriter;
++use codetracer_trace_writer::trace_writer::TraceWriter;
++
++/// Pinned, so two writers agree on `meta.dat`, which otherwise carries a
++/// freshly minted id.
++const RECORDING_ID: &str = "01949fcc-7d92-7e9c-aaaa-cccccccccccc";
++
++/// Paths, a function, a call, steps, values, an I/O event and a return: every
++/// split stream and all four interning tables get content.
++fn write_sample_trace(writer: &mut dyn TraceWriter) {
++    let path = PathBuf::from("/src/example.rs");
++    TraceWriter::set_workdir(writer, Path::new("/src"));
++    TraceWriter::start(writer, &path, Line(1));
++    let function_id = TraceWriter::ensure_function_id(writer, "main", &path, Line(1));
++    let int_type = TraceWriter::ensure_type_id(writer, TypeKind::Int, "Int");
++    let args = vec![TraceWriter::arg(writer, "n", ValueRecord::Int { i: 7, type_id: int_type })];
++    TraceWriter::register_call(writer, function_id, args);
++    for line in 1..=40 {
++        TraceWriter::register_step(writer, &path, Line(line));
++        TraceWriter::register_variable_with_full_value(
++            writer,
++            "acc",
++            ValueRecord::Int {
++                i: line * 2,
++                type_id: int_type,
++            },
++        );
++    }
++    TraceWriter::register_special_event(writer, EventLogKind::Write, "", "hello from the sample trace\n");
++    TraceWriter::register_return(writer, ValueRecord::Int { i: 80, type_id: int_type });
++}
++
++fn writer(compact_threshold: u64) -> CtfsTraceWriter {
++    let mut writer = CtfsTraceWriter::new("example", &["--flag".to_string()]).with_compact_threshold(compact_threshold);
++    writer.set_recording_id(RECORDING_ID);
++    writer
++}
++
++/// The container `begin_writing_trace_events` writes by path.
++fn written_by_path(dir: &Path, compact_threshold: u64) -> Vec<u8> {
++    let base = dir.join("by-path");
++    let mut w = writer(compact_threshold);
++    w.begin_writing_trace_events(&base).unwrap();
++    write_sample_trace(&mut w);
++    w.finish_writing_trace_events().unwrap();
++    std::fs::read(base.with_extension("ct")).unwrap()
++}
++
++/// A file open for reading and writing, the way a caller hands one in.
++fn open_rw(path: &Path) -> File {
++    OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).unwrap()
++}
++
++/// The sample trace written into `file`; `after_open` runs once the writer
++/// holds the file and before anything is recorded.
++fn write_into(file: File, compact_threshold: u64, after_open: impl FnOnce()) {
++    let mut w = writer(compact_threshold);
++    w.begin_writing_trace_events_to_file(file).unwrap();
++    after_open();
++    write_sample_trace(&mut w);
++    w.finish_writing_trace_events().unwrap();
++    assert!(w.take_container_bytes().is_none(), "a file-backed writer reports no in-memory bytes");
++}
++
++fn assert_reads_back(path: &Path) {
++    let mut reader = codetracer_trace_reader::create_trace_reader(codetracer_trace_reader::TraceEventsFileFormat::Ctfs);
++    let events = reader.load_trace_events(path).unwrap();
++    let steps = events.iter().filter(|e| matches!(e, TraceLowLevelEvent::Step(_))).count();
++    assert!(steps >= 40, "read back {steps} steps of the 40 recorded");
++}
++
++#[test]
++fn a_trace_written_into_an_open_file_is_the_one_written_by_path() {
++    for threshold in [0, DEFAULT_RAW_BYTE_THRESHOLD] {
++        let dir = tempfile::tempdir().unwrap();
++        let path = dir.path().join("in-file.ct");
++        write_into(open_rw(&path), threshold, || {});
++        let by_path = written_by_path(dir.path(), threshold);
++        let in_file = std::fs::read(&path).unwrap();
++        assert!(
++            in_file == by_path,
++            "threshold {threshold}: the containers differ at byte {}",
++            in_file
++                .iter()
++                .zip(&by_path)
++                .position(|(a, b)| a != b)
++                .unwrap_or(in_file.len().min(by_path.len()))
++        );
++        assert_reads_back(&path);
++    }
++}
++
++/// The sample trace is small, so a compact threshold makes the writer replace
++/// the full container with the compact one at finish: through the open file,
++/// with no temporary created beside it.
++#[test]
++fn the_compact_container_replaces_the_full_one_through_the_open_file() {
++    let dir = tempfile::tempdir().unwrap();
++    let path = dir.path().join("compact.ct");
++    write_into(open_rw(&path), DEFAULT_RAW_BYTE_THRESHOLD, || {});
++    let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
++    assert_eq!(names, ["compact.ct"], "a file was created beside the one handed in");
++    let compact = std::fs::read(&path).unwrap();
++    let full = written_by_path(dir.path(), 0);
++    assert!(
++        compact.len() < full.len(),
++        "the compact profile was not chosen ({} >= {})",
++        compact.len(),
++        full.len()
++    );
++    assert_reads_back(&path);
++}
++
++/// Move the file at `name` to `moved` and put a regular file holding `decoy`
++/// at `name`: what a writer that opened `name` again would meet.
++fn replace_name(dir: &Path, name: &str, moved: &str, decoy: &[u8]) {
++    std::fs::rename(dir.join(name), dir.join(moved)).unwrap();
++    std::fs::write(dir.join(name), decoy).unwrap();
++}
++
++#[test]
++fn a_name_replaced_after_the_open_is_never_written_through() {
++    for threshold in [0, DEFAULT_RAW_BYTE_THRESHOLD] {
++        let dir = tempfile::tempdir().unwrap();
++        let path = dir.path().join("trace.ct");
++        write_into(open_rw(&path), threshold, || {
++            replace_name(dir.path(), "trace.ct", "moved.ct", b"another file")
++        });
++        assert_eq!(
++            std::fs::read(&path).unwrap(),
++            b"another file",
++            "threshold {threshold}: written through the name"
++        );
++        assert!(std::fs::read(dir.path().join("moved.ct")).unwrap() == written_by_path(dir.path(), threshold));
++        assert_reads_back(&dir.path().join("moved.ct"));
++    }
++}
++
++/// A symbolic link put at the name is not followed: its target keeps its
++/// bytes, and nothing is created beside it.
++#[cfg(unix)]
++#[test]
++fn a_link_put_at_the_name_after_the_open_is_not_followed() {
++    for threshold in [0, DEFAULT_RAW_BYTE_THRESHOLD] {
++        let dir = tempfile::tempdir().unwrap();
++        let elsewhere = tempfile::tempdir().unwrap();
++        let target = elsewhere.path().join("precious");
++        std::fs::write(&target, b"kept").unwrap();
++        let path = dir.path().join("trace.ct");
++        write_into(open_rw(&path), threshold, || {
++            std::fs::rename(&path, dir.path().join("moved.ct")).unwrap();
++            std::os::unix::fs::symlink(&target, &path).unwrap();
++        });
++        assert_eq!(std::fs::read(&target).unwrap(), b"kept", "threshold {threshold}: the link was followed");
++        let beside: Vec<_> = std::fs::read_dir(elsewhere.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
++        assert_eq!(beside, ["precious"], "threshold {threshold}: something was created beside the target");
++        assert_reads_back(&dir.path().join("moved.ct"));
++    }
++}
++
++#[test]
++fn an_in_memory_writer_refuses_an_open_file() {
++    let dir = tempfile::tempdir().unwrap();
++    let path = dir.path().join("untouched.ct");
++    std::fs::write(&path, b"untouched").unwrap();
++    let mut w = CtfsTraceWriter::new_in_memory("example", &[]);
++    let refusal = w.begin_writing_trace_events_to_file(open_rw(&path)).unwrap_err();
++    assert!(refusal.to_string().contains("in memory"), "{refusal}");
++    assert_eq!(std::fs::read(&path).unwrap(), b"untouched");
++}
+
+base-commit: 5a8efc81875cf101ac8abb5c9eb50060e4ba81c0
+-- 
+2.43.0
+
