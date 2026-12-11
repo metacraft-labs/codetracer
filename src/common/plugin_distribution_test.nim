@@ -52,7 +52,7 @@ import assertion_tally
 
 import ./plugin_model
 
-const ExpectedAssertions = 741
+const ExpectedAssertions = 769
   ## Written from a run, and asserted against the tally at the end of the file.
   ## `ci/lib/run-nim-test-lane.sh` reads this name.
 
@@ -126,6 +126,15 @@ suite "PLAT-10: the component directory grammar":
       ck text.contains("the-input@1.0.0")
       inc n
     ckEq n, 9
+
+  # `crpBadNameChar`: a directory name may not carry a path separator. The
+  # backslash is the path separator on Windows, so it is refused exactly as
+  # '/' is, and a name without one is accepted.
+  test "a backslash in a component name is a path separator and is refused":
+    var c: ComponentRef
+    ckEq parseComponentRef("acme\\tool@1.0.0", c), crpBadNameChar
+    ckEq componentNameProblem("acme\\tool"), crpBadNameChar
+    ckEq componentNameProblem("acme-tool"), crpOk
 
 # ---------------------------------------------------------------------------
 # 2. The separation the milestone asks for
@@ -228,6 +237,32 @@ empty-version =
     ckEq parseCtrcPins("dup = 1.0.0\ndup = 2.0.0\n", pins), cpOk
     ckEq pins.len, 2
     ckEq pinFor(pins, "dup"), "1.0.0"
+
+  # A `.ctrc` pin name is "a letter followed by [A-Za-z0-9-]"
+  # (`isPinnableComponentName`, `pinnabilityNote`). An underscore is outside
+  # that set, so such a name cannot be pinned and a line naming it is skipped,
+  # while the same line with a hyphen is a pin.
+  test "an underscore is not a pin-name character":
+    ck not isComponentNameChar('_')
+    ck not isPinnableComponentName("acme_tool")
+    var pins: seq[CtrcPin]
+    ckEq parseCtrcPins("acme_tool = 1.0.0\nacme-tool = 2.0.0\n", pins), cpOk
+    ckEq pins.len, 1
+    ckEq pinFor(pins, "acme_tool"), ""
+    ckEq pinFor(pins, "acme-tool"), "2.0.0"
+
+  # `isPinnableComponentName` answers "could a .ctrc line ever name this
+  # component?", so at the name length bound its answer is what the `.ctrc`
+  # reader does with that name, which skips an over-long one.
+  test "pinnability agrees with the .ctrc reader at the name length bound":
+    for n in [255, 256]:
+      checkpoint("name length " & $n)
+      let name = "a".repeat(n)
+      var pins: seq[CtrcPin]
+      ckEq parseCtrcPins(name & " = 1.0.0\n", pins), cpOk
+      let readerKeepsIt = pinFor(pins, name) == "1.0.0"
+      ckEq isPinnableComponentName(name), readerKeepsIt
+    ck isPinnableComponentName("a".repeat(255))
 
 # ---------------------------------------------------------------------------
 # 4. Version eligibility — the launcher's three rules, in the launcher's order
@@ -374,6 +409,46 @@ suite "PLAT-10: the capability grant is recorded per plugin":
   test "a plugin with no decisions says so rather than showing an empty list":
     var l: GrantLedger
     ck l.describe("nobody").contains("no capability decision has been recorded")
+
+  # `describe` shows the history with each decision as what it was —
+  # "granted 2026-08-14, revoked 2026-09-11" is the fact its own comment says
+  # the view exists to show — in the order the decisions were taken.
+  test "the history says which decision was a grant and which a revocation":
+    var l: GrantLedger
+    ckEq l.grant("demo-plugin", capProcess, At1), groRecorded
+    ckEq l.revoke("demo-plugin", capProcess, At2), groRecorded
+    var grantText, revokeText = ""
+    var grantAt, revokeAt = -1
+    var lineNo = 0
+    for line in l.describe("demo-plugin").splitLines():
+      if line.contains(At1):
+        grantText = line.toLowerAscii
+        grantAt = lineNo
+      if line.contains(At2):
+        revokeText = line.toLowerAscii
+        revokeAt = lineNo
+      inc lineNo
+    ck grantText.contains("granted")
+    ck not grantText.contains("revoked")
+    ck revokeText.contains("revoked")
+    ck not revokeText.contains("granted")
+    ck grantAt >= 0 and grantAt < revokeAt
+
+  # The acceptance step records a grant only for what is still undecided and
+  # says what happened. Run again over the same declared set it appends no
+  # row, so it does not report a recording: the decision it asks for is
+  # already the one in force (`groUnchanged`), which `decisionStands` accepts.
+  test "an acceptance with nothing left to grant appends nothing and says so":
+    var l: GrantLedger
+    let first = l.grantDeclared("demo-plugin", {capFsRead, capTrace}, At1)
+    ckEq first.outcome, groRecorded
+    ckEq first.rows, 2
+    let again = l.grantDeclared("demo-plugin", {capFsRead, capTrace}, At2)
+    ckEq again.rows, 0
+    ckEq again.outcome, groUnchanged
+    ck not recorded(again.outcome)
+    ck decisionStands(again.outcome)
+    ckEq l.entries.len, 2
 
 suite "PLAT-10: a revocation is a smaller GrantSet, not a flag":
 
