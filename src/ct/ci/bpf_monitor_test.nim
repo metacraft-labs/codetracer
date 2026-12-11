@@ -1,18 +1,29 @@
-## Unit tests for ``bpf_monitor.nim`` — BPFTrace event parsing logic.
+## Unit tests for the ``ct ci`` modules that need no kernel support:
+## ``bpf_monitor.nim`` (BPFTrace event parsing), ``ci_state.nim`` (the
+## active-run state file) and ``ci_api_client.nim`` (the CI REST calls).
 ##
-## These tests exercise the JSON parsing, event accumulation, timestamp
-## conversion, and environment hashing without requiring a running bpftrace
-## process. They feed synthetic BPFTrace JSON lines into a test monitor
-## and verify the resulting event buffers.
+## The BPFTrace tests exercise the JSON parsing, event accumulation,
+## timestamp conversion, and environment hashing without requiring a running
+## bpftrace process. They feed synthetic BPFTrace JSON lines into a test
+## monitor and verify the resulting event buffers.
+##
+## The state-file tests save, load and clear a run in scratch directories
+## under ``getTempDir()``. The API-client tests send their requests to a
+## loopback HTTP server on 127.0.0.1 inside this program, then check what the
+## client sent and which answers it accepted.
 ##
 ## Run with:
-##   nim c -r src/ct/ci/bpf_monitor_test.nim
+##   nim c -r -d:ssl -d:useOpenssl3 --mm:refc src/ct/ci/bpf_monitor_test.nim
 ## Or via the justfile:
 ##   just test-bpf-monitor
 
-import std/[unittest, strutils, tables, math]
+import std/[unittest, strutils, tables, math, os]
+import nimcrypto/[sha2, hash]
 import bpf_monitor
 import ci_api_client
+import ci_state
+import ci_test_support
+import ../online_sharing/api_client
 
 # ---------------------------------------------------------------------------
 # Helper: wraps a data string in the BPFTrace JSON envelope
@@ -364,3 +375,188 @@ suite "hasPendingEvents":
     mon.parseBpfLine(bpfJson("EXEC;BEGIN;100;1;" & taiNs & ";/bin/true"))
     mon.parseBpfLine(bpfJson("EXEC;END;100"))
     check hasPendingEvents(mon)
+
+# ---------------------------------------------------------------------------
+# computeEnvId — the hashed text
+# ---------------------------------------------------------------------------
+
+suite "computeEnvId — one KEY=VALUE line per variable":
+  test "the ID is the SHA-256 of the sorted lines, each ending in a newline":
+    check computeEnvId(@[(key: "FOO", value: "bar")]) ==
+      $sha256.digest("FOO=bar\n")
+    check computeEnvId(@[(key: "B", value: "2"), (key: "A", value: "1")]) ==
+      $sha256.digest("A=1\nB=2\n")
+
+  test "two variables never hash like one variable holding both":
+    check computeEnvId(@[(key: "A", value: "1"), (key: "B", value: "2")]) !=
+      computeEnvId(@[(key: "A", value: "1B=2")])
+
+# ---------------------------------------------------------------------------
+# parseBpfLine — EXEC parts that contain separators, repeated END
+# ---------------------------------------------------------------------------
+
+suite "parseBpfLine — EXEC parts that contain separators":
+  test "an ARGV part containing ';' stays one argument":
+    var mon = initTestMonitor()
+    let taiNs = $(int64((1704067200 + 37) * 1_000_000_000'i64))
+    mon.parseBpfLine(bpfJson("EXEC;BEGIN;300;1;" & taiNs & ";/bin/sh"))
+    mon.parseBpfLine(bpfJson("EXEC;ARGV;300;d;ld;sh"))
+    mon.parseBpfLine(bpfJson("EXEC;ARGV;300;d;ld;-c"))
+    mon.parseBpfLine(bpfJson("EXEC;ARGV;300;d;ld;make; make test"))
+    mon.parseBpfLine(bpfJson("EXEC;END;300"))
+
+    check mon.pendingStarts.len == 1
+    for started in mon.pendingStarts:
+      check started.commandLine == "sh -c make; make test"
+
+  test "an ENVP part splits at its first '=' and keeps ';' in the value":
+    var mon = initTestMonitor()
+    let taiNs = $(int64((1704067200 + 37) * 1_000_000_000'i64))
+    mon.parseBpfLine(bpfJson("EXEC;BEGIN;301;1;" & taiNs & ";/usr/bin/env"))
+    mon.parseBpfLine(bpfJson("EXEC;ENVP;301;d;ld;HOME=/root"))
+    mon.parseBpfLine(bpfJson("EXEC;ENVP;301;d;ld;OPTS=a=b;c"))
+    mon.parseBpfLine(bpfJson("EXEC;END;301"))
+
+    check mon.pendingEnvs.len == 1
+    for env in mon.pendingEnvs:
+      check env.variables ==
+        @[(key: "HOME", value: "/root"), (key: "OPTS", value: "a=b;c")]
+
+  test "a start is reported once even when its END repeats":
+    var mon = initTestMonitor()
+    let taiNs = $(int64((1704067200 + 37) * 1_000_000_000'i64))
+    mon.parseBpfLine(bpfJson("EXEC;BEGIN;302;1;" & taiNs & ";/bin/true"))
+    mon.parseBpfLine(bpfJson("EXEC;END;302"))
+    mon.parseBpfLine(bpfJson("EXEC;END;302"))
+
+    check mon.pendingStarts.len == 1
+
+# ---------------------------------------------------------------------------
+# parseBpfLine — INTV windows do not share values
+# ---------------------------------------------------------------------------
+
+suite "parseBpfLine — INTV values stay in their window":
+  test "no metric of one window leaks into the next":
+    var mon = initTestMonitor()
+    let taiNs1 = $(int64((1704067200 + 37) * 1_000_000_000'i64))
+    let taiNs2 = $(int64((1704067201 + 37) * 1_000_000_000'i64))
+
+    # Window 1: PID 100 reports every metric except CPU.
+    mon.parseBpfLine(bpfJson("INTV;MEM;100;1048576;"))
+    mon.parseBpfLine(bpfJson("INTV;NETR;100;512;"))
+    mon.parseBpfLine(bpfJson("INTV;NETW;100;256;"))
+    mon.parseBpfLine(bpfJson("INTV;DSKR;100;4096;"))
+    mon.parseBpfLine(bpfJson("INTV;DSKW;100;2048;"))
+    mon.parseBpfLine(bpfJson("INTV;END;0;" & taiNs1))
+    check mon.pendingMetrics.len == 1
+
+    # Window 2: only PID 200 reports, and only CPU.
+    mon.parseBpfLine(bpfJson("INTV;CPU;200;100000000;"))
+    mon.parseBpfLine(bpfJson("INTV;END;0;" & taiNs2))
+
+    check mon.pendingMetrics.len == 2
+    for m in mon.pendingMetrics[1 .. ^1]:
+      check m.pid == 200
+      check m.memoryBytes == 0
+      check m.netRecvBytes == 0
+      check m.netSendBytes == 0
+      check m.diskReadBytes == 0
+      check m.diskWriteBytes == 0
+
+# ---------------------------------------------------------------------------
+# ci_state — the active-run state file
+# ---------------------------------------------------------------------------
+
+suite "ci_state — the active CI run file":
+  test "saveState creates CODETRACER_STATE_DIR and loadState reads the run back":
+    let dir = freshScratchDir("state-roundtrip") / "not-yet" / "ci"
+    withEnv({"CODETRACER_STATE_DIR": dir}):
+      check stateDir() == dir
+      check not hasActiveRun()
+      let run = CIRunState(runId: "run-42", tenantId: "tenant-7",
+        baseUrl: "http://127.0.0.1:9", token: "ci-token", sequenceCounter: 12)
+      saveState(run)
+      check fileExists(dir / "ci-run.json")
+      check hasActiveRun()
+      let loaded = loadState()
+      check loaded.runId == run.runId
+      check loaded.tenantId == run.tenantId
+      check loaded.baseUrl == run.baseUrl
+      check loaded.token == run.token
+      check loaded.sequenceCounter == run.sequenceCounter
+
+  test "loadState without a saved run raises CIStateError naming the way out":
+    withEnv({"CODETRACER_STATE_DIR": freshScratchDir("state-none")}):
+      var message = ""
+      try:
+        discard loadState()
+      except CIStateError as e:
+        message = e.msg
+      check "ct ci start" in message
+
+  test "clearState ends the run, and clearing again is harmless":
+    let dir = freshScratchDir("state-clear")
+    withEnv({"CODETRACER_STATE_DIR": dir}):
+      saveState(CIRunState(runId: "run-1"))
+      check hasActiveRun()
+      clearState()
+      check not hasActiveRun()
+      check not fileExists(dir / "ci-run.json")
+      clearState()
+      check not hasActiveRun()
+
+# ---------------------------------------------------------------------------
+# ci_api_client — requests and answers, against the loopback server
+# ---------------------------------------------------------------------------
+
+suite "ci_api_client — what is sent and which answers succeed":
+  test "startRun posts to the run's start endpoint with a Bearer token":
+    var server: LoopbackServer
+    server.startLoopback(@["200 OK"])
+    var requests: seq[CapturedRequest]
+    try:
+      var client = initApiClient(server.baseUrl)
+      try:
+        startRun(client, "tok-123", "run-7")
+      finally:
+        client.close()
+    finally:
+      requests = server.stopLoopback()
+
+    check requests.len == 1
+    for request in requests:
+      check request.requestLine == "POST /api/v1/ci/runs/run-7/start HTTP/1.1"
+      check request.headerValue("Authorization") == "Bearer tok-123"
+      check request.headerValue("Content-Type") == "application/json"
+      check request.body == "{}"
+
+  test "2xx answers succeed and every other answer raises CIApiError":
+    var server: LoopbackServer
+    server.startLoopback(@["200 OK", "299 Accepted", "300 Multiple Choices",
+                           "404 Not Found"])
+    var errors: seq[string]  # "" where the call succeeded
+    var requests: seq[CapturedRequest]
+    try:
+      var client = initApiClient(server.baseUrl)
+      try:
+        for runId in ["run-a", "run-b", "run-c", "run-d"]:
+          try:
+            startRun(client, "tok", runId)
+            errors.add("")
+          except CIApiError as e:
+            errors.add(e.msg)
+      finally:
+        client.close()
+    finally:
+      requests = server.stopLoopback()
+
+    check requests.len == 4
+    check errors.len == 4
+    if errors.len == 4:
+      check errors[0] == ""
+      check errors[1] == ""
+      check errors[2].startsWith("CI API error: 300")
+      check "startRun" in errors[2]
+      check errors[3].startsWith("CI API error: 404")
+
+removeDir(scratchRoot())

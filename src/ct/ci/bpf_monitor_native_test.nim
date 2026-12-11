@@ -1,10 +1,20 @@
-## Unit tests for ``bpf_monitor_native.nim`` — native BPF event processing.
+## Unit tests for the Linux-only side of ``ct ci``: ``bpf_monitor_native.nim``
+## (native BPF event processing), ``libbpf_wrapper.nim`` (libbpf error text)
+## and ``ci_commands.nim`` (token and base-URL resolution, ``ct ci finish``).
 ##
 ## These tests verify:
 ##   - C struct ↔ Nim type size/layout consistency
-##   - Ring buffer callback event dispatch and accumulation
+##   - Ring buffer callback event dispatch and accumulation, including the
+##     wall-clock time of kernel timestamps and the working directory
 ##   - Environment ID computation and deduplication
 ##   - Default BPF object path resolution
+##   - The messages libbpf error codes are turned into
+##   - Where ``ct ci`` takes its token and base URL from
+##   - The status ``ct ci finish`` reports, sent to a loopback HTTP server on
+##     127.0.0.1 inside this program
+##
+## Scratch files live under ``getTempDir()``; every environment variable a
+## test changes is restored afterwards.
 ##
 ## Run with:
 ##   nim c -r --hints:off --warnings:off -d:ssl -d:useOpenssl3 --mm:refc \
@@ -14,8 +24,14 @@
 ## Or via the justfile:
 ##   just test-bpf-native
 
-import std/[os, strutils, unittest]
+import std/[os, strutils, unittest, json, options, times]
+from std/posix import ENOENT, strerror
 import bpf_monitor_native
+import libbpf_wrapper
+import ci_commands
+import ci_state
+import ci_test_support
+import ../online_sharing/remote_config
 
 # ---------------------------------------------------------------------------
 # Struct size verification
@@ -271,3 +287,185 @@ suite "Helper functions":
     let path = defaultBpfObjectPath()
     check path != "/nonexistent/path.o" or not fileExists(path)
     putEnv("CODETRACER_BPF_OBJECT", saved)
+
+# ---------------------------------------------------------------------------
+# Event builders for the tests below
+# ---------------------------------------------------------------------------
+
+proc copyInto(dest: var openArray[char], text: string) =
+  ## Writes ``text`` into a zero-filled C char array field.
+  for i, c in text:
+    dest[i] = c
+
+proc sendExecBegin(mon: var NativeBPFMonitor, pid: uint32, cwd = "") =
+  ## Delivers an EXEC_BEGIN event for ``pid``; ``cwd`` empty means BPF did
+  ## not capture a working directory.
+  var ev: BpfExecBeginEvent
+  ev.eventType = BPF_EVENT_EXEC_BEGIN
+  ev.pid = pid
+  ev.ppid = 1
+  copyInto(ev.binaryPath, "/bin/true")
+  copyInto(ev.cwd, cwd)
+  discard testRingBufferCallback(mon, addr ev, csize_t(sizeof(ev)))
+
+proc sendExecEnd(mon: var NativeBPFMonitor, pid: uint32) =
+  ## Delivers the EXEC_END event of a successful execve for ``pid``.
+  var ev: BpfExecEndEvent
+  ev.eventType = BPF_EVENT_EXEC_END
+  ev.pid = pid
+  ev.execveRet = 0
+  discard testRingBufferCallback(mon, addr ev, csize_t(sizeof(ev)))
+
+suite "Ring buffer callback — wall-clock timestamps":
+  test "a kernel timestamp taken now converts to the current UTC time":
+    # BPF stamps events in nanoseconds since boot; the monitor adds the boot
+    # time (wall clock minus /proc/uptime) to get UTC. An event stamped with
+    # the uptime read here must come out as the moment it was read, not as
+    # that many seconds after 1970. The result lies between the two clock
+    # readings however long the test takes; the minute of slack only absorbs
+    # whole-second truncation.
+    var mon = initTestNativeMonitor()
+    let before = getTime().toUnix()
+    let uptimeS = uint64(parseFloat(
+      readFile("/proc/uptime").splitWhitespace()[0]))
+    var ev: BpfExitEventC
+    ev.eventType = BPF_EVENT_EXIT
+    ev.pid = 6000
+    ev.timestampNs = uptimeS * 1_000_000_000'u64 + 123_000_000'u64
+    discard testRingBufferCallback(mon, addr ev, csize_t(sizeof(ev)))
+    let after = getTime().toUnix()
+
+    check mon.pendingExits.len == 1
+    for exited in mon.pendingExits:
+      check exited.exitedAt.endsWith(".123Z")
+      let wall = parse(exited.exitedAt[0 ..< 19], "yyyy-MM-dd'T'HH:mm:ss",
+        utc()).toTime().toUnix()
+      check wall >= before - 60
+      check wall <= after + 60
+
+suite "Ring buffer callback — EXEC environment and working directory":
+  test "EXEC without environment variables reports no environment":
+    var mon = initTestNativeMonitor()
+    sendExecBegin(mon, 7000, cwd = "/work")
+    sendExecEnd(mon, 7000)
+
+    check mon.pendingStarts.len == 1
+    for started in mon.pendingStarts:
+      check started.environmentId == ""
+    check mon.pendingEnvs.len == 0
+
+  test "the working directory BPF captured is reported as is":
+    # The PID is this test's own, so reading /proc/<pid>/cwd instead would
+    # report the test's directory.
+    var mon = initTestNativeMonitor()
+    let pid = uint32(getCurrentProcessId())
+    sendExecBegin(mon, pid, cwd = "/work")
+    sendExecEnd(mon, pid)
+
+    check mon.pendingStarts.len == 1
+    for started in mon.pendingStarts:
+      check started.workingDirectory == "/work"
+
+  test "without a captured directory the process's current one is read":
+    var mon = initTestNativeMonitor()
+    let pid = uint32(getCurrentProcessId())
+    sendExecBegin(mon, pid)
+    sendExecEnd(mon, pid)
+
+    check mon.pendingStarts.len == 1
+    for started in mon.pendingStarts:
+      check started.workingDirectory == getCurrentDir()
+
+suite "Helper functions — BPF object path":
+  test "CODETRACER_BPF_OBJECT is used when the file exists":
+    let obj = freshScratchDir("bpf-object") / "monitor.bpf.o"
+    writeFile(obj, "")
+    withEnv({"CODETRACER_BPF_OBJECT": obj}):
+      check defaultBpfObjectPath() == obj
+
+  test "a CODETRACER_BPF_OBJECT that does not exist is never returned":
+    let missing = freshScratchDir("bpf-object-missing") / "monitor.bpf.o"
+    withEnv({"CODETRACER_BPF_OBJECT": missing}):
+      let found = defaultBpfObjectPath()
+      check found != missing
+      check found.len == 0 or fileExists(found)
+
+# ---------------------------------------------------------------------------
+# libbpf_wrapper — error messages
+# ---------------------------------------------------------------------------
+
+suite "libbpf_wrapper — error messages":
+  test "an errno code reads as the system's message for it":
+    check libbpfError(-ENOENT) == $strerror(ENOENT)
+
+  test "a code libbpf does not know falls back to the number":
+    check libbpfError(-99999) == "libbpf error -99999"
+
+# ---------------------------------------------------------------------------
+# ci_commands — token and base URL
+# ---------------------------------------------------------------------------
+
+suite "ci_commands — where the token and base URL come from":
+  test "a --token value wins over CODETRACER_TOKEN":
+    withEnv({"CODETRACER_TOKEN": "env-token",
+             "CODETRACER_REMOTE_CONFIG_DIR": freshScratchDir("token-cli")}):
+      check resolveToken(some("cli-token")) == "cli-token"
+
+  test "an empty --token falls through to CODETRACER_TOKEN":
+    withEnv({"CODETRACER_TOKEN": "env-token",
+             "CODETRACER_REMOTE_CONFIG_DIR": freshScratchDir("token-env")}):
+      check resolveToken(some("")) == "env-token"
+      check resolveToken(none(string)) == "env-token"
+
+  test "the token saved by login is the last resort":
+    let configDir = freshScratchDir("token-stored")
+    withEnv({"CODETRACER_TOKEN": "",
+             "CODETRACER_REMOTE_CONFIG_DIR": configDir}):
+      initRemoteConfig().saveConfigValue(BearerTokenKey, "stored-token")
+      check resolveToken(none(string)) == "stored-token"
+
+  test "no token anywhere raises ValueError":
+    withEnv({"CODETRACER_TOKEN": "",
+             "CODETRACER_REMOTE_CONFIG_DIR": freshScratchDir("token-none")}):
+      expect ValueError:
+        discard resolveToken(none(string))
+
+  test "a --base-url value wins over CODETRACER_REMOTE_BASE_URL":
+    withEnv({"CODETRACER_REMOTE_BASE_URL": "http://env.example.invalid",
+             "CODETRACER_REMOTE_CONFIG_DIR": freshScratchDir("base-url")}):
+      check resolveBaseUrl(some("http://127.0.0.1:9")) == "http://127.0.0.1:9"
+      check resolveBaseUrl(none(string)) == "http://env.example.invalid"
+
+# ---------------------------------------------------------------------------
+# ci_commands — ct ci finish, against the loopback server
+# ---------------------------------------------------------------------------
+
+suite "ci_commands — ct ci finish":
+  test "the status follows the exit code unless one is given":
+    var server: LoopbackServer
+    server.startLoopback(@["200 OK"])
+    var requests: seq[CapturedRequest]
+    var activeAfter: seq[bool]
+    try:
+      withEnv({"CODETRACER_STATE_DIR": freshScratchDir("finish-state")}):
+        for (exitCode, override) in [(0, none(string)), (1, none(string)),
+                                     (137, none(string)),
+                                     (0, some("cancelled"))]:
+          saveState(CIRunState(runId: "run-9", token: "tok",
+                               baseUrl: server.baseUrl))
+          ciFinishCommand("tok", server.baseUrl, override, exitCode)
+          activeAfter.add(hasActiveRun())
+    finally:
+      requests = server.stopLoopback()
+
+    check activeAfter == @[false, false, false, false]
+    check requests.len == 4
+    var reported: seq[(string, int)]
+    for request in requests:
+      check request.requestLine == "POST /api/v1/ci/runs/run-9/complete HTTP/1.1"
+      let body = parseJson(request.body)
+      reported.add((body["status"].getStr(), body["exitCode"].getInt()))
+    check reported ==
+      @[("passed", 0), ("failed", 1), ("failed", 137), ("cancelled", 0)]
+
+removeDir(scratchRoot())
