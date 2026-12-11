@@ -40,6 +40,21 @@ function fontSizeOf(root, selector) {
   return el ? getComputedStyle(el).fontSize : null;
 }
 
+// The editor that draws `root`, a `.monaco-editor` element, as the page's
+// editor API answers for it: the one `monaco.editor.getEditors()` lists with
+// `root` as its DOM node, or null. The story host draws the shared editor
+// (`mountEditor` in `src/frontend/storybook_components.nim`), and the page
+// lists its Monaco-shaped face there beside Monaco's own editors
+// (`installMonacoGlobals` in `src/frontend/ui/shared_editor_facade.nim`), so
+// a play reads an editor's text through the API the desktop reads it with,
+// whichever editor draws it. No handle a story host sets for a play: when
+// the host's editor changed, such a handle went with it and the play read
+// `undefined`.
+function drawnEditor(root) {
+  const editors = root?.ownerDocument.defaultView.monaco?.editor?.getEditors?.() ?? [];
+  return editors.find((editor) => editor.getDomNode?.() === root) ?? null;
+}
+
 // The type size the desktop app draws its code, its panes' rows and the
 // review's value chips at: measured in the running app at 1440x900 with the
 // default configuration (2026-11-05), every one 16px, the window's own size.
@@ -3750,8 +3765,10 @@ export const plays = {
   // recordings: those were made of `src/shield.nr` before the agent's clamp,
   // so the editor shows that revision (`calculate_damage` ending in the bare
   // `damage` at line 34, no clamp anywhere), never the reviewed one the Deep
-  // Review shows. Read from the editor's own model, so a layout wired to the
-  // program's current source fails here.
+  // Review shows. Read from the model of the editor the window draws
+  // (`drawnEditor`), so a layout wired to the program's current source fails
+  // here (`layout-editor-reviewed-revision` in check-story-render.mjs's
+  // self-test plants that wiring).
   // L3 (CTF-P2c step 3): the drained-field session as its timeline, the
   // agent's suggestion in the block at its end, and no permission card.
   "layout-l3-suggested-actions": async (context) => {
@@ -3768,9 +3785,10 @@ export const plays = {
   "layout-editor-before-clamp": async (context) => {
     await layoutSessionsBar(context);
     const { canvasElement } = context;
-    await waitFor(canvasElement, ".monaco-editor .view-line", 60000);
-    const host = canvasElement.querySelector(".monaco-editor").parentElement;
-    const model = host.__ctStoryMonaco?.getModel();
+    const line = await waitFor(canvasElement, ".monaco-editor .view-line", 60000);
+    const editor = drawnEditor(line.closest(".monaco-editor"));
+    await expect(editor, "the page's editor API lists no editor for the one the window draws").toBeTruthy();
+    const model = editor.getModel();
     await expect(model).toBeTruthy();
     await expect(model.getLineContent(34).trim()).toBe("damage");
     await expect(model.getValue()).not.toContain("if(damage as u32 > remaining_shield as u32)");

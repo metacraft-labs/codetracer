@@ -34,13 +34,15 @@
 // accessibility tree reads twice or that CSS cut instead of the views' code
 // (CTF-P1c D6, D7), an editor with
 // an empty model, content faded out by an ancestor, the review without its
-// diff, a panel mounted in `#main`, a control drawn as a character no face
-// has, an icon face that fails to load, a caption-bar control with no mark
-// and one with a mark too faint to see, an agent's reply at a smaller size,
-// a variable's name cut with no ellipsis, a console error, a thrown error,
-// failed and aborted requests, and a declared empty state that shows data) and
-// exits 0 only when the unplanted story passes and every planted one fails
-// with the right category.
+// diff, a layout's editor showing another revision than the one its
+// recording was made of, a panel mounted in `#main`, a control drawn as a
+// character no face has, an icon face that fails to load, a caption-bar
+// control with no mark and one with a mark too faint to see, an agent's reply
+// at a smaller size, a variable's name cut with no ellipsis, a console error,
+// a thrown error, failed and aborted requests, and a declared empty state that
+// shows data) and exits 0 only when every unplanted control story
+// (`SELF_TEST_CONTROLS`) passes and every planted one fails with the right
+// category.
 
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
@@ -93,6 +95,12 @@ const storyTimeoutMs = Number(argValues("--timeout")[0] ?? 90000);
 // Each plant is JavaScript appended to `dist/components.js` as the page loads
 // it, wrapping the real `mountCodeTracerStory` the bundle exports, so the
 // failure goes through the real mount and the real StoryBook render.
+//
+// `expect` is the category the planted story must fail with. `because`, when
+// given, is a pattern one failure of that category must also match: for a
+// plant that only a story's play check can catch, the play's own assertion,
+// so that a play that throws for another reason (or a plant that throws) is
+// not counted as catching it.
 //
 // plantStyle(css): a plant that adds `css` to the page with the mount, so a
 // stylesheet defect is planted through the real stylesheets and the real
@@ -352,6 +360,39 @@ const PLANTS = {
       }).observe(document.body, { childList: true, subtree: true });
       return dispose; }; })(mountCodeTracerStory);`,
   },
+  "layout-editor-reviewed-revision": {
+    // L1's editor showing `src/shield.nr` as the reviewed change has it,
+    // the clamp in `calculate_damage` where the recording it replays has
+    // the bare `damage` at line 34. The editor still draws a file of code,
+    // so only the layout's own play check (`layout-editor-before-clamp` in
+    // plays.js) can fail it, and only by reading the text the editor draws:
+    // a play that reads anything else passes this plant. The text is
+    // replaced through the page's editor API (`monaco.editor.getEditors()`,
+    // which lists the shared editor the story host draws) as soon as the
+    // editor is in the story's tree; a MutationObserver runs as a microtask,
+    // so the play never reads the revision the story drew first. L1 is also
+    // a control (`SELF_TEST_CONTROLS`): this plant is evidence only while the
+    // unplanted window passes.
+    expect: "error",
+    // The play's check of line 34 (`toBe("damage")`), which reads the line
+    // the plant changed.
+    because: /to be 'damage'/,
+    story: "codetracer-layouts--l-1-failing-test-agent-at-work",
+    code: `mountCodeTracerStory = (function (real) { return function (c, k, n, f) {
+      const dispose = real(c, k, n, f);
+      const planted = new WeakSet();
+      new MutationObserver(() => {
+        const editors = (window.monaco && window.monaco.editor && window.monaco.editor.getEditors()) || [];
+        for (const e of editors) {
+          const node = e.getDomNode && e.getDomNode();
+          if (!node || !c.contains(node) || planted.has(e)) continue;
+          planted.add(e);
+          e.setValue(e.getValue().replace(/^([ \\t]*)damage$/m,
+            "$1if(damage as u32 > remaining_shield as u32){\\n$1    damage = remaining_shield;\\n$1    }\\n$1damage as Field"));
+        }
+      }).observe(c, { childList: true, subtree: true });
+      return dispose; }; })(mountCodeTracerStory);`,
+  },
   "missing-glyph": {
     // A control drawn as a character no face on the page (nor any fallback)
     // has, as the Test Results pane's open control once drew: a boxed "?"
@@ -429,7 +470,17 @@ const PLANTS = {
       return dispose; }; })(mountCodeTracerStory);`,
   },
 };
-const SELF_TEST_STORY = "codetracer-panels--calltrace";
+// The stories the self-test renders unplanted, each of which must pass. The
+// first is where a plant that names no story is planted. L1 is the control
+// for the plant into its editor (`layout-editor-reviewed-revision`): its play
+// reads the text of the editor the window draws, and a play that cannot
+// reach that editor fails every layout that replays a recording, planted or
+// not.
+const SELF_TEST_CONTROLS = [
+  "codetracer-panels--calltrace",
+  "codetracer-layouts--l-1-failing-test-agent-at-work",
+];
+const SELF_TEST_STORY = SELF_TEST_CONTROLS[0];
 
 // --- Serving ------------------------------------------------------------------
 
@@ -535,7 +586,7 @@ async function main() {
   try {
     if (hasArg("--self-test")) {
       const byId = new Map(index.stories.map((s) => [s.id, s]));
-      const work = [{ story: byId.get(SELF_TEST_STORY), theme: themes[0] }];
+      const work = SELF_TEST_CONTROLS.map((id) => ({ story: byId.get(id), theme: themes[0] }));
       for (const [plantName, plant] of Object.entries(PLANTS)) {
         work.push({ story: byId.get(plant.story ?? SELF_TEST_STORY), theme: themes[0], plant, plantName });
       }
@@ -551,9 +602,11 @@ async function main() {
           if (!ok) exitCode = 1;
           continue;
         }
-        const caught = r.failures.some((f) => f.category === r.plant.expect);
-        console.log(`  ${caught ? "ok  " : "FAIL"} planted ${r.plantName} -> ${r.plant.expect}` +
-          (caught ? "" : ` (got: ${r.failures.map((f) => f.category).join(", ") || "nothing"})`));
+        const caught = r.failures.some((f) => f.category === r.plant.expect &&
+          (!r.plant.because || r.plant.because.test(f.message)));
+        const want = r.plant.because ? `${r.plant.expect} ${r.plant.because}` : r.plant.expect;
+        console.log(`  ${caught ? "ok  " : "FAIL"} planted ${r.plantName} -> ${want}` +
+          (caught ? "" : ` (got: ${r.failures.map((f) => r.plant.because ? `${f.category}: ${f.message}` : f.category).join(", ") || "nothing"})`));
         if (!caught) exitCode = 1;
       }
       console.log(exitCode === 0 ? "self-test passed" : "self-test FAILED: the check misses a failure it exists to catch");
