@@ -402,11 +402,14 @@ ARMS = [
     # =======================================================================
     Arm(
         "M6", VERSION,
+        # Re-aimed 2026-12-10: the document's bytes are a shared `SharedText`
+        # now, so the clamp reads their length as `vd.docText.text.len`, as
+        # the rest of `document_version.nim` does. Same mutant.
         "  if since > vd.cur:\n"
         "    raise newException(VersionError,\n"
         '      "delta: " & $since & " is ahead of this document\'s " & $vd.cur &\n',
         "  if since > vd.cur:\n"
-        "    return identityChangeSet(vd.docText.len)\n"
+        "    return identityChangeSet(vd.docText.text.len)\n"
         "  if false:\n"
         "    raise newException(VersionError,\n"
         '      "delta: " & $since & " is ahead of this document\'s " & $vd.cur &\n',

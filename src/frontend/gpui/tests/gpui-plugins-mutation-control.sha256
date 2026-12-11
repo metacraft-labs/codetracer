@@ -2,9 +2,9 @@
 # subjects AND the suites the arms are graded by.
 # Refreshed with --record-control-hashes, gated by the
 # needle scan.
-19530f56fbda01ca8e69b0728526a17305e4e1443424c320e57759e91a051f1e  src/frontend/gpui/host/gpui_plugins.nim
-504c41125e9bfe2de0f3115e91791f546ba5777d963d4fcb6c9286b827f9aee7  src/frontend/host/plugin_processes.nim
-16b9a4201b85c9cff460a41744bb4236be81bfc08f1bd416227126912b02147d  src/frontend/gpui/app/leaves.nim
+126c7cfeca78c864783d4f2e26cfcc49b8d1acbc4e2e849c5ac8722ce24e6ffb  src/frontend/gpui/host/gpui_plugins.nim
+9879f05fc67a2041642f9a5ad036906274331f33a0adb97ac4a9a15333aa0cab  src/frontend/host/plugin_processes.nim
+01339eefad5bd69ad25443a41990aab6bc74151f220032a9358ae83ddba9e91d  src/frontend/gpui/app/leaves.nim
 19c2d85caa04005aaa3039ad15b0b9589df709ef4ffecc15e6410ffd7cf30629  src/frontend/gpui/window_clicks.nim
 2cb413dd75f0431075931a5cfc72454652240084aaacd81c8b61ca5bee45e031  src/frontend/host/plugin_panes.nim
-a3c6fbd4232479c31236d82ee62b60199cc7272f4f301422995dff801f8802a4  src/frontend/gpui/tests/test_gpui_plugins_host.nim
+1d38fc2e5ed916a8e8976ec6a226cff84dba5074aa3e9f7f781dbead849543e4  src/frontend/gpui/tests/test_gpui_plugins_host.nim
