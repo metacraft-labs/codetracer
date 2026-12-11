@@ -3927,4 +3927,238 @@ mod tests {
             );
         }
     }
+
+    // -----------------------------------------------------------------------
+    // The kind selection in the other shapes `selected_kinds_from_json`
+    // documents, and the length it holds an array to.
+    // -----------------------------------------------------------------------
+
+    /// Nim 2.2's JS backend can send `array[EventLogKind, bool]` as a Node.js
+    /// Buffer, `{"type": "Buffer", "data": [0, 1, ...]}`, with the flags as
+    /// numbers at the kinds' ordinals. Its `data` must be read as the flags:
+    /// read as a plain ordinal-keyed object instead, its keys (`type`, `data`)
+    /// name no kind, every kind comes out unselected and the event log shows
+    /// nothing.
+    #[test]
+    fn a_buffer_shaped_kind_selection_selects_the_kinds_its_data_flags() {
+        let mut data = vec![serde_json::Value::from(0); EVENT_KINDS_COUNT];
+        data[EventLogKind::ReadFile as usize] = serde_json::Value::from(1);
+        let buffer = serde_json::json!({ "type": "Buffer", "data": data });
+
+        let selected = selected_kinds_from_json(&buffer).expect("a Buffer-shaped selection decodes");
+
+        let mut expected = [false; EVENT_KINDS_COUNT];
+        expected[EventLogKind::ReadFile as usize] = true;
+        assert_eq!(selected, expected);
+    }
+
+    /// An array carries one flag per `EventLogKind`, in the Nim enum's order
+    /// (see `EVENT_KINDS_COUNT`). An array of any other length was built
+    /// against a different kind list, so its flags cannot be trusted to name
+    /// the kinds they sit on: it is refused, naming the length expected,
+    /// rather than read with the missing kinds silently unselected.
+    #[test]
+    fn a_kind_selection_array_shorter_than_the_kind_list_is_refused() {
+        let short = serde_json::Value::Array(vec![serde_json::Value::Bool(true); EVENT_KINDS_COUNT - 1]);
+
+        let refusal = selected_kinds_from_json(&short).expect_err("a selection one flag short must be refused");
+
+        assert!(
+            refusal.contains(&format!("expected array of length {EVENT_KINDS_COUNT}")),
+            "the refusal must name the length it expected: {refusal}"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // `FlowViewUpdate.branches_taken`: where branch states and arm extents
+    // are recorded.
+    // -----------------------------------------------------------------------
+
+    /// Arm extents (`BranchExtent`) ship on the outer table,
+    /// `branches_taken[0][0]`, keyed by header line like the branch states, so
+    /// the renderer can join the two and dim the interior of an arm the run
+    /// did not take. A header with a state and no extent is left undimmed, so
+    /// an extent that is not recorded takes the dimming off its arm.
+    #[test]
+    fn branch_extents_are_recorded_on_the_outer_branch_table() {
+        let mut update = FlowViewUpdate::new(Location::default());
+        let else_arm = BranchExtent {
+            first_line: 6,
+            last_line: 7,
+        };
+
+        update.add_branch_extents(HashMap::from([(5, else_arm)]));
+
+        assert_eq!(update.branches_taken[0][0].extents.get(&5), Some(&else_arm));
+    }
+
+    /// `set_branch_state` declines to write into a cell that does not exist:
+    /// `branches_taken` is grown by the loop walk, and an index past its shape
+    /// names an iteration (or a loop) that never happened. Declining means no
+    /// panic, no fabricated slot and no write into the cells that do exist.
+    #[test]
+    fn a_branch_state_for_a_cell_that_does_not_exist_is_not_written() {
+        let mut update = FlowViewUpdate::new(Location::default());
+
+        update.set_branch_state((0, 1), 5, BranchState::NotTaken);
+        update.set_branch_state((1, 0), 5, BranchState::NotTaken);
+
+        assert_eq!(update.branches_taken.len(), 1, "no loop table was fabricated");
+        assert_eq!(update.branches_taken[0].len(), 1, "no iteration was fabricated");
+        assert!(
+            update.branches_taken[0][0].table.is_empty(),
+            "nothing was written into the one cell that exists"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Task and event kinds by name: lisp case, as `src/common/task_and_event.nim`
+    // spells them (`fromCamelCaseToLispCase`).
+    // -----------------------------------------------------------------------
+
+    /// A task id is `<kind>-<n>` and the core socket message names the task by
+    /// the same text, so a kind is spelled exactly as the Nim `toTaskKindText`
+    /// and `toEventKindText` spell it: a hyphen before every capital but the
+    /// first, all lower case.
+    #[test]
+    fn task_and_event_kinds_are_spelled_in_lisp_case() {
+        assert_eq!(to_task_kind_text(TaskKind::LoadFlow), "load-flow");
+        assert_eq!(
+            to_task_kind_text(TaskKind::RegisterTracepointLogs),
+            "register-tracepoint-logs"
+        );
+        assert_eq!(to_event_kind_text(EventKind::CompleteMove), "complete-move");
+    }
+
+    /// `to_task_kind` reads a task kind back from its lisp-case name, so a
+    /// task named by its own text is handled as itself: every kind it accepts
+    /// in lisp case parses to the kind that was spelled, and a
+    /// `tracepoint-toggle` is never taken for a `tracepoint-delete`.
+    #[test]
+    fn a_task_kinds_lisp_case_name_parses_back_to_that_kind() {
+        // The kinds `to_task_kind` has a lisp-case arm for (a one-word name is
+        // the same in either case). `TaskKind` has no `PartialEq`, so the
+        // kinds are compared by discriminant.
+        for kind in [
+            TaskKind::Configure,
+            TaskKind::Start,
+            TaskKind::Step,
+            TaskKind::Enable,
+            TaskKind::Disable,
+            TaskKind::RunToEntry,
+            TaskKind::LoadCallstack,
+            TaskKind::LoadLocals,
+            TaskKind::LoadFlow,
+            TaskKind::EventLoad,
+            TaskKind::RegisterEvents,
+            TaskKind::RegisterTracepointLogs,
+            TaskKind::UpdateTable,
+            TaskKind::SetupTraceSession,
+            TaskKind::TracepointToggle,
+            TaskKind::TracepointDelete,
+            TaskKind::LoadAsmFunction,
+        ] {
+            let text = to_task_kind_text(kind);
+            let parsed = to_task_kind(&text);
+            assert_eq!(
+                parsed.map(|parsed_kind| parsed_kind as usize),
+                Some(kind as usize),
+                "`{text}` parsed as {parsed:?}"
+            );
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // The loop sentinels.
+    // -----------------------------------------------------------------------
+
+    /// `NOT_IN_A_LOOP` (`Iteration(-1)`) is a sentinel, not a pass. Real
+    /// passes are numbered from 0 (the flow walk opens a loop at
+    /// `Iteration(0)`), so the first pass of a loop is not outside it.
+    #[test]
+    fn only_the_not_in_a_loop_sentinel_is_outside_a_loop() {
+        assert!(NOT_IN_A_LOOP.not_in_a_loop());
+        assert!(!Iteration(0).not_in_a_loop(), "the first pass of a loop is in the loop");
+    }
+
+    /// `NO_LOOP_ID` (`LoopId(-1)`) is the only loop id that names no loop.
+    /// `LoopId(0)` is the outer level, which the flow walk records every step
+    /// outside a loop against: a real index into `loops`, `branches_taken` and
+    /// `loop_iteration_steps`, all of which `FlowViewUpdate::new` starts with.
+    #[test]
+    fn only_the_no_loop_id_sentinel_names_no_loop() {
+        assert!(NO_LOOP_ID.is_none());
+        assert!(
+            !LoopId(0).is_none(),
+            "loop 0 is the outer level, not the absence of a loop"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Constructors whose fields the client reads.
+    // -----------------------------------------------------------------------
+
+    /// `HistoryUpdate::new` answers with every entry it is given, so the
+    /// window it describes is the whole history: it starts at entry 0, and
+    /// `total`, the size of the whole history, is the number of entries.
+    #[test]
+    fn a_history_update_of_every_entry_spans_the_whole_history() {
+        let entries = [
+            HistoryResult {
+                description: "first".to_string(),
+                ..HistoryResult::default()
+            },
+            HistoryResult {
+                description: "second".to_string(),
+                ..HistoryResult::default()
+            },
+        ];
+
+        let update = HistoryUpdate::new("sum".to_string(), NO_ADDRESS, &entries);
+
+        assert_eq!(update.results.len(), entries.len());
+        assert_eq!(
+            (update.start, update.total),
+            (0, entries.len()),
+            "the window is the whole history"
+        );
+    }
+
+    /// A tracepoint hit is placed by the step it happened on. `Stop::new`
+    /// takes both ordering keys from `step_id`: `rr_ticks`, and `event`, which
+    /// `event_db` copies into the hit's event-log row as `rr_event_id`.
+    /// Neither may come from the hit's place among the tracepoint's results.
+    #[test]
+    fn a_tracepoint_stop_takes_both_ordering_keys_from_its_step() {
+        let stop = Stop::new("/w/main.nim".to_string(), 12, vec![], 7, 3, 1, StopType::Trace);
+
+        assert_eq!((stop.event, stop.rr_ticks), (7, 7));
+    }
+
+    /// The status bar shows only ACTIVE notifications
+    /// (`src/frontend/ui/status.nim`), so a notification the server sends must
+    /// arrive active; one created inactive, such as "End of record reached",
+    /// would never be seen.
+    #[test]
+    fn a_new_notification_is_active() {
+        let notification = Notification::new(NotificationKind::Info, "End of record reached", false);
+
+        let wire = serde_json::to_value(notification).expect("a notification serialises");
+
+        assert_eq!(wire["active"], serde_json::json!(true));
+    }
+
+    /// The Nim `TraceUpdate`
+    /// (`src/common/common_types/debugger_features/tracepoints.nim`) reads
+    /// `updateID` and `sessionID`, with a capital `ID` that serde's camelCase
+    /// would not produce, so the two ids go out under exactly those keys.
+    #[test]
+    fn a_trace_update_carries_its_ids_under_the_keys_the_frontend_reads() {
+        let update = TraceUpdate::new(1, true, 7, HashMap::new());
+
+        let wire = serde_json::to_value(update).expect("a trace update serialises");
+
+        assert_eq!(wire["updateID"], serde_json::json!(7));
+        assert_eq!(wire["sessionID"], serde_json::json!(1));
+    }
 }
