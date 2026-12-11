@@ -1550,14 +1550,20 @@ test_lane_files() {
 		# for a tab is sent that tab's session, and one window's tab cannot
 		# stop a replay another window shows.
 		echo src/frontend/tests/desktop_window_routing_test.nim
-		# `desktop_window_work_area_test.nim` drives `index/window_work_area.nim`
-		# with a stand-in for Electron's `screen` over two displays: the
-		# desktop's window is fitted to, and placed in, the work area of the
-		# display under the pointer — not the primary display's — falls back
-		# to the primary display when the pointer cannot be read, and is not
-		# clamped when no display can be read. Runs nothing but that and writes
-		# nothing.
-		echo src/frontend/tests/desktop_window_work_area_test.nim
+		# `desktop_window_opening_test.nim` drives `index/window_opening.nim`
+		# with stand-ins for Electron's `screen` over several displays and for
+		# its `BrowserWindow` constructor, which sizes a window given no
+		# position as Electron does: the desktop's window is fitted to the work
+		# area of the display Electron opens it on (the one the window's
+		# rectangle at the origin overlaps most; the primary one on macOS) —
+		# not the primary display's — and given no position. Also: the primary
+		# display's work area when that one cannot be read, no clamp when none
+		# can, the `window:` entry read defensively, and `createMainWindow`
+		# making its window through `openDesktopWindow` alone. A window
+		# manager or compositor that moves the window to another display after
+		# it opens (Wayland's always picks the output) is outside what it can
+		# check. Runs nothing but that and writes nothing.
+		echo src/frontend/tests/desktop_window_opening_test.nim
 		echo src/frontend/tests/index_server_binds_loopback_test.nim
 		echo src/frontend/tests/facade_endpoint_verbs_test.nim
 		#

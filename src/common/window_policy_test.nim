@@ -1,5 +1,7 @@
 ## PLAT-69 (C5): the window policy both front-ends read — the `window:`
-## setting's parse, its defaults, and how `--width` / `--height` override it.
+## setting's parse, its defaults, how `--width` / `--height` override it, and
+## how the size is clamped to the work area of the display the window opens
+## on.
 
 import std/[os, strutils, unittest]
 import ./window_policy
@@ -96,7 +98,7 @@ suite "window policy: the work-area clamp":
   # A windowed size larger than the work area of the display the window opens
   # on is clamped to it — each dimension on its own — and a size that fits is
   # left alone. The work area here is a 1600x900 display under a 32 px panel.
-  const Area = WorkArea(x: 0, y: 32, width: 1600, height: 868)
+  const Area = WorkArea(width: 1600, height: 868)
 
   test "a size smaller than the work area is unchanged":
     check clampToWorkArea(1200, 700, Area) == (width: 1200, height: 700)
@@ -116,6 +118,12 @@ suite "window policy: the work-area clamp":
       (width: 1900, height: 1400)
     check clampToWorkArea(1900, 1400, WorkArea(width: 1600)) ==
       (width: 1600, height: 1400)
+
+  test "a work area is known only when both of its extents were read":
+    check workAreaKnown(Area)
+    check not workAreaKnown(WorkArea())
+    check not workAreaKnown(WorkArea(width: 1600))
+    check not workAreaKnown(WorkArea(height: 868))
 
   test "a configured size inside the work area opens unchanged":
     let setting = WindowSetting(initial: iwsWindowed, width: 1200, height: 700)
@@ -147,19 +155,21 @@ suite "window policy: the work-area clamp":
     check l.explicitSize
     check (l.width, l.height) == (1920, 1080)
 
-  test "the window is centred in the work area it was fitted to":
-    check workAreaKnown(Area)
-    check not workAreaKnown(WorkArea())
-    check centredIn(1200, 700, Area) == (x: 200, y: 116)
-    check centredIn(1600, 868, Area) == (x: 0, y: 32)
-    # A display left of the primary one, and one right of it.
-    check centredIn(1000, 600,
-      WorkArea(x: -1920, y: 0, width: 1920, height: 1050)) == (x: -1460, y: 225)
-    check centredIn(1000, 600,
-      WorkArea(x: 1600, y: 0, width: 2560, height: 1440)) == (x: 2380, y: 420)
-    # Larger than the work area (a size given on the command line): its
-    # top-left corner, and so its title bar, stays inside the work area.
-    check centredIn(1920, 1080, Area) == (x: 0, y: 32)
+  test "a dimension not given on the command line is clamped like the setting":
+    # Only --width: the height is the setting's 1400, which the 868 px high
+    # work area cannot show.
+    let onlyWidth = clampLaunchToWorkArea(resolveWindowLaunch(
+      WindowSetting(initial: iwsWindowed, width: 1900, height: 1400),
+      cliWidth = 800), Area)
+    check (onlyWidth.explicitWidth, onlyWidth.explicitHeight) == (true, false)
+    check (onlyWidth.width, onlyWidth.height) == (800, 868)
+    check (onlyWidth.minWidth, onlyWidth.minHeight) == (800, MinWindowHeight)
+    # Only --height: the width is the setting's 1900.
+    let onlyHeight = clampLaunchToWorkArea(resolveWindowLaunch(
+      WindowSetting(initial: iwsWindowed, width: 1900, height: 1400),
+      cliHeight = 1000), Area)
+    check (onlyHeight.explicitWidth, onlyHeight.explicitHeight) == (false, true)
+    check (onlyHeight.width, onlyHeight.height) == (1600, 1000)
 
 suite "window policy: which file":
 

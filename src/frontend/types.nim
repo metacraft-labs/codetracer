@@ -2390,7 +2390,7 @@ type
       ## PLAT-69: the `window:` entry, as js-yaml read it. nil (undefined)
       ## in a config file written before the entry existed; its fields are
       ## whatever the user typed, so they are read defensively
-      ## (`index/window.windowLaunchOf`) and validated by
+      ## (`index/window_opening.windowLaunchOfEntry`) and validated by
       ## `common/window_policy`, never trusted as typed here.
     autoHide*:                AutoHideConfig
       ## Default sidebar strip mode. nil in a config written before this

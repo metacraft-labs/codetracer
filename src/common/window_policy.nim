@@ -11,16 +11,23 @@
 ##     height: 1400           # window is restored to)
 ##
 ## With no `window` entry the answer is the desktop's behaviour before the
-## setting existed: open maximized, restore to 1900x1400, never smaller than
-## 1050x600.
+## setting existed: open maximized, restore to 1900x1400, and let no resize
+## leave the window smaller than 1050x600 — on a display large enough for
+## that (below).
 ##
 ## Whatever the entry says, the size is fitted to the WORK AREA OF THE DISPLAY
 ## THE WINDOW OPENS ON (`clampLaunchToWorkArea`): a size larger than that
-## display would open a window whose edges cannot be reached. The front-end
-## reads the work area and the policy decides with it: the desktop reads it in
-## `index/window_work_area`. The GPUI front-end cannot read it yet — the
-## renderer shim (isonim-gpui) offers no read of a display's work area before
-## `gpui_launch` — so its window still opens at the configured size.
+## display would open a window whose edges cannot be reached, and on a display
+## whose work area is below 1050x600 the minimum comes down to it as well. The
+## front-end reads the work area and the policy decides with it:
+##
+## * The desktop reads the work area of the display Electron opens a new
+##   window on (`index/window_opening`). A window manager or compositor that
+##   then moves the window to another display — a Wayland compositor always
+##   picks the output itself — leaves it at the size it was fitted to.
+## * The GPUI front-end cannot read a work area yet: the renderer shim
+##   (isonim-gpui) offers no read of a display's work area before
+##   `gpui_launch`, so its window still opens at the configured size.
 ##
 ## Pure: strings and integers in, a decision out. The two front-ends read the
 ## file their own way (js-yaml on the desktop, `windowSettingOfConfigText`
@@ -49,18 +56,16 @@ type
       ## `maximized`, the size it is restored to.
     minWidth*, minHeight*: int
       ## The smallest size a resize may leave the window at.
-    explicitSize*: bool
-      ## The size came from the command line (`--width` / `--height`).
+    explicitWidth*, explicitHeight*: bool
+      ## That dimension came from the command line (`--width` /
+      ## `--height`), and is opened as asked (`clampLaunchToWorkArea`).
 
   WorkArea* = object
-    ## The part of a display a window may cover: the display less the panels,
-    ## docks and task bars its desktop keeps for itself (Electron's
-    ## `Display.workArea`), in the window's logical pixels and the screen's
-    ## coordinates. Only `width` and `height` clamp a window; `x` and `y`
-    ## place one in it (`centredIn`). An extent of 0 (or less) was not read,
-    ## and clamps nothing: a front-end that cannot read the work area opens
-    ## its window as configured.
-    x*, y*: int
+    ## The size of the part of a display a window may cover: the display less
+    ## the panels, docks and task bars its desktop keeps for itself
+    ## (Electron's `Display.workArea`), in the window's logical pixels. An
+    ## extent of 0 (or less) was not read, and clamps nothing: a front-end
+    ## that cannot read the work area opens its window as configured.
     width*, height*: int
 
 const
@@ -153,6 +158,10 @@ proc windowSettingOfConfigText*(text: string): tuple[
   let parsed = parseWindowSetting(initial, width, height)
   (parsed.setting, problems & parsed.problems)
 
+proc explicitSize*(launch: WindowLaunch): bool =
+  ## Either dimension came from the command line (`--width` / `--height`).
+  launch.explicitWidth or launch.explicitHeight
+
 proc resolveWindowLaunch*(setting: WindowSetting;
                           cliWidth = 0; cliHeight = 0): WindowLaunch =
   ## The launch decision. An explicit `--width` or `--height` (non-zero)
@@ -161,16 +170,16 @@ proc resolveWindowLaunch*(setting: WindowSetting;
   ## maximized window's size is the screen's, which no lane controls. The
   ## dimension not given comes from the setting. The minimum is lowered to
   ## an explicit size below it, so an explicitly small window opens as asked.
-  let explicit = cliWidth > 0 or cliHeight > 0
-  result.explicitSize = explicit
-  result.maximized = setting.initial == iwsMaximized and not explicit
+  result.explicitWidth = cliWidth > 0
+  result.explicitHeight = cliHeight > 0
+  result.maximized = setting.initial == iwsMaximized and not result.explicitSize
   result.width = if cliWidth > 0: cliWidth else: setting.width
   result.height = if cliHeight > 0: cliHeight else: setting.height
   result.minWidth = min(MinWindowWidth, result.width)
   result.minHeight = min(MinWindowHeight, result.height)
 
 proc workAreaKnown*(area: WorkArea): bool =
-  ## Both extents of the work area were read, so a window can be placed in it.
+  ## Both extents of the work area were read.
   area.width > 0 and area.height > 0
 
 proc clampToWorkArea*(width, height: int; area: WorkArea):
@@ -193,26 +202,18 @@ proc clampLaunchToWorkArea*(launch: WindowLaunch;
   ## minimum follows the size down where the clamped size is below it, or the
   ## window could not be made as small as the work area.
   ##
-  ## A size given on the command line (`explicitSize`) is opened as asked: a
-  ## test lane's window is the size it asked for (`resolveWindowLaunch`).
-  result = launch
-  if launch.explicitSize:
-    return
+  ## A dimension given on the command line (`explicitWidth` /
+  ## `explicitHeight`) is opened as asked: a test lane's window is the size
+  ## it asked for (`resolveWindowLaunch`). The other dimension came from the
+  ## setting, and is clamped like any configured size.
   let fitted = clampToWorkArea(launch.width, launch.height, area)
-  result.width = fitted.width
-  result.height = fitted.height
-  result.minWidth = min(launch.minWidth, fitted.width)
-  result.minHeight = min(launch.minHeight, fitted.height)
-
-proc centredIn*(width, height: int; area: WorkArea): tuple[x, y: int] =
-  ## The top-left corner, in the screen's coordinates, of a window of this
-  ## size centred in `area`: where a front-end asks for its window so that it
-  ## opens on the display whose work area it was fitted to. A window larger
-  ## than the work area in a dimension (a size given on the command line)
-  ## starts at the work area's edge in it, so its title bar stays reachable.
-  ## Meaningful only for a work area that was read (`workAreaKnown`).
-  (x: area.x + max(0, area.width - width) div 2,
-   y: area.y + max(0, area.height - height) div 2)
+  result = launch
+  if not launch.explicitWidth:
+    result.width = fitted.width
+    result.minWidth = min(launch.minWidth, fitted.width)
+  if not launch.explicitHeight:
+    result.height = fitted.height
+    result.minHeight = min(launch.minHeight, fitted.height)
 
 when not defined(js):
   import std/os

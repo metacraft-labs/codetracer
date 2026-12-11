@@ -2,7 +2,7 @@ import
   std / [ async, jsffi, json, strutils, strformat, os, tables ],
   electron_vars, server_config, base_handlers, config, lsp_bridge,
   visual_replay_player, window_routing, agent_harbor_follower,
-  nested_tiling_main, window_work_area,
+  nested_tiling_main, window_opening,
   ../lib/[ jslib, electron_lib ],
   ../[ types, config as frontend_config ],
   ../../common/[ paths, ct_logging, window_policy, config_file_write ]
@@ -48,38 +48,14 @@ proc onWindowClose(win: js; e: js) =
       win.webContents.send "CODETRACER::close", js{}
 
 proc windowLaunchOf*(config: Config): WindowLaunch =
-  ## PLAT-69 (C5): how the window opens, from the user's `window:` entry —
-  ## the policy the GPUI front-end applies too (`common/window_policy`).
-  ##
-  ## The entry is read as UNTYPED JavaScript: js-yaml hands back whatever the
-  ## file holds, so a field is taken only when it has the type the setting
-  ## needs, and anything else counts as "not given" and is reported. A config
-  ## file from before the entry existed has none, and opens maximized as the
-  ## desktop always did.
-  var initial = ""
-  var width, height = 0
-  var problems: seq[string]
-  if not config.isNil:
-    let entry = config.toJs[cstring"window"]
-    if not entry.isUndefined and not entry.isNull:
-      if jsTypeOf(entry[cstring"initial"]) == cstring"string":
-        initial = $entry[cstring"initial"].to(cstring)
-      elif not entry[cstring"initial"].isUndefined:
-        problems.add "window.initial is not a string"
-      proc extent(key: string; problems: var seq[string]): int =
-        let value = entry[cstring(key)]
-        if jsTypeOf(value) == cstring"number":
-          result = value.to(int)
-          if result == 0:
-            problems.add "window." & key & ": 0 is not a window size"
-        elif not value.isUndefined:
-          problems.add "window." & key & " is not a number"
-      width = extent("width", problems)
-      height = extent("height", problems)
-  let parsed = parseWindowSetting(initial, width, height)
-  for p in problems & parsed.problems:
+  ## PLAT-69 (C5): how the window opens, from the user's `window:` entry
+  ## (`window_opening.windowLaunchOfEntry` reads it, and says how). A problem
+  ## with the entry is logged, and never stops the window from opening.
+  let entry = if config.isNil: jsUndefined else: config.toJs[cstring"window"]
+  let read = windowLaunchOfEntry(entry)
+  for p in read.problems:
     warnPrint "config: ", p
-  resolveWindowLaunch(parsed.setting)
+  read.launch
 
 proc createMainWindow*(config: Config = nil): js =
   when not defined(server):
@@ -94,34 +70,16 @@ proc createMainWindow*(config: Config = nil): js =
         else:
           sourceIconPath
 
-    # PLAT-69 (C5): the size and state the user configured (`window:`),
-    # fitted to the work area of the display the window opens on — a size
-    # larger than that display would open a window whose edges cannot be
-    # reached — and the window is asked for ON that display, centred in its
-    # work area, so the display it was fitted to is the display it opens on
-    # (`window_work_area` says which display that is, and where the platform
-    # does not let a window be placed).
-    let area = openingWorkArea(electron.screen)
-    let launch = clampLaunchToWorkArea(windowLaunchOf(config), area)
-
     var initInfo = newJsObject()
     initInfo = js{
       "title": cstring"CodeTracer",
       "icon": iconPath,
-      "width": launch.width,
-      "height": launch.height,
-      "minWidth": launch.minWidth,
-      "minHeight": launch.minHeight,
       "webPreferences": js{
         "nodeIntegration": true,
         "contextIsolation": false,
         "spellcheck": false
       },
     }
-    if workAreaKnown(area):
-      let corner = centredIn(launch.width, launch.height, area)
-      initInfo["x"] = corner.x
-      initInfo["y"] = corner.y
 
     when defined(ctmacos):
       initInfo["titleBarStyle"] = cstring"hidden"
@@ -142,7 +100,14 @@ proc createMainWindow*(config: Config = nil): js =
       initInfo["frame"] = false
       initInfo["transparent"] = true
 
-    let win = jsnew electron.BrowserWindow(initInfo)
+    # PLAT-69 (C5): the window's size, its minimum and the display it opens
+    # on are `window_opening.openDesktopWindow`'s alone — the size and state
+    # the user configured (`window:`), fitted to the work area of the display
+    # Electron opens the window on. Nothing here sizes or places the window.
+    let opened = openDesktopWindow(electron.BrowserWindow, electron.screen,
+                                   initInfo, windowLaunchOf(config),
+                                   nodeProcess.platform)
+    let win = opened.window
     win.on("maximize", proc() =
       win.webContents.executeJavaScript("document.body.style.backgroundColor = 'black';"))
     win.on("unmaximize", proc() =
@@ -150,14 +115,8 @@ proc createMainWindow*(config: Config = nil): js =
     # PLAT-69: maximized only when the setting says so (its default does).
     # Said in the log, because a compositor that ignores the request (sway,
     # for a floating window) leaves the request itself unobservable.
-    infoPrint "index: window opens ",
-              (if launch.maximized: "maximized" else: "windowed"), " ",
-              $launch.width, "x", $launch.height,
-              (if workAreaKnown(area):
-                 " in the work area " & $area.width & "x" & $area.height &
-                 " at " & $area.x & "," & $area.y
-               else: " (the work area could not be read)")
-    if launch.maximized:
+    infoPrint "index: window opens ", describeOpening(opened)
+    if opened.launch.maximized:
       win.maximize()
     let url = "file://" & $codetracerExeDir & "/index.html"
 

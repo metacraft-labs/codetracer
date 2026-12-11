@@ -51,8 +51,13 @@ theme: "default_dark"
 # the window, on the desktop and in the GPUI front-end alike:
 #   initial: maximized | windowed
 #   width / height: the windowed size, which a maximized window restores to
-#   (never below 1050x600). The GPUI front-end's `--width` / `--height`
-#   override it and open a window of exactly that size.
+#   (never below 1050x600). The desktop shrinks a size larger than the
+#   screen it opens the window on to fit that screen, less its panels and
+#   docks — below 1050x600 if the screen is smaller. A window manager that
+#   then moves the window to another screen (on Wayland the compositor
+#   picks it) does not resize it. The GPUI front-end does not shrink it
+#   yet; its `--width` / `--height` override the size and open a window of
+#   exactly that size.
 window:
   initial: maximized
   width: 1900
