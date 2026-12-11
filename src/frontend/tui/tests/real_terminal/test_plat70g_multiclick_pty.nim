@@ -91,7 +91,7 @@ proc waitAtTick(sess: var TuiTestSession; tick: int) =
   ## Until the status line's location says the debugger is at `tick`.
   let deadline = getMonoTime() + initDuration(seconds = 30)
   while getMonoTime() < deadline:
-    if locationTick(sess.snap().text(StatusRow)) == tick: return
+    if statusTick(sess.snap().text(StatusRow)) == tick: return
     sleep(40)
   raise newException(AssertionFailedError, "the location never reached tick " &
     $tick & ": " & sess.snap().text(StatusRow))
@@ -356,7 +356,7 @@ suite "Debug mode, a real recording":
 
   proc tickNow(sess: var TuiTestSession): string =
     ## The status line's location tick (`screen_tick`), as text.
-    $locationTick(sess.snap().text(StatusRow))
+    $statusTick(sess.snap().text(StatusRow))
 
   test ":set multi-click-interval=600 makes 450 ms a double click":
     var sess = openCalc()
