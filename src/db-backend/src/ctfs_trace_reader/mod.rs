@@ -155,6 +155,162 @@ struct CallRange {
     exit_step: u64,
 }
 
+/// The return values a container's `calls.dat` records, for the call table the
+/// Nim reader builds (`open_new_format_nim`, and its follow refresh
+/// `refresh_follow_calls_from_nim`).
+///
+/// The Nim FFI exposes a call's scalar fields, children and arguments but no
+/// accessor for its return value, so that table takes each call's value from
+/// the call's own `calls.dat` record, decoded by
+/// [`call_stream_source::recorded_return_values`]: the decode
+/// `TraceReader::seekable_call` uses, so `call(k)` and `seekable_call(k)` agree.
+/// Without it every call of a natively opened trace read `None`, and the
+/// callstack, a stop's return value and the flow pane's return line, which read
+/// `call(k)`, showed no return value at all.
+///
+/// A call keeps `ValueRecord::None` when its record is not at hand: the
+/// container's `calls.dat` does not decode (logged), or, in follow mode, the
+/// pure-Rust snapshot has not reached the call yet (the next refresh rebuilds
+/// the table). A record whose function or entry step differs from the call the
+/// Nim reader reports at the same key is not attached (logged): a value never
+/// lands on a call that did not return it.
+#[cfg(feature = "nim-reader")]
+struct RecordedReturnValues {
+    /// Indexed by call key; a slot is emptied when its value is handed out.
+    values: Vec<Option<call_stream_source::RecordedReturnValue>>,
+}
+
+#[cfg(feature = "nim-reader")]
+impl RecordedReturnValues {
+    /// No recorded values: every call keeps `ValueRecord::None`.
+    fn empty() -> Self {
+        Self { values: Vec::new() }
+    }
+
+    /// Decode the return values in `ctfs`'s `calls.dat` for the `call_count`
+    /// calls the Nim reader reports. Decodes nothing when there is no call.
+    fn read(ctfs: &mut CtfsReader, call_count: u64) -> Self {
+        if call_count == 0 {
+            return Self::empty();
+        }
+        let values = match call_stream_source::recorded_return_values(ctfs) {
+            Ok(Some(values)) => values,
+            Ok(None) => Vec::new(),
+            Err(e) => {
+                warn!(
+                    "CTFS: calls.dat could not be decoded for its return values ({e}); the {call_count} call(s) \
+                     the Nim reader reports keep a None return value"
+                );
+                Vec::new()
+            }
+        };
+        if values.len() as u64 != call_count {
+            info!(
+                "CTFS: calls.dat decodes {} call record(s) for the {call_count} call(s) the Nim reader reports; \
+                 a call without a decoded record keeps a None return value",
+                values.len()
+            );
+        }
+        Self {
+            values: values.into_iter().map(Some).collect(),
+        }
+    }
+
+    /// The return value of call `key`, which the Nim reader reports as a call
+    /// of `function_id` entered at step `entry_step`.
+    fn take(&mut self, key: u64, function_id: u64, entry_step: u64) -> ValueRecord {
+        let none = ValueRecord::None { type_id: TypeId(0) };
+        let Some(recorded) = usize::try_from(key)
+            .ok()
+            .and_then(|index| self.values.get_mut(index))
+            .and_then(|slot| slot.take())
+        else {
+            return none;
+        };
+        if recorded.function_id == FunctionId(function_id as usize) && recorded.entry_step == StepId(entry_step as i64)
+        {
+            recorded.value
+        } else {
+            warn!(
+                "call {key}: the Nim reader reports function {function_id} entered at step {entry_step}, but calls.dat \
+                 record {key} decodes as function {} entered at step {}; its return value is not attached",
+                recorded.function_id.0, recorded.entry_step.0
+            );
+            none
+        }
+    }
+}
+
+#[cfg(all(test, feature = "nim-reader"))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod recorded_return_values_tests {
+    use super::*;
+    use call_stream_source::RecordedReturnValue;
+
+    /// A decoded record of `function_id`, entered at `entry_step`, returning
+    /// the string `text`.
+    fn returning(function_id: usize, entry_step: i64, text: &str) -> Option<RecordedReturnValue> {
+        Some(RecordedReturnValue {
+            function_id: FunctionId(function_id),
+            entry_step: StepId(entry_step),
+            value: string(text),
+        })
+    }
+
+    fn string(text: &str) -> ValueRecord {
+        ValueRecord::String {
+            text: text.to_string(),
+            type_id: TypeId(1),
+        }
+    }
+
+    fn is_none(value: &ValueRecord) -> bool {
+        matches!(value, ValueRecord::None { .. })
+    }
+
+    /// A recorded value reaches only the call its record describes: same key,
+    /// same function, same entry step. Anything else keeps `None`.
+    #[test]
+    fn a_recorded_value_reaches_only_the_call_its_record_describes() {
+        let mut values = RecordedReturnValues {
+            values: vec![returning(3, 0, "a"), returning(4, 2, "b"), returning(5, 5, "c")],
+        };
+        assert_eq!(values.take(0, 3, 0), string("a"), "the record is the reported call");
+        assert!(
+            is_none(&values.take(1, 9, 2)),
+            "another function at the same key: not attached"
+        );
+        assert!(
+            is_none(&values.take(2, 5, 6)),
+            "the same function entered at another step: not attached"
+        );
+        assert!(
+            is_none(&values.take(3, 6, 9)),
+            "a call past the decoded records (a follow snapshot behind the Nim reader): None"
+        );
+    }
+
+    /// With no recorded values every call keeps `None`.
+    #[test]
+    fn without_recorded_values_every_call_keeps_none() {
+        let mut values = RecordedReturnValues::empty();
+        assert!(is_none(&values.take(0, 0, 0)));
+    }
+
+    /// A call stream that does not decode costs the return values, never the
+    /// open: every call keeps `None`.
+    #[test]
+    fn an_undecodable_call_stream_leaves_every_call_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("badcalls.ct");
+        ctfs_container::write_minimal_ctfs(&path, &[("calls.dat", b"\x01"), ("calls.idx", b"\x01")]).unwrap();
+        let mut ctfs = CtfsReader::from_bytes(std::fs::read(&path).unwrap()).unwrap();
+        let mut values = RecordedReturnValues::read(&mut ctfs, 2);
+        assert!(is_none(&values.take(0, 0, 0)));
+        assert!(is_none(&values.take(1, 0, 0)));
+    }
+}
+
 #[derive(Debug)]
 pub struct CTFSTraceReader {
     /// The fully-populated in-memory database, built from CTFS contents
@@ -598,6 +754,12 @@ impl CTFSTraceReader {
         let call_count = reader.call_count();
         let mut calls = Vec::with_capacity(call_count as usize);
         let mut call_ranges = Vec::with_capacity(call_count as usize);
+        // As at open, each call's return value comes from its `calls.dat`
+        // record, here as the refreshed follow source holds it.
+        let mut return_values = match self.follow_ctfs.as_mut() {
+            Some(ctfs) => RecordedReturnValues::read(ctfs, call_count),
+            None => RecordedReturnValues::empty(),
+        };
 
         for key in 0..call_count {
             let (function_id, parent_key, entry_step, exit_step, depth, children_count) =
@@ -646,7 +808,7 @@ impl CTFSTraceReader {
                 key: CallKey(key as i64),
                 function_id: FunctionId(function_id as usize),
                 args,
-                return_value: ValueRecord::None { type_id: TypeId(0) },
+                return_value: return_values.take(key, function_id, entry_step),
                 step_id: StepId(entry_step as i64),
                 depth: depth as usize,
                 parent_key: CallKey(parent_key),
@@ -2276,6 +2438,10 @@ impl CTFSTraceReader {
         // We also store entry_step/exit_step per call so we can later
         // assign call_key to each step.
         let mut call_ranges: Vec<CallRange> = Vec::with_capacity(call_count as usize);
+        // The Nim FFI has no accessor for a call's return value: each call's
+        // comes from its `calls.dat` record, through the decode the seekable
+        // path uses (see `RecordedReturnValues`).
+        let mut return_values = RecordedReturnValues::read(ctfs, call_count);
 
         for key in 0..call_count {
             let (function_id, parent_key, entry_step, exit_step, depth, children_count) =
@@ -2331,7 +2497,7 @@ impl CTFSTraceReader {
                 key: CallKey(key as i64),
                 function_id: FunctionId(function_id as usize),
                 args,
-                return_value: ValueRecord::None { type_id: TypeId(0) }, // TODO: return values
+                return_value: return_values.take(key, function_id, entry_step),
                 step_id: StepId(entry_step as i64),
                 depth: depth as usize,
                 parent_key: CallKey(parent_key),

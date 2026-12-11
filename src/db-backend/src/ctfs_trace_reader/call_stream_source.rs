@@ -219,6 +219,48 @@ impl SeekableCallStream {
     }
 }
 
+/// One call's return value as its `calls.dat` record stores it, with the fields
+/// that say which call the record is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordedReturnValue {
+    /// The record's `function_id`.
+    pub function_id: FunctionId,
+    /// The record's `first_step_id`: the step the call was entered at.
+    pub entry_step: StepId,
+    /// The return value, decoded as [`SeekableCallStream::call`] decodes it:
+    /// `ValueRecord::None` for a void return.
+    pub value: ValueRecord,
+}
+
+/// The return value of every call record in `ctfs`'s `calls.dat`, in call-key
+/// order, each decoded exactly as [`SeekableCallStream::call`] decodes it.
+/// `Ok(None)` when the container has no `calls.dat`.
+///
+/// This is how the call table the Nim reader builds gets its return values: the
+/// Nim FFI exposes a call's scalar fields, children and arguments, but not its
+/// return value, so that table takes the value from the same record through
+/// this module's decode, and `TraceReader::call` and
+/// `TraceReader::seekable_call` agree on it. The stream is read in order, so
+/// each chunk is inflated once.
+pub fn recorded_return_values(ctfs: &mut CtfsReader) -> Result<Option<Vec<RecordedReturnValue>>, String> {
+    let Some(mut reader) = open_call_reader_from_ctfs(ctfs)? else {
+        return Ok(None);
+    };
+    let count = reader.count();
+    let mut values = Vec::with_capacity(count as usize);
+    for key in 0..count {
+        let record = reader
+            .read(key)
+            .map_err(|e| format!("calls.dat[{key}] read failed: {e}"))?;
+        values.push(RecordedReturnValue {
+            function_id: FunctionId(record.function_id as usize),
+            entry_step: StepId(record.first_step_id as i64),
+            value: decode_return_value(&record.return_value),
+        });
+    }
+    Ok(Some(values))
+}
+
 fn open_call_reader_from_ctfs(ctfs: &mut CtfsReader) -> Result<Option<CallStreamReader>, String> {
     // Structural presence of `calls.dat` decides existence, not the
     // `has_call_stream` hint bit or `meta.dat` presence — the LIVE refresh path
@@ -504,5 +546,113 @@ mod tests {
         assert_eq!(call.args.len(), 1);
         assert_eq!(call.args[0].variable_id, VariableId(5));
         assert!(matches!(call.args[0].value, ValueRecord::None { .. }));
+    }
+
+    /// A container whose only members are `files`.
+    fn container(files: &[(&str, &[u8])]) -> CtfsReader {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("calls.ct");
+        crate::ctfs_trace_reader::ctfs_container::write_minimal_ctfs(&path, files).unwrap();
+        CtfsReader::from_bytes(std::fs::read(&path).unwrap()).unwrap()
+    }
+
+    /// A container holding `records` as its call stream, `chunk_size` records
+    /// to a chunk, encoded by the writer the recorders use.
+    fn container_with_calls(records: &[CallStreamRecord], chunk_size: usize) -> CtfsReader {
+        let encoded = codetracer_trace_writer::call_stream::encode_call_stream(records, chunk_size, 3).unwrap();
+        container(&[("calls.dat", &encoded.dat), ("calls.idx", &encoded.idx)])
+    }
+
+    /// A root call of `function_id`, entered at `first_step_id`, whose record
+    /// stores `return_value`.
+    fn record_returning(
+        call_key: u64,
+        function_id: u64,
+        first_step_id: u64,
+        return_value: Vec<u8>,
+    ) -> CallStreamRecord {
+        CallStreamRecord {
+            call_key,
+            function_id,
+            parent_key: -1,
+            first_step_id,
+            last_step_id: first_step_id,
+            depth: 0,
+            args: Vec::new(),
+            return_value,
+            raised_exception: Vec::new(),
+            children: Vec::new(),
+        }
+    }
+
+    /// `recorded_return_values` yields every record's return value in call-key
+    /// order, across a chunk boundary, with the identity of the record it came
+    /// from, and each value is the one `SeekableCallStream::call` decodes from
+    /// the same record: a CBOR value as itself, the void marker and an empty
+    /// field as `None`.
+    #[test]
+    fn recorded_return_values_are_the_seekable_decode_of_every_record() {
+        let x = ValueRecord::String {
+            text: "x".to_string(),
+            type_id: TypeId(1),
+        };
+        let seven = ValueRecord::Int {
+            i: 7,
+            type_id: TypeId(2),
+        };
+        let none = ValueRecord::None { type_id: TypeId(0) };
+        let records = vec![
+            record_returning(0, 3, 0, cbor(&x)),
+            record_returning(1, 4, 2, vec![VOID_RETURN_MARKER]),
+            record_returning(2, 5, 5, cbor(&seven)),
+            record_returning(3, 6, 9, Vec::new()),
+        ];
+        // Two records to a chunk, so the read crosses a chunk boundary.
+        let mut ctfs = container_with_calls(&records, 2);
+
+        let values = recorded_return_values(&mut ctfs)
+            .unwrap()
+            .expect("the container has a call stream");
+        let recorded = |function_id: usize, entry_step: i64, value: &ValueRecord| RecordedReturnValue {
+            function_id: FunctionId(function_id),
+            entry_step: StepId(entry_step),
+            value: value.clone(),
+        };
+        assert_eq!(
+            values,
+            vec![
+                recorded(3, 0, &x),
+                recorded(4, 2, &none),
+                recorded(5, 5, &seven),
+                recorded(6, 9, &none),
+            ]
+        );
+
+        let stream = SeekableCallStream::open_from_ctfs(&mut ctfs)
+            .unwrap()
+            .expect("the container has a call stream");
+        for (key, value) in values.iter().enumerate() {
+            let call = stream.call(CallKey(key as i64)).expect("a seekable call per record");
+            assert_eq!(
+                value.value, call.return_value,
+                "call {key}: both decodes read the same return value"
+            );
+        }
+    }
+
+    /// A container without a call stream records no return values, and that
+    /// is not an error.
+    #[test]
+    fn recorded_return_values_is_none_without_a_call_stream() {
+        let mut ctfs = container(&[("paths.dat", b"\x00")]);
+        assert_eq!(recorded_return_values(&mut ctfs).unwrap(), None);
+    }
+
+    /// A call stream whose index does not parse is an error the caller sees,
+    /// not an empty list that would read as "no call returned anything".
+    #[test]
+    fn recorded_return_values_reports_an_undecodable_call_stream() {
+        let mut ctfs = container(&[("calls.dat", b"\x01"), ("calls.idx", b"\x01")]);
+        assert!(recorded_return_values(&mut ctfs).is_err());
     }
 }
