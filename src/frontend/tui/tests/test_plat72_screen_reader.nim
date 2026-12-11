@@ -50,12 +50,17 @@ import ./fixtures/fixture_provider
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 213
+const ExpectedAssertions = 207
+  ## 213 -> 207, measured: `b95bb1e33` removed the glyph table's three status
+  ## roles (running, error, stopped). Each kept its glyph, so the quiet
+  ## column's sweep checked each of them twice: six fewer. Every case still
+  ## runs every check, the full screen on a real recording included.
   ## 211 -> 213, measured: `grPluginMarker` (a plugin's source marker with no
   ## glyph of its own) is a role that keeps its glyph, so it adds two.
-  ## Measured: the quiet column checks each of the 47 glyph roles (one for a
-  ## decorative role, two for one that keeps its glyph), the full screen
-  ## nine per pane over four panes.
+  ## Measured: the quiet column checks each of the 53 glyph roles, one check
+  ## for each of the 16 decorative roles and two for each of the 37 that keep
+  ## their glyph (90), then 17 more; the full screen checks eight per pane
+  ## over four panes, and two besides (34); the other five cases check 66.
 
 var countedAssertions = 0
 

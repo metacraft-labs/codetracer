@@ -1370,7 +1370,7 @@ src/frontend/tui/tests/plat70f-pointer-mutation-control.sha256	src/frontend/gpui
 src/frontend/tui/tests/plat70h-scrollbar-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plat70h_scrollbar_model.nim	3a0689bc490459eb4cbddf7fd3075630474fdc4eab1561b290e315f87af61349	bd0b61c9e2a625d36855bc4e22f13d156ab35824faec65973ca72c0f075bfa66
 src/frontend/tui/tests/plat70h-scrollbar-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat70h_scrollbars_pty.nim	385f02390637e76f28521e386fb1e3c584088f0af1910fe5cd52f0fe5529de4e	da660469c726e9dadc9f0ad04af375ec9b8e280ac606854c48d61af150006f91
 src/frontend/tui/tests/plat70h-scrollbar-mutation-control.sha256	src/frontend/gpui/tests/test_m73_gpui_editor_scroll_plan.nim	754a8a0213e77ee3d79eef0f73c4e045edeb6a5a79fa849c5d846f99d5014f37	7860e90cf37fcb469eaca8617a86a5a46a6b26cc7f15f74035756f1874e2888c
-src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend/tui/tests/test_plat72_screen_reader.nim	5851899b55feb764532cd8d20f53c49d42388cc3e89e7be3664d35b37c3057cb	3677482f9725e69ba69761b9d6de5caca495a09259592e05b63b36195f601e3e
+src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend/tui/tests/test_plat72_screen_reader.nim	5851899b55feb764532cd8d20f53c49d42388cc3e89e7be3664d35b37c3057cb	069ecc1f66d4abdadad7c20c9758ae8e21fd8f713d79bdf4f9c85e52bc62b96e
 src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat72_screen_reader_pty.nim	55bae92e0aef0aceb3962d3f301c3a45906a45c83925b733a2998c46d38429d6	e4483c0467e1fb1e2a419e21bf311eb4ae7a7393cace22ac76d9259516c68247
 src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_terminal_diagnostics_pty.nim	371467787c03bb1b47f730666ad0cd7c375d3365459f17232a8c2d287cf750d5	b9c8bcecacd11823445cc8fac61caf559e3a3e6b8dbb30e0ace94b8a16f3daf9
 src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_async_compat_wasm_arm.nim	938b658f452638cffee02b706c077ae915b97ac18050fb13eb2eb5c458be929e	3d9354c2e8e4ba7234c2c440aa0f69f3cab62224ffd94d2b7ea221d54af9c1c9
@@ -1503,3 +1503,8 @@ src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend
 src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend/tui/app/theme/terminal_report.nim	81e926e3dd54e3e5d83c565557a568d127f7b943bb1775d1351770c5eb5bf285	2c5388fba5329f6c3110f514c9f18368f94af39527f0bf5864c219db30394a2d
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/tui/host/terminal_driver.nim	a4acfbaa711b3e4b8a0ededca82a5cd2ee562dd8450dacee87b5d1560b63f804	ac751f502b0ea70a3412c00bd83c293a043abb6888d51e580e44282d5251ea38
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/tui/app/theme/capabilities.nim	a1a223ba76a4b30733d0b71c46886747b42d7b9ca0a7b0e8d5e9221a77c0889f	1c0b34d35c162e5e8ec378e75b166d0fcf567eb943f108d47c8d9d0cf8614ce5
+
+# 2026-12-10, test_plat72_screen_reader.nim declares the count it measures
+# (213 -> 207: b95bb1e33 removed three glyph roles its quiet-column sweep checks
+# twice each). Its plat72 line above was updated in place; that harness owes a
+# re-grade for these bytes. Its needle scan is clean (20 arms).
