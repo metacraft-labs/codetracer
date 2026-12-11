@@ -13,8 +13,8 @@
 ## would have caught the rot, and it costs seconds.
 ##
 ## AS-2 brought the call sites back up to date (`Artifact-Store.md` §8, defect
-## 5), which is what turned this lane green. Three of them had to change, and
-## each change is a fact about the current API rather than a spelling fix:
+## 5), which is what turned this lane green. Three of them had to change; the
+## two that remain are facts about the current API rather than spelling fixes:
 ##
 ## * ``uploadTrace`` now **returns** its result instead of ending every path in
 ##   ``quit(...)`` (§8 defect 2), so a caller — this suite included — can look
@@ -25,24 +25,23 @@
 ##   share link, so the round trip is upload → link → download with no
 ##   key-decoding step in between; ``extractInfoFromKey`` is gone because the
 ##   thing it decoded is gone.
-## * ``deleteRemoteFile`` reaches a *different* service from the ``/api/v1/``
-##   family (`Artifact-Store.md` §1, correction 3) and its ``controlId`` comes
-##   from the local trace row rather than from an upload result, so the delete
-##   leg reads it from there.
+##
+## The third was the delete leg, ``delete.nim``'s ``deleteRemoteFile``. It is
+## gone with that module, so the round trip ends at the download. No ``ct``
+## command reached the module any more, and an uploaded recording is deleted in
+## the web app, by someone signed in there who may delete it. A ``ct`` command
+## that deletes one would come with its own test.
 
-import std/[ unittest, os, strutils, options ]
-import ./[ upload, download, delete ]
+import std/[ unittest, strutils, options ]
+import ./[ upload, download ]
 # `UploadedInfo` and the `ArtifactKind` its `kind` field names.
 import ../utilities/types
-import ../../common/config
 import ../trace/shell
-
-let conf = loadConfig(folder=getCurrentDir(), inTest=false)
 
 suite "Artifact sharing round-trip (LIVE — never run automatically)":
 
   # At least one trace recording needs to be present.
-  test "upload a recording, download it back from its link, then delete it":
+  test "upload a recording and download it back from its link":
     echo "Uploading"
     # M-REC-8: ``recordingId`` is a UUIDv7 recording-id string.  The
     # placeholder below keeps the shape obvious; a real run needs a real id.
@@ -65,8 +64,3 @@ suite "Artifact sharing round-trip (LIVE — never run automatically)":
     let newId = downloadTrace(info.shareUrl)
     echo "Downloaded recording id: ", newId
     check newId.len > 0
-
-    echo "Deleting"
-    deleteRemoteFile($trace.recordingId, $trace.controlId, conf)
-    expect Exception:
-      discard downloadTrace(info.shareUrl)
