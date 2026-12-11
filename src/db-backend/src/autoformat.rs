@@ -550,7 +550,7 @@ fn which(binary: &str) -> bool {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::path::PathBuf;
 
@@ -614,6 +614,11 @@ mod tests {
         assert!(!autoformat_enabled());
         unsafe { std::env::set_var(key, "false") };
         assert!(!autoformat_enabled());
+        unsafe { std::env::set_var(key, "No") };
+        assert!(!autoformat_enabled());
+        // Surrounding whitespace does not hide an "off" value.
+        unsafe { std::env::set_var(key, " off\n") };
+        assert!(!autoformat_enabled());
         unsafe { std::env::set_var(key, "1") };
         assert!(autoformat_enabled());
         match orig {
@@ -630,6 +635,8 @@ mod tests {
         assert_eq!(minified_threshold(), DEFAULT_MINIFIED_THRESHOLD);
         unsafe { std::env::set_var(key, "1000") };
         assert_eq!(minified_threshold(), 1000);
+        unsafe { std::env::set_var(key, " 750 ") };
+        assert_eq!(minified_threshold(), 750);
         unsafe { std::env::set_var(key, "not-a-number") };
         assert_eq!(minified_threshold(), DEFAULT_MINIFIED_THRESHOLD);
         match orig {
@@ -731,6 +738,395 @@ mod tests {
                 eprintln!("SKIP autoformat_formats_minified_js: formatter timed out under load");
             }
             Err(e) => panic!("unexpected autoformat error: {e}"),
+        }
+    }
+
+    /// "Looks minified" means the average line length strictly EXCEEDS the
+    /// threshold, and it is the average, not the total, that is compared.
+    #[test]
+    fn looks_minified_compares_the_average_strictly_above_the_threshold() {
+        let line = "x".repeat(100);
+        assert!(
+            !looks_minified(&line, 100),
+            "an average equal to the threshold does not exceed it"
+        );
+        assert!(looks_minified(&line, 99));
+        // 200 lines of 10 characters: a large total, a small average.
+        let many_short_lines = "abcdefghij\n".repeat(200);
+        assert!(!looks_minified(&many_short_lines, 100));
+    }
+
+    /// The documented default threshold is 500 characters per line.
+    #[test]
+    fn looks_minified_uses_a_500_character_default_threshold() {
+        assert!(!looks_minified(&"z".repeat(450), DEFAULT_MINIFIED_THRESHOLD));
+        assert!(!looks_minified(&"z".repeat(500), DEFAULT_MINIFIED_THRESHOLD));
+        assert!(looks_minified(&"z".repeat(501), DEFAULT_MINIFIED_THRESHOLD));
+    }
+
+    /// Blank and whitespace-only lines do not dilute the average, and line
+    /// length is counted in characters, not UTF-8 bytes.
+    #[test]
+    fn looks_minified_skips_blank_lines_and_counts_characters() {
+        let padded = format!("\n\n{}\n\n   \n\t\n", "y".repeat(600));
+        assert!(looks_minified(&padded, DEFAULT_MINIFIED_THRESHOLD));
+        // 300 two-byte characters: 300 characters but 600 bytes.
+        assert!(!looks_minified(&"é".repeat(300), DEFAULT_MINIFIED_THRESHOLD));
+        assert!(looks_minified(&"é".repeat(300), 299));
+    }
+
+    /// Every documented JavaScript / TypeScript extension selects prettier
+    /// and `.py` selects black, whatever the case of the extension.
+    #[test]
+    fn source_language_follows_the_documented_extensions_in_any_case() {
+        for name in [
+            "a.js", "a.jsx", "a.mjs", "a.cjs", "a.ts", "a.tsx", "A.JS", "b.Tsx", "c.MJS",
+        ] {
+            assert_eq!(lang_of(Path::new(name)), Some(Lang::JavaScript), "{name}");
+        }
+        for name in ["a.py", "B.PY"] {
+            assert_eq!(lang_of(Path::new(name)), Some(Lang::Python), "{name}");
+        }
+        for name in ["a.rb", "a.json", "a.min", "py", "a.py.bak"] {
+            assert_eq!(lang_of(Path::new(name)), None, "{name}");
+        }
+    }
+
+    /// An anchor is an identifier run of at least three characters, where
+    /// `_` and `$` are identifier characters; shorter runs never anchor.
+    #[test]
+    fn position_map_anchors_need_three_identifier_characters() {
+        // Only two-character identifiers: nothing anchors.
+        assert!(PositionMap::from_diff("ab(cd);\n", "ab(cd);\n").is_empty());
+        // A three-character identifier anchors its line.
+        let map = PositionMap::from_diff("ab(xyz);\n", "ab(\n  xyz\n);\n");
+        assert_eq!(map.project(1, 4), Some((2, 1)));
+        // `_` and `$` join the characters around them into one run.
+        let map = PositionMap::from_diff("a_b();\n$ab();\n", "go();\na_b();\n$ab();\n");
+        assert_eq!(map.project(1, 1), Some((2, 1)));
+        assert_eq!(map.project(2, 1), Some((3, 1)));
+        assert_eq!(map.len(), 2);
+    }
+
+    /// An identifier that ends the line (no punctuation after it) still
+    /// anchors the line.
+    #[test]
+    fn position_map_anchors_on_an_identifier_at_the_end_of_the_line() {
+        let map = PositionMap::from_diff("return total\n", "// header\nreturn total;\n");
+        assert_eq!(map.project(1, 1), Some((2, 1)));
+    }
+
+    /// Common JavaScript and Python keywords never anchor a line: the first
+    /// other identifier on the line does.
+    #[test]
+    fn position_map_never_anchors_on_common_keywords() {
+        for (original, formatted) in [
+            (
+                "const result=compute(1);",
+                "// const, let and var\nconst result = compute(1);\n",
+            ),
+            (
+                "let result=compute(1);",
+                "// const, let and var\nlet result = compute(1);\n",
+            ),
+            (
+                "def handler(x): return x",
+                "# def and lambda\ndef handler(x):\n    return x\n",
+            ),
+            ("lambda value: value", "# def and lambda\nlambda value: value\n"),
+            ("await loadAll()", "// async and await\nawait loadAll();\n"),
+        ] {
+            let map = PositionMap::from_diff(original, formatted);
+            assert_eq!(map.project(1, 1), Some((2, 1)), "{original:?}");
+        }
+    }
+
+    /// Projection is monotonic: an anchor that also occurs earlier in the
+    /// formatted output maps to its occurrence after the previous line's
+    /// match, and two original lines may land on the same formatted line.
+    #[test]
+    fn position_map_scans_forward_and_allows_shared_lines() {
+        let map = PositionMap::from_diff("alpha();\nbeta();\nalpha();\n", "alpha();\nbeta();\nalpha();\n");
+        assert_eq!(map.project(1, 1), Some((1, 1)));
+        assert_eq!(map.project(2, 1), Some((2, 1)));
+        assert_eq!(
+            map.project(3, 1),
+            Some((3, 1)),
+            "the repeated anchor maps forward, not back to line 1"
+        );
+
+        let map = PositionMap::from_diff("alpha();\nbeta();\n", "alpha(); beta();\n");
+        assert_eq!(map.project(1, 1), Some((1, 1)));
+        assert_eq!(
+            map.project(2, 1),
+            Some((1, 1)),
+            "both statements reflowed onto one line"
+        );
+        assert_eq!(map.len(), 2);
+    }
+
+    /// The formatter runner pipes the input to the child's stdin and
+    /// returns what the child wrote to stdout.
+    #[cfg(unix)]
+    #[test]
+    fn run_with_stdin_returns_the_childs_stdout() {
+        let out = run_with_stdin(
+            Command::new("cat")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+            "line one\nline two\n",
+        )
+        .expect("cat echoes its input");
+        assert_eq!(out, "line one\nline two\n");
+    }
+
+    /// A formatter that exits non-zero is reported as `SubprocessFailed`
+    /// carrying its exit code and what it wrote to stderr.
+    #[cfg(unix)]
+    #[test]
+    fn run_with_stdin_reports_a_failing_child_with_its_stderr() {
+        let res = run_with_stdin(
+            Command::new("sh")
+                .arg("-c")
+                .arg("cat >/dev/null; echo 'cannot parse the input' >&2; exit 3")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+            "x = 1\n",
+        );
+        assert!(
+            matches!(&res, Err(AutoFormatError::SubprocessFailed(msg))
+                if msg.contains("cannot parse the input") && msg.contains("Some(3)")),
+            "unexpected result: {res:?}"
+        );
+    }
+
+    /// Fake formatters for the tests that run one.  With them those tests
+    /// depend neither on which `prettier`, `npx` or `black` a host has
+    /// installed nor on how their versions lay code out, and they run in
+    /// every lane, including the lanes that provide none of the three.
+    ///
+    /// The code under test finds its formatter on `PATH`, which every test
+    /// thread of this binary shares, so a test cannot put a fake on it
+    /// in-process.  [`in_child_with_fakes`] runs the test again in a child
+    /// copy of this test binary instead, whose `PATH` holds nothing but the
+    /// fakes, and the test makes its checks there.
+    ///
+    /// The fakes are `sh` scripts made of shell builtins only, since the
+    /// child's `PATH` holds nothing else; hence Unix only.
+    #[cfg(unix)]
+    pub(crate) mod fake_formatters {
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::Path;
+        use std::process::Command;
+
+        /// Set only in the child copy of the test binary.
+        const CHILD_ENV: &str = "CT_AUTOFORMAT_TEST_FAKE_FORMATTER_CHILD";
+
+        /// `black - [options]` formats stdin to stdout.
+        const BLACK: &str = r##"case " $* " in
+  *" - "*) ;;
+  *) echo "fake black: '-' (format stdin) not given: $*" >&2; exit 2 ;;
+esac
+echo "# formatted by the fake black"
+"##;
+
+        /// `prettier --stdin-filepath <name>` formats stdin to stdout with the
+        /// parser that `<name>` implies.  Without a name prettier has no
+        /// parser, and fails with this message.
+        const PRETTIER_ARGS: &str = r#"name=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --stdin-filepath) shift; name=${1-} ;;
+  esac
+  if [ $# -gt 0 ]; then shift; fi
+done
+if [ -z "$name" ]; then
+  echo "[error] No parser and no file path given, couldn't infer a parser." >&2
+  exit 2
+fi
+"#;
+
+        /// `npx --no-install prettier <args>` runs the installed prettier.
+        /// Without `--no-install`, npx may download a package instead.
+        const NPX_ARGS: &str = r#"no_install=
+while [ $# -gt 0 ] && [ "$1" != prettier ]; do
+  if [ "$1" = --no-install ]; then no_install=1; fi
+  shift
+done
+if [ -z "$no_install" ]; then echo "fake npx: prettier requested without --no-install" >&2; exit 1; fi
+if [ $# -eq 0 ]; then echo "fake npx: no prettier to run" >&2; exit 1; fi
+shift
+"#;
+
+        /// The formatting every fake applies: each `;`-separated statement
+        /// of the input goes on a line of its own, without the spaces that
+        /// followed the `;`.
+        const ONE_STATEMENT_PER_LINE: &str = r#"while IFS= read -r line || [ -n "$line" ]; do
+  rest=$line
+  while [ -n "$rest" ]; do
+    case $rest in
+      *";"*) stmt=${rest%%;*}; rest=${rest#*;} ;;
+      *) stmt=$rest; rest= ;;
+    esac
+    while :; do
+      case $stmt in
+        " "*) stmt=${stmt#" "} ;;
+        *) break ;;
+      esac
+    done
+    if [ -n "$stmt" ]; then printf '%s\n' "$stmt"; fi
+  done
+done
+"#;
+
+        /// The script of the fake `tool`.
+        fn script(tool: &str) -> String {
+            let body = match tool {
+                "black" => BLACK.to_string(),
+                "prettier" => format!("{PRETTIER_ARGS}echo \"// formatted by the fake prettier as $name\"\n"),
+                "npx" => format!("{NPX_ARGS}{PRETTIER_ARGS}echo \"// formatted by the fake npx prettier as $name\"\n"),
+                other => panic!("there is no fake {other}"),
+            };
+            format!("#!/bin/sh\n{body}{ONE_STATEMENT_PER_LINE}")
+        }
+
+        /// Runs the calling test in a child copy of this test binary whose
+        /// `PATH` holds only the fakes named in `tools` (any of `"black"`,
+        /// `"prettier"` and `"npx"`, or none), and tells the caller where it
+        /// is running:
+        ///
+        /// - in this process it runs the child, fails unless the test ran
+        ///   and passed there, and returns `false`: the caller returns;
+        /// - in the child it installs the fakes and returns `true`: the
+        ///   caller makes its checks.
+        ///
+        /// `test` names the calling test, as
+        /// `concat!(module_path!(), "::<test fn>")`.  The child starts with
+        /// `CT_AUTOFORMAT` and `CT_AUTOFORMAT_THRESHOLD` unset.  It writes
+        /// the fakes itself because no other test runs there: here another
+        /// thread could fork while a fake is still open for writing, and
+        /// running the fake would then fail with "text file busy".
+        pub(crate) fn in_child_with_fakes(test: &str, tools: &[&str]) -> bool {
+            if std::env::var_os(CHILD_ENV).is_some() {
+                let bin = std::env::var_os("PATH").expect("the child's PATH is the fakes' directory");
+                for tool in tools {
+                    let path = Path::new(&bin).join(tool);
+                    std::fs::write(&path, script(tool)).expect("write a fake tool");
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                        .expect("make a fake tool executable");
+                }
+                return true;
+            }
+            let bin = tempfile::tempdir().expect("a directory for the fake tools");
+            // Test names are paths below the crate root.
+            let name = test.split_once("::").map_or(test, |(_, rest)| rest);
+            let out = Command::new(std::env::current_exe().expect("the path of this test binary"))
+                .args([name, "--exact", "--nocapture", "--test-threads=1"])
+                .env("PATH", bin.path())
+                .env(CHILD_ENV, "1")
+                .env_remove("CT_AUTOFORMAT")
+                .env_remove("CT_AUTOFORMAT_THRESHOLD")
+                .output()
+                .expect("run a child copy of this test binary");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success(),
+                "{name} failed with only {tools:?} on PATH:\n{stdout}\n{stderr}"
+            );
+            assert!(
+                stdout.contains("test result: ok. 1 passed"),
+                "{name} did not run in the child:\n{stdout}\n{stderr}"
+            );
+            false
+        }
+    }
+
+    /// With black, prettier and npx all on PATH, a JavaScript source is
+    /// formatted by prettier itself, which is given the source's file name
+    /// so that it can pick its parser, and a Python source by black.  Each
+    /// original line projects onto the formatted line holding its first
+    /// statement.
+    #[cfg(unix)]
+    #[test]
+    fn autoformat_formats_with_prettier_or_black_from_path() {
+        if !fake_formatters::in_child_with_fakes(
+            concat!(module_path!(), "::autoformat_formats_with_prettier_or_black_from_path"),
+            &["black", "prettier", "npx"],
+        ) {
+            return;
+        }
+        let js = autoformat(
+            Path::new("/srv/app/bundle.min.js"),
+            "const alpha_one = 1; let beta_two = alpha_one + 1;\nconsole.log(beta_two);\n",
+        )
+        .expect("prettier formats JavaScript");
+        assert_eq!(
+            js.formatted_content,
+            "// formatted by the fake prettier as bundle.min.js\n\
+             const alpha_one = 1\n\
+             let beta_two = alpha_one + 1\n\
+             console.log(beta_two)\n"
+        );
+        assert_eq!(js.position_map.project(1, 1), Some((2, 1)));
+        assert_eq!(js.position_map.project(2, 1), Some((4, 1)));
+
+        let py = autoformat(
+            Path::new("job.py"),
+            "total_count = 1; other_value = total_count + 1\nprint(other_value)\n",
+        )
+        .expect("black formats Python");
+        assert_eq!(
+            py.formatted_content,
+            "# formatted by the fake black\n\
+             total_count = 1\n\
+             other_value = total_count + 1\n\
+             print(other_value)\n"
+        );
+        assert_eq!(py.position_map.project(1, 1), Some((2, 1)));
+        assert_eq!(py.position_map.project(2, 1), Some((4, 1)));
+    }
+
+    /// With only npx on PATH, a JavaScript source is formatted by the
+    /// installed prettier that npx runs, and npx is told not to download
+    /// one.  npx runs no Python formatter, so a Python source has none.
+    #[cfg(unix)]
+    #[test]
+    fn autoformat_runs_an_installed_prettier_through_npx() {
+        if !fake_formatters::in_child_with_fakes(
+            concat!(module_path!(), "::autoformat_runs_an_installed_prettier_through_npx"),
+            &["npx"],
+        ) {
+            return;
+        }
+        let js = autoformat(Path::new("bundle.min.js"), "alpha_one(); beta_two();\n").expect("npx runs prettier");
+        assert_eq!(
+            js.formatted_content,
+            "// formatted by the fake npx prettier as bundle.min.js\nalpha_one()\nbeta_two()\n"
+        );
+        let py = autoformat(Path::new("job.py"), "total_count = 1\n");
+        assert!(matches!(py, Err(AutoFormatError::NoTool)), "{py:?}");
+    }
+
+    /// With none of prettier, npx and black on PATH, both languages report
+    /// `NoTool`, the documented "no formatter available" outcome.
+    #[cfg(unix)]
+    #[test]
+    fn autoformat_reports_no_tool_without_a_formatter_on_path() {
+        if !fake_formatters::in_child_with_fakes(
+            concat!(
+                module_path!(),
+                "::autoformat_reports_no_tool_without_a_formatter_on_path"
+            ),
+            &[],
+        ) {
+            return;
+        }
+        for name in ["bundle.min.js", "job.py"] {
+            let res = autoformat(Path::new(name), "total_count = 1\n");
+            assert!(matches!(res, Err(AutoFormatError::NoTool)), "{name}: {res:?}");
         }
     }
 }
