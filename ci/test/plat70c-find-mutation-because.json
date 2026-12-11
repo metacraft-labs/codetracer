@@ -1,6 +1,6 @@
 {
   "C1": "r.top == 7 and r.leftCol == 5",
-  "C2": "f == FindVM()",
+  "C2": "f.isClosedSession",
   "C3": "f.countText(d) == \"1 of 19999+\"",
   "C4": "d.state.selection.mainRange.head == 13",
   "C5": "d.state.selection.mainRange.head == 13",
