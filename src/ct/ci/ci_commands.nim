@@ -107,11 +107,11 @@ proc ciStartCommand*(token, baseUrl: string,
   let resp = createRun(client, token, req)
   startRun(client, token, resp.id)
 
+  # The token is not stored with the run: every command resolves its own.
   let state = CIRunState(
     runId: resp.id,
     tenantId: resp.tenantId,
     baseUrl: baseUrl,
-    token: token,
     sequenceCounter: 0,
   )
   saveState(state)
@@ -143,7 +143,6 @@ proc ciAttachCommand*(token, baseUrl: string, runId: string) =
     runId: runId,
     tenantId: "",  # Not returned by getRunStatus; not needed for subsequent calls.
     baseUrl: baseUrl,
-    token: token,
     sequenceCounter: 0,
   )
   saveState(state)
