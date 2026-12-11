@@ -4538,7 +4538,7 @@ __metadata:
     socket.io: "npm:^4.8.1"
     style-loader: "npm:4.0.0"
     stylus: "npm:^0.64.0"
-    tar: "npm:^7.5.2"
+    tar: "npm:^8.0.2"
     tippy.js: "npm:^6.3.7"
     typescript: "npm:5.9.3"
     typescript-eslint: "npm:^8.47.0"
@@ -11674,6 +11674,13 @@ __metadata:
     minizlib: "npm:^3.1.0"
     yallist: "npm:^5.0.0"
   checksum: 10c0/1311f6be85a8157ac4c9147bae43e13923d2a1aae15e4aa1bd5239e4e03d2cf53cfe103dde7f35832fbb4c938b042856bc8e9a0afd29abd05e2d1608788c4fea
+  languageName: node
+  linkType: hard
+
+"tar@npm:^8.0.2":
+  version: 8.0.2
+  resolution: "tar@npm:8.0.2"
+  checksum: 10c0/fbdf2240bbcf40e8a04a33f5ce5a0de51265bebc09a6a9fdefe913cd0ed15b26d7144d94fb5f535d8b2f1ab6a122b492b197310f533a73c9d5e7aee040a33157
   languageName: node
   linkType: hard
 
