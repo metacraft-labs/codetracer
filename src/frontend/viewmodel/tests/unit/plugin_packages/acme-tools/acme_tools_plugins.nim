@@ -49,7 +49,9 @@
 ##                   then sets it to `final` once, and answers
 ##   flood-two       `flame.refresh` floods two status items in turn for
 ##                   `floodMs`, then sets each to its own final value once,
-##                   and answers
+##                   and answers. It is for the message limit's hold: a held
+##                   push replaces only the one held for the SAME item, so
+##                   both final values must arrive
 ##   swallow-input   pushes a window layer binding every printable key, and
 ##                   never acknowledges the keys it gets
 ##   slow-ack        acknowledges each key after `ackDelayMs`
