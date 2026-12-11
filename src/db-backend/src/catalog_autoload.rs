@@ -463,6 +463,52 @@ mod tests {
         }
     }
 
+    /// Sets or removes one environment variable for the rest of a test and
+    /// puts back the value it had before when dropped, also when the test
+    /// panics. Create it after taking `env_lock()`: locals drop in reverse
+    /// order, so the value is restored before the lock is released.
+    struct EnvRestore {
+        key: &'static str,
+        previous: Option<std::ffi::OsString>,
+    }
+
+    impl EnvRestore {
+        fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
+            let previous = std::env::var_os(key);
+            // SAFETY: protected by env_lock() in callers.
+            unsafe { std::env::set_var(key, value) };
+            Self { key, previous }
+        }
+
+        fn remove(key: &'static str) -> Self {
+            let previous = std::env::var_os(key);
+            // SAFETY: protected by env_lock() in callers.
+            unsafe { std::env::remove_var(key) };
+            Self { key, previous }
+        }
+    }
+
+    impl Drop for EnvRestore {
+        fn drop(&mut self) {
+            // SAFETY: protected by env_lock(), which outlives the guard.
+            match &self.previous {
+                Some(value) => unsafe { std::env::set_var(self.key, value) },
+                None => unsafe { std::env::remove_var(self.key) },
+            }
+        }
+    }
+
+    /// Make sure `CODETRACER_HOME` is set, as the default catalog path depends
+    /// on it. A test runner that gives the whole process one keeps it, so no
+    /// test elsewhere in the process sees it change; a bare run without one
+    /// gets `scratch` until the returned guard is dropped.
+    fn ensure_codetracer_home(scratch: &Path) -> Option<EnvRestore> {
+        if ct_home::codetracer_home().is_some() {
+            return None;
+        }
+        Some(EnvRestore::set(ct_home::CODETRACER_HOME_ENV, scratch))
+    }
+
     #[test]
     fn no_match_when_sha_unknown() {
         let _g = env_lock().lock().unwrap_or_else(|p| p.into_inner());
@@ -665,5 +711,93 @@ mod tests {
         let entry = cat.entries().first().unwrap().clone();
         let err = install_to_recording_dir(&root, &entry, rec.path()).expect_err("must refuse");
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+    }
+
+    /// With no `$CT_CATALOG_PATH`, the catalog is looked for under
+    /// `$CODETRACER_HOME/cache/mapping-catalog`: `CODETRACER_HOME` relocates
+    /// every per-user location, so an isolated session or a test never reads
+    /// the catalog from the user's own cache directory.
+    #[test]
+    fn default_catalog_path_is_in_the_codetracer_home_cache() {
+        let _g = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+        let scratch = tempfile::tempdir().unwrap();
+        let _home = ensure_codetracer_home(scratch.path());
+        let _path = EnvRestore::remove("CT_CATALOG_PATH");
+        let home = ct_home::codetracer_home().expect("CODETRACER_HOME is set");
+        assert_eq!(default_catalog_path(), home.join("cache").join("mapping-catalog"));
+    }
+
+    /// An explicit `$CT_CATALOG_PATH` names the catalog even when
+    /// `$CODETRACER_HOME` is set: the user's own choice wins over the default.
+    #[test]
+    fn an_explicit_catalog_path_wins_over_the_codetracer_home_default() {
+        let _g = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+        let scratch = tempfile::tempdir().unwrap();
+        let _home = ensure_codetracer_home(scratch.path());
+        let explicit = tempfile::tempdir().unwrap();
+        let _path = EnvRestore::set("CT_CATALOG_PATH", explicit.path());
+        assert_eq!(default_catalog_path(), explicit.path());
+    }
+
+    /// `CT_CATALOG_AUTOLOAD` is switched on by each affirmative spelling the
+    /// docs name, not only by `1`: a user who writes `true`, `on` or `yes`
+    /// gets the auto-apply they asked for instead of a silent log-only scan.
+    #[test]
+    fn each_affirmative_autoload_value_enables_auto_apply() {
+        let _g = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+        for value in ["1", "on", "true", "yes", "ON", "TRUE", "YES"] {
+            let _on = EnvRestore::set("CT_CATALOG_AUTOLOAD", value);
+            assert!(autoload_enabled(), "CT_CATALOG_AUTOLOAD={value} must enable it");
+        }
+    }
+
+    /// The index's digest for an entry must read as a real SHA-256: a bare
+    /// string of 64 hex digits. One carrying stray whitespace still finds the
+    /// recorded source (the lookup trims it), yet it is refused even with the
+    /// opt-in on, as a hand-edited entry that is no longer a clean digest.
+    #[test]
+    fn an_indexed_digest_that_is_not_bare_hex_is_refused_even_with_the_opt_in() {
+        let _g = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+        let _on = EnvRestore::set("CT_CATALOG_AUTOLOAD", "1");
+        let _not_disabled = EnvRestore::remove("CT_CATALOG_AUTOLOAD_DISABLED");
+        let body = "function alpha(){}";
+        let (_cat_guard, root) = build_catalog_for(body);
+        let scratch = tempfile::tempdir().unwrap();
+        let target = scratch.path().join("tinylib.min.js");
+        fs::write(&target, body).unwrap();
+        let sha = compute_file_sha256(&target).unwrap();
+        let index = root.join("index.toml");
+        let bare = format!("sha256 = \"{sha}\"");
+        let text = fs::read_to_string(&index).unwrap();
+        assert!(text.contains(&bare), "the fixture indexes the bare digest");
+        fs::write(index, text.replace(&bare, &format!("sha256 = \" {sha}\""))).unwrap();
+
+        let out = scan_single_path(&target, &root);
+        assert!(matches!(out, AutoloadOutcome::ShaMismatch { .. }), "{out:?}");
+    }
+
+    /// A batch scan answers for every path it was given, in order, even when
+    /// the catalog cannot be loaded (the usual state before a user installs
+    /// one): each outcome is `CatalogUnavailable`, so a caller that reads the
+    /// result by input position never runs past its end.
+    #[test]
+    fn a_batch_scan_without_a_catalog_reports_every_path_as_catalog_unavailable() {
+        let _g = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+        let _not_disabled = EnvRestore::remove("CT_CATALOG_AUTOLOAD_DISABLED");
+        let scratch = tempfile::tempdir().unwrap();
+        let missing_catalog = scratch.path().join("no-catalog");
+        let first = scratch.path().join("first.js");
+        let second = scratch.path().join("second.js");
+        fs::write(&first, "var a = 1;").unwrap();
+        fs::write(&second, "var b = 2;").unwrap();
+
+        let outcomes = scan_catalog_for_matches(&[first.as_path(), second.as_path()], Some(&missing_catalog));
+        assert_eq!(outcomes.len(), 2, "{outcomes:?}");
+        assert!(
+            outcomes
+                .iter()
+                .all(|o| matches!(o, AutoloadOutcome::CatalogUnavailable)),
+            "{outcomes:?}"
+        );
     }
 }
