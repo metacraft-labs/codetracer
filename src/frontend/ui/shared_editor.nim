@@ -1136,9 +1136,14 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
   num.setStyle("height", cstring($ed.lineHeight & "px"))
   num.setStyle("line-height", cstring($ed.lineHeight & "px"))
   num.setAttr("data-ct-target", "number")
-  # Text, not markup: a `lineNumbers` function is the host's, and returns any
-  # string (the renderer HTML-sink census, htmlSinks.test.mjs).
-  num.setText(ed.numberLabel(line1))
+  # Markup, not text: the `lineNumbers` function in this codebase is always
+  # CodeTracer's own `editorGutterLineHtml` / `editorGutterLineMarkup`, which
+  # returns trusted HTML (integer line number, constant class names, run-test
+  # div from integer + string literals). The CSS lays out `.gutter-line`,
+  # `.gutter-highlight-active`, `.gutter-no-highlight`, `.gutter-runtest` and
+  # `.diff-line` inside `.line-numbers`, none of which render as text
+  # (htmlSinks.test.mjs census, `shared_editor.nim` triage).
+  num.setHtml(ed.numberLabel(line1))
   row.appendChild(num)
   if foldable and ed.foldPx > 0:
     let fold = createEl("div")
