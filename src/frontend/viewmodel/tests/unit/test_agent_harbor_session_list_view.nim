@@ -26,6 +26,17 @@
 ## mock: the head is drawn in every load state, so nothing here waits on it,
 ## and the fixture keeps the VM on the same construction path the StoryBook
 ## stories use. The mock renderer is the one both `vm-unit` lanes drive.
+##
+## The suite before the last one holds the words the list says of a session
+## (`agent_harbor_words`). The web, GPUI and terminal lists all take their
+## words from there, and their own suites compare what they draw against
+## those helpers, so a wrong word would pass every one of them. Here each
+## helper is held to the words its doc comment promises: a session known
+## only by its id is labelled by the id alone; the counts name every state
+## but ended (`1 needs input`, `2 need input`, queued and failed among them),
+## joined by middle dots; a row's meta line keeps its origin, agent and host;
+## and the counts' floor is the first count's number and `…`, while a bare
+## number is its own floor. These are plain values: nothing is mounted.
 
 import std/[unittest, tables, strutils]
 import ../../../../common/assertion_tally
@@ -36,7 +47,7 @@ import nim_agents_isonim_viewmodels/agent_harbor/fixture_source
 
 import ../../views/isonim_agent_harbor_session_tabs_view
 
-const ExpectedAssertions = 31
+const ExpectedAssertions = 46
 var countedAssertions = 0
 template ck(cond: untyped) =
   inc countedAssertions
@@ -64,6 +75,11 @@ proc findClass(node: MockNode; class: string): MockNode =
 proc hasClassToken(node: MockNode; token: string): bool =
   for part in node.classOf.split(' '):
     if part == token: return true
+
+proc attentionCounts(pairs: openArray[(SessionAttention, int)]): array[SessionAttention, int] =
+  ## A group's counts by attention (`SessionTabGroup.counts`), every state
+  ## not named at 0.
+  for (attention, n) in pairs: result[attention] = n
 
 suite "the session list's collapse button follows vm.mode":
 
@@ -103,6 +119,46 @@ suite "the session list's collapse button follows vm.mode":
     ck panel.countClass(CollapseClass) == 1
     vm.setMode(tsmDocked)
     ck panel.countClass(CollapseClass) == 0
+
+suite "the words the session list says of a session":
+
+  test "a tab reads its title; a session known only by its id, the id alone":
+    ck tabLabelOf(SessionItem(id: "7f3a9c21-0b4e", shortId: "7f3a9c21",
+                              title: "Port the parser", titleSource: lsPrompt)) ==
+      "Port the parser"
+    # The title an id-titled session gets (`Session 7f3a9c21`) would spend
+    # the tab's room on the word every such tab shares.
+    ck tabLabelOf(SessionItem(id: "7f3a9c21-0b4e", shortId: "7f3a9c21",
+                              title: "Session 7f3a9c21", titleSource: lsId)) == "7f3a9c21"
+
+  test "the counts name every state but ended, one in the singular, joined by middle dots":
+    ck countsText(attentionCounts([(saNeedsInput, 2), (saIdle, 1), (saRunning, 3)])) ==
+      "2 need input \xC2\xB7 1 idle \xC2\xB7 3 running"
+    ck countsText(attentionCounts([(saNeedsInput, 1), (saRunning, 3)])) ==
+      "1 needs input \xC2\xB7 3 running"
+    ck countsText(attentionCounts([(saRunning, 1), (saQueued, 4), (saFailed, 2),
+                                   (saEnded, 9)])) ==
+      "1 running \xC2\xB7 4 queued \xC2\xB7 2 failed"
+    # Ended sessions are not named: the node's mark says when nothing is live.
+    ck countsText(attentionCounts([(saEnded, 5)])) == ""
+
+  test "a row's meta line: origin, agent and host, the empty ones left out":
+    ck metaOf(SessionItem(originLabel: "CLI", agentLabel: "Claude 2.1.312",
+                          host: "build-02")) ==
+      "CLI \xC2\xB7 Claude 2.1.312 \xC2\xB7 build-02"
+    ck metaOf(SessionItem(agentLabel: "Claude 2.1.312", host: "build-02")) ==
+      "Claude 2.1.312 \xC2\xB7 build-02"
+    ck metaOf(SessionItem(originLabel: "WebUI")) == "WebUI"
+
+  test "the counts' floor: the first count's number and the ellipsis":
+    ck countsFloor("1 needs input \xC2\xB7 2 running") == "1\xE2\x80\xA6"
+    ck countsFloor("12 running") == "12\xE2\x80\xA6"
+    # A number alone, or counts that do not open with one, are their own
+    # floor: cutting `3` to `3…` would claim words that are not there.
+    ck countsFloor("3") == "3"
+    ck countsFloor("471") == "471"
+    ck countsFloor("no sessions") == "no sessions"
+    ck countsFloor("") == ""
 
 suite "the session list's head follows vm.mode while collapsed":
 

@@ -28,14 +28,31 @@
 ## No mocks: the palette, the stylesheet and the story data are the
 ## production ones; nothing is drawn (the wedge's pixels are counted from the
 ## pie's own geometry, `pieWedgeInsetPx`, by supersampling).
+##
+## The other words and pies every host takes from `agent_harbor_words` are
+## held here too, in plain values, to what their doc comments promise; each
+## host's own suite compares what it draws against them, so it cannot catch
+## a wrong one: a recording button's state suffix (`2 …`, `3 ✕`, `4 ?`);
+## what a recording switcher's `+N` hides (a failed recording is a failure,
+## a missing one a warning) and says of it (`failed to load`, `missing`, for
+## a process as for a recording); what the initiative bar's `+N` hides (a
+## blocked initiative is a failure); the pie an initiative's popup draws
+## (its own tab's, never a session tab's of the same id); and a milestone's
+## meta line split around its failing count, each part once.
 
 import std/[algorithm, math, options, sequtils, strutils, tables, unittest]
 import isonim/testing/mock_dom
 import ../../../styles/agent_harbor_palette
 import ../../views/isonim_agent_harbor_pie_view
 from ../../views/agent_harbor_words import HiddenSummary, HiddenSeverity,
-  hiddenSummary, hiddenSessions, chipTitle, chipPie, initiativeTooltip
+  hiddenSummary, hiddenSessions, chipTitle, chipPie, initiativeTooltip,
+  stateSuffix, hiddenRecordings, hiddenBarTabs, popupPie, milestoneMetaParts
 from nim_agents_isonim_viewmodels/agent_harbor/initiatives_vm import InitiativeRow
+from nim_agents_isonim_viewmodels/agent_harbor/initiative_tabs_vm import StripTab,
+  StripTabKind
+from nim_agents_isonim_viewmodels/agent_harbor/initiative_progress_vm import MilestoneLine
+from nim_agents_isonim_viewmodels/agent_harbor/recording_switcher import RecordingState
+from nim_agents_isonim_viewmodels/agent_harbor/session_items import SessionItem
 from nim_agents_isonim_viewmodels/agent_harbor/progress_pie import progressPie,
   ProgressUnit, ProgressUnknownWords
 from ../../store/types import AgentServiceLifecycle
@@ -729,6 +746,58 @@ suite "the pie a +N chip draws":
     check pieIndicator[MockRenderer, MockNode](r, pie, pgMenu).attributes["aria-label"] ==
       pie.label
 
+suite "what a recording button, a +N chip and an initiative's popup say":
+  test "a recording button's state: its number alone when ready, a mark when loading, failed, missing":
+    check stateSuffix(rsReady) == ""
+    check stateSuffix(rsLoading) == " \xE2\x80\xA6"
+    check stateSuffix(rsFailed) == " \xE2\x9C\x95"
+    check stateSuffix(rsMissing) == " ?"
+
+  test "a recording switcher's +N: a failed recording is a failure, a missing one a warning":
+    check hiddenRecordings([rsReady, rsMissing, rsLoading]) ==
+      HiddenSummary(hidden: 3, waiting: 1, failed: 0, severity: hsNeedsInput)
+    check hiddenRecordings([rsMissing, rsFailed, rsMissing, rsReady]) ==
+      HiddenSummary(hidden: 4, waiting: 2, failed: 1, severity: hsFailed)
+    check hiddenRecordings([rsReady, rsLoading]).severity == hsNone
+
+  test "a recording's or process's chip: failed to load, missing; a tab's: failed, needing input":
+    let h = hiddenRecordings([rsFailed, rsMissing, rsReady])
+    check chipTitle(h, "recording", "recordings") ==
+      "3 more recordings, 1 failed to load, 1 missing"
+    # A multi-process recording's tab: the hosts pass `process`, `processes`.
+    check chipTitle(h, "process", "processes") ==
+      "3 more processes, 1 failed to load, 1 missing"
+    check chipTitle(hiddenRecordings([rsMissing]), "process", "processes") ==
+      "1 more process, 1 missing"
+    check chipTitle(hiddenSessions([saFailed, saNeedsInput, saRunning]), "tab", "tabs") ==
+      "3 more tabs, 1 failed, 1 needing input"
+
+  test "the initiative bar's +N: a blocked initiative or a failed session fails; a wait waits":
+    let tabs = @[
+      StripTab(kind: stkInitiative, id: "release-3", state: isBlocked),
+      StripTab(kind: stkInitiative, id: "docs", state: isNeedsInput),
+      StripTab(kind: stkInitiative, id: "infra", state: isWorking),
+      StripTab(kind: stkSession, id: "s-1", session: SessionItem(attention: saNeedsInput)),
+      StripTab(kind: stkSession, id: "s-2", session: SessionItem(attention: saFailed)),
+      StripTab(kind: stkSession, id: "s-3", session: SessionItem(attention: saRunning))]
+    check hiddenBarTabs(tabs, [0, 2]) ==
+      HiddenSummary(hidden: 2, waiting: 0, failed: 1, severity: hsFailed)
+    check hiddenBarTabs(tabs, [1, 2, 3, 5]) ==
+      HiddenSummary(hidden: 4, waiting: 2, failed: 0, severity: hsNeedsInput)
+    check hiddenBarTabs(tabs, [0, 1, 2, 3, 4, 5]) ==
+      HiddenSummary(hidden: 6, waiting: 2, failed: 2, severity: hsFailed)
+    check hiddenBarTabs(tabs, [2, 5]).severity == hsNone
+
+  test "an initiative's popup draws its own tab's pie, never a session tab's of the same id":
+    let initiativePie = progressPie(prError, "blocked", 3, 19, puMilestones)
+    let sessionPie = progressPie(prSuccess, "running", 2, 5, puSteps)
+    let tabs = @[StripTab(kind: stkSession, id: "release-3", pie: sessionPie),
+                 StripTab(kind: stkInitiative, id: "release-3", state: isBlocked,
+                          pie: initiativePie)]
+    check popupPie(tabs, "release-3") == some(initiativePie)
+    check popupPie([tabs[0]], "release-3").isNone
+    check popupPie(tabs, "docs").isNone
+
 suite "the pie of CodeTracer's own agent tab":
   const Roles = [
     (aslDisconnected, prIdle), (aslConnecting, prSuccess), (aslRunning, prSuccess),
@@ -810,3 +879,25 @@ suite "the tooltip of an initiative's line":
     let unknown = progressPie(prSuccess, "working", 0, 0, puMilestones)
     check initiativeTooltip(InitiativeRow(title: "Release 3", pie: unknown)) ==
       "Release 3 \xC2\xB7 working, " & ProgressUnknownWords
+
+suite "a milestone's meta line, around its failing count":
+  # A view draws the failing count (`1 failing`) in the error role and the
+  # rest of the line around it, so the three parts must be the line once.
+  test "the words before the count, the count, and the words after it":
+    let m = MilestoneLine(deliverablesText: "2/5 deliverables",
+                          testsText: "Tests: 2 passing, 1 failing, 3 pending", failing: 1)
+    let parts = milestoneMetaParts(m)
+    check parts == (before: "2/5 deliverables \xC2\xB7 Tests: 2 passing, ",
+                    failing: "1 failing", after: ", 3 pending")
+    check parts.before & parts.failing & parts.after ==
+      "2/5 deliverables \xC2\xB7 Tests: 2 passing, 1 failing, 3 pending"
+    check milestoneMetaParts(MilestoneLine(testsText: "Tests: 2 passing, 12 failing",
+                                           failing: 12)) ==
+      (before: "Tests: 2 passing, ", failing: "12 failing", after: "")
+
+  test "no failing test: the whole line, nothing in the error role":
+    check milestoneMetaParts(MilestoneLine(deliverablesText: "5/5 deliverables",
+                                           testsText: "Tests: 4 passing")) ==
+      (before: "5/5 deliverables \xC2\xB7 Tests: 4 passing", failing: "", after: "")
+    check milestoneMetaParts(MilestoneLine(testsText: "no tests")) ==
+      (before: "no tests", failing: "", after: "")

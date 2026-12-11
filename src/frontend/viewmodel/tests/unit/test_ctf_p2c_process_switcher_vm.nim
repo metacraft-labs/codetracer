@@ -17,6 +17,11 @@
 ## * **The focus hint** (for a host that draws no tooltip): while the
 ##   switcher has the focus, the active button's tooltip, following the
 ##   selection; nothing without the focus or without a switcher.
+## * **The tab's words** (`agent_harbor_process_switcher_words`, which every
+##   host draws): `1 process`, `3 processes`; the tab's tooltip names the
+##   recording, how many processes it has, the one shown (process 1 too)
+##   and, only while the switcher is drawn and both keys are bound, the keys
+##   that move between them.
 ##
 ## No mocks: the viewmodel is the stories' own
 ## (`createProcessSwitcherStoryVM`) over plain values.
@@ -206,5 +211,34 @@ suite "the focus hint":
       let vm = newProcessSwitcherVM("single", @[ProcessEntry(recordingId: "only", role: "only")])
       vm.focused.val = true
       check vm.focusHint == ""
+      vm.dispose()
+      disposeRoot()
+
+suite "the tab's words":
+  test "the count: one process, several processes":
+    check processCountText(1) == "1 process"
+    check processCountText(3) == "3 processes"
+    check processCountText(8) == "8 processes"
+
+  test "the tooltip names the process shown, the first one too, and the keys":
+    withVM("three", proc(vm: ProcessSwitcherVM) =
+      check vm.activeNumber == 1
+      check tabTooltipOf(vm, "Ctrl+Alt+PageDown", "Ctrl+Alt+PageUp") ==
+        EnvelopeFlowTitle & " \xC2\xB7 3 processes \xC2\xB7 showing 1 (frontend) \xC2\xB7 " &
+        "Ctrl+Alt+PageDown / Ctrl+Alt+PageUp to move between them"
+      check vm.next()
+      check tabTooltipOf(vm, "Ctrl+Alt+PageDown", "Ctrl+Alt+PageUp") ==
+        EnvelopeFlowTitle & " \xC2\xB7 3 processes \xC2\xB7 showing 2 (backend) \xC2\xB7 " &
+        "Ctrl+Alt+PageDown / Ctrl+Alt+PageUp to move between them"
+      # A base that binds only one of the two keys names neither.
+      check tabTooltipOf(vm, "", "Ctrl+Alt+PageUp") ==
+        EnvelopeFlowTitle & " \xC2\xB7 3 processes \xC2\xB7 showing 2 (backend)")
+
+  test "one process draws no switcher, so its tooltip names no keys":
+    createRoot proc(disposeRoot: proc()) =
+      let vm = newProcessSwitcherVM("calc", @[ProcessEntry(recordingId: "only", role: "main")])
+      check not vm.shown
+      check tabTooltipOf(vm, "Ctrl+Alt+PageDown", "Ctrl+Alt+PageUp") ==
+        "calc \xC2\xB7 1 process \xC2\xB7 showing 1 (main)"
       vm.dispose()
       disposeRoot()
