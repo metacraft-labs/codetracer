@@ -2803,6 +2803,7 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_recording_from_dive_in_url_caches_and_short_circuits() {
+        let _env = TRACE_CACHE_DIR_ENV.lock().await;
         let trace_id = "cache-test-trace";
         let payload = b"hello-codetracer".to_vec();
         let mut payloads = std::collections::HashMap::new();
@@ -2819,9 +2820,9 @@ mod tests {
         // Redirect the cache to a temp dir for this test only.
         let tmp = std::env::temp_dir().join(format!("ct-fetch-cache-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
-        // SAFETY: tests in the same module run serially because they
-        // both set the same env var.  We isolate per-test by including
-        // pid in the dir.
+        // SAFETY: every test that sets this variable holds
+        // TRACE_CACHE_DIR_ENV.  We isolate per-test by including pid in
+        // the dir.
         unsafe {
             std::env::set_var("CODETRACER_TRACE_CACHE_DIR", &tmp);
         }
@@ -3406,5 +3407,77 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("longer than 1024 bytes"), "{err}");
+    }
+
+    // -----------------------------------------------------------------
+    // What the dive-in cache keeps.
+    // -----------------------------------------------------------------
+
+    /// Serialises the tests that point `CODETRACER_TRACE_CACHE_DIR` at a
+    /// scratch cache: the variable is process-wide.
+    static TRACE_CACHE_DIR_ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// Unsets `CODETRACER_TRACE_CACHE_DIR` when dropped, so a failing test
+    /// does not leave it pointing at a removed directory.
+    struct TraceCacheDirReset;
+
+    impl Drop for TraceCacheDirReset {
+        fn drop(&mut self) {
+            // SAFETY: the variable is only set and read by tests that hold
+            // TRACE_CACHE_DIR_ENV, and this guard drops before the lock.
+            unsafe {
+                std::env::remove_var("CODETRACER_TRACE_CACHE_DIR");
+            }
+        }
+    }
+
+    /// The dive-in cache keeps only finished entries: an interrupted
+    /// fetch's leftovers are cleared before the entry is fetched again, a
+    /// failed fetch leaves no entry, and a cache hit reports the object
+    /// keys the fetch fetched.
+    #[tokio::test]
+    async fn the_dive_in_cache_keeps_only_finished_entries() {
+        let _env = TRACE_CACHE_DIR_ENV.lock().await;
+        let cache = tempfile::tempdir().unwrap();
+        // SAFETY: see TraceCacheDirReset.
+        unsafe {
+            std::env::set_var("CODETRACER_TRACE_CACHE_DIR", cache.path());
+        }
+        let _reset = TraceCacheDirReset;
+
+        let trace_id = "cache-entries";
+        let mut payloads = std::collections::HashMap::new();
+        payloads.insert("only.ct".to_string(), b"fresh".to_vec());
+        let addr = spawn_mock_gateway(trace_id, vec!["only.ct".to_string()], payloads, None).await;
+        let gateway = origin(&format!("http://{addr}"));
+        let url = format!("http://{addr}/observability/v0/debug-session?trace_id={trace_id}");
+        let entry = cache.path().join(format!("otel-trace-{trace_id}"));
+
+        // An interrupted fetch: no `.complete`, and a file of its own.
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::write(entry.join("stale.bin"), b"stale").unwrap();
+        let fetched = fetch_recording_from_dive_in_url_via(&url, &gateway)
+            .await
+            .unwrap();
+        assert!(!fetched.from_cache);
+        assert_eq!(fetched.local_path, entry);
+        assert!(
+            !entry.join("stale.bin").exists(),
+            "the interrupted fetch's leftovers were kept"
+        );
+        assert_eq!(std::fs::read(entry.join("trace.ct")).unwrap(), b"fresh");
+
+        let hit = fetch_recording_from_dive_in_url_via(&url, &gateway)
+            .await
+            .unwrap();
+        assert!(hit.from_cache);
+        assert_eq!(hit.object_keys, vec!["only.ct".to_string()]);
+
+        let unknown = format!("http://{addr}/observability/v0/debug-session?trace_id=unknown");
+        let err = fetch_recording_from_dive_in_url_via(&unknown, &gateway)
+            .await
+            .unwrap_err();
+        assert!(err.contains("HTTP 404"), "{err}");
+        assert!(!cache.path().join("otel-trace-unknown").exists());
     }
 }
