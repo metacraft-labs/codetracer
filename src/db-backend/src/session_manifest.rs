@@ -935,4 +935,113 @@ not_a_real_key = "eager"
         let err = SessionManifest::parse(text, Path::new(".")).unwrap_err();
         assert!(matches!(err, ManifestError::UnknownKey { .. }));
     }
+
+    /// A manifest without a single `[[trace]]` table names nothing to
+    /// open. The loader refuses it with `NoTraces` instead of handing the
+    /// DAP server an empty session, which would advertise no process and
+    /// no thread and leave the user looking at a blank debugger with no
+    /// diagnostic.
+    #[test]
+    fn manifest_without_any_trace_table_is_rejected() {
+        let err = SessionManifest::parse("version = 1\n", Path::new(".")).unwrap_err();
+        assert!(matches!(err, ManifestError::NoTraces), "expected NoTraces, got {err:?}");
+    }
+
+    /// A three-entry manifest must carry exactly one of each of
+    /// `frontend-js`, `frontend-wasm` and `backend` (see
+    /// `enforce_three_trace_roles`). Listing the backend twice and leaving
+    /// out the JavaScript frontend is incomplete: the process tree would
+    /// have no browser recording for a cross-process chain to reach. The
+    /// neighbouring test covers a missing `frontend-wasm`; this one covers
+    /// a missing `frontend-js`, so each role is checked on its own.
+    #[test]
+    fn three_trace_manifest_without_frontend_js_is_rejected() {
+        let text = r#"
+[[trace]]
+recording_id = "a"
+path = "a.ct"
+role = "frontend-wasm"
+default_thread_prefix = "wasm"
+
+[[trace]]
+recording_id = "b"
+path = "b.ct"
+role = "backend"
+default_thread_prefix = "be"
+
+[[trace]]
+recording_id = "c"
+path = "c.ct"
+role = "backend"
+default_thread_prefix = "be2"
+"#;
+        let err = SessionManifest::parse(text, Path::new(".")).unwrap_err();
+        assert!(
+            matches!(err, ManifestError::IncompleteThreeTraceRoles),
+            "expected IncompleteThreeTraceRoles, got {err:?}"
+        );
+    }
+
+    /// The `[correlation]` table is optional, and `eager` is the documented
+    /// default (see `CorrelationConfig::default`): the correlation index is
+    /// built when the session opens. `lazy` defers that build to the first
+    /// cross-process query and must stay an explicit opt-in, so a manifest
+    /// that says nothing about correlation loads as `eager`.
+    #[test]
+    fn correlation_mode_defaults_to_eager_without_a_correlation_table() {
+        let text = r#"
+[[trace]]
+recording_id = "abc"
+path = "a.ct"
+role = "main"
+default_thread_prefix = "t"
+"#;
+        let parsed = SessionManifest::parse(text, Path::new(".")).unwrap();
+        assert_eq!(parsed.correlation.index_mode, CorrelationIndexMode::Eager);
+    }
+
+    /// Every `[[trace]]` field is required. A table without `role` is
+    /// refused with `MissingField` naming `role` rather than loaded with an
+    /// empty role: the role labels the trace's row in the process tree and
+    /// is what the three-trace role contract is checked against.
+    #[test]
+    fn trace_table_without_role_is_rejected() {
+        let text = r#"
+[[trace]]
+recording_id = "abc"
+path = "a.ct"
+default_thread_prefix = "t"
+"#;
+        let err = SessionManifest::parse(text, Path::new(".")).unwrap_err();
+        match err {
+            ManifestError::MissingField { field, .. } => assert_eq!(field, "role"),
+            other => panic!("expected MissingField, got {other:?}"),
+        }
+    }
+
+    /// `load` takes the directory that holds `session.toml` as the base
+    /// for relative `[[trace]].path` entries, so `path = "child.ct"` names
+    /// the recording beside the manifest wherever the session folder
+    /// lives. This is what lets a session folder be moved or shared as a
+    /// unit.
+    #[test]
+    fn load_resolves_relative_trace_paths_beside_the_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest_path = dir.path().join("session.toml");
+        let text = r#"
+[[trace]]
+recording_id = "abc"
+path = "child.ct"
+role = "main"
+default_thread_prefix = "t"
+"#;
+        std::fs::write(&manifest_path, text).unwrap();
+
+        let manifest = SessionManifest::load(&manifest_path).unwrap();
+        assert_eq!(manifest.base_dir.as_path(), dir.path());
+        assert_eq!(
+            manifest.resolved_trace_path(&manifest.traces[0]),
+            dir.path().join("child.ct")
+        );
+    }
 }
