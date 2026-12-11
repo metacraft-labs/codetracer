@@ -3081,8 +3081,8 @@ mod tests {
         assert!(matches!(&log.records[0], Record::Header { program, .. } if program == "smoke"));
     }
 
-    /// The `recording_id` in a finished recording's `meta.dat`.
-    fn recorded_recording_id(ct: &Path) -> String {
+    /// A finished recording's `meta.dat`.
+    fn recorded_meta(ct: &Path) -> crate::meta_dat::MetaDat {
         let mut reader = codetracer_ctfs::CtfsReader::open(ct)
             .unwrap_or_else(|e| panic!("open {} as CTFS: {e:?}", ct.display()));
         let meta = reader
@@ -3090,7 +3090,11 @@ mod tests {
             .unwrap_or_else(|e| panic!("{} has no meta.dat: {e:?}", ct.display()));
         crate::meta_dat::parse_meta_dat(&meta)
             .unwrap_or_else(|e| panic!("{}: meta.dat does not parse: {e:?}", ct.display()))
-            .recording_id
+    }
+
+    /// The `recording_id` in a finished recording's `meta.dat`.
+    fn recorded_recording_id(ct: &Path) -> String {
+        recorded_meta(ct).recording_id
     }
 
     /// Run a host with `recording_id`, record one session per program name
@@ -3375,6 +3379,379 @@ mod tests {
             "session_end returned before the consumer finished",
         );
         assert_eq!(std::fs::read(&sink).unwrap(), stored_boundary_log(&ct));
+    }
+
+    // -----------------------------------------------------------------
+    // The values, names and positions a recording carries, as the
+    // db-backend and the replay read them.
+    // -----------------------------------------------------------------
+
+    /// A correlation marker is recorded as a complete M25 `MarkerPayload`
+    /// document, which the db-backend's pair index needs whole, with the
+    /// key and the shown value as strings, so a send keyed by `"42"` pairs
+    /// with a receive keyed by `42`.
+    #[test]
+    fn a_correlation_marker_is_recorded_as_a_complete_marker_payload() {
+        use crate::browser_stream_receiver::MarkerDirection;
+        use codetracer_trace_types::TraceLowLevelEvent as E;
+        use serde_json::json;
+        let tmp = TempDir::new().expect("create tempdir");
+        let mut writer = writer_in(&tmp);
+        writer.session_start("markers", &[]).unwrap();
+        // An event is recorded at a step, so the page reaches one first.
+        writer.event(&BrowserEvent::Step { site_id: 0 }).unwrap();
+        for (direction, key, payload, show_text) in [
+            (
+                MarkerDirection::Send,
+                json!("42"),
+                Some(json!("ok")),
+                Some("total"),
+            ),
+            (MarkerDirection::Recv, json!(42), Some(json!(1234)), None),
+            (MarkerDirection::Send, json!({"user": 7}), None, None),
+        ] {
+            writer
+                .event(&BrowserEvent::CorrelationMarker {
+                    direction,
+                    boundary: "http:/api/balance".to_string(),
+                    key,
+                    payload,
+                    show_text: show_text.map(str::to_string),
+                })
+                .unwrap();
+        }
+        let ct = writer.session_end().unwrap();
+
+        let recorded: Vec<(serde_json::Value, serde_json::Value)> = recorded_events(&ct)
+            .into_iter()
+            .filter_map(|e| match e {
+                E::Event(ev) if matches!(ev.kind, EventLogKind::TraceLogEvent) => Some((
+                    serde_json::from_str(&ev.metadata).expect("the metadata is JSON"),
+                    serde_json::from_str(&ev.content).expect("the content is JSON"),
+                )),
+                _ => None,
+            })
+            .collect();
+        let marker_payload = |direction: &str,
+                              key_value: &str,
+                              show_text: Option<&str>,
+                              show_value: Option<&str>| {
+            json!({
+                "marker_id": 0,
+                "boundary_id": "http:/api/balance",
+                "direction": direction,
+                "key_text": "key",
+                "key_value": key_value,
+                "show_text": show_text,
+                "show_value": show_value,
+                "description": null,
+                "format": null,
+            })
+        };
+        assert_eq!(
+            recorded,
+            vec![
+                (
+                    marker_payload("send", "42", Some("total"), Some("ok")),
+                    json!({"key": "42", "payload": "ok"}),
+                ),
+                (
+                    marker_payload("recv", "42", None, Some("1234")),
+                    json!({"key": 42, "payload": 1234}),
+                ),
+                (
+                    marker_payload("send", r#"{"user":7}"#, None, None),
+                    json!({"key": {"user": 7}, "payload": null}),
+                ),
+            ]
+        );
+    }
+
+    /// Function ids are dense and in first-call order, whatever ids the
+    /// manifest gives the functions: the replay resolves a `Call` by its
+    /// position in the function table, so a manifest id written through
+    /// would name another function, or none.
+    #[test]
+    fn functions_are_numbered_in_first_call_order() {
+        use codetracer_trace_types::TraceLowLevelEvent as E;
+        let tmp = TempDir::new().expect("create tempdir");
+        let mut writer = writer_in(&tmp);
+        let manifest = serde_json::json!({
+            "paths": ["src/app.js"],
+            "functions": [
+                {"name": "zero", "pathIndex": 0, "line": 1},
+                {"name": "one", "pathIndex": 0, "line": 5},
+                {"name": "two", "pathIndex": 0, "line": 9},
+            ],
+            "sites": [{"pathIndex": 0, "line": 2}],
+        });
+        let call = |fn_id| BrowserEvent::Call {
+            fn_id,
+            args: vec![],
+        };
+        let events = vec![
+            BrowserEvent::SessionStart {
+                program: "calls".to_string(),
+                args: vec![],
+            },
+            BrowserEvent::Manifest { manifest },
+            // The replay ties a call to the step that follows it, so every
+            // call is followed by one.
+            BrowserEvent::Step { site_id: 0 },
+            call(2),
+            BrowserEvent::Step { site_id: 0 },
+            call(0),
+            BrowserEvent::Step { site_id: 0 },
+            call(2),
+            BrowserEvent::Step { site_id: 0 },
+            BrowserEvent::SessionEnd {},
+        ];
+        let ct = drive(&mut writer, &events).unwrap();
+
+        let log = decode_log(&stored_boundary_log(&ct));
+        assert_eq!(
+            log.records[1..].to_vec(),
+            vec![
+                Record::Path("src/app.js".into()),
+                Record::Step {
+                    path_id: 0,
+                    line: 2
+                },
+                Record::Function {
+                    name: "two".into(),
+                    path_id: 0,
+                    line: 9,
+                },
+                Record::Call {
+                    function_id: 0,
+                    args: vec![],
+                },
+                Record::Step {
+                    path_id: 0,
+                    line: 2
+                },
+                Record::Function {
+                    name: "zero".into(),
+                    path_id: 0,
+                    line: 1,
+                },
+                Record::Call {
+                    function_id: 1,
+                    args: vec![],
+                },
+                Record::Step {
+                    path_id: 0,
+                    line: 2
+                },
+                Record::Call {
+                    function_id: 0,
+                    args: vec![],
+                },
+                Record::Step {
+                    path_id: 0,
+                    line: 2
+                },
+                Record::End,
+            ]
+        );
+        // The recording agrees: each call names the function it called.
+        let events = recorded_events(&ct);
+        let functions: Vec<&str> = events
+            .iter()
+            .filter_map(|e| match e {
+                E::Function(f) => Some(f.name.as_str()),
+                _ => None,
+            })
+            .collect();
+        let called: Vec<Option<&str>> = events
+            .iter()
+            .filter_map(|e| match e {
+                E::Call(c) => Some(functions.get(c.function_id.0).copied()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(called, vec![Some("two"), Some("zero"), Some("two")]);
+    }
+
+    /// A runtime that forwards no manifest still records readable
+    /// positions: steps at the `<browser>` placeholder path the db-backend
+    /// recognises, each with its site id as the line, and calls to a
+    /// `fn_<id>` placeholder function.
+    #[test]
+    fn a_runtime_without_a_manifest_records_placeholder_positions() {
+        use codetracer_trace_types::TraceLowLevelEvent as E;
+        let tmp = TempDir::new().expect("create tempdir");
+        let mut writer = writer_in(&tmp);
+        let events = vec![
+            BrowserEvent::SessionStart {
+                program: "bare".to_string(),
+                args: vec![],
+            },
+            BrowserEvent::Step { site_id: 7 },
+            BrowserEvent::Call {
+                fn_id: 3,
+                args: vec![],
+            },
+            BrowserEvent::Step { site_id: 9 },
+            BrowserEvent::SessionEnd {},
+        ];
+        let ct = drive(&mut writer, &events).unwrap();
+
+        let log = decode_log(&stored_boundary_log(&ct));
+        assert_eq!(
+            log.records[1..].to_vec(),
+            vec![
+                Record::Path("<browser>".into()),
+                Record::Step {
+                    path_id: 0,
+                    line: 7
+                },
+                Record::Function {
+                    name: "fn_3".into(),
+                    path_id: 0,
+                    line: 0,
+                },
+                Record::Call {
+                    function_id: 0,
+                    args: vec![],
+                },
+                Record::Step {
+                    path_id: 0,
+                    line: 9
+                },
+                Record::End,
+            ]
+        );
+        let events = recorded_events(&ct);
+        let paths: Vec<String> = events
+            .iter()
+            .filter_map(|e| match e {
+                E::Path(p) => Some(p.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(paths, vec!["<browser>"]);
+        let lines: Vec<i64> = events
+            .iter()
+            .filter_map(|e| match e {
+                E::Step(s) => Some(s.line.0),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines, vec![7, 9]);
+    }
+
+    /// Integers past `i32` (within `i64`), fractional floats and both
+    /// booleans are recorded as exactly the values the page reported.
+    #[test]
+    fn primitive_values_are_recorded_exactly() {
+        use codetracer_trace_types::TraceLowLevelEvent as E;
+        let tmp = TempDir::new().expect("create tempdir");
+        let mut writer = writer_in(&tmp);
+        writer.session_start("values", &[]).unwrap();
+        // A value is attached to the step it was observed at.
+        writer.event(&BrowserEvent::Step { site_id: 0 }).unwrap();
+        for (name, value, kind) in [
+            (
+                "past_2_53",
+                serde_json::json!(9_007_199_254_740_993_i64),
+                "Int",
+            ),
+            ("past_i32", serde_json::json!(-3_000_000_000_i64), "Int"),
+            ("fraction", serde_json::json!(2.75), "Float"),
+            ("yes", serde_json::json!(true), "Bool"),
+            ("no", serde_json::json!(false), "Bool"),
+        ] {
+            writer
+                .event(&BrowserEvent::Value {
+                    name: name.into(),
+                    value: EncodedValue {
+                        value,
+                        type_kind: kind.into(),
+                    },
+                })
+                .unwrap();
+        }
+        let ct = writer.session_end().unwrap();
+
+        let recorded: Vec<String> = recorded_events(&ct)
+            .into_iter()
+            .filter_map(|e| match e {
+                E::Value(v) => Some(match v.value {
+                    ValueRecord::Int { i, .. } => format!("Int {i}"),
+                    ValueRecord::Float { f, .. } => format!("Float {f}"),
+                    ValueRecord::Bool { b, .. } => format!("Bool {b}"),
+                    other => format!("{other:?}"),
+                }),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            recorded,
+            vec![
+                "Int 9007199254740993",
+                "Int -3000000000",
+                "Float 2.75",
+                "Bool true",
+                "Bool false",
+            ]
+        );
+    }
+
+    /// The recording names every variable a value is bound to, in
+    /// first-use order, so a reader resolves each value's `variable_id` to
+    /// the name the page used.
+    #[test]
+    fn the_recording_names_every_variable_a_value_is_bound_to() {
+        use codetracer_trace_types::TraceLowLevelEvent as E;
+        let tmp = TempDir::new().expect("create tempdir");
+        let mut writer = writer_in(&tmp);
+        let ct = drive(&mut writer, &wide_event_sequence()).unwrap();
+        let events = recorded_events(&ct);
+        let names: Vec<&str> = events
+            .iter()
+            .filter_map(|e| match e {
+                E::VariableName(name) => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names, vec!["total", "cents", "rows", "missing"]);
+        let bound: Vec<Option<&str>> = events
+            .iter()
+            .filter_map(|e| match e {
+                E::Value(v) => Some(names.get(v.variable_id.0).copied()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            bound,
+            vec![
+                Some("total"),
+                Some("cents"),
+                Some("rows"),
+                Some("missing"),
+                Some("rows"),
+            ]
+        );
+    }
+
+    /// The recording's metadata names the program, its arguments and the
+    /// working directory the host was given.
+    #[test]
+    fn the_recording_metadata_names_the_program_args_and_workdir() {
+        let tmp = TempDir::new().expect("create tempdir");
+        let mut writer = CtfsRecordingWriter::new(
+            tmp.path().to_path_buf(),
+            PathBuf::from("/ct-browser-workdir"),
+        );
+        let args = vec!["--demo".to_string(), "two words".to_string()];
+        writer.session_start("frontend", &args).unwrap();
+        writer.event(&BrowserEvent::Step { site_id: 0 }).unwrap();
+        let ct = writer.session_end().unwrap();
+        let meta = recorded_meta(&ct);
+        assert_eq!(meta.program, "frontend");
+        assert_eq!(meta.args, args);
+        assert_eq!(meta.workdir, "/ct-browser-workdir");
     }
 }
 
