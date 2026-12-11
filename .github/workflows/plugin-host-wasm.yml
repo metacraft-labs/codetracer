@@ -71,6 +71,17 @@ jobs:
               src/plugin-host/engine/measure-engines.sh \
               | tee test-logs/plugin-host-wasm-engines-x86_64-linux.log'
 
+      - name: The engine's own tests (both engines)
+        # A call's deadline holds across host imports, in wasmi and wasmtime:
+        # src/plugin-host/engine/src/lib.rs, `mod tests`.
+        run: |
+          nix develop . --command bash -c '
+            set -euo pipefail
+            CODETRACER_HOME="$(mktemp -d)" cargo test --locked --lib \
+              --manifest-path src/plugin-host/engine/Cargo.toml \
+              --target-dir "$RUNNER_TEMP/ct-engine-target/tests" \
+              2>&1 | tee test-logs/plugin-host-wasm-engine-tests-x86_64-linux.log'
+
       - name: The host as the shipped build makes it (repro build, its own Nim)
         # The repro build compiles with the Nim its package catalog pins
         # (2.2.4 when this was written), not the dev shell's: a host that

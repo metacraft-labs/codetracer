@@ -26,6 +26,17 @@
 //! | fuel  | wasmi    | the call runs in slices of `fuel_slice` fuel (`call_resumable`); between slices the wall clock is read and the call is abandoned past its deadline. Wall-clock, at slice granularity. |
 //! | none  | either   | no deadline: the bench's baseline only. |
 //!
+//! None of these sees the time a HOST IMPORT takes: fuel is charged for wasm
+//! instructions only, wasmi's clock is read only when a slice of fuel runs
+//! out, and an epoch interrupts wasm code, not the host. A guest that loops
+//! over a slow import would run far past its deadline with a few
+//! instructions a round. So in every mode but `none` each call also keeps a
+//! wall clock (`CallClock`), read around every host import (`host_import`):
+//! an import is never begun once the call's deadline has passed, and a call
+//! that overran inside one ends as soon as it returns. Either ends the call
+//! with `Status::Deadline`. An import that never returns is the host's to
+//! bound; this crate cannot stop a host function.
+//!
 //! The C ABI at the end is what the Nim host links (`ct_plugin_host.nim`).
 
 use std::ffi::{c_char, c_void, CStr};
@@ -99,6 +110,65 @@ impl LimitState {
     }
 }
 
+/// The wall-clock deadline of the call in progress, as the host imports see
+/// it ("DEADLINES": an engine's own deadline does not count host time).
+#[derive(Default)]
+struct CallClock {
+    /// When the call started; `None` outside a call and in mode `None`.
+    started: Option<Instant>,
+    /// The call's deadline, as the host asked for it.
+    deadline_ms: u64,
+    /// Set, with its message, when a host import found the deadline passed.
+    /// The call then ends with `Status::Deadline`, whatever the engine makes
+    /// of the import's error.
+    hit: Option<String>,
+}
+
+impl CallClock {
+    /// Starts the clock for a call that must end within `deadline_ms`; in
+    /// mode `None` (no deadline) it stays stopped.
+    fn start(&mut self, mode: DeadlineMode, deadline_ms: u64) {
+        self.started = (mode != DeadlineMode::None).then(Instant::now);
+        self.deadline_ms = deadline_ms;
+        self.hit = None;
+    }
+
+    /// Why the call is over once its deadline has passed; `None` before that,
+    /// and always while the clock is stopped.
+    fn overrun(&self) -> Option<String> {
+        let elapsed = self.started?.elapsed();
+        (elapsed >= Duration::from_millis(self.deadline_ms.max(1)))
+            .then(|| format!("deadline of {} ms passed after {} ms", self.deadline_ms, elapsed.as_millis()))
+    }
+
+    /// `Err` with the reason once the deadline has passed, recorded in `hit`.
+    fn check(&mut self) -> Result<(), String> {
+        match self.overrun() {
+            Some(m) => {
+                self.hit = Some(m.clone());
+                Err(m)
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+/// Why a host import ended the call that made it.
+enum ImportStop {
+    /// The call's deadline passed before the import began, or while it ran.
+    Deadline(String),
+    /// The host's callback refused the import; the message is the host's.
+    Refused(String),
+}
+
+/// One host import for the call in progress: the host's callback, between
+/// two looks at the call's clock (see "DEADLINES").
+fn host_import(clock: &mut CallClock, call: &mut HostCall, id: u32, args: &[i64], out: &mut [i64], mem: &mut [u8]) -> Result<(), ImportStop> {
+    clock.check().map_err(ImportStop::Deadline)?;
+    call(id, args, out, mem).map_err(ImportStop::Refused)?;
+    clock.check().map_err(ImportStop::Deadline)
+}
+
 pub struct CallResult {
     pub status: Status,
     pub message: String,
@@ -133,6 +203,7 @@ mod wt {
         pub limits: LimitState,
         pub call: Box<HostCall>,
         pub refused: Option<String>,
+        clock: CallClock,
     }
 
     impl w::ResourceLimiter for Data {
@@ -225,16 +296,20 @@ mod wt {
                 let r = match mem {
                     Some(m) => {
                         let (bytes, data) = m.data_and_store_mut(&mut caller);
-                        (data.call)(id, &args, &mut out, bytes)
+                        host_import(&mut data.clock, &mut *data.call, id, &args, &mut out, bytes)
                     }
                     None => {
                         let data = caller.data_mut();
-                        (data.call)(id, &args, &mut out, &mut [])
+                        host_import(&mut data.clock, &mut *data.call, id, &args, &mut out, &mut [])
                     }
                 };
-                if let Err(e) = r {
-                    caller.data_mut().refused = Some(e.clone());
-                    w::bail!("{}", e);
+                match r {
+                    Ok(()) => {}
+                    Err(ImportStop::Deadline(e)) => w::bail!("{}", e),
+                    Err(ImportStop::Refused(e)) => {
+                        caller.data_mut().refused = Some(e.clone());
+                        w::bail!("{}", e);
+                    }
                 }
                 for (i, t) in results_ty.iter().enumerate() {
                     results[i] = match t {
@@ -263,7 +338,7 @@ mod wt {
     }
 
     pub fn instantiate(e: &Engine, m: &Module, limits: Limits, call: Box<HostCall>) -> anyhow::Result<Instance> {
-        let data = Data { limits: LimitState { memory_bytes: limits.memory_bytes, hit: false }, call, refused: None };
+        let data = Data { limits: LimitState { memory_bytes: limits.memory_bytes, hit: false }, call, refused: None, clock: CallClock::default() };
         let mut store = w::Store::new(&e.engine, data);
         store.limiter(|d| d as &mut dyn w::ResourceLimiter);
         match e.mode {
@@ -302,6 +377,7 @@ mod wt {
         }
         inst.store.data_mut().refused = None;
         inst.store.data_mut().limits.hit = false;
+        inst.store.data_mut().clock.start(inst.mode, deadline_ms);
         match f.call(&mut inst.store, &vals, &mut out) {
             Ok(()) => CallResult::ok(
                 out.iter()
@@ -318,6 +394,9 @@ mod wt {
                     if matches!(t, w::Trap::Interrupt | w::Trap::OutOfFuel) {
                         return CallResult::fail(Status::Deadline, msg);
                     }
+                }
+                if let Some(m) = inst.store.data_mut().clock.hit.take() {
+                    return CallResult::fail(Status::Deadline, m);
                 }
                 if inst.store.data().limits.hit {
                     return CallResult::fail(Status::MemoryLimit, msg);
@@ -352,6 +431,7 @@ mod wi {
         pub limits: LimitState,
         pub call: Box<HostCall>,
         pub refused: Option<String>,
+        clock: CallClock,
     }
 
     impl w::ResourceLimiter for Data {
@@ -436,16 +516,20 @@ mod wi {
                     let r = match mem {
                         Some(m) => {
                             let (bytes, data) = m.data_and_store_mut(&mut caller);
-                            (data.call)(id, &args, &mut out, bytes)
+                            host_import(&mut data.clock, &mut *data.call, id, &args, &mut out, bytes)
                         }
                         None => {
                             let data = caller.data_mut();
-                            (data.call)(id, &args, &mut out, &mut [])
+                            host_import(&mut data.clock, &mut *data.call, id, &args, &mut out, &mut [])
                         }
                     };
-                    if let Err(e) = r {
-                        caller.data_mut().refused = Some(e.clone());
-                        return Err(w::Error::new(e));
+                    match r {
+                        Ok(()) => {}
+                        Err(ImportStop::Deadline(e)) => return Err(w::Error::new(e)),
+                        Err(ImportStop::Refused(e)) => {
+                            caller.data_mut().refused = Some(e.clone());
+                            return Err(w::Error::new(e));
+                        }
                     }
                     for (i, t) in results_ty.iter().enumerate() {
                         results[i] = match t {
@@ -474,7 +558,7 @@ mod wi {
     }
 
     pub fn instantiate(e: &Engine, m: &Module, limits: Limits, call: Box<HostCall>) -> anyhow::Result<Instance> {
-        let data = Data { limits: LimitState { memory_bytes: limits.memory_bytes, hit: false }, call, refused: None };
+        let data = Data { limits: LimitState { memory_bytes: limits.memory_bytes, hit: false }, call, refused: None, clock: CallClock::default() };
         let mut store = w::Store::new(&e.engine, data);
         store.limiter(|d| d as &mut dyn w::ResourceLimiter);
         if e.mode == DeadlineMode::Fuel {
@@ -488,6 +572,9 @@ mod wi {
         let msg = e.to_string();
         if matches!(e.as_trap_code(), Some(w::TrapCode::OutOfFuel)) {
             return CallResult::fail(Status::Deadline, msg);
+        }
+        if let Some(m) = inst.store.data_mut().clock.hit.take() {
+            return CallResult::fail(Status::Deadline, m);
         }
         if inst.store.data().limits.hit {
             return CallResult::fail(Status::MemoryLimit, msg);
@@ -526,15 +613,15 @@ mod wi {
         let mut out: Vec<w::Val> = ty.results().iter().map(|_| w::Val::I32(0)).collect();
         inst.store.data_mut().refused = None;
         inst.store.data_mut().limits.hit = false;
+        inst.store.data_mut().clock.start(inst.mode, deadline_ms);
         if inst.mode != DeadlineMode::Fuel {
             return match f.call(&mut inst.store, &vals, &mut out) {
                 Ok(()) => CallResult::ok(ints(&out)),
                 Err(e) => classify(inst, e),
             };
         }
-        // Fuel in slices, the wall clock read between them.
-        let started = Instant::now();
-        let limit = Duration::from_millis(deadline_ms.max(1));
+        // Fuel in slices, the wall clock read between them (and around every
+        // host import: `host_import`).
         if let Err(e) = inst.store.set_fuel(inst.fuel_slice) {
             return CallResult::fail(Status::Trap, e.to_string());
         }
@@ -546,15 +633,15 @@ mod wi {
             match state {
                 w::ResumableCall::Finished => return CallResult::ok(ints(&out)),
                 w::ResumableCall::HostTrap(_) => {
+                    if let Some(m) = inst.store.data_mut().clock.hit.take() {
+                        return CallResult::fail(Status::Deadline, m);
+                    }
                     let r = inst.store.data_mut().refused.take().unwrap_or_else(|| "host trap".into());
                     return CallResult::fail(Status::HostRefused, r);
                 }
                 w::ResumableCall::OutOfFuel(next) => {
-                    if started.elapsed() >= limit {
-                        return CallResult::fail(
-                            Status::Deadline,
-                            format!("deadline of {} ms passed after {} ms", deadline_ms, started.elapsed().as_millis()),
-                        );
+                    if let Some(m) = inst.store.data().clock.overrun() {
+                        return CallResult::fail(Status::Deadline, m);
                     }
                     let need = next.required_fuel().max(inst.fuel_slice);
                     if let Err(e) = inst.store.set_fuel(need) {
@@ -884,4 +971,121 @@ pub unsafe extern "C" fn cte_memory(i: *mut CInstance, len: *mut usize) -> *mut 
     let m = i.0.memory();
     *len = m.len();
     m.as_mut_ptr()
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    /// A guest that calls the host import `env.slow` `$n` times in a loop: a
+    /// handful of instructions a round, so far less fuel than one wasmi slice
+    /// or one millisecond of wasmtime fuel however slow the import is.
+    const SLOW_LOOP: &str = r#"(module
+      (import "env" "slow" (func $slow))
+      (memory (export "memory") 1)
+      (func (export "run") (param $n i32)
+        (loop $again
+          call $slow
+          local.get $n
+          i32.const 1
+          i32.sub
+          local.tee $n
+          i32.const 0
+          i32.gt_s
+          br_if $again)))"#;
+
+    struct Run {
+        result: CallResult,
+        took: Duration,
+        imports: usize,
+    }
+
+    /// Calls `SLOW_LOOP`'s `run(rounds)` under `deadline_ms`, with an import
+    /// that sleeps `import_ms` (or refuses, with `refuse`), and reports what
+    /// came of it.
+    fn run_slow_loop(kind: EngineKind, mode: DeadlineMode, rounds: i64, import_ms: u64, deadline_ms: u64, refuse: Option<&'static str>) -> Run {
+        let mut engine = Engine::new(kind, mode, &EngineOptions::default()).expect("engine");
+        let spec = ImportSpec { module: "env".into(), name: "slow".into(), params: vec![], results: vec![] };
+        engine.add_import(0, &spec).expect("import");
+        let module = engine.module(&wat::parse_str(SLOW_LOOP).expect("wat")).expect("module");
+        let imports = Arc::new(AtomicUsize::new(0));
+        let counted = imports.clone();
+        let call: Box<HostCall> = Box::new(move |_, _, _, _| {
+            counted.fetch_add(1, Ordering::Relaxed);
+            if let Some(why) = refuse {
+                return Err(why.to_string());
+            }
+            std::thread::sleep(Duration::from_millis(import_ms));
+            Ok(())
+        });
+        let mut inst = engine.instantiate(&module, Limits { memory_bytes: 1 << 20 }, call).expect("instance");
+        let started = Instant::now();
+        let result = inst.call("run", &[rounds], deadline_ms);
+        Run { result, took: started.elapsed(), imports: imports.load(Ordering::Relaxed) }
+    }
+
+    /// 600 imports of 5 ms is 3 s unbounded; the deadline is 50 ms. The call
+    /// must end with `Deadline` well inside a second, after far fewer imports.
+    fn ends_at_its_deadline(kind: EngineKind, mode: DeadlineMode) {
+        let run = run_slow_loop(kind, mode, 600, 5, 50, None);
+        assert_eq!(run.result.status, Status::Deadline, "{:?} {:?}: {}", kind, mode, run.result.message);
+        assert!(run.took < Duration::from_millis(1_000), "{:?} {:?}: took {:?}", kind, mode, run.took);
+        assert!(run.imports < 600, "{:?} {:?}: {} imports ran", kind, mode, run.imports);
+        // Under fuel nothing but the call's clock can end this loop in time:
+        // it needs a few thousand fuel against millions. An epoch can, so in
+        // that mode either the clock or wasmtime's interrupt may be first.
+        if mode == DeadlineMode::Fuel {
+            assert!(run.result.message.starts_with("deadline of 50 ms passed after"), "{}", run.result.message);
+        }
+    }
+
+    #[cfg(feature = "wasmi")]
+    #[test]
+    fn wasmi_fuel_a_guest_looping_over_a_slow_host_import_ends_at_its_deadline() {
+        ends_at_its_deadline(EngineKind::Wasmi, DeadlineMode::Fuel);
+    }
+
+    #[cfg(feature = "wasmtime")]
+    #[test]
+    fn wasmtime_fuel_a_guest_looping_over_a_slow_host_import_ends_at_its_deadline() {
+        ends_at_its_deadline(EngineKind::Wasmtime, DeadlineMode::Fuel);
+    }
+
+    #[cfg(feature = "wasmtime")]
+    #[test]
+    fn wasmtime_epoch_a_guest_looping_over_a_slow_host_import_ends_at_its_deadline() {
+        ends_at_its_deadline(EngineKind::Wasmtime, DeadlineMode::Epoch);
+    }
+
+    #[cfg(feature = "wasmi")]
+    #[test]
+    fn wasmi_a_call_inside_its_deadline_makes_every_import() {
+        let run = run_slow_loop(EngineKind::Wasmi, DeadlineMode::Fuel, 200, 0, 5_000, None);
+        assert_eq!(run.result.status, Status::Ok, "{}", run.result.message);
+        assert_eq!(run.imports, 200);
+    }
+
+    #[cfg(feature = "wasmi")]
+    #[test]
+    fn wasmi_a_refused_import_is_still_the_host_refusing() {
+        let run = run_slow_loop(EngineKind::Wasmi, DeadlineMode::Fuel, 10, 0, 5_000, Some("refused by the host"));
+        assert_eq!(run.result.status, Status::HostRefused, "{}", run.result.message);
+        assert_eq!(run.result.message, "refused by the host");
+        assert_eq!(run.imports, 1);
+    }
+
+    #[cfg(feature = "wasmi")]
+    #[test]
+    fn wasmi_mode_none_keeps_no_deadline() {
+        // The bench's baseline: 20 imports of 5 ms run to the end whatever
+        // deadline is passed.
+        let run = run_slow_loop(EngineKind::Wasmi, DeadlineMode::None, 20, 5, 10, None);
+        assert_eq!(run.result.status, Status::Ok, "{}", run.result.message);
+        assert_eq!(run.imports, 20);
+    }
 }

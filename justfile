@@ -5699,13 +5699,17 @@ test-plugin-tls:
 build-plugin-host engine="wasmi":
   bash src/plugin-host/build.sh --engine {{engine}} --out build/bin
 
-# The WASM host's real-stack suite and ct-lens.watch run from its .wasm
-# (both build their modules with src/plugin_sdk/build-wasm-plugin.sh).
+# The engine's own tests (src/plugin-host/engine, both engines: a call's
+# deadline holds across host imports), then the WASM host's real-stack suite
+# and ct-lens.watch run from its .wasm (both build their modules with
+# src/plugin_sdk/build-wasm-plugin.sh).
 test-plugin-host-wasm: build-plugin-host
   #!/usr/bin/env bash
   set -euo pipefail
   mkdir -p test-logs
   exec > >(tee test-logs/test-plugin-host-wasm.log) 2>&1
+  CODETRACER_HOME="$(mktemp -d)" {{rqt}} cargo test --locked --lib \
+    --manifest-path src/plugin-host/engine/Cargo.toml
   export CT_PLUGIN_HOST_BIN="$PWD/build/bin/ct-plugin-host"
   nim c -r --hints:off --warnings:off --mm:orc --path:src/frontend/viewmodel \
     --nimcache:build/nimcache/test_plugin_host_wasm -o:build/bin/test_plugin_host_wasm \

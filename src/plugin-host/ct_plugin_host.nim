@@ -50,7 +50,7 @@
 ## | `ct.send(ptr, len)` | one protocol message from the plugin. Its `plugin` must be the instance's own; anything else is a protocol violation and is dropped |
 ## | `ct.io(ptr, len) -> i32` | an I/O request (`readPath`, `writePath`, `runProcess`, `connectTcp`, `connectUnix`, `streamRead`, `streamWrite`, `streamClose`), run by `plugin_io.nim`'s primitives — which call `capabilities.decide` before anything exists — under the GRANTS THE USER GAVE (the `activate` message's `grants`, intersected with the manifest's declaration). The answer arrives later as an `io-result` frame |
 ## | `ct.now_ms() -> i64` | the monotonic clock |
-## | WASI `fd_write` (1, 2 only), `proc_exit`, `clock_time_get`, `random_get`, `environ_*`/`args_*` (empty), `fd_close`/`fd_seek`/`fd_fdstat_get` (refused with EBADF), `sched_yield`, and Emscripten's `emscripten_notify_memory_growth` | what the Nim runtime under Emscripten's `STANDALONE_WASM` links, and nothing that reaches a file, a socket or a process |
+## | WASI `fd_write` (1, 2 only; bounded per call in buffers, bytes and what is logged: `guest_memory.nim`), `proc_exit`, `clock_time_get`, `random_get`, `environ_*`/`args_*` (empty), `fd_close`/`fd_seek`/`fd_fdstat_get` (refused with EBADF), `sched_yield`, and Emscripten's `emscripten_notify_memory_growth` | what the Nim runtime under Emscripten's `STANDALONE_WASM` links, and nothing that reaches a file, a socket or a process |
 ##
 ## A WASM plugin may therefore hold less than `process` — or nothing at all.
 
@@ -60,6 +60,7 @@ import std/[json, locks, monotimes, os, posix, sequtils, strutils, tables, times
 import ../common/plugin_model
 import ../frontend/viewmodel/plugin_host/[protocol, plugin_api, plugin_io]
 import ./engine
+import ./guest_memory
 
 const
   HostPackage* = "ct-plugin-host"
@@ -68,7 +69,6 @@ const
   DefaultMemoryMb = 64
   DefaultCallDeadlineMs = 2_000
   IdleIntervalMs = 20
-  MaxLogPerCall = 64 * 1024
   MaxWorkers = 256
     ## Live instances at once. A plugin past it is refused at activation.
 
@@ -318,37 +318,6 @@ proc livenessLoop() {.thread.} =
         discard pongFor(frame))
 
 # ---------------------------------------------------------------------------
-# Guest memory
-# ---------------------------------------------------------------------------
-
-proc readGuest(mem: ptr UncheckedArray[byte]; memLen: int; p, n: int64;
-               dest: var string): bool =
-  if p < 0 or n < 0 or p + n > memLen: return false
-  dest = newString(n.int)
-  if n > 0: copyMem(dest[0].addr, mem[p.int].addr, n.int)
-  true
-
-proc u32At(mem: ptr UncheckedArray[byte]; memLen: int; p: int64;
-           v: var uint32): bool =
-  if p < 0 or p + 4 > memLen: return false
-  copyMem(v.addr, mem[p.int].addr, 4)
-  true
-
-proc putU32(mem: ptr UncheckedArray[byte]; memLen: int; p: int64;
-            v: uint32): bool =
-  if p < 0 or p + 4 > memLen: return false
-  var x = v
-  copyMem(mem[p.int].addr, x.addr, 4)
-  true
-
-proc putU64(mem: ptr UncheckedArray[byte]; memLen: int; p: int64;
-            v: uint64): bool =
-  if p < 0 or p + 8 > memLen: return false
-  var x = v
-  copyMem(mem[p.int].addr, x.addr, 8)
-  true
-
-# ---------------------------------------------------------------------------
 # Faults (on the instance's worker)
 # ---------------------------------------------------------------------------
 
@@ -445,14 +414,21 @@ const ImportTable: array[ImportId, tuple[module, name, sig: string]] = [
   ("wasi_snapshot_preview1", "sched_yield", ":i"),
 ]
 
-const
-  WasiEbadf = 8'i64
-  WasiEinval = 28'i64
-
 proc setErr(err: cstring; cap: csize_t; s: string) =
   let n = min(s.len, cap.int - 1)
   if n > 0: copyMem(err, s[0].unsafeAddr, n)
   cast[ptr UncheckedArray[char]](err)[max(n, 0)] = '\0'
+
+proc logGuestOutput(g: Guest; w: FdWriteOutcome) =
+  ## What one `fd_write` to standard output or standard error carried, in
+  ## the host's log a line at a time under the plugin's name, and how much of
+  ## it was past `MaxLogPerCall` and not logged.
+  if w.text.len > 0:
+    for line in w.text.strip(leading = false).splitLines:
+      logLine("[" & g.id & "] " & line)
+  if w.dropped > 0:
+    logLine("[" & g.id & "] (" & $w.dropped &
+            " more bytes of this write were not logged)")
 
 proc hostCall(ctx: pointer; id: uint32; args: ptr UncheckedArray[int64];
               nargs: uint32; results: ptr UncheckedArray[int64];
@@ -485,25 +461,14 @@ proc hostCall(ctx: pointer; id: uint32; args: ptr UncheckedArray[int64];
     of iProcExit:
       fail("the plugin called proc_exit(" & $args[0] & ")")
     of iFdWrite:
-      let fd = args[0]
-      var total = 0'u32
-      for k in 0 ..< args[2].int:
-        var p, n: uint32
-        if not u32At(mem, ml, args[1] + k * 8, p) or
-           not u32At(mem, ml, args[1] + k * 8 + 4, n):
-          fail("fd_write: an iovec outside the instance's memory")
-        var s: string
-        if not readGuest(mem, ml, p.int64, n.int64, s):
-          fail("fd_write: a buffer outside the instance's memory")
-        if fd in [1'i64, 2'i64] and total.int < MaxLogPerCall:
-          for line in s.strip(leading = false).splitLines:
-            logLine("[" & g.id & "] " & line)
-        total += n
-      if fd notin [1'i64, 2'i64]:
-        results[0] = WasiEbadf
-      else:
-        discard putU32(mem, ml, args[3], total)
-        results[0] = 0
+      # Bounded in buffers, bytes and copying: `guest_memory.wasiFdWrite`.
+      let w = wasiFdWrite(mem, ml, args[0], args[1], args[2])
+      if w.fault.len > 0:
+        fail(w.fault)
+      if w.wasiErrno == 0:
+        g.logGuestOutput(w)
+        discard putU32(mem, ml, args[3], w.written)
+      results[0] = w.wasiErrno
     of iFdClose, iFdSeek, iFdFdstat:
       results[0] = WasiEbadf
     of iMemGrowth:

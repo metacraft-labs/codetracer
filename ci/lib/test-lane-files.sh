@@ -217,6 +217,9 @@ _tlf_js_only_suites() {
 #       them so far, and it is none of the bundles above.
 #   `codetracer_ui_components` (the editor gutter lanes) and the TUI
 #       vocabulary generator: native front-ends only.
+#   `plugin-host/guest_memory` (the WASM plugin host's `fd_write` bounds):
+#       compiled into `ct-plugin-host`, a native program; no `nim js` bundle
+#       imports it.
 _TLF_VM_UNIT_JS_NOT_SHIPPED=(
 	'/test_agent_harbor_fleet_activity_error\.nim$'
 	'/test_agent_harbor_link_ink\.nim$'
@@ -227,6 +230,7 @@ _TLF_VM_UNIT_JS_NOT_SHIPPED=(
 	'/test_ctf_p2c_results_followups\.nim$'
 	'/test_editor_gutter_lanes\.nim$'
 	'/test_editor_vocabulary_laws\.nim$'
+	'/test_plugin_host_guest_memory\.nim$'
 	'/test_sessions_bar_fit\.nim$'
 	'/test_sessions_bar_inbox_group\.nim$'
 	'/test_sessions_bar_setting\.nim$'
