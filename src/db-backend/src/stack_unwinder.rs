@@ -883,4 +883,359 @@ mod tests {
         let frames = unwinder.unwind(0x401062, None, regs, |_, _| Err(()), 8);
         assert_eq!(frames.len(), 1);
     }
+
+    use std::collections::HashMap;
+
+    /// PC of `add`'s first instruction (`push %rbp`), before its prologue
+    /// has run: CFI says `cfa = rsp + 8` there.
+    const PC_ADD_ENTRY: u64 = 0x401000;
+
+    /// Return addresses in hello.elf, both past the callers' prologues: after
+    /// `call add` in `compute`, and after `call compute` in `main`.
+    const RA_INTO_COMPUTE: u64 = 0x40103a;
+    const RA_INTO_MAIN: u64 = 0x40105a;
+
+    /// Frame pointers of the synthetic `main -> compute -> add` stack.
+    const MAIN_RBP: u64 = 0x7fff_0000_0100;
+    const COMPUTE_RBP: u64 = 0x7fff_0000_0080;
+    const ADD_RBP: u64 = 0x7fff_0000_0040;
+
+    /// A memory reader over a sparse map of 8-byte little-endian words; any
+    /// other read fails, as an unmapped address would.
+    fn read_words(memory: &HashMap<u64, u64>) -> impl FnMut(u64, &mut [u8]) -> Result<(), ()> + '_ {
+        move |addr, buf| match memory.get(&addr) {
+            Some(word) if buf.len() == 8 => {
+                buf.copy_from_slice(&word.to_le_bytes());
+                Ok(())
+            }
+            _ => Err(()),
+        }
+    }
+
+    /// A register file with only rbp and rsp set.
+    fn regs_with(rbp: u64, rsp: u64) -> [u64; MCR_REG_COUNT] {
+        let mut regs = [0u64; MCR_REG_COUNT];
+        regs[MCR_IDX_RBP] = rbp;
+        regs[MCR_IDX_RSP] = rsp;
+        regs
+    }
+
+    /// `main -> compute -> add`, paused in `add`'s body, laid out the way
+    /// hello.elf's CFI describes a frame past its prologue (`cfa = rbp + 16`,
+    /// RA at `cfa - 8`, the caller's rbp at `cfa - 16`). Return addresses are
+    /// runtime addresses (shifted by `rebase`); `main`'s is the zero
+    /// end-of-stack sentinel.
+    fn paused_in_add(rebase: u64) -> ([u64; MCR_REG_COUNT], HashMap<u64, u64>) {
+        let memory = HashMap::from([
+            (MAIN_RBP, 0),
+            (MAIN_RBP + 8, 0),
+            (COMPUTE_RBP, MAIN_RBP),
+            (COMPUTE_RBP + 8, RA_INTO_MAIN + rebase),
+            (ADD_RBP, COMPUTE_RBP),
+            (ADD_RBP + 8, RA_INTO_COMPUTE + rebase),
+        ]);
+        (regs_with(ADD_RBP, ADD_RBP - 0x20), memory)
+    }
+
+    /// The walk returns no more than `max_frames` frames, and exactly that
+    /// many while CFI keeps describing callers.
+    #[test]
+    fn unwind_returns_at_most_max_frames() {
+        let unwinder = StackUnwinder::from_elf_bytes(FIXTURE_ELF).unwrap();
+        let (regs, memory) = paused_in_add(0);
+        for max_frames in 1..=3 {
+            let frames = unwinder.unwind(PC_ADD_BODY, None, regs, read_words(&memory), max_frames);
+            assert_eq!(frames.len(), max_frames, "max_frames = {max_frames}");
+        }
+    }
+
+    /// The seed frame is the initial PC with every initial register known,
+    /// and the current RSP as its CFA.
+    #[test]
+    fn unwind_seed_frame_carries_the_initial_register_file() {
+        let unwinder = StackUnwinder::from_elf_bytes(FIXTURE_ELF).unwrap();
+        let regs: [u64; MCR_REG_COUNT] = std::array::from_fn(|i| 0x1000 + i as u64);
+        let frames = unwinder.unwind(PC_ADD_BODY, None, regs, |_, _| Err(()), 1);
+        assert_eq!(frames.len(), 1);
+        let seed = frames[0];
+        assert_eq!(
+            (seed.pc, seed.pc_static, seed.cfa),
+            (PC_ADD_BODY, PC_ADD_BODY, regs[MCR_IDX_RSP])
+        );
+        assert_eq!(seed.registers, regs.map(Some));
+    }
+
+    /// Each recovered caller's RSP is its CFA (SysV: the value of %rsp
+    /// before the `call`), its RIP is its PC, and its rbp is the value its
+    /// callee saved.
+    #[test]
+    fn unwind_sets_each_callers_rsp_to_its_cfa() {
+        let unwinder = StackUnwinder::from_elf_bytes(FIXTURE_ELF).unwrap();
+        let (regs, memory) = paused_in_add(0);
+        let frames = unwinder.unwind(PC_ADD_BODY, None, regs, read_words(&memory), 16);
+        assert_eq!(frames.len(), 3);
+        assert_eq!((frames[1].cfa, frames[2].cfa), (ADD_RBP + 16, COMPUTE_RBP + 16));
+        for frame in &frames[1..] {
+            assert_eq!(frame.registers[MCR_IDX_RSP], Some(frame.cfa));
+            assert_eq!(frame.registers[MCR_IDX_RIP], Some(frame.pc));
+        }
+        assert_eq!(frames[1].registers[MCR_IDX_RBP], Some(COMPUTE_RBP));
+        assert_eq!(frames[2].registers[MCR_IDX_RBP], Some(MAIN_RBP));
+    }
+
+    /// With a PC rebase, the walk looks up CFI by static PC and reports each
+    /// caller's runtime PC together with its static PC.
+    #[test]
+    fn unwind_with_pc_rebase_recovers_runtime_and_static_pcs_of_callers() {
+        let unwinder = StackUnwinder::from_elf_bytes(FIXTURE_ELF).unwrap();
+        let rebase = 0x5580_0000_0000;
+        let (regs, memory) = paused_in_add(rebase);
+        let frames = unwinder.unwind(PC_ADD_BODY + rebase, Some(rebase), regs, read_words(&memory), 16);
+        let pcs: Vec<(u64, u64)> = frames.iter().map(|frame| (frame.pc, frame.pc_static)).collect();
+        assert_eq!(
+            pcs,
+            [
+                (PC_ADD_BODY + rebase, PC_ADD_BODY),
+                (RA_INTO_COMPUTE + rebase, RA_INTO_COMPUTE),
+                (RA_INTO_MAIN + rebase, RA_INTO_MAIN),
+            ]
+        );
+    }
+
+    /// A step that lands on the same `(pc, cfa)` as the frame before it ends
+    /// the walk instead of repeating that frame up to `max_frames`.
+    #[test]
+    fn unwind_stops_when_a_step_repeats_the_same_pc_and_cfa() {
+        let unwinder = StackUnwinder::from_elf_bytes(FIXTURE_ELF).unwrap();
+        // A corrupt frame whose saved rbp and RA point back at itself.
+        let memory = HashMap::from([(ADD_RBP, ADD_RBP), (ADD_RBP + 8, PC_ADD_BODY)]);
+        let regs = regs_with(ADD_RBP, ADD_RBP - 0x20);
+        let frames = unwinder.unwind(PC_ADD_BODY, None, regs, read_words(&memory), 64);
+        // The first step moves from the seed's CFA (its RSP) to rbp + 16; the
+        // second step repeats that frame exactly.
+        let steps: Vec<(u64, u64)> = frames.iter().map(|frame| (frame.pc, frame.cfa)).collect();
+        assert_eq!(steps, [(PC_ADD_BODY, ADD_RBP - 0x20), (PC_ADD_BODY, ADD_RBP + 16)]);
+    }
+
+    /// Recursion is not a cycle: two frames with the same PC at different
+    /// CFAs are both walked.
+    #[test]
+    fn unwind_walks_through_recursive_frames_that_share_a_pc() {
+        let unwinder = StackUnwinder::from_elf_bytes(FIXTURE_ELF).unwrap();
+        // add <- compute <- compute <- main.
+        let outer_compute_rbp = COMPUTE_RBP + 0x40;
+        let memory = HashMap::from([
+            (ADD_RBP, COMPUTE_RBP),
+            (ADD_RBP + 8, RA_INTO_COMPUTE),
+            (COMPUTE_RBP, outer_compute_rbp),
+            (COMPUTE_RBP + 8, RA_INTO_COMPUTE),
+            (outer_compute_rbp, MAIN_RBP),
+            (outer_compute_rbp + 8, RA_INTO_MAIN),
+            (MAIN_RBP, 0),
+            (MAIN_RBP + 8, 0),
+        ]);
+        let regs = regs_with(ADD_RBP, ADD_RBP - 0x20);
+        let frames = unwinder.unwind(PC_ADD_BODY, None, regs, read_words(&memory), 16);
+        let pcs: Vec<u64> = frames.iter().map(|frame| frame.pc).collect();
+        assert_eq!(pcs, [PC_ADD_BODY, RA_INTO_COMPUTE, RA_INTO_COMPUTE, RA_INTO_MAIN]);
+    }
+
+    /// At a function's first instruction (mid-prologue) the walk uses the
+    /// `cfa = rsp + 8` rule, and the caller keeps the rbp the callee has not
+    /// touched yet, so the walk continues past it.
+    #[test]
+    fn unwind_from_a_function_entry_uses_the_rsp_rule_and_keeps_the_callers_rbp() {
+        let unwinder = StackUnwinder::from_elf_bytes(FIXTURE_ELF).unwrap();
+        // `call add` has pushed the RA; `push %rbp` has not run yet.
+        let rsp = ADD_RBP + 8;
+        let memory = HashMap::from([
+            (rsp, RA_INTO_COMPUTE),
+            (COMPUTE_RBP, MAIN_RBP),
+            (COMPUTE_RBP + 8, RA_INTO_MAIN),
+            (MAIN_RBP, 0),
+            (MAIN_RBP + 8, 0),
+        ]);
+        let frames = unwinder.unwind(PC_ADD_ENTRY, None, regs_with(COMPUTE_RBP, rsp), read_words(&memory), 16);
+        let pcs: Vec<u64> = frames.iter().map(|frame| frame.pc).collect();
+        assert_eq!(pcs, [PC_ADD_ENTRY, RA_INTO_COMPUTE, RA_INTO_MAIN]);
+        assert_eq!(frames[1].cfa, rsp + 8);
+        assert_eq!(frames[1].registers[MCR_IDX_RBP], Some(COMPUTE_RBP));
+    }
+
+    /// When the memory a rule points at cannot be read, that register is
+    /// unknown in the caller's frame: neither the callee's value nor zero.
+    #[test]
+    fn unwind_leaves_a_register_unknown_when_its_saved_slot_is_unreadable() {
+        let unwinder = StackUnwinder::from_elf_bytes(FIXTURE_ELF).unwrap();
+        // add's RA is readable; the slot with compute's saved rbp is not.
+        let memory = HashMap::from([(ADD_RBP + 8, RA_INTO_COMPUTE)]);
+        let regs = regs_with(ADD_RBP, ADD_RBP - 0x20);
+        let frames = unwinder.unwind(PC_ADD_BODY, None, regs, read_words(&memory), 16);
+        // Without compute's rbp its own CFA is unknown, so the walk ends there.
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[1].pc, RA_INTO_COMPUTE);
+        assert_eq!(frames[1].registers[MCR_IDX_RBP], None);
+    }
+
+    /// DWARF register 49 (%rflags) maps to the mcr rflags slot (17); its
+    /// neighbours are outside the 18-slot register file.
+    #[test]
+    fn dwarf_to_mcr_index_maps_the_rflags_column() {
+        assert_eq!(dwarf_to_mcr_index(Register(49)), Some(17));
+        assert_eq!(dwarf_to_mcr_index(Register(48)), None);
+        assert_eq!(dwarf_to_mcr_index(Register(50)), None);
+    }
+
+    /// A minimal little-endian x86-64 ELF relocatable file holding exactly
+    /// `sections` (name, address, contents): enough for `object` to find each
+    /// one by name and report its address. See the ELF-64 "ELF Header" and
+    /// "Sections": <https://refspecs.linuxfoundation.org/elf/gabi4+/ch4.eheader.html>.
+    fn elf_with_sections(sections: &[(&str, u64, &[u8])]) -> Vec<u8> {
+        // Section 1 is `.shstrtab` (SHT_STRTAB = 3); the rest are
+        // SHT_PROGBITS (1). Section 0 is the mandatory null section.
+        let mut shstrtab = b"\0.shstrtab\0".to_vec();
+        let mut entries: Vec<(u32, u32, u64, Vec<u8>)> = vec![(1, 3, 0, Vec::new())];
+        for (name, address, bytes) in sections {
+            entries.push((shstrtab.len() as u32, 1, *address, bytes.to_vec()));
+            shstrtab.extend(name.as_bytes());
+            shstrtab.push(0);
+        }
+        entries[0].3 = shstrtab;
+        let mut elf = vec![0u8; 64];
+        let mut headers = vec![0u8; 64];
+        for (name, kind, address, bytes) in &entries {
+            let offset = elf.len() as u64;
+            elf.extend(bytes);
+            headers.extend(name.to_le_bytes());
+            headers.extend(kind.to_le_bytes());
+            headers.extend([0u8; 8]); // sh_flags
+            headers.extend(address.to_le_bytes());
+            headers.extend(offset.to_le_bytes());
+            headers.extend((bytes.len() as u64).to_le_bytes());
+            headers.extend([0u8; 8]); // sh_link, sh_info
+            headers.extend(1u64.to_le_bytes()); // sh_addralign
+            headers.extend([0u8; 8]); // sh_entsize
+        }
+        while !elf.len().is_multiple_of(8) {
+            elf.push(0);
+        }
+        let section_headers_offset = elf.len() as u64;
+        elf.extend(headers);
+        // ELFCLASS64, ELFDATA2LSB, EV_CURRENT; ET_REL, EM_X86_64.
+        elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        elf[16..18].copy_from_slice(&1u16.to_le_bytes());
+        elf[18..20].copy_from_slice(&62u16.to_le_bytes());
+        elf[20..24].copy_from_slice(&1u32.to_le_bytes());
+        elf[40..48].copy_from_slice(&section_headers_offset.to_le_bytes());
+        elf[52..54].copy_from_slice(&64u16.to_le_bytes()); // e_ehsize
+        elf[58..60].copy_from_slice(&64u16.to_le_bytes()); // e_shentsize
+        elf[60..62].copy_from_slice(&(entries.len() as u16 + 1).to_le_bytes()); // e_shnum
+        elf[62..64].copy_from_slice(&1u16.to_le_bytes()); // e_shstrndx
+        elf
+    }
+
+    /// Appends one CFI entry: its 4-byte length, then `body` padded with
+    /// `DW_CFA_nop` to a multiple of 4 bytes.
+    fn push_cfi_entry(section: &mut Vec<u8>, mut body: Vec<u8>) {
+        while !body.len().is_multiple_of(4) {
+            body.push(0);
+        }
+        section.extend((body.len() as u32).to_le_bytes());
+        section.extend(body);
+    }
+
+    /// A binary whose CFI is only in `.debug_frame` unwinds through it, and
+    /// each register rule is applied as DWARF defines it: a CFA below its
+    /// base register, a register saved above the CFA, values computed from
+    /// the CFA, a register held in another register, and an undefined one.
+    #[test]
+    fn unwind_applies_debug_frame_register_rules() {
+        // DWARF 5 §6.4 (<https://dwarfstd.org/doc/DWARF5.pdf>): a version 1
+        // CIE with code alignment 1, data alignment -8 (SLEB128 0x78) and
+        // return address column 16, whose initial rules are `cfa = rsp + 8`
+        // (DW_CFA_def_cfa) and RA at `cfa - 8` (DW_CFA_offset).
+        let mut debug_frame = Vec::new();
+        let mut cie = 0xffff_ffffu32.to_le_bytes().to_vec(); // CIE id
+        cie.extend([1, 0, 1, 0x78, 16]); // version, "", alignments, RA column
+        cie.extend([0x0c, 7, 8, 0x90, 1]); // cfa = rsp + 8; RA at cfa - 8
+        push_cfi_entry(&mut debug_frame, cie);
+        // An FDE for [0x1000, 0x1100) whose CIE is at offset 0.
+        let mut fde = 0u32.to_le_bytes().to_vec();
+        fde.extend(0x1000u64.to_le_bytes());
+        fde.extend(0x100u64.to_le_bytes());
+        fde.extend([
+            0x12, 6, 0x01, // DW_CFA_def_cfa_sf: cfa = rbp + 1 * -8
+            0x11, 3, 0x7e, // DW_CFA_offset_extended_sf: rbx at cfa + -2 * -8
+            0x15, 12, 0x02, // DW_CFA_val_offset_sf: r12 = cfa + 2 * -8
+            0x15, 13, 0x7f, // DW_CFA_val_offset_sf: r13 = cfa + -1 * -8
+            0x09, 14, 1, // DW_CFA_register: r14 is in DWARF register 1 (rdx)
+            0x07, 15, // DW_CFA_undefined: r15
+        ]);
+        push_cfi_entry(&mut debug_frame, fde);
+        let elf = elf_with_sections(&[(".debug_frame", 0, &debug_frame)]);
+        let unwinder = StackUnwinder::from_elf_bytes(&elf).expect("the synthesized ELF must parse");
+
+        let rbp = 0x8000;
+        let cfa = rbp - 8;
+        let mut regs: [u64; MCR_REG_COUNT] = std::array::from_fn(|i| 0xc00 + i as u64);
+        regs[MCR_IDX_RBP] = rbp;
+        regs[MCR_IDX_RSP] = 0x7000;
+        // The caller's PC is outside every FDE, so the walk ends with it.
+        let memory = HashMap::from([(cfa - 8, 0x5000), (cfa + 16, 0x1234)]);
+        let frames = unwinder.unwind(0x1010, None, regs, read_words(&memory), 8);
+        assert_eq!(frames.len(), 2);
+        let caller = frames[1];
+        assert_eq!((caller.pc, caller.cfa), (0x5000, cfa));
+        assert_eq!(caller.registers[MCR_IDX_RSP], Some(cfa));
+        assert_eq!(caller.registers[1], Some(0x1234), "rbx, saved at cfa + 16");
+        assert_eq!(caller.registers[12], Some(cfa - 16), "r12 = cfa - 16");
+        assert_eq!(caller.registers[13], Some(cfa + 8), "r13 = cfa + 8");
+        assert_eq!(
+            caller.registers[14],
+            Some(regs[3]),
+            "r14 = the callee's rdx (mcr slot 3)"
+        );
+        assert_eq!(caller.registers[15], None, "r15 is undefined");
+    }
+
+    /// `.eh_frame` pointers encoded relative to `.text` or to the GOT are
+    /// resolved against those sections' addresses.
+    #[test]
+    fn unwind_resolves_text_and_got_relative_eh_frame_pointers() {
+        const TEXT: u64 = 0x10000;
+        const GOT: u64 = 0x20000;
+        // Each pair is a "zR" CIE whose augmentation data is the FDE pointer
+        // encoding, then an FDE for 0x10 bytes at `start` from that base.
+        // Linux Standard Base Core, "Exception Frames":
+        // <https://refspecs.linuxfoundation.org/LSB_5.0.0/LSB-Core-generic/LSB-Core-generic/ehframechpt.html>.
+        let mut eh_frame = Vec::new();
+        for (base, start) in [(gimli::DW_EH_PE_textrel, 0x10u32), (gimli::DW_EH_PE_datarel, 0x40)] {
+            let cie_offset = eh_frame.len();
+            let mut cie = vec![0, 0, 0, 0, 1]; // CIE id 0 (.eh_frame), version 1
+            cie.extend(b"zR\0"); // augmentation data: the FDE pointer encoding
+            cie.extend([1, 0x78, 16]); // code and data alignment, RA column
+            cie.extend([1, base.0 | gimli::DW_EH_PE_udata4.0]); // augmentation data
+            cie.extend([0x0c, 7, 8, 0x90, 1]); // cfa = rsp + 8; RA at cfa - 8
+            push_cfi_entry(&mut eh_frame, cie);
+            // The CIE pointer counts back from its own position to the CIE.
+            let mut fde = ((eh_frame.len() + 4 - cie_offset) as u32).to_le_bytes().to_vec();
+            fde.extend(start.to_le_bytes());
+            fde.extend(0x10u32.to_le_bytes());
+            fde.push(0); // no augmentation data
+            push_cfi_entry(&mut eh_frame, fde);
+        }
+        let elf = elf_with_sections(&[
+            (".text", TEXT, &[0x90; 0x80]),
+            (".got", GOT, &[0; 0x80]),
+            (".eh_frame", 0x30000, &eh_frame),
+        ]);
+        let unwinder = StackUnwinder::from_elf_bytes(&elf).expect("the synthesized ELF must parse");
+        let rsp = 0x7000;
+        let memory = HashMap::from([(rsp, 0x9999)]);
+        for pc in [TEXT + 0x14, GOT + 0x44] {
+            let frames = unwinder.unwind(pc, None, regs_with(0, rsp), read_words(&memory), 8);
+            let pcs: Vec<u64> = frames.iter().map(|frame| frame.pc).collect();
+            assert_eq!(pcs, [pc, 0x9999], "CFI for {pc:#x} must be found");
+        }
+    }
 }
