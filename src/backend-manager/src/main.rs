@@ -19,6 +19,7 @@ pub mod mcp_server;
 mod meta_dat;
 pub mod observability_fetch;
 pub mod origin_renderer;
+mod partial_output;
 mod paths;
 pub mod python_bridge;
 mod script_confinement;
