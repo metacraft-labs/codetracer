@@ -1141,4 +1141,103 @@ mod tests {
             Some(i64::MAX)
         );
     }
+
+    /// Write a db-backend stand-in into `dir`, and return the paths of its
+    /// script and of the stream it plays. It is a real child process speaking
+    /// Content-Length-framed DAP, as in
+    /// `tests/wait_for_stopped_launch_failed_test.rs`: it answers
+    /// `initialize`, `launch` and `configurationDone` with success, reports
+    /// `stopped`, and then waits to be stopped, as db-backend does. The client
+    /// takes one response per request, in order, and skips events, so a fixed
+    /// stream is enough. The stream's path reaches the script through
+    /// `CT_SCRIPTED_DB_BACKEND_STREAM`, so no path is quoted into it.
+    #[cfg(unix)]
+    fn scripted_db_backend(dir: &Path) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+
+        use crate::protocol::{DapMessage, Event, ProtocolMessage, Response};
+        use crate::transport::write_dap_message;
+
+        let base = |seq: i64, type_: &str| ProtocolMessage {
+            seq,
+            type_: type_.to_string(),
+        };
+        let success = |seq: i64, command: &str, body: Value| {
+            DapMessage::Response(Response {
+                base: base(seq, "response"),
+                request_seq: seq,
+                success: true,
+                command: command.to_string(),
+                message: None,
+                body,
+            })
+        };
+        let mut stream = Vec::new();
+        for message in [
+            success(1, "initialize", json!({})),
+            success(2, "launch", Value::Null),
+            success(3, "configurationDone", Value::Null),
+            DapMessage::Event(Event {
+                base: base(4, "event"),
+                event: "stopped".to_string(),
+                body: json!({ "reason": "entry", "threadId": 1 }),
+            }),
+        ] {
+            write_dap_message(&mut stream, &message).unwrap();
+        }
+        let stream_path = dir.join("db-backend.dap");
+        std::fs::write(&stream_path, stream).unwrap();
+        let script = dir.join("db-backend.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\ncat \"$CT_SCRIPTED_DB_BACKEND_STREAM\" || exit 1\nexec sleep 600\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (script, stream_path)
+    }
+
+    /// The runner launches db-backend on a wrapper directory, an `rr` link to
+    /// the trace in a new private directory that is removed when it is
+    /// dropped, so the runner must hold the wrapper for as long as db-backend
+    /// may read the trace. It goes only when the runner is finished, or
+    /// dropped the way a failing test drops it, and the trace stays.
+    #[cfg(unix)]
+    #[test]
+    fn the_runner_holds_its_trace_wrapper_until_it_is_finished_or_dropped() {
+        let scratch = crate::test_support::scratch_root();
+        let (db_backend, stream) = scripted_db_backend(scratch.path());
+        let trace = scratch.path().join("recordings").join("trace");
+        std::fs::create_dir_all(&trace).unwrap();
+        std::fs::write(trace.join("data"), b"").unwrap();
+        // The stand-in starts no worker, so any existing file passes as one.
+        let envs = [
+            ("CT_NATIVE_REPLAY_BIN", db_backend.to_str().unwrap()),
+            ("CT_SCRIPTED_DB_BACKEND_STREAM", stream.to_str().unwrap()),
+        ];
+
+        for finish in [true, false] {
+            let runner = FlowTestRunner::new_with_envs(&db_backend, &trace, &envs).unwrap();
+            let wrapper = runner
+                ._trace_wrapper
+                .as_ref()
+                .expect("the runner keeps the wrapper of an rr trace")
+                .path()
+                .to_path_buf();
+            assert_eq!(std::fs::read_link(wrapper.join("rr")).unwrap(), trace);
+
+            if finish {
+                runner.finish().unwrap();
+            } else {
+                drop(runner);
+            }
+
+            assert!(
+                std::fs::symlink_metadata(&wrapper).is_err(),
+                "{} outlived its runner (finish: {finish})",
+                wrapper.display()
+            );
+            assert!(trace.join("data").is_file(), "the trace lost its data");
+        }
+    }
 }

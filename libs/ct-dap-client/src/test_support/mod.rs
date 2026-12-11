@@ -34,9 +34,11 @@ const TRACE_WRAPPER_PREFIX: &str = "ct-dap-trace-";
 /// - **Fresh.** It is created with an exclusive `mkdir`, which fails when
 ///   anything already holds the name — a directory, a file or a symbolic
 ///   link, whoever made it — so an existing entry is never taken over.
-/// - **Unpredictable name.** The name ends in 64 random bits, so nobody else
-///   can create it first. This is what keeps creation from failing; the
-///   exclusive `mkdir` alone is what keeps an existing entry from being used.
+/// - **Hard to guess.** The name ends in 64 bits from a randomly seeded
+///   source (see [`random_u64`]), so nobody else can easily create it first.
+///   That only keeps creation from failing: the exclusive `mkdir` is what
+///   keeps an existing entry from being used, whether or not its name was
+///   guessed.
 /// - **Private.** On Unix it is made with mode `0700` (narrowed further by
 ///   the umask, never widened), so only this user can list it or add to it.
 ///   On Windows it takes the access rules of the directory it is made in,
@@ -126,14 +128,24 @@ impl Drop for PrivateTempDir {
     }
 }
 
-/// 64 bits nobody else can predict, from `std` alone. [`RandomState`], the
-/// hasher state of `HashMap`, is "randomly seeded" from a source of
-/// randomness the host provides
+/// 64 bits that are hard for anyone else to guess, from `std` alone: the hash
+/// of an empty input under a new [`RandomState`]. `HashMap`'s `RandomState`
+/// is "randomly seeded" from a source of randomness the host provides
 /// (<https://doc.rust-lang.org/std/collections/struct.HashMap.html>), and
-/// every `RandomState::new()` gets keys of its own, so even the hash of an
-/// empty input is a new unpredictable value on each call.
+/// each `RandomState::new()` has different keys, so each call gives a
+/// different value. `std` promises neither the hash function nor how hard its
+/// output is to predict, and nothing here relies on it: a guessed name can
+/// only make [`PrivateTempDir::new_in`] fail, never make it use an entry
+/// someone else made.
 fn random_u64() -> u64 {
     RandomState::new().build_hasher().finish()
+}
+
+/// A private scratch root for one test, removed when it is dropped, so that
+/// no test writes a fixed name into the shared temporary directory.
+#[cfg(test)]
+pub(crate) fn scratch_root() -> PrivateTempDir {
+    PrivateTempDir::new_in(&std::env::temp_dir(), "ct-dap-client-test-").unwrap()
 }
 
 /// Prepare the trace folder for db-backend.
@@ -344,11 +356,6 @@ mod tests {
     //! writes a fixed name into the shared temporary directory.
 
     use super::*;
-
-    /// A private scratch root for one test, removed when it is dropped.
-    fn scratch_root() -> PrivateTempDir {
-        PrivateTempDir::new_in(&std::env::temp_dir(), "ct-dap-client-test-").unwrap()
-    }
 
     /// A scratch workspace laid out like the real one: a codetracer checkout
     /// with db-backend at `codetracer/src/db-backend`, and a
@@ -644,6 +651,31 @@ mod tests {
             trace.join("data").is_file(),
             "removing the wrapper removed the trace's data"
         );
+    }
+
+    /// When the `rr` link cannot be made, the call fails and takes its new
+    /// wrapper directory with it: nothing is left in the temporary directory.
+    #[cfg(unix)]
+    #[test]
+    fn a_wrapper_whose_link_cannot_be_made_is_removed() {
+        let scratch = scratch_root();
+        // Longer than any target a symbolic link may have (PATH_MAX is 4096
+        // bytes on Linux and 1024 on macOS), so symlink(2) fails with
+        // ENAMETOOLONG after the wrapper directory has been made.
+        let unlinkable = scratch.path().join("t".repeat(6000));
+
+        let result = prepare_trace_folder_in(scratch.path(), &unlinkable);
+
+        assert!(
+            result.is_err(),
+            "a link to {} was made",
+            unlinkable.display()
+        );
+        let left: Vec<_> = std::fs::read_dir(scratch.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert!(left.is_empty(), "left behind: {left:?}");
     }
 
     /// A name that is already taken, by a directory, a file or a dangling
