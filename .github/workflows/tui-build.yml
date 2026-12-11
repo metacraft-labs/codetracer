@@ -16,6 +16,20 @@ name: Terminal front-end build
 # their commands: at 65ca861d34b `just build-tui` fails with
 #   plugin_api.nim(549, 20) Error: type mismatch
 # and with the fix (ad8f5fba4) the build and the three suites pass.
+#
+# The build step runs only when sibling provisioning passes, and on `agents`
+# that step's closing agreement checks (`reprobuild-pinned-siblings`, the
+# repro.lock catalog agreement) fail on siblings the front-end does not
+# import. So when 7fd61224d left `native_host.nim:838` calling
+# `storedSourcePaths` without its `walk` argument, no run reached a compiler,
+# and the front-end and every suite importing the native host stayed broken
+# until b89e04160. The last two steps check that the native host compiles
+# (`ci/test/native-host-compiles.sh`, `nim check`, about ten seconds) and run
+# whenever the job is not cancelled: they need only the Nim siblings, which
+# provisioning has cloned by the time those checks fail. Measured locally: at
+# 6d197cbbe, the fix's parent, the check fails with
+#   native_host.nim(838, 31) Error: type mismatch ... missing parameter: walk
+# and at b89e04160 (the fix) it passes.
 
 on:
   push:
@@ -29,6 +43,8 @@ on:
       - 'repro.lock'
       - 'flake.lock'
       - 'libs/**'
+      - 'ci/test/native-host-compiles.sh'
+      - 'ci/test/native-host-compiles-test.sh'
       - '.github/workflows/tui-build.yml'
   pull_request:
     branches-ignore: [agents]
@@ -41,6 +57,8 @@ on:
       - 'repro.lock'
       - 'flake.lock'
       - 'libs/**'
+      - 'ci/test/native-host-compiles.sh'
+      - 'ci/test/native-host-compiles-test.sh'
       - '.github/workflows/tui-build.yml'
   workflow_dispatch:
 
@@ -129,3 +147,20 @@ jobs:
               --file "src/frontend/viewmodel/tests/unit/${f}.nim" || rc=1
           done
           exit "${rc}"
+
+      - name: Native host compile check (contract suite)
+        # The check below run over small modules written for it: one that
+        # compiles, one that leaves a required `var` argument out of a call
+        # (the shape of the native_host.nim:838 break), one that imports that
+        # one, and a missing one. Needs only the dev shell's `nim`; seconds.
+        if: ${{ !cancelled() }}
+        run: nix develop .#devShells.x86_64-linux.default --command bash ci/test/native-host-compiles-test.sh
+
+      - name: The native host compiles (nim check)
+        # `nim check` of src/frontend/host/native_host.nim against the Nim
+        # siblings provisioning cloned and the libs/ submodules. It runs even
+        # when an earlier step failed (see the header): a provisioning failure
+        # in its closing agreement checks leaves every sibling cloned, and the
+        # native host can still be checked.
+        if: ${{ !cancelled() }}
+        run: nix develop .#devShells.x86_64-linux.default --command bash ci/test/native-host-compiles.sh
