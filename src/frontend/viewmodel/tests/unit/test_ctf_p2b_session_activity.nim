@@ -6,7 +6,8 @@
 ##   `pathCutCandidates` keep a path's first segment and its file name,
 ##   dropping the segments between one at a time; `cutPath` draws the first
 ##   that fits and falls back to the end cut; the trim applies on both sides
-##   of the "…" (`danglesAroundEllipsis` reads the drawn text itself).
+##   of the "…" and drops a separator the cut leaves last, with the space
+##   before it (`danglesAroundEllipsis` reads the drawn text itself).
 ## * **The keys** are keymap rows: the router resolves `Right`, `Left`,
 ##   `Enter`, `+`, `-`, `Down` and `Up` in the timeline's scope to the
 ##   timeline's operations, and `runActivityOperation` moves the viewmodel.
@@ -150,6 +151,17 @@ suite "the path cut (D6, amended for paths)":
     # An end cut is held to the end rule only.
     check danglesAroundEllipsis("Fix the flaky " & Ellipsis)
     check not danglesAroundEllipsis("Loading" & Ellipsis & " done" & Ellipsis)
+
+  test "a separator the cut leaves last goes, and the space before it":
+    # `trimBeforeEllipsis`'s own examples: `5ca1ab1e · ` reads `5ca1ab1e…`,
+    # and the ` — ` of a title goes the same way, however many are left.
+    check trimBeforeEllipsis("5ca1ab1e \xC2\xB7 ") == "5ca1ab1e"
+    check trimBeforeEllipsis("Telemetry upload \xE2\x80\x94 ") == "Telemetry upload"
+    check trimBeforeEllipsis("a \xC2\xB7 \xE2\x80\x94 ") == "a"
+    # A drawn text that kept one is caught, whichever separator it is.
+    check danglesBeforeEllipsis("5ca1ab1e \xC2\xB7" & Ellipsis)
+    check danglesBeforeEllipsis("Telemetry upload \xE2\x80\x94" & Ellipsis)
+    check not danglesBeforeEllipsis("5ca1ab1e" & Ellipsis)
 
 suite "the keys are keymap rows":
   test "each key resolves to the timeline's operation in its scope":

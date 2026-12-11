@@ -6,6 +6,11 @@
 ##   whole; the start kept first, then the end, then both sides cut around
 ##   the match; the trim rule on each side of a "…"; a cut never splits a
 ##   rune; a match wider than the room keeps its start.
+## * **The one-line input rule** (`cut_text_rules.cutInputValue`, study D35,
+##   and `cutInputValueInFace` for a proportional face): whole when it fits,
+##   else cut in its middle, the start a quarter of the room between its
+##   floor and its cap, a path's file name kept whole, as much of the end as
+##   fits, a combining mark never left without its base.
 ## * **The matches drawn bold** (`agent_harbor_results_words.spansIn`): every
 ##   match in a cut line, case ignored and non-overlapping, as the editor's
 ##   one matcher (`find_match.matchesOf`) finds them.
@@ -86,6 +91,20 @@ suite "the matched-line rule (D62)":
         check not danglesAroundEllipsis(shown)
         if cells(match) + 2 <= room: check match in shown
 
+  test "the start is kept while the match and its one … exactly fill the room":
+    # 29 characters to the match's end and the "…": 30, the room. The start
+    # is kept whole up to the match, and nothing of the line after it.
+    check cut(Line, "calculate_damage", 30) == "let damage = calculate_damage" & CutEllipsis
+    # A match that opens the line has no "…" before it, so it needs no room
+    # for one: still whole at its own width and the closing "…".
+    check cut(Line, "let damage = calculate_damage", 30) ==
+      "let damage = calculate_damage" & CutEllipsis
+
+  test "cut on both sides, the room around the match is shared evenly":
+    # 24 of room, 16 for the match and 2 for the "…"s: 3 before it, 3 after.
+    check cut(Line, "remaining_shield", 24) ==
+      CutEllipsis & "d, remaining_shield, m" & CutEllipsis
+
   test "a match wider than the room keeps its start":
     let shown = cut(Line, "calculate_damage(initial_shield", 12)
     check shown.startsWith(CutEllipsis & "calculate")
@@ -97,6 +116,68 @@ suite "the matched-line rule (D62)":
       let at = text.find("remaining_shield")
       let shown = cutAroundMatch(text, at, at + 16, room, cells, 1)
       check shown.validateUtf8 == -1
+
+proc cellsSansMarks(t: string): int =
+  ## Cells as a terminal counts them when a combining mark (U+0300 to
+  ## U+036F) has none of its own: it is drawn on the character before it.
+  for r in t.runes:
+    if int(r) notin 0x300 .. 0x36F: inc result
+
+proc inputCut(value: string; room: int): string =
+  ## The terminal's one-line input (`ah_tui_canvas.elideMiddle`): a cell a
+  ## character, a one-cell "…", at most 8 cells of the start, never under 1.
+  cutInputValue(value, room, cells, 1, 8, 1)
+
+const Title = "Asteroid fields generated from seeds, end to end"
+  ## A one-line input's value, 48 characters, no path in it.
+
+suite "the one-line input rule (D35)":
+  test "a value that fits exactly is whole; no room draws nothing":
+    check inputCut("abcdef", 6) == "abcdef"
+    check inputCut("abcdef", 5) == "a" & CutEllipsis & "def"
+    check inputCut("abcdef", 0) == ""
+    check inputCut("abcdef", -3) == ""
+
+  test "room for the … alone draws the … alone":
+    check inputCut("abcdef", 1) == CutEllipsis
+    check inputCut("abcdef", 2) == "a" & CutEllipsis
+
+  test "the start is a quarter of the room, the end all that is left":
+    # 20 cells: 19 beside the "…", a quarter of them (4) for the start, and
+    # the other 15 all the end's.
+    let shown = inputCut(Title, 20)
+    check shown == "Aste" & CutEllipsis & "eds, end to end"
+    check cells(shown) == 20
+
+  test "the start is capped at 8 cells, however wide the room":
+    # 60 cells: a quarter would be 14, the cap is 8; the end takes the 51
+    # cells left, so the cut still fills the room.
+    let value = Title & ", then replayed frame by frame"
+    let shown = inputCut(value, 60)
+    check shown == "Asteroid" & CutEllipsis & value[^51 .. ^1]
+    check cells(shown) == 60
+
+  test "a path keeps its file name whole: the start gives way to it":
+    # 13 cells: a quarter of 12 is 3, but `/client.py` (10) fits beside 2.
+    check inputCut("docs/milestones/plan/client.py", 13) ==
+      "do" & CutEllipsis & "/client.py"
+    check inputCut("docs/milestones/plan/client.py", 14) ==
+      "doc" & CutEllipsis & "/client.py"
+
+  test "a combining mark is not kept without the character it is drawn on":
+    # `é` written as `e` and U+0301. The end has room for the mark but not
+    # for its `e`, so it keeps neither: no mark on the "…".
+    let value = "abcdefghijklmno" & "e\xCC\x81" & "xyz"
+    check cutInputValue(value, 5, cellsSansMarks, 1, 8, 1) == "a" & CutEllipsis & "xyz"
+    check cutInputValue(value, 6, cellsSansMarks, 1, 8, 1) ==
+      "a" & CutEllipsis & "e\xCC\x81xyz"
+
+  test "in a proportional face: at most the first 8 characters, at least the first":
+    # `cutInputValueInFace` measures its cap and floor in the value's own
+    # characters; here one unit a character, so the same cuts as cells.
+    check cutInputValueInFace(Title, 40, cells) ==
+      "Asteroid" & CutEllipsis & "enerated from seeds, end to end"
+    check cutInputValueInFace(Title, 4, cells) == "A" & CutEllipsis & "nd"
 
 suite "the matches a cut line draws bold (D62)":
   # `spansIn` asks the editor's one matcher (`find_match.matchesOf`, FS-1),
