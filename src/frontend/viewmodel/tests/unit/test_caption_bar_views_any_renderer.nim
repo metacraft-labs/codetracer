@@ -14,7 +14,13 @@
 ##   * every mark lands on its button, first, before the tooltip, and only
 ##     when asked: a renderer that does not say it draws inline SVG
 ##     (`drawsInlineSvg`, which `MockRenderer` does not answer) gets a
-##     toolbar without marks, as before.
+##     toolbar without marks, as before;
+##   * a mark's element form (`renderControlMark`) is hidden from assistive
+##     technology, as the browser's `buildMark` is, and it and the string
+##     form GPUI draws from (`svgMarkup`) fill a solid shape in
+##     `currentColor` and give a miter-joined stroke, and only that, the
+##     asset files' `stroke-miterlimit="10"`; `markFor` answers an empty
+##     mark, not the table's first, for a control the bar does not have.
 ##
 ## The backend is `MockBackendService`, the stand-in the ViewModel testing
 ## architecture names: the palette and the toolbar need a store, and nothing
@@ -34,7 +40,7 @@ import views/[debug_control_marks, isonim_command_palette_view,
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 25
+const ExpectedAssertions = 40
 
 var countedAssertions = 0
 
@@ -155,6 +161,57 @@ suite "the caption bar's views under any renderer":
     let empty = r.createElement("div")
     ck attachControlMarksTo[MockRenderer, MockNode](r, empty) == 0
     ck empty.children.len == 0
+
+  test "markFor answers an empty mark for a control the bar does not have":
+    # GPUI and the terminal's graphics icons ask for a control's mark by its
+    # action. One the bar lacks gets no button to attach to and nothing to
+    # draw; the table's first mark would put history-back's arrow on it.
+    let missing = markFor("no-such-control")
+    ck missing.buttonId.len == 0
+    ck missing.shapes.len == 0
+    ck markFor("no-such-control",
+               ExperimentalTransportControlMarks).buttonId.len == 0
+    # CONTROL: a control the bar has is found, so the misses above are not
+    # simply what every lookup answers.
+    ck markFor("continue").buttonId == "continue-image"
+
+  test "svgMarkup fills the dot in currentColor and miter-limits the chevron":
+    # The string form GPUI writes each mark's file from, `currentColor` then
+    # replaced by the control's ink. `continue` is a filled dot (its first
+    # shape) under a chevron stroked as the production assets were: butt
+    # ends, miter joins and `stroke-miterlimit="10"` where SVG's default is 4
+    # (https://www.w3.org/TR/SVG2/painting.html#StrokeMiterlimitProperty).
+    let m = markFor("continue")
+    let svg = svgMarkup(m)
+    # `fill="none"` here would draw the chevron with no dot.
+    ck ("<path d=\"" & m.shapes[0].d & "\" fill=\"currentColor\"/>") in svg
+    ck "stroke-linejoin=\"miter\" stroke-miterlimit=\"10\"/>" in svg
+    ck svg.count("stroke-miterlimit") == 1       # the chevron's, not the dot's
+    # CONTROL: a round join has no miter to limit.
+    ck "stroke-miterlimit" notin svgMarkup(markFor("history-back"))
+
+  test "renderControlMark hides the mark and miter-limits a miter join":
+    # The element form, set as the browser's `buildMark` sets it. The button
+    # names itself in its title, so the mark is `aria-hidden`: announced as
+    # well, it would name the control twice
+    # (https://www.w3.org/TR/wai-aria-1.2/#aria-hidden).
+    let r = MockRenderer()
+    let svg = renderControlMark[MockRenderer, MockNode](r, markFor("continue"))
+    ck svg.attributes.getOrDefault("aria-hidden") == "true"
+    let paths = svg.elements
+    ck paths.len == 2
+    if paths.len == 2:
+      # The dot: solid in the button's colour, with no stroke to limit.
+      ck paths[0].attributes.getOrDefault("fill") == "currentColor"
+      ck "stroke-miterlimit" notin paths[0].attributes
+      # The chevron: a miter join, so it carries the assets' limit.
+      ck paths[1].attributes.getOrDefault("stroke-linejoin") == "miter"
+      ck paths[1].attributes.getOrDefault("stroke-miterlimit") == "10"
+    # CONTROL: a round join has no miter to limit.
+    let back = renderControlMark[MockRenderer, MockNode](r,
+                                                         markFor("history-back"))
+    ck back.elements.len == 1 and
+       "stroke-miterlimit" notin back.elements[0].attributes
 
   whenEveryTestRan "the suite ran every assertion":
     check countedAssertions == ExpectedAssertions

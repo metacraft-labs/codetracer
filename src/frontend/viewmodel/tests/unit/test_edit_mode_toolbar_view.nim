@@ -5,6 +5,13 @@
 ## gap that made that possible: which surface the topbar host carries, and
 ## whether the buttons a model carries actually become elements.
 ##
+## The last suite holds the two marks the bar draws (`edit_toolbar_marks`,
+## which the view re-exports): a lookup that misses answers the zero mark, not
+## the hammer; only Build and Run carry a mark, so a button without one keeps
+## its label and the text variant; and the markup is the original assets' —
+## hidden, not focusable, `stroke-miterlimit="10"` on each stroke and no cap
+## or join of its own.
+##
 ## Every check runs identically on `vm-unit` (C) and `vm-unit-js` (node),
 ## because the mock renderer is the one both lanes can drive.
 
@@ -51,6 +58,13 @@ proc collectDisabled(node: MockNode; into: var seq[string]) =
     into.add node.attributes["id"]
   for child in node.children:
     collectDisabled(child, into)
+
+proc findById(node: MockNode; id: string): MockNode =
+  ## The first node at or under `node` whose id is `id`, or nil.
+  if attrOf(node, "id") == id: return node
+  for child in node.children:
+    let found = findById(child, id)
+    if not found.isNil: return found
 
 suite "EMT §7.3 which surface the topbar host carries":
 
@@ -206,3 +220,65 @@ suite "EMT §7.3 the model becomes elements":
     for id in enabledIds:
       ck invoked.count(id) == 1
     expectCount(1 + enabledIds.len)
+
+suite "the edit toolbar's two marks":
+
+  test "a lookup that misses answers no mark, and only Build and Run have one":
+    ## `editMarkFor` answers the zero mark for an action it has no mark for,
+    ## so a miss draws nothing rather than the first mark (the hammer).
+    ## `hasEditMark` is what makes a button an icon button with no label
+    ## (`editButtonClass`), so it must be false for the two test buttons the
+    ## model still computes, which have no mark.
+    startCount()
+    ck editMarkFor("run-tests") == EditMark()
+    ck editMarkFor("run").buttonId == "run-image"     # CONTROL: a hit
+    let model = editModeToolbar(desktopProfile, EditMode,
+                                listing = noirListing())
+    ck hasEditMark(model.build.id)
+    ck hasEditMark(model.run.id)
+    ck not hasEditMark(model.runTests.id)
+    ck not hasEditMark(model.recordTests.id)
+    expectCount(6)
+
+  test "a button with no mark keeps its label, in the text variant":
+    ## What `hasEditMark` decides, as a user sees it: a marked button has no
+    ## label (its glyph is its face), and a button without a mark is drawn
+    ## with its label in the text variant. Taken for a marked one, it would
+    ## be an empty icon button — the "some kind of boxes" Run Tests and
+    ## Record Tests were reported as. The bar carries only Build and Run, so
+    ## a row carrying Run Tests is built from the model's own button.
+    startCount()
+    var model = editModeToolbar(desktopProfile, EditMode,
+                                listing = noirListing())
+    model.buttons = @[model.build, model.runTests]
+    model.actions.incl model.runTests.action
+    let shown = model
+    let panel = renderEditModeToolbarPanel[MockRenderer, MockNode](
+      MockRenderer(), (proc(): EditToolbarModel = shown), proc(id: string) = discard)
+    let tests = findById(panel, shown.runTests.id)
+    let build = findById(panel, shown.build.id)
+    ck not tests.isNil and not build.isNil
+    if not tests.isNil and not build.isNil:
+      ck tests.textContent == "Run Tests"
+      ck attrOf(tests, "class").startsWith("ct-button-text-md-secondary")
+      # CONTROL: the marked button beside it has no label.
+      ck build.textContent == ""
+      ck attrOf(build, "class").startsWith("ct-button-image-md-secondary")
+    expectCount(5)
+
+  test "the markup is the original assets': hidden, not focusable, miter-limited":
+    ## The button names itself in its title, so the mark is `aria-hidden`,
+    ## and `focusable="false"` keeps an engine that makes an inline `<svg>`
+    ## focusable from giving the button a second Tab stop
+    ## (https://www.w3.org/TR/SVGTiny12/interact.html#focusable). Each mark
+    ## has one stroke, written as the asset files wrote theirs:
+    ## `stroke-miterlimit="10"` (SVG's default is 4,
+    ## https://www.w3.org/TR/SVG2/painting.html#StrokeMiterlimitProperty) and
+    ## no cap or join, so SVG's own butt and miter apply.
+    startCount()
+    for action in ["build", "run"]:
+      let svg = svgMarkup(editMarkFor(action))
+      ck "aria-hidden=\"true\" focusable=\"false\"" in svg
+      ck svg.count("stroke-miterlimit=\"10\"/>") == 1
+      ck "stroke-linecap" notin svg and "stroke-linejoin" notin svg
+    expectCount(6)
