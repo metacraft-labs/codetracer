@@ -39,7 +39,7 @@ import assertion_tally
 
 import ./plugin_model
 
-const ExpectedAssertions = 301
+const ExpectedAssertions = 315
   ## Written from a run, and asserted against the tally below.
   ## `ci/lib/run-nim-test-lane.sh` READS this name: a file that declares
   ## it AND fails when its own tally disagrees is a file whose assertion
@@ -434,6 +434,25 @@ suite "PLAT-9 §6.3: a required surface with no view names the front-end AND the
     for fe in FrontEnd:
       ck surfaceRefusals(m.manifest, fe).len == 0
 
+  # Only a surface that draws can be "simply not present"
+  # (`absentOptionalSurfaces`). A command is invoked and a published
+  # ViewModel is consumed by other code (`RenderingContributionKinds`), so
+  # neither is ever listed as an absent optional surface, on any front-end.
+  test "a command or a viewModel is never an absent optional surface":
+    let m = parsed("""
+    {
+      "id": "acme.tool", "version": "1.0.0",
+      "contributes": {
+        "command": [ { "id": "acme.run" } ],
+        "viewModel": [ { "id": "acme.model", "version": "1.0.0" } ]
+      }
+    }
+    """)
+    ck m.isOk
+    ck m.manifest.contributions.len == 2
+    for fe in FrontEnd:
+      ck absentOptionalSurfaces(m.manifest, fe).len == 0
+
 # ---------------------------------------------------------------------------
 # Resolution phase 3b — the refusal FAILS the plugin
 # ---------------------------------------------------------------------------
@@ -503,6 +522,18 @@ suite "PLAT-9: the new declarations are validated where they enter":
       { "id": "g", "nativeViews": ["electron", "webui", "tui"] }""")
     ck m.isOk
     ck m.manifest.contributions[0].nativeFrontEnds == {feWeb, feTerminal}
+
+  # A refusal names the front-end by the `--ui` value a user types to select
+  # it (`uiFlagFor`): `tui` is the terminal, and `electron` and `webui` are
+  # the web front-end (`FrontEndAliases`). "terminal" and "web" are the
+  # vocabulary's own names, which `describeFrontEnd` prints separately; they
+  # are not `--ui` values.
+  test "the --ui flags a refusal names are --ui values, not vocabulary names":
+    ck uiFlagFor(feTerminal) == "--ui=tui"
+    let web = uiFlagFor(feWeb)
+    ck "--ui=electron" in web
+    ck "--ui=webui" in web
+    ck "--ui=web" notin web.replace("--ui=webui", "")
 
   test "a third requirement spelling is refused rather than rounded":
     let m = withPane("""{ "id": "g", "requirement": "preferred" }""")
@@ -629,6 +660,27 @@ suite "PLAT-9: the new declarations are validated where they enter":
     ck "rg" in m.detailFor(pecMissingInstallHint)
     ck m.manifest.contributions.len == 0
 
+  # The remedy is required at load time because a surface declaring a
+  # dependency without one "could only ever render 'unavailable'"
+  # (`pecMissingInstallHint`). An `install` of nothing but whitespace names no
+  # install action, so it is refused like a missing one.
+  test "an install action of only whitespace is no remedy":
+    let m = parsed("""
+    {
+      "id": "acme.tool", "version": "1.0.0",
+      "capabilities": ["process"],
+      "executables": ["rg"],
+      "traceEgress": { "acknowledged": true,
+        "statement": "runs ripgrep over recorded source and keeps it local" },
+      "contributes": {
+        "pane": [ { "id": "d", "views": ["Text"], "needs": ["rg"],
+                    "install": "   " } ]
+      }
+    }
+    """)
+    ck pecMissingInstallHint in m.codes()
+    ck m.manifest.contributions.len == 0
+
   test "a dependency declared BOTH ways, with the remedy, parses":
     let m = parsed("""
     {
@@ -693,6 +745,28 @@ suite "PLAT-9: the new declarations are validated where they enter":
     ck panes[0].qualifiedId == "acme.tool/metrics"
     ck panes[0].plugin == "acme.tool"
     ck isContributedPaneId(panes[0].qualifiedId)
+
+  # `contributedPanes` is every PANE the manifest contributes. A marker, a
+  # status item and a command are contributions too, but not panes, so none
+  # of them is given a pane identity.
+  test "only panes are contributed panes":
+    let m = parsed("""
+    {
+      "id": "acme.tool", "version": "1.0.0",
+      "contributes": {
+        "pane": [ { "id": "metrics", "views": ["Text"] } ],
+        "marker": [ { "id": "hot", "views": ["Text"] } ],
+        "statusItem": [ { "id": "count", "views": ["Text"] } ],
+        "command": [ { "id": "acme.run" } ]
+      }
+    }
+    """)
+    ck m.isOk
+    ck m.manifest.contributions.len == 4
+    var ids: seq[string] = @[]
+    for p in contributedPanes(m.manifest):
+      ids.add p.qualifiedId
+    ck ids == @["acme.tool/metrics"]
 
 # ---------------------------------------------------------------------------
 # The counted-assertion tally (Verification-Harness-Traps §4c)
