@@ -569,7 +569,12 @@ mod imp {
             match std::fs::symlink_metadata(path) {
                 Ok(found) if is_link(&found) => return Err(link_refusal(path)),
                 Ok(found) if !found.is_file() => {
-                    return Err(kind_refusal(path, "directory", "a regular file"));
+                    let kind = if found.is_dir() {
+                        "directory"
+                    } else {
+                        "special file"
+                    };
+                    return Err(kind_refusal(path, kind, "a regular file"));
                 }
                 Ok(_) => std::fs::remove_file(path)
                     .map_err(|e| context(e, "cannot remove the unfinished recording", path))?,
