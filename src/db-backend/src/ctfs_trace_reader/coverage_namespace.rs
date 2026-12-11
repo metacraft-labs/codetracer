@@ -589,6 +589,22 @@ mod tests {
             .expect("adjacent ok");
     }
 
+    /// An interval that ends exactly where an existing row begins touches it
+    /// without overlapping (rows are half-open), so it is accepted; one tick
+    /// more overlaps that row.
+    #[test]
+    fn accepts_an_interval_ending_where_a_row_begins() {
+        let mut cov = CoverageMap::new();
+        cov.coverage_add(1000, 2000, CoverageState::Sparse).expect("add");
+        assert!(matches!(
+            cov.coverage_add(500, 1001, CoverageState::Sparse),
+            Err(CoverageError::Overlap { existing_lo: 1000, .. })
+        ));
+        cov.coverage_add(500, 1000, CoverageState::Sparse)
+            .expect("an interval ending at a row's start is adjacent, not overlapping");
+        assert_eq!(cov.len(), 2);
+    }
+
     #[test]
     fn collapse_state_transition_persists() {
         let mut cov = CoverageMap::new();

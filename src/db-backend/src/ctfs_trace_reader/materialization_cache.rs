@@ -1146,6 +1146,28 @@ mod tests {
         );
     }
 
+    /// `OmniscientDb::writes_in_range` is inclusive at both ends
+    /// (`tick_min <= tick <= tick_max`): a write at exactly `tick_max` is in
+    /// range, and a one-tick range holds the write at that tick.
+    #[test]
+    fn materialization_cache_omniscient_writes_in_range_includes_tick_max() {
+        let mut cache = MaterializationCache::new();
+        let mut rec = FakeRecreator::new().with_interval(0, vec![mw(100, 1), mw(500, 2)]);
+        cache.ensure_interval_materialized(&mut rec, 0, 1000).unwrap();
+
+        let db: &dyn OmniscientDb = &cache;
+        let ticks = |tick_min: u64, tick_max: u64| -> Vec<u64> {
+            db.writes_in_range(ADDR, 8, tick_min, tick_max)
+                .into_iter()
+                .map(|write| write.tick)
+                .collect()
+        };
+        assert_eq!(ticks(0, 500), vec![100, 500], "a write at tick_max is in range");
+        assert_eq!(ticks(500, 500), vec![500], "a one-tick range holds its write");
+        assert_eq!(ticks(100, 499), vec![100], "a write at tick_min is in range");
+        assert_eq!(ticks(101, 499), Vec::<u64>::new());
+    }
+
     #[test]
     fn materialization_cache_serves_and_persists_live_linehits() {
         let dir = tempfile::tempdir().unwrap();

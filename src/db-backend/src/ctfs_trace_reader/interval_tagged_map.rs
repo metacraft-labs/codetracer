@@ -383,4 +383,52 @@ mod tests {
         let map: IntervalTaggedMap<LineHitEntry> = IntervalTaggedMap::new();
         assert!(map.merge_read(999, &[1, 2, 3], 0, u64::MAX).is_empty());
     }
+
+    /// `merge_read` clips to the half-open range `[tick_lo, tick_hi)`: a record
+    /// at exactly `tick_lo` is returned and one at exactly `tick_hi` is not, so
+    /// two adjacent queries `[a, b)` and `[b, c)` never both return the record
+    /// at `b`.
+    #[test]
+    fn merge_read_clips_to_a_half_open_tick_range() {
+        let mut map: IntervalTaggedMap<MemWriteEntry> = IntervalTaggedMap::new();
+        const ADDR: u64 = 0x2000;
+        map.append(ADDR, 1, mw(1000, 1));
+        map.append(ADDR, 1, mw(1500, 2));
+        map.append(ADDR, 2, mw(2000, 3));
+        let ticks =
+            |lo: u64, hi: u64| -> Vec<u64> { map.merge_read(ADDR, &[1, 2], lo, hi).iter().map(|r| r.tick).collect() };
+
+        assert_eq!(
+            ticks(1000, 2000),
+            vec![1000, 1500],
+            "tick_lo is inclusive, tick_hi exclusive"
+        );
+        assert_eq!(
+            ticks(2000, 3000),
+            vec![2000],
+            "the record at the shared bound belongs to the later range"
+        );
+        assert!(ticks(1500, 1500).is_empty(), "an empty range returns nothing");
+    }
+
+    /// Re-appending a record at a tick its interval already holds replaces the
+    /// held record instead of adding a second one, so a re-analysed interval
+    /// appends idempotently. Another interval's record at the same tick is
+    /// kept: it is that interval's own sub-list.
+    #[test]
+    fn re_appending_at_a_held_tick_replaces_the_record() {
+        let mut map: IntervalTaggedMap<MemWriteEntry> = IntervalTaggedMap::new();
+        const ADDR: u64 = 0x3000;
+        map.append(ADDR, 1, mw(1000, 1));
+        map.append(ADDR, 1, mw(2000, 2));
+        map.append(ADDR, 1, mw(1000, 1));
+        map.append(ADDR, 1, mw(2000, 7));
+        assert_eq!(map.merge_read(ADDR, &[1], 0, u64::MAX), vec![mw(1000, 1), mw(2000, 7)]);
+        assert_eq!(map.records_by_interval(ADDR), vec![(1, vec![mw(1000, 1), mw(2000, 7)])]);
+
+        map.append(ADDR, 2, mw(1000, 5));
+        assert_eq!(map.records_by_interval(ADDR).len(), 2);
+        assert_eq!(map.merge_read(ADDR, &[1], 0, u64::MAX).len(), 2);
+        assert_eq!(map.merge_read(ADDR, &[2], 0, u64::MAX), vec![mw(1000, 5)]);
+    }
 }
