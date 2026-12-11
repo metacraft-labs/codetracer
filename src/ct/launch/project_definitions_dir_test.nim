@@ -57,7 +57,7 @@ import ../../common/assertion_tally
 
 import ./project_definitions_dir
 
-const ExpectedAssertions = 116
+const ExpectedAssertions = 124
   ## Verification-Harness-Traps §4c: written from a run, because a suite that
   ## stops asserting is a suite whose count moves. 99 from 2026-09-11's
   ## containment repair; 103 with 2026-09-12's segment-vs-substring case, which
@@ -411,6 +411,25 @@ suite "PLAT-11: opening a repository containing definitions executes nothing":
       if pr.code == pdcScopeEscapesProject: inc escaped
     ckEq escaped, 2
 
+  test "a package scope outside the checkout is not READ, whatever it holds":
+    # The refusal above is half of the promise. The other half is that the
+    # escaping scope is not scanned after it is refused: a valid definition
+    # waiting outside the checkout must not enter the process, neither as a
+    # file to load nor as a stray-name notice about its directory.
+    let base = freshRoot("scope-escape-read")
+    defer: removeDir(base)
+    let root = base / "checkout"
+    createDir(root)
+    writeDefinition(base, "elsewhere", "points.toml", GoodPoints)
+    writeDefinition(base, "elsewhere", "pointz.toml", GoodPoints)
+    ck fileExists(root / "../elsewhere/.codetracer/points.toml")
+    let scan = discoverProjectDefinitions(root, ["../elsewhere"])
+    ckEq scan.files.len, 0
+    ckEq scan.problems.len, 1
+    ckEq scan.problems[0].code, pdcScopeEscapesProject
+    let loaded = loadCheckoutDefinitions(root, ["../elsewhere"])
+    ckEq loaded.project.collections.len, 0
+
 # ---------------------------------------------------------------------------
 
 suite "PLAT-11: monorepo composition, on a real tree":
@@ -505,6 +524,28 @@ anchor = "proc b"
     ckEq notices(loaded.problems).len, 0
     ckEq loaded.allCollections().len, 2
     ck describeLoad(loaded).contains("your own definitions")
+
+  test "a user definition that could not be read is reported, not dropped":
+    # `loadCheckoutDefinitions` combines the read problems of BOTH scans with
+    # the load's own. An oversized file in the user's directory is refused by
+    # its size; that refusal has to reach the caller, naming the user's file,
+    # or the user's definitions would simply be missing with no word why.
+    let root = freshRoot("user-unread")
+    defer: removeDir(root)
+    let userRoot = freshRoot("user-unread-home")
+    defer: removeDir(userRoot)
+    var big = "schema = \"codetracer.points.v1\"\n"
+    while big.len <= MaxDefinitionBytes:
+      big.add "# padding padding padding padding padding padding padding\n"
+    writeFile(userRoot / "points.toml", big)
+    let loaded = loadCheckoutDefinitions(root, [], userRoot)
+    ckRefused loaded.problems, pdcFileTooLarge
+    var namedTheUsersFile = false
+    for pr in loaded.problems:
+      if pr.code == pdcFileTooLarge and pr.file == "<user>/points.toml":
+        namedTheUsersFile = true
+    ck namedTheUsersFile
+    ckEq loaded.user.collections.len, 0
 
 # ---------------------------------------------------------------------------
 
