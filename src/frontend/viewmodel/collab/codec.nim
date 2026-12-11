@@ -101,6 +101,19 @@ proc parseDriverRegister(node: JsonNode): DriverRegister =
     stamp: parseStamp(node{"stamp"}),
   )
 
+proc toJson*(holder: DriverLeaseHolder): JsonNode =
+  %*{"leaseId": holder.leaseId, "principalId": holder.principalId}
+
+proc parseDriverLeaseHolder(node: JsonNode; holder: var DriverLeaseHolder): bool =
+  ## Returns `false` for a record that names no lease or no principal. The
+  ## reducer never writes one, and one read from a snapshot could only ever
+  ## authorise a release by an empty principal, so it is dropped here.
+  holder = DriverLeaseHolder(
+    leaseId: node{"leaseId"}.getStr(""),
+    principalId: node{"principalId"}.getStr(""),
+  )
+  holder.leaseId.len > 0 and holder.principalId.len > 0
+
 proc toJson*(entry: AddWinsSetEntry): JsonNode =
   %*{
     "id": entry.id,
@@ -346,6 +359,9 @@ proc toJson*(state: SharedSessionViewState): JsonNode =
   var backends = newJArray()
   for backend in state.backendSnapshots:
     backends.add backend.toJson
+  var leaseHolders = newJArray()
+  for holder in state.driverLeaseHolders:
+    leaseHolders.add holder.toJson
 
   %*{
     "schemaVersion": state.schemaVersion,
@@ -363,6 +379,7 @@ proc toJson*(state: SharedSessionViewState): JsonNode =
     "capabilityGrants": grants,
     "activeDriver": state.activeDriver.toJson,
     "closedDriverLeases": jsonArray(state.closedDriverLeases),
+    "driverLeaseHolders": leaseHolders,
     "focusedPanelId": state.focusedPanelId.toJson,
     "layout": layout,
     "calltrace": {
@@ -402,6 +419,12 @@ proc parseSharedSessionViewState*(node: JsonNode): SharedSessionViewState =
   result.activeDriver = parseDriverRegister(node{"activeDriver"})
   for leaseId in node{"closedDriverLeases"}.getElems(@[]):
     result.closedDriverLeases.add leaseId.getStr("")
+  # A snapshot written before this field existed has no record; the reducer
+  # then still treats the active driver as the holder of the active lease.
+  for holderNode in node{"driverLeaseHolders"}.getElems(@[]):
+    var holder: DriverLeaseHolder
+    if parseDriverLeaseHolder(holderNode, holder):
+      result.driverLeaseHolders.add holder
   result.focusedPanelId = parseLwwStringRegister(node{"focusedPanelId"})
   for grantNode in node{"capabilityGrants"}.getElems(@[]):
     # The bool is the admission decision and there is nowhere to discard it:

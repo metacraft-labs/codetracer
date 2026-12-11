@@ -151,6 +151,20 @@ type
     leaseId*: DriverLeaseId
     stamp*: CollabStamp
 
+  DriverLeaseHolder* = object
+    ## One driver lease and the principal it was issued to, recorded by every
+    ## accepted `vokRequestDriver` and `vokGrantDriver`.
+    ##
+    ## `vokReleaseDriver` is authorised against this record, so who may
+    ## release a lease is a fact of the shared state rather than a claim in
+    ## the release's own payload. The record is a grow-only set of pairs, and
+    ## a pair is added whether or not its operation then wins the
+    ## `activeDriver` register: a former driver may release a lease that a
+    ## newer grant has superseded, and that release has to be accepted whether
+    ## it arrives before or after the newer grant.
+    leaseId*: DriverLeaseId
+    principalId*: PrincipalId
+
   AddWinsSetEntry* = object
     id*: string
     addTags*: seq[ViewOpId]
@@ -294,6 +308,8 @@ type
     capabilityGrants*: seq[CapabilityGrant]
     activeDriver*: DriverRegister
     closedDriverLeases*: seq[DriverLeaseId]
+    driverLeaseHolders*: seq[DriverLeaseHolder]
+      ## Who each driver lease was issued to. See `DriverLeaseHolder`.
     focusedPanelId*: LwwStringRegister
     layout*: seq[LogicalPanel]
     calltrace*: SharedCalltraceViewState

@@ -415,6 +415,286 @@ suite "collaborative ViewModel M1 reducers and codec":
     check releaseThenGrant.state.activeDriver.leaseId == "lease-new"
     check releaseThenGrant.state.closedDriverLeases == @["lease-old"]
 
+  # -------------------------------------------------------------------------
+  # A driver lease is released by the principal it was issued to, or by a
+  # principal holding `capControlDebugger`. The sender is the envelope's
+  # `principalId`; a `principalId` in the payload decides nothing, and one
+  # naming anybody but the sender is refused.
+  # -------------------------------------------------------------------------
+
+  test "test_collab_driver_release_by_another_participant_is_refused":
+    let driver = "principal-driver"
+    let other = "principal-other"
+    var doc = newDoc()
+    check doc.applyViewOp(grantCapabilitiesOp(
+      "grant-driver-debug", driver, "grant-driver-debug-op",
+      @[capControlDebugger], @["activeDriver", "debugger.commands"], 1)).status ==
+        asApplied
+    check doc.applyViewOp(op(vokGrantDriver, "driver-grant", 2,
+      targetPath = "activeDriver",
+      payload = %*{"principalId": driver, "leaseId": "lease-driver"})).status ==
+        asApplied
+    let before = canonicalState(doc)
+    let appliedBefore = doc.appliedOpIds
+
+    # The other participant names itself, names nobody, and names a lease that
+    # has not been issued yet. Each release is refused and changes nothing:
+    # not the active driver, not the closed leases, not the applied ops.
+    let releases = [
+      ("other-release-self", %*{"principalId": other, "leaseId": "lease-driver"}),
+      ("other-release-bare", %*{"leaseId": "lease-driver"}),
+      ("other-release-unissued", %*{"principalId": other, "leaseId": "lease-next"}),
+    ]
+    for (opId, payload) in releases:
+      var release = op(vokReleaseDriver, opId, 3,
+        actorId = "actor-other",
+        principalId = other,
+        targetPath = "activeDriver",
+        payload = payload)
+      release.capabilityIds = @[]
+      let result = doc.applyViewOp(release)
+      check result.status == asRejected
+      check result.reason ==
+        "principal cannot release a driver lease it does not hold"
+      check canonicalState(doc) == before
+      check doc.appliedOpIds == appliedBefore
+
+    check doc.state.activeDriver.principalId == driver
+    check doc.state.activeDriver.leaseId == "lease-driver"
+    check doc.state.closedDriverLeases.len == 0
+
+    # The lease is still the driver's to step with.
+    var step = op(vokDebugCommand, "driver-step", 4,
+      actorId = "actor-driver",
+      principalId = driver,
+      targetPath = "debugger.commands",
+      payload = %*{"command": "stepOver", "leaseId": "lease-driver"})
+    step.capabilityIds = @["grant-driver-debug"]
+    check doc.applyViewOp(step).status == asIgnored
+
+    # And the refused release did not consume the lease id it named.
+    check doc.applyViewOp(op(vokGrantDriver, "driver-grant-next", 5,
+      targetPath = "activeDriver",
+      payload = %*{"principalId": driver, "leaseId": "lease-next"})).status ==
+        asApplied
+    check doc.state.activeDriver.leaseId == "lease-next"
+    check doc.state.closedDriverLeases.len == 0
+
+  test "test_collab_driver_releases_its_own_lease":
+    # The driver holds no capability here, so the release is accepted
+    # because the lease was issued to its sender and for no other reason.
+    let driver = "principal-driver"
+    var doc = newDoc()
+    check doc.applyViewOp(op(vokGrantDriver, "driver-grant", 1,
+      targetPath = "activeDriver",
+      payload = %*{"principalId": driver, "leaseId": "lease-driver"})).status ==
+        asApplied
+    check doc.state.holdsDriverLease(driver, "lease-driver")
+    check not doc.state.holdsDriverLease("principal-other", "lease-driver")
+
+    var release = op(vokReleaseDriver, "driver-release", 2,
+      actorId = "actor-driver",
+      principalId = driver,
+      targetPath = "activeDriver",
+      payload = %*{"principalId": driver, "leaseId": "lease-driver"})
+    release.capabilityIds = @[]
+    check doc.applyViewOp(release).status == asApplied
+    check doc.state.activeDriver.principalId == ""
+    check doc.state.closedDriverLeases == @["lease-driver"]
+    check doc.appliedOpIds.contains("driver-release")
+
+    # A release that names no principal in its payload is the sender's own.
+    check doc.applyViewOp(op(vokGrantDriver, "driver-grant-again", 3,
+      targetPath = "activeDriver",
+      payload = %*{"principalId": driver, "leaseId": "lease-again"})).status ==
+        asApplied
+    var bare = op(vokReleaseDriver, "driver-release-bare", 4,
+      actorId = "actor-driver",
+      principalId = driver,
+      targetPath = "activeDriver",
+      payload = %*{"leaseId": "lease-again"})
+    bare.capabilityIds = @[]
+    check doc.applyViewOp(bare).status == asApplied
+    check doc.state.activeDriver.principalId == ""
+    check doc.state.closedDriverLeases == @["lease-again", "lease-driver"]
+
+  test "test_collab_driver_release_with_a_forged_payload_principal_is_refused":
+    let driver = "principal-driver"
+    let other = "principal-other"
+    var doc = newDoc()
+    check doc.applyViewOp(op(vokGrantDriver, "driver-grant", 1,
+      targetPath = "activeDriver",
+      payload = %*{"principalId": driver, "leaseId": "lease-driver"})).status ==
+        asApplied
+    let before = canonicalState(doc)
+    let appliedBefore = doc.appliedOpIds
+
+    # Another participant claims, in the payload, to be the driver.
+    var forged = op(vokReleaseDriver, "forged-release", 2,
+      actorId = "actor-other",
+      principalId = other,
+      targetPath = "activeDriver",
+      payload = %*{"principalId": driver, "leaseId": "lease-driver"})
+    forged.capabilityIds = @[]
+    let forgedResult = doc.applyViewOp(forged)
+    check forgedResult.status == asRejected
+    check forgedResult.reason ==
+      "driver release names a principalId other than its sender"
+
+    # A principalId that is not a string is a mismatch, not an absence.
+    var malformed = forged
+    malformed.opId = "malformed-release"
+    malformed.payload = %*{"principalId": 7, "leaseId": "lease-driver"}
+    check doc.applyViewOp(malformed).status == asRejected
+
+    # The rule binds senders who would otherwise be allowed: the session
+    # authority, which holds every capability, and the holder itself.
+    let adminNamingDriver = op(vokReleaseDriver, "admin-release-for-driver", 3,
+      principalId = AdminPrincipal,
+      targetPath = "activeDriver",
+      payload = %*{"principalId": driver, "leaseId": "lease-driver"})
+    check doc.applyViewOp(adminNamingDriver).status == asRejected
+    var driverNamingOther = op(vokReleaseDriver, "driver-release-for-other", 4,
+      actorId = "actor-driver",
+      principalId = driver,
+      targetPath = "activeDriver",
+      payload = %*{"principalId": other, "leaseId": "lease-driver"})
+    driverNamingOther.capabilityIds = @[]
+    check doc.applyViewOp(driverNamingOther).status == asRejected
+
+    check canonicalState(doc) == before
+    check doc.appliedOpIds == appliedBefore
+    check doc.state.activeDriver.principalId == driver
+    check doc.state.activeDriver.leaseId == "lease-driver"
+    check doc.state.closedDriverLeases.len == 0
+
+  test "test_collab_driver_request_is_for_its_sender_only":
+    let requester = "principal-requester"
+    let other = "principal-other"
+    var doc = newDoc()
+    check doc.applyViewOp(grantCapabilitiesOp(
+      "grant-requester-debug", requester, "grant-requester-debug-op",
+      @[capControlDebugger], @["activeDriver"], 1)).status == asApplied
+
+    var forOther = op(vokRequestDriver, "request-for-other", 2,
+      actorId = "actor-requester",
+      principalId = requester,
+      targetPath = "activeDriver",
+      payload = %*{"principalId": other, "leaseId": "lease-other"})
+    forOther.capabilityIds = @["grant-requester-debug"]
+    let refused = doc.applyViewOp(forOther)
+    check refused.status == asRejected
+    check refused.reason ==
+      "driver request names a principalId other than its sender"
+    check doc.state.activeDriver.principalId == ""
+    check doc.state.driverLeaseHolders.len == 0
+
+    var bare = op(vokRequestDriver, "request-bare", 3,
+      actorId = "actor-requester",
+      principalId = requester,
+      targetPath = "activeDriver",
+      payload = %*{"leaseId": "lease-requester"})
+    bare.capabilityIds = @["grant-requester-debug"]
+    check doc.applyViewOp(bare).status == asApplied
+    check doc.state.activeDriver.principalId == requester
+    check doc.state.activeDriver.leaseId == "lease-requester"
+    check doc.state.holdsDriverLease(requester, "lease-requester")
+
+  test "test_collab_superseded_driver_lease_release_converges_in_causal_orders":
+    # The former driver releases a lease that a newer grant superseded. Its
+    # own grant precedes the release in every order (the release cites the
+    # lease that grant issued); the newer grant may land anywhere, including
+    # before the older grant it beats. Every such order accepts the release
+    # and ends in the same state.
+    let oldDriver = "principal-old-driver"
+    let newDriver = "principal-new-driver"
+    let initialGrant = op(vokGrantDriver, "driver-old", 1,
+      targetPath = "activeDriver",
+      payload = %*{"principalId": oldDriver, "leaseId": "lease-old"})
+    let adminGrant = op(vokGrantDriver, "driver-new", 2,
+      targetPath = "activeDriver",
+      payload = %*{"principalId": newDriver, "leaseId": "lease-new"})
+    var oldRelease = op(vokReleaseDriver, "driver-old-release", 3,
+      actorId = "actor-old",
+      principalId = oldDriver,
+      targetPath = "activeDriver",
+      payload = %*{"leaseId": "lease-old"})
+    oldRelease.capabilityIds = @[]
+
+    var states: seq[string] = @[]
+    for order in [
+        @[initialGrant, adminGrant, oldRelease],
+        @[initialGrant, oldRelease, adminGrant],
+        @[adminGrant, initialGrant, oldRelease]]:
+      var doc = newDoc()
+      for item in order:
+        check doc.applyViewOp(item).status == asApplied
+      check doc.state.activeDriver.principalId == newDriver
+      check doc.state.activeDriver.leaseId == "lease-new"
+      check doc.state.closedDriverLeases == @["lease-old"]
+      check doc.appliedOpIds == @["driver-new", "driver-old", "driver-old-release"]
+      states.add canonicalState(doc)
+    check states.len == 3
+    check states.allIt(it == states[0])
+
+  test "test_collab_driver_lease_holders_survive_a_snapshot_round_trip":
+    let oldDriver = "principal-old-driver"
+    let newDriver = "principal-new-driver"
+    var doc = newDoc()
+    check doc.applyViewOp(op(vokGrantDriver, "driver-old", 1,
+      targetPath = "activeDriver",
+      payload = %*{"principalId": oldDriver, "leaseId": "lease-old"})).status ==
+        asApplied
+    check doc.applyViewOp(op(vokGrantDriver, "driver-new", 2,
+      targetPath = "activeDriver",
+      payload = %*{"principalId": newDriver, "leaseId": "lease-new"})).status ==
+        asApplied
+    proc holderPairs(holders: seq[DriverLeaseHolder]): seq[string] =
+      holders.mapIt(it.leaseId & "=" & it.principalId)
+    check doc.state.driverLeaseHolders.holderPairs ==
+      @["lease-new=" & newDriver, "lease-old=" & oldDriver]
+
+    # A peer that joins from the snapshot accepts the former driver's release
+    # of the superseded lease, and still refuses anyone else's.
+    let parsed = parseSharedSessionSnapshot(doc.snapshot.toJson)
+    check parsed.state.driverLeaseHolders.holderPairs ==
+      doc.state.driverLeaseHolders.holderPairs
+    var joined = SharedSessionDocument(
+      state: parsed.state, appliedOpIds: parsed.appliedOpIds)
+    var otherRelease = op(vokReleaseDriver, "other-release-old", 3,
+      actorId = "actor-other",
+      principalId = "principal-other",
+      targetPath = "activeDriver",
+      payload = %*{"leaseId": "lease-old"})
+    otherRelease.capabilityIds = @[]
+    check joined.applyViewOp(otherRelease).status == asRejected
+    var oldRelease = op(vokReleaseDriver, "driver-old-release", 4,
+      actorId = "actor-old",
+      principalId = oldDriver,
+      targetPath = "activeDriver",
+      payload = %*{"leaseId": "lease-old"})
+    oldRelease.capabilityIds = @[]
+    check joined.applyViewOp(oldRelease).status == asApplied
+    check joined.state.closedDriverLeases == @["lease-old"]
+    check joined.state.activeDriver.principalId == newDriver
+
+    # A record with an empty lease or principal authorises nothing and is
+    # dropped when decoded.
+    var blank = doc.state.toJson
+    blank["driverLeaseHolders"].add %*{"leaseId": "", "principalId": "principal-x"}
+    blank["driverLeaseHolders"].add %*{"leaseId": "lease-x"}
+    check parseSharedSessionViewState(blank).driverLeaseHolders.holderPairs ==
+      doc.state.driverLeaseHolders.holderPairs
+
+    # A snapshot written before the record existed: the active driver still
+    # holds the active lease, and nobody holds a lease the state cannot name.
+    var legacy = doc.state.toJson
+    legacy.delete("driverLeaseHolders")
+    let legacyState = parseSharedSessionViewState(legacy)
+    check legacyState.driverLeaseHolders.len == 0
+    check legacyState.holdsDriverLease(newDriver, "lease-new")
+    check not legacyState.holdsDriverLease(oldDriver, "lease-old")
+
   test "test_collab_unknown_operation_kind_is_preserved_and_ignored":
     let parsed = parseViewOpEnvelope(%*{
       "protocolVersion": CurrentCollabProtocolVersion,
