@@ -455,13 +455,54 @@ proc isUserConfigFile(file: cstring): bool =
   ## in or above the opened folder.
   file.len > 0 and nodePath.resolve(file) == nodePath.resolve(userConfigFile())
 
+proc hasOwnKey(obj: js; key: cstring): bool {.importjs:
+  "Object.prototype.hasOwnProperty.call(#, #)".}
+
+proc keepUserOnlyBindings*(config: Config; user: js): seq[cstring] =
+  ## The desktop's `common/config.keepUserOnlyBindings`: every user-only
+  ## binding (`common/user_only_settings`, `UserOnlyBindingActions`) of
+  ## `config`, read from a file other than the user's own, gets the chords
+  ## `user` (the user's configuration, `readUserOnlySettingsSource`) binds it
+  ## to, and none when `user` binds it to nothing. Every other binding stays
+  ## the file's. `loadConfig` builds `shortcutMap` after this.
+  ##
+  ## Returns the actions the file itself bound to other chords, for the log;
+  ## an action the file does not mention still gets the user's chords,
+  ## silently. A file whose `bindings` is not a table binds nothing, and gets
+  ## a table holding the user's chords for these actions.
+  let target = cast[js](config)
+  if not isPlainObject(target):
+    return
+  var own = target[cstring"bindings"]
+  if not isPlainObject(own):
+    own = newJsObject()
+    target[cstring"bindings"] = own
+  let users =
+    if isPlainObject(user) and isPlainObject(user[cstring"bindings"]):
+      user[cstring"bindings"]
+    else:
+      newJsObject()
+  for key in UserOnlyBindingActions:
+    let action = cstring(key)
+    let declared = hasOwnKey(own, action)
+    let userDeclared = hasOwnKey(users, action)
+    if declared and (not userDeclared or
+        jsonTextOf(own[action]) != jsonTextOf(users[action])):
+      result.add action
+    if userDeclared:
+      own[action] = users[action]
+    elif declared:
+      removeKey(own, action)
+
 proc keepUserOnlySettings*(config: Config; user: js): seq[cstring] =
   ## Gives every user-only setting (`common/user_only_settings`) of `config`,
   ## read from a file other than the user's own, the value `user` (the user's
   ## configuration, `readUserOnlySettingsSource`) has; a setting `user` leaves
-  ## out is removed. Returns the settings whose value that changed, for the
-  ## log. Each setting is taken whole, so a folder's file never pairs a value
-  ## of its own (a server) with one of the user's (the key).
+  ## out is removed. Each user-only binding gets the user's chords
+  ## (`keepUserOnlyBindings`). Returns the settings whose value that changed,
+  ## and `bindings.<action>` for each binding the file gave other chords, for
+  ## the log. Each setting is taken whole, so a folder's file never pairs a
+  ## value of its own (a server) with one of the user's (the key).
   let target = cast[js](config)
   if not isPlainObject(target):
     return
@@ -474,6 +515,8 @@ proc keepUserOnlySettings*(config: Config; user: js): seq[cstring] =
       removeKey(target, name)
     else:
       target[name] = own
+  for action in keepUserOnlyBindings(config, user):
+    result.add cstring(BindingSettingPrefix) & action
 
 proc readUserOnlySettingsSource(): Future[js] {.async.} =
   ## Where the user-only settings come from: the user's own configuration
@@ -524,12 +567,13 @@ proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring""
       # A file found walking up from the opened folder can come with a
       # checkout: it gives no user-only setting (`common/user_only_settings`),
       # so the Agent Harbor server the key below is sent to, the agent it
-      # runs and the programs and files the app uses stay the user's.
+      # runs and the programs and files the app uses stay the user's, and so
+      # do the chords that build, run, record, start an agent or open a
+      # shell. Before `initShortcutMap`, which reads the bindings this sets.
       let user = await readUserOnlySettingsSource()
       for name in keepUserOnlySettings(config, user):
-        warnPrint "config: ", file, " sets `", name, "`, which only the user ",
-          "configuration (", userConfigFile(), ") may set; the user ",
-          "configuration's value is used"
+        warnPrint "config: ", cstring(ignoredSettingMessage($file, $name,
+          $userConfigFile()))
     config.shortcutMap = initShortcutMap(config.bindings)
     # The developer setting's per-launch override (`common/config.nim`,
     # `sharedEditor`): `1` turns the shared editor on, `0` off.

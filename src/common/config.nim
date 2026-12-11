@@ -426,12 +426,53 @@ static:
   for key in UserOnlySettings:
     doAssert key in configFieldNames(),
       "user-only setting `" & key & "` is not a field of ConfigObject"
+  # Likewise a listed binding that names no action: `initShortcutMap` would
+  # skip it, and the action it was meant to be would stay a folder's to bind.
+  for name in UserOnlyBindingActions:
+    var known = false
+    for action in ClientAction:
+      if $action == name:
+        known = true
+    doAssert known, "user-only binding `" & name & "` is not a ClientAction"
+
+proc keepUserOnlyBindings*(config: Config; user: Config): seq[string] =
+  ## Gives every user-only binding (`common/user_only_settings`,
+  ## `UserOnlyBindingActions`) of `config`, read from a file other than the
+  ## user's own, the chords `user` (the user's configuration,
+  ## `readUserConfig`) binds it to, and none when `user` binds it to nothing;
+  ## then rebuilds `config.shortcutMap` from the result. Every other binding
+  ## stays the file's.
+  ##
+  ## Returns the actions the file itself bound to other chords, so the
+  ## caller can say which bindings it ignored. An action the file does not
+  ## mention still gets the user's chords, silently: the file chose nothing.
+  if config.isNil or user.isNil:
+    return
+  var changed = false
+  for action in UserOnlyBindingActions:
+    let declared = config.bindings.hasKey(action)
+    let own = config.bindings.getOrDefault(action, "")
+    let userDeclared = user.bindings.hasKey(action)
+    let users = user.bindings.getOrDefault(action, "")
+    if declared and (not userDeclared or own != users):
+      result.add action
+    if userDeclared:
+      if not declared or own != users:
+        config.bindings[action] = users
+        changed = true
+    elif declared:
+      config.bindings.del(action)
+      changed = true
+  if changed:
+    config.shortcutMap = initShortcutMap(config.bindings)
 
 proc keepUserOnlySettings*(config: Config; user: Config): seq[string] =
   ## Gives every user-only setting (`common/user_only_settings`) of `config`,
   ## read from a file other than the user's own, the value it has in `user`
-  ## (the user's configuration, `readUserConfig`). Returns the settings whose
-  ## value that changed, so the caller can say which ones it did not take.
+  ## (the user's configuration, `readUserConfig`), and every user-only
+  ## binding the user's chords (`keepUserOnlyBindings`). Returns the settings
+  ## whose value that changed, and `bindings.<action>` for each binding the
+  ## file gave other chords, so the caller can say which ones it did not take.
   if config.isNil or user.isNil:
     return
   for name, value in fieldPairs(config[]):
@@ -439,6 +480,8 @@ proc keepUserOnlySettings*(config: Config; user: Config): seq[string] =
       if value != fieldOf(user[], name):
         result.add name
         value = fieldOf(user[], name)
+  for action in keepUserOnlyBindings(config, user):
+    result.add BindingSettingPrefix & action
 
 proc readUserConfig*(): Config =
   ## The user's own configuration: `<config dir>/.config.yaml`, or the
@@ -455,16 +498,18 @@ proc readUserConfig*(): Config =
         "the settings only it may give"
   parseConfig(shippedDefaultConfigText)
 
-proc applyUserOnlySettings*(config: Config; file: string) =
+proc applyUserOnlySettings*(config: Config; file: string): seq[string] {.discardable.} =
   ## When `file`, the file `config` was read from, is not the user's own,
-  ## gives every user-only setting of `config` the user's value, and says on
-  ## stderr which settings `file` gave another value.
+  ## gives every user-only setting and binding of `config` the user's value,
+  ## and says on stderr which settings `file` gave another value and which
+  ## bindings it ignored. Returns the lines it wrote.
   if config.isNil or isUserConfigFile(file):
     return
   for key in keepUserOnlySettings(config, readUserConfig()):
-    stderr.writeLine "warning: ", file, " sets `", key, "`, which only the ",
-      "user configuration (", userConfigFilePath(), ") may set; ",
-      "the user configuration's value is used"
+    let line = "warning: " & ignoredSettingMessage(file, key,
+      userConfigFilePath())
+    stderr.writeLine line
+    result.add line
 
 proc loadConfig*(folder: string, inTest: bool): Config =
   # ignore inTest from now: TODO eventually remove?

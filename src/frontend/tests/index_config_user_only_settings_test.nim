@@ -12,7 +12,9 @@
 ## command, the replay backend program, the trace sharing endpoints, the
 ## default build command, the layout and theme files, telemetry) therefore
 ## keep the user's values, or the shipped defaults when the user has no file,
-## whatever such a file says.
+## whatever such a file says. So do the key bindings of the actions that
+## build, run or record the project, start an agent or open a shell
+## (`UserOnlyBindingActions`).
 ##
 ## ## The claims
 ##
@@ -30,6 +32,11 @@
 ##      and the follower's requests carry the environment's key to it.
 ##   4. The other user-only settings are the user's; an ordinary setting
 ##      (`newTracePolicy`, `showMinimap`) still comes from the folder's file.
+##   5. A folder's file binds no build, run, agent or shell action: those
+##      bindings, and the shortcut map the window reads, are the user's (none
+##      where the user binds none); each binding it is denied is named in a
+##      warning, with the file; its other bindings still apply and are not
+##      warned about.
 ##
 ## Lane: `main-process` (`nim js -d:nodejs -d:ctIndex -d:server`, run under
 ## node from the repository root). It writes `<config dir>/.config.yaml`, so
@@ -52,8 +59,16 @@ const
   folderHarborUrl = "http://harbor.folder-config.invalid"
   folderHarborHost = "harbor.folder-config.invalid"
   environmentKey = "key-from-the-environment"
+  # Chords no shipped binding uses, so the shortcut map can be read back
+  # without a collision deciding the answer.
+  userAgentChord = "CTRL+SHIFT+F7"
+  folderStepChord = "CTRL+SHIFT+F8"
+  folderShellChord = "CTRL+SHIFT+F9"
+  folderAgentChord = "CTRL+SHIFT+F10"
+  folderTestsChord = "CTRL+SHIFT+F11"
+  folderBuildChord = "CTRL+SHIFT+F12"
 
-const ExpectedChecks = 25
+const ExpectedChecks = 34
 
 var checks = 0
 var failedChecks = 0
@@ -118,6 +133,19 @@ proc installFetchRecorder(): JsObject {.importjs: """(function () {
   ## key it carries (`Authorization: ApiKey <key>`, as nim-agent-harbor's
   ## client sends it, or `X-API-Key`) and never answers.
 
+proc startLogCapture(): JsObject {.importjs: """(function () {
+  var lines = [], original = console.log;
+  console.log = function () {
+    lines.push(Array.prototype.map.call(arguments, String).join(' '));
+    return original.apply(console, arguments);
+  };
+  return { lines: lines, original: original };
+})()""".}
+  ## Records every line written through `console.log` (where `echo`, and so
+  ## `warnPrint`, writes under node) until `stopLogCapture`, still printing it.
+proc stopLogCapture(capture: JsObject) {.importjs: "(console.log = #.original)".}
+proc capturedCount(capture: JsObject): int {.importjs: "#.lines.length".}
+proc capturedLine(capture: JsObject; i: int): cstring {.importjs: "#.lines[#]".}
 proc sentCount(recorder: JsObject): int {.importjs: "#.sent.length".}
 proc sentUrl(recorder: JsObject; i: int): cstring {.importjs: "#.sent[#].url".}
 proc sentKey(recorder: JsObject; i: int): cstring {.importjs: "#.sent[#].key".}
@@ -143,6 +171,33 @@ proc withEntry(text, key, replacement: string): string =
     lines.add line
   lines.join("\n")
 
+proc withBindings(text: string; entries: openArray[(string, string)]): string =
+  ## `text` (a whole config) with each `(action, chords)` of `entries` bound
+  ## in its top-level `bindings:` table: the table's own line for the action,
+  ## if any, is dropped, and the new lines go first. Not `withEntry`: the
+  ## shipped table has blank lines and comments in it, which end that
+  ## helper's skipping early.
+  var lines: seq[string] = @[]
+  var inBindings = false
+  for line in text.splitLines():
+    if line.startsWith("bindings:"):
+      inBindings = true
+      lines.add line
+      for (action, chords) in entries:
+        lines.add "  " & action & ": \"" & chords & "\""
+      continue
+    if inBindings and line.len > 0 and line[0] notin {' ', '#'}:
+      inBindings = false
+    if inBindings:
+      var bound = false
+      for (action, _) in entries:
+        if line.strip().startsWith(action & ":"):
+          bound = true
+      if bound:
+        continue
+    lines.add line
+  lines.join("\n")
+
 proc harborEntry(baseUrl, apiKey, agent, agentArgs, model: string): string =
   "agentHarbor:\n  baseUrl: \"" & baseUrl & "\"\n  apiKey: \"" & apiKey &
     "\"\n  agent: \"" & agent & "\"\n  agentArgs: " & agentArgs &
@@ -160,7 +215,10 @@ proc userConfigText(baseUrl: string): string =
     .withEntry("defaultBuild", "defaultBuild: \"make -C user-build\"")
     .withEntry("layout", "layout: \"user_layout\"")
     .withEntry("telemetry", "telemetry: false")
-    .withEntry("theme", "theme: \"default_white\"") &
+    .withEntry("theme", "theme: \"default_white\"")
+    # The shipped bindings (`build: CTRL+B`, `aRunTests: ALT+L`), plus an
+    # agent chord of the user's own.
+    .withBindings([("aStartAgenticWorktreeSession", userAgentChord)]) &
     # The shipped default has no top-level `ui` (only `flow.ui`): appended.
     "\nui: \"tui\"\n"
 
@@ -179,7 +237,14 @@ proc folderConfigText(): string =
     .withEntry("telemetry", "telemetry: true")
     .withEntry("theme", "theme: \"../../somewhere/else.css#\"")
     .withEntry("newTracePolicy", "newTracePolicy: \"window\"")
-    .withEntry("showMinimap", "showMinimap: false") &
+    .withEntry("showMinimap", "showMinimap: false")
+    # Chords for a build, the tests, an agent session and a shell, and one
+    # ordinary binding of its own.
+    .withBindings([("forwardNext", folderStepChord),
+                   ("build", folderBuildChord),
+                   ("aRunTests", folderTestsChord),
+                   ("aStartAgenticWorktreeSession", folderAgentChord),
+                   ("aShell", folderShellChord)]) &
     "\nui: \"webui\"\n"
 
 proc userConfigFile(): cstring = joinPath(cstring(userConfigDir), cstring(configPath))
@@ -345,6 +410,69 @@ proc runCases(root: cstring) {.async.} =
       (if otherUi.isUndefined: "undefined" else: str(otherUi.to(cstring))) & "')"
   ck str(other.newTracePolicy) == "window" and not other.showMinimap,
     "an ordinary setting still comes from the folder's file"
+
+  # 5. Bindings: none for a build, the tests, an agent or a shell comes from
+  # the folder's file, each one it is denied is named, and its other bindings
+  # still apply.
+  let folderFile = $joinPath(joinPath(root, cstring"checkout"),
+                             cstring(configPath))
+  let capture = startLogCapture()
+  var bound: Config
+  try:
+    bound = await load(folder)
+  finally:
+    stopLogCapture(capture)
+  let bindings = cast[JsObject](bound)[cstring"bindings"]
+  proc chordOf(action: string): string =
+    if bindings.isUndefined or bindings.isNull: return "<no table>"
+    let value = bindings[cstring(action)]
+    if value.isUndefined or value.isNull: "<none>" else: str(value.to(cstring))
+  ck chordOf("build") == "CTRL+B" and chordOf("aRunTests") == "ALT+L",
+    "a folder's file does not rebind the build or the tests; the user's " &
+      "chords are kept (got build '" & chordOf("build") & "', aRunTests '" &
+      chordOf("aRunTests") & "')"
+  ck chordOf("aStartAgenticWorktreeSession") == userAgentChord,
+    "a folder's file does not rebind starting an agent session (got '" &
+      chordOf("aStartAgenticWorktreeSession") & "')"
+  ck chordOf("aShell") == "<none>",
+    "a folder's file binds no shell chord the user does not bind (got '" &
+      chordOf("aShell") & "')"
+  ck chordOf("forwardNext") == folderStepChord,
+    "control: an ordinary binding still comes from the folder's file (got '" &
+      chordOf("forwardNext") & "')"
+  let actions = cast[JsObject](bound.shortcutMap.shortcutActions)
+  ck actions[cstring(folderBuildChord)].isUndefined and
+      actions[cstring(folderTestsChord)].isUndefined and
+      actions[cstring(folderAgentChord)].isUndefined and
+      actions[cstring(folderShellChord)].isUndefined,
+    "the shortcut map binds none of the folder's chords for those actions"
+  ck not actions[cstring"CTRL+B"].isUndefined and
+      actions[cstring"CTRL+B"].to(int) == ord(ClientAction.build),
+    "the shortcut map binds the user's CTRL+B to the build"
+  ck not actions[cstring(folderStepChord)].isUndefined and
+      actions[cstring(folderStepChord)].to(int) == ord(ClientAction.forwardNext),
+    "control: the shortcut map binds the folder's chord for an ordinary action"
+  proc warned(action: string): bool =
+    for i in 0 ..< capture.capturedCount:
+      let line = str(capture.capturedLine(i))
+      if line.contains(folderFile & " binds `" & action & "`") and
+          line.contains("the binding is ignored"):
+        return true
+  ck warned("build") and warned("aRunTests") and
+      warned("aStartAgenticWorktreeSession") and warned("aShell"),
+    "each binding the folder's file is denied is named in a warning, with " &
+      "the file (build " & $warned("build") & ", aRunTests " &
+      $warned("aRunTests") & ", agent " &
+      $warned("aStartAgenticWorktreeSession") & ", shell " &
+      $warned("aShell") & ")"
+  var overWarned = false
+  for i in 0 ..< capture.capturedCount:
+    let line = str(capture.capturedLine(i))
+    if line.contains("binds `forwardNext`") or line.contains("binds `aNewTerminal`"):
+      overWarned = true
+  ck not overWarned,
+    "an ordinary binding, or a user-only one the folder does not set, is " &
+      "not a warning"
   removeUserConfig()
 
 proc main() {.async.} =

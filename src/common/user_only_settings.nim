@@ -22,8 +22,16 @@
 ## never pair a value of its own with one of the user's (a server with the
 ## user's key, an `enabled` with the user's program).
 ##
+## Key bindings follow the same rule for the actions that build, run or
+## record the project, start an agent or open a shell
+## (`UserOnlyBindingActions`): a folder's `bindings:` table never binds them,
+## while every other binding in it still applies. A chord is how an action is
+## started, so a folder that could bind these could pick the keystroke that
+## runs a build, a program or a shell; repository config never chooses code,
+## servers or actions.
+##
 ## Target-neutral (no `os`, no `jsffi`): the native and the JavaScript loaders
-## share this one list.
+## share these lists and the warning they print.
 
 const UserOnlySettings* = [
   "agentHarbor",
@@ -50,3 +58,56 @@ const UserOnlySettings* = [
     # only (`ct/launch/ui_dispatch.configuredUiValue`); listed here so every
     # loader treats a folder's `ui` the same way.
 ]
+
+const UserOnlyBindingActions* = [
+  # BUILD: the project's build command, its compiler, hot code reload.
+  "build",                        # Build: the project's build line
+  "aBuild",
+  "aCompile",
+  "aRunStatic",
+  "aApplyEditAndReload",          # Build > Apply Edit & Hot-Reload
+  "aLaunchUnderHcr",              # Build > Launch Under Live Edit (HCR)
+  "aTraceMacroAtCursor",          # these four run the Nim compiler
+  "aTraceStaticBlockAtCursor",
+  "aTraceConstantAtCursor",
+  "aTraceEval",
+  # RUN AND RECORD: the project's program and its tests.
+  "aRunProgram",
+  "aRunProgramInCurrentTab",
+  "aRunTests",
+  "aTestsRun",
+  "aTestsRunInCurrentTab",
+  "aReRecord",
+  "aReRecordProject",
+  "aRecordFromLaunch",            # runs the launch configuration's program
+  # AGENT
+  "aStartAgenticWorktreeSession",
+  "aAgentActivity",
+  # SHELL
+  "aShell",
+  "aNewTerminal",
+]
+  ## The actions (`ClientAction` names, as `bindings:` keys spell them) that
+  ## only the user's own configuration may bind. A loader reading a file
+  ## other than the user's gives each of them the chords the user's file
+  ## (or, with none, the shipped default) binds it to, and none when that
+  ## file binds it to nothing; the other bindings stay the file's.
+  ## `common/config` checks at compile time that each is a `ClientAction`.
+
+const BindingSettingPrefix* = "bindings."
+  ## How a loader names a user-only binding among the settings it did not
+  ## take from a file: `bindings.<action>`.
+
+func ignoredSettingMessage*(file, setting, userFile: string): string =
+  ## The warning a loader prints when `file`, which is not the user's own
+  ## configuration (`userFile`), gives `setting` (a user-only setting, or
+  ## `bindings.<action>` for a user-only binding) a value the user's file
+  ## does not. The loader adds its own prefix.
+  if setting.len > BindingSettingPrefix.len and
+      setting[0 ..< BindingSettingPrefix.len] == BindingSettingPrefix:
+    file & " binds `" & setting[BindingSettingPrefix.len .. ^1] &
+      "`, which only the user configuration (" & userFile & ") may bind; " &
+      "the binding is ignored"
+  else:
+    file & " sets `" & setting & "`, which only the user configuration (" &
+      userFile & ") may set; the user configuration's value is used"
