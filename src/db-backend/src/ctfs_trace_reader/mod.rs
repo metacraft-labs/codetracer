@@ -5191,8 +5191,10 @@ mod tests {
     }
 
     /// A container carrying a member that is not part of the trace format is
-    /// refused by name when it is opened from a path, as it is from bytes; the
-    /// same container without that member opens.
+    /// refused by name when it is opened from a path, as it is from bytes: one
+    /// with a step stream, and one without, which the reader would otherwise
+    /// open for its metadata alone. The same container without that member
+    /// opens.
     #[test]
     fn a_container_carrying_a_retired_member_is_refused_when_opened_from_a_path() {
         let (meta, others) = real_split_bundle_files();
@@ -5202,15 +5204,21 @@ mod tests {
         CTFSTraceReader::open(&clean).expect("the container without a retired member opens");
 
         for retired in ["events.log", "events.fmt"] {
-            let mut with_retired = others.clone();
-            with_retired.push((retired.to_string(), b"retired".to_vec()));
-            let path = dir.path().join(format!("with-{}.ct", retired.replace('.', "-")));
-            std::fs::write(&path, repackage_ct(&meta, &with_retired)).unwrap();
-            let err = match CTFSTraceReader::open(&path) {
-                Ok(_) => panic!("a container carrying `{retired}` was opened"),
-                Err(err) => err.to_string(),
-            };
-            assert!(err.contains(retired), "the refusal does not name `{retired}`: {err}");
+            let member = (retired.to_string(), b"retired".to_vec());
+            let mut with_streams = others.clone();
+            with_streams.push(member.clone());
+            for (shape, members) in [("with-streams", with_streams), ("metadata-only", vec![member])] {
+                let path = dir.path().join(format!("{shape}-{}.ct", retired.replace('.', "-")));
+                std::fs::write(&path, repackage_ct(&meta, &members)).unwrap();
+                let err = match CTFSTraceReader::open(&path) {
+                    Ok(_) => panic!("a {shape} container carrying `{retired}` was opened"),
+                    Err(err) => err.to_string(),
+                };
+                assert!(
+                    err.contains(retired),
+                    "the refusal of the {shape} container does not name `{retired}`: {err}"
+                );
+            }
         }
     }
 
