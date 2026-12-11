@@ -935,7 +935,6 @@ src/frontend/tui/tests/plat56-build-output-mutation-control.sha256	src/frontend/
 src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/tests/gui/tests/views/isonim_views_test.nim	a61d87c74a222b2ee626aa2e190a4f71781ea8dc0b0a313ddd630666688fb40a	d29969f6c675dc7680e6a24db069b317ed52c58a930f8b243fe39e39a6fb5b06
 src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend/tui/app/runtime.nim	ba95386588330468988a8099edfbddba76acb6c7875e21103a16e6ce3c6287a3	4da562d3c190869c25c3ed85de4512259a488e54654404a57d59d73daad3d705
 src/frontend/tui/tests/plat72-screen-reader-mutation-control.sha256	src/frontend/tui/main.nim	918a8651174471ad5dcd9a1066e690b1bd0683174a99954937da570441bc5f67	7391aab5706d4ecb90977cd166a88ae8492040769a97245249289e5f064c92b2
-src/frontend/tui/tests/plat83-ct-lens-mutation-control.sha256	src/frontend/tui/app/runtime.nim	f576bfe6f32f50b4b80bb95fa8aee37531160751659482efc394ebd7795c4fe7	4da562d3c190869c25c3ed85de4512259a488e54654404a57d59d73daad3d705
 # process_link.nim refuses a -d:ctWeb build (renderer-host-reach-budget.sh counts its three Node
 # requires as webexcluded): a guard before the imports; no code the plat81 arms aim at moved.
 # 2026-12-01, the one configuration writer (common/config_file_write): the
@@ -1244,7 +1243,6 @@ src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend
 
 src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/common/trace_index.nim	04fc28893b2112d976443511ea8f25a632c3e83529c6d81f0bdf5588201f5fbc	dd6093c7784c3e8188942bb9f521da9d0aefa50b103a60571df1afc89579c951
 
-src/frontend/tui/tests/plat83-ct-lens-mutation-control.sha256	src/frontend/host/plugin_processes.nim	504c41125e9bfe2de0f3115e91791f546ba5777d963d4fcb6c9286b827f9aee7	9879f05fc67a2041642f9a5ad036906274331f33a0adb97ac4a9a15333aa0cab
 
 src/frontend/tui/tests/plat47-parity-mutation-control.sha256	src/frontend/tui/tests/test_plat47_editor_theme.nim	895c8cfa7a45a6ad45668b014a9e744af5ea1fb76cf442d364d265fae194b961	014852c47cea1e6a2cb01a7ad5f966c2108e4d029cd42db23efe458461ea5ed4
 
