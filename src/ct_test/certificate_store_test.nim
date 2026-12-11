@@ -69,6 +69,16 @@ proc readFor(access: CertificateStoreAccess; roots: CertificateStoreRoots;
     ids.add contentOf(letter)
   readCertificateStore(access, LocalStoreQuery(roots: roots, contentIds: ids))
 
+proc environmentOf(pairs: openArray[(string, string)]): StoreEnvironment =
+  ## An environment for the pure root resolver, as a table: no process
+  ## variable is read or changed.
+  let captured = @pairs
+  result = proc(name: string): string =
+    for (key, value) in captured:
+      if key == name:
+        return value
+    ""
+
 suite "the certificate store, on a real filesystem":
 
   test "a store with nothing for this content is not an error and not a store":
@@ -431,6 +441,102 @@ suite "the local certificate store reader (Transport.md §2.4)":
                       contentIds: @[w]))
     check none.unreadable
     check "no per-user directory here" in none.unreadableReason
+
+  test "a record listed but gone when read is not a candidate":
+    ## Transport.md §2.5: any file in the store may disappear at any time, so
+    ## a name listed and then absent when read (pruned, or replaced by a
+    ## writer's rename) is simply not there. A dangling `.toml` symlink gives
+    ## the native access that answer every time. Taken for an empty record,
+    ## it would turn "no certificates found" into "found, but none matched",
+    ## two outcomes §5 requires to be reported differently.
+    when not defined(windows):
+      let user = scratchDir("vanished-user")
+      createDir(user / dirOf('a'))
+      createSymlink(user / "pruned.toml", user / dirOf('a') / "x.toml")
+      var answers: seq[StoreReadStatus] = @[]
+      var access = nativeStoreAccess()
+      let inner = access.readText
+      access.readText = proc(p: string): StoreRead {.closure.} =
+        result = inner(p)
+        answers.add result.status
+      let store = readFor(access, rootsAt(user), ['a'])
+      # The name was listed and opened, and the read answered "absent".
+      check answers == @[srAbsent]
+      check not store.present
+      check store.certificates.len == 0
+      check store.rejected.len == 0
+      check not store.incomplete
+
+  test "a record the store holds through a symbolic link is found":
+    ## A store may symlink a certificate produced elsewhere, and the native
+    ## access lists a link to a file as a record. Refusing to follow one
+    ## would report "no certificates" for a store that has one.
+    when not defined(windows):
+      let user = scratchDir("linked-user")
+      let elsewhere = scratchDir("linked-elsewhere")
+      let record = sampleDocument(content = contentOf('a'))
+      writeFile(elsewhere / "produced.toml", record)
+      createDir(user / dirOf('a'))
+      createSymlink(elsewhere / "produced.toml",
+                    user / dirOf('a') / "linked.toml")
+      let store = readFor(nativeStoreAccess(), rootsAt(user), ['a'])
+      check store.present
+      check store.certificates.mapIt(it.name) ==
+        @[user & "/" & dirOf('a') & "/linked.toml"]
+      check store.certificates.mapIt(it.text) == @[record]
+
+  test "a store whose only record is misfiled is present, not empty":
+    ## Transport.md §2.4 reports and ignores a record whose own `content` is
+    ## not its directory's, and §5 keeps "no certificates found" apart from
+    ## "found, but none matched". A store holding nothing else did find
+    ## something: `present` (found, or found and rejected), with the record
+    ## in `rejected` and no candidate.
+    let user = scratchDir("misfiled-only-user")
+    writeCertificate(user, dirOf('a'), "misfiled.toml",
+                     sampleDocument(content = contentOf('e')))
+    let store = readFor(nativeStoreAccess(), rootsAt(user), ['a'])
+    check store.present
+    check store.rejected.len == 1
+    check "misfiled.toml" in store.rejected.join(" ")
+    check store.certificates.len == 0
+    check not store.incomplete
+
+  test "a root given with a trailing slash names records without '//'":
+    ## `TEST_CERTIFICATES_DIR=/x/certs/` reaches the reader verbatim. Store
+    ## paths are shown to a human and compared as strings, so the root's own
+    ## separator is not doubled: `searched` and the record's name are the
+    ## paths the same root names without it, which is also how a writer
+    ## reports the record's path.
+    let user = scratchDir("trailing-slash-user")
+    writeCertificate(user, dirOf('a'), "r.toml",
+                     sampleDocument(content = contentOf('a')))
+    let store = readFor(nativeStoreAccess(), rootsAt(user & "/"), ['a'])
+    check store.searched == @[user & "/" & dirOf('a'),
+      "/nonexistent-ct-test-system-root/" & dirOf('a')]
+    check store.certificates.mapIt(it.name) ==
+      @[user & "/" & dirOf('a') & "/r.toml"]
+
+  test "a variable the root resolver ignored is in the store's problems":
+    ## Transport.md §2.1: a relative value MUST be ignored AND reported. The
+    ## resolver says why, and `problems` carries "every variable the root
+    ## resolver ignored" to the operator; the search itself goes on from the
+    ## fallback root, as if the variable were unset.
+    let roots = resolveCertificateStoreRoots(srpUnix, environmentOf({
+      "TEST_CERTIFICATES_DIR": "relative/certs",
+      "HOME": "/nonexistent-ct-test-home",
+      "TEST_CERTIFICATES_SYSTEM_DIR": "/nonexistent-ct-test-system-root"}),
+      "1000")
+    check roots.user ==
+      "/nonexistent-ct-test-home/.local/state/test-certificates"
+    check roots.problems.len == 1
+    let store = readFor(nativeStoreAccess(), roots, ['a'])
+    check store.problems == roots.problems
+    check "$TEST_CERTIFICATES_DIR" in store.problems.join(" ")
+    check "relative/certs" in store.problems.join(" ")
+    check store.searched == @[roots.user & "/" & dirOf('a'),
+      "/nonexistent-ct-test-system-root/1000/" & dirOf('a')]
+    check not store.present
+    check not store.incomplete
 
 suite "the certificate indicator is read-only by construction":
 

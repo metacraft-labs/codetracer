@@ -351,6 +351,15 @@ when defined(linux):
         ["flock", "--exclusive", "--nonblock", sharedLockRoot / ".write-lock", "true"]))
       doAssert contender.exitCode == 1, contender.output
 
+  var sharedProbeExit: int
+  proc sharedProbeStep(attempt: int) {.nimcall, gcsafe.} =
+    ## With the write lock held, just before the rename: can another process
+    ## take a SHARED lock on `.write-lock`? Not while the writer's lock is
+    ## exclusive. The probe's exit code is kept for the case to assert.
+    {.cast(gcsafe).}:
+      sharedProbeExit = execCmdEx(quoteShellCommand(["flock", "--shared",
+        "--nonblock", sharedLockRoot / ".write-lock", "true"])).exitCode
+
 var toPruner, toWriter: Channel[string]
 var lockstepLog: seq[string]            # main thread only
 
@@ -717,6 +726,24 @@ suite "CTC-3e: the local certificate store":
         ["flock", "--exclusive", "--nonblock", root / ".write-lock", "true"]))
       ck released.exitCode == 0
 
+    test "the write lock is exclusive, not shared":
+      ## Transport.md §2.3: a writer holds an EXCLUSIVE `flock` on
+      ## `<root>/.write-lock` from before inspection until after publication.
+      ## A shared one would let two writers inspect at once, the relay race
+      ## the lock exists to close. An exclusive probe fails against either
+      ## kind (the case above), so this one asks for a shared lock.
+      let root = useStoreRoot("exclusive-lock")
+      let doc = sampleDocument(contentFor(570))
+      sharedLockRoot = root
+      sharedProbeExit = -1
+      let written = publishRecord(root, localStoreRelativePathOf(doc).path,
+        doc, signed = false, beforeRename = sharedProbeStep)
+      ck written.error.len == 0
+      ck sharedProbeExit == 1
+      # Control: the same probe is granted once the writer has let go.
+      ck execCmdEx(quoteShellCommand(["flock", "--shared", "--nonblock",
+        root / ".write-lock", "true"])).exitCode == 0
+
   test "a signed record replaces its unsigned twin, and an unsigned one keeps the signed":
     ## §2.3: the two share a name (the signature block is outside the
     ## payload). A signing producer always replaces; an unsigned one may keep
@@ -822,6 +849,36 @@ suite "CTC-3e: the local certificate store":
         discard lookupLocalStore(nativeStoreAccess(), nativeRoots(), id)
     ck storeFiles(root) == before
 
+  test "a publish that keeps its record marks the directory written now":
+    ## Transport.md §2.5 keeps the content directories most recently
+    ## written, by the directory's modification time. A re-issue that KEEPS
+    ## the existing file renames nothing into its directory, so the writer
+    ## touches it itself; otherwise content just re-tested looks as old as
+    ## its first run, and a prune takes it before older content. Backdated
+    ## by days, so no clock resolution is involved.
+    let root = useStoreRoot("kept-touch")
+    let workspace = scratchDir("kept-touch-ws")
+    let retested = sampleDocument(contentFor(540))
+    let other = sampleDocument(contentFor(541))
+    for doc in [retested, other]:
+      ck publishToLocalStore(nativeRoots(), workspace, doc).written
+    let retestedDir = root / localStoreRelativePathOf(retested).path.parentDir
+    let otherDir = root / localStoreRelativePathOf(other).path.parentDir
+    let backdated = getTime() - initDuration(days = 2)
+    setLastModificationTime(retestedDir, backdated)
+    setLastModificationTime(otherDir, getTime() - initDuration(days = 1))
+    let again = publishToLocalStore(nativeRoots(), workspace, retested)
+    checkpoint $again
+    ck again.written and again.kept
+    ck getLastModificationTime(retestedDir) >
+       backdated + initDuration(days = 1)
+    # The consequence: a prune keeping one directory keeps the re-tested
+    # content, and removes the one last written a day ago.
+    let pruned = pruneLocalStore(root, 1, [])
+    checkpoint $pruned
+    ck dirExists(retestedDir)
+    ck not dirExists(otherDir)
+
   test "a directory a producer is writing into is never pruned":
     let root = useStoreRoot("writing-into")
     let old = getTime() - initDuration(days = 2)
@@ -896,6 +953,32 @@ suite "CTC-3e: the local certificate store":
         ck stat(outcome.path.cstring, st) == 0
         ck (int(st.st_mode) and 0o777) == 0o600
         ck dirExists(root)
+
+  test "every directory the writer creates is 0700 whatever the umask":
+    ## Transport.md §2.3 step 1: on POSIX, newly created user-store
+    ## directories, the root AND `v1/<algorithm>/<digest>` below it, are
+    ## `0700`. `mkdir` applies the umask, so an ordinary one (022) would
+    ## leave the layout directories `0755`, listable by every account,
+    ## unless the writer sets their mode itself.
+    when not defined(windows):
+      let workspace = scratchDir("directory-mode-ws")
+      for (label, mask) in [("umask 000", 0o000), ("umask 022", 0o022)]:
+        let root = useStoreRoot("directory-mode-" & $mask)
+        let doc = sampleDocument(contentFor(550 + mask))
+        let previous = posix.umask(Mode(mask))
+        let outcome = publishToLocalStore(nativeRoots(), workspace, doc)
+        discard posix.umask(previous)
+        checkpoint label & ": " & $outcome
+        ck outcome.written
+        var created = @[root]
+        for part in localStoreRelativePathOf(doc).path.split('/')[0 .. ^2]:
+          created.add created[^1] / part
+        ck created.len == 4
+        for dir in created:
+          checkpoint label & ": " & dir
+          var st: Stat
+          ck stat(dir.cstring, st) == 0
+          ck (int(st.st_mode) and 0o777) == 0o700
 
   test "a prune does not run when HEAD's content ids cannot be computed":
     ## Transport.md §2.5: a failure computing a required id for an existing
@@ -1075,6 +1158,24 @@ suite "CTC-3e: the local certificate store":
     ck not dirExists(repo / "certs")
     ck gitStatus(repo) == ""
     discard useStoreRoot("root-inside")
+
+  test "a store root beside the repository is not inside it":
+    ## The working-tree guard refuses a root that is the repository or lies
+    ## below it, by path component. `<repository>-certs` shares only a
+    ## string prefix with the repository's path and is outside it, so the
+    ## record is written there.
+    let repo = committedRepo("prefix-sibling")
+    let root = repo & "-certs"
+    removeDir(root)
+    let doc = sampleDocument(contentFor(560))
+    let outcome = publishToLocalStore(
+      CertificateStoreRoots(available: true, user: root), repo, doc)
+    checkpoint $outcome
+    ck outcome.error == ""
+    ck outcome.written
+    ck outcome.path.startsWith(root & DirSep)
+    ck fileExists(outcome.path) and readFile(outcome.path) == doc
+    ck gitStatus(repo) == ""
 
   test "the second consecutive run still certifies":
     ## CTC-3d's case, on the local store: with a tracked edit present
