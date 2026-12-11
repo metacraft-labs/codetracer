@@ -161,8 +161,14 @@ mod imp {
         partial_dir: OwnedFd,
         /// The partial file's name in `partial_dir`.
         name: CString,
-        /// The partial file this process created.
-        file: Identity,
+        /// The partial file this process created, held open for as long as
+        /// the recording is.  A file system may give a removed file's inode
+        /// number to the next file it creates (ext4 does at once); while
+        /// this descriptor is open the number stays this file's, so
+        /// comparing identities tells this file from a replacement.
+        _file: OwnedFd,
+        /// `_file`'s identity.
+        identity: Identity,
         /// What path-only writers open.
         writer_path: PathBuf,
         /// Whether `writer_path` goes through `partial_dir`'s descriptor;
@@ -193,7 +199,7 @@ mod imp {
             let (partial_dir, dir) = open_partial_dir(&out_fd, dir_name, dir_path)?;
             let name = c_string(file_name)?;
             clear_leftover(&partial_dir, &name, path)?;
-            let file = create_file(&partial_dir, &name, path)?;
+            let (file, identity) = create_file(&partial_dir, &name, path)?;
             let (writer_path, via_descriptor) = match descriptor_path(&partial_dir, dir) {
                 Some(dir) => (dir.join(file_name), true),
                 None => (path.to_path_buf(), false),
@@ -202,7 +208,8 @@ mod imp {
                 out_dir: out_fd,
                 partial_dir,
                 name,
-                file,
+                _file: file,
+                identity,
                 writer_path,
                 via_descriptor,
             };
@@ -222,12 +229,12 @@ mod imp {
                 ))
             };
             let st = lstat_at(self.partial_dir.as_raw_fd(), &self.name).map_err(|_| moved())?;
-            if !is(&st, libc::S_IFREG) || identity(&st) != self.file {
+            if !is(&st, libc::S_IFREG) || identity(&st) != self.identity {
                 return Err(moved());
             }
             if !self.via_descriptor {
                 let st = lstat_path(&self.writer_path).map_err(|_| moved())?;
-                if !is(&st, libc::S_IFREG) || identity(&st) != self.file {
+                if !is(&st, libc::S_IFREG) || identity(&st) != self.identity {
                     return Err(moved());
                 }
             }
@@ -378,9 +385,12 @@ mod imp {
     }
 
     /// Create the partial file at `name`, failing on any entry there.
-    fn create_file(dir: &OwnedFd, name: &CStr, path: &Path) -> io::Result<Identity> {
+    /// Returns the open file and its identity.
+    fn create_file(dir: &OwnedFd, name: &CStr, path: &Path) -> io::Result<(OwnedFd, Identity)> {
         // The permissions a recording always had: the umask applies.
         let mode: libc::c_uint = 0o666;
+        // `O_EXCL` with `O_CREAT` already fails on any entry at the name, a
+        // link included, without following it; `O_NOFOLLOW` says so as well.
         // SAFETY: an open directory descriptor and a NUL-terminated name;
         // `mode` is the variadic argument `O_CREAT` reads.
         let fd = unsafe {
@@ -403,7 +413,7 @@ mod imp {
             }
         })?;
         let st = fstat(file.as_raw_fd()).map_err(|e| context(e, "cannot inspect", path))?;
-        Ok(identity(&st))
+        Ok((file, identity(&st)))
     }
 
     /// `/proc/self/fd/<dir>`, when it reaches the directory `dir` holds.
@@ -655,13 +665,20 @@ mod tests {
         let out = TempDir::new().unwrap();
         let leftover = partial_dir(out.path()).join(name());
         std::fs::write(&leftover, b"an unfinished recording").unwrap();
-        let stale = std::fs::metadata(&leftover).unwrap().ino();
+        // Held open, so the leftover's inode stays allocated and a removal
+        // can be told from a truncation in place (inode numbers are reused).
+        let stale = std::fs::File::open(&leftover).unwrap();
 
         let partial = PartialOutput::create(out.path(), DIR, name()).unwrap();
         assert_eq!(partial.path(), leftover);
-        let fresh = std::fs::metadata(&leftover).unwrap();
-        assert_eq!(fresh.len(), 0, "the leftover is cleared");
-        assert_ne!(fresh.ino(), stale, "a new file, not the leftover truncated");
+        assert_eq!(
+            std::fs::metadata(&leftover).unwrap().len(),
+            0,
+            "the leftover is cleared"
+        );
+        let stale = stale.metadata().unwrap();
+        assert_eq!(stale.nlink(), 0, "the leftover was removed");
+        assert_ne!(stale.len(), 0, "not truncated in place");
 
         write_by_path(partial.writer_path(), b"recording");
         partial.check_in_place().unwrap();
