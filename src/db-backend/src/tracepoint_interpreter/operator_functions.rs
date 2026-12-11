@@ -960,6 +960,7 @@ pub fn operator_greater_equal(
 }
 
 #[cfg(test)]
+#[allow(clippy::panic)]
 mod tests {
     //! The operators on the operands that have no ordinary result: each one
     //! must come back as an evaluation error (never a panic, never a wrapped
