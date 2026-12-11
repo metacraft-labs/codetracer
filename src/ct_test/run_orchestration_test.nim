@@ -29,11 +29,12 @@
 ## real language adapter would supply it, so the orchestration under test is
 ## exercised end to end without depending on an external toolchain.
 
-import std/[json, options, os, osproc, sets, strutils, tables, unittest]
+import std/[atomics, json, options, os, osproc, sets, strutils, tables, unittest]
 
 import contracts
 import discovery
 import run_orchestration
+import run_read_capture
 import ct_test
 
 # ---------------------------------------------------------------------------
@@ -179,6 +180,48 @@ proc newSecondProvider(): M1Provider =
   provider.info.id = SecondProviderId
   provider.run = secondRun
   M1Provider(provider: provider, relevantConfigFiles: @[])
+
+# One registry can also hold one owner for each way a dispatch can end: the
+# provider runs the unit, or the run refuses it before calling the provider.
+
+const
+  RefusingProviderId = "fixture-refusing"
+  NoRunProviderId = "fixture-no-run"
+  UnregisteredProviderId = "fixture-unregistered"
+    ## Named by items, registered by no registry below.
+
+proc withProviderId(provider: M1Provider; id: string): M1Provider =
+  ## ``provider`` under another id, so one registry can hold several of the
+  ## fixtures above side by side.
+  result = provider
+  result.provider.info.id = id
+
+proc noRunProvider(): M1Provider =
+  ## Declares it can run single tests, but has no ``run`` implementation.
+  M1Provider(provider: TestProvider(info: fixtureInfo(canRunSingle = true)),
+             relevantConfigFiles: @[])
+
+proc warningRun(scope: TestScope): ProviderResult[seq[TestEvent]] {.gcsafe.} =
+  ## ``fixtureRun``, plus a warning from the provider about the unit it ran.
+  result = fixtureRun(scope)
+  result.diagnostics.add diagnostic(
+    dsWarning, "fixture warning for " & scope.testId, scope.file)
+
+proc ownedItem(name, providerId: string; line: int;
+               extraTags: seq[string] = @[]): TestItem =
+  ## A passing fixture item owned by ``providerId``, with ``extraTags`` added.
+  result = fixtureItem(name, line, shouldFail = false)
+  result.providerId = providerId
+  for tag in extraTags:
+    result.tags.add tag
+
+proc outcomeFor(runResult: TestRunResult; testId: string): RunUnitOutcome =
+  ## The outcome of the unit for ``testId``. Outcomes come back in completion
+  ## order, so they are looked up, never indexed.
+  for outcome in runResult.outcomes:
+    if outcome.testId == testId:
+      return outcome
+  raise newException(KeyError, "no outcome for " & testId)
 
 # ---------------------------------------------------------------------------
 # Worker-heap hand-off stress (regression guard)
@@ -916,6 +959,141 @@ suite "parallel run integration":
     check summary.runVerdict == rvNothingExecuted
     check runExitCode(summary) == ExitNothingExecuted
     check "allow-list" in runVerdictReport(summary).remedy
+
+# ---------------------------------------------------------------------------
+# Dispatch: which provider runs a unit, and the four refusals
+# ---------------------------------------------------------------------------
+
+suite "dispatch refusals and per-unit results":
+  setup:
+    # One registry, and one unit for each way a dispatch can end: it runs; it
+    # is refused because the item is tagged not-runnable; because the
+    # provider's declared capabilities exclude its scope; because the provider
+    # has no ``run`` proc; because no registered provider has its id.
+    var registry = ProviderRegistry(providers: @[
+      newFixtureProvider(canRunSingle = true),
+      newRefusingProvider().withProviderId(RefusingProviderId),
+      noRunProvider().withProviderId(NoRunProviderId)])
+    let runs = ownedItem("runs", FixtureProviderId, 1)
+    let tagged = ownedItem("tagged", FixtureProviderId, 2, @[NotRunnableTag])
+    let refused = ownedItem("refused", RefusingProviderId, 3)
+    let noRun = ownedItem("norun", NoRunProviderId, 4)
+    let unregistered = ownedItem("unregistered", UnregisteredProviderId, 5)
+    let units = enumerateRunUnits(
+      fixtureResponse(@[runs, tagged, refused, noRun, unregistered]), registry)
+
+  test "canRunScope reads the capability for the scope's own kind":
+    let onlyProject = TestCapabilities(canRunProject: true)
+    let onlyFile = TestCapabilities(canRunFile: true)
+    let onlySingle = TestCapabilities(canRunSingle: true)
+    check onlyProject.canRunScope(tskProject)
+    check not onlyProject.canRunScope(tskFile)
+    check not onlyProject.canRunScope(tskSingle)
+    check not onlyFile.canRunScope(tskProject)
+    check onlyFile.canRunScope(tskFile)
+    check not onlyFile.canRunScope(tskSingle)
+    check not onlySingle.canRunScope(tskProject)
+    check not onlySingle.canRunScope(tskFile)
+    check onlySingle.canRunScope(tskSingle)
+
+  test "isRunnableUnit predicts every refusal the dispatch makes, and no other":
+    ## ``isRunnableUnit`` asks ahead of time the same four questions the
+    ## dispatch asks before it calls a provider. ``ct test verify`` uses it to
+    ## decide which targets a requirement may demand, so it has to agree with
+    ## what the run then does, unit by unit.
+    check units.len == 5
+    let runResult = runUnits(registry, units, threads = 1)
+    check runResult.outcomes.len == 5
+    var runnable: seq[string] = @[]
+    for unit in units:
+      checkpoint unit.item.name
+      let predicted = isRunnableUnit(registry, unit)
+      check predicted == not outcomeFor(runResult, unit.item.id).unrunnable
+      if predicted:
+        runnable.add unit.item.name
+    check runnable == @["runs"]
+
+  test "each refusal is an error that names its cause, and the unit runs nothing":
+    let runResult = runUnits(registry, units, threads = 2)
+    for (item, cause) in [(tagged, NotRunnableTag),
+                          (refused, "cannot run a"),
+                          (noRun, "no run implementation"),
+                          (unregistered, "no registered provider")]:
+      checkpoint item.name
+      let outcome = outcomeFor(runResult, item.id)
+      check outcome.unrunnable
+      check outcome.events.len == 0
+      check outcome.diagnostics.len == 1
+      if outcome.diagnostics.len == 1:
+        check outcome.diagnostics[0].severity == dsError
+        check cause in outcome.diagnostics[0].message
+    let summary = summarize(runResult)
+    check summary.executed == 1
+    check summary.passed == 1
+    check summary.unrunnableUnits == 4
+    check summary.runVerdict == rvPassed
+    check unrunnableByProvider(runResult) == @[
+      (providerId: FixtureProviderId, units: 1),
+      (providerId: NoRunProviderId, units: 1),
+      (providerId: RefusingProviderId, units: 1),
+      (providerId: UnregisteredProviderId, units: 1)]
+
+  test "a unit is run by the provider that owns it, not the first one registered":
+    var twoProviders = ProviderRegistry(providers: @[
+      newFixtureProvider(canRunSingle = true), newSecondProvider()])
+    let first = ownedItem("first", FixtureProviderId, 1)
+    let second = ownedItem("second", SecondProviderId, 2)
+    let runResult = runUnits(twoProviders,
+      enumerateRunUnits(fixtureResponse(@[first, second]), twoProviders),
+      threads = 2)
+    check runResult.outcomes.len == 2
+    for outcome in runResult.outcomes:
+      checkpoint outcome.testId
+      check not outcome.unrunnable
+      for event in outcome.events:
+        check event.providerId == outcome.providerId
+    # ``first`` passes under its own provider. ``second``'s provider fails
+    # every test it runs, so a pass for it would mean the wrong provider ran it.
+    let summary = summarize(runResult)
+    check summary.passed == 1
+    check summary.failed == 1
+
+  test "a provider's own diagnostics reach its unit's outcome":
+    ## Per-unit diagnostics live in the unit's outcome, with the refusals above.
+    ## That holds for a provider that ran, too: a library caller of ``runUnits``
+    ## finds the provider's warnings there.
+    var provider = TestProvider(info: fixtureInfo(canRunSingle = true))
+    provider.run = warningRun
+    var warning = ProviderRegistry(providers: @[M1Provider(
+      provider: provider, relevantConfigFiles: @[])])
+    let item = fixtureItem("warns", 1, false)
+    let runResult = runUnits(warning,
+      enumerateRunUnits(fixtureResponse(@[item]), warning), threads = 1)
+    check runResult.outcomes.len == 1
+    let outcome = outcomeFor(runResult, item.id)
+    check not outcome.unrunnable
+    check outcome.events.len == 4
+    check outcome.diagnostics.len == 1
+    if outcome.diagnostics.len == 1:
+      check outcome.diagnostics[0].severity == dsWarning
+      check outcome.diagnostics[0].message == "fixture warning for " & item.id
+
+  test "a read-set capture counts every unit whose provider ran, and no refused one":
+    ## ``run_read_capture``: a unit whose provider launched nothing through
+    ## the shared launcher is counted unmonitored. That makes the read set
+    ## "not captured" rather than a false "read nothing". A refused unit ran
+    ## nothing and read nothing, so it is not counted. The in-process fixture
+    ## launches no process, so the monitor saw none of the units it ran.
+    let more = enumerateRunUnits(fixtureResponse(@[
+      ownedItem("runs2", FixtureProviderId, 6),
+      ownedItem("runs3", FixtureProviderId, 7)]), registry)
+    var session: ReadCaptureSession
+    let runResult = runUnits(registry, units & more, threads = 2,
+                             capture = addr session)
+    check summarize(runResult).executed == 3
+    check session.unitsUnmonitored.load == 3
+    check session.unitsMonitored.load == 0
+    check session.launches.load == 0
 
 # ---------------------------------------------------------------------------
 # `--events`: the per-test outcomes, for a consumer that renders them
