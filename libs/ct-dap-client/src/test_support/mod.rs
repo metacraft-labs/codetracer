@@ -77,12 +77,15 @@ impl PrivateTempDir {
         parent: &Path,
         names: impl IntoIterator<Item = String>,
     ) -> io::Result<Self> {
-        let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let builder = {
             use std::os::unix::fs::DirBuilderExt;
+            let mut builder = std::fs::DirBuilder::new();
             builder.mode(0o700);
-        }
+            builder
+        };
+        #[cfg(not(unix))]
+        let builder = std::fs::DirBuilder::new();
         let mut tried = 0;
         for name in names {
             tried += 1;
@@ -535,6 +538,7 @@ mod tests {
 
     /// An `rr` trace directory like the one a recorder leaves, with a data
     /// file in it.
+    #[cfg(unix)]
     fn recorded_trace(scratch: &PrivateTempDir, name: &str) -> PathBuf {
         let trace = scratch.path().join("recordings").join(name);
         touch(&trace.join("data"));
