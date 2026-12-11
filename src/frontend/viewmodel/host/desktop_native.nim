@@ -46,9 +46,34 @@ import ./native_vcs
 import ../../../ct_test/certificate_store_roots_native
 import ../../../common/config_file_write
 
+when defined(windows):
+  import std/winlean
+
+  const ErrorDirNotEmpty = 145'i32
+    ## Windows' `ERROR_DIR_NOT_EMPTY`
+    ## (https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499-).
+else:
+  from std/posix import rmdir, ENOTEMPTY
+
 # ---------------------------------------------------------------------------
 # Filesystem
 # ---------------------------------------------------------------------------
+
+proc removeEmptyDir(path: string) =
+  ## Removes the folder `path` only when it has no entries, and raises
+  ## `OSError` otherwise — `ENOTEMPTY` (`ERROR_DIR_NOT_EMPTY` on Windows) for
+  ## a folder that has some. One system call, `rmdir`
+  ## (https://pubs.opengroup.org/onlinepubs/9799919799/functions/rmdir.html)
+  ## or `RemoveDirectoryW`, both refuses a non-empty folder and removes an
+  ## empty one, so an entry made after a check is never deleted with it.
+  ## `std/os.removeDir` cannot stand in: it deletes the contents first,
+  ## whatever its `checkDir` says (that only concerns a missing folder).
+  when defined(windows):
+    if removeDirectoryW(newWideCString(path)) == 0:
+      raiseOSError(osLastError(), path)
+  else:
+    if rmdir(path.cstring) != 0:
+      raiseOSError(osLastError(), path)
 
 proc toFsEntryKind(path: string): FsEntryKind =
   if symlinkExists(path): fekSymlink
@@ -71,14 +96,20 @@ proc osErrorOutcome[T](action, path: string; err: ref Exception): PlatformOutcom
       of 5: kind = pkAccessDenied
       of 80, 183: kind = pkAlreadyExists
       of 112: kind = pkQuotaExceeded
+      of ErrorDirNotEmpty: kind = pkConflict
       else: kind = pkFailed
     else:
-      case code
-      of 2: kind = pkNotFound
-      of 13, 1: kind = pkAccessDenied
-      of 17: kind = pkAlreadyExists
-      of 28: kind = pkQuotaExceeded
-      else: kind = pkFailed
+      # `ENOTEMPTY` is 39 on Linux and 66 on macOS and the BSDs, so it is
+      # compared by name rather than in the case below.
+      if code == ENOTEMPTY.int32:
+        kind = pkConflict
+      else:
+        case code
+        of 2: kind = pkNotFound
+        of 13, 1: kind = pkAccessDenied
+        of 17: kind = pkAlreadyExists
+        of 28: kind = pkQuotaExceeded
+        else: kind = pkFailed
   elif err of IOError:
     kind = if not fileExists(path) and not dirExists(path): pkNotFound else: pkFailed
   failed[T](kind, action & " failed for " & path, detail)
@@ -167,8 +198,10 @@ proc desktopFileSystem(profile: PlatformProfile): FileSystemFacade =
                        recursive: bool): PlatformFuture[PlatformOutcome[Nothing]] =
     try:
       if dirExists(path):
+        # Only a recursive remove deletes what a folder holds; otherwise a
+        # folder with entries is refused (`pkConflict`) and keeps them.
         if recursive: removeDir(path)
-        else: removeDir(path, checkDir = true)
+        else: removeEmptyDir(path)
       elif fileExists(path) or symlinkExists(path):
         removeFile(path)
       else:

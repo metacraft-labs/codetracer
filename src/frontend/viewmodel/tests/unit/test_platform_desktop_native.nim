@@ -149,6 +149,19 @@ suite "the desktop instantiation serves the filesystem facade for real":
     check awaitOutcome(host.fs.remove(root / "tree", recursive = true)).ok
     check not dirExists(root / "tree")
 
+  test "a non-recursive remove takes an empty folder and refuses one that holds anything":
+    check awaitOutcome(host.fs.createDir(root / "full" / "inner")).ok
+    check awaitOutcome(host.fs.writeText(root / "full" / "kept.txt", "kept")).ok
+    let refused = awaitOutcome(host.fs.remove(root / "full", recursive = false))
+    check not refused.ok
+    check refused.error.kind == pkConflict
+    check readFile(root / "full" / "kept.txt") == "kept"
+    check dirExists(root / "full" / "inner")
+
+    check awaitOutcome(host.fs.createDir(root / "empty")).ok
+    check awaitOutcome(host.fs.remove(root / "empty", recursive = false)).ok
+    check not dirExists(root / "empty")
+
   test "copy and move do what they say":
     check awaitOutcome(host.fs.writeText(root / "one.txt", "content")).ok
     check awaitOutcome(host.fs.copy(root / "one.txt", root / "two.txt")).ok
