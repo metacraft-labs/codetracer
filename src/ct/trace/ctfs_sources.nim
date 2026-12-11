@@ -427,9 +427,20 @@ proc extractFilemapSources(reader: CtfsReader, outputFolder: string): seq[string
         raise newException(ValueError, "truncated CTFS debug symbol entry")
     elif entryType == 2:
       discard readVarString(filemap, offset)
+      let payloadPath = safePayloadPath(realPath)
+      if payloadPath.len == 0:
+        # An empty recorded path (or a bare root such as "/", which strips to
+        # nothing) names no file, so it has no place under files/:
+        # `outputFolder / "files" / ""` is `files` itself.  Writing there
+        # replaced the files/ directory with this entry's bytes, no other
+        # source could then be written beneath it, and the failure dropped
+        # every filemap path from paths.json.  The entry is skipped whole,
+        # its paths.json entry too: a filemap entry is not a path id (only
+        # paths.dat assigns those), so leaving it out renumbers nothing.
+        continue
       result.add realPath
       let sourceBytes = reader.readCtfsFile(ctfsName)
-      let outputPath = outputFolder / "files" / safePayloadPath(realPath)
+      let outputPath = outputFolder / "files" / payloadPath
       createDir(outputPath.parentDir)
       writeFile(outputPath, sourceBytes)
 
@@ -475,6 +486,16 @@ proc extractInterningTablePaths(reader: CtfsReader): seq[string] =
   ##         (``FLAG_HAS_LINE_COUNT_TABLE``) is set;
   ##       * ``path_len + path_bytes + line_count + line_lengths`` when
   ##         bit 4 (``FLAG_HAS_COLUMN_AWARE_STEPS``) is set.
+  ##
+  ## Returns one path per record, in record order, so element ``i`` is the
+  ## path whose path id is ``i``.  No record is ever skipped: an empty path is
+  ## ``""`` at its own id, and a record that cannot be decoded raises.  A
+  ## skipped record would move every later path to the id below its own
+  ## (``codetracer-trace-format-spec`` ``internal-files.md`` §"Variable-Size
+  ## Record Table": record ``i`` is the bytes from ``offset[i]`` to
+  ## ``offset[i+1]``, however few), and the Rust reader of the same table,
+  ## ``InterningTables::read_source_paths``, likewise answers one entry per
+  ## record or refuses the table.
   ##
   ## Returns an empty seq when the container carries no ``paths.dat``: it
   ## then names no source path.
@@ -534,6 +555,21 @@ proc extractInterningTablePaths(reader: CtfsReader): seq[string] =
         result.add datBytes[pos ..< pos + int(pathLen)]
       else:
         result.add datBytes[startOff ..< endOff]
+    elif framed:
+      # A framed record is never empty: even an empty path is written as a
+      # zero `path_len` followed by the mandatory `line_count`.  A record of
+      # no bytes is therefore damage, and it is refused like any other
+      # record that cannot be decoded (the Rust reader refuses it too).
+      # Skipping it would renumber every later path.
+      raise newException(ValueError,
+        "CTFS paths.dat record " & $i & " is empty, but meta.dat flags 0x" &
+        toHex(flags, 4) & " declare a framed record layout, in which every " &
+        "record carries at least its path_len and line_count")
+    else:
+      # A bare record of no bytes is the empty path, and it keeps its path
+      # id: the entry stays in the list as "" so that every later path keeps
+      # its own id.  Nothing is materialized for it (it names no file).
+      result.add ""
 
 proc materializeCtfsSources*(ctFilePath, outputFolder: string): bool =
   ## Extract source metadata from a CTFS .ct file into the runtime
