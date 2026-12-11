@@ -861,3 +861,69 @@ fn test_wasm_realm_event_wire_round_trips_into_marker_payload() {
 
 #[allow(dead_code)]
 fn _ensure_public_surface_is_exposed(_: SingleTableId) {}
+
+// ---------------------------------------------------------------------------
+// The scanner keeps looking past a comment prefix that opens no marker, and
+// a file present under two roots is taken from the first root only.
+// ---------------------------------------------------------------------------
+
+/// A comment prefix can occur in code before the comment, here the `//` of a
+/// URL. After a prefix occurrence that does not open a `codetracer:` clause
+/// the scanner repeats the prefix detection on the rest of the line, so the
+/// marker after it is found, with no diagnostic.
+#[test]
+fn scanner_finds_a_marker_after_a_prefix_that_opens_no_comment() {
+    let source = "fetch(\"http://api.example.com/orders\"); // codetracer: send \"order-request\" key=order.id\n";
+    let result = MarkerScanner::scan_text(Path::new("client.js"), source);
+    assert!(
+        result.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        result.diagnostics
+    );
+    assert_eq!(result.markers.len(), 1, "markers: {:?}", result.markers);
+    let marker = &result.markers[0];
+    assert_eq!(marker.direction, MarkerDirection::Send);
+    assert_eq!(marker.boundary_id, "order-request");
+    assert_eq!(marker.key_text, "order.id");
+    assert_eq!(marker.location.line, 1);
+}
+
+/// `MarkerScanner::scan_roots` walks the roots in priority order and takes a
+/// source file found under two roots (the same relative path) from the first
+/// root: the copy in a lower-priority root adds no markers. A file only the
+/// lower-priority root has is still scanned.
+#[test]
+fn scanner_takes_a_file_under_two_roots_from_the_first_root_only() {
+    let primary = tempfile::tempdir().expect("tempdir");
+    let secondary = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        primary.path().join("worker.py"),
+        "# codetracer: send \"from-primary\" key=msg.id\n",
+    )
+    .expect("write primary worker.py");
+    std::fs::write(
+        secondary.path().join("worker.py"),
+        "# codetracer: send \"from-secondary\" key=msg.id\n",
+    )
+    .expect("write secondary worker.py");
+    std::fs::write(
+        secondary.path().join("extra.py"),
+        "# codetracer: recv \"only-secondary\" key=msg.id\n",
+    )
+    .expect("write secondary extra.py");
+
+    let result = MarkerScanner::scan_roots(&[primary.path(), secondary.path()]);
+    assert!(
+        result.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        result.diagnostics
+    );
+    // `read_dir` order is unspecified, so compare the boundaries sorted.
+    let mut boundaries: Vec<&str> = result.markers.iter().map(|m| m.boundary_id.as_str()).collect();
+    boundaries.sort_unstable();
+    assert_eq!(
+        boundaries,
+        vec!["from-primary", "only-secondary"],
+        "the lower-priority copy of worker.py must not be scanned"
+    );
+}
