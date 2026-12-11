@@ -14,7 +14,11 @@
 ##
 ## MOCKING POLICY: none. The one seam the library has — ``ContentIdHost`` —
 ## is always the real native host; the incomplete-output case uses the same
-## host with a deliberately tiny capture bound rather than a fake reply.
+## host with a deliberately tiny capture bound rather than a fake reply. A
+## fault the real host cannot be made to show on demand (a blob git cannot
+## read, an index the host cannot copy: file permissions do not stop root)
+## is planted by wrapping that ONE proc of the native host; every other call
+## still reaches the real one.
 
 import std/[algorithm, os, osproc, random, sequtils, streams, strutils, times,
             tempfiles, unittest]
@@ -164,6 +168,20 @@ proc pathsOf(r: ContentIdResult; condition: NoContentIdCondition): seq[string] =
   for state in r.states:
     if state.condition == condition:
       return state.paths
+
+proc repoWithSubmodule(): string =
+  ## A repository whose committed tree holds `.gitmodules`, `main.c` and the
+  ## gitlink `vendor/dep`: a submodule named `vendor/dep`, checked out clean,
+  ## whose own repository commits `dep.c`.
+  let upstream = newRepo()
+  put(upstream, "dep.c", "int dep;\n")
+  commitAll(upstream)
+  result = newRepo()
+  put(result, "main.c", "int main;\n")
+  commitAll(result)
+  discard git(result, "-c", "protocol.file.allow=always", "submodule", "add",
+              "-q", upstream, "vendor/dep")
+  commitAll(result, "add the submodule")
 
 # ---------------------------------------------------------------------------
 
@@ -426,6 +444,74 @@ suite "content ids (Content-Id.md)":
     check manifestV1Sha256(@[ManifestEntry(path: "x", mode: "100664")]).outcome ==
       cioFailed
 
+  test "manifest-v1 sorts a path before the paths it is a prefix of":
+    # Content-Id §4.2 orders records by plain unsigned byte comparison, so
+    # of two paths where one is a byte-prefix of the other the shorter comes
+    # first: `foo`, `foo.c`, `foo.c.orig`, the order git lists them in too.
+    # The records are spelled out here from §4.2's text.
+    let entries = @[
+      ManifestEntry(path: "foo.c.orig", mode: "100644", content: "old\n"),
+      ManifestEntry(path: "foo", mode: "100644", content: "foo\n"),
+      ManifestEntry(path: "foo.c", mode: "100644", content: "int foo;\n")]
+    let records =
+      "100644 " & sha256Hex("foo\n") & " foo\0" &
+      "100644 " & sha256Hex("int foo;\n") & " foo.c\0" &
+      "100644 " & sha256Hex("old\n") & " foo.c.orig\0"
+    let expected = "manifest-v1-sha256:" & sha256Hex(records)
+    check manifestV1Sha256(entries).id == expected
+    check manifestV1Sha256(entries.reversed()).id == expected
+    # The same files in a real repository give the same manifest.
+    let repo = newRepo()
+    for entry in entries:
+      put(repo, entry.path, entry.content)
+    discard git(repo, "add", "-A")
+    check git(repo, "ls-files").splitLines() ==
+      @["foo", "foo.c", "foo.c.orig"]
+    check idOf(repo, caManifestV1Sha256) == expected
+
+  test "a path listed twice fails the manifest wherever it sorts":
+    # Content-Id §4.2: "Paths are unique." An entry list naming a path twice
+    # is malformed and fails, whether the pair sorts first, in the middle or
+    # last, alone or within a scope, and whatever its two copies hold; it is
+    # never digested over one of them.
+    let a1 = ManifestEntry(path: "a.txt", mode: "100644", content: "one\n")
+    let a2 = ManifestEntry(path: "a.txt", mode: "100755", content: "two\n")
+    let m = ManifestEntry(path: "m.txt", mode: "100644", content: "m\n")
+    let z = ManifestEntry(path: "z.txt", mode: "100644", content: "z\n")
+    for listing in [@[a1, a2], @[a2, a1], @[m, a1, z, a2], @[z, m, a1, m],
+                    @[a1, z, m, z]]:
+      let r = manifestV1Sha256(listing)
+      check r.outcome == cioFailed
+      check r.id == ""
+      check r.reason.len > 0
+    let scoped = manifestV1Sha256([a1, m, a2], ["a.txt"])
+    check scoped.outcome == cioFailed
+    check scoped.id == ""
+
+  test "manifest-v1 records a gitlink as the SHA-256 of its revision id":
+    # Content-Id §4.2: a nested repository's content is its checked-out
+    # revision id in ASCII, and its record carries hex(sha256(content)) like
+    # every other record, never the revision id itself. The expected ids are
+    # built here from the entries the commit's tree holds.
+    let repo = repoWithSubmodule()
+    let revision = git(repo / "vendor/dep", "rev-parse", "HEAD")
+    check git(repo, "ls-tree", "HEAD", "vendor/dep") ==
+      "160000 commit " & revision & "\tvendor/dep"
+    check treePaths(repo, "HEAD") == @[".gitmodules", "main.c", "vendor/dep"]
+    # Scoped to the gitlink, the manifest is its one record.
+    check idOf(repo, caManifestV1Sha256, ["vendor/dep"]) ==
+      "manifest-v1-sha256:" &
+      sha256Hex("160000 " & sha256Hex(revision) & " vendor/dep\0")
+    let whole = manifestV1Sha256(@[
+      ManifestEntry(path: ".gitmodules", mode: "100644",
+                    content: readFile(repo / ".gitmodules")),
+      ManifestEntry(path: "main.c", mode: "100644", content: "int main;\n"),
+      ManifestEntry(path: "vendor/dep", mode: "160000", content: revision)])
+    check whole.outcome == cioComputed
+    check computeContentId(host, repo, commitState("HEAD"),
+                           caManifestV1Sha256).id == whole.id
+    check idOf(repo, caManifestV1Sha256) == whole.id
+
   test "states with no content id are detected":
     # Unmerged entries.
     block:
@@ -500,15 +586,7 @@ suite "content ids (Content-Id.md)":
 
     # A submodule with an uncommitted edit.
     block:
-      let upstream = newRepo()
-      put(upstream, "dep.c", "int dep;\n")
-      commitAll(upstream)
-      let repo = newRepo()
-      put(repo, "main.c", "int main;\n")
-      commitAll(repo)
-      discard git(repo, "-c", "protocol.file.allow=always", "submodule", "add",
-                  "-q", upstream, "vendor/dep")
-      commitAll(repo, "add the submodule")
+      let repo = repoWithSubmodule()
       let clean = idOf(repo)
       check clean == "git-tree-sha1:" & git(repo, "rev-parse", "HEAD^{tree}")
       put(repo, "vendor/dep/dep.c", "int dep = 1;\n")
@@ -529,6 +607,61 @@ suite "content ids (Content-Id.md)":
       check moved != clean
       check git(repo, "rev-parse", digestOf(moved) & ":vendor/dep") ==
         git(repo / "vendor/dep", "rev-parse", "HEAD")
+
+  test "a submodule's modified content is seen whatever config hides it":
+    # Content-Id §3: a nested repository with modified content has no id.
+    # `submodule.<name>.ignore`, in .git/config or in .gitmodules, and
+    # `diff.ignoreSubmodules` make git's own status call such a submodule
+    # clean. The repository's configuration must not turn the refusal into
+    # an id that leaves out the edit the tests read.
+    for setting in [
+        @["submodule.vendor/dep.ignore", "dirty"],
+        @["submodule.vendor/dep.ignore", "all"],
+        @["--file", ".gitmodules", "submodule.vendor/dep.ignore", "dirty"],
+        @["diff.ignoreSubmodules", "dirty"]]:
+      checkpoint setting.join(" ")
+      let repo = repoWithSubmodule()
+      discard git(repo, @["config"] & setting)
+      if ".gitmodules" in setting:
+        commitAll(repo, "ignore the submodule's changes")
+      put(repo, "vendor/dep/dep.c", "int dep = 1;\n")
+      # The fixture is what it says: git's status hides the edit unless it
+      # is told to look.
+      check "vendor/dep" notin git(repo, "status", "--porcelain=v2",
+                                   "--untracked-files=no")
+      check "vendor/dep" in git(repo, "status", "--porcelain=v2",
+                                "--untracked-files=no",
+                                "--ignore-submodules=none")
+      let modified = w(repo)
+      check modified.outcome == cioNoContentId
+      check modified.conditionsOf == @[ncSubmoduleModified]
+      check modified.pathsOf(ncSubmoduleModified) == @["vendor/dep"]
+
+  test "a dangling symlink marked skip-worktree is present":
+    # Content-Id §3 refuses a skip-worktree entry whose file is present in
+    # the working tree. A symlink is present whether or not its target
+    # exists, so the host does not follow it to decide (ContentIdHost's
+    # pathExists: "file, directory or symlink, dangling or not").
+    let repo = newRepo()
+    createSymlink("target-a", repo / "link")
+    put(repo, "g.txt", "g\n")
+    commitAll(repo)
+    discard git(repo, "update-index", "--skip-worktree", "link")
+    # Retargeted in the working tree and still dangling: the tests would
+    # read a link the index does not hold.
+    removeFile(repo / "link")
+    createSymlink("target-b", repo / "link")
+    check not fileExists(repo / "link") and not dirExists(repo / "link")
+    check host.pathExists(repo / "link")
+    let hidden = w(repo)
+    check hidden.outcome == cioNoContentId
+    check hidden.conditionsOf == @[ncSkipWorktreePresent]
+    check hidden.pathsOf(ncSkipWorktreePresent) == @["link"]
+    # Control: with the link gone, as sparse checkout leaves an entry, the
+    # indexed link is what the id records.
+    removeFile(repo / "link")
+    check not host.pathExists(repo / "link")
+    check idOf(repo) == "git-tree-sha1:" & git(repo, "rev-parse", "HEAD^{tree}")
 
   test "untracked files are outside the content":
     let repo = newRepo()
@@ -629,6 +762,38 @@ suite "content ids (Content-Id.md)":
       check parsed.algorithmName == name
       check parsed.digest == "a"
 
+  test "a well-formed id reports the algorithm it names":
+    # ParsedContentId.algorithm is meaningful for every well-formed id: the
+    # algorithm is part of the claim (Content-Id §1), and a verifier computes
+    # the one the id names. Each Content-Id §4 algorithm parses as itself.
+    for (text, algorithm) in [
+        ("git-tree-sha1:" & EmptyTreeSha1, caGitTreeSha1),
+        ("git-tree-sha256:" & EmptyTreeSha256, caGitTreeSha256),
+        ("manifest-v1-sha256:" & EmptyManifestDigest, caManifestV1Sha256)]:
+      checkpoint text
+      let parsed = parseContentId(text)
+      check parsed.form == cifWellFormed
+      check parsed.algorithm == algorithm
+      check parsed.algorithmName == $algorithm
+
+  test "a digest longer than its algorithm defines is malformed":
+    # Content-Id §1: for a §4 algorithm, a digest of any length but the one
+    # §4's table gives is malformed: one digit too many as much as one too
+    # few, and a SHA-256 digest labelled git-tree-sha1. The lengths are the
+    # table's, not the module's constant.
+    for (name, length) in [("git-tree-sha1", 40), ("git-tree-sha256", 64),
+                           ("manifest-v1-sha256", 64)]:
+      check parseContentId(name & ":" & repeat('a', length)).form ==
+        cifWellFormed
+      for wrong in [length - 1, length + 1, 2 * length]:
+        let text = name & ":" & repeat('a', wrong)
+        checkpoint text
+        let parsed = parseContentId(text)
+        check parsed.form == cifMalformed
+        check parsed.problem.len > 0
+    check parseContentId("git-tree-sha1:" & EmptyTreeSha256).form ==
+      cifMalformed
+
   test "a state that cannot be computed is a failure, never an id":
     let notARepo = createTempDir("ct-content-id-plain-", "", suiteDir)
     defer: removeDir(notARepo)
@@ -686,6 +851,25 @@ suite "content ids (Content-Id.md)":
     discard git(repo, "add", "-A")
     check computeContentId(host, repo / "sub", workingTreeState(), caGitTreeSha1,
                            ["f.txt"]).id == idOf(repo, scope = ["f.txt"])
+
+  test "a scope path containing NUL is rejected, never matched":
+    # scopePathProblem: NUL cannot be part of a path at all. A scope holding
+    # one is rejected by everything that takes a scope, never matched as the
+    # path before the NUL, nor as a path that simply matches nothing.
+    let entries = @[
+      ManifestEntry(path: "src/db/a.c", mode: "100644", content: "int a;\n")]
+    for path in ["src/db\0", "src\0db", "\0"]:
+      checkpoint path.escape()
+      check scopePathProblem(path).len > 0
+      let manifest = manifestV1Sha256(entries, [path])
+      check manifest.outcome == cioFailed
+      check manifest.id == ""
+    let repo = newRepo()
+    put(repo, "src/db/a.c", "int a;\n")
+    discard git(repo, "add", "-A")
+    let scoped = w(repo, scope = ["src/db\0"])
+    check scoped.outcome == cioFailed
+    check scoped.id == ""
 
   test "a split index is neither modified nor added to":
     # Under core.splitIndex the user's index refers to a shared index in the
@@ -850,6 +1034,30 @@ suite "manifest-v1-sha256 reads every blob":
                                   caManifestV1Sha256)
     check failed.outcome == cioFailed
     check "planted" in failed.reason
+    check hostLitter().len == 0
+
+suite "a host that cannot do its part fails the computation":
+
+  test "an index the host cannot copy is a failure, never the empty tree":
+    # Every index-based state starts from the host's copy of the user's
+    # index. A copy that FAILED, unlike a missing source (a repository with
+    # no index), fails the computation and names the host's diagnostic:
+    # computing on would read an index that is not there as the empty tree,
+    # and a failed computation is never converted into an id.
+    let repo = newRepo()
+    put(repo, "f.txt", "f\n")
+    commitAll(repo)
+    var noCopy = host
+    noCopy.copyFile =
+      proc(source, destination: string): HostFileResult {.closure, gcsafe.} =
+        HostFileResult(error: "planted: the index could not be copied")
+    for state in [indexState(), workingTreeState()]:
+      for algorithm in [caGitTreeSha1, caManifestV1Sha256]:
+        checkpoint $state.kind & " " & $algorithm
+        let r = computeContentId(noCopy, repo, state, algorithm)
+        check r.outcome == cioFailed
+        check r.id == ""
+        check "planted" in r.reason
     check hostLitter().len == 0
 
 removeDir(suiteDir)
