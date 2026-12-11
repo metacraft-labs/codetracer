@@ -1331,4 +1331,143 @@ mod tests {
         inline.is_external = false;
         assert_eq!(resolve_external_container(&inline, dir.path()), None);
     }
+
+    fn settled(spans: Vec<SpanRecord>) -> RequestSpans {
+        RequestSpans {
+            spans,
+            source: RequestSpanSource::SpanStream,
+            skipped_lines: 0,
+            base_dir: PathBuf::from("."),
+        }
+    }
+
+    fn page_ids(resp: &LoadRequestSpansResponse) -> Vec<u64> {
+        resp.requests.iter().map(|r| r.id).collect()
+    }
+
+    /// One Ruby/Python-sidecar line (no `status` column) for `url` answered
+    /// with `status_code`.
+    fn sidecar_line(url: &str, status_code: &str) -> String {
+        serde_json::json!({
+            "metadata": {
+                "http.method": "GET",
+                "http.url": url,
+                "http.status_code": status_code,
+                "http.duration_ms": "1",
+            }
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn the_4xx_filter_lists_exactly_the_codes_from_400_to_499() {
+        // `statusBucket` in request_panel_vm.nim paints `400 <= code < 500` as a
+        // client error, and the filter must select the rows the panel paints
+        // that way: a `400 Bad Request` belongs under "4xx", a 399 or a 500 does
+        // not.
+        let spans = settled(vec![
+            span(1, "GET", "/moved", 399, 1),
+            span(2, "GET", "/bad-request", 400, 1),
+            span(3, "GET", "/last-client-error", 499, 1),
+            span(4, "GET", "/server-error", 500, 1),
+        ]);
+        let page = spans.page(&LoadRequestSpansArguments {
+            filters: Some(RequestSpanFilters {
+                status_class: Some("4xx".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(page_ids(&page), vec![2, 3]);
+        assert_eq!(page.total, 2);
+    }
+
+    #[test]
+    fn the_url_filter_ignores_case_in_the_url_as_well_as_in_the_search_text() {
+        // The URL filter is a case-insensitive substring match, whichever side
+        // carries the capitals: a framework that logs `/API/Users` must still be
+        // found by someone typing "users".
+        let spans = settled(vec![
+            span(1, "GET", "/API/Users", 200, 1),
+            span(2, "GET", "/api/orders", 200, 1),
+        ]);
+        let page = spans.page(&LoadRequestSpansArguments {
+            filters: Some(RequestSpanFilters {
+                url_contains: Some("users".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(page_ids(&page), vec![1]);
+    }
+
+    #[test]
+    fn a_page_of_a_damaged_sidecar_reports_how_many_lines_were_skipped() {
+        // `skippedLines` is how the panel learns that a legacy session lost rows
+        // to a truncated write. The count has to survive into the page the
+        // client receives, or the degradation the shim promises to make visible
+        // is hidden again one step later.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let text = format!(
+            "{}\n{}",
+            sidecar_line("/a", "200"),
+            r#"{"metadata":{"http.method":"GET","#
+        );
+        std::fs::write(dir.path().join(PHP_SESSION_MANIFEST_FILE), text).expect("write sidecar");
+        let spans = load_legacy_jsonl_spans(dir.path())
+            .expect("a readable sidecar")
+            .expect("a sidecar with a good line is a session");
+        let page = spans.page(&LoadRequestSpansArguments::default());
+        assert_eq!(page_ids(&page), vec![1]);
+        assert_eq!(page.skipped_lines, 1);
+        assert_eq!(page.source, "legacy-jsonl");
+        let wire = serde_json::to_value(&page).expect("serialise the page");
+        assert_eq!(wire["skippedLines"], 1);
+    }
+
+    #[test]
+    fn an_empty_php_manifest_does_not_mask_a_populated_ruby_python_sidecar() {
+        // The PHP recorder can create its manifest and never append to it. The
+        // probe must then fall through to the Ruby/Python sidecar beside it,
+        // rather than report an empty session.
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join(PHP_SESSION_MANIFEST_FILE), "\n  \n").expect("write php manifest");
+        std::fs::write(
+            dir.path().join(RUBY_PYTHON_SPANS_FILE),
+            format!("{}\n", sidecar_line("/from-ruby", "200")),
+        )
+        .expect("write ruby/python sidecar");
+        let spans = load_legacy_jsonl_spans(dir.path())
+            .expect("readable sidecars")
+            .expect("the populated sidecar is a session");
+        assert_eq!(spans.source, RequestSpanSource::LegacyJsonl);
+        assert_eq!(spans.spans.len(), 1);
+        assert_eq!(spans.spans[0].metadata_value(KEY_HTTP_URL), Some("/from-ruby"));
+    }
+
+    #[test]
+    fn a_sidecar_of_nothing_but_damaged_lines_is_reported_rather_than_passed_over() {
+        // A sidecar whose every line is unparseable still records a session that
+        // happened. It loads with no rows and a non-zero skip count, so the panel
+        // can say what was lost instead of claiming there was no session at all.
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join(PHP_SESSION_MANIFEST_FILE), "{\"metadata\":\n").expect("write sidecar");
+        let spans = load_legacy_jsonl_spans(dir.path())
+            .expect("a readable sidecar")
+            .expect("a damaged sidecar is still a session");
+        assert!(spans.spans.is_empty());
+        assert_eq!(spans.skipped_lines, 1);
+    }
+
+    #[test]
+    fn legacy_jsonl_without_a_status_column_counts_400_and_above_as_errors() {
+        // With no `status` column the shim derives the status the way the PHP
+        // recorder does when it writes one: a response code of 400 or more is
+        // an error, so a `400 Bad Request` must not be shown as a success.
+        let text = format!("{}\n{}\n", sidecar_line("/moved", "399"), sidecar_line("/bad", "400"));
+        let (spans, skipped) = parse_legacy_jsonl(&text, Path::new("codetracer_spans.jsonl"));
+        assert_eq!(skipped, 0);
+        assert_eq!(spans[0].status, SpanStatus::Ok);
+        assert_eq!(spans[1].status, SpanStatus::Error);
+    }
 }
