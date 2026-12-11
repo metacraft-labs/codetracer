@@ -336,25 +336,35 @@ fn resolve_ct_native_replay(
 #[cfg(test)]
 mod tests {
     //! The finder runs against scratch workspaces under the system temp
-    //! directory: real directories and files, no mocks.
+    //! directory: real directories and files, no mocks. Every test works in
+    //! a private scratch root of its own (`scratch_root`), so none of them
+    //! writes a fixed name into the shared temporary directory.
 
     use super::*;
 
+    /// A private scratch root for one test, removed when it is dropped.
+    fn scratch_root() -> PrivateTempDir {
+        PrivateTempDir::new_in(&std::env::temp_dir(), "ct-dap-client-test-").unwrap()
+    }
+
     /// A scratch workspace laid out like the real one: a codetracer checkout
     /// with db-backend at `codetracer/src/db-backend`, and a
-    /// `codetracer-native-backend` sibling whose debug build exists.
+    /// `codetracer-native-backend` sibling whose debug build exists. It sits
+    /// in a scratch root of its own, and goes when it is dropped.
     struct ScratchWorkspace {
         root: PathBuf,
+        _scratch: PrivateTempDir,
     }
 
     impl ScratchWorkspace {
         fn new(name: &str) -> Self {
-            let root = std::env::temp_dir()
-                .join("ct-dap-client-find-native-replay")
-                .join(format!("{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&root);
+            let scratch = scratch_root();
+            let root = scratch.path().join(name);
             std::fs::create_dir_all(root.join("codetracer/src/db-backend")).unwrap();
-            let ws = ScratchWorkspace { root };
+            let ws = ScratchWorkspace {
+                root,
+                _scratch: scratch,
+            };
             touch(&ws.sibling_build());
             ws
         }
@@ -380,12 +390,6 @@ mod tests {
                 Some(&self.db_backend_manifest()),
                 None,
             )
-        }
-    }
-
-    impl Drop for ScratchWorkspace {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.root);
         }
     }
 
@@ -525,15 +529,9 @@ mod tests {
     }
 
     // The wrapper directory of `prepare_trace_folder` and the
-    // `PrivateTempDir` it is made with. Each test works in a scratch root of
-    // its own, so none of them writes a fixed name into the shared temporary
-    // directory. The tests that make symbolic links are Unix-only: on Windows
-    // that needs a privilege a test host may not have.
-
-    /// A private scratch root for one test, removed when it is dropped.
-    fn scratch_root() -> PrivateTempDir {
-        PrivateTempDir::new_in(&std::env::temp_dir(), "ct-dap-client-test-").unwrap()
-    }
+    // `PrivateTempDir` it is made with. The tests that make symbolic links
+    // are Unix-only: on Windows that needs a privilege a test host may not
+    // have.
 
     /// An `rr` trace directory like the one a recorder leaves, with a data
     /// file in it.
