@@ -66,7 +66,7 @@ import ../views/styled_row
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 3733
+const ExpectedAssertions = 3727
   ## -28 on 2026-11-30, measured: the role `srTabBarFocused` was removed
   ## (only the focused pane's active tab shows the focus now), and its
   ## per-tier and per-palette sweep with it.
@@ -595,8 +595,10 @@ suite "CTUI-11 Tier 1: degraded style tables":
     checkpoint("chrome glyphs from the role table: " & $expected.len)
     ck expected.len <= mapped
     # PLAT-61: the Shell pane's working mark `◌` (`~`) (83); 2026-11-09: the
-    # tracepoint glyph `◉` (`@`) `ffec0f79a` added (84).
-    ck mapped == 84
+    # tracepoint glyph `◉` (`@`) `ffec0f79a` added (84); 2026-12-05: the
+    # Agent Harbor status marks `✗`, `■` and `⟳` that the progress pie
+    # replaced, dropped with their roles in `b95bb1e33` (81).
+    ck mapped == 81
     # A rune that is NOT chrome passes through unchanged, in both modes — the
     # rule that keeps a Python identifier or a recorded path out of the
     # substitution table.

@@ -3,7 +3,7 @@
   "G10": "\"metrics ok\" in p.windowFooterNote(\"a note\")",
   "G11": "\"Plugins: Re-enable acme-tools.flame\" notin labels(p.pluginEntries())",
   "G12": "\"Plugins: Re-enable acme-tools.flame\" in offered",
-  "G13": "cmd.addContributedAfter == some(paneState)",
+  "G13": "cmd.addAfter == some(paneId(paneState))",
   "G14": "m.len == 1 and m[0].line == 10 and m[0].glyph == \"\u2605\"",
   "G15": "markers.len == 1",
   "G16": "panes.lineDecorationNote(\"/src/main.nim\", 11) == \"\"",
