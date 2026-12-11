@@ -777,6 +777,107 @@ mod tests {
         );
     }
 
+    /// A fetcher over an image the test can replace, as a live session's
+    /// container is republished over one URL.
+    #[derive(Debug)]
+    struct ReplaceableFetcher {
+        image: Arc<Mutex<Vec<u8>>>,
+    }
+
+    impl RangeFetcher for ReplaceableFetcher {
+        fn fetch_range(&self, start: u64, end: u64) -> Result<Vec<u8>, CtfsError> {
+            let image = self.image.lock().unwrap();
+            if end <= start || end > image.len() as u64 {
+                return Err(CtfsError::Corrupt(format!("mem fetch out of range [{start}, {end})")));
+            }
+            Ok(image[start as usize..end as usize].to_vec())
+        }
+
+        fn total_size(&self) -> Result<u64, CtfsError> {
+            Ok(self.image.lock().unwrap().len() as u64)
+        }
+    }
+
+    /// `refresh()` is the caller saying the resource may have changed, so it
+    /// drops every cached block: once the container is republished with other
+    /// bytes in the same blocks, a read after the refresh returns the new bytes.
+    #[test]
+    fn refresh_drops_the_cached_blocks_of_a_republished_container() {
+        const BS: usize = 4096;
+        let first = build_ct_image(&[("spans.dat", &[1u8; 600])]);
+        let second = build_ct_image(&[("spans.dat", &[2u8; 2082])]);
+        assert_eq!(first.len(), second.len(), "both containers have the same blocks");
+        let image = Arc::new(Mutex::new(first.clone()));
+        let mut source = HttpRangeSource::new(Box::new(ReplaceableFetcher {
+            image: Arc::clone(&image),
+        }))
+        .unwrap();
+        for block in 0..2 {
+            assert_eq!(
+                source.read_block(block, BS).unwrap(),
+                first[block as usize * BS..][..BS]
+            );
+        }
+
+        *image.lock().unwrap() = second.clone();
+        source.refresh().unwrap();
+        for block in 0..2 {
+            assert_eq!(
+                source.read_block(block, BS).unwrap(),
+                second[block as usize * BS..][..BS],
+                "block {block} was served from before the refresh"
+            );
+        }
+    }
+
+    /// `UreqRangeFetcher` asks for the half-open `[start, end)` as the
+    /// inclusive `bytes=start-(end - 1)` of RFC 9110 §14.1.2
+    /// (<https://www.rfc-editor.org/rfc/rfc9110#section-14.1.2>), and returns
+    /// exactly those bytes from a server that honours the header.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn ureq_fetcher_requests_the_inclusive_last_byte() {
+        use std::io::{BufRead, BufReader, Write};
+
+        let image: Vec<u8> = (0..64u8).collect();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/trace.ct", listener.local_addr().unwrap());
+        let served = image.clone();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = BufReader::new(stream.try_clone().unwrap());
+            let mut range = None;
+            loop {
+                let mut line = String::new();
+                request.read_line(&mut line).unwrap();
+                let line = line.trim_end().to_ascii_lowercase();
+                if line.is_empty() {
+                    break;
+                }
+                if let Some((first, last)) = line.strip_prefix("range: bytes=").and_then(|r| r.split_once('-')) {
+                    range = Some((first.parse::<usize>().unwrap(), last.parse::<usize>().unwrap()));
+                }
+            }
+            let (first, last) = range.expect("the request carries a Range header");
+            let body = &served[first..=last];
+            write!(
+                stream,
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {first}-{last}/{}\r\n\
+                 Connection: close\r\n\r\n",
+                body.len(),
+                served.len()
+            )
+            .unwrap();
+            stream.write_all(body).unwrap();
+            (first, last)
+        });
+
+        let fetched = UreqRangeFetcher::new(url).fetch_range(8, 24);
+        let requested = server.join().unwrap();
+        assert_eq!(requested, (8, 23), "the inclusive last byte of [8, 24) is 23");
+        assert_eq!(fetched.unwrap(), image[8..24]);
+    }
+
     /// A `CtfsReader` over an `HttpRangeSource` reads internal files
     /// byte-identically to the same image opened in memory, while fetching
     /// strictly fewer bytes than the whole file (laziness).
