@@ -1354,8 +1354,10 @@ jobs:
           # Dropping the row costs nothing and is strictly safer: Pages serves
           # HTML it has no rule for as `public, max-age=0, must-revalidate`,
           # which is MORE conservative than the 60 seconds the row asked for.
-          # The specific rows -- /assets/*, /s/*, /p/*/current.json -- do not
-          # overlap each other and are unaffected.
+          # That includes the application shell at a snapshot's page, /s/<id>,
+          # which deliberately has no row of its own. The specific rows --
+          # /assets/*, /s/*/bundle, /p/*/current.json -- do not overlap each
+          # other and are unaffected.
           python3 - studio-bundle/_headers > site/_studio_headers <<'PY'
           import sys
           lines = open(sys.argv[1]).read().splitlines()

@@ -38,8 +38,19 @@ type
     ## follows from the path prefix and nothing else.
     ccEntryDocument
       ## Mutable. Short TTL, revalidated.
+      ##
+      ## At EVERY address the rewrite table sends to the application, a
+      ## snapshot's `/s/<id>` and a project's `/p/<locator>` included: what is
+      ## served there is the application shell, and every deploy replaces it.
     ccImmutable
-      ## `/s/*`. Content-addressed, so cacheable forever.
+      ## `/s/*/bundle` — a snapshot's bytes. Content-addressed, so cacheable
+      ## forever.
+      ##
+      ## NOT `/s/*`, which is what this row used to be keyed on. The page at
+      ## `/s/<id>` is the application shell, and `immutable` there told every
+      ## browser that had opened a snapshot link to keep that shell for a
+      ## year, through every deploy. The id is the digest of the BUNDLE'S
+      ## bytes, so only the bundle's own path makes the promise true.
     ccPointer
       ## `/p/*/current.json`. Short TTL plus stale-while-revalidate.
     ccStaticAsset
@@ -102,6 +113,18 @@ type
     ## A 200-rewrite, never a redirect. §1b.4: "served **200 rather than 302**".
     prefix*: string
     servesEntryDocument*: bool
+    excludes*: seq[string]
+      ## Patterns under `prefix` that name a FILE, which the host must serve
+      ## as itself rather than as the entry document.
+      ##
+      ## Needed because Cloudflare Pages applies a matching `_redirects` row
+      ## even where a file exists at the path
+      ## (https://developers.cloudflare.com/pages/configuration/redirects/), so
+      ## `/s/*` alone would answer a snapshot's bundle with the application
+      ## shell. Each pattern is rendered as a row of its own ABOVE the
+      ## prefix's rows, rewriting the path to itself; the host applies the
+      ## first matching row and no other, so the prefix's rewrite never sees
+      ## it. See `excludedRowTarget`.
 
   CacheRule* = object
     pattern*: string
@@ -123,6 +146,13 @@ type
     outageDegrades*: string
       ## "An outage of either degrades *creating and updating* while every
       ## existing link keeps working, because the read path is files."
+    writes*: string
+      ## The host pattern of the FILE this surface publishes — the one the
+      ## read path fetches. A snapshot is published at `/s/<id>/bundle`
+      ## (`snapshotBundlePattern`), beneath its page rather than at it, and a
+      ## project's pointer at `/p/<locator>/current.json`. Stated here so the
+      ## write side and the cache table name the same path from the same
+      ## constant.
 
   DeploymentContract* = object
     origin*: string
@@ -208,6 +238,30 @@ proc rewritePrefixes*(): seq[string] =
   # inherits an untested rewrite.
 
 const pointerObjectSuffix* = "/current.json"
+
+const pointerObjectPattern* = projectPrefix & "*" & pointerObjectSuffix
+  ## `/p/*/current.json`: every project's pointer, as a host pattern — the
+  ## pointer's cache row and the pointer write surface's output.
+
+const snapshotBundlePattern* = snapshotBundlePath("*")
+  ## `/s/*/bundle`: every snapshot's bytes, as a host pattern. The immutable
+  ## cache row, the `/s/*` rewrite's exclusion and the snapshot write
+  ## surface's output all read this one constant, built by the same
+  ## `web_entry.snapshotBundlePath` the application reads the file through.
+  ##
+  ## There is deliberately NO cache row for `/s/*`. The page matches only the
+  ## `/*` catch-all, so a first-match host gives it the entry document's
+  ## class; Cloudflare Pages, whose deploy drops the catch-all, serves it
+  ## under its own default for HTML, which revalidates. A `/s/*` row of any
+  ## class would ALSO match every bundle, and Pages applies every matching
+  ## row, concatenating them into one header with two `max-age`s.
+
+static:
+  # The `/s` rewrite is the one that carves the bundle out (see
+  # `deploymentContractWithAssetClass`), which is right only while the bundle
+  # lives in the snapshot namespace.
+  doAssert snapshotBundlePattern.startsWith(snapshotPrefix),
+    "a snapshot's bundle must live under " & snapshotPrefix
 
 proc assetIsContentAddressed*(path: string): bool =
   ## Does this asset's FILENAME carry a digest, so that `immutable` is true?
@@ -341,6 +395,12 @@ proc cacheClassFor*(path: string): CacheClass =
      path[path.len - pointerObjectSuffix.len .. ^1] == pointerObjectSuffix and
      classifyPath(path).form == efProject:
     return ccPointer
+  # A SNAPSHOT'S BYTES, and only those, are immutable under `/s/`. The id in
+  # the path is the digest of exactly these bytes, which is what makes a
+  # year-long `immutable` a true statement here and a false one at the page
+  # above it — see `ccImmutable`.
+  if snapshotBundleId(path).len > 0:
+    return ccImmutable
   if path.len >= staticAssetPrefix.len and
      path[0 ..< staticAssetPrefix.len] == staticAssetPrefix:
     # `immutable` follows the DIGEST, not the directory. Serving a stable name
@@ -368,10 +428,11 @@ proc cacheClassFor*(path: string): CacheClass =
     return ccMutableAsset
   let classified = classifyPath(path)
   case classified.form
-  of efSnapshot: ccImmutable
-  of efProject:
-    # `/p/<locator>` itself is the SPA entry document; only the pointer object
-    # under it is mutable-and-cacheable, and it was handled above.
+  of efSnapshot, efProject:
+    # `/s/<id>` and `/p/<locator>` themselves are the SPA entry document, as
+    # every rewritten address is. Only the file under each — the snapshot's
+    # bundle and the project's pointer — has a class of its own, and both
+    # were answered above.
     ccEntryDocument
   else: ccEntryDocument
 
@@ -861,16 +922,27 @@ proc deploymentContractWithAssetClass(origin: string;
   ## because `DeploymentDescriptor` is declared further down this file.
   result.origin = origin
   for prefix in rewritePrefixes():
-    result.rewrites.add RewriteRule(prefix: prefix, servesEntryDocument: true)
+    var rule = RewriteRule(prefix: prefix, servesEntryDocument: true)
+    # The snapshot's bundle is a file beneath the `/s/*` pages, so it is
+    # carved out of their rewrite; see `RewriteRule.excludes`. The project
+    # pointer, `/p/*/current.json`, is a file beneath the `/p/*` pages in the
+    # same way, and no row exempts it yet.
+    if prefix & "/" == snapshotPrefix:
+      rule.excludes.add snapshotBundlePattern
+    result.rewrites.add rule
   # Most specific first, because `renderCacheConfig` emits them in order and
   # every host in use takes the first matching rule. The pointer rule is
   # `/p/*/current.json` and NOT `/p/*`: the project address itself is the SPA
   # entry document, and giving it the pointer's `stale-while-revalidate` would
-  # serve a returning user a day-old application bundle.
+  # serve a returning user a day-old application bundle. The snapshot rule is
+  # `/s/*/bundle` and NOT `/s/*` for the same reason, in the expensive
+  # direction: the page is the shell, and `immutable` on it let a browser keep
+  # that shell for a year, through every deploy. See `snapshotBundlePattern`
+  # for why `/s/*` has no row at all.
   result.caches = @[
-    CacheRule(pattern: projectPrefix & "*" & pointerObjectSuffix,
+    CacheRule(pattern: pointerObjectPattern,
               class: ccPointer, headerValue: pointerHeader),
-    CacheRule(pattern: snapshotPrefix & "*", class: ccImmutable,
+    CacheRule(pattern: snapshotBundlePattern, class: ccImmutable,
               headerValue: immutableHeader),
     CacheRule(pattern: staticAssetPrefix & "*",
               class: assetClass,
@@ -888,7 +960,7 @@ proc deploymentContractWithAssetClass(origin: string;
   # SAFE ON A HOST THAT MERGES RATHER THAN PICKS, which Pages does — it applies
   # EVERY matching rule and concatenates the values, which is how a `/*` row
   # once put two `max-age`s on a wasm module and undid its `immutable`. These
-  # four are EXACT PATHS and overlap none of `/assets/*`, `/s/*` or
+  # four are EXACT PATHS and overlap none of `/assets/*`, `/s/*/bundle` or
   # `/p/*/current.json`, so each matches exactly one rule under either
   # discipline: first-match hosts read them before the catch-all because they
   # are emitted first, and merging hosts have nothing to merge them with.
@@ -905,14 +977,16 @@ proc deploymentContractWithAssetClass(origin: string;
       needsAccount: true,
       outageDegrades:
         "new snapshots cannot be created; every snapshot already published " &
-        "keeps working, because reading one is a static file"),
+        "keeps working, because reading one is a static file",
+      writes: snapshotBundlePattern),
     WriteSurface(
       name: "move a project pointer",
       path: "/api/project/pointer",
       needsAccount: true,
       outageDegrades:
         "a project's saved state stops advancing; every project URL keeps " &
-        "resolving to the last snapshot its pointer named")]
+        "resolving to the last snapshot its pointer named",
+      writes: pointerObjectPattern)]
   result.identifierAllocationEndpoints = @[]
 
 proc absoluteUrl*(origin, path, fragment: string): string =
@@ -928,16 +1002,34 @@ proc absoluteUrl*(origin, path, fragment: string): string =
     result.add "#"
     result.add fragment
 
+proc excludedRowTarget*(pattern: string): string =
+  ## The target of the row that keeps `pattern` out of its prefix's rewrite:
+  ## the same path, with the pattern's `*` written `:splat`, the host's name
+  ## for whatever the `*` matched. `/s/*/bundle` -> `/s/:splat/bundle`.
+  ##
+  ## A 200 to the request's own path serves the file there, and the host
+  ## stops at the first matching row, so the prefix's `/*` row below it never
+  ## sees the path. A pattern with no `*` is its own target.
+  pattern.replace("*", ":splat")
+
 proc renderRewriteConfig*(contract: DeploymentContract): string =
   ## The deployment's rewrite file, in the `_redirects` form every static host
   ## in use understands. `200` in the status column is the 200-rewrite §1b.4
   ## requires; a `301` or `302` here would break the SPA's own history handling
   ## and would make `/noir/new`'s history replacement (rule 5) impossible.
+  ##
+  ## A rule's `excludes` come FIRST, each as a row that serves the file at its
+  ## own path, because the host takes the first matching row and Cloudflare
+  ## Pages applies one even where a file exists.
   result = "# Generated from viewmodel/platform/web_deployment.nim. Do not edit.\n"
   result.add "# Noir-Studio.md §1b.4 — one 200-rewrite per prefix.\n"
   result.add "# The target is `" & entryDocumentAddress &
     "` and not `/" & entryDocumentPath & "`; see that constant for the 308.\n"
+  result.add "# A row whose target is its own path keeps a FILE under a " &
+    "prefix out of that prefix's rewrite.\n"
   for rule in contract.rewrites:
+    for pattern in rule.excludes:
+      result.add pattern & "  " & excludedRowTarget(pattern) & "  200\n"
     result.add rule.prefix & "/*  " & entryDocumentAddress & "  200\n"
     result.add rule.prefix & "  " & entryDocumentAddress & "  200\n"
 
@@ -1305,12 +1397,16 @@ export async function onRequest(context) {
   result = result.replace("@@PREFIXES@@", prefixes)
 
 proc rewriteTargets*(contract: DeploymentContract): seq[string] =
-  ## Every target `renderRewriteConfig` emits, as a value.
+  ## Every ENTRY-DOCUMENT target `renderRewriteConfig` emits, as a value.
   ##
   ## Written so `test_no_rewrite_targets_a_normalised_path` can assert over the
   ## targets rather than grep the rendered text: the rendering is one string
   ## and a grep for `/index.html` in it would also match the comment line
   ## above, which is the kind of check that passes for the wrong reason.
+  ##
+  ## A rule's `excludes` rows are not listed: their targets are their own
+  ## paths (`excludedRowTarget`), a file rather than the document this list
+  ## is checked for.
   for rule in contract.rewrites:
     result.add entryDocumentAddress
     result.add entryDocumentAddress

@@ -56,7 +56,13 @@ type
     efInline
       ## `#p=<encoded>`. The fragment never leaves the browser.
     efSnapshot
-      ## `/s/<sourceBundleId>` — immutable, content-addressed.
+      ## `/s/<sourceBundleId>` — a frozen, content-addressed snapshot.
+      ##
+      ## The ADDRESS is a page: the application shell, served there as at every
+      ## other address of the product and replaced by every deploy. What is
+      ## immutable is the file the page reads, `/s/<sourceBundleId>/bundle`
+      ## (`snapshotBundlePath`), whose name is the digest of its bytes. The two
+      ## are different paths so that each can be cached for what it is.
     efProject
       ## `/p/<slug>-<projectId>` — a mutable pointer.
     efProjectList
@@ -138,6 +144,20 @@ type
       ## initial template and is carried nowhere else.
     locator*: string
       ## The snapshot id, project id, inline payload or invite token.
+    bundlePath*: string
+      ## The static file this link's content is READ from, or "" when it reads
+      ## none: `/s/<sourceBundleId>/bundle` for a snapshot link.
+      ##
+      ## The snapshot's address is the page, not the bytes — fetching
+      ## `/s/<sourceBundleId>` would hand the application its own shell. So the
+      ## file is named here, where the link is read, by the same
+      ## `snapshotBundlePath` that `web_deployment` derives the file's cache
+      ## row and its rewrite exemption from, and a caller never assembles the
+      ## path itself.
+      ##
+      ## Empty for a project that opens at a snapshot this browser already
+      ## holds (`mayBeStale`): that content comes from the local copy, and the
+      ## locator there names the project rather than a bundle.
     projectSlug*: string
       ## Decorative and ignored — §1b.1. Kept so a view can render it.
     position*: Position
@@ -408,6 +428,11 @@ proc splitProjectLocator*(locator: string): tuple[slug, projectId: string] =
   if cut <= 0: return ("", locator)
   (locator[0 ..< cut], locator[cut + 1 .. ^1])
 
+proc snapshotBundlePath*(sourceBundleId: string): string
+  ## Forward-declared: `resolveEntry` names the file a snapshot link reads,
+  ## and the builder belongs with `snapshotPath` among the link builders
+  ## below, where its inverse is.
+
 # ---------------------------------------------------------------------------
 # The precedence order — §1b.3
 # ---------------------------------------------------------------------------
@@ -432,6 +457,8 @@ proc resolveEntry*(request: EntryRequest; local: LocalState;
     # Step 1. Content-addressed, so it either resolves exactly or is gone.
     result.verdict = evSnapshot
     result.locator = classified.locator
+    # The bytes are the file beneath the address, never the address itself.
+    result.bundlePath = snapshotBundlePath(classified.locator)
     result.opensAsNewProject = true
   of efProject:
     # Step 2.
@@ -559,6 +586,40 @@ proc encodePosition*(position: Position): string =
 
 proc snapshotPath*(sourceBundleId: string): string =
   "/s/" & sourceBundleId
+
+const snapshotBundleName* = "bundle"
+  ## The last segment of a snapshot's bundle address, `/s/<id>/bundle`.
+
+proc snapshotBundlePath*(sourceBundleId: string): string =
+  ## Where a snapshot's bytes are published and read: the one file a snapshot
+  ## link fetches, beneath the page that opens it.
+  ##
+  ## THE ONE PLACE THE PATH IS FORMED. `snapshotBundlePath("*")` is the host
+  ## pattern for every bundle, and `web_deployment` builds both of the
+  ## deployment's statements about the file from exactly that string: its
+  ## immutable cache row, and the row that keeps the `/s/*` rewrite from
+  ## answering it with the entry document. A second spelling here and there
+  ## would be two descriptions of one path with nothing comparing them.
+  snapshotPath(sourceBundleId) & "/" & snapshotBundleName
+
+proc snapshotBundleId*(path: string): string =
+  ## The `sourceBundleId` whose bundle `path` addresses, or "" when `path` is
+  ## not a bundle's address.
+  ##
+  ## The exact inverse of `snapshotBundlePath`: a non-empty id with no `/` in
+  ## it, between `/s/` and `/bundle`, and nothing before or after. A
+  ## `sourceBundleId` is a digest, so no snapshot has a `/` in its id, and a
+  ## deeper path is not one any snapshot was published at. `/s/bundle` is the
+  ## PAGE of a snapshot whose id happens to be `bundle`, which is why the
+  ## answer is computed from both ends rather than from the last segment.
+  let head = snapshotPath("")
+  let tail = "/" & snapshotBundleName
+  if path.len <= head.len + tail.len: return ""
+  if path[0 ..< head.len] != head: return ""
+  if path[path.len - tail.len .. ^1] != tail: return ""
+  let id = path[head.len ..< path.len - tail.len]
+  if id.find('/') >= 0: return ""
+  id
 
 proc projectPath*(slug, projectId: string): string =
   if slug.len == 0: "/p/" & projectId else: "/p/" & slug & "-" & projectId
