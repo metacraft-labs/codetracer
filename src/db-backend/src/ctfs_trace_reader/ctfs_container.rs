@@ -3423,4 +3423,19 @@ mod compact_profile_tests {
         assert!(reader.member_names_in_order().is_empty());
         assert!(!reader.has_file("meta.dat"));
     }
+
+    /// A memberless compact container is well-formed only when nothing follows
+    /// its (empty) directory: bytes after it belong to no member, so the image
+    /// is refused as corrupt rather than opened as an empty container.
+    #[test]
+    fn a_compact_container_with_no_members_refuses_bytes_after_its_directory() {
+        let mut image = encode_compact_ctfs(&[]).unwrap();
+        image.extend_from_slice(b"stray");
+        let result = compact_reader(image);
+        assert!(
+            matches!(&result, Err(CtfsError::Corrupt(msg)) if msg.contains("0 members") && msg.contains("5 bytes")),
+            "trailing bytes after an empty directory must be refused by name, got {:?}",
+            result.err()
+        );
+    }
 }

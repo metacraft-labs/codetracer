@@ -1889,6 +1889,43 @@ mod tests {
         assert_eq!(parsed, original);
     }
 
+    /// The section-presence bits are derived from the blocks present, not taken
+    /// from the caller: provenance entries are written (and bit 3 set) even when
+    /// `has_filter_provenance` was left `false`, so the entries survive a round
+    /// trip instead of being dropped by the serializer.
+    #[test]
+    fn provenance_entries_are_written_even_with_the_presence_flag_unset() {
+        let entries = vec![FilterProvenanceEntry {
+            path: "filters/keep.toml".to_owned(),
+            sha256: [0x5a; 32],
+        }];
+        let original = MetaDat {
+            version: META_DAT_VERSION,
+            flags: 0,
+            recording_id: TEST_UUID_V7.to_owned(),
+            program: "p".to_owned(),
+            args: vec![],
+            workdir: "w".to_owned(),
+            recorder_id: "r".to_owned(),
+            ext_flags: 0,
+            mcr: None,
+            replay_launch: None,
+            layout_snapshot: None,
+            filter_provenance: entries.clone(),
+            has_filter_provenance: false,
+        };
+        let bytes = serialize_meta_dat(&original);
+        let flags = u16::from_le_bytes([bytes[6], bytes[7]]);
+        assert_ne!(
+            flags & FLAG_HAS_TRACE_FILTER_PROVENANCE,
+            0,
+            "the header must announce the provenance block that follows"
+        );
+        let parsed = parse_meta_dat(&bytes).expect("parse round-trip");
+        assert!(parsed.has_filter_provenance);
+        assert_eq!(parsed.filter_provenance, entries);
+    }
+
     #[test]
     fn rejects_truncated_string() {
         // Header + recording_id + program varint(5) but only 1 byte of "h" — the

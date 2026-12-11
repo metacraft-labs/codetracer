@@ -129,3 +129,119 @@ pub fn container_line_space(ctfs: &mut CtfsReader) -> Option<LinePositionSpace> 
         None => Some(LinePositionSpace::uniform(count)),
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::ctfs_trace_reader::ctfs_container::write_minimal_ctfs;
+    use crate::ctfs_trace_reader::meta_dat::{META_DAT_VERSION, MetaDat, serialize_meta_dat};
+    use codetracer_trace_writer::line_position::DEFAULT_LINES_PER_FILE;
+
+    /// A `meta.dat` whose flag word is `flags` and that carries nothing else.
+    fn meta_with_flags(flags: u16) -> Vec<u8> {
+        serialize_meta_dat(&MetaDat {
+            version: META_DAT_VERSION,
+            flags,
+            recording_id: "01949fcc-7d92-7e9c-aaaa-bbbbbbbbbbbb".to_owned(),
+            program: "prog".to_owned(),
+            args: vec![],
+            workdir: "/work".to_owned(),
+            recorder_id: "test".to_owned(),
+            ext_flags: 0,
+            mcr: None,
+            replay_launch: None,
+            layout_snapshot: None,
+            filter_provenance: vec![],
+            has_filter_provenance: false,
+        })
+    }
+
+    fn put_varint(mut value: u64, out: &mut Vec<u8>) {
+        loop {
+            let byte = (value & 0x7f) as u8;
+            value >>= 7;
+            if value == 0 {
+                out.push(byte);
+                return;
+            }
+            out.push(byte | 0x80);
+        }
+    }
+
+    /// `paths.dat` and `paths.off` registering `paths` in file-id order. Each
+    /// record is `payload_len + payload`, followed by `line_count` when one is
+    /// given (the framing `meta.dat` bit 14 announces).
+    fn path_table(paths: &[(&str, Option<u64>)]) -> (Vec<u8>, Vec<u8>) {
+        let mut dat = Vec::new();
+        let mut off = 0u64.to_le_bytes().to_vec();
+        for (path, line_count) in paths {
+            put_varint(path.len() as u64, &mut dat);
+            dat.extend_from_slice(path.as_bytes());
+            if let Some(count) = line_count {
+                put_varint(*count, &mut dat);
+            }
+            off.extend_from_slice(&(dat.len() as u64).to_le_bytes());
+        }
+        (dat, off)
+    }
+
+    fn open_container(members: &[(&str, &[u8])]) -> CtfsReader {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("space.ct");
+        write_minimal_ctfs(&path, members).unwrap();
+        CtfsReader::from_bytes(std::fs::read(&path).unwrap()).unwrap()
+    }
+
+    /// With `meta.dat` bit 14 set, every file's slot is the line count its
+    /// `paths.dat` record states, so file `k` starts right after the lines of
+    /// the files before it.
+    #[test]
+    fn recorded_line_counts_size_each_file() {
+        let meta = meta_with_flags(FLAG_HAS_LINE_COUNT_TABLE);
+        let (dat, off) = path_table(&[("/src/a.py", Some(3)), ("/src/b.py", Some(5))]);
+        let mut ctfs = open_container(&[("meta.dat", &meta), ("paths.dat", &dat), ("paths.off", &off)]);
+
+        assert_eq!(container_path_count(&ctfs), Some(2));
+        let space = container_line_space(&mut ctfs).expect("two registered paths give a space");
+        assert_eq!(space.file_count(), 2);
+        assert_eq!((space.file_base(0), space.file_size(0)), (Some(0), Some(3)));
+        assert_eq!((space.file_base(1), space.file_size(1)), (Some(3), Some(5)));
+        assert_eq!(space.total_lines(), 8);
+    }
+
+    /// Without bit 14 the container states no sizes, and the space falls back
+    /// to the writer's uniform convention of `DEFAULT_LINES_PER_FILE` per file.
+    #[test]
+    fn without_the_line_count_bit_every_file_gets_the_default_slot() {
+        let meta = meta_with_flags(0);
+        let (dat, off) = path_table(&[("/src/a.py", None), ("/src/b.py", None)]);
+        let mut ctfs = open_container(&[("meta.dat", &meta), ("paths.dat", &dat), ("paths.off", &off)]);
+
+        let space = container_line_space(&mut ctfs).expect("two registered paths give a space");
+        assert_eq!(space.file_count(), 2);
+        assert_eq!(space.file_base(1), Some(DEFAULT_LINES_PER_FILE));
+        assert_eq!(space.total_lines(), 2 * DEFAULT_LINES_PER_FILE);
+    }
+
+    /// A recorded count of zero makes the whole table untrustworthy: the space
+    /// falls back to the uniform one rather than keep a partly-real table.
+    #[test]
+    fn a_zero_line_count_falls_back_to_the_uniform_space() {
+        let meta = meta_with_flags(FLAG_HAS_LINE_COUNT_TABLE);
+        let (dat, off) = path_table(&[("/src/a.py", Some(3)), ("/src/b.py", Some(0))]);
+        let mut ctfs = open_container(&[("meta.dat", &meta), ("paths.dat", &dat), ("paths.off", &off)]);
+
+        let space = container_line_space(&mut ctfs).expect("two registered paths give a space");
+        assert_eq!(space.total_lines(), 2 * DEFAULT_LINES_PER_FILE);
+    }
+
+    /// A container that registers no paths has no space to resolve into.
+    #[test]
+    fn a_container_without_a_path_table_has_no_space() {
+        let meta = meta_with_flags(FLAG_HAS_LINE_COUNT_TABLE);
+        let mut ctfs = open_container(&[("meta.dat", &meta)]);
+        assert_eq!(container_path_count(&ctfs), None);
+        assert!(container_line_space(&mut ctfs).is_none());
+    }
+}
