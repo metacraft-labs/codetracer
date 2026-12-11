@@ -16,12 +16,20 @@
 ##   (unverifiable, subject to §7.1's relevance rule), while a malformed
 ##   content id is rejected and never repaired.
 ##
+## A second suite pins per-record rules and the §7.1 relevance rule where no
+## conformance vector isolates them: required paths beyond a record's scope,
+## a record of another framework this consumer also implements, a result
+## other than ``passed``, a signed record with no signature primitive to
+## check it, and an unevaluated record naming no required target.
+##
 ## NO MOCKS of the subject: every certificate is a real document from the
 ## shipped serializer (or hand-written TOML, for the shapes the serializer can
 ## no longer produce), read by the shipped reader and decided by the shipped
 ## ``verifyCertificates``. The content oracle is a table of ids, which is what
 ## a content oracle IS — the computation behind it is
-## ``certificate_content_id_test.nim``'s subject.
+## ``certificate_content_id_test.nim``'s subject. Likewise an injected
+## signature primitive answers a fixed verdict: ``ssh-keygen`` behind the real
+## one is ``certificate_signature``'s subject.
 
 import std/[strutils, unittest]
 
@@ -286,3 +294,157 @@ suite "the verifier matches by content":
       check report.rejected.len == 1 and
             "malformed content id" in report.rejected[0].why
     check malformedAsked.calls.len == 0
+
+# ---------------------------------------------------------------------------
+# Per-record rules, and when an unevaluated record decides
+# ---------------------------------------------------------------------------
+
+const SuiteKeyId = "suite-key-2026"
+
+proc suiteKeys(): KeyStore =
+  ## A readable store registering the suite's key as active, so that
+  ## authenticity turns on the signature check alone.
+  readKeyStore("schema = \"" & RegisteredKeysSchema & "\"\n\n[[key]]\n" &
+    "key_id = \"" & SuiteKeyId & "\"\n" &
+    "public_key = \"ssh-ed25519 AAAA-suite-placeholder\"\n" &
+    "status = \"active\"\n")
+
+proc signedWithSuiteKey(cert: TestCertificate): TestCertificate =
+  ## `cert`, signed with the suite's key. No case checks the value
+  ## cryptographically: the primitive is injected (below).
+  result = cert
+  result.keyId = SuiteKeyId
+  result.signature = CertificateSignature(algorithm: SignatureAlgorithm,
+                                          value: "c3VpdGUtc2lnbmF0dXJl")
+
+proc signatureRequired(): Requirement =
+  result = requirement()
+  result.requireSignature = true
+
+proc acceptsEverySignature(payload, publicKey, signatureValue: string):
+    tuple[check: SignatureCheck; detail: string] {.gcsafe.} =
+  ## A primitive that could check the signature, and found it good.
+  (scValid, "")
+
+proc rejectsEverySignature(payload, publicKey, signatureValue: string):
+    tuple[check: SignatureCheck; detail: string] {.gcsafe.} =
+  ## A primitive that could check the signature, and found it bad.
+  (scInvalid, "signature did not verify")
+
+suite "per-record rules, and when an unevaluated record decides":
+
+  test "a scoped record does not cover a required path outside its scope":
+    ## Standard.md §3.2.1, Verification.md §4.1.2: a scoped claim says
+    ## nothing about the rest of the tree, so a consumer requiring a path
+    ## beyond the scope MUST reject the record. Its id is the state's own
+    ## over that scope, so only the scope check stands in the way.
+    let state = stateFor(Asked())
+    let scoped = [candidate("scoped.toml",
+                            record(ScopedW, paths = @["src/db"]))]
+    let beyond = verifyCertificates(state,
+      requirement(paths = @["src/db/query.c", "src/web/app.c"],
+                  pathsGiven = true), scoped, KeyStore())
+    checkpoint $beyond.outcome & " — " & beyond.reason
+    check beyond.outcome == ocNotCovered
+    check beyond.rejected.names == @["scoped.toml"]
+    check beyond.rejected.len == 1 and
+          "src/web/app.c" in beyond.rejected[0].why
+    check beyond.missing.len == 1
+    # A sibling sharing the scope's name as a prefix lies outside it.
+    check not scopeCovers(["src/db"], "src/dbx/query.c")
+    # Control: the scope itself and a path beneath it are covered.
+    check verifyCertificates(state,
+      requirement(paths = @["src/db", "src/db/query.c"], pathsGiven = true),
+      scoped, KeyStore()).outcome == ocCovered
+
+  test "a record from another implemented framework covers nothing here":
+    ## Verification.md §5: certificates from other frameworks MUST NOT
+    ## contribute, because two frameworks may use one target name for
+    ## different things. Implementing both does not change that: the record
+    ## answers its own framework's requirement, not this one.
+    var both = requirement()
+    both.frameworksImplemented = @["ct-test", "reprobuild"]
+    var foreign = record(W)
+    foreign.framework = "reprobuild"
+    let report = verifyCertificates(stateFor(Asked()), both,
+      [candidate("reprobuild.toml", foreign)], KeyStore())
+    checkpoint $report.outcome & " — " & report.reason
+    check report.outcome == ocNotCovered
+    check report.missing.len == 1 and
+          report.missing[0].framework == "ct-test" and
+          report.missing[0].targets == @["t-unit"]
+    # Implemented, so not "ignored" (Verification.md §2) either.
+    check report.ignored.len == 0
+    # Control: the same record meets a requirement about its own framework.
+    var own = both
+    own.framework = "reprobuild"
+    let ownReport = verifyCertificates(stateFor(Asked()), own,
+      [candidate("reprobuild.toml", foreign)], KeyStore())
+    check ownReport.outcome == ocCovered
+
+  test "a record whose result is not passed covers nothing":
+    ## Standard.md §3.1, Verification.md §4.1: `passed` is the only result
+    ## supporting a positive claim. A failed run over exactly this content
+    ## and target is rejected, and the gap stays named.
+    var failed = record(W)
+    failed.result = "failed"
+    let report = verifyCertificates(stateFor(Asked()), requirement(),
+      [candidate("failed.toml", failed)], KeyStore())
+    checkpoint $report.outcome & " — " & report.reason
+    check report.outcome == ocNotCovered
+    check report.rejected.names == @["failed.toml"]
+    check report.missing.len == 1 and report.missing[0].targets == @["t-unit"]
+    # Control: the same record, passed, covers.
+    check verifyCertificates(stateFor(Asked()), requirement(),
+      [candidate("passed.toml", record(W))], KeyStore()).outcome == ocCovered
+
+  test "no signature verifier leaves a signed record unevaluated, not rejected":
+    ## `CertificateSignatureVerifier`: nil means this consumer cannot check a
+    ## signature at all — undecidable, so unverifiable, never "the signature
+    ## does not verify" (Verification.md §7), which would send an operator to
+    ## re-issue a good certificate. The record's key is registered and
+    ## active and the record would cover, so the signature is the only open
+    ## question; a primitive that answers it decides either way.
+    let state = stateFor(Asked())
+    let records = [candidate("signed.toml", signedWithSuiteKey(record(W)))]
+    let unchecked = verifyCertificates(state, signatureRequired(), records,
+                                       suiteKeys())
+    checkpoint $unchecked.outcome & " — " & unchecked.reason
+    check unchecked.outcome == ocUnverifiable
+    check unchecked.unevaluated.names == @["signed.toml"]
+    check unchecked.rejected.len == 0
+    let accepted = verifyCertificates(state, signatureRequired(), records,
+                                      suiteKeys(), acceptsEverySignature)
+    check accepted.outcome == ocCovered
+    let refused = verifyCertificates(state, signatureRequired(), records,
+                                     suiteKeys(), rejectsEverySignature)
+    check refused.outcome == ocNotCovered
+    check refused.rejected.names == @["signed.toml"]
+
+  test "an unevaluated record naming no required target does not decide":
+    ## Verification.md §7.1: a record this consumer can interpret but could
+    ## not verify is potentially relevant only if it could satisfy part of
+    ## the requirement; one naming no required target is named, and MUST NOT
+    ## on its own make the outcome unverifiable. Both ways such a record
+    ## breaks down are pinned — an id this state cannot compute, and an
+    ## unreadable key store — on the required platform, so its targets alone
+    ## decide; the control adds the missing target to them.
+    let unreadable = readKeyStore("[[key\nkey_id = \"" & SuiteKeyId & "\n")
+    check not unreadable.readable
+    for (targets, expected) in [(@["t-lint"], ocNotCovered),
+                                (@["t-lint", "t-unit"], ocUnverifiable)]:
+      let uncomputable = record("git-tree-sha256:" & repeat('a', 64),
+                                targets = targets)
+      let unauthenticated = signedWithSuiteKey(record(W, targets = targets))
+      let byId = verifyCertificates(stateFor(Asked()), requirement(),
+        [candidate("lint.toml", uncomputable)], KeyStore())
+      let byStore = verifyCertificates(stateFor(Asked()),
+        signatureRequired(), [candidate("lint.toml", unauthenticated)],
+        unreadable)
+      for (cause, report) in [("uncomputable id", byId),
+                              ("unreadable key store", byStore)]:
+        checkpoint cause & ", targets " & $targets & ": " &
+                   $report.outcome & " — " & report.reason
+        check report.outcome == expected
+        check report.unevaluated.names == @["lint.toml"]
+        check report.rejected.len == 0

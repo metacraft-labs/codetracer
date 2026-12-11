@@ -310,6 +310,19 @@ proc contentDir(store: Store; content: string): string =
   doAssert dir.ok, dir.problem
   store.user / dir.relative
 
+proc declareTarget(repo, target: string) =
+  ## `.codetracer/test.toml` declaring one `[certificate] targets` entry.
+  writeConfig(repo, "schema = \"codetracer.test.v1\"\n[certificate]\n" &
+                    "targets = [\"" & target & "\"]\n")
+
+proc jsonOrNil(text: string): JsonNode =
+  ## `text` as JSON, or nil when it is none (an empty stdout), so a case
+  ## asserts on the missing report instead of dying in the parser.
+  try:
+    result = parseJson(text)
+  except ValueError:
+    result = nil
+
 # ---------------------------------------------------------------------------
 
 suite "ct test verify (CTC-3f)":
@@ -871,5 +884,100 @@ suite "ct test verify (CTC-3f)":
     check "earlier-draft" in line
     check "run the tests" in line
     check ran.report["rejected"].len == 1
+
+  test "verify's exit statuses are the documented numbers 0, 1 and 2":
+    ## ct_cli.md and the module header: 0 covered, 1 not covered, 2 could not
+    ## decide. A hook compares the number, so the constants are pinned to it,
+    ## and the process's status is compared with the literal, which no
+    ## constant can move: a command line the parser refuses, and a state the
+    ## evaluation cannot judge (whose JSON report says the same).
+    check VerifyCovered == 0
+    check VerifyNotCovered == 1
+    check VerifyUndecided == 2
+    let refused = verify(scratchRoot, "--staged", "--worktree")
+    check refused.code == 2
+    check stderrLine(refused).startsWith(VerifyStderrPrefix &
+                                         "could not decide (exit 2)")
+    let outside = scratchRoot / "statuses-outside"
+    createDir(outside)
+    let unjudged = verifyJson(outside, "--worktree")
+    check unjudged.ran.code == 2
+    check unjudged.report{"exit"}.getInt == 2
+    check "not inside a git working tree" in stderrLine(unjudged.ran)
+
+  test "an empty --targets or --platform entry exits 2 whatever its neighbours":
+    ## ct_cli.md: a command line verify cannot act on exits 2. A trailing,
+    ## leading or doubled comma, or an entry of blanks, names nothing, and
+    ## reading the list without it would change what the gate requires. The
+    ## neighbours are multi-character names; the control shows that a
+    ## one-character name is a name like any other, judged and not refused.
+    let repo = newRepo("empty-entry")
+    discard freshStore()
+    let here = currentPlatform()
+    for args in [@["--targets", "tests/a.fixture,"],
+                 @["--targets", ",tests/a.fixture"],
+                 @["--targets", "tests/a.fixture,,tests/b.fixture"],
+                 @["--targets", "tests/a.fixture, ,tests/b.fixture"],
+                 @["--platform", here & ","],
+                 @["--platform", here & ",,plan9/mips"]]:
+      checkpoint(args.join(" "))
+      let ran = verify(repo, @["--worktree"] & args)
+      check ran.code == 2
+      let line = stderrLine(ran)
+      check line.startsWith(VerifyStderrPrefix & "could not decide (exit 2)")
+      check args[1] in line
+    let short = verify(repo, "--worktree", "--targets", "t")
+    check short.code == 1
+    check "not covered (exit 1)" in stderrLine(short)
+
+  test "a refused command line is reported on stdout only with --json":
+    ## runVerify: one line on stderr always, the report on stdout only with
+    ## --json — a refused command line included, so a tool reading stdout as
+    ## JSON still learns "undecided" and why, while one that did not ask for
+    ## JSON finds stdout empty.
+    let withJson = verify(scratchRoot, "--staged", "--bogus", "--json")
+    check withJson.code == 2
+    check stderrLine(withJson).startsWith(VerifyStderrPrefix &
+                                          "could not decide (exit 2)")
+    let report = jsonOrNil(withJson.stdout)
+    check not report.isNil
+    check report{"outcome"}.getStr == "undecided"
+    check report{"exit"}.getInt == 2
+    let errors = report{"errors"}.getElems
+    check errors.len == 1 and "--bogus" in errors[0].getStr
+    let plain = verify(scratchRoot, "--staged", "--bogus")
+    check plain.code == 2
+    check plain.stdout == ""
+    check stderrLine(plain).startsWith(VerifyStderrPrefix &
+                                       "could not decide (exit 2)")
+
+  test "verify --staged reads the declared targets from the index, not HEAD":
+    ## ct_cli.md: the declared list is read as the evaluated state has it —
+    ## "the staged file for --staged". HEAD, the index and the working tree
+    ## each declare a different target, and the one certificate, issued for
+    ## the staged content, covers only the index's: reading either of the
+    ## other lists would turn covered into not covered.
+    let repo = newRepo("staged-list")
+    discard freshStore()
+    declareTarget(repo, "tests/a.fixture")
+    discard gitOk(repo, "add", "-A")
+    discard gitOk(repo, "commit", "-q", "-m", "declare a")
+    declareTarget(repo, "tests/b.fixture")
+    discard gitOk(repo, "add", ".codetracer/test.toml")
+    # The working tree equals the index, so the run certifies staged content.
+    discard testRun(repo, "--file", repo / "tests" / "b.fixture")
+    declareTarget(repo, "tests/never.fixture")          # left unstaged
+    let staged = verifyJson(repo, "--staged")
+    check staged.ran.code == VerifyCovered
+    check staged.report["requirement"]["source"].getStr == "declared"
+    check staged.report["requirement"]["targets"].to(seq[string]) ==
+          @["tests/b.fixture"]
+    # Controls: the commit and the working tree each read their own list.
+    let atHead = verifyJson(repo, "--commit", "HEAD")
+    check atHead.report["requirement"]["targets"].to(seq[string]) ==
+          @["tests/a.fixture"]
+    let onDisk = verifyJson(repo, "--worktree")
+    check onDisk.report["requirement"]["targets"].to(seq[string]) ==
+          @["tests/never.fixture"]
 
 removeDir(scratchRoot)
