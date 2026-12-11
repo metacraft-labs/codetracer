@@ -282,4 +282,87 @@ mod tests {
         let error = read_diff(&ReviewCollectArgs::default()).expect_err("must refuse");
         assert!(error.to_string().contains("--diff-file"), "{error}");
     }
+
+    #[test]
+    fn minimal_keeps_one_execution_per_function_and_every_budget_grows_with_the_preset() {
+        // `ct_cli.md`: `minimal` "keeps one sample per line and one execution
+        // per function (fastest, smallest)"; `comprehensive` keeps more, "with
+        // a deeper value limit"; `default` is the collector's own defaults.
+        let budgets = |preset: &str| {
+            let mut options = CollectOptions::default();
+            apply_preset(&mut options, preset).expect(preset);
+            (
+                options.max_flows_per_function,
+                options.max_call_nodes,
+                options.max_value_chars,
+            )
+        };
+        let (minimal, default, comprehensive) = (budgets("minimal"), budgets("default"), budgets("comprehensive"));
+        let defaults = CollectOptions::default();
+        assert_eq!(
+            default,
+            (
+                defaults.max_flows_per_function,
+                defaults.max_call_nodes,
+                defaults.max_value_chars
+            )
+        );
+        assert_eq!(minimal.0, 1);
+        assert!(
+            minimal.0 < default.0 && default.0 < comprehensive.0,
+            "flows per function"
+        );
+        assert!(minimal.1 < default.1 && default.1 < comprehensive.1, "call-tree nodes");
+        assert!(minimal.2 < default.2 && default.2 < comprehensive.2, "value length");
+    }
+
+    /// A directory discovery takes for a recording: it holds a `trace.bin`.
+    /// Discovery does not open it.
+    fn recording_dir(parent: &Path, name: &str) -> PathBuf {
+        let dir = parent.join(name);
+        std::fs::create_dir_all(&dir).expect("create the recording directory");
+        std::fs::write(dir.join("trace.bin"), b"").expect("write trace.bin");
+        dir
+    }
+
+    #[test]
+    fn discovery_lists_the_recording_directories_inside_in_name_order() {
+        let root = tempfile::tempdir().expect("tempdir");
+        // Made out of name order, so the order listed is discovery's own.
+        let names = ["run-e", "run-b", "run-g", "run-a", "run-f", "run-c", "run-h", "run-d"];
+        for name in names {
+            recording_dir(root.path(), name);
+        }
+        // Neither of these is a recording directory.
+        std::fs::create_dir_all(root.path().join("notes")).expect("create notes/");
+        std::fs::write(root.path().join("loose.ct"), b"").expect("write loose.ct");
+
+        let found = discover_recordings(root.path()).expect("discover");
+
+        let mut sorted = names.to_vec();
+        sorted.sort_unstable();
+        let expected: Vec<PathBuf> = sorted.iter().map(|name| root.path().join(name)).collect();
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn discovery_takes_a_path_to_one_recording_as_that_recording() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let only = recording_dir(root.path(), "only");
+        assert_eq!(discover_recordings(&only).expect("discover"), vec![only]);
+    }
+
+    #[test]
+    fn discovery_finds_nothing_where_there_is_no_recording_and_refuses_a_missing_directory() {
+        let root = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(root.path().join("notes")).expect("create notes/");
+        assert_eq!(
+            discover_recordings(root.path()).expect("discover"),
+            Vec::<PathBuf>::new()
+        );
+
+        let missing = root.path().join("nowhere");
+        let error = discover_recordings(&missing).expect_err("must refuse").to_string();
+        assert!(error.contains("no recordings directory"), "{error}");
+    }
 }
