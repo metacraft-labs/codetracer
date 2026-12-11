@@ -4,9 +4,10 @@
 ##
 ## Laws, each over a small layout of the sample product's panes:
 ##
-##   * `cmdEqualize` with `recursive` gives every row and column below the
-##     named container equal shares, each container keeping its total;
-##     without it only the named container's children change;
+##   * `cmdEqualize` with `recursive` gives the named container and every
+##     row and column below it equal shares, each container keeping its
+##     total, and never reaches up past the named one; without it only the
+##     named container's children change;
 ##   * a non-moving `cmdSplit` whose new pane comes from outside the product
 ##     (`fromOutside`) needs the vocabulary's OPEN namespace: an id spelled
 ##     like one of the product's own panes is refused by kind
@@ -37,7 +38,7 @@ import ./assertion_tally
 import ct_docking_layout
 import ./sample_panes
 
-const ExpectedAssertions = 52
+const ExpectedAssertions = 58
 
 var countedAssertions = 0
 
@@ -111,12 +112,14 @@ proc problemKinds(n: LayoutNode): seq[LayoutProblemKind] =
 # ---------------------------------------------------------------------------
 
 proc nestedUnequal(): Layout =
-  ## A row whose second child is a column of unequal panes: Editor 3 beside
-  ## a column (share 1) of Call Trace 1 over State 3.
+  ## Three levels, none of them equal: Editor 3 beside a column (share 1) of
+  ## Call Trace 1 over a row (share 3) of State 1 beside Flow 3.
   initLayout(row([
     pane(paneEditor, "Editor", weight = 3.0),
     column([pane(paneCalltrace, "Call Trace", weight = 1.0),
-            pane(paneState, "State", weight = 3.0)], weight = 1.0)]))
+            row([pane(paneState, "State", weight = 1.0),
+                 pane(paneFlow, "Flow", weight = 3.0)], weight = 3.0)],
+           weight = 1.0)]))
 
 proc twoDocked(): Layout =
   ## Editor and State placed; Call Trace and Event Log docked on the left
@@ -170,11 +173,18 @@ suite "cmdEqualize: recursive reaches every container below the named one":
     ck o.kind == loApplied
     let root = o.layoutOr(l).tree
     let inner = root.children[1]
-    # The named row, and the column below it, each end with equal shares and
-    # the total they had.
+    let innermost = inner.children[1]
+    # The named row, and every container below it, each end with equal
+    # shares and the total they had.
     ck equalShares(root) and near(childTotal(root), childTotal(l.tree))
     ck equalShares(inner) and
        near(childTotal(inner), childTotal(l.tree.children[1]))
+    ck equalShares(innermost) and
+       near(childTotal(innermost),
+            childTotal(l.tree.children[1].children[1]))
+    # Equal all the way down already: the same command again changes nothing.
+    ck apply(o.layoutOr(l),
+             cmdEqualize(paneEditor, 0, recursive = true)).kind == loNoOp
 
   test "without recursive only the named container's children change":
     let l = nestedUnequal()
@@ -183,6 +193,19 @@ suite "cmdEqualize: recursive reaches every container below the named one":
     let root = o.layoutOr(l).tree
     ck equalShares(root)
     ck near(shares(root.children[1]), shares(l.tree.children[1]))
+    ck near(shares(root.children[1].children[1]),
+            shares(l.tree.children[1].children[1]))
+
+  test "a recursive equalize reaches down from the named container, never up":
+    # Level 0 above State is the innermost row: it comes out equal, and the
+    # column and the row above it keep their shares.
+    let l = nestedUnequal()
+    let o = apply(l, cmdEqualize(paneState, 0, recursive = true))
+    ck o.kind == loApplied
+    let root = o.layoutOr(l).tree
+    ck equalShares(root.children[1].children[1])
+    ck near(shares(root.children[1]), shares(l.tree.children[1])) and
+       near(shares(root), shares(l.tree))
 
 suite "cmdSplit from outside the product: only the open namespace":
 
