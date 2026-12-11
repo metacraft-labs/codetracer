@@ -115,7 +115,6 @@ ct record [options] <program> [-- <program-args>]
 | `-t, --stylus-trace <PATH>`   | Path to a Stylus trace file                                  |
 | `-a, --address <ADDR>`        | Contract address (Stylus)                                    |
 | `--socket <PATH>`             | Unix socket path for event reporting                         |
-| `--mode <MODE>`               | MCR backend only: the recording mode, `hook` (the default) or `instrumented` (for a program built with atomic and tick instrumentation). Another value, or another backend, is refused |
 | `--use-interpose`             | Record graphics API calls for visual replay (MCR backend only) |
 | `--portable`                  | Make the trace replayable on another machine, or later after its files change (MCR backend; see below) |
 

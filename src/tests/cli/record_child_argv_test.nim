@@ -123,8 +123,7 @@ suite "ct record: the program and its arguments around --":
     check r.args == @["a"]
 
   test "a string option with no value before -- is refused by name":
-    for opt in ["--lang", "--backend", "--with-diff", "-o", "--output-folder",
-                "--mode"]:
+    for opt in ["--lang", "--backend", "--with-diff", "-o", "--output-folder"]:
       let r = split(@["record", opt], @["prog"])
       checkpoint(opt & ": " & r.error)
       check ("`" & opt & "` needs a value") in r.error

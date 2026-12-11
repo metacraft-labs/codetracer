@@ -1,4 +1,4 @@
-# ct record: 313 argv cases through ct's loader (the parse probe)
+# ct record: 293 argv cases through ct's loader (the parse probe)
 
 ### 1: no program
 argv: ct "record"
@@ -37,7 +37,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -74,7 +73,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -121,7 +119,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -158,7 +155,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -195,7 +191,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -232,7 +227,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -269,7 +263,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -306,7 +299,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -343,7 +335,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -380,7 +371,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -417,7 +407,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -454,7 +443,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -491,7 +479,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -538,7 +525,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -585,7 +571,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -622,7 +607,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -659,7 +643,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -696,7 +679,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -733,7 +715,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -790,7 +771,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -827,7 +807,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -864,7 +843,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -901,7 +879,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -938,7 +915,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -975,7 +951,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1012,7 +987,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1049,7 +1023,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1086,7 +1059,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1133,7 +1105,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1170,7 +1141,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1207,7 +1177,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1244,7 +1213,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1281,7 +1249,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1318,7 +1285,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1365,7 +1331,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1402,7 +1367,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1439,7 +1403,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1476,7 +1439,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1513,7 +1475,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1570,7 +1531,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1607,7 +1567,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1664,7 +1623,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1701,7 +1659,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1738,7 +1695,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1775,7 +1731,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1812,7 +1767,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1849,7 +1803,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1886,7 +1839,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1923,7 +1875,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1960,7 +1911,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -1997,7 +1947,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2034,7 +1983,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2071,7 +2019,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2118,7 +2065,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2155,7 +2101,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2192,7 +2137,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2229,7 +2173,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2266,7 +2209,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2323,7 +2265,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2360,7 +2301,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2397,7 +2337,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2434,7 +2373,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2471,7 +2409,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2508,7 +2445,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2545,7 +2481,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2582,7 +2517,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2619,7 +2553,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2666,7 +2599,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2703,7 +2635,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2740,7 +2671,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2777,7 +2707,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2824,7 +2753,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2861,7 +2789,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2898,7 +2825,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2935,7 +2861,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -2972,7 +2897,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3029,7 +2953,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3066,7 +2989,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3103,7 +3025,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3140,7 +3061,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3177,7 +3097,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3214,7 +3133,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3251,7 +3169,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3288,7 +3205,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3325,7 +3241,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3372,7 +3287,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3409,7 +3323,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3446,7 +3359,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3483,7 +3395,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3530,7 +3441,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3567,7 +3477,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3604,7 +3513,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3641,7 +3549,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3678,7 +3585,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3735,7 +3641,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3772,7 +3677,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3829,7 +3733,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3866,7 +3769,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3903,7 +3805,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3940,7 +3841,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -3977,7 +3877,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4014,7 +3913,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4051,7 +3949,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4098,7 +3995,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4135,7 +4031,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4172,7 +4067,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4209,7 +4103,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4256,7 +4149,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4293,7 +4185,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4330,7 +4221,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4367,7 +4257,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4404,7 +4293,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4461,7 +4349,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4498,7 +4385,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4535,7 +4421,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4572,7 +4457,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4609,7 +4493,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4646,7 +4529,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4683,7 +4565,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4720,7 +4601,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4767,7 +4647,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4804,7 +4683,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4841,7 +4719,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4878,7 +4755,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4915,7 +4791,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -4972,7 +4847,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5009,7 +4883,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5046,7 +4919,6 @@ PARSED
   recordWithDiff = "last-commit"
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5083,7 +4955,6 @@ PARSED
   recordWithDiff = "last-commit"
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5120,7 +4991,6 @@ PARSED
   recordWithDiff = "last-commit"
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5157,7 +5027,6 @@ PARSED
   recordWithDiff = "last-commit"
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5194,7 +5063,6 @@ PARSED
   recordWithDiff = "last-commit"
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5231,7 +5099,6 @@ PARSED
   recordWithDiff = "HEAD~1"
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5268,7 +5135,6 @@ PARSED
   recordWithDiff = "HEAD~1"
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5305,7 +5171,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5352,7 +5217,6 @@ PARSED
   recordWithDiff = "last-commit"
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5389,7 +5253,6 @@ PARSED
   recordWithDiff = "-x"
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5426,7 +5289,6 @@ PARSED
   recordWithDiff = "--x"
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5463,7 +5325,6 @@ PARSED
   recordWithDiff = "--new-tab"
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5500,7 +5361,6 @@ PARSED
   recordWithDiff = "HEAD~1"
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5557,7 +5417,6 @@ PARSED
   recordWithDiff = "last-commit"
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5594,7 +5453,6 @@ PARSED
   recordWithDiff = "last-commit"
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5651,7 +5509,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 123
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5688,7 +5545,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 123
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5725,7 +5581,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 123
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5762,7 +5617,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 123
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5799,7 +5653,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 123
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5836,7 +5689,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5873,7 +5725,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -5970,7 +5821,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 123
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6037,7 +5887,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6094,7 +5943,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 123
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6131,7 +5979,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 123
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6188,7 +6035,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = true
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6225,7 +6071,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = true
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6262,7 +6107,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6299,7 +6143,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = true
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6336,7 +6179,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6373,7 +6215,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = true
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6410,7 +6251,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6447,7 +6287,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = true
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6484,7 +6323,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6541,7 +6379,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6578,7 +6415,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = true
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6615,7 +6451,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = true
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6662,7 +6497,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = true
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6699,7 +6533,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = true
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -6709,666 +6542,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 221: --mode <v>
-argv: ct "record" "--mode" "instrumented" "prog"
-env: (none)
-exit: 0
---- stdout
-PARSED
-  cwd = none
-  envFiles = @[]
-  env0Files = @[]
-  tmpEnvFiles = @[]
-  tmpEnv0Files = @[]
-  inspect = none
-  remoteDebuggingPort = none
-  remoteDebuggingPipe = false
-  newTab = false
-  newWindow = false
-  cmd = record
-  recordLang = ""
-  recordOutputFolder = "."
-  recordBackend = ""
-  recordExportFile = ""
-  recordStylusTrace = ""
-  recordAddress = ""
-  recordSocket = ""
-  recordWithDiff = ""
-  recordStoreTraceFolderForPid = 0
-  recordUpload = false
-  recordMode = some("instrumented")
-  recordUseInterpose = false
-  recordServer = false
-  recordPortable = false
-  recordProgram = "prog"
-  recordArgs = @[]
-VALIDATED replayInteractive = false
---- stderr
---- end
-
-### 222: --mode=<v>
-argv: ct "record" "--mode=instrumented" "prog"
-env: (none)
-exit: 0
---- stdout
-PARSED
-  cwd = none
-  envFiles = @[]
-  env0Files = @[]
-  tmpEnvFiles = @[]
-  tmpEnv0Files = @[]
-  inspect = none
-  remoteDebuggingPort = none
-  remoteDebuggingPipe = false
-  newTab = false
-  newWindow = false
-  cmd = record
-  recordLang = ""
-  recordOutputFolder = "."
-  recordBackend = ""
-  recordExportFile = ""
-  recordStylusTrace = ""
-  recordAddress = ""
-  recordSocket = ""
-  recordWithDiff = ""
-  recordStoreTraceFolderForPid = 0
-  recordUpload = false
-  recordMode = some("instrumented")
-  recordUseInterpose = false
-  recordServer = false
-  recordPortable = false
-  recordProgram = "prog"
-  recordArgs = @[]
-VALIDATED replayInteractive = false
---- stderr
---- end
-
-### 223: --mode:<v>
-argv: ct "record" "--mode:instrumented" "prog"
-env: (none)
-exit: 0
---- stdout
-PARSED
-  cwd = none
-  envFiles = @[]
-  env0Files = @[]
-  tmpEnvFiles = @[]
-  tmpEnv0Files = @[]
-  inspect = none
-  remoteDebuggingPort = none
-  remoteDebuggingPipe = false
-  newTab = false
-  newWindow = false
-  cmd = record
-  recordLang = ""
-  recordOutputFolder = "."
-  recordBackend = ""
-  recordExportFile = ""
-  recordStylusTrace = ""
-  recordAddress = ""
-  recordSocket = ""
-  recordWithDiff = ""
-  recordStoreTraceFolderForPid = 0
-  recordUpload = false
-  recordMode = some("instrumented")
-  recordUseInterpose = false
-  recordServer = false
-  recordPortable = false
-  recordProgram = "prog"
-  recordArgs = @[]
-VALIDATED replayInteractive = false
---- stderr
---- end
-
-### 224: --mode instrumented
-argv: ct "record" "--mode" "instrumented" "prog"
-env: (none)
-exit: 0
---- stdout
-PARSED
-  cwd = none
-  envFiles = @[]
-  env0Files = @[]
-  tmpEnvFiles = @[]
-  tmpEnv0Files = @[]
-  inspect = none
-  remoteDebuggingPort = none
-  remoteDebuggingPipe = false
-  newTab = false
-  newWindow = false
-  cmd = record
-  recordLang = ""
-  recordOutputFolder = "."
-  recordBackend = ""
-  recordExportFile = ""
-  recordStylusTrace = ""
-  recordAddress = ""
-  recordSocket = ""
-  recordWithDiff = ""
-  recordStoreTraceFolderForPid = 0
-  recordUpload = false
-  recordMode = some("instrumented")
-  recordUseInterpose = false
-  recordServer = false
-  recordPortable = false
-  recordProgram = "prog"
-  recordArgs = @[]
-VALIDATED replayInteractive = false
---- stderr
---- end
-
-### 225: --mode=instrumented
-argv: ct "record" "--mode=instrumented" "prog"
-env: (none)
-exit: 0
---- stdout
-PARSED
-  cwd = none
-  envFiles = @[]
-  env0Files = @[]
-  tmpEnvFiles = @[]
-  tmpEnv0Files = @[]
-  inspect = none
-  remoteDebuggingPort = none
-  remoteDebuggingPipe = false
-  newTab = false
-  newWindow = false
-  cmd = record
-  recordLang = ""
-  recordOutputFolder = "."
-  recordBackend = ""
-  recordExportFile = ""
-  recordStylusTrace = ""
-  recordAddress = ""
-  recordSocket = ""
-  recordWithDiff = ""
-  recordStoreTraceFolderForPid = 0
-  recordUpload = false
-  recordMode = some("instrumented")
-  recordUseInterpose = false
-  recordServer = false
-  recordPortable = false
-  recordProgram = "prog"
-  recordArgs = @[]
-VALIDATED replayInteractive = false
---- stderr
---- end
-
-### 226: --mode hook
-argv: ct "record" "--mode" "hook" "prog"
-env: (none)
-exit: 0
---- stdout
-PARSED
-  cwd = none
-  envFiles = @[]
-  env0Files = @[]
-  tmpEnvFiles = @[]
-  tmpEnv0Files = @[]
-  inspect = none
-  remoteDebuggingPort = none
-  remoteDebuggingPipe = false
-  newTab = false
-  newWindow = false
-  cmd = record
-  recordLang = ""
-  recordOutputFolder = "."
-  recordBackend = ""
-  recordExportFile = ""
-  recordStylusTrace = ""
-  recordAddress = ""
-  recordSocket = ""
-  recordWithDiff = ""
-  recordStoreTraceFolderForPid = 0
-  recordUpload = false
-  recordMode = some("hook")
-  recordUseInterpose = false
-  recordServer = false
-  recordPortable = false
-  recordProgram = "prog"
-  recordArgs = @[]
-VALIDATED replayInteractive = false
---- stderr
---- end
-
-### 227: --mode=hook
-argv: ct "record" "--mode=hook" "prog"
-env: (none)
-exit: 0
---- stdout
-PARSED
-  cwd = none
-  envFiles = @[]
-  env0Files = @[]
-  tmpEnvFiles = @[]
-  tmpEnv0Files = @[]
-  inspect = none
-  remoteDebuggingPort = none
-  remoteDebuggingPipe = false
-  newTab = false
-  newWindow = false
-  cmd = record
-  recordLang = ""
-  recordOutputFolder = "."
-  recordBackend = ""
-  recordExportFile = ""
-  recordStylusTrace = ""
-  recordAddress = ""
-  recordSocket = ""
-  recordWithDiff = ""
-  recordStoreTraceFolderForPid = 0
-  recordUpload = false
-  recordMode = some("hook")
-  recordUseInterpose = false
-  recordServer = false
-  recordPortable = false
-  recordProgram = "prog"
-  recordArgs = @[]
-VALIDATED replayInteractive = false
---- stderr
---- end
-
-### 228: --mode bogus
-argv: ct "record" "--mode" "bogus" "prog"
-env: (none)
-exit: 0
---- stdout
-PARSED
-  cwd = none
-  envFiles = @[]
-  env0Files = @[]
-  tmpEnvFiles = @[]
-  tmpEnv0Files = @[]
-  inspect = none
-  remoteDebuggingPort = none
-  remoteDebuggingPipe = false
-  newTab = false
-  newWindow = false
-  cmd = record
-  recordLang = ""
-  recordOutputFolder = "."
-  recordBackend = ""
-  recordExportFile = ""
-  recordStylusTrace = ""
-  recordAddress = ""
-  recordSocket = ""
-  recordWithDiff = ""
-  recordStoreTraceFolderForPid = 0
-  recordUpload = false
-  recordMode = some("bogus")
-  recordUseInterpose = false
-  recordServer = false
-  recordPortable = false
-  recordProgram = "prog"
-  recordArgs = @[]
-VALIDATED replayInteractive = false
---- stderr
---- end
-
-### 229: --mode=bogus
-argv: ct "record" "--mode=bogus" "prog"
-env: (none)
-exit: 0
---- stdout
-PARSED
-  cwd = none
-  envFiles = @[]
-  env0Files = @[]
-  tmpEnvFiles = @[]
-  tmpEnv0Files = @[]
-  inspect = none
-  remoteDebuggingPort = none
-  remoteDebuggingPipe = false
-  newTab = false
-  newWindow = false
-  cmd = record
-  recordLang = ""
-  recordOutputFolder = "."
-  recordBackend = ""
-  recordExportFile = ""
-  recordStylusTrace = ""
-  recordAddress = ""
-  recordSocket = ""
-  recordWithDiff = ""
-  recordStoreTraceFolderForPid = 0
-  recordUpload = false
-  recordMode = some("bogus")
-  recordUseInterpose = false
-  recordServer = false
-  recordPortable = false
-  recordProgram = "prog"
-  recordArgs = @[]
-VALIDATED replayInteractive = false
---- stderr
---- end
-
-### 230: --mode empty
-argv: ct "record" "--mode" "" "prog"
-env: (none)
-exit: 0
---- stdout
-PARSED
-  cwd = none
-  envFiles = @[]
-  env0Files = @[]
-  tmpEnvFiles = @[]
-  tmpEnv0Files = @[]
-  inspect = none
-  remoteDebuggingPort = none
-  remoteDebuggingPipe = false
-  newTab = false
-  newWindow = false
-  cmd = record
-  recordLang = ""
-  recordOutputFolder = "."
-  recordBackend = ""
-  recordExportFile = ""
-  recordStylusTrace = ""
-  recordAddress = ""
-  recordSocket = ""
-  recordWithDiff = ""
-  recordStoreTraceFolderForPid = 0
-  recordUpload = false
-  recordMode = some("")
-  recordUseInterpose = false
-  recordServer = false
-  recordPortable = false
-  recordProgram = "prog"
-  recordArgs = @[]
-VALIDATED replayInteractive = false
---- stderr
---- end
-
-### 231: --mode= (empty)
-argv: ct "record" "--mode=" "prog"
-env: (none)
-exit: 1
---- stdout
---- stderr
-The required option 'recordProgram' was not specified\e[0m
-Try \e[36mct --help\e[0m for more information.
---- end
-
-### 232: --mode= <v> (next word)
-argv: ct "record" "--mode=" "instrumented" "prog"
-env: (none)
-exit: 0
---- stdout
-PARSED
-  cwd = none
-  envFiles = @[]
-  env0Files = @[]
-  tmpEnvFiles = @[]
-  tmpEnv0Files = @[]
-  inspect = none
-  remoteDebuggingPort = none
-  remoteDebuggingPipe = false
-  newTab = false
-  newWindow = false
-  cmd = record
-  recordLang = ""
-  recordOutputFolder = "."
-  recordBackend = ""
-  recordExportFile = ""
-  recordStylusTrace = ""
-  recordAddress = ""
-  recordSocket = ""
-  recordWithDiff = ""
-  recordStoreTraceFolderForPid = 0
-  recordUpload = false
-  recordMode = some("instrumented")
-  recordUseInterpose = false
-  recordServer = false
-  recordPortable = false
-  recordProgram = "prog"
-  recordArgs = @[]
-VALIDATED replayInteractive = false
---- stderr
---- end
-
-### 233: --mode -x (value starts with -)
-argv: ct "record" "--mode" "-x" "prog"
-env: (none)
-exit: 0
---- stdout
-PARSED
-  cwd = none
-  envFiles = @[]
-  env0Files = @[]
-  tmpEnvFiles = @[]
-  tmpEnv0Files = @[]
-  inspect = none
-  remoteDebuggingPort = none
-  remoteDebuggingPipe = false
-  newTab = false
-  newWindow = false
-  cmd = record
-  recordLang = ""
-  recordOutputFolder = "."
-  recordBackend = ""
-  recordExportFile = ""
-  recordStylusTrace = ""
-  recordAddress = ""
-  recordSocket = ""
-  recordWithDiff = ""
-  recordStoreTraceFolderForPid = 0
-  recordUpload = false
-  recordMode = some("-x")
-  recordUseInterpose = false
-  recordServer = false
-  recordPortable = false
-  recordProgram = "prog"
-  recordArgs = @[]
-VALIDATED replayInteractive = false
---- stderr
---- end
-
-### 234: --mode --x (value starts with --)
-argv: ct "record" "--mode" "--x" "prog"
-env: (none)
-exit: 0
---- stdout
-PARSED
-  cwd = none
-  envFiles = @[]
-  env0Files = @[]
-  tmpEnvFiles = @[]
-  tmpEnv0Files = @[]
-  inspect = none
-  remoteDebuggingPort = none
-  remoteDebuggingPipe = false
-  newTab = false
-  newWindow = false
-  cmd = record
-  recordLang = ""
-  recordOutputFolder = "."
-  recordBackend = ""
-  recordExportFile = ""
-  recordStylusTrace = ""
-  recordAddress = ""
-  recordSocket = ""
-  recordWithDiff = ""
-  recordStoreTraceFolderForPid = 0
-  recordUpload = false
-  recordMode = some("--x")
-  recordUseInterpose = false
-  recordServer = false
-  recordPortable = false
-  recordProgram = "prog"
-  recordArgs = @[]
-VALIDATED replayInteractive = false
---- stderr
---- end
-
-### 235: --mode --new-tab <v> (an option between it and its value)
-argv: ct "record" "--mode" "--new-tab" "instrumented" "prog"
-env: (none)
-exit: 0
---- stdout
-PARSED
-  cwd = none
-  envFiles = @[]
-  env0Files = @[]
-  tmpEnvFiles = @[]
-  tmpEnv0Files = @[]
-  inspect = none
-  remoteDebuggingPort = none
-  remoteDebuggingPipe = false
-  newTab = false
-  newWindow = false
-  cmd = record
-  recordLang = ""
-  recordOutputFolder = "."
-  recordBackend = ""
-  recordExportFile = ""
-  recordStylusTrace = ""
-  recordAddress = ""
-  recordSocket = ""
-  recordWithDiff = ""
-  recordStoreTraceFolderForPid = 0
-  recordUpload = false
-  recordMode = some("--new-tab")
-  recordUseInterpose = false
-  recordServer = false
-  recordPortable = false
-  recordProgram = "instrumented"
-  recordArgs = @["prog"]
-VALIDATED replayInteractive = false
---- stderr
---- end
-
-### 236: --mode repeated, last wins
-argv: ct "record" "--mode" "instrumented" "--mode" "bogus" "prog"
-env: (none)
-exit: 0
---- stdout
-PARSED
-  cwd = none
-  envFiles = @[]
-  env0Files = @[]
-  tmpEnvFiles = @[]
-  tmpEnv0Files = @[]
-  inspect = none
-  remoteDebuggingPort = none
-  remoteDebuggingPipe = false
-  newTab = false
-  newWindow = false
-  cmd = record
-  recordLang = ""
-  recordOutputFolder = "."
-  recordBackend = ""
-  recordExportFile = ""
-  recordStylusTrace = ""
-  recordAddress = ""
-  recordSocket = ""
-  recordWithDiff = ""
-  recordStoreTraceFolderForPid = 0
-  recordUpload = false
-  recordMode = some("bogus")
-  recordUseInterpose = false
-  recordServer = false
-  recordPortable = false
-  recordProgram = "prog"
-  recordArgs = @[]
-VALIDATED replayInteractive = false
---- stderr
---- end
-
-### 237: --mode missing value (last)
-argv: ct "record" "prog" "--mode"
-env: (none)
-exit: 1
---- stdout
---- stderr
-The option '\e[34m--mode\e[0m' requires a value\e[0m
-Try \e[36mct --help\e[0m for more information.
---- end
-
-### 238: --mode missing value (before the rest)
-argv: ct "record" "--mode" "prog"
-env: (none)
-exit: 1
---- stdout
---- stderr
-The required option 'recordProgram' was not specified\e[0m
-Try \e[36mct --help\e[0m for more information.
---- end
-
-### 239: --MODE <v> (style variant)
-argv: ct "record" "--MODE" "instrumented" "prog"
-env: (none)
-exit: 0
---- stdout
-PARSED
-  cwd = none
-  envFiles = @[]
-  env0Files = @[]
-  tmpEnvFiles = @[]
-  tmpEnv0Files = @[]
-  inspect = none
-  remoteDebuggingPort = none
-  remoteDebuggingPipe = false
-  newTab = false
-  newWindow = false
-  cmd = record
-  recordLang = ""
-  recordOutputFolder = "."
-  recordBackend = ""
-  recordExportFile = ""
-  recordStylusTrace = ""
-  recordAddress = ""
-  recordSocket = ""
-  recordWithDiff = ""
-  recordStoreTraceFolderForPid = 0
-  recordUpload = false
-  recordMode = some("instrumented")
-  recordUseInterpose = false
-  recordServer = false
-  recordPortable = false
-  recordProgram = "prog"
-  recordArgs = @[]
-VALIDATED replayInteractive = false
---- stderr
---- end
-
-### 240: --m_ode <v> (style variant)
-argv: ct "record" "--m_ode" "instrumented" "prog"
-env: (none)
-exit: 0
---- stdout
-PARSED
-  cwd = none
-  envFiles = @[]
-  env0Files = @[]
-  tmpEnvFiles = @[]
-  tmpEnv0Files = @[]
-  inspect = none
-  remoteDebuggingPort = none
-  remoteDebuggingPipe = false
-  newTab = false
-  newWindow = false
-  cmd = record
-  recordLang = ""
-  recordOutputFolder = "."
-  recordBackend = ""
-  recordExportFile = ""
-  recordStylusTrace = ""
-  recordAddress = ""
-  recordSocket = ""
-  recordWithDiff = ""
-  recordStoreTraceFolderForPid = 0
-  recordUpload = false
-  recordMode = some("instrumented")
-  recordUseInterpose = false
-  recordServer = false
-  recordPortable = false
-  recordProgram = "prog"
-  recordArgs = @[]
-VALIDATED replayInteractive = false
---- stderr
---- end
-
-### 241: --use-interpose
+### 221: --use-interpose
 argv: ct "record" "--use-interpose" "prog"
 env: (none)
 exit: 0
@@ -7395,7 +6569,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = true
   recordServer = false
   recordPortable = false
@@ -7405,7 +6578,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 242: --use-interpose=true
+### 222: --use-interpose=true
 argv: ct "record" "--use-interpose=true" "prog"
 env: (none)
 exit: 0
@@ -7432,7 +6605,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = true
   recordServer = false
   recordPortable = false
@@ -7442,7 +6614,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 243: --use-interpose=false
+### 223: --use-interpose=false
 argv: ct "record" "--use-interpose=false" "prog"
 env: (none)
 exit: 0
@@ -7469,7 +6641,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -7479,7 +6650,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 244: --use-interpose=on
+### 224: --use-interpose=on
 argv: ct "record" "--use-interpose=on" "prog"
 env: (none)
 exit: 0
@@ -7506,7 +6677,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = true
   recordServer = false
   recordPortable = false
@@ -7516,7 +6686,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 245: --use-interpose=off
+### 225: --use-interpose=off
 argv: ct "record" "--use-interpose=off" "prog"
 env: (none)
 exit: 0
@@ -7543,7 +6713,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -7553,7 +6722,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 246: --use-interpose=yes
+### 226: --use-interpose=yes
 argv: ct "record" "--use-interpose=yes" "prog"
 env: (none)
 exit: 0
@@ -7580,7 +6749,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = true
   recordServer = false
   recordPortable = false
@@ -7590,7 +6758,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 247: --use-interpose=no
+### 227: --use-interpose=no
 argv: ct "record" "--use-interpose=no" "prog"
 env: (none)
 exit: 0
@@ -7617,7 +6785,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -7627,7 +6794,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 248: --use-interpose=1
+### 228: --use-interpose=1
 argv: ct "record" "--use-interpose=1" "prog"
 env: (none)
 exit: 0
@@ -7654,7 +6821,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = true
   recordServer = false
   recordPortable = false
@@ -7664,7 +6830,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 249: --use-interpose=0
+### 229: --use-interpose=0
 argv: ct "record" "--use-interpose=0" "prog"
 env: (none)
 exit: 0
@@ -7691,7 +6857,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -7701,7 +6866,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 250: --use-interpose=maybe
+### 230: --use-interpose=maybe
 argv: ct "record" "--use-interpose=maybe" "prog"
 env: (none)
 exit: 1
@@ -7711,7 +6876,7 @@ Error while processing the \e[34muse-interpose=maybe\e[0m parameter: 'maybe' is 
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 251: --use-interpose=
+### 231: --use-interpose=
 argv: ct "record" "--use-interpose=" "prog"
 env: (none)
 exit: 1
@@ -7721,7 +6886,7 @@ Error while processing the \e[34muse-interpose=prog\e[0m parameter: 'prog' is no
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 252: --use-interpose:false
+### 232: --use-interpose:false
 argv: ct "record" "--use-interpose:false" "prog"
 env: (none)
 exit: 0
@@ -7748,7 +6913,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -7758,7 +6922,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 253: --use-interpose false (next word)
+### 233: --use-interpose false (next word)
 argv: ct "record" "--use-interpose" "false" "prog"
 env: (none)
 exit: 0
@@ -7785,7 +6949,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = true
   recordServer = false
   recordPortable = false
@@ -7795,7 +6958,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 254: --use-interpose twice
+### 234: --use-interpose twice
 argv: ct "record" "--use-interpose" "--use-interpose" "prog"
 env: (none)
 exit: 0
@@ -7822,7 +6985,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = true
   recordServer = false
   recordPortable = false
@@ -7832,7 +6994,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 255: --no-use-interpose
+### 235: --no-use-interpose
 argv: ct "record" "--no-use-interpose" "prog"
 env: (none)
 exit: 1
@@ -7842,7 +7004,7 @@ Unrecognized option 'no-use-interpose'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 256: --USE-INTERPOSE (style variant)
+### 236: --USE-INTERPOSE (style variant)
 argv: ct "record" "--USE-INTERPOSE" "prog"
 env: (none)
 exit: 0
@@ -7869,7 +7031,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = true
   recordServer = false
   recordPortable = false
@@ -7879,7 +7040,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 257: --u_se-interpose (style variant)
+### 237: --u_se-interpose (style variant)
 argv: ct "record" "--u_se-interpose" "prog"
 env: (none)
 exit: 0
@@ -7906,7 +7067,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = true
   recordServer = false
   recordPortable = false
@@ -7916,7 +7076,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 258: --use_interpose (style variant)
+### 238: --use_interpose (style variant)
 argv: ct "record" "--use_interpose" "prog"
 env: (none)
 exit: 1
@@ -7926,7 +7086,7 @@ Unrecognized option 'use_interpose'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 259: --useinterpose (style variant)
+### 239: --useinterpose (style variant)
 argv: ct "record" "--useinterpose" "prog"
 env: (none)
 exit: 1
@@ -7936,7 +7096,7 @@ Unrecognized option 'useinterpose'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 260: --server
+### 240: --server
 argv: ct "record" "--server" "prog"
 env: (none)
 exit: 0
@@ -7963,7 +7123,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = true
   recordPortable = false
@@ -7973,7 +7132,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 261: --server=true
+### 241: --server=true
 argv: ct "record" "--server=true" "prog"
 env: (none)
 exit: 0
@@ -8000,7 +7159,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = true
   recordPortable = false
@@ -8010,7 +7168,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 262: --server=false
+### 242: --server=false
 argv: ct "record" "--server=false" "prog"
 env: (none)
 exit: 0
@@ -8037,7 +7195,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -8047,7 +7204,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 263: --server=on
+### 243: --server=on
 argv: ct "record" "--server=on" "prog"
 env: (none)
 exit: 0
@@ -8074,7 +7231,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = true
   recordPortable = false
@@ -8084,7 +7240,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 264: --server=off
+### 244: --server=off
 argv: ct "record" "--server=off" "prog"
 env: (none)
 exit: 0
@@ -8111,7 +7267,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -8121,7 +7276,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 265: --server=yes
+### 245: --server=yes
 argv: ct "record" "--server=yes" "prog"
 env: (none)
 exit: 0
@@ -8148,7 +7303,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = true
   recordPortable = false
@@ -8158,7 +7312,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 266: --server=no
+### 246: --server=no
 argv: ct "record" "--server=no" "prog"
 env: (none)
 exit: 0
@@ -8185,7 +7339,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -8195,7 +7348,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 267: --server=1
+### 247: --server=1
 argv: ct "record" "--server=1" "prog"
 env: (none)
 exit: 0
@@ -8222,7 +7375,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = true
   recordPortable = false
@@ -8232,7 +7384,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 268: --server=0
+### 248: --server=0
 argv: ct "record" "--server=0" "prog"
 env: (none)
 exit: 0
@@ -8259,7 +7411,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -8269,7 +7420,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 269: --server=maybe
+### 249: --server=maybe
 argv: ct "record" "--server=maybe" "prog"
 env: (none)
 exit: 1
@@ -8279,7 +7430,7 @@ Error while processing the \e[34mserver=maybe\e[0m parameter: 'maybe' is not a v
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 270: --server=
+### 250: --server=
 argv: ct "record" "--server=" "prog"
 env: (none)
 exit: 1
@@ -8289,7 +7440,7 @@ Error while processing the \e[34mserver=prog\e[0m parameter: 'prog' is not a val
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 271: --server:false
+### 251: --server:false
 argv: ct "record" "--server:false" "prog"
 env: (none)
 exit: 0
@@ -8316,7 +7467,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -8326,7 +7476,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 272: --server false (next word)
+### 252: --server false (next word)
 argv: ct "record" "--server" "false" "prog"
 env: (none)
 exit: 0
@@ -8353,7 +7503,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = true
   recordPortable = false
@@ -8363,7 +7512,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 273: --server twice
+### 253: --server twice
 argv: ct "record" "--server" "--server" "prog"
 env: (none)
 exit: 0
@@ -8390,7 +7539,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = true
   recordPortable = false
@@ -8400,7 +7548,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 274: --no-server
+### 254: --no-server
 argv: ct "record" "--no-server" "prog"
 env: (none)
 exit: 1
@@ -8410,7 +7558,7 @@ Unrecognized option 'no-server'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 275: --SERVER (style variant)
+### 255: --SERVER (style variant)
 argv: ct "record" "--SERVER" "prog"
 env: (none)
 exit: 0
@@ -8437,7 +7585,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = true
   recordPortable = false
@@ -8447,7 +7594,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 276: --s_erver (style variant)
+### 256: --s_erver (style variant)
 argv: ct "record" "--s_erver" "prog"
 env: (none)
 exit: 0
@@ -8474,7 +7621,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = true
   recordPortable = false
@@ -8484,7 +7630,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 277: --portable
+### 257: --portable
 argv: ct "record" "--portable" "prog"
 env: (none)
 exit: 0
@@ -8511,7 +7657,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = true
@@ -8521,7 +7666,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 278: --portable=true
+### 258: --portable=true
 argv: ct "record" "--portable=true" "prog"
 env: (none)
 exit: 0
@@ -8548,7 +7693,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = true
@@ -8558,7 +7702,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 279: --portable=false
+### 259: --portable=false
 argv: ct "record" "--portable=false" "prog"
 env: (none)
 exit: 0
@@ -8585,7 +7729,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -8595,7 +7738,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 280: --portable=on
+### 260: --portable=on
 argv: ct "record" "--portable=on" "prog"
 env: (none)
 exit: 0
@@ -8622,7 +7765,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = true
@@ -8632,7 +7774,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 281: --portable=off
+### 261: --portable=off
 argv: ct "record" "--portable=off" "prog"
 env: (none)
 exit: 0
@@ -8659,7 +7801,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -8669,7 +7810,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 282: --portable=yes
+### 262: --portable=yes
 argv: ct "record" "--portable=yes" "prog"
 env: (none)
 exit: 0
@@ -8696,7 +7837,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = true
@@ -8706,7 +7846,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 283: --portable=no
+### 263: --portable=no
 argv: ct "record" "--portable=no" "prog"
 env: (none)
 exit: 0
@@ -8733,7 +7873,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -8743,7 +7882,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 284: --portable=1
+### 264: --portable=1
 argv: ct "record" "--portable=1" "prog"
 env: (none)
 exit: 0
@@ -8770,7 +7909,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = true
@@ -8780,7 +7918,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 285: --portable=0
+### 265: --portable=0
 argv: ct "record" "--portable=0" "prog"
 env: (none)
 exit: 0
@@ -8807,7 +7945,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -8817,7 +7954,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 286: --portable=maybe
+### 266: --portable=maybe
 argv: ct "record" "--portable=maybe" "prog"
 env: (none)
 exit: 1
@@ -8827,7 +7964,7 @@ Error while processing the \e[34mportable=maybe\e[0m parameter: 'maybe' is not a
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 287: --portable=
+### 267: --portable=
 argv: ct "record" "--portable=" "prog"
 env: (none)
 exit: 1
@@ -8837,7 +7974,7 @@ Error while processing the \e[34mportable=prog\e[0m parameter: 'prog' is not a v
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 288: --portable:false
+### 268: --portable:false
 argv: ct "record" "--portable:false" "prog"
 env: (none)
 exit: 0
@@ -8864,7 +8001,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -8874,7 +8010,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 289: --portable false (next word)
+### 269: --portable false (next word)
 argv: ct "record" "--portable" "false" "prog"
 env: (none)
 exit: 0
@@ -8901,7 +8037,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = true
@@ -8911,7 +8046,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 290: --portable twice
+### 270: --portable twice
 argv: ct "record" "--portable" "--portable" "prog"
 env: (none)
 exit: 0
@@ -8938,7 +8073,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = true
@@ -8948,7 +8082,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 291: --no-portable
+### 271: --no-portable
 argv: ct "record" "--no-portable" "prog"
 env: (none)
 exit: 1
@@ -8958,7 +8092,7 @@ Unrecognized option 'no-portable'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 292: --PORTABLE (style variant)
+### 272: --PORTABLE (style variant)
 argv: ct "record" "--PORTABLE" "prog"
 env: (none)
 exit: 0
@@ -8985,7 +8119,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = true
@@ -8995,7 +8128,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 293: --p_ortable (style variant)
+### 273: --p_ortable (style variant)
 argv: ct "record" "--p_ortable" "prog"
 env: (none)
 exit: 0
@@ -9022,7 +8155,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = true
@@ -9032,7 +8164,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 294: -oe (cluster)
+### 274: -oe (cluster)
 argv: ct "record" "-oe" "x" "prog"
 env: (none)
 exit: 0
@@ -9059,7 +8191,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -9069,7 +8200,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 295: -o/out (attached)
+### 275: -o/out (attached)
 argv: ct "record" "-o/out" "prog"
 env: (none)
 exit: 0
@@ -9096,7 +8227,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -9106,7 +8236,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 296: env <APP>_LANG
+### 276: env <APP>_LANG
 argv: ct "record" "prog"
 env: <APP>_LANG="ruby"
 exit: 0
@@ -9133,7 +8263,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -9143,7 +8272,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 297: env <APP>_LANG, flag wins
+### 277: env <APP>_LANG, flag wins
 argv: ct "record" "--lang" "python" "prog"
 env: <APP>_LANG="ruby"
 exit: 0
@@ -9170,7 +8299,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -9180,7 +8308,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 298: env <APP>_RECORDPROGRAM (the positional)
+### 278: env <APP>_RECORDPROGRAM (the positional)
 argv: ct "record"
 env: <APP>_RECORDPROGRAM="envprog"
 exit: 0
@@ -9207,7 +8335,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -9217,7 +8344,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 299: env <APP>_RECORDARGS (the list positional)
+### 279: env <APP>_RECORDARGS (the list positional)
 argv: ct "record" "prog"
 env: <APP>_RECORDARGS="a1"
 exit: 0
@@ -9244,7 +8371,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -9254,7 +8380,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 300: env <APP>_STORE_TRACE_FOLDER_FOR_PID=x
+### 280: env <APP>_STORE_TRACE_FOLDER_FOR_PID=x
 argv: ct "record" "prog"
 env: <APP>_STORE_TRACE_FOLDER_FOR_PID="x"
 exit: 1
@@ -9264,7 +8390,7 @@ Error while processing the \e[34mstore-trace-folder-for-pid=x\e[0m parameter: in
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 301: env <APP>_PORTABLE=on
+### 281: env <APP>_PORTABLE=on
 argv: ct "record" "prog"
 env: <APP>_PORTABLE="on"
 exit: 0
@@ -9291,7 +8417,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = true
@@ -9301,7 +8426,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 302: env CODETRACER_PORTABLE (read later, not by the loader)
+### 282: env CODETRACER_PORTABLE (read later, not by the loader)
 argv: ct "record" "prog"
 env: CODETRACER_PORTABLE="on"
 exit: 0
@@ -9328,7 +8453,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -9338,7 +8462,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 303: unknown long option
+### 283: unknown long option
 argv: ct "record" "--bogus" "prog"
 env: (none)
 exit: 1
@@ -9348,7 +8472,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 304: unknown long option with value
+### 284: unknown long option with value
 argv: ct "record" "--bogus=1" "prog"
 env: (none)
 exit: 1
@@ -9358,7 +8482,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 305: unknown short option
+### 285: unknown short option
 argv: ct "record" "-Z" "prog"
 env: (none)
 exit: 1
@@ -9368,7 +8492,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 306: lone -
+### 286: lone -
 argv: ct "record" "-" "prog"
 env: (none)
 exit: 1
@@ -9378,7 +8502,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 307: lone -- then a word
+### 287: lone -- then a word
 argv: ct "record" "--" "w" "prog"
 env: (none)
 exit: 1
@@ -9388,7 +8512,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 308: --=v
+### 288: --=v
 argv: ct "record" "--=v" "prog"
 env: (none)
 exit: 1
@@ -9398,7 +8522,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 309: extra positional
+### 289: extra positional
 argv: ct "record" "prog" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 0
@@ -9425,7 +8549,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -9435,7 +8558,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 310: global --cwd after the command
+### 290: global --cwd after the command
 argv: ct "record" "--cwd" "/w" "prog"
 env: (none)
 exit: 0
@@ -9462,7 +8585,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -9472,7 +8594,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 311: global --new-tab after the command
+### 291: global --new-tab after the command
 argv: ct "record" "--new-tab" "prog"
 env: (none)
 exit: 0
@@ -9499,7 +8621,6 @@ PARSED
   recordWithDiff = ""
   recordStoreTraceFolderForPid = 0
   recordUpload = false
-  recordMode = none
   recordUseInterpose = false
   recordServer = false
   recordPortable = false
@@ -9509,7 +8630,7 @@ VALIDATED replayInteractive = false
 --- stderr
 --- end
 
-### 312: --version after the command
+### 292: --version after the command
 argv: ct "record" "--version" "prog"
 env: (none)
 exit: 0
@@ -9520,7 +8641,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 313: -h after the command
+### 293: -h after the command
 argv: ct "record" "-h" "prog"
 env: (none)
 exit: 0

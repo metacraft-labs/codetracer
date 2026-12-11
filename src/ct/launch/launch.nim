@@ -444,8 +444,7 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
         conf.recordUseInterpose,
         conf.recordProgram, conf.recordArgs,
         server = conf.recordServer,
-        portable = conf.recordPortable,
-        mode = conf.recordMode)
+        portable = conf.recordPortable)
     of StartupCommand.`record-test`:
       recordTest(
         conf.recordTestTestName, conf.recordTestPath,

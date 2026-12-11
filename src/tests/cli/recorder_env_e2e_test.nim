@@ -18,19 +18,22 @@
 ## ## What it covers
 ##
 ## * The switches `--use-interpose` and `--portable` arrive as
-##   `CT_INTERPOSE=on` and `CT_PORTABLE=on`.
-## * The valued option `--mode=<mode>` arrives as `CT_MODE=<mode>`.  Until
-##   2026-12-10 `ct record` refused `--mode`, so the instrumented recording
-##   mode was reachable only by setting `CT_MODE` by hand.
-## * `--mode` takes only the values ct-mcr takes (`hook`, `instrumented`),
-##   and only the native MCR route takes it: `--mode=bogus`, and `--mode` with
-##   `--backend=rr`, are refused by name before the recorder is started.
+##   `CT_INTERPOSE=on` and `CT_PORTABLE=on`.  No recorder option is in the
+##   recorder's argv, before `--` or after it, alone or as `<option>=<value>`
+##   (that argv carries the recorded program's argv after `--`, which is where
+##   an option appended anywhere up the chain lands), and the program and
+##   exactly its arguments follow `--`.
+## * `ct record` refuses `--mode`, in either spelling, and never starts the
+##   recorder.  ct-mcr does not act on a recording mode (it reads no
+##   `CT_MODE`), so a `--mode` that `ct` passed on would make an ordinary
+##   recording that its user takes for the mode they asked for.  `ct record`
+##   keeps refusing the option until the recorder acts on a mode.
 ##
-## Each delivered case also asserts that no recorder option is in the
-## recorder's argv, before `--` or after it, alone or as `<option>=<value>`
-## (that argv carries the recorded program's argv after `--`, which is where
-## an option appended anywhere up the chain lands), and that the program and
-## exactly its arguments follow `--`.
+## Every `ct record` line runs with `CT_MODE`, `CT_INTERPOSE` and
+## `CT_PORTABLE` removed from its environment.  Each process in the chain
+## passes its environment on, so one of them exported by the caller would
+## reach the recorder by itself and pass the delivered case although `ct`
+## forwarded nothing.
 ##
 ## Mocking justification (workspace policy on mock objects): the RECORDER is
 ## replaced, through `ct-native-replay`'s own override `CODETRACER_CT_MCR_CMD`,
@@ -61,6 +64,10 @@ proc ctBinary(): string =
   result = getEnv("CODETRACER_BUILD_DIR", repoRoot() / "src" / "build-debug-repro") /
            "bin" / "ct"
 
+const ScrubbedVariables = ["CT_MODE", "CT_INTERPOSE", "CT_PORTABLE"]
+  ## Removed from the environment of every `ct record` line this suite runs,
+  ## so that only what `ct` itself forwards can reach the recorder.
+
 type
   ChainRun = object
     ## What one `ct record` line did, through the real chain.
@@ -74,7 +81,8 @@ type
 
 proc recordThroughChain(ctOptions: openArray[string]): ChainRun =
   ## Runs `ct record -o <out> <ctOptions> <program> alpha beta` with only the
-  ## recorder replaced, and reports what reached the recorder's door.
+  ## recorder replaced and `ScrubbedVariables` removed from its environment,
+  ## and reports what reached the recorder's door.
   let ct = ctBinary()
   if not (fileExists(ct) and fileExists(ct.parentDir / "db-backend-record") and
           findExe("ct-native-replay").len > 0):
@@ -102,8 +110,12 @@ proc recordThroughChain(ctOptions: openArray[string]): ChainRun =
   var options = ""
   for option in ctOptions:
     options.add " " & quoteShell(option)
+  # `env -u` removes each variable for `ct` and so for the whole chain.
+  var scrub = ""
+  for variable in ScrubbedVariables:
+    scrub.add " -u " & variable
   let cmd = "cd " & quoteShell(work) &
-    " && CODETRACER_CT_MCR_CMD=" & quoteShell(stub) &
+    " && env" & scrub & " CODETRACER_CT_MCR_CMD=" & quoteShell(stub) &
     " timeout 300 " & quoteShell(ct) &
     " record -o " & quoteShell(work / "out") & options & " " &
     quoteShell(result.program) & " alpha beta 2>&1"
@@ -163,24 +175,11 @@ suite "ct record: recorder options arrive at ct-mcr as environment twins":
     for f in failures: checkpoint(f)
     check failures.len == 0
 
-  test "--mode=instrumented reaches the recorder as CT_MODE=instrumented; --mode is in no argv":
-    let failures = deliveredFailures(
-      recordThroughChain(["--backend=mcr", "--mode=instrumented"]),
-      wantEnv = ["CT_MODE=instrumented"],
-      notInArgv = ["--mode", "instrumented"])
-    for f in failures: checkpoint(f)
-    check failures.len == 0
-
-  test "--mode with a value ct-mcr does not take is refused by name; the recorder never starts":
-    let failures = refusedFailures(
-      recordThroughChain(["--backend=mcr", "--mode=bogus"]),
-      mustSay = ["--mode must be 'hook' or 'instrumented', got 'bogus'"])
-    for f in failures: checkpoint(f)
-    check failures.len == 0
-
-  test "--mode on a backend other than MCR is refused by name; the recorder never starts":
-    let failures = refusedFailures(
-      recordThroughChain(["--backend=rr", "--mode=instrumented"]),
-      mustSay = ["--mode requires the MCR backend; current backend is 'rr'"])
-    for f in failures: checkpoint(f)
-    check failures.len == 0
+suite "ct record: --mode is refused while ct-mcr does not act on a recording mode":
+  test "--mode, in either spelling, is refused by name and the recorder never starts":
+    for spelling in [@["--mode=instrumented"], @["--mode", "hook"]]:
+      let failures = refusedFailures(
+        recordThroughChain(@["--backend=mcr"] & spelling),
+        mustSay = ["Unrecognized option 'mode'"])
+      for f in failures: checkpoint($spelling & ": " & f)
+      check failures.len == 0

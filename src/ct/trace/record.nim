@@ -306,8 +306,7 @@ proc record*(lang: string,
              program: string,
              args: seq[string],
              server: bool = false,
-             portable: bool = false,
-             mode: Option[string] = none(string)): Trace =
+             portable: bool = false): Trace =
   # NTR-2: recognize ONCE and carry the result along this invocation's own call
   # chain.  That is ordinary parameter passing, not a cache — Q7 decided there
   # is no cache, and nothing here is persisted, so there is no invalidation
@@ -443,21 +442,6 @@ proc record*(lang: string,
     stderr.writeLine("note: " & portableDecision.implied &
       " implies --portable: the trace carries the files it needs to replay " &
       "on another machine")
-  # `--mode=hook|instrumented` (the `ct record` reference, "Options" and
-  # "Recorder options"): ct-mcr's recording mode, which only the native MCR
-  # route takes.  Decided here for `--portable`'s reasons: with the route
-  # known and before anything is built, spawned or created, so a value ct-mcr
-  # does not take, or another route, is refused by name and nothing records.
-  # It reaches ct-mcr as `CT_MODE` (`recorder_env.nim`), never as a flag.
-  if mode.isSome:
-    let modeForwarding = mcrRecorderForwarding(["--mode=" & mode.get],
-      viaDispatchTable, displayName(recorderSel), nativeBackend)
-    if modeForwarding.refusal.len > 0:
-      for line in modeForwarding.refusal:
-        echo line
-      quit(1)
-    for (k, v) in modeForwarding.env:
-      putEnv(k, v)
   var outputFolderValue = outputFolder
   var programToRecord = program
   var nimcachePath = ""
