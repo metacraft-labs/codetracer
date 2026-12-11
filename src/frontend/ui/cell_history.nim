@@ -28,13 +28,30 @@ from kdom import nil
 import ./origin_chain_runtime
 
 var cellHistoryVMInstance: CellHistoryVM
+var onCellHistoryJumpHook*: proc(eventIndex: int) {.closure.}
+  ## Installed by `ui/terminal_output` so jumping from Cell History while the
+  ## Terminal Output pane is snapped to LIVE automatically enters Replay mode.
+
+proc wireCellHistoryJumpCallbacks(vm: CellHistoryVM) =
+  if vm.isNil:
+    return
+  if vm.onEntryActivated.isNil:
+    vm.onEntryActivated = proc(entry: CellWriteRef; eventJump: JsonNode) =
+      if not onCellHistoryJumpHook.isNil:
+        onCellHistoryJumpHook(entry.attribution.eventIndex)
+  if vm.onEmissionActivated.isNil:
+    vm.onEmissionActivated = proc(entry: CellWriteRef; eventJump: JsonNode) =
+      if not onCellHistoryJumpHook.isNil:
+        onCellHistoryJumpHook(entry.attribution.eventIndex)
 
 proc initCellHistoryVM(store: ReplayDataStore = nil) =
   if not cellHistoryVMInstance.isNil:
     cellHistoryVMInstance.bindReplayStore(store)
+    wireCellHistoryJumpCallbacks(cellHistoryVMInstance)
     return
   cellHistoryVMInstance = createPageLived(proc(): CellHistoryVM =
     createCellHistoryVM(store))
+  wireCellHistoryJumpCallbacks(cellHistoryVMInstance)
 
 proc cellHistoryVM*(): CellHistoryVM =
   initCellHistoryVM()

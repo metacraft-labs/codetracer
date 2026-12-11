@@ -6,18 +6,20 @@
 ##
 ## Spec: `codetracer-specs/spec/GUI/Core-Panes/Terminal-Output-Pane.md`.
 ##
-## ONE generic builder serves both renderers (Mock for the headless suites,
-## Web for the product), so the tree a suite asserts is the tree the desktop
-## mounts.
-##
-## Supports:
-##   * 3-way header switcher: Screen | Line | Raw
-##   * Live <-> Recorded mode toggle wired to TerminalOutputModel / live PTY
-##   * Cell Picker (`🎯`) & click-any-cell in Screen view -> CellHistoryVM
-##   * Kitty APC / Sixel DCS image placement overlays in Screen view
-##   * Raw stream tokenized clickable CSI/SGR/OSC/KITTY/SIXEL pills +
-##     stdout/stderr filter + synchronized Hex/ASCII view
-##   * Zero `innerHTML` sinks (PLAT-52).
+## Unified Scrubber Bar V2 architecture:
+##   * Zero tab-header controls & zero top toolbar row — 100% vertical area for
+##     the terminal grid and zero layout shift between Live and Replay.
+##   * Real dynamic PTY grid sizing via ResizeObserver monospace cell probing
+##     -> `TIOCSWINSZ` resize reflow (zero CSS `transform: scale`!).
+##   * Single always-present Loop-Iteration-Picker-style bottom scrubber dock:
+##       - Fine byte-group steppers (bespoke 14px SVG chevrons)
+##       - Custom pill-thumb scrubber track with right-edge LIVE snap + HCR markers
+##       - Running / rewinding tabular-nums clock (`MM:SS.d`)
+##       - Compact `Alt Screen | Lines` icon segmented toggle
+##       - Compact `Raw` toggle (layered raw byte-event ribbon directly behind
+##         the translucent glass scrubber bar, synced in lockstep)
+##       - Compact `Cell Picker` crosshair SVG icon button (zero emoji)
+##   * Zero `innerHTML` sinks for program output (PLAT-52).
 
 import std/[math, strutils, tables, unicode]
 when defined(ctWasmCore):
@@ -56,15 +58,15 @@ proc fragmentClass*(focusRRTicks, fragRRTicks: uint64): string =
   $fragmentTense(focusRRTicks, fragRRTicks)
 
 proc scrubberLabel*(vm: TerminalOutputVM): string =
+  if vm.paneMode.val == tmdLive:
+    return "LIVE · " & formatScrubberClock(vm.liveElapsedMs.val)
   let n = vm.events.val.len
   let w = vm.shownWrite.val
   if n == 0:
-    return "no writes"
+    return formatScrubberClock(0) & " · no writes"
   if w < 0:
-    return "before the first write (" & $n & " writes)"
-  "write " & $(w + 1) & " / " & $n & " · tick " &
-    $vm.events.val[w].rrTicks &
-    (if vm.scrubPreview.val >= 0: " · scrubbing" else: "")
+    return formatScrubberClock(0) & " · 0/" & $n
+  formatScrubberClock(vm.displayedClockMs()) & " · " & $(w + 1) & "/" & $n
 
 proc rawKindSlug(k: RawTokenKind): string =
   case k
@@ -80,17 +82,610 @@ proc rawKindSlug(k: RawTokenKind): string =
 
 proc rawPillColors(k: RawTokenKind): tuple[bg, fg, border: string] =
   case k
-  of rtCsi: ("rgba(88,166,255,0.16)", "#79c0ff", "rgba(88,166,255,0.45)")
-  of rtSgr: ("rgba(210,168,255,0.16)", "#d2a8ff", "rgba(210,168,255,0.45)")
-  of rtOsc: ("rgba(63,185,80,0.16)", "#7ee787", "rgba(63,185,80,0.45)")
-  of rtControl: ("rgba(210,153,34,0.16)", "#e3b341", "rgba(210,153,34,0.45)")
-  of rtKittyGraphics: ("rgba(56,189,248,0.22)", "#38bdf8", "rgba(56,189,248,0.55)")
-  of rtSixelGraphics: ("rgba(244,114,182,0.20)", "#f472b6", "rgba(244,114,182,0.55)")
-  of rtEsc: ("rgba(139,148,158,0.18)", "#c9d1d9", "rgba(139,148,158,0.45)")
-  of rtInvalidUtf8: ("rgba(248,81,73,0.22)", "#ff7b72", "rgba(248,81,73,0.6)")
-  of rtText: ("transparent", "inherit", "transparent")
+  of rtCsi: ("rgba(129,140,248,0.22)", "#c7d2fe", "rgba(129,140,248,0.48)")
+  of rtSgr: ("rgba(167,139,250,0.22)", "#ddd6fe", "rgba(167,139,250,0.48)")
+  of rtOsc: ("rgba(74,222,128,0.20)", "#bbf7d0", "rgba(74,222,128,0.44)")
+  of rtControl: ("rgba(250,204,21,0.18)", "#fef08a", "rgba(250,204,21,0.42)")
+  of rtKittyGraphics: ("rgba(34,211,238,0.22)", "#a5f3fc", "rgba(34,211,238,0.48)")
+  of rtSixelGraphics: ("rgba(251,146,60,0.22)", "#fed7aa", "rgba(251,146,60,0.46)")
+  of rtEsc: ("rgba(180,180,180,0.18)", "#e5e5e5", "rgba(180,180,180,0.36)")
+  of rtInvalidUtf8: ("rgba(252,165,165,0.24)", "#fecaca", "rgba(252,165,165,0.50)")
+  of rtText: ("transparent", "#d4d4d4", "transparent")
+
+proc scrubberProgressPct*(vm: TerminalOutputVM): float =
+  let maxSlot = vm.scrubberMaxSlot()
+  if maxSlot <= 0:
+    return if vm.paneMode.val == tmdLive: 100.0 else: 0.0
+  let cur = vm.scrubberCurrentSlot()
+  100.0 * (float(max(0, min(cur, maxSlot))) / float(maxSlot))
+
+# ---------------------------------------------------------------------------
+# Bespoke 14px CodeTracer-aligned SVG icons (stroke-width 1.5, currentColor)
+# ---------------------------------------------------------------------------
+
+const
+  SvgStepBack = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M9.75 3.75L5.5 8L9.75 12.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
+  SvgStepFwd = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M6.25 3.75L10.5 8L6.25 12.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
+  SvgAltScreen = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2.75" width="12" height="10.5" rx="1.75" stroke="currentColor" stroke-width="1.5"/><path d="M5 6.5L7 8L5 9.5M8.5 9.5H11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
+  SvgLinesView = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M2.75 4.25H13.25M2.75 8H10.75M2.75 11.75H12.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>"""
+  SvgRawStream = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M5.5 4.5L2.25 8L5.5 11.5M10.5 4.5L13.75 8L10.5 11.5M8.75 3.5L7.25 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
+  SvgCellPicker = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="8" cy="8" r="4.25" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75V4M8 12V14.25M1.75 8H4M12 8H14.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="8" r="1" fill="currentColor"/></svg>"""
+
+# ---------------------------------------------------------------------------
+# JS DOM helpers & CodeTracer Design System stylesheet injection
+# ---------------------------------------------------------------------------
 
 when defined(js):
+  const TerminalScrubberCss = """
+@keyframes ct-live-pulse {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.55); }
+  50% { opacity: 0.78; box-shadow: 0 0 0 4px rgba(74, 222, 128, 0); }
+}
+
+.isonim-terminal-output {
+  display: flex !important;
+  flex-direction: column !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  background: #1b1b1b;
+  color: #f3f3f3;
+  position: relative;
+  overflow: hidden;
+  font-family: "SpaceGrotesk", sans-serif;
+}
+
+.isonim-terminal-output .terminal-screen {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  outline: none;
+  position: relative;
+  background: #161616;
+}
+
+.isonim-terminal-output .terminal-screen-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  padding: 4px 6px;
+  box-sizing: border-box;
+  background: #161616;
+}
+
+.isonim-terminal-output .terminal-screen-viewport.is-recorded-scroll {
+  overflow: auto;
+}
+
+.isonim-terminal-output .terminal-screen-grid-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.isonim-terminal-output .terminal-screen-grid {
+  display: block;
+  white-space: pre;
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 13px;
+  line-height: 1.25;
+  color: #f3f3f3;
+  user-select: none;
+}
+
+.isonim-terminal-output .terminal-screen-row {
+  white-space: pre;
+  height: 1.25em;
+  line-height: 1.25em;
+  position: relative;
+}
+
+.isonim-terminal-output .terminal-cell-probe {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: pre;
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 13px;
+  line-height: 1.25;
+  top: -9999px;
+  left: -9999px;
+}
+
+.isonim-terminal-output .ct-term-scrubber-dock {
+  position: relative;
+  flex: 0 0 36px;
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
+  box-sizing: border-box;
+  z-index: 6;
+  background: #222222;
+  border-top: 1px solid #3a3a3a;
+}
+
+/* Raw byte-event ribbon rendered DIRECTLY BEHIND the translucent scrubber bar */
+.isonim-terminal-output .ct-term-raw-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 68px;
+  z-index: 1;
+  background: rgba(18, 18, 21, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-top: 1px solid #3a3a3a;
+  box-shadow: 0 -8px 22px rgba(0, 0, 0, 0.56);
+  display: none;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.isonim-terminal-output .ct-term-raw-strip.is-open {
+  display: flex;
+}
+
+.isonim-terminal-output .ct-term-raw-ribbon-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 31px;
+  padding: 0 22px 0 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  scrollbar-width: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  -webkit-mask-image: linear-gradient(to right, black 91%, transparent 100%);
+  mask-image: linear-gradient(to right, black 91%, transparent 100%);
+}
+
+.isonim-terminal-output .ct-term-raw-ribbon-top::-webkit-scrollbar {
+  display: none;
+}
+
+.isonim-terminal-output .ct-term-raw-ribbon-under {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 11px;
+  color: rgba(200, 200, 200, 0.62);
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+.isonim-terminal-output .ct-term-raw-ribbon-under .ct-raw-under-tok {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.isonim-terminal-output .ct-term-raw-ribbon-under .ct-raw-under-tok.active {
+  color: #e0e7ff;
+  background: rgba(129, 140, 248, 0.24);
+  border-color: rgba(129, 140, 248, 0.55);
+}
+
+.isonim-terminal-output .terminal-raw-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 3px;
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 10.5px;
+  line-height: 1;
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: background-color 100ms ease, border-color 100ms ease, opacity 100ms ease;
+}
+
+.isonim-terminal-output .terminal-raw-pill.future {
+  opacity: 0.45;
+}
+
+.isonim-terminal-output .terminal-raw-pill.active {
+  box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.85);
+  filter: brightness(1.16);
+}
+
+.isonim-terminal-output .terminal-raw-text {
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 10.5px;
+  color: #c8c8c8;
+  padding: 0 3px;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.isonim-terminal-output .terminal-raw-text.active {
+  color: #f3f3f3;
+  background: rgba(129, 140, 248, 0.18);
+  border-radius: 3px;
+}
+
+/* Single-row Loop-Iteration-Picker-style scrubber bar */
+.isonim-terminal-output .ct-term-scrubber-bar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  background: #222222;
+  transition: background-color 140ms ease, backdrop-filter 140ms ease;
+}
+
+.isonim-terminal-output .ct-term-scrubber-bar.raw-translucent {
+  background: rgba(24, 24, 26, 0.46);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  border-top: 1px solid rgba(129, 140, 248, 0.28);
+}
+
+.isonim-terminal-output .ct-term-step-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.isonim-terminal-output .ct-term-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid #3a3a3a;
+  border-radius: 4px;
+  background: #242424;
+  color: #dddddd;
+  cursor: pointer;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+
+.isonim-terminal-output .ct-term-icon-btn:hover {
+  background: #333333;
+  border-color: #818181;
+  color: #f3f3f3;
+}
+
+.isonim-terminal-output .ct-term-icon-btn.active {
+  background: rgba(99, 102, 241, 0.20);
+  border-color: #6366f1;
+  color: #a5b4fc;
+}
+
+.isonim-terminal-output .ct-term-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid #3a3a3a;
+  border-radius: 4px;
+  background: #242424;
+  color: #c8c8c8;
+  font-family: "SpaceGrotesk", sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+
+.isonim-terminal-output .ct-term-pill-btn:hover {
+  background: #333333;
+  border-color: #818181;
+  color: #f3f3f3;
+}
+
+.isonim-terminal-output .ct-term-pill-btn.active {
+  background: rgba(99, 102, 241, 0.20);
+  border-color: #6366f1;
+  color: #f3f3f3;
+}
+
+/* Loop-Iteration-Picker-style custom track */
+.isonim-terminal-output .ct-term-track-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 96px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
+  padding: 0 4px;
+  box-sizing: border-box;
+}
+
+.isonim-terminal-output .ct-term-track-rail {
+  position: relative;
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: #3a3a3a;
+  overflow: visible;
+}
+
+.isonim-terminal-output .ct-term-track-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: #818cf8;
+  pointer-events: none;
+}
+
+.isonim-terminal-output .ct-term-track-wrap.is-live .ct-term-track-fill {
+  background: linear-gradient(90deg, #6366f1 0%, #4ade80 100%);
+}
+
+.isonim-terminal-output .ct-term-track-live-zone {
+  position: absolute;
+  right: 0;
+  top: -2px;
+  width: 6px;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(74, 222, 128, 0.35);
+  pointer-events: none;
+}
+
+.isonim-terminal-output .ct-term-track-thumb {
+  position: absolute;
+  top: 50%;
+  width: 6px;
+  height: 15px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  background: #f3f3f3;
+  box-shadow: 0 0 0 1.5px rgba(129, 140, 248, 0.9), 0 1px 4px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.isonim-terminal-output .ct-term-track-wrap:hover .ct-term-track-thumb {
+  width: 7px;
+  height: 16px;
+}
+
+.isonim-terminal-output .ct-term-track-wrap.is-live .ct-term-track-thumb {
+  background: #4ade80;
+  box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.32), 0 0 10px rgba(74, 222, 128, 0.7);
+}
+
+.isonim-terminal-output .terminal-scrubber-marks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.isonim-terminal-output .terminal-scrubber-mark {
+  position: absolute;
+  top: -2px;
+  width: 2px;
+  height: 7px;
+  border-radius: 1px;
+  transform: translateX(-50%);
+  opacity: 0.78;
+}
+
+.isonim-terminal-output .ct-term-hcr-marks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.isonim-terminal-output .ct-term-hcr-mark {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 13px;
+  border-radius: 2px;
+  transform: translate(-50%, -50%);
+  background: #f59e0b;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.80);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.isonim-terminal-output .ct-term-hcr-mark::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  transform: translateX(-50%);
+  background: #fde68a;
+}
+
+.isonim-terminal-output .terminal-scrubber-range {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+/* Status + Tabular Running/Rewinding Clock pill */
+.isonim-terminal-output .ct-term-clock-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid #3a3a3a;
+  background: #242424;
+  color: #f3f3f3;
+  cursor: pointer;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  transition: background-color 100ms ease, border-color 100ms ease;
+}
+
+.isonim-terminal-output .ct-term-clock-pill:hover {
+  border-color: #818181;
+  background: #2d2d2d;
+}
+
+.isonim-terminal-output .ct-term-clock-pill.is-live {
+  border-color: rgba(74, 222, 128, 0.45);
+  background: rgba(74, 222, 128, 0.11);
+}
+
+.isonim-terminal-output .ct-term-clock-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #818cf8;
+  flex: 0 0 auto;
+}
+
+.isonim-terminal-output .ct-term-clock-pill.is-live .ct-term-clock-dot {
+  background: #4ade80;
+  animation: ct-live-pulse 1.8s ease-in-out infinite;
+}
+
+.isonim-terminal-output .ct-term-live-badge {
+  font-family: "SpaceGrotesk", sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #bbf7d0;
+  text-transform: uppercase;
+}
+
+.isonim-terminal-output .ct-term-clock-pill:not(.is-live) .ct-term-live-badge {
+  color: #a5b4fc;
+}
+
+.isonim-terminal-output .ct-term-clock-time {
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #f3f3f3;
+  letter-spacing: -0.01em;
+}
+
+.isonim-terminal-output .ct-term-clock-meta {
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: #919191;
+}
+
+.isonim-terminal-output .ct-term-divider {
+  width: 1px;
+  height: 14px;
+  background: #3a3a3a;
+  flex: 0 0 auto;
+}
+
+/* Segmented Alt Screen | Lines icon switcher */
+.isonim-terminal-output .ct-term-view-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  padding: 2px;
+  border: 1px solid #3a3a3a;
+  border-radius: 4px;
+  background: #1b1b1b;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+}
+
+.isonim-terminal-output .ct-term-view-seg .terminal-view-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: #919191;
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+
+.isonim-terminal-output .ct-term-view-seg .terminal-view-button:hover {
+  color: #dddddd;
+}
+
+.isonim-terminal-output .ct-term-view-seg .terminal-view-button.active {
+  background: #333333;
+  color: #f3f3f3;
+}
+
+.isonim-terminal-output .terminal-live-status {
+  position: absolute;
+  right: 10px;
+  bottom: 42px;
+  z-index: 8;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(36, 36, 36, 0.92);
+  border: 1px solid rgba(253, 186, 116, 0.45);
+  color: #fdba74;
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.isonim-terminal-output .terminal-live-status:empty {
+  display: none;
+}
+"""
+
+  proc ensureTerminalScrubberStyles(css: cstring) {.importjs: """
+    (function(css) {
+      if (typeof document === 'undefined' || !document.head) return;
+      var existing = document.getElementById('ct-terminal-scrubber-v2-css');
+      if (existing) {
+        if (existing.textContent !== css) existing.textContent = css;
+        return;
+      }
+      var st = document.createElement('style');
+      st.id = 'ct-terminal-scrubber-v2-css';
+      st.textContent = css;
+      document.head.appendChild(st);
+    })(#)""".}
+
+  proc setStaticSvgIconJs(host: isonim_dom.Node; svgMarkup: cstring) {.importjs: """
+    (function(host, svg) {
+      if (!host) return;
+      host.innerHTML = svg;
+    })(#, #)""".}
+
   proc evKey(ev: isonim_dom.Event): cstring {.importjs: "(#.key || '')".}
   proc evCtrl(ev: isonim_dom.Event): bool {.importjs: "Boolean(#.ctrlKey)".}
   proc evAlt(ev: isonim_dom.Event): bool {.importjs: "Boolean(#.altKey)".}
@@ -117,25 +712,123 @@ when defined(js):
       var col = Math.floor(rel * totalCols);
       return Math.max(0, Math.min(totalCols - 1, col));
     })(#, #, #)""".}
-  proc fitScreenGrid(box, grid: isonim_dom.Node) {.importjs: """
-    (function(box, grid) {
-      var fit = function() {
-        grid.style.transform = '';
-        var gw = grid.scrollWidth, gh = grid.scrollHeight;
-        var bw = box.clientWidth - 10, bh = box.clientHeight - 10;
-        if (!gw || !gh || bw <= 0 || bh <= 0) return;
-        var s = Math.min(1.65, Math.min(bw / gw, bh / gh));
-        grid.style.transformOrigin = 'top left';
-        grid.style.transform = 'scale(' + s + ')';
-        grid.setAttribute('data-scale', String(Math.round(s * 1000) / 1000));
-      };
-      if (!box.__ctGridFitObserved && typeof ResizeObserver === 'function') {
-        box.__ctGridFitObserved = true;
-        new ResizeObserver(function() { fit(); }).observe(box);
+
+  proc wireDynamicPtyResizeObserver(viewport, probe: isonim_dom.Node;
+                                    onSize: proc(cols, rows: int)) {.importjs: """
+    (function(box, probe, onSize) {
+      if (!box || box.__ctDynamicPtyObserved) return;
+      box.__ctDynamicPtyObserved = true;
+      var timer = null;
+      var lastCols = 0, lastRows = 0;
+      function measureNow() {
+        var bw = box.clientWidth;
+        var bh = box.clientHeight;
+        if (bw < 60 || bh < 40) return;
+        var cs = window.getComputedStyle ? window.getComputedStyle(box) : null;
+        var padX = cs ? (parseFloat(cs.paddingLeft || '0') + parseFloat(cs.paddingRight || '0')) : 12;
+        var padY = cs ? (parseFloat(cs.paddingTop || '0') + parseFloat(cs.paddingBottom || '0')) : 8;
+        var availW = Math.max(40, bw - padX);
+        var availH = Math.max(32, bh - padY);
+        var cellW = 7.8, cellH = 16.25;
+        if (probe) {
+          var pr = probe.getBoundingClientRect();
+          if (pr && pr.width > 10 && pr.height > 6) {
+            cellW = pr.width / 10.0;
+            cellH = pr.height;
+          }
+        }
+        var cols = Math.max(20, Math.min(320, Math.floor(availW / cellW)));
+        var rows = Math.max(6, Math.min(120, Math.floor(availH / cellH)));
+        if (cols !== lastCols || rows !== lastRows) {
+          lastCols = cols;
+          lastRows = rows;
+          onSize(cols, rows);
+        }
       }
-      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fit);
-      else fit();
+      function scheduleMeasure() {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(function() {
+          timer = null;
+          measureNow();
+        }, 50);
+      }
+      if (typeof ResizeObserver === 'function') {
+        new ResizeObserver(function() { scheduleMeasure(); }).observe(box);
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(measureNow);
+      } else {
+        setTimeout(measureNow, 16);
+      }
+    })(#, #, #)""".}
+
+  proc wireScrubberTrackPointer(trackEl: isonim_dom.Node;
+                                onFrac: proc(frac: float; commit: bool)) {.importjs: """
+    (function(track, onFrac) {
+      if (!track || track.__ctTrackPointerWired) return;
+      track.__ctTrackPointerWired = true;
+      var dragging = false;
+      function calcFrac(ev) {
+        var r = track.getBoundingClientRect();
+        if (!r || r.width <= 0) return 0;
+        var f = (ev.clientX - r.left) / r.width;
+        return Math.max(0, Math.min(1, f));
+      }
+      track.addEventListener('pointerdown', function(ev) {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        dragging = true;
+        if (track.setPointerCapture) {
+          try { track.setPointerCapture(ev.pointerId); } catch (e) {}
+        }
+        onFrac(calcFrac(ev), false);
+      });
+      track.addEventListener('pointermove', function(ev) {
+        if (!dragging) return;
+        ev.preventDefault();
+        onFrac(calcFrac(ev), false);
+      });
+      function finish(ev) {
+        if (!dragging) return;
+        dragging = false;
+        onFrac(calcFrac(ev), true);
+      }
+      track.addEventListener('pointerup', finish);
+      track.addEventListener('pointercancel', finish);
     })(#, #)""".}
+
+  proc syncRawRibbonScroll(ribbonEl: isonim_dom.Node) {.importjs: """
+    (function(ribbon) {
+      if (!ribbon || !ribbon.querySelector) return;
+      var active = ribbon.querySelector('.active');
+      if (!active) return;
+      var target = active.offsetLeft - Math.max(0, (ribbon.clientWidth - active.offsetWidth) / 2);
+      ribbon.scrollLeft = Math.max(0, target);
+    })(#)""".}
+
+  proc startLiveClockTicker(panelEl: isonim_dom.Node;
+                            isLiveFn: proc(): bool;
+                            onTickMs: proc(elapsedMs: int)) {.importjs: """
+    (function(panel, isLiveFn, onTickMs) {
+      if (!panel || panel.__ctClockTickerStarted) return;
+      panel.__ctClockTickerStarted = true;
+      var elapsed = 0;
+      var lastTs = performance.now();
+      var timer = setInterval(function() {
+        if (!panel.isConnected) {
+          clearInterval(timer);
+          return;
+        }
+        var now = performance.now();
+        var dt = now - lastTs;
+        lastTs = now;
+        if (isLiveFn()) {
+          elapsed += Math.max(0, Math.round(dt));
+          onTickMs(elapsed);
+        }
+      }, 100);
+    })(#, #, #)""".}
+
   proc wireLiveGridMouseDrag(grid: isonim_dom.Node;
                              onEvt: proc(btn, col, row: int; pressed: bool)) {.importjs: """
     (function(grid, onEvt) {
@@ -182,6 +875,17 @@ when defined(js):
       });
     })(#, #)""".}
 
+proc attachSvgIcon[R, N](r: R; host: N; iconName, svgMarkup: string) =
+  mixin createElement, setAttribute, appendChild
+  when defined(js):
+    when N is isonim_dom.Element:
+      setStaticSvgIconJs(isonim_dom.Node(host), cstring(svgMarkup))
+      return
+  let marker = r.createElement("span")
+  r.setAttribute(marker, "class", "ct-svg-icon")
+  r.setAttribute(marker, "data-icon", iconName)
+  r.appendChild(host, marker)
+
 proc keyToLiveBytes(key: string; ctrl, alt: bool): string =
   if ctrl and key.len == 1:
     let ch = key[0].toLowerAscii
@@ -212,10 +916,10 @@ proc stepKey*(vm: TerminalOutputVM; key: string): bool =
     return false
   case fieldKeyOf(key)
   of fkLeft:
-    discard vm.stepWrite(-1)
+    discard vm.stepByteGroup(-1)
     true
   of fkRight:
-    discard vm.stepWrite(1)
+    discard vm.stepByteGroup(1)
     true
   else: false
 
@@ -247,11 +951,6 @@ proc setValue[R, N](r: R; n: N; v: string) =
       r.setAttribute(n, "value", v)
   else:
     r.setAttribute(n, "value", v)
-
-proc fitGrid[R, N](r: R; box, grid: N) =
-  when defined(js):
-    when N is isonim_dom.Element:
-      fitScreenGrid(isonim_dom.Node(box), isonim_dom.Node(grid))
 
 proc wireScreenKeys[R, N](r: R; node: N; vm: TerminalOutputVM) =
   mixin addEventListener
@@ -337,12 +1036,12 @@ proc styleToolbarBtn[R, N](r: R; btn: N; active: bool) =
   r.setStyle(btn, "border-radius", "4px")
   r.setStyle(btn, "cursor", "pointer")
   r.setStyle(btn, "border",
-    if active: "1px solid rgba(88,166,255,0.85)"
-    else: "1px solid rgba(255,255,255,0.16)")
+    if active: "1px solid #6366f1"
+    else: "1px solid #3a3a3a")
   r.setStyle(btn, "background",
-    if active: "rgba(88,166,255,0.22)"
-    else: "rgba(255,255,255,0.04)")
-  r.setStyle(btn, "color", if active: "#ffffff" else: "inherit")
+    if active: "rgba(99,102,241,0.20)"
+    else: "#242424")
+  r.setStyle(btn, "color", if active: "#f3f3f3" else: "#c8c8c8")
 
 proc renderScreenRows[R, N](r: R; grid: N; screen: TermScreen;
                             vm: TerminalOutputVM;
@@ -353,9 +1052,6 @@ proc renderScreenRows[R, N](r: R; grid: N; screen: TermScreen;
   for row in 0 ..< screen.rows:
     let rowNode = el(r, "div", "terminal-screen-row")
     r.setAttribute(rowNode, "data-row", $row)
-    r.setStyle(rowNode, "white-space", "pre")
-    r.setStyle(rowNode, "height", "1.25em")
-    r.setStyle(rowNode, "position", "relative")
     var colCursor = 0
     for run in screen.screenRowRuns(row):
       let runes = toRunes(run.text)
@@ -370,9 +1066,9 @@ proc renderScreenRows[R, N](r: R; grid: N; screen: TermScreen;
         let selSpan = styledSpan(r, $runes[offset .. offset], run.attrs)
         r.setAttribute(selSpan, "class", "terminal-cell-selected")
         r.setAttribute(selSpan, "data-col", $selectedCol)
-        r.setStyle(selSpan, "outline", "2px solid #58a6ff")
-        r.setStyle(selSpan, "box-shadow", "0 0 8px rgba(88,166,255,0.9)")
-        r.setStyle(selSpan, "background-color", "rgba(88,166,255,0.38)")
+        r.setStyle(selSpan, "outline", "1.5px solid #818cf8")
+        r.setStyle(selSpan, "box-shadow", "0 0 8px rgba(129,140,248,0.85)")
+        r.setStyle(selSpan, "background-color", "rgba(99,102,241,0.34)")
         r.setStyle(selSpan, "border-radius", "2px")
         r.appendChild(rowNode, selSpan)
         if offset + 1 < runes.len:
@@ -390,119 +1086,38 @@ proc renderScreenRows[R, N](r: R; grid: N; screen: TermScreen;
 
 proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   mixin createElement, setAttribute, clearChildren, appendChild, createTextNode, setStyle, addEventListener
+  when defined(js):
+    when N is isonim_dom.Element:
+      ensureTerminalScrubberStyles(cstring(TerminalScrubberCss))
+
   let panel = r.createElement("div")
   r.setAttribute(panel, "class",
                  "component-container terminal isonim-terminal-output")
 
-  # -- Header toolbar: Screen | Line | Raw + Cell Picker + Live <-> Recorded --
-  let toggle = el(r, "div", "terminal-view-toggle terminal-output-toolbar")
-  r.setStyle(toggle, "display", "flex")
-  r.setStyle(toggle, "align-items", "center")
-  r.setStyle(toggle, "gap", "6px")
-  r.setStyle(toggle, "padding", "4px 8px")
-  r.setStyle(toggle, "border-bottom", "1px solid rgba(255,255,255,0.12)")
-  r.setStyle(toggle, "flex", "0 0 auto")
-  r.setStyle(toggle, "flex-wrap", "wrap")
-
-  let screenButton = el(r, "button", "terminal-view-button")
-  r.setAttribute(screenButton, "type", "button")
-  r.setAttribute(screenButton, "data-view", $tvScreen)
-  r.appendChild(screenButton, r.createTextNode("Screen"))
-
-  let linesButton = el(r, "button", "terminal-view-button")
-  r.setAttribute(linesButton, "type", "button")
-  r.setAttribute(linesButton, "data-view", $tvLines)
-  r.appendChild(linesButton, r.createTextNode("Line"))
-
-  let rawButton = el(r, "button", "terminal-view-button")
-  r.setAttribute(rawButton, "type", "button")
-  r.setAttribute(rawButton, "data-view", $tvRaw)
-  r.appendChild(rawButton, r.createTextNode("Raw"))
-
-  r.addEventListener(screenButton, "click", proc() = vm.setView(tvScreen))
-  r.addEventListener(linesButton, "click", proc() = vm.setView(tvLines))
-  r.addEventListener(rawButton, "click", proc() = vm.setView(tvRaw))
-
-  let pickerButton = el(r, "button", "terminal-cell-picker-button")
-  r.setAttribute(pickerButton, "type", "button")
-  r.setAttribute(pickerButton, "data-cell-picker", "toggle")
-  r.setAttribute(pickerButton, "title", "Cell Picker: click any terminal cell to inspect Cell History")
-  r.appendChild(pickerButton, r.createTextNode("🎯 Cell Picker"))
-  r.addEventListener(pickerButton, "click", proc() = vm.toggleCellPicker())
-
-  let modeSpacer = el(r, "span", "terminal-toolbar-spacer")
-  r.setStyle(modeSpacer, "flex", "1 1 auto")
-
-  let liveStatus = el(r, "span", "terminal-live-status")
-  r.setStyle(liveStatus, "font-size", "11px")
-  r.setStyle(liveStatus, "opacity", "0.8")
-  r.setStyle(liveStatus, "color", "#e3b341")
-
-  let modeGroup = el(r, "div", "terminal-mode-toggle")
-  r.setStyle(modeGroup, "display", "inline-flex")
-  r.setStyle(modeGroup, "gap", "4px")
-
-  let liveButton = el(r, "button", "terminal-mode-button")
-  r.setAttribute(liveButton, "type", "button")
-  r.setAttribute(liveButton, "data-pane-mode", $tmdLive)
-  r.appendChild(liveButton, r.createTextNode("Live"))
-  r.addEventListener(liveButton, "click", proc() =
-    discard vm.switchToLive())
-
-  let recordedButton = el(r, "button", "terminal-mode-button")
-  r.setAttribute(recordedButton, "type", "button")
-  r.setAttribute(recordedButton, "data-pane-mode", $tmdRecorded)
-  r.appendChild(recordedButton, r.createTextNode("Recorded"))
-  r.addEventListener(recordedButton, "click", proc() =
-    discard vm.switchToRecorded())
-
-  r.appendChild(modeGroup, liveButton)
-  r.appendChild(modeGroup, recordedButton)
-
-  r.appendChild(toggle, screenButton)
-  r.appendChild(toggle, linesButton)
-  r.appendChild(toggle, rawButton)
-  r.appendChild(toggle, pickerButton)
-  r.appendChild(toggle, modeSpacer)
-  r.appendChild(toggle, liveStatus)
-  r.appendChild(toggle, modeGroup)
-  r.appendChild(panel, toggle)
-
-  # -- Line view --
+  # -- Line view (takes 100% area above the constant-height scrubber dock) --
   let pre = r.createElement("pre")
   r.appendChild(panel, pre)
 
-  # -- Screen view (Recorded & Live) --
+  # -- Screen view (Recorded & Live — ZERO CSS scaling, real PTY reflow!) --
   let screenNode = el(r, "div", "terminal-screen")
   r.setAttribute(screenNode, "tabindex", "0")
-  r.setStyle(screenNode, "flex-direction", "column")
-  r.setStyle(screenNode, "flex", "1 1 auto")
-  r.setStyle(screenNode, "min-height", "0")
-  r.setStyle(screenNode, "height", "100%")
-  r.setStyle(screenNode, "outline", "none")
 
   let viewport = el(r, "div", "terminal-screen-viewport")
-  r.setStyle(viewport, "flex", "1 1 auto")
-  r.setStyle(viewport, "overflow", "auto")
-  r.setStyle(viewport, "min-height", "0")
-  r.setStyle(viewport, "position", "relative")
-  r.setStyle(viewport, "padding", "4px 6px")
+
+  let cellProbe = el(r, "span", "terminal-cell-probe")
+  r.appendChild(cellProbe, r.createTextNode("MMMMMMMMMM"))
+  r.appendChild(viewport, cellProbe)
 
   let gridWrap = el(r, "div", "terminal-screen-grid-wrap")
-  r.setStyle(gridWrap, "position", "relative")
-  r.setStyle(gridWrap, "display", "inline-block")
-
   let grid = el(r, "div", "terminal-screen-grid")
-  r.setStyle(grid, "display", "inline-block")
-  r.setStyle(grid, "white-space", "pre")
-  r.setStyle(grid, "font-family", "\"SpaceMono\", monospace")
-  r.setStyle(grid, "line-height", "1.25")
-  r.setStyle(grid, "cursor", "pointer")
   when defined(js):
     when N is isonim_dom.Element:
       wireLiveGridMouseDrag(isonim_dom.Node(grid), proc(btn, col, row: int; pressed: bool) =
         if vm.paneMode.val == tmdLive:
           discard vm.sendLiveMouse(btn, col, row, pressed))
+      wireDynamicPtyResizeObserver(
+        isonim_dom.Node(viewport), isonim_dom.Node(cellProbe),
+        proc(cols, rows: int) = vm.resizePane(cols, rows))
 
   let graphicsLayer = el(r, "div", "terminal-graphics-layer")
   r.setStyle(graphicsLayer, "position", "absolute")
@@ -516,39 +1131,9 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.appendChild(gridWrap, graphicsLayer)
   r.appendChild(viewport, gridWrap)
   r.appendChild(screenNode, viewport)
-
-  let scrubber = el(r, "div", "terminal-scrubber")
-  r.setStyle(scrubber, "flex", "0 0 auto")
-  r.setStyle(scrubber, "padding", "4px 8px")
-  let range = el(r, "input", "terminal-scrubber-range")
-  r.setAttribute(range, "type", "range")
-  r.setAttribute(range, "min", "0")
-  r.setAttribute(range, "step", "1")
-  r.setStyle(range, "width", "100%")
-  let marks = el(r, "div", "terminal-scrubber-marks")
-  r.setStyle(marks, "position", "relative")
-  r.setStyle(marks, "height", "8px")
-  let label = el(r, "span", "terminal-scrubber-label")
-  r.setStyle(label, "opacity", "0.75")
-  r.setStyle(label, "font-size", "11px")
-  r.appendChild(scrubber, range)
-  r.appendChild(scrubber, marks)
-  r.appendChild(scrubber, label)
-  r.appendChild(screenNode, scrubber)
   r.appendChild(panel, screenNode)
 
-  r.addEventListener(range, "input", proc() =
-    let v = valueOf[R, N](r, range)
-    if v.len > 0:
-      try: vm.scrubTo(parseInt(v)) except ValueError: discard)
-  r.addEventListener(range, "change", proc() =
-    let v = valueOf[R, N](r, range)
-    if v.len > 0:
-      try: vm.scrubTo(parseInt(v)) except ValueError: discard
-    discard vm.releaseScrub())
-  wireScreenKeys[R, N](r, screenNode, vm)
-
-  # -- Raw view (§7): filter + Hex/ASCII toggle + tokenized pills / hex rows --
+  # -- Full-pane Raw fallback (when caller explicitly selects `view == tvRaw`) --
   let rawNode = el(r, "div", "terminal-raw")
   r.setStyle(rawNode, "flex-direction", "column")
   r.setStyle(rawNode, "flex", "1 1 auto")
@@ -560,7 +1145,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.setStyle(rawToolbar, "align-items", "center")
   r.setStyle(rawToolbar, "gap", "6px")
   r.setStyle(rawToolbar, "padding", "4px 8px")
-  r.setStyle(rawToolbar, "border-bottom", "1px solid rgba(255,255,255,0.08)")
+  r.setStyle(rawToolbar, "border-bottom", "1px solid #3a3a3a")
   r.setStyle(rawToolbar, "flex", "0 0 auto")
 
   let filterAllBtn = el(r, "button", "terminal-raw-filter-btn")
@@ -605,47 +1190,231 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.appendChild(rawNode, rawBody)
   r.appendChild(panel, rawNode)
 
+  # -- Live status toast (only shown on offline refusal) --
+  let liveStatus = el(r, "div", "terminal-live-status")
+  r.appendChild(panel, liveStatus)
+
+  # -------------------------------------------------------------------------
+  # ALWAYS-PRESENT UNIFIED SCRUBBER DOCK (constant 36px height!)
+  # -------------------------------------------------------------------------
+  let scrubberDock = el(r, "div", "terminal-scrubber ct-term-scrubber-dock")
+
+  # Layered Raw byte-event strip directly BEHIND the translucent scrubber bar
+  let rawStrip = el(r, "div", "ct-term-raw-strip")
+  let rawRibbonTop = el(r, "div", "ct-term-raw-ribbon-top")
+  let rawRibbonUnder = el(r, "div", "ct-term-raw-ribbon-under")
+  r.appendChild(rawStrip, rawRibbonTop)
+  r.appendChild(rawStrip, rawRibbonUnder)
+  r.appendChild(scrubberDock, rawStrip)
+
+  # Main single-row Loop-Iteration-Picker-style control bar
+  let scrubberBar = el(r, "div", "ct-term-scrubber-bar")
+
+  # 1. Fine byte-group steppers (< / >)
+  let stepGroup = el(r, "div", "ct-term-step-group")
+  let stepPrevBtn = el(r, "button", "ct-term-icon-btn ct-term-step-prev")
+  r.setAttribute(stepPrevBtn, "type", "button")
+  r.setAttribute(stepPrevBtn, "data-scrubber-step", "-1")
+  r.setAttribute(stepPrevBtn, "title", "Previous byte group (←)")
+  r.setAttribute(stepPrevBtn, "aria-label", "Previous byte group")
+  attachSvgIcon[R, N](r, stepPrevBtn, "step-back", SvgStepBack)
+  r.addEventListener(stepPrevBtn, "click", proc() = discard vm.stepByteGroup(-1))
+
+  let stepNextBtn = el(r, "button", "ct-term-icon-btn ct-term-step-next")
+  r.setAttribute(stepNextBtn, "type", "button")
+  r.setAttribute(stepNextBtn, "data-scrubber-step", "1")
+  r.setAttribute(stepNextBtn, "title", "Next byte group (→)")
+  r.setAttribute(stepNextBtn, "aria-label", "Next byte group")
+  attachSvgIcon[R, N](r, stepNextBtn, "step-fwd", SvgStepFwd)
+  r.addEventListener(stepNextBtn, "click", proc() = discard vm.stepByteGroup(1))
+
+  r.appendChild(stepGroup, stepPrevBtn)
+  r.appendChild(stepGroup, stepNextBtn)
+  r.appendChild(scrubberBar, stepGroup)
+
+  # 2. Custom Loop-Iteration-Picker-style scrubber track + right-edge LIVE snap + HCR marks
+  let trackWrap = el(r, "div", "ct-term-track-wrap")
+  r.setAttribute(trackWrap, "role", "slider")
+  r.setAttribute(trackWrap, "aria-label", "Terminal output timeline scrubber")
+  let trackRail = el(r, "div", "ct-term-track-rail")
+  let trackFill = el(r, "div", "ct-term-track-fill")
+  let liveZone = el(r, "div", "ct-term-track-live-zone")
+  let marks = el(r, "div", "terminal-scrubber-marks")
+  let hcrMarks = el(r, "div", "ct-term-hcr-marks")
+  let trackThumb = el(r, "div", "ct-term-track-thumb")
+  r.appendChild(trackRail, trackFill)
+  r.appendChild(trackRail, liveZone)
+  r.appendChild(trackRail, marks)
+  r.appendChild(trackRail, hcrMarks)
+  r.appendChild(trackRail, trackThumb)
+  r.appendChild(trackWrap, trackRail)
+
+  # Synchronized accessible range input (visually hidden, keeps test & AT parity)
+  let range = el(r, "input", "terminal-scrubber-range")
+  r.setAttribute(range, "type", "range")
+  r.setAttribute(range, "min", "0")
+  r.setAttribute(range, "step", "1")
+  r.appendChild(trackWrap, range)
+  r.appendChild(scrubberBar, trackWrap)
+
+  # 3. Right-edge LIVE / REPLAY badge + tabular running/rewinding clock
+  let clockPill = el(r, "button", "ct-term-clock-pill")
+  r.setAttribute(clockPill, "type", "button")
+  r.setAttribute(clockPill, "data-scrubber-live-snap", "true")
+  r.setAttribute(clockPill, "title", "Click to snap to LIVE terminal stream")
+  let clockDot = el(r, "span", "ct-term-clock-dot")
+  let liveBadge = el(r, "span", "ct-term-live-badge")
+  let clockTime = el(r, "span", "ct-term-clock-time")
+  let clockMeta = el(r, "span", "ct-term-clock-meta")
+  r.appendChild(clockPill, clockDot)
+  r.appendChild(clockPill, liveBadge)
+  r.appendChild(clockPill, clockTime)
+  r.appendChild(clockPill, clockMeta)
+  r.addEventListener(clockPill, "click", proc() =
+    if vm.paneMode.val == tmdLive:
+      if vm.events.val.len > 0:
+        discard vm.switchToRecorded(snapshotEventIndex = vm.events.val.len - 1)
+    else:
+      discard vm.switchToLive())
+  r.appendChild(scrubberBar, clockPill)
+
+  let div1 = el(r, "span", "ct-term-divider")
+  r.appendChild(scrubberBar, div1)
+
+  # 4. Compact `Alt Screen | Lines` icon segmented toggle
+  let viewSeg = el(r, "div", "ct-term-view-seg")
+  let screenButton = el(r, "button", "terminal-view-button")
+  r.setAttribute(screenButton, "type", "button")
+  r.setAttribute(screenButton, "data-view", $tvScreen)
+  r.setAttribute(screenButton, "title", "Alt Screen view")
+  r.setAttribute(screenButton, "aria-label", "Alt Screen view")
+  attachSvgIcon[R, N](r, screenButton, "alt-screen", SvgAltScreen)
+  r.addEventListener(screenButton, "click", proc() = vm.setView(tvScreen))
+
+  let linesButton = el(r, "button", "terminal-view-button")
+  r.setAttribute(linesButton, "type", "button")
+  r.setAttribute(linesButton, "data-view", $tvLines)
+  r.setAttribute(linesButton, "title", "Lines stream view")
+  r.setAttribute(linesButton, "aria-label", "Lines stream view")
+  attachSvgIcon[R, N](r, linesButton, "lines", SvgLinesView)
+  r.addEventListener(linesButton, "click", proc() =
+    if vm.paneMode.val == tmdLive:
+      discard vm.switchToRecorded()
+    vm.setView(tvLines))
+
+  r.appendChild(viewSeg, screenButton)
+  r.appendChild(viewSeg, linesButton)
+  r.appendChild(scrubberBar, viewSeg)
+
+  # 5. Compact `Raw` toggle (shows raw byte-event ribbon behind translucent scrubber)
+  let rawOverlayBtn = el(r, "button", "ct-term-pill-btn terminal-raw-overlay-btn")
+  r.setAttribute(rawOverlayBtn, "type", "button")
+  r.setAttribute(rawOverlayBtn, "data-raw-toggle", "overlay")
+  r.setAttribute(rawOverlayBtn, "title", "Toggle Raw byte-event stream behind scrubber")
+  let rawBtnIcon = el(r, "span", "ct-term-btn-icon")
+  r.setStyle(rawBtnIcon, "display", "inline-flex")
+  r.setStyle(rawBtnIcon, "align-items", "center")
+  attachSvgIcon[R, N](r, rawBtnIcon, "raw-stream", SvgRawStream)
+  r.appendChild(rawOverlayBtn, rawBtnIcon)
+  r.appendChild(rawOverlayBtn, r.createTextNode("Raw"))
+  r.addEventListener(rawOverlayBtn, "click", proc() = vm.toggleRawOverlay())
+  r.appendChild(scrubberBar, rawOverlayBtn)
+
+  # 6. Compact `Cell Picker` crosshair SVG icon button (zero emoji)
+  let pickerButton = el(r, "button", "ct-term-icon-btn terminal-cell-picker-button")
+  r.setAttribute(pickerButton, "type", "button")
+  r.setAttribute(pickerButton, "data-cell-picker", "toggle")
+  r.setAttribute(pickerButton, "title", "Cell Picker: click any terminal cell to inspect Cell History")
+  r.setAttribute(pickerButton, "aria-label", "Cell Picker")
+  attachSvgIcon[R, N](r, pickerButton, "cell-picker", SvgCellPicker)
+  r.addEventListener(pickerButton, "click", proc() = vm.toggleCellPicker())
+  r.appendChild(scrubberBar, pickerButton)
+
+  r.appendChild(scrubberDock, scrubberBar)
+  r.appendChild(panel, scrubberDock)
+
+  # Wire range input + custom pointer scrubber drag
+  r.addEventListener(range, "input", proc() =
+    let v = valueOf[R, N](r, range)
+    if v.len > 0:
+      try: vm.scrubToSlot(parseInt(v)) except ValueError: discard)
+  r.addEventListener(range, "change", proc() =
+    let v = valueOf[R, N](r, range)
+    if v.len > 0:
+      try: vm.scrubToSlot(parseInt(v)) except ValueError: discard
+    if vm.paneMode.val == tmdRecorded:
+      discard vm.releaseScrub())
+
+  when defined(js):
+    when N is isonim_dom.Element:
+      wireScrubberTrackPointer(isonim_dom.Node(trackWrap), proc(frac: float; commit: bool) =
+        let n = vm.events.val.len
+        if vm.canSnapLive():
+          if frac >= 0.93:
+            vm.scrubToSlot(n)
+            return
+          if n > 0:
+            let scaled = clamp(frac / 0.93, 0.0, 1.0)
+            let target = int(round(scaled * float(max(0, n - 1))))
+            vm.scrubToSlot(target)
+            if commit:
+              discard vm.releaseScrub()
+        elif n > 0:
+          let target = int(round(frac * float(max(0, n - 1))))
+          vm.scrubToSlot(target)
+          if commit:
+            discard vm.releaseScrub())
+
+      startLiveClockTicker(
+        isonim_dom.Node(panel),
+        proc(): bool = vm.paneMode.val == tmdLive,
+        proc(elapsedMs: int) = vm.setLiveElapsedMs(int64(elapsedMs)))
+
+  wireScreenKeys[R, N](r, screenNode, vm)
+
   let overlay = el(r, "div", "empty-overlay")
   let overlayText = r.createTextNode("")
   r.appendChild(overlay, overlayText)
   r.appendChild(panel, overlay)
 
-  # -- Toolbar & view visibility effect --
+  # -- View visibility & unified scrubber state effect --
   createRenderEffect proc() =
     let offered = vm.screenOffered.val
     let view = vm.view.val
     let paneMode = vm.paneMode.val
     let pickerOn = vm.cellPickerActive.val
+    let rawOn = vm.rawOverlayOpen.val
     let isLive = paneMode == tmdLive
     let screenShown = isLive or (offered and view == tvScreen)
-    let rawShown = (not isLive) and view == tvRaw
-    let lineShown = (not isLive) and (not screenShown) and (not rawShown)
+    let rawFullShown = (not isLive) and view == tvRaw
+    let lineShown = (not isLive) and (not screenShown) and (not rawFullShown)
 
-    r.setStyle(toggle, "display", "flex")
-    r.setStyle(screenButton, "display", displayIf(offered or isLive))
+    r.setStyle(screenButton, "display",
+      if offered or isLive: "inline-flex" else: "none")
     r.setAttribute(screenButton, "class", "terminal-view-button" &
                    (if screenShown: " active" else: ""))
     r.setAttribute(linesButton, "class", "terminal-view-button" &
                    (if lineShown: " active" else: ""))
-    r.setAttribute(rawButton, "class", "terminal-view-button" &
-                   (if rawShown: " active" else: ""))
-    styleToolbarBtn[R, N](r, screenButton, screenShown)
-    styleToolbarBtn[R, N](r, linesButton, lineShown)
-    styleToolbarBtn[R, N](r, rawButton, rawShown)
 
-    r.setStyle(pickerButton, "display", displayIf(screenShown and not isLive))
-    r.setAttribute(pickerButton, "class", "terminal-cell-picker-button" &
-                   (if pickerOn: " active" else: ""))
-    styleToolbarBtn[R, N](r, pickerButton, pickerOn)
+    r.setAttribute(rawOverlayBtn, "class",
+      "ct-term-pill-btn terminal-raw-overlay-btn" &
+      (if rawOn or rawFullShown: " active" else: ""))
+    r.setAttribute(rawOverlayBtn, "aria-pressed",
+      if rawOn or rawFullShown: "true" else: "false")
+    r.setAttribute(scrubberBar, "class",
+      "ct-term-scrubber-bar" & (if rawOn: " raw-translucent" else: ""))
+    r.setAttribute(rawStrip, "class",
+      "ct-term-raw-strip" & (if rawOn: " is-open" else: ""))
+
+    r.setAttribute(pickerButton, "class",
+      "ct-term-icon-btn terminal-cell-picker-button" &
+      (if pickerOn: " active" else: ""))
+    r.setAttribute(pickerButton, "aria-pressed", if pickerOn: "true" else: "false")
     r.setAttribute(grid, "data-cell-picker", if pickerOn: "on" else: "off")
-    r.setStyle(grid, "cursor", if pickerOn: "crosshair" else: "pointer")
+    r.setStyle(grid, "cursor", if pickerOn: "crosshair" else: "default")
 
-    r.setAttribute(liveButton, "class", "terminal-mode-button" &
-                   (if isLive: " active" else: ""))
-    r.setAttribute(recordedButton, "class", "terminal-mode-button" &
-                   (if not isLive: " active" else: ""))
-    styleToolbarBtn[R, N](r, liveButton, isLive)
-    styleToolbarBtn[R, N](r, recordedButton, not isLive)
+    r.setAttribute(viewport, "class",
+      "terminal-screen-viewport" & (if not isLive: " is-recorded-scroll" else: ""))
 
     r.clearChildren(liveStatus)
     let msg = vm.liveStatusMessage.val
@@ -654,14 +1423,14 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
 
     r.setStyle(pre, "display", displayIf(lineShown))
     r.setStyle(screenNode, "display", if screenShown: "flex" else: "none")
-    r.setStyle(rawNode, "display", if rawShown: "flex" else: "none")
-    r.setStyle(scrubber, "display", displayIf(not isLive))
+    r.setStyle(rawNode, "display", if rawFullShown: "flex" else: "none")
     r.setAttribute(panel, "data-terminal-view",
                    (if isLive: "live"
                     elif screenShown: $tvScreen
-                    elif rawShown: $tvRaw
+                    elif rawFullShown: $tvRaw
                     else: $tvLines))
     r.setAttribute(panel, "data-pane-mode", $paneMode)
+    r.setAttribute(panel, "data-raw-overlay", if rawOn: "on" else: "off")
 
   createRenderEffect proc() =
     let isLive = vm.paneMode.val == tmdLive
@@ -690,31 +1459,100 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
         r.appendChild(lineNode, fragNode)
       r.appendChild(pre, lineNode)
 
-  # -- Screen view & scrubber & graphics overlays render effect --
+  # -- Scrubber track, clock, screen marks & HCR markers render effect --
+  createRenderEffect proc() =
+    let isLive = vm.paneMode.val == tmdLive
+    let n = vm.events.val.len
+    let write = vm.shownWrite.val
+    let maxSlot = vm.scrubberMaxSlot()
+    let curSlot = vm.scrubberCurrentSlot()
+    let pct = scrubberProgressPct(vm)
+    let elapsed = vm.liveElapsedMs.val
+    let hcrs = vm.hcrMarkers.val
+    discard vm.scrubPreview.val
+    discard vm.hasLiveProcess.val
+    discard elapsed
+
+    r.setAttribute(trackWrap, "class",
+      "ct-term-track-wrap" & (if isLive: " is-live" else: " is-replay"))
+    r.setAttribute(trackWrap, "aria-valuemin", "0")
+    r.setAttribute(trackWrap, "aria-valuemax", $maxSlot)
+    r.setAttribute(trackWrap, "aria-valuenow", $curSlot)
+    r.setStyle(liveZone, "display", if vm.canSnapLive(): "block" else: "none")
+    r.setStyle(trackFill, "width", formatFloat(pct, ffDecimal, 2) & "%")
+    r.setStyle(trackThumb, "left", formatFloat(pct, ffDecimal, 2) & "%")
+
+    r.setAttribute(range, "max", $maxSlot)
+    setValue[R, N](r, range, $curSlot)
+    r.setAttribute(range, "value", $curSlot)
+
+    # Clock + LIVE/REPLAY pill
+    r.setAttribute(clockPill, "class",
+      "ct-term-clock-pill" & (if isLive: " is-live" else: " is-replay"))
+    r.clearChildren(liveBadge)
+    r.appendChild(liveBadge, r.createTextNode(if isLive: "LIVE" else: "REPLAY"))
+    r.clearChildren(clockTime)
+    r.appendChild(clockTime, r.createTextNode(formatScrubberClock(vm.displayedClockMs())))
+    r.clearChildren(clockMeta)
+    if not isLive and n > 0:
+      let dispW = if write < 0: 0 else: write + 1
+      r.appendChild(clockMeta, r.createTextNode($dispW & "/" & $n))
+
+    # Screen transition marks
+    r.clearChildren(marks)
+    if not vm.screen.isNil:
+      let denom = float(max(1, maxSlot))
+      for m in vm.screen.marks:
+        let mark = el(r, "span", "terminal-scrubber-mark")
+        r.setAttribute(mark, "data-kind", $m.kind)
+        r.setAttribute(mark, "data-write", $m.write)
+        r.setAttribute(mark, "title", markTitle(m.kind) & " (write " &
+                       $(m.write + 1) & ")")
+        let mPct = 100.0 * clamp(float(m.write) / denom, 0.0, 1.0)
+        r.setStyle(mark, "left", formatFloat(mPct, ffDecimal, 2) & "%")
+        r.setStyle(mark, "background-color",
+                   case m.kind
+                   of smClear: "rgba(250, 204, 21, 0.65)"
+                   of smAltEnter: "rgba(165, 180, 252, 0.55)"
+                   of smAltLeave: "rgba(74, 222, 128, 0.65)"
+                   of smResize: "rgba(167, 139, 250, 0.72)")
+        r.appendChild(marks, mark)
+
+    # Live HCR event markers on the scrubber track
+    r.clearChildren(hcrMarks)
+    for hm in hcrs:
+      let marker = el(r, "span", "ct-term-hcr-mark")
+      r.setAttribute(marker, "data-hcr-gen", $hm.generation)
+      r.setAttribute(marker, "data-hcr-symbol", hm.symbol)
+      r.setAttribute(marker, "title",
+        hm.label & " (" & formatScrubberClock(hm.elapsedMs) & ")")
+      let hPct = 100.0 * clamp(hm.fraction, 0.04, 0.96)
+      r.setStyle(marker, "left", formatFloat(hPct, ffDecimal, 2) & "%")
+      r.appendChild(hcrMarks, marker)
+
+  # -- Screen grid & graphics overlays render effect (NO CSS SCALING!) --
   createRenderEffect proc() =
     let offered = vm.screenOffered.val
     let paneMode = vm.paneMode.val
     let isLive = paneMode == tmdLive
     let shown = isLive or (offered and vm.view.val == tvScreen)
-    let n = vm.events.val.len
     let write = vm.shownWrite.val
     let selCol = vm.selectedCellCol.val
     let selRow = vm.selectedCellRow.val
     discard vm.scrubPreview.val
     discard vm.liveVersion.val
+    discard vm.paneCols.val
+    discard vm.paneRows.val
     r.clearChildren(grid)
     r.clearChildren(graphicsLayer)
-    r.clearChildren(marks)
-    r.clearChildren(label)
     if not shown:
       return
     if isLive:
       let liveScr =
         if not vm.liveModel.isNil: vm.liveModel.liveScreen
-        else: newTermScreen()
+        else: newTermScreen(vm.paneCols.val, vm.paneRows.val)
       r.setAttribute(grid, "data-write", "live")
       renderScreenRows[R, N](r, grid, liveScr, vm, -1, -1)
-      fitGrid[R, N](r, viewport, gridWrap)
       return
     if vm.screen.isNil:
       return
@@ -745,45 +1583,91 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
         r.setStyle(card, "top", formatFloat(topPct, ffDecimal, 2) & "%")
         r.setStyle(card, "width", formatFloat(widthPct, ffDecimal, 2) & "%")
         r.setStyle(card, "height", formatFloat(heightPct, ffDecimal, 2) & "%")
-        r.setStyle(card, "border", "1.5px solid rgba(56,189,248,0.85)")
-        r.setStyle(card, "background", "rgba(14,165,233,0.18)")
+        r.setStyle(card, "border", "1px solid rgba(34,211,238,0.85)")
+        r.setStyle(card, "background", "rgba(34,211,238,0.14)")
         r.setStyle(card, "border-radius", "4px")
         r.setStyle(card, "display", "flex")
         r.setStyle(card, "align-items", "center")
         r.setStyle(card, "justify-content", "center")
         r.setStyle(card, "font-size", "11px")
-        r.setStyle(card, "color", "#e0f2fe")
+        r.setStyle(card, "color", "#cffafe")
         r.setStyle(card, "box-sizing", "border-box")
         r.appendChild(card, r.createTextNode(g.summary))
         wireOverlayClick[R, N](r, card, vm, gx, gy)
         r.appendChild(graphicsLayer, card)
 
-    r.setAttribute(range, "max", $max(0, n - 1))
-    setValue[R, N](r, range, $max(0, write))
-    r.setAttribute(range, "value", $max(0, write))
-    for m in vm.screen.marks:
-      let mark = el(r, "span", "terminal-scrubber-mark")
-      r.setAttribute(mark, "data-kind", $m.kind)
-      r.setAttribute(mark, "data-write", $m.write)
-      r.setAttribute(mark, "title", markTitle(m.kind) & " (write " &
-                     $(m.write + 1) & ")")
-      r.setStyle(mark, "left",
-                 formatFloat(100.0 * fractionOfWrite(n, m.write), ffDecimal,
-                             3) & "%")
-      r.setStyle(mark, "position", "absolute")
-      r.setStyle(mark, "width", "3px")
-      r.setStyle(mark, "height", "8px")
-      r.setStyle(mark, "background-color",
-                 case m.kind
-                 of smClear: "rgb(187,187,0)"
-                 of smAltEnter: "rgb(0,187,187)"
-                 of smAltLeave: "rgb(0,187,0)"
-                 of smResize: "rgb(187,120,255)")
-      r.appendChild(marks, mark)
-    r.appendChild(label, r.createTextNode(scrubberLabel(vm)))
-    fitGrid[R, N](r, viewport, gridWrap)
+  # -- Translucent Raw byte-event ribbon (directly behind scrubber bar!) --
+  createRenderEffect proc() =
+    let rawOn = vm.rawOverlayOpen.val
+    let focus = vm.currentRRTicks.val
+    let shownW = vm.shownWrite.val
+    discard vm.events.val
+    discard vm.rawFilter.val
+    r.clearChildren(rawRibbonTop)
+    r.clearChildren(rawRibbonUnder)
+    if not rawOn:
+      return
+    let tokens = vm.rawTokens()
+    let limit = min(tokens.len, 140)
+    for i in 0 ..< limit:
+      let tok = tokens[i]
+      let tokIdx = i
+      let isCurWrite = (shownW >= 0 and tok.eventIndex == shownW)
+      let tense = if isCurWrite: "active" else: $rawTokenTense(focus, tok)
+      if tok.kind == rtText:
+        let cleanTxt = tok.pill.replace("\n", "↵").replace("\r", "")
+        let displayTxt = if cleanTxt.len > 22: cleanTxt[0 ..< 22] & "…" else: cleanTxt
+        if displayTxt.len > 0:
+          let sp = el(r, "span", "terminal-raw-text " & tense)
+          r.setAttribute(sp, "data-raw-token-index", $tokIdx)
+          r.setAttribute(sp, "data-event-index", $tok.eventIndex)
+          r.addEventListener(sp, "click", proc() = discard vm.clickRawToken(tokIdx))
+          r.appendChild(sp, r.createTextNode(displayTxt))
+          r.appendChild(rawRibbonTop, sp)
+      else:
+        let colors = rawPillColors(tok.kind)
+        let pill = el(r, "button", "terminal-raw-pill " & tense)
+        r.setAttribute(pill, "type", "button")
+        r.setAttribute(pill, "data-raw-kind", rawKindSlug(tok.kind))
+        r.setAttribute(pill, "data-raw-token-index", $tokIdx)
+        r.setAttribute(pill, "data-event-index", $tok.eventIndex)
+        r.setAttribute(pill, "title",
+          "Event " & $tok.eventIndex & " · offset " & $tok.byteOffset &
+          " (" & $tok.byteLen & "B) — click to seek")
+        r.setStyle(pill, "background", colors.bg)
+        r.setStyle(pill, "color", colors.fg)
+        r.setStyle(pill, "border", "1px solid " & colors.border)
+        if tok.sgrSwatchHex.len > 0:
+          let dot = el(r, "span", "terminal-raw-sgr-swatch")
+          r.setStyle(dot, "display", "inline-block")
+          r.setStyle(dot, "width", "7px")
+          r.setStyle(dot, "height", "7px")
+          r.setStyle(dot, "border-radius", "50%")
+          r.setStyle(dot, "background", tok.sgrSwatchHex)
+          r.appendChild(pill, dot)
+        let shortPill = if tok.pill.len > 28: tok.pill[0 ..< 28] & "…" else: tok.pill
+        r.appendChild(pill, r.createTextNode(shortPill))
+        r.addEventListener(pill, "click", proc() = discard vm.clickRawToken(tokIdx))
+        r.appendChild(rawRibbonTop, pill)
 
-  # -- Raw view render effect (§7) --
+      # Secondary synchronized byte/token layer directly behind the translucent glass bar
+      if i < 48:
+        let underTok = el(r, "span", "ct-raw-under-tok " & tense)
+        let labelTxt =
+          if tok.kind == rtText:
+            let s = tok.pill.strip()
+            if s.len > 14: s[0 ..< 14] & "…" else: s
+          else:
+            if tok.pill.len > 18: tok.pill[0 ..< 18] else: tok.pill
+        if labelTxt.len > 0:
+          r.appendChild(underTok, r.createTextNode(labelTxt))
+          r.appendChild(rawRibbonUnder, underTok)
+
+    when defined(js):
+      when N is isonim_dom.Element:
+        syncRawRibbonScroll(isonim_dom.Node(rawRibbonTop))
+
+  # -- Full-pane Raw view render effect (when `view == tvRaw`) --
   createRenderEffect proc() =
     let rawShown = vm.paneMode.val == tmdRecorded and vm.view.val == tvRaw
     let filt = vm.rawFilter.val
@@ -816,7 +1700,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
           (if hrow.stdout: "out " else: "err ") &
           "0x" & toHex(hrow.byteOffset, 4).toLowerAscii))
         let hexEl = el(r, "span", "terminal-raw-hex-bytes")
-        r.setStyle(hexEl, "color", if hrow.hasEscape: "#79c0ff" else: "inherit")
+        r.setStyle(hexEl, "color", if hrow.hasEscape: "#a5b4fc" else: "inherit")
         r.appendChild(hexEl, r.createTextNode(hrow.hexText))
         let ascEl = el(r, "span", "terminal-raw-hex-ascii")
         r.setStyle(ascEl, "opacity", "0.85")
@@ -854,14 +1738,6 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
           r.setAttribute(pill, "title",
             "Event " & $tok.eventIndex & " · offset " & $tok.byteOffset &
             " (" & $tok.byteLen & "B) — click to jump")
-          r.setStyle(pill, "display", "inline-flex")
-          r.setStyle(pill, "align-items", "center")
-          r.setStyle(pill, "gap", "4px")
-          r.setStyle(pill, "padding", "1px 5px")
-          r.setStyle(pill, "border-radius", "3px")
-          r.setStyle(pill, "font-family", "\"SpaceMono\", monospace")
-          r.setStyle(pill, "font-size", "11px")
-          r.setStyle(pill, "cursor", "pointer")
           r.setStyle(pill, "background", colors.bg)
           r.setStyle(pill, "color", colors.fg)
           r.setStyle(pill, "border", "1px solid " & colors.border)

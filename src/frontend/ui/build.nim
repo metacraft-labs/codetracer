@@ -811,9 +811,223 @@ method onBuildCode*(self: BuildComponent, response: BuildCode) {.async.} =
 # The pane's view (``viewmodel/views/isonim_build_view.nim``) is mounted by
 # the panel host.
 
+# ---------------------------------------------------------------------------
+# Compact Build-tab `reprobuild` HCR indicator (WITHOUT expanding Build panel!)
+# ---------------------------------------------------------------------------
+
+var onReprobuildHcrReloaded*: proc(generation: int; symbol: string) {.closure.}
+  ## Installed by `ui/terminal_output` so live HCR completions also place a
+  ## crisp HCR marker directly on the Terminal Output scrubber track.
+
+when defined(js):
+  const ReprobuildTabBadgeCss = """
+@keyframes ct-repro-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes ct-repro-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+.ct-reprobuild-tab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 16px;
+  padding: 0 5px;
+  margin-left: 6px;
+  border-radius: 3px;
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  vertical-align: middle;
+  pointer-events: none;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+.ct-reprobuild-tab-pill.state-compiling {
+  background: rgba(250, 204, 21, 0.14);
+  border: 1px solid rgba(250, 204, 21, 0.42);
+  color: #fde047;
+}
+.ct-reprobuild-tab-pill.state-compiling .ct-repro-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #facc15;
+  animation: ct-repro-pulse 0.9s ease-in-out infinite;
+}
+.ct-reprobuild-tab-pill.state-compiling .ct-repro-spin {
+  display: inline-flex;
+  animation: ct-repro-spin 0.95s linear infinite;
+}
+.ct-reprobuild-tab-pill.state-reloaded {
+  background: rgba(74, 222, 128, 0.14);
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  color: #bbf7d0;
+}
+.ct-reprobuild-tab-pill.state-error {
+  background: rgba(248, 113, 113, 0.15);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+"""
+
+  var reproHcrWatcherStarted = false
+  var lastReproHcrGen = 0
+  var lastReproState = ""
+  var lastReproFile = ""
+  var lastReproSymbol = ""
+
+  proc ensureReprobuildTabStyles(css: cstring) {.importjs: """
+    (function(css) {
+      if (typeof document === 'undefined' || !document.head) return;
+      if (document.getElementById('ct-reprobuild-tab-pill-css')) return;
+      var st = document.createElement('style');
+      st.id = 'ct-reprobuild-tab-pill-css';
+      st.textContent = css;
+      document.head.appendChild(st);
+    })(#)""".}
+
+  proc applyReprobuildTabIndicatorDom(state, file, symbol: cstring; generation: int) {.importjs: """
+    (function(state, file, symbol, gen) {
+      if (typeof document === 'undefined') return;
+      var targets = [];
+      var seen = new Set();
+      function addTarget(el) {
+        if (el && !seen.has(el)) { seen.add(el); targets.push(el); }
+      }
+      // 1. Collapsed auto-hide bottom/side Build tab (.auto-hide-strip-tab with data-ct-panel-key)
+      document.querySelectorAll('.auto-hide-strip-tab, .auto-hide-tab, [data-ct-panel-key]').forEach(function(el) {
+        var key = (el.getAttribute('data-ct-panel-key') || '').toLowerCase();
+        var lblEl = el.querySelector('.auto-hide-strip-tab-label');
+        var txt = ((lblEl ? lblEl.textContent : el.textContent) || '').trim().toUpperCase();
+        if ((key.indexOf('build') >= 0 && key.indexOf('error') < 0) ||
+            txt === 'BUILD' || txt.indexOf('BUILD ') === 0) {
+          addTarget(el);
+        }
+      });
+      // 2. GoldenLayout Build tab header (never expands the panel!)
+      document.querySelectorAll('.lm_tab[data-ct-panel-content="Build"]').forEach(function(el) {
+        addTarget(el);
+      });
+      // 3. Fallback: status-bar build status slot when Build is docked/collapsed in status bar
+      if (targets.length === 0) {
+        var sbRoot = document.getElementById('status-bar');
+        var sb = sbRoot ? (sbRoot.querySelector('.status-build, .status-bar-build') || sbRoot) : null;
+        if (sb) addTarget(sb);
+      }
+
+      var spinSvg = '<svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-opacity="0.28" stroke-width="2"/><path d="M8 2.5A5.5 5.5 0 0 1 13.5 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+      var checkSvg = '<svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.5L6.5 11.5L12.5 4.75" stroke="rgb(74,222,128)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+      targets.forEach(function(host) {
+        var pill = host.querySelector('.ct-reprobuild-tab-pill');
+        if (state === 'idle' || !state) {
+          if (pill && pill.parentNode) pill.parentNode.removeChild(pill);
+          return;
+        }
+        if (!pill) {
+          pill = document.createElement('span');
+          pill.className = 'ct-reprobuild-tab-pill';
+          var titleEl = host.querySelector('.lm_title, .auto-hide-strip-tab-label');
+          if (titleEl && titleEl.parentNode) {
+            titleEl.insertAdjacentElement('afterend', pill);
+          } else {
+            host.appendChild(pill);
+          }
+        }
+        pill.className = 'ct-reprobuild-tab-pill state-' + state;
+        pill.setAttribute('data-reprobuild-state', state);
+        pill.setAttribute('data-hcr-gen', String(gen));
+        if (symbol) pill.setAttribute('data-hcr-symbol', symbol);
+        var tip = 'reprobuild: ' + state + (file ? ' ' + file : '') + (symbol ? ' (' + symbol + ')' : '') + (gen > 0 ? ' [gen ' + gen + ']' : '');
+        pill.setAttribute('title', tip);
+        if (state === 'compiling') {
+          pill.innerHTML = '<span class="ct-repro-dot"></span><span class="ct-repro-spin">' + spinSvg + '</span><span>reprobuild</span>';
+        } else if (state === 'reloaded') {
+          pill.innerHTML = checkSvg + '<span>reprobuild · HCR g' + String(gen) + '</span>';
+        } else {
+          pill.innerHTML = '<span>HCR err</span>';
+        }
+      });
+    })(#, #, #, #)""".}
+
+  proc reportReprobuildHcrStatus*(state, file, symbol: string; generation: int) =
+    ## Update the compact Build tab header `reprobuild` indicator WITHOUT
+    ## expanding the Build panel, and emit an HCR marker to the Terminal scrubber
+    ## whenever a new HCR generation completes.
+    lastReproState = state
+    lastReproFile = file
+    lastReproSymbol = symbol
+    ensureReprobuildTabStyles(cstring(ReprobuildTabBadgeCss))
+    applyReprobuildTabIndicatorDom(cstring(state), cstring(file),
+                                   cstring(symbol), generation)
+    if state == "reloaded" and generation > lastReproHcrGen:
+      lastReproHcrGen = generation
+      if not onReprobuildHcrReloaded.isNil:
+        onReprobuildHcrReloaded(generation, symbol)
+
+  proc reapplyReprobuildTabIndicator*() =
+    if lastReproState.len > 0 and lastReproState != "idle":
+      applyReprobuildTabIndicatorDom(cstring(lastReproState), cstring(lastReproFile),
+                                     cstring(lastReproSymbol), lastReproHcrGen)
+
+  proc startReprobuildHcrWatcherJs(
+      onUpdate: proc(state, file, symbol: cstring; generation: int)) {.importjs: """
+    (function(onUpdate) {
+      if (typeof window === 'undefined' || window.__ctReproHcrWatcherInstalled) return;
+      window.__ctReproHcrWatcherInstalled = true;
+      window.__ctReportReprobuildHcr = function(state, file, symbol, gen) {
+        onUpdate(String(state || ''), String(file || ''), String(symbol || ''), Number(gen || 0) | 0);
+      };
+      window.addEventListener('ct-reprobuild-hcr', function(ev) {
+        var d = (ev && ev.detail) || {};
+        onUpdate(String(d.state || ''), String(d.file || ''), String(d.symbol || ''), Number(d.generation || 0) | 0);
+      });
+      // Poll real REPRO_HCR_STATUS_FILE written by hcr_watch_driver / reprobuild
+      var lastRaw = '';
+      function pollFile() {
+        try {
+          if (typeof process === 'undefined' || !process.env) return;
+          var p = process.env.REPRO_HCR_STATUS_FILE;
+          if (!p) return;
+          var fs = require('fs');
+          if (!fs.existsSync(p)) return;
+          var raw = fs.readFileSync(p, 'utf8');
+          if (raw && (raw !== lastRaw || document.querySelectorAll('.ct-reprobuild-tab-pill').length === 0)) {
+            lastRaw = raw;
+            var obj = JSON.parse(raw);
+            onUpdate(
+              String(obj.state || ''),
+              String(obj.file || ''),
+              String(obj.symbol || ''),
+              Number(obj.generation || obj.symbolGeneration || 0) | 0
+            );
+          }
+        } catch (e) {}
+      }
+      setInterval(pollFile, 220);
+      setTimeout(pollFile, 120);
+    })(#)""".}
+
+  proc ensureReprobuildHcrWatcher*() =
+    if reproHcrWatcherStarted:
+      return
+    reproHcrWatcherStarted = true
+    ensureReprobuildTabStyles(cstring(ReprobuildTabBadgeCss))
+    startReprobuildHcrWatcherJs(proc(state, file, symbol: cstring; generation: int) =
+      reportReprobuildHcrStatus($state, $file, $symbol, generation))
+else:
+  proc ensureReprobuildHcrWatcher*() = discard
+
 method register*(self: BuildComponent, api: MediatorWithSubscribers) =
   ## Register the BuildComponent with the mediator. Its handlers feed the
   ## session's `BuildVM` once `initBuildVMFromSession` has installed it.
   self.api = api
   if buildComponentRef.isNil:
     buildComponentRef = self
+  ensureReprobuildHcrWatcher()

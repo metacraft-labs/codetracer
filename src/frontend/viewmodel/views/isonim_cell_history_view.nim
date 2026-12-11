@@ -4,12 +4,17 @@
 ##
 ## Spec: `codetracer-specs/spec/GUI/Core-Panes/Terminal-Output-Pane.md` §§5-6.
 ##
-## Mirrors `isonim_pixel_history_view.nim` 1-to-1:
-##   * header: `"Event <e> · Cell (<col>, <row>)"` + live glyph / fg / bg swatch
+## Aligned 1-to-1 with CodeTracer's native side-panel design system
+## (`pixel_history.styl`, `state.styl`, `design_tokens.nim`):
+##   * full-bleed header strip (`colors-ui-surface-primary-tertiary`) with
+##     `"Event <e> · Cell (<col>, <row>)"` + compact glyph/fg/bg swatch
+##   * full-bleed flat list rows separated by `colors-ui-border-secondary`
+##     hairlines with native `colors-ui-surface-primary-secondary-hover` hover
+##     and subtle `colors-ui-border-action` active rail (zero boxy cards!)
 ##   * clickable `.cell-history-entry` rows (`CellHistoryVM.activateEntry`)
 ##     jumping to Level 2 Originating Call Moment (falling back to Level 1)
-##   * secondary Level 1 flush link (`CellHistoryVM.activateEmissionEntry`)
-##   * `"Show value origin"` (`cell-history.show-value-origin`) action.
+##   * compact `CONTROL_HEIGHT_XS` inline actions (`Jump to flush (L1)` +
+##     `Show value origin`).
 
 import std/[options, strutils]
 
@@ -69,6 +74,261 @@ proc originLineOf(entry: CellWriteRef): int =
   else:
     entry.attribution.flushLocation.line
 
+when defined(js):
+  const CellHistoryCss = """
+.cell-history-component {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  color: #f3f3f3;
+  background: #282828;
+  font-family: "SpaceGrotesk", sans-serif;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.cell-history-component .cell-history-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  flex: 0 0 auto;
+  background: #303030;
+  border-bottom: 1px solid #3a3a3a;
+}
+
+.cell-history-component .cell-history-header-left {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.cell-history-component .cell-history-title {
+  font-weight: 600;
+  font-size: 12px;
+  color: #f3f3f3;
+  white-space: nowrap;
+}
+
+.cell-history-component .cell-history-cell {
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #b4b4b4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cell-history-component .cell-history-live-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.cell-history-component .cell-history-color-label {
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 10px;
+  color: #919191;
+  white-space: nowrap;
+}
+
+.cell-history-component .cell-history-empty {
+  padding: 12px 10px;
+  color: #919191;
+  font-size: 12px;
+}
+
+.cell-history-component .cell-history-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.cell-history-component .cell-history-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 5px 10px 5px 10px;
+  box-sizing: border-box;
+  border: 0;
+  border-bottom: 1px solid #3a3a3a;
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: #f3f3f3;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 100ms ease, border-left-color 100ms ease;
+}
+
+.cell-history-component .cell-history-entry:hover {
+  background: #333333;
+}
+
+.cell-history-component .cell-history-entry.selected {
+  background: #333333;
+  border-left-color: #6366f1;
+}
+
+.cell-history-component .cell-history-entry-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cell-history-component .cell-history-event-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cell-history-component .cell-history-event {
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #e2e2e2;
+  white-space: nowrap;
+}
+
+.cell-history-component .cell-history-kind-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: #242424;
+  border: 1px solid #3a3a3a;
+  font-family: "SpaceGrotesk", sans-serif;
+  font-size: 10px;
+  font-weight: 500;
+  color: #b4b4b4;
+  white-space: nowrap;
+}
+
+.cell-history-component .cell-history-attribution {
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 11px;
+  color: #93c5fd;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cell-history-component .cell-history-attribution.is-flush {
+  color: #b4b4b4;
+}
+
+.cell-history-component .cell-history-transition {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cell-history-component .cell-history-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 2px;
+  border: 1px solid #484848;
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 11px;
+  line-height: 1;
+  box-sizing: border-box;
+}
+
+.cell-history-component .cell-history-arrow {
+  color: #727272;
+  font-size: 11px;
+}
+
+.cell-history-component .cell-history-location {
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 10.5px;
+  color: #919191;
+  margin-left: auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cell-history-component .cell-history-graphics-badge {
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(34, 211, 238, 0.14);
+  border: 1px solid rgba(34, 211, 238, 0.35);
+  color: #67e8f9;
+}
+
+.cell-history-component .cell-history-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  flex: 0 0 auto;
+}
+
+.cell-history-component .cell-history-flush-btn,
+.cell-history-component .cell-history-origin-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 3px;
+  border: 1px solid #3a3a3a;
+  background: #242424;
+  color: #c8c8c8;
+  font-family: "SpaceGrotesk", sans-serif;
+  font-size: 10px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 100ms ease, border-color 100ms ease, color 100ms ease;
+}
+
+.cell-history-component .cell-history-flush-btn:hover,
+.cell-history-component .cell-history-origin-btn:hover {
+  background: #3a3a3a;
+  border-color: #818181;
+  color: #f3f3f3;
+}
+"""
+
+  proc ensureCellHistoryStyles(css: cstring) {.importjs: """
+    (function(css) {
+      if (typeof document === 'undefined' || !document.head) return;
+      var existing = document.getElementById('ct-cell-history-v2-css');
+      if (existing) {
+        if (existing.textContent !== css) existing.textContent = css;
+        return;
+      }
+      var st = document.createElement('style');
+      st.id = 'ct-cell-history-v2-css';
+      st.textContent = css;
+      document.head.appendChild(st);
+    })(#)""".}
+
 proc stopClickProp[R, N](r: R; node: N; cb: proc()) =
   mixin addEventListener
   when defined(js):
@@ -86,19 +346,9 @@ proc renderSwatch[R, N](r: R; glyph: string; attrs: TermAttrs;
                         titleText: string): N =
   mixin setAttribute, setStyle, appendChild, createTextNode
   let box = el(r, "span", "cell-history-swatch")
-  let fg = colorCssOf(attrs.fg, "#e6edf3")
-  let bg = colorCssOf(attrs.bg, "#161b22")
+  let fg = colorCssOf(attrs.fg, "#f3f3f3")
+  let bg = colorCssOf(attrs.bg, "#1b1b1b")
   r.setAttribute(box, "title", titleText)
-  r.setStyle(box, "display", "inline-flex")
-  r.setStyle(box, "align-items", "center")
-  r.setStyle(box, "justify-content", "center")
-  r.setStyle(box, "min-width", "1.6em")
-  r.setStyle(box, "height", "1.5em")
-  r.setStyle(box, "padding", "0 4px")
-  r.setStyle(box, "border-radius", "3px")
-  r.setStyle(box, "border", "1px solid rgba(255,255,255,0.18)")
-  r.setStyle(box, "font-family", "\"SpaceMono\", monospace")
-  r.setStyle(box, "font-size", "12px")
   r.setStyle(box, "color", fg)
   r.setStyle(box, "background-color", bg)
   if attrs.bold:
@@ -115,61 +365,27 @@ proc renderCellHistoryPanel*[R, N](
   ## WebRenderer). Reactively tracks `selectedCell`, `entries`, `selectedEntry`.
   mixin createElement, setAttribute, clearChildren, appendChild,
         createTextNode, setStyle, addEventListener
+  when defined(js):
+    when N is isonim_dom.Element:
+      ensureCellHistoryStyles(cstring(CellHistoryCss))
 
   let panel = el(r, "div", "cell-history-component isonim-cell-history")
-  r.setStyle(panel, "display", "flex")
-  r.setStyle(panel, "flex-direction", "column")
-  r.setStyle(panel, "height", "100%")
-  r.setStyle(panel, "overflow", "hidden")
-  r.setStyle(panel, "padding", "8px")
-  r.setStyle(panel, "gap", "8px")
-  r.setStyle(panel, "box-sizing", "border-box")
 
   let header = el(r, "div", "cell-history-header")
-  r.setStyle(header, "display", "flex")
-  r.setStyle(header, "align-items", "center")
-  r.setStyle(header, "justify-content", "space-between")
-  r.setStyle(header, "gap", "8px")
-  r.setStyle(header, "padding-bottom", "6px")
-  r.setStyle(header, "border-bottom", "1px solid rgba(255,255,255,0.12)")
-
   let headerLeft = el(r, "div", "cell-history-header-left")
-  r.setStyle(headerLeft, "display", "flex")
-  r.setStyle(headerLeft, "flex-direction", "column")
-  r.setStyle(headerLeft, "gap", "2px")
-  let titleEl = el(r, "span", "cell-history-title")
-  r.setStyle(titleEl, "font-weight", "600")
-  r.setStyle(titleEl, "font-size", "12px")
-  r.appendChild(titleEl, r.createTextNode(CellHistoryHeading))
   let cellEl = el(r, "span", "cell-history-cell")
-  r.setStyle(cellEl, "font-family", "\"SpaceMono\", monospace")
-  r.setStyle(cellEl, "font-size", "11px")
-  r.setStyle(cellEl, "opacity", "0.85")
-  r.appendChild(headerLeft, titleEl)
   r.appendChild(headerLeft, cellEl)
 
   let liveBadge = el(r, "div", "cell-history-live-swatch")
-  r.setStyle(liveBadge, "display", "flex")
-  r.setStyle(liveBadge, "align-items", "center")
-  r.setStyle(liveBadge, "gap", "6px")
-
   r.appendChild(header, headerLeft)
   r.appendChild(header, liveBadge)
   r.appendChild(panel, header)
 
   let emptyEl = el(r, "div", "cell-history-empty")
-  r.setStyle(emptyEl, "opacity", "0.7")
-  r.setStyle(emptyEl, "padding", "12px 4px")
   r.appendChild(emptyEl, r.createTextNode(CellHistoryEmptyText))
   r.appendChild(panel, emptyEl)
 
   let listEl = el(r, "div", "cell-history-list")
-  r.setStyle(listEl, "display", "flex")
-  r.setStyle(listEl, "flex-direction", "column")
-  r.setStyle(listEl, "gap", "6px")
-  r.setStyle(listEl, "overflow-y", "auto")
-  r.setStyle(listEl, "flex", "1 1 auto")
-  r.setStyle(listEl, "min-height", "0")
   r.appendChild(panel, listEl)
 
   # Reactive header + live glyph/fg/bg swatch
@@ -191,22 +407,36 @@ proc renderCellHistoryPanel*[R, N](
       r.appendChild(liveBadge, renderSwatch[R, N](
         r, g, active.afterAttr, "fg=" & fgHex & " bg=" & bgHex))
       let meta = el(r, "span", "cell-history-color-label")
-      r.setStyle(meta, "font-family", "\"SpaceMono\", monospace")
-      r.setStyle(meta, "font-size", "10px")
-      r.setStyle(meta, "opacity", "0.78")
-      r.appendChild(meta, r.createTextNode("fg " & fgHex & " · bg " & bgHex))
+      r.appendChild(meta, r.createTextNode(fgHex & " / " & bgHex))
       r.appendChild(liveBadge, meta)
 
   # Reactive empty hint
   createRenderEffect proc() =
     r.setStyle(emptyEl, "display", displayIf(vm.showsEmptyHint()))
 
-  # Reactive entry list
+  # Reactive entry list (filters redundant blank->blank clear/no-op rows & uses compact 2-line rhythm)
   createRenderEffect proc() =
     let entries = vm.entries.val
     let sel = vm.selectedEntry.val
     r.clearChildren(listEl)
+    var hasNonBlankEntry = false
+    for entry in entries:
+      let beforeBlank = entry.beforeCh == 0'i32 or entry.beforeCh == int32(' ')
+      let afterBlank = entry.afterCh == 0'i32 or entry.afterCh == int32(' ')
+      if not (beforeBlank and afterBlank and
+              entry.kind notin {cwkGraphics, cwkResize} and
+              not entry.attribution.hasOrigin):
+        hasNonBlankEntry = true
+        break
     for i, entry in entries:
+      let beforeBlank = entry.beforeCh == 0'i32 or entry.beforeCh == int32(' ')
+      let afterBlank = entry.afterCh == 0'i32 or entry.afterCh == int32(' ')
+      let isBlankNoop =
+        beforeBlank and afterBlank and
+        entry.kind notin {cwkGraphics, cwkResize} and
+        not entry.attribution.hasOrigin
+      if isBlankNoop and hasNonBlankEntry:
+        continue
       let idx = i
       let isSelected = sel.isSome and sel.get == idx
       let row = el(r, "div",
@@ -226,67 +456,39 @@ proc renderCellHistoryPanel*[R, N](
       r.setAttribute(row, "title",
         "Click to jump to " & attributionSummary(entry) &
         " (right-click: " & ShowValueOriginLabel & ")")
-      r.setStyle(row, "display", "flex")
-      r.setStyle(row, "flex-direction", "column")
-      r.setStyle(row, "gap", "4px")
-      r.setStyle(row, "padding", "6px 8px")
-      r.setStyle(row, "border-radius", "4px")
-      r.setStyle(row, "cursor", "pointer")
-      r.setStyle(row, "text-align", "left")
-      r.setStyle(row, "border",
-        if isSelected: "1px solid rgba(88,166,255,0.85)"
-        else: "1px solid rgba(255,255,255,0.12)")
-      r.setStyle(row, "background",
-        if isSelected: "rgba(88,166,255,0.14)"
-        else: "rgba(255,255,255,0.03)")
 
       r.addEventListener(row, "click", proc() =
         discard vm.activateEntry(idx))
 
-      # Top line: Event + kind + Level 2/1 attribution summary
+      # Line 1: Event + subtle kind chip + Level 2/1 attribution
       let top = el(r, "div", "cell-history-entry-main")
-      r.setStyle(top, "display", "flex")
-      r.setStyle(top, "align-items", "center")
-      r.setStyle(top, "justify-content", "space-between")
-      r.setStyle(top, "gap", "6px")
-
+      let evGroup = el(r, "span", "cell-history-event-group")
       let evBadge = el(r, "span", "cell-history-event")
-      r.setStyle(evBadge, "font-family", "\"SpaceMono\", monospace")
-      r.setStyle(evBadge, "font-size", "11px")
-      r.setStyle(evBadge, "font-weight", "600")
-      r.appendChild(evBadge, r.createTextNode(
-        "Event " & $entry.attribution.eventIndex & " · " & writeKindLabel(entry.kind)))
+      r.appendChild(evBadge, r.createTextNode("Event " & $entry.attribution.eventIndex))
+      let kindChip = el(r, "span", "cell-history-kind-chip")
+      r.appendChild(kindChip, r.createTextNode(writeKindLabel(entry.kind)))
+      r.appendChild(evGroup, evBadge)
+      r.appendChild(evGroup, kindChip)
 
-      let attrEl = el(r, "span", "cell-history-attribution")
-      r.setStyle(attrEl, "font-family", "\"SpaceMono\", monospace")
-      r.setStyle(attrEl, "font-size", "11px")
-      r.setStyle(attrEl, "color",
-        if entry.attribution.hasOrigin: "#79c0ff" else: "#d2a8ff")
+      let attrEl = el(r, "span",
+        if entry.attribution.hasOrigin: "cell-history-attribution"
+        else: "cell-history-attribution is-flush")
       r.appendChild(attrEl, r.createTextNode(attributionSummary(entry)))
 
-      r.appendChild(top, evBadge)
+      r.appendChild(top, evGroup)
       r.appendChild(top, attrEl)
       r.appendChild(row, top)
 
-      # Middle line: glyph before -> after with fg/bg swatches (or graphics/resize detail)
+      # Line 2: glyph before -> after swatches + file:line + inline compact actions
       let mid = el(r, "div", "cell-history-transition")
-      r.setStyle(mid, "display", "flex")
-      r.setStyle(mid, "align-items", "center")
-      r.setStyle(mid, "gap", "6px")
-      r.setStyle(mid, "font-size", "11px")
       if entry.kind == cwkGraphics and entry.graphicsLabel.len > 0:
         let gBadge = el(r, "span", "cell-history-graphics-badge")
-        r.setStyle(gBadge, "font-family", "\"SpaceMono\", monospace")
-        r.setStyle(gBadge, "padding", "1px 5px")
-        r.setStyle(gBadge, "border-radius", "3px")
-        r.setStyle(gBadge, "background", "rgba(56,139,253,0.2)")
         r.appendChild(gBadge, r.createTextNode(entry.graphicsLabel))
         r.appendChild(mid, gBadge)
       else:
         r.appendChild(mid, renderSwatch[R, N](
           r, glyphText(entry.beforeCh), entry.beforeAttr, "Before"))
         let arrow = el(r, "span", "cell-history-arrow")
-        r.setStyle(arrow, "opacity", "0.65")
         r.appendChild(arrow, r.createTextNode("→"))
         r.appendChild(mid, arrow)
         r.appendChild(mid, renderSwatch[R, N](
@@ -294,35 +496,19 @@ proc renderCellHistoryPanel*[R, N](
       if oFile.len > 0:
         let locSpan = el(r, "span", "cell-history-location")
         r.setAttribute(locSpan, "title", if oLine > 0: oFile & ":" & $oLine else: oFile)
-        r.setStyle(locSpan, "font-family", "\"SpaceMono\", monospace")
-        r.setStyle(locSpan, "font-size", "10px")
-        r.setStyle(locSpan, "opacity", "0.78")
-        r.setStyle(locSpan, "margin-left", "auto")
         let base = originBaseName(oFile)
         let locLabel =
           if oLine > 0: base & ":" & $oLine else: base
         r.appendChild(locSpan, r.createTextNode(locLabel))
         r.appendChild(mid, locSpan)
-      r.appendChild(row, mid)
 
-      # Footer actions: secondary Level 1 flush button + Show value origin
       let actions = el(r, "div", "cell-history-actions")
-      r.setStyle(actions, "display", "flex")
-      r.setStyle(actions, "align-items", "center")
-      r.setStyle(actions, "gap", "6px")
-      r.setStyle(actions, "margin-top", "2px")
       if entry.attribution.hasOrigin:
         let flushBtn = el(r, "button", "cell-history-flush-btn")
         r.setAttribute(flushBtn, "type", "button")
         r.setAttribute(flushBtn, "data-cell-history-emission", $idx)
-        r.setStyle(flushBtn, "font-size", "10px")
-        r.setStyle(flushBtn, "padding", "2px 7px")
-        r.setStyle(flushBtn, "border-radius", "3px")
-        r.setStyle(flushBtn, "border", "1px solid rgba(255,255,255,0.18)")
-        r.setStyle(flushBtn, "background", "rgba(255,255,255,0.06)")
-        r.setStyle(flushBtn, "color", "#c9d1d9")
-        r.setStyle(flushBtn, "cursor", "pointer")
-        r.appendChild(flushBtn, r.createTextNode("Jump to flush (L1)"))
+        r.setAttribute(flushBtn, "title", "Jump to Level 1 flush/emission syscall")
+        r.appendChild(flushBtn, r.createTextNode("L1 flush"))
         stopClickProp[R, N](r, flushBtn, proc() =
           discard vm.activateEmissionEntry(idx))
         r.appendChild(actions, flushBtn)
@@ -330,19 +516,14 @@ proc renderCellHistoryPanel*[R, N](
       let originBtn = el(r, "button", "cell-history-origin-btn")
       r.setAttribute(originBtn, "type", "button")
       r.setAttribute(originBtn, "data-cell-history-origin", $idx)
-      r.setStyle(originBtn, "font-size", "10px")
-      r.setStyle(originBtn, "padding", "2px 7px")
-      r.setStyle(originBtn, "border-radius", "3px")
-      r.setStyle(originBtn, "border", "1px solid rgba(255,255,255,0.18)")
-      r.setStyle(originBtn, "background", "rgba(255,255,255,0.06)")
-      r.setStyle(originBtn, "color", "#c9d1d9")
-      r.setStyle(originBtn, "cursor", "pointer")
-      r.appendChild(originBtn, r.createTextNode(ShowValueOriginLabel))
+      r.setAttribute(originBtn, "title", ShowValueOriginLabel)
+      r.appendChild(originBtn, r.createTextNode("Origin"))
       stopClickProp[R, N](r, originBtn, proc() =
         if not onShowValueOrigin.isNil:
           onShowValueOrigin(idx))
       r.appendChild(actions, originBtn)
-      r.appendChild(row, actions)
+      r.appendChild(mid, actions)
+      r.appendChild(row, mid)
 
       r.appendChild(listEl, row)
 

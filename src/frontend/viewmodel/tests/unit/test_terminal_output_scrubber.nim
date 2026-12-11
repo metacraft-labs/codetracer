@@ -25,7 +25,7 @@ import ../../viewmodels/[
 import ../../views/[isonim_terminal_output_view, isonim_cell_history_view]
 
 # Single-line declaration read by `ci/lib/run-nim-test-lane.sh`.
-const ExpectedAssertions = 200
+const ExpectedAssertions = 225
 
 var countedAssertions = 0
 
@@ -579,13 +579,59 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
         inc originClicks
         discard cellVm.showValueOriginForEntry(idx, originVm))
 
-    # 3-way view buttons + Live/Recorded + Cell Picker present
+    # Unified scrubber bar controls (zero top toolbar, zero emoji, bespoke SVG icons!)
     ck findAllByAttr(termPanel, "data-view", "screen").len == 1
     ck findAllByAttr(termPanel, "data-view", "lines").len == 1
-    ck findAllByAttr(termPanel, "data-view", "raw").len == 1
+    ck findAllByAttr(termPanel, "data-raw-toggle", "overlay").len == 1
     ck findAllByAttr(termPanel, "data-cell-picker", "toggle").len == 1
-    ck findAllByAttr(termPanel, "data-pane-mode", "live").len == 1
-    ck findAllByAttr(termPanel, "data-pane-mode", "recorded").len == 2
+    ck findAllByAttr(termPanel, "data-scrubber-step", "-1").len == 1
+    ck findAllByAttr(termPanel, "data-scrubber-step", "1").len == 1
+    ck findAllByAttr(termPanel, "data-scrubber-live-snap", "true").len == 1
+    ck findAllByAttr(termPanel, "data-icon", "cell-picker").len == 1
+    ck "🎯" notin collectText(termPanel)
+
+    # Dynamic PTY resize reflows paneCols x paneRows & propagates liveResizeSink
+    var ptyResizes: seq[(int, int)] = @[]
+    termVm.liveModel = newTerminalOutputModel(events, cols = 80, rows = 24, hasLiveProcess = true)
+    termVm.liveModel.liveResizeSink = proc(c, r: int) = ptyResizes.add((c, r))
+    termVm.hasLiveProcess.val = true
+    discard termVm.switchToLive()
+    termVm.resizePane(132, 38)
+    ck termVm.paneCols.val == 132
+    ck termVm.paneRows.val == 38
+    ck ptyResizes.len >= 1 and ptyResizes[^1] == (132, 38)
+
+    # Running clock in LIVE & rewinding clock when stepping backward into Replay
+    termVm.setLiveElapsedMs(12_400'i64)
+    ck formatScrubberClock(termVm.displayedClockMs()) == "00:12.4"
+    ck termVm.scrubberCurrentSlot() == events.len
+    let stepped = termVm.stepByteGroup(-1)
+    ck stepped == events.len - 1
+    ck termVm.paneMode.val == tmdRecorded
+    ck termVm.displayedClockMs() < 12_400'i64
+
+    # Stepping forward from the last write snaps back to LIVE
+    let snapped = termVm.stepByteGroup(1)
+    ck snapped == events.len
+    ck termVm.paneMode.val == tmdLive
+
+    # HCR event markers render cleanly on the scrubber track
+    termVm.addHcrMarker(1, "ct_drop_overlay_split_rect", elapsedMs = 12_400'i64, fraction = 0.88)
+    let hcrMarks = findAllByClass(termPanel, "ct-term-hcr-mark")
+    ck hcrMarks.len == 1
+    ck hcrMarks[0].attributes.getOrDefault("data-hcr-gen", "") == "1"
+    ck hcrMarks[0].attributes.getOrDefault("data-hcr-symbol", "") == "ct_drop_overlay_split_rect"
+
+    # Translucent scrubber over Raw byte-event ribbon
+    discard termVm.switchToRecorded()
+    termVm.toggleRawOverlay()
+    ck termVm.rawOverlayOpen.val
+    ck findAllByClass(termPanel, "raw-translucent").len == 1
+    ck findAllByClass(termPanel, "is-open").len >= 1
+    let ribbonPills = findAllByClass(termPanel, "terminal-raw-pill")
+    ck ribbonPills.len >= 4
+    termVm.toggleRawOverlay()
+    ck not termVm.rawOverlayOpen.val
 
     # Screen view renders Kitty graphics overlay at write 1
     termVm.setCurrentRRTicks(200'u64)
@@ -600,6 +646,7 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
     ck histRows.len >= 1
     ck "ct_drop_overlay_split_rect:46" in collectText(cellPanel)
     ck "drop_overlay_leaf.nim" in collectText(cellPanel)
+    ck findAllByClass(cellPanel, "cell-history-kind-chip").len >= 1
 
     # Clicking Show value origin button fires origin chain refusal cleanly
     let originBtns = findAllByClass(cellPanel, "cell-history-origin-btn")
@@ -607,7 +654,16 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
     originBtns[0].fireEvent("click")
     ck originClicks == 1
 
-    # Switch to Raw mode: renders clickable CSI/SGR/OSC/KITTY pills & Hex/ASCII
+    # External jump pin (Cell History Level 2 origin whose rrTicks precedes flush)
+    # preserves shownWrite on the materialized write across the landing tick.
+    termVm.pinWriteFromExternalJump(1)
+    ck termVm.shownWrite.val == 1
+    termVm.setCurrentRRTicks(150'u64)
+    ck termVm.shownWrite.val == 1
+    termVm.setCurrentRRTicks(100'u64)
+    ck termVm.shownWrite.val == 0
+
+    # Full-pane Raw view fallback still works cleanly (pills & Hex/ASCII + stderr filter)
     termVm.setView(tvRaw)
     let pills = findAllByClass(termPanel, "terminal-raw-pill")
     ck pills.len >= 4
@@ -622,6 +678,8 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
     ck "err-line" in collectText(hexRows[0])
 
     # Clicking Live with no live process attached shows honest status message
+    termVm.hasLiveProcess.val = false
+    termVm.liveModel.hasLiveProcess = false
     discard termVm.switchToLive()
     ck NoLiveProcessMessage in collectText(termPanel)
 

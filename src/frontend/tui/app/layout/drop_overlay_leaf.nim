@@ -42,7 +42,7 @@ proc ctDropOverlaySplitRect*(col, row, width, height, sideCode: cint;
     outWidth[] = (width + 1) shr 1
     outHeight[] = height
   elif sideCode == 1:
-    # Right half
+    # Right half: align flush with the target pane's right edge & split divider.
     let w = (width + 1) shr 1
     outCol[] = col + width - w
     outRow[] = row

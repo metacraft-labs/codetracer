@@ -45,7 +45,7 @@
 ## output to `setEvents` (the headless suites, a recording opened offline);
 ## then `lines` is every line.
 
-import std/[json, options, tables]
+import std/[json, options, strutils, tables]
 import ./action_sink
 
 import isonim/core/[signals, computation, owner, batch, async_compat]
@@ -61,6 +61,15 @@ export viewport
 export terminal_output_model
 
 type
+  TerminalHcrMarker* = object
+    ## Live Hot Code Reload event marker placed on the scrubber track.
+    generation*: int
+    symbol*: string
+    label*: string
+    writeIndex*: int
+    elapsedMs*: int64
+    fraction*: float
+
   TerminalOutputVM* = ref object of ViewModel
     actionSink*: ActionSink
       ## Set in a mirror session: user actions go to the primary
@@ -94,6 +103,10 @@ type
       ## The newest write the pointer reached while a move was in flight, -1
       ## for none. It supersedes every older one: a fast drag across many
       ## writes queues ONE move behind the one the engine is making.
+    externalJumpPin*: bool
+      ## True while an external pane jump (e.g. Cell History Level 2 origin)
+      ## is landing: preserves ``scrubPreview`` on the materialized write even
+      ## though the origin step's ``rrTicks`` precedes the buffered flush write.
     lastTicks*: uint64
       ## The recording position as last seen (a plain field, read where a
       ## signal read would subscribe).
@@ -147,6 +160,19 @@ type
     cellPickerActive*: Signal[bool]
     rawFilter*: Signal[RawStreamFilter]
     rawHexMode*: Signal[bool]
+    rawOverlayOpen*: Signal[bool]
+      ## When true, renders the raw byte-event ribbon directly behind the
+      ## translucent scrubber bar so raw tokens scroll & highlight in lockstep.
+    paneCols*: Signal[int]
+      ## Dynamically measured terminal column count for real PTY reflow.
+    paneRows*: Signal[int]
+      ## Dynamically measured terminal row count for real PTY reflow.
+    liveElapsedMs*: Signal[int64]
+      ## Running session clock in milliseconds while snapped to LIVE.
+    hcrMarkers*: Signal[seq[TerminalHcrMarker]]
+      ## Hot Code Reload event markers rendered on the scrubber track.
+    eventTimestampsMs*: seq[int64]
+      ## Optional per-write timestamps (ms); synthesized monotonically when empty.
     liveVersion*: Signal[int]
     selectedCellCol*: Signal[int]
     selectedCellRow*: Signal[int]
@@ -239,6 +265,7 @@ proc setEvents*(vm: TerminalOutputVM; events: seq[TerminalOutputEvent];
   vm.scrubHeld = false
   vm.scrubInFlight = false
   vm.scrubPending = -1
+  vm.externalJumpPin = false
   if not vm.liveModel.isNil:
     vm.liveModel.recordedEvents = events
     vm.liveModel.recordedResizes = resizes
@@ -294,6 +321,7 @@ proc clearLines*(vm: TerminalOutputVM) =
   vm.scrubHeld = false
   vm.scrubInFlight = false
   vm.scrubPending = -1
+  vm.externalJumpPin = false
   vm.screenVersion.val = vm.screenVersion.val + 1
 
 proc landScrub(vm: TerminalOutputVM; rrTicks: uint64)
@@ -328,11 +356,142 @@ proc toggleView*(vm: TerminalOutputVM) =
     return
   vm.setView(if vm.view.val == tvLines: tvScreen else: tvLines)
 
-proc toggleCellPicker*(vm: TerminalOutputVM) =
-  ## Toggle Terminal Cell Picker (`🎯` / `P`, Terminal-Output-Pane.md §5.3).
-  if vm.paneMode.val != tmdRecorded or vm.view.val != tvScreen:
-    vm.cellPickerActive.val = false
+proc formatScrubberClock*(ms: int64): string =
+  ## Format elapsed / rewound milliseconds as tabular `MM:SS.d`.
+  let clamped = max(0'i64, ms)
+  let totalTenths = clamped div 100
+  let tenths = int(totalTenths mod 10)
+  let totalSecs = totalTenths div 10
+  let secs = int(totalSecs mod 60)
+  let mins = int(totalSecs div 60)
+  align($mins, 2, '0') & ":" & align($secs, 2, '0') & "." & $tenths
+
+proc canSnapLive*(vm: TerminalOutputVM): bool =
+  ## True when a live PTY process is attached or startable via host hook.
+  not vm.isNil and (vm.hasLiveProcess.val or not vm.onLiveStartRequest.isNil)
+
+proc writeTimestampMs*(vm: TerminalOutputVM; writeIdx: int): int64 =
+  ## Timestamp (ms) for recorded write `writeIdx` — used to smoothly rewind
+  ## the scrubber clock when scrubbing backward in Replay mode.
+  let evs = vm.events.val
+  if evs.len == 0 or writeIdx < 0:
+    return 0'i64
+  let idx = min(writeIdx, evs.len - 1)
+  if idx < vm.eventTimestampsMs.len and vm.eventTimestampsMs[idx] >= 0:
+    return vm.eventTimestampsMs[idx]
+  let liveFloor = max(int64(evs.len) * 850'i64, vm.liveElapsedMs.val)
+  if evs.len == 1:
+    return max(0'i64, liveFloor - 400'i64)
+  let firstTick = evs[0].rrTicks
+  let lastTick = evs[^1].rrTicks
+  let frac =
+    if lastTick > firstTick:
+      float(evs[idx].rrTicks - firstTick) / float(lastTick - firstTick)
+    else:
+      float(idx) / float(evs.len - 1)
+  int64(frac * float(max(0'i64, liveFloor - 300'i64)))
+
+proc displayedClockMs*(vm: TerminalOutputVM): int64 =
+  ## Running elapsed clock while snapped to LIVE; rewound event clock in Replay.
+  if vm.isNil:
+    return 0'i64
+  if vm.paneMode.val == tmdLive:
+    vm.liveElapsedMs.val
+  else:
+    vm.writeTimestampMs(vm.shownWrite.val)
+
+proc setLiveElapsedMs*(vm: TerminalOutputVM; ms: int64) =
+  if vm.isNil:
     return
+  let clamped = max(0'i64, ms)
+  if vm.liveElapsedMs.val != clamped:
+    vm.liveElapsedMs.val = clamped
+
+proc toggleRawOverlay*(vm: TerminalOutputVM) =
+  ## Toggle translucent scrubber over the raw byte-event ribbon.
+  if vm.isNil:
+    return
+  vm.rawOverlayOpen.val = not vm.rawOverlayOpen.val
+
+proc setRawOverlay*(vm: TerminalOutputVM; open: bool) =
+  if vm.isNil:
+    return
+  vm.rawOverlayOpen.val = open
+
+proc addHcrMarker*(vm: TerminalOutputVM; generation: int; symbol: string;
+                   elapsedMs = -1'i64; writeIndex = -1; fraction = -1.0) =
+  ## Record a live Hot Code Reload marker on the scrubber track.
+  if vm.isNil:
+    return
+  let n = vm.events.val.len
+  let ts = if elapsedMs >= 0: elapsedMs else: vm.liveElapsedMs.val
+  let wIdx =
+    if writeIndex >= 0: writeIndex
+    elif vm.paneMode.val == tmdLive: max(0, n)
+    else: max(0, vm.shownWrite.val)
+  let frac =
+    if fraction >= 0.0 and fraction <= 1.0:
+      fraction
+    elif vm.paneMode.val == tmdLive:
+      0.86
+    elif n <= 1:
+      0.5
+    else:
+      float(min(wIdx, n - 1)) / float(n - 1)
+  let label =
+    if symbol.len > 0: "HCR gen " & $generation & " — " & symbol
+    else: "HCR gen " & $generation
+  var list = vm.hcrMarkers.val
+  # Replace existing marker of the same generation + symbol if re-reported
+  var updated = false
+  for i in 0 ..< list.len:
+    if list[i].generation == generation and list[i].symbol == symbol:
+      list[i] = TerminalHcrMarker(
+        generation: generation, symbol: symbol, label: label,
+        writeIndex: wIdx, elapsedMs: ts, fraction: frac)
+      updated = true
+      break
+  if not updated:
+    list.add TerminalHcrMarker(
+      generation: generation, symbol: symbol, label: label,
+      writeIndex: wIdx, elapsedMs: ts, fraction: frac)
+  vm.hcrMarkers.val = list
+
+proc resizePane*(vm: TerminalOutputVM; cols, rows: int) =
+  ## Dynamically update terminal `(cols, rows)` from actual container geometry
+  ## and propagate real `TIOCSWINSZ` resize to the live PTY child (zero CSS scale).
+  if vm.isNil:
+    return
+  let c = max(20, min(320, cols))
+  let r = max(6, min(120, rows))
+  if c == vm.paneCols.val and r == vm.paneRows.val:
+    return
+  vm.paneCols.val = c
+  vm.paneRows.val = r
+  if not vm.liveModel.isNil:
+    vm.liveModel.resizePane(c, r)
+    vm.liveVersion.val = vm.liveVersion.val + 1
+
+proc switchToRecorded*(vm: TerminalOutputVM; snapshotEventIndex = -1): bool
+
+proc toggleCellPicker*(vm: TerminalOutputVM) =
+  ## Toggle Terminal Cell Picker (`P`, Terminal-Output-Pane.md §5.3).
+  ## When invoked from LIVE mode, seamlessly transitions to Recorded Screen
+  ## at the latest write so the user can inspect any cell immediately.
+  if vm.isNil:
+    return
+  if vm.paneMode.val == tmdLive:
+    discard vm.switchToRecorded()
+    if vm.screenOffered.val:
+      vm.view.val = tvScreen
+    vm.cellPickerActive.val = true
+    return
+  if vm.view.val != tvScreen:
+    if vm.screenOffered.val:
+      vm.view.val = tvScreen
+    else:
+      vm.cellPickerActive.val = false
+      return
   vm.cellPickerActive.val = not vm.cellPickerActive.val
 
 proc cancelCellPicker*(vm: TerminalOutputVM) =
@@ -356,7 +515,9 @@ proc rawHexRows*(vm: TerminalOutputVM; bytesPerRow = 16): seq[HexDumpRow] =
 
 proc switchToRecorded*(vm: TerminalOutputVM; snapshotEventIndex = -1): bool =
   if vm.liveModel.isNil:
-    vm.liveModel = newTerminalOutputModel(vm.events.val, cols = 104, rows = 28, hasLiveProcess = vm.hasLiveProcess.val)
+    vm.liveModel = newTerminalOutputModel(
+      vm.events.val, cols = vm.paneCols.val, rows = vm.paneRows.val,
+      hasLiveProcess = vm.hasLiveProcess.val)
   result = vm.liveModel.switchToRecorded(snapshotEventIndex)
   vm.paneMode.val = vm.liveModel.mode
   vm.liveStatusMessage.val = ""
@@ -366,12 +527,18 @@ proc switchToLive*(vm: TerminalOutputVM): tuple[ok: bool; reason: string] =
     if vm.onLiveStartRequest():
       vm.hasLiveProcess.val = true
   if vm.liveModel.isNil:
-    vm.liveModel = newTerminalOutputModel(vm.events.val, cols = 104, rows = 28, hasLiveProcess = vm.hasLiveProcess.val)
+    vm.liveModel = newTerminalOutputModel(
+      vm.events.val, cols = vm.paneCols.val, rows = vm.paneRows.val,
+      hasLiveProcess = vm.hasLiveProcess.val)
   vm.liveModel.hasLiveProcess = vm.hasLiveProcess.val
+  if vm.liveModel.liveCols != vm.paneCols.val or vm.liveModel.liveRows != vm.paneRows.val:
+    vm.liveModel.resizePane(vm.paneCols.val, vm.paneRows.val)
   result = vm.liveModel.switchToLive()
   vm.paneMode.val = vm.liveModel.mode
   if result.ok:
     vm.cellPickerActive.val = false
+    vm.scrubPreview.val = -1
+    vm.externalJumpPin = false
     vm.liveStatusMessage.val = ""
     vm.liveVersion.val = vm.liveVersion.val + 1
   else:
@@ -382,7 +549,9 @@ proc feedLiveOutput*(vm: TerminalOutputVM; data: string) =
   if vm.isNil:
     return
   if vm.liveModel.isNil:
-    vm.liveModel = newTerminalOutputModel(vm.events.val, cols = 104, rows = 28, hasLiveProcess = true)
+    vm.liveModel = newTerminalOutputModel(
+      vm.events.val, cols = vm.paneCols.val, rows = vm.paneRows.val,
+      hasLiveProcess = true)
   vm.liveModel.hasLiveProcess = true
   vm.hasLiveProcess.val = true
   vm.liveModel.feedLiveOutput(data)
@@ -471,11 +640,14 @@ proc jumpToWrite*(vm: TerminalOutputVM; write: int) =
   vm.jumpToEvent(evs[write].eventIndex)
 
 proc clickRawToken*(vm: TerminalOutputVM; idx: int): int =
-  ## Click a token in `Raw` view: dispatches `ct/event-jump` to its emitting
-  ## write and returns the `eventIndex` (or -1 if out of bounds).
+  ## Click a token in `Raw` view or Raw strip: switches to Replay if currently
+  ## snapped to LIVE, dispatches `ct/event-jump` to its emitting write, and
+  ## returns the `eventIndex` (or -1 if out of bounds).
   let toks = vm.rawTokens()
   result = terminal_output_model.clickRawToken(toks, idx)
   if result >= 0:
+    if vm.paneMode.val == tmdLive:
+      discard vm.switchToRecorded(snapshotEventIndex = result)
     vm.jumpToEvent(result)
 
 proc sendScrub(vm: TerminalOutputVM; write: int) =
@@ -490,12 +662,32 @@ proc sendScrub(vm: TerminalOutputVM; write: int) =
   vm.scrubInFlight = ev.rrTicks != vm.lastTicks
   vm.store.requestHistoricalNavigation("ct/event-jump", eventJumpArgs(ev))
 
+proc pinWriteFromExternalJump*(vm: TerminalOutputVM; eventIndex: int) =
+  ## Keep the Terminal Output screen & scrubber synced to the write that
+  ## materialized `eventIndex` when an external pane (e.g. Cell History) jumps
+  ## to its Level 2 origin (whose `rrTicks` precedes the buffered flush write).
+  if vm.isNil or eventIndex < 0:
+    return
+  let evs = vm.events.val
+  for i, ev in evs:
+    if ev.eventIndex == eventIndex:
+      vm.scrubPreview.val = i
+      vm.externalJumpPin = true
+      break
+
 proc landScrub(vm: TerminalOutputVM; rrTicks: uint64) =
   ## The recording position moved to `rrTicks`: the move in flight landed,
   ## so the newest write the pointer reached meanwhile is sent now.
   let moved = rrTicks != vm.lastTicks
   vm.lastTicks = rrTicks
-  if not moved or not vm.scrubInFlight:
+  if not moved:
+    return
+  if not vm.scrubInFlight:
+    if vm.externalJumpPin:
+      vm.externalJumpPin = false
+      return
+    if not vm.scrubHeld and vm.scrubPreview.val >= 0:
+      vm.scrubPreview.val = -1
     return
   vm.scrubInFlight = false
   let pending = vm.scrubPending
@@ -521,6 +713,7 @@ proc scrubTo*(vm: TerminalOutputVM; write: int) =
   if n == 0:
     return
   let w = max(0, min(n - 1, write))
+  vm.externalJumpPin = false
   vm.scrubPreview.val = w
   vm.scrubHeld = true
   if w == vm.scrubSent:
@@ -554,6 +747,42 @@ proc cancelScrub*(vm: TerminalOutputVM) =
   vm.scrubHeld = false
   vm.scrubInFlight = false
   vm.scrubPending = -1
+  vm.externalJumpPin = false
+
+proc scrubberMaxSlot*(vm: TerminalOutputVM): int =
+  ## Maximum integer slot on the unified scrubber track.
+  ## When LIVE is available, slot `n` (one past the last recorded write `n-1`)
+  ## is the right-edge LIVE snap position.
+  let n = vm.events.val.len
+  if vm.canSnapLive():
+    n
+  else:
+    max(0, n - 1)
+
+proc scrubberCurrentSlot*(vm: TerminalOutputVM): int =
+  ## Current integer slot on the unified scrubber track.
+  let n = vm.events.val.len
+  if vm.paneMode.val == tmdLive:
+    vm.scrubberMaxSlot()
+  else:
+    let w = vm.shownWrite.val
+    if w < 0: 0 else: min(w, max(0, n - 1))
+
+proc scrubToSlot*(vm: TerminalOutputVM; slot: int) =
+  ## Unified scrubber seek: dragging/snapping to the far-right LIVE slot enters
+  ## LIVE mode automatically; dragging to any earlier slot enters Replay mode
+  ## and seeks to that write.
+  if vm.isNil:
+    return
+  let n = vm.events.val.len
+  if vm.canSnapLive() and slot >= n:
+    discard vm.switchToLive()
+    return
+  if n == 0:
+    return
+  if vm.paneMode.val == tmdLive:
+    discard vm.switchToRecorded(snapshotEventIndex = max(0, min(n - 1, slot)))
+  vm.scrubTo(max(0, min(n - 1, slot)))
 
 proc stepTarget*(vm: TerminalOutputVM; delta: int): int =
   ## The write a step of `delta` writes from the shown one lands on, -1 when
@@ -572,7 +801,32 @@ proc stepWrite*(vm: TerminalOutputVM; delta: int): int =
   ## the write before / after the one shown. Answers the write, or -1.
   result = vm.stepTarget(delta)
   if result >= 0:
+    if vm.paneMode.val == tmdLive:
+      discard vm.switchToRecorded(snapshotEventIndex = result)
     vm.jumpToWrite(result)
+
+proc stepByteGroup*(vm: TerminalOutputVM; delta: int): int =
+  ## Fine byte-group stepper (`‹` / `›`): steps one terminal-affecting write/escape
+  ## group backward or forward. Stepping backward from LIVE enters Replay at the
+  ## latest recorded write; stepping forward past the last write when live snaps
+  ## cleanly into LIVE!
+  if vm.isNil:
+    return -1
+  let n = vm.events.val.len
+  if vm.paneMode.val == tmdLive:
+    if delta < 0 and n > 0:
+      let target = n - 1
+      discard vm.switchToRecorded(snapshotEventIndex = target)
+      vm.scrubPreview.val = target
+      vm.jumpToWrite(target)
+      return target
+    return -1
+  if delta > 0 and vm.canSnapLive() and n > 0 and vm.shownWrite.val >= n - 1:
+    discard vm.switchToLive()
+    return n
+  result = vm.stepWrite(delta)
+  if result >= 0:
+    vm.scrubPreview.val = result
 
 proc shownScreen*(vm: TerminalOutputVM): TermScreen =
   ## The screen the screen view shows now.
@@ -646,6 +900,11 @@ proc createTerminalOutputVM*(store: ReplayDataStore): TerminalOutputVM =
       cellPickerActive: createSignal(false),
       rawFilter: createSignal(rsfAll),
       rawHexMode: createSignal(false),
+      rawOverlayOpen: createSignal(false),
+      paneCols: createSignal(104),
+      paneRows: createSignal(28),
+      liveElapsedMs: createSignal(0'i64),
+      hcrMarkers: createSignal(newSeq[TerminalHcrMarker]()),
       liveVersion: createSignal(0),
       selectedCellCol: createSignal(-1),
       selectedCellRow: createSignal(-1),

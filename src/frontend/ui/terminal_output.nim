@@ -1,6 +1,6 @@
 import
   ui_imports, session_viewmodels, colors, typetraits, strutils, base64,
-  cell_history, shell,
+  cell_history, shell, build,
   ../[ types, communication ],
   ../../common/ct_event
 
@@ -22,7 +22,8 @@ from ../viewmodel/viewmodels/terminal_output_vm import
   TerminalOutputVM, createTerminalOutputVM, setEvents, clearLines,
   setCurrentRRTicks, setRecordingKey, recordingKeyOf, viewMemoryFromJson,
   viewMemoryToJson, windowed, heldLine, jumpToEvent, feedLiveOutput,
-  newTerminalOutputModel, TerminalView, TerminalPaneMode
+  newTerminalOutputModel, TerminalView, TerminalPaneMode, addHcrMarker,
+  switchToRecorded, pinWriteFromExternalJump
 import std/tables
 import isonim/core/[signals, computation]
 from isonim/web/dom_api import nil
@@ -65,12 +66,37 @@ proc handleLivePtyMessage(id: cstring; msg: JsonNode): bool =
       return true
   false
 
+proc recordTerminalHcrEvent*(generation: int; symbol: string;
+                             elapsedMs = -1'i64) =
+  ## Drop an HCR marker onto the active Terminal Output scrubber track whenever
+  ## a live Hot Code Reload completes (fed by the Build tab `reprobuild` status).
+  if not terminalOutputVMInstance.isNil:
+    terminalOutputVMInstance.addHcrMarker(generation, symbol, elapsedMs)
+
+proc enterReplayFromExternalJump*(eventIndex = -1) =
+  ## When another pane (e.g. Cell History) jumps to a recorded moment, switch
+  ## cleanly into Replay mode (if snapped to LIVE) and pin the scrubber/screen
+  ## to the matching materialized write for `eventIndex`.
+  if terminalOutputVMInstance.isNil:
+    return
+  if terminalOutputVMInstance.paneMode.val == tmdLive:
+    discard terminalOutputVMInstance.switchToRecorded(snapshotEventIndex = eventIndex)
+  if eventIndex >= 0:
+    terminalOutputVMInstance.pinWriteFromExternalJump(eventIndex)
+
 proc wireTerminalOutputScrubberHooks(vm: TerminalOutputVM) =
   if vm.isNil:
     return
   let capturedVm = vm
   # Click-any-cell in Screen view -> populate CellHistoryVM & bring Cell History
   # tab forward in GoldenLayout's state stack beside Variables / Watch.
+  if cell_history.onCellHistoryJumpHook.isNil:
+    cell_history.onCellHistoryJumpHook = proc(evIdx: int) =
+      enterReplayFromExternalJump(evIdx)
+  if build.onReprobuildHcrReloaded.isNil:
+    build.onReprobuildHcrReloaded = proc(gen: int; sym: string) =
+      recordTerminalHcrEvent(gen, sym)
+  build.ensureReprobuildHcrWatcher()
   if capturedVm.onCellClick.isNil:
     capturedVm.onCellClick = proc(col, row: int) =
       let w = capturedVm.shownWrite.val
@@ -92,9 +118,14 @@ proc wireTerminalOutputScrubberHooks(vm: TerminalOutputVM) =
         if data.isNil or data.ipc.isNil:
           return false
         let id = livePtyIdFor(capturedVm)
+        let initCols = max(20, capturedVm.paneCols.val)
+        let initRows = max(6, capturedVm.paneRows.val)
         if capturedVm.liveModel.isNil:
           capturedVm.liveModel = newTerminalOutputModel(
-            capturedVm.events.val, cols = 104, rows = 28, hasLiveProcess = true)
+            capturedVm.events.val, cols = initCols, rows = initRows, hasLiveProcess = true)
+        else:
+          capturedVm.liveModel.liveCols = initCols
+          capturedVm.liveModel.liveRows = initRows
         capturedVm.liveModel.hasLiveProcess = true
         capturedVm.liveModel.liveInputSink = proc(bytes: string) =
           let text = cstring(bytes)
@@ -104,8 +135,7 @@ proc wireTerminalOutputScrubberHooks(vm: TerminalOutputVM) =
           data.ipc.send "CODETRACER::shell-session-resize",
             js{id: id, cols: cols, rows: rows}
         data.ipc.send "CODETRACER::shell-session-start",
-          js{id: id, cols: capturedVm.liveModel.liveCols,
-             rows: capturedVm.liveModel.liveRows, cwd: cstring""}
+          js{id: id, cols: initCols, rows: initRows, cwd: cstring""}
         return true
       else:
         return false
