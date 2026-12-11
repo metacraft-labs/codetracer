@@ -10,12 +10,19 @@
 # type error anywhere in its import closure fails the check and is printed by
 # file and line.
 #
+# What `nim check` does not cover: it runs without the `-d:release` that
+# `just build-tui` adds, and its compile-time VM runs no external program
+# (`staticExec` returns "" and `gorgeEx` ("", 0), where `nim c` runs both), so
+# a break only in a `when defined(release)` arm, or one that depends on such
+# output, is left to the build.
+#
 # WHY IT EXISTS
 # -------------
 # On 2026-12-10 `native_host.nim` stopped compiling on `agents`. `7fd61224d`
-# added a call `storedSourcePaths(traceFolder / "files")` in the one-argument
-# form, after `65dacf8a6` had given `storedSourcePaths` a required
-# `walk: var PayloadWalk` parameter (the bound on the `files/` store scan):
+# rewrote the line that lists a trace's `files/` store when `paths.json` gives
+# no usable source root, and dropped the `walk` argument of its
+# `storedSourcePaths` call: the bound on that scan, which `65dacf8a6` had made
+# a required `walk: var PayloadWalk` parameter:
 #
 #   native_host.nim(838, 31) Error: type mismatch
 #   Expression: storedSourcePaths(traceFolder / "files")
@@ -44,17 +51,24 @@
 #
 # Run it from the dev shell, whose `nim` is the pinned compiler
 # (`ci/toolchain.pin`), with the siblings checked out beside this checkout at
-# the revisions `repro.lock` pins (AGENTS.md, "Where a checkout has to live").
-# Module paths are relative to the repository root, or absolute.
+# the revisions `repro.lock` pins (AGENTS.md, "Where a checkout — or a
+# worktree — has to live"). Module paths are relative to the repository root,
+# or absolute. A module of another checkout is refused: the compiler would
+# read that checkout's `config.nims` and this one's module path, and the
+# verdict would be about neither tree.
+#
+# ENVIRONMENT
+#   NIM  the compiler to run (default: `nim` on PATH)
 #
 # EXIT STATUS
 #   0  every module passed `nim check`
 #   1  a module did not; the compiler's errors are printed under its name
-#   2  the check could not run: no `nim` on PATH, or a module that does not exist
+#   2  the check could not run: no compiler, a module that does not exist or
+#      belongs to another checkout, or a compiler killed before it finished
 
 set -uo pipefail
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "${root}" || exit 2
 
 # The modules checked when none are named. Listed, not discovered: a module
@@ -74,15 +88,17 @@ nim_flags=(--hints:off --warnings:off --path:src/frontend/viewmodel)
 # every module that imports it fail too, and the first errors name the cause.
 max_error_lines=60
 
+nim_bin="${NIM:-nim}"
+
 if [ "$#" -gt 0 ]; then
 	modules=("$@")
 else
 	modules=("${default_modules[@]}")
 fi
 
-if ! command -v nim >/dev/null 2>&1; then
-	echo "native-host-compiles: no 'nim' on PATH; run it in the dev shell" \
-		"(repro exec . -- bash ci/test/native-host-compiles.sh)" >&2
+if ! command -v "${nim_bin}" >/dev/null 2>&1; then
+	echo "native-host-compiles: the Nim compiler '${nim_bin}' is not on PATH; run" \
+		"the check in the dev shell (repro exec . -- bash ci/test/native-host-compiles.sh)" >&2
 	exit 2
 fi
 for module in "${modules[@]}"; do
@@ -90,11 +106,19 @@ for module in "${modules[@]}"; do
 		echo "native-host-compiles: no such module: ${module}" >&2
 		exit 2
 	fi
+	module_top="$(env -u GIT_DIR -u GIT_WORK_TREE \
+		git -C "$(dirname "${module}")" rev-parse --show-toplevel 2>/dev/null)" ||
+		module_top=""
+	if [ -n "${module_top}" ] && [ "${module_top}" != "${root}" ]; then
+		echo "native-host-compiles: ${module} belongs to another checkout" \
+			"(${module_top}); run that checkout's own copy of this check" >&2
+		exit 2
+	fi
 done
 
 # The compiler's version goes into the log, so a red run says which compiler
 # gave it (ci/toolchain.pin holds the expected one).
-echo "native-host-compiles: $(nim --version 2>/dev/null | head -n 1)"
+echo "native-host-compiles: $("${nim_bin}" --version 2>/dev/null | head -n 1)"
 
 # A scratch nimcache per run: concurrent runs, and other checkouts on the same
 # host, never share or reuse one.
@@ -103,18 +127,30 @@ work="$(mktemp -d "${tmp_root%/}/ct-native-host-compiles.XXXXXX")" || exit 2
 trap 'rm -rf "${work}"' EXIT
 
 failed=()
+unchecked=()
 index=0
 for module in "${modules[@]}"; do
 	index=$((index + 1))
 	log="${work}/check-${index}.log"
 	started="${SECONDS}"
-	if nim check "${nim_flags[@]}" --nimcache:"${work}/nimcache-${index}" \
-		"${module}" >"${log}" 2>&1; then
+	status=0
+	"${nim_bin}" check "${nim_flags[@]}" --nimcache:"${work}/nimcache-${index}" \
+		"${module}" >"${log}" 2>&1 || status=$?
+	if [ "${status}" -eq 0 ]; then
 		echo "OK   ${module} ($((SECONDS - started)) s)"
 		continue
 	fi
-	failed+=("${module}")
-	echo "FAIL ${module} ($((SECONDS - started)) s): nim check reported:"
+	if [ "${status}" -gt 128 ]; then
+		# Killed (out of memory, a timeout, a signal): the module was not
+		# checked, which is not the same answer as "does not compile".
+		unchecked+=("${module}")
+		echo "STOP ${module} ($((SECONDS - started)) s): the compiler was killed" \
+			"by signal $((status - 128)) before it finished; the module was not checked"
+	else
+		failed+=("${module}")
+		echo "FAIL ${module} ($((SECONDS - started)) s): nim check exited" \
+			"with status ${status} and reported:"
+	fi
 	head -n "${max_error_lines}" "${log}" | sed 's/^/  /'
 	total_lines="$(wc -l <"${log}")"
 	if [ "${total_lines}" -gt "${max_error_lines}" ]; then
@@ -131,5 +167,10 @@ if [ "${#failed[@]}" -gt 0 ]; then
 	echo "native-host-compiles: ${#failed[@]} of ${#modules[@]} module(s) do not compile:" \
 		"${failed[*]}" >&2
 	exit 1
+fi
+if [ "${#unchecked[@]}" -gt 0 ]; then
+	echo "native-host-compiles: ${#unchecked[@]} of ${#modules[@]} module(s) could not be" \
+		"checked: ${unchecked[*]}" >&2
+	exit 2
 fi
 echo "native-host-compiles: ${#modules[@]} module(s) compile"

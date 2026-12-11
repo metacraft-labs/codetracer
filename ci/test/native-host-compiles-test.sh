@@ -16,12 +16,14 @@
 #     naming the imported file: the native host's breaks sit in its import
 #     closure as often as in its own text;
 #   * every module named is checked, and the summary names each failing one;
-#   * a module that does not exist is exit 2 (the check could not run), not a
-#     pass and not a compile failure.
+#   * a long error listing is cut, and the cut says how much is missing;
+#   * the check could not run, exit 2, never a pass and never "does not
+#     compile": a module that does not exist, a module of another checkout,
+#     no compiler, a compiler killed before it finished.
 #
 # The modules are tiny and import nothing outside the standard library, so the
-# suite runs in seconds and needs no sibling checkout, only `nim` on PATH (the
-# dev shell's).
+# suite runs in seconds and needs no sibling checkout, only `nim` and `git` on
+# PATH (the dev shell's).
 #
 # Usage: bash ci/test/native-host-compiles-test.sh
 
@@ -71,7 +73,7 @@ expect_output() {
 	esac
 }
 
-mkdir -p "${work}/src"
+mkdir -p "${work}/src" "${work}/bin"
 
 # The walk that bounds a scan, and a scan that requires it. The call in
 # `listAll` passes it: this module compiles.
@@ -104,6 +106,27 @@ proc openRecording*(folder: string): int =
   listAll(folder, walk).len
 NIM
 
+# Seventy errors, more than the check prints for one module.
+for i in $(seq 1 70); do
+	printf 'discard undeclaredName%d\n' "${i}"
+done >"${work}/src/many_errors.nim"
+
+# A module of another checkout.
+mkdir -p "${work}/other"
+git -C "${work}/other" init -q
+cp "${work}/src/scan_good.nim" "${work}/other/scan_good.nim"
+
+# A compiler that answers `--version` and is killed by a signal when it runs.
+cat >"${work}/bin/killed-nim" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then
+	echo "Nim Compiler Version 0.0.0 (a stub that is killed when it runs)"
+	exit 0
+fi
+kill -KILL "$$"
+SH
+chmod +x "${work}/bin/killed-nim"
+
 run_check "${work}/src/scan_good.nim"
 expect_rc 0 "a module that compiles passes"
 expect_output "OK   ${work}/src/scan_good.nim" "a passing module is listed as OK"
@@ -124,9 +147,31 @@ expect_output "OK   ${work}/src/scan_good.nim" "every named module is checked"
 expect_output "1 of 2 module(s) do not compile: ${work}/src/scan_bad.nim" \
 	"the summary names the failing module"
 
+run_check "${work}/src/many_errors.nim"
+expect_rc 1 "a module with many errors fails"
+expect_output "undeclaredName1'" "the first errors are printed"
+expect_output "more lines; run the check locally for all of them" \
+	"a long listing is cut, and the cut is reported"
+
 run_check "${work}/src/missing.nim"
 expect_rc 2 "a module that does not exist means the check could not run"
 expect_output "no such module: ${work}/src/missing.nim" "the missing module is named"
+
+run_check "${work}/other/scan_good.nim"
+expect_rc 2 "a module of another checkout is refused"
+expect_output "belongs to another checkout" "the refusal says why"
+
+out="$(NIM="${work}/bin/no-such-nim" bash "${check}" "${work}/src/scan_good.nim" 2>&1)"
+rc=$?
+expect_rc 2 "no compiler means the check could not run"
+expect_output "the Nim compiler '${work}/bin/no-such-nim' is not on PATH" \
+	"the missing compiler is named"
+
+out="$(NIM="${work}/bin/killed-nim" bash "${check}" "${work}/src/scan_good.nim" 2>&1)"
+rc=$?
+expect_rc 2 "a compiler killed before it finished means the module was not checked"
+expect_output "STOP ${work}/src/scan_good.nim" "the unchecked module is named"
+expect_output "killed by signal 9" "the signal is named"
 
 echo "native-host-compiles-test: ${passed} passed, ${failures} failed"
 [ "${failures}" -eq 0 ]

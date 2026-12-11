@@ -21,14 +21,21 @@ name: Terminal front-end build
 # that step's closing agreement checks fail on disagreements between locks
 # that the compiler never reads (`reprobuild-pinned-siblings`: a clone behind
 # reprobuild's pin; the repro.lock catalog agreement: a sibling's lock naming
-# another package catalog). So when 7fd61224d left `native_host.nim:838` calling
-# `storedSourcePaths` without its `walk` argument, no run reached a compiler,
-# and the front-end and every suite importing the native host stayed broken
-# until b89e04160. The last two steps check that the native host compiles
-# (`ci/test/native-host-compiles.sh`, `nim check`, about ten seconds) and run
-# whenever the job is not cancelled: they need only the Nim siblings, which
-# provisioning has cloned by the time those checks fail. Measured locally: at
-# 6d197cbbe, the fix's parent, the check fails with
+# another package catalog). When 7fd61224d dropped the `walk` argument of the
+# `storedSourcePaths` call at `native_host.nim:838`, the front-end and every
+# suite importing the native host stopped compiling, and no run of this job
+# reached a compiler before b89e04160 restored it: of the two runs on `agents`
+# in between, one failed in those agreement checks, after every sibling had
+# been cloned, and the other was cancelled while provisioning.
+#
+# The last two steps run the contract suite of `ci/test/native-host-compiles.sh`
+# and then the check itself: `nim check` of the native host, about ten
+# seconds. They run after a failed step too, as long as the checkout and Nix
+# are in place, because they need only the Nim siblings, which provisioning
+# has cloned by the time its agreement checks fail. So they would have run in
+# the first of those two runs, though not in the cancelled one: they skip a
+# cancelled run. Measured locally: at 6d197cbbe, the fix's parent, the check
+# fails with
 #   native_host.nim(838, 31) Error: type mismatch ... missing parameter: walk
 # and at b89e04160 (the fix) it passes.
 
@@ -90,6 +97,7 @@ jobs:
           owner: metacraft-labs
 
       - name: Checkout
+        id: checkout
         uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -111,6 +119,7 @@ jobs:
           submodules: 'false'
 
       - name: Install Nix
+        id: nix
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
@@ -150,18 +159,27 @@ jobs:
           exit "${rc}"
 
       - name: Native host compile check (contract suite)
-        # The check below run over small modules written for it: one that
+        # The check below, run over small modules written for it: one that
         # compiles, one that leaves a required `var` argument out of a call
         # (the shape of the native_host.nim:838 break), one that imports that
-        # one, and a missing one. Needs only the dev shell's `nim`; seconds.
-        if: ${{ !cancelled() }}
+        # one, one with more errors than the check prints, a missing one, one
+        # of another checkout, and a missing and a killed compiler. Needs only
+        # the dev shell's `nim` and `git`; seconds.
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.nix.outcome == 'success' }}
+        timeout-minutes: 15
         run: nix develop .#devShells.x86_64-linux.default --command bash ci/test/native-host-compiles-test.sh
 
       - name: The native host compiles (nim check)
         # `nim check` of src/frontend/host/native_host.nim against the Nim
-        # siblings provisioning cloned and the libs/ submodules. It runs even
-        # when an earlier step failed (see the header): a provisioning failure
-        # in its closing agreement checks leaves every sibling cloned, and the
-        # native host can still be checked.
-        if: ${{ !cancelled() }}
-        run: nix develop .#devShells.x86_64-linux.default --command bash ci/test/native-host-compiles.sh
+        # siblings provisioning cloned and the libs/ submodules. It runs after
+        # a failed step too (see the header): provisioning that fails in its
+        # closing agreement checks has cloned every sibling, and the native
+        # host can still be checked. The siblings' agreement with repro.lock
+        # is printed first and never fails this step: a sibling at another
+        # revision is the first suspect for a compile error below.
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.nix.outcome == 'success' }}
+        timeout-minutes: 15
+        run: |
+          bash ci/sibling-lock-agreement.sh ||
+            echo "::warning title=Siblings off repro.lock::the siblings listed above are not at the revisions repro.lock pins; a compile error below may come from them"
+          nix develop .#devShells.x86_64-linux.default --command bash ci/test/native-host-compiles.sh
