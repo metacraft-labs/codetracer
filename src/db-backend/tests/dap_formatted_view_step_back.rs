@@ -64,8 +64,13 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
+// Scratch trace directories, and the check that this binary's tests leave
+// nothing in the temp directory (`scratch_dir::tests_leave_nothing_in_the_temp_dir`).
+#[path = "common/scratch_dir.rs"]
+mod scratch_dir;
+
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc;
 
@@ -114,9 +119,9 @@ const FMT_COL_S3: u32 = 1;
 /// shape used by `dap_formatted_view_step_in.rs` so the forward / reverse
 /// acceptance tests share fixture semantics — direction-of-stepping is
 /// the only behavioural axis under test.
-fn build_trace(trace_dir: &PathBuf) -> (Arc<dyn TraceReader>, String) {
+fn build_trace(trace_dir: &Path) -> (Arc<dyn TraceReader>, String) {
     let recorded = trace_dir.join(RECORDED_FILE).display().to_string();
-    let mut db = Db::new(trace_dir);
+    let mut db = Db::new(&trace_dir.to_path_buf());
 
     db.paths.push(String::new());
     db.paths.push(recorded.clone());
@@ -308,7 +313,7 @@ fn invoke_dap_step_back(handler: &mut Handler, granularity: Option<&str>) -> Ste
     handler.step_id
 }
 
-fn build_handler(activate_formatted_view: bool, trace_dir: &PathBuf, sourcemap_json: String) -> Handler {
+fn build_handler(activate_formatted_view: bool, trace_dir: &Path, sourcemap_json: String) -> Handler {
     let (reader, _recorded_path) = build_trace(trace_dir);
     write_srcview_container(trace_dir, sourcemap_json);
     let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
@@ -328,17 +333,11 @@ fn build_handler(activate_formatted_view: bool, trace_dir: &PathBuf, sourcemap_j
     handler
 }
 
-fn trace_dir_for(test_name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "fu_d_formatted_view_step_back_{}_{}",
-        test_name,
-        std::process::id()
-    ));
-    if dir.exists() {
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-    std::fs::create_dir_all(&dir).expect("create trace dir");
-    dir
+/// A new, empty directory for one test's trace. The test holds the returned
+/// guard to its end; dropping it removes the directory and everything in it,
+/// whether the test passed or failed (`common/scratch_dir.rs`).
+fn trace_dir_for(test_name: &str) -> tempfile::TempDir {
+    scratch_dir::scratch_dir(&format!("fu_d_formatted_view_step_back_{test_name}_"))
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────
@@ -356,7 +355,7 @@ fn trace_dir_for(test_name: &str) -> PathBuf {
 fn formatted_view_step_back_lands_at_prior_formatted_line() {
     let trace_dir = trace_dir_for("test_a");
     let map_json = build_v3_map_standard(FORMATTED_VIEW_NAME);
-    let mut handler = build_handler(true, &trace_dir, map_json);
+    let mut handler = build_handler(true, trace_dir.path(), map_json);
 
     // Sanity — entry coordinates.
     let step3 = *handler.reader.step(StepId(3)).expect("step 3");
@@ -401,7 +400,7 @@ fn formatted_view_step_back_lands_at_prior_formatted_line() {
 fn minified_view_step_back_preserves_legacy_line_runner() {
     let trace_dir = trace_dir_for("test_b");
     let map_json = build_v3_map_standard(FORMATTED_VIEW_NAME);
-    let mut handler = build_handler(false, &trace_dir, map_json);
+    let mut handler = build_handler(false, trace_dir.path(), map_json);
 
     let landed = invoke_dap_step_back(&mut handler, None);
     assert_eq!(
@@ -430,7 +429,7 @@ fn minified_view_step_back_preserves_legacy_line_runner() {
 fn formatted_view_step_back_skips_same_projection_candidates() {
     let trace_dir = trace_dir_for("test_c");
     let map_json = build_v3_map_step2_same_projection(FORMATTED_VIEW_NAME);
-    let mut handler = build_handler(true, &trace_dir, map_json);
+    let mut handler = build_handler(true, trace_dir.path(), map_json);
 
     let landed = invoke_dap_step_back(&mut handler, None);
     assert_eq!(
