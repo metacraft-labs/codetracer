@@ -750,6 +750,14 @@ def _run_suite(suite: str) -> tuple[int, str]:
     return p.returncode, p.stdout + p.stderr
 
 
+def artifact_digest(suite: str):
+    """The digest of what `_run_suite` built for `suite` (the binary, or the
+    page script for the Chromium suite), or `None` when nothing was built."""
+    stem = Path(suite).stem
+    built = NIMCACHE / (f"{stem}.js" if suite == SUITE_CHROME else f"{stem}.out")
+    return hashlib.sha256(built.read_bytes()).hexdigest() if built.is_file() else None
+
+
 def failure_lines_for(out: str, case: str) -> list[str]:
     block: list[str] = []
     for line in out.splitlines():
@@ -850,6 +858,7 @@ def grade(selected: list[Arm]) -> int:
         try:
             apply_patch(arm.path, arm.find, arm.replace)
             rc, out = run_suite(arm.suite)
+            mutant_digest = artifact_digest(arm.suite)
         finally:
             restore(arm.path, original)
         after = hashlib.sha256((REPO / arm.path).read_bytes()).hexdigest()
@@ -868,6 +877,17 @@ def grade(selected: list[Arm]) -> int:
                             "the run told you nothing"))
             continue
         if v == "OK":
+            # **A SURVIVOR IS FIRST CHECKED TO HAVE BEEN BUILT.** Eight arms of
+            # this harness once SURVIVED and were all KILLED, unchanged, on the
+            # next run: their killing cases are specific and fail on the mutant.
+            # A suite that ran a binary the mutant never reached reads exactly
+            # like a weak test, so the unmutated tree is built again and
+            # compared: the same bytes mean the grade measured nothing.
+            run_suite(arm.suite)
+            if mutant_digest is not None and artifact_digest(arm.suite) == mutant_digest:
+                results.append((arm, "MUTANT-NOT-BUILT",
+                                "the suite ran the unmutated build"))
+                continue
             results.append((arm, "SURVIVED", ""))
             continue
 
