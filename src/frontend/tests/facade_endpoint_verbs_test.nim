@@ -92,9 +92,11 @@ import ../index/content_id_worker
 # session in Agent Harbor") is one more capability the tabbed profile lacks, and
 # "the composed profile still explains every absence" checks each absence twice
 # (a degradation is declared, and it is not the placeholder).
-# +3 on 2026-12-11: "the default root never depends on the current directory"
-# (a relative CODETRACER_HOME, a relative XDG_CONFIG_HOME, an absolute control).
-const ExpectedAssertions = 1036
+# +7 on 2026-12-11: "the default root never depends on the current directory"
+# (a relative CODETRACER_HOME, a relative XDG_CONFIG_HOME, an absolute control,
+# and, with no absolute HOME, a relative CODETRACER_HOME counted as unset twice,
+# an absolute one used as given, and one with `os.homedir()` failing).
+const ExpectedAssertions = 1040
 var counted = 0
 var failedChecks = 0
 
@@ -166,6 +168,10 @@ proc setEnv(name, value: cstring) {.importjs: "process.env[#] = #".}
 
 proc unsetEnv(name: cstring) {.importjs: "delete process.env[#]".}
 proc envOrUndefined(name: cstring): JsObject {.importjs: "process.env[#]".}
+proc failHomedir() {.importjs: "(globalThis.ctSavedHomedir = require('os').homedir, require('os').homedir = function () { throw new Error('os.homedir() was consulted'); })".}
+  ## Make node's `os.homedir()` throw, as it does with no `HOME` and no
+  ## password-database entry.
+proc restoreHomedir() {.importjs: "(require('os').homedir = globalThis.ctSavedHomedir)".}
 proc isMainThread(): bool {.importjs: "require('worker_threads').isMainThread".}
 proc thisBundle(): cstring {.importjs: "(__filename)@".}
 
@@ -1143,8 +1149,13 @@ proc main() {.async.} =
         for part in parts[1 .. ^1]:
           joined = nodePath.join(joined, cstring part)
         $(joined.to(cstring))
+      let homeVar = cstring(
+        if $(nodeRequire("process")["platform"].to(cstring)) == "win32":
+          "USERPROFILE"
+        else: "HOME")
       let savedHome = envOrUndefined(cstring"CODETRACER_HOME")
       let savedXdg = envOrUndefined(cstring"XDG_CONFIG_HOME")
+      let savedUserHome = envOrUndefined(homeVar)
       proc restore(name: cstring; saved: JsObject) =
         if saved.isUndefined: unsetEnv(name) else: setEnv(name, saved.to(cstring))
       try:
@@ -1159,9 +1170,35 @@ proc main() {.async.} =
         setEnv(cstring"XDG_CONFIG_HOME", cstring under(workspace, "xdg"))
         ck newFacadeEndpoint(tempRoot = workspace).settingsRoot ==
           under(workspace, "xdg", "codetracer", "endpoint")
+        # With no absolute home directory to take it from (HOME unset, where
+        # node's `os.homedir()` still answers from the password database, or
+        # relative), a relative CODETRACER_HOME counts as unset, as in
+        # `libs/ct-home`; the default below it is the usual one.
+        unsetEnv(cstring"XDG_CONFIG_HOME")
+        setEnv(cstring"CODETRACER_HOME", cstring"rel-profile")
+        for userHome in ["", "relative-home"]:
+          if userHome.len == 0: unsetEnv(homeVar)
+          else: setEnv(homeVar, cstring userHome)
+          ck newFacadeEndpoint(tempRoot = workspace).settingsRoot ==
+            under($(nodeOs.homedir().to(cstring)), ".config", "codetracer",
+                  "endpoint")
+        # An absolute one needs no home directory at all.
+        unsetEnv(homeVar)
+        setEnv(cstring"CODETRACER_HOME", cstring under(workspace, "abs-profile"))
+        ck newFacadeEndpoint(tempRoot = workspace).settingsRoot ==
+          under(workspace, "abs-profile", "config", "endpoint")
+        # ... and never asks node for one: `os.homedir()` throws with no HOME
+        # and no password-database entry.
+        failHomedir()
+        try:
+          ck newFacadeEndpoint(tempRoot = workspace).settingsRoot ==
+            under(workspace, "abs-profile", "config", "endpoint")
+        finally:
+          restoreHomedir()
       finally:
         restore(cstring"CODETRACER_HOME", savedHome)
         restore(cstring"XDG_CONFIG_HOME", savedXdg)
+        restore(homeVar, savedUserHome)
 
     test "a value round-trips and the scopes do not see each other":
       ck (await answer("settings.set",

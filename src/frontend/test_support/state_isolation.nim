@@ -108,10 +108,14 @@ when not defined(js) and not defined(emscripten):
     p == r or p.startsWith(r & DirSep)
 
   proc codetracerHomeIsTestScratch*(path: string): bool =
-    ## Whether `path` is a `CODETRACER_HOME` a test may use: non-empty, and
+    ## Whether `path` is a `CODETRACER_HOME` a test may use: absolute, and
     ## inside the OS temp directory or marked with `CodetracerTestHomeMarker`.
-    path.len > 0 and (path.inside(getTempDir()) or
-                      fileExists(path / CodetracerTestHomeMarker))
+    ## A relative value never is: the resolvers take it from the home
+    ## directory (`common/ct_home`), so judging it from the current one, as
+    ## `inside` and the marker check would, could keep a value that lands in
+    ## the developer's own profile.
+    path.len > 0 and path.isAbsolute and
+      (path.inside(getTempDir()) or fileExists(path / CodetracerTestHomeMarker))
 
   proc agentHarborHomeIsTestScratch*(path: string): bool =
     ## Whether `path` is an `AH_HOME` a test may use. The same rule as

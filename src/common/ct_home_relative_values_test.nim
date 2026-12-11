@@ -4,7 +4,9 @@
 ##   * A relative `CODETRACER_HOME` is taken relative to the user's home
 ##     directory, never the current one, by `ct_home` and by the local
 ##     spellings that must agree with it (`native_state.nativeStateRoot`,
-##     `ci_state.stateDir`).
+##     `ci_state.stateDir`); with no absolute home directory it counts as
+##     unset. The test harness never keeps one as its scratch home
+##     (`state_isolation.codetracerHomeIsTestScratch`).
 ##   * A relative `XDG_*_HOME` is ignored and the home-relative default is
 ##     used, as the XDG Base Directory Specification requires
 ##     (https://specifications.freedesktop.org/basedir-spec/latest/).
@@ -18,6 +20,7 @@ import std/[os, strutils, unittest]
 import ct_home
 import ../ct/ci/ci_state
 import ../frontend/viewmodel/host/native_state
+import ../frontend/test_support/state_isolation
 
 template withEnv(pairs: openArray[(string, string)]; body: untyped) =
   ## Set (or, for "", DELETE) each variable for `body`, then restore it.
@@ -75,6 +78,31 @@ suite "a relative CODETRACER_HOME":
           check codetracerHome().outside(getCurrentDir())
           check nativeStateRoot().outside(getCurrentDir())
 
+  test "with no absolute home directory to take it from, counts as unset":
+    # As in `libs/ct-home` and the Python client, which read `HOME`
+    # (`USERPROFILE` on Windows) itself and agree with these processes on the
+    # daemon's socket: `getHomeDir` would turn an unset one into "/", and a
+    # relative one would follow the current directory.
+    const HomeVar = when defined(windows): "USERPROFILE" else: "HOME"
+    withEnv(NoSpecificOverride):
+      for home in ["", "relative-home"]:
+        withEnv([(HomeVar, home), ("XDG_STATE_HOME", ""),
+                 ("XDG_CONFIG_HOME", "")]):
+          fromBothDirectories:
+            checkpoint(HomeVar & "=" & home)
+            var unsetState, unsetConfig, unsetNative, unsetCi: string
+            withEnv([("CODETRACER_HOME", "")]):
+              unsetState = ctStateDir()
+              unsetConfig = ctConfigDir()
+              unsetNative = nativeStateRoot()
+              unsetCi = ci_state.stateDir()
+            withEnv([("CODETRACER_HOME", "rel-profile")]):
+              check codetracerHome() == ""
+              check ctStateDir() == unsetState
+              check ctConfigDir() == unsetConfig
+              check nativeStateRoot() == unsetNative
+              check ci_state.stateDir() == unsetCi
+
   test "an absolute one is used as given":
     let absolute = getTempDir() / "ct-home-absolute-profile"
     withEnv(NoSpecificOverride):
@@ -83,6 +111,21 @@ suite "a relative CODETRACER_HOME":
           check codetracerHome() == absolute
           check ctStateDir() == absolute / "state"
           check nativeStateRoot() == absolute / "state"
+
+suite "the test harness":
+
+  test "never keeps a relative CODETRACER_HOME as its scratch one":
+    # `codetracerHomeIsTestScratch` decides whether an inherited value is
+    # kept. Judged from the current directory, a relative value under the
+    # temp directory (or marked there) looked like scratch, while the
+    # resolvers take it from the home directory: the developer's own.
+    fromBothDirectories:
+      createDir("rel-scratch")
+      writeFile("rel-scratch" / CodetracerTestHomeMarker, "")
+      check not codetracerHomeIsTestScratch("rel-scratch")
+      check not codetracerHomeIsTestScratch("rel-unmarked")
+      # Control: the same directory, named absolutely, is scratch.
+      check codetracerHomeIsTestScratch(getCurrentDir() / "rel-scratch")
 
 suite "a relative XDG base directory":
 

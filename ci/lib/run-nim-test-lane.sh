@@ -314,19 +314,17 @@ fi
 # this block goes away.
 #
 # "Scratch" is the rule every test program applies (state_isolation.nim,
-# libs/ct-home): inside the temp directory, or marked with a
+# libs/ct-home), `ct_codetracer_home_is_scratch` in ci/lib/codetracer-home.sh:
+# an absolute path inside the temp directory, or one marked with a
 # `.codetracer-test-home` file. A CODETRACER_HOME the developer exported for
-# their own use is NOT reused — the per-file directories would be created in it.
+# their own use is NOT reused — the per-file directories would be created in
+# it — and neither is a relative one, which the resolvers take from the home
+# directory rather than from here.
+# shellcheck source=ci/lib/codetracer-home.sh
+# shellcheck disable=SC1091 # resolved at runtime from $repo_root
+source "${repo_root}/ci/lib/codetracer-home.sh"
 _ct_lane_home_owned=""
-_ct_lane_tmp="${TMPDIR:-/tmp}"
-_ct_lane_tmp="${_ct_lane_tmp%/}"
-case "${CODETRACER_HOME:-}" in
-"") _ct_lane_home_scratch="" ;;
-"${_ct_lane_tmp}"/*) _ct_lane_home_scratch=1 ;;
-*) [ -f "${CODETRACER_HOME}/.codetracer-test-home" ] &&
-	_ct_lane_home_scratch=1 || _ct_lane_home_scratch="" ;;
-esac
-if [ -n "${_ct_lane_home_scratch}" ]; then
+if ct_codetracer_home_is_scratch "${CODETRACER_HOME:-}"; then
 	_ct_lane_home="${CODETRACER_HOME}"
 else
 	_ct_lane_home="$(mktemp -d "${TMPDIR:-/tmp}/ct-lane-home.XXXXXX")"
@@ -370,9 +368,7 @@ fi' EXIT
 # comparison is then kept only for a directory the sandbox cannot cover. It
 # was the comparison alone until 2026-11-04, when another process's
 # `ct-mcr record` failed two GPUI suites that never start a recorder.
-# shellcheck source=ci/lib/codetracer-home.sh
-# shellcheck disable=SC1091 # resolved at runtime from $repo_root
-source "${repo_root}/ci/lib/codetracer-home.sh"
+# (ci/lib/codetracer-home.sh is sourced above, with the scratch-home rule.)
 if ct_user_state_sandbox_enable; then
 	_ct_uss_note="each file runs in a sandbox over the user's state"
 else

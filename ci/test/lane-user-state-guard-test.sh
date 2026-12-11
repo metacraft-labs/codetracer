@@ -222,7 +222,8 @@ reset_home() {
 
 run_lane() {
 	# A clean environment as the lane would get it from a shell: no override
-	# of the caller's is inherited, so the runner's own are what is tested.
+	# of the caller's is inherited, so the runner's own are what is tested. A
+	# second argument (`NAME=value`) is the one the caller does pass.
 	reset_home
 	rm -f "${scratch}/tmp/roots.txt"
 	(
@@ -231,7 +232,7 @@ run_lane() {
 			-u XDG_DATA_HOME -u XDG_CONFIG_HOME \
 			HOME="${scratch}/home" TMPDIR="${scratch}/tmp" \
 			PATH="${scratch}/bin:${PATH}" CT_NIM_CACHE_ROOT="${scratch}/cache" \
-			bash ci/lib/run-nim-test-lane.sh "$1"
+			${2:+"$2"} bash ci/lib/run-nim-test-lane.sh "$1"
 	) >"${scratch}/out" 2>&1
 	echo $?
 }
@@ -427,6 +428,41 @@ Linux | Darwin)
 	fi
 	;;
 esac
+
+# 11d-e. A RELATIVE INHERITED CODETRACER_HOME IS NEVER KEPT (2026-12-11). Every
+#     resolver takes a relative value from the home directory, not the
+#     current one (src/common/ct_home.nim, libs/ct-home), so a scratch marker
+#     found under the current directory says nothing about where the files
+#     would write: the entry point and the lane make a home of their own.
+relative_cases=2
+mkdir -p "${scratch}/work/rel-home"
+: >"${scratch}/work/rel-home/.codetracer-test-home"
+rc="$(cd "${scratch}/work" && entry_point ':' 0 CODETRACER_HOME=rel-home)"
+h="$(entry_home)"
+case "${h}" in
+"${scratch}/tmp/ct-home-probe."*) made_own=1 ;;
+*) made_own="" ;;
+esac
+if [ "${rc}" = 0 ] && [ -n "${made_own}" ]; then
+	t_pass "an entry point never keeps a relative CODETRACER_HOME, even one marked under the current directory"
+else
+	t_fail "an entry point never keeps a relative CODETRACER_HOME (rc=${rc}; home '${h}')"
+	sed 's/^/       /' "${scratch}/out" >&2
+fi
+rm -rf "${scratch}/tmp/ct-home-probe."* "${scratch}/work"
+mkdir -p "${fake}/rel-home"
+: >"${fake}/rel-home/.codetracer-test-home"
+rc="$(run_lane guard-clean CODETRACER_HOME=rel-home)"
+outside_tmp="$(grep '^CODETRACER_HOME=' "${scratch}/tmp/roots.txt" 2>/dev/null |
+	grep -v "^CODETRACER_HOME=${scratch}/tmp/" || true)"
+if [ "${rc}" = 0 ] && grep -q '^CODETRACER_HOME=' "${scratch}/tmp/roots.txt" 2>/dev/null &&
+	[ -z "${outside_tmp}" ]; then
+	t_pass "a lane never keeps a relative CODETRACER_HOME as its root, even one marked under the current directory"
+else
+	t_fail "a lane never keeps a relative CODETRACER_HOME as its root (rc=${rc}; outside the temp dir: ${outside_tmp})"
+	sed 's/^/       /' "${scratch}/out" >&2
+fi
+rm -rf "${fake}/rel-home"
 
 # 12. EVERY entry point that exports a scratch CODETRACER_HOME checks the guard,
 #     and runs itself in the stage sandbox first, so that on Linux only its
@@ -763,4 +799,4 @@ STAGE
 fi
 
 echo "lane-user-state-guard-test: ${passes} passed, ${failures} failed"
-[ "${failures}" -eq 0 ] && [ "${passes}" -eq $((13 + removal_cases + sandbox_cases)) ]
+[ "${failures}" -eq 0 ] && [ "${passes}" -eq $((13 + removal_cases + relative_cases + sandbox_cases)) ]

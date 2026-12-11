@@ -2,8 +2,11 @@
 ## Electron main process resolves every per-user location with: no root
 ## depends on the directory the process runs in.
 ##
-## 1. A relative `CODETRACER_HOME` is taken relative to `os.homedir()`, never
-##    the current directory, whichever directory the process is in.
+## 1. A relative `CODETRACER_HOME` is taken relative to the home directory
+##    `HOME` names, never the current directory, whichever directory the
+##    process is in; with `HOME` unset or relative it counts as unset (node's
+##    `os.homedir()` would still answer, from the password database), as in
+##    `libs/ct-home`.
 ## 2. A relative `XDG_CONFIG_HOME` / `XDG_STATE_HOME` is ignored and the
 ##    home-relative default used (XDG Base Directory Specification).
 ## 3. Controls: absolute values are used as given.
@@ -40,14 +43,25 @@ proc chdir(path: cstring) {.importjs: "process.chdir(#)".}
 proc setEnv(name, value: cstring) {.importjs: "process.env[#] = #".}
 proc unsetEnv(name: cstring) {.importjs: "delete process.env[#]".}
 proc envOrUndefined(name: cstring): JsObject {.importjs: "process.env[#]".}
+proc platform(): cstring {.importjs: "(process.platform)".}
+proc failHomedir() {.importjs: "(globalThis.ctSavedHomedir = require('os').homedir, require('os').homedir = function () { throw new Error('os.homedir() was consulted'); })".}
+  ## Make node's `os.homedir()` throw, as it does with no `HOME` and no
+  ## password-database entry: a resolver that does not need it must not call it.
+proc restoreHomedir() {.importjs: "(require('os').homedir = globalThis.ctSavedHomedir)".}
 
-const Touched = ["CODETRACER_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"]
+proc restoreEnv(name: string; value: JsObject) =
+  if value.isUndefined: unsetEnv(cstring name)
+  else: setEnv(cstring name, value.to(cstring))
+
+let homeVar = if $platform() == "win32": "USERPROFILE" else: "HOME"
+let touched = @["CODETRACER_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", homeVar]
 
 proc main() =
   echo "[Suite] ct_home on node: every root is absolute"
   var saved: seq[(string, JsObject)]
-  for name in Touched:
+  for name in touched:
     saved.add((name, envOrUndefined(cstring name)))
+  let savedHome = envOrUndefined(cstring homeVar)
   let original = cwd()
   let dirA = tempDir()
   let dirB = tempDir()
@@ -73,6 +87,28 @@ proc main() =
       ck codetracerHome() == absolute,
          "an absolute CODETRACER_HOME is used as given" & where
 
+      unsetEnv(cstring homeVar)
+      ck codetracerHome() == absolute,
+         "  and needs no home directory" & where
+      setEnv("CODETRACER_HOME", "rel-profile")
+      ck codetracerHome() == "",
+         "with " & homeVar & " unset, a relative CODETRACER_HOME counts as unset" & where
+      setEnv(cstring homeVar, "relative-home")
+      ck codetracerHome() == "",
+         "with a relative " & homeVar & ", a relative CODETRACER_HOME counts as unset" & where
+      restoreEnv(homeVar, savedHome)
+
+      failHomedir()
+      try:
+        setEnv("CODETRACER_HOME", cstring absolute)
+        ck codetracerHome() == absolute,
+           "an absolute CODETRACER_HOME never consults os.homedir()" & where
+        setEnv("CODETRACER_HOME", "rel-profile")
+        ck codetracerHome() == expected,
+           "a relative one is taken from HOME itself, not os.homedir()" & where
+      finally:
+        restoreHomedir()
+
       unsetEnv("CODETRACER_HOME")
       setEnv("XDG_CONFIG_HOME", "rel/cfg")
       setEnv("XDG_STATE_HOME", "rel/state")
@@ -87,8 +123,7 @@ proc main() =
   finally:
     chdir(original)
     for (name, value) in saved:
-      if value.isUndefined: unsetEnv(cstring name)
-      else: setEnv(cstring name, value.to(cstring))
+      restoreEnv(name, value)
     removeTree(dirA)
     removeTree(dirB)
   echo "CHECKS: ", checks

@@ -61,9 +61,10 @@
 ## No location depends on the directory a command happens to run in:
 ##
 ## * a relative `CODETRACER_HOME` is taken relative to the user's home
-##   directory (`userHomeDir`), never the current directory, so `ct`, a
-##   replay server it starts elsewhere and a recorder all resolve the same
-##   profile;
+##   directory as `HOME` (`USERPROFILE` on Windows) names it, never the
+##   current directory, so `ct`, a replay server it starts elsewhere and a
+##   recorder all resolve the same profile; with no absolute home directory
+##   to take it from, it counts as unset;
 ## * a relative `XDG_*_HOME` is ignored, as the XDG Base Directory
 ##   Specification requires ("All paths set in these environment variables
 ##   must be absolute. If an implementation encounters a relative path in any
@@ -99,10 +100,11 @@ type
 
 proc userHomeDir*(): string =
   ## The OS user's home directory: the fallback root when `CODETRACER_HOME` is
-  ## unset, and the base of a relative one. Nim's `getHomeDir` (`HOME` on
-  ## POSIX, `USERPROFILE` on Windows) on the C backend, node's `os.homedir()`
-  ## on the JS one, "" in the renderer (which has no filesystem of its own and
-  ## is told paths by the main process).
+  ## unset. Nim's `getHomeDir` (`HOME` on POSIX, `USERPROFILE` on Windows) on
+  ## the C backend, node's `os.homedir()` on the JS one, "" in the renderer
+  ## (which has no filesystem of its own and is told paths by the main
+  ## process). A relative `CODETRACER_HOME` is taken from `absoluteUserHome`
+  ## instead.
   when defined(js):
     when defined(ctRenderer):
       ""
@@ -120,23 +122,55 @@ proc isAbsoluteRoot(path: string): bool =
   else:
     isAbsolute(path)
 
+proc absoluteUserHome(): string =
+  ## The base a relative `CODETRACER_HOME` is taken from: `$HOME`
+  ## (`$USERPROFILE` on Windows) when it is set to an absolute path, else "".
+  ## Read from the variable itself, as `libs/ct-home`'s `user_home_dir` and
+  ## the Python client read it, so that every process agrees on the profile:
+  ## `getHomeDir` turns an unset `HOME` into "/", and node's `os.homedir()`
+  ## falls back to the password database, so either would resolve a value
+  ## that the Rust processes treat as unset.
+  when defined(js) and defined(ctRenderer):
+    ""
+  else:
+    let name =
+      when defined(js):
+        if $ctHomeNodeOs.platform().to(cstring) == "win32": "USERPROFILE"
+        else: "HOME"
+      elif defined(windows): "USERPROFILE"
+      else: "HOME"
+    let home = env.get(name, "")
+    if home.len > 0 and isAbsoluteRoot(home): home else: ""
+
 proc codetracerHome*(): string =
   ## The absolute value of `$CODETRACER_HOME`, or "" when it is unset or
   ## empty. A relative value is taken relative to the user's home directory
-  ## (`userHomeDir`), never the current directory: every process — a child
-  ## started in another directory included — then resolves the same profile,
-  ## and nothing is written under whatever directory a command ran in. Every
-  ## harness in this repository sets an absolute value.
+  ## (`absoluteUserHome`), never the current directory: every process — a
+  ## child started in another directory included — then resolves the same
+  ## profile, and nothing is written under whatever directory a command ran
+  ## in. With no absolute home directory to take it from, it counts as
+  ## unset, as in `libs/ct-home`. Every harness in this repository sets an
+  ## absolute value.
   let raw = env.get(CodetracerHomeEnvVar, "").strip()
   if raw.len == 0:
     return ""
-  when defined(js):
-    when defined(ctRenderer):
-      raw
-    else:
-      $ctHomeNodePath.resolve(userHomeDir().cstring, raw.cstring).to(cstring)
+  when defined(js) and defined(ctRenderer):
+    raw
   else:
-    if isAbsoluteRoot(raw): raw else: userHomeDir() / raw
+    if isAbsoluteRoot(raw):
+      # Only an absolute value is used without looking at the home directory
+      # (node's `path.resolve` of one only normalises it).
+      when defined(js):
+        return $ctHomeNodePath.resolve(raw.cstring).to(cstring)
+      else:
+        return raw
+    let home = absoluteUserHome()
+    if home.len == 0:
+      return ""
+    when defined(js):
+      $ctHomeNodePath.resolve(home.cstring, raw.cstring).to(cstring)
+    else:
+      home / raw
 
 proc codetracerHomeIsSet*(): bool =
   codetracerHome().len > 0

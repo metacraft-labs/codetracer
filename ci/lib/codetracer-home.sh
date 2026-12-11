@@ -16,9 +16,10 @@
 #   ct_export_scratch_codetracer_home <label>
 #   trap '_ct_rc=$?; ct_remove_scratch_codetracer_home <label>; ct_user_state_guard_exit <label> "$_ct_rc"' EXIT
 #
-# A caller that already exported a SCRATCH `CODETRACER_HOME` (inside the temp
-# directory, or marked with a `.codetracer-test-home` file — the rule every
-# test program applies) keeps it, so a lane started by another lane shares its root. The
+# A caller that already exported a SCRATCH `CODETRACER_HOME` (an absolute path
+# inside the temp directory, or marked with a `.codetracer-test-home` file —
+# the rule every test program applies, `ct_codetracer_home_is_scratch`) keeps
+# it, so a lane started by another lane shares its root. The
 # directory it CREATES is named in `ct_scratch_home_created` (empty when an
 # inherited one was kept), so a lane removes only what it made:
 # `ct_remove_scratch_codetracer_home`, below, from the EXIT trap.
@@ -32,6 +33,27 @@
 # real state into a temporary directory.
 
 # shellcheck disable=SC2034 # ct_scratch_home_created is read by the caller's EXIT trap
+# ct_codetracer_home_is_scratch <path>: whether <path> is a `CODETRACER_HOME`
+# a lane may keep as it is, by the rule every test program applies
+# (`codetracerHomeIsTestScratch` in src/frontend/test_support/state_isolation.nim):
+# an ABSOLUTE path inside the temp directory, or one marked with a
+# `.codetracer-test-home` file. A relative value never is: every resolver
+# takes it from the home directory, not the current one (src/common/ct_home.nim,
+# libs/ct-home), so judging it from here could keep a value that lands in the
+# developer's own profile. `ci/lib/run-nim-test-lane.sh` applies it too.
+ct_codetracer_home_is_scratch() {
+	local path="${1:-}" tmp="${TMPDIR:-/tmp}"
+	tmp="${tmp%/}"
+	case "${path}" in
+	/* | [A-Za-z]:[\\/]*) ;;
+	*) return 1 ;;
+	esac
+	case "${path}" in
+	"${tmp}"/*) return 0 ;;
+	esac
+	[ -f "${path}/.codetracer-test-home" ]
+}
+
 ct_export_scratch_codetracer_home() {
 	local label="${1:-lane}"
 	# Before anything runs under the new home, so the "before" snapshot is the
@@ -40,19 +62,10 @@ ct_export_scratch_codetracer_home() {
 	local tmp="${TMPDIR:-/tmp}"
 	tmp="${tmp%/}"
 	ct_scratch_home_created=""
-	case "${CODETRACER_HOME:-}" in
-	"") ;;
-	"${tmp}"/*)
+	if ct_codetracer_home_is_scratch "${CODETRACER_HOME:-}"; then
 		export CODETRACER_HOME
 		return 0
-		;;
-	*)
-		if [ -f "${CODETRACER_HOME}/.codetracer-test-home" ]; then
-			export CODETRACER_HOME
-			return 0
-		fi
-		;;
-	esac
+	fi
 	ct_scratch_home_created="$(mktemp -d "${tmp}/ct-home-${label}.XXXXXX")" || return 1
 	# The line that matters: ct_home_isolation_test pins it verbatim.
 	export CODETRACER_HOME="${ct_scratch_home_created}"
