@@ -43,7 +43,7 @@ template ckEq(a, b: untyped) =
   inc countedAssertions
   check a == b
 
-const ExpectedAssertions = 104
+const ExpectedAssertions = 138
   ## Written from a run. See the whole-run check at the end of the file.
 
 const
@@ -436,6 +436,120 @@ suite "PLAT-14 §3: the escape scanner can see what it is asked to refuse":
     ck not containsGraphicsEscape(cells)
     ck cells.contains("\x1b[")
     ck not containsGraphicsEscape("plain text with no escapes")
+
+suite "the remaining promises of the escape and cell bytes":
+
+  test "every graphics escape is wrapped, whichever protocol comes first":
+    # `tmuxPassthroughEach` wraps "EACH graphics escape in `body` — every
+    # Kitty APC and iTerm2 OSC 1337", in the body's order. An iTerm2 escape
+    # BEFORE a Kitty one is the case a scan that took the first APC wherever
+    # it was would leave bare, cursor move and all.
+    let body = iterm2Inline(Abc) & "\x1b[2;2H" & kittyPlace(9, 1)
+    ckEq tmuxPassthroughEach(body),
+         tmuxPassthrough(iterm2Inline(Abc)) & "\x1b[2;2H" &
+         tmuxPassthrough(kittyPlace(9, 1))
+
+  test "an iTerm2 image is sized only when both extents are given":
+    # `iterm2Inline`: "With `cols` and `rows` the image is sized to that many
+    # cells". An extent of zero cells is no size: the image keeps the
+    # protocol's own sizing rather than being stretched to nothing.
+    let unsized = "\x1b]1337;File=inline=1;size=3:" & AbcBase64 & "\x07"
+    ckEq iterm2Inline(Abc), unsized
+    ckEq iterm2Inline(Abc, 8, 0), unsized
+    ckEq iterm2Inline(Abc, 0, 4), unsized
+
+  test "at the cursor, iTerm2 sizes the image itself":
+    # `ppAtCursor`: "iTerm2 sizes the image itself. The shape `nim_termctl`
+    # emits". The cell extent sizes the image only over reserved cells.
+    let atCursor = emitProtocolImage(ipITerm2, Abc, imageId = 9,
+                                     placementId = 1, cols = 8, rows = 4,
+                                     alreadyUploaded = false)
+    ckEq atCursor.bytes, iterm2Inline(Abc)
+
+  test "at the cursor under tmux, a chunked transmission is one passthrough":
+    # The at-cursor emission under tmux is "the same picture inside a DCS"
+    # (above), however many chunks it has. Wrapping escape by escape is the
+    # reserved-cells shape (`ppReservedCells`), whose cursor moves must stay
+    # outside the passthrough.
+    var payload = newSeq[byte](KittyChunkBytes)
+    for i in 0 ..< payload.len: payload[i] = byte(i mod 251)
+    ck kittyTransmit(payload, 9).count(ApcPrefix) > 1
+    let wrapped = emitProtocolImage(ipKitty, payload, 9, 1, 0, 0,
+                                    alreadyUploaded = false,
+                                    wrapForTmux = true)
+    ckEq wrapped.bytes, tmuxPassthrough(kittyTransmit(payload, 9))
+    ckEq wrapped.bytes.count(TmuxPassthroughOpen), 1
+
+  test "the first colours of a row are written, black included":
+    # SGR is emitted on change only, but the first cell of a row has nothing
+    # to be a change FROM: the terminal's colours are whatever the line held.
+    let black = Rgb(r: 0, g: 0, b: 0)
+    let white = Rgb(r: 255, g: 255, b: 255)
+    ckEq emitCellGrid(renderCells(bandsImage(black, white), itHalfBlock,
+                                  OneCell), cwTrueColor),
+         "\x1b[38;2;0;0;0m\x1b[48;2;255;255;255m▀\x1b[0m"
+    ckEq emitCellGrid(renderCells(bandsImage(white, black), itHalfBlock,
+                                  OneCell), cwTrueColor),
+         "\x1b[38;2;255;255;255m\x1b[48;2;0;0;0m▀\x1b[0m"
+
+  test "every row writes its colours afresh":
+    # `emitCellGrid`: "The state is reset at the end of EVERY ROW rather than
+    # carried across the cursor move". Each row ends in SGR 0, so a second
+    # row that relied on the first row's colours would draw in the
+    # terminal's defaults.
+    var px = newSeq[byte](8 * 4 * 4)
+    for i in 0 ..< 8 * 4:
+      px[i * 4] = 10'u8
+      px[i * 4 + 1] = 20'u8
+      px[i * 4 + 2] = 30'u8
+      px[i * 4 + 3] = 255'u8
+    let fit = CellFit(cols: 4, rows: 2, aspect: DefaultCellAspect,
+                      sourceWidth: 8, sourceHeight: 4, corrected: false)
+    let grid = renderCells(initRgbaImage(8, 4, px), itHalfBlock, fit)
+    let row = "\x1b[38;2;10;20;30m\x1b[48;2;10;20;30m    \x1b[0m"
+    ckEq emitCellGrid(grid, cwTrueColor), row & "\r\n" & row
+
+  test "every positioned row starts at the origin column":
+    # `originRow`/`originCol` are 1-based: row r of the grid is drawn from
+    # (originRow + r, originCol).
+    let grid = renderCells(bandsImage(Red, Blue), itHalfBlock,
+                           CellFit(cols: 1, rows: 2, aspect: DefaultCellAspect,
+                                   sourceWidth: 2, sourceHeight: 2))
+    ckEq emitCellGrid(grid, cwNone, originRow = 4, originCol = 9),
+         "\x1b[4;9H \x1b[5;9H "
+
+  test "a cell emission reports the tier it was rendered at":
+    var tiers = 0
+    for tier in CellRenderableTiers:
+      let grid = renderCells(bandsImage(Red, Blue), tier, OneCell)
+      let e = emitCellImage(grid, cwTrueColor)
+      checkpoint($tier)
+      ckEq e.tier, tier
+      ckEq e.protocol, ipNone
+      ckEq e.bytes, emitCellGrid(grid, cwTrueColor)
+      inc tiers
+    ckEq tiers, 6
+
+  test "a Sixel emission refuses a zero in any of its four extents":
+    # `emitSixelImage`: "needs a positive cell extent and cell size" — the
+    # cell size in pixels as well as the cell count.
+    var refused = 0
+    for (cols, rows, w, h) in [(0, 2, 10, 20), (3, 0, 10, 20), (3, 2, 0, 20),
+                               (3, 2, 10, 0)]:
+      try:
+        discard emitSixelImage(bandsImage(Red, Blue), cols, rows, w, h)
+      except EmitError as e:
+        checkpoint(e.msg)
+        if e.msg.contains("positive cell extent"):
+          inc refused
+    ckEq refused, 4
+
+  test "an emission of exactly the budget fits it":
+    # `MaxLinkImageBytes` is "The most EMITTED BYTES one tier-0 image may
+    # cost": a bound that includes itself.
+    let e = emitProtocolImage(ipKitty, Abc, 4, 1, 0, 0, false)
+    ck e.fitsLinkBudget(e.emittedBytes)
+    ck not e.fitsLinkBudget(e.emittedBytes - 1)
 
 whenEveryTestRan "every assertion in this file ran":
   echo "CHECKS: " & $countedAssertions
