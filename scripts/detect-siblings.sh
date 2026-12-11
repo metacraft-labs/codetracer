@@ -268,10 +268,37 @@ fi
 
 # --- codetracer-native-test-programs ---
 # Exports: CODETRACER_NATIVE_TEST_PROGRAMS_PATH
+#
+# A value the caller already set WINS over the sibling checkout. Setting it is
+# how a CI workflow or a developer points the test suites at native test
+# programs that live somewhere else; CODETRACER_PYTHON_RECORDER_PATH and
+# CODETRACER_RUBY_RECORDER_PATH are the same kind of override, and this script
+# never assigns either. This block used to export the sibling path whenever the
+# sibling existed, which silently replaced an explicit value.
+#
+# An empty value counts as unset. The value in effect is exported either way,
+# so the processes this shell starts see the same one. A value equal to the
+# sibling path is reported as the detected sibling, not as an explicit one: the
+# dev shell and several `just` recipes source this script again in a shell
+# where an earlier run already exported the sibling path.
+#
+# Contract suite: ci/test/detect-siblings-explicit-overrides-test.sh
+_ct_native_test_programs=""
 if [ -n "$_CT_WORKSPACE_ROOT" ] && [ -d "$_CT_WORKSPACE_ROOT/codetracer-native-test-programs" ]; then
-	export CODETRACER_NATIVE_TEST_PROGRAMS_PATH="$_CT_WORKSPACE_ROOT/codetracer-native-test-programs"
+	_ct_native_test_programs="$_CT_WORKSPACE_ROOT/codetracer-native-test-programs"
+fi
+if [ -n "${CODETRACER_NATIVE_TEST_PROGRAMS_PATH:-}" ]; then
+	export CODETRACER_NATIVE_TEST_PROGRAMS_PATH
+	if [ "$CODETRACER_NATIVE_TEST_PROGRAMS_PATH" = "$_ct_native_test_programs" ]; then
+		_ct_detect_summary "codetracer-native-test-programs"
+	else
+		_ct_detect_summary "codetracer-native-test-programs (CODETRACER_NATIVE_TEST_PROGRAMS_PATH=$CODETRACER_NATIVE_TEST_PROGRAMS_PATH, explicitly configured)"
+	fi
+elif [ -n "$_ct_native_test_programs" ]; then
+	export CODETRACER_NATIVE_TEST_PROGRAMS_PATH="$_ct_native_test_programs"
 	_ct_detect_summary "codetracer-native-test-programs"
 fi
+unset _ct_native_test_programs
 
 # --- codetracer-python-recorder ---
 # The Python recorder is a pip-installable module. The nix shell hook uses
