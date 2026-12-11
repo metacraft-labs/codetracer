@@ -29,12 +29,13 @@
 ##   the one thing it was still deciding.  The fallback arm is kept because it
 ##   is the rule, not because anything reaches it.
 ## * Two facts that would dispatch differently are a REFUSAL, never a pick
-##   (rule K2): two project manifests implying two toolchains, or two kinds
-##   implying two ISAs, land in `diagnostics` and the caller refuses — unless
-##   the user already resolved it with an explicit `--lang`, which
-##   `detectTarget` already treats as an instruction that is not
-##   second-guessed (its Q8 rule).  Then the facts are still recorded, the
-##   user's answer is used, and the diagnostic says so without refusing.
+##   (rule K2): kinds that describe targets of two families, two project
+##   manifests implying two toolchains, or two kinds implying two ISAs, land
+##   in `diagnostics` and the caller refuses — unless the user already
+##   resolved it with an explicit `--lang`, which `detectTarget` already
+##   treats as an instruction that is not second-guessed (its Q8 rule).
+##   Then the facts are still recorded, the user's answer is used, and the
+##   diagnostic says so without refusing.
 
 import std/[os, strutils]
 import ../../common/[lang, target_assessment]
@@ -88,6 +89,124 @@ proc assessKind(program: string, language: SourceLanguage): TargetKind =
   else:
     TargetKind(specific: @[], family: tfUnknown)
 
+func withFamilies(kinds: openArray[string]): seq[string] =
+  ## Each kind followed by the family it describes, for the family-clash
+  ## diagnostic: `noir-project (project-directory)`.
+  for specific in kinds:
+    var family: TargetFamily
+    result.add(
+      if familyForSpecificKind(specific, family):
+        specific & " (" & token(family) & ")"
+      else: specific)
+
+func assessmentForKind*(kind: TargetKind, program: string, lang: Lang,
+                        languageWasExplicit = false,
+                        isaOverride: TargetIsa = tiUnknown): TargetAssessment =
+  ## The decision half of `assessRecordingTarget`: the assessment for a kind
+  ## set already built, with `program`, `lang`, `languageWasExplicit` and
+  ## `isaOverride` meaning what they mean there.
+  ##
+  ## Pure, and apart from the half that reads the filesystem (`assessKind`),
+  ## so that the tests can drive it with kind sets `assessKind` never builds,
+  ## such as kinds of two families.  Such a set reaches `ct record` only from
+  ## a recognizer, and is judged there by the wire verdict (`understand`),
+  ## never by this path; driving it through this path anyway, over every pair
+  ## of kinds this build understands, is how the tests hold the two paths to
+  ## one rule (`kindsDispatchAlike`).
+  let axes = axesOfLang(lang)
+  result = TargetAssessment(
+    schema: TargetAssessmentSchema,
+    producer: LocalAssessmentProducer,
+    target: program,
+    kind: kind)
+
+  # The three clash tests of `kindsDispatchAlike`, the rule the wire verdict
+  # (`understand`) applies to a kind set that arrives from a producer: so
+  # `clashes` is exactly `not kindsDispatchAlike(kind.specific, kind.family)`,
+  # and the two paths refuse the same sets.  Each is computed on its own
+  # because each names its kinds in a diagnostic of its own.
+  let familyClash = familyAmbiguity(kind)
+  let isaClash = targetIsaAmbiguity(kind)
+  let toolchainClash = toolchainAmbiguity(kind)
+  let clashes = familyClash.len > 0 or isaClash.len > 0 or
+                toolchainClash.len > 0
+  let refuse = clashes and not languageWasExplicit
+
+  if refuse:
+    # Nothing downstream may read a decision out of a refusal.
+    result.targetIsa = tiUnknown
+    result.toolchain = tcUnknown
+    result.recordingApproach = raUnknown
+  else:
+    # A family clash withholds both derivations: the toolchain and the ISA
+    # it would yield come from descriptions of two different targets.
+    result.toolchain =
+      if toolchainClash.len == 0 and familyClash.len == 0: toolchainForKind(kind)
+      else: tcUnknown
+    let fromKind =
+      if isaClash.len == 0 and familyClash.len == 0:
+        targetIsaForAssessment(kind, axes.language)
+      else: tiUnknown
+    result.targetIsa =
+      if isaOverride != tiUnknown: isaOverride
+      elif fromKind != tiUnknown and
+           fromKind != fallbackTargetIsaForLanguage(axes.language): fromKind
+      else: axes.targetIsa
+    if axes.approach != defaultRecordingApproach(axes.targetIsa):
+      # The `Lang` value names a non-default approach.  Since LRS-4 deleted
+      # `LangPython` / `LangRuby` (`raRr` on an interpreted ISA whose default
+      # is the instrumented runtime) no `Lang` value does, and
+      # `target_axes_test.nim` pins that; the branch is kept because it is
+      # the rule -- a value that DID name one would be the fact the user
+      # stated with `--lang`, kept for the dispatch table to judge -- and a
+      # rule with no current instance is not a dead rule.
+      result.recordingApproach = axes.approach
+    else:
+      result.recordingApproach = defaultRecordingApproach(result.targetIsa)
+
+  # The diagnostics come after the decision, so that a note on a clash that
+  # `--lang` resolved reports what was decided rather than predicting it.
+  if familyClash.len > 0:
+    # Unreachable from `assessKind` today, which builds a directory's kinds
+    # from its manifests only and gives a file at most one kind; the test is
+    # here so that the local path cannot drift from the shared rule.
+    #
+    # Under `--lang` no kind decides anything (see above), so the ISA is the
+    # one `--lang` gave: the ISA it named (`isaOverride`, as for `--lang
+    # polkavm`, which leaves the language to detection), else its language's.
+    # The note names that ISA instead of naming the language.
+    let resolution =
+      if refuse: RefusalMarker & "."
+      elif result.targetIsa == tiUnknown:
+        "`--lang` resolved it, so no kind decides anything: the target ISA " &
+          "and the toolchain are left undetermined."
+      else:
+        "`--lang` resolved it, so no kind decides anything: the target ISA " &
+          "is " & token(result.targetIsa) & ", from `--lang`, and the " &
+          "toolchain is left undetermined."
+    result.diagnostics.add(
+      "target-assessment: the target is described by kinds of more than one " &
+      "family — " & familyClash.withFamilies.join(" and ") &
+      " — and no target is both; " & resolution)
+  if isaClash.len > 0:
+    result.diagnostics.add(
+      "target-assessment: the target is more than one kind that decides the " &
+      "target ISA — " & isaClash.join(" and ") & " — and " &
+      (if refuse: RefusalMarker & "."
+       else: "`--lang` resolved it as " & displayName(axes.language) & "."))
+  if toolchainClash.len > 0:
+    result.diagnostics.add(
+      "target-assessment: the directory carries more than one project " &
+      "manifest that names a toolchain — " & toolchainClash.join(" and ") &
+      " — and " &
+      (if refuse: RefusalMarker & ". Name the intended project explicitly " &
+                  "(`--lang`), or record from inside the one you mean."
+       else: "`--lang` resolved it as " & displayName(axes.language) &
+             "; the toolchain is left undetermined."))
+
+  if axes.language != slUnknown:
+    result.languages.add(AssessedLanguage(language: axes.language, fileCount: 0))
+
 proc assessRecordingTarget*(program: string, lang: Lang,
                             languageWasExplicit = false,
                             isaOverride: TargetIsa = tiUnknown): TargetAssessment =
@@ -112,64 +231,8 @@ proc assessRecordingTarget*(program: string, lang: Lang,
   ## (`defaultRecordingApproach`) unless the `Lang` value exists to name a
   ## non-default one — the retired rr pair — in which case that is what the
   ## user asked for and what the dispatch table must answer about.
-  let axes = axesOfLang(lang)
-  let kind = assessKind(program, axes.language)
-  result = TargetAssessment(
-    schema: TargetAssessmentSchema,
-    producer: LocalAssessmentProducer,
-    target: program,
-    kind: kind)
-
-  let isaClash = targetIsaAmbiguity(kind)
-  let toolchainClash = toolchainAmbiguity(kind)
-  let clashes = isaClash.len > 0 or toolchainClash.len > 0
-  let refuse = clashes and not languageWasExplicit
-
-  if isaClash.len > 0:
-    result.diagnostics.add(
-      "target-assessment: the target is more than one kind that decides the " &
-      "target ISA — " & isaClash.join(" and ") & " — and " &
-      (if refuse: RefusalMarker & "."
-       else: "`--lang` resolved it as " & displayName(axes.language) & "."))
-  if toolchainClash.len > 0:
-    result.diagnostics.add(
-      "target-assessment: the directory carries more than one project " &
-      "manifest that names a toolchain — " & toolchainClash.join(" and ") &
-      " — and " &
-      (if refuse: RefusalMarker & ". Name the intended project explicitly " &
-                  "(`--lang`), or record from inside the one you mean."
-       else: "`--lang` resolved it as " & displayName(axes.language) &
-             "; the toolchain is left undetermined."))
-
-  if refuse:
-    # Nothing downstream may read a decision out of a refusal.
-    result.targetIsa = tiUnknown
-    result.toolchain = tcUnknown
-    result.recordingApproach = raUnknown
-  else:
-    result.toolchain = if toolchainClash.len == 0: toolchainForKind(kind)
-                       else: tcUnknown
-    let fromKind = if isaClash.len == 0: targetIsaForAssessment(kind, axes.language)
-                   else: tiUnknown
-    result.targetIsa =
-      if isaOverride != tiUnknown: isaOverride
-      elif fromKind != tiUnknown and
-           fromKind != fallbackTargetIsaForLanguage(axes.language): fromKind
-      else: axes.targetIsa
-    if axes.approach != defaultRecordingApproach(axes.targetIsa):
-      # The `Lang` value names a non-default approach.  Since LRS-4 deleted
-      # `LangPython` / `LangRuby` (`raRr` on an interpreted ISA whose default
-      # is the instrumented runtime) no `Lang` value does, and
-      # `target_axes_test.nim` pins that; the branch is kept because it is
-      # the rule -- a value that DID name one would be the fact the user
-      # stated with `--lang`, kept for the dispatch table to judge -- and a
-      # rule with no current instance is not a dead rule.
-      result.recordingApproach = axes.approach
-    else:
-      result.recordingApproach = defaultRecordingApproach(result.targetIsa)
-
-  if axes.language != slUnknown:
-    result.languages.add(AssessedLanguage(language: axes.language, fileCount: 0))
+  assessmentForKind(assessKind(program, axesOfLang(lang).language), program,
+                    lang, languageWasExplicit, isaOverride)
 
 func isAmbiguous*(assessment: TargetAssessment): bool =
   ## Did the assessment find two facts it may not choose between, with no
