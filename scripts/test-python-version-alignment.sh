@@ -60,9 +60,10 @@
 # cannot read it, and (H) exists so that "the version is specified in one place"
 # is not a claim that quietly holds for the Nix lane only:
 #
-#   * `.github/workflows/codetracer.yml`'s `actions/setup-python` steps run
-#     BEFORE the recorder is checked out, so they carry a YAML literal. (H1)
-#     compares it against the declaration.
+#   * The Windows origin-DAP lanes (`.github/workflows/origin-dap-windows.yml`
+#     and `origin-dap-windows-nightly.yml`, called from codetracer.yml) take
+#     their Python from `uv venv --python 3.N` BEFORE the recorder is checked
+#     out, so they carry a literal. (H1) compares it against the declaration.
 #   * `codetracer/env.ps1` -- the native-Windows DIY environment -- provisions
 #     no Python at all, so `ct record x.py` there falls through
 #     `src/ct/trace/record.nim:52-78` to the developer's system interpreter,
@@ -676,10 +677,10 @@ fi
 # place" without saying so would make the claim true of the Nix lane and false
 # of the product -- the same class of defect as the one being fixed.
 #
-#   H1  .github/workflows/codetracer.yml's `actions/setup-python@v5` steps.
-#       `setup-python` runs BEFORE the recorder is checked out in those jobs,
-#       so it has no file to read. The literal is therefore CHECKED here rather
-#       than derived, and this is the check.
+#   H1  The Windows origin-DAP lanes' interpreter request. Their Python step
+#       runs BEFORE the recorder is checked out, so it has no file to read. The
+#       literal is therefore CHECKED here rather than derived, and this is the
+#       check. The block after this one says what it reads.
 #   H2  codetracer/env.ps1 -- the native-Windows DIY environment. It provisions
 #       no Python at all today, so `ct record x.py` there falls through
 #       src/ct/trace/record.nim:52-78 to the developer's system interpreter,
@@ -690,36 +691,206 @@ fi
 #       declared version, or the version we build against is one nobody tests.
 # ---------------------------------------------------------------------------
 
-WORKFLOW="$REPO_ROOT/.github/workflows/codetracer.yml"
-if [ ! -f "$WORKFLOW" ]; then
-	na "(H1) Windows setup-python literals -- $WORKFLOW not found"
-else
-	# `python-version: "3.12"` under an `actions/setup-python` step. Read as
-	# text, because the whole point is that this file cannot read the
-	# declaration and the two must be compared.
-	wf_versions="$(grep -nE '^[[:space:]]*python-version:[[:space:]]*"?[0-9]+\.[0-9]+"?[[:space:]]*$' "$WORKFLOW" || true)"
-	if [ -z "$wf_versions" ]; then
-		na "(H1) Windows setup-python literals -- none found in $(basename "$WORKFLOW")"
-	else
-		wf_bad=""
-		wf_count=0
-		while IFS= read -r line; do
-			[ -n "$line" ] || continue
-			wf_count=$((wf_count + 1))
-			v="$(printf '%s' "$line" | sed -E 's/.*python-version:[[:space:]]*"?([0-9]+\.[0-9]+)"?.*/\1/')"
-			[ "$v" = "$PIN_VERSION" ] || wf_bad="$wf_bad
-  $line"
-		done <<EOF
-$wf_versions
+# ---------------------------------------------------------------------------
+# (H1) in detail: what it reads, and why "found nothing" is a failure.
+#
+# The subject is every workflow that holds a Windows origin-DAP lane: each
+# .github/workflows/origin-dap-windows* file (the lanes have lived there since
+# 5bfdeb5ae split them out of codetracer.yml), and codetracer.yml, which calls
+# them and held them inline before. Each file is read whole, minus its comment
+# lines, so a choice in any job of codetracer.yml is compared too, as it always
+# was; none exists outside these lanes today. They are read as files, and not
+# through ci/lib/inline-codetracer-workflow.py, so that a failure can name the
+# file and line to edit, and a lane workflow is read even if nothing calls it.
+#
+# A version choice there takes one of two forms, matched by their syntax
+# rather than by their words. Each lane also SAYS its version, in a step name,
+# a comment and an error message, and a pattern that read those would stay
+# green after the command itself drifted.
+#
+#   * setup-python's `python-version:` key, the form the lanes used until
+#     4645a0440 took their Python from uv;
+#   * the interpreter request of `uv venv` (`--python 3.N`, `--python=3.N` or
+#     `-p 3.N`), the form they use now:
+#       & $uv venv --seed --python 3.12 --python-preference only-managed $venv
+#
+# A choice that is not a 3.N or 3.N.M literal -- no request at all, which lets
+# uv pick, a variable, `3.x` -- is a version chosen where nothing can compare
+# it, and fails.
+#
+# From 4645a0440 until this block was written, H1 read only codetracer.yml's
+# setup-python literals. It found none, printed n/a and exited 0 over lanes
+# that could have drifted to any version. So now:
+#
+#   * while the lanes exist -- an origin-dap-windows* workflow, or a job of
+#     that id in codetracer.yml, which keeps a stub of every id wherever its
+#     body lives -- finding no choice at all FAILS;
+#   * every lane workflow that uses Python must make a choice of its own that
+#     this check can read, so one lane's literal cannot stand in for another
+#     lane's: one site of two found is not the set compared;
+#   * only a tree with neither such a workflow nor such a job is n/a.
+# ---------------------------------------------------------------------------
+
+WORKFLOWS_DIR="$REPO_ROOT/.github/workflows"
+CALLER_WORKFLOW="$WORKFLOWS_DIR/codetracer.yml"
+
+# setup-python's key, at the start of a YAML line (or a `- ` list item).
+H1_SETUP_PYTHON_RE='^[[:space:]]*(-[[:space:]]+)?python-version:'
+# A `venv` subcommand of uv in command position: at the start of a line (after
+# a YAML `- ` and `run:`), or after an operator that starts a command in sh or
+# PowerShell (& ; | ( {). The executable may be uv, uv.exe, $uv, ${UV} or a
+# quoted path ending in one of them. A message such as
+# `throw "uv could not create a ... venv"` has its `uv` after a quote, which is
+# not a command position, so it is not read.
+H1_UV_VENV_RE="(^[[:space:]]*(-[[:space:]]+)?(run:[[:space:]]+)?|[&;|({][[:space:]]*)[\"']?([^[:space:]\"']*[^[:alnum:][:space:]_.-])?[Uu][Vv](\\.[Ee][Xx][Ee])?[\"'}]?[[:space:]]+venv([[:space:]]|\$)"
+
+# h1_minor <literal>: 3.N for a 3.N or 3.N.M literal, quoted or not; nothing
+# for anything else. The ABI follows the minor version, so a request for a
+# patch release of the declared minor agrees with it.
+h1_minor() {
+	local v="$1" dq='"' sq="'"
+	v="${v#"$dq"}"
+	v="${v%"$dq"}"
+	v="${v#"$sq"}"
+	v="${v%"$sq"}"
+	if [[ $v =~ ^(3\.[0-9]+)(\.[0-9]+)?$ ]]; then
+		printf '%s' "${BASH_REMATCH[1]}"
+	fi
+}
+
+# h1_uv_request <command line>: the interpreter a `uv venv` line requests,
+# as written after `venv` (--python X, --python=X or -p X); nothing when it
+# requests none.
+h1_uv_request() {
+	local -a words
+	local i after_venv=0
+	read -r -a words <<<"$1"
+	for ((i = 0; i < ${#words[@]}; i++)); do
+		if [ "$after_venv" -eq 0 ]; then
+			[ "${words[i]}" = venv ] && after_venv=1
+			continue
+		fi
+		case "${words[i]}" in
+		--python=*)
+			printf '%s' "${words[i]#--python=}"
+			return
+			;;
+		--python | -p)
+			printf '%s' "${words[i + 1]:-}"
+			return
+			;;
+		esac
+	done
+}
+
+# h1_scan <workflow>: one line per version choice in <workflow>, comment lines
+# aside, as `<line>|<minor version, or nothing when it is not a literal>|<text>`.
+h1_scan() {
+	local wf="$1" hit text value
+	while IFS= read -r hit; do
+		[ -n "$hit" ] || continue
+		text="${hit#*:}"
+		# The key's value, with a trailing comment and spaces dropped.
+		value="$(printf '%s\n' "$text" |
+			sed -E 's/^[^:]*python-version:[[:space:]]*//; s/[[:space:]]+#.*$//; s/[[:space:]]+$//')"
+		printf '%s|%s|%s\n' "${hit%%:*}" "$(h1_minor "$value")" "$text"
+	done <<EOF
+$(grep -nE "$H1_SETUP_PYTHON_RE" "$wf" | grep -vE '^[0-9]+:[[:space:]]*#' || true)
 EOF
-		if [ -n "$wf_bad" ]; then
-			fail "(H1) the Windows lanes' setup-python literals equal the declared $PIN_VERSION" \
-				"these cannot read .python-version (setup-python runs before the recorder is
-checked out), so they are compared instead -- and they disagree:$wf_bad"
+	while IFS= read -r hit; do
+		[ -n "$hit" ] || continue
+		text="${hit#*:}"
+		printf '%s|%s|%s\n' "${hit%%:*}" "$(h1_minor "$(h1_uv_request "$text")")" "$text"
+	done <<EOF
+$(grep -nE "$H1_UV_VENV_RE" "$wf" | grep -vE '^[0-9]+:[[:space:]]*#' || true)
+EOF
+}
+
+h1_subject=()
+h1_lanes_exist=0
+if [ -f "$CALLER_WORKFLOW" ]; then
+	h1_subject+=("$CALLER_WORKFLOW")
+	# `grep -q` on a file, not at the end of a pipeline: see (A3).
+	if grep -qE '^  origin-dap-windows[A-Za-z0-9_-]*:[[:space:]]*(#.*)?$' "$CALLER_WORKFLOW"; then
+		h1_lanes_exist=1
+	fi
+fi
+# Both extensions: GitHub reads both, and a lane renamed to .yaml must not
+# leave the subject.
+for wf in "$WORKFLOWS_DIR"/origin-dap-windows*.yml "$WORKFLOWS_DIR"/origin-dap-windows*.yaml; do
+	[ -f "$wf" ] || continue
+	h1_subject+=("$wf")
+	h1_lanes_exist=1
+done
+
+h1_count=0
+h1_agree=""
+h1_bad=""
+h1_opaque=""
+h1_blind=""
+# `${a[@]+...}`: an empty array is "unbound" to `set -u` before bash 4.4.
+for wf in ${h1_subject[@]+"${h1_subject[@]}"}; do
+	rel="${wf#"$REPO_ROOT/"}"
+	wf_sites=0
+	while IFS='|' read -r lineno minor text; do
+		[ -n "$lineno" ] || continue
+		wf_sites=$((wf_sites + 1))
+		h1_count=$((h1_count + 1))
+		text="${text#"${text%%[![:space:]]*}"}"
+		if [ -z "$minor" ]; then
+			h1_opaque="$h1_opaque
+  $rel:$lineno: $text"
+		elif [ "$minor" = "$PIN_VERSION" ]; then
+			h1_agree="${h1_agree:+$h1_agree, }$rel:$lineno"
 		else
-			pass "(H1) all $wf_count setup-python literal(s) in $(basename "$WORKFLOW") equal the declared $PIN_VERSION"
+			h1_bad="$h1_bad
+  $rel:$lineno: $text"
+		fi
+	done <<EOF
+$(h1_scan "$wf")
+EOF
+	# A lane workflow that uses Python yet makes no choice this check can read
+	# gets its interpreter some other way (the `py` launcher, a runner's
+	# preinstalled one), unseen. `grep -c` and not `grep -q` after the pipe:
+	# see (A3). The caller is exempt; most of its jobs are not these lanes.
+	if [ "$wf_sites" -eq 0 ] && [ "$wf" != "$CALLER_WORKFLOW" ]; then
+		uses_python="$(grep -vE '^[[:space:]]*#' "$wf" | grep -ciE 'python' || true)"
+		if [ "${uses_python:-0}" -gt 0 ]; then
+			h1_blind="$h1_blind
+  $rel"
 		fi
 	fi
+done
+
+if [ -n "$h1_bad" ]; then
+	fail "(H1) the Windows lanes' Python version literals equal the declared $PIN_VERSION" \
+		"setup-python and uv run before the recorder is checked out in these jobs, so
+neither can read .python-version; they are compared with it instead -- and these
+disagree:$h1_bad"
+fi
+if [ -n "$h1_opaque" ]; then
+	fail "(H1) every Python version choice in the Windows lanes is a literal this check can compare" \
+		"these request no version (uv then picks one itself) or request one that is not
+a 3.N or 3.N.M literal, so nothing can compare it with the declared $PIN_VERSION:$h1_opaque"
+fi
+if [ "$h1_count" -eq 0 ]; then
+	if [ "$h1_lanes_exist" -eq 1 ]; then
+		fail "(H1) the Windows origin-DAP lanes' Python version choice is found and compared" \
+			"the lanes exist (an origin-dap-windows workflow or job), but no
+setup-python 'python-version:' key and no 'uv venv --python 3.N' was found in:
+$(printf '  %s\n' "${h1_subject[@]#"$REPO_ROOT/"}")
+If they now choose their Python another way, teach (H1) that form. Until it
+does, nothing compares their Python with the declared $PIN_VERSION."
+	else
+		na "(H1) Windows origin-DAP Python version -- no origin-dap-windows workflow or job in this tree"
+	fi
+elif [ -n "$h1_blind" ]; then
+	fail "(H1) every Windows origin-DAP workflow that uses Python makes a version choice this check can read" \
+		"these use Python, but carry no setup-python 'python-version:' key and no
+'uv venv --python 3.N', so where their interpreter comes from is compared with
+nothing:$h1_blind"
+elif [ -z "$h1_bad$h1_opaque" ]; then
+	pass "(H1) all $h1_count Python version choice(s) in the Windows origin-DAP workflows equal the declared $PIN_VERSION ($h1_agree)"
 fi
 
 ENV_PS1="$REPO_ROOT/env.ps1"

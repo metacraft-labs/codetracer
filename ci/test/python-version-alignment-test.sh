@@ -32,10 +32,14 @@
 #     gives (G) the identical annotation under PEP 563 and asserts the floor is
 #     unconstrained again. A guard that grepped for `|` fails that case.
 #
-# Two more cover the boundary the declaration cannot cross: the Windows YAML
-# literal, which is compared because `setup-python` runs before the recorder is
-# checked out, and `codetracer/env.ps1`, which provisions no Python today and
-# must not start choosing a version of its own.
+# Two more groups cover the boundary the declaration cannot cross. The first is
+# the Windows origin-DAP lanes' interpreter request (`uv venv --python 3.N` in
+# their own workflows, or the older setup-python `python-version:` key). It is
+# compared because it runs before the recorder is checked out. That group also
+# copies the shipped workflows and drifts their request, because the lanes once
+# moved where the guard did not look and it reported n/a over them. The second
+# is `codetracer/env.ps1`, which provisions no Python today and must not start
+# choosing a version of its own.
 #
 # The interpreters are stubs: two-line scripts that answer the guard's
 # `sys.version_info` probe with a version this suite chooses, and its import
@@ -122,6 +126,46 @@ assert_rc() { # <label> <actual> <expected>
 # Synthetic tree construction
 # ---------------------------------------------------------------------------
 
+# uv_venv <interpreter request>
+#
+# The shipped lanes' venv command, with the request this case chooses: what
+# `.github/workflows/origin-dap-windows.yml` runs, `--python 3.12` included.
+uv_venv() {
+	# shellcheck disable=SC2016 # PowerShell variables, written into a workflow
+	printf '& $uv venv --seed %s --python-preference only-managed $venv' "$1"
+}
+
+# write_windows_lane <dir> <job id> <venv command line> <version in prose>
+#
+# One Windows origin-DAP lane as a reusable workflow of its own. Besides the
+# command, the step SAYS a version three times, as the shipped one does: in its
+# name, in an error message, and in a comment that spells the whole command.
+# Those are prose and the guard must not read them; `prose about a version is
+# not a version request` gives them a version the command does not have.
+write_windows_lane() {
+	local ws="$1" job="$2" command="$3" prose="$4"
+	cat >"$ws/repo/.github/workflows/$job.yml" <<EOF
+on:
+  workflow_call:
+jobs:
+  $job:
+    runs-on: [self-hosted, windows, x64]
+    env:
+      CT_TEST_LANGS: python
+    steps:
+      - name: Install Python $prose
+        # From uv, not setup-python. By hand: & \$uv venv --seed --python $prose \$venv
+        shell: powershell
+        run: |
+          \$uv = (Get-Command uv.exe -ErrorAction Stop).Source
+          \$venv = Join-Path \$env:RUNNER_TEMP "origin-dap-python"
+          $command
+          if (\$LASTEXITCODE -ne 0) { throw "uv could not create a Python $prose venv (exit \$LASTEXITCODE)" }
+      - name: Check out the locked Python recorder
+        run: ./ci/checkout-locked-python-recorder.ps1
+EOF
+}
+
 # make_tree <dir> <declared-nodot>
 #
 # A minimal workspace the guard can inspect: a recorder sibling that DECLARES
@@ -158,15 +202,35 @@ EOF
 }
 EOF
 
-	# The Windows lane's YAML literal, which cannot read .python-version.
-	cat >"$ws/repo/.github/workflows/codetracer.yml" <<EOF
+	# The Windows origin-DAP lanes, shaped as the shipped ones are:
+	# codetracer.yml keeps a stub per job id and calls a reusable workflow of
+	# the same name, and the two Python lanes take their interpreter from uv in
+	# a step that runs before the recorder is checked out, so it cannot read
+	# .python-version. The toolchain lane uses no Python.
+	cat >"$ws/repo/.github/workflows/codetracer.yml" <<'EOF'
 jobs:
   origin-dap-windows:
+    uses: ./.github/workflows/origin-dap-windows.yml
+    secrets: inherit
+  origin-dap-windows-toolchain:
+    uses: ./.github/workflows/origin-dap-windows-toolchain.yml
+    secrets: inherit
+  origin-dap-windows-nightly:
+    needs: [origin-dap-windows-toolchain]
+    uses: ./.github/workflows/origin-dap-windows-nightly.yml
+    secrets: inherit
+EOF
+	write_windows_lane "$ws" origin-dap-windows "$(uv_venv "--python 3.$nodot")" "3.$nodot"
+	write_windows_lane "$ws" origin-dap-windows-nightly "$(uv_venv "--python 3.$nodot")" "3.$nodot"
+	cat >"$ws/repo/.github/workflows/origin-dap-windows-toolchain.yml" <<'EOF'
+on:
+  workflow_call:
+jobs:
+  origin-dap-windows-toolchain:
+    runs-on: [self-hosted, windows, x64]
     steps:
-      - name: Install Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.$nodot"
+      # Caches the compilers the Python, Ruby and JavaScript lanes build with.
+      - run: ./ci/ensure-origin-dap-windows-toolchain.ps1
 EOF
 
 	# The native-Windows DIY environment, which provisions no Python.
@@ -266,7 +330,9 @@ assert_contains "it confirmed this repo states no version of its own" "$OUT" "(A
 assert_contains "it checked the venv interpreter" "$OUT" "(D1) .python-recorder-venv is Python 3.12"
 assert_contains "it checked the extension ABI tag" "$OUT" "(E1) every built codetracer_python_recorder extension carries the declared ABI tag (cpython-312)"
 assert_contains "it checked the venv/extension edge" "$OUT" "(E2) the venv interpreter and the compiled extension agree"
-assert_contains "it checked the Windows YAML literal it cannot make derive" "$OUT" "(H1) all 1 setup-python literal(s)"
+assert_contains "it compared the Windows lanes' requests it cannot make derive" "$OUT" "(H1) all 2 Python version choice(s) in the Windows origin-DAP workflows equal the declared 3.12"
+assert_contains "and named the pull-request lane's" "$OUT" ".github/workflows/origin-dap-windows.yml:"
+assert_contains "and the nightly lane's" "$OUT" ".github/workflows/origin-dap-windows-nightly.yml:"
 assert_contains "it checked the native-Windows DIY gap" "$OUT" "(H2) env.ps1 still provisions no Python"
 assert_absent "nothing failed" "$OUT" "FAIL"
 
@@ -324,18 +390,12 @@ WS="$TMP/pinmoved"
 make_tree "$WS" 13
 make_extension "$WS" 312
 make_venv "$WS" 3.13 yes
-# Leave the Windows YAML literal where it was. It is the one figure the
+# Leave the Windows lanes' request where it was. It is the one figure the
 # declaration cannot reach, so it is also the clearest demonstration that the
 # guard's EXPECTATION moved: it passed at 3.12 in every case above and must now
 # be accused, without the guard having been edited.
-cat >"$WS/repo/.github/workflows/codetracer.yml" <<'EOF'
-jobs:
-  origin-dap-windows:
-    steps:
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-EOF
+write_windows_lane "$WS" origin-dap-windows "$(uv_venv "--python 3.12")" 3.12
+write_windows_lane "$WS" origin-dap-windows-nightly "$(uv_venv "--python 3.12")" 3.12
 OUT="$(run_guard "$WS")"
 RC=$?
 assert_rc "moving the declaration does not make the guard green by itself" "$RC" 1
@@ -343,7 +403,8 @@ assert_contains "the guard followed the file" "$OUT" ".python-version: 3.13"
 assert_absent "the 3.13 venv is now correct and is not accused" "$OUT" "FAIL (D1)"
 assert_contains "the cpython-312 extension is now the defect" "$OUT" "FAIL (E1)"
 assert_contains "and the expected tag moved with the declaration" "$OUT" "(cpython-313)"
-assert_contains "and the Windows YAML literal moved with it too" "$OUT" "FAIL (H1)"
+assert_contains "and the Windows lanes' request moved with it too" "$OUT" "FAIL (H1) the Windows lanes' Python version literals equal the declared 3.13"
+assert_contains "both lanes are accused" "$OUT" ".github/workflows/origin-dap-windows-nightly.yml:"
 
 echo
 echo "the flake input and the sibling checkout are cross-checked against each other"
@@ -623,6 +684,8 @@ assert_absent "and it does not go on to compare against it" "$OUT" "(D1)"
 echo
 echo "the Windows YAML literal cannot derive the version, so it is compared"
 
+# The form the lanes had until they took their Python from uv: inline in
+# codetracer.yml, from actions/setup-python. It is still read there.
 WS="$TMP/wfdrift"
 make_tree "$WS" 12
 make_extension "$WS" 312
@@ -638,8 +701,228 @@ EOF
 OUT="$(run_guard "$WS")"
 RC=$?
 assert_rc "a workflow literal that disagrees fails" "$RC" 1
-assert_contains "(H1) accuses the workflow" "$OUT" "FAIL (H1) the Windows lanes' setup-python literals equal the declared 3.12"
-assert_contains "(H1) explains why it is compared rather than derived" "$OUT" "setup-python runs before the recorder is"
+assert_contains "(H1) accuses the workflow" "$OUT" "FAIL (H1) the Windows lanes' Python version literals equal the declared 3.12"
+assert_contains "(H1) quotes the setup-python key" "$OUT" '.github/workflows/codetracer.yml:6: python-version: "3.13"'
+assert_contains "(H1) explains why it is compared rather than derived" "$OUT" "run before the recorder is checked out"
+assert_absent "the uv lanes, which agree, are not accused" "$OUT" "origin-dap-windows.yml:"
+
+echo
+echo "the Windows lanes' uv request is compared where the lanes live now"
+
+# The lanes moved out of codetracer.yml into reusable workflows of their own,
+# and take their Python from `uv venv --python 3.N`, not from setup-python.
+# The guard read only codetracer.yml's setup-python literals, so it found
+# none, printed n/a and exited 0 over a lane that had drifted. This is that
+# drift. The step's prose still says 3.12, so only the command can fail it.
+WS="$TMP/uvdrift"
+make_tree "$WS" 12
+make_extension "$WS" 312
+make_venv "$WS" 3.12 yes
+write_windows_lane "$WS" origin-dap-windows "$(uv_venv "--python 3.11")" 3.12
+OUT="$(run_guard "$WS")"
+RC=$?
+assert_rc "a uv request that disagrees with the declaration fails" "$RC" 1
+assert_contains "(H1) accuses the Windows lanes" "$OUT" "FAIL (H1) the Windows lanes' Python version literals equal the declared 3.12"
+assert_contains "(H1) names the workflow and the line" "$OUT" ".github/workflows/origin-dap-windows.yml:15: "
+assert_contains "and quotes the request" "$OUT" "--python 3.11"
+assert_absent "the drift is not reported as n/a" "$OUT" "n/a  (H1)"
+assert_absent "the nightly lane, which agrees, is not accused" "$OUT" "origin-dap-windows-nightly.yml"
+
+echo
+echo "...and each lane is compared in its own right"
+
+# One agreeing lane must not stand in for the other.
+WS="$TMP/uvdriftnightly"
+make_tree "$WS" 12
+make_extension "$WS" 312
+make_venv "$WS" 3.12 yes
+write_windows_lane "$WS" origin-dap-windows-nightly "$(uv_venv "--python 3.13")" 3.12
+OUT="$(run_guard "$WS")"
+RC=$?
+assert_rc "a drifted nightly lane fails beside an agreeing one" "$RC" 1
+assert_contains "(H1) names the nightly lane" "$OUT" ".github/workflows/origin-dap-windows-nightly.yml:15: "
+assert_absent "and not the lane that agrees" "$OUT" "origin-dap-windows.yml:"
+
+# GitHub reads .yaml as well as .yml; a lane renamed to it stays compared.
+mv "$WS/repo/.github/workflows/origin-dap-windows-nightly.yml" \
+	"$WS/repo/.github/workflows/origin-dap-windows-nightly.yaml"
+OUT="$(run_guard "$WS")"
+RC=$?
+assert_rc "a drifted lane in a .yaml file fails too" "$RC" 1
+assert_contains "(H1) names the .yaml lane" "$OUT" ".github/workflows/origin-dap-windows-nightly.yaml:15: "
+
+echo
+echo "every spelling of uv's request is read, and compared by its minor version"
+
+WS="$TMP/uvspellings"
+make_tree "$WS" 12
+make_extension "$WS" 312
+make_venv "$WS" 3.12 yes
+write_windows_lane "$WS" origin-dap-windows "$(uv_venv "--python=3.11")" 3.12
+write_windows_lane "$WS" origin-dap-windows-nightly "$(uv_venv "-p '3.11'")" 3.12
+OUT="$(run_guard "$WS")"
+RC=$?
+assert_rc "both spellings are read, so both drifts fail" "$RC" 1
+assert_contains "--python=3.N is read" "$OUT" "--python=3.11"
+assert_contains "-p '3.N' is read" "$OUT" "-p '3.11'"
+
+# The same spellings at the declared minor version. A patch release pins
+# more than the declaration does, and the ABI follows the minor version. The
+# `-p` of a command ahead of uv's on the same line is not uv's request.
+# shellcheck disable=SC2016 # a shell variable, written into a workflow
+write_windows_lane "$WS" origin-dap-windows 'mkdir -p "$d" && uv venv --python=3.12 "$d"' 3.12
+write_windows_lane "$WS" origin-dap-windows-nightly "$(uv_venv '-p "3.12.7"')" 3.12
+OUT="$(run_guard "$WS")"
+RC=$?
+assert_rc "the same spellings at the declared version pass" "$RC" 0
+assert_contains "(H1) counts both" "$OUT" "(H1) all 2 Python version choice(s)"
+
+echo
+echo "a uv venv that requests no version, or one this check cannot read, fails"
+
+# Without --python, uv picks the interpreter itself, a version choice made
+# nowhere in this repository. A variable is a value no text comparison can
+# see. Either way the lane could drift without the guard noticing.
+WS="$TMP/uvunpinned"
+make_tree "$WS" 12
+make_extension "$WS" 312
+make_venv "$WS" 3.12 yes
+write_windows_lane "$WS" origin-dap-windows "$(uv_venv "")" 3.12
+# shellcheck disable=SC2016 # a PowerShell variable, written into a workflow
+write_windows_lane "$WS" origin-dap-windows-nightly "$(uv_venv '--python $pyver')" 3.12
+OUT="$(run_guard "$WS")"
+RC=$?
+assert_rc "requests the guard cannot compare fail" "$RC" 1
+assert_contains "(H1) says what it cannot compare" "$OUT" "FAIL (H1) every Python version choice in the Windows lanes is a literal this check can compare"
+assert_contains "and names the lane that requests nothing" "$OUT" ".github/workflows/origin-dap-windows.yml:15: "
+# shellcheck disable=SC2016 # the literal text the guard quotes
+assert_contains "and the lane that requests a variable" "$OUT" '--python $pyver'
+
+echo
+echo "a lane that uses Python with no request the guard can read fails"
+
+# The nightly lane here gets its interpreter from the `py` launcher, a form the
+# guard does not read. The other lane's literal must not cover for it: one site
+# of two found is not the set compared.
+WS="$TMP/blindlane"
+make_tree "$WS" 12
+make_extension "$WS" 312
+make_venv "$WS" 3.12 yes
+# shellcheck disable=SC2016 # a PowerShell variable, written into a workflow
+write_windows_lane "$WS" origin-dap-windows-nightly 'py -3.11 -m venv $venv' 3.12
+OUT="$(run_guard "$WS")"
+RC=$?
+assert_rc "a Python lane with no readable request fails" "$RC" 1
+assert_contains "(H1) says what is missing" "$OUT" "FAIL (H1) every Windows origin-DAP workflow that uses Python makes a version choice this check can read"
+assert_contains "and names the lane" "$OUT" ".github/workflows/origin-dap-windows-nightly.yml"
+assert_absent "the toolchain lane, which uses no Python, is not asked for one" "$OUT" "origin-dap-windows-toolchain.yml"
+
+echo
+echo "lanes that exist with no request found fail; they are not n/a"
+
+# The defect's own shape: the lanes are somewhere the guard does not read.
+# The caller still declares them, so they exist.
+WS="$TMP/lanesmoved"
+make_tree "$WS" 12
+make_extension "$WS" 312
+make_venv "$WS" 3.12 yes
+mkdir -p "$WS/elsewhere"
+mv "$WS/repo/.github/workflows/origin-dap-windows.yml" \
+	"$WS/repo/.github/workflows/origin-dap-windows-nightly.yml" "$WS/elsewhere/"
+OUT="$(run_guard "$WS")"
+RC=$?
+assert_rc "lanes with no request found fail" "$RC" 1
+assert_contains "(H1) says nothing was found to compare" "$OUT" "FAIL (H1) the Windows origin-DAP lanes' Python version choice is found and compared"
+assert_absent "and does not report n/a" "$OUT" "n/a  (H1)"
+
+# With every lane workflow gone, codetracer.yml's job ids still say the lanes
+# exist: renaming the files cannot take them out of the guard's subject.
+rm -f "$WS/repo/.github/workflows/origin-dap-windows-toolchain.yml"
+OUT="$(run_guard "$WS")"
+RC=$?
+assert_rc "the caller's job ids alone keep the lanes in the subject" "$RC" 1
+assert_contains "(H1) still fails, by the same name" "$OUT" "FAIL (H1) the Windows origin-DAP lanes' Python version choice is found and compared"
+
+echo
+echo "...and only a tree with no origin-DAP Windows lane at all is n/a"
+
+WS="$TMP/nolanes"
+make_tree "$WS" 12
+make_extension "$WS" 312
+make_venv "$WS" 3.12 yes
+rm -f "$WS/repo/.github/workflows/"origin-dap-windows*.yml
+printf 'jobs:\n  lint:\n    runs-on: ubuntu-latest\n' >"$WS/repo/.github/workflows/codetracer.yml"
+OUT="$(run_guard "$WS")"
+RC=$?
+assert_rc "a tree without the lanes exits 0" "$RC" 0
+assert_contains "(H1) says why it compared nothing" "$OUT" "n/a  (H1) Windows origin-DAP Python version -- no origin-dap-windows workflow or job in this tree"
+assert_absent "and the n/a is not printed as an ok" "$OUT" "ok   (H1)"
+
+echo
+echo "prose about a version is not a version request"
+
+# Each lane's step says its version in a name, a comment and an error message.
+# Here they say 3.11 and the command requests the declared 3.12, so the guard
+# passes. With 'uvdrift' above (prose 3.12, request 3.11, fails) this shows it
+# reads the command and not the words around it.
+WS="$TMP/prose"
+make_tree "$WS" 12
+make_extension "$WS" 312
+make_venv "$WS" 3.12 yes
+write_windows_lane "$WS" origin-dap-windows "$(uv_venv "--python 3.12")" 3.11
+write_windows_lane "$WS" origin-dap-windows-nightly "$(uv_venv "--python 3.12")" 3.11
+OUT="$(run_guard "$WS")"
+RC=$?
+assert_rc "prose that disagrees does not fail the guard" "$RC" 0
+assert_contains "(H1) still compared both requests" "$OUT" "(H1) all 2 Python version choice(s)"
+
+echo
+echo "the shipped Windows workflows: their request is read, and drifting it fails"
+
+# The cases above hand-build the lanes. This one copies the workflows CI runs,
+# so the guard is held to the lines it exists for, not only to this file's
+# picture of them. The declaration is set to what the pull-request lane
+# requests; this case is about reading, not about which version that is.
+SHIPPED_WF="$REPO_ROOT/.github/workflows"
+SHIPPED_REQ="$(grep -vE '^[[:space:]]*#' "$SHIPPED_WF/origin-dap-windows.yml" |
+	sed -nE 's/.*[[:space:]]venv[[:space:]].*--python[[:space:]]+(3\.[0-9]+)[[:space:]].*/\1/p' | head -n 1)"
+if [ -z "$SHIPPED_REQ" ]; then
+	bad "the shipped origin-dap-windows.yml requests its Python as 'uv venv ... --python 3.N'" \
+		"it no longer does; update this case to the lane's current form"
+else
+	WS="$TMP/shipped"
+	make_tree "$WS" "${SHIPPED_REQ#3.}"
+	make_extension "$WS" "3${SHIPPED_REQ#3.}"
+	make_venv "$WS" "$SHIPPED_REQ" yes
+	rm -f "$WS/repo/.github/workflows/"*.yml
+	cp "$SHIPPED_WF/codetracer.yml" "$SHIPPED_WF/"origin-dap-windows*.yml "$WS/repo/.github/workflows/"
+	OUT="$(run_guard "$WS")"
+	RC=$?
+	assert_rc "the shipped lanes agree with a declaration of $SHIPPED_REQ" "$RC" 0
+	assert_contains "(H1) compared the pull-request lane" "$OUT" ".github/workflows/origin-dap-windows.yml:"
+	assert_contains "(H1) compared the nightly lane" "$OUT" ".github/workflows/origin-dap-windows-nightly.yml:"
+
+	# The reproducer: one minor version down, in the pull-request lane only.
+	DRIFT="3.$((${SHIPPED_REQ#3.} - 1))"
+	sed -i "s/--python $SHIPPED_REQ /--python $DRIFT /" "$WS/repo/.github/workflows/origin-dap-windows.yml"
+	if cmp -s "$SHIPPED_WF/origin-dap-windows.yml" "$WS/repo/.github/workflows/origin-dap-windows.yml"; then
+		bad "the drift was applied to the copy of origin-dap-windows.yml"
+	fi
+	OUT="$(run_guard "$WS")"
+	RC=$?
+	assert_rc "the shipped pull-request lane drifted to $DRIFT fails" "$RC" 1
+	assert_contains "(H1) accuses it" "$OUT" "FAIL (H1) the Windows lanes' Python version literals equal the declared $SHIPPED_REQ"
+	assert_contains "and quotes the drifted request" "$OUT" "--python $DRIFT "
+	assert_absent "it is not n/a" "$OUT" "n/a  (H1)"
+
+	cp "$SHIPPED_WF/origin-dap-windows.yml" "$WS/repo/.github/workflows/"
+	sed -i "s/--python $SHIPPED_REQ /--python $DRIFT /" "$WS/repo/.github/workflows/origin-dap-windows-nightly.yml"
+	OUT="$(run_guard "$WS")"
+	RC=$?
+	assert_rc "the shipped nightly lane drifted to $DRIFT fails" "$RC" 1
+	assert_contains "(H1) accuses the nightly lane" "$OUT" ".github/workflows/origin-dap-windows-nightly.yml:"
+	assert_absent "and not the pull-request lane" "$OUT" "origin-dap-windows.yml:"
+fi
 
 echo
 echo "the native-Windows DIY gap is a tripwire, not a silent hole"
