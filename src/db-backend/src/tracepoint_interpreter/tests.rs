@@ -27,6 +27,8 @@ use super::TracepointInterpreter;
 #[cfg(feature = "syntax-highlight")]
 mod language;
 #[cfg(feature = "syntax-highlight")]
+mod operators;
+#[cfg(feature = "syntax-highlight")]
 mod scripted_session;
 
 #[test]
