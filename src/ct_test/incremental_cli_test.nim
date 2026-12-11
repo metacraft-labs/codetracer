@@ -27,6 +27,7 @@ import results
 
 import incremental_cli
 import incremental/engine
+import incremental/root_hash  # defaultArtifactPath
 
 const
   DecideMode = "--watch-decide"
@@ -142,3 +143,91 @@ suite "ct test --incremental selection-run argument parsing":
     check parsed.isOk
     check parsed.value.testId == "short"
     check parsed.value.cachePath == "/short.json"
+
+suite "ct test --incremental selection-run defaults and validation":
+
+  setup:
+    let program = getTempDir() / "ct_incremental_cli_defaults_program.py"
+    writeFile(program, "print('hi')\n")
+
+  teardown:
+    removeFile(getTempDir() / "ct_incremental_cli_defaults_program.py")
+
+  test "the test id defaults to the program's file name":
+    let parsed = parseIncrementalArgs(@["--language=python", "--program=" & program])
+    check parsed.isOk
+    check parsed.value.testId == "ct_incremental_cli_defaults_program.py"
+
+  test "the cache defaults under --source-root, which itself defaults to /":
+    let defaulted = parseIncrementalArgs(@["--language=python", "--program=" & program])
+    check defaulted.isOk
+    check defaulted.value.sourceRoot == "/"
+    check defaulted.value.cachePath == defaultCachePath("/")
+
+    let rooted = parseIncrementalArgs(@["--language=python", "--program=" & program,
+      "--source-root=/work"])
+    check rooted.isOk
+    check rooted.value.sourceRoot == "/work"
+    check rooted.value.cachePath == defaultCachePath("/work")
+
+  test "no artifact is written unless asked for":
+    let parsed = parseIncrementalArgs(@["--language=python", "--program=" & program])
+    check parsed.isOk
+    check not parsed.value.writeArtifact
+    check parsed.value.artifactPath == ""
+
+  test "--write-artifact writes the artifact at its default path under the source root":
+    let parsed = parseIncrementalArgs(@["--language=python", "--program=" & program,
+      "--source-root=/work", "--id=suite::case", "--write-artifact"])
+    check parsed.isOk
+    check parsed.value.writeArtifact
+    check parsed.value.artifactPath == defaultArtifactPath("suite::case", "/work")
+
+  test "--artifact PATH implies --write-artifact, in both value forms":
+    for args in [@["--artifact=/out/a.roothash.json"],
+                 @["--artifact", "/out/a.roothash.json"]]:
+      let parsed = parseIncrementalArgs(@["--language=python",
+        "--program=" & program] & args)
+      check parsed.isOk
+      check parsed.value.writeArtifact
+      check parsed.value.artifactPath == "/out/a.roothash.json"
+
+  test "each wired language is accepted by name and by its short alias":
+    for (spelling, language) in [("python", ilPython), ("py", ilPython),
+                                 ("ruby", ilRuby), ("rb", ilRuby),
+                                 ("native", ilNative), ("c", ilNative),
+                                 ("Python", ilPython), ("NATIVE", ilNative)]:
+      let parsed = parseIncrementalArgs(@["--language=" & spelling,
+        "--program=" & program])
+      checkpoint "--language=" & spelling
+      check parsed.isOk
+      check parsed.value.language == language
+
+  test "a language the CLI does not drive is refused rather than guessed":
+    for spelling in ["cpp", "c++", "rust", "go", "cobol", ""]:
+      let parsed = parseIncrementalArgs(@["--language=" & spelling,
+        "--program=" & program])
+      checkpoint "--language=" & spelling
+      check parsed.isErr
+
+  test "--language and --program are both required":
+    let noLanguage = parseIncrementalArgs(@["--program=" & program])
+    check noLanguage.isErr
+    check "--language" in noLanguage.error
+
+    let noProgram = parseIncrementalArgs(@["--language=python"])
+    check noProgram.isErr
+    check "--program" in noProgram.error
+
+  test "a --program that does not exist is refused":
+    let missing = getTempDir() / "ct_incremental_cli_no_such_program.py"
+    removeFile(missing)
+    let parsed = parseIncrementalArgs(@["--language=python", "--program=" & missing])
+    check parsed.isErr
+    check "does not exist" in parsed.error
+
+  test "an unrecognised argument is reported instead of ignored":
+    let parsed = parseIncrementalArgs(@["--language=python", "--program=" & program,
+      "--no-such-flag"])
+    check parsed.isErr
+    check "unknown argument" in parsed.error
