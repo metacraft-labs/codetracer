@@ -5190,6 +5190,197 @@ mod tests {
         std::fs::read(&ct).unwrap()
     }
 
+    /// A container carrying a member that is not part of the trace format is
+    /// refused by name when it is opened from a path, as it is from bytes; the
+    /// same container without that member opens.
+    #[test]
+    fn a_container_carrying_a_retired_member_is_refused_when_opened_from_a_path() {
+        let (meta, others) = real_split_bundle_files();
+        let dir = tempfile::tempdir().unwrap();
+        let clean = dir.path().join("clean.ct");
+        std::fs::write(&clean, repackage_ct(&meta, &others)).unwrap();
+        CTFSTraceReader::open(&clean).expect("the container without a retired member opens");
+
+        for retired in ["events.log", "events.fmt"] {
+            let mut with_retired = others.clone();
+            with_retired.push((retired.to_string(), b"retired".to_vec()));
+            let path = dir.path().join(format!("with-{}.ct", retired.replace('.', "-")));
+            std::fs::write(&path, repackage_ct(&meta, &with_retired)).unwrap();
+            let err = match CTFSTraceReader::open(&path) {
+                Ok(_) => panic!("a container carrying `{retired}` was opened"),
+                Err(err) => err.to_string(),
+            };
+            assert!(err.contains(retired), "the refusal does not name `{retired}`: {err}");
+        }
+    }
+
+    /// A call's range covers its entry step through its exit step, both
+    /// inclusive: each step maps to its innermost enclosing call, and its
+    /// global key is the last call entered at or before it.
+    #[test]
+    fn step_call_maps_cover_each_call_through_its_exit_step() {
+        let ranges = [
+            CallRange {
+                entry_step: 0,
+                exit_step: 5,
+            },
+            CallRange {
+                entry_step: 1,
+                exit_step: 2,
+            },
+            CallRange {
+                entry_step: 4,
+                exit_step: 4,
+            },
+        ];
+        let (innermost, global) = build_step_call_maps(&ranges, 7);
+        let keys = |v: &[CallKey]| v.iter().map(|k| k.0).collect::<Vec<_>>();
+        assert_eq!(keys(&innermost), vec![0, 1, 1, 0, 2, 0, -1]);
+        assert_eq!(keys(&global), vec![0, 1, 1, 1, 2, 2, 2]);
+    }
+
+    /// On the lazy step path: each step carries the call it runs in (here the
+    /// top level, then `main`), a backward scan visits the steps before
+    /// `start` from the nearest down to step 0 and stops when the visitor
+    /// says so, and `call_run_end` ends every run — one that begins at
+    /// `start` too — at the first later step of another call.
+    #[test]
+    fn lazy_steps_carry_call_keys_scan_backward_and_end_call_runs() {
+        let (meta, others) = real_split_bundle_files();
+        let reader = CTFSTraceReader::from_bytes(repackage_ct(&meta, &others)).expect("open");
+        assert!(
+            reader.lazy_steps_populated().is_some(),
+            "the bundle is read through the lazy step path"
+        );
+        let count = reader.step_count();
+        let keys: Vec<CallKey> = (0..count)
+            .map(|i| reader.step(StepId(i as i64)).expect("step").call_key)
+            .collect();
+        assert_eq!(
+            keys,
+            vec![CallKey(0), CallKey(1), CallKey(1), CallKey(1), CallKey(1)],
+            "step 0 runs at the top level, steps 1 to 4 in `main`"
+        );
+
+        let last = count as i64 - 1;
+        let mut seen = Vec::new();
+        reader.scan_steps_from(StepId(last), false, &mut |step| {
+            seen.push(step.step_id.0);
+            true
+        });
+        assert_eq!(seen, (0..last).rev().collect::<Vec<_>>());
+        let mut nearest_two = Vec::new();
+        reader.scan_steps_from(StepId(last), false, &mut |step| {
+            nearest_two.push(step.step_id.0);
+            nearest_two.len() < 2
+        });
+        assert_eq!(nearest_two, vec![last - 1, last - 2]);
+
+        for start in 0..count {
+            let end = (start + 1..count).find(|&j| keys[j] != keys[start]).unwrap_or(count);
+            assert_eq!(
+                reader.call_run_end(StepId(start as i64), keys[start]),
+                Some(StepId(end as i64)),
+                "the run of {:?} that holds step {start}",
+                keys[start]
+            );
+        }
+    }
+
+    /// `find_next_line_hit` finds the first step at or after `from_step` that
+    /// lands on the line, and `None` past the line's last hit.
+    #[test]
+    fn find_next_line_hit_lands_on_the_requested_line() {
+        use super::step_value_stream_source::{SeekableStepStream, StepBuildStrategy, find_next_line_hit};
+
+        let (meta, others) = real_split_bundle_files();
+        let mut ctfs = CtfsReader::from_bytes(repackage_ct(&meta, &others)).expect("container");
+        let stream = SeekableStepStream::open_from_ctfs(&mut ctfs)
+            .expect("steps.dat")
+            .expect("the bundle has a seekable steps.dat");
+        let keys = vec![CallKey(-1); stream.step_count()];
+        let next = |line: i64, from: usize| {
+            find_next_line_hit(
+                &stream,
+                &keys,
+                &keys,
+                PathId(0),
+                Line(line),
+                from,
+                StepBuildStrategy::NetworkForward,
+            )
+        };
+        assert_eq!(next(1, 0), Some(StepId(0)));
+        assert_eq!(next(11, 0), Some(StepId(2)));
+        assert_eq!(next(11, 2), Some(StepId(2)), "from_step itself is searched");
+        assert_eq!(next(10, 2), None, "line 10 has no hit after step 1");
+        assert_eq!(next(99, 0), None);
+    }
+
+    /// The program ended in an error exactly when the trace's last event is an
+    /// `Error` recorded on its last step; an error on an earlier step is an
+    /// ordinary event.
+    #[test]
+    fn an_error_event_on_the_last_step_ends_the_program_with_it() {
+        use codetracer_trace_types::{CallRecord, FunctionRecord, RecordEvent, StepRecord, TraceLowLevelEvent};
+
+        let events = |error_on_last_step: bool| {
+            let mut events = vec![
+                TraceLowLevelEvent::Path(std::path::PathBuf::from("/tmp/err.py")),
+                TraceLowLevelEvent::Function(FunctionRecord {
+                    path_id: PathId(0),
+                    line: Line(1),
+                    name: "main".to_string(),
+                }),
+                TraceLowLevelEvent::Call(CallRecord {
+                    function_id: FunctionId(0),
+                    args: vec![],
+                }),
+            ];
+            for line in 1..=3 {
+                if line == 3 && !error_on_last_step {
+                    events.push(TraceLowLevelEvent::Event(RecordEvent {
+                        kind: EventLogKind::Error,
+                        metadata: String::new(),
+                        content: "boom".to_string(),
+                    }));
+                }
+                events.push(TraceLowLevelEvent::Step(StepRecord {
+                    path_id: PathId(0),
+                    line: Line(line),
+                }));
+            }
+            if error_on_last_step {
+                events.push(TraceLowLevelEvent::Event(RecordEvent {
+                    kind: EventLogKind::Error,
+                    metadata: String::new(),
+                    content: "boom".to_string(),
+                }));
+            }
+            events
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let ends_in_error = |error_on_last_step: bool, stem: &str| -> bool {
+            let ct = write_split_bundle(
+                &dir.path().join(stem),
+                "/tmp/err.py",
+                "/tmp",
+                events(error_on_last_step),
+            );
+            let reader = CTFSTraceReader::from_bytes(std::fs::read(&ct).unwrap()).expect("open");
+            assert!(
+                reader.lazy_steps_populated().is_some(),
+                "the trace is read through the lazy step path"
+            );
+            matches!(&reader.db.end_of_program, EndOfProgram::Error { reason } if reason.contains("boom"))
+        };
+        assert!(
+            ends_in_error(true, "last"),
+            "an error on the last step ends the program"
+        );
+        assert!(!ends_in_error(false, "earlier"), "an error on an earlier step does not");
+    }
+
     /// STRUCTURAL PRESENCE WINS: a container whose `steps.dat` is present but
     /// whose `has_step_stream` (bit 9) hint is CLEAR must still read its steps.
     ///
