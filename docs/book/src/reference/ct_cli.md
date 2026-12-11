@@ -44,6 +44,8 @@ ct <command> [options] [<program>] [<args>]
 | `ct ci status` | Check CI session status               |
 | `ct ci cancel` | Cancel a CI session                   |
 
+`ct ci` sends its token (`--token`, `CODETRACER_TOKEN` or the stored sign-in) only to the configured service, or to one allowed in `remote.config`; see [Online Sharing](#online-sharing).
+
 #### Utility
 
 | Command               | Description                                                                       |
@@ -60,8 +62,23 @@ ct <command> [options] [<program>] [<args>]
 | Command       | Description                           |
 | ------------- | ------------------------------------- |
 | `ct upload`   | Share an artifact of any kind CodeTracer understands — a recording or a review dataset. `--encrypt` seals the payload on this machine under a password the service never receives; `--visibility` says who may read the stored copy |
-| `ct download` | Open a shared artifact from its link. The link carries no kind, so the command asks the store; a password is needed only if the payload turns out to be encrypted. Options go before the link (or pass it as `--url=<link>`); a server other than the configured one needs `--base-url=<server> --confirm-base-url --token=<token>`, since the stored sign-in is sent to the configured server only |
-| `ct login`    | Authenticate with the sharing service |
+| `ct download` | Open a shared artifact from its link. The link carries no kind, so the command asks the store; a password is needed only if the payload turns out to be encrypted. Options go before the link (or pass it as `--url=<link>`); a server that is neither the configured one nor allowed in `remote.config` (see below) needs `--base-url=<server> --confirm-base-url --token=<token>`, and is never sent the stored sign-in |
+| `ct login`    | Authenticate with the sharing service: the configured one, or a `--base-url` allowed in `remote.config` (see below) |
+
+**Which services receive your credentials.** `ct upload` (and `ct record --upload`), `ct download`, `ct login`, `ct activate`, `ct check-license` and `ct ci` send credentials (the sign-in `ct login` stored, a `--token`, `CODETRACER_TOKEN`) only to these services:
+
+- **The configured service:** `CODETRACER_REMOTE_BASE_URL`; else the `CodeTracer-Base-Remote-Url` line of your `remote.config`; else `https://api.codetracer.com`. A `--base-url` on the same origin (the same scheme, host and port) is that service.
+  - `remote.config` is in `~/.config/codetracer/`, or `%APPDATA%\codetracer\` on Windows.
+  - With `CODETRACER_HOME` set, it is in `$CODETRACER_HOME/config/`.
+- **A service you allow** in that same `remote.config`:
+
+  ```
+  CodeTracer-Allowed-Remote-Urls=https://codetracer.example.com
+  ```
+
+  To list several services, separate them with commas or spaces, or write the line more than once. Only this file can allow a service. A repository's `.config.yaml` and the command line can name a service, but cannot allow one.
+
+A `--base-url` naming any other service is refused before anything is sent. The message names its origin and gives the line that would allow it.
 
 ### ct record
 
@@ -285,6 +302,7 @@ for the full surface.
 | `CODETRACER_PORTABLE`           | `on`/`off`: default for `ct record --portable` (the flag wins)          |
 | `CODETRACER_CT_GFX_PLAYER_CMD`  | Override the internal player binary that `ct gfx-replay` launches        |
 | `CODETRACER_CT_GFX_PLAYER_BACKEND` | Default backend for `ct gfx-replay` (equivalent to `--backend`), for example `software` |
+| `CODETRACER_REMOTE_BASE_URL`    | The configured sharing service, which receives the stored sign-in (takes precedence over `remote.config`; see [Online Sharing](#online-sharing)) |
 
 ### Output Format
 

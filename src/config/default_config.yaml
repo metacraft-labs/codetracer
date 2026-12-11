@@ -15,8 +15,8 @@ events: true
 history: true
 repl: true
 
-# online sharing (`ct upload` / `ct download`); the server is chosen with
-# `ct login --base-url`, CODETRACER_REMOTE_BASE_URL or remote.config.
+# online sharing (`ct upload` / `ct download`): the server is set with
+# CODETRACER_REMOTE_BASE_URL or remote.config, not in this file.
 traceSharing:
   enabled: true
 

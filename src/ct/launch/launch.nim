@@ -486,8 +486,16 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
         let res = Json.encode(transactions)
         echo res
     of StartupCommand.ci:
-      let token = resolveToken(conf.ciToken)
-      let baseUrl = resolveBaseUrl(conf.ciBaseUrl)
+      # Both are settled before any request: the service first, so that a
+      # `--base-url` credentials may not go to is reported as such
+      # (`ci_service.resolveBaseUrl`), then the token.
+      var token, baseUrl: string
+      try:
+        baseUrl = resolveBaseUrl(conf.ciBaseUrl)
+        token = resolveToken(conf.ciToken)
+      except ValueError as e:
+        echo "error: " & e.msg
+        quit(1)
       case conf.ciCommand:
       of CICommand.noCommand:
         echo "No CI subcommand specified. Use 'ct ci --help' for usage."

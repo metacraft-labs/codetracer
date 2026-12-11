@@ -19,11 +19,13 @@
 ##
 ## Which service a link belongs to is checked when the caller names the
 ## configured service (`linkBases`): the link's scheme, host, port and path
-## prefix must be those of one of the bases. `pinBaseUrl` decides which base a
-## download uses — the configured one, unless the user explicitly confirmed
-## another one.
+## prefix must be those of one of the bases. Which base a download uses is
+## decided by the rule every command that sends credentials follows
+## (`service_origin.chooseCredentialService`): the configured one, one the
+## user allowed in their own `remote.config`, or one the user confirmed for
+## this download with `--confirm-base-url`.
 ##
-## Pure and JS-safe (std/strutils and std/uri only): the
+## Pure and JS-safe (std/strutils, std/uri and `service_origin` only): the
 ## renderer and the Electron main process run `downloadBoxSubmission` on the
 ## box's text.
 ##
@@ -33,6 +35,7 @@
 ## port being the same as no port.
 
 import std/[strutils, uri]
+import service_origin
 
 type
   DownloadInputKind* = enum
@@ -60,12 +63,6 @@ type
     error*: string
       ## Why the text was refused, in words the user is shown.
 
-  ServiceBase = object
-    ## A base URL taken apart for comparison (`parseServiceBase`).
-    valid: bool
-    scheme, host, port: string
-    path: seq[string]
-
 const
   MaxDownloadInputLen* = 2048
     ## Far longer than any share link, key or invite CodeTracer issues.
@@ -74,15 +71,7 @@ const
   ExpectedShapes* = "Paste one share link " &
     "(https://<host>/<organization>/<artifact id>/download) or key " &
     "(<organization>/<artifact id>)."
-  LinkChars = {'A'..'Z', 'a'..'z', '0'..'9', '-', '.', '_', '~', ':', '/',
-    '!', '$', '&', '\'', '(', ')', '*', '+', ',', ';', '=', '%'}
-    ## RFC 3986's unreserved, sub-delims, `:`, `/` and `%` — every character
-    ## a share link, key or invite can contain. `?`, `#`, `@`, `[`, `]` and
-    ## `\` are not in it: CodeTracer's links carry no query, fragment, user
-    ## information or IP-literal host.
   SlugChars = {'A'..'Z', 'a'..'z', '0'..'9', '_', '-'}
-  HostChars = {'a'..'z', '0'..'9', '.', '-'}
-    ## A host name after lower-casing (no percent-encoding, no IP literal).
   TokenChars = {'A'..'Z', 'a'..'z', '0'..'9', '-', '.', '_', '~', '%', '+',
     '!', '$', '&', '\'', '(', ')', '*', ',', ';', '=', ':'}
     ## An invite token as `encodeUrl` writes it (RFC 3986 pchar without `@`).
@@ -105,57 +94,6 @@ proc isArtifactIdText(s: string): bool =
     elif ch notin HexDigits:
       return false
   true
-
-proc defaultPort(scheme: string): string =
-  case scheme
-  of "https": "443"
-  of "http": "80"
-  else: ""
-
-proc parseServiceBase(url: string): ServiceBase =
-  ## `url` taken apart into its lower-cased scheme and host, its port (empty
-  ## for the scheme's default) and its path segments; `valid` is false for
-  ## anything that is not a plain `http(s)://host[:port][/path]`.
-  let text = url.strip()
-  if text.len == 0 or not text.allCharsInSet(LinkChars) or
-      "://" notin text:
-    return
-  let parsed = parseUri(text)
-  result.scheme = parsed.scheme.toLowerAscii()
-  result.host = parsed.hostname.toLowerAscii()
-  if result.scheme notin ["http", "https"] or result.host.len == 0 or
-      not result.host.allCharsInSet(HostChars) or
-      result.host[0] in {'.', '-'} or result.host[^1] in {'.', '-'} or
-      parsed.username.len > 0 or parsed.password.len > 0:
-    return
-  result.port = parsed.port
-  if result.port.len > 0:
-    if result.port.len > 5 or not result.port.allCharsInSet(Digits) or
-        parseInt(result.port) notin 1 .. 65535:
-      return
-    if result.port.strip(trailing = false, chars = {'0'}) ==
-        defaultPort(result.scheme):
-      result.port = ""
-    else:
-      result.port = $parseInt(result.port)
-  for segment in parsed.path.split('/'):
-    if segment.len > 0:
-      result.path.add segment
-  result.valid = true
-
-proc origin(base: ServiceBase): string =
-  base.scheme & "://" & base.host &
-    (if base.port.len > 0: ":" & base.port else: "")
-
-proc sameServiceBase*(a, b: string): bool =
-  ## Whether `a` and `b` name the same service: the same scheme, host, port
-  ## (a default port counting as none) and path, compared the way RFC 3986
-  ## §6.2.2 and §6.2.3 compare them. A base that is not a plain
-  ## `http(s)://host[:port][/path]` is the same as nothing.
-  let x = parseServiceBase(a)
-  let y = parseServiceBase(b)
-  x.valid and y.valid and x.scheme == y.scheme and x.host == y.host and
-    x.port == y.port and x.path == y.path
 
 proc checkTextShape(text: string): string =
   ## The refusal for text that cannot be ONE link or key, or "".
@@ -220,7 +158,7 @@ proc checkLink(text: string, linkBases: openArray[string]): DownloadInputCheck =
     if scheme notin ["http", "https"]:
       return refusal("Share links start with https://.")
     return refusal("The host name in this link is not valid.")
-  var input = DownloadInput(text: text, origin: link.origin)
+  var input = DownloadInput(text: text, origin: link.originOf)
   if linkBases.len == 0:
     # No service named: the shape alone. The configured service is checked
     # where it is known — by `ct download`.
@@ -255,11 +193,11 @@ proc checkLink(text: string, linkBases: openArray[string]): DownloadInputCheck =
       return refusal(problem)
     return DownloadInputCheck(ok: true, input: input)
   let configured = parseServiceBase(linkBases[0])
-  refusal("This link was issued by " & link.origin &
+  refusal("This link was issued by " & link.originOf &
     ", which is not the service ct download is configured for (" &
-    (if configured.valid: configured.origin else: linkBases[0].strip()) &
-    "). To download from " & link.origin & " anyway, run: ct download " &
-    "--base-url=" & link.origin & " --confirm-base-url --token=<token> " &
+    (if configured.valid: configured.originOf else: linkBases[0].strip()) &
+    "). To download from " & link.originOf & " anyway, run: ct download " &
+    "--base-url=" & link.originOf & " --confirm-base-url --token=<token> " &
     "--url=" & text)
 
 proc checkDownloadInput*(text: string,
@@ -296,27 +234,3 @@ proc downloadCommandArgs*(input: DownloadInput): seq[string] =
   ## The `ct download` argument vector for an accepted value: the value is
   ## ONE argument, given to `--url`, so nothing in it is read as an option.
   @["download", "--url=" & input.text]
-
-proc pinBaseUrl*(configuredBase, requestedBase: string,
-    confirmed: bool): tuple[baseUrl: string, otherService: bool,
-    error: string] =
-  ## The API base a download uses.
-  ##
-  ## The configured one (`CODETRACER_REMOTE_BASE_URL`, else `remote.config`,
-  ## else the default) is what the stored sign-in token belongs to. A
-  ## requested base (`--base-url`) that names the same service is accepted;
-  ## a different one is used only when the user confirmed it explicitly
-  ## (`--confirm-base-url`), and refused otherwise — before any request is
-  ## made. `otherService` says that a confirmed different one was chosen:
-  ## it is sent only an explicit `--token`, never the stored one
-  ## (`download.downloadToken`).
-  let requested = requestedBase.strip()
-  if requested.len == 0 or sameServiceBase(requested, configuredBase):
-    return (configuredBase, false, "")
-  if confirmed:
-    return (requested, true, "")
-  ("", false, "ct download uses the service it is configured for (" &
-    configuredBase.strip() & "), and '" & requested &
-    "' is a different one. To download from it, add --confirm-base-url " &
-    "and a --token for it; to use it for every download, set " &
-    "CODETRACER_REMOTE_BASE_URL.")

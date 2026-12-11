@@ -22,10 +22,14 @@ const
 proc activateCommand*(remoteConfig: RemoteConfig, cliToken = "",
     cliBaseUrl = "") =
   ## Downloads a signed license from the server and saves it locally.
-  ## Exits with code 1 on any error (missing token, network failure, etc.).
+  ## Exits with code 1 on any error (a `--base-url` credentials may not be
+  ## sent to, missing token, network failure, etc.).
   try:
+    # Where the sign-in may be sent is settled before it is read: the
+    # configured service or one the user allowed (`credentialBaseUrl`); any
+    # other `--base-url` is refused here, naming it and how to allow it.
+    let baseUrl = remoteConfig.credentialBaseUrl("ct activate", cliBaseUrl)
     let bearerToken = remoteConfig.getBearerToken(cliToken)
-    let baseUrl = remoteConfig.resolveBaseRemoteUrl(cliBaseUrl)
 
     echo "Activating license..."
     var client = initApiClient(baseUrl)

@@ -50,6 +50,17 @@ proc loginCommand*(defaultOrg: Option[string], baseUrl: Option[string] = none(st
   ## appear and then BLOCKED on a loopback socket no browser could ever reach —
   ## a hang with no diagnosis. It now says which half of the measurement
   ## failed, before doing anything.
+  ##
+  ## The service is checked before that: the token the sign-in page hands
+  ## back becomes the sign-in every later command sends, so the page is opened
+  ## only on the configured service or one the user allowed in their own
+  ## `remote.config` (`remote_config.credentialServiceFor`), on any host.
+  let remoteConfig = initRemoteConfig()
+  let service = remoteConfig.credentialServiceFor("ct login", baseUrl.get(""))
+  if not service.ok:
+    echo "Login failed: " & service.error
+    quit(1)
+
   let probe = probeDesktopCapabilities()
   var capability = DesktopCapability(canBindLoopback: false,
                                      canLaunchBrowser: false)
@@ -74,11 +85,8 @@ proc loginCommand*(defaultOrg: Option[string], baseUrl: Option[string] = none(st
   of sfLoopbackRedirect:
     discard
 
-  let remoteConfig = initRemoteConfig()
-  let resolvedBaseUrl = remoteConfig.resolveBaseRemoteUrl(
-    baseUrl.get(""))
   try:
-    auth_module.authenticate(remoteConfig, resolvedBaseUrl)
+    discard auth_module.signIn(remoteConfig, baseUrl.get(""))
   except CatchableError as e:
     echo "Login failed: " & e.msg
     quit(1)

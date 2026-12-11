@@ -6,8 +6,9 @@
 
 import std/[options, os, osproc, posix, streams,
             strformat, strutils, times]
-import ../online_sharing/[api_client, remote_config]
-import ci_state, ci_api_client, bpf_monitor
+import ../online_sharing/api_client
+import ci_state, ci_api_client, bpf_monitor, ci_service
+export ci_service
 when defined(linux):
   import bpf_monitor_native
 
@@ -20,31 +21,6 @@ const
   LogFlushMaxLines = 100
   CancelPollIntervalMs = 10_000
   TermGracePeriodMs = 5_000
-
-proc resolveToken*(cliToken: Option[string]): string =
-  ## Resolves the CI token from (in priority order):
-  ## 1. CLI ``--token`` flag
-  ## 2. ``CODETRACER_TOKEN`` environment variable
-  ## 3. Stored bearer token from ``remote.config``
-  ##
-  ## Raises ``ValueError`` if no token can be found.
-  if cliToken.isSome and cliToken.get.len > 0:
-    return cliToken.get
-  let envToken = getEnv("CODETRACER_TOKEN", "")
-  if envToken.len > 0:
-    return envToken
-  # Fall back to the stored bearer token from login.
-  let rc = initRemoteConfig()
-  let stored = rc.readConfigValue(BearerTokenKey)
-  if stored.len > 0:
-    return stored
-  raise newException(ValueError,
-    "No CI token found. Set CODETRACER_TOKEN or pass --token, or login with 'ct login'.")
-
-proc resolveBaseUrl*(cliBaseUrl: Option[string]): string =
-  ## Resolves the base URL from the CLI flag, env var, config, or default.
-  let rc = initRemoteConfig()
-  rc.resolveBaseRemoteUrl(cliBaseUrl.get(""))
 
 proc detectGitInfo(dir: string): tuple[repo, commit, branch: string] =
   ## Auto-detects git repository URL, HEAD commit SHA, and branch name

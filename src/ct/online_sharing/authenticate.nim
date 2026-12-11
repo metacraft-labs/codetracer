@@ -50,8 +50,15 @@ proc authDesktopUrlFor*(baseRemoteAddress: string, port: int): string =
   let base = baseRemoteAddress.strip().strip(leading = false, chars = {'/'})
   fmt"{base}{AuthDesktopPath}?{DesktopPortQuery}={port}"
 
-proc authenticate*(remoteConfig: RemoteConfig, baseRemoteAddress: string) =
-  ## Runs the full browser-based OAuth flow.
+type BrowserOpener* = proc (url: string) {.closure.}
+  ## Shows the sign-in page at `url` to the user. `authenticate` uses the
+  ## default browser unless its caller supplies one (a test stands in for the
+  ## browser this way).
+
+proc authenticate*(remoteConfig: RemoteConfig, baseRemoteAddress: string,
+    openBrowser: BrowserOpener = nil) =
+  ## Runs the full browser-based OAuth flow against ``baseRemoteAddress``,
+  ## which the caller has already checked (`signIn` does).
   ## Blocks until the browser callback is received or the user cancels.
   let server = newSocket()
   defer: server.close()
@@ -69,7 +76,10 @@ proc authenticate*(remoteConfig: RemoteConfig, baseRemoteAddress: string) =
   echo "  " & authUrl
 
   try:
-    openDefaultBrowser(authUrl)
+    if openBrowser.isNil:
+      openDefaultBrowser(authUrl)
+    else:
+      openBrowser(authUrl)
   except CatchableError:
     # Non-fatal: the user can manually open the URL.
     discard
@@ -105,3 +115,18 @@ proc authenticate*(remoteConfig: RemoteConfig, baseRemoteAddress: string) =
   client.send(successResponse)
 
   echo "Authentication successful. Token saved."
+
+proc signIn*(remoteConfig: RemoteConfig, cliBaseUrl = "",
+    openBrowser: BrowserOpener = nil): string =
+  ## `ct login`'s browser flow, on a service the sign-in may come from and go
+  ## to: the configured one, or a ``cliBaseUrl`` on its origin or on one the
+  ## user allowed in their own ``remote.config``
+  ## (`remote_config.credentialBaseUrl`). The token the page hands back is
+  ## stored as THE sign-in, which every later command sends, so a page on any
+  ## other service is never opened. Returns the base signed in to.
+  ##
+  ## Raises ``ValueError`` naming a refused ``cliBaseUrl`` and how to allow
+  ## it — before any socket is opened or any page shown — and the flow's own
+  ## errors otherwise.
+  result = remoteConfig.credentialBaseUrl("ct login", cliBaseUrl)
+  authenticate(remoteConfig, result, openBrowser)

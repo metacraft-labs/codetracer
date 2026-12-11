@@ -211,8 +211,11 @@ proc uploadFile(
   result = UploadedInfo(exitCode: 0, kind: akRecording)
   try:
     let remoteConf = initRemoteConfig()
+    # Where the sign-in may be sent is settled before it is read: the
+    # configured service or one the user allowed (`credentialBaseUrl`).
+    let resolvedBaseUrl = remoteConf.credentialBaseUrl("ct upload",
+      baseUrl.get(""))
     let bearerToken = remoteConf.getBearerToken(token.get(""))
-    let resolvedBaseUrl = remoteConf.resolveBaseRemoteUrl(baseUrl.get(""))
 
     var client = initApiClient(resolvedBaseUrl)
     defer: client.close()
@@ -337,8 +340,11 @@ proc uploadSplitTrace*(trace: Trace, slicesDir: string,
   result = UploadedInfo(exitCode: 0, kind: akRecording)
   try:
     let remoteConf = initRemoteConfig()
+    # Where the sign-in may be sent is settled before it is read: the
+    # configured service or one the user allowed (`credentialBaseUrl`).
+    let resolvedBaseUrl = remoteConf.credentialBaseUrl("ct upload",
+      baseUrl.get(""))
     let bearerToken = remoteConf.getBearerToken(token.get(""))
-    let resolvedBaseUrl = remoteConf.resolveBaseRemoteUrl(baseUrl.get(""))
 
     var client = initApiClient(resolvedBaseUrl)
     defer: client.close()
@@ -459,8 +465,11 @@ proc uploadReviewDataset*(datasetDir: string,
   var cleanup: seq[string] = @[]
   try:
     let remoteConf = initRemoteConfig()
+    # Where the sign-in may be sent is settled before it is read: the
+    # configured service or one the user allowed (`credentialBaseUrl`).
+    let resolvedBaseUrl = remoteConf.credentialBaseUrl("ct upload",
+      baseUrl.get(""))
     let bearerToken = remoteConf.getBearerToken(token.get(""))
-    let resolvedBaseUrl = remoteConf.resolveBaseRemoteUrl(baseUrl.get(""))
 
     var client = initApiClient(resolvedBaseUrl)
     defer: client.close()
@@ -675,6 +684,16 @@ proc uploadCommand*(
 
   if not config.traceSharing.enabled:
     echo TRACE_SHARING_DISABLED_ERROR_MESSAGE
+    quit(1)
+
+  # The service is settled before anything is selected, enriched, packed or
+  # sent: credentials go only to the configured service or one the user
+  # allowed in their own `remote.config` (`credentialServiceFor`). Every
+  # upload path checks it again where it sends the sign-in.
+  let service = initRemoteConfig().credentialServiceFor("ct upload",
+    uploadBaseUrl.get(""))
+  if not service.ok:
+    echo "error: " & service.error
     quit(1)
 
   # The protection is decided ONCE, before the kind is even known, which is

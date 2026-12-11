@@ -9,9 +9,16 @@
 ## - Bearer token from OAuth login
 ## - Default organization slug
 ## - Base remote URL override
+## - The services, besides the configured one, the user allows to be sent
+##   credentials (`service_origin.AllowedRemoteUrlsKey`)
+##
+## It is the USER's file — under ``CODETRACER_HOME`` or the user's config
+## directory, never in a checkout — which is why the services credentials may
+## go to are read from it and from nowhere else (`credentialServiceFor`).
 
 import std/[os, strutils, uri]
 import ../../common/[ct_home, config_file_write]
+import service_origin
 
 const
   BearerTokenKey* = "CodeTracer-Remote-BearerToken"
@@ -64,11 +71,11 @@ proc configDir*(config: RemoteConfig): string =
   ## Returns the directory containing the config file.
   result = parentDir(config.configFilePath)
 
-proc readConfigValue*(config: RemoteConfig, key: string): string =
-  ## Reads a value from the config file by key. Returns empty string
-  ## if the key is not found or the file doesn't exist.
+proc readConfigValues*(config: RemoteConfig, key: string): seq[string] =
+  ## Every value stored under ``key``, in file order: a key such as
+  ## ``AllowedRemoteUrlsKey`` may be written on several lines. Empty when the
+  ## key is not found or the file doesn't exist.
   ## Key matching is case-insensitive, consistent with the C# implementation.
-  result = ""
   if not fileExists(config.configFilePath):
     return
   try:
@@ -80,10 +87,15 @@ proc readConfigValue*(config: RemoteConfig, key: string): string =
       if eqPos > 0:
         let lineKey = trimmed[0 ..< eqPos]
         if lineKey.cmpIgnoreCase(key) == 0:
-          result = trimmed[eqPos + 1 .. ^1]
-          return
+          result.add trimmed[eqPos + 1 .. ^1]
   except CatchableError:
     discard
+
+proc readConfigValue*(config: RemoteConfig, key: string): string =
+  ## Reads a value from the config file by key: the first line that sets it.
+  ## Returns empty string if the key is not found or the file doesn't exist.
+  let values = config.readConfigValues(key)
+  if values.len > 0: values[0] else: ""
 
 proc saveConfigValue*(config: RemoteConfig, key, value: string,
                       overwrite = true) =
@@ -135,7 +147,10 @@ proc getBearerToken*(config: RemoteConfig, cliToken = ""): string =
       "No bearer token found. Please login first with: ct login")
 
 proc resolveBaseRemoteUrl*(config: RemoteConfig, cliBaseUrl = ""): string =
-  ## Returns the base remote URL. Priority:
+  ## Returns the base remote URL. A command that sends credentials does not
+  ## pass its ``--base-url`` here: it asks ``credentialServiceFor``, which
+  ## accepts it only for the configured service or one the user allowed.
+  ## Priority:
   ## 1. CLI-provided ``--base-url``
   ## 2. Environment variable ``CODETRACER_REMOTE_BASE_URL``
   ## 3. Stored config value
@@ -149,6 +164,37 @@ proc resolveBaseRemoteUrl*(config: RemoteConfig, cliBaseUrl = ""): string =
   if configUrl.len > 0:
     return configUrl
   return DefaultBaseRemoteUrl
+
+proc allowedRemoteUrls*(config: RemoteConfig): seq[string] =
+  ## The services, besides the configured one, that the user allows to be
+  ## sent credentials: every ``AllowedRemoteUrlsKey`` value in this file,
+  ## split on commas and whitespace.
+  for value in config.readConfigValues(AllowedRemoteUrlsKey):
+    for entry in value.split({',', ' ', '\t'}):
+      if entry.len > 0:
+        result.add entry
+
+proc credentialServiceFor*(config: RemoteConfig, command: string,
+    requestedBase = "", confirmedOnce = false,
+    confirmHint = ""): CredentialService =
+  ## Where ``command`` may send credentials, by the one rule every such
+  ## command follows (`service_origin.chooseCredentialService`): the
+  ## configured service (``resolveBaseRemoteUrl`` with no ``--base-url``), or
+  ## ``requestedBase`` when it is on that service's origin or on one this
+  ## file allows. Call it before reading a token or opening a connection.
+  chooseCredentialService(command, config.resolveBaseRemoteUrl(),
+    config.allowedRemoteUrls(), requestedBase, config.configFilePath,
+    confirmedOnce, confirmHint)
+
+proc credentialBaseUrl*(config: RemoteConfig, command: string,
+    requestedBase = ""): string =
+  ## The base ``command`` sends credentials to (``credentialServiceFor``).
+  ## Raises ``ValueError`` with the refusal — which names the origin and how
+  ## to allow it — when ``requestedBase`` is not allowed.
+  let service = config.credentialServiceFor(command, requestedBase)
+  if not service.ok:
+    raise newException(ValueError, service.error)
+  service.baseUrl
 
 proc normalizedOrigin(url: string): string =
   ## ``scheme://host[:port]`` lower-cased, with any path or trailing slash

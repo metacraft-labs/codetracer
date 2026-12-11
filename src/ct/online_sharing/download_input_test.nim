@@ -7,9 +7,11 @@
 ##   it accepts a share link only when the link was issued on that service
 ##   (same scheme, host, port and path prefix), and a key
 ##   (`<organization>/<artifact id>`) always, since a key names no host.
-## * `pinBaseUrl` keeps a download on the configured service: a different
-##   base is used only when the user confirms it explicitly
-##   (`--confirm-base-url`).
+## * The rule every command that sends credentials follows
+##   (`service_origin.chooseCredentialService`) keeps a download on the
+##   configured service: a different base is used only when the user allowed
+##   it in their own `remote.config` (`service_origin_test.nim`) or confirms
+##   it for this download (`--confirm-base-url`).
 ## * With that confirmation, a download from the other service works with the
 ##   token given for it, and the configured service is not contacted (the
 ##   stand-ins of `test_support/fake_sharing_service` record every request);
@@ -22,7 +24,7 @@
 
 import std/[options, os, strutils, unittest]
 import ../../common/paths
-import artifact, remote_config, download, download_input
+import artifact, remote_config, download, download_input, service_origin
 import test_support/fake_sharing_service
 
 const
@@ -89,46 +91,58 @@ suite "checkDownloadInput: a link must come from the configured service":
     check refusedFor(DefaultLink & " --base-url=https://x.example.test",
       DefaultBases).len > 0
 
-suite "pinBaseUrl: the configured service unless confirmed":
+suite "the service a download uses: the shared rule with ct download's confirmation":
+  # `ct download` asks the rule every command that sends credentials follows
+  # (`service_origin.chooseCredentialService`, through
+  # `remote_config.credentialServiceFor`); it alone may confirm another
+  # service for one run, and its refusal says how.
+  const Hint = " To download from it this once, add --confirm-base-url " &
+    "and a --token for it."
+  proc pinned(configured, requested: string,
+      confirmed: bool): CredentialService =
+    chooseCredentialService("ct download", configured, [], requested,
+      "remote.config", confirmed, Hint)
+
   test "no requested base uses the configured one":
-    let pinned = pinBaseUrl("https://api.codetracer.com", "", false)
-    check pinned.error.len == 0
-    check pinned.baseUrl == "https://api.codetracer.com"
-    check not pinned.otherService
+    let service = pinned("https://api.codetracer.com", "", false)
+    check service.error.len == 0
+    check service.baseUrl == "https://api.codetracer.com"
+    check service.route == crConfigured
 
   test "the configured base, written differently, is accepted":
-    let pinned = pinBaseUrl("https://api.codetracer.com",
+    let service = pinned("https://api.codetracer.com",
       "HTTPS://API.codetracer.com:443/", false)
-    check pinned.error.len == 0
-    check not pinned.otherService
+    check service.error.len == 0
+    check service.route == crConfigured
 
   test "a different base is refused without confirmation":
-    let pinned = pinBaseUrl("https://api.codetracer.com",
+    let service = pinned("https://api.codetracer.com",
       "https://x.example.test", false)
-    check pinned.error.len > 0
-    check "--confirm-base-url" in pinned.error
-    check pinned.baseUrl.len == 0
+    check service.error.len > 0
+    check "--confirm-base-url" in service.error
+    check service.baseUrl.len == 0
 
   test "a base with a user name or query is not the configured one":
-    check pinBaseUrl("https://api.codetracer.com",
+    check pinned("https://api.codetracer.com",
       "https://u@api.codetracer.com", false).error.len > 0
-    check pinBaseUrl("https://api.codetracer.com",
+    check pinned("https://api.codetracer.com",
       "https://api.codetracer.com/?x=1", false).error.len > 0
 
   test "a different base is used when confirmed":
-    let pinned = pinBaseUrl("https://api.codetracer.com",
+    let service = pinned("https://api.codetracer.com",
       "https://x.example.test", true)
-    check pinned.error.len == 0
-    check pinned.baseUrl == "https://x.example.test"
-    check pinned.otherService
+    check service.error.len == 0
+    check service.baseUrl == "https://x.example.test"
+    check service.route == crConfirmedOnce
+    check not service.storedSignInMayGo
 
   test "a configured base that is not a plain URL is still the configured one":
     # Nothing compares equal to such a base, but with no --base-url it is
     # the service the user configured, not another one.
-    let pinned = pinBaseUrl("api.example.test", "", false)
-    check pinned.error.len == 0
-    check pinned.baseUrl == "api.example.test"
-    check not pinned.otherService
+    let service = pinned("api.example.test", "", false)
+    check service.error.len == 0
+    check service.baseUrl == "api.example.test"
+    check service.route == crConfigured
 
 suite "ct download --base-url=<other> --confirm-base-url":
   const

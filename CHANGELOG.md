@@ -15,10 +15,26 @@ All notable changes to this project will be documented in this file.
 - **`ct download` reads one link or key, with its options before it.** An
   option written after the link is refused instead of applied, `--` ends
   option parsing, and `--url=<link>` names the link as one value. A share link
-  must come from the configured server (`CODETRACER_REMOTE_BASE_URL`,
-  `remote.config` or the default), and a `--base-url` naming another server is
-  used only together with `--confirm-base-url` and a `--token` for it: the
-  sign-in `ct login` stored is sent to the configured server only.
+  must come from the server the command uses: the configured one
+  (`CODETRACER_REMOTE_BASE_URL`, `remote.config` or the default), or a
+  `--base-url` that your `remote.config` allows. A `--base-url` naming any
+  other server is used only together with `--confirm-base-url` and a `--token`
+  for it, and is never sent the sign-in `ct login` stored.
+- **Credentials go only to the configured service or to one you allow.**
+  `ct upload` (and `ct record --upload`), `ct download`, `ct login`,
+  `ct activate`, `ct check-license` and `ct ci` send the stored sign-in, a
+  `--token` or `CODETRACER_TOKEN` only to:
+  - the configured service (`CODETRACER_REMOTE_BASE_URL`, `remote.config` or
+    the default);
+  - a service listed on a `CodeTracer-Allowed-Remote-Urls=<url>` line in your
+    own `remote.config`.
+
+  A `--base-url` naming any other service is refused before anything is sent
+  (`ct download --confirm-base-url` aside, above). The message names the
+  service and gives the line that would allow it.
+  Deleting a shared trace follows the same rule for the service named in
+  `.config.yaml`. A repository's `.config.yaml` cannot choose or allow a
+  service.
 - **The "Download URL or key" box on the welcome screen takes one share link
   or key.** Its text reaches `ct download` as one value; anything else is
   refused with a message in the box.

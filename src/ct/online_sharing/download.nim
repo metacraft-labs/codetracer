@@ -24,7 +24,7 @@ import ../../common/[ config, trace_index, paths, lang, types ]
 import ../utilities/[ types, zip, language_detection ]
 import ../trace/storage_and_import, ../globals
 import remote_config, api_client, artifact_store, artifact_sharing,
-  collab_native_session, tenant_resolver, download_input
+  collab_native_session, tenant_resolver, download_input, service_origin
 
 # M-REC-8: the previous private ``parseDownloadUrl`` helper moved to
 # ``api_client.parseDownloadShareUrl`` so the M-REC-8 wire-format tests
@@ -68,12 +68,17 @@ type
       ## sliced recording unopenable through its own share link (§10.3).
     error*: string
 
+const DownloadConfirmHint = " To download from it this once, add " &
+  "--confirm-base-url and a --token for it."
+  ## What `ct download` adds to the shared refusal: it alone can use another
+  ## service for one run (`service_origin.crConfirmedOnce`).
+
 type PinnedDownload = object
-  ## What `pinnedDownloadInput` settled: the service, whether it is one other
-  ## than the configured one (confirmed with `--confirm-base-url`), and the
-  ## link or key. `error` is set instead when the download is refused.
-  configuredBase, baseUrl: string
-  otherService: bool
+  ## What `pinnedDownloadInput` settled: the service (`service`, which says
+  ## whether it is the configured one, one the user allowed, or one confirmed
+  ## with `--confirm-base-url`) and the link or key. `error` is set instead
+  ## when the download is refused.
+  service: CredentialService
   input: DownloadInput
   error: string
 
@@ -82,41 +87,43 @@ proc pinnedDownloadInput(remoteConf: RemoteConfig, url: string,
   ## The service a download talks to and the link or key it fetches, settled
   ## BEFORE the sign-in token is read or any request is made.
   ##
-  ## The service is the configured one (`CODETRACER_REMOTE_BASE_URL`, else
-  ## `remote.config`, else the default), which is what the stored token
-  ## belongs to; a `--base-url` naming a different one is used only with
-  ## `--confirm-base-url` (`download_input.pinBaseUrl`). A share link must
-  ## have been issued by that service — on its API base or on the origin its
-  ## links are issued on (`shareBaseUrlFor`) — and the text must be ONE link
-  ## or key (`download_input.checkDownloadInput`).
-  result.configuredBase = remoteConf.resolveBaseRemoteUrl()
-  let pinned = pinBaseUrl(result.configuredBase, baseUrl.get(""),
-    confirmBaseUrl)
-  if pinned.error.len > 0:
-    result.error = pinned.error
+  ## The service follows the rule every command that sends credentials
+  ## follows (`remote_config.credentialServiceFor`): the configured one
+  ## (`CODETRACER_REMOTE_BASE_URL`, else `remote.config`, else the default),
+  ## which is what the stored token belongs to, or a `--base-url` the user
+  ## allowed in their own `remote.config`; any other `--base-url` only with
+  ## `--confirm-base-url`. A share link must have been issued by that
+  ## service — on its API base or on the origin its links are issued on
+  ## (`shareBaseUrlFor`) — and the text must be ONE link or key
+  ## (`download_input.checkDownloadInput`).
+  let service = remoteConf.credentialServiceFor("ct download",
+    baseUrl.get(""), confirmedOnce = confirmBaseUrl,
+    confirmHint = DownloadConfirmHint)
+  if not service.ok:
+    result.error = service.error
     return
   let checked = checkDownloadInput(url,
-    [pinned.baseUrl, shareBaseUrlFor(pinned.baseUrl)])
+    [service.baseUrl, shareBaseUrlFor(service.baseUrl)])
   if not checked.ok:
     result.error = checked.error
     return
-  result.baseUrl = pinned.baseUrl
-  result.otherService = pinned.otherService
+  result.service = service
   result.input = checked.input
 
 proc downloadToken(remoteConf: RemoteConfig, target: PinnedDownload,
     token: Option[string]): tuple[token, error: string] =
-  ## The token a download sends. The one `ct login` stored belongs to the
-  ## configured service and is sent to it only: a different service, used
-  ## because the user confirmed it, gets the token named with `--token`, and
-  ## without one the download is refused before any request is made.
+  ## The token a download sends. The one `ct login` stored is sent only where
+  ## the shared rule lets it go (`service_origin.storedSignInMayGo`): a
+  ## service used for this one download because the user confirmed it gets
+  ## the token named with `--token`, and without one the download is refused
+  ## before any request is made.
   let given = token.get("")
-  if target.otherService and given.len == 0:
+  if given.len == 0 and not target.service.storedSignInMayGo:
     return ("", "The sign-in stored by ct login is for " &
-      target.configuredBase.strip() & " and is not sent to " &
-      target.baseUrl.strip() & ". Give a token for that service with " &
-      "--token, or make it the configured service with " &
-      "CODETRACER_REMOTE_BASE_URL.")
+      target.service.configuredBase & " and is not sent to " &
+      target.service.baseUrl & ". Give a token for that service with " &
+      "--token, or allow it in " & remoteConf.configFilePath & " (" &
+      AllowedRemoteUrlsKey & ").")
   (remoteConf.getBearerToken(given), "")
 
 proc downloadArtifact*(url: string,
@@ -131,10 +138,11 @@ proc downloadArtifact*(url: string,
   ## takes it from what the service said or from which collection answered, and
   ## refuses rather than assuming when neither settles it.
   ##
-  ## The service is the configured one unless `confirmBaseUrl` accepts a
-  ## different `baseUrl` (`pinnedDownloadInput`), and such a service is sent
-  ## only an explicit `token` (`downloadToken`); a refusal is returned before
-  ## any request is made.
+  ## The service is the configured one, or a `baseUrl` the user allowed, or
+  ## a different `baseUrl` that `confirmBaseUrl` accepts for this download
+  ## (`pinnedDownloadInput`); a service accepted that way is sent only an
+  ## explicit `token` (`downloadToken`). A refusal is returned before any
+  ## request is made.
   let remoteConf = initRemoteConfig()
   let target = pinnedDownloadInput(remoteConf, url, baseUrl, confirmBaseUrl)
   if target.error.len > 0:
@@ -147,7 +155,7 @@ proc downloadArtifact*(url: string,
     return DownloadedArtifact(error: "error: " & sent.error)
   let bearerToken = sent.token
 
-  var client = initApiClient(target.baseUrl)
+  var client = initApiClient(target.service.baseUrl)
   defer: client.close()
 
   let orgSlug = target.input.orgSlug
@@ -310,8 +318,9 @@ proc downloadTraceCommand*(traceDownloadUrl: string,
   ## compile error rather than an artifact that lands somewhere arbitrary.
   ##
   ## The service and the link are settled first (`pinnedDownloadInput`): a
-  ## link issued by another service, or a `--base-url` naming one, is refused
-  ## unless `--confirm-base-url` was given, before anything is sent.
+  ## link issued by another service, or a `--base-url` naming one the user
+  ## has not allowed, is refused unless `--confirm-base-url` was given,
+  ## before anything is sent.
   try:
     let target = pinnedDownloadInput(initRemoteConfig(), traceDownloadUrl,
       baseUrl, confirmBaseUrl)
@@ -321,11 +330,12 @@ proc downloadTraceCommand*(traceDownloadUrl: string,
 
     if target.input.kind == dikInviteLink:
       # The invite is a web address; the exchange is an API call, made to the
-      # service the invite was checked against: the configured one, or the
-      # `--base-url` confirmed with `--confirm-base-url`.  An invite issued on
-      # the product's web address is exchanged through the default API origin,
-      # because that is the configured service it belongs to.
-      var client = initApiClient(target.baseUrl)
+      # service the invite was checked against: the configured one, an
+      # allowed `--base-url`, or one confirmed with `--confirm-base-url`.  An
+      # invite issued on the product's web address is exchanged through the
+      # default API origin, because that is the configured service it belongs
+      # to.
+      var client = initApiClient(target.service.baseUrl)
       defer: client.close()
       let bootstrap = client.exchangeCollabInvite(target.input.inviteToken)
       let runtime = startNativeCollabRuntime(NativeCollabBootstrap(
