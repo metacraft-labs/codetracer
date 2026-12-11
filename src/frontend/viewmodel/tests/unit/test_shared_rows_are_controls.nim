@@ -21,6 +21,15 @@
 ## `MockBackendService`: what is asserted is the markup and, for the click a
 ## key stands for, the request it sends.
 ##
+## A ROW THAT GAINS A LINK. With a host's link builder a row's control is an
+## `<a>` (`views/row_links`): a button with a tab stop while the builder makes
+## no URL for its row, and neither once it makes one, because a link announces
+## and focuses itself. A view reuses a row's element for the next call or
+## event as the section scrolls, so one element goes from the first to the
+## second, and must not keep `role="button"` as a link.
+## `test_row_address.nim` holds rows linked from their first render, which
+## never had a role to drop; the second suite drives one element both ways.
+##
 ## THE HAND IS ONLY ON CONTROLS. The last suite reads the stylesheets the views
 ## are drawn with: the list scrubbers (a pane's scrollbar, pressed and dragged
 ## but not a control a click activates) and the data table's body (only its
@@ -43,7 +52,7 @@ import ../../store/[replay_data_store, types]
 import ../../store/types as store_types
 import ../../viewmodels/[calltrace_vm, event_log_vm, state_vm]
 import ../../views/[isonim_calltrace_view, isonim_event_log_view,
-                    isonim_state_view]
+                    isonim_state_view, row_links]
 import ../../input/pane_presses
 
 proc pressReaderOf(node: MockNode): AttributeReader =
@@ -57,7 +66,7 @@ proc pressReaderOf(node: MockNode): AttributeReader =
     ""
 
 # Counted, so a loop over an empty list cannot pass by asserting nothing.
-const ExpectedAssertions = 42
+const ExpectedAssertions = 49
 
 var checks = 0
 template ck(cond: untyped) =
@@ -196,6 +205,33 @@ suite "the shared views' clickable rows are controls":
       ck lines.len == 2
       for l in lines:
         ck l.isControl
+      dispose()
+
+suite "a row that gains a link stops being a button":
+
+  test "one element, refused, then linked, then refused again":
+    createRoot proc(dispose: proc()) =
+      let r = MockRenderer()
+      let el = r.createElement("a")
+      # The builder's answer for the row the element carries: a signal, so
+      # the render effect follows it as a scroll would hand the element on.
+      let link = createSignal("")
+      bindLinkAttributes[MockRenderer, MockNode](r, el,
+        proc(): string = link.val, asButtonWhenUnlinked = true)
+      # Refused: no `href` (an empty one would link to the page itself), so
+      # it is the button with a tab stop.
+      ck el.isControl
+      ck el.attr("href") == "<unset>"
+      link.val = "?t=101&a=call:0.0"
+      # Linked: the role and the tab stop go, or a screen reader would
+      # announce a link as a button.
+      ck el.attr("href") == "?t=101&a=call:0.0"
+      ck el.attr("role") == "<unset>"
+      ck el.attr("tabindex") == "<unset>"
+      # Refused again: the button comes back with its tab stop.
+      link.val = ""
+      ck el.isControl
+      ck el.attr("href") == "<unset>"
       dispose()
 
 const
