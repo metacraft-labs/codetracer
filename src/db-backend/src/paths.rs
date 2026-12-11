@@ -759,6 +759,55 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
+    /// Serialises the tests here that read or write a process environment
+    /// variable the code under test resolves (`CODETRACER_RUNTIME_DIR`,
+    /// `XDG_RUNTIME_DIR`, `CODETRACER_RUN_ID`): the environment is shared by
+    /// every test thread of the process, so one test's value would otherwise
+    /// leak into another test's resolution.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Take [`ENV_LOCK`], recovering it when a test panicked while holding it.
+    fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+        ENV_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Sets or removes one environment variable for the rest of a test and
+    /// puts back the value it had before when dropped, also when the test
+    /// panics. Create it after taking [`env_lock`]: locals drop in reverse
+    /// order, so the value is restored before the lock is released.
+    struct EnvRestore {
+        key: &'static str,
+        previous: Option<std::ffi::OsString>,
+    }
+
+    impl EnvRestore {
+        fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
+            let previous = std::env::var_os(key);
+            // SAFETY: the caller holds `env_lock()`, which every test here that
+            // touches the environment takes, so no other test of this module
+            // reads or writes it meanwhile.
+            unsafe { std::env::set_var(key, value) };
+            Self { key, previous }
+        }
+
+        fn remove(key: &'static str) -> Self {
+            let previous = std::env::var_os(key);
+            // SAFETY: as in `set`.
+            unsafe { std::env::remove_var(key) };
+            Self { key, previous }
+        }
+    }
+
+    impl Drop for EnvRestore {
+        fn drop(&mut self) {
+            // SAFETY: as in `set`; the guard is dropped before the lock.
+            match &self.previous {
+                Some(value) => unsafe { std::env::set_var(self.key, value) },
+                None => unsafe { std::env::remove_var(self.key) },
+            }
+        }
+    }
+
     /// Darwin's system-wide `/tmp` is shared by every login and by the local
     /// CI service account.  The default runtime base must therefore include
     /// the effective uid; otherwise the first user to create
@@ -767,6 +816,8 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn darwin_runtime_base_is_private_to_the_effective_user() {
+        // The resolution reads `$CODETRACER_RUNTIME_DIR`, which other tests set.
+        let _env = env_lock();
         // SAFETY: geteuid has no preconditions and cannot fail.
         let euid = unsafe { libc::geteuid() };
         assert_eq!(
@@ -780,10 +831,10 @@ mod tests {
     /// recording's UUIDv7.
     #[test]
     fn run_dir_for_uses_run_id_string_in_directory_name() {
+        let _env = env_lock();
         let temp = tempfile::tempdir().expect("create temp dir");
-        // SAFETY: env mutations in tests can race; ordering is
-        // serialised within this binary by cargo's default thread
-        // count for env-touching tests.
+        // SAFETY: `env_lock()` serialises every test in this module that
+        // touches the environment.
         unsafe {
             std::env::set_var("CODETRACER_RUNTIME_DIR", temp.path());
         }
@@ -794,6 +845,49 @@ mod tests {
         assert_eq!(
             run_dir.file_name().and_then(|n| n.to_str()),
             Some("run-01949fcc-7d92-7e9c-aaaa-bbbbbbbbbbbb")
+        );
+    }
+
+    /// `$CODETRACER_RUNTIME_DIR` is the base of every run directory, ahead of
+    /// `$XDG_RUNTIME_DIR` and of the caller's tmp directory. The spawner hands
+    /// the directory it resolved to each replay worker in this variable, so a
+    /// process that passed over it would put its sockets where its peer does
+    /// not look for them.
+    #[test]
+    fn an_explicit_runtime_dir_is_the_base_of_every_run_dir() {
+        let _env = env_lock();
+        let explicit = tempfile::tempdir().expect("create explicit runtime dir");
+        let xdg = tempfile::tempdir().expect("create XDG runtime dir");
+        let temp = tempfile::tempdir().expect("create fallback tmp dir");
+        let _runtime = EnvRestore::set(super::CODETRACER_RUNTIME_DIR_ENV, explicit.path());
+        // A writable `$XDG_RUNTIME_DIR` comes next in the order; it must lose.
+        let _xdg = EnvRestore::set("XDG_RUNTIME_DIR", xdg.path());
+
+        assert_eq!(
+            super::runtime_base_dir().expect("resolve runtime base dir"),
+            explicit.path()
+        );
+        let run_dir = run_dir_for(temp.path(), "01949fcc-7d92-7e9c-aaaa-000000000007").expect("create run dir");
+        assert_eq!(run_dir.parent(), Some(explicit.path()));
+    }
+
+    /// The process that creates a run directory holds a shared owner lock on
+    /// it ([`RUN_DIR_OWNER_LOCK`]) for as long as it lives. That lock is what
+    /// keeps the stale-directory sweep away from a live session's sockets and
+    /// logs; a directory left without one falls back to the older PID rule,
+    /// and is never reclaimed at all when its name is not a PID.
+    #[cfg(unix)]
+    #[test]
+    fn run_dir_for_holds_the_owner_lock_on_the_directory_it_returns() {
+        let _env = env_lock();
+        let temp = tempfile::tempdir().expect("create runtime dir");
+        let _runtime = EnvRestore::set(super::CODETRACER_RUNTIME_DIR_ENV, temp.path());
+        let run_dir = run_dir_for(temp.path(), "01949fcc-7d92-7e9c-aaaa-000000000008").expect("create run dir");
+        let mut sweep_lock = None;
+        assert_eq!(
+            owner_lock_released(&run_dir, &mut sweep_lock),
+            Some(false),
+            "the run directory must carry an owner lock that this process holds"
         );
     }
 
@@ -869,6 +963,16 @@ mod tests {
         let recording = "01949fcc-cccc-7e9c-aaaa-eeeeeeeeeeee";
         assert_eq!(reserve_run_id_for_recording(recording), recording);
         assert_eq!(reserve_run_id_for_recording(recording), format!("{recording}-1"));
+    }
+
+    /// The `-<seq>` suffix keeps counting for the life of the process, so each
+    /// concurrent replay of one recording gets a run directory of its own: the
+    /// third is `<id>-2`, not a second `<id>-1` sharing the second's sockets.
+    #[test]
+    fn reserve_run_id_keeps_counting_past_the_second_replay() {
+        let id = "01949fcc-cccc-7e9c-aaaa-000000000009";
+        let reserved: Vec<String> = (0..3).map(|_| reserve_run_id_for_recording(id)).collect();
+        assert_eq!(reserved, [id.to_string(), format!("{id}-1"), format!("{id}-2")]);
     }
 
     /// Transitional behaviour: an empty recording id falls back to the
@@ -1013,6 +1117,28 @@ mod tests {
         assert!(!base.join(live).exists());
     }
 
+    /// The lock decides for a PID-named directory too: one whose owner lock is
+    /// still held stays even when the process it is named after looks dead,
+    /// because every process using the directory (a replay worker that
+    /// outlived its spawner, say) holds that lock.
+    #[cfg(unix)]
+    #[test]
+    fn gc_keeps_a_pid_named_run_dir_whose_owner_lock_is_held() {
+        let temp = tempfile::tempdir().expect("create temp base");
+        let base = temp.path();
+        let name = "run-4244";
+        seed_run_dir(base, name);
+        let owner = hold_owner_lock(&base.join(name));
+        // Every PID is dead to this probe: only the lock can keep the directory.
+        let probe = FakeProbe { alive: HashSet::new() };
+        assert_eq!(gc_stale_run_dirs_in(base, 12345, &probe), 0);
+        assert!(
+            base.join(name).join("replay-server.log").is_file(),
+            "a held directory is kept"
+        );
+        drop(owner);
+    }
+
     /// This process's own claimed directory is never swept, and a
     /// second claim of a directory another owner holds shares its lock.
     #[cfg(unix)]
@@ -1145,6 +1271,7 @@ mod tests {
     /// Worker-side resolution honours `$CODETRACER_RUN_ID` when set.
     #[test]
     fn resolve_run_id_prefers_env_var() {
+        let _env = env_lock();
         unsafe {
             std::env::set_var(CODETRACER_RUN_ID_ENV, "01949fcc-dddd-7e9c-aaaa-ffffffffffff");
         }
@@ -1153,6 +1280,18 @@ mod tests {
             std::env::remove_var(CODETRACER_RUN_ID_ENV);
         }
         assert_eq!(resolved, "01949fcc-dddd-7e9c-aaaa-ffffffffffff");
+    }
+
+    /// Without `$CODETRACER_RUN_ID` a worker falls back to its parent's pid:
+    /// its spawner's, which is the run id a spawner that does not set the
+    /// variable derives from its own pid, so the two still meet.
+    #[cfg(unix)]
+    #[test]
+    fn resolve_run_id_falls_back_to_the_parent_pid_when_unset() {
+        let _env = env_lock();
+        let _run_id = EnvRestore::remove(CODETRACER_RUN_ID_ENV);
+        let parent = std::os::unix::process::parent_id().to_string();
+        assert_eq!(resolve_run_id_for_worker(), parent);
     }
 
     // `worker_runtime_base_dir_in`: the replay worker's socket must fit in
@@ -1192,6 +1331,29 @@ mod tests {
             assert!(!parent.path().join(format!("ct-{}", euid())).exists());
         }
 
+        /// A socket path of exactly `sun_path_max()` bytes still fits, since
+        /// that limit already leaves room for the terminating NUL: the worker
+        /// keeps its usual base and no short directory is made. The base is
+        /// only measured, never created, so it need not exist.
+        #[test]
+        fn a_base_whose_socket_fills_sun_path_exactly_is_kept() {
+            let parent = tempfile::tempdir().unwrap();
+            // `<base>/run-<id>/<socket>`: all but the base has a fixed length.
+            let fixed = format!("/run-{RUN_ID}/{}", socket()).len();
+            let base = PathBuf::from(format!("/{}", "b".repeat(sun_path_max() - fixed - 1)));
+            let wanted = base.join(format!("run-{RUN_ID}")).join(socket());
+            assert_eq!(
+                wanted.as_os_str().len(),
+                sun_path_max(),
+                "the control must fill sun_path exactly: {}",
+                wanted.display()
+            );
+
+            let chosen = worker_runtime_base_dir_in(base.clone(), RUN_ID, &socket(), parent.path(), euid()).unwrap();
+            assert_eq!(chosen, base);
+            assert!(!parent.path().join(format!("ct-{}", euid())).exists());
+        }
+
         #[test]
         fn a_base_whose_socket_does_not_fit_moves_to_a_private_short_directory() {
             // A short parent, as `/tmp` is in production: under a deep
@@ -1224,6 +1386,21 @@ mod tests {
             let short = parent.path().join(format!("ct-{}", euid()));
             std::fs::create_dir(&short).unwrap();
             std::fs::set_permissions(&short, std::fs::Permissions::from_mode(0o777)).unwrap();
+            let error = worker_runtime_base_dir_in(long_base(parent.path()), RUN_ID, &socket(), parent.path(), euid())
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("open to other users"), "{error}");
+        }
+
+        /// An existing short directory is accepted only when it is closed to
+        /// group and others, as `ensure_private_dir` documents: one open to
+        /// its group alone is refused just like one open to everybody.
+        #[test]
+        fn an_existing_short_directory_open_to_its_group_is_refused() {
+            let parent = tempfile::tempdir().unwrap();
+            let short = parent.path().join(format!("ct-{}", euid()));
+            std::fs::create_dir(&short).unwrap();
+            std::fs::set_permissions(&short, std::fs::Permissions::from_mode(0o750)).unwrap();
             let error = worker_runtime_base_dir_in(long_base(parent.path()), RUN_ID, &socket(), parent.path(), euid())
                 .unwrap_err()
                 .to_string();
