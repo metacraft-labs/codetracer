@@ -1610,3 +1610,131 @@ suite "§11.4: the descriptors a front-end's loop waits on (`wakeFds`)":
     checkpoint "descriptors: " & $fds
     check not fds.anyIt(readableEmpty(it))
     r.sup.shutdown()
+
+suite "§11.6, §11.7: the supervisor's judgements, on the caller's own inputs":
+  # None of these starts a process: each judgement is made from what the
+  # caller hands over (a stderr tail, an exit, the Escapes' arrival times, the
+  # manifests' bindings, the acknowledgement samples), so the clock and the
+  # machine's load have no part in them. (`newRig` installs the package and
+  # starts nothing until a plugin is activated.)
+
+  test "the last crash line of a process's stderr names the plugin to blame":
+    # §11.6.1: the SDK writes `ct-plugin-crash: <plugin>` to stderr before a
+    # handler that is about to end the process, and the LAST such line names
+    # the plugin to blame.
+    check crashRecordPlugin("") == ""
+    check crashRecordPlugin("no crash line in this output\n") == ""
+    check crashRecordPlugin("ct-plugin-crash: acme-tools.metrics\n") ==
+      "acme-tools.metrics"
+    check crashRecordPlugin("ct-plugin-crash: acme-tools.metrics\n" &
+                            "more output\n" &
+                            "ct-plugin-crash: acme-tools.flame\n" &
+                            "SIGSEGV: Illegal storage access\n") ==
+      "acme-tools.flame"
+    # The tail can end on the crash line, with no newline after it.
+    check crashRecordPlugin("output\nct-plugin-crash:  acme-tools.flame  ") ==
+      "acme-tools.flame"
+
+  test "a process's exit is described with the signal that ended it, by name":
+    check describeExit(ProcessLink(exit: esRunning)) == "running"
+    check describeExit(ProcessLink(exit: esExited, exitCode: 3)) ==
+      "exited with status 3"
+    check describeExit(ProcessLink(exit: esSignalled, exitCode: SIGKILL)) ==
+      "was killed by signal " & $SIGKILL & " (SIGKILL)"
+    check describeExit(ProcessLink(exit: esSignalled, exitCode: SIGSEGV)) ==
+      "was killed by signal " & $SIGSEGV & " (SIGSEGV)"
+    check describeExit(ProcessLink(exit: esSignalled, exitCode: SIGABRT)) ==
+      "was killed by signal " & $SIGABRT & " (SIGABRT)"
+
+  test "three Escapes are the chord only within a second of each other":
+    # §11.7.6, timed on when each Escape ARRIVED (the caller's clock).
+    let sup = newSupervisor("tui", "1.0.0")
+    check not sup.observeEscape(arrivedMs = 10_000)
+    check not sup.observeEscape(arrivedMs = 10_600)
+    # The first is 1.2 s old by the third: it has left the window.
+    check not sup.observeEscape(arrivedMs = 11_200)
+    # The last three are within a second of each other.
+    check sup.observeEscape(arrivedMs = 11_300)
+    # The chord starts the count over.
+    check not sup.observeEscape(arrivedMs = 11_400)
+    check not sup.observeEscape(arrivedMs = 11_500)
+    # A key that arrived before one already counted (the caller's clock
+    # started again) starts the count over as well.
+    check not sup.observeEscape(arrivedMs = 100)
+    check not sup.observeEscape(arrivedMs = 200)
+    check sup.observeEscape(arrivedMs = 300)
+    sup.shutdown()
+
+  test "one key bound by two plugins conflicts in one scope, not across scopes or exclusive `when`s":
+    # §11.7.2. `metrics` binds `ctrl+alt+m` in the window scope, when it is
+    # ready; `flame` binds the same key.
+    proc conflictsWith(flameBinding: JsonNode): seq[PluginError] =
+      var doc = packageManifest()
+      doc["plugins"][1]["keybindings"] = %*[flameBinding]
+      var r = newRig(manifest = $doc)
+      result = r.sup.bindingConflicts().filterIt(it.code == pecBindingConflict)
+      r.sup.shutdown()
+    let same = conflictsWith(%*{"key": "ctrl+alt+m", "command": "flame.refresh",
+                                "scope": "window"})
+    check same.len == 1
+    check same.len == 1 and same[0].detail.contains("in scope 'window'") and
+      same[0].detail.contains("is also bound by plugin 'acme-tools.")
+    check conflictsWith(%*{"key": "ctrl+alt+m", "command": "flame.refresh",
+                           "scope": "acme-tools.flame/frames"}).len == 0
+    check conflictsWith(%*{"key": "ctrl+alt+m", "command": "flame.refresh",
+                           "scope": "window",
+                           "when": "!plugin.acme-tools.metrics.ready"}).len == 0
+
+  test "the acknowledgement latency is the median and the 99th percentile":
+    # §11.6.5: the Plugins pane's latency column.
+    check PluginSlot().latency == (p50: -1, p99: -1)
+    check PluginSlot(ackSamples: @[7]).latency == (p50: 7, p99: 7)
+    # 1 .. 100 ms, in no particular order.
+    check PluginSlot(ackSamples: toSeq(countdown(100, 1))).latency ==
+      (p50: 50, p99: 99)
+
+suite "§11.4: the queue for a child is bounded":
+
+  test "a child that does not read: frames queue up to the bound, then send refuses":
+    # The queue for a child is bounded (`MaxQueuedBytes`): past it `send`
+    # refuses, instead of holding without limit what a child that is not
+    # reading will never take. `sleep` never reads the protocol descriptor.
+    let link = spawnPluginProcess("/bin/sleep", @["60"])
+    defer:
+      link.signalGroup(SIGKILL)
+      while not link.pollExit(): os.sleep(2)
+      link.closeAll()
+    let big = %*{"type": "invoke", "op": "x",
+                 "args": {"pad": repeat('x', 1 shl 20)}}
+    var sent = 0
+    while link.queuedBytes <= MaxQueuedBytes and sent < 64:
+      check link.send(big)
+      link.flushWrites()
+      inc sent
+    check link.queuedBytes > MaxQueuedBytes
+    check not link.send(big)
+    check not link.send(%*{"type": "invoke", "op": "x"})
+
+suite "§11.4.7: past the message limit, each state value keeps its last push":
+
+  test "a flooding plugin's last pushes for two status items are both held, and both arrive":
+    # A held push replaces only the one held for the SAME value: two status
+    # items pushed past the limit are two values, and each keeps its last.
+    # `flame.refresh` floods `flame.flood` and `flame.other` in turn, then
+    # sets each to its own final value once.
+    var r = newRig("flood-two")
+    r.sup.setRateLimit(50, 100)
+    r.sup.floodStrikeAfterMs = 60_000   # the limit is the subject, not the strike
+    r.both()
+    check r.sup.waitUntil("active", proc(): bool = r.active("acme-tools.flame"))
+    let id = r.sup.invoke("acme-tools.flame", "flame.refresh")
+    check r.sup.waitUntil("answered", proc(): bool =
+      r.sup.answers.anyIt(it.id == id and it.kind == "done"))
+    let flame = r.sup.slot("acme-tools.flame")
+    check flame.droppedMessages > 0
+    proc shows(item, text: string): bool =
+      flame.status.hasKey(item) and flame.status[item].allText.strip == text
+    check r.sup.waitUntil("both final statuses arrived", proc(): bool =
+      flame.held.len == 0 and shows("flame.flood", "final") and
+        shows("flame.other", "other final"))
+    r.sup.shutdown()

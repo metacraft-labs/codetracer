@@ -47,6 +47,9 @@
 ##                   `state.addWatch` and answers, behind its own pushes
 ##   flood-final     `flame.refresh` floods one status item for `floodMs`,
 ##                   then sets it to `final` once, and answers
+##   flood-two       `flame.refresh` floods two status items in turn for
+##                   `floodMs`, then sets each to its own final value once,
+##                   and answers
 ##   swallow-input   pushes a window layer binding every printable key, and
 ##                   never acknowledges the keys it gets
 ##   slow-ack        acknowledges each key after `ackDelayMs`
@@ -389,6 +392,17 @@ proc setupFlame(sdk: PluginSdk) =
         p.pushStatus("flame.flood", viewText("flame.flood", $i))
         inc i
       p.pushStatus("flame.flood", viewText("flame.flood", "final"))
+      p.done(req)
+    of "flood-two":
+      let until = getMonoTime() + initDuration(milliseconds =
+        p.settings{"floodMs"}.getInt(1_000))
+      var i = 0
+      while getMonoTime() < until:
+        p.pushStatus("flame.flood", viewText("flame.flood", $i))
+        p.pushStatus("flame.other", viewText("flame.other", $i))
+        inc i
+      p.pushStatus("flame.flood", viewText("flame.flood", "final"))
+      p.pushStatus("flame.other", viewText("flame.other", "other final"))
       p.done(req)
     of "flood-relay":
       let until = getMonoTime() + initDuration(milliseconds =
