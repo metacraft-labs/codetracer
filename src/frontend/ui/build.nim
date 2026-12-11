@@ -812,7 +812,7 @@ method onBuildCode*(self: BuildComponent, response: BuildCode) {.async.} =
 # the panel host.
 
 # ---------------------------------------------------------------------------
-# Compact Build-tab `reprobuild` HCR indicator (WITHOUT expanding Build panel!)
+# Zero-resize Build-tab HCR visual indicator (WITHOUT expanding or widening BUILD tab!)
 # ---------------------------------------------------------------------------
 
 var onReprobuildHcrReloaded*: proc(generation: int; symbol: string) {.closure.}
@@ -821,58 +821,88 @@ var onReprobuildHcrReloaded*: proc(generation: int; symbol: string) {.closure.}
 
 when defined(js):
   const ReprobuildTabBadgeCss = """
-@keyframes ct-repro-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+@keyframes ct-build-hcr-shimmer {
+  0% { background-position: -180% 0; }
+  100% { background-position: 180% 0; }
 }
-@keyframes ct-repro-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
+@keyframes ct-build-hcr-amber-pulse {
+  0%, 100% {
+    box-shadow: inset 0 0 0 1px rgba(250, 204, 21, 0.82), inset 0 0 8px rgba(250, 204, 21, 0.22);
+    color: #fde047;
+  }
+  50% {
+    box-shadow: inset 0 0 0 1px rgba(250, 204, 21, 0.38), inset 0 0 3px rgba(250, 204, 21, 0.08);
+    color: #fef08a;
+  }
 }
-.ct-reprobuild-tab-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 16px;
-  padding: 0 5px;
-  margin-left: 6px;
-  border-radius: 3px;
-  font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 9.5px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: 0.01em;
-  vertical-align: middle;
-  pointer-events: none;
-  flex: 0 0 auto;
-  white-space: nowrap;
-  box-sizing: border-box;
+@keyframes ct-build-hcr-emerald-flash {
+  0% {
+    box-shadow: inset 0 0 0 1.5px rgba(74, 222, 128, 0.95), inset 0 0 12px rgba(74, 222, 128, 0.34);
+    background-color: rgba(74, 222, 128, 0.22);
+  }
+  100% {
+    box-shadow: inset 0 0 0 1px rgba(74, 222, 128, 0.72), inset 0 0 6px rgba(74, 222, 128, 0.14);
+    background-color: rgba(74, 222, 128, 0.12);
+  }
 }
-.ct-reprobuild-tab-pill.state-compiling {
-  background: rgba(250, 204, 21, 0.14);
-  border: 1px solid rgba(250, 204, 21, 0.42);
-  color: #fde047;
+@keyframes ct-build-hcr-dot-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.82); }
 }
-.ct-reprobuild-tab-pill.state-compiling .ct-repro-dot {
+.ct-build-hcr-indicator {
+  position: relative !important;
+  overflow: hidden !important;
+}
+.ct-build-hcr-indicator::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
   width: 5px;
   height: 5px;
+  min-width: 5px;
+  min-height: 5px;
   border-radius: 50%;
+  pointer-events: none;
+  z-index: 2;
+}
+.ct-build-hcr-indicator::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+.ct-build-hcr-indicator.ct-build-hcr-compiling {
+  background-color: rgba(250, 204, 21, 0.11) !important;
+  color: #fde047 !important;
+  animation: ct-build-hcr-amber-pulse 1.15s ease-in-out infinite !important;
+}
+.ct-build-hcr-indicator.ct-build-hcr-compiling::before {
   background: #facc15;
-  animation: ct-repro-pulse 0.9s ease-in-out infinite;
+  animation: ct-build-hcr-dot-pulse 0.85s ease-in-out infinite;
 }
-.ct-reprobuild-tab-pill.state-compiling .ct-repro-spin {
-  display: inline-flex;
-  animation: ct-repro-spin 0.95s linear infinite;
+.ct-build-hcr-indicator.ct-build-hcr-compiling::after {
+  background: linear-gradient(105deg, transparent 25%, rgba(250, 204, 21, 0.24) 50%, transparent 75%);
+  background-size: 220% 100%;
+  animation: ct-build-hcr-shimmer 1.25s linear infinite;
 }
-.ct-reprobuild-tab-pill.state-reloaded {
-  background: rgba(74, 222, 128, 0.14);
-  border: 1px solid rgba(74, 222, 128, 0.45);
-  color: #bbf7d0;
+.ct-build-hcr-indicator.ct-build-hcr-reloaded {
+  background-color: rgba(74, 222, 128, 0.12) !important;
+  box-shadow: inset 0 0 0 1px rgba(74, 222, 128, 0.72), inset 0 0 6px rgba(74, 222, 128, 0.14) !important;
+  color: #bbf7d0 !important;
+  animation: ct-build-hcr-emerald-flash 0.55s ease-out 1 !important;
 }
-.ct-reprobuild-tab-pill.state-error {
-  background: rgba(248, 113, 113, 0.15);
-  border: 1px solid rgba(248, 113, 113, 0.45);
-  color: #fecaca;
+.ct-build-hcr-indicator.ct-build-hcr-reloaded::before {
+  background: #4ade80;
+}
+.ct-build-hcr-indicator.ct-build-hcr-error {
+  background-color: rgba(248, 113, 113, 0.14) !important;
+  box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.80), inset 0 0 6px rgba(248, 113, 113, 0.18) !important;
+  color: #fecaca !important;
+}
+.ct-build-hcr-indicator.ct-build-hcr-error::before {
+  background: #f87171;
 }
 """
 
@@ -885,7 +915,11 @@ when defined(js):
   proc ensureReprobuildTabStyles(css: cstring) {.importjs: """
     (function(css) {
       if (typeof document === 'undefined' || !document.head) return;
-      if (document.getElementById('ct-reprobuild-tab-pill-css')) return;
+      var existing = document.getElementById('ct-reprobuild-tab-pill-css');
+      if (existing) {
+        if (existing.textContent !== css) existing.textContent = css;
+        return;
+      }
       var st = document.createElement('style');
       st.id = 'ct-reprobuild-tab-pill-css';
       st.textContent = css;
@@ -910,7 +944,7 @@ when defined(js):
           addTarget(el);
         }
       });
-      // 2. GoldenLayout Build tab header (never expands the panel!)
+      // 2. GoldenLayout Build tab header (never expands or widens the tab!)
       document.querySelectorAll('.lm_tab[data-ct-panel-content="Build"]').forEach(function(el) {
         addTarget(el);
       });
@@ -921,45 +955,39 @@ when defined(js):
         if (sb) addTarget(sb);
       }
 
-      var spinSvg = '<svg width="10" height="10" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-opacity="0.28" stroke-width="2"/><path d="M8 2.5A5.5 5.5 0 0 1 13.5 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
-      var checkSvg = '<svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.5L6.5 11.5L12.5 4.75" stroke="rgb(74,222,128)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-
       targets.forEach(function(host) {
-        var pill = host.querySelector('.ct-reprobuild-tab-pill');
+        // Remove any legacy widening pill if present.
+        var oldPill = host.querySelector('.ct-reprobuild-tab-pill');
+        if (oldPill && oldPill.parentNode) oldPill.parentNode.removeChild(oldPill);
+
+        host.classList.remove(
+          'ct-build-hcr-indicator',
+          'ct-build-hcr-compiling',
+          'ct-build-hcr-reloaded',
+          'ct-build-hcr-error'
+        );
         if (state === 'idle' || !state) {
-          if (pill && pill.parentNode) pill.parentNode.removeChild(pill);
+          host.removeAttribute('data-reprobuild-state');
+          host.removeAttribute('data-hcr-gen');
+          host.removeAttribute('data-hcr-symbol');
           return;
         }
-        if (!pill) {
-          pill = document.createElement('span');
-          pill.className = 'ct-reprobuild-tab-pill';
-          var titleEl = host.querySelector('.lm_title, .auto-hide-strip-tab-label');
-          if (titleEl && titleEl.parentNode) {
-            titleEl.insertAdjacentElement('afterend', pill);
-          } else {
-            host.appendChild(pill);
-          }
-        }
-        pill.className = 'ct-reprobuild-tab-pill state-' + state;
-        pill.setAttribute('data-reprobuild-state', state);
-        pill.setAttribute('data-hcr-gen', String(gen));
-        if (symbol) pill.setAttribute('data-hcr-symbol', symbol);
-        var tip = 'reprobuild: ' + state + (file ? ' ' + file : '') + (symbol ? ' (' + symbol + ')' : '') + (gen > 0 ? ' [gen ' + gen + ']' : '');
-        pill.setAttribute('title', tip);
-        if (state === 'compiling') {
-          pill.innerHTML = '<span class="ct-repro-dot"></span><span class="ct-repro-spin">' + spinSvg + '</span><span>reprobuild</span>';
-        } else if (state === 'reloaded') {
-          pill.innerHTML = checkSvg + '<span>reprobuild · HCR g' + String(gen) + '</span>';
-        } else {
-          pill.innerHTML = '<span>HCR err</span>';
-        }
+        var cls = (state === 'compiling') ? 'ct-build-hcr-compiling'
+                : (state === 'reloaded') ? 'ct-build-hcr-reloaded'
+                : 'ct-build-hcr-error';
+        host.classList.add('ct-build-hcr-indicator', cls);
+        host.setAttribute('data-reprobuild-state', state);
+        host.setAttribute('data-hcr-gen', String(gen));
+        if (symbol) host.setAttribute('data-hcr-symbol', symbol);
+        var tip = 'Build ' + state + (file ? ': ' + file : '') + (symbol ? ' (' + symbol + ')' : '') + (gen > 0 ? ' [HCR gen ' + gen + ']' : '');
+        host.setAttribute('title', tip);
       });
     })(#, #, #, #)""".}
 
   proc reportReprobuildHcrStatus*(state, file, symbol: string; generation: int) =
-    ## Update the compact Build tab header `reprobuild` indicator WITHOUT
-    ## expanding the Build panel, and emit an HCR marker to the Terminal scrubber
-    ## whenever a new HCR generation completes.
+    ## Update the zero-resize Build tab visual state indicator WITHOUT
+    ## expanding or widening the Build tab, and emit an HCR marker to the
+    ## Terminal scrubber whenever a new HCR generation completes.
     lastReproState = state
     lastReproFile = file
     lastReproSymbol = symbol
@@ -998,7 +1026,7 @@ when defined(js):
           var fs = require('fs');
           if (!fs.existsSync(p)) return;
           var raw = fs.readFileSync(p, 'utf8');
-          if (raw && (raw !== lastRaw || document.querySelectorAll('.ct-reprobuild-tab-pill').length === 0)) {
+          if (raw && (raw !== lastRaw || document.querySelectorAll('[data-reprobuild-state]').length === 0)) {
             lastRaw = raw;
             var obj = JSON.parse(raw);
             onUpdate(

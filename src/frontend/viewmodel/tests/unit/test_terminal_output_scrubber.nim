@@ -25,7 +25,7 @@ import ../../viewmodels/[
 import ../../views/[isonim_terminal_output_view, isonim_cell_history_view]
 
 # Single-line declaration read by `ci/lib/run-nim-test-lane.sh`.
-const ExpectedAssertions = 241
+const ExpectedAssertions = 320
 
 var countedAssertions = 0
 
@@ -735,9 +735,126 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
     ck replayAfterImgs.len == 1
     ck replayAfterImgs[0].attributes.getOrDefault("src", "") == "data:image/png;base64,UPDATEDPNG=="
 
-    # Translucent Raw ribbon includes collapsed KITTY chunk pills for active write
+    # Translucent Raw background layer renders INSIDE the scrubber dock (not stacked above!)
     termVm.toggleRawOverlay()
     ck findAllByAttr(termPanel, "data-raw-kind", "kitty").len >= 1
+    ck findAllByClass(termPanel, "ct-term-raw-bg-track").len == 1
+    ck findAllByClass(termPanel, "ct-term-raw-ribbon-top").len == 0
+
+  test "column-alignment grid pins every ASCII run & non-ASCII glyph to exact cell columns":
+    let backend = newMockBackendService(autoRespond = true)
+    let store = createReplayDataStore(backend.toBackendService())
+    let termVm = createTerminalOutputVM(store)
+    let row0 = "\e[1;1H\e[1m▶ Files\e[0m   │ Code           │ State"
+    let row1 = "\e[2;1H  ▾ app   │ def main():    │ x = 1"
+    let row2 = "\e[3;1H  ⏮ ⏴ ⏵   │   return 0     │ ok   "
+    let row3 = "\e[4;1H  plain   │   pass         │ done "
+    termVm.setEvents(@[mkEv(row0 & row1 & row2 & row3, 100'u64, 0)], cols = 38, rows = 4)
+    termVm.setCurrentRRTicks(100'u64)
+    termVm.setView(tvScreen)
+    termVm.selectScreenCell(4, 1)
+
+    let r = MockRenderer()
+    let panel = renderTerminalOutputPanel[MockRenderer, MockNode](r, termVm)
+    let rows = findAllByClass(panel, "terminal-screen-row")
+    ck rows.len == 4
+
+    # Verify every row's vertical `│` dividers sit at the EXACT same columns (10 and 27)
+    # and every child span carries an explicit exact cell width CSS declaration!
+    for rIdx in 0 ..< 4:
+      var dividerCols: seq[int] = @[]
+      var totalRowCells = 0
+      for ch in rows[rIdx].children:
+        let txt = collectText(ch)
+        if txt == "│":
+          dividerCols.add parseInt(ch.attributes.getOrDefault("data-col", "-1"))
+        let wCss = ch.styles.getOrDefault("width", "")
+        if "terminal-cell-glyph" in ch.attributes.getOrDefault("class", ""):
+          let cw = parseInt(ch.attributes.getOrDefault("data-cell-width", "0"))
+          ck cw >= 1
+          totalRowCells += cw
+        else:
+          let cc = parseInt(ch.attributes.getOrDefault("data-cell-count", "0"))
+          totalRowCells += cc
+        ck "--ct-cell-w" in wCss
+      ck dividerCols == @[10, 27]
+      ck totalRowCells == 38
+
+  test "fine 1-step stepping moves by exactly 1 write over a 50-write timeline (even with shared ticks)":
+    let backend = newMockBackendService(autoRespond = true)
+    let store = createReplayDataStore(backend.toBackendService())
+    let termVm = createTerminalOutputVM(store)
+    var evs: seq[TerminalOutputEvent] = @[]
+    for i in 0 ..< 50:
+      # Pair every two writes onto a shared tick to verify stepping never jumps across shared ticks!
+      let ticks = uint64(100 + (i div 2) * 10)
+      evs.add mkEv("\e[1;1Hstep-" & $i, ticks, i)
+    termVm.setEvents(evs, cols = 40, rows = 6)
+    termVm.setCurrentRRTicks(evs[^1].rrTicks)
+    termVm.setView(tvScreen)
+    ck termVm.shownWrite.val == 49
+    let pctBefore = scrubberProgressPct(termVm)
+    # Single click on `‹` moves by EXACTLY 1 write (49 -> 48), ~2% track delta!
+    let stepped1 = termVm.stepBackwardWrite()
+    ck stepped1 == 48
+    ck termVm.shownWrite.val == 48
+    let pctAfter1 = scrubberProgressPct(termVm)
+    ck pctBefore - pctAfter1 > 1.0 and pctBefore - pctAfter1 < 3.0
+    # Landing the shared tick does NOT snap back to 49!
+    termVm.setCurrentRRTicks(evs[48].rrTicks)
+    ck termVm.shownWrite.val == 48
+    # Another single click moves 48 -> 47, then forward 47 -> 48
+    ck termVm.stepBackwardWrite() == 47
+    ck termVm.shownWrite.val == 47
+    ck termVm.stepForwardWrite() == 48
+    ck termVm.shownWrite.val == 48
+
+  test "3-scrubber precision timeline: Coarse + Precision zoomed vicinity + Zoom slider + Raw track":
+    let backend = newMockBackendService(autoRespond = true)
+    let store = createReplayDataStore(backend.toBackendService())
+    let termVm = createTerminalOutputVM(store)
+    var evs: seq[TerminalOutputEvent] = @[]
+    for i in 0 ..< 60:
+      evs.add mkEv("\e[1;1H\e[32mframe-" & $i, uint64(100 + i * 10), i)
+    termVm.setEvents(evs, cols = 40, rows = 6)
+    termVm.setCurrentRRTicks(evs[30].rrTicks)
+    termVm.setView(tvScreen)
+
+    let r = MockRenderer()
+    let panel = renderTerminalOutputPanel[MockRenderer, MockNode](r, termVm)
+
+    # All 3 scrubbers rendered (`coarse`, `precision`, `zoom`)
+    ck findAllByAttr(panel, "data-scrubber-role", "coarse").len == 1
+    ck findAllByAttr(panel, "data-scrubber-role", "precision").len == 1
+    ck findAllByAttr(panel, "data-scrubber-role", "zoom").len == 1
+
+    # Default zoom (0.72) magnifies a tight window around write 30
+    let wDefault = termVm.precisionWindowRange()
+    ck wDefault.span < 20 and wDefault.span >= MinPrecisionWindowWrites
+    ck wDefault.lo < 30 and wDefault.hi > 30
+
+    # Slider 3 at 0.0 zooms out to full range (0..59)
+    termVm.setPrecisionZoom(0.0)
+    let wFull = termVm.precisionWindowRange()
+    ck wFull.lo == 0 and wFull.hi == 59 and wFull.span == 59
+
+    # Slider 3 at 1.0 zooms in to tightest 6-write precision window
+    termVm.setPrecisionZoom(1.0)
+    let wTight = termVm.precisionWindowRange()
+    ck wTight.span == MinPrecisionWindowWrites
+    ck wTight.lo <= 30 and wTight.hi >= 30
+
+    # Scrubbing Precision Scrubber to 0.0 / 1.0 lands on exact window boundaries
+    termVm.scrubPrecisionFrac(0.0)
+    ck termVm.shownWrite.val == wTight.lo
+    termVm.scrubPrecisionFrac(1.0)
+    ck termVm.shownWrite.val >= wTight.lo + MinPrecisionWindowWrites
+
+    # Raw mode replaces Scrubber 1 (Coarse) track background cleanly
+    termVm.toggleRawOverlay()
+    ck findAllByClass(panel, "ct-term-raw-bg-track").len == 1
+    ck findAllByClass(panel, "ct-term-zoom-window").len == 1
+    ck findAllByClass(panel, "ct-term-precision-tick").len == MinPrecisionWindowWrites + 1
 
   whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions

@@ -45,7 +45,7 @@
 ## output to `setEvents` (the headless suites, a recording opened offline);
 ## then `lines` is every line.
 
-import std/[json, options, strutils, tables]
+import std/[json, math, options, strutils, tables]
 import ./action_sink
 
 import isonim/core/[signals, computation, owner, batch, async_compat]
@@ -161,8 +161,17 @@ type
     rawFilter*: Signal[RawStreamFilter]
     rawHexMode*: Signal[bool]
     rawOverlayOpen*: Signal[bool]
-      ## When true, renders the raw byte-event ribbon directly behind the
-      ## translucent scrubber bar so raw tokens scroll & highlight in lockstep.
+      ## When true, renders the raw byte-event stream directly as the Coarse
+      ## Scrubber track background so raw tokens pan & highlight in lockstep.
+    precisionZoom*: Signal[float]
+      ## Slider 3 zoom level in `[0.0 .. 1.0]`: `0.0` = full timeline range,
+      ## `1.0` = tightest precision window (`MinPrecisionWindowWrites` writes).
+      ## Defaults to `0.72` so the Precision Scrubber opens usefully zoomed in.
+    precisionAnchor*: int
+      ## Stable center slot for Scrubber 2's zoomed window so clicking `‹`/`›`
+      ## or dragging Scrubber 2 moves the thumb smoothly across fixed bounds
+      ## without the window sliding under the pointer. Re-centers automatically
+      ## whenever `cur` leaves the window or `precisionZoom` changes.
     paneCols*: Signal[int]
       ## Dynamically measured terminal column count for real PTY reflow.
     paneRows*: Signal[int]
@@ -644,8 +653,8 @@ proc feedLiveOutput*(vm: TerminalOutputVM; data: string) =
        vm.liveModel.liveScreen.isScannerGround():
       let elapsed = vm.liveElapsedMs.val
       if vm.liveHistoryEvents.len == 0 or
-         vm.liveHistoryBuf.len >= 4096 or
-         (elapsed - vm.liveHistoryLastFlushMs) >= 160 or
+         vm.liveHistoryBuf.len >= 1024 or
+         (elapsed - vm.liveHistoryLastFlushMs) >= 80 or
          ("\x1b_G" in vm.liveHistoryBuf):
         vm.flushLiveHistoryChunk(force = false)
         vm.updateHcrMarkerFractions()
@@ -919,30 +928,125 @@ proc stepWrite*(vm: TerminalOutputVM; delta: int): int =
       discard vm.switchToRecorded(snapshotEventIndex = result)
     vm.jumpToWrite(result)
 
-proc stepByteGroup*(vm: TerminalOutputVM; delta: int): int =
-  ## Fine byte-group stepper (`‹` / `›`): steps one terminal-affecting write/escape
-  ## group backward or forward. Stepping backward from LIVE enters Replay at the
-  ## latest recorded write; stepping forward past the last write when live snaps
-  ## cleanly into LIVE!
+const
+  MinPrecisionWindowWrites* = 6
+    ## Tightest Precision Scrubber window span (in writes) at zoom = 1.0.
+
+proc setPrecisionZoom*(vm: TerminalOutputVM; zoom: float) =
+  ## Adjust Slider 3 (Precision Scrubber zoom level in `0.0..1.0`).
+  ## Re-centers the precision window around the current cursor slot.
   if vm.isNil:
+    return
+  let clamped = max(0.0, min(1.0, zoom))
+  vm.precisionAnchor = vm.scrubberCurrentSlot()
+  if abs(vm.precisionZoom.val - clamped) > 1e-4:
+    vm.precisionZoom.val = clamped
+
+proc precisionWindowSpan*(vm: TerminalOutputVM): int =
+  ## Number of integer slots spanned by Scrubber 2 (Precision Scrubber) at the
+  ## current `precisionZoom` level.
+  let maxSlot = vm.scrubberMaxSlot()
+  if maxSlot <= 1:
+    return max(1, maxSlot)
+  let minSpan = min(maxSlot, MinPrecisionWindowWrites)
+  let z = max(0.0, min(1.0, vm.precisionZoom.val))
+  # Exponential interpolation gives smooth tactile control from full-range down to 6 writes.
+  let ratio = float(maxSlot) / float(max(1, minSpan))
+  let span = int(round(float(maxSlot) / pow(ratio, z)))
+  max(minSpan, min(maxSlot, span))
+
+proc precisionWindowRange*(vm: TerminalOutputVM): tuple[lo, hi, span: int] =
+  ## Active zoomed `[lo .. hi]` slot window around `precisionAnchor` for
+  ## Scrubber 2 (Precision Scrubber). Stays rock-steady while `cur` moves
+  ## inside `[lo .. hi]` (precision dragging / 1-step stepping), and re-centers
+  ## smoothly whenever `cur` leaves the window (coarse scrubbing).
+  let maxSlot = vm.scrubberMaxSlot()
+  if maxSlot <= 0:
+    return (0, 0, 0)
+  let span = vm.precisionWindowSpan()
+  if span >= maxSlot:
+    return (0, maxSlot, maxSlot)
+  let cur = max(0, min(maxSlot, vm.scrubberCurrentSlot()))
+  let half = span div 2
+  proc boundsFor(center: int): tuple[lo, hi: int] =
+    var lo = center - half
+    var hi = lo + span
+    if lo < 0:
+      lo = 0
+      hi = min(maxSlot, span)
+    elif hi > maxSlot:
+      hi = maxSlot
+      lo = max(0, maxSlot - span)
+    (lo, hi)
+  if vm.precisionAnchor < 0:
+    vm.precisionAnchor = cur
+  var (lo, hi) = boundsFor(vm.precisionAnchor)
+  if cur < lo or cur > hi:
+    vm.precisionAnchor = cur
+    (lo, hi) = boundsFor(cur)
+  (lo, hi, max(1, hi - lo))
+
+proc precisionProgressPct*(vm: TerminalOutputVM): float =
+  ## Percentage `[0.0 .. 100.0]` of the current cursor within Scrubber 2's
+  ## zoomed `[lo .. hi]` window.
+  let win = vm.precisionWindowRange()
+  if win.span <= 0:
+    return if vm.paneMode.val == tmdLive: 100.0 else: 0.0
+  let cur = max(win.lo, min(win.hi, vm.scrubberCurrentSlot()))
+  100.0 * (float(cur - win.lo) / float(win.span))
+
+proc scrubPrecisionFrac*(vm: TerminalOutputVM; frac: float) =
+  ## Scrub within Scrubber 2's zoomed `[lo .. hi]` vicinity window (`frac` in `0..1`).
+  if vm.isNil:
+    return
+  if vm.captureLiveHistory:
+    vm.materializeLiveHistory()
+  let win = vm.precisionWindowRange()
+  if win.span <= 0:
+    return
+  let clamped = max(0.0, min(1.0, frac))
+  let target = win.lo + int(round(clamped * float(win.span)))
+  vm.scrubToSlot(target)
+
+proc stepByteGroup*(vm: TerminalOutputVM; delta: int): int =
+  ## Fine byte-group stepper (`‹` / `›`): steps by EXACTLY 1 terminal-affecting
+  ## write/escape group backward or forward. Stepping backward from LIVE enters
+  ## Replay at the latest recorded write; stepping forward past the last write
+  ## when live snaps cleanly into LIVE!
+  if vm.isNil or delta == 0:
     return -1
+  let stepDir = if delta < 0: -1 else: 1
   if vm.captureLiveHistory:
     vm.materializeLiveHistory()
   let n = vm.events.val.len
   if vm.paneMode.val == tmdLive:
-    if delta < 0 and n > 0:
+    if stepDir < 0 and n > 0:
       let target = n - 1
       discard vm.switchToRecorded(snapshotEventIndex = target)
       vm.scrubPreview.val = target
+      if not vm.screen.isNil and
+         vm.screen.writeAtTick(vm.events.val[target].rrTicks) != target:
+        vm.externalJumpPin = true
       vm.jumpToWrite(target)
       return target
     return -1
-  if delta > 0 and vm.canSnapLive() and n > 0 and vm.shownWrite.val >= n - 1:
+  if stepDir > 0 and vm.canSnapLive() and n > 0 and vm.shownWrite.val >= n - 1:
     discard vm.switchToLive()
     return n
-  result = vm.stepWrite(delta)
+  result = vm.stepWrite(stepDir)
   if result >= 0:
     vm.scrubPreview.val = result
+    if not vm.screen.isNil and
+       vm.screen.writeAtTick(vm.events.val[result].rrTicks) != result:
+      vm.externalJumpPin = true
+
+proc stepBackwardWrite*(vm: TerminalOutputVM): int =
+  ## Convenience wrapper for stepping backward by exactly 1 write event (`‹`).
+  vm.stepByteGroup(-1)
+
+proc stepForwardWrite*(vm: TerminalOutputVM): int =
+  ## Convenience wrapper for stepping forward by exactly 1 write event (`›`).
+  vm.stepByteGroup(1)
 
 proc shownScreen*(vm: TerminalOutputVM): TermScreen =
   ## The screen the screen view shows now.
@@ -1017,6 +1121,8 @@ proc createTerminalOutputVM*(store: ReplayDataStore): TerminalOutputVM =
       rawFilter: createSignal(rsfAll),
       rawHexMode: createSignal(false),
       rawOverlayOpen: createSignal(false),
+      precisionZoom: createSignal(0.72),
+      precisionAnchor: -1,
       paneCols: createSignal(104),
       paneRows: createSignal(28),
       liveElapsedMs: createSignal(0'i64),

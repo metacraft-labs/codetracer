@@ -110,6 +110,7 @@ const
   SvgLinesView = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M2.75 4.25H13.25M2.75 8H10.75M2.75 11.75H12.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>"""
   SvgRawStream = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M5.5 4.5L2.25 8L5.5 11.5M10.5 4.5L13.75 8L10.5 11.5M8.75 3.5L7.25 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
   SvgCellPicker = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="8" cy="8" r="4.25" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75V4M8 12V14.25M1.75 8H4M12 8H14.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="8" r="1" fill="currentColor"/></svg>"""
+  SvgZoom = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="7" cy="7" r="4.25" stroke="currentColor" stroke-width="1.5"/><path d="M10.25 10.25L13.5 13.5M7 5.25V8.75M5.25 7H8.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>"""
 
 # ---------------------------------------------------------------------------
 # JS DOM helpers & CodeTracer Design System stylesheet injection
@@ -171,18 +172,48 @@ when defined(js):
 .isonim-terminal-output .terminal-screen-grid {
   display: block;
   white-space: pre;
-  font-family: "SpaceMono", "FiraMono", monospace;
+  font-family: "SpaceMono", "FiraMono", "DejaVu Sans Mono", "Noto Sans Mono", monospace;
   font-size: 13px;
+  font-weight: 400;
+  font-style: normal;
+  font-kerning: none;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
   line-height: 1.25;
   color: #f3f3f3;
   user-select: none;
 }
 
 .isonim-terminal-output .terminal-screen-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
   white-space: pre;
   height: 1.25em;
   line-height: 1.25em;
   position: relative;
+}
+
+.isonim-terminal-output .terminal-screen-run {
+  display: inline-block;
+  flex: 0 0 auto;
+  white-space: pre;
+  height: 1.25em;
+  line-height: 1.25em;
+  box-sizing: border-box;
+  overflow: visible;
+}
+
+.isonim-terminal-output .terminal-cell-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  height: 1.25em;
+  line-height: 1.25em;
+  box-sizing: border-box;
+  overflow: visible;
+  text-align: center;
 }
 
 .isonim-terminal-output .terminal-cell-probe {
@@ -190,108 +221,89 @@ when defined(js):
   visibility: hidden;
   pointer-events: none;
   white-space: pre;
-  font-family: "SpaceMono", "FiraMono", monospace;
+  font-family: "SpaceMono", "FiraMono", "DejaVu Sans Mono", "Noto Sans Mono", monospace;
   font-size: 13px;
+  font-weight: 400;
+  font-style: normal;
+  font-kerning: none;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
   line-height: 1.25;
   top: -9999px;
   left: -9999px;
 }
 
+/* Always-present 3-Scrubber Precision Timeline Dock (compact 54px = 2x27px Loop-Iteration-Picker rows) */
 .isonim-terminal-output .ct-term-scrubber-dock {
   position: relative;
-  flex: 0 0 36px;
-  height: 36px;
-  min-height: 36px;
-  max-height: 36px;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 54px;
+  height: 54px;
+  min-height: 54px;
+  max-height: 54px;
   box-sizing: border-box;
   z-index: 6;
   background: #222222;
   border-top: 1px solid #3a3a3a;
+  overflow: hidden;
 }
 
-/* Raw byte-event ribbon rendered DIRECTLY BEHIND the translucent scrubber bar */
+/* Raw byte-event stream rendered STRICTLY INSIDE Scrubber 1 (Coarse Scrubber) track background */
 .isonim-terminal-output .ct-term-raw-strip {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 68px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   z-index: 1;
-  background: rgba(18, 18, 21, 0.92);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border-top: 1px solid #3a3a3a;
-  box-shadow: 0 -8px 22px rgba(0, 0, 0, 0.56);
+  background: #141418;
+  border: 1px solid rgba(129, 140, 248, 0.35);
+  border-radius: 4px;
   display: none;
-  flex-direction: column;
-  justify-content: space-between;
+  align-items: center;
   overflow: hidden;
   box-sizing: border-box;
+  pointer-events: none;
 }
 
 .isonim-terminal-output .ct-term-raw-strip.is-open {
   display: flex;
 }
 
-.isonim-terminal-output .ct-term-raw-ribbon-top {
+.isonim-terminal-output .ct-term-raw-bg-track {
   display: flex;
   align-items: center;
-  gap: 5px;
-  height: 31px;
-  padding: 0 22px 0 8px;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  padding: 0 10px 3px 10px;
   overflow-x: auto;
   overflow-y: hidden;
   white-space: nowrap;
   scrollbar-width: none;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  -webkit-mask-image: linear-gradient(to right, black 91%, transparent 100%);
-  mask-image: linear-gradient(to right, black 91%, transparent 100%);
+  box-sizing: border-box;
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, black 3%, black 97%, transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0%, black 3%, black 97%, transparent 100%);
 }
 
-.isonim-terminal-output .ct-term-raw-ribbon-top::-webkit-scrollbar {
+.isonim-terminal-output .ct-term-raw-bg-track::-webkit-scrollbar {
   display: none;
-}
-
-.isonim-terminal-output .ct-term-raw-ribbon-under {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 10px;
-  overflow: hidden;
-  white-space: nowrap;
-  font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 11px;
-  color: rgba(200, 200, 200, 0.62);
-  letter-spacing: 0.02em;
-  pointer-events: none;
-}
-
-.isonim-terminal-output .ct-term-raw-ribbon-under .ct-raw-under-tok {
-  padding: 1px 4px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-}
-
-.isonim-terminal-output .ct-term-raw-ribbon-under .ct-raw-under-tok.active {
-  color: #e0e7ff;
-  background: rgba(129, 140, 248, 0.24);
-  border-color: rgba(129, 140, 248, 0.55);
 }
 
 .isonim-terminal-output .terminal-raw-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 20px;
-  padding: 0 6px;
+  gap: 3px;
+  height: 16px;
+  padding: 0 5px;
   border-radius: 3px;
   font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 10.5px;
+  font-size: 9.5px;
+  font-weight: 500;
   line-height: 1;
   cursor: pointer;
   flex: 0 0 auto;
+  opacity: 0.90;
   transition: background-color 100ms ease, border-color 100ms ease, opacity 100ms ease;
 }
 
@@ -300,14 +312,15 @@ when defined(js):
 }
 
 .isonim-terminal-output .terminal-raw-pill.active {
-  box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.85);
+  opacity: 1;
+  box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.95), 0 0 6px rgba(129, 140, 248, 0.35);
   filter: brightness(1.16);
 }
 
 .isonim-terminal-output .terminal-raw-text {
   font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 10.5px;
-  color: #c8c8c8;
+  font-size: 9.5px;
+  color: rgba(212, 212, 216, 0.80);
   padding: 0 3px;
   cursor: pointer;
   flex: 0 0 auto;
@@ -315,49 +328,191 @@ when defined(js):
 
 .isonim-terminal-output .terminal-raw-text.active {
   color: #f3f3f3;
-  background: rgba(129, 140, 248, 0.18);
+  background: rgba(129, 140, 248, 0.28);
   border-radius: 3px;
 }
 
-/* Single-row Loop-Iteration-Picker-style scrubber bar */
+/* Row 1: Coarse Scrubber (0%..100%, LIVE right-edge snap, Raw track replacement) + Mode Controls */
 .isonim-terminal-output .ct-term-scrubber-bar {
   position: relative;
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 8px;
+  gap: 5px;
+  height: 27px;
+  padding: 0 6px;
   box-sizing: border-box;
   background: #222222;
-  transition: background-color 140ms ease, backdrop-filter 140ms ease;
+  transition: background-color 120ms ease;
 }
 
+/* Row 2: Precision Scrubber (zoomed vicinity around cursor) + Zoom / Precision Slider */
+.isonim-terminal-output .ct-term-precision-bar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  background: #1e1e21;
+  border-top: 1px solid #2e2e32;
+}
+
+/* Translucent Coarse track overlay when Raw background layer replaces Coarse track:
+   - Raw pills live strictly inside Scrubber 1's `.ct-term-track-wrap` (zero bleed behind controls)
+   - Track rail hugs the bottom edge so it NEVER strikes through raw pill text
+   - Thumb becomes a crisp translucent vertical playhead over the active raw byte pill */
 .isonim-terminal-output .ct-term-scrubber-bar.raw-translucent {
-  background: rgba(24, 24, 26, 0.46);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  border-top: 1px solid rgba(129, 140, 248, 0.28);
+  background: #222222;
+}
+
+.isonim-terminal-output .ct-term-scrubber-bar.raw-translucent .ct-term-track-wrap {
+  height: 22px;
+  padding: 0;
+  background: rgba(18, 18, 22, 0.22);
+  border-radius: 4px;
+}
+
+.isonim-terminal-output .ct-term-scrubber-bar.raw-translucent .ct-term-track-rail {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 1px;
+  width: auto;
+  height: 2px;
+  z-index: 3;
+  background: rgba(129, 140, 248, 0.26);
+}
+
+.isonim-terminal-output .ct-term-scrubber-bar.raw-translucent .ct-term-track-fill {
+  background: rgba(129, 140, 248, 0.85);
+}
+
+.isonim-terminal-output .ct-term-scrubber-bar.raw-translucent .ct-term-zoom-window {
+  display: none;
+}
+
+.isonim-terminal-output .ct-term-scrubber-bar.raw-translucent .ct-term-track-thumb {
+  width: 3px;
+  height: 19px;
+  top: -8px;
+  border-radius: 2px;
+  background: rgba(243, 243, 243, 0.92);
+  box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.92), 0 0 6px rgba(129, 140, 248, 0.55);
+}
+
+/* Subtle zoom-window bracket on Scrubber 1 showing the range magnified by Scrubber 2 */
+.isonim-terminal-output .ct-term-zoom-window {
+  position: absolute;
+  top: -3px;
+  height: 9px;
+  border-radius: 2px;
+  background: rgba(129, 140, 248, 0.16);
+  border: 1px solid rgba(129, 140, 248, 0.52);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+/* Scrubber 2 (Precision Scrubber) bounds + micro-ticks */
+.isonim-terminal-output .ct-term-precision-bound {
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: #8c8c94;
+  min-width: 18px;
+  text-align: center;
+  flex: 0 0 auto;
+  user-select: none;
+}
+
+.isonim-terminal-output .ct-term-precision-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.isonim-terminal-output .ct-term-precision-tick {
+  position: absolute;
+  top: -2px;
+  width: 1px;
+  height: 7px;
+  background: rgba(243, 243, 243, 0.22);
+  transform: translateX(-50%);
+}
+
+/* Slider 3 (Zoom / Precision Window Control) */
+.isonim-terminal-output .ct-term-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.isonim-terminal-output .ct-term-zoom-icon {
+  display: inline-flex;
+  align-items: center;
+  color: #919198;
+  flex: 0 0 auto;
+}
+
+.isonim-terminal-output .ct-term-zoom-wrap {
+  position: relative;
+  width: 68px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
+  padding: 0 3px;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+}
+
+.isonim-terminal-output .ct-term-zoom-wrap .ct-term-track-thumb {
+  width: 6px;
+  height: 11px;
+  border-radius: 2.5px;
+}
+
+.isonim-terminal-output .ct-term-zoom-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid #3a3a3a;
+  background: #222222;
+  color: #c8c8ce;
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
+  flex: 0 0 auto;
 }
 
 .isonim-terminal-output .ct-term-step-group {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   flex: 0 0 auto;
 }
 
+/* Matches `.ct-button-image-sm-secondary.ct-button-no-border.flow-loop-button` */
 .isonim-terminal-output .ct-term-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   padding: 0;
-  border: 1px solid #3a3a3a;
+  border: 1px solid transparent;
   border-radius: 4px;
-  background: #242424;
-  color: #dddddd;
+  background: transparent;
+  color: #c8c8c8;
   cursor: pointer;
   box-sizing: border-box;
   flex: 0 0 auto;
@@ -366,14 +521,13 @@ when defined(js):
 
 .isonim-terminal-output .ct-term-icon-btn:hover {
   background: #333333;
-  border-color: #818181;
   color: #f3f3f3;
 }
 
 .isonim-terminal-output .ct-term-icon-btn.active {
-  background: rgba(99, 102, 241, 0.20);
-  border-color: #6366f1;
-  color: #a5b4fc;
+  background: rgba(129, 140, 248, 0.26);
+  border-color: #818cf8;
+  color: #ffffff;
 }
 
 .isonim-terminal-output .ct-term-pill-btn {
@@ -381,11 +535,11 @@ when defined(js):
   align-items: center;
   justify-content: center;
   gap: 4px;
-  height: 24px;
+  height: 22px;
   padding: 0 7px;
   border: 1px solid #3a3a3a;
   border-radius: 4px;
-  background: #242424;
+  background: #222222;
   color: #c8c8c8;
   font-family: "SpaceGrotesk", sans-serif;
   font-size: 11px;
@@ -400,22 +554,23 @@ when defined(js):
 
 .isonim-terminal-output .ct-term-pill-btn:hover {
   background: #333333;
-  border-color: #818181;
+  border-color: #565656;
   color: #f3f3f3;
 }
 
 .isonim-terminal-output .ct-term-pill-btn.active {
-  background: rgba(99, 102, 241, 0.20);
-  border-color: #6366f1;
-  color: #f3f3f3;
+  background: rgba(129, 140, 248, 0.28) !important;
+  border-color: #818cf8 !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 0 0 1px rgba(129, 140, 248, 0.32);
 }
 
-/* Loop-Iteration-Picker-style custom track */
+/* Matches `.review-loop-slider .flow-loop-slider` (.noUi-target / .noUi-connect / .noUi-handle) */
 .isonim-terminal-output .ct-term-track-wrap {
   position: relative;
   flex: 1 1 auto;
   min-width: 96px;
-  height: 24px;
+  height: 22px;
   display: flex;
   align-items: center;
   cursor: pointer;
@@ -428,8 +583,8 @@ when defined(js):
   position: relative;
   width: 100%;
   height: 3px;
-  border-radius: 999px;
-  background: #3a3a3a;
+  border-radius: 2px;
+  background: #565656;
   overflow: visible;
 }
 
@@ -438,47 +593,47 @@ when defined(js):
   left: 0;
   top: 0;
   bottom: 0;
-  border-radius: 999px;
+  border-radius: 2px;
   background: #818cf8;
   pointer-events: none;
 }
 
 .isonim-terminal-output .ct-term-track-wrap.is-live .ct-term-track-fill {
-  background: linear-gradient(90deg, #6366f1 0%, #4ade80 100%);
+  background: #818cf8;
 }
 
 .isonim-terminal-output .ct-term-track-live-zone {
   position: absolute;
   right: 0;
-  top: -2px;
-  width: 6px;
-  height: 7px;
-  border-radius: 999px;
-  background: rgba(74, 222, 128, 0.35);
+  top: -1px;
+  width: 4px;
+  height: 5px;
+  border-radius: 1px;
+  background: rgba(74, 222, 128, 0.48);
   pointer-events: none;
 }
 
+/* Exact `.flow-loop-slider .noUi-handle` geometry: vertical crisp bar thumb */
 .isonim-terminal-output .ct-term-track-thumb {
   position: absolute;
   top: 50%;
-  width: 6px;
-  height: 15px;
-  border-radius: 999px;
+  width: 7px;
+  height: 14px;
+  border-radius: 3px;
   transform: translate(-50%, -50%);
   background: #f3f3f3;
-  box-shadow: 0 0 0 1.5px rgba(129, 140, 248, 0.9), 0 1px 4px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
   pointer-events: none;
-  transition: background-color 120ms ease, box-shadow 120ms ease;
+  transition: background-color 100ms ease;
 }
 
 .isonim-terminal-output .ct-term-track-wrap:hover .ct-term-track-thumb {
-  width: 7px;
-  height: 16px;
+  background: #ffffff;
 }
 
 .isonim-terminal-output .ct-term-track-wrap.is-live .ct-term-track-thumb {
   background: #4ade80;
-  box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.32), 0 0 10px rgba(74, 222, 128, 0.7);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
 }
 
 .isonim-terminal-output .terminal-scrubber-marks {
@@ -507,11 +662,11 @@ when defined(js):
   position: absolute;
   top: 50%;
   width: 3px;
-  height: 13px;
+  height: 12px;
   border-radius: 2px;
   transform: translate(-50%, -50%);
   background: #f59e0b;
-  box-shadow: 0 0 6px rgba(245, 158, 11, 0.80);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
   pointer-events: auto;
   cursor: pointer;
 }
@@ -519,16 +674,18 @@ when defined(js):
 .isonim-terminal-output .ct-term-hcr-mark::after {
   content: "";
   position: absolute;
-  top: -4px;
+  top: -3px;
   left: 50%;
-  width: 5px;
-  height: 5px;
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
   transform: translateX(-50%);
   background: #fde68a;
 }
 
-.isonim-terminal-output .terminal-scrubber-range {
+.isonim-terminal-output .terminal-scrubber-range,
+.isonim-terminal-output .terminal-precision-range,
+.isonim-terminal-output .terminal-zoom-range {
   position: absolute;
   opacity: 0;
   width: 1px;
@@ -536,16 +693,16 @@ when defined(js):
   pointer-events: none;
 }
 
-/* Status + Tabular Running/Rewinding Clock pill */
+/* Matches `.ct-omniscience-loop` readout pill */
 .isonim-terminal-output .ct-term-clock-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
-  padding: 0 8px;
+  height: 22px;
+  padding: 0 7px;
   border-radius: 4px;
   border: 1px solid #3a3a3a;
-  background: #242424;
+  background: #222222;
   color: #f3f3f3;
   cursor: pointer;
   flex: 0 0 auto;
@@ -554,18 +711,18 @@ when defined(js):
 }
 
 .isonim-terminal-output .ct-term-clock-pill:hover {
-  border-color: #818181;
-  background: #2d2d2d;
+  border-color: #565656;
+  background: #333333;
 }
 
 .isonim-terminal-output .ct-term-clock-pill.is-live {
-  border-color: rgba(74, 222, 128, 0.45);
-  background: rgba(74, 222, 128, 0.11);
+  border-color: rgba(74, 222, 128, 0.42);
+  background: rgba(74, 222, 128, 0.10);
 }
 
 .isonim-terminal-output .ct-term-clock-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: #818cf8;
   flex: 0 0 auto;
@@ -579,8 +736,8 @@ when defined(js):
 .isonim-terminal-output .ct-term-live-badge {
   font-family: "SpaceGrotesk", sans-serif;
   font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
   color: #bbf7d0;
   text-transform: uppercase;
 }
@@ -606,7 +763,7 @@ when defined(js):
 
 .isonim-terminal-output .ct-term-divider {
   width: 1px;
-  height: 14px;
+  height: 12px;
   background: #3a3a3a;
   flex: 0 0 auto;
 }
@@ -615,8 +772,8 @@ when defined(js):
 .isonim-terminal-output .ct-term-view-seg {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  height: 24px;
+  gap: 1px;
+  height: 22px;
   padding: 2px;
   border: 1px solid #3a3a3a;
   border-radius: 4px;
@@ -629,8 +786,8 @@ when defined(js):
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 18px;
+  width: 20px;
+  height: 16px;
   padding: 0;
   border: 0;
   border-radius: 2px;
@@ -652,7 +809,7 @@ when defined(js):
 .isonim-terminal-output .terminal-live-status {
   position: absolute;
   right: 10px;
-  bottom: 42px;
+  bottom: 38px;
   z-index: 8;
   padding: 3px 8px;
   border-radius: 4px;
@@ -715,9 +872,9 @@ when defined(js):
       return Math.max(0, Math.min(totalCols - 1, col));
     })(#, #, #)""".}
 
-  proc wireDynamicPtyResizeObserver(viewport, probe: isonim_dom.Node;
+  proc wireDynamicPtyResizeObserver(viewport, probe, grid: isonim_dom.Node;
                                     onSize: proc(cols, rows: int)) {.importjs: """
-    (function(box, probe, onSize) {
+    (function(box, probe, grid, onSize) {
       if (!box || box.__ctDynamicPtyObserved) return;
       box.__ctDynamicPtyObserved = true;
       var timer = null;
@@ -738,6 +895,9 @@ when defined(js):
             cellW = pr.width / 10.0;
             cellH = pr.height;
           }
+        }
+        if (grid && grid.style) {
+          grid.style.setProperty('--ct-cell-w', cellW.toFixed(4) + 'px');
         }
         var cols = Math.max(20, Math.min(320, Math.floor(availW / cellW)));
         var rows = Math.max(6, Math.min(120, Math.floor(availH / cellH)));
@@ -762,7 +922,7 @@ when defined(js):
       } else {
         setTimeout(measureNow, 16);
       }
-    })(#, #, #)""".}
+    })(#, #, #, #)""".}
 
   proc wireScrubberTrackPointer(trackEl: isonim_dom.Node;
                                 onFrac: proc(frac: float; commit: bool)) {.importjs: """
@@ -799,14 +959,24 @@ when defined(js):
       track.addEventListener('pointercancel', finish);
     })(#, #)""".}
 
-  proc syncRawRibbonScroll(ribbonEl: isonim_dom.Node) {.importjs: """
-    (function(ribbon) {
+  proc syncRawRibbonScroll(ribbonEl, trackWrapEl: isonim_dom.Node;
+                           pct: float) {.importjs: """
+    (function(ribbon, trackWrap, pct) {
       if (!ribbon || !ribbon.querySelector) return;
       var active = ribbon.querySelector('.active');
       if (!active) return;
-      var target = active.offsetLeft - Math.max(0, (ribbon.clientWidth - active.offsetWidth) / 2);
-      ribbon.scrollLeft = Math.max(0, target);
-    })(#)""".}
+      var anchorX = ribbon.clientWidth * 0.5;
+      if (trackWrap && trackWrap.getBoundingClientRect && ribbon.getBoundingClientRect) {
+        var rr = ribbon.getBoundingClientRect();
+        var tr = trackWrap.getBoundingClientRect();
+        if (tr.width > 0 && rr.width > 0) {
+          anchorX = (tr.left - rr.left) + tr.width * Math.max(0, Math.min(1, pct / 100.0));
+        }
+      }
+      var target = active.offsetLeft + (active.offsetWidth * 0.5) - anchorX;
+      var maxScroll = Math.max(0, ribbon.scrollWidth - ribbon.clientWidth);
+      ribbon.scrollLeft = Math.max(0, Math.min(maxScroll, target));
+    })(#, #, #)""".}
 
   proc startLiveClockTicker(panelEl: isonim_dom.Node;
                             isLiveFn: proc(): bool;
@@ -1045,6 +1215,43 @@ proc styleToolbarBtn[R, N](r: R; btn: N; active: bool) =
     else: "#242424")
   r.setStyle(btn, "color", if active: "#f3f3f3" else: "#c8c8c8")
 
+proc cellWidthCss(cells: int): string =
+  if cells <= 1:
+    "var(--ct-cell-w, 1ch)"
+  else:
+    "calc(" & $cells & " * var(--ct-cell-w, 1ch))"
+
+proc emitAsciiChunk[R, N](r: R; rowNode: N; text: string; attrs: TermAttrs;
+                          startCol, cellCount: int) =
+  mixin setAttribute, setStyle, appendChild
+  if text.len == 0 or cellCount <= 0:
+    return
+  let span = styledSpan(r, text, attrs)
+  r.setAttribute(span, "class", "terminal-screen-run")
+  r.setAttribute(span, "data-col-start", $startCol)
+  r.setAttribute(span, "data-col-end", $(startCol + cellCount))
+  r.setAttribute(span, "data-cell-count", $cellCount)
+  r.setStyle(span, "width", cellWidthCss(cellCount))
+  r.appendChild(rowNode, span)
+
+proc emitSingleCellGlyph[R, N](r: R; rowNode: N; glyphText: string;
+                               attrs: TermAttrs; col, cellW: int;
+                               selected: bool) =
+  mixin setAttribute, setStyle, appendChild
+  let span = styledSpan(r, glyphText, attrs)
+  r.setAttribute(span, "class",
+    if selected: "terminal-cell-glyph terminal-cell-selected"
+    else: "terminal-cell-glyph")
+  r.setAttribute(span, "data-col", $col)
+  r.setAttribute(span, "data-cell-width", $cellW)
+  r.setStyle(span, "width", cellWidthCss(cellW))
+  if selected:
+    r.setStyle(span, "outline", "1.5px solid #818cf8")
+    r.setStyle(span, "box-shadow", "0 0 8px rgba(129,140,248,0.85)")
+    r.setStyle(span, "background-color", "rgba(99,102,241,0.34)")
+    r.setStyle(span, "border-radius", "2px")
+  r.appendChild(rowNode, span)
+
 proc renderScreenRows[R, N](r: R; grid: N; screen: TermScreen;
                             vm: TerminalOutputVM;
                             selectedCol, selectedRow: int) =
@@ -1057,32 +1264,31 @@ proc renderScreenRows[R, N](r: R; grid: N; screen: TermScreen;
     var colCursor = 0
     for run in screen.screenRowRuns(row):
       let runes = toRunes(run.text)
-      let runStart = colCursor
-      let runEnd = colCursor + runes.len
-      if row == selectedRow and selectedCol >= runStart and selectedCol < runEnd:
-        let offset = selectedCol - runStart
-        if offset > 0:
-          let beforeSpan = styledSpan(r, $runes[0 ..< offset], run.attrs)
-          r.setAttribute(beforeSpan, "data-col-start", $runStart)
-          r.appendChild(rowNode, beforeSpan)
-        let selSpan = styledSpan(r, $runes[offset .. offset], run.attrs)
-        r.setAttribute(selSpan, "class", "terminal-cell-selected")
-        r.setAttribute(selSpan, "data-col", $selectedCol)
-        r.setStyle(selSpan, "outline", "1.5px solid #818cf8")
-        r.setStyle(selSpan, "box-shadow", "0 0 8px rgba(129,140,248,0.85)")
-        r.setStyle(selSpan, "background-color", "rgba(99,102,241,0.34)")
-        r.setStyle(selSpan, "border-radius", "2px")
-        r.appendChild(rowNode, selSpan)
-        if offset + 1 < runes.len:
-          let afterSpan = styledSpan(r, $runes[offset + 1 .. ^1], run.attrs)
-          r.setAttribute(afterSpan, "data-col-start", $(selectedCol + 1))
-          r.appendChild(rowNode, afterSpan)
-      else:
-        let span = styledSpan(r, run.text, run.attrs)
-        r.setAttribute(span, "data-col-start", $runStart)
-        r.setAttribute(span, "data-col-end", $runEnd)
-        r.appendChild(rowNode, span)
-      colCursor = runEnd
+      var asciiBuf = ""
+      var asciiStart = colCursor
+      var asciiCells = 0
+      for ch in runes:
+        let w = max(1, runeCells(ch))
+        let isSelected = (row == selectedRow and
+                          selectedCol >= colCursor and
+                          selectedCol < colCursor + w)
+        let isNonAscii = int(ch) >= 0x80
+        if isSelected or isNonAscii:
+          if asciiBuf.len > 0:
+            emitAsciiChunk(r, rowNode, asciiBuf, run.attrs, asciiStart, asciiCells)
+            asciiBuf.setLen(0)
+            asciiCells = 0
+          emitSingleCellGlyph(r, rowNode, $ch, run.attrs, colCursor, w, isSelected)
+          colCursor += w
+          asciiStart = colCursor
+        else:
+          if asciiBuf.len == 0:
+            asciiStart = colCursor
+          asciiBuf.add $ch
+          asciiCells += w
+          colCursor += w
+      if asciiBuf.len > 0:
+        emitAsciiChunk(r, rowNode, asciiBuf, run.attrs, asciiStart, asciiCells)
     wireRowCellClick[R, N](r, rowNode, vm, row, screen.cols)
     r.appendChild(grid, rowNode)
 
@@ -1119,6 +1325,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
           discard vm.sendLiveMouse(btn, col, row, pressed))
       wireDynamicPtyResizeObserver(
         isonim_dom.Node(viewport), isonim_dom.Node(cellProbe),
+        isonim_dom.Node(grid),
         proc(cols, rows: int) = vm.resizePane(cols, rows))
 
   let graphicsLayer = el(r, "div", "terminal-graphics-layer")
@@ -1197,54 +1404,34 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.appendChild(panel, liveStatus)
 
   # -------------------------------------------------------------------------
-  # ALWAYS-PRESENT UNIFIED SCRUBBER DOCK (constant 36px height!)
+  # ALWAYS-PRESENT 3-SCRUBBER PRECISION TIMELINE DOCK (constant 54px = 2x27px!)
   # -------------------------------------------------------------------------
   let scrubberDock = el(r, "div", "terminal-scrubber ct-term-scrubber-dock")
 
-  # Layered Raw byte-event strip directly BEHIND the translucent scrubber bar
-  let rawStrip = el(r, "div", "ct-term-raw-strip")
-  let rawRibbonTop = el(r, "div", "ct-term-raw-ribbon-top")
-  let rawRibbonUnder = el(r, "div", "ct-term-raw-ribbon-under")
-  r.appendChild(rawStrip, rawRibbonTop)
-  r.appendChild(rawStrip, rawRibbonUnder)
-  r.appendChild(scrubberDock, rawStrip)
-
-  # Main single-row Loop-Iteration-Picker-style control bar
+  # === ROW 1: Scrubber 1 (Coarse 0%..100%, LIVE right-edge snap, Raw track replacement) + Mode Controls ===
   let scrubberBar = el(r, "div", "ct-term-scrubber-bar")
 
-  # 1. Fine byte-group steppers (< / >)
-  let stepGroup = el(r, "div", "ct-term-step-group")
-  let stepPrevBtn = el(r, "button", "ct-term-icon-btn ct-term-step-prev")
-  r.setAttribute(stepPrevBtn, "type", "button")
-  r.setAttribute(stepPrevBtn, "data-scrubber-step", "-1")
-  r.setAttribute(stepPrevBtn, "title", "Previous byte group (←)")
-  r.setAttribute(stepPrevBtn, "aria-label", "Previous byte group")
-  attachSvgIcon[R, N](r, stepPrevBtn, "step-back", SvgStepBack)
-  r.addEventListener(stepPrevBtn, "click", proc() = discard vm.stepByteGroup(-1))
-
-  let stepNextBtn = el(r, "button", "ct-term-icon-btn ct-term-step-next")
-  r.setAttribute(stepNextBtn, "type", "button")
-  r.setAttribute(stepNextBtn, "data-scrubber-step", "1")
-  r.setAttribute(stepNextBtn, "title", "Next byte group (→)")
-  r.setAttribute(stepNextBtn, "aria-label", "Next byte group")
-  attachSvgIcon[R, N](r, stepNextBtn, "step-fwd", SvgStepFwd)
-  r.addEventListener(stepNextBtn, "click", proc() = discard vm.stepByteGroup(1))
-
-  r.appendChild(stepGroup, stepPrevBtn)
-  r.appendChild(stepGroup, stepNextBtn)
-  r.appendChild(scrubberBar, stepGroup)
-
-  # 2. Custom Loop-Iteration-Picker-style scrubber track + right-edge LIVE snap + HCR marks
-  let trackWrap = el(r, "div", "ct-term-track-wrap")
+  # Scrubber 1: Coarse Scrubber track + Raw background replacement + zoom-window bracket + LIVE snap + HCR marks
+  let trackWrap = el(r, "div", "ct-term-track-wrap ct-term-coarse-wrap")
   r.setAttribute(trackWrap, "role", "slider")
-  r.setAttribute(trackWrap, "aria-label", "Terminal output timeline scrubber")
+  r.setAttribute(trackWrap, "data-scrubber-role", "coarse")
+  r.setAttribute(trackWrap, "aria-label", "Coarse terminal timeline scrubber")
+
+  # Raw byte-event stream replaces Scrubber 1's track background when Raw is toggled ON
+  let rawStrip = el(r, "div", "ct-term-raw-strip")
+  let rawBgTrack = el(r, "div", "ct-term-raw-bg-track")
+  r.appendChild(rawStrip, rawBgTrack)
+  r.appendChild(trackWrap, rawStrip)
+
   let trackRail = el(r, "div", "ct-term-track-rail")
   let trackFill = el(r, "div", "ct-term-track-fill")
+  let zoomWindow = el(r, "div", "ct-term-zoom-window")
   let liveZone = el(r, "div", "ct-term-track-live-zone")
   let marks = el(r, "div", "terminal-scrubber-marks")
   let hcrMarks = el(r, "div", "ct-term-hcr-marks")
   let trackThumb = el(r, "div", "ct-term-track-thumb")
   r.appendChild(trackRail, trackFill)
+  r.appendChild(trackRail, zoomWindow)
   r.appendChild(trackRail, liveZone)
   r.appendChild(trackRail, marks)
   r.appendChild(trackRail, hcrMarks)
@@ -1259,7 +1446,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.appendChild(trackWrap, range)
   r.appendChild(scrubberBar, trackWrap)
 
-  # 3. Right-edge LIVE / REPLAY badge + tabular running/rewinding clock
+  # Right-edge LIVE / REPLAY badge + tabular running/rewinding clock
   let clockPill = el(r, "button", "ct-term-clock-pill")
   r.setAttribute(clockPill, "type", "button")
   r.setAttribute(clockPill, "data-scrubber-live-snap", "true")
@@ -1283,7 +1470,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   let div1 = el(r, "span", "ct-term-divider")
   r.appendChild(scrubberBar, div1)
 
-  # 4. Compact `Alt Screen | Lines` icon segmented toggle
+  # Compact `Alt Screen | Lines` icon segmented toggle
   let viewSeg = el(r, "div", "ct-term-view-seg")
   let screenButton = el(r, "button", "terminal-view-button")
   r.setAttribute(screenButton, "type", "button")
@@ -1308,11 +1495,11 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.appendChild(viewSeg, linesButton)
   r.appendChild(scrubberBar, viewSeg)
 
-  # 5. Compact `Raw` toggle (shows raw byte-event ribbon behind translucent scrubber)
+  # Compact `Raw` toggle (replaces Coarse Scrubber track background with live raw byte events)
   let rawOverlayBtn = el(r, "button", "ct-term-pill-btn terminal-raw-overlay-btn")
   r.setAttribute(rawOverlayBtn, "type", "button")
   r.setAttribute(rawOverlayBtn, "data-raw-toggle", "overlay")
-  r.setAttribute(rawOverlayBtn, "title", "Toggle Raw byte-event stream behind scrubber")
+  r.setAttribute(rawOverlayBtn, "title", "Replace Coarse Scrubber track with Raw byte-event stream")
   let rawBtnIcon = el(r, "span", "ct-term-btn-icon")
   r.setStyle(rawBtnIcon, "display", "inline-flex")
   r.setStyle(rawBtnIcon, "align-items", "center")
@@ -1322,7 +1509,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.addEventListener(rawOverlayBtn, "click", proc() = vm.toggleRawOverlay())
   r.appendChild(scrubberBar, rawOverlayBtn)
 
-  # 6. Compact `Cell Picker` crosshair SVG icon button (zero emoji)
+  # Compact `Cell Picker` crosshair SVG icon button (zero emoji)
   let pickerButton = el(r, "button", "ct-term-icon-btn terminal-cell-picker-button")
   r.setAttribute(pickerButton, "type", "button")
   r.setAttribute(pickerButton, "data-cell-picker", "toggle")
@@ -1332,10 +1519,95 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.addEventListener(pickerButton, "click", proc() = vm.toggleCellPicker())
   r.appendChild(scrubberBar, pickerButton)
 
+  # === ROW 2: Fine 1-Step Steppers + Scrubber 2 (Precision Zoomed Vicinity) + Slider 3 (Zoom Control) ===
+  let precisionBar = el(r, "div", "ct-term-precision-bar")
+
+  # Fine 1-step byte-group steppers (`‹` / `›`)
+  let stepGroup = el(r, "div", "ct-term-step-group")
+  let stepPrevBtn = el(r, "button", "ct-term-icon-btn ct-term-step-prev")
+  r.setAttribute(stepPrevBtn, "type", "button")
+  r.setAttribute(stepPrevBtn, "data-scrubber-step", "-1")
+  r.setAttribute(stepPrevBtn, "title", "Step backward 1 write (←)")
+  r.setAttribute(stepPrevBtn, "aria-label", "Previous write step")
+  attachSvgIcon[R, N](r, stepPrevBtn, "step-back", SvgStepBack)
+  r.addEventListener(stepPrevBtn, "click", proc() = discard vm.stepByteGroup(-1))
+
+  let stepNextBtn = el(r, "button", "ct-term-icon-btn ct-term-step-next")
+  r.setAttribute(stepNextBtn, "type", "button")
+  r.setAttribute(stepNextBtn, "data-scrubber-step", "1")
+  r.setAttribute(stepNextBtn, "title", "Step forward 1 write (→)")
+  r.setAttribute(stepNextBtn, "aria-label", "Next write step")
+  attachSvgIcon[R, N](r, stepNextBtn, "step-fwd", SvgStepFwd)
+  r.addEventListener(stepNextBtn, "click", proc() = discard vm.stepByteGroup(1))
+
+  r.appendChild(stepGroup, stepPrevBtn)
+  r.appendChild(stepGroup, stepNextBtn)
+  r.appendChild(precisionBar, stepGroup)
+
+  # Scrubber 2: Precision Scrubber (zoomed vicinity around current cursor)
+  let precStartLbl = el(r, "span", "ct-term-precision-bound is-start")
+  r.appendChild(precisionBar, precStartLbl)
+
+  let precWrap = el(r, "div", "ct-term-track-wrap ct-term-precision-wrap")
+  r.setAttribute(precWrap, "role", "slider")
+  r.setAttribute(precWrap, "data-scrubber-role", "precision")
+  r.setAttribute(precWrap, "aria-label", "Precision terminal timeline scrubber")
+  let precRail = el(r, "div", "ct-term-track-rail")
+  let precFill = el(r, "div", "ct-term-track-fill")
+  let precTicks = el(r, "div", "ct-term-precision-ticks")
+  let precThumb = el(r, "div", "ct-term-track-thumb")
+  r.appendChild(precRail, precFill)
+  r.appendChild(precRail, precTicks)
+  r.appendChild(precRail, precThumb)
+  r.appendChild(precWrap, precRail)
+  let precRange = el(r, "input", "terminal-precision-range")
+  r.setAttribute(precRange, "type", "range")
+  r.setAttribute(precRange, "min", "0")
+  r.setAttribute(precRange, "step", "1")
+  r.appendChild(precWrap, precRange)
+  r.appendChild(precisionBar, precWrap)
+
+  let precEndLbl = el(r, "span", "ct-term-precision-bound is-end")
+  r.appendChild(precisionBar, precEndLbl)
+
+  let div2 = el(r, "span", "ct-term-divider")
+  r.appendChild(precisionBar, div2)
+
+  # Slider 3: Zoom / Precision window width control
+  let zoomGroup = el(r, "div", "ct-term-zoom-group")
+  let zoomIcon = el(r, "span", "ct-term-zoom-icon")
+  r.setAttribute(zoomIcon, "title", "Precision scrubber zoom window")
+  attachSvgIcon[R, N](r, zoomIcon, "zoom", SvgZoom)
+  r.appendChild(zoomGroup, zoomIcon)
+
+  let zoomWrap = el(r, "div", "ct-term-zoom-wrap")
+  r.setAttribute(zoomWrap, "role", "slider")
+  r.setAttribute(zoomWrap, "data-scrubber-role", "zoom")
+  r.setAttribute(zoomWrap, "aria-label", "Precision scrubber zoom level")
+  r.setAttribute(zoomWrap, "title", "Adjust Precision Scrubber zoom window width")
+  let zoomRail = el(r, "div", "ct-term-track-rail")
+  let zoomFill = el(r, "div", "ct-term-track-fill")
+  let zoomThumb = el(r, "div", "ct-term-track-thumb")
+  r.appendChild(zoomRail, zoomFill)
+  r.appendChild(zoomRail, zoomThumb)
+  r.appendChild(zoomWrap, zoomRail)
+  let zoomRange = el(r, "input", "terminal-zoom-range")
+  r.setAttribute(zoomRange, "type", "range")
+  r.setAttribute(zoomRange, "min", "0")
+  r.setAttribute(zoomRange, "max", "100")
+  r.setAttribute(zoomRange, "step", "1")
+  r.appendChild(zoomWrap, zoomRange)
+  r.appendChild(zoomGroup, zoomWrap)
+
+  let zoomLabel = el(r, "span", "ct-term-zoom-label")
+  r.appendChild(zoomGroup, zoomLabel)
+  r.appendChild(precisionBar, zoomGroup)
+
   r.appendChild(scrubberDock, scrubberBar)
+  r.appendChild(scrubberDock, precisionBar)
   r.appendChild(panel, scrubberDock)
 
-  # Wire range input + custom pointer scrubber drag
+  # Wire range inputs + pointer drags for all 3 scrubbers
   r.addEventListener(range, "input", proc() =
     let v = valueOf[R, N](r, range)
     if v.len > 0:
@@ -1347,8 +1619,25 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
     if vm.paneMode.val == tmdRecorded:
       discard vm.releaseScrub())
 
+  r.addEventListener(precRange, "input", proc() =
+    let v = valueOf[R, N](r, precRange)
+    if v.len > 0:
+      try: vm.scrubToSlot(parseInt(v)) except ValueError: discard)
+  r.addEventListener(precRange, "change", proc() =
+    let v = valueOf[R, N](r, precRange)
+    if v.len > 0:
+      try: vm.scrubToSlot(parseInt(v)) except ValueError: discard
+    if vm.paneMode.val == tmdRecorded:
+      discard vm.releaseScrub())
+
+  r.addEventListener(zoomRange, "input", proc() =
+    let v = valueOf[R, N](r, zoomRange)
+    if v.len > 0:
+      try: vm.setPrecisionZoom(float(parseInt(v)) / 100.0) except ValueError: discard)
+
   when defined(js):
     when N is isonim_dom.Element:
+      # Scrubber 1: Coarse pointer drag (right-edge snaps to LIVE)
       wireScrubberTrackPointer(isonim_dom.Node(trackWrap), proc(frac: float; commit: bool) =
         if vm.captureLiveHistory:
           vm.materializeLiveHistory()
@@ -1368,6 +1657,17 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
           vm.scrubToSlot(target)
           if commit:
             discard vm.releaseScrub())
+
+      # Scrubber 2: Precision zoomed-vicinity pointer drag
+      wireScrubberTrackPointer(isonim_dom.Node(precWrap), proc(frac: float; commit: bool) =
+        vm.scrubPrecisionFrac(frac)
+        if commit and vm.paneMode.val == tmdRecorded:
+          discard vm.releaseScrub())
+
+      # Slider 3: Zoom / Precision window width pointer drag
+      wireScrubberTrackPointer(isonim_dom.Node(zoomWrap), proc(frac: float; commit: bool) =
+        discard commit
+        vm.setPrecisionZoom(frac))
 
       startLiveClockTicker(
         isonim_dom.Node(panel),
@@ -1463,7 +1763,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
         r.appendChild(lineNode, fragNode)
       r.appendChild(pre, lineNode)
 
-  # -- Scrubber track, clock, screen marks & HCR markers render effect --
+  # -- 3-Scrubber (Coarse + Precision + Zoom), clock, screen marks & HCR markers render effect --
   createRenderEffect proc() =
     let isLive = vm.paneMode.val == tmdLive
     let n = vm.events.val.len
@@ -1471,14 +1771,18 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
     let maxSlot = vm.scrubberMaxSlot()
     let curSlot = vm.scrubberCurrentSlot()
     let pct = scrubberProgressPct(vm)
+    let zoomVal = vm.precisionZoom.val
+    let win = vm.precisionWindowRange()
+    let precPct = vm.precisionProgressPct()
     let elapsed = vm.liveElapsedMs.val
     let hcrs = vm.hcrMarkers.val
     discard vm.scrubPreview.val
     discard vm.hasLiveProcess.val
     discard elapsed
 
+    # Scrubber 1: Coarse Scrubber
     r.setAttribute(trackWrap, "class",
-      "ct-term-track-wrap" & (if isLive: " is-live" else: " is-replay"))
+      "ct-term-track-wrap ct-term-coarse-wrap" & (if isLive: " is-live" else: " is-replay"))
     r.setAttribute(trackWrap, "aria-valuemin", "0")
     r.setAttribute(trackWrap, "aria-valuemax", $maxSlot)
     r.setAttribute(trackWrap, "aria-valuenow", $curSlot)
@@ -1486,9 +1790,67 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
     r.setStyle(trackFill, "width", formatFloat(pct, ffDecimal, 2) & "%")
     r.setStyle(trackThumb, "left", formatFloat(pct, ffDecimal, 2) & "%")
 
+    # Zoom-window bracket on Scrubber 1 showing Scrubber 2's active zoomed range
+    if maxSlot > 0 and win.span > 0 and win.span < maxSlot:
+      let loPct = 100.0 * clamp(float(win.lo) / float(maxSlot), 0.0, 1.0)
+      let hiPct = 100.0 * clamp(float(win.hi) / float(maxSlot), 0.0, 1.0)
+      r.setStyle(zoomWindow, "display", "block")
+      r.setStyle(zoomWindow, "left", formatFloat(loPct, ffDecimal, 2) & "%")
+      r.setStyle(zoomWindow, "width", formatFloat(max(2.0, hiPct - loPct), ffDecimal, 2) & "%")
+    else:
+      r.setStyle(zoomWindow, "display", "none")
+
     r.setAttribute(range, "max", $maxSlot)
     setValue[R, N](r, range, $curSlot)
     r.setAttribute(range, "value", $curSlot)
+
+    # Scrubber 2: Precision Scrubber (zoomed vicinity `[win.lo .. win.hi]`)
+    r.setAttribute(precWrap, "class",
+      "ct-term-track-wrap ct-term-precision-wrap" & (if isLive: " is-live" else: " is-replay"))
+    r.setAttribute(precWrap, "aria-valuemin", $win.lo)
+    r.setAttribute(precWrap, "aria-valuemax", $win.hi)
+    r.setAttribute(precWrap, "aria-valuenow", $curSlot)
+    r.setAttribute(precWrap, "data-window-lo", $win.lo)
+    r.setAttribute(precWrap, "data-window-hi", $win.hi)
+    r.setStyle(precFill, "width", formatFloat(precPct, ffDecimal, 2) & "%")
+    r.setStyle(precThumb, "left", formatFloat(precPct, ffDecimal, 2) & "%")
+    r.setAttribute(precRange, "min", $win.lo)
+    r.setAttribute(precRange, "max", $win.hi)
+    setValue[R, N](r, precRange, $curSlot)
+    r.setAttribute(precRange, "value", $curSlot)
+
+    r.clearChildren(precStartLbl)
+    r.clearChildren(precEndLbl)
+    if n > 0:
+      r.appendChild(precStartLbl, r.createTextNode($(win.lo + 1)))
+      let endDisp = if isLive and win.hi >= n: "LIVE" else: $(min(n, win.hi + 1))
+      r.appendChild(precEndLbl, r.createTextNode(endDisp))
+    else:
+      r.appendChild(precStartLbl, r.createTextNode("0"))
+      r.appendChild(precEndLbl, r.createTextNode("0"))
+
+    # Individual write micro-ticks along Precision Scrubber when zoomed in (<= 24 writes)
+    r.clearChildren(precTicks)
+    if win.span > 0 and win.span <= 24:
+      for k in 0 .. win.span:
+        let tick = el(r, "span", "ct-term-precision-tick")
+        let tPct = 100.0 * (float(k) / float(win.span))
+        r.setStyle(tick, "left", formatFloat(tPct, ffDecimal, 2) & "%")
+        r.appendChild(precTicks, tick)
+
+    # Slider 3: Zoom / Precision window control
+    let zoomPct = 100.0 * clamp(zoomVal, 0.0, 1.0)
+    let zoomInt = int(round(zoomPct))
+    r.setAttribute(zoomWrap, "aria-valuemin", "0")
+    r.setAttribute(zoomWrap, "aria-valuemax", "100")
+    r.setAttribute(zoomWrap, "aria-valuenow", $zoomInt)
+    r.setStyle(zoomFill, "width", formatFloat(zoomPct, ffDecimal, 2) & "%")
+    r.setStyle(zoomThumb, "left", formatFloat(zoomPct, ffDecimal, 2) & "%")
+    setValue[R, N](r, zoomRange, $zoomInt)
+    r.setAttribute(zoomRange, "value", $zoomInt)
+    r.clearChildren(zoomLabel)
+    let spanTxt = if win.span > 0: $(win.span) & "w" else: "1w"
+    r.appendChild(zoomLabel, r.createTextNode(spanTxt))
 
     # Clock + LIVE/REPLAY pill
     r.setAttribute(clockPill, "class",
@@ -1629,21 +1991,21 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
     renderScreenRows[R, N](r, grid, screen, vm, selCol, selRow)
     renderGraphicsLayer(screen, liveMode = false)
 
-  # -- Translucent Raw byte-event ribbon (directly behind scrubber bar!) --
+  # -- Raw byte-event stream rendered AS THE BACKGROUND OF THE SCRUBBER ITSELF --
   createRenderEffect proc() =
     let rawOn = vm.rawOverlayOpen.val
     let focus = vm.currentRRTicks.val
     let shownW = vm.shownWrite.val
+    let pct = scrubberProgressPct(vm)
     discard vm.events.val
     discard vm.rawFilter.val
-    r.clearChildren(rawRibbonTop)
-    r.clearChildren(rawRibbonUnder)
+    r.clearChildren(rawBgTrack)
     if not rawOn:
       return
     let tokens = vm.rawTokens()
-    # Center the 140-token Raw ribbon window around the active write (or latest
-    # Kitty/Sixel graphic chunk in that write) so scrubbing large live PTY
-    # sessions always displays the exact CSI/SGR/KITTY pills for `shownW`!
+    # Center the 140-token Raw background window around the active write (or latest
+    # Kitty/Sixel graphic chunk in that write) so scrubbing pans smoothly and highlights
+    # the exact raw byte event directly behind the translucent scrubber thumb!
     var anchorIdx = -1
     if shownW >= 0:
       for idx, t in tokens:
@@ -1653,10 +2015,9 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
             anchorIdx = idx
             break
     let winStart =
-      if anchorIdx >= 0: max(0, min(anchorIdx - 18, max(0, tokens.len - 140)))
+      if anchorIdx >= 0: max(0, min(anchorIdx - 24, max(0, tokens.len - 140)))
       else: 0
     let winEnd = min(tokens.len, winStart + 140)
-    var underCount = 0
     for i in winStart ..< winEnd:
       let tok = tokens[i]
       let tokIdx = i
@@ -1664,14 +2025,14 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
       let tense = if isCurWrite: "active" else: $rawTokenTense(focus, tok)
       if tok.kind == rtText:
         let cleanTxt = tok.pill.replace("\n", "↵").replace("\r", "")
-        let displayTxt = if cleanTxt.len > 22: cleanTxt[0 ..< 22] & "…" else: cleanTxt
+        let displayTxt = if cleanTxt.len > 18: cleanTxt[0 ..< 18] & "…" else: cleanTxt
         if displayTxt.len > 0:
           let sp = el(r, "span", "terminal-raw-text " & tense)
           r.setAttribute(sp, "data-raw-token-index", $tokIdx)
           r.setAttribute(sp, "data-event-index", $tok.eventIndex)
           r.addEventListener(sp, "click", proc() = discard vm.clickRawToken(tokIdx))
           r.appendChild(sp, r.createTextNode(displayTxt))
-          r.appendChild(rawRibbonTop, sp)
+          r.appendChild(rawBgTrack, sp)
       else:
         let colors = rawPillColors(tok.kind)
         let pill = el(r, "button", "terminal-raw-pill " & tense)
@@ -1688,33 +2049,20 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
         if tok.sgrSwatchHex.len > 0:
           let dot = el(r, "span", "terminal-raw-sgr-swatch")
           r.setStyle(dot, "display", "inline-block")
-          r.setStyle(dot, "width", "7px")
-          r.setStyle(dot, "height", "7px")
+          r.setStyle(dot, "width", "6px")
+          r.setStyle(dot, "height", "6px")
           r.setStyle(dot, "border-radius", "50%")
           r.setStyle(dot, "background", tok.sgrSwatchHex)
           r.appendChild(pill, dot)
-        let shortPill = if tok.pill.len > 28: tok.pill[0 ..< 28] & "…" else: tok.pill
+        let shortPill = if tok.pill.len > 24: tok.pill[0 ..< 24] & "…" else: tok.pill
         r.appendChild(pill, r.createTextNode(shortPill))
         r.addEventListener(pill, "click", proc() = discard vm.clickRawToken(tokIdx))
-        r.appendChild(rawRibbonTop, pill)
-
-      # Secondary synchronized byte/token layer directly behind the translucent glass bar
-      if underCount < 48:
-        inc underCount
-        let underTok = el(r, "span", "ct-raw-under-tok " & tense)
-        let labelTxt =
-          if tok.kind == rtText:
-            let s = tok.pill.strip()
-            if s.len > 14: s[0 ..< 14] & "…" else: s
-          else:
-            if tok.pill.len > 18: tok.pill[0 ..< 18] else: tok.pill
-        if labelTxt.len > 0:
-          r.appendChild(underTok, r.createTextNode(labelTxt))
-          r.appendChild(rawRibbonUnder, underTok)
+        r.appendChild(rawBgTrack, pill)
 
     when defined(js):
       when N is isonim_dom.Element:
-        syncRawRibbonScroll(isonim_dom.Node(rawRibbonTop))
+        syncRawRibbonScroll(isonim_dom.Node(rawBgTrack),
+                            isonim_dom.Node(trackWrap), pct)
 
   # -- Full-pane Raw view render effect (when `view == tvRaw`) --
   createRenderEffect proc() =
