@@ -18,6 +18,10 @@
 ##     shifts the tabs after it — so the answer depends on the sample before;
 ##   * the user's deviation: a smaller centred middle that JOINS, carved out
 ##     of top and bottom, and nothing else changed;
+##   * the drag's state: before any area was under the pointer a release
+##     finds nothing, a pointer clamped onto the bottom or right edge is over
+##     no area (so a drag in flight keeps its last one), and the ONE
+##     placeholder shifts only the strip it is in;
 ##   * the drag proxy: the dragged pane lifted out before anything is
 ##     measured, and the decision named back in panes so it commits against
 ##     the committed layout.
@@ -36,7 +40,7 @@ import ct_docking_layout/layout_interaction
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 76
+const ExpectedAssertions = 96
 
 var countedAssertions = 0
 
@@ -108,6 +112,18 @@ suite "PLAT-51: calculateItemAreas and getArea, ported":
                 GlArea(kind: gakSide, side: gsLeft, rect: glRect(0, 0, 10, 10),
                        surface: 100.0)]
     ck glAreaAt(tie, 5, 5) == 0
+
+  test "y2 is outside too: a header's bottom edge is below it, the ground's is in nothing":
+    let g = twoStacks()
+    let areas = glItemAreas(g)
+    # Just above the left header's y2 (30): the header (500 x 30).
+    ck glAreaAt(areas, 300, 29) == 5
+    # ON it: not the header any more but the top band (1000 x 50), the
+    # smallest area left that holds the point.
+    ck glAreaAt(areas, 300, 30) == 0
+    # The bottom band (1000 x 50) up to the ground's y2 (600), then nothing.
+    ck glAreaAt(areas, 300, 599) == 2
+    ck glAreaAt(areas, 300, 600) == -1
 
 suite "PLAT-51: a stack's segments, ported (Stack.getArea / highlightDropZone)":
 
@@ -188,6 +204,31 @@ suite "PLAT-51: the header's index and the placeholder, ported":
     ck st.placeholderStack == -1
     ck d.segment in {segTop, segBottom}
 
+  test "a second sample over the same strip reads its tabs where the placeholder pushed them":
+    let g = twoStacks()
+    let areas = glItemAreas(g)
+    var st = glDragState(g)
+    var d = glPointerStep(g, areas, st, 60, 10)
+    ck d.headerIndex == 1 and st.placeholderStack == 0 and
+       st.placeholderIndex == 1
+    # Tab 1 is drawn at 180..280 now: x 150 is in the gap the placeholder
+    # opened, so GoldenLayout gives up and the index and placeholder stay.
+    d = glPointerStep(g, areas, st, 150, 10)
+    ck d.segment == segHeader and d.headerIndex == 1
+    ck st.placeholderStack == 0 and st.placeholderIndex == 1
+    # Right of the SHIFTED tab 1's middle (230): after it.
+    d = glPointerStep(g, areas, st, 250, 10)
+    ck d.headerIndex == 2 and st.placeholderIndex == 2
+    # The placeholder shifts only the strip it is in: before the left
+    # stack's tab 0, it leaves the right stack's tab 0 at 500..590, where a
+    # sample then finds it and moves the placeholder over.
+    var other = glDragState(g)
+    discard glPointerStep(g, areas, other, 10, 10)
+    ck other.placeholderStack == 0 and other.placeholderIndex == 0
+    d = glPointerStep(g, areas, other, 520, 10)
+    ck d.area.kind == gakHeader and d.area.stack == 1 and d.headerIndex == 0
+    ck other.placeholderStack == 1 and other.placeholderIndex == 0
+
   test "a pointer over no area keeps the last valid decision (a gap, a splitter)":
     var g = twoStacks()
     g.stacks[1] = stackAt(510, 0, 490, 600)   # a 10 px gap at x 500..510
@@ -198,11 +239,51 @@ suite "PLAT-51: the header's index and the placeholder, ported":
     ck d.found and not d.current
     ck d.area.kind == gakStack and d.area.stack == 0 and d.segment == segRight
 
+  test "before any area was under the pointer nothing is found, and a release drops nothing":
+    var g = twoStacks()
+    g.stacks[1] = stackAt(510, 0, 490, 600)   # a 10 px gap at x 500..510
+    let areas = glItemAreas(g)
+    var st = glDragState(g)
+    # The state before the first sample: no segment, no placeholder, no
+    # valid area.
+    var fresh = st.stacks.len == 2 and st.placeholderStack == -1 and
+                st.placeholderIndex == -1 and st.lastValid == -1
+    for s in st.stacks:
+      if s.segment != segNone or s.dropIndex != -1:
+        fresh = false
+    ck fresh
+    let d = glPointerStep(g, areas, st, 505, 300)
+    ck not d.found and not d.current
+    ck goldenDropOf(d, @["0", "1"]).kind == gdNone
+    # The first area the pointer meets is the one a later gap keeps.
+    discard glPointerStep(g, areas, st, 600, 300)
+    let kept = glPointerStep(g, areas, st, 505, 300)
+    ck kept.found and not kept.current and kept.area.kind == gakStack and
+       kept.area.stack == 1
+
   test "constrainDragToContainer: a pointer outside is put on the edge":
     let g = twoStacks()
     ck glClamp(g, -50, 300) == (0.0, 300.0)
     ck glClamp(g, 1200, 900) == (1000.0, 600.0)
     ck glClamp(g, 400, 300) == (400.0, 300.0)
+
+  test "a pointer clamped onto the bottom or right edge is over nothing: a fresh drag finds no area, a drag in flight keeps its own":
+    let g = twoStacks()
+    let areas = glItemAreas(g)
+    let below = glClamp(g, 250, 900)
+    let right = glClamp(g, 1200, 300)
+    ck below == (250.0, 600.0) and right == (1000.0, 300.0)
+    var fresh = glDragState(g)
+    let d0 = glPointerStep(g, areas, fresh, below[0], below[1])
+    ck not d0.found and not d0.current
+    var freshRight = glDragState(g)
+    ck not glPointerStep(g, areas, freshRight, right[0], right[1]).found
+    var flying = glDragState(g)
+    discard glPointerStep(g, areas, flying, 250, 300)
+    let kept = glPointerStep(g, areas, flying, below[0], below[1])
+    ck kept.found and not kept.current
+    ck kept.area.kind == gakStack and kept.area.stack == 0 and
+       kept.segment == segTop
 
 suite "PLAT-51: the decision named in panes, committed against the committed layout":
 
