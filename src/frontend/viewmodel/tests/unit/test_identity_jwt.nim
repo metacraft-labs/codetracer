@@ -133,6 +133,14 @@ suite "base64url is not base64":
     except JwtError as e:
       result = e.msg
 
+  proc parseRefusalOf(compact: string): string =
+    ## The sentence `parseJwt` refuses `compact` with, or "" if it parses.
+    result = ""
+    try:
+      discard parseJwt(compact, ["RS256"])
+    except JwtError as e:
+      result = e.msg
+
   test "a character outside the base64url alphabet is refused, by name":
     # `*` and `.` are in no base64 alphabet, `+` `/` `=` are standard base64's,
     # and the space, tab and line breaks are what `std/base64` skips between
@@ -184,12 +192,22 @@ suite "base64url is not base64":
     let payload = b64u(claimsJson())
     for t in [header & "." & payload & ".", header & ".." & b64u("sig"),
               "." & payload & "." & b64u("sig")]:
-      var why = ""
-      try:
-        discard parseJwt(t, ["RS256"])
-      except JwtError as e:
-        why = e.msg
-      check "empty" in why
+      check "empty" in parseRefusalOf(t)
+
+  test "whitespace around the whole token is refused, not trimmed":
+    # The compact form is three base64url values joined by dots and nothing
+    # else, and a token endpoint's `id_token` carries no whitespace. Trimmed,
+    # a token wrapped in a space or a line break would verify as the token
+    # inside it; it is refused instead, naming the character, as the same
+    # character inside a segment is.
+    let t = token(GoodHeader, claimsJson())
+    for wrapped in [" " & t, t & " ", "\t" & t, "\n" & t, t & "\n",
+                    t & "\r\n"]:
+      check "not in the base64url alphabet" in parseRefusalOf(wrapped)
+    check "' ' at offset 0" in parseRefusalOf(" " & t)
+    check "byte 0x0A" in parseRefusalOf(t & "\n")
+    # CONTROL: the same token, unwrapped, parses.
+    check parseRefusalOf(t) == ""
 
   test "every canonical unpadded segment round-trips, whatever its length":
     # THE POSITIVE CONTROL for the refusals above: each remainder an encoder

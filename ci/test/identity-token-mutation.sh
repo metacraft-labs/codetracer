@@ -112,7 +112,7 @@ use_pair() {
 	jwt)
 		active_module="${MODULE4}"
 		active_suite="${SUITE4}"
-		active_cases=35
+		active_cases=36
 		;;
 	devicegrant)
 		active_module="${MODULE3}"
@@ -701,6 +701,12 @@ arm "J10 a segment with a dangling character is not refused for that" \
 arm "J11 an empty segment is accepted" \
 	"an empty segment is refused, alone and inside a token" \
 	's/  if seg.len == 0:/  if false:/'
+
+# J12: trimmed, a token wrapped in a space or a line break verifies as the
+# token inside it, because the signing input is built after the split.
+arm "J12 whitespace around the token is trimmed away instead of refused" \
+	"whitespace around the whole token is refused, not trimmed" \
+	's/  let parts = compact\.split(/  let parts = compact.strip().split(/'
 
 # ---------------------------------------------------------------------------
 # J8 IS THE BACKEND-PORTABILITY ARM AND ASSERTS A DIFFERENT OUTCOME PER

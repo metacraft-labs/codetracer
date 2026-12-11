@@ -36,7 +36,9 @@
 ## final character, so several different strings decode to the same bytes.
 ## `decodeSegment` therefore accepts a segment only when it is in RFC 4648 §5's
 ## alphabet, unpadded (RFC 7515 §2), non-empty, and the canonical encoding of
-## what it decodes to.
+## what it decodes to. `parseJwt` splits the token exactly as received, with
+## nothing trimmed from its ends, so whitespace around the token is a character
+## of its first or last segment and is refused there like any other.
 
 import std/[base64, json, strutils]
 
@@ -57,8 +59,9 @@ const
     ## RFC 4648 §5 (https://www.rfc-editor.org/rfc/rfc4648#section-5), the
     ## only characters a compact JWS segment may contain: RFC 7515 §2
     ## (https://www.rfc-editor.org/rfc/rfc7515#section-2) defines its
-    ## "Base64url Encoding" with every trailing `=` omitted and "no line
-    ## breaks, whitespace, or other additional characters".
+    ## "Base64url Encoding" with every trailing `=` omitted and "without the
+    ## inclusion of any line breaks, whitespace, or other additional
+    ## characters".
 
 type
   JwtError* = object of CatchableError
@@ -148,7 +151,13 @@ proc parseJwt*(compact: string; allowedAlgs: openArray[string]): JwtParts =
       "the token is " & $compact.len & " bytes and this client accepts at most " &
       $MaxCompactJwsLen & ". Refused before decoding: an unbounded parser on " &
       "every admission is a denial-of-service surface")
-  let parts = compact.strip().split('.')
+  # Split exactly as received, with nothing trimmed. The signing input is built
+  # from these parts, so a trimmed token would still verify, and a string the
+  # token endpoint never sent (the token wrapped in a space or a line break)
+  # would be accepted as another spelling of it. Untrimmed, the whitespace is a
+  # character of the first or last segment, and `decodeSegment` refuses it by
+  # name.
+  let parts = compact.split('.')
   if parts.len != 3:
     raise newException(JwtError,
       "a compact JWS has three dot-separated segments; this has " & $parts.len)
