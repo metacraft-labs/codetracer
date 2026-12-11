@@ -20,7 +20,7 @@
 ## compile is the real compiler's.
 import std/[strutils, tables, unittest]
 when not defined(js):
-  import std/os
+  import std/[os, tempfiles]
   import ../../host/native_nim_c_compiler
 
 import ../../viewmodels/generated_code_vm
@@ -29,6 +29,7 @@ import ../../viewmodels/c_formatter
 import ../../viewmodels/low_level_syntax
 import ../../viewmodels/nim_c_producer
 import ../../store/types
+import ../../host/nim_c_compile_plan
 
 const Excerpt = """#define FX_0 "/nix/store/x-nim/lib/system.nim"
 #define FX_1 "/home/u/project/flow_test.nim"
@@ -507,3 +508,75 @@ suite "the Nim producer reads the generated C's line directives":
        check not b.waitNimCCompile()
        check "Error:" in b.message
        removeDir(dir)
+
+  when not defined(js):
+   test "Edit mode: one compile at a time, and the next file's compile hands back only its C":
+     # `startNimCCompile`'s doc comment: false, with `message` saying why,
+     # when one is already running; the compile in flight goes on and settles
+     # with its own file's C. The terminal and GPUI keep ONE compile and start
+     # it again for every file, and `cFiles` is "the generated C files the
+     # compile left in the nimcache": the nimcache is the compiled file's own
+     # (`cacheOf`), so the next file's compile never hands back this one's C.
+     if not nimCCompilerAvailable():
+       echo "  MISSING-PREREQ SKIP: no nim on the PATH"
+       skip()
+     else:
+       let dir = createTempDir("ct-nim-c-compile-next-", "")
+       let hadState = existsEnv("CODETRACER_TUI_LAYOUT_DIR")
+       let savedState = getEnv("CODETRACER_TUI_LAYOUT_DIR")
+       putEnv("CODETRACER_TUI_LAYOUT_DIR", dir / "state")   # nativeStateRoot
+       let first = dir / "first.nim"
+       let second = dir / "second.nim"
+       writeFile(first, "proc square(x: int): int =\n  result = x * x\n\n" &
+                        "echo square(7)\n")
+       writeFile(second, "proc cube(x: int): int =\n  result = x * x * x\n\n" &
+                         "echo cube(3)\n")
+       let c = newNimCCompile()
+       check c.startNimCCompile(first)
+       check not c.startNimCCompile(second)
+       check c.message.len > 0
+       check c.running and c.source == absolutePath(first)
+       check c.waitNimCCompile()
+       checkpoint("first compile: " & $c.phase & " " & c.message)
+       check c.cFiles.len > 0
+       for f in c.cFiles:
+         check f.startsWith(cacheOf(absolutePath(first)) & DirSep)
+       check c.startNimCCompile(second)
+       check c.waitNimCCompile()
+       checkpoint("second compile: " & $c.phase & " " & c.message)
+       check c.cFiles.len > 0 and c.source == absolutePath(second)
+       for f in c.cFiles:
+         check f.startsWith(cacheOf(absolutePath(second)) & DirSep)
+       if hadState: putEnv("CODETRACER_TUI_LAYOUT_DIR", savedState)
+       else: delEnv("CODETRACER_TUI_LAYOUT_DIR")
+       removeDir(dir)
+
+suite "Edit mode's scratch nimcache is named after the file it compiles":
+  test "the name is the file's stem and the path's hash, on either separator":
+    # `cacheNameOf`: one folder per file, named so a person can tell which
+    # (`<stem>-<hash of the path>`). A name that kept the directory would nest
+    # the cache under the state root along the source's path, and put a
+    # Windows drive's `:` inside a path.
+    for (source, stem) in [("/home/u/project/main.nim", "main"),
+                           ("C:\\work\\project\\main.nim", "main"),
+                           ("relative/dir/squares.nim", "squares"),
+                           ("/srv/a.b/tool.test.nim", "tool.test")]:
+      let name = cacheNameOf(source)
+      checkpoint(source & " -> " & name)
+      check name.startsWith(stem & "-")
+      let digits = name.substr(stem.len + 1)
+      check digits.len == 8
+      check allCharsInSet(digits, HexDigits)
+      check '/' notin name and '\\' notin name
+
+  test "two files of one name keep two caches, and one file keeps its own":
+    # One scratch nimcache PER FILE: two projects' `main.nim` sharing one
+    # would list one project's generated C in the other's listing. And
+    # "reused by the next compile of the same file": the name depends on the
+    # path alone.
+    let one = cacheNameOf("/home/u/one/main.nim")
+    let two = cacheNameOf("/home/u/two/main.nim")
+    check one.startsWith("main-")
+    check two.startsWith("main-")
+    check one != two
+    check cacheNameOf("/home/u/one/main.nim") == one
