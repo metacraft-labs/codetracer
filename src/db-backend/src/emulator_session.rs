@@ -5991,4 +5991,557 @@ mod tests {
             "single-frame fallback must keep the F5 non-empty-name bar"
         );
     }
+
+    // ── Recording fixtures for the tests below ──────────────────────────
+
+    /// An MCR recording whose `meta.dat` names `program` and whose
+    /// `paths.dat` lists `paths` (no `paths.dat` at all when `paths` is
+    /// empty), with no checkpoint, DWARF or other member. The meta block
+    /// is `synthetic_mcr_ctfs_bytes`' own with only the program changed.
+    fn synthetic_mcr_ctfs_bytes_for_program(program: &str, paths: &[&str]) -> Vec<u8> {
+        let mut base = CtfsReader::from_bytes(synthetic_mcr_ctfs_bytes()).unwrap();
+        let mut meta = parse_meta_dat(&base.read_file("meta.dat").unwrap()).unwrap();
+        meta.program = program.to_owned();
+        let dat = serialize_meta_dat(&meta);
+        let (paths_dat, paths_off) = paths_members(paths);
+        let mut entries: Vec<(&str, &[u8])> = vec![("meta.dat", &dat), ("t00000000000", b"")];
+        if !paths.is_empty() {
+            entries.push(("paths.dat", &paths_dat));
+            entries.push(("paths.off", &paths_off));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let ct_path = dir.path().join("synthetic_program.ct");
+        write_minimal_ctfs(&ct_path, &entries).unwrap();
+        std::fs::read(&ct_path).unwrap()
+    }
+
+    /// A CP0 register file with `rip`, a stack pointer and the usual
+    /// flags; every other register is zero.
+    fn cp0_registers_at(rip: u64) -> InitialRegisters {
+        InitialRegisters {
+            rax: 0,
+            rbx: 0,
+            rcx: 0,
+            rdx: 0,
+            rsi: 0,
+            rdi: 0,
+            rbp: 0,
+            rsp: 0x7fff_0000_0000,
+            r8: 0,
+            r9: 0,
+            r10: 0,
+            r11: 0,
+            r12: 0,
+            r13: 0,
+            r14: 0,
+            r15: 0,
+            rip,
+            rflags: 0x202,
+        }
+    }
+
+    /// The `hello.elf` recording stopped in `add`, at step 0.
+    fn session_stopped_in_add() -> EmulatorReplaySession {
+        let bytes = synthetic_mcr_ctfs_bytes_for_step(PC_ADD_BODY, STACK_INIT_RSP, STACK_INIT_RBP);
+        EmulatorReplaySession::new_from_ctfs_bytes(bytes).expect("the hello.elf recording must open")
+    }
+
+    // ── CP0 register decoding ───────────────────────────────────────────
+
+    /// Every register of the ptrace `user_regs_struct` layout is read from
+    /// its own slot, in the order `decode_first_thread_registers`
+    /// documents, not only the four the stepping fixtures set.
+    #[test]
+    fn decode_first_thread_registers_user_struct_reads_every_register_from_its_slot() {
+        // Slot `i` holds `0x1000 + i`, so each decoded value names the slot
+        // it came from.
+        let slot = |i: u64| 0x1000 + i;
+        let mut blob = Vec::with_capacity(CP0_REGS_THREAD_HEADER_LEN + CP0_REGS_USER_STRUCT_LEN);
+        blob.extend_from_slice(&1234u32.to_le_bytes()); // tid
+        blob.extend_from_slice(&(CP0_REGS_USER_STRUCT_LEN as u32).to_le_bytes());
+        for i in 0..(CP0_REGS_USER_STRUCT_LEN / 8) as u64 {
+            blob.extend_from_slice(&slot(i).to_le_bytes());
+        }
+        let decoded = decode_first_thread_registers(&blob).expect("user_regs_struct layout must decode");
+        assert_eq!(
+            decoded,
+            InitialRegisters {
+                r15: slot(0),
+                r14: slot(1),
+                r13: slot(2),
+                r12: slot(3),
+                rbp: slot(4),
+                rbx: slot(5),
+                r11: slot(6),
+                r10: slot(7),
+                r9: slot(8),
+                r8: slot(9),
+                rax: slot(10),
+                rcx: slot(11),
+                rdx: slot(12),
+                rsi: slot(13),
+                rdi: slot(14),
+                // slot 15 is orig_rax
+                rip: slot(16),
+                // slot 17 is cs
+                rflags: slot(18),
+                rsp: slot(19),
+            }
+        );
+    }
+
+    /// The variables view and a watch on a register name both read each
+    /// register from its own slot of the emulator's register file, so
+    /// every general register shows the value CP0 recorded for it.
+    #[test]
+    fn registers_read_back_the_values_cp0_recorded() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let regs = InitialRegisters {
+            rax: 0x0a0a,
+            rbx: 0x0b0b,
+            rcx: 0x0c0c,
+            rdx: 0x0d0d,
+            rsi: 0x0e0e,
+            rdi: 0x0f0f,
+            rbp: 0x7fff_0000_0f00,
+            rsp: 0x7fff_0000_0e00,
+            r8: 0x0808,
+            r9: 0x0909,
+            r10: 0x1010,
+            r11: 0x1111,
+            r12: 0x1212,
+            r13: 0x1313,
+            r14: 0x1414,
+            r15: 0x1515,
+            rip: PC_ADD_BODY,
+            rflags: 0x202,
+        };
+        let bytes = synthetic_mcr_ctfs_bytes_with_cp0(Some(&pack_cp0_regs_compact(&regs)), &[], false);
+        let mut session = EmulatorReplaySession::new_from_ctfs_bytes(bytes).unwrap();
+        // `rflags` is left out: the recorded flags word is not guaranteed
+        // to read back bit for bit once the emulator owns it.
+        let expected: [(&str, u64); 17] = [
+            ("rax", regs.rax),
+            ("rbx", regs.rbx),
+            ("rcx", regs.rcx),
+            ("rdx", regs.rdx),
+            ("rsi", regs.rsi),
+            ("rdi", regs.rdi),
+            ("rbp", regs.rbp),
+            ("rsp", regs.rsp),
+            ("r8", regs.r8),
+            ("r9", regs.r9),
+            ("r10", regs.r10),
+            ("r11", regs.r11),
+            ("r12", regs.r12),
+            ("r13", regs.r13),
+            ("r14", regs.r14),
+            ("r15", regs.r15),
+            ("rip", regs.rip),
+        ];
+        let int_of = |value: &ValueRecordWithType| match value {
+            ValueRecordWithType::Int { i, .. } => *i as u64,
+            other => panic!("registers are integers, got {other:?}"),
+        };
+
+        let locals = session.load_locals(CtLoadLocalsArguments::default()).unwrap();
+        for (name, value) in expected {
+            let local = locals
+                .iter()
+                .find(|local| local.expression == name)
+                .unwrap_or_else(|| panic!("`{name}` must be listed as a local"));
+            assert_eq!(int_of(&local.value), value, "load_locals: `{name}`");
+
+            let watched = session.load_value(name, None, Lang::Unknown).unwrap();
+            assert_eq!(int_of(&watched), value, "load_value: `{name}`");
+        }
+    }
+
+    // ── Replay positioning ──────────────────────────────────────────────
+
+    /// Step 0 is the CP0 snapshot itself: jumping there restores it,
+    /// executes nothing, and reports the landing.
+    #[test]
+    fn jump_to_step_zero_lands_on_the_cp0_snapshot() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut session = session_stopped_in_add();
+        let landed = session.jump_to(StepId(0)).expect("step 0 is always reachable");
+        assert!(landed, "a jump that lands reports `true`");
+        assert_eq!(session.current_step_id(), StepId(0));
+        assert_eq!(unsafe { emulator_ffi::mcrGetPC() }, PC_ADD_BODY);
+    }
+
+    /// A `cp0.regs` member that is present but matches no register layout
+    /// cannot restore CP0, so `jump_to` refuses rather than replaying
+    /// from whatever registers the emulator holds.
+    #[test]
+    fn jump_to_refuses_a_cp0_regs_snapshot_it_cannot_decode() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        // A thread header announcing an 8-byte body: too short for either
+        // register layout.
+        let mut undecodable = Vec::new();
+        undecodable.extend_from_slice(&1u32.to_le_bytes());
+        undecodable.extend_from_slice(&8u32.to_le_bytes());
+        undecodable.extend_from_slice(&[0u8; 8]);
+        let bytes = synthetic_mcr_ctfs_bytes_with_cp0(Some(&undecodable), &[], false);
+        let mut session =
+            EmulatorReplaySession::new_from_ctfs_bytes(bytes).expect("an undecodable cp0.regs does not stop the open");
+        let err = session
+            .jump_to(StepId(0))
+            .expect_err("jump_to must refuse a CP0 it cannot restore");
+        assert!(err.to_string().contains("corrupt"), "{err}");
+        assert_eq!(session.current_step_id(), StepId(0));
+    }
+
+    /// Tick 0 is a real step (the CP0 snapshot), not the unset sentinel,
+    /// which is any negative tick. An event recorded there is reached
+    /// through `direct_location_rr_ticks`, the field the materialised
+    /// oracle uses, whatever the event's `max_rr_ticks` says.
+    #[test]
+    fn event_jump_to_an_event_at_tick_zero_lands_on_step_zero() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut session = session_stopped_in_add();
+        let event = ProgramEvent {
+            direct_location_rr_ticks: 0,
+            max_rr_ticks: 7,
+            ..ProgramEvent::default()
+        };
+        let landed = session.event_jump(&event).expect("an event at tick 0 is reachable");
+        assert!(landed, "event_jump reports the landing flag the oracle reports");
+        assert_eq!(session.current_step_id(), StepId(0));
+        assert_eq!(unsafe { emulator_ffi::mcrGetPC() }, PC_ADD_BODY);
+    }
+
+    /// An outer frame is refused even when its row names the step the
+    /// session is already at: being at that step means being in its
+    /// innermost frame, not in the caller the row names.
+    #[test]
+    fn jump_to_call_refuses_an_outer_frame_of_the_current_step() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut session = session_stopped_in_add();
+        for depth in [1, 2] {
+            let row = Location {
+                rr_ticks: RRTicks(0),
+                callstack_depth: depth,
+                ..Location::default()
+            };
+            let err = session
+                .jump_to_call(&row)
+                .expect_err("an outer frame cannot be reached by re-executing forwards");
+            assert!(err.to_string().contains(&format!("depth {depth}")), "{err}");
+        }
+        assert_eq!(session.current_step_id(), StepId(0));
+        assert_eq!(unsafe { emulator_ffi::mcrGetPC() }, PC_ADD_BODY);
+    }
+
+    /// Depth 0 is the frame the session is in, so moving there succeeds
+    /// and moves nothing.
+    #[test]
+    fn callstack_jump_to_depth_zero_succeeds_without_moving() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut session = session_stopped_in_add();
+        session.callstack_jump(0).expect("depth 0 is always served");
+        assert_eq!(session.current_step_id(), StepId(0));
+        assert_eq!(unsafe { emulator_ffi::mcrGetPC() }, PC_ADD_BODY);
+    }
+
+    /// The step actions the MCR session does not implement are refused by
+    /// name, and refusing one moves nothing; none of them is approximated
+    /// by another kind of step.
+    #[test]
+    fn step_refuses_actions_it_does_not_implement() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut session = session_stopped_in_add();
+        for action in [
+            Action::StepC,
+            Action::NextC,
+            Action::StepI,
+            Action::NextI,
+            Action::CoStepIn,
+            Action::CoNext,
+            Action::NonAction,
+        ] {
+            let err = session
+                .step(action, true)
+                .expect_err("an unimplemented action must be refused");
+            assert!(err.to_string().contains("not implemented"), "{action:?}: {err}");
+            assert_eq!(
+                session.current_step_id(),
+                StepId(0),
+                "{action:?} must not move the replay"
+            );
+            assert_eq!(unsafe { emulator_ffi::mcrGetPC() }, PC_ADD_BODY, "{action:?}");
+        }
+    }
+
+    // ── Locations and frames ────────────────────────────────────────────
+
+    /// Without DWARF, the location's path falls back to the program when
+    /// `paths.dat` has no usable first entry, so `Location.path` is never
+    /// empty and the location is not reported as missing its path.
+    #[test]
+    fn location_without_a_source_path_falls_back_to_the_program() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        for paths in [&[][..], &["", "src/util.c"][..]] {
+            let bytes = synthetic_mcr_ctfs_bytes_for_program("/usr/local/bin/hello", paths);
+            let session = EmulatorReplaySession::new_from_ctfs_bytes(bytes).unwrap();
+            let location = session.build_location();
+            assert_eq!(location.path, "/usr/local/bin/hello", "paths.dat: {paths:?}");
+            assert!(
+                !location.missing_path,
+                "the program is a usable path (paths.dat: {paths:?})"
+            );
+        }
+    }
+
+    /// Without DWARF, the frame's function name is the program's basename,
+    /// stripped of a Unix or a Windows directory prefix alike.
+    #[test]
+    fn function_name_is_the_program_basename_for_either_separator() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        for (program, name) in [
+            ("/usr/local/bin/hello", "hello"),
+            ("C:\\Tools\\calc.exe", "calc.exe"),
+            ("hello", "hello"),
+        ] {
+            let bytes = synthetic_mcr_ctfs_bytes_for_program(program, &["src/main.c"]);
+            let session = EmulatorReplaySession::new_from_ctfs_bytes(bytes).unwrap();
+            assert_eq!(session.build_location().function_name, name, "program `{program}`");
+        }
+    }
+
+    /// A program path with no basename still yields a non-empty function
+    /// name for the frame.
+    #[test]
+    fn function_name_is_never_empty() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let bytes = synthetic_mcr_ctfs_bytes_for_program("/opt/app/", &["src/main.c"]);
+        let session = EmulatorReplaySession::new_from_ctfs_bytes(bytes).unwrap();
+        let name = session.build_location().function_name;
+        assert!(!name.is_empty(), "a frame needs a name");
+    }
+
+    /// `load_location` resolves a PIE recording's runtime PC through the
+    /// `cp0.maps` rebase before asking DWARF, as `load_callstack` does, so
+    /// the editor and the call stack agree on the line. The reported PC
+    /// stays the runtime one.
+    #[test]
+    fn location_resolves_a_rebased_pc_to_its_dwarf_line() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let regs = pack_cp0_regs_compact(&cp0_registers_at(FAKE_ASLR_RUNTIME_PC));
+        let bytes = synthetic_mcr_ctfs_bytes_with_cp0_maps(Some(&regs), &[], true, Some(&fake_cp0_maps_for_hello()));
+        let session = EmulatorReplaySession::new_from_ctfs_bytes(bytes).unwrap();
+        assert_eq!(session.pc_rebase, Some(FAKE_ASLR_REBASE_OFFSET), "precondition");
+
+        let location = session.build_location();
+        assert_eq!(location.line, PC_ADD_BODY_LINE);
+        assert!(location.path.ends_with("hello.c"), "{}", location.path);
+        assert_eq!(location.function_name, "add");
+        assert_eq!(location.offset, FAKE_ASLR_RUNTIME_PC as i64);
+    }
+
+    /// With DWARF, the innermost frame of the call stack is named after
+    /// the function DWARF reports, not after the program.
+    #[test]
+    fn callstack_names_the_innermost_frame_after_its_dwarf_function() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut session = session_stopped_in_add();
+        assert!(
+            session.stack_unwinder.is_some(),
+            "precondition: debug.dat builds an unwinder"
+        );
+        let frames = session.load_callstack().expect("callstack must succeed");
+        assert_eq!(frames[0].content.call.raw_name, "add");
+    }
+
+    // ── PC rebase ───────────────────────────────────────────────────────
+
+    /// When the ELF cannot be parsed, or none of its segments starts at the
+    /// mapping's file offset, the rebase falls back to the mapping start.
+    #[test]
+    fn compute_pc_rebase_falls_back_to_the_mapping_start() {
+        let mapping = ExecutableMapping {
+            start: 0x5555_5555_4000,
+            file_offset: 0x1000,
+            pathname: "/usr/local/bin/hello".to_owned(),
+        };
+        assert_eq!(compute_pc_rebase(b"not an ELF image", &mapping), mapping.start);
+
+        let no_segment_there = ExecutableMapping {
+            file_offset: 0x00ab_c000,
+            ..mapping.clone()
+        };
+        assert_eq!(
+            compute_pc_rebase(HELLO_ELF_FIXTURE, &no_segment_there),
+            no_segment_there.start
+        );
+    }
+
+    /// When the program has several executable mappings, the lowest is the
+    /// load base, whatever order `cp0.maps` lists them in.
+    #[test]
+    fn pc_rebase_uses_the_lowest_executable_mapping_of_the_program() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let maps = "\
+7f0000003000-7f0000004000 r-xp 00002000 fe:01 12345 /usr/local/bin/hello
+7f0000001000-7f0000002000 r-xp 00001000 fe:01 12345 /usr/local/bin/hello
+";
+        // No bundled ELF, so the rebase is the chosen mapping's start.
+        let bytes = synthetic_mcr_ctfs_bytes_with_cp0_maps(None, &[], false, Some(maps));
+        let session = EmulatorReplaySession::new_from_ctfs_bytes(bytes).unwrap();
+        assert_eq!(session.pc_rebase, Some(0x7f00_0000_1000));
+    }
+
+    // ── Breakpoints ─────────────────────────────────────────────────────
+
+    /// The record `add_breakpoint` returns carries the column and the
+    /// condition the client asked for, so the DAP response and the gutter
+    /// marker show them.
+    #[test]
+    fn add_breakpoint_returns_the_requested_column_and_condition() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut session = EmulatorReplaySession::new_from_ctfs_bytes(synthetic_mcr_ctfs_bytes_with_dwarf()).unwrap();
+        let bp = session
+            .add_breakpoint("hello.c", PC_ADD_BODY_LINE, Some(9), Some("sum > 1".to_owned()))
+            .expect("add_breakpoint must succeed");
+        assert_eq!(bp.column, Some(9));
+        assert_eq!(bp.condition.as_deref(), Some("sum > 1"));
+    }
+
+    /// A line stays in the `Continue` stop set while at least one of its
+    /// breakpoints is enabled; it leaves only when the last one is
+    /// switched off.
+    #[test]
+    fn line_stays_in_the_stop_set_while_one_of_its_breakpoints_is_enabled() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut session = EmulatorReplaySession::new_from_ctfs_bytes(synthetic_mcr_ctfs_bytes_with_dwarf()).unwrap();
+        let first = session.add_breakpoint("hello.c", PC_ADD_BODY_LINE, None, None).unwrap();
+        let second = session.add_breakpoint("hello.c", PC_ADD_BODY_LINE, None, None).unwrap();
+
+        session.toggle_breakpoint(&first).unwrap();
+        assert!(
+            session.breakpoint_static_pcs.contains(&PC_ADD_BODY),
+            "the second breakpoint is still enabled; set={:?}",
+            session.breakpoint_static_pcs
+        );
+
+        session.toggle_breakpoint(&second).unwrap();
+        assert!(
+            !session.breakpoint_static_pcs.contains(&PC_ADD_BODY),
+            "no breakpoint on the line is enabled; set={:?}",
+            session.breakpoint_static_pcs
+        );
+    }
+
+    // ── Native assembly listing ─────────────────────────────────────────
+
+    /// A listing request without a function name is refused as such,
+    /// rather than searched for.
+    #[test]
+    fn listing_refuses_a_request_without_a_function_name() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut session = session_stopped_in_add();
+        let err = session
+            .load_asm_function(&crate::task::FunctionLocation {
+                name: String::new(),
+                path: "hello.c".into(),
+                ..Default::default()
+            })
+            .expect_err("a nameless listing request must be refused");
+        assert!(err.to_string().contains("requires a function name"), "{err}");
+    }
+
+    /// `hello.elf` with `compute` renamed to `add` in both the symbol table
+    /// and DWARF, giving one name two executable ranges, as a `static`
+    /// function defined in two compilation units does. The rename keeps
+    /// every string's length, so no offset in the image moves.
+    fn hello_elf_with_add_defined_twice() -> Vec<u8> {
+        let (from, to) = (b"\0compute\0", b"\0add\0ute\0");
+        let mut elf = HELLO_ELF_FIXTURE.to_vec();
+        let mut renamed = 0;
+        let mut at = 0;
+        while let Some(found) = elf[at..].windows(from.len()).position(|window| window == from) {
+            let start = at + found;
+            elf[start..start + to.len()].copy_from_slice(to);
+            at = start + to.len();
+            renamed += 1;
+        }
+        assert_eq!(renamed, 2, "`compute` is named once in .strtab and once in .debug_str");
+        elf
+    }
+
+    fn session_with_add_defined_twice_stopped_at(rip: u64) -> EmulatorReplaySession {
+        let regs = InitialRegisters {
+            rsp: STACK_INIT_RSP,
+            rbp: STACK_INIT_RBP,
+            ..cp0_registers_at(rip)
+        };
+        let elf = hello_elf_with_add_defined_twice();
+        let bytes = synthetic_mcr_ctfs_bytes_with_members(
+            Some(&pack_cp0_regs_compact(&regs)),
+            &install_hello_text_and_stack(),
+            /* include_dwarf */ false,
+            None,
+            &[(BUNDLED_DEBUG_FILE, &elf)],
+        );
+        EmulatorReplaySession::new_from_ctfs_bytes(bytes).expect("the patched recording must open")
+    }
+
+    /// When a function name has several executable ranges, the listing
+    /// shows the range the replay is stopped in, and refuses when the stop
+    /// is in none of them, rather than answering with the first range.
+    #[test]
+    fn listing_of_a_name_with_several_ranges_follows_the_stop_pc() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let request = crate::task::FunctionLocation {
+            name: "add".into(),
+            path: "hello.c".into(),
+            ..Default::default()
+        };
+
+        let mut in_second = session_with_add_defined_twice_stopped_at(PC_COMPUTE_ENTRY);
+        let listing = in_second
+            .load_asm_function(&request)
+            .expect("the stop PC selects one of the ranges");
+        assert_eq!(listing.address, PC_COMPUTE_ENTRY, "the range holding the stop PC");
+
+        // `_start`, which lies in neither range.
+        const PC_START_ENTRY: u64 = 0x0040_1062;
+        let mut in_neither = session_with_add_defined_twice_stopped_at(PC_START_ENTRY);
+        let err = in_neither
+            .load_asm_function(&request)
+            .expect_err("no range holds the stop PC");
+        assert!(err.to_string().contains("no unique executable range"), "{err}");
+    }
+
+    // ── Optional recording namespaces ───────────────────────────────────
+
+    /// A recording that declares either omniscient namespace exposes the
+    /// omniscient DB as soon as it is opened, before any of the namespace
+    /// payload has been loaded into the store; a recording that declares
+    /// neither does not.
+    #[test]
+    fn omniscient_db_follows_the_recordings_namespaces() {
+        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        // An empty store: only the namespaces can make the DB present.
+        crate::omniscient_db::FfiOmniscientDb::new().reset();
+
+        for member in [
+            crate::omniscient_db::CTFS_MEMWRITES_FILE,
+            crate::omniscient_db::CTFS_LINEHITS_FILE,
+        ] {
+            let bytes = synthetic_mcr_ctfs_bytes_with_members(None, &[], false, None, &[(member, b"\0")]);
+            let session = EmulatorReplaySession::new_from_ctfs_bytes(bytes).unwrap();
+            assert!(
+                session.omniscient_db().is_some(),
+                "`{member}` declares an omniscient DB"
+            );
+        }
+
+        let session = EmulatorReplaySession::new_from_ctfs_bytes(synthetic_mcr_ctfs_bytes()).unwrap();
+        assert!(
+            session.omniscient_db().is_none(),
+            "a recording without the namespaces has no omniscient DB"
+        );
+    }
 }
