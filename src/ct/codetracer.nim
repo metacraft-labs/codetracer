@@ -10,7 +10,17 @@ import
   codetracerconf, confutils/defs,
   review_cli,
   trace/[record_child_argv, replay_backend_env],
-  version
+  version,
+  ../common/ct_home
+
+# `ct` is an ENTRY POINT: a relative `CODETRACER_HOME` is resolved here, once,
+# against the directory `ct` was started in, and the absolute value written
+# back to the environment -- before anything below can start a child (a
+# front-end handoff, a recorder, a replay server, a component) or move to
+# another directory (`--cwd`). Every child then uses the profile `ct` uses,
+# whatever directory it runs in (`common/ct_home`,
+# `launch/ct_home_entry_point_test.nim`).
+discard exportAbsoluteCodetracerHome()
 
 # M4: Inline library path setup (replaces ct_wrapper.nim + ct_paths.json).
 # Read CODETRACER_LD_LIBRARY_PATH and prepend to LD_LIBRARY_PATH so that

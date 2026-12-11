@@ -312,6 +312,13 @@ Full table: codetracer-specs `spec/Architecture/Per-User-State-Locations.md`.
 - `src/common/ct_home_isolation_test.nim` fails a harness that stops setting it,
   a suite that redirects a home variable without it, and a resolver that
   ignores it.
+- A relative value is resolved once, by the program the user started, against
+  its own working directory, and exported as an absolute path before any
+  child starts. Each process otherwise resolves it against its own directory,
+  and a child started elsewhere uses another profile. A new program that
+  users start directly calls `exportAbsoluteCodetracerHome()` (Nim) or
+  `ct_home::export_absolute_codetracer_home()` (Rust) first thing, and is
+  listed in `EntryPoints` in `src/common/ct_home_export_test.nim`.
 
 ## Running the linter
 

@@ -114,7 +114,7 @@ from ../styles/agent_harbor_palette import ahPalette, PieTabPx
 import ./hover_label                     # the hover label: a control's tooltip, a menu item's reason
 import ./window_chrome                   # PLAT-69: the top bar as the title bar
 import ../../common/window_policy        # PLAT-69: how the window opens
-from ../../common/ct_home import ctConfigDir
+from ../../common/ct_home import ctConfigDir, exportAbsoluteCodetracerHome
 from ../../ct/trace/ctfs_sources import readCtfsMetaDat
 from ../viewmodel/platform/displayed_product import sessionDocumentTitle
 import ./window_clicks
@@ -18197,4 +18197,9 @@ proc main() =
       quit(1)
 
 when isMainModule:
+  # An entry point: a relative `CODETRACER_HOME` is made absolute against this
+  # directory and exported before the replay server and the other children
+  # start (`common/ct_home.exportAbsoluteCodetracerHome`). Handed off from
+  # `ct`, it is absolute already and stays as it is.
+  discard exportAbsoluteCodetracerHome()
   main()

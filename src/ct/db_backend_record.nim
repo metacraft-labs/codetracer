@@ -1085,4 +1085,9 @@ proc main*(): Trace =
     putEnv("CODETRACER_RECORDING", "")
     quit(1)
 
+# A recorder run directly is an entry point: a relative `CODETRACER_HOME` is
+# made absolute against this directory and exported before the recorders it
+# starts run anywhere else (`common/ct_home.exportAbsoluteCodetracerHome`).
+# Started by `ct`, it inherits an absolute value and this changes nothing.
+discard exportAbsoluteCodetracerHome()
 discard main()

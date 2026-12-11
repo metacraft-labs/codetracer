@@ -8,6 +8,15 @@ import
 when defined(server):
   import index/server_lifetime
 
+# The Electron main process (and `ct host`'s server, the same module) is an
+# entry point: a relative `CODETRACER_HOME` is made absolute against its
+# directory and written to `process.env` before it starts a window, the
+# backend manager, a replay server or anything else
+# (`common/ct_home.exportAbsoluteCodetracerHome`). Started by `ct`, which
+# exported it already, it changes nothing; the renderer reads the absolute
+# value its process inherits and resolves nothing itself.
+discard exportAbsoluteCodetracerHome()
+
 data.start = now()
 parseArgs()
 
