@@ -32,6 +32,7 @@ use super::json::{DeepReviewData, FileData};
 use super::unified_diff::parse_unified_diff;
 
 mod collect;
+mod run;
 
 /// A recording being written: a program's events, in the order it ran them.
 ///
