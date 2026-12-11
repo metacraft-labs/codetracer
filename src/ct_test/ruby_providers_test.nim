@@ -954,3 +954,177 @@ end
     check node["catalogs"][0]["provider"]["id"].getStr == "ruby-rspec"
     check node["catalogs"][0]["items"][0]["file"].getStr ==
       "spec/calculator_spec.rb"
+
+  test "RSpec declarations keep each group's name and parent once a sibling group closes":
+    ## Pins the declaration tree the RSpec parser builds, on one spec that
+    ## exercises each way it can go wrong:
+    ##
+    ## * a group named by a bare constant path (`Billing::Invoice`) is named
+    ##   by the whole constant, and groups and examples named by quoted
+    ##   strings are named by the whole string;
+    ## * a context that follows a CLOSED sibling context, an example that
+    ##   follows a closed nested group, and a second top-level group after
+    ##   the first one ends. Each `end` closes exactly one block: closing two
+    ##   re-parents the next sibling to a grandparent (or to nothing), and a
+    ##   group left open after its `end` adopts every later sibling.
+    ##
+    ## `fullName` is the ancestors' names and the declaration's own joined by
+    ## spaces, which for plain-text descriptions like these is how rspec
+    ## spells the example's full description; it goes wrong whenever a name
+    ## or the stack of open groups does.
+    const source = """
+require "spec_helper"
+
+RSpec.describe Billing::Invoice do
+  describe "totals" do
+    context "with no lines" do
+      it "is zero" do
+        expect(Billing::Invoice.new.total).to eq(0)
+      end
+    end
+
+    context "with a discount" do
+      it "subtracts it" do
+        expect(Billing::Invoice.new(discount: 2).total).to eq(-2)
+      end
+    end
+  end
+
+  it "has a number" do
+    expect(Billing::Invoice.new.number).not_to be_nil
+  end
+end
+
+RSpec.describe "a second top-level group" do
+  it "stands alone" do
+    expect(1).to eq(1)
+  end
+end
+"""
+    # (line, kind, name, line of the parent group or 0 for none, fullName)
+    const expected = [
+      (3, rtdSuite, "Billing::Invoice", 0, "Billing::Invoice"),
+      (4, rtdSuite, "totals", 3, "Billing::Invoice totals"),
+      (5, rtdSuite, "with no lines", 4,
+        "Billing::Invoice totals with no lines"),
+      (6, rtdCase, "is zero", 5,
+        "Billing::Invoice totals with no lines is zero"),
+      (11, rtdSuite, "with a discount", 4,
+        "Billing::Invoice totals with a discount"),
+      (12, rtdCase, "subtracts it", 11,
+        "Billing::Invoice totals with a discount subtracts it"),
+      (18, rtdCase, "has a number", 3, "Billing::Invoice has a number"),
+      (23, rtdSuite, "a second top-level group", 0,
+        "a second top-level group"),
+      (24, rtdCase, "stands alone", 23,
+        "a second top-level group stands alone")]
+    let decls = parseRspecDeclarations("/project",
+      "/project/spec/invoice_spec.rb", source)
+    check decls.len == expected.len
+    for i in 0 ..< min(decls.len, expected.len):
+      let
+        decl = decls[i]
+        want = expected[i]
+        wantParent =
+          if want[3] == 0: "" else: "spec/invoice_spec.rb:" & $want[3]
+      checkpoint("declaration " & $i & ": " & $decl)
+      check decl.line == want[0]
+      check decl.kind == want[1]
+      check decl.name == want[2]
+      check decl.selector == "spec/invoice_spec.rb:" & $want[0]
+      check decl.parentSelector == wantParent
+      check decl.fullName == want[4]
+
+  test "RSpec focus and skip metadata tag the group or example that declares it":
+    ## Focus and skip are read from the declaring line, in each spelling the
+    ## parser recognises: keyword metadata (`focus: true`, `skip: "..."`) and
+    ## an explicit metadata hash (`{ focus: true }`, which rspec reads the
+    ## same way because it takes a trailing Hash argument as metadata). The
+    ## hash spelling has no `, focus` in it, so it pins that each recognised
+    ## spelling is enough on its own. Groups and examples with no metadata
+    ## anywhere in their ancestry carry no tags.
+    const source = """
+RSpec.describe "Lexer", { focus: true } do
+  it "splits tokens", focus: true do
+    expect(1).to eq(1)
+  end
+end
+
+RSpec.describe "Parser" do
+  context "with keyword metadata", focus: true do
+    it "runs focused", focus: true do
+      expect(1).to eq(1)
+    end
+  end
+
+  it "runs normally" do
+    expect(1).to eq(1)
+  end
+
+  describe "unready group", skip: "not ready" do
+    it "is held back", skip: "not ready" do
+      expect(1).to eq(2)
+    end
+  end
+end
+"""
+    let decls = parseRspecDeclarations("/project",
+      "/project/spec/parser_spec.rb", source)
+    check decls.mapIt((it.name, it.tags)) == @[
+      ("Lexer", @["focus"]),
+      ("splits tokens", @["focus"]),
+      ("Parser", newSeq[string]()),
+      ("with keyword metadata", @["focus"]),
+      ("runs focused", @["focus"]),
+      ("runs normally", newSeq[string]()),
+      ("unready group", @["skip"]),
+      ("is held back", @["skip"])]
+
+  test "Minitest discovery finds test_*.rb files under test/ as well as *_test.rb files":
+    ## Minitest projects name their test files `*_test.rb` or, following
+    ## Rake::TestTask's default `test/test*.rb` pattern, `test_*.rb` inside
+    ## `test/`. Only the `test/` directory rule finds the second kind, so
+    ## this pins that a file with no `_test` suffix is still discovered when
+    ## it lives under `test/` (given as the absolute path discovery walks),
+    ## while a Ruby file outside `test/` without the suffix is not a
+    ## candidate at all.
+    let root = getTempDir() / ("ct-minitest-test-dir-" &
+      $getCurrentProcessId())
+    removeDir(root)
+    createDir(root / "test")
+    createDir(root / "lib")
+    defer: removeDir(root)
+    writeFile(root / "Gemfile",
+      "source \"https://rubygems.org\"\ngem \"minitest\"\n")
+    writeFile(root / "lib" / "widget.rb", "class Widget\nend\n")
+    writeFile(root / "test" / "gadget_test.rb", """
+require "minitest/autorun"
+
+class GadgetTest < Minitest::Test
+  def test_works
+    assert true
+  end
+end
+""")
+    writeFile(root / "test" / "test_widget.rb", """
+require "minitest/autorun"
+
+class WidgetTest < Minitest::Test
+  def test_spins
+    assert true
+  end
+end
+""")
+
+    check isCandidateMinitestFile(root / "test" / "gadget_test.rb")
+    check isCandidateMinitestFile(root / "test" / "test_widget.rb")
+    check not isCandidateMinitestFile(root / "lib" / "widget.rb")
+
+    let provider = newRubyMinitestM1Provider().provider
+    check provider.detect(root).value
+    let catalog = provider.discoverProject(root).value
+    check catalog.items.mapIt((it.selector, it.file)) == @[
+      ("test/gadget_test.rb::GadgetTest", "test/gadget_test.rb"),
+      ("GadgetTest#test_works", "test/gadget_test.rb"),
+      ("test/test_widget.rb::WidgetTest", "test/test_widget.rb"),
+      ("WidgetTest#test_spins", "test/test_widget.rb")]
