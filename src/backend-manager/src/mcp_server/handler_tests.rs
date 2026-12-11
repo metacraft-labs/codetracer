@@ -1494,8 +1494,7 @@ fn a_relative_request_names_an_absolute_entry_under_the_recorded_workdir() {
 }
 
 /// A file the source list names but that is missing on this host is an I/O
-/// failure on a file of the recording, not "not in the recording"; an
-/// empty path is not in the recording.
+/// failure on a file of the recording, not "not in the recording".
 #[test]
 fn a_listed_file_missing_on_disk_is_not_reported_as_outside_the_recording() {
     let tmp = tempfile::tempdir().expect("scratch");
@@ -1520,10 +1519,40 @@ fn a_listed_file_missing_on_disk_is_not_reported_as_outside_the_recording() {
     .expect_err("the file is not there");
     assert!(err.starts_with("source file not found"), "{err}");
     assert!(!err.starts_with(NOT_IN_RECORDING), "{err}");
+}
 
-    let err = read_source_from_trace_dir(trace, "", HostSourceReads::Allowed)
-        .expect_err("an empty path names nothing");
-    assert!(err.starts_with(NOT_IN_RECORDING), "{err}");
+/// An empty path names no file of the recording, and the refusal says it
+/// is empty.  `Path` arithmetic alone would not refuse it: joined to the
+/// recorded working directory it is that directory, so a recording whose
+/// working directory is also a source-list entry (recording content can
+/// name anything, a host file included) would otherwise have that entry
+/// served for an empty path.
+#[test]
+fn an_empty_path_names_no_file_of_the_recording() {
+    let tmp = tempfile::tempdir().expect("scratch");
+    let host_file = tmp.path().join("notes.txt");
+    std::fs::write(&host_file, "host notes").expect("write");
+    let host_file = host_file.to_str().expect("UTF-8");
+    let trace = tmp.path().join("trace");
+    std::fs::create_dir_all(&trace).expect("trace dir");
+    crate::trace_metadata::tests::write_trace_ct(
+        &trace,
+        "app.py",
+        host_file,
+        &[],
+        &[host_file],
+        &[],
+    );
+    let trace = trace.to_str().expect("UTF-8");
+
+    for host_reads in [HostSourceReads::Refused, HostSourceReads::Allowed] {
+        let err = read_source_from_trace_dir(trace, "", host_reads)
+            .expect_err("an empty path names nothing");
+        assert!(
+            err.starts_with(NOT_IN_RECORDING) && err.contains("empty"),
+            "{host_reads:?}: {err}"
+        );
+    }
 }
 
 /// The server serves a source file of up to 16 MiB from the file system,
