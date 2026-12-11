@@ -1276,3 +1276,8 @@ src/frontend/tui/tests/plat81-plugin-panes-mutation-control.sha256	src/frontend/
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/headless_session.nim	50cbd359a8a91ae7a2b878d4abfed0ae54c86d6676b8ab6061c1e01c65dc8c7c	d65e00efe3ece2e8d3bf1111cc7ad202e61a75f1dbc42dc64a032b93d622546e
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/gpui/main.nim	5b5b0c5049ad9e77e2536a0f3323dcb7e99b2daee382a9d0b78ab61b0ff21a6a	ea0e2eb5fc7a1b628706c5ae60f3b2bcbb33f6581880765311ad8788d389d1b6
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/gpui/main.nim	0c7c7ace190b9d2d8d9a8ff98a96d37c3205071761a6936fa3080229b0763702	ea0e2eb5fc7a1b628706c5ae60f3b2bcbb33f6581880765311ad8788d389d1b6
+
+# 2026-12-11, the justfile's test-plugin-host-wasm recipe runs ct-plugin-engine's
+# contract tests (src/plugin-host/engine/tests) first: plat17-wasm's justfile digest
+# owes a re-grade for those bytes.
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	f9c43f2efcb23a0a59a73d519ec39775dcfccf76cea49288082417b7b698a5dc	291ec6713ca36ebc5bca65aa3d8038153b99bd832b99502012d3f386a68016c3
