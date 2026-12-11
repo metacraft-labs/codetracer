@@ -162,6 +162,11 @@ type
     ## `activeDriver` register: a former driver may release a lease that a
     ## newer grant has superseded, and that release has to be accepted whether
     ## it arrives before or after the newer grant.
+    ##
+    ## A lease id names one principal. A grant or request naming a lease id
+    ## that is already recorded for somebody else is refused, so the holder
+    ## of a lease can only ever release that lease, never a lease that was
+    ## later handed to someone else under the same id.
     leaseId*: DriverLeaseId
     principalId*: PrincipalId
 
@@ -415,3 +420,20 @@ proc snapshot*(document: SharedSessionDocument): SharedSessionSnapshot =
     state: document.state,
     appliedOpIds: document.appliedOpIds,
   )
+
+proc recordDriverLeaseHolder*(state: var SharedSessionViewState;
+                              leaseId: DriverLeaseId;
+                              principalId: PrincipalId): bool =
+  ## Add `(leaseId, principalId)` to `state.driverLeaseHolders` and return
+  ## whether the pair is new. A pair with an empty side would authorise
+  ## nothing and is not added. The reducer calls this for every grant and
+  ## request it accepts; the snapshot decoder calls it for every record it
+  ## reads and for the active lease (see `parseSharedSessionViewState`).
+  if leaseId.len == 0 or principalId.len == 0:
+    return false
+  for holder in state.driverLeaseHolders:
+    if holder.leaseId == leaseId and holder.principalId == principalId:
+      return false
+  state.driverLeaseHolders.add DriverLeaseHolder(
+    leaseId: leaseId, principalId: principalId)
+  true

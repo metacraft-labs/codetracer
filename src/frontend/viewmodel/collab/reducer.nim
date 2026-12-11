@@ -464,50 +464,57 @@ proc driverLeaseId(op: ViewOpEnvelope): DriverLeaseId =
 # too: for a grant that names the grantee; for a request or a release it can
 # only restate the sender, and `driverOpRefusal` refuses one that names anybody
 # else. The payload never decides whether a release is allowed. Whether the
-# sender holds the lease comes from `driverLeaseHolders` and `activeDriver`,
-# which only accepted grants and requests write.
+# sender holds the lease comes from `driverLeaseHolders`, which only accepted
+# grants and requests write (and the snapshot decoder, for the active lease
+# of a snapshot written before the record existed). A lease id names one
+# principal: a grant or request naming an id already recorded for somebody
+# else is refused, so a release by a lease's holder only ever ends that
+# holder's own lease.
 
 proc holdsDriverLease*(state: SharedSessionViewState;
                        principalId: PrincipalId;
                        leaseId: DriverLeaseId): bool =
-  ## Whether `leaseId` was issued to `principalId`.
+  ## Whether `leaseId` was issued to `principalId`, read from
+  ## `driverLeaseHolders` alone.
   ##
-  ## The `activeDriver` comparison answers for the active lease even in a
-  ## state decoded from a snapshot written before `driverLeaseHolders`
-  ## existed. Every lease issued since is in the record, including one a
-  ## newer grant has superseded, which its former holder may still release.
+  ## The record only grows, so once a replica has accepted the grant or
+  ## request that issued a lease, the answer for that lease never changes:
+  ## a release sent after its lease was issued is decided the same way on
+  ## every replica, whatever else arrives in between. That includes a lease
+  ## a newer grant has superseded, which its former holder may still release.
   if principalId.len == 0 or leaseId.len == 0:
     return false
-  if state.activeDriver.leaseId == leaseId and
-      state.activeDriver.principalId == principalId:
-    return true
   for holder in state.driverLeaseHolders:
     if holder.leaseId == leaseId and holder.principalId == principalId:
       return true
   false
 
-proc recordDriverLeaseHolder(state: var SharedSessionViewState;
-                             leaseId: DriverLeaseId;
-                             principalId: PrincipalId): bool =
-  ## Add `(leaseId, principalId)` to the record and return whether the pair is
-  ## new. A pair with an empty side would authorise nothing and is not added.
-  if leaseId.len == 0 or principalId.len == 0:
-    return false
+proc driverLeaseIssuedToAnother(state: SharedSessionViewState;
+                                leaseId: DriverLeaseId;
+                                principalId: PrincipalId): bool =
+  ## Whether `leaseId` is already recorded for a principal other than
+  ## `principalId`.
   for holder in state.driverLeaseHolders:
-    if holder.leaseId == leaseId and holder.principalId == principalId:
-      return false
-  state.driverLeaseHolders.add DriverLeaseHolder(
-    leaseId: leaseId, principalId: principalId)
-  true
+    if holder.leaseId == leaseId and holder.principalId != principalId:
+      return true
+  false
 
 proc driverGrantee(op: ViewOpEnvelope): PrincipalId =
   ## The principal a request or grant issues its lease to. A request is
-  ## always for its sender. A grant names its grantee in the payload and
-  ## falls back to the sender when it names nobody.
-  if op.kind == vokGrantDriver:
-    getStrField(op.payload, ["principalId"], op.principalId)
-  else:
+  ## always for its sender. A grant names its grantee in the payload's
+  ## `principalId` and is for its sender when the payload names nobody. A
+  ## `principalId` that is not a non-empty string names no principal at all:
+  ## the result is then "", which `driverOpRefusal` refuses, rather than a
+  ## silent fall back to the sender or a lease issued to nobody.
+  if op.kind != vokGrantDriver:
+    return op.principalId
+  let named = if op.payload.isNil: nil else: op.payload{"principalId"}
+  if named.isNil:
     op.principalId
+  elif named.kind == JString:
+    named.getStr
+  else:
+    ""
 
 proc applyDriver(state: var SharedSessionViewState; op: ViewOpEnvelope): bool =
   ## Called only for an operation `driverOpRefusal` has accepted.
@@ -873,22 +880,32 @@ proc driverOpRefusal(state: SharedSessionViewState; op: ViewOpEnvelope): string 
   ##
   ##   * request: the sender holds `capControlDebugger`, and any payload
   ##     principal is the sender — a request is always for oneself;
-  ##   * grant, revoke: the sender holds `capControlDebugger`. A grant's
-  ##     payload principal is its grantee, so it is not compared;
+  ##   * grant: the sender holds `capControlDebugger`. A grant's payload
+  ##     principal is its grantee, so it is not compared with the sender, but
+  ##     it must be a non-empty string (`driverGrantee`);
+  ##   * request, grant: the lease id is not already issued to a principal
+  ##     other than the one this operation issues it to;
+  ##   * revoke: the sender holds `capControlDebugger`;
   ##   * release: any payload principal is the sender, and the sender either
   ##     holds the lease (`holdsDriverLease`) or holds `capControlDebugger`.
   ##
   ## A refusal is returned before `applyDriver` runs, so a refused release
-  ## neither closes its lease id nor is recorded as applied.
+  ## neither closes its lease id nor is recorded as applied, and a refused
+  ## grant or request records no holder.
   let debuggerControl = state.hasLiveCapability(
     op.principalId, capControlDebugger, "activeDriver", op.capabilityIds)
   case op.kind
-  of vokRequestDriver:
-    if not op.payloadPrincipalIsSender:
+  of vokRequestDriver, vokGrantDriver:
+    if op.kind == vokRequestDriver and not op.payloadPrincipalIsSender:
       return "driver request names a principalId other than its sender"
     if not debuggerControl:
       return "principal cannot change active driver"
-  of vokGrantDriver, vokRevokeDriver:
+    let grantee = op.driverGrantee
+    if grantee.len == 0:
+      return "driver grant names no principal"
+    if state.driverLeaseIssuedToAnother(op.driverLeaseId, grantee):
+      return "driver lease is already issued to another principal"
+  of vokRevokeDriver:
     if not debuggerControl:
       return "principal cannot change active driver"
   of vokReleaseDriver:

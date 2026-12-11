@@ -419,12 +419,18 @@ proc parseSharedSessionViewState*(node: JsonNode): SharedSessionViewState =
   result.activeDriver = parseDriverRegister(node{"activeDriver"})
   for leaseId in node{"closedDriverLeases"}.getElems(@[]):
     result.closedDriverLeases.add leaseId.getStr("")
-  # A snapshot written before this field existed has no record; the reducer
-  # then still treats the active driver as the holder of the active lease.
   for holderNode in node{"driverLeaseHolders"}.getElems(@[]):
     var holder: DriverLeaseHolder
     if parseDriverLeaseHolder(holderNode, holder):
-      result.driverLeaseHolders.add holder
+      discard result.recordDriverLeaseHolder(holder.leaseId, holder.principalId)
+  # The reducer records a lease before it can make it the active one, so the
+  # active lease is always in the record. A snapshot written before the
+  # record existed has none, and the active lease is the one pair it still
+  # implies; restoring it here lets the reducer read who holds a lease from
+  # the record alone, an answer that a later grant replacing the active driver
+  # cannot change. For any newer snapshot this adds nothing.
+  discard result.recordDriverLeaseHolder(
+    result.activeDriver.leaseId, result.activeDriver.principalId)
   result.focusedPanelId = parseLwwStringRegister(node{"focusedPanelId"})
   for grantNode in node{"capabilityGrants"}.getElems(@[]):
     # The bool is the admission decision and there is nowhere to discard it:
