@@ -24,12 +24,13 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::{
     fs::create_dir_all,
-    io::{AsyncReadExt, AsyncWriteExt, WriteHalf},
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt, WriteHalf},
     process::{Child, Command},
     sync::{
         Mutex,
         mpsc::{self, UnboundedReceiver, UnboundedSender},
     },
+    task::JoinHandle,
     time::sleep,
 };
 
@@ -416,15 +417,90 @@ async fn accept_unless_exited<T>(
     }
 }
 
+/// How the frontend's connection to a single-client session manager ended.
+///
+/// The single-client manager ([`BackendManager::new`]) serves one connection,
+/// its frontend's: the GUI's main process or `ct host`'s server.  When that
+/// connection ends there is no one left to serve, so the manager shuts down
+/// (`main.rs`), and the replays it started go with it.
+#[derive(Debug)]
+pub enum FrontendDisconnect {
+    /// The frontend closed the connection: a read returned end of file.
+    Closed,
+    /// Reading from the connection failed, as it does with `ECONNRESET`
+    /// when the frontend went with data it had not read.
+    ReadFailed(std::io::Error),
+}
+
+/// Dispatch the DAP messages the frontend sends on `reader` to `manager`,
+/// in order, until its connection ends; return how it ended.
+///
+/// End of file ends it: a read of a closed connection returns end of file at
+/// once, every time, so a loop that took it for a read of no bytes and read
+/// again spun on a core for ever once the frontend had gone.  A read error
+/// ends it as well, except `Interrupted`, which is retried
+/// (<https://doc.rust-lang.org/std/io/enum.ErrorKind.html#variant.Interrupted>).
+async fn dispatch_frontend_messages<R>(
+    mut reader: R,
+    manager: Arc<Mutex<BackendManager>>,
+) -> FrontendDisconnect
+where
+    R: AsyncRead + Unpin,
+{
+    let mut parser = DapParser::new();
+
+    let mut buff = vec![0; 8 * 1024];
+
+    loop {
+        let cnt = match reader.read(&mut buff).await {
+            Ok(0) => return FrontendDisconnect::Closed,
+            Ok(cnt) => cnt,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return FrontendDisconnect::ReadFailed(err),
+        };
+        parser.add_bytes(&buff[..cnt]);
+
+        loop {
+            let message = match parser.get_message() {
+                Some(Ok(message)) => Some(message),
+                Some(Err(err)) => {
+                    error!("Invalid DAP message received. Error: {err}");
+                    None
+                }
+                None => None,
+            };
+
+            let Some(message) = message else {
+                break;
+            };
+
+            let mut res = manager.lock().await;
+            if let Err(err) = res.dispatch_message(message).await {
+                error!("Can't handle DAP message. Error: {err}");
+            }
+        }
+    }
+}
+
 // TODO: cleanup on exit
 // TODO: Handle signals
 impl BackendManager {
     // -----------------------------------------------------------------------
-    // Legacy single-client constructor — UNCHANGED from the original code.
+    // Legacy single-client constructor
     // -----------------------------------------------------------------------
 
+    /// Legacy single-client constructor: listens on
+    /// `<tmp>/session-manager/<pid>.sock` and serves the one connection made
+    /// to it, the frontend's.
+    ///
+    /// Returns the manager and the task that dispatches the frontend's
+    /// messages.  The task ends when the frontend's connection does, and says
+    /// how ([`FrontendDisconnect`]); the caller (`main.rs`) then shuts the
+    /// manager down, and its replays are killed as it is dropped (each is
+    /// started with `kill_on_drop`).
     #[cfg(unix)]
-    pub async fn new() -> Result<Arc<Mutex<Self>>, Box<dyn Error>> {
+    pub async fn new() -> Result<(Arc<Mutex<Self>>, JoinHandle<FrontendDisconnect>), Box<dyn Error>>
+    {
         let res = Arc::new(Mutex::new(Self {
             children: vec![],
             children_receivers: vec![],
@@ -449,7 +525,7 @@ impl BackendManager {
         let socket_path = socket_dir.join(std::process::id().to_string() + ".sock");
         _ = remove_file(&socket_path).await;
 
-        let mut socket_read;
+        let socket_read;
         let mut socket_write;
 
         info!("Socket listening on: {}", socket_path.display());
@@ -514,44 +590,9 @@ impl BackendManager {
             }
         });
 
-        tokio::spawn(async move {
-            let mut parser = DapParser::new();
+        let frontend = tokio::spawn(dispatch_frontend_messages(socket_read, res1));
 
-            let mut buff = vec![0; 8 * 1024];
-
-            loop {
-                match socket_read.read(&mut buff).await {
-                    Ok(cnt) => {
-                        parser.add_bytes(&buff[..cnt]);
-
-                        loop {
-                            let message = match parser.get_message() {
-                                Some(Ok(message)) => Some(message),
-                                Some(Err(err)) => {
-                                    error!("Invalid DAP message received. Error: {err}");
-                                    None
-                                }
-                                None => None,
-                            };
-
-                            let Some(message) = message else {
-                                break;
-                            };
-
-                            let mut res = res1.lock().await;
-                            if let Err(err) = res.dispatch_message(message).await {
-                                error!("Can't handle DAP message. Error: {err}");
-                            }
-                        }
-                    }
-                    Err(err) => {
-                        error!("Can't read from frontend socket! Error: {err}");
-                    }
-                }
-            }
-        });
-
-        Ok(res)
+        Ok((res, frontend))
     }
 
     /// Legacy single-client constructor for Windows — uses TCP on localhost.
@@ -559,8 +600,12 @@ impl BackendManager {
     /// Binds a TCP listener on `127.0.0.1:0` (OS-assigned port), writes the
     /// port number to a file so the frontend can connect, then waits for a
     /// single connection.
+    ///
+    /// Returns the manager and the task that dispatches the frontend's
+    /// messages, which ends when the frontend's connection does, as on Unix.
     #[cfg(windows)]
-    pub async fn new() -> Result<Arc<Mutex<Self>>, Box<dyn Error>> {
+    pub async fn new() -> Result<(Arc<Mutex<Self>>, JoinHandle<FrontendDisconnect>), Box<dyn Error>>
+    {
         let res = Arc::new(Mutex::new(Self {
             children: vec![],
             children_receivers: vec![],
@@ -598,7 +643,7 @@ impl BackendManager {
             port_file.display()
         );
 
-        let mut socket_read;
+        let socket_read;
         let mut socket_write;
 
         match listener.accept().await {
@@ -659,44 +704,9 @@ impl BackendManager {
             }
         });
 
-        tokio::spawn(async move {
-            let mut parser = DapParser::new();
+        let frontend = tokio::spawn(dispatch_frontend_messages(socket_read, res1));
 
-            let mut buff = vec![0; 8 * 1024];
-
-            loop {
-                match socket_read.read(&mut buff).await {
-                    Ok(cnt) => {
-                        parser.add_bytes(&buff[..cnt]);
-
-                        loop {
-                            let message = match parser.get_message() {
-                                Some(Ok(message)) => Some(message),
-                                Some(Err(err)) => {
-                                    error!("Invalid DAP message received. Error: {err}");
-                                    None
-                                }
-                                None => None,
-                            };
-
-                            let Some(message) = message else {
-                                break;
-                            };
-
-                            let mut res = res1.lock().await;
-                            if let Err(err) = res.dispatch_message(message).await {
-                                error!("Can't handle DAP message. Error: {err}");
-                            }
-                        }
-                    }
-                    Err(err) => {
-                        error!("Can't read from frontend socket! Error: {err}");
-                    }
-                }
-            }
-        });
-
-        Ok(res)
+        Ok((res, frontend))
     }
 
     // -----------------------------------------------------------------------
@@ -7995,6 +8005,135 @@ mod replay_id_tag_tests {
     #[test]
     fn a_message_that_is_not_an_object_passes_through() {
         assert_eq!(tag_with_replay_id(json!("raw"), 1), json!("raw"));
+    }
+}
+
+/// The single-client manager's read loop (`dispatch_frontend_messages`)
+/// stops when its frontend's connection ends, and says how: at end of file,
+/// which a read of a closed connection returns every time, and at a read
+/// error.  It read again after either, so the manager spun on a core for
+/// ever once its frontend had gone; `tests/frontend_disconnect_test.rs`
+/// drives the binary through the same cases.
+#[cfg(test)]
+mod frontend_disconnect_tests {
+    use super::{BackendManager, FrontendDisconnect, dispatch_frontend_messages};
+    use crate::dap_parser::DapParser;
+    use serde_json::{Value, json};
+    use std::collections::VecDeque;
+    use std::io;
+    use std::pin::Pin;
+    use std::sync::Arc;
+    use std::task::{Context, Poll};
+    use tokio::io::{AsyncRead, ReadBuf};
+    use tokio::sync::{
+        Mutex,
+        mpsc::{self, UnboundedReceiver},
+    };
+
+    /// A frontend connection whose reads return `reads` in order, then end
+    /// of file.  A read after the connection has ended (after end of file,
+    /// or after an error other than `Interrupted`) fails the test: it is the
+    /// read the loop must not make.
+    struct ScriptedConnection {
+        reads: VecDeque<io::Result<Vec<u8>>>,
+        ended: bool,
+    }
+
+    impl ScriptedConnection {
+        fn new(reads: impl IntoIterator<Item = io::Result<Vec<u8>>>) -> Self {
+            Self {
+                reads: reads.into_iter().collect(),
+                ended: false,
+            }
+        }
+    }
+
+    impl AsyncRead for ScriptedConnection {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            assert!(
+                !self.ended,
+                "the frontend connection was read again after it had ended"
+            );
+            match self.reads.pop_front().unwrap_or_else(|| Ok(Vec::new())) {
+                Ok(bytes) => {
+                    self.ended = bytes.is_empty();
+                    buf.put_slice(&bytes);
+                    Poll::Ready(Ok(()))
+                }
+                Err(err) => {
+                    self.ended = err.kind() != io::ErrorKind::Interrupted;
+                    Poll::Ready(Err(err))
+                }
+            }
+        }
+    }
+
+    /// A single-client manager, and the channel its answers to the frontend
+    /// go out on.
+    fn single_client_manager() -> (Arc<Mutex<BackendManager>>, UnboundedReceiver<Value>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let manager = BackendManager {
+            children: vec![],
+            children_receivers: vec![],
+            parent_senders: vec![],
+            selected: 0,
+            manager_receiver: None,
+            manager_sender: Some(tx),
+            daemon_state: None,
+        };
+        (Arc::new(Mutex::new(manager)), rx)
+    }
+
+    fn ping(seq: i64) -> Vec<u8> {
+        DapParser::to_bytes(&json!({"type": "request", "seq": seq, "command": "ct/ping"}))
+    }
+
+    #[tokio::test]
+    async fn end_of_file_ends_the_loop() {
+        let (manager, _answers) = single_client_manager();
+        let ended = dispatch_frontend_messages(ScriptedConnection::new([]), manager).await;
+        assert!(matches!(ended, FrontendDisconnect::Closed), "{ended:?}");
+    }
+
+    #[tokio::test]
+    async fn a_read_error_ends_the_loop_and_is_returned() {
+        let (manager, _answers) = single_client_manager();
+        let reset = io::Error::from(io::ErrorKind::ConnectionReset);
+        let ended =
+            dispatch_frontend_messages(ScriptedConnection::new([Err(reset)]), manager).await;
+        match ended {
+            FrontendDisconnect::ReadFailed(err) => {
+                assert_eq!(err.kind(), io::ErrorKind::ConnectionReset, "{err}");
+            }
+            FrontendDisconnect::Closed => panic!("the read error was reported as end of file"),
+        }
+    }
+
+    #[tokio::test]
+    async fn messages_before_the_end_are_answered_and_an_interrupted_read_is_retried() {
+        let (manager, mut answers) = single_client_manager();
+        let second = ping(2);
+        let (first_half, second_half) = second.split_at(second.len() / 2);
+        let connection = ScriptedConnection::new([
+            Ok(ping(1)),
+            Err(io::Error::from(io::ErrorKind::Interrupted)),
+            Ok(first_half.to_vec()),
+            Ok(second_half.to_vec()),
+        ]);
+
+        let ended = dispatch_frontend_messages(connection, manager).await;
+
+        assert!(matches!(ended, FrontendDisconnect::Closed), "{ended:?}");
+        let mut answered = Vec::new();
+        while let Ok(answer) = answers.try_recv() {
+            answered.push(answer);
+        }
+        let answered_seqs: Vec<&Value> = answered.iter().map(|a| &a["request_seq"]).collect();
+        assert_eq!(answered_seqs, [&json!(1), &json!(2)], "{answered:?}");
     }
 }
 

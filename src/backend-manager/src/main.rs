@@ -48,10 +48,9 @@ use tokio::{
     fs::{create_dir_all, read_to_string, remove_file, write},
     io::{AsyncReadExt, AsyncWriteExt},
     signal,
-    sync::mpsc,
 };
 
-use crate::backend_manager::BackendManager;
+use crate::backend_manager::{BackendManager, FrontendDisconnect};
 use crate::config::{DaemonConfig, DaemonPaths};
 use crate::dap_parser::DapParser;
 use crate::paths::CODETRACER_PATHS;
@@ -3761,14 +3760,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
 
     // ------------------------------------------------------------------
-    // Legacy single-client mode (original behaviour, unchanged)
+    // Legacy single-client mode
     // ------------------------------------------------------------------
     flexi_logger::init();
 
-    // TODO: maybe implement shutdown message?
-    let (_shutdown_send, mut shutdown_recv) = mpsc::unbounded_channel::<()>();
-
-    let mgr = BackendManager::new().await?;
+    let (mgr, frontend) = BackendManager::new().await?;
 
     if let Some(cmd) = cli.start {
         let mut mgr = mgr.lock().await;
@@ -3776,11 +3772,24 @@ async fn main() -> Result<(), Box<dyn Error>> {
         mgr.start_replay(&cmd, &[]).await?;
     }
 
+    // The frontend is this manager's only client: once its connection has
+    // ended there is no one left to serve, so the manager exits, and the
+    // replays it started are killed as it is dropped (`kill_on_drop`).
     tokio::select! {
         _ = signal::ctrl_c() => {
             cli_println(format_args!("Ctrl+C detected. Shutting down..."));
         },
-        _ = shutdown_recv.recv() => {},
+        ended = frontend => match ended {
+            Ok(FrontendDisconnect::Closed) => {
+                info!("The frontend closed its connection. Shutting down...");
+            }
+            Ok(FrontendDisconnect::ReadFailed(err)) => {
+                warn!("Reading from the frontend failed: {err}. Shutting down...");
+            }
+            Err(err) => {
+                error!("The task serving the frontend ended abnormally: {err}. Shutting down...");
+            }
+        },
     }
 
     Ok(())
