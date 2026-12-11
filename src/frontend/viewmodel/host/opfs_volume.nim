@@ -1,7 +1,7 @@
 ## The OPFS implementation of `StoreVolume` — Noir-Studio.md §4's substrate.
 ##
-## This module and `web_browser.nim` are the *only* two in the web
-## instantiation that touch a browser API. Everything else —
+## This module, `web_browser.nim` and `web_locks.nim` are the *only* three in
+## the web instantiation that touch a browser API. Everything else —
 ## `platform/project_store.nim`, `platform/web_platform.nim`,
 ## `platform/archive.nim`, `platform/web_entry.nim` — is host-free and is
 ## compiled by `ci/test/hostfree-build.sh` and run by `vm-unit-js`. That split

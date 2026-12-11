@@ -133,6 +133,7 @@ proc fakeBridge(volume: StoreVolume; host: WasmHost): BrowserBridge =
     persistenceGranted: true,
     persistenceAnswered: true,
     ownerId: "tab-under-test",
+    webLocks: noWebLocks(),
     nowMs: proc(): int64 = t0,
     tab: fakeTabBridge(),
     shareLinkOrigin: "",
