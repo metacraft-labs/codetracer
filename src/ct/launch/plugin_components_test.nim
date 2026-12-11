@@ -85,7 +85,7 @@ if paramCount() == 3 and paramStr(1) == LedgerWriterFlag:
       quit(1)
   quit(0)
 
-const ExpectedAssertions = 147
+const ExpectedAssertions = 174
   ## Written from a run, and asserted against the tally at the end of the file.
 
 var countedAssertions = 0
@@ -145,6 +145,33 @@ proc manifestFor(id: string; version = "1.0.0"; caps: seq[string] = @[]): string
     if "fs:read" in caps:
       body.add ", \"paths\": {\"read\": [\"/tmp\"]}"
   body & "}"
+
+proc packagedManifestFor(id: string): string =
+  ## `manifestFor` plus what `loadPluginPackages` needs to read a one-plugin
+  ## `plugin.json` as a package: the `executable` that hosts it, the `process`
+  ## grant a natively hosted plugin has to declare, and the `traceEgress`
+  ## acknowledgement that `process` requires.
+  let body = manifestFor(id, caps = @["process"])
+  body[0 ..< body.high] & ", \"executable\": \"bin/" & id & "\", " &
+    "\"traceEgress\": {\"acknowledged\": true, " &
+    "\"statement\": \"a test fixture that sends nothing anywhere\"}}"
+
+proc makeUnreadableFileAt(path: string) =
+  ## A regular file at `path` that is there and cannot be read, for EVERY
+  ## user. A mode-000 file is not that: root reads it anyway, and these suites
+  ## also run as root in containers.
+  ##
+  ## On Linux it is a symlink to `/proc/self/mem`: `stat` reports a regular
+  ## file, and reading it from offset 0 fails with EIO in whichever process
+  ## reads it, because no process maps its lowest page
+  ## (https://man7.org/linux/man-pages/man5/proc_pid_mem.5.html). Elsewhere
+  ## it is the mode-000 file.
+  createDir(path.parentDir)
+  when defined(linux):
+    createSymlink("/proc/self/mem", path)
+  else:
+    writeFile(path, "grant\tdemo\tprocess\t2026-08-14\tunreadable\n")
+    setFilePermissions(path, {})
 
 proc makeActive(root, name, version: string) =
   ## `install_one`'s own `ln -sfn "../components/v1/$C@$V" "$R/active/$C"`,
@@ -222,6 +249,31 @@ suite "PLAT-10: a plugin is discovered where `ct install` put it":
     ck e.detail.contains("ct install demo-plugin")
     ck e.detail.contains("ct uninstall demo-plugin@1.0.0")
     ck e.detail.contains("somebody.else")
+
+  test "a plugin is READ AS A PACKAGE when its id is its component name":
+    # `loadPluginPackages` is where `identityProblem` is enforced: the plugin
+    # whose id is its component name loads, and only the other one is refused,
+    # naming the component it was installed as.
+    writeComponent(userRoot, "demo-plugin", "1.0.0",
+                   manifest = packagedManifestFor("demo-plugin"))
+    writeComponent(userRoot, "other-plugin", "1.0.0",
+                   manifest = packagedManifestFor("somebody.else"))
+    let load = loadPluginPackages(discoverPlugins(collectComponentLevels(), @[]))
+    var loaded: seq[string] = @[]
+    for p in load.packages: loaded.add $p.installed.component
+    ckEq loaded, @["demo-plugin@1.0.0"]
+    ckEq load.problems.len, 1
+    ckEq load.problems[0].code, pecPluginIdComponentMismatch
+    ck load.problems[0].detail.contains("'other-plugin'")
+
+  test "a one-plugin manifest that names no executable is refused, not run":
+    writeComponent(userRoot, "demo-plugin", "1.0.0",
+                   manifest = manifestFor("demo-plugin", caps = @["process"]))
+    let load = loadPluginPackages(discoverPlugins(collectComponentLevels(), @[]))
+    ckEq load.packages.len, 0
+    ckEq load.problems.len, 1
+    ckEq load.problems[0].code, pecBadPackage
+    ck load.problems[0].detail.contains("\"executable\"")
 
   test "the highest version wins, and the others are not returned":
     for v in ["1.0.0", "1.2.0", "1.1.0"]:
@@ -336,6 +388,26 @@ suite "PLAT-10: .ctrc pins select the version, from a file on disk":
     ckEq d.problems.len, 0
     ckEq d.plugins.len, 1          # demo-plugin, unpinned
     ckEq d.plugins[0].component.name, "demo-plugin"
+
+  test "a `.ctrc` over the launcher's pin limit is a problem, because `ct` exits on it":
+    var overLimit = ""
+    for i in 0 .. MaxCtrcPins:     # MaxCtrcPins + 1 pins
+      overLimit.add "pin" & $i & " = 1.0.0\n"
+    writeFile(tmp / "project" / ".ctrc", overLimit)
+    let d = discoverInstalledPlugins(project)
+    ckEq d.ctrcPath, tmp / "project" / ".ctrc"
+    ckEq d.problems.len, 1
+    ck d.problems[0].detail.contains("more than " & $MaxCtrcPins)
+    ck d.problems[0].detail.contains(tmp / "project" / ".ctrc")
+    # The control: the same walk over a file AT the limit reports nothing.
+    var atLimit = ""
+    for i in 0 ..< MaxCtrcPins:
+      atLimit.add "pin" & $i & " = 1.0.0\n"
+    writeFile(tmp / "project" / ".ctrc", atLimit)
+    let within = discoverInstalledPlugins(project)
+    ckEq within.problems.len, 0
+    ckEq within.pins.len, MaxCtrcPins
+    ckEq within.names(), @["demo-plugin@2.0.0"]
 
 suite "PLAT-10: a plugin component is not a dispatchable component":
 
@@ -454,6 +526,20 @@ suite "PLAT-10: levels, in the launcher's priority order":
     let d = discoverPlugins(collectComponentLevels(), @[])
     ckEq d.plugins.len, 0
     ckEq d.codes(), @[pecPluginAlsoDispatchable]
+
+  test "a pin missing at every level is ONE refusal, from the level that claims the name":
+    # The same shadow by name, for a pin: the user level's refusal claims the
+    # name, so the system level's copy is neither loaded nor refused again.
+    writeComponent(userRoot, "demo-plugin", "1.0.0",
+                   manifest = manifestFor("demo-plugin", "1.0.0"))
+    writeComponent(systemRoot, "demo-plugin", "2.0.0",
+                   manifest = manifestFor("demo-plugin", "2.0.0"))
+    let d = discoverPlugins(collectComponentLevels(),
+                            @[CtrcPin(name: "demo-plugin", version: "9.9.9")])
+    ckEq d.plugins.len, 0
+    ckEq d.codes(), @[pecPinnedVersionMissing]
+    ck d.problems[0].detail.contains("1.0.0")
+    ck not d.problems[0].detail.contains("2.0.0")
 
   test "the report names what is installed, what refused, and the pins":
     writeComponent(userRoot, "demo-plugin", "1.0.0",
@@ -664,6 +750,34 @@ suite "PLAT-10: the grant ledger on disk":
     let errs = ledgerProblemErrors(parse)
     ckEq errs.len, 1
     ck errs[0].namesPlugin()
+
+  test "a ledger that is there and cannot be read is a PROBLEM, not an empty ledger":
+    # "Nobody has granted anything" and "the grants could not be read" must
+    # not look alike (see `loadGrantLedgerFrom`).
+    let path = grantLedgerPath()
+    makeUnreadableFileAt(path)
+    ck fileExists(path)
+    let parse = loadGrantLedger()
+    ckEq parse.problems.len, 1
+    ck parse.problems[0].contains("could not read the grant ledger at '" &
+                                  path & "'")
+    ckEq parse.ledger.entries.len, 0
+
+  test "a write that fails is REPORTED, never answered with success":
+    # "" means the decision is on disk. A regular file where the ledger's
+    # directory goes makes the write fail for every user, root included.
+    let blocked = tmp / "a-file-where-the-directory-goes"
+    writeFile(blocked, "")
+    let path = blocked / "grants.tsv"
+    var l: GrantLedger
+    ckEq l.grant("demo-plugin", capProcess, "2026-08-14T09:00:00Z"),
+         groRecorded
+    ck saveGrantLedgerTo(l, path).contains(
+      "could not write the grant ledger at '" & path & "'")
+    ck updateGrantLedgerAt(path, proc(l: var GrantLedger) =
+      discard l.grant("demo-plugin", capTrace, "2026-08-14T09:00:00Z")).contains(
+      "could not write the grant ledger at '" & path & "'")
+    ck not fileExists(path)
 
   test "no user root at all is a problem rather than a path in the wrong place":
     delEnv(userRootEnvVar)
