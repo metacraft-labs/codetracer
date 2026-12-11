@@ -278,3 +278,73 @@ suite "ct-test M16 release gate":
       else:
         check entry.unsupportedDiagnostic.len > 0
         check mockText.contains(entry.unsupportedDiagnostic)
+
+# ---------------------------------------------------------------------------
+# The helpers the gate decides with
+# ---------------------------------------------------------------------------
+#
+# The case above checks each registered provider by what `capabilityNames` and
+# `claimsRecord` say it declares. No registered provider declares some of the
+# capabilities, `record-project` among them, so these cases check the helpers
+# directly, one capability at a time.
+
+const AllCapabilityNames = [
+  "discover-project", "discover-file", "locate-tests",
+  "run-project", "run-file", "run-single",
+  "record-project", "record-file", "record-single",
+  "per-test-output", "trace-entry-map", "structured-events"]
+  ## The support matrix's capability names, in the order it lists them.
+
+proc onlyCapability(name: string): TestCapabilities =
+  ## Capabilities that declare ``name`` and nothing else.
+  case name
+  of "discover-project": TestCapabilities(canDiscoverProject: true)
+  of "discover-file": TestCapabilities(canDiscoverFile: true)
+  of "locate-tests": TestCapabilities(canLocateTests: true)
+  of "run-project": TestCapabilities(canRunProject: true)
+  of "run-file": TestCapabilities(canRunFile: true)
+  of "run-single": TestCapabilities(canRunSingle: true)
+  of "record-project": TestCapabilities(canRecordProject: true)
+  of "record-file": TestCapabilities(canRecordFile: true)
+  of "record-single": TestCapabilities(canRecordSingle: true)
+  of "per-test-output": TestCapabilities(canCapturePerTestOutput: true)
+  of "trace-entry-map": TestCapabilities(canMapTraceEntryPoints: true)
+  of "structured-events": TestCapabilities(emitsStructuredEvents: true)
+  else: raise newException(ValueError, "unknown capability: " & name)
+
+suite "release gate helpers":
+  test "every declared capability is named, alone or together, in matrix order":
+    ## The gate checks coverage for each name in this list, and the support
+    ## matrix prints it. A declared capability left out of the list would never
+    ## be checked or shown.
+    for name in AllCapabilityNames:
+      checkpoint name
+      check capabilityNames(onlyCapability(name)) == @[name]
+    let everything = TestCapabilities(
+      canDiscoverProject: true, canDiscoverFile: true, canLocateTests: true,
+      canRunProject: true, canRunFile: true, canRunSingle: true,
+      canRecordProject: true, canRecordFile: true, canRecordSingle: true,
+      canCapturePerTestOutput: true, canMapTraceEntryPoints: true,
+      emitsStructuredEvents: true)
+    check capabilityNames(everything) == @AllCapabilityNames
+    check capabilityNames(TestCapabilities()).len == 0
+
+  test "any one record capability is a record claim, and nothing else is":
+    ## The gate fails "record-capable providers that do not verify trace
+    ## artifact creation" (the provider guide), so a provider that can record
+    ## only a whole project, or only a file, is held to that check as well.
+    for name in AllCapabilityNames:
+      checkpoint name
+      check claimsRecord(onlyCapability(name)) == name.startsWith("record-")
+    check not claimsRecord(TestCapabilities())
+
+  test "fileContains looks in an existing file, and a missing file contains nothing":
+    let dir = getTempDir() / ("ct-release-gate-helpers-" &
+                              $getCurrentProcessId())
+    createDir(dir)
+    defer: removeDir(dir)
+    let note = dir / "note.md"
+    writeFile(note, "rust-libtest research note\n")
+    check fileContains(note, "libtest")
+    check not fileContains(note, "go-test")
+    check not fileContains(dir / "missing.md", "libtest")
