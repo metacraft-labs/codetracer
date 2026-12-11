@@ -54,7 +54,7 @@ template ckEq(a, b: untyped) =
   inc countedAssertions
   check a == b
 
-const ExpectedAssertions = 1106
+const ExpectedAssertions = 1183
   ## Written from a run. See the whole-run check at the end of the file.
 
 # ---------------------------------------------------------------------------
@@ -639,6 +639,182 @@ suite "§2: dithering diffuses the quantisation error":
       ckEq dithered.candidatesEvaluated, plain.candidatesEvaluated
       ckEq dithered.candidatesEvaluated,
            fit.cols * fit.rows * candidatesPerCell(tier)
+
+# ---------------------------------------------------------------------------
+# The rest of the vocabulary, each promise against the value its own
+# documentation gives
+# ---------------------------------------------------------------------------
+
+suite "PLAT-14: the tier table's other columns":
+
+  test "each tier needs the Unicode repertoire its glyphs were added in":
+    # `tiers.nim`'s header corrects §2.1's "Needs" column to the real Unicode
+    # versions: the half block U+2580 is 1.1; the quadrants U+2596-U+259F are
+    # 3.2 and braille U+2800-U+28FF is 3.0, so both sit on the 3.2 rung; the
+    # sextants U+1FB00 are 13 and the octants U+1CD00 are 16. Tier 0's payload
+    # and the ramp are ASCII. A rung too low draws tofu on a terminal that
+    # lacks the block; a rung too high refuses a tier the terminal can draw.
+    ckEq requiredRepertoire(itProtocol), urAscii
+    ckEq requiredRepertoire(itHalfBlock), urBlocks1_1
+    ckEq requiredRepertoire(itQuadrant), urWide3_2
+    ckEq requiredRepertoire(itSextant), urSextants13
+    ckEq requiredRepertoire(itOctant), urOctants16
+    ckEq requiredRepertoire(itBraille), urWide3_2
+    ckEq requiredRepertoire(itAscii), urAscii
+
+  test "every cell tier above the ramp needs two colours, and the ramp none":
+    # `needsTwoColours`: tier 6 carries luminance in the GLYPH, so it survives
+    # a monochrome terminal; every cell tier above it carries its picture in a
+    # foreground and a background, which a monochrome terminal flattens.
+    var tiersChecked = 0
+    for tier in [itHalfBlock, itQuadrant, itSextant, itOctant, itBraille]:
+      ck needsTwoColours(tier)
+      inc tiersChecked
+    ckEq tiersChecked, 5
+    ck not needsTwoColours(itAscii)
+
+  test "the tier names are the published `--image-tier` spellings":
+    # `app/cli.nim`'s usage text lists them — "protocol, half-block, quadrant,
+    # sextant, octant, braille, ascii" — and its usage error quotes
+    # `tierNames()`. The round trip through `parseTierName` above cannot see
+    # a misspelt name, because both directions read the same table, so the
+    # spellings are written out here.
+    ckEq tierName(itProtocol), "protocol"
+    ckEq tierName(itHalfBlock), "half-block"
+    ckEq tierName(itQuadrant), "quadrant"
+    ckEq tierName(itSextant), "sextant"
+    ckEq tierName(itOctant), "octant"
+    ckEq tierName(itBraille), "braille"
+    ckEq tierName(itAscii), "ascii"
+    ckEq tierNames(),
+         "protocol, half-block, quadrant, sextant, octant, braille, ascii"
+    ckEq parseTierName("sextant"), (true, itSextant)
+
+suite "PLAT-14: the raster's edges":
+
+  test "a pixel rectangle is half-open, and a negative extent holds nothing":
+    # `PixelRect`: `[x, x+width) x [y, y+height)`.
+    let r = PixelRect(x: 2, y: 3, width: 4, height: 5)
+    ckEq pixelCount(r), 20
+    ck r.containsPixel(2, 3)
+    ck r.containsPixel(5, 7)
+    ck not r.containsPixel(6, 3)
+    ck not r.containsPixel(2, 8)
+    ck not r.containsPixel(1, 3)
+    ck not r.containsPixel(2, 2)
+    ckEq pixelCount(PixelRect(x: 0, y: 0, width: 0, height: 9)), 0
+    ckEq pixelCount(PixelRect(x: 0, y: 0, width: -2, height: -3)), 0
+
+  test "the colour constructor clamps each channel, and never wraps":
+    # `raster.rgb`: a rounding that landed on 256 must not wrap to 0 and put
+    # a black pixel in the brightest part of an image.
+    ckEq rgb(256, -1, 300), Rgb(r: 255, g: 0, b: 255)
+    ckEq rgb(-40, 999, 128), Rgb(r: 0, g: 255, b: 128)
+
+  test "a raster with no pixels is refused, whichever extent is the zero":
+    var refusals = 0
+    for (w, h) in [(0, 0), (0, 4), (4, 0)]:
+      var refused = false
+      try:
+        discard initRgbaImage(w, h, newSeq[byte](0))
+      except RasterError as e:
+        refused = e.msg.contains("positive extent")
+      ck refused
+      inc refusals
+    ckEq refusals, 3
+
+  test "alpha is the fourth byte of a pixel, with the colour's edge clamp":
+    var px = newSeq[byte](2 * 1 * 4)
+    for i in 0 ..< px.len:
+      px[i] = byte(10 * (i + 1))
+    let img = initRgbaImage(2, 1, px)
+    ckEq img.pixelAt(0, 0), Rgb(r: 10, g: 20, b: 30)
+    ckEq img.alphaAt(0, 0), 40'u8
+    ckEq img.alphaAt(1, 0), 80'u8
+    ckEq img.alphaAt(9, 9), 80'u8
+    ckEq img.alphaAt(-3, 0), 40'u8
+
+  test "luminance is Rec. 709's weighting, channel by channel":
+    # `raster.luminance`: sRGB-weighted rather than a mean, so pure blue is not
+    # as bright as pure green. The weights are Rec. 709's (ITU-R BT.709-6,
+    # item 3.2): 0.2126 R + 0.7152 G + 0.0722 B.
+    ck abs(luminance(Red) - 0.2126) < 1e-9
+    ck abs(luminance(Green) - 0.7152) < 1e-9
+    ck abs(luminance(Blue) - 0.0722) < 1e-9
+    ck abs(luminance(White) - 1.0) < 1e-9
+    ckEq luminance(Black), 0.0
+
+suite "PLAT-14 deliverable 2: the rest of Ottosson's transform, by number":
+
+  test "the transfer function's linear toe, and the chromatic axes":
+    # Every number below is Björn Ottosson's published sRGB-to-Oklab
+    # transform (https://bottosson.github.io/posts/oklab/) evaluated outside
+    # this build. sRGB 10 is 0.039 of full scale — on the LINEAR toe of the
+    # transfer function (IEC 61966-2-1: c / 12.92 at or below 0.04045) — and
+    # its lightness is 0.1448; without the toe it would be 0.340. sRGB 100 is
+    # above the threshold, on the power curve: 0.5032.
+    ck abs(toOklab(Rgb(r: 10, g: 10, b: 10)).l - 0.1448) < 0.002
+    ck abs(toOklab(Rgb(r: 100, g: 100, b: 100)).l - 0.5032) < 0.002
+    # The two chromatic axes, which a grey cannot see (its a and b are zero
+    # whatever the matrices say): red is (a 0.2249, b 0.1258), blue is
+    # (a -0.0325, b -0.3115).
+    let red = toOklab(Red)
+    ck abs(red.a - 0.2249) < 0.002
+    ck abs(red.b - 0.1258) < 0.002
+    let blue = toOklab(Blue)
+    ck abs(blue.a + 0.0325) < 0.002
+    ck abs(blue.b + 0.3115) < 0.002
+    # The metric sums all three axes: red to blue is 0.2885, of which the b
+    # axis alone is 0.1913.
+    ck abs(oklabDistanceSq(Red, Blue) - 0.2885) < 0.002
+
+suite "PLAT-14 deliverable 3: the fit at its limits":
+
+  test "an aspect keeps the source it was given":
+    # `CellAspectSource`: where the ratio came from, so "why is my picture
+    # squashed?" is answerable from the value.
+    let pinned = initCellAspect(8, 16, casConfigured)
+    ckEq pinned.source, casConfigured
+    ckEq pinned.widthPx, 8
+    ckEq pinned.heightPx, 16
+    ckEq initCellAspect(8, 16).source, casReported
+
+  test "a pane with no rows or no columns gets the empty fit":
+    # The empty fit is what `renderCells` refuses by name ("cell fit is
+    # empty"); a 1x0 fit would be neither a picture nor that refusal.
+    var panes = 0
+    for (c, r) in [(20, 0), (0, 10), (0, 0)]:
+      let fit = fitToCells(64, 64, DefaultCellAspect, c, r)
+      ckEq fit.cols, 0
+      ckEq fit.rows, 0
+      inc panes
+    ckEq panes, 3
+
+  test "both extents are floored at one cell, whatever the source's shape":
+    # `fitToCells`: "Both extents are floored at 1: a rendering of a very wide
+    # image into a tall narrow pane still has to occupy a cell".
+    let wide = fitToCells(1000, 1, DefaultCellAspect, 10, 10)
+    ckEq wide.cols, 10
+    ckEq wide.rows, 1
+    let tall = fitToCells(1, 1000, DefaultCellAspect, 10, 10)
+    ckEq tall.cols, 1
+    ckEq tall.rows, 10
+    # …and the floor is not a correction: on a square cell nothing is.
+    let squareWide = fitToCells(1000, 1, initCellAspect(10, 10), 10, 10)
+    ckEq squareWide.rows, 1
+    ck not squareWide.corrected
+
+  test "the aspect description names each number in its place":
+    # 100x50 at a 1:2 cell in a 30x30 pane: 30 columns, and
+    # 30 * 50 / (2 * 100) = 7.5 rows, rounded to 8 — not the uncorrected 15.
+    let fit = fitToCells(100, 50, DefaultCellAspect, 30, 30)
+    let text = describeAspect(fit)
+    checkpoint(text)
+    ck text.contains("aspect=1:2(default)")
+    ck text.contains("cells=30x8")
+    ck text.contains("source=100x50")
+    ck text.endsWith(" corrected")
+    ck not text.contains("uncorrected")
 
 whenEveryTestRan "every assertion in this file ran":
   # Verification-Harness-Traps §4c. A branch that returned early, a loop that
