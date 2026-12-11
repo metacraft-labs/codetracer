@@ -206,3 +206,31 @@ fn a_body_that_is_not_an_object_is_left_as_it_is() {
         assert_eq!(restored(body.clone()), body, "read: {body}");
     }
 }
+
+/// The marker, not the look of the values, says that fields were elided: an
+/// update without it is read exactly as it came, whatever fields it lacks.
+#[test]
+fn an_unmarked_update_is_read_as_it_is_even_with_fields_missing() {
+    let body = update(json!({"x": int_on_wire("1")}));
+    assert_eq!(restored(body.clone()), body);
+}
+
+/// A marker that is not a name is refused rather than read as the name it
+/// may have meant, and the refusal says what the marker was.
+#[test]
+fn a_marker_that_is_not_a_name_is_refused() {
+    let markers = [
+        json!(42),
+        json!(null),
+        json!(["elided-defaults-1"]),
+        json!({"name": "elided-defaults-1"}),
+    ];
+    for marker in markers {
+        let mut body = with(
+            update(json!({"x": int_on_wire("1")})),
+            json!({"valueEncoding": marker.clone()}),
+        );
+        let why = restore_flow_update(&mut body).expect_err("refused");
+        assert!(why.contains(&marker.to_string()), "{marker}: {why}");
+    }
+}
