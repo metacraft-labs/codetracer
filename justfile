@@ -7702,7 +7702,7 @@ bench-editor-core-js *args:
     --nimcache:build/nimcache/editor-core-bench-js \
     -o:build/bin/editor-core-bench.js \
     src/frontend/viewmodel/benchmarks/editor_core_bench.nim
-  node --max-old-space-size=8192 build/bin/editor-core-bench.js {{args}} 2>&1 \
+  node --expose-gc --max-old-space-size=8192 build/bin/editor-core-bench.js {{args}} 2>&1 \
     | tee test-logs/editor-core-bench/js.log
 
 # The same suite compiled to wasm32 with Emscripten (the flags the

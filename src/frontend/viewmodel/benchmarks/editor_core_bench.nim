@@ -475,6 +475,68 @@ proc caretReads(name: string; d: ref EditingDocument; reps = 20;
     doAssert acc > 0
     reps)
 
+const SessionRetainedMB = 32.0
+  ## What the closed files of `sessionTyping` may leave alive. Releasing a
+  ## closed document leaves ~4 MB per 100,000-line file on JavaScript; the
+  ## core's memo kept ~80 MB of each when nothing released it.
+
+proc liveHeapMB(): float =
+  ## The heap that is still alive, after a collection where one can be
+  ## forced (node's `--expose-gc`; the recipes pass it). -1 when it cannot
+  ## be measured that way.
+  when defined(js):
+    {.emit: """
+      if (typeof globalThis.gc === 'function') {
+        globalThis.gc(); globalThis.gc();
+        `result` = process.memoryUsage().heapUsed / 1048576;
+      } else { `result` = -1; }
+    """.}
+  elif defined(emscripten):
+    -1.0
+  else:
+    GC_fullCollect()
+    float(getOccupiedMem()) / 1048576.0
+
+proc sessionTyping(name, text: string; reps = 10): Scenario =
+  ## Typing after a working session in ONE heap: two other files opened,
+  ## edited, searched and closed, and the view reflowed, before this
+  ## document is typed in. `--isolate` gives every other scenario a heap
+  ## of its own; this one keeps what a session leaves behind in it, so a
+  ## leak or a cache that grows with use shows here as a slower keystroke.
+  var d: ref EditingDocument
+  Scenario(name: name, run: proc (sw: var Stopwatch): int =
+    if d.isNil:
+      let before = liveHeapMB()
+      for i in 1 .. 2:
+        # A file opened, edited, searched to the end, and closed.
+        var other = docOver(text & "\n# session file " & $i)
+        other.middle()
+        for k in 0 ..< 5: other.key("z")
+        var f: FindVM
+        discard f.openFind(other[], bkCua, "bench", false, fsNone, 1, 0)
+        discard f.setQuery(other[], "needle")
+        for frame in 0 ..< 200: discard f.continueScan(other[])
+        discard f.cancel(other[])
+        other[].releaseDocument()
+      # Closed files are let go: what they leave alive stays small. A
+      # collection decides this, not a clock, so it cannot pass by luck.
+      let after = liveHeapMB()
+      if before >= 0 and after >= 0:
+        doAssert after - before <= SessionRetainedMB,
+          "two closed 100,000-line files left " &
+          formatFloat(after - before, ffDecimal, 1) & " MB alive (at most " &
+          formatFloat(SessionRetainedMB, ffDecimal, 0) & " MB)"
+      # The view reflowed at two widths.
+      for width in [80, 120]:
+        discard initWrapCache(text, wrapSettingsFor(width, DefaultColumnPolicy))
+      d = docOver(text & "\n# the session's own file")
+    d.middle()
+    d.warm()
+    sw.start()
+    for i in 0 ..< reps: d.key("x")
+    sw.stop()
+    reps)
+
 proc documentGroup(size: string; text: proc (): string;
                    full: bool): Group =
   ## The scenarios of one plain code document. `full` adds the ones whose
@@ -510,6 +572,7 @@ proc documentGroup(size: string; text: proc (): string;
       viewportWrap("viewport-wrap-80/" & size, t, 80, 60),
     ]
     if full:
+      result.add sessionTyping("session-type/" & size, t)
       result.add findAll("find-all-regex/" & size, d, "total[0-9]+6 ",
                          regex = true)
       result.add reflow("reflow-40/" & size, t, 40)
@@ -594,6 +657,9 @@ func b(name: string; budget: float; ceiling = 0.0; known = ""): Budget =
 const Budgets* = [
   # Keystrokes and motions: a quarter of a frame.
   b("type-char/100k", Key),                                # 0.06-0.13 ms (rope)
+  # Typing after a session's opens, edits, finds, reflows and closes in
+  # the same heap (`sessionTyping`): what a leak would slow down.
+  b("session-type/100k", Key),
   b("undo/100k", Key),                                     # 0.07-0.09 ms (rope)
   b("page-down/100k", Key),                                # 1.4 ms
   b("extend-page-down/100k", Key),                         # 1.3 ms
