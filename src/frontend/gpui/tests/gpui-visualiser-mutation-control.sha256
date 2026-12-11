@@ -3,6 +3,6 @@
 # Refreshed with --record-control-hashes, gated by the needle
 # scan (§39a).
 01339eefad5bd69ad25443a41990aab6bc74151f220032a9358ae83ddba9e91d  src/frontend/gpui/app/leaves.nim
-f9cd1bd6b1a95edfcd83598ec3e62fe4eda0340fc4920288702a459969d67c23  src/frontend/gpui/main.nim
+b75aacb92d8354abde86ff9da15afd7504868a9b845f924377c92b81849061bf  src/frontend/gpui/main.nim
 a8585c47ba2ceac2209df15bb29bfaaca43b0aff20717f014cfa57efb761c5e0  src/frontend/host/project_definitions_host.nim
 c4f484c8b5088af599088b6a6a92bfcb7a88a6044cf2baadd6abe5428345d31b  src/frontend/gpui/tests/test_gpui_project_visualisers.nim
