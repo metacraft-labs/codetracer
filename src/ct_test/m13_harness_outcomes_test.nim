@@ -29,7 +29,7 @@
 ## `smart_contract_common.recorderHelpLooksReal` requires before it will trust
 ## a binary named by `<SPEC>_CMD`.
 
-import std/[json, options, os, strutils, tables, unittest]
+import std/[json, options, os, sequtils, strutils, tables, unittest]
 
 import certificate_issuance
 import contracts
@@ -533,3 +533,105 @@ suite "ct-test M13 harness outcomes are reported and counted":
     check passingSummary["executed"].getInt == 1
     check passingSummary["passed"].getInt == 1
     check passingSummary["failed"].getInt == 0
+
+suite "ct-test M13 harness discovery over a stub workspace":
+  ## Discovery and catalog rules of `smart_contract_common`, driven against the
+  ## same throwaway workspace the outcome cases above use. The heavy suite
+  ## exercises them only against the real recorder checkouts, which an
+  ## ordinary CI run does not have, so here is where they are guarded.
+
+  test "fixtures are filtered by extension and fragment, preferred first":
+    ## OWNS: `fixtureFiles`' filter and its order.
+    ##
+    ## The ORDER is part of the contract: the heavy suite records
+    ## `fixtureFiles(...)[0]` and its CLI smoke discovers it, and
+    ## `preferredFixtureNames` is how a spec says which fixture that is. Every
+    ## preferred fixture comes before every other one, in the order the spec
+    ## lists them, and the rest follow in path order. A fixture that matches
+    ## no preferred name ranks after ALL of them, never level with the last
+    ## one, where path order could put it ahead of that one.
+    ##
+    ## The FILTER: only the spec's extensions, and nothing whose path contains
+    ## an `ignoredPathFragments` entry (the Move harness keeps `/build/` out
+    ## that way). An EMPTY fragment ignores nothing: `""` is contained in every
+    ## path, so a stray empty entry must not read as "ignore everything".
+    var spec = cairoSpec()
+    clearRecorderEnv(spec)
+    spec.ignoredPathFragments = @["", "/generated/"]
+    let root = stubWorkspace("fixture-order", sbRecords)
+    defer: removeDir(root)
+    let cairoDir = root / spec.recorderRepo / "test-programs" / "cairo"
+    # Written in full before the first discovery: discovery memoizes a root's
+    # file set. `arith` and `zeta` match no preferred name and sit on either
+    # side of `simple_contract` in path order.
+    for name in ["simple_contract.cairo", "arith.cairo", "zeta.cairo"]:
+      writeFile(cairoDir / name, "fn main() {}\n")
+    createDir(cairoDir / "generated")
+    writeFile(cairoDir / "generated" / "aaa_generated.cairo", "fn main() {}\n")
+    writeFile(cairoDir / "README.md", "# fixtures\n")
+
+    let expected = @["flow_test.cairo", "simple_contract.cairo", "arith.cairo",
+        "zeta.cairo"].mapIt(spec.recorderRepo & "/test-programs/cairo/" & it)
+    check spec.fixtureFiles(root).mapIt(normalizedRelative(root, it)) ==
+      expected
+    # The catalog lists its items in that same order.
+    let catalog = newSmartHarnessProvider(spec).provider.discoverProject(
+        root).value
+    check catalog.items.mapIt(it.selector) == expected
+
+  test "a missing required tool is reported unless nix-shell can supply it":
+    ## OWNS: the required-tool warning in the catalog diagnostics.
+    ##
+    ## A harness whose recorder is present but whose toolchain is not (the EVM
+    ## harness needs `solc` and `anvil`) cannot record, and its catalog has to
+    ## name the missing tool. The one way round it is a `nix-shell` that can
+    ## supply the spec's `nixPackages`. With no package to ask for, or no
+    ## `nix-shell` to ask, the warning must be given. PATH points at a
+    ## directory of this test's own for the two cases that depend on
+    ## `nix-shell`, so whether it is there is a fact of the test, not of the
+    ## host. Nothing here launches a process, so that PATH costs nothing else.
+    const missingTool = "ct-m13-no-such-tool"
+    let warning = "required tool " & missingTool & " was not found on PATH"
+    let root = stubWorkspace("missing-tool", sbRecords)
+    let noNixBin = root / "bin-without-nix-shell"
+    let nixBin = root / "bin-with-nix-shell"
+    createDir(noNixBin)
+    createDir(nixBin)
+    writeFile(nixBin / "nix-shell", "#!/bin/sh\nexit 0\n")
+    setFilePermissions(nixBin / "nix-shell",
+      {fpUserExec, fpUserRead, fpUserWrite})
+    let originalPath = getEnv("PATH")
+    defer:
+      putEnv("PATH", originalPath)
+      removeDir(root)
+    var spec = cairoSpec()
+    clearRecorderEnv(spec)
+    spec.requiredTools = @[missingTool]
+    let fixture = stubFixture(root)
+
+    # No package to ask for: the warning, wherever this runs.
+    spec.nixPackages = @[]
+    let noPackages = spec.smartHarnessFileCatalog(root, fixture).value
+    check noPackages.items.len == 1
+    check not noPackages.provider.capabilities.canRecordFile
+    check noPackages.diagnostics.filterIt(it.severity == dsWarning and
+      it.message.contains(warning)).len == 1
+
+    # A package to ask for, and no `nix-shell` to ask: the same warning.
+    spec.nixPackages = @["ct-m13-no-such-package"]
+    putEnv("PATH", noNixBin)
+    let noNixShell = spec.smartHarnessFileCatalog(root, fixture).value
+    putEnv("PATH", originalPath)
+    check noNixShell.items.len == 1
+    check not noNixShell.provider.capabilities.canRecordFile
+    check noNixShell.diagnostics.filterIt(it.severity == dsWarning and
+      it.message.contains(warning)).len == 1
+
+    # Both: the tool can be supplied, so there is nothing to warn about and
+    # the harness can record.
+    putEnv("PATH", nixBin)
+    let suppliable = spec.smartHarnessFileCatalog(root, fixture).value
+    putEnv("PATH", originalPath)
+    check suppliable.items.len == 1
+    check suppliable.provider.capabilities.canRecordFile
+    check suppliable.diagnostics.allIt(not it.message.contains(missingTool))
