@@ -39,13 +39,17 @@
 #   b. RECIPES EXIST — every recipe `test_lane_recipe` names is a recipe in
 #      `justfile`, so the remedy the refusal prints is one that works.
 #   c. REFUSAL — against the REAL runner, every recipe-owned lane, with and
-#      without `--compile-only`, exits 2, names `just <recipe>`, and never
-#      reaches the compiler. "Never reaches" is observed, not inferred: `nim`
-#      on PATH is a stub that records each call.
+#      without `--compile-only`, exits 2, prints its refusal line, names
+#      `just <recipe>`, and never reaches the compiler. "Never reaches" is
+#      observed, not inferred: `nim` on PATH is a stub that records each call.
 #   d. POSITIVE CONTROL — a runner-owned lane under the same stub is NOT
 #      refused and DOES reach the compiler. Without it, (c) would pass against
 #      a runner that refused everything, or against a stub that PATH never
-#      resolved.
+#      resolved. "Refused" is read from the refusal's own marks, exit 2 or
+#      the refusal line, never from a word in the output: the output can name
+#      this suite's scratch directory, whose name contains "recipe-owned". The
+#      verdict is taken twice: on the output as it is, and on the same output
+#      with the line that a host with a RunQuota endpoint prints first.
 #
 # The stub `nim` is the one double here, and it is justified: the property
 # under test is that the runner stops BEFORE compiling anything, so a real
@@ -90,6 +94,9 @@ lane_recipe() {
 	fi
 }
 
+# The name contains "recipe-owned", and the runner's output can name paths
+# under it. The positive control (d) reads a refusal only from the refusal's
+# own marks, and it checks that such a path does not read as one.
 work="$(mktemp -d "${TMPDIR:-/tmp}/recipe-owned-lanes-test.XXXXXX")"
 trap 'rm -rf "${work}"' EXIT
 
@@ -184,6 +191,19 @@ stub_calls() {
 	fi
 }
 
+# refusal_line LANE — the line the runner prints when it refuses LANE as
+# recipe-owned. One definition for both halves: (c) requires the runner to
+# print it, so the line (d) looks for is one the runner is known to print.
+refusal_line() {
+	printf "run-nim-test-lane.sh: lane '%s' is recipe-owned; this runner does not run it." "$1"
+}
+
+# has_refusal_line LANE OUTPUT — 0 when OUTPUT holds LANE's refusal line as a
+# whole line of its own, never as part of another one (see control_verdict).
+has_refusal_line() {
+	grep -qxF -- "$(refusal_line "$1")" <<<"$2"
+}
+
 if [ "${#recipe_lanes[@]}" -eq 0 ]; then
 	fail "no lane is marked recipe-owned — test_lane_recipe is absent or answers nothing, so the refusal cannot be exercised"
 fi
@@ -200,6 +220,10 @@ for lane in ${recipe_lanes[@]+"${recipe_lanes[@]}"}; do
 			ok=0
 			fail "${label}: expected exit 2 (refused), got ${rc}"
 		}
+		has_refusal_line "${lane}" "${out}" || {
+			ok=0
+			fail "${label}: the refusal does not print the line \"$(refusal_line "${lane}")\""
+		}
 		for r in ${recipe}; do
 			grep -qF -- "just ${r}" <<<"${out}" || {
 				ok=0
@@ -211,28 +235,57 @@ for lane in ${recipe_lanes[@]+"${recipe_lanes[@]}"}; do
 			fail "${label}: the runner reached the compiler (${calls} nim call(s)) instead of refusing"
 		}
 		if [ "${ok}" -eq 1 ]; then
-			pass "${label}: refused with exit 2, names its recipe, compiler never called"
+			pass "${label}: refused with exit 2 and its refusal line, names its recipe, compiler never called"
 		else
 			printf '%s\n' "${out}" | tail -n 15 | sed 's/^/        | /'
 		fi
 	done
 done
 
+# control_verdict LANE LABEL STATUS CALLS OUTPUT — pass or fail the positive
+# control for one run of the runner over the runner-owned LANE: STATUS and
+# OUTPUT are the runner's, CALLS is the stub's count of compiler calls.
+#
+# REFUSED MEANS THE REFUSAL'S OWN MARKS, the ones (c) requires of every
+# refusal: exit status 2, or LANE's refusal line as a whole line. It never
+# means a word found somewhere in the output. The output also names paths
+# under this suite's scratch directory, which `mktemp` names
+# recipe-owned-lanes-test.XXXXXX. A bare `grep -F "recipe-owned"` matched one:
+# on a host with a RunQuota endpoint, the runner's first line names the
+# user-state sandbox's relay socket under the TMPDIR it gets here. So the
+# control failed on every such host (2026-12-09), though the lane had reached
+# the compiler for every one of its files.
+control_verdict() {
+	local lane="$1" label="$2" rc="$3" calls="$4" out="$5"
+	if has_refusal_line "${lane}" "${out}"; then
+		fail "${label}: a runner-owned lane was refused"
+	elif [ "${rc}" -eq 2 ]; then
+		fail "${label}: the runner exited 2, its status for a refusal or a usage error, without running the lane"
+	elif [ "${calls}" -eq 0 ]; then
+		fail "${label}: the stub nim was never called — the stub is not on the runner's PATH, so (c) proves nothing"
+	else
+		pass "${label}: not refused, reached the compiler (${calls} nim call(s); COMPILE ERROR from the stub is expected)"
+		return 0
+	fi
+	printf '%s\n' "${out}" | tail -n 15 | sed 's/^/        | /'
+}
+
 control="common-units"
 if [ -n "$(lane_recipe "${control}")" ]; then
 	fail "positive control '${control}' is itself marked recipe-owned — pick another runner-owned lane"
 else
 	out="$(run_runner "${control}")"
+	rc=$?
 	calls="$(stub_calls)"
-	if grep -qF "recipe-owned" <<<"${out}"; then
-		fail "${control}: a runner-owned lane was refused"
-		printf '%s\n' "${out}" | tail -n 15 | sed 's/^/        | /'
-	elif [ "${calls}" -eq 0 ]; then
-		fail "${control}: the stub nim was never called — the stub is not on the runner's PATH, so (c) proves nothing"
-		printf '%s\n' "${out}" | tail -n 15 | sed 's/^/        | /'
-	else
-		pass "${control}: not refused, reached the compiler (${calls} nim call(s); COMPILE ERROR from the stub is expected)"
-	fi
+	control_verdict "${control}" "${control}" "${rc}" "${calls}" "${out}"
+	# The same run as a host with a RunQuota endpoint prints it: first comes
+	# the line `_ct_uss_relay_start` (ci/lib/codetracer-home.sh) prints, which
+	# names the relay's socket under the runner's TMPDIR, inside this suite's
+	# scratch directory. Every host checks this case, so the verdict cannot
+	# depend on whether the host that runs the suite has a RunQuota endpoint.
+	relay="user-state sandbox: forwarding the RunQuota endpoint /run/runquota/runquotad.sock, verified by RunQuota outside the sandbox, through the private relay ${work}/tmp/ct-uss-rq.planted/rq.sock"
+	control_verdict "${control}" "${control}, as a host with a RunQuota endpoint prints it" \
+		"${rc}" "${calls}" "${relay}"$'\n'"${out}"
 fi
 
 echo
