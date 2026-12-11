@@ -1711,10 +1711,91 @@ suite "PLAT-8: what a user is shown before granting":
     ck "may spawn: cat" in text
     ck "socket:local" in text
 
+suite "§8.1: the edges of the framing and of a read":
+
+  test "a frame announced at exactly the cap is waited for, one byte more is refused":
+    # `MaxFrameBytes` is the largest frame the host will allocate, so the cap
+    # itself is a frame and not an overlong one. Neither buffer holds a
+    # payload: the answer comes from the four-byte header alone.
+    var frame = ""
+    var atCap = "\x04\x00\x00\x00"       # 64 MiB, big-endian
+    ck takeFrame(atCap, frLengthPrefixed, frame) == tsIncomplete
+    ck atCap.len == 4
+    var overCap = "\x04\x00\x00\x01"     # 64 MiB + 1
+    ck takeFrame(overCap, frLengthPrefixed, frame) == tsOverlong
+
+  test "a read of nothing is refused, and the stream is left as it was":
+    discard requireTool("cat")
+    let g = grantsFor({capProcess}, execs = @["cat"])
+    let probe = newIoProbePlugin()
+    let h = hostWith(probe.implementation(manifestFor("acme.zero", g)))
+    let spawned = waitFor probe.attemptSpawn("cat")
+    ck spawned.status == ioOk
+    let p = spawned.process
+    # Bounded for the reason the reclaimed-stream case above gives: on the
+    # defect this read reaches a pipe `cat` has written nothing to, and a
+    # future that never completes would hang the suite rather than fail it.
+    let zero = p.stdout.read(0)
+    ck waitFor withTimeout(zero, 3000)
+    if zero.finished and not zero.failed:
+      ck zero.read().status == ioFailed
+      ck "asks for nothing" in zero.read().message
+    # Nothing was consumed and nothing was closed: the next message arrives.
+    ck (waitFor p.stdin.writeFrame("ping", frDelimited)).status == ioOk
+    let echoed = waitFor p.stdout.readFrame(frDelimited)
+    ck echoed.status == ioOk
+    ck echoed.frame == "ping"
+    closeProcess(p)
+    ck h.deactivate("acme.zero")
+
+  test "a peer that closes mid-frame lost data; one that closes between frames did not":
+    discard requireTool("printf")
+    let g = grantsFor({capProcess}, execs = @["printf"])
+    let probe = newIoProbePlugin()
+    let h = hostWith(probe.implementation(manifestFor("acme.cut", g)))
+    # `printf` writes its format with the octal escapes decoded and exits.
+    # A two-byte frame, whole, and then the end of the stream:
+    let whole = waitFor probe.attemptSpawn("printf", @["\\000\\000\\000\\002hi"])
+    ck whole.status == ioOk
+    let first = waitFor whole.process.stdout.readFrame(frLengthPrefixed)
+    ck first.status == ioOk
+    ck first.frame == "hi"
+    ck (waitFor whole.process.stdout.readFrame(frLengthPrefixed)).status == ioEof
+    closeProcess(whole.process)
+    # An eight-byte frame of which three bytes arrive before the end:
+    let cut = waitFor probe.attemptSpawn("printf", @["\\000\\000\\000\\010abc"])
+    ck cut.status == ioOk
+    let truncated = waitFor cut.process.stdout.readFrame(frLengthPrefixed)
+    ck truncated.status == ioFailed
+    ck "7 byte(s) of an incomplete frame" in truncated.message
+    closeProcess(cut.process)
+    ck h.deactivate("acme.cut")
+
+suite "§8.1.1: what reclaim tells an operator":
+
+  test "a handle that fails to close is reported, and the sweep still finishes":
+    let probe = newIoProbePlugin()
+    let h = hostWith(probe.implementation(manifestFor("acme.stuck", grantsFor({}))))
+    let handles = h.contextFor("acme.stuck").state.handles
+    var released: seq[string] = @[]
+    discard handles.registerHandle(hkProcess, "git", proc() =
+      released.add "git")
+    discard handles.registerHandle(hkSocket, "127.0.0.1:9000", proc() =
+      raise newException(IOError, "connection reset"))
+    discard handles.registerHandle(hkListener, "tcp:127.0.0.1:4000", proc() =
+      released.add "listener")
+    ck h.reclaim("acme.stuck") == 2
+    ck released == @["listener", "git"]
+    ck h.liveHandleCount("acme.stuck") == 0
+    ck h.reclaimFailures == @["plugin 'acme.stuck': releasing socket " &
+      "'127.0.0.1:9000' failed: connection reset"]
+    ck "releasing socket '127.0.0.1:9000' failed: connection reset" in h.report()
+    ck h.isActive("acme.stuck")
+
 whenEveryTestRan "the tally":
   # Verification-Harness-Traps §4c. Written from a run.
   # 241 before the 2026-09-09 verification repairs; 377 with the F1-F6 arms
   # and their controls.
-  check countedAssertions == 537
+  check countedAssertions == 562
 if workDir.len > 0:
   removeDir(workDir)
