@@ -999,6 +999,97 @@ fn polling_an_unchanged_remote_container_reads_no_span_data() {
     );
 }
 
+// ── What counts as a snapshot ───────────────────────────────────────────
+
+/// [`repacked_stage`] republished as a DIFFERENT recording: the UUIDv7
+/// recording id in its `meta.dat` gets another last digit (part of the UUID's
+/// random node field, so the id stays canonical) and every other byte of the
+/// container is left as it was. This is what a recorder re-publishing a new
+/// session at the same URL looks like to a tail still following the old one.
+fn repacked_stage_of_another_recording(stage: usize) -> Vec<u8> {
+    let mut image = repacked_stage(stage);
+    let mut reader = CtfsReader::from_bytes(image.clone()).unwrap();
+    let meta = reader.read_file("meta.dat").unwrap();
+    let id = db_backend::ctfs_trace_reader::meta_dat::parse_meta_dat(&meta)
+        .unwrap()
+        .recording_id;
+    let other = format!("{}{}", &id[..id.len() - 1], if id.ends_with('0') { '1' } else { '0' });
+    let at: Vec<usize> = image
+        .windows(id.len())
+        .enumerate()
+        .filter(|(_, window)| *window == id.as_bytes())
+        .map(|(offset, _)| offset)
+        .collect();
+    assert_eq!(
+        at.len(),
+        1,
+        "the recording id must occur once in the container: in meta.dat"
+    );
+    image[at[0]..at[0] + id.len()].copy_from_slice(other.as_bytes());
+    image
+}
+
+/// A cursor of `0`, or one past the head, asks for a full snapshot, and the
+/// delta must be FLAGGED as a snapshot every time, not only on the tail's first
+/// poll.
+///
+/// The flag tells the client to replace its rows instead of merging into them.
+/// A client that lost its state (a reloaded panel) asks from `0` again; one that
+/// holds a cursor from a longer recording asks from past the head. Both get
+/// every row, and without the flag they would merge the full set over rows
+/// they should have dropped.
+#[test]
+fn a_cursor_of_zero_or_past_the_head_is_answered_with_a_flagged_snapshot() {
+    let server = RangeServer::start(stage_image(2));
+    let mut tail = RemoteRequestSpanTail::open(&server.url()).unwrap();
+
+    let first = tail.poll(0).expect("first poll");
+    assert!(first.reset, "the first delta is a snapshot");
+    assert_eq!(first.cursor, STAGE_CHUNKS[1]);
+
+    let again = tail.poll(0).expect("a client starting over from 0");
+    assert!(again.reset, "asking from 0 again is a snapshot again, and must say so");
+    assert_eq!(again.cursor, first.cursor);
+    assert_eq!(distinct_ids(&again.spans), distinct_ids(&first.spans));
+
+    let past = tail.poll(STAGE_CHUNKS[1] + 10).expect("a cursor past the head");
+    assert!(past.reset, "a cursor past the head is answered with a snapshot");
+    assert_eq!(past.cursor, first.cursor);
+    assert_eq!(distinct_ids(&past.spans), distinct_ids(&first.spans));
+}
+
+/// A different recording published at the same URL (the recorder re-published
+/// the session, or a rename swapped the file) is a new cursor space. The
+/// client's cursor counts chunks of the OLD recording, so the tail must answer
+/// it with a flagged snapshot of the new one: applying the stale cursor would
+/// silently drop the new recording's first chunks.
+#[test]
+fn a_different_recording_at_the_same_url_restarts_the_client_with_a_snapshot() {
+    let server = RangeServer::start(repacked_stage(2));
+    let mut tail = RemoteRequestSpanTail::open(&server.url()).unwrap();
+    let first = tail.poll(0).expect("first poll");
+    assert_eq!(first.cursor, STAGE_CHUNKS[1]);
+
+    // Control: the SAME recording growing is an ordinary delta.
+    server.publish(repacked_stage(3));
+    let grown = tail.poll(first.cursor).expect("growth poll");
+    assert!(!grown.reset, "growth of one recording is a delta");
+    assert_eq!(grown.cursor, STAGE_CHUNKS[2]);
+
+    server.publish(repacked_stage_of_another_recording(4));
+    let swapped = tail.poll(grown.cursor).expect("poll after the swap");
+    assert!(
+        swapped.reset,
+        "another recording must restart the client with a snapshot"
+    );
+    assert_eq!(swapped.cursor, STAGE_CHUNKS[3]);
+    assert_eq!(
+        distinct_ids(&swapped.spans),
+        expected_requests(4).keys().copied().collect::<Vec<_>>(),
+        "the snapshot carries every row of the new recording"
+    );
+}
+
 // ── Mutation control: is the range claim falsifiable? ───────────────────
 
 /// A [`RangeFetcher`] that IGNORES the requested range and downloads the whole
