@@ -86,6 +86,9 @@ ROOT = HERE.parents[4]            # .../codetracer
 # The subjects: the code each arm mutates.
 STOPLOADER = "src/frontend/viewmodel/sdk/stop_loader.nim"
 FLOWVM = "src/frontend/viewmodel/viewmodels/flow_vm.nim"
+# A recorded flow value's text (`presentFlowValue`): presented when a reader
+# first draws it, no longer when `flow_vm` decodes the window (F1).
+FLOWTEXT = "src/frontend/viewmodel/viewmodels/flow_value_text.nim"
 ADAPTER = "src/common/value_presentation/json_adapter.nim"
 CHANGES = "src/frontend/viewmodel/viewmodels/value_changes.nim"
 STATEVM = "src/frontend/viewmodel/viewmodels/state_vm.nim"
@@ -100,8 +103,8 @@ T_FOLLOW = "src/frontend/viewmodel/tests/unit/test_calltrace_follows_debugger.ni
 SUITES = [T_LOADER, T_JOBS, T_FOLLOW]
 BACKENDS = ["c", "js"]
 
-TOUCHED = [STOPLOADER, FLOWVM, ADAPTER, CHANGES, STATEVM, CALLTRACEVM,
-           EVENTLOGVM, STORE, T_LOADER, T_JOBS, T_FOLLOW]
+TOUCHED = [STOPLOADER, FLOWVM, FLOWTEXT, ADAPTER, CHANGES, STATEVM,
+           CALLTRACEVM, EVENTLOGVM, STORE, T_LOADER, T_JOBS, T_FOLLOW]
 CONTROL_HASHES = HERE / "hsf-sdk-mutation-control.sha256"
 
 SUITE_TIMEOUT = 2400
@@ -190,13 +193,20 @@ ARMS = [
         "L/the-value-kind-is-misread",
     ),
     Arm(
-        "F1", FLOWVM,
+        "F1", FLOWTEXT,
         # Re-aimed 2026-11-28: ddda832de (present each recorded value of a
         # flow window once) moved the presentation into `presentFlowValue`;
         # the text is now assigned through the tuple.  Same meaning: a value
         # carrying a "text" (a recorded string) is blanked.
-        "  (result.text, result.truncated) = presentFlowValue(value)\n",
-        "  (result.text, result.truncated) = presentFlowValue(value)\n"
+        # Re-aimed 2026-12-10: b39e640be gave the tuple a tooltip, and
+        # 1adabea3a stopped `flow_vm.flowValueOf` presenting at all: a value
+        # is presented when it is first drawn (`flow_layout.textOf`), by
+        # `flow_value_text.presentFlowValue`, the one function every drawn
+        # flow value's text comes from. The arm blanks the text there.
+        "  (sanitizeInlineFlowText(presented.root.text), presented.truncated, "
+        "valueTooltip(pv))\n",
+        "  result = (sanitizeInlineFlowText(presented.root.text), "
+        "presented.truncated, valueTooltip(pv))\n"
         '  if not value{"text"}.isNil: result.text = ""\n',
         K_STRING,
         "**A RECORDED STRING IS DRAWN BLANK.** The overlay keeps its labels, "
@@ -274,9 +284,15 @@ ARMS += [
     ),
     Arm(
         "SE", STORE,
-        '  if v.getOrDefault("kind").getInt(NoneValueKind) == NoneValueKind: return ""\n',
+        # Re-aimed 2026-12-10: b39e640be added `callReturnTooltipOf`, which
+        # opens with the same None test, so the one-line needle matched twice.
+        # The return's TEXT (`callReturnTextOf`, the row's `__return`) is the
+        # site this arm was written for; the line after the test is its own.
         '  if v.getOrDefault("kind").getInt(NoneValueKind) == NoneValueKind: return ""\n'
-        '  if v.getOrDefault("kind").getInt(NoneValueKind) == 24: return ""\n',
+        '  present(toPValue(v), CalltraceArgBudget).root.text\n',
+        '  if v.getOrDefault("kind").getInt(NoneValueKind) == NoneValueKind: return ""\n'
+        '  if v.getOrDefault("kind").getInt(NoneValueKind) == 24: return ""\n'
+        '  present(toPValue(v), CalltraceArgBudget).root.text\n',
         K_ERRORRETURN,
         "**A FAILED CALL'S ERROR IS DROPPED FROM ITS ROW.** The call is drawn, "
         "named and placed, and reads as one that returned nothing: a Starknet "

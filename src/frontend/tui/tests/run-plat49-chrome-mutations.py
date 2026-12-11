@@ -51,7 +51,7 @@ ONE ARM PER CLAIM, each naming the case (or the gate) that must die:
   | B 14 event log | EL1 (location shown by default), EL2 (a move puts it last), EL3 (the last column hidden), EL4 (no header), EL5 (rows draw hidden columns), EL6 (`:column-show` changes nothing), EL7 (GPUI draws hidden columns), EL8 (the desktop shows location), EL9 (the columns lost at the next stop), EL10 (the omnibar has no column commands), EL11 (the terminal's command does nothing), EL12 (GPUI's command does nothing) |
   | B 11 drop zones | DZ1 (an eighth, not a quarter), DZ2 (no centre: GoldenLayout's halves), DZ3 (right half before), DZ4 (terminal transposed), DZ5 (terminal right half before), DZ6 (lone strip splits), DZ7 (a click activates the neighbour), DZ8 (GPUI transposed), DZ9 (GPUI right half before) |
   | B 9 footer | FT1 (labels above the status line), FT2 (status text under the labels), FT3 (a click reveals), FT4 (the open pane over the arrangement), FT5 (two open), FT7 (no preview delay), FT8 (no leave grace), FT9 (terminal hover not wired), FT10 (terminal clock not run), FT11 (GPUI click never docks), FT12 (GPUI area under the footer), FT13 (GPUI hover not wired), FT14 (GPUI open pane over the arrangement) |
-  | B 7 session tabs | ST1 (no progress), ST2 (tooltip without progress), ST3 (a lone tab closable), ST4 (no gap), ST5 (inactive on the raised ground), ST6 (× activates), ST7 (no tab tooltip), ST8 (GPUI no gap), ST9 (GPUI no agent indicator) |
+  | B 7 session tabs | ST1 (no progress), ST2 (tooltip without progress), ST3 (a lone tab closable), ST4 (no gap), ST5 (inactive on the raised ground), ST6 (× activates), ST7 (no tab tooltip), ST8 (GPUI no gap), ST9 (GPUI no room for the agent's pie) |
   | B leftover | LO1 (a tab click echoes its command) |
   | review: footer order | FO1 (no file info drawn), FO2 (labels over the file info), FO3 (the hit-test ignores the file info), FO4 (GPUI's labels over its file info), FO5 (no language named) |
   | review: ground bands | RB1 (half GoldenLayout's band), RB2 (no terminal band), RB3 (a header loses to the band), RB4 (a same-axis root wrapped), RB5 (a whole share, not half), RB6 (no GPUI band), RB7 (right band puts it left), RB8 (the wrapped root keeps three shares), RB9 (the terminal's band three times too deep) |
@@ -301,7 +301,10 @@ V2_ZONES = "a quarter on each side, the SMALLER centre joins (PLAT-51)"
 V2_HALVES = "a tab's left half inserts before it, its right half after it"
 V2_OPEN = "open, one at a time, close; never persisted"
 V2_HOVER = "a preview after the delay; leaving closes it after the grace"
-V2_AGENT = "an agent working in the session: its progress on the tab"
+# RENAMED 2026-12-10 after `6b9b07e91`: the tab's words are its title and a
+# pie draws the progress, so the case checks the tooltip's progress text.
+V2_AGENT = ("an agent working in the session: its progress in the tooltip, "
+            "not the tab's words")
 S2_SWEEP = "the hit-test answers GoldenLayout's quarters, cell by cell"
 S2_HALVES = ("a tab's halves insert before and after it; a click is still "
              "that tab's")
@@ -315,6 +318,10 @@ S2_LOGHEAD = "a header of the visible columns, location hidden by default"
 S2_TABS = "each tab its own ground, a bar cell between two, the close control"
 S2_TABTIP = ("a hovered tab's tooltip — the agent's task and progress — under "
              "it")
+# ADDED 2026-12-10 for ST1: since `6b9b07e91` the tab shows its agent's
+# progress as a pie, and this case reads the pie's milestones.
+S2_PIE = ("one pie per agent tab, in its ground's ink at 3.3:1, no n/m on the "
+          "tab")
 S2_REALTABS = "the tabs of a real application: label, close, agent from its store"
 R2_ROWS = "every desktop call-trace row is the ViewModel's row of that call"
 P2_JUMP = "a click on a row goes to that call; a toggle collapses and expands"
@@ -372,7 +379,7 @@ CASE_SUITE = {
     V2_OPEN: VMU2, V2_HOVER: VMU2, V2_AGENT: VMU2,
     S2_SWEEP: T2, S2_HALVES: T2, S2_LONE: T2, S2_FOOTER: T2, S2_DOCK: T2,
     S2_ROLES: T2, S2_HIT: T2, S2_LOGHEAD: T2, S2_TABS: T2, S2_TABTIP: T2,
-    S2_REALTABS: T2,
+    S2_REALTABS: T2, S2_PIE: T2,
     R2_ROWS: REF2,
     P2_JUMP: PTY2, P2_LOG: PTY2, P2_HOVER: PTY2, P2_CLICKS: PTY2,
     G2_ROWS: GPLAN2, G2_JUMP: GPLAN2, G2_LOG: GPLAN2, G2_FOOTER: GPLAN2,
@@ -709,9 +716,14 @@ ARMS = [
         "    lines, start, body.getOrDefault(\"totalCallsCount\").getBiggestInt(0).uint64)\n",
         R2_ROWS,
         "the native decoder drops every call's arguments and return value"),
+    # CT4 RE-AIMED 2026-12-10: `b39e640be` added `callReturnTooltipOf`, which
+    # opens with the same None test, so the one-line needle matched twice.
+    # The row's return TEXT (`callReturnTextOf`) is the site this arm was
+    # written for; the line after its test is its own.
     Arm("CT4", STORE,
-        "  if v.getOrDefault(\"kind\").getInt(NoneValueKind) == NoneValueKind: return \"\"\n",
-        "",
+        "  if v.getOrDefault(\"kind\").getInt(NoneValueKind) == NoneValueKind: return \"\"\n"
+        "  present(toPValue(v), CalltraceArgBudget).root.text\n",
+        "  present(toPValue(v), CalltraceArgBudget).root.text\n",
         V2_WIRE,
         "a call that returned None shows ` => None`"),
     Arm("CT5", CALLVIEW,
@@ -773,9 +785,12 @@ ARMS = [
     # CT14 RE-AIMED 2026-10-23: `730399e0e` made the desktop decode its call
     # trace sections with the shared store (`applyCalltraceResponse`), so its
     # return values come from `callArgsOf`, the line the native decoder uses.
+    # CT14 RE-AIMED again 2026-12-10: `b39e640be` gave the return's
+    # `CallArg` its tooltip, so the call now runs on to a second line; the
+    # test before it is unchanged.
     Arm("CT14", STORE,
-        "  if r.len > 0:\n    result.add CallArg(name: \"__return\", text: r)\n",
-        "  if false:\n    result.add CallArg(name: \"__return\", text: r)\n",
+        "  if r.len > 0:\n    result.add CallArg(name: \"__return\", text: r,\n",
+        "  if false:\n    result.add CallArg(name: \"__return\", text: r,\n",
         D_DESKTOP_B,
         "the desktop's decoder drops the return values again"),
 
@@ -990,10 +1005,13 @@ ARMS = [
         "GPUI draws the open pane over the arrangement"),
 
     # --- 7. session tabs -------------------------------------------------------
+    # ST1 RE-AIMED 2026-12-10: `6b9b07e91` took the `n/m` off the tab's words
+    # (`tabLabelOf` is the title alone); the tab shows its agent's progress
+    # as a pie, whose milestones `pieOf` gives both top bars.
     Arm("ST1", SESSTABS,
-        "    result.add \" \" & $a.completed & \"/\" & $a.total\n",
-        "    discard\n",
-        V2_AGENT,
+        "                   a.completed, a.total, puMilestones))\n",
+        "                   0, 0, puMilestones))\n",
+        S2_PIE,
         "a tab whose agent works shows no progress"),
     Arm("ST2", SESSTABS,
         "  if p.len > 0:\n    result.add \" — \" & p\n",
@@ -1010,9 +1028,11 @@ ARMS = [
         "  SessionTabGapCells* = 0\n",
         S2_TABS,
         "the terminal's session tabs run together with no bar between"),
+    # ST5 RE-AIMED 2026-12-10: `6b9b07e91` moved the tab's ground into
+    # `sessionTabRole`, which the tab and its pie both take.
     Arm("ST5", TOPBAR,
-        "      let role = if t.active: srTabActive else: srSessionTab\n",
-        "      let role = if t.active: srTabActive else: srTabInactive\n",
+        "  if active: srTabActive else: srSessionTab\n",
+        "  if active: srTabActive else: srTabInactive\n",
         S2_TABS,
         "an inactive session tab on the strips' raised ground"),
     Arm("ST6", TOPBAR,
@@ -1030,11 +1050,15 @@ ARMS = [
         "    x += w\n",
         G2_TABS,
         "GPUI's session tabs run together with no gap"),
+    # ST9 RE-AIMED 2026-12-10: `6b9b07e91` replaced the tab's `⟳` with the
+    # agent's progress pie; the top bar sizes the tab for it here
+    # (`sessionTabPiePx`), and the window draws it in the room left.
     Arm("ST9", WINTOP,
-        "      of aslConnecting, aslRunning: \"⟳ \"\n",
-        "      of aslConnecting, aslRunning: \"\"\n",
+        "  if pieOf(t.agent).isSome: PieTabPx + SessionTabPieGapPx else: 0\n",
+        "  if pieOf(t.agent).isSome and not t.agent.running: "
+        "PieTabPx + SessionTabPieGapPx else: 0\n",
         G2_TABS,
-        "GPUI's tab draws no indicator for a working agent"),
+        "GPUI's tab keeps no room for a working agent's progress pie"),
 
     # --- the leftover: a click says nothing -----------------------------------
     Arm("LO1", RUNTIME,
