@@ -31,7 +31,7 @@ template ck(cond: untyped) =
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 44
+const ExpectedAssertions = 46
 
 proc callRows(): seq[CallRowGeometry] =
   ## Two rows of the same call text, the second three levels deeper (8 px
@@ -99,6 +99,12 @@ suite "the State pane's fit, from measured rows":
     let scroll = planStateFit(stateRows(), 150.0)
     ck scroll.mode == fmScroll
     ck scroll.compositeWidth == 190
+
+  test "the scrubber is no room for a value: the pane less 8 px decides":
+    # As wide as the whole row (300), the pane gives it 292: SHRINK. As
+    # wide as the floor and a little (195), it gives 187: SCROLL.
+    ck planStateFit(stateRows(), 300.0).mode == fmShrink
+    ck planStateFit(stateRows(), 195.0).mode == fmScroll
 
 suite "the units a front-end measures in":
 
