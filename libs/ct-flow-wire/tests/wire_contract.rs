@@ -183,3 +183,26 @@ fn a_view_without_steps_does_not_end_the_walk() {
     assert_eq!(elided(whole.clone()), marked(wire.clone()), "on the wire");
     assert_eq!(restored(marked(wire)), whole, "read back");
 }
+
+/// An update that already names an encoding is left as it is: its values are
+/// not elided again, and a marker the encoder did not write stays as it came.
+#[test]
+fn an_update_already_marked_is_left_as_it_is() {
+    for encoding in ["elided-defaults-1", "elided-defaults-2"] {
+        let body = with(
+            update(json!({"x": int_value("1")})),
+            json!({"valueEncoding": encoding}),
+        );
+        assert_eq!(elided(body.clone()), body, "{encoding}");
+    }
+}
+
+/// Only an object is a flow update: the encoder leaves anything else as it
+/// is, and a reader finds no marker in it to refuse.
+#[test]
+fn a_body_that_is_not_an_object_is_left_as_it_is() {
+    for body in [json!(null), json!([]), json!("ct/updated-flow"), json!(0)] {
+        assert_eq!(elided(body.clone()), body, "elided: {body}");
+        assert_eq!(restored(body.clone()), body, "read: {body}");
+    }
+}
