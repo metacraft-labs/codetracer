@@ -116,6 +116,17 @@ suite "NS1 capabilities are data, and every absence is explained":
     check electronDesktopProfile(true).overlaysCaptionBar
     check not electronDesktopProfile(false).overlaysCaptionBar
 
+  test "the Electron window is the desktop on every window system":
+    ## The one thing this profile says that is not a capability: what
+    ## `Platform.kind` reports to diagnostics and to wording that names the
+    ## platform. The Electron window is the desktop on macOS, Linux and
+    ## Windows alike; only its menu bar and its caption overlay differ, and
+    ## those are held by the test above.
+    for onMacOS in [false, true]:
+      let profile = electronDesktopProfile(onMacOS)
+      check profile.kind == pkDesktop
+      check newPlatform(profile).kind == pkDesktop
+
   test "the default platform promises nothing it will refuse":
     ## Before `installPlatform`, `newPlatform` builds every facade as a refusal.
     ## The profile must therefore declare no capability at all: a default that
