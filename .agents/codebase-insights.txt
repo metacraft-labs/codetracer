@@ -5194,8 +5194,10 @@ THE `system` SURFACE SWEEP NEEDS NIM'S LOCATION, NOT A RUNNING NIM (2026-09-11)
   `test_keymap_no_conflicts.nim`. That file reads its published table with
   `os.readFile`; it is a `tui`-lane suite and compiles only on C. Anything under
   `src/frontend/viewmodel/tests/unit/` is picked up by `vm-unit`, `vm-unit-js`
-  AND `vm-unit-wasm` by a glob, with no edit, so a `readFile` there does not
-  compile on the JS backend. Use `staticRead` with a path relative to the suite
+  AND `vm-unit-wasm` by a glob, with no edit, so a `readFile` there compiles on
+  the JS backend and then fails at run time: it calls `fopen`, which node does
+  not define, so each case that reads a file raises `fopen is not defined`
+  before it checks anything. Use `staticRead` with a path relative to the suite
   file (`../../../../../../codetracer-specs/...` from `tests/unit/`): a missing
   sibling checkout is then a compile error naming the path, which satisfies
   "fails by name rather than skipping" more loudly than the run-time version.
