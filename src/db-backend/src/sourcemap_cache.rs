@@ -1080,12 +1080,427 @@ mod tests {
         assert!(!translation_enabled());
         unsafe { std::env::set_var(key, "OFF") };
         assert!(!translation_enabled());
+        unsafe { std::env::set_var(key, "False") };
+        assert!(!translation_enabled());
+        unsafe { std::env::set_var(key, "no") };
+        assert!(!translation_enabled());
+        // Surrounding whitespace does not hide an "off" value.
+        unsafe { std::env::set_var(key, " off\n") };
+        assert!(!translation_enabled());
         unsafe { std::env::set_var(key, "1") };
         assert!(translation_enabled());
         // Restore.
         match orig {
             Some(v) => unsafe { std::env::set_var(key, v) },
             None => unsafe { std::env::remove_var(key) },
+        }
+    }
+
+    /// A recorder-baked view installed with `install_index` answers by
+    /// `PathId` and by path string alike, and replaces the map `try_load`
+    /// found under the same keys.  A path without a map is not translated.
+    #[test]
+    fn install_index_serves_both_keys_and_replaces_a_loaded_map() {
+        const VIEW_MAP: &str = r#"{
+            "version": 3,
+            "file": "min.js",
+            "sources": ["view.js"],
+            "names": [],
+            "mappings": "AAAA"
+        }"#;
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("min.js");
+        fs::write(&src, b"console.log('min');\n").unwrap();
+        fs::write(dir.path().join("min.js.map"), TINY_MAP).unwrap();
+        let key = src.display().to_string();
+
+        let mut cache = SourcemapCache::new();
+        cache.try_load(PathId(7), &src);
+        let loaded = cache
+            .translate_for_path(&key, 1, 1, None)
+            .expect("translate by path string");
+        assert!(loaded.path.ends_with("orig.js"), "{}", loaded.path);
+
+        let view = SourcemapIndex::from_slice(VIEW_MAP.as_bytes(), dir.path()).unwrap();
+        cache.install_index(PathId(7), &key, view);
+        assert_eq!(cache.len(), 1);
+        let by_id = cache.translate(PathId(7), 1, 1, None).expect("translate by PathId");
+        let by_path = cache
+            .translate_for_path(&key, 1, 1, None)
+            .expect("translate by path string");
+        assert!(by_id.path.ends_with("view.js"), "{}", by_id.path);
+        assert!(by_path.path.ends_with("view.js"), "{}", by_path.path);
+
+        assert!(cache.translate_for_path("/elsewhere/other.js", 1, 1, None).is_none());
+
+        // Installing into an empty cache makes it non-empty.
+        let mut fresh = SourcemapCache::new();
+        let view = SourcemapIndex::from_slice(VIEW_MAP.as_bytes(), dir.path()).unwrap();
+        fresh.install_index(PathId(3), "/srv/view.js", view);
+        assert!(!fresh.is_empty());
+        assert!(fresh.translate(PathId(3), 1, 1, None).is_some());
+        assert!(fresh.translate_for_path("/srv/view.js", 1, 1, None).is_some());
+    }
+
+    /// A recorded column (or line) of 0 means "not recorded" and is read
+    /// as the start of the line.
+    #[test]
+    fn a_zero_column_or_line_translates_as_the_start_of_the_line() {
+        // Two segments on generated line 1, at columns 1 and 2.
+        const TWO_COLUMNS: &str = r#"{
+            "version": 3,
+            "sources": ["orig.js"],
+            "names": [],
+            "mappings": "AAAA,CAAC"
+        }"#;
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("min.js");
+        fs::write(&src, b"ab\n").unwrap();
+        fs::write(dir.path().join("min.js.map"), TWO_COLUMNS).unwrap();
+        let mut cache = SourcemapCache::new();
+        cache.try_load(PathId(1), &src);
+        assert_eq!(cache.translate(PathId(1), 1, 2, None).expect("column 2").column, 2);
+        assert_eq!(cache.translate(PathId(1), 1, 1, None).expect("column 1").column, 1);
+        assert_eq!(cache.translate(PathId(1), 1, 0, None).expect("column 0").column, 1);
+        let line0 = cache.translate(PathId(1), 0, 1, None).expect("line 0");
+        assert_eq!((line0.line, line0.column), (1, 1));
+    }
+
+    /// A source the map names by URL (not a host path) is served from the
+    /// map's inline content: it is materialised under the cache dir, and
+    /// without a cache dir its name is passed through unchanged.
+    #[test]
+    fn a_url_named_source_is_materialised_from_inline_content() {
+        const WEBPACK_MAP: &str = r#"{
+            "version": 3,
+            "file": "bundle.js",
+            "sources": ["webpack:///./src/app.ts"],
+            "sourcesContent": ["export const app = 1;\n"],
+            "names": [],
+            "mappings": "AAAA"
+        }"#;
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("bundle.js");
+        fs::write(&bundle, b"var a=1;\n").unwrap();
+        fs::write(dir.path().join("bundle.js.map"), WEBPACK_MAP).unwrap();
+        let cache_dir = dir.path().join("cache");
+
+        let mut cache = SourcemapCache::new();
+        cache.try_load(PathId(1), &bundle);
+        let t = cache.translate(PathId(1), 1, 1, Some(&cache_dir)).expect("translate");
+        let sidecar = cache_dir.join("sourcemap-translate").join("src_app.ts");
+        assert_eq!(Path::new(&t.path), sidecar.as_path());
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), "export const app = 1;\n");
+
+        let mut no_cache_dir = SourcemapCache::new();
+        no_cache_dir.try_load(PathId(1), &bundle);
+        let t = no_cache_dir.translate(PathId(1), 1, 1, None).expect("translate");
+        assert_eq!(t.path, "webpack:///./src/app.ts");
+    }
+
+    /// Materialising a map's inline content never overwrites a file that
+    /// already exists at the sidecar path (the user may be editing it).
+    #[test]
+    fn materialisation_never_overwrites_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("min.js");
+        fs::write(&src, b"console.log('min');\n").unwrap();
+        fs::write(dir.path().join("min.js.map"), TINY_MAP).unwrap();
+        let cache_dir = dir.path().join("cache");
+        let existing = cache_dir.join("sourcemap-translate").join("orig.js");
+        fs::create_dir_all(existing.parent().unwrap()).unwrap();
+        fs::write(&existing, "user edits\n").unwrap();
+
+        let mut cache = SourcemapCache::new();
+        cache.try_load(PathId(7), &src);
+        for _ in 0..2 {
+            let t = cache.translate(PathId(7), 1, 1, Some(&cache_dir)).expect("translate");
+            assert_eq!(Path::new(&t.path), existing.as_path());
+            assert_eq!(fs::read_to_string(&existing).unwrap(), "user edits\n");
+        }
+    }
+
+    /// Logical source names become one safe file name: path separators,
+    /// drive colons and control characters turn into `_`, leading `_` and
+    /// `.` are dropped, and a name with nothing left becomes `source`.
+    #[test]
+    fn sanitize_for_cache_flattens_separators_colons_and_control_characters() {
+        assert_eq!(sanitize_for_cache("C:\\src\\app.js"), PathBuf::from("C__src_app.js"));
+        assert_eq!(sanitize_for_cache("src/a\tb\n.js"), PathBuf::from("src_a_b_.js"));
+        assert_eq!(sanitize_for_cache(""), PathBuf::from("source"));
+        assert_eq!(sanitize_for_cache("../.."), PathBuf::from("source"));
+        assert_eq!(sanitize_for_cache("webpack://"), PathBuf::from("source"));
+    }
+
+    /// The auto-format sidecar is `autoformat_<name>` under
+    /// `sourcemap-translate/`, and it always shows the current formatter
+    /// output: a sidecar with different content is rewritten.
+    #[test]
+    fn materialise_autoformat_writes_a_prefixed_sidecar_and_rewrites_stale_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = materialise_autoformat(dir.path(), "/srv/app.min.js", "formatted v1\n").expect("written");
+        let first_path = Path::new(&first);
+        assert_eq!(
+            first_path.parent(),
+            Some(dir.path().join("sourcemap-translate").as_path())
+        );
+        let name = first_path.file_name().and_then(|n| n.to_str()).unwrap();
+        assert!(
+            name.starts_with("autoformat_") && name.ends_with("app.min.js"),
+            "{name}"
+        );
+        assert_eq!(fs::read_to_string(first_path).unwrap(), "formatted v1\n");
+
+        let second = materialise_autoformat(dir.path(), "/srv/app.min.js", "formatted v2\n").expect("rewritten");
+        assert_eq!(second, first);
+        assert_eq!(fs::read_to_string(&second).unwrap(), "formatted v2\n");
+    }
+
+    /// `has_rename_list` is true only for an installed, non-empty list, and
+    /// installing `None` removes the list and its renames.
+    #[test]
+    fn set_rename_list_none_clears_and_an_empty_list_renames_nothing() {
+        let mut cache = SourcemapCache::new();
+        assert!(!cache.has_rename_list());
+        cache.set_rename_list(Some(RenameList::new()));
+        assert!(!cache.has_rename_list(), "an empty list renames nothing");
+
+        let list = RenameList::parse_toml("[[rename]]\nfile = \"x.js\"\nfrom = \"a\"\nto = \"alpha\"\n").unwrap();
+        cache.set_rename_list(Some(list));
+        assert!(cache.has_rename_list());
+        assert_eq!(cache.resolve_name("x.js", None, "a").as_deref(), Some("alpha"));
+
+        cache.set_rename_list(None);
+        assert!(!cache.has_rename_list());
+        assert!(cache.rename_list().is_none());
+        assert!(cache.resolve_name("x.js", None, "a").is_none());
+    }
+
+    /// A rename keyed by the bundle's file name applies to the bundle's
+    /// recorded absolute path; a rename keyed by an absolute path applies to
+    /// that path only.
+    #[test]
+    fn resolve_name_matches_a_rename_keyed_by_the_recorded_files_basename() {
+        let list = RenameList::parse_toml(
+            r#"
+                [[rename]]
+                file = "lodash.min.js"
+                from = "e"
+                to = "array"
+
+                [[rename]]
+                file = "/srv/app/vendor.min.js"
+                from = "t"
+                to = "target"
+            "#,
+        )
+        .unwrap();
+        let mut cache = SourcemapCache::new();
+        cache.set_rename_list(Some(list));
+        assert_eq!(
+            cache
+                .resolve_name("/home/user/proj/lodash.min.js", None, "e")
+                .as_deref(),
+            Some("array")
+        );
+        assert_eq!(cache.resolve_name("lodash.min.js", None, "e").as_deref(), Some("array"));
+        assert_eq!(
+            cache.resolve_name("/srv/app/vendor.min.js", None, "t").as_deref(),
+            Some("target")
+        );
+        assert!(cache.resolve_name("/elsewhere/vendor.min.js", None, "t").is_none());
+    }
+
+    /// When the file key is not the path a map was loaded under, the
+    /// per-position lookup still consults every loaded map.
+    #[test]
+    fn resolve_name_at_position_consults_every_map_when_the_path_key_differs() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("min.js");
+        fs::write(&src, b"console.log('min');\n").unwrap();
+        fs::write(dir.path().join("min.js.map"), TINY_MAP).unwrap();
+        let mut cache = SourcemapCache::new();
+        cache.try_load(PathId(7), &src);
+        // `a` is not in the map's names[]: only the segment lookup names it.
+        assert_eq!(
+            cache.resolve_name_at_position("min.js", 1, 1, None, "a").as_deref(),
+            Some("alpha")
+        );
+        assert_eq!(
+            cache
+                .resolve_name_at_position(&src.display().to_string(), 1, 6, None, "b")
+                .as_deref(),
+            Some("beta")
+        );
+    }
+
+    /// The auto-format fallback of [`SourcemapCache::translate_via_autoformat`]
+    /// with a fake black (see `crate::autoformat::tests::fake_formatters`):
+    /// each test runs again in a child copy of this test binary, with the
+    /// fake as the only tool on its `PATH`, and makes its checks there.
+    #[cfg(unix)]
+    mod autoformat_fallback {
+        use super::*;
+        use crate::autoformat::tests::fake_formatters::in_child_with_fakes;
+
+        /// A minified Python source: one line of 121 `;`-separated
+        /// statements, then one short line, which averages well over the
+        /// default 500-character threshold.
+        fn minified_python() -> String {
+            let items: Vec<String> = (0..120).map(|i| format!("item_{i:03} = {i}")).collect();
+            format!(
+                "stock_items = load_stock(); {}\nreport_total = len(stock_items)\n",
+                items.join("; ")
+            )
+        }
+
+        /// What the fake black makes of [`minified_python`]: its header line,
+        /// then one statement per line.
+        fn formatted_minified_python() -> String {
+            let items: String = (0..120).map(|i| format!("item_{i:03} = {i}\n")).collect();
+            format!(
+                "# formatted by the fake black\nstock_items = load_stock()\n{items}report_total = len(stock_items)\n"
+            )
+        }
+
+        /// A minified source with no sourcemap is formatted on first use, and
+        /// the recorded line is projected onto a formatted sidecar under the
+        /// cache dir.  The result is cached, so later lookups are served
+        /// without formatting (or reading the source) again.
+        #[test]
+        fn translate_via_autoformat_projects_onto_a_cached_formatted_sidecar() {
+            if !in_child_with_fakes(
+                concat!(
+                    module_path!(),
+                    "::translate_via_autoformat_projects_onto_a_cached_formatted_sidecar"
+                ),
+                &["black"],
+            ) {
+                return;
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let src = dir.path().join("app.min.py");
+            fs::write(&src, minified_python()).unwrap();
+            let recorded = src.display().to_string();
+            let cache_dir = dir.path().join("cache");
+
+            let mut cache = SourcemapCache::new();
+            let t = cache
+                .translate_via_autoformat(&recorded, 2, 1, Some(&cache_dir))
+                .expect("the minified source is auto-formatted");
+            // Line 2 of the source is line 123 of the formatted view, after
+            // the header line and the 121 statements of line 1.
+            assert_eq!((t.line, t.column, t.name.as_deref()), (123, 1, None));
+            let sidecar = Path::new(&t.path);
+            assert_eq!(sidecar.parent(), Some(cache_dir.join("sourcemap-translate").as_path()));
+            let name = sidecar.file_name().and_then(|n| n.to_str()).unwrap();
+            assert!(
+                name.starts_with("autoformat_") && name.ends_with("app.min.py"),
+                "{name}"
+            );
+            assert_eq!(fs::read_to_string(sidecar).unwrap(), formatted_minified_python());
+
+            let lookup = cache.autoformat_lookup(&recorded).expect("the outcome is cached");
+            assert_eq!(lookup.formatted_path, t.path);
+
+            // Served from the cache: the recorded source is not read again.
+            fs::remove_file(&src).unwrap();
+            let again = cache
+                .translate_via_autoformat(&recorded, 1, 1, Some(&cache_dir))
+                .expect("served from the cache");
+            assert_eq!((again.path.as_str(), again.line), (t.path.as_str(), 2));
+        }
+
+        /// A source that does not look minified is left alone, and that
+        /// outcome is cached too, until `reset_autoformat_cache`.
+        #[test]
+        fn translate_via_autoformat_leaves_readable_sources_alone_and_caches_that() {
+            if !in_child_with_fakes(
+                concat!(
+                    module_path!(),
+                    "::translate_via_autoformat_leaves_readable_sources_alone_and_caches_that"
+                ),
+                &["black"],
+            ) {
+                return;
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let src = dir.path().join("readable.py");
+            fs::write(&src, "def add(a,b):\n    return a+b\ntotal=add(1,2)\n").unwrap();
+            let recorded = src.display().to_string();
+            let cache_dir = dir.path().join("cache");
+
+            let mut cache = SourcemapCache::new();
+            assert!(
+                cache
+                    .translate_via_autoformat(&recorded, 1, 1, Some(&cache_dir))
+                    .is_none()
+            );
+            assert!(cache.autoformat_lookup(&recorded).is_none());
+
+            // The negative outcome is cached: a later minified rewrite of
+            // the same path is not picked up ...
+            fs::write(&src, minified_python()).unwrap();
+            assert!(
+                cache
+                    .translate_via_autoformat(&recorded, 2, 1, Some(&cache_dir))
+                    .is_none()
+            );
+            // ... until the auto-format cache is reset.
+            cache.reset_autoformat_cache();
+            assert!(
+                cache
+                    .translate_via_autoformat(&recorded, 2, 1, Some(&cache_dir))
+                    .is_some()
+            );
+        }
+
+        /// `CT_AUTOFORMAT=0` turns the fallback off without caching
+        /// anything, and a session that may not read host sources never
+        /// formats one.
+        #[test]
+        fn translate_via_autoformat_honours_the_kill_switch_and_host_reads() {
+            if !in_child_with_fakes(
+                concat!(
+                    module_path!(),
+                    "::translate_via_autoformat_honours_the_kill_switch_and_host_reads"
+                ),
+                &["black"],
+            ) {
+                return;
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let src = dir.path().join("app.min.py");
+            fs::write(&src, minified_python()).unwrap();
+            let recorded = src.display().to_string();
+            let cache_dir = dir.path().join("cache");
+
+            let mut cache = SourcemapCache::new();
+            // SAFETY: the child copy of the test binary runs this test
+            // alone, so no other thread reads or writes the environment.
+            unsafe { std::env::set_var("CT_AUTOFORMAT", "0") };
+            assert!(
+                cache
+                    .translate_via_autoformat(&recorded, 2, 1, Some(&cache_dir))
+                    .is_none()
+            );
+            // SAFETY: as above.
+            unsafe { std::env::remove_var("CT_AUTOFORMAT") };
+            assert!(
+                cache
+                    .translate_via_autoformat(&recorded, 2, 1, Some(&cache_dir))
+                    .is_some(),
+                "switching the fallback back on formats the source"
+            );
+
+            let mut refused = SourcemapCache::new();
+            refused.set_host_reads(crate::source_access::HostSourceReads::Refused);
+            assert!(
+                refused
+                    .translate_via_autoformat(&recorded, 2, 1, Some(&cache_dir))
+                    .is_none()
+            );
+            assert!(refused.autoformat_lookup(&recorded).is_none());
         }
     }
 }
