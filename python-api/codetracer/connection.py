@@ -79,17 +79,35 @@ def _env_var(name: str) -> Optional[str]:
     return value
 
 
+def _user_home_dir() -> Optional[Path]:
+    """``ct_home::user_home_dir``: the user's home directory.
+
+    ``$HOME`` (``%USERPROFILE%`` on Windows) when it is set to an absolute
+    path, else ``None``.
+    """
+    raw = os.environ.get("USERPROFILE" if sys.platform == "win32" else "HOME")
+    if not raw:
+        return None
+    path = Path(raw)
+    return path if path.is_absolute() else None
+
+
 def _codetracer_home() -> Optional[Path]:
     """``ct_home::codetracer_home``: ``$CODETRACER_HOME`` made absolute.
 
-    Unset or empty is ``None``; a relative value is resolved against the
-    current directory.
+    Unset or empty is ``None``.  A relative value is taken relative to the
+    user's home directory (``_user_home_dir``), never the current one, so a
+    client finds the socket the daemon made wherever each was started; with
+    no absolute home directory to resolve it against it is ``None``.
     """
     raw = os.environ.get(_ENV_HOME)
     if not raw:
         return None
     path = Path(raw)
-    return path if path.is_absolute() else Path.cwd() / path
+    if path.is_absolute():
+        return path
+    home = _user_home_dir()
+    return home / path if home is not None else None
 
 
 def _rust_temp_dir() -> Path:

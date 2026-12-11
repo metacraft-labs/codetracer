@@ -31,6 +31,9 @@ ALL_VARIABLES = (
     "CODETRACER_HOME",
 )
 
+#: The variable ``ct_home::user_home_dir`` reads the home directory from.
+HOME_VARIABLE = "USERPROFILE" if sys.platform == "win32" else "HOME"
+
 posix_not_macos = pytest.mark.skipif(
     sys.platform in ("darwin", "win32"),
     reason="the TMPDIR-based default is the Linux/other-POSIX branch; "
@@ -78,10 +81,27 @@ def test_codetracer_home_moves_it_to_its_tmp(env, tmp_path):
     assert default_daemon_socket_path() == tmp_path / "ct-home" / "tmp" / "daemon.sock"
 
 
-def test_a_relative_codetracer_home_is_resolved_against_the_working_directory(env, tmp_path):
-    env.chdir(tmp_path)
+def test_a_relative_codetracer_home_is_taken_from_the_home_directory(env, tmp_path):
+    # Never from the current directory: the daemon and its clients start in
+    # different ones and must still agree on the socket (`ct_home`'s rule).
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    env.chdir(elsewhere)
+    env.setenv(HOME_VARIABLE, str(tmp_path / "user-home"))
     env.setenv("CODETRACER_HOME", "rel-home")
-    assert default_daemon_socket_path() == tmp_path / "rel-home" / "tmp" / "daemon.sock"
+    assert default_daemon_socket_path() == (
+        tmp_path / "user-home" / "rel-home" / "tmp" / "daemon.sock"
+    )
+
+
+@posix_not_macos
+def test_a_relative_codetracer_home_without_an_absolute_home_is_unset(env, tmp_path):
+    # Nothing to resolve it against: the per-OS default, as in `ct_home`,
+    # never a directory under the current one.
+    env.chdir(tmp_path)
+    env.setenv("HOME", "relative-home")
+    env.setenv("CODETRACER_HOME", "rel-home")
+    assert default_daemon_socket_path() == tmp_path / "tmpdir" / "codetracer" / "daemon.sock"
 
 
 @posix_not_macos
