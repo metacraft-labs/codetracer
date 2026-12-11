@@ -7,7 +7,9 @@ Caused by the batch under convention (b), because the output differs at base: th
   - 1 x justfile, from input 2.
   Every other red step fails the same way at base. Merge 10's conflict was resolved; no branch was
   dropped. Summary sections follow the raw output: STEP SUMMARY, GATE COUNT, BASE COMPARISON, F1, F2,
-  GATES NOT RUNNABLE, CONFLICT RESOLUTION, VERDICT.
+  GATES NOT RUNNABLE, CONFLICT RESOLUTION, VERDICT, and MANAGER RULINGS on the four open
+  decisions. That last section holds the ledger lines and exact re-grade commands for inputs 1 and 2,
+  and the exact commands of each step left NOT RUN here.
 lander: cloud-land-5   batch: b-codetracer-4   branch: claude/land-codetracer-5
 base: agents@063857c57fe218ca3f024499baa81cd654c01851   batch head: d509e49f2694ba2fbc968b072582766e99676131
 
@@ -33945,7 +33947,7 @@ codetracer.yml (56 jobs, 104 runner legs; on a push to `agents` NONE of codetrac
   appimage-cross-distro [debian:12] : NOT RUN: needs the R2-published AppImage (R2 secrets) and Docker
   appimage-cross-distro [fedora:40] : NOT RUN: needs the R2-published AppImage (R2 secrets) and Docker
   appimage-cross-distro [archlinux:latest] : NOT RUN: needs the R2-published AppImage (R2 secrets) and Docker
-  test-non-gui [platform=nixos (gating)] : PARTIAL (counts as NOT RUN). Only the backend-manager half of `just test-rust` ran. CI's fail-fast command (8r) stops after 4 of 598 tests. With --no-fail-fast (8s), 547 of 598 pass; the 51 failures and 8 of 9 ignored-only failures are the same tests as at base (B8s), each naming a missing prerequisite. Input 8's new tests pass. The db-backend half needs the private codetracer-native-recorder.
+  test-non-gui [platform=nixos (gating)] : PARTIAL (counts as NOT RUN). Of `just test-rust` (justfile:1278-1471), only the backend-manager half ran. CI's fail-fast command (8r) stops after 4 of 598 tests. With --no-fail-fast (8s), 547 of 598 pass. The 51 failures and 8 of the 9 ignored-only failures are the same tests as at base (B8s), each naming a missing prerequisite. Input 8's new tests pass. NOT RUN: the db-backend nextest runs and libs/jsbound (private codetracer-native-recorder), and the libs/* suites ct-home, ct-dap-client, ct-data-breakpoints, ct-open-beneath and ct-flow-wire (time budget; no input touches them). See MANAGER RULINGS 2(a) for the exact commands.
   test-non-gui [platform=macos (continue-on-error)] : NOT RUN: macOS aarch64 (m3) self-hosted runner; none here
   test-ui-tests [platform=nixos] : NOT RUN: `nix build .#codetracer` plus ct-mcr from private lldb-sys / native-recorder; Playwright GUI over the built app
   test-ui-tests [platform=macos (continue-on-error)] : NOT RUN: macOS aarch64 (m3) self-hosted runner; none here
@@ -34146,8 +34148,8 @@ CAUSED BY THE BATCH under convention (b), because the output differs at base:
   Neither input touches the ledger. The ledger recorded the same digests at both inputs' fork point,
   agents@67e14451a8d2, so each input alone causes its findings. The batch does not cause them by
   interaction. The gate is already red at base (76 findings); the batch makes it worse.
-  Not fixed (BATCH MODE: fix nothing else). Open decision for the lander: does each input owe a
-  re-grade and a ledger update, or should it be dropped?
+  Not fixed (BATCH MODE: fix nothing else). The manager has since ruled (MANAGER RULINGS 1): neither
+  input is dropped, and the lander re-grades both and updates the ledger lines at landing.
 
 PRE-EXISTING (the same check fails the same way at base). Every other red step:
   - lint-bash: 14 sub-steps;
@@ -34188,3 +34190,103 @@ WHAT THE BATCH'S OWN CHANGES DID HERE:
 KNOWN BASE FAILURE (landing-mgr note): agents@063857c57 does not compile the GPUI/TUI suites
   (native_host.nim:838, missing `walk`). Every GPUI/TUI leg is NOT RUN here, so this log neither
   reproduces nor clears that failure. It is recorded, not fixed.
+
+=== MANAGER RULINGS ON THE OPEN DECISIONS (cloud-mgr, received after the gate; recorded as directed)
+1. Inputs 1 and 2 are NOT dropped. The lander re-grades them at the landed contents and updates their
+   ledger lines at landing, as was ruled for FUZZ-9.
+   The ledger is ci/test/mutation-control-drift.known-stale.txt in the merged tree. Each line is
+   tab-separated: control, subject, recorded control digest, tree-now digest. Below, each line's
+   current text is followed by the replacement the drift gate prints for this tree (step 9). The only
+   change is the subject's new sha256. Each re-grade command is copied exactly from the gate's output.
+   - line 838, input 1:
+       now : src/frontend/tui/tests/plat50-clicks-mutation-control.sha256 <TAB> src/db-backend/src/dap_handler.rs <TAB> 737b7ac17a5e208819b4dc13ec10b550e5987ad9908de9980ff1d427ccdfd019 <TAB> 846f854d50a30fed6394fd597e4502cc3c49c532f1a9c6984cbb163f7c7a20d7
+       new : src/frontend/tui/tests/plat50-clicks-mutation-control.sha256 <TAB> src/db-backend/src/dap_handler.rs <TAB> 737b7ac17a5e208819b4dc13ec10b550e5987ad9908de9980ff1d427ccdfd019 <TAB> cdc9d134d6a41bf6631dcf29e206b0c7ab1b514b8dc220e22d4f71d7cbd618c6
+       re-grade: python3 src/frontend/tui/tests/run-plat50-clicks-mutations.py --subject src/db-backend/src/dap_handler.rs
+   - line 839, input 1:
+       now : src/frontend/tui/tests/plat51-parity-mutation-control.sha256 <TAB> src/db-backend/src/dap_handler.rs <TAB> 877b08eff297d04a3c01bcb1f63b2c61e1a653dcc2423536d5de8068926dfa45 <TAB> 846f854d50a30fed6394fd597e4502cc3c49c532f1a9c6984cbb163f7c7a20d7
+       new : src/frontend/tui/tests/plat51-parity-mutation-control.sha256 <TAB> src/db-backend/src/dap_handler.rs <TAB> 877b08eff297d04a3c01bcb1f63b2c61e1a653dcc2423536d5de8068926dfa45 <TAB> cdc9d134d6a41bf6631dcf29e206b0c7ab1b514b8dc220e22d4f71d7cbd618c6
+       re-grade: python3 src/frontend/tui/tests/run-plat51-parity-mutations.py --subject src/db-backend/src/dap_handler.rs
+   - line 840, input 1:
+       now : src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256 <TAB> src/db-backend/src/dap_handler.rs <TAB> 23f8ff8145f2d5a678588557c9c855a9701cd2bf5fa7afa677028b7262076e76 <TAB> 846f854d50a30fed6394fd597e4502cc3c49c532f1a9c6984cbb163f7c7a20d7
+       new : src/frontend/tui/tests/plat60-low-level-code-mutation-control.sha256 <TAB> src/db-backend/src/dap_handler.rs <TAB> 23f8ff8145f2d5a678588557c9c855a9701cd2bf5fa7afa677028b7262076e76 <TAB> cdc9d134d6a41bf6631dcf29e206b0c7ab1b514b8dc220e22d4f71d7cbd618c6
+       re-grade: python3 src/frontend/tui/tests/run-plat60-low-level-code-mutations.py --subject src/db-backend/src/dap_handler.rs
+   - line 841, input 1:
+       now : src/frontend/tui/tests/plat58-requests-mutation-control.sha256 <TAB> src/db-backend/src/dap_handler.rs <TAB> 1d02347d3ad491d77b2667b74136272a0bebe29019630d5e222fb738bb785514 <TAB> 846f854d50a30fed6394fd597e4502cc3c49c532f1a9c6984cbb163f7c7a20d7
+       new : src/frontend/tui/tests/plat58-requests-mutation-control.sha256 <TAB> src/db-backend/src/dap_handler.rs <TAB> 1d02347d3ad491d77b2667b74136272a0bebe29019630d5e222fb738bb785514 <TAB> cdc9d134d6a41bf6631dcf29e206b0c7ab1b514b8dc220e22d4f71d7cbd618c6
+       re-grade: python3 src/frontend/tui/tests/run-plat58-requests-mutations.py --subject src/db-backend/src/dap_handler.rs
+   - line 1413, input 2:
+       now : src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256 <TAB> justfile <TAB> f2d4826e1c6ac0c15dbf3506fdf1255a33dc6a61ae7df5ec3f340f6b2a18aa41 <TAB> f9c43f2efcb23a0a59a73d519ec39775dcfccf76cea49288082417b7b698a5dc
+       new : src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256 <TAB> justfile <TAB> f2d4826e1c6ac0c15dbf3506fdf1255a33dc6a61ae7df5ec3f340f6b2a18aa41 <TAB> 4cb92a59d4cce96b9e7633751a81c33773d59002bfe0cbe2065d93130f1cab6c
+       re-grade: python3 src/frontend/viewmodel/tests/unit/run-plat17-wasm-mutations.py --subject justfile
+   If the landed contents differ from this tree, the "new" digests differ too. In that case
+   `bash ci/test/mutation-control-drift.sh` on the landed tree prints the exact replacement lines.
+   NOT RUN here, so the lander does it:
+   - The four dap_handler.rs harnesses rebuild replay-server (`cargo build --bin replay-server`) and run
+     `cargo test` in src/db-backend. Both need the private codetracer-native-recorder.
+   - They also rebuild and drive codetracer-tui/-gpui (`just build-tui` / `just build-gpui`).
+     agents@063857c57 does not compile the GPUI/TUI suites (the known BASE failure,
+     native_host.nim:838).
+   - The plat17-wasm harness compiles its suites with the wasm (Emscripten) lane, which needs
+     devShells.default.
+
+2. and 3. NOT RUN here. The fleet lander, which has these repositories, runs each before landing.
+   (a) db-backend. Reason: the private sibling codetracer-native-recorder is absent, so db-backend's
+       build.rs refuses to build. Here the first error is earlier still: libs/tree-sitter-nim/src/parser.c
+       is missing, because devShells.default's shellHook generates it. These commands cover input 1
+       (src/db-backend/src/dap_handler.rs) and input 3 (src/db-backend/src/ctfs_trace_reader/*,
+       tests/ctfs_call_return_value_test.rs). From AGENTS.md:
+         cd src/db-backend && cargo build
+         cd src/db-backend && CODETRACER_HOME="$(mktemp -d)" cargo test
+         cd src/db-backend && cargo clippy
+       From the hooks (nix/pre-commit.nix; they ran and failed at step 4):
+         cargo check --manifest-path src/db-backend/Cargo.toml --all-targets
+         cargo clippy --manifest-path src/db-backend/Cargo.toml --all-targets -- -D warnings
+       From ci/lint/rust.sh (they ran and failed at step 5), run in src/db-backend:
+         env RUSTFLAGS="-D warnings" cargo check --release --bin replay-server
+           (also for --bin virtualization-layers and --bin schema-generator)
+         cargo clippy --release -- -A clippy::all   (the print lint, check_db_backend_print_lint)
+       From `just test-rust` (justfile:1278-1471), run in src/db-backend:
+         cargo nextest run --release --bin replay-server
+         cargo nextest run --release --bin replay-server --run-ignored ignored-only -E 'not test(/::manual_/)'
+         cargo nextest run --release --test '*' -E "$filter"
+       and in libs/jsbound, after building session-manager and replay-server:
+         cargo nextest run --release
+       Also not run, from the same recipe: its libs/* suites, which the batch does not touch. They were
+       left out for the time budget, not for a missing prerequisite:
+         ( cd libs/ct-home && cargo test )
+         ( cd libs/ct-dap-client && cargo test )
+         ( cd libs/ct-data-breakpoints && cargo nextest run --release )
+         ( cd libs/ct-open-beneath && cargo test )
+         ( cd libs/ct-flow-wire && cargo test )
+       Only the recipe's backend-manager half ran here (steps 8r and 8s).
+   (b) The vm-unit lane. Reason: the private codetracer-pm is absent. run-nim-test-lane.sh refuses to
+       start the lane without it (exit 2, identical at base), because three of its suites read spec
+       documents.
+         just test-vm-unit     (= bash ci/lib/run-nim-test-lane.sh vm-unit)
+         bash ci/lib/run-nim-test-lane.sh vm-unit --file src/frontend/viewmodel/tests/unit/test_layout_model.nim
+         bash ci/lib/run-nim-test-lane.sh vm-unit --file src/frontend/viewmodel/tests/unit/test_plat68_layers.nim
+       The two --file runs cover inputs 4 and 5. Both suites pass here outside the lane: step 7b, with the
+       lane's own compile command.
+   (c) The lint-nim sub-steps that read the spec checkout. Reason: the private codetracer-pm is absent.
+       CI runs them inside `./ci/lint/nim.sh` (job lint-nim, devShells.lint, with ../codetracer-pm cloned).
+       - "contract suite: no Rust test lacks an assertion (enumerated baseline)":
+           bash ci/test/test-assertion-baseline.sh
+         Here it fails only on "canonical test-assertion lint is missing",
+         ../codetracer-pm/tools/check-test-assertions.sh.
+       - "Mutation control digests agree with the tree, or the owed re-grade is ledgered":
+           bash ci/test/mutation-control-drift.sh
+         The Step 7 needles that sit in codetracer-pm were NOT ASSESSED here:
+         plat33-collab (../codetracer-pm/spec/Architecture/Editor-ViewModel.md) and plat68-keymaps
+         (specs:spec/GUI/CUA-Keymap.md).
+       Also spec-dependent, but outside lint-nim. Input 2 changes this gate's script
+       (ci/test/editor-model-case-floor.sh) and its justfile recipes. It reads
+       ../codetracer-pm/milestones/CodeTracer-Platform.milestones.org and needs devShells.default.
+       CI job viewmodel-tests (viewmodel-tests.yml:982) runs:
+         nix develop .#devShells.x86_64-linux.default --command just editor-model-case-floors
+       Two lint-nim sub-steps fail on missing node_modules/monaco-editor, not on the specs:
+       "CUA keymap" and "Monarch definitions". Both fail identically at base.
+
+4. ui-design-decisions: D-30 and D-32 are missing from src/frontend/styles/components/button.styl.
+   This is PRE-EXISTING: it fails identically at base (B2), and no input touches the file. It belongs to
+   the design owner, Nikolay Fenixov, as AGENTS.md says, and the landing records already list this guard
+   as his item. It does not block this integration. The manager passes it on to him.
