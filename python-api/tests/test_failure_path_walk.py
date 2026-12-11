@@ -677,6 +677,17 @@ def test_an_error_event_without_a_moment_is_placed_at_the_line_s_first_execution
     assert not any(n.startswith("could not run back") for n in fp.notes)
 
 
+def test_an_error_event_with_no_location_moment_or_named_file_has_no_symptom_line():
+    # Nothing places this error: the event has no location and no moment,
+    # and its text names no recorded file. Its line stays 0, the package's
+    # "unknown line", and the walk does not invent a first line.
+    ev = Event("error", "fatal: out of memory\n", None, ticks=0, content="fatal: out of memory\n")
+    fp = failure_path(mean_recording(events=[ev]), max_hops=40)
+    assert (fp.symptom["path"], fp.symptom["line"], fp.symptom["ticks"]) == ("", 0, None)
+    assert (fp.hops[0].path, fp.hops[0].line, fp.hops[0].source_text) == ("", 0, "")
+    assert fp.symptom["description"] == "fatal: out of memory"
+
+
 def test_a_failing_line_the_recording_never_ran_back_to_is_noted_at_the_write_s_moment():
     # The traceback names stats.py:4, which this run never executed.
     text = TRACEBACK.replace('line 6, in mean\n    return total / n',
