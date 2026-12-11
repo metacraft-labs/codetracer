@@ -99,14 +99,18 @@ proc hasHeader(request: JsObject; name: cstring): bool {.importjs: """(function 
   return !!(req && req.headers) && req.headers[name] !== undefined;
 })(#, #)""".}
 
-proc localAddresses(): seq[cstring] {.importjs: """(function () {
+proc interfaceAddresses(): seq[cstring] {.importjs: """(function () {
   var os = require('os'), out = [], all = os.networkInterfaces();
   Object.keys(all).forEach(function (k) {
     (all[k] || []).forEach(function (a) { out.push(a.address); });
   });
-  out.push(os.hostname());
   return out;
 })()""".}
+
+# The machine's host name: a wildcard bind's page origins list it, and the
+# printed URL names it for such a bind (`sessionUrlHost`). Both read it here,
+# so they read the same name.
+proc machineHostName(): cstring {.importjs: "require('os').hostname()".}
 
 proc isValidSecret(value: string): bool =
   if value.len < MinSecretLen or value.len > MaxSecretLen:
@@ -142,8 +146,9 @@ proc pageOriginsFor*(bindAddress: string; port: int): seq[string] =
   let bindHost = bindAddress.strip()
   if isWildcardHost(bindHost):
     hosts.add ["localhost", "127.0.0.1", "::1"]
-    for address in localAddresses():
+    for address in interfaceAddresses():
       hosts.add $address
+    hosts.add $machineHostName()
   elif isLoopbackHost(bindHost):
     hosts.add ["localhost", "127.0.0.1", "::1", bindHost]
   else:
@@ -234,10 +239,49 @@ proc refusal*(guard: HostSessionGuard; request: JsObject): string =
     return "missing or wrong session secret"
   ""
 
+proc urlHost(host: string): string =
+  ## `host` as the host of an `http` URL, written the way the WHATWG URL
+  ## parser serializes it, which is how `pageOriginsFor` lists it: lower-cased,
+  ## an IPv6 literal compressed and in brackets. "" when the parser does not
+  ## take it for a host (an empty name, a space, a zone index).
+  const scheme = "http://"
+  let origin = normalizeOrigin(scheme & hostForUrl(host))
+  if origin.len > 0: origin[scheme.len .. ^1] else: ""
+
+proc sessionUrlHost(bindAddress: string): string =
+  ## The host of the URL `ct host` prints for a server bound to
+  ## `bindAddress`: one a client can open, and one the page-origin check
+  ## accepts for that bind, so a browser opened at the URL is admitted.
+  let bindHost = bindAddress.strip()
+  if isWildcardHost(bindHost):
+    # `0.0.0.0` and `::` mean every interface, and no client can connect to
+    # them. The machine's host name is a name a client can use, and a wildcard
+    # bind's page origins list it.
+    result = urlHost($machineHostName())
+    if result.len == 0:
+      # A host name the URL parser refuses (none is set, or it holds a space)
+      # is in no page origin either. The IPv4 loopback address is, and a
+      # wildcard bind listens on it: `0.0.0.0` is IPv4's wildcard, and node
+      # binds `::` for IPv4 as well unless `ipv6Only` is asked for
+      # (https://nodejs.org/api/net.html#serverlistenoptions-callback).
+      result = "127.0.0.1"
+  else:
+    # The bind address itself, in brackets when it is an IPv6 literal. One the
+    # URL parser refuses (an IPv6 zone index such as `fe80::1%eth0`) has no
+    # page origin to match; it is printed as given, bracketed, so the operator
+    # still sees the address that was bound.
+    result = urlHost(bindHost)
+    if result.len == 0:
+      result = hostForUrl(bindHost)
+
 proc sessionUrl*(guard: HostSessionGuard; bindAddress: string; port: int): string =
-  ## The URL `ct host` prints. It carries the secret only when this process
-  ## generated it: a supervisor that supplied the secret already holds it, and
-  ## its log of our stdout should not.
-  result = "http://" & bindAddress & ":" & $port
+  ## The URL `ct host` prints: `http://<host>:<port>`, where `<host>` is what
+  ## `sessionUrlHost` makes of the bind address, never a wildcard address and
+  ## never a bare IPv6 literal. The port is always written, even the 80 a
+  ## serialized origin leaves out, so a supervisor can take it from the line.
+  ## The URL carries the secret only when this process generated it: a
+  ## supervisor that supplied the secret already holds it, and its log of our
+  ## stdout should not.
+  result = "http://" & sessionUrlHost(bindAddress) & ":" & $port
   if not guard.supplied:
     result.add "/?" & SessionQueryParam & "=" & $guard.secret

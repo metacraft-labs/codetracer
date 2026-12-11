@@ -1717,8 +1717,9 @@ test_lane_files() {
 		# `host_session_guard_test.nim` holds `ct host`'s admission rule to
 		# the cases one end-to-end run cannot reach: a supervisor's secret
 		# (used, removed from the environment, refused when weak without
-		# being quoted), the origins of each kind of bind, and
-		# CODETRACER_HOST_ALLOWED_ORIGINS.
+		# being quoted), the origins of each kind of bind,
+		# CODETRACER_HOST_ALLOWED_ORIGINS, and the host of the printed URL
+		# for each kind of bind.
 		echo src/frontend/tests/host_session_guard_test.nim
 		#
 		# `plugin_sessions_test.nim` (Extensibility-Model.md §11.2.1) runs the
