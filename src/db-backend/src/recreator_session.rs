@@ -3600,4 +3600,351 @@ while True:
 
         assert_eq!(session.current_step_id(), StepId(NO_STEP_ID));
     }
+
+    /// A session whose `stable` worker is a thread of this test at the other end of a real
+    /// socket pair, speaking the worker's line protocol: it reads each query line and writes
+    /// back the line `answer` gives for it. It runs until the session closes its end (drop the
+    /// session, then join), and returns the queries it read, in order.
+    ///
+    /// A thread, not a process: unlike `session_with_worker_answering`, nothing is spawned.
+    /// What these tests check is what the session sends and what it does with the answers,
+    /// on the real wire protocol (`dispatch_replay_query`).
+    #[cfg(unix)]
+    fn session_with_thread_worker(
+        mut answer: impl FnMut(&serde_json::Value) -> String + Send + 'static,
+    ) -> (RecreatorReplaySession, thread::JoinHandle<Vec<serde_json::Value>>) {
+        let (client, server) = UnixStream::pair().unwrap();
+        // Bounded, so a regression that waits for an answer the script never gives fails
+        // instead of hanging.
+        client.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        let worker = thread::spawn(move || {
+            let mut writer = server.try_clone().unwrap();
+            let mut reader = BufReader::new(server);
+            let mut queries = Vec::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    // The session closed its end.
+                    return queries;
+                }
+                let query: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+                let reply = answer(&query);
+                queries.push(query);
+                writer.write_all(format!("{reply}\n").as_bytes()).unwrap();
+            }
+        });
+        let mut session = RecreatorReplaySession::new(
+            "stable",
+            0,
+            RecreatorArgs {
+                worker_exe: PathBuf::from("/nonexistent/ct-native-replay"),
+                rr_trace_folder: PathBuf::from("/nonexistent/trace"),
+                ..RecreatorArgs::default()
+            },
+        )
+        .without_respawn_after_worker_death();
+        session.stable.stream = Some(client);
+        session.stable.active = true;
+        (session, worker)
+    }
+
+    /// [`session_with_thread_worker`] answering the queries with `answers`, one each, in order.
+    /// A query past the last answer is refused.
+    #[cfg(unix)]
+    fn session_with_thread_worker_answering(
+        answers: Vec<String>,
+    ) -> (RecreatorReplaySession, thread::JoinHandle<Vec<serde_json::Value>>) {
+        let mut answers = answers.into_iter();
+        session_with_thread_worker(move |query| {
+            answers
+                .next()
+                .unwrap_or_else(|| format!("error: the script has no answer for {query}"))
+        })
+    }
+
+    /// The queries the thread worker of `session` read, once the session has let go of it.
+    #[cfg(unix)]
+    fn queries_sent_by(
+        session: RecreatorReplaySession,
+        worker: thread::JoinHandle<Vec<serde_json::Value>>,
+    ) -> Vec<serde_json::Value> {
+        drop(session);
+        worker
+            .join()
+            .expect("the scripted worker runs until the session lets go of it")
+    }
+
+    /// A worker that refuses the `SupportsInstructionStepping` query (an older or cooperative
+    /// worker) is not reported as supporting instruction stepping. Support is never guessed.
+    /// CONTROL: a worker that answers `true` is reported as supporting it, so a session that
+    /// never reports support cannot pass this test.
+    #[cfg(unix)]
+    #[test]
+    fn a_worker_that_refuses_the_instruction_stepping_query_is_not_advertised_as_supporting_it() {
+        let (mut session, worker) =
+            session_with_thread_worker_answering(vec!["error: unknown query SupportsInstructionStepping".to_string()]);
+        assert!(
+            !session.supports_instruction_stepping(),
+            "a refused query must not report instruction-stepping support"
+        );
+        assert_eq!(
+            queries_sent_by(session, worker),
+            vec![serde_json::json!({"kind": "SupportsInstructionStepping"})],
+            "the session asked the worker"
+        );
+
+        let (mut session, worker) = session_with_thread_worker_answering(vec!["true".to_string()]);
+        assert!(
+            session.supports_instruction_stepping(),
+            "a worker that says `true` is reported as supporting it"
+        );
+        queries_sent_by(session, worker);
+    }
+
+    /// A call the worker reports as failed (a `diagnostic`) is an error carrying the worker's
+    /// message and detail. The tracepoint executor shows it as "Call expression failed". The
+    /// raw return value the envelope also carries is not the call's result.
+    #[cfg(unix)]
+    #[test]
+    fn a_call_expression_the_worker_reports_as_failed_is_an_error() {
+        let reply = serde_json::to_string(&TtdTracepointEvalResponseEnvelope {
+            mode: TtdTracepointEvalMode::EmulatedFunction,
+            replay_state_preserved: true,
+            value: None,
+            return_value: None,
+            return_value_class: Some(TtdTracepointValueClass::U64),
+            return_value_u64: Some(7),
+            invocation: None,
+            diagnostic: Some(crate::query::TtdTracepointEvalDiagnostic {
+                code: "call_faulted".to_string(),
+                message: "the call faulted".to_string(),
+                detail: Some("SIGSEGV at 0x0".to_string()),
+            }),
+        })
+        .unwrap();
+        let (mut session, worker) = session_with_thread_worker_answering(vec![reply]);
+
+        let err = session
+            .evaluate_call_expression("compute(3)", Lang::C)
+            .expect_err("a call the worker reports as failed must not yield a value");
+        assert_eq!(
+            err.to_string(),
+            "tracepoint call evaluation failed: the call faulted (SIGSEGV at 0x0)"
+        );
+
+        let queries = queries_sent_by(session, worker);
+        assert_eq!(queries.len(), 1, "{queries:?}");
+        assert_eq!(queries[0]["kind"], "TtdTracepointEvaluate");
+        assert_eq!(queries[0]["request"]["mode"], "emulated_function");
+        assert_eq!(queries[0]["request"]["function_call"]["call_expression"], "compute(3)");
+    }
+
+    /// The session returns the worker's process table unchanged. An empty table (`rr ps`
+    /// unavailable, no recording metadata) becomes one synthetic `main` process, so the DAP
+    /// `threads` request still names a thread.
+    #[cfg(unix)]
+    #[test]
+    fn an_empty_process_table_becomes_one_synthetic_process_and_a_real_one_is_kept() {
+        let recorded = vec![
+            crate::task::ProcessInfo {
+                pid: 4100,
+                ppid: 0,
+                exit_code: Some(0),
+                command: "./fork_parent".to_string(),
+                replayed: true,
+            },
+            crate::task::ProcessInfo {
+                pid: 4101,
+                ppid: 4100,
+                exit_code: Some(0),
+                command: "(forked without exec)".to_string(),
+                replayed: false,
+            },
+        ];
+        let (mut session, worker) =
+            session_with_thread_worker_answering(vec!["[]".to_string(), serde_json::to_string(&recorded).unwrap()]);
+
+        assert_eq!(
+            session.list_processes().expect("an empty table is not an error"),
+            vec![crate::task::ProcessInfo {
+                pid: 0,
+                ppid: 0,
+                exit_code: None,
+                command: "main".to_string(),
+                replayed: true,
+            }]
+        );
+        assert_eq!(session.list_processes().expect("the worker's table"), recorded);
+        assert_eq!(
+            queries_sent_by(session, worker),
+            vec![serde_json::json!({"kind": "GetProcessInfo"}); 2]
+        );
+    }
+
+    /// `recreator_origin::run_rr_origin_chain` for `c`, with `max_hops` on the request, on a
+    /// thread worker scripted as the replay of the C `simple_trivial_chain` fixture
+    /// (`tests/fixtures/origin/c/simple_trivial_chain`: `c = b`, `b = a`, `a = 10`), stopped
+    /// where it prints `c`. Each reverse continue stops at the next earlier write, reported at
+    /// the write's own line of the recorded `/main.c`, which is read from the fixture directory
+    /// passed as the bundled-sources root. Returns the chain and every query the worker was
+    /// sent, in order.
+    ///
+    /// The end-to-end rr behaviour is covered by `tests/origin_rr_dap_test.rs`.
+    #[cfg(unix)]
+    fn walk_scripted_origin_chain(max_hops: u32) -> (crate::task::OriginChain, Vec<serde_json::Value>) {
+        let fixture_dir =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/origin/c/simple_trivial_chain");
+        let text = std::fs::read_to_string(fixture_dir.join("main.c")).unwrap();
+        // The 1-based line that is exactly `statement`. Not a substring match: the fixture's
+        // header comment repeats `int a = 10; int b = a; int c = b`.
+        let line_of = |statement: &str| -> i64 {
+            let index = text
+                .lines()
+                .position(|line| line.trim() == statement)
+                .unwrap_or_else(|| panic!("the fixture has no line `{statement}`"));
+            index as i64 + 1
+        };
+        // Where the replay stands after 0, 1, 2 and 3 reverse continues: the `printf` the chain
+        // is asked at, then the writes of `c`, `b` and `a`.
+        let stops: [i64; 4] = [
+            line_of(r#"printf("%d\n", c);"#),
+            line_of("int c = b;"),
+            line_of("int b = a;"),
+            line_of("int a = 10;"),
+        ];
+        let mut saved_marks = 0u32;
+        let mut reverse_continues = 0usize;
+        let (mut session, worker) =
+            session_with_thread_worker(move |query| match query["kind"].as_str().unwrap_or_default() {
+                "SaveReplayPosition" => {
+                    saved_marks += 1;
+                    serde_json::json!({ "checkpoint": saved_marks }).to_string()
+                }
+                "LoadLocationWithSourcemap" => serde_json::json!({
+                    "location": { "path": "/main.c", "line": stops[reverse_continues] },
+                    "cLocation": {}
+                })
+                .to_string(),
+                "EvaluateWithAddress" => match query["expression"].as_str() {
+                    Some("c") => r#"{"address":4096,"size":4}"#.to_string(),
+                    Some("b") => r#"{"address":4100,"size":4}"#.to_string(),
+                    Some("a") => r#"{"address":4104,"size":4}"#.to_string(),
+                    other => format!("error: the script has no storage for {other:?}"),
+                },
+                "CurrentThread" | "AddWatchpoint" => "1".to_string(),
+                "ReverseContinue" if reverse_continues + 1 < stops.len() => {
+                    reverse_continues += 1;
+                    r#"{"reason":"watchpoint","watchpointId":1}"#.to_string()
+                }
+                "ReverseContinue" => r#"{"reason":"recording-start"}"#.to_string(),
+                "DeleteWatchpoints" | "DeleteWatchpoint" | "RestoreReplayPosition" | "ForgetReplayPosition" => {
+                    "true".to_string()
+                }
+                other => format!("error: the script has no answer for {other}"),
+            });
+
+        let mut expr_loader = ExprLoader::new(crate::task::CoreTrace::default());
+        let patterns = origin_classifier::PatternSet::built_in();
+        let args = crate::task::CtOriginChainArguments {
+            variable_name: "c".to_string(),
+            // At the current stop, as the desktop asks. Its rrTicks is 0, so the walk does not
+            // go through the materialization gate.
+            step_id: -1,
+            max_hops,
+            ..crate::task::CtOriginChainArguments::default()
+        };
+        let budget = crate::task::OriginBudget {
+            max_hops: crate::recreator_origin::RR_DEFAULT_MAX_HOPS,
+            // Far above what the walk takes: these tests are not about the request's time limit.
+            wall_clock_ms: 600_000,
+            max_steps_scanned: crate::task::DEFAULT_ORIGIN_MAX_STEPS_SCANNED,
+        };
+        let chain = crate::recreator_origin::run_rr_origin_chain(
+            &mut session,
+            &args,
+            &budget,
+            &mut expr_loader,
+            &patterns,
+            Some(fixture_dir.as_path()),
+        )
+        .expect("the scripted worker answers every query of the walk");
+        (chain, queries_sent_by(session, worker))
+    }
+
+    /// The walk follows `c <- b <- a = 10`, and afterwards the replay is back where the chain
+    /// was asked (`recreator_origin::run_rr_origin_chain`): the point is remembered before
+    /// anything moves the replay, and the walk's last query returns to it.
+    #[cfg(unix)]
+    #[test]
+    fn an_rr_origin_walk_returns_the_replay_to_the_point_it_was_asked_at() {
+        let (chain, queries) = walk_scripted_origin_chain(crate::task::DEFAULT_ORIGIN_MAX_HOPS);
+
+        let hops: Vec<(crate::task::OriginKind, String)> = chain
+            .hops
+            .iter()
+            .map(|hop| (hop.kind, hop.source_expr.clone()))
+            .collect();
+        assert_eq!(
+            hops,
+            vec![
+                (crate::task::OriginKind::TrivialCopy, "b".to_string()),
+                (crate::task::OriginKind::TrivialCopy, "a".to_string()),
+                (crate::task::OriginKind::Literal, "10".to_string()),
+            ],
+            "the walk follows c <- b <- a = 10: {chain:?}"
+        );
+        assert_eq!(chain.terminator.kind, crate::task::TerminatorKind::Literal, "{chain:?}");
+        assert_eq!(
+            queries.first().map(|query| query["kind"].clone()),
+            Some(serde_json::json!("SaveReplayPosition")),
+            "the point is remembered before anything moves the replay: {queries:?}"
+        );
+        let last = queries.last().expect("the walk asked the worker");
+        assert_eq!(
+            last["kind"], "RestoreReplayPosition",
+            "the walk's last query returns the replay to the queried point: {queries:?}"
+        );
+        assert_eq!(
+            last["mark"],
+            serde_json::json!({ "checkpoint": 1 }),
+            "it returns to the mark it saved first: {queries:?}"
+        );
+    }
+
+    /// `max_hops` bounds one request: a chain longer than the request's hop budget stops after
+    /// exactly that many hops, cut off and continuable, and the walk does not look for a write
+    /// past it.
+    #[cfg(unix)]
+    #[test]
+    fn an_rr_origin_walk_stops_at_the_requests_hop_budget() {
+        let (chain, queries) = walk_scripted_origin_chain(1);
+
+        assert_eq!(
+            chain
+                .hops
+                .iter()
+                .map(|hop| hop.source_expr.as_str())
+                .collect::<Vec<_>>(),
+            vec!["b"],
+            "a budget of one hop walks exactly one: {chain:?}"
+        );
+        assert!(chain.truncated, "a chain cut off by its hop budget says so: {chain:?}");
+        assert_eq!(
+            chain.terminator.kind,
+            crate::task::TerminatorKind::OutOfBudget,
+            "{chain:?}"
+        );
+        assert!(
+            chain.continuation_token.is_some(),
+            "a chain cut off by its hop budget can be continued: {chain:?}"
+        );
+        assert_eq!(
+            queries
+                .iter()
+                .filter(|query| query["kind"] == "ReverseContinue")
+                .count(),
+            1,
+            "the walk does not look for a write past its budget: {queries:?}"
+        );
+    }
 }
