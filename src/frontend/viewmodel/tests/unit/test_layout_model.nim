@@ -41,6 +41,9 @@
 import std/[json, options, unittest]
 
 import ct_docking_layout/layout_model
+# Only for the owned-set case below: `singleWindow`, so CodeTracer's
+# `validate(WindowSet)` and `isValid(WindowSet)` have a value to be called on.
+import ct_docking_layout/window_set
 import headless_app/codetracer_panes
 
 # ---------------------------------------------------------------------------
@@ -411,6 +414,49 @@ suite "Layout model — validation":
     # would still be green (Verification-Harness-Traps §4).
     # (14 since the tiling gestures: `lpZoomedPaneNotPlaced`.)
     check structuralCovered == 14
+
+  test "CodeTracer's validate(Layout), isValid and validate(WindowSet) need an owned set — the vacuous call is unspellable":
+    # `owned` is the set of panes the shell says a layout is responsible for,
+    # and it is what makes `lpPaneNeitherPlacedNorDocked` answerable. PLAT-4's
+    # audit found it defaulted to `{}`: an unqualified `validate(layout)` then
+    # ran that check against nothing and reported no problem, and the call
+    # site never said it had chosen an empty set. The closing pass removed the
+    # default. This case holds CodeTracer's own entry points
+    # (`headless_app/codetracer_panes`) to that: none of them can be called
+    # without an owned set.
+    #
+    # WHY HERE and not in the docking-layout package's algebra suite. That
+    # suite asserts the same claim, but it compiles against the package's
+    # sample product (`libs/ct-docking-layout/tests/sample_panes.nim`), whose
+    # wrappers carry the same names and signatures. Its unqualified
+    # `validate(l)` resolves to the sample's proc and never reaches
+    # CodeTracer's, so a default given to CodeTracer's `owned` compiles
+    # unseen there. Only a suite that imports `codetracer_panes` can see one.
+    # Arm M11 of `run-plat4-layout-mutations.py` gives CodeTracer's
+    # `validate(Layout)` that default and requires THIS case to fail.
+    let l = initLayout(row([pane(paneEditor), pane(paneState)]))
+    let ws = singleWindow(l)
+    check not compiles(validate(l))
+    check not compiles(isValid(l))
+    check not compiles(validate(ws))
+    check not compiles(isValid(ws))
+    # Positive controls. `not compiles` is just as true when nothing named
+    # `validate` accepts the argument at all, so each negative above is
+    # paired with the SPELLED call. The calls are qualified by CodeTracer's
+    # module, so they cannot be answered by another `validate` in scope.
+    # The `isValid` pairs show that the owned set is read: the same layout is
+    # valid for `{}` and invalid for a set naming a pane it does not hold.
+    check compiles(codetracer_panes.validate(l, {}))
+    check compiles(codetracer_panes.isValid(l, {}))
+    check compiles(codetracer_panes.validate(ws, {}))
+    check compiles(codetracer_panes.isValid(ws, {}))
+    check l.isValid({})
+    check not l.isValid({paneCalltrace})
+    check ws.isValid({})
+    check not ws.isValid({paneCalltrace})
+    # The node overload is untouched: a bare tree has no `docked` list for a
+    # pane to be owned by, and `validate(LayoutNode)` never took the argument.
+    check compiles(validate(l.tree))
 
 # ---------------------------------------------------------------------------
 # Serialisation — the replacement for saving a GoldenLayoutResolvedConfig

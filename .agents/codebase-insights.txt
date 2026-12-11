@@ -8984,6 +8984,15 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
   `apply` refuse an outside id spelled like a built-in pane.
   `test_layout_corpus_roundtrip` holds every saved layout to the golden
   recorded on the tree before a codec change (`LAYOUT_CORPUS_RECORD=1`).
+- A MUTATION ARM ON `codetracer_panes` NEEDS A KILLER OUTSIDE THE PACKAGE
+  (2026-12-10). The suites in `libs/ct-docking-layout/tests` compile against
+  the package's sample product, `tests/sample_panes.nim`. Its wrappers
+  (`validate(layout, owned)`, `isValid`, `apply(layout, cmd)`, …) have the
+  same names and signatures as CodeTracer's, so an unqualified call in a
+  package suite resolves to the sample's proc. A mutant of the matching proc
+  in `headless_app/codetracer_panes.nim` compiles there unseen. Name a case in
+  a suite that imports `codetracer_panes`: PLAT-4's M11 dies in
+  `viewmodel/tests/unit/test_layout_model.nim`.
 - The captured dev env `/tmp/psa/env.sh` (and copies) `cd`s into the checkout
   it was captured in. Always `cd <your tree>` AFTER sourcing it, or `nim check`
   silently checks someone else's tree.
