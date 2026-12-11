@@ -925,4 +925,328 @@ mod tests {
         let pcs = index.pcs_for_line(Path::new("not_a_file.c"), 24);
         assert!(pcs.is_empty(), "unknown file must return an empty Vec");
     }
+
+    /// The optimised fixture built by `rebuild.sh` from
+    /// `tests/fixtures/dwarf/inline.c`: `outer` with `bump` inlined into it
+    /// at line 8 and no out-of-line copy of `bump`.
+    const INLINE_ELF: &[u8] = include_bytes!("../tests/fixtures/dwarf/inline.elf");
+
+    /// The column the line program emitted is reported with the line.
+    #[test]
+    fn resolve_pc_reports_the_line_programs_column() {
+        let index = DwarfIndex::from_elf_bytes(FIXTURE_ELF).expect("parse");
+        let info = index.resolve_pc(PC_ADD_BODY).expect("PC_ADD_BODY must resolve");
+        // The row at 0x40100a (`int sum = a + b;`) sets column 9.
+        assert_eq!(info.column, Some(9), "got info = {info:?}");
+    }
+
+    /// `resolve_instruction_source` reports the instruction's own line-table
+    /// row (file, line, column) and never a function name.
+    #[test]
+    fn resolve_instruction_source_reports_the_row_without_a_function() {
+        let index = DwarfIndex::from_elf_bytes(FIXTURE_ELF).expect("parse");
+        let info = index
+            .resolve_instruction_source(PC_ADD_BODY)
+            .expect("PC_ADD_BODY has a line-table row");
+        assert!(info.file.ends_with("hello.c"), "got info = {info:?}");
+        assert_eq!((info.line, info.column, info.function.as_deref()), (24, Some(9), None));
+        assert!(index.resolve_instruction_source(PC_NONSENSE).is_none());
+    }
+
+    /// For inlined code, `resolve_instruction_source` keeps the inlined
+    /// body's own line, while `resolve_pc` reports the enclosing frame: the
+    /// function the code is physically in and the line of the inlined call.
+    #[test]
+    fn inlined_code_resolves_to_its_body_line_and_to_the_enclosing_call_site() {
+        let index = DwarfIndex::from_elf_bytes(INLINE_ELF).expect("inline.elf fixture must parse");
+        // inline.c line 5 is the body of `bump`, inlined at line 8 of `outer`.
+        let pc = *index
+            .pcs_for_line(Path::new("inline.c"), 5)
+            .first()
+            .expect("the inlined body has a statement row");
+        let source = index.resolve_instruction_source(pc).expect("the body PC has a row");
+        assert!(source.file.ends_with("inline.c"), "got {source:?}");
+        assert_eq!((source.line, source.function.as_deref()), (5, None), "got {source:?}");
+        let frame = index.resolve_pc(pc).expect("the body PC is inside `outer`");
+        assert!(frame.file.ends_with("inline.c"), "got {frame:?}");
+        assert_eq!(
+            (frame.line, frame.function.as_deref()),
+            (8, Some("outer")),
+            "got {frame:?}"
+        );
+    }
+
+    /// `source_files` yields each file of every line program once, in path
+    /// order, joined to its line-table directory; `source_file_count`
+    /// counts the same set.
+    #[test]
+    fn source_files_lists_each_file_once_with_its_directory_in_order() {
+        let index = DwarfIndex::from_elf_bytes(FIXTURE_ELF).expect("parse");
+        let files: Vec<PathBuf> = index.source_files().collect();
+        let names: Vec<String> = files
+            .iter()
+            .map(|path| path.file_name().unwrap_or_default().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["hello.c", "hello_start.S"], "got {files:?}");
+        // rebuild.sh compiles in the fixture directory, which the line
+        // tables record as the files' (absolute) directory entry.
+        for file in &files {
+            assert!(
+                file.is_absolute() && file.parent().is_some_and(|dir| dir.ends_with("tests/fixtures/dwarf")),
+                "{file:?} must carry its line-table directory"
+            );
+        }
+        assert_eq!(index.source_file_count(), files.len());
+    }
+
+    /// `pcs_for_line` returns the address of each statement row of the line:
+    /// the line's first instruction, as the line table lists it.
+    #[test]
+    fn pcs_for_line_returns_each_rows_own_address() {
+        let index = DwarfIndex::from_elf_bytes(FIXTURE_ELF).expect("parse");
+        assert_eq!(index.pcs_for_line(Path::new("hello.c"), 23), [PC_ADD_ENTRY]);
+        assert_eq!(index.pcs_for_line(Path::new("hello.c"), 24), [PC_ADD_BODY]);
+        assert_eq!(index.pcs_for_line(Path::new("hello.c"), 33), [PC_MAIN_ENTRY]);
+        assert_eq!(index.pcs_for_line(Path::new("hello_start.S"), 12), [0x401062]);
+    }
+
+    /// The exact DWARF path matches a row by path and by basename at once;
+    /// the result still lists each PC once.
+    #[test]
+    fn pcs_for_line_with_the_exact_dwarf_path_lists_each_pc_once() {
+        let index = DwarfIndex::from_elf_bytes(FIXTURE_ELF).expect("parse");
+        let path = index
+            .source_files()
+            .find(|path| path.ends_with("hello.c"))
+            .expect("hello.c is a source file");
+        assert_eq!(index.pcs_for_line(&path, 24), [PC_ADD_BODY]);
+    }
+
+    /// A sequence's end address is one past its last instruction, not a
+    /// statement: `main`'s closing line maps only to its own row, not to
+    /// 0x401062 where the sequence ends (and `_start` begins).
+    #[test]
+    fn pcs_for_line_omits_the_end_of_sequence_address() {
+        let index = DwarfIndex::from_elf_bytes(FIXTURE_ELF).expect("parse");
+        assert_eq!(index.pcs_for_line(Path::new("hello.c"), 36), [0x401060]);
+        assert_eq!(index.pcs_for_line(Path::new("hello_start.S"), 15), [0x401071]);
+    }
+
+    /// Only statement rows are breakpoint locations: inline.c line 10 has a
+    /// single, non-statement row (the `ret` at 0x401013), and line 5 keeps
+    /// only its statement row.
+    #[test]
+    fn pcs_for_line_skips_non_statement_rows() {
+        let index = DwarfIndex::from_elf_bytes(INLINE_ELF).expect("parse");
+        assert!(index.pcs_for_line(Path::new("inline.c"), 10).is_empty());
+        assert_eq!(index.pcs_for_line(Path::new("inline.c"), 5), [0x401000]);
+    }
+
+    /// A unit's relative `DW_AT_name` is joined to its `DW_AT_comp_dir`.
+    #[test]
+    fn defined_functions_joins_a_relative_unit_name_to_the_comp_dir() {
+        let functions = defined_functions(FIXTURE_ELF).expect("parse");
+        assert!(!functions.is_empty());
+        for function in &functions {
+            assert!(
+                function.unit.is_absolute()
+                    && function
+                        .unit
+                        .parent()
+                        .is_some_and(|dir| dir.ends_with("tests/fixtures/dwarf")),
+                "the unit must be joined to the absolute comp_dir: {function:?}"
+            );
+        }
+    }
+
+    /// A subprogram with no code of its own (`bump`, only ever inlined) is
+    /// not a defined function.
+    #[test]
+    fn defined_functions_skips_subprograms_without_code() {
+        let functions = defined_functions(INLINE_ELF).expect("parse");
+        let names: Vec<&str> = functions.iter().map(|function| function.name.as_str()).collect();
+        assert_eq!(names, ["outer"]);
+    }
+
+    /// A minimal little-endian x86-64 ELF relocatable file holding exactly
+    /// `sections` (name, contents): enough for `object` to find each one by
+    /// name. See the ELF-64 object file format, "ELF Header" and "Sections":
+    /// <https://refspecs.linuxfoundation.org/elf/gabi4+/ch4.eheader.html>.
+    fn elf_with_sections(sections: &[(&str, &[u8])]) -> Vec<u8> {
+        // Section 1 is `.shstrtab` (SHT_STRTAB = 3); the rest are
+        // SHT_PROGBITS (1). Section 0 is the mandatory null section.
+        let mut shstrtab = b"\0.shstrtab\0".to_vec();
+        let mut entries: Vec<(u32, u32, Vec<u8>)> = vec![(1, 3, Vec::new())];
+        for (name, bytes) in sections {
+            entries.push((shstrtab.len() as u32, 1, bytes.to_vec()));
+            shstrtab.extend(name.as_bytes());
+            shstrtab.push(0);
+        }
+        entries[0].2 = shstrtab;
+        let mut elf = vec![0u8; 64];
+        let mut headers = vec![0u8; 64];
+        for (name, kind, bytes) in &entries {
+            let offset = elf.len() as u64;
+            elf.extend(bytes);
+            headers.extend(name.to_le_bytes());
+            headers.extend(kind.to_le_bytes());
+            headers.extend([0u8; 16]); // sh_flags, sh_addr
+            headers.extend(offset.to_le_bytes());
+            headers.extend((bytes.len() as u64).to_le_bytes());
+            headers.extend([0u8; 8]); // sh_link, sh_info
+            headers.extend(1u64.to_le_bytes()); // sh_addralign
+            headers.extend([0u8; 8]); // sh_entsize
+        }
+        while !elf.len().is_multiple_of(8) {
+            elf.push(0);
+        }
+        let section_headers_offset = elf.len() as u64;
+        elf.extend(headers);
+        // ELFCLASS64, ELFDATA2LSB, EV_CURRENT; ET_REL, EM_X86_64.
+        elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        elf[16..18].copy_from_slice(&1u16.to_le_bytes());
+        elf[18..20].copy_from_slice(&62u16.to_le_bytes());
+        elf[20..24].copy_from_slice(&1u32.to_le_bytes());
+        elf[40..48].copy_from_slice(&section_headers_offset.to_le_bytes());
+        elf[52..54].copy_from_slice(&64u16.to_le_bytes()); // e_ehsize
+        elf[58..60].copy_from_slice(&64u16.to_le_bytes()); // e_shentsize
+        elf[60..62].copy_from_slice(&(entries.len() as u16 + 1).to_le_bytes()); // e_shnum
+        elf[62..64].copy_from_slice(&1u16.to_le_bytes()); // e_shstrndx
+        elf
+    }
+
+    /// A DWARF 4 ELF (<https://dwarfstd.org/doc/DWARF4.pdf>) with one compile
+    /// unit, `lib.rs` in `/build`. It declares `declared_fn` and `abstract_fn`
+    /// (no code, `DW_AT_decl_file` 1) and defines each out of line: the first
+    /// through `DW_AT_specification` with a `DW_AT_low_pc`, the second through
+    /// `DW_AT_abstract_origin` with `DW_AT_ranges`; it also defines a function
+    /// with an empty name. Its line program's file 1 is `lib.rs` in include
+    /// directory 1, `src`, and its opcodes are `rows`.
+    fn dwarf4_elf(rows: &[u8]) -> Vec<u8> {
+        use gimli::{
+            DW_AT_abstract_origin, DW_AT_comp_dir, DW_AT_decl_file, DW_AT_declaration, DW_AT_low_pc, DW_AT_name,
+            DW_AT_ranges, DW_AT_specification, DW_AT_stmt_list, DW_FORM_addr, DW_FORM_data1, DW_FORM_flag_present,
+            DW_FORM_ref4, DW_FORM_sec_offset, DW_FORM_string, DW_TAG_compile_unit, DW_TAG_subprogram,
+        };
+        // §7.5: every code below is under 0x80, so each ULEB128 is the
+        // single byte itself.
+        let mut abbrev = Vec::new();
+        let mut declare = |code: u8, tag: gimli::DwTag, children: bool, attributes: &[(gimli::DwAt, gimli::DwForm)]| {
+            abbrev.extend([code, tag.0 as u8, u8::from(children)]);
+            for (name, form) in attributes {
+                abbrev.extend([name.0 as u8, form.0 as u8]);
+            }
+            abbrev.extend([0, 0]);
+        };
+        let named = (DW_AT_name, DW_FORM_string);
+        declare(
+            1,
+            DW_TAG_compile_unit,
+            true,
+            &[
+                named,
+                (DW_AT_comp_dir, DW_FORM_string),
+                (DW_AT_stmt_list, DW_FORM_sec_offset),
+            ],
+        );
+        // A declaration: named, with a decl_file, but no code.
+        let declaration = [
+            named,
+            (DW_AT_decl_file, DW_FORM_data1),
+            (DW_AT_declaration, DW_FORM_flag_present),
+        ];
+        declare(2, DW_TAG_subprogram, false, &declaration);
+        declare(
+            3,
+            DW_TAG_subprogram,
+            false,
+            &[(DW_AT_specification, DW_FORM_ref4), (DW_AT_low_pc, DW_FORM_addr)],
+        );
+        declare(
+            4,
+            DW_TAG_subprogram,
+            false,
+            &[
+                (DW_AT_abstract_origin, DW_FORM_ref4),
+                (DW_AT_ranges, DW_FORM_sec_offset),
+            ],
+        );
+        declare(5, DW_TAG_subprogram, false, &[named, (DW_AT_low_pc, DW_FORM_addr)]);
+        abbrev.push(0);
+
+        // One compile unit (§7.5.1.1: unit_length, version, abbrev offset,
+        // address size); DW_FORM_ref4 offsets count from the unit's start.
+        let mut info = vec![0, 0, 0, 0];
+        info.extend(4u16.to_le_bytes());
+        info.extend(0u32.to_le_bytes());
+        info.push(8);
+        // Each entry is its abbreviation code, then its attribute values.
+        info.push(1); // the unit: name, comp_dir, stmt_list
+        info.extend(b"lib.rs\0/build\0");
+        info.extend(0u32.to_le_bytes());
+        let declared_fn = info.len() as u32;
+        info.push(2); // declarations: name, decl_file 1
+        info.extend(b"declared_fn\0\x01");
+        let abstract_fn = info.len() as u32;
+        info.push(2);
+        info.extend(b"abstract_fn\0\x01");
+        info.push(3); // definition of `declared_fn`, with a low_pc
+        info.extend(declared_fn.to_le_bytes());
+        info.extend(0x1000u64.to_le_bytes());
+        info.push(4); // concrete instance of `abstract_fn`, with ranges
+        info.extend(abstract_fn.to_le_bytes());
+        info.extend(0u32.to_le_bytes());
+        info.push(5); // a definition with an empty name
+        info.extend(b"\0");
+        info.extend(0x2000u64.to_le_bytes());
+        info.push(0); // end of the unit's children
+        let unit_length = (info.len() - 4) as u32;
+        info[..4].copy_from_slice(&unit_length.to_le_bytes());
+
+        // The line program (§6.2.4): its header, then `rows`.
+        let mut header = vec![1, 1, 1, -5i8 as u8, 14, 13];
+        header.extend([0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1]);
+        header.extend(b"src\0\0lib.rs\0\x01\0\0\0");
+        let mut line = ((2 + 4 + header.len() + rows.len()) as u32).to_le_bytes().to_vec();
+        line.extend(4u16.to_le_bytes());
+        line.extend((header.len() as u32).to_le_bytes());
+        line.extend(header);
+        line.extend(rows);
+
+        elf_with_sections(&[
+            (".debug_abbrev", &abbrev),
+            (".debug_info", &info),
+            (".debug_line", &line),
+        ])
+    }
+
+    /// An out-of-line definition is named by the declaration its
+    /// `DW_AT_specification` or `DW_AT_abstract_origin` points at, and
+    /// reports that declaration's `DW_AT_decl_file`; `DW_AT_ranges` counts as
+    /// code; declarations and nameless subprograms are not listed.
+    #[test]
+    fn defined_functions_names_out_of_line_definitions_by_their_declaration() {
+        let functions = defined_functions(&dwarf4_elf(&[])).expect("the synthesized DWARF must parse");
+        let defined = |name: &str| DefinedFunction {
+            name: name.to_string(),
+            unit: PathBuf::from("/build/lib.rs"),
+            decl_file: Some(PathBuf::from("/build/src/lib.rs")),
+        };
+        assert_eq!(functions, [defined("declared_fn"), defined("abstract_fn")]);
+    }
+
+    /// DWARF 4 numbers a line program's files from 1: a row in file 1 belongs
+    /// to the first file entry, `src/lib.rs`, which `source_files` keeps
+    /// relative, as the compiler emitted it.
+    #[test]
+    fn pcs_for_line_counts_dwarf4_file_numbers_from_one() {
+        // §6.2.5: DW_LNE_set_address 0x1000; DW_LNS_advance_line +9 (line
+        // 10); DW_LNS_copy (the row); DW_LNS_advance_pc 4; DW_LNE_end_sequence.
+        let mut rows = vec![0, 9, 2];
+        rows.extend(0x1000u64.to_le_bytes());
+        rows.extend([3, 9, 1, 2, 4, 0, 1, 1]);
+        let index = DwarfIndex::from_elf_bytes(&dwarf4_elf(&rows)).expect("the synthesized DWARF must parse");
+        assert_eq!(index.source_files().collect::<Vec<_>>(), [PathBuf::from("src/lib.rs")]);
+        assert_eq!(index.pcs_for_line(Path::new("lib.rs"), 10), [0x1000]);
+    }
 }
