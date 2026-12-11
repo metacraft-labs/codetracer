@@ -3185,6 +3185,197 @@ mod tests {
             );
         }
     }
+
+    // -----------------------------------------------------------------
+    // The host's defaults, and how a connection and a session end:
+    // where the browser runtime connects, a page that leaves without
+    // `SessionEnd`, binary frames, a record after the end, and the
+    // consumer's end of stream.
+    // -----------------------------------------------------------------
+
+    /// With no flags, the host listens where the browser runtime connects
+    /// (`ws://localhost:9230/ct-stream`), records the directory it was
+    /// started in as the program's working directory, spawns no consumer,
+    /// mints each recording's id, and reaps itself once abandoned.
+    #[test]
+    fn the_default_config_listens_where_the_runtime_connects_and_reaps_itself() {
+        let out_dir = PathBuf::from("/ct-default-config-out");
+        let config = BrowserStreamHostConfig::with_defaults(out_dir.clone());
+        assert_eq!(
+            config.bind,
+            "127.0.0.1:9230".parse::<SocketAddr>().unwrap(),
+            "the browser runtime ships to ws://localhost:9230/ct-stream",
+        );
+        assert_eq!(config.out_dir, out_dir);
+        assert_eq!(config.workdir, std::env::current_dir().unwrap());
+        assert_eq!(
+            config.idle_timeout,
+            Some(DEFAULT_IDLE_TIMEOUT),
+            "a default host must not outlive whatever started it",
+        );
+        assert!(config.stream_consumer.command.is_empty());
+        assert!(config.recording_id.is_none());
+    }
+
+    /// Run a host on an ephemeral port, send `frames` over one connection
+    /// and close it, and wait (up to ten seconds) for the connection
+    /// handler to land a recording.  A recording is renamed into place
+    /// complete, so its appearance is the signal.
+    ///
+    /// Returns the output directory and what is visible in it: nothing if
+    /// no recording landed in time.
+    async fn record_frames(frames: Vec<Message>) -> (TempDir, Vec<String>) {
+        use futures_util::SinkExt;
+
+        let tmp = TempDir::new().expect("create tempdir");
+        let host = BrowserStreamHost::new(BrowserStreamHostConfig {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            out_dir: tmp.path().to_path_buf(),
+            workdir: tmp.path().to_path_buf(),
+            stream_consumer: StreamConsumerConfig::default(),
+            idle_timeout: None,
+            recording_id: None,
+        });
+        let running = host.bind().await.expect("bind");
+        let url = format!("ws://{}/ct-stream", running.local_addr);
+        let (mut ws, _resp) = tokio_tungstenite::connect_async(&url)
+            .await
+            .expect("connect");
+        for frame in frames {
+            ws.send(frame).await.expect("send");
+        }
+        ws.close(None).await.ok();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut entries = visible_entries(tmp.path());
+        while entries.is_empty() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            entries = visible_entries(tmp.path());
+        }
+        running.stop().await.expect("stop");
+        (tmp, entries)
+    }
+
+    /// A page that goes away without `SessionEnd` (a closed tab, a
+    /// navigation) still lands its recording, finalised and named after
+    /// its program, with everything it streamed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_page_that_closes_without_session_end_still_lands_its_recording() {
+        let batch = [
+            r#"{"kind":"SessionStart","program":"tab","args":[]}"#,
+            r#"{"kind":"Step","siteId":4}"#,
+        ]
+        .join("\n");
+        let (tmp, entries) = record_frames(vec![Message::Text(batch)]).await;
+        assert_eq!(entries, vec!["tab.ct".to_string()]);
+        let log = decode_log(&stored_boundary_log(&tmp.path().join("tab.ct")));
+        assert!(log.complete, "not finalised: {:?}", log.records);
+        assert_eq!(
+            log.records[1..].to_vec(),
+            vec![
+                Record::Path("<browser>".into()),
+                Record::Step {
+                    path_id: 0,
+                    line: 4
+                },
+                Record::End,
+            ]
+        );
+    }
+
+    /// A runtime that ships its lines in binary frames is recorded exactly
+    /// as if it had sent them as text.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn events_in_binary_frames_are_recorded_like_text_frames() {
+        let batch = [
+            r#"{"kind":"SessionStart","program":"binary","args":[]}"#,
+            r#"{"kind":"Step","siteId":1}"#,
+            r#"{"kind":"Value","name":"x","value":{"value":42,"typeKind":"Int"}}"#,
+            r#"{"kind":"SessionEnd"}"#,
+        ]
+        .join("\n");
+        let (tmp, entries) = record_frames(vec![Message::Binary(batch.into_bytes())]).await;
+        assert_eq!(entries, vec!["binary.ct".to_string()]);
+        let log = decode_log(&stored_boundary_log(&tmp.path().join("binary.ct")));
+        assert_eq!(
+            log.records[1..].to_vec(),
+            vec![
+                Record::Path("<browser>".into()),
+                Record::Step {
+                    path_id: 0,
+                    line: 1
+                },
+                Record::VariableName("x".into()),
+                Record::Value {
+                    variable_id: 0,
+                    value: Value::Int("42".into()),
+                },
+                Record::End,
+            ]
+        );
+    }
+
+    /// A record that arrives after the session ended is dropped: it changes
+    /// nothing in the finished recording and starts no second one behind it.
+    #[test]
+    fn a_record_after_the_session_end_starts_no_second_recording() {
+        let tmp = TempDir::new().expect("create tempdir");
+        let mut writer = writer_in(&tmp);
+        writer.session_start("late", &[]).unwrap();
+        writer.event(&BrowserEvent::Step { site_id: 0 }).unwrap();
+        let ct = writer.session_end().unwrap();
+        let bytes = std::fs::read(&ct).unwrap();
+
+        writer.event(&BrowserEvent::Step { site_id: 1 }).unwrap();
+        assert_eq!(std::fs::read(&ct).unwrap(), bytes);
+        assert_eq!(visible_entries(tmp.path()), vec!["late.ct".to_string()]);
+        let partial = tmp.path().join(PARTIAL_DIR_NAME);
+        let pending: Vec<String> = std::fs::read_dir(&partial)
+            .map(|dir| {
+                dir.filter_map(|e| e.ok())
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            pending.is_empty(),
+            "a record after the end opened another recording: {pending:?}"
+        );
+    }
+
+    /// `session_end` closes the consumer's stdin, its end of stream, and
+    /// waits for it to finish before returning, so a consumer that seals
+    /// its last slice after the stream ends is not cut short.
+    #[test]
+    fn the_consumer_finishes_before_session_end_returns() {
+        let tmp = TempDir::new().expect("create tempdir");
+        let sink = tmp.path().join("teed.ctbl");
+        let sealed = tmp.path().join("sealed");
+        let consumer = StreamConsumerConfig {
+            command: vec![
+                "sh".to_string(),
+                "-c".to_string(),
+                // Reads to the end of the stream, then needs a moment more.
+                r#"cat > "$1" && sleep 0.2 && printf sealed > "$2""#.to_string(),
+                "consumer".to_string(),
+                sink.to_string_lossy().into_owned(),
+                sealed.to_string_lossy().into_owned(),
+            ],
+        };
+        let mut writer = CtfsRecordingWriter::with_stream_consumer(
+            tmp.path().join("out"),
+            tmp.path().to_path_buf(),
+            consumer,
+        );
+        writer.session_start("sealing", &[]).unwrap();
+        writer.event(&BrowserEvent::Step { site_id: 0 }).unwrap();
+        let ct = writer.session_end().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&sealed).ok().as_deref(),
+            Some("sealed"),
+            "session_end returned before the consumer finished",
+        );
+        assert_eq!(std::fs::read(&sink).unwrap(), stored_boundary_log(&ct));
+    }
 }
 
 // ---------------------------------------------------------------------------
