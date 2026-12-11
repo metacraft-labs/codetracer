@@ -291,3 +291,128 @@ end.
     let node = parseJson(output)
     let ids = node["catalogs"].getElems.mapIt(it["provider"]["id"].getStr)
     check "julia-fallback" in ids
+
+  test "an M12 project is claimed by its marker or sources, nothing else":
+    ## Pins the claim rule every M12 fallback provider shares
+    ## (`hasProjectMarker`, `hasSupportedExtension`, `sourceFiles`): a
+    ## directory belongs to a fallback language only when it holds that
+    ## language's fixture marker or one of its source files, and only those
+    ## source files become catalog items. Never a file of another language,
+    ## and never one under the language's ignored build directories: `obj/`
+    ## is where gnatmake leaves its binder output for Ada. All eight fallback
+    ## providers take part in every `discover --workspace`, so a rule that
+    ## claimed any directory, or any file, would put every one of them into
+    ## every workspace's catalog.
+    let spec = adaSpec()
+    let provider = newAdaFallbackM1Provider()
+    let base = getTempDir() / ("ct-m12-claims-" & $getCurrentProcessId())
+    removeDir(base)
+    defer: removeDir(base)
+
+    # Three roots, each written in full before it is first discovered:
+    # discovery memoizes a root's file set, so a root must not change between
+    # two discoveries of it.
+    let foreign = base / "foreign"
+    createDir(foreign / "docs")
+    writeFile(foreign / "README.md", "# not an Ada project\n")
+    writeFile(foreign / "docs" / "notes.txt", "plain text\n")
+
+    let marked = base / "marked"
+    createDir(marked)
+    writeFile(marked / "m12-ada.fixture", "")
+
+    let sources = base / "sources"
+    createDir(sources / "tests")
+    createDir(sources / "obj")
+    writeFile(sources / "tests" / "test_calculator.adb",
+      "procedure Test_Calculator is begin null; end Test_Calculator;\n")
+    writeFile(sources / "tests" / "calculator.ADS",
+      "package Calculator is end Calculator;\n")
+    writeFile(sources / "obj" / "b~test_calculator.adb", "-- gnatbind output\n")
+    writeFile(sources / "README.md", "# Ada sources\n")
+
+    # Neither the marker nor an Ada source: not claimed, nothing discovered …
+    check not hasProjectMarker(foreign, spec.projectMarkers)
+    check spec.sourceFiles(foreign).len == 0
+    check not provider.provider.detect(foreign).value
+    check provider.provider.discoverProject(foreign).value.items.len == 0
+    # … and a file of another language is refused by name, with the reason.
+    check not spec.hasSupportedExtension(foreign / "README.md")
+    let refused = provider.provider.discoverFile(foreign, foreign / "README.md")
+    check refused.value.items.len == 0
+    check refused.diagnostics.len == 1
+    if refused.diagnostics.len == 1:
+      check refused.diagnostics[0].severity == dsWarning
+      check refused.diagnostics[0].message.contains(
+        "not a supported ada fixture source file")
+
+    # The marker alone claims the directory, with nothing in it to run yet.
+    check hasProjectMarker(marked, spec.projectMarkers)
+    check provider.provider.detect(marked).value
+    check provider.provider.discoverProject(marked).value.items.len == 0
+
+    # Without the marker, the sources claim it. Extensions match whatever
+    # their case, and nothing under `obj/` is a test.
+    check not hasProjectMarker(sources, spec.projectMarkers)
+    check provider.provider.detect(sources).value
+    check spec.sourceFiles(sources).mapIt(normalizedRelative(sources, it)) ==
+      @["tests/calculator.ADS", "tests/test_calculator.adb"]
+    check provider.provider.discoverProject(sources).value.items.mapIt(
+      it.selector) == @["tests/calculator.ADS", "tests/test_calculator.adb"]
+
+  test "a fixture that fails to BUILD for recording is that unit's failure":
+    ## Pascal (like Fortran, Ada and assembly) builds its fixture before it
+    ## records it, outside the recording. A build that fails must come back
+    ## as an error diagnostic plus ONE `tekFailure` that carries the
+    ## compiler's output and names the unit: the scope's test id when the
+    ## caller gave one, otherwise its selector, which is the fallback every
+    ## other event of a run uses. A caller that addressed the unit by
+    ## selector alone must still be able to attach the failure to it.
+    ##
+    ## `fpc` is a stub that always fails, put first on PATH: a failing build
+    ## is the outcome under test, which no working compiler produces on
+    ## demand, and the stub keeps the case independent of whether Free Pascal
+    ## is installed. Recording never starts, so no recorder is needed either.
+    let spec = pascalSpec()
+    let base = getTempDir() / ("ct-m12-pascal-build-fails-" &
+        $getCurrentProcessId())
+    let root = base / "project"
+    let stubBin = base / "stub-bin"
+    removeDir(base)
+    createDir(root / "tests")
+    createDir(stubBin)
+    let file = root / "tests" / "test_broken.pas"
+    let originalPath = getEnv("PATH")
+    defer:
+      putEnv("PATH", originalPath)
+      removeDir(base)
+      # The provider's own scratch build directory, created before the build.
+      removeDir(tempExecutable("ct-m12-pascal", file) & "-build")
+    writeFile(root / "m12-pascal.fixture", "")
+    writeFile(file,
+      "program TestBroken;\nbegin\n  writeln('never built');\nend.\n")
+    let stubCompiler = stubBin / spec.runTool
+    writeFile(stubCompiler, "#!/bin/sh\n" &
+      "printf 'Fatal: stub compiler refuses %s\\n' \"$*\" >&2\nexit 1\n")
+    setFilePermissions(stubCompiler, {fpUserExec, fpUserRead, fpUserWrite})
+    putEnv("PATH", stubBin & PathSep & originalPath)
+
+    let provider = newPascalFallbackM1Provider()
+    let selector = normalizedRelative(root, file)
+    for testId in ["", "pascal-unit-7"]:
+      checkpoint("scope testId: '" & testId & "'")
+      let recordResult = provider.provider.record(TestScope(kind: tskFile,
+          projectRoot: root, file: file, selector: selector, testId: testId))
+      check recordResult.diagnostics.len == 1
+      if recordResult.diagnostics.len == 1:
+        check recordResult.diagnostics[0].severity == dsError
+        check recordResult.diagnostics[0].message.contains(
+          "Pascal fixture build failed with exit code 1")
+      check recordResult.value.len == 1
+      if recordResult.value.len == 1:
+        let failure = recordResult.value[0]
+        check failure.kind == tekFailure
+        check failure.status.get == tsFailed
+        check failure.testId == (if testId.len > 0: testId else: selector)
+        check failure.output.contains("stub compiler refuses")
+        check failure.validateEvent.valid
