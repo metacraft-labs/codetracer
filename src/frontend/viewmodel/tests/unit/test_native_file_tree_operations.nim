@@ -15,6 +15,12 @@
 ##     freedesktop.org trash (`files/` and an `info/*.trashinfo` naming the
 ##     original path), takes a new name there when the old one is taken,
 ##     and where there is no trash refuses and deletes nothing;
+##   * each operation acts in the folder it checked: a symbolic link put in
+##     that folder's place once it is opened is never followed — Create,
+##     Rename and Delete act in the folder that was checked — and one put
+##     there before it is opened refuses the operation; a link that stays
+##     inside the opened folder still leads Create to its folder. The link
+##     is put there through the operations' step hook, at a known step;
 ##   * end to end through the shared Files model with the host's wiring
 ##     (`wireNativeFileOperations`): the menu's Create, Rename and Delete
 ##     (asked first) change the disk, and each answer reaches the host once.
@@ -36,7 +42,7 @@ import headless_app/file_tree_menu
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 70
+const ExpectedAssertions = 87
 
 var countedAssertions = 0
 
@@ -161,6 +167,77 @@ suite "native Files operations: Delete moves to the trash":
     ck fileExists(p / "README.md")
     ck trashFileTreeEntry(p, p, p / ".t").error.contains("opened folder itself")
     ck dirExists(p)
+    removeDir(p)
+
+proc swapForLink(at: FileTreeStep; elsewhere: string): FileTreeStepHook =
+  ## The operations' step hook (`FileTreeStepHook`), set to move the
+  ## operation's folder aside, to `<folder>.checked`, and put a symbolic link
+  ## to `elsewhere` in its place at the step `at`: what a link swapped in
+  ## while an operation runs does to the folder's path, done at a known
+  ## point instead of by a racing process.
+  result = proc(step: FileTreeStep; folder: string) {.closure, gcsafe.} =
+    if step == at:
+      moveDir(folder, folder & ".checked")
+      createSymlink(elsewhere, folder)
+
+suite "native Files operations: each acts in the folder it checked":
+
+  test "Create: a folder replaced by a symbolic link once opened takes the file itself":
+    let p = project()
+    let elsewhere = createTempDir("ct-native-file-tree-out-", "")
+    let made = createFileInFolder(p / "src", "late.py", p,
+                                  swapForLink(ftsOpened, elsewhere))
+    ck made.error == ""
+    ck fileExists(p / "src.checked" / "late.py")
+    ck not fileExists(elsewhere / "late.py")
+    removeDir(p)
+    removeDir(elsewhere)
+
+  test "Create: a folder replaced by a symbolic link before it is opened is refused, not followed":
+    let p = project()
+    let elsewhere = createTempDir("ct-native-file-tree-out-", "")
+    let made = createFileInFolder(p / "src", "late.py", p,
+                                  swapForLink(ftsChecked, elsewhere))
+    ck made.error.contains("changed while it was being opened")
+    ck not fileExists(elsewhere / "late.py")
+    ck not fileExists(p / "src.checked" / "late.py")
+    removeDir(p)
+    removeDir(elsewhere)
+
+  test "Rename: the entry of the folder it checked is renamed, not the one the link leads to":
+    let p = project()
+    let elsewhere = createTempDir("ct-native-file-tree-out-", "")
+    writeFile(elsewhere / "main.py", "elsewhere\n")
+    let r = renameFileTreeEntry(p / "src" / "main.py", "app.py", p,
+                                swapForLink(ftsOpened, elsewhere))
+    ck r.error == ""
+    ck readFile(p / "src.checked" / "app.py") == "print('main')\n"
+    ck not fileExists(p / "src.checked" / "main.py")
+    ck readFile(elsewhere / "main.py") == "elsewhere\n"
+    ck not fileExists(elsewhere / "app.py")
+    removeDir(p)
+    removeDir(elsewhere)
+
+  test "Delete: the entry of the folder it checked goes to the trash, not the one the link leads to":
+    let p = project()
+    let elsewhere = createTempDir("ct-native-file-tree-out-", "")
+    writeFile(elsewhere / "main.py", "elsewhere\n")
+    let trash = p / ".trash-under-test"
+    let r = trashFileTreeEntry(p / "src" / "main.py", p, trash,
+                               swapForLink(ftsOpened, elsewhere))
+    ck r.error == ""
+    ck readFile(trash / "files" / "main.py") == "print('main')\n"
+    ck not fileExists(p / "src.checked" / "main.py")
+    ck readFile(elsewhere / "main.py") == "elsewhere\n"
+    removeDir(p)
+    removeDir(elsewhere)
+
+  test "a folder reached through a symbolic link that stays inside the opened folder takes a file":
+    let p = project()
+    createSymlink(p / "src", p / "alias")
+    let made = createFileInFolder(p / "alias", "via.py", p)
+    ck made.error == ""
+    ck fileExists(p / "src" / "via.py")
     removeDir(p)
 
 suite "native Files operations: through the shared Files model":
