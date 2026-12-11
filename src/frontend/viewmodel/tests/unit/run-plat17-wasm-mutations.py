@@ -737,7 +737,7 @@ BECAUSE = {
     #
     # G3 is the milestone's own sentence, mechanically produced: `contract 2
     # reports 12/23/0 against 10/23/1`.
-    'G3': 'FAIL: src/frontend/viewmodel/tests/unit/test_async_compat_wasm_arm.nim: native 12 case(s)/23 assertion(s)/0 failed, wasm 10/23/1',
+    'G3': 'FAIL: src/frontend/viewmodel/tests/unit/test_async_compat_wasm_arm.nim: native 11 case(s)/23 assertion(s)/0 failed, wasm 10/23/1',
     #
     # THE FOUR PROBE ARMS quote the probe's own `*-VERDICT FAILED` statement of
     # the EFFECT, with the MEASUREMENT that led to it dropped: the full lines
