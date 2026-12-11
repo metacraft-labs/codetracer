@@ -54,7 +54,7 @@ template ckEq(a, b: untyped) =
   inc countedAssertions
   check a == b
 
-const ExpectedAssertions = 1183
+const ExpectedAssertions = 1274
   ## Written from a run. See the whole-run check at the end of the file.
 
 # ---------------------------------------------------------------------------
@@ -98,6 +98,27 @@ proc horizontalRamp(width, height: int): RgbaImage =
       px[i + 2] = v
       px[i + 3] = 255'u8
   initRgbaImage(width, height, px)
+
+proc greyRaster(width, height: int; values: openArray[int]): RgbaImage =
+  ## A grey raster from its levels, row by row: `values[y * width + x]`.
+  var px = newSeq[byte](width * height * 4)
+  for i in 0 ..< width * height:
+    let v = byte(values[i])
+    px[i * 4] = v
+    px[i * 4 + 1] = v
+    px[i * 4 + 2] = v
+    px[i * 4 + 3] = 255'u8
+  initRgbaImage(width, height, px)
+
+proc diagonalRamp(width, height: int): RgbaImage =
+  ## A grey ramp along the diagonal. Inside one cell its samples take three or
+  ## more levels, which a cell's two colours cannot carry exactly, so the
+  ## rendering's error is above zero at every multi-sample tier.
+  var values = newSeq[int](width * height)
+  for y in 0 ..< height:
+    for x in 0 ..< width:
+      values[y * width + x] = (x + y) * 255 div max(1, width + height - 2)
+  greyRaster(width, height, values)
 
 const
   Black = Rgb(r: 0, g: 0, b: 0)
@@ -640,6 +661,119 @@ suite "§2: dithering diffuses the quantisation error":
       ckEq dithered.candidatesEvaluated,
            fit.cols * fit.rows * candidatesPerCell(tier)
 
+suite "§2: the diffusion's weights, directions and units":
+
+  test "the ASCII tier is Floyd–Steinberg over luminance, cell for cell":
+    # The expected glyphs are computed HERE from `cell_render.nim`'s header
+    # alone: cells in raster order; each cell's luminance plus the error
+    # pushed onto it picks the ramp glyph; that luminance minus the middle of
+    # the glyph's bin is spread 7/16 right, 3/16 below-left, 5/16 below and
+    # 1/16 below-right; a share past the grid's edge is dropped. An ASCII
+    # cell is one sample, so no share lands in a decided cell. The field is
+    # two levels that both sit between ramp steps (grey 31 in the '.' bin,
+    # grey 200 in the '#' bin), so every glyph depends on the error that
+    # reached it.
+    const W = 16
+    const H = 8
+    var values = newSeq[int](W * H)
+    for y in 0 ..< H:
+      for x in 0 ..< W:
+        values[y * W + x] = (if x < W div 2: 31 else: 200)
+    let img = greyRaster(W, H, values)
+    let fit = CellFit(cols: W, rows: H, aspect: DefaultCellAspect,
+                      sourceWidth: W, sourceHeight: H)
+    let grid = renderCells(img, itAscii, fit, dither = dmDiffusion)
+    let n = DefaultAsciiRamp.len
+    const Shares = [(1, 0, 7.0 / 16.0), (-1, 1, 3.0 / 16.0),
+                    (0, 1, 5.0 / 16.0), (1, 1, 1.0 / 16.0)]
+    var err = newSeq[float](W * H)
+    var rowsChecked = 0
+    for y in 0 ..< H:
+      var expected, actual = ""
+      for x in 0 ..< W:
+        let lum = luminance(img.pixelAt(x, y)) + err[y * W + x]
+        let bin = clamp(int(floor(lum * float(n))), 0, n - 1)
+        expected.add DefaultAsciiRamp[bin]
+        actual.add grid.cellAt(x, y).glyph
+        let residual = lum - (float(bin) + 0.5) / float(n)
+        for (dx, dy, w) in Shares:
+          let tx = x + dx
+          let ty = y + dy
+          if tx >= 0 and tx < W and ty < H:
+            err[ty * W + tx] += residual * w
+      checkpoint("row " & $y & ": expected '" & expected & "', got '" &
+                 actual & "'")
+      ckEq actual, expected
+      inc rowsChecked
+    ckEq rowsChecked, H
+    # Non-vacuity: the diffusion moved glyphs, so the reference above was
+    # compared with a rendering that dithered.
+    let plain = renderCells(img, itAscii, fit)
+    ck grid.cells != plain.cells
+
+  test "at the ASCII tier the carried error moves the glyph, never the colour":
+    # The quantity diffused there is LUMINANCE (`cell_render.nim`'s header),
+    # added to the ramp lookup, and an ASCII cell's foreground is the colour
+    # its pixel has. White is brighter than the ramp's top step (0.95), so a
+    # white field's error grows row by row; twelve white rows hand the grey
+    # rows below an error over half a level, which, added to a colour
+    # channel, would round to a different colour.
+    const W = 16
+    const H = 14
+    var values = newSeq[int](W * H)
+    for y in 0 ..< H:
+      for x in 0 ..< W:
+        values[y * W + x] = (if y < 12: 255 else: 128)
+    let img = greyRaster(W, H, values)
+    let fit = CellFit(cols: W, rows: H, aspect: DefaultCellAspect,
+                      sourceWidth: W, sourceHeight: H)
+    let grid = renderCells(img, itAscii, fit, dither = dmDiffusion)
+    var mismatched = 0
+    for y in 0 ..< H:
+      for x in 0 ..< W:
+        if grid.cellAt(x, y).fg != img.pixelAt(x, y):
+          inc mismatched
+    ckEq mismatched, 0
+    # Non-vacuity: the error did reach the grey rows. Undithered, grey 128 is
+    # '+' (luminance 0.502); with the carried error it is drawn brighter.
+    let plain = renderCells(img, itAscii, fit)
+    ckEq plain.cellAt(8, 12).glyph, "+"
+    ck grid.cellAt(8, 12).glyph != "+"
+
+  test "a residual is carried with its sign":
+    # Two quadrant cells over a 4x2 grey raster, one pixel per sample. Cell 0
+    # asks for 0 | 200 over 0 | 100; its best two colours are black and 150,
+    # the right column's mean, so its top-right sample is shown 50 too DARK
+    # and its bottom-right 50 too BRIGHT. 7/16 of each goes to the sample on
+    # its right, in cell 1, and 1/16 of the first goes below-right. Cell 1, a
+    # flat 100, then asks for about 122 at its top-left and about 81 at its
+    # bottom-left, and is drawn brighter than its source at the first and
+    # darker at the second, in every channel. A sign flipped in the residual
+    # draws it the other way round.
+    let img = greyRaster(4, 2, [0, 200, 100, 100,
+                                0, 100, 100, 100])
+    let fit = CellFit(cols: 2, rows: 1, aspect: DefaultCellAspect,
+                      sourceWidth: 4, sourceHeight: 2)
+    let cell = renderCells(img, itQuadrant, fit,
+                           dither = dmDiffusion).cellAt(1, 0)
+    # Which quadrants the glyph paints in the foreground: bit 0 is top-left,
+    # bit 2 bottom-left (the sample order the glyph table is indexed by).
+    var mask = -1
+    for m in 0 ..< 16:
+      if glyphFor(itQuadrant, m) == cell.glyph:
+        mask = m
+    ck mask >= 0
+    let topLeft = if (mask and 1) != 0: cell.fg else: cell.bg
+    let bottomLeft = if (mask and 4) != 0: cell.fg else: cell.bg
+    checkpoint("top-left " & $topLeft & ", bottom-left " & $bottomLeft)
+    for channel in [(topLeft.r, bottomLeft.r), (topLeft.g, bottomLeft.g),
+                    (topLeft.b, bottomLeft.b)]:
+      ck int(channel[0]) > 100
+      ck int(channel[1]) < 100
+    # The positive twin: undithered, the flat cell is drawn flat.
+    ckEq renderCells(img, itQuadrant, fit).cellAt(1, 0).bg,
+         Rgb(r: 100, g: 100, b: 100)
+
 # ---------------------------------------------------------------------------
 # The rest of the vocabulary, each promise against the value its own
 # documentation gives
@@ -815,6 +949,74 @@ suite "PLAT-14 deliverable 3: the fit at its limits":
     ck text.contains("source=100x50")
     ck text.endsWith(" corrected")
     ck not text.contains("uncorrected")
+
+suite "PLAT-14: the renderer's remaining edges":
+
+  test "tier 0 is refused for its own reason, before the fit is read":
+    # `renderCells` "refuses everything else through `glyphFor`, which
+    # carries a message per reason": a caller that asked with tier 0 learns
+    # that tier 0 has no cells, also when its fit happens to be empty.
+    var reason = ""
+    try:
+      discard renderCells(solid(4, 4, Red), itProtocol, CellFit())
+    except CellRenderError as e:
+      reason = e.msg
+    checkpoint(reason)
+    ck reason.contains("emitProtocolImage")
+
+  test "an empty ramp still draws one blank per cell":
+    # A cell's glyph is exactly one grapheme (`RenderedCell.glyph`): an empty
+    # string would move every later cell of the row one column left.
+    ckEq asciiGlyph("", 0.5), " "
+    let grid = renderCells(solid(8, 8, Red), itAscii, SquareFit, ramp = "")
+    var cells = 0
+    for cell in grid.cells:
+      ckEq cell.glyph, " "
+      inc cells
+    ckEq cells, 8
+
+  test "every sub-cell covers a source pixel, also when the fit up-samples":
+    # A 2x2 raster in 4x2 half-block cells is 4x4 sub-cells over 2x2 pixels.
+    # `sourceRectOfSubCell` answers which pixels each one shows; none of them
+    # may be an empty rectangle, and none may leave the raster.
+    let fit = CellFit(cols: 4, rows: 2, aspect: DefaultCellAspect,
+                      sourceWidth: 2, sourceHeight: 2)
+    var subCells = 0
+    for gy in 0 ..< 4:
+      for gx in 0 ..< 4:
+        let r = sourceRectOfSubCell(2, 2, fit, itHalfBlock, gx, gy)
+        ck pixelCount(r) >= 1
+        ck r.x >= 0 and r.x + r.width <= 2
+        ck r.y >= 0 and r.y + r.height <= 2
+        inc subCells
+    ckEq subCells, 16
+
+  test "a cell outside the grid is refused, at every edge":
+    let grid = renderCells(solid(8, 8, Red), itHalfBlock, SquareFit)
+    var refused = 0
+    for (c, r) in [(-1, 0), (0, -1), (grid.cols, 0), (0, grid.rows)]:
+      try:
+        discard grid.cellAt(c, r)
+      except CellRenderError as e:
+        ck e.msg.contains("outside")
+        inc refused
+    ckEq refused, 4
+    ckEq grid.cellAt(grid.cols - 1, grid.rows - 1).bg, Red
+
+  test "the error aggregates are the mean and the maximum of the cells'":
+    # §7's fidelity floor is asserted over BOTH, because a mean hides one
+    # catastrophic cell (`RenderedCell.errorSq`). Compared with the cells'
+    # own errors, summed and maximised here.
+    let grid = renderCells(diagonalRamp(32, 32), itQuadrant, SquareFit)
+    var total = 0.0
+    var worst = 0.0
+    for cell in grid.cells:
+      total += cell.errorSq
+      worst = max(worst, cell.errorSq)
+    ck worst > 0.0
+    ck abs(grid.meanErrorSq - total / float(grid.cells.len)) < 1e-12
+    ckEq grid.maxErrorSq, worst
+    ck grid.maxErrorSq >= grid.meanErrorSq
 
 whenEveryTestRan "every assertion in this file ran":
   # Verification-Harness-Traps §4c. A branch that returned early, a loop that
