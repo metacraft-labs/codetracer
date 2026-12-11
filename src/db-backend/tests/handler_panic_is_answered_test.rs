@@ -21,9 +21,10 @@
 //!   (the moves, the tracepoint commands, the call-trace expansions);
 //! * a request whose handler panics is answered `success: false` with a
 //!   message naming the command, its `seq` and the panic. The panic may have
-//!   left the thread's session half-changed, so the thread refuses every later
-//!   request by name until a `launch` loads the trace again, after which it
-//!   serves exactly as it did before the panic;
+//!   left the thread's session half-changed, so the thread loads the trace
+//!   again before it runs the next request, and serves that request and every
+//!   later one as the freshly launched session does: one failing request does
+//!   not end the session;
 //! * a tracepoint expression that has no value (a division by zero, a result
 //!   a 64-bit integer cannot hold) is an evaluation error in that tracepoint's
 //!   results, not a panic: the sweep, and the session, go on;
@@ -261,43 +262,37 @@ fn named_refusals_for_ids_that_name_nothing_leave_the_session_serving() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The request whose handler panics is answered, naming the command, its
+/// `seq` and the panic.
+fn assert_answered_as_a_panic(client: &mut DapStdioClient, command: &str, arguments: serde_json::Value) {
+    let what = format!("the panicking `{command}`");
+    let seq = client
+        .send_request(command, arguments)
+        .unwrap_or_else(|e| panic!("send {command}: {e}"));
+    let answer = response_to(client, seq, &what);
+    assert_eq!(answer.command, command, "the answer names the request's command");
+    let message = refusal(&answer, &what);
+    assert!(
+        message.contains("panicked") && message.contains(command) && message.contains(&format!("seq {seq}")),
+        "the answer must say that the handler for this command and seq panicked. Got: {message:?}"
+    );
+}
+
 #[test]
-fn a_handler_panic_is_answered_and_the_thread_refuses_until_relaunched() {
+fn a_handler_panic_is_answered_and_the_next_request_is_served_from_a_reloaded_session() {
     let (mut client, _home) = launched(Some("scopes"));
     let before = control_answers(&mut client, "before the panic");
 
-    // The request whose handler panics is answered, naming what panicked.
-    let seq = client
-        .send_request("scopes", json!({ "frameId": 0 }))
-        .expect("send scopes");
-    let answer = response_to(&mut client, seq, "the panicking `scopes`");
-    assert_eq!(answer.command, "scopes", "the answer names the request's command");
-    let message = refusal(&answer, "the panicking `scopes`");
-    assert!(
-        message.contains("panicked") && message.contains("scopes") && message.contains(&format!("seq {seq}")),
-        "the answer must say that the handler for this command and seq panicked. Got: {message:?}"
-    );
-
-    // The session may be half-changed: every later request is refused by
-    // name, and told how to recover, instead of being served from it.
-    for (command, arguments) in [("stackTrace", json!({ "threadId": 1 })), ("threads", json!({}))] {
-        let what = format!("`{command}` after the panic");
-        let answer = ask(&mut client, command, arguments, &what);
-        let message = refusal(&answer, &what);
-        assert!(
-            message.contains("panicked") && message.contains(&format!("seq {seq}")) && message.contains("launch"),
-            "{what} must be refused naming the panic and the relaunch. Got: {message:?}"
-        );
+    // The panic may have left the session half-changed, so the thread loads
+    // the trace again before the next request, and serves it (and every
+    // later one) exactly as the freshly launched session did: nothing is
+    // refused, and no relaunch is needed. A second panic is answered and
+    // recovered from the same way.
+    for round in ["first", "second"] {
+        assert_answered_as_a_panic(&mut client, "scopes", json!({ "frameId": 0 }));
+        let after = control_answers(&mut client, &format!("after the {round} panic"));
+        assert_same_answers(&before, &after, &format!("after the {round} panic"));
     }
-
-    // A launch of the same trace reloads it, and the thread serves again,
-    // exactly as before the panic.
-    client.launch(launch_args()).expect("relaunch");
-    client
-        .wait_for_stopped(Duration::from_secs(120))
-        .expect("the relaunch stops at the entry");
-    let after = control_answers(&mut client, "after the relaunch");
-    assert_same_answers(&before, &after, "after the relaunch");
     let _ = client.disconnect();
 }
 

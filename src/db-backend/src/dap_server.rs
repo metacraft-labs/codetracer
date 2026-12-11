@@ -2944,8 +2944,8 @@ pub fn handle_message(msg: &DapMessage, sender: Sender<DapMessage>, ctx: &mut Ct
                 // The stable task-thread's ``from_stable_receiver``
                 // has been dropped: the thread has ended.  A handler
                 // panic no longer does that (`run_answering_panics`
-                // answers it and the thread refuses later requests by
-                // name until a relaunch), so this arm now covers the
+                // answers it and the thread reloads its trace before
+                // serving the next request), so this arm now covers the
                 // thread failing outside a request (its cached-launch
                 // setup, a panic in the loop itself).
                 // Surface an error DAP response
@@ -3509,7 +3509,7 @@ fn announce_session_load(announces_session: bool, session: &mut SessionHandler, 
 /// `Err` carrying the text the request is answered with: the command, its
 /// `seq` and the panic message.
 ///
-/// # Why a panic poisons the session
+/// # What a panic does to the session
 ///
 /// `AssertUnwindSafe` asserts that whatever `handle` borrows mutably (the
 /// task thread's session) may be touched after an unwind. It may be touched,
@@ -3517,12 +3517,23 @@ fn announce_session_load(announces_session: bool, session: &mut SessionHandler, 
 /// `run_tracepoints`, for one, disables the user's breakpoints and moves the
 /// replay before it evaluates anything, and restores both only on the way
 /// out. The panics a client can provoke with a bad argument are refused by
-/// name before anything changes, so a panic that still reaches this function
-/// is a defect whose effect on the session is unknown. [`task_thread`]
-/// therefore stops serving from that session ([`ThreadPoison`]): every later
-/// request is refused by name until a `launch` loads the trace again. That is
-/// the same contract `std::sync::Mutex` keeps after a panic, and it is what
-/// keeps a defect from turning into wrong answers that look right.
+/// name before anything changes (and a tracepoint expression that cannot be
+/// evaluated, such as a division by zero, is an evaluation error in the
+/// results), so a panic that still reaches this function is a defect whose
+/// effect on the session is unknown.
+///
+/// [`task_thread`] therefore serves nothing more from the session the panic
+/// interrupted, and it does not stop serving either: one failing request
+/// must not end a session that other requests, or other clients of a shared
+/// replay, still use. It loads the trace again before it runs the next
+/// request, by replaying the `launch` that loaded it (never taking the
+/// duplicate-launch shortcut), and serves that request and every later one
+/// from the fresh session, which starts where a launch starts. Only when
+/// there is nothing to reload (no recorded trace was launched on the thread)
+/// or the reload fails does the thread stop serving ([`ThreadPoison`]):
+/// every later request is refused by name until a `launch` loads the trace,
+/// the contract `std::sync::Mutex` keeps after a panic. Either way a defect
+/// never turns into wrong answers that look right.
 ///
 /// Where a panic aborts instead of unwinding (`panic = "abort"`, or
 /// `wasm32-unknown-unknown`, where the browser build dispatches inline) this
@@ -3627,7 +3638,9 @@ fn send_failed_response(sender: &Sender<DapMessage>, request: &dap::Request, mes
 
 /// Why a task thread no longer serves from its session: the panic that
 /// poisoned it (see [`run_answering_panics`]). Cleared by a `launch` that
-/// loads the trace again.
+/// loads the trace again, the thread's own replay of its last `launch`
+/// included; it stays only when that reload fails or there is no recorded
+/// trace to reload.
 struct ThreadPoison {
     panic: String,
 }
@@ -3900,9 +3913,17 @@ fn task_thread(
             .map_err(|e| -> String { format!("placeholder session wrap error: {e:?}") })?
     };
 
-    // Set when a handler panics; while set, this thread refuses every request
-    // but `launch` (see [`run_answering_panics`]).
+    // Set when a handler panics, and cleared by the `launch` that loads the
+    // trace again; while set, this thread refuses every request but `launch`
+    // (see [`run_answering_panics`]).
     let mut poison: Option<ThreadPoison> = None;
+    // The `launch` that loaded this thread's session from a recorded trace.
+    // After a handler panic it is replayed, ahead of every queued request, so
+    // that the next request is served from a freshly loaded session (see
+    // [`run_answering_panics`]). `None` while no recorded trace is loaded:
+    // before the first launch, and after a live-program launch, which a
+    // replay would record anew.
+    let mut reload_launch: Option<dap::Request> = None;
     // Requests that arrived while this thread was busy; see
     // [`next_task_request`].
     let mut backlog = std::collections::VecDeque::new();
@@ -4094,6 +4115,9 @@ fn task_thread(
                 Ok(Ok(())) => {
                     if session_loaded {
                         poison = None;
+                        // A recorded trace can be loaded again from this
+                        // request; a live program cannot (see `reload_launch`).
+                        reload_launch = loaded_trace_folder.is_some().then(|| request.clone());
                     }
                 }
                 Ok(Err(e)) => {
@@ -4107,7 +4131,9 @@ fn task_thread(
                     // way. A panic part-way through setup can leave the
                     // session half-replaced: poison it, and forget which trace
                     // was loaded so that the next `launch` reloads instead of
-                    // taking the duplicate-launch shortcut.
+                    // taking the duplicate-launch shortcut. Nothing is
+                    // replayed here: a replay is a launch, and a launch is
+                    // what just panicked, so it waits for the client's.
                     send_launch_failure_notification(&sender, &panic_text);
                     poison = Some(ThreadPoison { panic: panic_text });
                     loaded_trace_folder = None;
@@ -4116,9 +4142,9 @@ fn task_thread(
                 }
             }
         } else if let Some(poison) = &poison {
-            // A handler panicked on this thread earlier; its session is not
-            // trusted until a `launch` loads the trace again (see
-            // [`run_answering_panics`]).
+            // A handler panicked on this thread earlier and its session could
+            // not be loaded again: it is not trusted until a `launch` loads
+            // the trace (see [`run_answering_panics`]).
             warn!("  '{name}' thread is poisoned, refusing {:?}", request.command);
             send_failed_response(&sender, &request, poison.refusal(name, &request.command));
         } else {
@@ -4195,10 +4221,19 @@ fn task_thread(
                     }
                     Err(panic_text) => {
                         // Answer the request that panicked, then stop serving
-                        // from a session the panic may have left half-changed.
-                        // The trace is forgotten so that a `launch` of the same
-                        // trace reloads it.
+                        // from a session the panic may have left half-changed:
+                        // load the trace again before the next request, by
+                        // replaying the `launch` that loaded it ahead of
+                        // everything queued. The trace is forgotten so that
+                        // the replay reloads it instead of taking the
+                        // duplicate-launch shortcut. The poison covers the
+                        // case where the replay fails (or there is no trace to
+                        // reload); a replay that loads the trace clears it.
                         send_failed_response(&sender, &request, panic_text.clone());
+                        if let Some(launch) = &reload_launch {
+                            warn!("  '{name}' thread reloads its trace after {panic_text}");
+                            backlog.push_front(launch.clone());
+                        }
                         poison = Some(ThreadPoison { panic: panic_text });
                         loaded_trace_folder = None;
                         loaded_trace_file = None;
