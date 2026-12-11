@@ -1,5 +1,12 @@
-import std/[ os, httpclient, net, strformat, uri ]
-import ../utilities/types
+## The legacy sharing service's delete call.
+##
+## No `ct` command reaches this module, and the desktop app has no delete
+## action: an uploaded recording is deleted in the web app, signed in as
+## someone allowed to delete it. The `cmdDelete` command that used to call
+## `deleteRemoteFile` is gone, and so is the desktop handler that spawned it.
+## `online_sharing_test.nim`'s compile-only round trip is the one caller left.
+
+import std/[ httpclient, net, strformat, uri ]
 import ../../common/[ config, trace_index ]
 
 proc deleteRemoteFile*(id: string, controlId: string, config: Config) {.raises: [ValueError, Exception].} =
@@ -23,18 +30,3 @@ proc deleteRemoteFile*(id: string, controlId: string, config: Config) {.raises: 
     raise newException(ValueError, "error: Can't delete trace")
   finally:
     client.close()
-
-proc deleteTraceCommand*(id: string, controlId: string) =
-  let config = loadConfig(folder=getCurrentDir(), inTest=false)
-
-  if not config.traceSharing.enabled:
-    echo TRACE_SHARING_DISABLED_ERROR_MESSAGE
-    quit(1)
-
-  try:
-    deleteRemoteFile(id, controlId, config)
-  except CatchableError as e:
-    echo e.msg
-    quit(1)
-
-  quit(0)

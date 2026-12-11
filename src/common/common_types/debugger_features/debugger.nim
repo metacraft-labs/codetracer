@@ -39,15 +39,6 @@ type
     progress*: int
     msg*: langstring
 
-  DeleteTraceArg* = object
-    # M-REC-8: UUIDv7 ``recording_id`` string.  Field renamed in
-    # M-REC-8 to align the JS IPC payload with the sharing-server wire
-    # format ("recordingId" alongside "controlId" / "downloadKey").
-    # ``controlId`` is a server-issued access token for the uploaded
-    # copy and keeps its original name and semantics.
-    recordingId*: langstring
-    controlId*: langstring
-
   SocketAddressInfo* = object
     host*: langstring
     port*: int

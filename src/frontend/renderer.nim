@@ -617,9 +617,6 @@ proc onContextStartHistory*(sender: js, response: jsobject(inState=bool, express
 proc onUploadTraceFileReceived*(sender: js, response: jsobject(argId=cstring, value=UploadedTraceData)) =
   jsAsFunction[proc(response: UploadedTraceData): void](data.network.futures["upload-trace-file"][response.argId])(response.value)
 
-proc onDeleteOnlineTraceFileReceived*(sender: js, response: jsobject(argId=cstring, value=bool)) =
-  jsAsFunction[proc(response: bool): void](data.network.futures["delete-online-trace-file"][response.argId])(response.value)
-
 # TODO: make some kind of dsl?
 # locals
 proc onLoadLocalsReceived*(sender: js, response: jsobject(argId=cstring, value=JsAssoc[cstring, Value])) =

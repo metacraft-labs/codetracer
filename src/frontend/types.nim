@@ -1724,7 +1724,7 @@ type
     hovered*: bool
     inactive*: bool # grayed out by default (lower opacity)
 
-  MessageKind* = enum UploadError, DeleteError, ResetMessage
+  MessageKind* = enum UploadError, ResetMessage
 
   WelcomeScreenComponent* = ref object of Component
     options*: seq[WelcomeScreenOption]

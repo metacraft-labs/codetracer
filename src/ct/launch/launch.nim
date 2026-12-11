@@ -4,7 +4,7 @@ import
                 trace_index, install_progress ],
   ../utilities/[ git ],
   ../cli/[ logging, list, help, build, print_trace],
-  ../online_sharing/[ upload, download, delete, remote,
+  ../online_sharing/[ upload, download, remote,
                       activate_command, check_license_command, remote_config ],
   ../trace/[ replay, record, run, metadata, host, import_command, trace_forward,
              replay_backend_env ],
@@ -427,10 +427,6 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
       checkLicenseCommand(rc,
         conf.checkLicenseToken.get(""),
         conf.checkLicenseBaseUrl.get(""))
-    # of StartupCommand.cmdDelete:
-    #   deleteTraceCommand(conf.traceId, conf.controlId)
-    #   # eventually enable?
-    #   # downloadCommand(conf.traceRegistryId)
     of StartupCommand.build:
       discard build(conf.buildProgramPath, conf.buildOutputPath)
     of StartupCommand.record:

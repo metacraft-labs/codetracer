@@ -5968,7 +5968,6 @@ proc configureIPC(data: Data) =
 
     "upload-trace-file-received"
     "upload-trace-progress": UploadProgress => ui
-    "delete-online-trace-file-received"
     "menu-action"
 
     # Dap communication
