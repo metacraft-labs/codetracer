@@ -187,6 +187,43 @@ suite "canonical payload — rules with no vector":
     check not emptyBlock.isSigned
     check "[certificate.signature]" notin renderCertificate(emptyBlock)
 
+  test "a half-filled signature block is not a signature":
+    ## A record is signed only when its block names the algorithm AND carries
+    ## the value (Standard.md §6.1). A value with no algorithm, or an
+    ## algorithm with no value, is no signature a verifier may go on to check.
+    var noAlgorithm = minimal()
+    noAlgorithm.signature = CertificateSignature(algorithm: "", value: "QUJD")
+    check not noAlgorithm.isSigned
+    var noValue = minimal()
+    noValue.signature = CertificateSignature(algorithm: "ed25519", value: "")
+    check not noValue.isSigned
+
+  test "a value that is a byte prefix of another sorts before it":
+    ## Plain lexicographic byte order (Canonical-Payload.md §3): on a common
+    ## prefix the shorter value is the smaller. Every pair above differs at
+    ## an interior byte, so only a prefix pair pins this half of the
+    ## comparison, and getting it backwards signs a different payload.
+    check compareBytes("t-unit", "t-unit-2") < 0
+    check compareBytes("t-unit-2", "t-unit") > 0
+    check compareBytes("", "t-unit") < 0
+    check sortedDeduplicated(["t-unit-2", "t-unit", "t-unit-2"]) ==
+          @["t-unit", "t-unit-2"]
+    var cert = minimal()
+    cert.targets = @["t-unit-2", "t-unit"]
+    check "targets = [\"t-unit\", \"t-unit-2\"]\n" in canonicalPayload(cert)
+
+  test "a command argument with no canonical form is not renderable":
+    ## Every argv element is a value like any other (Canonical-Payload.md §4):
+    ## a raw control character in one has no canonical form, so the producer
+    ## refuses to render the record rather than emit the byte, exactly as it
+    ## does for the issuer above.
+    for forbidden in ["\x01", "\x1F", "\x7F"]:
+      var cert = minimal()
+      cert.commands = @[@["ct", "test", "--filter=a" & forbidden]]
+      checkpoint "argv carrying byte " & $uint8(forbidden[0])
+      expect CertificateError:
+        discard canonicalPayload(cert)
+
 suite "reading a certificate back":
 
   test "a record missing a required field is malformed, not unknown-schema":
@@ -205,6 +242,20 @@ suite "reading a certificate back":
     let futureRead = readCertificate(future)
     check futureRead.status == crsUnknownSchema
     check futureRead.schema == "test-certificate.v2"
+
+  test "a record that names no schema is malformed, not an unknown schema":
+    ## An unimplemented schema VERSION may be a good certificate this
+    ## consumer cannot evaluate; a record that names no schema at all (none,
+    ## an empty one, or a value that is not a string) is decidably invalid
+    ## and is rejected (Standard.md §3.1, §7).
+    let document = renderCertificate(minimal())
+    let schemaLine = "schema = \"" & CertificateSchema & "\"\n"
+    require schemaLine in document
+    for replacement in ["", "schema = \"\"\n", "schema = true\n"]:
+      checkpoint "the schema line replaced by " & replacement.escape
+      let read = readCertificate(document.replace(schemaLine, replacement))
+      check read.status == crsMalformed
+      check "schema" in read.detail
 
   test "an earlier-draft record is malformed, named as such, and not translated":
     ## A record `ct test` issued before the revision: `commit` + `clean`, no
@@ -373,6 +424,14 @@ suite "reading a certificate back":
     check noArgvRead.status == crsMalformed
     check "command" in noArgvRead.detail
 
+    # A command argument is held to the same rule as every other value.
+    let inArgv = good.replace("argv = [\"ct\", \"test\", \"run\"]",
+                              "argv = [\"ct\", \"test\", \"run\\u0001\"]")
+    require inArgv != good
+    let inArgvRead = readCertificate(inArgv)
+    check inArgvRead.status == crsMalformed
+    check "command.argv" in inArgvRead.detail
+
   test "the reader survives hostile input rather than the process dying":
     ## Certificates travel in git notes, which anyone with push access can
     ## rewrite (Transport.md §2), so this parser reads attacker-controlled
@@ -503,6 +562,25 @@ status = "revoked"
 """)
     check not shadowed.readable
     check "twice" in shadowed.unreadableReason
+
+  test "a key store in another schema, or in none, is unreadable":
+    ## Verification.md §3.1: a store this consumer cannot read answers
+    ## nothing. A store in a schema it does not implement, or naming none, is
+    ## such a store; reading its keys as v1 would trust keys under rules
+    ## nobody wrote down.
+    const keys = "\n[[key]]\nkey_id = \"current\"\n" &
+                 "public_key = \"ssh-ed25519 AAAA\"\nstatus = \"active\"\n"
+    let current = readKeyStore("schema = \"" & RegisteredKeysSchema & "\"\n" &
+                               keys)
+    require current.readable
+    require current.lookup("current").isSome
+    let foreign = readKeyStore("schema = \"registered-keys.v2\"\n" & keys)
+    check not foreign.readable
+    check "registered-keys.v2" in foreign.unreadableReason
+    check foreign.lookup("current").isNone
+    let unnamed = readKeyStore(keys)
+    check not unnamed.readable
+    check unnamed.lookup("current").isNone
 
   test "an unreadable key store is not an empty one":
     ## Verification.md §3.1 — an empty or missing store *answers* the question
