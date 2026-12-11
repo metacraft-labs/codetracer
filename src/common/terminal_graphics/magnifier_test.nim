@@ -80,7 +80,7 @@ template ckEq(a, b: untyped) =
   inc countedAssertions
   check a == b
 
-const ExpectedAssertions = 5095
+const ExpectedAssertions = 5111
   ## Written from a run. See the whole-run check at the end of the file.
 
 # ---------------------------------------------------------------------------
@@ -577,6 +577,94 @@ suite "PLAT-15: the blow-up is nearest-neighbour and introduces no colour":
     ck text.contains("cells/px")
     ck text.contains("cells")
     ck text.contains($FixtureWidth & "x" & $FixtureHeight)
+
+suite "PLAT-15: the opening position, the zoom floor and the whole pixel":
+
+  test "the zoom is one cell row per pixel at least, also when asked for none":
+    # `Magnifier.zoomRows`: ">= 1"; `zoomCols` is derived from it. A request
+    # for zero or fewer rows per pixel is answered with the smallest zoom.
+    ckEq cellsPerSourcePixel(0, DefaultCellAspect), (2, 1)
+    ckEq cellsPerSourcePixel(-3, DefaultCellAspect), (2, 1)
+    let fit = fitToCells(FixtureWidth, FixtureHeight, DefaultCellAspect, 10, 10)
+    let mag = openMagnifier(FixtureWidth, FixtureHeight, fit, itHalfBlock,
+                            4, 2, viewCols = 12, viewRows = 4, cellRows = 0)
+    ckEq (mag.zoomCols, mag.zoomRows), (2, 1)
+
+  test "the pixel cursor opens at the centre of the cell's rectangle":
+    # `openMagnifier`: "The pixel cursor starts at the CENTRE of the coarse
+    # rectangle". 24x16 pixels in 10x3 half-block cells: cell (4, 2) covers
+    # x 9..11 and y 10..15, whose centre is (10, 13) — not its corner.
+    let fit = fitToCells(FixtureWidth, FixtureHeight, DefaultCellAspect, 10, 10)
+    ckEq (fit.cols, fit.rows), (10, 3)
+    ckEq coarsePixelRect(FixtureWidth, FixtureHeight, fit, itHalfBlock, 4, 2),
+         PixelRect(x: 9, y: 10, width: 3, height: 6)
+    let mag = openMagnifier(FixtureWidth, FixtureHeight, fit, itHalfBlock,
+                            4, 2, viewCols = 12, viewRows = 4)
+    ckEq mag.pickedPixel(), (10, 13)
+
+  test "opened at the image's corner, the window stays inside the image":
+    # `Magnifier.window`: "Always inside the image". The bottom-right cell's
+    # centre, (22, 13), is two pixels from the right edge, so a 6x4 window
+    # centred on it would overhang; it is moved in, still holding the cursor.
+    let fit = fitToCells(FixtureWidth, FixtureHeight, DefaultCellAspect, 10, 10)
+    let mag = openMagnifier(FixtureWidth, FixtureHeight, fit, itHalfBlock,
+                            fit.cols - 1, fit.rows - 1,
+                            viewCols = 12, viewRows = 4)
+    ckEq mag.pickedPixel(), (22, 13)
+    ckEq mag.window, PixelRect(x: 18, y: 11, width: 6, height: 4)
+    ck mag.window.containsPixel(mag.cursorX, mag.cursorY)
+
+  test "the blow-up copies each pixel whole, its alpha too":
+    # Nearest-neighbour (`magnifiedRaster`): each magnified pixel IS the
+    # source pixel it shows. With an alpha that differs from pixel to pixel,
+    # the fourth byte has to come along with the colour; the expected values
+    # are the fixture's formulas, not the raster read back.
+    proc alphaOf(x, y: int): uint8 = uint8((x * 13 + y * 7) mod 256)
+    var px = newSeq[byte](FixtureWidth * FixtureHeight * 4)
+    for y in 0 ..< FixtureHeight:
+      for x in 0 ..< FixtureWidth:
+        let c = expectedChannel(x, y)
+        let i = (y * FixtureWidth + x) * 4
+        px[i] = c.r
+        px[i + 1] = c.g
+        px[i + 2] = c.b
+        px[i + 3] = alphaOf(x, y)
+    let img = initRgbaImage(FixtureWidth, FixtureHeight, px)
+    let fit = fitToCells(FixtureWidth, FixtureHeight, DefaultCellAspect, 10, 10)
+    let mag = openMagnifier(FixtureWidth, FixtureHeight, fit, itHalfBlock,
+                            4, 2, viewCols = 10, viewRows = 5)
+    let blown = magnifiedRaster(img, mag, itHalfBlock)
+    let geom = subCell(itHalfBlock)
+    var sampled, mismatched = 0
+    var alphas: seq[uint8] = @[]
+    for my in 0 ..< blown.height:
+      for mx in 0 ..< blown.width:
+        let sx = mag.window.x + mx div (mag.zoomCols * geom.cols)
+        let sy = mag.window.y + my div (mag.zoomRows * geom.rows)
+        if blown.pixelAt(mx, my) != expectedChannel(sx, sy) or
+           blown.alphaAt(mx, my) != alphaOf(sx, sy):
+          inc mismatched
+        if alphaOf(sx, sy) notin alphas:
+          alphas.add alphaOf(sx, sy)
+        inc sampled
+    ck sampled > 0
+    ckEq mismatched, 0
+    # Non-vacuity: the window holds more than one alpha.
+    ck alphas.len > 1
+
+  test "the description names each number in its place":
+    # The window is 6 pixels wide and 4 high and the zoom 2 columns by 1 row
+    # per pixel, so a description with either pair the wrong way round reads
+    # differently from this one.
+    let fit = fitToCells(FixtureWidth, FixtureHeight, DefaultCellAspect, 10, 10)
+    let mag = openMagnifier(FixtureWidth, FixtureHeight, fit, itHalfBlock,
+                            4, 2, viewCols = 12, viewRows = 4)
+    let text = describeMagnifier(mag)
+    checkpoint(text)
+    ck text.contains("pixel=10,13 of 24x16")
+    ck text.contains("window=6x4px@7,11")
+    ck text.contains("zoom=2x1cells/px")
+    ck text.contains("overlay=12x4cells")
 
 whenEveryTestRan "every assertion in this file ran":
   # Verification-Harness-Traps §4c. A branch that returned early, a loop that
