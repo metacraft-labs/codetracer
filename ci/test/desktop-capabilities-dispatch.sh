@@ -50,10 +50,11 @@
 #        such subcommand.  Any deliberate exception must be an explicit,
 #        commented entry in CAPS_UNDECLARED_ALLOWLIST below (empty today) --
 #        never a silent omission, and a stale entry fails too.
-#     16..17. Mutation scenarios for 15, wired in rather than run by hand: a
-#        capability file with `review` deleted, and one that declares a
-#        command the core does not advertise, must each be rejected with the
-#        offending command named.
+#     16..18. Mutation scenarios for 15, wired in rather than run by hand: a
+#        capability file with `review` deleted, one that declares a command
+#        the core does not advertise, and one with `plugins` deleted, must
+#        each be rejected with the offending command named.  `review` and
+#        `plugins` each shipped advertised but undeclared.
 #
 # DESIGN DOC
 #   codetracer-specs/Testing/Launcher-Recorder-Compatibility-Tests.md §5.1
@@ -629,7 +630,7 @@ for entry in ${CAPS_UNDECLARED_ALLOWLIST[@]+"${CAPS_UNDECLARED_ALLOWLIST[@]}"}; 
 done
 
 # ---------------------------------------------------------------------------
-# Scenarios 16-17 — mutation tests for scenario 15, wired in rather than run
+# Scenarios 16-18 — mutation tests for scenario 15, wired in rather than run
 # once by hand. Each mutates a byte-copy of the real capability file and must
 # be rejected with the offending command named.
 # ---------------------------------------------------------------------------
@@ -673,6 +674,19 @@ mutate_commands_and_expect_failure \
 	"declaring a command the core does not advertise is rejected" \
 	's/^help$/help\nnot-a-real-command/' \
 	'not-a-real-command'
+
+# The `review` defect, again: `ct plugins` (cb5eb007a, `ct plugins status`)
+# joined the core's command-line description, and so `ct-describe-commands`,
+# but not this capability file, so `ct --help` listed it and the launcher then
+# refused it with "no component handles 'plugins'". The command-set check
+# above is what caught it. This pins it by name: the mutant is the file as it
+# stood before the declaration, and it must stay a failure that names
+# `plugins`. A run where the file does not declare `plugins` fails here too,
+# as a mutation that changes nothing.
+mutate_commands_and_expect_failure \
+	"deleting 'plugins' is rejected (advertised by the core, shipped undeclared)" \
+	'/^plugins$/d' \
+	'plugins'
 
 # ---------------------------------------------------------------------------
 # Zero-assertion guard + summary.
