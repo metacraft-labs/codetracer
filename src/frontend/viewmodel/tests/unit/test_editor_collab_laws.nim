@@ -30,13 +30,19 @@
 ##    vacuous pass, and both are asserted against:
 ##
 ##      * a schedule in which remote ops never interleave with local ones —
-##        answered by the five declared classes with each class's realised
+##        answered by the six declared classes with each class's realised
 ##        count asserted as an EQUALITY against the number drawn for it, by a
 ##        classifier that is not the constructor;
 ##      * every peer's edits disjoint, on which convergence is trivial exactly
 ##        as `LAW-A1` was on disjoint change sets — answered by counting the
 ##        OVERLAPPING draws (two peers inserting at one offset) and asserting
-##        that count non-zero, per class.
+##        that count non-zero, per class;
+##      * duplicate suppression, the committed-prefix buffer and the rebase of
+##        unconfirmed work each exercised ALONE, by a class built to isolate
+##        it, and never where they meet — answered by the composed class,
+##        whose three interactions are counted from the replica's own state
+##        and asserted on every draw, with `LAW-X1` and `LAW-X2` (over the
+##        whole shared document and the `ApplyStatus`) held on it.
 ##
 ## 3. **§36 — a published killer is a claim about the ASSERTION.** Every one
 ##    of the five was performed before this suite was believed. One of them
@@ -81,7 +87,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 1105
+const ExpectedAssertions = 1411
   ## Asserted against the runtime tally after the last test (`whenEveryTestRan`). Written LAST, from a
   ## run, and moved deliberately in the same commit as the checks that move it.
   ## §10.1's *"a static one cannot see a case that returned early"* is why
@@ -226,6 +232,19 @@ type
     rebasedSubs: array[ScheduleClass, int]
       ## Draws in which at least one submission reached the authority behind
       ## its version, so `rebaseUpdates` walked a non-empty `over`.
+    redelivered: array[ScheduleClass, int]
+      ## Deliveries of an envelope the replica had already been handed, summed
+      ## per class. What `LAW-X2`'s population half is quantified over.
+    idempotenceBreaks: array[ScheduleClass, int]
+      ## Of those, the ones not answered `asDuplicate` or after which the
+      ## whole shared document differed. Summed per class.
+    bufferedDup: array[ScheduleClass, int]
+    healedInto: array[ScheduleClass, int]
+    committedDup: array[ScheduleClass, int]
+      ## Draws in which each of the composed class's three interactions
+      ## happened at least once (`RunResult.bufferedDuplicates`,
+      ## `healedIntoLocalWork`, `committedDuplicates`). Counted per DRAW rather
+      ## than summed, because what is asserted is that every draw has them.
     raised: int
     duplicates: int
 
@@ -278,6 +297,14 @@ block buildPopulation:
           facts.rebasedSubs[cls] += 1
         facts.parked[cls] += cell.run.parkedOutOfOrder
         facts.held[cls] += cell.run.heldWhilePartitioned
+        facts.redelivered[cls] += cell.run.redeliveries
+        facts.idempotenceBreaks[cls] += cell.run.idempotenceBreaks
+        if cell.run.bufferedDuplicates > 0:
+          facts.bufferedDup[cls] += 1
+        if cell.run.healedIntoLocalWork > 0:
+          facts.healedInto[cls] += 1
+        if cell.run.committedDuplicates > 0:
+          facts.committedDup[cls] += 1
         lawCells.add cell
 
 proc cellsOf(cls: ScheduleClass; peers = 3): seq[Cell] =
@@ -298,7 +325,12 @@ suite "PLAT-33 — the suite's own non-vacuity":
            " movedByRebase=", facts.moved[cls],
            " interleaved=", facts.interleaved[cls],
            " rebasedSubs=", facts.rebasedSubs[cls],
-           " parked=", facts.parked[cls], " held=", facts.held[cls]
+           " parked=", facts.parked[cls], " held=", facts.held[cls],
+           " redelivered=", facts.redelivered[cls],
+           " idempotenceBreaks=", facts.idempotenceBreaks[cls],
+           " bufferedDup=", facts.bufferedDup[cls],
+           " healedInto=", facts.healedInto[cls],
+           " committedDup=", facts.committedDup[cls]
     echo "RAISES: ", facts.raised, "  DUPLICATES SEEN: ", facts.duplicates
     counted lawCells.len == ScheduleClassCount * PeerCounts.len * LawCellsPerClass
 
@@ -361,6 +393,10 @@ suite "PLAT-33 — the suite's own non-vacuity":
     # Each is asserted TWO-SIDEDLY — non-zero on the class built for it and
     # ZERO on the in-order class — because a count that is non-zero
     # everywhere is measuring something other than the class.
+    #
+    # These pairs are read over the five SINGLE-FEATURE classes only.
+    # `scComposed` parks and holds frames on purpose, on every draw, so it is
+    # neither side of any pair here; its own counts are the next case's.
     checkpoint("parked: " & $facts.parked & "  held: " & $facts.held &
                "  duplicates: " & $facts.duplicates)
     counted facts.parked[scReordered] > 0
@@ -368,6 +404,48 @@ suite "PLAT-33 — the suite's own non-vacuity":
     counted facts.held[scPartitionedAndHealed] > 0
     counted facts.held[scInOrder] == 0
     counted facts.duplicates > 0
+
+  test "THE COMPOSED CLASS DRAWS ITS THREE INTERACTIONS ON EVERY DRAW, AND NO SINGLE-FEATURE CLASS DRAWS ANY":
+    # The five classes above isolate one delivery feature each, so none of
+    # them reaches the place where the reducer's three mechanisms meet:
+    # `opId` dedup, the committed-prefix buffer that holds an accept whose
+    # predecessor has not arrived, and the rebase of a peer's unconfirmed
+    # work. `scComposed` draws reordering, duplication, delayed local work
+    # and a partition/heal in ONE schedule, and the three meetings it exists
+    # for are counts of what the PRODUCT did, read off the replica's own
+    # state at the moment of each delivery rather than off the step list:
+    #
+    #   1. `bufferedDuplicates` — an accept delivered a second time while the
+    #      version below it was still missing, so both copies met the buffer;
+    #   2. `healedIntoLocalWork` — that missing predecessor, released by a
+    #      heal, landing on a peer holding unconfirmed local edits and
+    #      committing the buffered accept along with itself;
+    #   3. `committedDuplicates` — the same accept delivered once more after
+    #      it had been committed.
+    #
+    # Each is asserted on EVERY draw, as an equality against the number drawn:
+    # a constructor that realised the pattern on most draws passes `> 0`. And
+    # each is asserted ZERO on the five single-feature classes, because a
+    # count that is non-zero everywhere measures something other than the
+    # class it is named for.
+    let c = scComposed
+    checkpoint("composed: drawn " & $facts.drawn[c] & ", buffered duplicate " &
+               $facts.bufferedDup[c] & ", healed into local work " &
+               $facts.healedInto[c] & ", committed duplicate " &
+               $facts.committedDup[c])
+    counted facts.drawn[c] > 0
+    counted facts.bufferedDup[c] == facts.drawn[c]
+    counted facts.healedInto[c] == facts.drawn[c]
+    counted facts.committedDup[c] == facts.drawn[c]
+    for cls in ScheduleClass:
+      if cls == scComposed:
+        continue
+      checkpoint($cls & ": buffered duplicate " & $facts.bufferedDup[cls] &
+                 ", healed into local work " & $facts.healedInto[cls] &
+                 ", committed duplicate " & $facts.committedDup[cls])
+      counted facts.bufferedDup[cls] == 0
+      counted facts.healedInto[cls] == 0
+      counted facts.committedDup[cls] == 0
 
   test "§36a — THE MODULE-SCOPE POPULATION WAS BUILT WITHOUT RAISING":
     # A mutation that breaks the model makes `runSchedule` raise inside the
@@ -534,7 +612,51 @@ suite "PLAT-33 — LAW-X2: delivery is idempotent":
         for cell in cells: dups += cell.run.duplicatesSeen
         checkpoint("duplicates seen on the duplicated class: " & $dups)
         counted dups > 0
+      # And over the class's OWN schedules, not only the synthetic pair
+      # above: every delivery of an envelope the replica already held was
+      # answered `asDuplicate` and left the whole shared document as it was.
+      # The runner measures it at the moment of each re-delivery
+      # (`RunResult.idempotenceBreaks`). Every class re-delivers — the
+      # authority's replica applies each accept when it mints it and is sent
+      # it again like every other peer — so the sum is asserted non-zero
+      # too, or the loop above it could be checking nothing.
+      var redelivered = 0
+      for cell in cells:
+        checkpoint($cls & " with " & $cell.peers & " peers: " &
+                   $cell.run.redeliveries & " re-deliveries, " &
+                   $cell.run.idempotenceBreaks & " not idempotent")
+        counted cell.run.idempotenceBreaks == 0
+        redelivered += cell.run.redeliveries
+      counted redelivered > 0
       note(lawX2, cells.len)
+
+  test "LAW-X2 over the composed class's own duplicates — buffered, then committed":
+    # The case the dedup arm is aimed at on the composed class, and it reads
+    # nothing but the composed schedules, at every peer count. So when it is
+    # red, the duplicate that changed the replica was one delivered while its
+    # predecessor was missing, or the same one delivered again after the heal
+    # committed it — the deliveries where `opId` dedup and the committed-prefix
+    # buffer meet — and not the synthetic pair the per-class case builds.
+    #
+    # The buffer cannot cover for a missing dedup there: the second copy finds
+    # its version slot already claimed and leaves the LOG alone, so the
+    # document converges either way, while the replica's `revision` and the
+    # `ApplyStatus` it answers with both move. That is why the comparison is
+    # over the whole shared document and the status, and never the text.
+    var cells = 0
+    for cell in lawCells:
+      if cell.cls != scComposed:
+        continue
+      inc cells
+      checkpoint("composed schedule with " & $cell.peers & " peers: " &
+                 $cell.run.bufferedDuplicates & " buffered duplicate(s), " &
+                 $cell.run.committedDuplicates & " committed duplicate(s), " &
+                 $cell.run.bufferedDuplicateBreaks & " not idempotent")
+      counted cell.run.bufferedDuplicates > 0
+      counted cell.run.committedDuplicates > 0
+      counted cell.run.bufferedDuplicateBreaks == 0
+    counted cells == PeerCounts.len * LawCellsPerClass
+    note(lawX2, cells)
 
 # ===========================================================================
 suite "PLAT-33 — LAW-X3: rebase is order-independent at the authority":
@@ -910,6 +1032,13 @@ suite "PLAT-33 — FUZZ-9: peers converge under every generated schedule":
       var raised = 0
       var duplicates = 0
       var unquiesced = 0
+      var notIdempotent = 0
+      var composedDrawn = 0
+      # Composed draws that missed at least one of the class's three
+      # interactions. The class is defined by having all three on every draw,
+      # so this is asserted zero over the fuzzer's schedules as well as over
+      # the law cells.
+      var composedShort = 0
       for i in 0 ..< FuzzSchedulesPerPeerCount:
         let cls = ScheduleClass(i mod ScheduleClassCount)
         let schedule = genSchedule(r, cls, peers, rounds = 3)
@@ -923,6 +1052,12 @@ suite "PLAT-33 — FUZZ-9: peers converge under every generated schedule":
           continue
         duplicates += run.duplicatesSeen
         raised += run.raised
+        notIdempotent += run.idempotenceBreaks
+        if cls == scComposed:
+          inc composedDrawn
+          if run.bufferedDuplicates == 0 or run.healedIntoLocalWork == 0 or
+              run.committedDuplicates == 0:
+            inc composedShort
         if not run.quiesced: inc unquiesced
         for doc in run.documents:
           if doc != run.authorityFold:
@@ -930,11 +1065,16 @@ suite "PLAT-33 — FUZZ-9: peers converge under every generated schedule":
       echo "FUZZ-9 peers=", peers, " schedules=", produced,
            " diverged=", diverged, " raised=", raised,
            " duplicates=", duplicates, " unquiesced=", unquiesced,
+           " notIdempotent=", notIdempotent,
+           " composed=", composedDrawn, " composedShort=", composedShort,
            " classes=", realised
       counted produced == FuzzSchedulesPerPeerCount
       counted diverged == 0
       counted raised == 0
       counted unquiesced == 0
+      counted notIdempotent == 0
+      counted composedDrawn > 0
+      counted composedShort == 0
       # Each class realised its share — an in-order-only fuzzer satisfies
       # "1,000 schedules" and measures nothing.
       for cls in ScheduleClass:
