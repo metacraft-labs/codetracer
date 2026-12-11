@@ -1,0 +1,6 @@
+# Control digests for run-desktop-editor-keys-mutations.py —
+# the subjects AND the suites the arms are graded by (§16c).
+# Refreshed with --record-control-hashes, gated by the needle
+# scan (§39a).
+e1f0030faefbfe2b47ec9239a4533c0427a6d3cc4d0ecd40fbbe9dc3a79a4db0  src/frontend/ui/key_router.nim
+f6f0f7e45912d353e5804c3eabcc2a293fe754ede5916fbace4fe77132d27216  src/frontend/tests/shared_editor_user_keybindings_chromium_test.nim

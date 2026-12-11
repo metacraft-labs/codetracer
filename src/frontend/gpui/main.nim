@@ -14596,6 +14596,44 @@ proc routeWindowKey(r: GpuiRenderer; key: string; mods: seq[string]) =
       return
     runWindowOperation(r, res, nowMs)
 
+const EditWindowProductOperations = ["search.find-in-files",
+  "search.next-result", "search.previous-result",
+  "build.run", "problems.next", "problems.previous",
+  "palette.quick-open-file", "palette.open-commands",
+  ToggleWordWrapOperation]
+  ## THE PRODUCT OPERATIONS A STANDALONE EDIT WINDOW PERFORMS from a key
+  ## anywhere in its editor: Find in Files (it searches the project in Edit
+  ## mode, Find-And-Incremental-Search.md §5.1); the build task picker,
+  ## `F8` / `Shift+F8` and the omnibox's own keys (Build-Output-Pane.md
+  ## §3.9, §3.11, §3.12); and `Alt+Z`'s soft word wrap, which is the editor
+  ## PANE's (its rows), not the document's.
+  ##
+  ## Not a routing rule: every key is resolved by the router, the user's
+  ## rows first, and an editing answer always reaches the document. This is
+  ## which of the WINDOW's operations an answer may run here. These are the
+  ## ones the Edit window ran before the router answered all its keys; every
+  ## other product operation did nothing, the document's keymap ignoring
+  ## it, and still does nothing: in this window `app.quit` has no
+  ## unsaved-edits question to ask before it quits, a session tab opened
+  ## over the document hides it while the keys still type into it, and a
+  ## pane's focus moves an outline while the keys stay with the editor.
+
+proc editWindowPerforms(res: EditingResolution; path: ScopePath): bool =
+  ## Whether the Edit window runs `res`, a product operation a key resolved
+  ## to: one of `EditWindowProductOperations`, the in-document find's
+  ## (`find.*`, and `modal.return-to-normal` while a committed search is
+  ## browsed), or an open surface's own key — an answer from a layer pushed
+  ## while that surface is open (`syncOverlayLayers`: the right-click
+  ## menu's, the program menu's, a layout gesture's `layout.cancel-drag`).
+  if res.operation in EditWindowProductOperations or
+     res.operation.startsWith("find.") or
+     (gFindBrowsing and res.operation == "modal.return-to-normal"):
+    return true
+  for layer in activeLayers(gRouter.stack, path):
+    if res.layer.endsWith(":" & layer.table):
+      return true
+  false
+
 proc editKey(key: string; mods: seq[string]) =
   ## One key of an EDIT window's editor pane: its `keydown` listener's body,
   ## and what `--window-ops`' `key:` dispatches in an edit window (the editor
@@ -14610,10 +14648,14 @@ proc editKey(key: string; mods: seq[string]) =
   ## * a character, or an operation of the editing vocabulary, on the open
   ##   document (`GpuiEditArm.applyResolved`, the editing core's
   ##   `applyResolved`);
-  ## * a namespaced operation through the window's operation tables
+  ## * a product operation the Edit window performs
+  ##   (`editWindowPerforms`) through the window's operation tables
   ##   (`runWindowOperation`): Find in Files, the build task picker, the
-  ##   in-document find, a layout gesture's cancel, the right-click menu's
-  ##   keys;
+  ##   in-document find, an open surface's own keys (the right-click menu's,
+  ##   a layout gesture's cancel);
+  ## * any other product operation is inert, as it was before the router
+  ##   answered every key here (`Ctrl+Q` does not quit over unsaved edits,
+  ##   `Ctrl+N` opens no tab over the document);
   ## * an operation only a replay runs is inert, and the editor's notice
   ##   says so.
   ##
@@ -14661,7 +14703,7 @@ proc editKey(key: string; mods: seq[string]) =
   let facts = windowSessionFacts()
   let path = windowScopePath()
   let mode = if gFindBrowsing: nmSearch else: nmNormal
-  let res = gRouter.route(facts, path, mode, name, nowMs)
+  var res = gRouter.route(facts, path, mode, name, nowMs)
   traceGesture("edit key " & name & " at " & $path & " -> " &
                describeResolution(res))
   # Layout-Gestures §5.3: a key the arrange mode's layers do not bind ends
@@ -14689,13 +14731,23 @@ proc editKey(key: string; mods: seq[string]) =
       stderr.writeLine("edit-key " & key & " -> " & name & " inert 0.0ms")
     return
   if res.kind == erOperation and '.' in res.operation:
-    # A product operation: the window's, never typed into the document.
-    # Whatever pane it focused (`F6`, `layout.focus-pane(...)`), the keys
-    # stay with the editor's listener (`focusEditKeys`), as after a press on
-    # the Files pane: the Edit window's other panes hear no keys.
-    runWindowOperation(r, res, nowMs)
-    focusEditKeys()
-    return
+    if editWindowPerforms(res, path):
+      # A product operation the window performs: never typed into the
+      # document, and the keys stay with the editor's listener
+      # (`focusEditKeys`), as after a press on the Files pane.
+      runWindowOperation(r, res, nowMs)
+      focusEditKeys()
+      if editTrace:
+        stderr.writeLine("edit-key " & key & " -> " & name & " " &
+                         res.operation & " " &
+                         formatFloat((epochTime() - started) * 1000,
+                                     ffDecimal, 1) & "ms")
+      return
+    # Any other product operation does nothing here and the key reaches the
+    # document as nothing (traced `ignored`), as it did when the document's
+    # own keymap answered it.
+    traceGesture("edit window does not perform " & res.operation)
+    res = EditingResolution(kind: erNothing)
   if res.kind == erCharacter and (path.len == 0 or path[^1].kind != ekEditor):
     # Text is typed where the editor has the keys; the fields that take
     # text elsewhere were given their keys above.

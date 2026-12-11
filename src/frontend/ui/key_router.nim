@@ -296,8 +296,17 @@ proc desktopFacts(): SessionFacts =
     if not shared.readOnly or isModal(shared.doc.model):
       editor.mode = shared.doc.state.mode
     editor.readOnly = shared.readOnly
-    for r in shared.doc.state.selection.ranges:
-      if not r.isEmpty: editor.hasSelection = true
+    # All three selection facts, as the terminal's edit view reads them
+    # (`editorFactsOf`): the base's rows choose by them — `Tab` indents a
+    # selection spanning lines rather than replacing it with a tab, and
+    # `Escape` with several cursors keeps the primary one. Reading only
+    # `hasSelection` gave both keys the single-caret answer. The desktop has
+    # no Tab-moves-focus mode (`editor.toggle-tab-moves-focus` is not
+    # available in its editors), so `tabMovesFocus` stays false.
+    let own = editorFactsOf(shared.doc.state)
+    editor.hasSelection = own.hasSelection
+    editor.multipleSelections = own.multipleSelections
+    editor.multiLineSelection = own.multiLineSelection
   elif not monaco.isNil:
     let sel = monaco.toJs.getSelection()
     if not sel.isNil:
@@ -669,6 +678,19 @@ proc runSharedEditor(res: EditingResolution): NativeKind =
   ## included), the editor scrolls, and find opens the editor's find
   ## widget. `nkLeaveToElement` when no shared editor has the focus or the
   ## operation is not the editor's.
+  let field = textFocusedSharedEditor()
+  if not field.isNil and field.embeddedField and '.' notin res.operation:
+    # An editing operation typed into an EMBEDDED FIELD (a tracepoint
+    # editor in a zone of the source editor) is the field's: it is the text
+    # area holding the focus, while `focusedSharedEditor` is the editor
+    # AROUND it. Left to the element, nothing ran it here, and Monaco's
+    # command path below (`runMonaco`) ran `Ctrl+D` in the source editor and
+    # took the focus out of the field.
+    if field.readOnly or res.operation in SharedEditorNativeOperations:
+      return nkLeaveToElement
+    field.syncModel(deskRouter.base)
+    discard field.applyResolved(res)
+    return nkHandled
   let ed = focusedSharedEditor()
   if ed.isNil:
     return nkLeaveToElement
@@ -677,8 +699,8 @@ proc runSharedEditor(res: EditingResolution): NativeKind =
     return nkLeaveToElement
   if '.' notin res.operation:
     # The document's operations only from its own text area; in its find
-    # field (or a tracepoint's) the field's keys are the field's.
-    if textFocusedSharedEditor() != ed:
+    # field the field's keys are the field's.
+    if field != ed:
       return nkLeaveToElement
     discard ed.applyResolved(res)
     return nkHandled
@@ -699,7 +721,8 @@ proc runEmbeddedFieldKey(key: string): NativeKind =
   ## tracepoint editor; leaving it to the DOM dropped the key, and `Enter`
   ## there added no line. The router was asked first, so a user's row for the
   ## key has already won (KL-11): only the keys the router gives the element
-  ## reach this. The text area's `copy` / `cut` / `paste` stay the browser's
+  ## reach this, and the keys no row binds there (`routeKey`'s `erNothing`).
+  ## The text area's `copy` / `cut` / `paste` stay the browser's
   ## events, which carry the clipboard. `nkLeaveToElement` for every other
   ## element, and for a key the field's document does not take.
   let field = textFocusedSharedEditor()
@@ -1173,7 +1196,15 @@ proc routeKey(name: string; ev: JsObject) =
     # at — the status bar, briefly (an info notice, dismissed by its timer),
     # as the terminal says it on its status line.
     let note = deskRouter.inertNote(res, facts, path, nmNormal)
-    if note.len > 0:
+    if runEmbeddedFieldKey(name) == nkHandled:
+      # A key no row binds where an EMBEDDED FIELD (a tracepoint editor) has
+      # the focus: the field performs it with its own keymap, as Monaco's
+      # tracepoint editor performs every key the router leaves it. The
+      # field's facts are the view's around it (`desktopFacts`), so the
+      # editor table's writable rows (`Ctrl+Shift+K`, `Alt+Up`, `Ctrl+/`)
+      # never match there and reach the field only this way.
+      handled = true
+    elif note.len > 0:
       showInertNote(note)
       handled = true
     elif monacoWouldAnswer(name, ev):

@@ -3,8 +3,13 @@
   "A2": "readFile(dir / ProjectFile) == \"z\" & ProjectText",
   "A3": "refused.outcome != eoChanged",
   "A4": "surface.mutable",
+  "A5": "run.onDisk == Joined",
   "K1": "canonicalKeyOfGpui(key, mods) == n",
   "K2": "canonicalKeyOfGpui(key, mods) == n",
   "M1": "plan.contains(line)",
-  "M2": "rc == 0"
+  "M2": "rc == 0",
+  "M3": "run.trace.contains(\"edit-key q -> Ctrl+q ignored\")",
+  "M4": "run.trace.contains(\"gesture operation search.find-in-files\")",
+  "M5": "run.trace.contains(\"edit-key f -> Ctrl+Shift+f search.find-in-files \")",
+  "M6": "closed.plan.contextEntries == 0"
 }

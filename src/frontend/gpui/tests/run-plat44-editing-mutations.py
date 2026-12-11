@@ -11,7 +11,7 @@ digests over subjects AND suites (§16c), a needle scan that gates
 re-recording (§39a), `because` derived from a run, rc 124 is a hang (§1),
 per-arm restore verification, one declared behaviour-preserving survivor.
 
-ONE ADDITION: **THE BINARY IS PART OF THE SUBJECT.** Three suites run
+ONE ADDITION: **THE BINARY IS PART OF THE SUBJECT.** Four suites run
 `build/bin/codetracer-gpui`, so an arm whose defect is compiled into it is
 graded against a binary REBUILT with the defect — otherwise the shipped-binary
 cases grade the unmutated binary and every such arm survives for a reason
@@ -49,9 +49,10 @@ MAIN = "src/frontend/gpui/main.nim"
 SUITE_ARM = "src/frontend/gpui/tests/test_gpui_edit_arm.nim"
 SUITE_SHIPPED = "src/frontend/gpui/tests/test_plat44_shipped_writes.nim"
 SUITE_BOTH = "src/frontend/tui/tests/test_plat44_both_arms_write.nim"
+SUITE_USER_KEYS = "src/frontend/gpui/tests/test_edit_window_user_keybindings.nim"
 
 SUBJECTS = [KEYS, ARM, MAIN]
-SUITES = [SUITE_ARM, SUITE_SHIPPED, SUITE_BOTH]
+SUITES = [SUITE_ARM, SUITE_SHIPPED, SUITE_BOTH, SUITE_USER_KEYS]
 
 # (id, subject, find, replace, suites, what it breaks)
 ARMS = [
@@ -88,6 +89,30 @@ ARMS = [
      [SUITE_SHIPPED], "an edit is never redrawn in the pane"),
     ("M2", MAIN, "    armEditorPane(r)", "    discard",
      [SUITE_SHIPPED], "the headless keys reach no focused element"),
+    # A5, M3-M6 ADDED 2026-12-10: the window's route. Every key is resolved
+    # by the router, so the user's `keybindings.json` rows reach the
+    # document (`GpuiEditArm.applyResolved`), and the window runs only the
+    # product operations it performs (`main.editWindowPerforms`).
+    ("A5", ARM, "  arm.counted(name, arm.doc.applyResolved(res, nowMs))",
+     "  arm.counted(name, arm.doc.applyKey(editScopeOf(arm.doc), name, nowMs))",
+     [SUITE_USER_KEYS],
+     "the window's keys answered by the document's own keymap: no user row "
+     "reaches the document"),
+    ("M3", MAIN, "  if res.operation in EditWindowProductOperations or",
+     "  if true or res.operation in EditWindowProductOperations or",
+     [SUITE_USER_KEYS],
+     "every product operation runs: Ctrl+Q quits over unsaved edits, Ctrl+N "
+     "hides the document"),
+    ("M4", MAIN, "  if res.operation in EditWindowProductOperations or",
+     "  if res.operation in [\"\"] or",
+     [SUITE_USER_KEYS], "Find in Files no longer runs from the editor"),
+    ("M5", MAIN, "                         res.operation & \" \" &",
+     "                         \"ran \" &",
+     [SUITE_USER_KEYS], "a window operation's key line does not name it"),
+    ("M6", MAIN, "    if res.layer.endsWith(\":\" & layer.table):",
+     "    if false and res.layer.endsWith(\":\" & layer.table):",
+     [SUITE_USER_KEYS],
+     "an open right-click menu's keys are not its own: Escape leaves it open"),
     ("N1", ARM,
      "proc isDirty*(arm: GpuiEditArm): bool = arm.text != arm.loadedText",
      "proc isDirty*(arm: GpuiEditArm): bool = not (arm.text == arm.loadedText)",

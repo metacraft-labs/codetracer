@@ -1,0 +1,9 @@
+{
+  "D1": "ed.text == Indented",
+  "D2": "num(f.getSelections().length) == 1.0",
+  "D3": "field.hasTextFocus and not outer.hasTextFocus",
+  "D4": "field.text == \"log(y)\"",
+  "D5": "ed.text == LineDeleted",
+  "D6": "ed.text == \"x\" & Source",
+  "D7": "field.text.count('\\n') == 1 and field.text.startsWith(\"log(x)\\n\")"
+}
