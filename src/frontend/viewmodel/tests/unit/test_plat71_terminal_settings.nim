@@ -43,6 +43,7 @@ func terminalWords(which: LayoutSetting): seq[string] =
   of lsPointerShapes: @["auto", "on", "off"]
   of lsScreenReader: @["auto", "on", "off"]
   of lsTerminalHints: @["on", "off"]
+  of lsClipboardOsc52: @["auto", "on", "off"]
   of lsFocusHighlight, lsLiveResize, lsOverflowMarkers, lsScrollbarThickness,
      lsScrollbarFade, lsScrollbarTrack, lsScrollbarClick,
      lsMultiClickInterval, lsWordSeparators, lsResizeStep, lsModifierDrag,

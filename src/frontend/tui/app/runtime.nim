@@ -55,7 +55,6 @@ import ./input/keymap
 import ./input/motions
 import ./input/operation_dispatch
 import ./input/key_check
-import ./clipboard_read
 import ./layout/persistence
 import ./layout/project
 import ./layout/tab_strip   # the zoomed strip's tab under a press
@@ -742,9 +741,6 @@ type
       ## is remembered.
     keyCheck*: KeyCheck
       ## PLAT-68: `:keys check` (Help: Check Key Delivery) while it runs.
-    clipboardRead*: ClipboardRead
-      ## PLAT-68: a paste asks the terminal for its clipboard (OSC 52) and is
-      ## held for the answer; `clipboard_read` has the conversation.
     keymapNotice*: string
       ## PLAT-43. A stored keymap preference the host REFUSED, by name, to be
       ## shown when Edit mode is furnished — where it wins the status line over
@@ -1721,7 +1717,7 @@ proc applyLayoutSetting*(rt: TuiRuntime; which: LayoutSetting; value: string;
       rt.app.layoutBinding.tabStripWheel = on
   of lsModernUnicode, lsGlyphs, lsAmbiguousWidth, lsColors,
      lsTerminalProbe, lsReduceMotion, lsPointerShapes, lsScreenReader,
-     lsTerminalHints:
+     lsTerminalHints, lsClipboardOsc52:
     discard
   of lsScrollbarThickness, lsScrollbarFade, lsScrollbarTrack,
      lsScrollbarClick:
@@ -2979,15 +2975,20 @@ proc showContent(rt: TuiRuntime; title, text: string; diff = false;
   outcome.repaint = true
 
 proc copyToClipboard(rt: TuiRuntime; text, what: string) =
-  ## PLAT-50: hand `text` to the terminal's clipboard (OSC 52, written by the
-  ## next frame) and say what was copied, as the desktop's copy does.
+  ## PLAT-50: put `text` in the in-app register a paste takes, hand it to the
+  ## terminal's clipboard (OSC 52, written by the next frame unless
+  ## `clipboard-osc52` is off) and say what was copied, as the desktop's copy
+  ## does.
   rt.app.clipboard = text
   rt.app.pasteBuffer = text
   # PLAT-71 (Terminal-Adaptation §8): where the profile found no way to the
   # system clipboard — no identity that takes OSC 52, no tmux passing it
-  # on — the copy is said to be CodeTracer's own, and where to look.
+  # on — the copy is said to be CodeTracer's own, and where to look. §5.3's
+  # `clipboard-osc52 off` (the axis is then `in-app only` too) withholds the
+  # write, and the copy names the setting instead of blaming the terminal.
   if rt.caps.clipboard == ClipboardInAppOnly:
-    rt.note("copied " & what & " " & InAppOnlyCopyNote)
+    rt.note("copied " & what & " " &
+            (if rt.caps.osc52Off: Osc52OffCopyNote else: InAppOnlyCopyNote))
   else:
     rt.note("copied " & what)
 
@@ -9548,38 +9549,24 @@ proc probeKey*(rt: TuiRuntime; name: string): EditingResolution =
   probe.route(rt.sessionFacts, path, rt.navMode, name, 0)
 
 proc offerClipboardTo(rt: TuiRuntime; buf: EditBuffer) =
-  ## Paste reads the INTERNAL clipboard (what this session copied, or what
-  ## the terminal answered to an OSC 52 read): the core performs no I/O
-  ## (Editing-Operations §5.2), so the host hands the text in first.
+  ## Paste reads the INTERNAL clipboard — the in-app register, what this
+  ## session copied: the core performs no I/O (Editing-Operations §5.2), so
+  ## the host hands the text in first. The terminal's clipboard is never
+  ## READ (Terminal-Adaptation §8: terminals prompt for an OSC 52 read or
+  ## refuse it, and one left unanswered would hold the paste); what the
+  ## terminal itself pastes arrives as typed text.
   if rt.app.pasteBuffer.len > 0:
     buf.doc.offerClipboard(rt.app.pasteBuffer)
 
-proc holdPaste(rt: TuiRuntime; target: PasteTarget;
-               res: EditingResolution): bool =
-  ## Hold a paste while the terminal is asked for its clipboard (OSC 52,
-  ## written with the next frame), unless it is known not to answer or a
-  ## paste is already held. Answers whether it was held.
-  if not rt.caps.clipboardRead or not rt.clipboardRead.asks or
-     rt.clipboardRead.pending.active:
-    return false
-  rt.clipboardRead.pending = PendingPaste(active: true, target: target,
-                                          resolution: res)
-  rt.clipboardRead.requested = true
-  true
-
 proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
                         res: EditingResolution; nowMs: int64;
-                        outcome: var RuntimeOutcome; askTerminal = true) =
+                        outcome: var RuntimeOutcome) =
   ## A vocabulary operation (or a character) on the editor's document,
   ## with the session's bookkeeping: an edit is recorded, the pane follows
   ## the caret, a copy reaches the clipboard, a save is written. A paste
-  ## first asks the terminal for its clipboard (`holdPaste`), and is run
-  ## again by `completePaste` once the answer — or the silence — is in.
+  ## takes the in-app register at once (`offerClipboardTo`), so the keys
+  ## typed after it land after the pasted text.
   if res.operation == "clipboard-paste":
-    if askTerminal and not buf.doc.isReadOnly and
-       rt.holdPaste(ptEditor, res):
-      outcome.repaint = true
-      return
     rt.offerClipboardTo(buf)
   let caretBefore = (buf.caretLine, buf.caretColumn)
   # A page is the pane's height NOW: the document was opened with the height
@@ -9620,8 +9607,15 @@ proc runEditorOperation(rt: TuiRuntime; buf: EditBuffer;
     rt.note("the editor is read-only — Ctrl+E makes it writable")
   outcome.repaint = true
 
+type
+  PasteTarget = enum
+    ## The one-line fields a paste types into (the editor takes the whole
+    ## register through `offerClipboardTo`).
+    ptPrompt, ptPalette, ptAgentHarborField
+
 proc pasteIntoField(rt: TuiRuntime; target: PasteTarget) =
-  ## The internal clipboard into the open palette's or prompt's field, as
+  ## The internal clipboard — the in-app register, never the terminal's
+  ## (`offerClipboardTo`) — into the open palette's or prompt's field, as
   ## typed text (a field is one line: the first line of a multi-line copy).
   let text = rt.app.pasteBuffer.splitLines()
   if text.len == 0 or text[0].len == 0:
@@ -9636,35 +9630,6 @@ proc pasteIntoField(rt: TuiRuntime; target: PasteTarget) =
     let session = rt.shownAgentSession
     if session.len > 0 and not rt.app.agentHarbor.fieldText.isNil:
       discard rt.app.agentHarbor.fieldText(session, text[0])
-  of ptEditor: discard
-
-proc completePaste*(rt: TuiRuntime; answered: bool; text: string;
-                    nowMs: int64): bool =
-  ## The terminal's answer to the clipboard read (`answered`, its `text`),
-  ## or the wait ran out: the answer becomes the internal clipboard, a
-  ## terminal that stayed silent is not asked again, and the held paste is
-  ## run. Answers whether there was one to run.
-  rt.clipboardRead.open = false
-  rt.clipboardRead.requested = false
-  if answered:
-    rt.clipboardRead.support = crsAnswers
-    if text.len > 0: rt.app.pasteBuffer = text
-  elif rt.clipboardRead.support == crsUnknown:
-    rt.clipboardRead.support = crsSilent
-  let held = rt.clipboardRead.pending
-  rt.clipboardRead.pending = PendingPaste()
-  if not held.active:
-    return false
-  case held.target
-  of ptEditor:
-    let buf = rt.editorBuffer()
-    if not buf.isNil:
-      var outcome = RuntimeOutcome()
-      rt.runEditorOperation(buf, held.resolution, nowMs, outcome,
-                            askTerminal = false)
-  of ptPrompt, ptPalette, ptAgentHarborField:
-    rt.pasteIntoField(held.target)
-  true
 
 proc focusedRowText(rt: TuiRuntime): (string, string) =
   ## What `list.copy` copies from the focused list: the row (or value) it
@@ -10331,10 +10296,6 @@ func inert(c: TerminalCall; outcome: var RuntimeOutcome): bool =
 func fullName(c: TerminalCall): string =
   if c.argument.len > 0: c.name & "(" & c.argument & ")" else: c.name
 
-func resolutionOf(c: TerminalCall): EditingResolution =
-  EditingResolution(kind: erOperation, operation: c.name, argument: c.argument,
-                    args: c.args)
-
 const
   InboxPopoverCols* = 45
     ## The inbox popover's width: CTF-P3's `sidebar` size of the Inbox panel
@@ -10408,8 +10369,7 @@ proc buildOperationTables(rt: TuiRuntime) =
     if rt.app.omnibar.query.len > 0:
       rt.copyToClipboard(rt.app.omnibar.query, "the query")
       if c.name == "input.cut": rt.app.omnibar.setQuery(""))
-  palette.bindOp("input.paste", act do:
-    if not rt.holdPaste(ptPalette, resolutionOf(c)): rt.pasteIntoField(ptPalette))
+  palette.bindOp("input.paste", act(rt.pasteIntoField(ptPalette)))
   palette.bindOp("input.commit", act(rt.acceptOmnibar(outcome)))
   palette.bindOp("input.cancel", act do:
     rt.app.omnibar.close()
@@ -10680,8 +10640,7 @@ proc buildOperationTables(rt: TuiRuntime) =
         discard rt.prompt.moveCursor(KeyEnd)
         while rt.prompt.buffer.len > 0:
           discard rt.prompt.backspace())
-  prompt.bindOp("input.paste", act do:
-    if not rt.holdPaste(ptPrompt, resolutionOf(c)): rt.pasteIntoField(ptPrompt))
+  prompt.bindOp("input.paste", act(rt.pasteIntoField(ptPrompt)))
   const PromptEdits = [("input.commit", "Enter"), ("input.cancel", "Esc"),
                        ("input.delete-backward", "Backspace"),
                        ("input.delete-forward", "Delete"),
@@ -11246,8 +11205,7 @@ proc runResolution(rt: TuiRuntime; res: EditingResolution; nowMs: int64;
     # leaves, a paste takes the clipboard's first line).
     if session.len > 0 and not rt.app.agentHarbor.fieldOperation.isNil:
       if res.operation == "input.paste" and rt.agentFieldInput().len > 0:
-        if not rt.holdPaste(ptAgentHarborField, res):
-          rt.pasteIntoField(ptAgentHarborField)
+        rt.pasteIntoField(ptAgentHarborField)
         outcome.repaint = true
         return
       if rt.app.agentHarbor.fieldOperation(session, res.operation):

@@ -19,3 +19,10 @@ src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X5
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	CT14
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	CT4
 src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	F1
+# 2026-12-10: the OSC 52 clipboard READ is gone (Terminal-Adaptation §8), and with it
+# the code these PLAT-68 arms mutated: B11 (the read in the frame epilogue), H2 (the
+# kitty / Ghostty exception), H3 (the paste's read capability). A re-aim, or the arms'
+# retirement, is owed.
+src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	B11
+src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	H2
+src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	H3

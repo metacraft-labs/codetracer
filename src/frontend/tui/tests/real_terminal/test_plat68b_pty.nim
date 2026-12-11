@@ -14,19 +14,21 @@
 ##   * SELECTION in the read-only editor — `Shift+End` and a pointer DRAG —
 ##     drawn on the selection ground, and `Ctrl+C` copies it to the terminal's
 ##     clipboard (OSC 52 in the bytes the binary wrote); edits are refused;
-##   * PASTE ASKS THE TERMINAL: once `Ctrl+E` made the document writable,
-##     `Ctrl+V` writes the OSC 52 read; an answer is what is pasted, and
-##     silence pastes the session's own copy;
+##   * PASTE TAKES THE IN-APP REGISTER: once `Ctrl+E` made the document
+##     writable, `Ctrl+V` pastes the session's own copy at once and writes
+##     no OSC 52 read (CodeTracer-TUI-Terminal-Adaptation.md §8) — under
+##     kitty's TERM too; an OSC 52 answer a terminal sends anyway is neither
+##     pasted nor typed;
 ##   * THE FOCUSED STRIP'S SELECTED TAB is told apart from the other tabs by
 ##     its ground, over the tab-contrast floor;
 ##   * the user's `keybindings.json` (`CODETRACER_KEYBINDINGS`) beats the base
 ##     for the same key (KL-11).
 ##
-## The OSC 52 answers in the paste case are bytes WRITTEN TO THE CHILD'S
-## INPUT — what a terminal that allows clipboard reads sends back. libvterm
-## answers none, so the silent case is the harness's own behaviour. That is
-## the terminal's side of the conversation, not a stand-in for the product.
-## Likewise the late-answer case answers the start-up round as a Kitty-protocol
+## The OSC 52 answers in the paste cases are bytes WRITTEN TO THE CHILD'S
+## INPUT — what a terminal sends back when a program asked it for the
+## clipboard. The binary never asks, so to it they are unsolicited strings,
+## and that is the terminal's side of the conversation, not a stand-in for
+## the product. Likewise the late-answer case answers the start-up round as a Kitty-protocol
 ## terminal does (`CSI ? 0 u`, then DA1) — the bytes kitty, Ghostty and foot
 ## were measured to send — because libvterm implements no Kitty protocol.
 ##
@@ -347,7 +349,11 @@ suite "PLAT-68 Phase B on a real terminal: selection and the clipboard":
     ck s[at.row + 1][at.code + 4].bgHex != selectionHex
     sess.quit()
 
-  test "paste asks the terminal (OSC 52 read): an answer is what is pasted":
+  test "paste writes no OSC 52 read, and a clipboard answer is not pasted":
+    # Terminal-Adaptation §8: the read is never used (terminals prompt or
+    # refuse it, and a read left unanswered would hold the paste). So an
+    # OSC 52 answer a terminal sends anyway answers nothing: it is neither
+    # pasted nor typed.
     var sess = open()
     # The caret on line 3, which is empty (a press past a line's end puts
     # it at the end).
@@ -357,18 +363,21 @@ suite "PLAT-68 Phase B on a real terminal: selection and the clipboard":
     sess.waitUntil("writable", proc(s: Snapshot): bool =
       "writable" in s.text(StatusRow))
     sess.send(CtrlV)
-    let deadline = getMonoTime() + initDuration(seconds = 10)
-    while getMonoTime() < deadline and
-          not sess.transcriptBytes().contains("\e]52;c;?\a"):
-      discard sess.drainOutput(40)
-    ck sess.transcriptBytes().contains("\e]52;c;?\a")
+    sleep(400)
+    discard sess.drainOutput(80)
+    ck not sess.transcriptBytes().contains("\e]52;c;?\a")
     sess.send("\e]52;c;" & base64.encode("ZQXJ-from-the-terminal") & "\a")
-    sess.waitUntil("the answer pasted", proc(s: Snapshot): bool =
-      s.findRow("ZQXJ-from-the-terminal")[0] >= 0)
-    ck sess.snap().findRow("ZQXJ-from-the-terminal")[0] >= 0
+    sleep(600)
+    let s = sess.snap()
+    var shown = false
+    for r in 0 ..< Rows:
+      if "52;c;" in s.text(r) or "ZQXJ-from-the-terminal" in s.text(r):
+        checkpoint("row " & $r & ": " & s.text(r))
+        shown = true
+    ck not shown
     sess.quit()
 
-  test "paste with a silent terminal pastes the session's own copy":
+  test "paste takes the session's own copy at once":
     var sess = open()
     let at = sess.clickLine11(3)
     sess.send(ShiftEnd)
@@ -381,8 +390,8 @@ suite "PLAT-68 Phase B on a real terminal: selection and the clipboard":
     sess.waitUntil("writable", proc(s: Snapshot): bool =
       "writable" in s.text(StatusRow))
     sess.send(CtrlV)
-    # libvterm never answers: after the wait the session's copy goes in, so
-    # line 11's text is on the screen twice.
+    # Nothing is asked and nothing waited for: the session's copy goes in,
+    # so line 11's text is on the screen twice.
     proc twice(s: Snapshot): bool =
       var n = 0
       for r in 0 ..< Rows:
@@ -390,16 +399,17 @@ suite "PLAT-68 Phase B on a real terminal: selection and the clipboard":
       n == 2
     sess.waitUntil("the internal copy pasted", twice)
     ck twice(sess.snap())
-    ck sess.transcriptBytes().contains("\e]52;c;?\a")
+    ck not sess.transcriptBytes().contains("\e]52;c;?\a")
     sess.quit()
 
   test "a LATE clipboard answer is not typed into the document (Kitty protocol)":
     # kitty and Ghostty ask the user before a program may read the
     # clipboard (their defaults: `read-clipboard-ask`, `clipboard-read =
-    # ask`), so their answer arrives after the paste's 300 ms wait has run
-    # out. Measured 2026-10-24 under Xvfb: no answer within 5 s while the
-    # prompt is up. The answer must then be taken as the terminal's reply —
-    # the clipboard's new contents — and never typed as text.
+    # ask`), so an answer can arrive seconds after any reply window — to a
+    # read some other program in the terminal made, since this one makes
+    # none. Measured 2026-10-24 under Xvfb: no answer within 5 s while the
+    # prompt is up. It must be dropped as a terminal's string — never typed
+    # as text, and never the clipboard a paste takes.
     var sess = open(kittyTerminal = true)
     let deadline0 = getMonoTime() + initDuration(seconds = 10)
     while getMonoTime() < deadline0 and
@@ -412,14 +422,10 @@ suite "PLAT-68 Phase B on a real terminal: selection and the clipboard":
     sess.waitUntil("writable", proc(s: Snapshot): bool =
       "writable" in s.text(StatusRow))
     sess.send(CtrlV)
-    let deadline = getMonoTime() + initDuration(seconds = 10)
-    while getMonoTime() < deadline and
-          not sess.transcriptBytes().contains("\e]52;c;?\a"):
-      discard sess.drainOutput(40)
-    ck sess.transcriptBytes().contains("\e]52;c;?\a")
-    # Past the wait (and past the reply window's close on the next idle).
+    # Past the reply window's close on the next idle.
     sleep(900)
     discard sess.drainOutput(80)
+    ck not sess.transcriptBytes().contains("\e]52;c;?\a")
     let late = base64.encode("ZQXJ-late-answer")
     sess.send("\e]52;c;" & late & "\e\\")
     sleep(600)
@@ -431,19 +437,18 @@ suite "PLAT-68 Phase B on a real terminal: selection and the clipboard":
         checkpoint("row " & $r & ": " & s.text(r))
         typed = true
     ck not typed
-    # The late answer is the clipboard now: the next paste asks again and,
-    # the harness being silent, pastes it.
+    # Nor is it the clipboard now: the next paste takes the session's own
+    # register (empty here), not the terminal's answer.
     sess.send(CtrlV)
-    sess.waitUntil("the late answer pasted", proc(s: Snapshot): bool =
-      s.findRow("ZQXJ-late-answer")[0] >= 0)
-    ck sess.snap().findRow("ZQXJ-late-answer")[0] >= 0
+    sleep(600)
+    ck sess.snap().findRow("ZQXJ-late-answer")[0] < 0
     sess.quit()
 
-  test "kitty's TERM: a paste does not ask (its default answer is a prompt)":
-    # Under `TERM=xterm-kitty` the read would raise kitty's permission
-    # prompt, which takes the keys typed after `Ctrl+V` (measured in kitty
-    # 0.49.1; `capabilities.resolveClipboardRead`). So nothing is asked and
-    # the session's own copy is pasted at once.
+  test "kitty's TERM: a paste takes the session's own copy at once, too":
+    # Under `TERM=xterm-kitty` a read would raise kitty's permission prompt,
+    # which takes the keys typed after `Ctrl+V` (measured in kitty 0.49.1).
+    # No terminal is asked (§8), so kitty pastes as every other terminal
+    # does: the session's own copy, at once.
     var sess = open(term = "xterm-kitty")
     let at = sess.clickLine11(3)
     sess.send(ShiftEnd)

@@ -71,7 +71,6 @@ import ./host/edit_toolbar_host   # Edit mode's toolbar (the desktop's model)
 import ./app/edit_binding   # PLAT-43: `EditSession.selectModel`
 import ./app/runtime
 import ./app/input/move_keys   # the key that stops a move in flight
-import ./app/clipboard_read
 import ./app/tui_app
 import ./app/capability_note
 import ../host/build_runner
@@ -555,43 +554,18 @@ proc paint(driver: TerminalDriver; rt: TuiRuntime) =
   # "Manipulate Selection Data",
   # https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Operating-System-Commands),
   # which a terminal that allows it forwards to the system clipboard — once.
+  # Terminal-Adaptation §5.3: `clipboard-osc52 off` withholds the write; the
+  # copy stays in the in-app register a paste takes. Nothing here ever READS
+  # the terminal's clipboard (§8: no `OSC 52 ; c ; ?` — terminals prompt or
+  # refuse it, and a read left unanswered would hold the paste).
   if rt.app.clipboard.len > 0:
-    epilogue.add osc52Copy(rt.app.clipboard)
+    if not rt.caps.osc52Off:
+      epilogue.add osc52Copy(rt.app.clipboard)
     rt.app.clipboard = ""
-  # PLAT-68: A HELD PASTE ASKS THE TERMINAL FOR ITS CLIPBOARD — the OSC 52
-  # read, written with this frame; the answer is a reply string the framer
-  # delivers as one token (`takeClipboardReply`), or the wait runs out
-  # (`clipboardReadDue`).
-  if rt.clipboardRead.requested:
-    epilogue.add ClipboardQuery
-    rt.clipboardRead.requested = false
-    rt.clipboardRead.open = true
-    rt.clipboardRead.deadlineMs = nowMs() + ClipboardReadWaitMs
-    driver.expectReplies(true)
   driver.paint(screen.styledRows,
                prologue = cursorControlBytes(rt.modal.mode),
                epilogue = epilogue,
                overlays = screen.frameOverlays)
-
-proc takeClipboardReply(rt: TuiRuntime; driver: TerminalDriver;
-                        token: string): bool =
-  ## PLAT-68: the terminal's answer to the clipboard read — never a key,
-  ## never journalled: the held paste runs with its text.
-  if not isClipboardReply(token):
-    return false
-  let reply = decodeClipboardReply(token)
-  discard rt.completePaste(reply.ok, reply.text, nowMs())
-  paint(driver, rt)
-  true
-
-proc clipboardReadDue(rt: TuiRuntime; driver: TerminalDriver): bool =
-  ## The clipboard read's wait ran out: the held paste runs with the
-  ## internal clipboard, and the terminal is not asked again.
-  if not rt.clipboardRead.open or nowMs() <= rt.clipboardRead.deadlineMs:
-    return false
-  discard rt.completePaste(false, "", nowMs())
-  paint(driver, rt)
-  true
 
 proc themeSwitch(negotiation: StartupNegotiation; driver: TerminalDriver;
                  rt: TuiRuntime): proc(name: string): bool {.closure.} =
@@ -697,13 +671,14 @@ proc wireTerminalService(rt: TuiRuntime; n: StartupNegotiation;
       if not choicesOf(which, value, c):
         return "'" & value & "' is not a value of " & $which
       if which in {lsGlyphs, lsAmbiguousWidth, lsColors, lsReduceMotion,
-                   lsScreenReader} and value == "auto":
+                   lsScreenReader, lsClipboardOsc52} and value == "auto":
         # `auto` at rank 1 SAYS NOTHING: drop an earlier `:set` of this axis.
         case which
         of lsGlyphs: n.session.glyphs = none(GlyphsChoice)
         of lsAmbiguousWidth: n.session.ambiguousWidth = none(AmbiguousChoice)
         of lsColors: n.session.colors = none(ColorsChoice)
         of lsScreenReader: n.session.screenReader = none(bool)
+        of lsClipboardOsc52: n.session.clipboardOsc52 = none(bool)
         else: n.session.reduceMotion = none(bool)
       discard n.setSessionChoice(driver, c)
       rt.adoptCaps(n.caps)
@@ -721,6 +696,7 @@ proc wireTerminalService(rt: TuiRuntime; n: StartupNegotiation;
            (if caps.reduceMotion: "reduced" else: "animated")
          of lsScreenReader: "screen reader " &
            (if caps.screenReader: "on" else: "off")
+         of lsClipboardOsc52: "clipboard " & caps.clipboard
          else: "applied"),
     setForThisTerminal: proc(which: LayoutSetting; value: string): string =
       let name = n.caps.identity.name
@@ -1828,8 +1804,7 @@ proc interactive(command: TuiCommand): int =
         # opened later, or the icons mode set back to `graphics`).
         graphics.askGraphics(driver, command.flags.noMouse)
         adoptImageCapability()
-      discard rt.clipboardReadDue(driver)
-      if not graphics.waiting and not rt.clipboardRead.open:
+      if not graphics.waiting:
         negotiation.closeReplyWindow(driver)
       # THE BUILD IS ADVANCED FROM THE SAME LOOP THAT READS THE KEYBOARD, on
       # exactly `editInteractive`'s rule and for §5's reason. A replay session
@@ -1972,8 +1947,6 @@ proc interactive(command: TuiCommand): int =
       if vcs.refreshOnFocus(rt, ev.focused):
         paint(driver, rt)
     of dekToken:
-      if rt.takeClipboardReply(driver, ev.token):
-        continue
       # THE ANSWERS TO THE GRAPHICS PROBE: the Kitty reply (by the probe's
       # own image id) whenever it comes, and the DA1 fence behind it — the
       # first one after the start-up round's own fence. `OK` means the
@@ -2445,9 +2418,7 @@ proc editInteractive(command: TuiCommand): int =
     of dekIdle:
       if rt.pumpNestedTiling(nested, nowMs()):
         paint(driver, rt)
-      discard rt.clipboardReadDue(driver)
-      if not rt.clipboardRead.open:
-        negotiation.closeReplyWindow(driver)
+      negotiation.closeReplyWindow(driver)
       let searched = editSearch.tick(rt)
       # THE BUILD IS ADVANCED FROM THE SAME LOOP THAT READS THE KEYBOARD, which
       # is the whole of §5's cancellability requirement: the key that cancels is
@@ -2491,8 +2462,6 @@ proc editInteractive(command: TuiCommand): int =
       if vcs.refreshOnFocus(rt, ev.focused):
         paint(driver, rt)
     of dekToken:
-      if rt.takeClipboardReply(driver, ev.token):
-        continue
       let (wasReply, changed) = negotiation.takeReply(driver, ev.token)
       if wasReply:
         adoptMouseMetrics(driver, negotiation)

@@ -359,14 +359,21 @@ type
       ## The start-up round was turned off (§4.8 rule 4).
     probeFrom*: CapabilitySource
     clipboard*: string
-      ## `osc52`, `osc52 via tmux`, or `in-app only` (§8).
+      ## `osc52`, `osc52 via tmux`, or `in-app only` (§8): whether a copy
+      ## reaches the terminal's clipboard. There is no READ axis: a paste
+      ## takes the in-app register and never asks the terminal (§8).
     clipboardFrom*: CapabilitySource
+    clipboardNote*: string
+      ## The rank that decided, when a `clipboard-osc52` choice did (`:set`,
+      ## `[terminal "foot"]`, …); empty otherwise.
+    osc52Off*: bool
+      ## `clipboard-osc52 off` (§5.3): a copy writes NO OSC 52 to the
+      ## terminal, and the axis is then `in-app only` (`ClipboardInAppOnly`).
+      ## Only the setting withholds the write: under `auto` and `on` a copy is
+      ## written whatever the axis says (`main.nim`'s frame epilogue), and the
+      ## axis decides what the copy tells the user.
     remedies*: seq[string]
       ## The one-line fixes the report and the status line offer (§10.1).
-    clipboardRead*: bool
-      ## Whether a paste asks the terminal for its clipboard (OSC 52 read)
-      ## before it pastes the session's own copy.
-    clipboardReadFrom*: CapabilitySource
 
 const
   ClipboardInAppOnly* = "in-app only"
@@ -374,6 +381,9 @@ const
   InAppOnlyCopyNote* = "inside CodeTracer only — your terminal does not " &
                        "accept OSC 52 (see :terminal-info)"
     ## What a copy says then (§8), after "copied <what>".
+  Osc52OffCopyNote* = "inside CodeTracer only — clipboard-osc52 is off"
+    ## What a copy says when the `clipboard-osc52` setting is `off` (§5.3):
+    ## the user withheld the write, so the terminal is not blamed for it.
   TrueColorPrograms* = ["iTerm.app", "WezTerm", "ghostty", "Hyper"]
     ## `$TERM_PROGRAM` values whose terminals emit 24-bit colour whatever
     ## `TERM` claims. Apple_Terminal is deliberately absent: it is a
@@ -392,16 +402,6 @@ const
   KittyKeyboardPrograms* = ["ghostty", "WezTerm"]
     ## Terminals that advertise the Kitty keyboard protocol — the report's
     ## hint; `keyProtocol` is decided by the terminal's answer.
-
-  ClipboardReadPromptTerms* = ["xterm-kitty", "xterm-ghostty"]
-  ClipboardReadPromptPrograms* = ["ghostty"]
-    ## Terminals whose DEFAULT answer to an OSC 52 read is a permission
-    ## prompt (kitty: `clipboard_control … read-clipboard-ask`; Ghostty:
-    ## `clipboard-read = ask`), so a paste does not ask them.
-    ## Measured 2026-10-24: xterm (with `allowWindowOps`), foot, tmux (with
-    ## `set-clipboard on`) and kitty / Ghostty with reads allowed answer in
-    ## under 50 ms; xterm by default, WezTerm and tmux by default never
-    ## answer; kitty and Ghostty by default prompt.
 
   ModifyOtherKeysTermPrefixes* = ["xterm", "tmux"]
     ## `$TERM` prefixes of terminals that implement xterm's `modifyOtherKeys`
@@ -1144,21 +1144,6 @@ proc resolveKittyKeyboard(env: TerminalEnv): bool =
     return true
   env.termProgram in KittyKeyboardPrograms
 
-proc resolveClipboardRead*(env: TerminalEnv): (bool, CapabilitySource) =
-  ## Whether a paste asks the terminal for its clipboard (OSC 52 read) first:
-  ## yes, except on a terminal whose DEFAULT answer to a read is a permission
-  ## prompt (`ClipboardReadPromptTerms` / `ClipboardReadPromptPrograms`).
-  ## Measured 2026-10-24 (kitty 0.49.1, Ghostty 1.3.1 under Xvfb): the prompt
-  ## does not answer within the paste's 300 ms, and while it is up it takes
-  ## the keys typed after `Ctrl+V`, so every paste interrupted the user. The
-  ## user-facing setting for this axis is the terminal-adaptation profile's
-  ## `clipboard-osc52` (CodeTracer-TUI-Terminal-Adaptation.md §5.3).
-  if env.term in ClipboardReadPromptTerms or
-     env.termProgram in ClipboardReadPromptPrograms:
-    (false, csEnvironment)
-  else:
-    (true, csDefault)
-
 proc resolveCapabilities*(env: TerminalEnv; flags: CapabilityFlags;
                           probe = TerminalProbe();
                           prefs = TerminalPrefs();
@@ -1265,16 +1250,23 @@ proc resolveCapabilities*(env: TerminalEnv; flags: CapabilityFlags;
   let graphemeMode = graphemeKnown and probe.grapheme2027 in {1, 2, 3}
   let graphemeSet = graphemeKnown and probe.grapheme2027 == 2
 
-  # The clipboard (§8): no query exists.
-  var (clipboard, clipboardFrom) = (ClipboardInAppOnly, csDefault)
-  if env.tmux.len > 0 and probe.tmuxSetClipboard in ["on", "external"]:
+  # The clipboard (§8): no query exists, and a paste never READS the
+  # terminal's clipboard — terminals prompt or refuse, and a read left
+  # unanswered would hold the paste. `clipboard-osc52` (§5.3) at any rank
+  # overrides the identity rule below; `auto` says nothing.
+  let osc52Choice = firstExplicit(ranks, clipboardOsc52, bool, false)
+  var (clipboard, clipboardFrom, clipboardNote) =
+    (ClipboardInAppOnly, csDefault, "")
+  if osc52Choice.found:
+    (clipboardFrom, clipboardNote) = (osc52Choice.source, osc52Choice.note)
+    if osc52Choice.value:
+      clipboard = (if env.tmux.len > 0: "osc52 via tmux" else: "osc52")
+  elif env.tmux.len > 0 and probe.tmuxSetClipboard in ["on", "external"]:
     (clipboard, clipboardFrom) = ("osc52 via tmux", csProbe)
   elif env.tmux.len == 0 and identity.name in Osc52Writers:
     (clipboard, clipboardFrom) = ("osc52", csIdentity)
 
-  let (clipboardRead, clipboardReadFrom) = resolveClipboardRead(env)
   result = TerminalCapabilities(
-    clipboardRead: clipboardRead, clipboardReadFrom: clipboardReadFrom,
     colors: colors,
     borders: (if tier == tierAscii: bmAscii else: bmUnicode),
     mouse: mouse, synchronizedOutput: sync,
@@ -1309,7 +1301,9 @@ proc resolveCapabilities*(env: TerminalEnv; flags: CapabilityFlags;
                   else: csDefault),
     probeOff: probeChoice.found and not probeChoice.value,
     probeFrom: (if probeChoice.found: probeChoice.source else: csDefault),
-    clipboard: clipboard, clipboardFrom: clipboardFrom)
+    clipboard: clipboard, clipboardFrom: clipboardFrom,
+    clipboardNote: clipboardNote,
+    osc52Off: osc52Choice.found and not osc52Choice.value)
 
   # Remedies (§10.1), most useful first.
   if tmuxWithheld:
@@ -1423,6 +1417,4 @@ proc describe*(caps: TerminalCapabilities): string =
   "(" & $caps.modernUnicodeFrom & ")" &
   " ambiguous=" & (if caps.ambiguousWide: "wide" else: "narrow") &
   "(" & $caps.ambiguousFrom & ")" &
-  " terminal=" & caps.identity.chainName & "(" & $caps.identityFrom & ")" &
-  " clipboard-read=" & (if caps.clipboardRead: "on" else: "off") &
-  "(" & $caps.clipboardReadFrom & ")"
+  " terminal=" & caps.identity.chainName & "(" & $caps.identityFrom & ")"

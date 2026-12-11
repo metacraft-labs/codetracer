@@ -163,7 +163,15 @@ const
     ("onCancelLoad", "origin_binding.nim"),
   ]
 
-  ExpectedAppModules = 137
+  ExpectedAppModules = 142
+    ## 2026-12-10: 137 → 142. `clipboard_read.nim` is gone (−1: a paste takes
+    ## the in-app register and never reads the terminal's clipboard,
+    ## Terminal-Adaptation §8), and six modules had landed since the last
+    ## count without re-counting: `agent_harbor_hooks.nim` and
+    ## `views/agent_session_view.nim` (`f25f9ef6c`), `views/pie_glyph.nim`
+    ## (`6b9b07e91`), `tests/test_toml_line_tokenizer.nim` (`81e5a88be`),
+    ## `tests/test_neighbour_differential.nim` (`d97c4f5de`) and
+    ## `input/move_keys.nim` (`c4e2175b6`).
     ## 2026-12-02: 134 → 137. `views/wrap_rows.nim` (soft word wrap's rows),
     ## `syntax/asm_tokens.nim` (599f77f10) and
     ## `tests/test_config_formats_highlighting.nim` landed without re-counting.
