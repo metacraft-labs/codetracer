@@ -6,7 +6,9 @@ recorded by identity, revocable, visible, and not implied by any other trust
 decision), §2's rule that cloning and opening must execute nothing, §6's
 per-FILE gate, and §7's requirement that a project-supplied comparison be total
 and bounded with the offender reported and the structural comparison used
-instead. Five subject files, two suites.
+instead. Five subject files, three suites: the third,
+`src/common/value_comparison_test.nim`, holds §7.1's "Compare in full" to the
+memory contract a whole-value call writes under (the `M` arms).
 
 WHY THE ARMS CAN BE AIMED AT "EXECUTING" HERE, WHERE PLAT-11'S COULD NOT.
 PLAT-11's harness header says its arms are aimed at four PROPERTIES rather than
@@ -180,6 +182,7 @@ TOUCHED = [TRUST, WASM, EXEC, STORE, TIER]
 
 PURE_SUITE = "src/common/project_trust_test.nim"
 CLI_SUITE = "src/ct/launch/project_executable_tier_test.nim"
+COMPARE_SUITE = "src/common/value_comparison_test.nim"
 
 CONTROL_HASHES = HERE / "plat13-executable-mutation-control.sha256"
 LOCK_PATH = HERE / ".plat13-executable-mutation.lock"
@@ -287,6 +290,12 @@ C_UNRECORDED = ("a decision that could not be recorded is reported, and the "
 C_NOTACHECKOUT = ("and a SCAN of a root that is not a checkout says so, rather "
                   "than being silent")
 
+# `src/common/value_comparison_test.nim`
+V_DATA = "a full comparison leaves a data segment above the inputs' slots intact"
+V_SCRATCH = "a full comparison leaves the scratch above the inputs' slots free"
+V_ABOVE = "a pair that would leave no scratch above it is refused, not written"
+V_WRITE = "the host writes no whole input past the room, whoever asks"
+
 
 @dataclass
 class Suite:
@@ -296,6 +305,7 @@ class Suite:
 
 NIM_PURE = Suite(PURE_SUITE, "/tmp/plat13-mut-pure")
 NIM_CLI = Suite(CLI_SUITE, "/tmp/plat13-mut-cli")
+NIM_COMPARE = Suite(COMPARE_SUITE, "/tmp/plat13-mut-compare")
 
 
 @dataclass
@@ -1618,6 +1628,78 @@ MUTATIONS.extend([
         control_find='  if decisionStands(outcome): return ""',
         control_replace="  let stands = decisionStands(outcome)\n"
                         '  if stands: return ""',
+    ),
+])
+
+# --- the memory contract of a whole-value call ------------------------------
+#
+# §7.1's "Compare in full" hands a module inputs far larger than the bounded
+# call's slots, so they cannot go there, and the module was promised what lies
+# above those slots. `project_executables.ExecutableScratchBytes` writes down
+# where they go instead; each arm below removes one of the four things that
+# keep them there, and each is killed by a case whose module TRAPS on finding
+# its memory disturbed (`guardedDiffValueModule`), so a broken contract cannot
+# pass for a verdict.
+
+MUTATIONS.extend([
+    Mutation(
+        "M1", EXEC,
+        "  alignedForInput(max(keptBelow, d.module.dataEnd))",
+        "  alignedForInput(max(keptBelow, 0))",
+        V_DATA, NIM_COMPARE, "Check failed: same.answered",
+        "THE WHOLE INPUTS ARE WRITTEN OVER THE MODULE'S DATA. A data segment may "
+        "lie anywhere in the declared memory, and one above the kept scratch "
+        "is overwritten with input bytes before the module runs; the module "
+        "then compares against what the host wrote, and its verdict over two "
+        "identical values can be \"different\" — shown as the stronger, whole "
+        "answer",
+        control_name="the base takes the higher of the two the other way round",
+        control_find="  alignedForInput(max(keptBelow, d.module.dataEnd))",
+        control_replace="  alignedForInput(max(d.module.dataEnd, keptBelow))",
+    ),
+    Mutation(
+        "M2", EXEC,
+        "  let keptBelow = BoundedInputEnd + WholeCallScratchBytes",
+        "  let keptBelow = BoundedInputEnd",
+        V_SCRATCH, NIM_COMPARE, "Check failed: same.answered",
+        "THE SCRATCH A MODULE WAS PROMISED AT A FIXED ADDRESS IS FILLED. The "
+        "bounded call leaves everything above its slots to the module, so a "
+        "module written for it keeps scratch right there; with no data "
+        "segment to hold them off, the whole inputs start at the slots' end "
+        "and the module's scratch writes land on its own inputs",
+        control_name="the kept scratch is summed the other way round",
+        control_find="  let keptBelow = BoundedInputEnd + WholeCallScratchBytes",
+        control_replace="  let keptBelow = WholeCallScratchBytes + BoundedInputEnd",
+    ),
+    Mutation(
+        "M3", EXEC,
+        "  d.module.memoryPages * WasmPageSize - WholeCallScratchBytes",
+        "  d.module.memoryPages * WasmPageSize",
+        V_ABOVE, NIM_COMPARE, "Check failed: full.tooLarge",
+        "NO SPACE IS LEFT ABOVE THE INPUTS. A pair that nearly fills the memory "
+        "is accepted, so a module that finds its scratch above the addresses "
+        "it is handed runs off the end of its memory and traps, and the user "
+        "is told the comparison did not answer instead of that the values are "
+        "too large to compare in full",
+        control_name="the memory's end is read through a named binding",
+        control_find="  d.module.memoryPages * WasmPageSize - WholeCallScratchBytes",
+        control_replace="  let memoryEnd = d.module.memoryPages * WasmPageSize\n"
+                        "  memoryEnd - WholeCallScratchBytes",
+    ),
+    Mutation(
+        "M4", EXEC,
+        "    if not layout.fits:",
+        "    if false:",
+        V_WRITE, NIM_COMPARE, 'Check failed: "whole inputs of "',
+        "THE RUN TRUSTS ITS CALLER TO HAVE CHECKED. `planFullComparison` "
+        "refuses a pair that does not fit, but `diffWholeValues` is public, "
+        "and without `prepare`'s own refusal a caller that skipped the plan "
+        "has the host write past the room — into the scratch above it, or up "
+        "to the end of the memory",
+        control_name="the layout's answer is read through a named binding",
+        control_find="    if not layout.fits:",
+        control_replace="    let fits = layout.fits\n"
+                        "    if not fits:",
     ),
 ])
 

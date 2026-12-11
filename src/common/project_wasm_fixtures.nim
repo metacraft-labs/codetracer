@@ -284,7 +284,11 @@ const
   I32Or* = "\x72"
   I32Shl* = "\x74"
 
-func elementwiseDiffValueModule*(memPages = MaxWasmPages): string =
+func elementwiseFunctions(exportName: string): seq[FixtureFunc] =
+  ## `elementwiseDiffValueModule`'s three functions, with the comparison
+  ## exported as `exportName` ("" for none), so another fixture can call the
+  ## same comparison as function 2.
+  ##
   ## ABI VERSION 2 (Project-Definitions §7.1): a `ct_diff_value` that compares
   ## two SEQUENCES OF SCALARS element by element, walking the structured tree
   ## the host encodes (`executable_value_abi`) the way a project's own
@@ -297,12 +301,8 @@ func elementwiseDiffValueModule*(memPages = MaxWasmPages): string =
   ## the bytes it was handed, so its 0 over two truncated inputs covers the
   ## prefix alone, and it is the host that has to say so.
   ##
-  ## `memPages` defaults to the most `MaxWasmPages` allows, because "Compare in
-  ## full" writes both WHOLE encodings into the module's own memory; a module
-  ## declaring less is what the too-large refusal is measured against.
-  ##
   ## Functions: 0 `u16at(p)`, 1 `skipField(p)` (past a u16-length field), 2
-  ## the export. The export's locals after its four parameters
+  ## the comparison. Its locals after its four parameters
   ## `(aPtr, aLen, bPtr, bLen)`: 4 `pa`, 5 `pb` (the two cursors), 6 `n` (the
   ## member count), 7 `i`, 8 `la` (a text's length), 9 `k`.
   let u16at = FixtureFunc(params: 1, results: 1, body:
@@ -361,9 +361,113 @@ func elementwiseDiffValueModule*(memPages = MaxWasmPages): string =
   body.add advance(i, 1) & br(0)
   body.add opEndB() & opEndB()
   body.add i32Const(0)
-  buildWasm([u16at, skipField,
-             FixtureFunc(params: 4, results: 1, locals: 6, body: body,
-                         exportName: "ct_diff_value")], memPages)
+  @[u16at, skipField,
+    FixtureFunc(params: 4, results: 1, locals: 6, body: body,
+                exportName: exportName)]
+
+func elementwiseDiffValueModule*(memPages = MaxWasmPages): string =
+  ## The comparison `elementwiseFunctions` describes, exported as
+  ## `ct_diff_value`.
+  ##
+  ## `memPages` defaults to the most `MaxWasmPages` allows, because "Compare in
+  ## full" writes both WHOLE encodings into the module's own memory; a module
+  ## declaring less is what the too-large refusal is measured against.
+  buildWasm(elementwiseFunctions("ct_diff_value"), memPages)
+
+const
+  ScratchPattern* = 0xA5A5A5A5'i32
+    ## What `guardedDiffValueModule` writes over the scratch it keeps, and
+    ## checks is still there when it answers.
+
+func guardedDiffValueModule*(memPages: int;
+                             data: openArray[(int, string)];
+                             keptAt, keptBytes, keptAbove: int): string =
+  ## `elementwiseDiffValueModule`'s comparison, run by a module that HOLDS THE
+  ## HOST TO THE MEMORY CONTRACT of a whole-value call
+  ## (`project_executables.ExecutableScratchBytes`) and TRAPS (`unreachable`)
+  ## the moment it finds the contract broken, so a broken contract can never
+  ## pass for a verdict:
+  ##
+  ## * its `data` segments are still what instantiation wrote, on entry and
+  ##   when it answers;
+  ## * the `keptBytes` at `keptAt` — the scratch a module written for the
+  ##   bounded call keeps at a fixed address — are untouched (zero) on entry;
+  ## * so are the `keptAbove` bytes above the end of its inputs, the higher of
+  ##   `aPtr + aLen` and `bPtr + bLen` (a load past the memory's end traps on
+  ##   its own);
+  ## * it then USES both as scratch, writing `ScratchPattern` over them before
+  ##   it compares, so inputs lying there would be compared as scratch; and
+  ##   both still hold the pattern when it answers.
+  ##
+  ## `keptBytes` and `keptAbove` are multiples of 4: the module checks and
+  ## writes words.
+  ##
+  ## Functions: 0-2 `elementwiseFunctions` (2 is the comparison), 3
+  ## `allWords(p, n, w)` (1 when the `n` bytes at `p` all hold the word `w`),
+  ## 4 `fillWords(p, n, w)`, 5 `dataIntact()`, 6 the export. The export's
+  ## locals after `(aPtr, aLen, bPtr, bLen)`: 4 `top` (the end of the
+  ## inputs), 5 `verdict`.
+  doAssert keptBytes mod 4 == 0 and keptAbove mod 4 == 0
+  result = ""
+  var fns = elementwiseFunctions("")
+  # 3: allWords(p, n, w) -> 1 when every word in [p, p + n) is w.
+  var allWords = ""
+  allWords.add i32Const(0) & localSet(3)
+  allWords.add blockEmpty() & loopEmpty()
+  allWords.add localGet(3) & localGet(1) & I32LtU & I32Eqz & brIf(1)
+  allWords.add localGet(0) & localGet(3) & I32Add & i32Load() & localGet(2) &
+               I32Ne & ifEmpty() & i32Const(0) & Return & opEndB()
+  allWords.add localGet(3) & i32Const(4) & I32Add & localSet(3) & br(0)
+  allWords.add opEndB() & opEndB()
+  allWords.add i32Const(1)
+  fns.add FixtureFunc(params: 3, results: 1, locals: 1, body: allWords)
+  # 4: fillWords(p, n, w) -> 0, after writing w over every word in [p, p + n).
+  var fillWords = ""
+  fillWords.add i32Const(0) & localSet(3)
+  fillWords.add blockEmpty() & loopEmpty()
+  fillWords.add localGet(3) & localGet(1) & I32LtU & I32Eqz & brIf(1)
+  fillWords.add localGet(0) & localGet(3) & I32Add & localGet(2) & i32Store()
+  fillWords.add localGet(3) & i32Const(4) & I32Add & localSet(3) & br(0)
+  fillWords.add opEndB() & opEndB()
+  fillWords.add i32Const(0)
+  fns.add FixtureFunc(params: 3, results: 1, locals: 1, body: fillWords)
+  # 5: dataIntact() -> 1 when every byte of every segment is what it wrote.
+  var dataIntact = ""
+  for (offset, bytes) in data:
+    for i, ch in bytes:
+      dataIntact.add i32Const(int32(offset + i)) & i32Load8U() &
+                     i32Const(int32(ord(ch))) & I32Ne &
+                     ifEmpty() & i32Const(0) & Return & opEndB()
+  dataIntact.add i32Const(1)
+  fns.add FixtureFunc(params: 0, results: 1, body: dataIntact)
+  # 6: the export.
+  const top = 4
+  const verdict = 5
+  func trapUnless(cond: string): string =
+    cond & I32Eqz & ifEmpty() & Unreachable & opEndB()
+  func words(at: string; n: int; w: int32; fn: int): string =
+    at & i32Const(int32(n)) & i32Const(w) & call(fn)
+  var body = ""
+  body.add trapUnless(call(5))
+  body.add trapUnless(words(i32Const(int32(keptAt)), keptBytes, 0, 3))
+  # top = max(aPtr + aLen, bPtr + bLen)
+  body.add localGet(2) & localGet(3) & I32Add & localSet(top)
+  body.add localGet(top) & localGet(0) & localGet(1) & I32Add & I32LtU
+  body.add ifEmpty() & localGet(0) & localGet(1) & I32Add & localSet(top) &
+           opEndB()
+  body.add trapUnless(words(localGet(top), keptAbove, 0, 3))
+  body.add words(i32Const(int32(keptAt)), keptBytes, ScratchPattern, 4) & Drop
+  body.add words(localGet(top), keptAbove, ScratchPattern, 4) & Drop
+  body.add localGet(0) & localGet(1) & localGet(2) & localGet(3) & call(2) &
+           localSet(verdict)
+  body.add trapUnless(call(5))
+  body.add trapUnless(words(i32Const(int32(keptAt)), keptBytes,
+                            ScratchPattern, 3))
+  body.add trapUnless(words(localGet(top), keptAbove, ScratchPattern, 3))
+  body.add localGet(verdict)
+  fns.add FixtureFunc(params: 4, results: 1, locals: 2, body: body,
+                      exportName: "ct_diff_value")
+  result = buildWasm(fns, memPages) & dataSection(data)
 
 func controlFlowModule*(): string =
   ## TWO functions, a `call`, an `if`/`else` and a local.

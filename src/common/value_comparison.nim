@@ -42,8 +42,10 @@
 ## So `Comparison.prefixBytes` carries N, `describe` says "equal over the
 ## first N bytes", and `compareInFull` is the "Compare in full" behind it:
 ## both WHOLE values, the input and depth bounds lifted for that one call,
-## bounded instead by the module's declared memory and an allowance scaled to
-## the input. A non-zero answer over a prefix is plainly "different", because
+## bounded instead by the room the module's memory leaves for input — above
+## its data and scratch, below the scratch kept above the inputs
+## (`project_executables.wholeInputRoom`) — and an allowance scaled to the
+## input. A non-zero answer over a prefix is plainly "different", because
 ## a difference inside the prefix is a real one.
 
 import std/[algorithm, strutils]
@@ -339,8 +341,10 @@ func tooLargeText(name: string; d: ExecutableDefinition;
   let cuts = a.cuts + b.cuts
   if acBudget in cuts or not d.wholeInputsFit([a.bytes.len, b.bytes.len]):
     why.add "their whole encodings need more than the " & $room &
-      " bytes of input its declared memory holds (" &
-      $d.module.memoryPages & " page(s) of " & $WasmPageSize & " bytes)"
+      " bytes of input its memory leaves (" & $d.module.memoryPages &
+      " page(s) of " & $WasmPageSize & " bytes, less its data and the " &
+      $WholeCallScratchBytes & " bytes of scratch kept for it below and " &
+      "above the inputs)"
   if acField in cuts:
     why.add "a type name, text or label is longer than the " &
       $MaxWholeValueField & " bytes one field can carry"
@@ -355,8 +359,9 @@ func tooLargeText(name: string; d: ExecutableDefinition;
 func planFullComparison*(d: ExecutableDefinition; a, b: PValue;
                          name = ""): FullComparisonPlan =
   ## "Compare in full", prepared: `a` and `b` encoded WHOLE, with the input and
-  ## depth bounds lifted (`encodeWholeValue`), into no more than the module's
-  ## declared memory can take, and the allowance scaled to the larger.
+  ## depth bounds lifted (`encodeWholeValue`), into no more than the room its
+  ## memory leaves for input (`wholeInputRoom`), and the allowance scaled to
+  ## the larger.
   ##
   ## A pair that does not fit is refused here — "too large to compare in
   ## full", naming the values and the bound they met — and nothing runs. The
@@ -409,8 +414,8 @@ func runFullComparison*(d: ExecutableDefinition; trust: ProjectTrustLedger;
 func compareInFull*(d: ExecutableDefinition; trust: ProjectTrustLedger;
                     a, b: PValue; name = ""): FullComparison =
   ## §7.1's "Compare in full", whole: both values encoded without the input
-  ## and depth bounds, run under the module's declared memory and the scaled
-  ## allowance. `name` is what the user calls the values, so a refusal names
+  ## and depth bounds, written where the module's memory contract leaves room
+  ## for them and run under the scaled allowance. `name` is what the user calls the values, so a refusal names
   ## them.
   d.runFullComparison(trust, planFullComparison(d, a, b, name))
 

@@ -191,6 +191,30 @@ const
     ## `[0, 1024)` belongs to the module: it is where an answer is written, and
     ## the host never writes there. A module that wants more uses the space
     ## above its inputs.
+    ##
+    ## THE MEMORY CONTRACT OF A CALL: what the host writes into a module's
+    ## memory before it runs it, and so where a module may keep what it keeps.
+    ##
+    ## * The BOUNDED call (`visualiseWith`, `diffWith`) writes input `i` at
+    ##   `ExecutableInputBase + i * MaxExecutableInputBytes`, so its inputs lie
+    ##   in `[ExecutableInputBase, BoundedInputEnd)`. Everything above
+    ##   `BoundedInputEnd` is the module's — "the space above its inputs" — and
+    ##   a module may keep data segments, tables or scratch anywhere in it.
+    ## * The WHOLE-VALUE call (`diffWholeValues`, "Compare in full") hands the
+    ##   same module inputs far larger than those slots, so it cannot write
+    ##   them there, and it must not write them over anything that module was
+    ##   promised. It writes them one after another from `wholeInputBase`: the
+    ##   first `WholeInputAlign`-aligned address above BOTH the
+    ##   `WholeCallScratchBytes` just past `BoundedInputEnd` — the scratch a
+    ##   module written for the bounded call keeps at a fixed address — AND the
+    ##   end of the module's highest data segment. The inputs must end
+    ##   `WholeCallScratchBytes` below the end of the declared memory
+    ##   (`wholeInputLimit`): the space above its inputs, for a module that
+    ##   finds it from the addresses it is handed. So the host writes no byte of
+    ##   `[0, ExecutableScratchBytes)`, of any data segment, or of either
+    ##   scratch area. A pair that does not fit between the two is refused as
+    ##   too large to compare in full (`wholeInputsFit`), and `prepare` refuses
+    ##   to write past `wholeInputLimit` whoever asks it to.
 
   ExecutableInputBase* = ExecutableScratchBytes
   MaxExecutableInputBytes* = 4096
@@ -200,14 +224,29 @@ const
     ##
     ## IT CAPS WHAT THE HOST ENCODES FOR ONE CALL; IT DOES NOT LIMIT WHAT A
     ## USER CAN COMPARE (§7.1). "Compare in full" lifts it for one call —
-    ## `diffWholeValues` — and what bounds that call instead is the module's
-    ## own declared memory (`wholeInputRoom`) and an allowance scaled to the
-    ## input (`scaledWork`).
+    ## `diffWholeValues` — and what bounds that call instead is the room the
+    ## module's own declared memory leaves for input (`wholeInputRoom`) and an
+    ## allowance scaled to the input (`scaledWork`).
 
   WholeInputAlign* = 8
     ## In a whole-value call the second input starts at the first one's end,
     ## rounded up to this, rather than at a fixed slot: the inputs are as long
-    ## as the values, and only the module's memory bounds them.
+    ## as the values, and only the room the module's memory leaves for input
+    ## (`wholeInputRoom`) bounds them.
+
+  BoundedInputEnd* = ExecutableInputBase + 2 * MaxExecutableInputBytes
+    ## The end of the bounded call's input slots: two of them, because a
+    ## comparison takes two inputs and nothing takes more. A module written for
+    ## the bounded call owns everything above this.
+
+  WholeCallScratchBytes* = 4 * MaxExecutableInputBytes
+    ## The scratch a whole-value call keeps free for the module, twice: just
+    ## above `BoundedInputEnd`, and just above the call's own inputs (see "THE
+    ## MEMORY CONTRACT OF A CALL" at `ExecutableScratchBytes`). 16 KiB, so a
+    ## one-page module still takes about 23 KiB of whole input, more than five
+    ## bounded inputs' worth. A module that needs more scratch than this over a
+    ## whole value declares more memory: every page it adds lies above the
+    ## inputs, because they start at the same address whatever its size.
 
   MaxExecutableTextBytes* = MaxSummaryBytes
     ## THE SAME BOUND A DECLARATIVE SUMMARY HAS (`layout.MaxSummaryBytes`),
@@ -346,24 +385,71 @@ func structuralDiff*(a, b: string): DiffVerdict =
 # Running
 # ---------------------------------------------------------------------------
 
+func alignedForInput(address: int): int =
+  ## `address` rounded up to `WholeInputAlign`.
+  (address + WholeInputAlign - 1) div WholeInputAlign * WholeInputAlign
+
 func wholeInputSpan*(inputBytes: int): int =
   ## What one input occupies in a whole-value call: its length, rounded up to
   ## `WholeInputAlign` so the next input starts aligned.
-  (inputBytes + WholeInputAlign - 1) div WholeInputAlign * WholeInputAlign
+  alignedForInput(inputBytes)
+
+func dataEnd(m: WasmModule): int =
+  ## The first address above every byte the module's data segments
+  ## initialise; 0 for a module with none. An empty segment initialises
+  ## nothing, so it does not count.
+  for seg in m.data:
+    if seg.bytes.len > 0:
+      result = max(result, seg.offset + seg.bytes.len)
+
+func wholeInputBase*(d: ExecutableDefinition): int =
+  ## Where a whole-value call starts writing its inputs: above the scratch
+  ## kept past the bounded inputs' slots and above every data segment (see
+  ## "THE MEMORY CONTRACT OF A CALL" at `ExecutableScratchBytes`).
+  let keptBelow = BoundedInputEnd + WholeCallScratchBytes
+  alignedForInput(max(keptBelow, d.module.dataEnd))
+
+func wholeInputLimit*(d: ExecutableDefinition): int =
+  ## Where a whole-value call's inputs must end: `WholeCallScratchBytes`
+  ## below the end of the module's declared memory, so the space above them
+  ## stays the module's.
+  d.module.memoryPages * WasmPageSize - WholeCallScratchBytes
 
 func wholeInputRoom*(d: ExecutableDefinition): int =
-  ## The bytes of input a whole-value call can hand this module: its declared
-  ## memory above the scratch area the host never writes.
-  max(0, d.module.memoryPages * WasmPageSize - ExecutableInputBase)
+  ## The bytes of input a whole-value call can hand this module: what lies
+  ## between `wholeInputBase` and `wholeInputLimit`, which is none for a
+  ## module whose data or scratch leaves no gap.
+  max(0, d.wholeInputLimit - d.wholeInputBase)
+
+type
+  WholeInputLayout* = object
+    ## Where a whole-value call writes inputs of given lengths.
+    at*: seq[int]
+      ## The address of each input, one after another from `wholeInputBase`,
+      ## each at the previous one's end rounded up to `WholeInputAlign`. Laid
+      ## out whether or not they fit, so a refusal can say where they ended.
+    fits*: bool
+      ## Every input ends at or below `wholeInputLimit`. `prepare` writes
+      ## nothing when this is false.
+
+func wholeInputLayout*(d: ExecutableDefinition;
+                       inputBytes: openArray[int]): WholeInputLayout =
+  ## The one layout `prepare` writes and `wholeInputsFit` asks about, so the
+  ## check and the writes cannot disagree.
+  let limit = d.wholeInputLimit
+  var at = d.wholeInputBase
+  result.fits = true
+  for n in inputBytes:
+    result.at.add at
+    if n < 0 or at + n > limit:
+      result.fits = false
+    at += wholeInputSpan(max(0, n))
 
 func wholeInputsFit*(d: ExecutableDefinition;
                      inputBytes: openArray[int]): bool =
   ## Whether inputs of these lengths, laid out the way `diffWholeValues` lays
-  ## them out, fit the module's declared memory.
-  var used = 0
-  for i, n in inputBytes:
-    used += (if i == inputBytes.high: n else: wholeInputSpan(n))
-  used <= d.wholeInputRoom
+  ## them out, fit between `wholeInputBase` and `wholeInputLimit`.
+  d.wholeInputLayout(inputBytes).fits
 
 func scaledWork*(inputBytes: int): int =
   ## The allowance of a whole-value call (§7.1): `MaxExecutableWork` times
@@ -397,9 +483,12 @@ func prepare(d: ExecutableDefinition; inputs: openArray[string];
   ##
   ## The bounded call writes input `i` at a fixed slot,
   ## `ExecutableInputBase + i * MaxExecutableInputBytes`, and refuses an input
-  ## past that bound. A `whole` call (§7.1's "Compare in full") lays the inputs
-  ## one after another from `ExecutableInputBase` and is bounded by the
-  ## module's memory alone — `writeBytes` refuses what does not fit.
+  ## past that bound. A `whole` call (§7.1's "Compare in full") writes them
+  ## where `wholeInputLayout` puts them, and refuses inputs that do not fit
+  ## there BEFORE writing any. Its bound is `wholeInputLimit`, not the end of
+  ## the memory: what lies between the two is the module's scratch (the
+  ## memory contract at `ExecutableScratchBytes`), so `writeBytes`, which
+  ## refuses only past the end, is not the check.
   ##
   ## THE CHARGE IS TAKEN BEFORE THE ALLOCATION, and the two lines were the other
   ## way round until 2026-09-13 while `instantiationCost`'s own doc comment said
@@ -410,12 +499,30 @@ func prepare(d: ExecutableDefinition; inputs: openArray[string];
   ## several definitions) has to be able to rely on.
   result.spent = d.module.instantiationCost
   result.instance = d.module.instantiate()
-  var at = ExecutableInputBase
-  for input in inputs:
+  var placed: seq[int] = @[]
+  if whole:
+    var lengths: seq[int] = @[]
+    for input in inputs: lengths.add input.len
+    let layout = d.wholeInputLayout(lengths)
+    if not layout.fits:
+      var sizes: seq[string] = @[]
+      for n in lengths: sizes.add $n
+      result.detail = "whole inputs of " & sizes.join(" and ") &
+        " byte(s) do not fit the " & $d.wholeInputRoom &
+        " byte(s) a whole-value call may write in this module's memory, [" &
+        $d.wholeInputBase & ", " & $d.wholeInputLimit & "): the host " &
+        "writes none of its data segments and keeps " &
+        $WholeCallScratchBytes & " bytes of its scratch free below and " &
+        "above the inputs"
+      return
+    placed = layout.at
+  for i, input in inputs:
     if not whole and input.len > MaxExecutableInputBytes:
       result.detail = "an input of " & $input.len &
         " bytes; the bound is " & $MaxExecutableInputBytes
       return
+    let at = (if whole: placed[i]
+              else: ExecutableInputBase + i * MaxExecutableInputBytes)
     if not result.instance.writeBytes(at, input):
       result.detail = "the module declares " & $d.module.memoryPages &
         " page(s), which is not enough memory for the host to write " &
@@ -423,7 +530,6 @@ func prepare(d: ExecutableDefinition; inputs: openArray[string];
       return
     result.spent += input.len
     result.at.add at
-    at += (if whole: wholeInputSpan(input.len) else: MaxExecutableInputBytes)
   result.ok = true
 
 func visualiseWith*(d: ExecutableDefinition; trust: ProjectTrustLedger;
@@ -571,8 +677,9 @@ func diffWholeValues*(d: ExecutableDefinition; trust: ProjectTrustLedger;
   ## (`scaledWork`).
   ##
   ## STILL BOUNDED, AND BY THE SAME CHECKS: the grant is asked again, the
-  ## inputs must fit the module's declared memory (`prepare` refuses what does
-  ## not, by name), and the run stops at `work`. What it does NOT do is fall
+  ## inputs must fit the room the memory contract leaves them
+  ## (`wholeInputRoom`; `prepare` refuses what does not, by name, whoever
+  ## calls this), and the run stops at `work`. What it does NOT do is fall
   ## back: `fromDefinition` false means the module did not answer, and the
   ## caller keeps the answer it had over the prefix rather than replacing it
   ## with one the user did not ask for.

@@ -233,6 +233,100 @@ suite "the scratchpad compares the way the project selected":
     check full.spent > full.bound
     check full.bound > MaxExecutableWork
 
+# "Compare in full" hands a module inputs far larger than the bounded call's
+# slots, `[1024, 9216)`. That module was promised everything above them — its
+# data segments wherever it put them, and its scratch — so the whole inputs
+# have to go where the memory contract at
+# `project_executables.ExecutableScratchBytes` puts them: above the 16 KiB of
+# scratch kept at 9216 and above every data segment, ending 16 KiB below the
+# end of the memory. The numbers are spelled out here because they ARE the
+# contract a module is written against.
+#
+# `guardedDiffValueModule` traps the moment it finds that contract broken —
+# on entry, after using both scratch areas, and when it answers — so a broken
+# contract shows as an unanswered comparison and never as a verdict.
+
+const
+  KeptAt = 9216          # the bounded inputs' slots end here …
+  KeptBytes = 16384      # … and the module's fixed scratch follows them
+  InputsFrom = KeptAt + KeptBytes
+  KeptAbove = 16384      # free above the end of the whole inputs
+
+proc guarded(memPages: int; data: openArray[(int, string)];
+             ledger: var ProjectTrustLedger): ExecutableDefinition =
+  admitted(guardedDiffValueModule(memPages, data, keptAt = KeptAt,
+                                  keptBytes = KeptBytes,
+                                  keptAbove = KeptAbove), ledger)
+
+proc wholeBytes(v: PValue): string =
+  let e = encodeWholeValue(v, 1 shl 20)
+  check e.cuts.len == 0
+  e.bytes
+
+suite "compare in full writes only where the memory contract lets it":
+
+  test "a full comparison leaves a data segment above the inputs' slots intact":
+    # A constant at 60000: inside the memory a whole call once filled from
+    # 1024, and above where the inputs start when the module keeps no data.
+    var ledger: ProjectTrustLedger
+    let d = guarded(MaxWasmPages, [(60000, "\x07\x2a\x07\x2a")], ledger)
+    let a = floats(2000)
+    check wholeBytes(a).len > KeptBytes            # larger than the scratch
+    let same = compareInFull(d, ledger, a, floats(2000), name = "xs")
+    checkpoint(same.refusal)
+    check same.answered
+    check same.comparison.verdict == cvEqual
+    let differing = compareInFull(d, ledger, a,
+                                  floats(2000, differAt = 1742), name = "xs")
+    checkpoint(differing.refusal)
+    check differing.answered
+    check differing.comparison.verdict == cvDifferent
+
+  test "a full comparison leaves the scratch above the inputs' slots free":
+    # No data above the slots, so nothing but the kept scratch holds the
+    # inputs off `[9216, 25600)`.
+    var ledger: ProjectTrustLedger
+    let d = guarded(MaxWasmPages, [(100, "\x07")], ledger)
+    let a = floats(2000)
+    let same = compareInFull(d, ledger, a, floats(2000), name = "xs")
+    checkpoint(same.refusal)
+    check same.answered
+    check same.comparison.verdict == cvEqual
+    let differing = compareInFull(d, ledger, a,
+                                  floats(2000, differAt = 1742), name = "xs")
+    checkpoint(differing.refusal)
+    check differing.answered
+    check differing.comparison.verdict == cvDifferent
+
+  test "a pair that would leave no scratch above it is refused, not written":
+    # Two pages: the inputs may run from 25600 to 131072 - 16384 = 114688.
+    var ledger: ProjectTrustLedger
+    let d = guarded(2, [(100, "\x07")], ledger)
+    let a = floats(2300)
+    let b = floats(2300, differAt = 2000)
+    let ends = InputsFrom + wholeInputSpan(wholeBytes(a).len) +
+               wholeBytes(b).len
+    check ends > 2 * WasmPageSize - KeptAbove   # past the scratch above …
+    check ends <= 2 * WasmPageSize              # … though inside the memory
+    let full = compareInFull(d, ledger, a, b, name = "xs")
+    checkpoint(full.refusal)
+    check not full.answered
+    check full.tooLarge
+    check "too large to compare in full" in full.refusal
+
+  test "the host writes no whole input past the room, whoever asks":
+    # The same pair handed straight to the run, past the plan's own check.
+    var ledger: ProjectTrustLedger
+    let d = guarded(2, [(100, "\x07")], ledger)
+    let a = wholeBytes(floats(2300))
+    let answer = d.diffWholeValues(ledger, a, a, scaledWork(a.len))
+    check not answer.fromDefinition
+    check answer.problems.len == 1
+    let why = if answer.problems.len > 0: render(answer.problems[0]) else: ""
+    checkpoint(why)
+    check "whole inputs of " & $a.len & " and " & $a.len &
+          " byte(s) do not fit" in why
+
 suite "a selection may match by shape (§5.3)":
 
   test "a tuple of two numbers is compared within the tolerance":
