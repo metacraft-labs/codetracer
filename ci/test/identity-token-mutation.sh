@@ -80,30 +80,34 @@ SUITE4="src/frontend/viewmodel/tests/unit/test_identity_jwt.nim"
 # once, so an arm can never mutate one module and run the other's suite —
 # which would produce a green run that proved nothing and looked like a
 # surviving mutant.
+#
+# THE CASE COUNTS ARE `test` CASES, and a suite's assertion tally is not one:
+# it runs through `whenEveryTestRan` (src/common/assertion_tally.nim) and
+# prints no `[OK]` line, so it is not counted here.
 active_module="${MODULE}"
 active_suite="${SUITE}"
-active_cases=11
+active_cases=13
 use_pair() {
 	case "$1" in
 	token)
 		active_module="${MODULE}"
 		active_suite="${SUITE}"
-		active_cases=11
+		active_cases=13
 		;;
 	session)
 		active_module="${MODULE2}"
 		active_suite="${SUITE2}"
-		active_cases=12
+		active_cases=11
 		;;
 	jwt)
 		active_module="${MODULE4}"
 		active_suite="${SUITE4}"
-		active_cases=29
+		active_cases=35
 		;;
 	devicegrant)
 		active_module="${MODULE3}"
 		active_suite="${SUITE3}"
-		active_cases=15
+		active_cases=14
 		;;
 	esac
 }
@@ -326,7 +330,7 @@ arm "T9  a token that names nobody is accepted" \
 
 arm "T10 a token whose iat is after its exp is accepted" \
 	"claims that do not hold together are refused, each by name" \
-	's/  if c.issuedAtField > 0 and c.issuedAtField >= c.expiresAtField:/  if false:/'
+	's/  if c.issuedAtField >= c.expiresAtField:/  if false:/'
 
 # --- claims may not be authored --------------------------------------------
 arm "T11 the claim fields become writable by any product" \
@@ -336,6 +340,29 @@ arm "T11 the claim fields become writable by any product" \
 arm "T12 the decision constructor stops coercing a forged acceptance" \
 	"claims cannot be authored by a product" \
 	's/    kindField: (if kind == dkAccepted: dkMalformed else: kind),/    kindField: kind,/'
+
+# --- the lifetime: present, measured, bounded ------------------------------
+#
+# T13 and T14 are killed by the case's SENTENCE, and that is the honest
+# reading: with either rule gone the token is still refused, by the next rule
+# down (iat-before-exp, or the bound measured from an iat of zero), for a
+# reason that names the wrong claim. The cases assert the reason so that the
+# rule written for each claim is the one that answers.
+arm "T13 a token with no expiry is refused for some other reason, or not at all" \
+	"a token with no expiry is refused, and empty claims never last for ever" \
+	's/  if c.expiresAtField <= 0:/  if false:/'
+
+arm "T14 a token with no issue time is not refused for that" \
+	"a token with no issue time is refused" \
+	's/  if c.issuedAtField <= 0:/  if false:/'
+
+arm "T15 a token may state any lifetime" \
+	"a token whose lifetime exceeds the bound is refused, at the boundary" \
+	's/  if c.expiresAtField - c.issuedAtField > MaxTokenLifetimeSeconds:/  if false:/'
+
+arm "T16 claims with no expiry read as valid for ever" \
+	"a token with no expiry is refused, and empty claims never last for ever" \
+	's/  if c.expiresAtField <= 0 or nowUnix >= c.expiresAtField:/  if c.expiresAtField > 0 and nowUnix >= c.expiresAtField:/'
 
 # ---------------------------------------------------------------------------
 echo
@@ -604,9 +631,15 @@ arm "J3  an unknown kid is tried against the other keys" \
 # decodes to bytes that are not JSON. So a case asserting only "it is refused"
 # stays green over the defect — which is what the first writing of this arm
 # found, and why it now targets the case that asserts the SENTENCE.
-arm "J4  standard base64 is accepted in a segment" \
-	"a base64url problem keeps its own sentence, not the JSON one" \
-	"s/    if c in {'+', '\/', '='}:/    if false:/"
+#
+# RE-AIMED WITH THE GUARD. The check it mutates now refuses everything outside
+# the base64url alphabet, not only '+', '/' and '='. With it gone a foreign
+# character is still refused, by the canonical re-encoding or by the decoder,
+# so like the first writing this arm is killed by the case that asserts the
+# SENTENCE.
+arm "J4  a character outside the base64url alphabet is accepted in a segment" \
+	"a character outside the base64url alphabet is refused, by name" \
+	's/    if c notin Base64UrlAlphabet:/    if false:/'
 
 # J5 first mutated `if azp.len == 0:` alone, and the NEXT guard caught it: with
 # that one disabled, `azp != audience` compares "" against ours and refuses
@@ -624,6 +657,22 @@ arm "J6  the authorized party may name another client" \
 arm "J7  a token of any size is decoded" \
 	"a token larger than the bound is refused before it is decoded" \
 	's/  if compact.len > MaxCompactJwsLen:/  if false:/'
+
+# J9 is the backstop: without it a final character's stray bits are dropped
+# and several spellings of one segment decode alike.
+arm "J9  a segment that is not canonical base64url is accepted" \
+	"a final character with stray bits is refused as non-canonical" \
+	's/) != seg:$/) != seg and false:/'
+
+# J10, like J4, is killed by its sentence: without it the canonical
+# re-encoding still refuses the dangling character, for a different reason.
+arm "J10 a segment with a dangling character is not refused for that" \
+	"a segment with one dangling character is refused" \
+	's/  if seg.len mod 4 == 1:/  if false:/'
+
+arm "J11 an empty segment is accepted" \
+	"an empty segment is refused, alone and inside a token" \
+	's/  if seg.len == 0:/  if false:/'
 
 # ---------------------------------------------------------------------------
 # J8 IS THE BACKEND-PORTABILITY ARM AND ASSERTS A DIFFERENT OUTCOME PER

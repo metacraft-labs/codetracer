@@ -83,6 +83,24 @@ import ./jwt
 export jwt.JwkKey, jwt.JwtError
 export issuer.VerifiableAlgs, issuer.DefaultIssuer
 
+const
+  MaxTokenLifetimeSeconds* = 24'i64 * 60 * 60
+    ## The longest lifetime, `exp - iat`, a token may state and be admitted:
+    ## one day. It is a ceiling, not a window. Nothing is timed from it, and
+    ## the refresh point is still half of the token's own lifetime.
+    ##
+    ## WHY THERE IS ONE. `exp` is the only thing that ends a token here: the
+    ## signature is checked once, at admission, and every later decision reads
+    ## the token's own timestamps. A token stating an `exp` years away would
+    ## stay accepted for years, and the refresh-refusal path that ends a
+    ## session early (`session.refresh`) runs only when the client refreshes.
+    ##
+    ## WHY A DAY. The issuer mints ID tokens that live about an hour, and how
+    ## long is a setting at the issuer, not a constant of OIDC. A day leaves
+    ## that setting room to grow without a client release and still refuses a
+    ## token that claims weeks. A refusal names both numbers, so raising this
+    ## is a visible decision.
+
 type
   IdentityBand* = enum
     ## The ORDER is meaningful: `ibNormal` and `ibRenewing` are a working
@@ -201,9 +219,14 @@ func bandAt*(c: IdentityClaims; nowUnix: int64): IdentityBand =
   ## not-yet-valid rather than expired. The inclusive boundary matters: a token
   ## is not valid *at* the second it expires, and an exclusive test would
   ## accept it for one more.
+  ##
+  ## Claims with no `exp` are EXPIRED, not valid for ever. Inspection refuses
+  ## a token without one (`claimRuleViolation`), so the only such claims are
+  ## the empty ones a refusal carries; failing closed keeps them from ever
+  ## reading as a session that never ends.
   if c.notBeforeField > 0 and nowUnix < c.notBeforeField:
     return ibNotYetValid
-  if c.expiresAtField > 0 and nowUnix >= c.expiresAtField:
+  if c.expiresAtField <= 0 or nowUnix >= c.expiresAtField:
     return ibExpired
   let renew = c.renewAfter()
   if renew > 0 and nowUnix >= renew:
@@ -222,15 +245,33 @@ func claimRuleViolation*(c: IdentityClaims): string =
   ## Empty when the claims are self-consistent. The returned sentence is what
   ## `dkMalformed`'s detail carries, so a rejection always names its reason.
   ##
-  ## TWO RULES, DOWN FROM SEVEN, and the five that went were windows. What is
-  ## left is what nothing upstream checks: `jwt.checkIssuerAndAudience` covers
-  ## `iss`/`aud`/`azp`, `jwt.parseJwt` covers `alg`/`kid`, and
-  ## `jwt.checkValidityWindow` covers `exp`/`nbf` — none of them looks at `sub`
-  ## or at the two timestamps agreeing with each other.
+  ## These are the rules nothing else on the way to an admission checks.
+  ## `jwt.checkIssuerAndAudience` covers `iss`/`aud`/`azp` and `jwt.parseJwt`
+  ## covers `alg`/`kid`. `jwt.checkValidityWindow` would refuse a missing
+  ## `exp` too, but `inspectJws` does not call it (the clock half is
+  ## `bandAt`'s), so the presence of `exp` and `iat` is checked HERE. Leaving
+  ## it to that proc admitted a token with neither, which then never expired.
+  ##
+  ## OIDC Core §2 (https://openid.net/specs/openid-connect-core-1_0.html#IDToken)
+  ## makes both REQUIRED. `exp` is what ends the token; `iat` is what the
+  ## lifetime bound and the refresh point are measured from. A timestamp that
+  ## is not a positive whole number of seconds counts as absent, because the
+  ## claims reader takes integers only.
   if c.subjectField.len == 0:
     return "the token names no subject, so it identifies nobody"
-  if c.issuedAtField > 0 and c.issuedAtField >= c.expiresAtField:
+  if c.expiresAtField <= 0:
+    return "the token states no expiry: exp is missing or not a positive " &
+      "whole number of seconds, so nothing would ever end it"
+  if c.issuedAtField <= 0:
+    return "the token states no issue time: iat is missing or not a " &
+      "positive whole number of seconds, so its lifetime cannot be bounded " &
+      "and its refresh point cannot be derived"
+  if c.issuedAtField >= c.expiresAtField:
     return "iat is not before exp, so the token has no lifetime"
+  if c.expiresAtField - c.issuedAtField > MaxTokenLifetimeSeconds:
+    return "the token states a lifetime of " &
+      $(c.expiresAtField - c.issuedAtField) & " seconds from iat to exp, " &
+      "and at most " & $MaxTokenLifetimeSeconds & " are accepted"
   ""
 
 # ---------------------------------------------------------------------------

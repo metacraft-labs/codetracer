@@ -121,6 +121,84 @@ suite "base64url is not base64":
     # sends, which is unpadded.
     check decodeSegment(b64u("""{"a":1}""")) == """{"a":1}"""
 
+  # THE CASES BELOW ASSERT THE REASON, not only the refusal. Re-encoding the
+  # decoded bytes and comparing (the last guard in `decodeSegment`) refuses
+  # most malformed input on its own, so a case that asserted only "refused"
+  # would stay green with the more specific guards before it gone.
+  proc refusalOf(seg: string): string =
+    ## The sentence `decodeSegment` refuses `seg` with, or "" if it decodes.
+    result = ""
+    try:
+      discard decodeSegment(seg)
+    except JwtError as e:
+      result = e.msg
+
+  test "a character outside the base64url alphabet is refused, by name":
+    # `*` and `.` are in no base64 alphabet, `+` `/` `=` are standard base64's,
+    # and the space, tab and line breaks are what `std/base64` skips between
+    # groups: without this guard "abcd efg" decodes as if the space were not
+    # there. A byte outside printable ASCII is named by its value, so the
+    # sentence stays one printable line.
+    for hostile in ["ab*d", "abc.", "ab+d", "ab/d", "abcd efg", "abcd\tefg",
+                    "abcd\nefg", "abcd\r\nefg", " abcd", "abcd ",
+                    "ab\xC3\xA9d", "ab\x00d"]:
+      check "not in the base64url alphabet" in refusalOf(hostile)
+    check "'*' at offset 2" in refusalOf("ab*d")
+    check "byte 0x00 at offset 2" in refusalOf("ab\x00d")
+
+  test "padding is refused in every spelling, correct or not":
+    # RFC 7515 §2 omits padding, so no issuer sends a padded segment — not
+    # with the right amount (`YQ==`), too little (`YQ=`), too much (`YQ===`),
+    # leading, or percent-encoded.
+    for padded in ["YQ==", "YQ=", "YQ===", "YWI=", "YWJj====", "=YQ",
+                   "YQ%3D%3D"]:
+      check "not in the base64url alphabet" in refusalOf(padded)
+    # CONTROL: the unpadded spellings of the same bytes decode.
+    check decodeSegment("YQ") == "a"
+    check decodeSegment("YWI") == "ab"
+
+  test "a final character with stray bits is refused as non-canonical":
+    # A final character that cannot fill a byte has unused low bits, and
+    # `std/base64` discards them: `YR`, `YS` and `Yf` all decode to `a` like
+    # `YQ`, and `YWJ` to `ab` like `YWI`. Accepting them would give one token
+    # several spellings.
+    for stray in ["YR", "YS", "Yf", "YWJ", "YWL", "e31", "_-_-_-_-_B"]:
+      check "not canonical" in refusalOf(stray)
+    # CONTROL: the canonical spelling of the same bytes decodes.
+    check decodeSegment("YQ") == "a"
+    check decodeSegment("YWI") == "ab"
+    check decodeSegment("e30") == "{}"
+    check decodeSegment("_-_-_-_-_A") == "\xff\xef\xfe\xff\xef\xfe\xfc"
+
+  test "a segment with one dangling character is refused":
+    # Six bits are not a byte, and `std/base64` drops such a character
+    # without a word.
+    for dangling in ["Y", "YQABC", "e30Ae", "abcdefghi"]:
+      check "dangling" in refusalOf(dangling)
+
+  test "an empty segment is refused, alone and inside a token":
+    check "empty" in refusalOf("")
+    # Inside a token, including the unsigned shape: a header and a payload
+    # with nothing after the second dot.
+    let header = b64u(GoodHeader)
+    let payload = b64u(claimsJson())
+    for t in [header & "." & payload & ".", header & ".." & b64u("sig"),
+              "." & payload & "." & b64u("sig")]:
+      var why = ""
+      try:
+        discard parseJwt(t, ["RS256"])
+      except JwtError as e:
+        why = e.msg
+      check "empty" in why
+
+  test "every canonical unpadded segment round-trips, whatever its length":
+    # THE POSITIVE CONTROL for the refusals above: each remainder an encoder
+    # can leave (no characters over, two, three) decodes, including bytes
+    # whose sextets are `-` and `_`.
+    for raw in ["a", "ab", "abc", "abcd", "\xfb\xff", "\xfb\xff\xbf", "{}",
+                """{"sub":"acct"}"""]:
+      check decodeSegment(b64u(raw)) == raw
+
 suite "a verified signature is not the whole check":
   test "an audience belonging to another client is refused":
     # The sharpest of these: such a token is genuine, unexpired and correctly

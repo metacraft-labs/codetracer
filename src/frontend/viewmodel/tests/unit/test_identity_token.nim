@@ -42,7 +42,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 80
+const ExpectedAssertions = 102
   ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it. A count that moves without explanation is how
   ## trap 4b's silent skip becomes visible.
@@ -122,10 +122,11 @@ suite "identity token (ID1)":
     let short = inspect(claimsJson(expiresAt = T0 + 900)).inspectionClaims()
     counted short.renewAfter() == T0 + 450
 
-    # And a token whose timestamps cannot describe a lifetime has no refresh
-    # point at all, rather than one in the past.
-    let noIat = inspect(claimsJson(issuedAt = 0)).inspectionClaims()
-    counted noIat.renewAfter() == 0
+    # And claims whose timestamps cannot describe a lifetime have no refresh
+    # point at all, rather than one in the past. A token without `iat` is
+    # refused at inspection (its own case below), so the claims that can lack
+    # one are the empty claims a refusal carries.
+    counted IdentityClaims().renewAfter() == 0
 
   # -------------------------------------------------------------------------
   test "the bands, and expiry is inclusive":
@@ -252,10 +253,10 @@ suite "identity token (ID1)":
 
   # -------------------------------------------------------------------------
   test "claims that do not hold together are refused, each by name":
-    ## TWO RULES, DOWN FROM SEVEN. The five that went were windows. What is
-    ## left is what nothing upstream checks: `jwt` covers `alg`, `kid`, `iss`,
-    ## `aud`, `exp` and `nbf`, and none of it looks at `sub` or at the two
-    ## timestamps agreeing with each other.
+    ## The rules nothing upstream checks: `jwt` covers `alg`, `kid`, `iss` and
+    ## `aud`, and none of it looks at `sub` or at the two timestamps agreeing
+    ## with each other. The presence of `exp` and `iat`, and the lifetime
+    ## bound, have a case each below.
     let noSubject = inspect(claimsJson(subject = ""))
     counted not noSubject.inspectionOk()
     counted noSubject.inspectionKind() == dkMalformed
@@ -268,6 +269,71 @@ suite "identity token (ID1)":
     # THE POSITIVE TWIN, and it is what stops `claimRuleViolation` becoming a
     # function that returns a sentence for everything.
     counted claimRuleViolation(inspect(claimsJson()).inspectionClaims()) == ""
+
+  # -------------------------------------------------------------------------
+  test "a token with no expiry is refused, and empty claims never last for ever":
+    ## `exp` is the only thing that ends a token: the signature is checked once
+    ## and every later decision reads the token's own timestamps. A token
+    ## without one would be accepted for ever, so inspection refuses it —
+    ## with an `iat` beside it and without, because the `iat`-before-`exp`
+    ## rule alone refuses only the first, and for the wrong reason.
+    for issuedAt in [T0, 0'i64]:
+      let noExp = inspect(claimsJson(issuedAt = issuedAt, expiresAt = 0))
+      counted not noExp.inspectionOk()
+      counted noExp.inspectionKind() == dkMalformed
+      counted "no expiry" in noExp.inspectionDetail()
+
+    # An `exp` that is not a whole number of seconds is no expiry either: the
+    # claims reader takes integers only, so it arrives as absent. (`.5`, not
+    # `.0`: V8's `JSON.parse` reads `1.0` as an integer, so a whole float
+    # would be a JInt on the JS backend and a JFloat on C.)
+    var fractional = claimsJson()
+    fractional["exp"] = %(float(T0 + Hour) + 0.5)
+    counted "no expiry" in inspect(fractional).inspectionDetail()
+    var quoted = claimsJson()
+    quoted["exp"] = %($(T0 + Hour))
+    counted "no expiry" in inspect(quoted).inspectionDetail()
+
+    # FAIL CLOSED: claims with no `exp` are in the EXPIRED band, not the
+    # normal one. Only a refusal's empty claims can lack one now, and this
+    # keeps them from ever reading as a session that does not end.
+    counted bandAt(IdentityClaims(), T0) == ibExpired
+    counted not decideVerified(IdentityClaims(), T0).identityIsInForce()
+
+  # -------------------------------------------------------------------------
+  test "a token with no issue time is refused":
+    ## `iat` is what the lifetime bound and the refresh point are measured
+    ## from. Without it there is neither, so the token is refused rather than
+    ## admitted with no bound and no refresh point.
+    let noIat = inspect(claimsJson(issuedAt = 0))
+    counted not noIat.inspectionOk()
+    counted noIat.inspectionKind() == dkMalformed
+    counted "no issue time" in noIat.inspectionDetail()
+
+  # -------------------------------------------------------------------------
+  test "a token whose lifetime exceeds the bound is refused, at the boundary":
+    ## `exp - iat` may be at most `MaxTokenLifetimeSeconds`. Both sides of the
+    ## boundary are asserted, so neither an off-by-one nor a bound that
+    ## refuses everything passes.
+    let atBound = inspect(claimsJson(expiresAt = T0 + MaxTokenLifetimeSeconds))
+    counted atBound.inspectionOk()
+    counted atBound.inspectionClaims().expiresAt() -
+      atBound.inspectionClaims().issuedAt() == MaxTokenLifetimeSeconds
+
+    let overBound = inspect(claimsJson(
+      expiresAt = T0 + MaxTokenLifetimeSeconds + 1))
+    counted not overBound.inspectionOk()
+    counted overBound.inspectionKind() == dkMalformed
+    counted "lifetime" in overBound.inspectionDetail()
+    counted $MaxTokenLifetimeSeconds in overBound.inspectionDetail()
+
+    # An `exp` thirty years out, the shape of a token that would never lapse.
+    let decades = inspect(claimsJson(expiresAt = T0 + 30 * 365 * 24 * Hour))
+    counted not decades.inspectionOk()
+    counted $MaxTokenLifetimeSeconds in decades.inspectionDetail()
+
+    # The bound is a day, and moving it is a decision this line records.
+    counted MaxTokenLifetimeSeconds == 24 * Hour
 
   # -------------------------------------------------------------------------
   test "claims cannot be authored by a product":

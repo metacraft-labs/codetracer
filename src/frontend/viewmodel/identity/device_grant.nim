@@ -288,9 +288,10 @@ type
     expiresAtField: int64
 
 func idToken*(g: TokenGrant): string = g.idTokenField
-  ## The signed identity assertion. Not trusted until `jwt.parseJwt`,
-  ## `jwt.selectKey`, a signature check and `jwt.checkClaims` have all run —
-  ## this accessor hands over bytes, not a verdict.
+  ## The signed identity assertion. Not trusted until `session.admit` has
+  ## inspected it (`token.inspectJws`: structure, key, issuer, audience and
+  ## the claim rules) and checked its signature — this accessor hands over
+  ## bytes, not a verdict.
 
 func secretAccessToken*(g: TokenGrant): string = g.accessTokenField
   ## Named conspicuously, like `secretDeviceCode`, so a call site reads as
@@ -339,7 +340,8 @@ proc parseTokenGrant*(payload: string; nowUnix: int64;
   # ZERO IS A VALID ANSWER HERE, unlike in the device authorization response.
   # There, no `expires_in` means a poll that never ends. Here it means the
   # issuer did not say, and the ID token carries its own `exp` which is the
-  # authority anyway — `jwt.checkClaims` refuses a token without one. Refusing
+  # authority anyway — admission (`token.claimRuleViolation`) refuses a token
+  # without one. Refusing
   # the whole grant over a missing optional field would reject a conformant
   # issuer.
   grant.expiresAtField = if expiresIn > 0: nowUnix + expiresIn else: 0

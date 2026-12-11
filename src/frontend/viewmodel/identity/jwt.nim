@@ -28,9 +28,15 @@
 ## into "try every key", which turns a rotated-out key into an accepted one for
 ## as long as it remains published.
 ##
-## **base64url, not base64.** They differ in two characters (`-_` against
-## `+/`) and in padding. A decoder that accepts standard base64 for a JWT
-## segment accepts tokens the issuer never produced.
+## **base64url, not base64 — and exactly one spelling of it.** They differ in
+## two characters (`-_` against `+/`) and in padding. A decoder that accepts
+## standard base64 for a JWT segment accepts tokens the issuer never produced.
+## Refusing `+`, `/` and `=` is not enough, though: `std/base64` also skips
+## spaces and line breaks between groups and drops the unused low bits of a
+## final character, so several different strings decode to the same bytes.
+## `decodeSegment` therefore accepts a segment only when it is in RFC 4648 §5's
+## alphabet, unpadded (RFC 7515 §2), non-empty, and the canonical encoding of
+## what it decodes to.
 
 import std/[base64, json, strutils]
 
@@ -46,6 +52,13 @@ const
     ## `token.nim` had this reasoning as `MaxPayloadLen` and it did not survive
     ## the move to a compact JWS, which is how a bound gets lost: the code it
     ## guarded was replaced and the guard was not part of the replacement.
+
+  Base64UrlAlphabet* = {'A'..'Z', 'a'..'z', '0'..'9', '-', '_'}
+    ## RFC 4648 §5 (https://www.rfc-editor.org/rfc/rfc4648#section-5), the
+    ## only characters a compact JWS segment may contain: RFC 7515 §2
+    ## (https://www.rfc-editor.org/rfc/rfc7515#section-2) defines its
+    ## "Base64url Encoding" with every trailing `=` omitted and "no line
+    ## breaks, whitespace, or other additional characters".
 
 type
   JwtError* = object of CatchableError
@@ -71,27 +84,60 @@ type
     e*: string              ## base64url exponent
     raw*: JsonNode          ## the whole entry — WebCrypto imports it directly
 
+func describeSegmentChar(c: char): string =
+  ## A refused character, written so the sentence stays one printable line:
+  ## quoted when it is printable ASCII, as its byte value otherwise.
+  if c in {' '..'~'}: "'" & c & "'"
+  else: "byte 0x" & toHex(ord(c), 2)
+
 proc decodeSegment*(seg: string): string =
-  ## base64url with padding restored. `decode` accepts the standard alphabet,
-  ## so the substitution has to happen here and not be hoped for.
+  ## Strict base64url: four refusals, then the decode. Each refusal names its
+  ## own reason, because "does not decode" would send whoever reads it to the
+  ## wrong one.
+  ##
+  ## 1. Empty. Every segment of a signed token encodes at least one byte, and
+  ##    an empty signature is the unsigned `alg: none` shape.
+  ## 2. A character outside `Base64UrlAlphabet`: standard base64's `+` and
+  ##    `/`, padding, and the spaces and line breaks `std/base64` would skip.
+  ## 3. A length that leaves one character over (`len mod 4 == 1`). Six bits
+  ##    are not a byte, and `std/base64` drops such a character silently.
+  ## 4. A spelling that is not canonical: a final character whose unused low
+  ##    bits are not zero. `std/base64` discards those bits, so `YQ` and `YR`
+  ##    both decode to `a`. Re-encoding the result and comparing it with the
+  ##    input accepts only the spelling an encoder produces.
+  ##
+  ## The comparison in 4 would also refuse everything 2 and 3 refuse — an
+  ## encoder emits neither a foreign character nor a dangling one — so those
+  ## two are there for the sentence, and 4 is the backstop.
   if seg.len == 0:
-    raise newException(JwtError, "an empty token segment")
-  for c in seg:
-    if c in {'+', '/', '='}:
+    raise newException(JwtError,
+      "an empty token segment. Every segment of a signed token encodes at " &
+      "least one byte, and an empty signature is the unsigned 'none' shape")
+  for i, c in seg:
+    if c notin Base64UrlAlphabet:
       raise newException(JwtError,
-        "the token segment uses standard base64 ('" & c & "'), not base64url. " &
-        "A decoder that accepts both accepts tokens the issuer never produced")
-  var s = seg.replace('-', '+').replace('_', '/')
-  case s.len mod 4
-  of 2: s.add("==")
-  of 3: s.add("=")
-  of 0: discard
-  else:
-    raise newException(JwtError, "the token segment is not valid base64url")
+        "the token segment has " & describeSegmentChar(c) & " at offset " &
+        $i & ", which is not in the base64url alphabet (A-Z, a-z, 0-9, '-', " &
+        "'_', unpadded). Standard base64, padding and whitespace are all " &
+        "refused: a decoder that accepts them accepts tokens the issuer " &
+        "never produced")
+  if seg.len mod 4 == 1:
+    raise newException(JwtError,
+      "the token segment is not valid base64url: its " & $seg.len &
+      " characters leave one dangling character, which encodes no whole byte")
+  # `std/base64` documents the standard alphabet with padding, so the segment
+  # is given to it in that form rather than relying on what else it accepts.
+  var standard = seg.replace('-', '+').replace('_', '/')
+  standard.add("=".repeat((4 - standard.len mod 4) mod 4))
   try:
-    decode(s)
+    result = decode(standard)
   except CatchableError as e:
     raise newException(JwtError, "the token segment does not decode: " & e.msg)
+  if encode(result, safe = true).strip(leading = false, chars = {'='}) != seg:
+    raise newException(JwtError,
+      "the token segment is not canonical base64url: its last character " &
+      "carries bits that decoding discards, so it is one of several " &
+      "spellings of the same bytes and not the one an encoder produces")
 
 proc parseJwt*(compact: string; allowedAlgs: openArray[string]): JwtParts =
   ## Split and decode, and refuse anything whose header does not name an
