@@ -2,7 +2,10 @@ pub mod comparison;
 pub mod flow_runner;
 pub mod tracepoint_runner;
 
+use std::collections::hash_map::RandomState;
 use std::ffi::OsStr;
+use std::hash::{BuildHasher, Hasher};
+use std::io;
 use std::path::{Path, PathBuf};
 
 pub use comparison::{
@@ -16,18 +19,145 @@ pub use tracepoint_runner::{TracepointSpec, TracepointTestRunner};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
+/// How many names [`PrivateTempDir::new_in`] tries before it gives up. Each
+/// name carries 64 random bits, so a second try is needed only when another
+/// entry already holds the first name.
+const PRIVATE_TEMP_DIR_ATTEMPTS: usize = 16;
+
+/// The start of the name of each wrapper directory [`prepare_trace_folder`]
+/// makes in the system temporary directory.
+const TRACE_WRAPPER_PREFIX: &str = "ct-dap-trace-";
+
+/// A directory this process made for itself in a temporary location, the way
+/// `mkdtemp(3)` makes one (<https://pubs.opengroup.org/onlinepubs/9799919799/functions/mkdtemp.html>):
+///
+/// - **Fresh.** It is created with an exclusive `mkdir`, which fails when
+///   anything already holds the name — a directory, a file or a symbolic
+///   link, whoever made it — so an existing entry is never taken over.
+/// - **Unpredictable name.** The name ends in 64 random bits, so nobody else
+///   can create it first. This is what keeps creation from failing; the
+///   exclusive `mkdir` alone is what keeps an existing entry from being used.
+/// - **Private.** On Unix it is made with mode `0700` (narrowed further by
+///   the umask, never widened), so only this user can list it or add to it.
+///   On Windows it takes the access rules of the directory it is made in,
+///   and the temporary directory there is per-user.
+///
+/// Dropping it removes the directory and everything in it. A symbolic link
+/// inside is removed as a link: [`std::fs::remove_dir_all`] does not follow
+/// symbolic links, so what a link points at is left alone.
+///
+/// This uses `std` alone rather than the `tempfile` crate because other
+/// workspaces build this crate by path (`src/db-backend` here, and
+/// `codetracer-native-backend` through a `[patch.crates-io]` entry), and
+/// Cargo writes a path dependency's own dependencies into their lock files.
+/// A new registry crate here would be one their committed locks do not pin,
+/// which `ci/test/cargo-lock-pin-guard.py` fails.
+#[derive(Debug)]
+#[must_use = "dropping a PrivateTempDir removes the directory"]
+pub(crate) struct PrivateTempDir {
+    path: PathBuf,
+}
+
+impl PrivateTempDir {
+    /// Create a new private directory in `parent`, named `prefix` followed by
+    /// 16 random hex digits. `parent` must exist: a missing one is an error,
+    /// never created here, since a directory made on the way would be
+    /// neither fresh nor private.
+    pub(crate) fn new_in(parent: &Path, prefix: &str) -> io::Result<Self> {
+        Self::create_first_free(
+            parent,
+            (0..PRIVATE_TEMP_DIR_ATTEMPTS).map(|_| format!("{prefix}{:016x}", random_u64())),
+        )
+    }
+
+    /// Create the directory under the first of `names` that nothing in
+    /// `parent` holds yet. A name that is taken is skipped and its entry left
+    /// as it is; any other failure ends the search.
+    fn create_first_free(
+        parent: &Path,
+        names: impl IntoIterator<Item = String>,
+    ) -> io::Result<Self> {
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        let mut tried = 0;
+        for name in names {
+            tried += 1;
+            let path = parent.join(name);
+            // Not recursive: one `mkdir` of the last component, which fails
+            // with `AlreadyExists` for any existing entry, a dangling symbolic
+            // link included, rather than accepting it.
+            match builder.create(&path) {
+                Ok(()) => return Ok(PrivateTempDir { path }),
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(err) => {
+                    return Err(io::Error::new(
+                        err.kind(),
+                        format!("cannot create the directory {}: {err}", path.display()),
+                    ));
+                }
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "cannot create a private directory in {}: all {tried} names tried are taken",
+                parent.display()
+            ),
+        ))
+    }
+
+    /// The directory's path.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for PrivateTempDir {
+    fn drop(&mut self) {
+        // Best effort: a directory left behind is litter, not a test failure.
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// 64 bits nobody else can predict, from `std` alone. [`RandomState`], the
+/// hasher state of `HashMap`, is "randomly seeded" from a source of
+/// randomness the host provides
+/// (<https://doc.rust-lang.org/std/collections/struct.HashMap.html>), and
+/// every `RandomState::new()` gets keys of its own, so even the hash of an
+/// empty input is a new unpredictable value on each call.
+fn random_u64() -> u64 {
+    RandomState::new().build_hasher().finish()
+}
+
 /// Prepare the trace folder for db-backend.
 ///
 /// If `rr_trace_dir`'s parent already contains an `rr` entry pointing to it,
-/// use the parent directly. Otherwise create a temporary wrapper directory
-/// with an `rr` symlink.
+/// use the parent directly. Otherwise create a wrapper directory with an `rr`
+/// symlink: a new [`PrivateTempDir`] of this call's own in the system
+/// temporary directory, returned as the second element. Keep it alive while
+/// db-backend reads the trace; dropping it removes the wrapper and its link,
+/// never the trace.
 ///
 /// On Windows, TTD traces are `.run` files (not directories).  When the path
 /// points to a `.run` file, pass its parent directory directly — db-backend's
 /// `resolve_replay_trace_path` will discover the `.run` file automatically.
 pub(crate) fn prepare_trace_folder(
     rr_trace_dir: &Path,
-) -> Result<(PathBuf, Option<PathBuf>), BoxError> {
+) -> Result<(PathBuf, Option<PrivateTempDir>), BoxError> {
+    prepare_trace_folder_in(&std::env::temp_dir(), rr_trace_dir)
+}
+
+/// [`prepare_trace_folder`], making its wrapper directory in `temp_root`
+/// rather than the system temporary directory, so tests can use a scratch
+/// one.
+fn prepare_trace_folder_in(
+    temp_root: &Path,
+    rr_trace_dir: &Path,
+) -> Result<(PathBuf, Option<PrivateTempDir>), BoxError> {
     // Case 0a (Windows TTD): if the path is a .run file, use the parent dir.
     // db-backend discovers .run files by scanning the trace folder.
     if rr_trace_dir.extension().and_then(|e| e.to_str()) == Some("run") && rr_trace_dir.is_file() {
@@ -51,20 +181,17 @@ pub(crate) fn prepare_trace_folder(
         }
     }
 
-    // Case 2: create a wrapper directory with an rr symlink
-    let wrapper = std::env::temp_dir()
-        .join("codetracer")
-        .join("dap-trace-wrappers")
-        .join(format!("wrapper_{}", std::process::id()));
-    std::fs::create_dir_all(&wrapper)?;
-    let rr_link = wrapper.join("rr");
-    // Remove stale symlink if present
-    let _ = std::fs::remove_file(&rr_link);
+    // Case 2: a wrapper directory holding an `rr` symlink to the trace. It is
+    // a new private directory for this call alone. A fixed name in the shared
+    // temporary directory could already exist and belong to someone else,
+    // and parallel tests in one process would all share it.
+    let wrapper = PrivateTempDir::new_in(temp_root, TRACE_WRAPPER_PREFIX)?;
+    let rr_link = wrapper.path().join("rr");
     #[cfg(unix)]
     std::os::unix::fs::symlink(rr_trace_dir, &rr_link)?;
     #[cfg(windows)]
     std::os::windows::fs::symlink_dir(rr_trace_dir, &rr_link)?;
-    Ok((wrapper.clone(), Some(wrapper)))
+    Ok((wrapper.path().to_path_buf(), Some(wrapper)))
 }
 
 /// The repository whose build output `ct-native-replay` is.
@@ -395,5 +522,219 @@ mod tests {
         let ws = ScratchWorkspace::new("nothing");
         std::fs::remove_file(ws.sibling_build()).unwrap();
         assert_eq!(ws.resolve_from_db_backend(None), None);
+    }
+
+    // The wrapper directory of `prepare_trace_folder` and the
+    // `PrivateTempDir` it is made with. Each test works in a scratch root of
+    // its own, so none of them writes a fixed name into the shared temporary
+    // directory. The tests that make symbolic links are Unix-only: on Windows
+    // that needs a privilege a test host may not have.
+
+    /// A private scratch root for one test, removed when it is dropped.
+    fn scratch_root() -> PrivateTempDir {
+        PrivateTempDir::new_in(&std::env::temp_dir(), "ct-dap-client-test-").unwrap()
+    }
+
+    /// An `rr` trace directory like the one a recorder leaves, with a data
+    /// file in it.
+    fn recorded_trace(scratch: &PrivateTempDir, name: &str) -> PathBuf {
+        let trace = scratch.path().join("recordings").join(name);
+        touch(&trace.join("data"));
+        trace
+    }
+
+    /// The permission bits of `path` itself (a symbolic link is not followed).
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = std::fs::symlink_metadata(path).unwrap();
+        metadata.permissions().mode() & 0o777
+    }
+
+    /// The wrapper used to be `<temp>/codetracer/dap-trace-wrappers/wrapper_<pid>`,
+    /// a name anyone on the machine can create first, and a directory already
+    /// there was used as it was. One made in advance, writable by everyone and
+    /// holding an `rr` link to a different trace, must now be neither used
+    /// nor changed: the wrapper is a new directory, and its `rr` leads to the
+    /// trace that was asked for. Who owns the directory made in advance makes
+    /// no difference to code that never takes over an existing entry, so the
+    /// test needs no second account.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_made_in_advance_at_the_old_wrapper_path_is_not_used() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = scratch_root();
+        let trace = recorded_trace(&scratch, "asked-for");
+        let other_trace = recorded_trace(&scratch, "another");
+        let old_wrapper = scratch
+            .path()
+            .join("codetracer")
+            .join("dap-trace-wrappers")
+            .join(format!("wrapper_{}", std::process::id()));
+        std::fs::create_dir_all(&old_wrapper).unwrap();
+        std::fs::set_permissions(&old_wrapper, std::fs::Permissions::from_mode(0o777)).unwrap();
+        std::os::unix::fs::symlink(&other_trace, old_wrapper.join("rr")).unwrap();
+
+        let (folder, wrapper) = prepare_trace_folder_in(scratch.path(), &trace).unwrap();
+
+        let wrapper = wrapper.expect("a trace directory not named `rr` gets a wrapper");
+        assert_eq!(folder, wrapper.path());
+        assert!(
+            !folder.starts_with(scratch.path().join("codetracer")),
+            "the wrapper {} is under the old fixed path",
+            folder.display()
+        );
+        assert_eq!(std::fs::read_link(folder.join("rr")).unwrap(), trace);
+        assert_eq!(
+            std::fs::read_link(old_wrapper.join("rr")).unwrap(),
+            other_trace,
+            "the directory made in advance was changed"
+        );
+        assert_eq!(mode_of(&old_wrapper), 0o777);
+    }
+
+    /// Two wrappers for the same trace in one process are two directories:
+    /// parallel tests no longer share one, and each is the caller's own.
+    #[cfg(unix)]
+    #[test]
+    fn each_wrapper_is_a_new_private_directory() {
+        let scratch = scratch_root();
+        let trace = recorded_trace(&scratch, "trace");
+
+        let (first_folder, first) = prepare_trace_folder_in(scratch.path(), &trace).unwrap();
+        let (second_folder, second) = prepare_trace_folder_in(scratch.path(), &trace).unwrap();
+
+        assert_ne!(first_folder, second_folder, "two calls share one wrapper");
+        for folder in [&first_folder, &second_folder] {
+            assert_eq!(folder.parent(), Some(scratch.path()));
+            let name = folder.file_name().unwrap().to_str().unwrap();
+            assert!(name.starts_with(TRACE_WRAPPER_PREFIX), "{name}");
+            assert_eq!(
+                mode_of(folder) & 0o077,
+                0,
+                "{} is open to other users",
+                folder.display()
+            );
+            assert_eq!(std::fs::read_link(folder.join("rr")).unwrap(), trace);
+        }
+        assert!(first.is_some() && second.is_some());
+    }
+
+    /// Dropping the wrapper removes it with its `rr` link, and nothing of the
+    /// trace the link leads to.
+    #[cfg(unix)]
+    #[test]
+    fn dropping_the_wrapper_removes_it_and_leaves_the_trace() {
+        let scratch = scratch_root();
+        let trace = recorded_trace(&scratch, "trace");
+        let (folder, wrapper) = prepare_trace_folder_in(scratch.path(), &trace).unwrap();
+        assert!(folder.join("rr").join("data").is_file());
+
+        drop(wrapper);
+
+        assert!(
+            std::fs::symlink_metadata(&folder).is_err(),
+            "{} was left behind",
+            folder.display()
+        );
+        assert!(
+            trace.join("data").is_file(),
+            "removing the wrapper removed the trace's data"
+        );
+    }
+
+    /// A name that is already taken, by a directory, a file or a dangling
+    /// symbolic link, is skipped and its entry left as it was; the first free
+    /// name becomes the directory.
+    #[test]
+    fn a_private_temp_dir_skips_names_that_are_taken() {
+        let scratch = scratch_root();
+        let parent = scratch.path();
+        touch(&parent.join("taken-dir").join("marker"));
+        std::fs::write(parent.join("taken-file"), b"kept").unwrap();
+        let mut names = vec!["taken-dir", "taken-file"];
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(parent.join("link-target"), parent.join("taken-link"))
+                .unwrap();
+            names.push("taken-link");
+        }
+        names.push("free");
+
+        let dir =
+            PrivateTempDir::create_first_free(parent, names.into_iter().map(String::from)).unwrap();
+
+        assert_eq!(dir.path(), parent.join("free"));
+        assert!(dir.path().is_dir());
+        assert!(parent.join("taken-dir").join("marker").is_file());
+        assert_eq!(std::fs::read(parent.join("taken-file")).unwrap(), b"kept");
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                std::fs::read_link(parent.join("taken-link")).unwrap(),
+                parent.join("link-target")
+            );
+            assert!(
+                std::fs::symlink_metadata(parent.join("link-target")).is_err(),
+                "a directory was made where the dangling link points"
+            );
+        }
+    }
+
+    #[test]
+    fn a_private_temp_dir_fails_when_every_name_is_taken() {
+        let scratch = scratch_root();
+        std::fs::create_dir(scratch.path().join("a")).unwrap();
+        std::fs::create_dir(scratch.path().join("b")).unwrap();
+
+        let err = PrivateTempDir::create_first_free(scratch.path(), ["a", "b"].map(String::from))
+            .unwrap_err();
+
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert!(
+            err.to_string().contains("all 2 names tried are taken"),
+            "{err}"
+        );
+    }
+
+    /// A missing parent is an error naming the path, and is not created.
+    #[test]
+    fn a_private_temp_dir_is_not_made_in_a_missing_parent() {
+        let scratch = scratch_root();
+        let missing = scratch.path().join("missing");
+
+        let err = PrivateTempDir::new_in(&missing, "p-").unwrap_err();
+
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert!(
+            err.to_string().contains(&missing.display().to_string()),
+            "{err}"
+        );
+        assert!(std::fs::symlink_metadata(&missing).is_err());
+    }
+
+    #[test]
+    fn a_private_temp_dir_has_a_new_random_name_and_is_removed_when_dropped() {
+        let scratch = scratch_root();
+        let first = PrivateTempDir::new_in(scratch.path(), "p-").unwrap();
+        let second = PrivateTempDir::new_in(scratch.path(), "p-").unwrap();
+
+        assert_ne!(first.path(), second.path());
+        for dir in [&first, &second] {
+            assert!(dir.path().is_dir());
+            assert_eq!(dir.path().parent(), Some(scratch.path()));
+            let name = dir.path().file_name().unwrap().to_str().unwrap();
+            let digits = name.strip_prefix("p-").unwrap();
+            assert_eq!(digits.len(), 16, "{name}");
+            assert!(digits.bytes().all(|b| b.is_ascii_hexdigit()), "{name}");
+            #[cfg(unix)]
+            assert_eq!(mode_of(dir.path()) & 0o077, 0, "{name} is open to others");
+        }
+
+        let first_path = first.path().to_path_buf();
+        drop(first);
+        assert!(std::fs::symlink_metadata(&first_path).is_err());
+        assert!(second.path().is_dir());
     }
 }

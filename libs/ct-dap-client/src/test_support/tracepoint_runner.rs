@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use crate::client::DapStdioClient;
@@ -8,7 +8,7 @@ use crate::types::tracepoint::{RunTracepointsArg, TraceSession, Tracepoint, Trac
 use super::comparison::{
     assert_tracepoint_results_match, terminal_events_to_string, ExpectedTrace,
 };
-use super::{find_ct_native_replay, prepare_trace_folder};
+use super::{find_ct_native_replay, prepare_trace_folder, PrivateTempDir};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -24,7 +24,9 @@ pub struct TracepointSpec {
 pub struct TracepointTestRunner {
     client: DapStdioClient,
     /// Temporary wrapper directory kept alive for the duration of the test.
-    _trace_wrapper: Option<PathBuf>,
+    /// Declared after `client` so that it is dropped after it, once
+    /// db-backend has been stopped; dropping it removes the directory.
+    _trace_wrapper: Option<PrivateTempDir>,
 }
 
 impl TracepointTestRunner {

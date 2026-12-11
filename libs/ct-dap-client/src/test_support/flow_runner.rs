@@ -11,7 +11,7 @@ use crate::types::launch::LaunchRequestArguments;
 // For stdio-based stepping tests we use dap_step() with standard DAP command
 // names instead.
 
-use super::{find_ct_native_replay, prepare_trace_folder};
+use super::{find_ct_native_replay, prepare_trace_folder, PrivateTempDir};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -294,7 +294,10 @@ impl FlowData {
 /// High-level test runner that manages the DAP lifecycle for flow tests.
 pub struct FlowTestRunner {
     client: DapStdioClient,
-    _trace_wrapper: Option<PathBuf>,
+    /// The wrapper directory db-backend reads the trace through, when one was
+    /// needed. Declared after `client` so that it is dropped after it, once
+    /// db-backend has been stopped; dropping it removes the directory.
+    _trace_wrapper: Option<PrivateTempDir>,
 }
 
 impl FlowTestRunner {
