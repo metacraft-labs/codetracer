@@ -1,4 +1,5 @@
-import std/[json, os, osproc, sequtils, strutils, unittest]
+import std/[json, options, os, osproc, sequtils, strutils, tempfiles,
+  unittest]
 
 import ct_test
 import contracts
@@ -7,6 +8,8 @@ import nim_lexer
 import run_orchestration
 import frameworks/nim_unittest
 import frameworks/nim_tests_entry
+from frameworks/nim_test_syntax import NimSourceFile,
+  nimCatalogFromSources
 
 proc fixtureRoot(): string =
   getCurrentDir() / "src/ct_test/fixtures/nim_unittest_project"
@@ -535,3 +538,310 @@ suite "ct-test CLI surface":
     # `runCtTest` writes the response to stdout; assert on the message the
     # response carries by rebuilding it the same way the CLI does.
     check runCtTest(@["test", "nonsense"], registry, cache) == 1
+
+# ---------------------------------------------------------------------------
+# Edge shapes of the scan.
+#
+# Discovery runs over sources mid-edit: a keyword typed before the rest of its
+# statement must neither invent an import or a declaration nor stop the scan.
+# And one framework's declaration form must not leak into another's files.
+# ---------------------------------------------------------------------------
+
+suite "ct-test Nim scan edge shapes":
+  test "a bare `import` with no module after it records no clause":
+    # A file being typed can end on the keyword, or close it at once with
+    # `;`. Neither names a module, so neither is an import clause, and the
+    # clauses around it are read as before.
+    check clausesOf("import").len == 0
+    check clausesOf("from").len == 0
+    check clausesOf("import std/os\nimport").mapIt(it.modules) ==
+      @[@["std/os"]]
+    check clausesOf("import; import std/unittest\n").mapIt(it.modules) ==
+      @[@["std/unittest"]]
+
+  test "a `suite` or `test` keyword that ends the file declares nothing":
+    # The name of the last declaration is not typed yet. The scan must not
+    # read past the last token, and the declarations before it stay found.
+    for tail in ["test", "suite", "test(", "test # named next"]:
+      checkpoint("tail: " & tail)
+      let catalog = catalogForSource(
+        "import std/unittest\n" & declarationTail & tail)
+      check catalog.selectorsOf ==
+        @["round trip::", "round trip::keeps the probe"]
+
+  test "`testCase` declares a test only in a source that imports entrypoints":
+    # nim-entrypoints declares a test with `testCase "name":`. std/unittest
+    # has no such template, so in a std/unittest source the same words are
+    # some other call and declare nothing. And in an entrypoints source only
+    # `testCase` is added: any other call with a string is still no test.
+    let entry = catalogForSource(
+      "import entrypoints/tests\n\n" &
+      "testCase \"alpha\":\n  echo \"not a test name\"\n")
+    check entry.selectorsOf == @["::alpha"]
+    let plain = catalogForSource(
+      "import std/unittest\n\n" &
+      "testCase \"not a std/unittest test\":\n  discard\n" & declarationTail)
+    check plain.selectorsOf ==
+      @["round trip::", "round trip::keeps the probe"]
+
+# ---------------------------------------------------------------------------
+# The syntax-only catalog (`frameworks/nim_test_syntax`).
+#
+# The frontend's hosts (Node, the browser, the native shells) build the Nim
+# catalog from source text alone, without `std/os`, and that module promises
+# items whose `id` and `selector` are this provider's. It is held here to the
+# provider's own lexical scan of the same files (`nimUnittestFileCatalog`),
+# over the import shapes and declaration forms the suites above pin, files
+# that must yield no test included.
+# ---------------------------------------------------------------------------
+
+const SyntaxCatalogSources = [
+  # A bracketed `std/` import naming the framework; suites nested two deep, a
+  # `when false:` block neither side reports, and a test outside any suite.
+  ("tests/test_bracketed.nim",
+   "import std/[os, unittest]\n\n" &
+   "suite \"math\":\n" &
+   "  test \"adds\":\n    discard\n" &
+   "  suite \"nested\":\n" &
+   "    test \"inner\":\n      discard\n" &
+   "  when false:\n    test \"disabled\":\n      discard\n\n" &
+   "test \"top level\":\n  discard\n"),
+  # A bracketed import that ends its line ends its statement: the
+  # `import std/unittest` on the next line is read as a statement of its own.
+  ("tests/test_two_imports.nim",
+   "import std/[os, strutils]\nimport std/unittest\n\n" &
+   "test \"after a bracketed import\":\n  discard\n"),
+  # The bare module name, with the parenthesised and glued call forms.
+  ("tests/test_plain.nim",
+   "import unittest\n\nsuite(\"paren\"):\n  test\"glued\":\n    discard\n"),
+  # `from … import`: the module is the framework, whatever symbols follow.
+  ("tests/test_from.nim",
+   "from std/unittest import suite, test\n\n" &
+   "suite \"selective\":\n  test \"imported\":\n    discard\n"),
+  # nim-entrypoints, where `testCase` declares a test.
+  ("tests/test_entry.nim",
+   "import entrypoints\nimport entrypoints/tests\n\n" &
+   "testCase \"alpha\":\n  discard\n"),
+  # A backtick-quoted `import` is a routine's name, not an import statement:
+  # the string after it is not a module this file imports.
+  ("tests/test_quoted_keyword.nim",
+   "import std/os\n\nproc `import`(module: string) = discard\n" &
+   "`import` \"unittest\"\n\n" &
+   "test \"not a std/unittest test\":\n  discard\n"),
+  # No unittest import at all: its `test` call is some other routine's.
+  ("tests/test_no_framework.nim",
+   "import std/os\n\ntest \"not a unittest test\":\n  discard\n")]
+
+proc providerCases(root: string; paths: openArray[string]): seq[TestItem] =
+  ## The provider's own test cases (not its suites) in ``paths`` under
+  ## ``root``, file by file, as its lexical scan reads them.
+  for path in paths:
+    for item in nimUnittestFileCatalog(root, root / path).value.items:
+      if item.kind == tikCase:
+        result.add item
+
+suite "ct-test Nim syntax-only catalog":
+  test "the syntax-only catalog lists the provider's cases by the same ids":
+    let root = createTempDir("ct-test-nim-syntax-", "")
+    try:
+      var
+        sources: seq[NimSourceFile] = @[]
+        paths: seq[string] = @[]
+      for (path, content) in SyntaxCatalogSources:
+        createDir(parentDir(root / path))
+        writeFile(root / path, content)
+        sources.add NimSourceFile(path: path, content: content)
+        paths.add path
+      let catalog = nimCatalogFromSources(sources)
+      check catalog.provider.id == "nim-unittest"
+      check catalog.selectorsOf == @["math::adds", "math::nested::inner",
+        "::top level", "::after a bracketed import", "paren::glued",
+        "selective::imported", "::alpha"]
+      check catalog.items.allIt(it.kind == tikCase)
+      let expected = providerCases(root, paths)
+      check expected.mapIt(it.selector) == catalog.selectorsOf
+      check catalog.items.len == expected.len
+      for index in 0 ..< min(catalog.items.len, expected.len):
+        let
+          syntaxItem = catalog.items[index]
+          providerItem = expected[index]
+        checkpoint("item: " & providerItem.selector)
+        check syntaxItem.id == providerItem.id
+        check syntaxItem.file == providerItem.file
+        check syntaxItem.name == providerItem.name
+        check syntaxItem.range == providerItem.range
+        check syntaxItem.parentId == providerItem.parentId
+    finally:
+      removeDir(root)
+
+# ---------------------------------------------------------------------------
+# The tests entry (`frameworks/nim_tests_entry`): which sources are built, how
+# a binary's listing is read, and what a run by name reports.
+# ---------------------------------------------------------------------------
+
+proc finishedStatus(events: seq[TestEvent]): TestResultStatus =
+  ## The status of a run's `test-finished` event: the event the run's
+  ## counters read.
+  for event in events:
+    if event.kind == tekTestFinished and event.status.isSome:
+      return event.status.get
+  raise newException(ValueError, "the run reported no test-finished event")
+
+proc runSingleTest(root, file, selector: string):
+    ProviderResult[seq[TestEvent]] =
+  ## ``ct test run`` of the one test ``selector`` names, through the
+  ## provider's own run entry point.
+  newNimUnittestM1Provider().provider.run(TestScope(kind: tskSingle,
+    projectRoot: root, file: file, selector: selector))
+
+const
+  StandInNim = """#!/bin/sh
+# Stand-in for `nim c`: "builds" a source by copying the stand-in test binary
+# beside this script to the --out: path it is given.
+out=""
+for arg in "$@"; do
+  case "$arg" in
+    --out:*) out="${arg#--out:}" ;;
+  esac
+done
+[ -n "$out" ] || exit 2
+cp "$(dirname "$0")/stand-in-test-binary" "$out" && chmod 700 "$out"
+"""
+  StandInTestBinary = """#!/bin/sh
+# Stand-in for a test binary that answers the tests entry. Only the skipped
+# test writes a result file; the others leave the exit code as the answer.
+case "$*" in
+  "--entrypoint=list")
+    printf '%s%s\n' '{"schema":"entrypoints/1","entries":' \
+      '[{"name":"tests","select":["runtime"]}]}' ;;
+  "--entrypoint=tests --list")
+    printf 'math::passes\nmath::fails\nmath::skips\n' ;;
+  "--entrypoint=tests --run-exact=math::passes")
+    exit 0 ;;
+  "--entrypoint=tests --run-exact=math::fails")
+    exit 1 ;;
+  "--entrypoint=tests --run-exact=math::skips")
+    printf '{"status":"SKIP","skipReason":"not on this host"}' \
+      > "$NIMTEST_RESULT_FILE" ;;
+  *)
+    exit 3 ;;
+esac
+"""
+
+suite "ct-test Nim tests entry":
+  test "a source is built only if it imports what may answer the entry":
+    # Building is the expensive step of discovery, so `nimTestFileCatalog`
+    # builds a source only when this says yes: nim-entrypoints and the
+    # modules under it, reprobuild's ct_test_unittest_parallel shim, and
+    # std/unittest however it is spelled. Look-alikes are not built.
+    check importsTestsEntry(["std/unittest"])
+    check importsTestsEntry(["unittest"])
+    check importsTestsEntry(["\"std/unittest\""])
+    check importsTestsEntry(["std/os", "entrypoints"])
+    check importsTestsEntry(["entrypoints/tests"])
+    check importsTestsEntry(["ct_test_unittest_parallel"])
+    check not importsTestsEntry(newSeq[string]())
+    check not importsTestsEntry(["unittest2", "unittest_parallel"])
+    check not importsTestsEntry(["std/os", "std/strutils"])
+    check not importsTestsEntry(["entrypointsx", "vendor/entrypoints/tests"])
+
+  test "a test listing is read one name per line, its final newline dropped":
+    # `--entrypoint=tests --list` ends its last name with a newline: that ends
+    # the line, it is not one more (empty) name. A blank line inside the
+    # listing, a name listed twice, or no name at all is refused with why.
+    let listing = parseTestListing("math::add\nmath::mul\nloose\n")
+    check listing.problem == ""
+    check listing.names == @["math::add", "math::mul", "loose"]
+    check parseTestListing("a\r\nb\r\n").names == @["a", "b"]
+    check parseTestListing("only").names == @["only"]
+    check parseTestListing("").problem == "the listing names no tests"
+    let blank = parseTestListing("a\n\nb\n")
+    check blank.names.len == 0
+    check "empty test name (line 2)" in blank.problem
+    let twice = parseTestListing("a\nb\na\n")
+    check twice.names.len == 0
+    check "names a more than once" in twice.problem
+
+  test "a scope wider than one test is refused before anything is built":
+    # The provider runs one test at a time, by the name its binary lists. A
+    # file or project scope is refused with that reason, finishes errored
+    # (it was asked for and did not run), and builds nothing.
+    let root = createTempDir("ct-test-nim-scope-", "")
+    try:
+      let file = root / "tests" / "test_scope.nim"
+      createDir(root / "tests")
+      writeFile(file, "import std/unittest\n\ntest \"one\":\n  discard\n")
+      let provider = newNimUnittestM1Provider().provider
+      for kind in [tskFile, tskProject]:
+        checkpoint("scope: " & $kind)
+        let response = provider.run(TestScope(kind: kind, projectRoot: root,
+          file: file, selector: "one"))
+        check response.value.finishedStatus == tsErrored
+        check response.diagnostics.len == 1
+        check response.diagnostics.allIt(it.severity == dsError and
+          "runs one test at a time" in it.message and
+          ("a " & $kind & " scope was asked for") in it.message)
+      check not dirExists(buildDirFor(file))
+    finally:
+      removeDir(root)
+
+  when not defined(windows):
+    # The stand-ins are POSIX shell scripts.
+    test "a listed test runs by name; its exit code or result file decides":
+      # MOCK, AND WHY: no `nim` here builds a binary that answers the tests
+      # entry (that takes the codetracer Nim fork's std/unittest, or
+      # nim-entrypoints), so a stand-in `nim` first on PATH "builds" the
+      # source into a shell script that answers it: `--entrypoint=list`,
+      # `--entrypoint=tests --list`, and `--run-exact=<name>` for a test that
+      # passes, one that fails and one that skips. Everything on ct test's
+      # side is real: the build, the probe, the listing, the launch with
+      # NIMTEST_RESULT_FILE, and the reading of the file the test left, or
+      # did not leave.
+      let root = createTempDir("ct-test-nim-entry-", "")
+      let savedPath = getEnv("PATH")
+      try:
+        let bin = root / "bin"
+        createDir(bin)
+        createDir(root / "tests")
+        writeFile(bin / "nim", StandInNim)
+        writeFile(bin / "stand-in-test-binary", StandInTestBinary)
+        for script in ["nim", "stand-in-test-binary"]:
+          setFilePermissions(bin / script,
+            {fpUserRead, fpUserWrite, fpUserExec})
+        putEnv("PATH", bin & $PathSep & savedPath)
+        let file = root / "tests" / "test_entry.nim"
+        writeFile(file, "import std/unittest\n\nsuite \"math\":\n" &
+          "  test \"passes\":\n    discard\n" &
+          "  test \"fails\":\n    check false\n" &
+          "  test \"skips\":\n    skip()\n")
+
+        # Discovery: the names the binary lists, placed by the lexical scan,
+        # each runnable by that name.
+        let catalog = nimTestFileCatalog(root, file).value
+        check catalog.selectorsOf ==
+          @["math::passes", "math::fails", "math::skips"]
+        check catalog.items.allIt(TestsEntryTag in it.tags and
+          NotRunnableTag notin it.tags)
+        check catalog.items.mapIt(it.range.startLine) == @[4, 6, 8]
+
+        # A pass and a fail are the exit code's: a binary that writes no
+        # result file is read by its exit code alone, with no note.
+        let passed = runSingleTest(root, file, "math::passes")
+        check passed.value.finishedStatus == tsPassed
+        check passed.diagnostics.len == 0
+        let failed = runSingleTest(root, file, "math::fails")
+        check failed.value.finishedStatus == tsFailed
+        check failed.diagnostics.len == 1
+        check failed.diagnostics.allIt(it.severity == dsError and
+          "failed with exit code 1" in it.message)
+        # A test that exited 0 and whose result file says SKIP was skipped.
+        let skipped = runSingleTest(root, file, "math::skips")
+        check skipped.value.finishedStatus == tsSkipped
+        check skipped.diagnostics.len == 0
+        # A name the binary does not list is not run, and not passed.
+        let gone = runSingleTest(root, file, "math::gone")
+        check gone.value.finishedStatus == tsErrored
+        check gone.diagnostics.anyIt("no longer lists it" in it.message)
+      finally:
+        putEnv("PATH", savedPath)
+        removeDir(root)
