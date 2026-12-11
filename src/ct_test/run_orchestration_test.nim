@@ -480,6 +480,81 @@ suite "partition filtering":
     if selected.len == 1:
       check selected[0].item.id == items[1].id
 
+# ---------------------------------------------------------------------------
+# Worker thread count
+# ---------------------------------------------------------------------------
+
+const ThreadsEnvVar = "REPRO_TEST_THREADS"
+  ## Written out rather than read from ``ReproTestThreadsEnv``. The name is the
+  ## interface the design doc gives and other runners set, so if the constant
+  ## changes, these tests must fail rather than follow it.
+
+template withThreadsEnv(value: string; body: untyped) =
+  ## Run ``body`` with ``REPRO_TEST_THREADS`` set to ``value``, or unset when
+  ## ``value`` is empty, then restore whatever this process had before.
+  let hadThreadsEnv = existsEnv(ThreadsEnvVar)
+  let savedThreadsEnv = getEnv(ThreadsEnvVar)
+  if value.len == 0:
+    delEnv(ThreadsEnvVar)
+  else:
+    putEnv(ThreadsEnvVar, value)
+  try:
+    body
+  finally:
+    if hadThreadsEnv:
+      putEnv(ThreadsEnvVar, savedThreadsEnv)
+    else:
+      delEnv(ThreadsEnvVar)
+
+suite "worker thread count":
+  test "an explicit thread count wins over REPRO_TEST_THREADS":
+    withThreadsEnv("7"):
+      check resolveThreadCount(3) == 3
+      check resolveThreadCount(1) == 1
+
+  test "with no explicit count, REPRO_TEST_THREADS decides, spaces trimmed":
+    for (value, expected) in [("1", 1), ("7", 7), ("12", 12),
+                              (" 5\n", 5), ("\t11 ", 11)]:
+      withThreadsEnv(value):
+        checkpoint "REPRO_TEST_THREADS=" & escape(value)
+        check resolveThreadCount(0) == expected
+
+  test "REPRO_TEST_THREADS below one still gives one thread":
+    for value in ["0", "-3"]:
+      withThreadsEnv(value):
+        checkpoint "REPRO_TEST_THREADS=" & value
+        check resolveThreadCount(0) == 1
+
+  test "unset or not a number, the default is the CPU count":
+    let cpus = max(1, osproc.countProcessors())
+    for value in ["", "lots", "4x"]:
+      withThreadsEnv(value):
+        checkpoint "REPRO_TEST_THREADS=" & escape(value)
+        check resolveThreadCount(0) == cpus
+
+  test "runUnits takes its default thread count from REPRO_TEST_THREADS":
+    var registry = fixtureRegistry()
+    let units = enumerateRunUnits(fixtureResponse(@[
+      fixtureItem("a", 1, false), fixtureItem("b", 2, false),
+      fixtureItem("c", 3, false)]), registry)
+    withThreadsEnv("2"):
+      let runResult = runUnits(registry, units)
+      check runResult.threads == 2
+      check summarize(runResult).executed == 3
+
+  test "never more workers than units":
+    ## ``threads`` reports the workers actually used, and a run never starts
+    ## more of them than it has units to hand out.
+    var registry = fixtureRegistry()
+    let units = enumerateRunUnits(fixtureResponse(@[
+      fixtureItem("a", 1, false), fixtureItem("b", 2, true)]), registry)
+    let runResult = runUnits(registry, units, threads = 8)
+    check runResult.threads == 2
+    let summary = summarize(runResult)
+    check summary.threads == 2
+    check summary.executed == 2
+    check summaryToJson(summary)["threads"].getInt == 2
+
 proc finishedEvent(status: TestResultStatus): TestEvent =
   TestEvent(
     schemaVersion: TestEventSchemaVersion, kind: tekTestFinished,
