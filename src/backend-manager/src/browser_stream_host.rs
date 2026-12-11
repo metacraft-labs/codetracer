@@ -33,7 +33,10 @@
 //!
 //! The container is written under `<out_dir>/.record-web-partial/` while
 //! the session runs and renamed into place when it ends, so a reader of
-//! `<out_dir>` never meets a half-written recording.
+//! `<out_dir>` never meets a half-written recording.  The names below
+//! `<out_dir>` are opened without following links
+//! ([`crate::partial_output`]): a link, or anything but a regular file,
+//! where the partial recording belongs refuses the stream.
 //!
 //! # The recording id
 //!
@@ -63,7 +66,6 @@
 //! `write_all`, so a producer that dies leaves whole frames and no `End`:
 //! a stream the consumer classifies as unterminated rather than torn.
 
-use std::fs;
 use std::io;
 use std::io::Write;
 use std::net::SocketAddr;
@@ -88,6 +90,7 @@ use crate::browser_stream_receiver::{
     BrowserEvent, CtfsWriter, EncodedValue, GlobalSet, ImportedGlobalState, ImportedMemoryState,
     MemoryWrite, StreamReceiver, default_output_path,
 };
+use crate::partial_output::PartialOutput;
 
 /// Default listen address.  Matches the URL the browser runtime ships to
 /// (`ws://localhost:9230/ct-stream`).
@@ -684,10 +687,11 @@ pub struct CtfsRecordingWriter {
 /// its finalisation.
 struct OpenRecording {
     writer: CtfsTraceWriter,
-    /// Where the container is written while the session runs.  Renamed onto
-    /// the final path at session end, so a reader of `<out_dir>` never sees
-    /// a half-written `.ct`.
-    partial_path: PathBuf,
+    /// Where the container is written while the session runs, held through
+    /// the directories it was created in.  Renamed onto the final path at
+    /// session end, so a reader of `<out_dir>` never sees a half-written
+    /// `.ct`.
+    partial: PartialOutput,
     /// The whole boundary log so far, magic and version included.  Small: a
     /// browser recording's boundary log is the page's host interactions,
     /// not its memory.
@@ -916,14 +920,11 @@ impl CtfsRecordingWriter {
         let file_name = output_path
             .file_name()
             .ok_or_else(|| io::Error::other("the recording path has no file name"))?;
-        let partial_dir = self.out_dir.join(PARTIAL_DIR_NAME);
-        fs::create_dir_all(&partial_dir)?;
-        let partial_path = partial_dir.join(file_name);
-        // A previous run's leftover at this path is a recording that never
-        // finished; writing over it is right, appending to it would not be.
-        if partial_path.exists() {
-            fs::remove_file(&partial_path)?;
-        }
+        // A previous run's leftover at the partial path is a recording that
+        // never finished; it is removed, so the new one starts empty instead
+        // of being appended to.  A link there, or anything but a regular
+        // file, refuses the stream: nothing is written through it.
+        let partial = PartialOutput::create(&self.out_dir, PARTIAL_DIR_NAME, file_name)?;
 
         let mut writer = CtfsTraceWriter::new(&self.program, &self.args);
         if let Some(pinned) = &self.recording_id {
@@ -932,9 +933,12 @@ impl CtfsRecordingWriter {
             writer.set_recording_id(pinned.as_str());
         }
         TraceWriter::set_workdir(&mut writer, &self.workdir);
-        TraceWriter::begin_writing_trace_events(&mut writer, &partial_path).map_err(|e| {
-            io::Error::other(format!("could not start {}: {e}", partial_path.display()))
-        })?;
+        // The trace writer opens its container by path: give it the one that
+        // reaches the file just created, and check that it did.
+        TraceWriter::begin_writing_trace_events(&mut writer, partial.writer_path()).map_err(
+            |e| io::Error::other(format!("could not start {}: {e}", partial.path().display())),
+        )?;
+        partial.check_in_place()?;
 
         // `None` takes type id 0, which is `NONE_TYPE_ID` by the trace
         // format's convention; every other type is registered on first use.
@@ -962,7 +966,7 @@ impl CtfsRecordingWriter {
         self.output_path = Some(output_path);
         self.open = Some(OpenRecording {
             writer,
-            partial_path,
+            partial,
             boundary,
             tee,
             records: 0,
@@ -1401,8 +1405,16 @@ impl CtfsRecordingWriter {
 
         TraceWriter::finish_writing_trace_events(&mut open.writer)
             .map_err(|e| io::Error::other(format!("could not finish the recording: {e}")))?;
-        store_boundary_log(&open.partial_path, &open.boundary)?;
-        fs::rename(&open.partial_path, &output_path)?;
+        open.partial.check_in_place()?;
+        store_boundary_log(
+            open.partial.writer_path(),
+            open.partial.path(),
+            &open.boundary,
+        )?;
+        let final_name = output_path
+            .file_name()
+            .ok_or_else(|| io::Error::other("the recording path has no file name"))?;
+        open.partial.commit(final_name)?;
 
         self.session_ended = true;
         self.last_output_path = Some(output_path.clone());
@@ -1423,10 +1435,16 @@ impl CtfsRecordingWriter {
 ///
 /// The trace writer has already closed the container, so the file is
 /// appended through the CTFS append path — the same one snapshots are
-/// attached through (`WASM-Replay-Snapshots-And-Slices.md` §6).
-fn store_boundary_log(container: &std::path::Path, boundary: &[u8]) -> io::Result<()> {
+/// attached through (`WASM-Replay-Snapshots-And-Slices.md` §6).  That path
+/// opens by path: `container` is [`PartialOutput::writer_path`], and
+/// `shown_as` the path messages name.
+fn store_boundary_log(
+    container: &std::path::Path,
+    shown_as: &std::path::Path,
+    boundary: &[u8],
+) -> io::Result<()> {
     let ctfs_err = |what: &str, e: codetracer_ctfs::CtfsError| {
-        io::Error::other(format!("{what} {}: {e:?}", container.display()))
+        io::Error::other(format!("{what} {}: {e:?}", shown_as.display()))
     };
     let mut writer = codetracer_ctfs::CtfsWriter::open_append(container)
         .map_err(|e| ctfs_err("could not reopen", e))?;
@@ -3604,5 +3622,117 @@ mod idle_watchdog_tests {
         tokio::time::timeout(TEST_IDLE * 8, running.idle_shutdown())
             .await
             .expect("a failed handshake must not leak a connection slot");
+    }
+}
+
+/// What is found where a recording is written while its session runs,
+/// `<out_dir>/.record-web-partial/<program>.ct`, is opened without following
+/// links: a link there refuses the stream and changes nothing where it
+/// points, while a previous run's unfinished recording is cleared.
+#[cfg(all(test, unix))]
+mod partial_recording_tests {
+    use super::tests::{decode_log, stored_boundary_log};
+    use super::*;
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
+    use tempfile::TempDir;
+
+    /// A session of `frontend` with one record, in `out`: the result of the
+    /// record and of the session's end.
+    fn record_one_step(out: &Path) -> (io::Result<()>, io::Result<PathBuf>) {
+        let mut writer = CtfsRecordingWriter::new(out.to_path_buf(), out.to_path_buf());
+        writer.session_start("frontend", &[]).unwrap();
+        let step = writer.event(&BrowserEvent::Step { site_id: 0 });
+        let end = writer.session_end();
+        (step, end)
+    }
+
+    /// `<out>/.record-web-partial/`, as an earlier run left it.
+    fn partial_dir(out: &Path) -> PathBuf {
+        let dir = out.join(PARTIAL_DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn assert_refused_as_link(step: io::Result<()>, end: io::Result<PathBuf>) {
+        let refusal = step.expect_err("a link where the recording is written refuses the stream");
+        assert!(refusal.to_string().contains("symbolic link"), "{refusal}");
+        assert!(
+            end.is_err(),
+            "the session cannot end with a recording either"
+        );
+    }
+
+    #[test]
+    fn a_link_at_the_partial_recording_is_refused_and_its_target_untouched() {
+        let out = TempDir::new().unwrap();
+        let elsewhere = TempDir::new().unwrap();
+        let precious = elsewhere.path().join("precious");
+        std::fs::write(&precious, b"not a recording").unwrap();
+        let link = partial_dir(out.path()).join("frontend.ct");
+        symlink(&precious, &link).unwrap();
+
+        let (step, end) = record_one_step(out.path());
+        assert_refused_as_link(step, end);
+        assert_eq!(std::fs::read(&precious).unwrap(), b"not a recording");
+        assert_eq!(
+            std::fs::read_link(&link).unwrap(),
+            precious,
+            "the link stays"
+        );
+        assert!(
+            !out.path().join("frontend.ct").exists(),
+            "no recording lands"
+        );
+    }
+
+    #[test]
+    fn a_dangling_link_at_the_partial_recording_creates_nothing_where_it_points() {
+        let out = TempDir::new().unwrap();
+        let elsewhere = TempDir::new().unwrap();
+        let target = elsewhere.path().join("created-through-the-link");
+        symlink(&target, partial_dir(out.path()).join("frontend.ct")).unwrap();
+
+        let (step, end) = record_one_step(out.path());
+        assert_refused_as_link(step, end);
+        assert!(!target.exists(), "nothing is created where the link points");
+    }
+
+    #[test]
+    fn a_linked_partial_directory_is_refused_and_the_directory_it_names_untouched() {
+        let out = TempDir::new().unwrap();
+        let elsewhere = TempDir::new().unwrap();
+        let precious = elsewhere.path().join("frontend.ct");
+        std::fs::write(&precious, b"another recording").unwrap();
+        symlink(elsewhere.path(), out.path().join(PARTIAL_DIR_NAME)).unwrap();
+
+        let (step, end) = record_one_step(out.path());
+        assert_refused_as_link(step, end);
+        assert_eq!(std::fs::read(&precious).unwrap(), b"another recording");
+        let names: Vec<_> = std::fs::read_dir(elsewhere.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["frontend.ct"], "nothing else appears there");
+    }
+
+    /// The control: a regular leftover is a previous run's unfinished
+    /// recording, which is cleared, and the session records as usual.
+    #[test]
+    fn a_leftover_partial_recording_is_cleared_and_the_session_proceeds() {
+        let out = TempDir::new().unwrap();
+        let leftover = partial_dir(out.path()).join("frontend.ct");
+        std::fs::write(&leftover, b"an unfinished recording from an earlier run").unwrap();
+
+        let (step, end) = record_one_step(out.path());
+        step.expect("a regular leftover does not refuse the stream");
+        let ct = end.expect("the session ends with a recording");
+        assert_eq!(ct, out.path().join("frontend.ct"));
+        let log = decode_log(&stored_boundary_log(&ct));
+        assert!(log.complete, "the recording is complete");
+        assert!(
+            !leftover.exists(),
+            "nothing is left in the partial directory"
+        );
     }
 }
