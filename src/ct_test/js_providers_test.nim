@@ -902,3 +902,177 @@ test('top level todo', { todo: 'later' }, () => { assert.fail('ignored'); });
           check recordFrom(workspace).chosenCommand.contains(configuredCli)
         withoutEnvValue("CODETRACER_JS_RECORDER_PATH"):
           check recordFrom(workspace).chosenCommand.contains(pathCli)
+
+suite "ct-test M7 JavaScript providers: detection, item shapes and TAP trust":
+  test "a jest block in package.json is enough to detect a Jest project":
+    ## Jest reads its configuration from a top-level `"jest"` key in
+    ## package.json as an alternative to jest.config.*, and a workspace
+    ## package often gets the jest binary from the repository root instead of
+    ## its own dependencies. Such a package declares Jest only through that
+    ## key and must still be detected. The control is the same package
+    ## without the key.
+    let project = getTempDir() / ("ct-jest-package-key-" &
+      $getCurrentProcessId())
+    removeDir(project)
+    createDir(project)
+    defer: removeDir(project)
+    writeFile(project / "package.json", """{
+  "name": "ct-test-jest-package-key",
+  "private": true,
+  "scripts": { "test": "node scripts/run-tests.js" },
+  "jest": { "testEnvironment": "node" }
+}
+""")
+    check hasJestProject(project)
+    check newJsJestM1Provider().provider.detect(project).value
+
+    writeFile(project / "package.json", """{
+  "name": "ct-test-jest-package-key",
+  "private": true,
+  "scripts": { "test": "node scripts/run-tests.js" }
+}
+""")
+    check not hasJestProject(project)
+
+  test "node:test items are suites or cases and start on the callee's column":
+    ## The kind tells a caller whether an item is a container (`describe`)
+    ## or a leaf it can run on its own (`it` / `test`), and the range is what
+    ## an editor highlights: it starts ON the `describe` / `it` / `test`
+    ## identifier and ends on its last character, 1-based like the line.
+    let catalog = nodeTestFileCatalog(nodeRoot(), nodeSample()).value
+    let suiteItem = catalog.itemBySelector(NodeSuiteSelector)
+    let runs = catalog.itemBySelector(NodeRunsSelector)
+    let asyncRun = catalog.itemBySelector(NodeAsyncSelector)
+    let top = catalog.itemBySelector("test/sample.test.js::top level node")
+    check suiteItem.kind == tikSuite
+    check runs.kind == tikCase
+    check asyncRun.kind == tikCase
+    check top.kind == tikCase
+    # `describe("node runner", …` opens line 8 at column 1.
+    check suiteItem.range.startColumn == 1
+    check suiteItem.range.endColumn == 8
+    # `  it("runs js", …` on line 9, indented by two spaces.
+    check runs.range.startLine == 9
+    check runs.range.startColumn == 3
+    check runs.range.endColumn == 4
+    # `  test("runs async js", …` on line 13.
+    check asyncRun.range.startColumn == 3
+    check asyncRun.range.endColumn == 6
+    # `test("top level node", …` on line 18.
+    check top.range.startLine == 18
+    check top.range.startColumn == 1
+    check top.range.endColumn == 4
+
+  test "Vitest items are suites or cases and start on the callee's column":
+    ## The same promise for Vitest, including a modifier chain: for
+    ## `test.concurrent(` the range covers `test` and the modifier becomes a
+    ## tag, and a nested `describe` is a suite like the outer one.
+    let catalog = vitestFileCatalog(vitestRoot(), vitestSample()).value
+    let math = catalog.itemBySelector("tests/math.spec.ts::math")
+    let adds = catalog.itemBySelector("tests/math.spec.ts::math > adds")
+    let nested = catalog.itemBySelector("tests/math.spec.ts::math > nested")
+    let asyncSquare = catalog.itemBySelector(VitestAsyncSelector)
+    let todo = catalog.itemBySelector(
+      "tests/math.spec.ts::documents todo support")
+    check math.kind == tikSuite
+    check nested.kind == tikSuite
+    check adds.kind == tikCase
+    check asyncSquare.kind == tikCase
+    check todo.kind == tikCase
+    # `describe("math", …` on line 7, `  it("adds", …` on line 8,
+    # `  describe("nested", …` on line 12, `    test.concurrent(…` on line 13
+    # and `test.todo(…` on line 19.
+    check math.range.startColumn == 1
+    check math.range.endColumn == 8
+    check adds.range.startColumn == 3
+    check adds.range.endColumn == 4
+    check nested.range.startColumn == 3
+    check nested.range.endColumn == 10
+    check asyncSquare.range.startLine == 13
+    check asyncSquare.range.startColumn == 5
+    check asyncSquare.range.endColumn == 8
+    check todo.range.startLine == 19
+    check todo.range.startColumn == 1
+    check todo.range.endColumn == 4
+
+  test "discovery survives a file cut off inside a template-literal test name":
+    ## Editors ask for test locations while a file is being typed, so the
+    ## parser sees files that stop anywhere. One that ends inside a template
+    ## literal right after a `$` (an interpolation still being typed) must
+    ## yield the complete tests and drop the unfinished one, for every JS
+    ## provider, rather than read past the end of the file.
+    let project = nodeScratchProject("ct-js-truncated-template",
+      "typing.test.js",
+      "const { test } = require('node:test');\n" &
+      "test('already complete', () => {});\n" &
+      "test(`costs $")
+    defer: removeDir(project)
+    let typing = project / "test" / "typing.test.js"
+    check readFile(typing).endsWith("$")
+
+    let nodeCatalog = nodeTestFileCatalog(project, typing)
+    check nodeCatalog.diagnostics.len == 0
+    check nodeCatalog.value.selectors ==
+      @["test/typing.test.js::already complete"]
+    check jestFileCatalog(project, typing).value.selectors ==
+      @["test/typing.test.js::already complete"]
+    check vitestFileCatalog(project, typing).value.selectors ==
+      @["test/typing.test.js::already complete"]
+
+  test "node:test TAP needs its header, and a cancelled test is not believed":
+    ## Two more streams the provider must refuse, so the run falls back to
+    ## the exit code instead of trusting a parse.
+    ##
+    ## 1. A plan and a full set of counters are not enough: every stream
+    ##    node's TAP reporter writes opens with `TAP version`, and without it
+    ##    the text is not known to be that reporter's. The control is the
+    ##    same stream with the header, which is believed.
+    let body = "ok 1 - a\n1..1\n# tests 1\n# pass 1\n# fail 0\n" &
+      "# skipped 0\n# todo 0\n"
+    let headless = parseNodeTapResults("js-node-test", "run-1", "unit-1",
+      body)
+    check not headless.usable
+    check headless.reason.contains("did not produce a TAP stream")
+    check headless.events.len == 0
+    let headed = parseNodeTapResults("js-node-test", "run-1", "unit-1",
+      "TAP version 13\n" & body)
+    check headed.usable
+    check headed.events.len == 1
+
+    # 2. A cancelled test. Node writes it as `not ok` but counts it under
+    #    `# cancelled`, not `# fail`, so the tallies agree on tests and
+    #    passes and disagree on failures alone. The provider deliberately
+    #    does not guess which tally a cancellation belongs to; the stream is
+    #    refused. This is Node 22's output for a test that hit its timeout,
+    #    timings as recorded and only the location's path shortened.
+    let cancelled = parseNodeTapResults("js-node-test", "run-1", "unit-1",
+      """TAP version 13
+# Subtest: finishes
+ok 1 - finishes
+  ---
+  duration_ms: 0.441225
+  type: 'test'
+  ...
+# Subtest: gives up
+not ok 2 - gives up
+  ---
+  duration_ms: 20.668964
+  type: 'test'
+  location: '/work/test/cancelled.test.js:5:1'
+  failureType: 'testTimeoutFailure'
+  error: 'test timed out after 20ms'
+  code: 'ERR_TEST_FAILURE'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 1
+# fail 0
+# cancelled 1
+# skipped 0
+# todo 0
+# duration_ms 535.939489
+""")
+    check not cancelled.usable
+    check cancelled.reason.contains("did not parse consistently")
+    check cancelled.events.len == 0
