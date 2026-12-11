@@ -2888,4 +2888,147 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dest);
     }
+
+    // -----------------------------------------------------------------
+    // Where a connection goes, how every dive-in URL parameter is read,
+    // and which manifest entries are fetched.
+    // -----------------------------------------------------------------
+
+    /// A connection always goes to an explicit port, the scheme's default
+    /// when the URL names none, while the `Host` header leaves a default
+    /// port out.
+    #[test]
+    fn a_gateway_without_a_port_is_reached_on_its_schemes_default_port() {
+        for (base, socket_address, authority) in [
+            ("http://gw", "gw:80", "gw"),
+            ("https://gw", "gw:443", "gw"),
+            ("http://gw:8080", "gw:8080", "gw:8080"),
+            ("http://[::1]", "[::1]:80", "[::1]"),
+        ] {
+            let gateway = origin(base);
+            assert_eq!(gateway.socket_address(), socket_address, "{base}");
+            assert_eq!(gateway.authority(), authority, "{base}");
+        }
+    }
+
+    /// Every dive-in URL parameter is read under both of its spellings:
+    /// camelCase, as replay-client links carry them, and snake_case.
+    #[test]
+    fn parse_dive_in_url_reads_both_spellings_of_every_parameter() {
+        let rid = "01a155b2-c265-74af-bded-9a97c782cf31";
+        let expected = DiveInUrl {
+            origin: origin("http://gw"),
+            gateway_base_url: Some(origin("http://gw")),
+            recording_id: Some(rid.to_string()),
+            trace_id: "t".to_string(),
+            span_id: "s".to_string(),
+            auth_token: Some("a".to_string()),
+            share_token: Some("sh".to_string()),
+        };
+        for query in [
+            format!(
+                "recording_id={rid}&trace_id=t&span_id=s&auth_token=a&share_token=sh\
+                 &gateway_base_url=http%3A%2F%2Fgw"
+            ),
+            format!(
+                "recordingId={rid}&traceId=t&spanId=s&authToken=a&shareToken=sh\
+                 &gatewayBaseUrl=http%3A%2F%2Fgw"
+            ),
+        ] {
+            let url = format!("http://gw/replay-client/?{query}");
+            assert_eq!(parse_dive_in_url(&url).unwrap(), expected, "{query}");
+        }
+    }
+
+    /// A port is one to five digits, leading zeros included: a sixth digit
+    /// is refused even when the number it spells fits.
+    #[test]
+    fn a_port_is_one_to_five_digits() {
+        assert_eq!(origin("http://gw:00080"), origin("http://gw"));
+        assert!(Origin::parse_base_url("http://gw:000080").is_err());
+        assert!(parse_dive_in_url("http://gw:000080/x?trace_id=t").is_err());
+    }
+
+    /// A recording id is exactly a UUID: one with a trailing hex digit is
+    /// refused rather than taken for another recording.
+    #[test]
+    fn a_recording_id_longer_than_a_uuid_is_refused() {
+        let rid = "01a155b2-c265-74af-bded-9a97c782cf31";
+        assert!(parse_dive_in_url(&format!("http://gw/x?recording_id={rid}")).is_ok());
+        let err = parse_dive_in_url(&format!("http://gw/x?recording_id={rid}0")).unwrap_err();
+        assert!(err.contains("not a hyphenated UUID"), "{err}");
+    }
+
+    /// A percent escape cut short at the end of a value is kept as
+    /// written, rather than read past the value's end.
+    #[test]
+    fn a_truncated_percent_escape_is_kept_as_written() {
+        assert_eq!(url_decode("100%2"), "100%2");
+        assert_eq!(url_decode("%4"), "%4");
+        assert_eq!(url_decode("%"), "%");
+        let parsed = parse_dive_in_url("http://gw/x?trace_id=t%2").unwrap();
+        assert_eq!(parsed.trace_id, "t%2");
+    }
+
+    /// An `@` after the authority is not user information: the redacted
+    /// URL keeps its host.
+    #[test]
+    fn redact_url_keeps_the_host_of_a_path_with_an_at_sign() {
+        assert_eq!(
+            redact_url("http://gw/users/@me?trace_id=t"),
+            "http://gw/users/@me?trace_id=t"
+        );
+        assert_eq!(
+            redact_url("http://u:p@gw/users/@me"),
+            "http://<redacted>@gw/users/@me"
+        );
+    }
+
+    /// `redact_url` replaces any fragment, whatever comes before it.
+    #[test]
+    fn redact_url_replaces_any_fragment() {
+        assert_eq!(redact_url("http://gw/p#secret"), "http://gw/p#<redacted>");
+        assert_eq!(
+            redact_url("http://gw/p?trace_id=t#secret"),
+            "http://gw/p?trace_id=t#<redacted>"
+        );
+    }
+
+    /// Of a materialised trace's artifacts only the trace payload is
+    /// fetched: an artifact of another kind is not, even as a `.ct`.
+    #[test]
+    fn only_the_materialised_trace_payload_is_fetched() {
+        let manifest = json!({
+            "materializedTraceArtifacts": [
+                {"artifactKey": "t/r/index.ct", "artifactKind": "materialized_trace_index_v1"},
+                {"artifactKey": "t/r/trace.ct", "artifactKind": "materialized_trace_v1"},
+                {"artifactKey": "t/r/untyped.ct"},
+            ]
+        });
+        assert_eq!(list_manifest_object_keys(&manifest), vec!["t/r/trace.ct"]);
+    }
+
+    /// A file object's digest is exactly 32 lower-case hex digits, and an
+    /// entry without an object key is not fetched.
+    #[test]
+    fn only_well_formed_file_objects_are_listed() {
+        let digest = "b4453a2642aa01c472233bd68b73735a";
+        assert!(!is_file_object_relative_path(&format!(
+            "cas/files/b4/{digest}0"
+        )));
+        assert!(!is_file_object_relative_path(&format!(
+            "cas/files/b4/b4{}",
+            "z".repeat(30)
+        )));
+        let path = format!("cas/files/b4/{digest}");
+        let manifest = json!({"fileObjects": [
+            {"objectKey": "", "relativePath": &path},
+            {"relativePath": &path},
+            {"objectKey": "k", "relativePath": &path},
+        ]});
+        assert_eq!(
+            list_manifest_file_objects(&manifest),
+            vec![("k".to_string(), path)]
+        );
+    }
 }
