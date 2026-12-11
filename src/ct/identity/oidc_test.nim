@@ -21,9 +21,10 @@ import std/[asyncdispatch, json, strutils, unittest]
 import ../../common/assertion_tally
 import nim_everywhere/http
 import nim_everywhere/platform
+import ../../frontend/viewmodel/platform/outcome
 import ./oidc
 
-const ExpectedAssertions = 52
+const ExpectedAssertions = 81
 var counted = 0
 template ck(cond: untyped) =
   inc counted
@@ -267,6 +268,78 @@ suite "keys":
     let r = waitFor c.fetchJwks()
     ck r.error.contains("no usable signing keys")
     ck r.keys.len == 0
+
+suite "a refusal to renew keeps its kind, and invalid_grant is a revocation":
+  # `session.refresh` marks a session revoked on `pkAccessDenied` and on
+  # nothing else, so how this driver classifies the token endpoint's answer
+  # decides whether a revocation takes effect at the next refresh or only when
+  # the ID token expires. RFC 6749 §5.2 names the code: `invalid_grant`.
+  proc refreshingSession(reply: HttpResponse): (IdentitySession, FakeHttp) =
+    ## A session over the REAL bridge (`newHttpIdentityTransport`), whose
+    ## refresh gets `reply`. No token is admitted, so `refresh` plans a fetch.
+    let fake = newFakeHttp(@[response(200, discoveryDoc()), reply])
+    let c = clientWith(fake)
+    discard waitFor c.discover()
+    let s = newIdentitySession(newHttpIdentityTransport(c, "REFRESH-SECRET", @[]),
+                               @[], Issuer, ClientId)
+    (s, fake)
+
+  test "the token endpoint's answers map to the kinds the session reads":
+    ck refreshRefusalKind(response(400, $(%*{"error": "invalid_grant"}))) ==
+      pkAccessDenied
+    ck refreshRefusalKind(response(400, $(%*{
+      "error": "invalid_grant",
+      "error_description": "the refresh token was revoked"}))) == pkAccessDenied
+    ck refreshRefusalKind(response(599, "network is unreachable")) == pkTransport
+    # Read from the parsed `error` member, never found in the text.
+    ck refreshRefusalKind(response(400, $(%*{
+      "error": "invalid_client",
+      "error_description": "not invalid_grant"}))) == pkFailed
+    ck refreshRefusalKind(response(502, "<html>invalid_grant</html>")) == pkFailed
+    ck refreshRefusalKind(response(400, "")) == pkFailed
+    ck refreshRefusalKind(response(400, $(%*["invalid_grant"]))) == pkFailed
+    ck refreshRefusalKind(response(400, $(%*{"error": ["invalid_grant"]}))) ==
+      pkFailed
+
+  test "an invalid_grant refusal revokes the session through the real bridge":
+    let (s, fake) = refreshingSession(
+      response(400, $(%*{"error": "invalid_grant"})))
+    let outcome = waitFor s.refresh(1_000)
+    ck not outcome.ok
+    ck outcome.error.kind == pkAccessDenied
+    ck s.isRevoked
+    # The issuer's answer is kept for a log, in `detail`; the message is ours.
+    ck outcome.error.detail.contains("invalid_grant")
+    ck not outcome.error.message.contains("HTTP")
+    ck s.tokenFetches == 1
+    ck bodyOf(fake, 1).contains("grant_type=refresh_token")
+
+  test "an unreachable issuer, or any other refusal, does not revoke":
+    # A dropped connection must leave a valid session valid, and an answer
+    # that only MENTIONS the code is not the issuer saying it.
+    for reply in [response(599, "network is unreachable"),
+                  response(400, $(%*{"error": "invalid_client",
+                                     "error_description": "invalid_grant"})),
+                  response(500, "invalid_grant")]:
+      let (s, _) = refreshingSession(reply)
+      let outcome = waitFor s.refresh(1_000)
+      ck not outcome.ok
+      ck outcome.error.kind != pkAccessDenied
+      ck not s.isRevoked
+    let (unreachable, _) = refreshingSession(
+      response(599, "network is unreachable"))
+    ck (waitFor unreachable.refresh(1_000)).error.kind == pkTransport
+
+  test "a failed refresh is reported with its own kind, never as a generic one":
+    # `refreshFailure` is the bridge's mapping, asserted directly: the kind
+    # passes through, and an unset kind on a failure still reads as a failure.
+    ck refreshFailure(GrantResult(error: "x", errorKind: pkAccessDenied)).kind ==
+      pkAccessDenied
+    ck refreshFailure(GrantResult(error: "x", errorKind: pkTransport)).kind ==
+      pkTransport
+    ck refreshFailure(GrantResult(error: "x")).kind == pkFailed
+    ck refreshFailure(GrantResult(error: "HTTP 400 body",
+                                  errorKind: pkFailed)).detail == "HTTP 400 body"
 
 whenEveryTestRan "assertion count":
   echo "CHECKS: " & $counted

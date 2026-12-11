@@ -75,6 +75,13 @@ SUITE3="src/frontend/viewmodel/tests/unit/test_device_grant.nim"
 # scored a MISS.
 MODULE4="src/frontend/viewmodel/identity/jwt.nim"
 SUITE4="src/frontend/viewmodel/tests/unit/test_identity_jwt.nim"
+# A FIFTH PAIR, for the driver's refresh mapping: `oidc.nim` decides which kind
+# a refused refresh reaches `session.refresh` with, and so whether a revocation
+# takes effect. Its suite is native only (it drives `std/asyncdispatch` and
+# needs `-d:ssl` for `http_transport.nim`), so the pair carries its own flags
+# and runs on the C backend alone, with the `ct-cli-units` lane's switches.
+MODULE5="src/ct/identity/oidc.nim"
+SUITE5="src/ct/identity/oidc_test.nim"
 
 # Which pair the arms below currently operate on. `use_pair` swaps both at
 # once, so an arm can never mutate one module and run the other's suite —
@@ -87,7 +94,10 @@ SUITE4="src/frontend/viewmodel/tests/unit/test_identity_jwt.nim"
 active_module="${MODULE}"
 active_suite="${SUITE}"
 active_cases=13
+active_flags=""
 use_pair() {
+	active_flags=""
+	active_backends="${backends}"
 	case "$1" in
 	token)
 		active_module="${MODULE}"
@@ -109,12 +119,20 @@ use_pair() {
 		active_suite="${SUITE3}"
 		active_cases=14
 		;;
+	oidc)
+		active_module="${MODULE5}"
+		active_suite="${SUITE5}"
+		active_cases=20
+		active_flags="--mm:refc -d:ssl -d:useOpenssl3"
+		active_backends="c"
+		;;
 	esac
 }
 cache_root="$(ct_nim_cache_root "${repo_root}")"
 work="$(mktemp -d)"
 backends="c js"
 [ "${CT_IDENTITY_ARMS:-}" = "c" ] && backends="c"
+active_backends="${backends}"
 
 arms=0
 misses=0
@@ -131,6 +149,9 @@ cleanup() {
 	fi
 	if [ -f "${work}/jwt.nim.orig" ]; then
 		cp "${work}/jwt.nim.orig" "${MODULE4}" 2>/dev/null || true
+	fi
+	if [ -f "${work}/oidc.nim.orig" ]; then
+		cp "${work}/oidc.nim.orig" "${MODULE5}" 2>/dev/null || true
 	fi
 	rm -rf "${work}"
 }
@@ -167,6 +188,11 @@ cp "${MODULE3}" "${work}/device_grant.nim.orig"
 	exit 2
 }
 cp "${MODULE4}" "${work}/jwt.nim.orig"
+[ -f "${MODULE5}" ] || {
+	echo "${MODULE5} does not exist; this proof has no subject" >&2
+	exit 2
+}
+cp "${MODULE5}" "${work}/oidc.nim.orig"
 
 # run_suite BACKEND -> transcript in ${work}/out.BACKEND ; echoes a state word
 #   ran      the suite compiled and produced case results
@@ -174,7 +200,8 @@ cp "${MODULE4}" "${work}/jwt.nim.orig"
 run_suite() {
 	local backend="$1" out="${work}/out.$1"
 	if [ "${backend}" = "c" ]; then
-		nim c --hints:off --warnings:off \
+		# shellcheck disable=SC2086 # the pair's switches are separate words
+		nim c --hints:off --warnings:off ${active_flags} \
 			--nimcache:"${cache_root}/idmut-c" \
 			-o:"${work}/suite-bin" -r "${active_suite}" >"${out}" 2>&1
 	else
@@ -198,6 +225,7 @@ pristine_of() {
 	"${MODULE2}") printf '%s' "${work}/session.nim.orig" ;;
 	"${MODULE3}") printf '%s' "${work}/device_grant.nim.orig" ;;
 	"${MODULE4}") printf '%s' "${work}/jwt.nim.orig" ;;
+	"${MODULE5}") printf '%s' "${work}/oidc.nim.orig" ;;
 	*) printf '%s' "${work}/token.nim.orig" ;;
 	esac
 }
@@ -222,7 +250,7 @@ arm() {
 		return
 	fi
 	local b state ok=1
-	for b in ${backends}; do
+	for b in ${active_backends}; do
 		state="$(run_suite "${b}")"
 		if [ "${state}" = "nobuild" ]; then
 			miss "${label}: the mutated module did not compile on ${b}; the assertion never ran, so this is not a kill"
@@ -718,13 +746,63 @@ else
 	note "J8 skipped: it needs both backends (CT_IDENTITY_ARMS=c is set)"
 fi
 
+# ---------------------------------------------------------------------------
+echo
+echo "Control arm: the unmutated OIDC driver (native only)"
+# ---------------------------------------------------------------------------
+use_pair oidc
+control_ok=1
+for b in ${active_backends}; do
+	state="$(run_suite "${b}")"
+	if [ "${state}" != "ran" ]; then
+		printf '  [MISS]   control(oidc): the suite did not build on %s\n' "${b}"
+		tail -12 "${work}/out.${b}" | sed 's/^/    /'
+		control_ok=0
+		continue
+	fi
+	n_ok="$(grep -c '\[OK\]' "${work}/out.${b}" || true)"
+	n_bad="$(grep -c '\[FAILED\]' "${work}/out.${b}" || true)"
+	if [ "${n_bad}" -eq 0 ] && [ "${n_ok}" -eq "${active_cases}" ]; then
+		printf '  [OK]     control(oidc): %s backend, %s cases, 0 failures\n' "${b}" "${n_ok}"
+	else
+		printf '  [MISS]   control(oidc): %s backend, %s ok / %s failed (expected %s / 0)\n' \
+			"${b}" "${n_ok}" "${n_bad}" "${active_cases}"
+		control_ok=0
+	fi
+done
+arms=$((arms + 1))
+[ "${control_ok}" = "1" ] || misses=$((misses + 1))
+echo
+
+# ---------------------------------------------------------------------------
+echo "Mutation arms for ${MODULE5} — how a refused refresh reaches the session"
+# ---------------------------------------------------------------------------
+
+# O1 IS THE REVOCATION ITSELF. RFC 6749 §5.2's `invalid_grant` is how an
+# issuer says a refresh token was revoked, and `session.refresh` ends a session
+# only on `pkAccessDenied`; read as a generic failure, the session stays in
+# force until its ID token expires.
+arm "O1  invalid_grant is read as a generic refusal" \
+	"an invalid_grant refusal revokes the session through the real bridge" \
+	's/  if answer.kind == JObject and answer{"error"}.getStr() == "invalid_grant":/  if false:/'
+
+# O2 restores the bridge as it was: every refusal reported as `pkFailed`,
+# whatever `refreshGrant` classified it as.
+arm "O2  the bridge drops the refusal's kind" \
+	"an invalid_grant refusal revokes the session through the real bridge" \
+	's/            future.complete(failed\[string\](refreshFailure(r)))/            future.complete(failed[string](platformError(pkFailed, "the refresh was refused", r.error)))/'
+
+arm "O3  an unreachable issuer is reported as a refusal" \
+	"an unreachable issuer, or any other refusal, does not revoke" \
+	's/^    return pkTransport$/    discard/'
+
 echo
 echo "${arms} arm(s), ${misses} miss(es)"
 if [ "${misses}" -gt 0 ]; then
 	echo "RESULT: FAILED — ${misses} arm(s) did not kill on their own case"
 	exit 1
 fi
-echo "RESULT: OK — ${arms} mutation arm(s) over the identity layer (${MODULE}, ${MODULE2}, ${MODULE3}); each reddened the case it names"
+echo "RESULT: OK — ${arms} mutation arm(s) over the identity layer (${MODULE}, ${MODULE2}, ${MODULE3}, ${MODULE4}, ${MODULE5}); each reddened the case it names"
 echo "  SCOPE, because this line used to claim more than it checks: this is NOT"
 echo '  "every assertion family has a mutation". The arms are a hand-written list'
 echo "  and nothing here reads the suites' case names, so a case that no arm"

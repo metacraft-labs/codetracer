@@ -107,6 +107,13 @@ type
   GrantResult* = object
     error*: string
     grant*: TokenGrant
+    errorKind*: PlatformErrorKind
+      ## What kind of failure `error` reports, `pkNone` exactly when it is
+      ## empty. `refreshGrant` takes it from the issuer's answer through
+      ## `refreshRefusalKind`, and `refreshFailure` hands it to
+      ## `session.refresh`, which marks a session revoked on `pkAccessDenied`
+      ## and on nothing else. The device-grant loop reports its own terminal
+      ## outcomes as `pkFailed`, with the reason in `error`.
 
   JwksResult* = object
     error*: string
@@ -230,11 +237,53 @@ proc fetchJwks*(c: OidcClient): Future[JwksResult] {.async.} =
       c.configField.jwksUri)
   JwksResult(keys: keys)
 
+proc refreshRefusalKind*(reply: HttpResponse): PlatformErrorKind =
+  ## How `session.refresh` must read the token endpoint's answer to a refresh
+  ## that did not succeed. Exported so the mapping is tested without a
+  ## network.
+  ##
+  ## * The issuer was not reached: `pkTransport`. A dropped connection must
+  ##   leave a valid session valid.
+  ## * RFC 6749 §5.2's `invalid_grant`
+  ##   (https://www.rfc-editor.org/rfc/rfc6749#section-5.2): `pkAccessDenied`,
+  ##   the kind `session.refresh` marks a session revoked on. That code is how
+  ##   an authorization server says a refresh token "is invalid, expired,
+  ##   revoked", so it is the revocation notice OIDC has.
+  ## * Anything else: `pkFailed`.
+  ##
+  ## The code is read from the parsed `error` member, never searched for in the
+  ## body: an `error_description` or an HTML error page that merely mentions
+  ## `invalid_grant` is not the issuer saying it.
+  if isTransportFailure(reply):
+    return pkTransport
+  var answer: JsonNode
+  try:
+    answer = parseJson(reply.body)
+  except CatchableError:
+    return pkFailed
+  if answer.kind == JObject and answer{"error"}.getStr() == "invalid_grant":
+    return pkAccessDenied
+  pkFailed
+
+func refreshFailure*(r: GrantResult): outcome.PlatformError =
+  ## The error `IdentityTransport.fetchToken` reports for a refresh that
+  ## yielded no token. The KIND is what `session.refresh` acts on, so it is
+  ## `r.errorKind` (`pkFailed` if unset). The message is a fixed sentence and
+  ## the issuer's own answer goes in `detail`, which nothing parses.
+  let kind = if r.errorKind == pkNone: pkFailed else: r.errorKind
+  let message =
+    case kind
+    of pkAccessDenied: "the issuer refused to renew this session"
+    of pkTransport: "the token endpoint could not be reached"
+    else: "the refresh was refused"
+  platformError(kind, message, r.error)
+
 proc refreshGrant*(c: OidcClient; refreshToken: string
                   ): Future[GrantResult] {.async.} =
   ## RFC 6749 §6. This is what `IdentityTransport.fetchToken` is.
   if not c.discoveredField:
-    return GrantResult(error: "discovery has not run, so there is no token endpoint")
+    return GrantResult(errorKind: pkFailed,
+      error: "discovery has not run, so there is no token endpoint")
   let reply = await c.transportField(
     newRequest(hmPost, c.configField.tokenEndpoint,
                formEncode({"client_id": c.clientIdField,
@@ -242,13 +291,16 @@ proc refreshGrant*(c: OidcClient; refreshToken: string
                            "refresh_token": refreshToken,
                            "scope": c.scopesField}), FormHeaders))
   if reply.status != 200:
-    return GrantResult(error: "the refresh was refused: " &
-      (if isTransportFailure(reply): reply.body
-       else: "HTTP " & $reply.status & " " & reply.body))
+    let kind = refreshRefusalKind(reply)
+    return GrantResult(errorKind: kind, error:
+      if kind == pkTransport:
+        "the token endpoint could not be reached: " & reply.body
+      else:
+        "the refresh was refused: HTTP " & $reply.status & " " & reply.body)
   var grant: TokenGrant
   let parseError = parseTokenGrant(reply.body, epochTime().int64, grant)
   if parseError.len > 0:
-    return GrantResult(error: parseError)
+    return GrantResult(errorKind: pkFailed, error: parseError)
   GrantResult(grant: grant)
 
 # ---------------------------------------------------------------------------
@@ -275,7 +327,7 @@ proc awaitDeviceGrant*(c: OidcClient; auth: DeviceAuthorization;
   var interval = auth.pollInterval
   while true:
     if windowClosed(auth, nowUnix()):
-      return GrantResult(error: terminalDetail(poExpired))
+      return GrantResult(errorKind: pkFailed, error: terminalDetail(poExpired))
     await sleepSeconds(interval)
     let poll = await c.pollOnce(auth)
     if onPoll != nil:
@@ -285,14 +337,14 @@ proc awaitDeviceGrant*(c: OidcClient; auth: DeviceAuthorization;
       var grant: TokenGrant
       let parseError = parseTokenGrant(poll.payload, nowUnix(), grant)
       if parseError.len > 0:
-        return GrantResult(error: parseError)
+        return GrantResult(errorKind: pkFailed, error: parseError)
       return GrantResult(grant: grant)
     if not shouldKeepPolling(poll.outcome, auth, nowUnix()):
       # A transport failure classified itself `poPending` above, so the only
       # way out of the loop other than completion is an answer the RFC defines
       # as terminal, or our own deadline.
       let detail = terminalDetail(poll.outcome)
-      return GrantResult(
+      return GrantResult(errorKind: pkFailed,
         error: if detail.len > 0: detail
                else: terminalDetail(poExpired))
 
@@ -325,10 +377,13 @@ proc newHttpIdentityTransport*(c: OidcClient; refreshToken: string;
             pkTransport, "the token endpoint could not be reached",
             call.error.msg)))
         else:
+          # The refusal keeps its kind on the way to `session.refresh`. It was
+          # once reported as `pkFailed` whatever the issuer said, so an
+          # `invalid_grant` never marked the session revoked and it stayed in
+          # force until its `exp`.
           let r = call.read()
           if r.error.len > 0:
-            future.complete(failed[string](platformError(
-              pkFailed, "the refresh was refused", r.error)))
+            future.complete(failed[string](refreshFailure(r)))
           else:
             future.complete(succeeded(r.grant.idToken))
       future,
