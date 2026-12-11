@@ -24,7 +24,7 @@
   "T19": "rt.app.notification == want",
   "T2": "screen.drawScrubberRow >= 0",
   "T3": "kitty.transmitsProtocol",
-  "T4": "\"a=p,i=\" & $FrameImageId & \",p=1,c=\" & $screen.protocolRect.width & \",r=\" &",
+  "T4": "bytes.startsWith(\"\\e7\\e[\" & $(rect.row + 1) & \";\" & $(rect.col + 1) & \"H\")",
   "T5": "panes.player.pickerState.val == PickerOff",
   "T6": "panes.history.selectedEntry.val == some(n - 1)",
   "T7": "rt.app.frameViewer.frameIndex == held",
