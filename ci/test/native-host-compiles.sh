@@ -28,8 +28,9 @@
 # dependency siblings from repro.lock" failed in one run and was cancelled in
 # the other. That step ends with checks that the clones agree with the locks
 # (`reprobuild-pinned-siblings`, the repro.lock catalog agreement), and they
-# fail on siblings this module does not import, AFTER every sibling has been
-# cloned. `b89e04160` restored the argument.
+# fail on disagreements between locks that the compiler never reads (a clone
+# behind reprobuild's pin, a sibling's lock naming another package catalog),
+# AFTER every sibling has been cloned. `b89e04160` restored the argument.
 #
 # This check needs only what `nim check` reads: the Nim sources of the
 # siblings `config.nims` resolves and the `libs/` submodules. It needs no

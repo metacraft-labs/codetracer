@@ -18,9 +18,10 @@ name: Terminal front-end build
 # and with the fix (ad8f5fba4) the build and the three suites pass.
 #
 # The build step runs only when sibling provisioning passes, and on `agents`
-# that step's closing agreement checks (`reprobuild-pinned-siblings`, the
-# repro.lock catalog agreement) fail on siblings the front-end does not
-# import. So when 7fd61224d left `native_host.nim:838` calling
+# that step's closing agreement checks fail on disagreements between locks
+# that the compiler never reads (`reprobuild-pinned-siblings`: a clone behind
+# reprobuild's pin; the repro.lock catalog agreement: a sibling's lock naming
+# another package catalog). So when 7fd61224d left `native_host.nim:838` calling
 # `storedSourcePaths` without its `walk` argument, no run reached a compiler,
 # and the front-end and every suite importing the native host stayed broken
 # until b89e04160. The last two steps check that the native host compiles
