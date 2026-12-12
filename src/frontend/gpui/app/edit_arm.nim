@@ -31,22 +31,32 @@
 ## `test_gpui_edit_arm.nim` asserts that from this arm (PLAT-34 took the other
 ## route once, and a read-only buffer accepted a keystroke).
 ##
-## ## A PRODUCT KEY THE DOCUMENT HANDS BACK
+## ## A PRODUCT KEY THE DOCUMENT HANDS BACK, OR THE ROUTER ANSWERS
 ##
 ## A base's editor table carries the product's editor rows beside the editing
 ## ones (`F9` toggles a breakpoint under CUA), and `applyKey` hands such an
 ## operation back in `KeyApplication.productOperation` instead of running it:
-## the document is untouched and the key is not its own. Dropping that answer
-## is a key that does nothing and says nothing, which a user cannot tell from
-## a broken key, so the arm runs the one this window owns the state for —
-## `editor.toggle-breakpoint` on the caret's line, into `points`, the set the
-## glyph column's press toggles — and says what it did on the notice, in the
-## terminal's words. Breakpoints belong to the project, not to a replay, which
-## is why the CUA base binds `F9` with no product mode in its `when` and the
-## terminal's Edit mode answers it the same way (`edit_binding.togglePointAt`).
-## A replay-only key never gets this far: the window asks the shared router
-## first (`editKeyInert` in `main.nim`), which says why it is inert. Every
-## handed-back operation is reported in `GpuiKeyResult.productOperation`.
+## the document is untouched and the key is not its own. Vim and Kakoune bind
+## the same operation in the product's navigation table instead (`F9`, and
+## `Space` in Normal mode), which the document does not hold: it ignores those
+## keys and hands nothing back, and the window's `editKey` (`main.nim`) then
+## runs the shared router's answer for the key. Dropping either answer is a key
+## that does nothing and says nothing, which a user cannot tell from a broken
+## key, so `runProductOperation` runs the one operation this window owns the
+## state for — `editor.toggle-breakpoint` on the caret's line, into `points`,
+## the set the glyph column's press toggles — and says what it did on the
+## notice, in the terminal's words (`toggleBreakpointAt`, which the press calls
+## too). Breakpoints belong to the project, not to a replay, which is why the
+## CUA base binds `F9` with no product mode in its `when` and the terminal's
+## Edit mode answers it the same way (`edit_binding.togglePointAt`). A
+## replay-only key never gets this far: the window asks the shared router
+## first (`editKeyInert` in `main.nim`), which says why it is inert.
+##
+## Every handed-back operation is reported in `GpuiKeyResult.productOperation`,
+## and no caller runs the ones `runProductOperation` does not: `editKey` reads
+## the field only to leave such a key alone. Under CUA those keys (`Ctrl+Up`,
+## `Shift+F9` and the rest of the product's editor rows) still do nothing and
+## say nothing in an Edit window.
 
 import codetracer_embed
 
@@ -68,14 +78,14 @@ type
       ## The breakpoints set in this window, which has no engine: they belong to
       ## the project (Editor-Pane.md MC.5, both zones work in Edit mode). The
       ## glyph column's press and `editor.toggle-breakpoint` from a key (`F9`)
-      ## toggle the same set (`togglePoint`).
+      ## toggle the same set and leave the same note (`toggleBreakpointAt`).
     loadedText*: string
       ## The bytes last read from or written to disk; the buffer is dirty when
       ## it differs.
     status*: string
       ## The last thing the arm has to say — `wrote <path>`, a save failure,
-      ## an unrecognised key, a breakpoint a key placed or removed. Drawn as
-      ## the surface's notice.
+      ## an unrecognised key, a breakpoint a key or a press placed or removed.
+      ## Drawn as the surface's notice.
     keys*: int
       ## Keystrokes that decoded to a canonical name and reached the core.
     changes*: int
@@ -100,15 +110,16 @@ type
       ## The product operation the key resolved to through the document's own
       ## keymap, which the document handed back instead of running
       ## (`KeyApplication.productOperation`) — `editor.toggle-breakpoint` on
-      ## `F9` under CUA. "" for every key the document ran itself.
+      ## `F9` under CUA. "" when the document handed nothing back: it ran the
+      ## key, or ignored it.
 
 const
   SaveOperation* = "save"
-  ToggleBreakpointOperation* = $poToggleBreakpoint
+  ToggleBreakpointOperation = $poToggleBreakpoint
     ## `editor.toggle-breakpoint`: the operation the glyph column's press
-    ## resolves to (`editor_pointer`), and the one `F9` hands back under CUA.
-    ## Named from the pointer model so the key and the press stay ONE
-    ## operation.
+    ## resolves to (`editor_pointer`), the one `F9` hands back under CUA, and
+    ## the router's answer for Vim's and Kakoune's `F9` and `Space`. Named
+    ## from the pointer model so the keys and the press stay ONE operation.
 
   GpuiDelivery* = KeyDelivery(frontEnd: feGpui, platform: hostPlatform(),
                               keyProtocol: kpNative)
@@ -139,11 +150,11 @@ proc save*(arm: GpuiEditArm): bool =
     arm.status = "could not write " & arm.path & ": " & e.msg
     false
 
-proc togglePoint*(arm: GpuiEditArm; line: int): bool {.discardable.} =
-  ## The glyph column's press in Edit mode, and `F9` on the caret's line
-  ## (`toggleBreakpointAtCaret`): the line breakpoint on `line` removed when
-  ## there is one, placed otherwise. Returns whether one is there afterwards,
-  ## as the terminal's `edit_binding.togglePointAt` does.
+proc togglePoint(arm: GpuiEditArm; line: int): bool =
+  ## The line breakpoint on `line` removed when there is one, placed
+  ## otherwise. Returns whether one is there afterwards, as the terminal's
+  ## `edit_binding.togglePointAt` does. Silent: `toggleBreakpointAt` is the
+  ## toggle that says what it did.
   for i, p in arm.points:
     if p.line == line and p.kind == epkBreakpoint:
       arm.points.delete(i)
@@ -166,13 +177,29 @@ func breakpointNote(path: string; line: int; placed: bool): string =
   (if placed: "breakpoint at " else: "removed the breakpoint at ") &
     path & ":" & $line
 
-proc toggleBreakpointAtCaret*(arm: GpuiEditArm): bool {.discardable.} =
-  ## `editor.toggle-breakpoint` from the keyboard: the glyph column's toggle on
-  ## the caret's line, said on the notice (an Edit window has no status bar).
-  ## Returns whether a breakpoint is on that line afterwards.
-  let line = caretLine(arm.doc)
+proc toggleBreakpointAt*(arm: GpuiEditArm; line: int): bool {.discardable.} =
+  ## `editor.toggle-breakpoint` on `line`: the glyph column's press there, or
+  ## a key on the caret's line (`runProductOperation`). The breakpoint is
+  ## removed when there is one and placed otherwise, and the notice says which
+  ## (an Edit window has no status bar), as the terminal's press and key both
+  ## do — so a press after a key cannot leave the key's note describing a
+  ## breakpoint the press took away. Returns whether a breakpoint is on that
+  ## line afterwards.
   result = arm.togglePoint(line)
   arm.status = breakpointNote(arm.path, line, result)
+
+proc runProductOperation*(arm: GpuiEditArm; operation: string): bool =
+  ## Runs `operation` when it is a product operation whose state this arm
+  ## holds — `editor.toggle-breakpoint`, on the caret's line — and says
+  ## whether it ran. The ONE place a product operation becomes the arm's
+  ## action, whichever way it arrived: handed back by the document
+  ## (`applyCanonicalKey`), or the shared router's answer for a key the
+  ## document ignored (`editKey` in `main.nim`). Any other operation, and "",
+  ## is not run here and returns false.
+  if operation == ToggleBreakpointOperation:
+    arm.toggleBreakpointAt(caretLine(arm.doc))
+    return true
+  false
 
 proc applyCanonicalKey*(arm: GpuiEditArm; name: string;
                         nowMs: int64): GpuiKeyResult =
@@ -189,10 +216,9 @@ proc applyCanonicalKey*(arm: GpuiEditArm; name: string;
   if applied.outcome == eoChanged:
     inc arm.changes
   # A product operation the document handed back (the module header): the
-  # arm runs the one whose state it holds. Any other is left to the caller,
-  # which reads it in `productOperation`.
-  if applied.productOperation == ToggleBreakpointOperation:
-    arm.toggleBreakpointAtCaret()
+  # arm runs the one whose state it holds. Nothing runs any other; it is
+  # only reported, in `productOperation`.
+  discard arm.runProductOperation(applied.productOperation)
   arm.viewportTop = followedViewportTop(arm.viewportTop, caretLine(arm.doc),
                                         arm.viewportRows)
   if SaveOperation in applied.operations:

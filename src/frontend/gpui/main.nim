@@ -1399,9 +1399,12 @@ proc routeWindowKey(r: GpuiRenderer; key: string; mods: seq[string])
 proc showPluginsRecovery(r: GpuiRenderer)
   ## Extensibility-Model §11.7.6: forward-declared for `windowKey`; defined
   ## with the plugins' pump.
-proc editKeyInert(name: string): bool
+proc editKeyRoute(name: string): EditingResolution
   ## PLAT-68 (Mode-Transitions §8.1): FORWARD-DECLARED; defined with the
   ## router's section beside `routeWindowKey`.
+
+proc editKeyInert(res: EditingResolution): bool
+  ## PLAT-68: likewise, beside `editKeyRoute`.
 
 proc editWindowRoutesKey(key: string; mods: seq[string]): bool
   ## PLAT-68 (Mode-Transitions §8.1): FORWARD-DECLARED; defined with the
@@ -1435,15 +1438,18 @@ proc editKey(key: string; mods: seq[string]) =
   # committed search's browsing.
   if editWindowRoutesKey(key, mods):
     return
+  # The router's answer for this window's scope path in Edit mode, asked ONCE
+  # and read twice: before the document sees the key, and after it.
+  let name = canonicalKeyOfGpui(key, mods)
+  let routed = editKeyRoute(name)
   # A key that runs an operation only in a replay (`F12`, step out) is inert
-  # here AND SAYS SO on the status bar — the router's answer for this window's
-  # scope path in Edit mode — instead of reaching the document as nothing.
-  if editKeyInert(canonicalKeyOfGpui(key, mods)):
+  # here AND SAYS SO on the status bar instead of reaching the document as
+  # nothing.
+  if editKeyInert(routed):
     if editTrace:
       # Traced like a key the document handled, so a window lane's record
       # still lists every key that arrived (the sentinel `F12` is one).
-      stderr.writeLine("edit-key " & key & " -> " &
-                       canonicalKeyOfGpui(key, mods) & " inert 0.0ms")
+      stderr.writeLine("edit-key " & key & " -> " & name & " inert 0.0ms")
     return
   # PLAT-47: the key the router resolves to `layout.cancel-drag` (`Esc`, or
   # the user's rebinding) cancels a layout gesture in flight, and is not typed.
@@ -1452,7 +1458,19 @@ proc editKey(key: string; mods: seq[string]) =
   block:
     let started = epochTime()
     let applied = openArm.applyGpuiKey(key, mods, int64(started * 1000))
-    if applied.outcome != eoIgnored or applied.saved or
+    # A key the document ignored and handed nothing back is not yet a dead
+    # key: the router's answer runs when it is an operation the arm runs
+    # (`edit_arm.runProductOperation`). Vim's and Kakoune's `F9` and `Space`
+    # toggle a breakpoint from the product's navigation table, which their
+    # documents do not hold. Asked only AFTER the document, so a key a
+    # document types (`Space` in Insert mode) stays typed; and not when the
+    # document handed an operation back (CUA's `F9`), which the arm has
+    # already run or left alone.
+    let ranRouted = applied.outcome == eoIgnored and
+                    applied.productOperation.len == 0 and
+                    routed.kind == erOperation and
+                    openArm.runProductOperation(routed.operation)
+    if applied.outcome != eoIgnored or applied.saved or ranRouted or
        openArm.status.len > 0:
       redrawEditor()
     let handledMs = (epochTime() - started) * 1000
@@ -14580,23 +14598,32 @@ proc editDismissalRoutes(key: string; mods: seq[string];
   routeWindowKey(r, key, mods)
   true
 
-proc editKeyInert(name: string): bool =
-  ## An EDIT window's key, asked of the shared router without effect (its
-  ## editing goes on through the document, `editKey`): when it resolves to an
-  ## operation that only a replay runs (`nrDisabled`), its note goes on the
-  ## status bar, as the terminal puts it on its status line, and the key is
-  ## taken. Any other key clears a note the previous one left.
+proc editKeyRoute(name: string): EditingResolution =
+  ## An EDIT window's key `name`, asked of the shared router without effect —
+  ## a copy of it, so no prefix is kept and nothing runs (its editing goes on
+  ## through the document, `editKey`): this window's facts and scope path, in
+  ## Normal navigation. `editKey` asks once per key and reads the answer
+  ## twice, in `editKeyInert` and after the document. An `erNothing` for a
+  ## key with no name, or with no document open.
   if name.len == 0 or openArm.isNil:
-    return false
+    return EditingResolution(kind: erNothing, reason: nrNone)
   let facts = windowSessionFacts()
   let path = windowScopePath()
   var probe = gRouter
-  let res = probe.route(facts, path, nmNormal, name, int64(epochTime() * 1000))
+  result = probe.route(facts, path, nmNormal, name, int64(epochTime() * 1000))
   traceGesture("edit key " & name & " at " & $path & " -> " &
-               describeResolution(res))
-  var r: GpuiRenderer
+               describeResolution(result))
+
+proc editKeyInert(res: EditingResolution): bool =
+  ## An EDIT window's key whose router answer (`editKeyRoute`) is an operation
+  ## that only a replay runs (`nrDisabled`): its note goes on the status bar,
+  ## as the terminal puts it on its status line, and the key is taken. A note
+  ## stays until the next one replaces it.
+  if openArm.isNil:
+    return false
   if res.kind == erNothing and res.reason == nrDisabled:
-    let note = gRouter.inertNote(res, facts, path, nmNormal)
+    let note = gRouter.inertNote(res, windowSessionFacts(), windowScopePath(),
+                                 nmNormal)
     traceGesture("inert " & note)
     # The Edit window has no status bar: its editor's notice is where it
     # says what a key did (`wrote main.py`), so the note goes there.
@@ -14842,7 +14869,7 @@ proc onPaneClick(c: GPaneClick) =
     let path = editorPath()
     let action = pressEditorAt(r, c, path, c.part == gcpGutter)
     case action.effect
-    of pfToggleBreakpoint: openArm.togglePoint(c.line)
+    of pfToggleBreakpoint: openArm.toggleBreakpointAt(c.line)
     of pfSetBreakpointEnabled: openArm.setPointEnabled(c.line)
     else: return
     redrawAfterPointer(r, path)

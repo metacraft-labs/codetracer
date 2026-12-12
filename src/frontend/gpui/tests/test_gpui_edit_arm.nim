@@ -17,8 +17,11 @@
 ##   * the surface is writable and agrees with the edit-mode contract;
 ##   * a PRODUCT key the document hands back is neither an error nor nothing:
 ##     `F9` toggles the breakpoint on the caret's line, in the set the glyph
-##     column toggles, and the notice says so; no row of the CUA editor table
-##     raises through the arm.
+##     column toggles, and the notice says so, as it does after the column's
+##     press; no row of the CUA editor table raises through the arm;
+##   * under Vim and Kakoune, whose documents hand `F9` nothing back (the
+##     product's navigation table binds it), the router's answer run through
+##     `runProductOperation` is the same toggle with the same note.
 ##
 ## The SHIPPED BINARY's half — `--edit-keys` through the shim's focus
 ## dispatch, the file on disk, the plan, the notice's absence with its
@@ -187,12 +190,12 @@ suite "PLAT-44: the arm writes the core, and saves through the project writer":
 suite "F9 in an Edit window toggles the caret's breakpoint, and says so":
   # The CUA base binds `F9` to `editor.toggle-breakpoint` with no product
   # mode in its `when` (`cua_keymap`), because breakpoints belong to the
-  # project: an Edit window's glyph column toggles them (`togglePoint`), and
-  # the terminal's Edit mode answers `F9` at the caret (`edit_binding.
-  # togglePointAt`). The key reaches this arm's document, whose own keymap
-  # hands that PRODUCT operation back rather than running it
-  # (`KeyApplication.productOperation`). Before the document handed it back,
-  # the operation raised out of the arm ("no operation named
+  # project: an Edit window's glyph column toggles them
+  # (`toggleBreakpointAt`), and the terminal's Edit mode answers `F9` at the
+  # caret (`edit_binding.togglePointAt`). The key reaches this arm's
+  # document, whose own keymap hands that PRODUCT operation back rather than
+  # running it (`KeyApplication.productOperation`). Before the document
+  # handed it back, the operation raised out of the arm ("no operation named
   # 'editor.toggle-breakpoint'"), which `--window-ops` reported as a malformed
   # event; after, the arm dropped it, and the key did nothing at all and said
   # nothing. Both are a key the user cannot tell from a broken one.
@@ -243,13 +246,16 @@ suite "F9 in an Edit window toggles the caret's breakpoint, and says so":
     # A press in the glyph column places the breakpoint; F9 on that line
     # removes it, and F9 on another line adds a second one there, so the
     # key and the gutter beside it can never disagree about what is set.
+    # The press is `toggleBreakpointAt`, the call the Edit window's press
+    # makes (`main.nim`, `pfToggleBreakpoint`).
     let arm = newGpuiEditArm("", ProjectFile, ProjectText)
-    arm.togglePoint(1)
+    arm.toggleBreakpointAt(1)
     ck arm.points.len == 1
+    ck arm.status == "breakpoint at " & ProjectFile & ":1"
     discard arm.applyGpuiKey("f9", [], 1)
     ck arm.points.len == 0
     ck arm.status == "removed the breakpoint at " & ProjectFile & ":1"
-    arm.togglePoint(1)
+    arm.toggleBreakpointAt(1)
     discard arm.applyGpuiKey("down", [], 2)
     discard arm.applyGpuiKey("f9", [], 3)
     ck arm.points.len == 2
@@ -257,6 +263,15 @@ suite "F9 in an Edit window toggles the caret's breakpoint, and says so":
       ck arm.points[0].line == 1
       ck arm.points[1].line == 2
     ck arm.status == "breakpoint at " & ProjectFile & ":2"
+    # The press on F9's line takes F9's breakpoint away, and the notice
+    # follows it: a press that toggled silently left "breakpoint at …:2"
+    # describing a breakpoint that was gone.
+    arm.toggleBreakpointAt(2)
+    ck arm.points.len == 1
+    if arm.points.len == 1:
+      ck arm.points[0].line == 1
+    ck arm.status == "removed the breakpoint at " & ProjectFile & ":2"
+    ck arm.surfaceOf(20).notice == arm.status
 
   test "THE CONTROL: a key the document runs leaves the breakpoints alone":
     # Without it, a test that F9 changed the breakpoints could be passed by
@@ -285,6 +300,44 @@ suite "F9 in an Edit window toggles the caret's breakpoint, and says so":
     ck arm.points.len == 1
     ck arm.status == "breakpoint at " & ProjectFile & ":1"
     ck arm.text == ProjectText
+
+  test "under Vim and Kakoune the router's answer for F9 is the same toggle":
+    # Vim and Kakoune bind `F9` (and `Space` in Normal mode) to the toggle
+    # in the product's NAVIGATION table, which the document does not hold:
+    # their document ignores the key and hands nothing back, so the arm alone
+    # would drop it. The window's `editKey` then runs the shared router's
+    # answer through `runProductOperation` — the operation, not the key, so
+    # the toggle and its note are CUA's.
+    for model in [bkVim, bkKakoune]:
+      checkpoint $model
+      let arm = newGpuiEditArm("", ProjectFile, ProjectText, model)
+      let key = arm.applyGpuiKey("f9", [], 1)
+      ck key.name == "F9"
+      ck key.outcome == eoIgnored
+      ck key.productOperation == ""
+      ck arm.points.len == 0
+      ck arm.status == ""
+      ck arm.runProductOperation("editor.toggle-breakpoint")
+      ck arm.points.len == 1
+      if arm.points.len == 1:
+        ck arm.points[0].line == 1
+      ck arm.status == "breakpoint at " & ProjectFile & ":1"
+      ck arm.text == ProjectText
+      # Only that operation runs here: another product operation, and none,
+      # are not run and change nothing.
+      ck not arm.runProductOperation("editor.toggle-inline-breakpoint")
+      ck not arm.runProductOperation("editor.scroll-line-down")
+      ck not arm.runProductOperation("")
+      ck arm.points.len == 1
+      ck arm.status == "breakpoint at " & ProjectFile & ":1"
+    # Vim's Normal-mode `Space` is the navigation table's too: the document
+    # hands it nothing back either.
+    let vim = newGpuiEditArm("", ProjectFile, ProjectText, bkVim)
+    let space = vim.applyGpuiKey("space", [], 1)
+    ck space.name == "Space"
+    ck space.outcome == eoIgnored
+    ck space.productOperation == ""
+    ck vim.text == ProjectText
 
   test "no row of the CUA editor table raises through the arm":
     # The editor table's PRODUCT rows are the class F9 belongs to: each is
