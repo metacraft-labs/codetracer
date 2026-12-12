@@ -12,7 +12,7 @@
   "P4": "p.hasBackground",
   "P5": "f.editorBg == hexT(dtEditorThemeGround, mode)",
   "S1": "blank > 0 and onPanel == blank",
-  "S3": "activeBg == tokenHex(dtColorsUiSurfacePrimaryTertiary, dmDark)",
+  "S3": "unfilled == 0",
   "T1": "spec(role).hasFg and spec(role).fg == token",
   "T2": "spec(role).hasFg and spec(role).fg == token"
 }

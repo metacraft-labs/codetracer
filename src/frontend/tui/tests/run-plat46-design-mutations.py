@@ -120,12 +120,22 @@ ARMS = [
      "  g.fillSurface(full.row, full.col, full.width, full.height, srSurfacePanel)\n"
      "  if region.pane == paneEditor and a.height > 1:",
      "  discard\n  if region.pane == paneEditor and a.height > 1:", TABLES, "panes are no longer filled with the panel surface"),
-    # Re-aimed 2026-12-11: 310a88492 (scroll the tab bar to keep the active
-    # tab visible) repeats the restyle in its overflow path; the needle
-    # carries the `else:` that follows the strip's own one. Same mutant.
+    # Re-aimed 2026-12-12: 310a88492 (scroll the tab bar to keep the active
+    # tab visible) gave the strip a second, scrolled path, and the sample
+    # screen's strips are painted by it. In that path every tab takes the
+    # bar's own role instead of the active or inactive one; its cells stay
+    # filled, so only the roles change. The needle runs to the overflow
+    # marks' comment, which only that path has.
     ("S3", SHELL,
-     "      g.restyleRole(row, start, w, barRole, tabRole)\n  else:",
-     "      discard\n  else:", TABLES, "tabs lose their active/inactive roles"),
+     "      let tabRole = if span.index == active: activeRole else: inactiveRole\n"
+     "      g.fillSurface(row, start, w, 1, tabRole)\n"
+     "      g.restyleRole(row, start, w, barRole, tabRole)\n"
+     "    # Style the overflow indicators with the muted chrome role.",
+     "      let tabRole = barRole\n"
+     "      g.fillSurface(row, start, w, 1, tabRole)\n"
+     "      g.restyleRole(row, start, w, barRole, tabRole)\n"
+     "    # Style the overflow indicators with the muted chrome role.",
+     TABLES, "tabs lose their active/inactive roles"),
     ("S4", SHELL,
      "    g.fillSurface(a.row + 1, a.col, inner, a.height - 1, srSurfaceEditor)",
      "    discard", TIER2,
