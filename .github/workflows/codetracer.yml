@@ -4789,6 +4789,15 @@ jobs:
         # Static over the Nim config files and the lock.
         run: bash ci/test/nim-config-siblings-pinned-test.sh
 
+      - name: Assert the ViewModel job clones the trace reader at flake.lock's commit
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        # viewmodel-tests.yml cloned codetracer-trace-format-nim at `dev`, a
+        # branch tip, while flake.lock locks one commit of it. The clone now
+        # takes its ref from a step that reads flake.lock; this runs that
+        # step's script against flake.lock (and against copies that move or
+        # drop the input) and refuses any wiring that lets the two differ.
+        run: bash ci/test/viewmodel-reader-pin-test.sh
+
       - name: Assert the WebAssembly recording fixture lane stays required
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: bash ci/test/wasm-recordings-ci-test.sh

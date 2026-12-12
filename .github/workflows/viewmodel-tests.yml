@@ -36,6 +36,35 @@ jobs:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
 
+      - name: Read the codetracer-trace-format-nim pin
+        # The clone below takes its revision from here: the commit flake.lock
+        # locks for this repo's `codetracer-trace-format-nim` input, which the
+        # Nix lane builds and repro.lock pins too (ci/test/sibling-
+        # provisioning-test.sh holds the two locks equal). The clone named
+        # `dev` before, a branch tip, so the suites could read traces through
+        # a reader the lock never named. ci/test/viewmodel-reader-pin-test.sh
+        # runs this script against flake.lock and holds the clone to it.
+        #
+        # Through the ROOT INPUT, never a node key: flake.lock also locks
+        # that repository as reprobuild's `ct-trace-format-src`, at another
+        # commit.
+        #
+        # jq and bash only: this step runs before the dev shell, on the
+        # runner's own PATH, where the NixOS runners have no python3
+        # (ci/test/sibling-provisioning-test.sh section 5). `-e` and the
+        # 40-hex test fail the step on a missing input or a malformed rev.
+        # Nothing after it would: given an empty ref, clone-repo checks out
+        # the repository's default branch and says nothing.
+        id: reader_pin
+        run: |
+          set -euo pipefail
+          rev="$(jq -er '.nodes[.nodes[.root].inputs["codetracer-trace-format-nim"]].locked.rev' flake.lock)"
+          if [[ ! "${rev}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::flake.lock locks codetracer-trace-format-nim at '${rev}', which is not a commit" >&2
+            exit 1
+          fi
+          echo "rev=${rev}" >> "${GITHUB_OUTPUT}"
+
       - name: Clone codetracer-trace-format-nim sibling
         # Nine ViewModel suites -- the eight request-panel ones plus
         # request_span_conformance_test -- ``import codetracer_ctfs/container``
@@ -57,9 +86,11 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
         with:
           repo: metacraft-labs/codetracer-trace-format-nim
-          # That repo's default branch is `dev` (confirmed against the API);
-          # `main` is not where its work lands.
-          ref: dev
+          # The commit flake.lock locks (the step above), never a branch.
+          # `Provision dependency siblings from repro.lock` below resets this
+          # checkout to repro.lock's revision of the repository, the same
+          # commit, so the job holds one reader revision from here on.
+          ref: ${{ steps.reader_pin.outputs.rev }}
           path: ${{ github.workspace }}/../codetracer-trace-format-nim
           gh-token: ${{ steps.ci_token.outputs.token }}
           submodules: 'false'
