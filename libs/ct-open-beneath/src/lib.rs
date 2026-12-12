@@ -13,8 +13,10 @@
 //! `files/` the copy of a recorded source sits.
 
 mod files_path;
+mod plain_name;
 
-pub use files_path::files_relative_path;
+pub use files_path::{files_relative_path, host_relative_path};
+pub use plain_name::{is_plain_name, is_plain_relative};
 
 use std::fs::File;
 use std::io::{self, Read};
@@ -31,7 +33,9 @@ use std::path::{Component, Path};
 /// (<https://man7.org/linux/man-pages/man2/open.2.html>, `O_NOFOLLOW`). The
 /// last component is opened `O_NONBLOCK` so a FIFO cannot stall the caller,
 /// and anything but a regular file is refused after the open. `root` itself
-/// is trusted as given.  `relative` must consist of normal components only.
+/// is trusted as given.  `relative` must consist of plain names only
+/// ([`is_plain_name`]); anything else is refused as `InvalidInput` before
+/// anything is opened.
 ///
 /// Elsewhere every component is checked with `symlink_metadata` before the
 /// open, which refuses a symlink present at the check but not one swapped in
@@ -40,11 +44,11 @@ pub fn open_beneath(root: &Path, relative: &Path) -> io::Result<File> {
     let mut names = Vec::new();
     for component in relative.components() {
         match component {
-            Component::Normal(name) => names.push(name),
+            Component::Normal(name) if is_plain_name(name) => names.push(name),
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "only normal path components are opened beneath the root",
+                    "only plain names are opened beneath the root",
                 ));
             }
         }

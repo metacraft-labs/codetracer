@@ -3618,15 +3618,23 @@ fn resolve_recorded_source(
     //    UNC path is the whole `\\server\share`, and on Unix a backslash
     //    does not separate components), opened beneath `files/` without
     //    following any symlink below it (`open_beneath`).
+    //    Then the place this host's path rules give it (`host_relative_path`),
+    //    where a copy written by those rules sits: on Unix a backslash is part
+    //    of a name, so `/a/b\c.sh`'s copy is `files/a/b\c.sh`. db-backend
+    //    tries the same two places first (`source_access::copy_candidates`).
     let files_dir = trace_dir.join("files");
-    if let Ok(files_root) = files_dir.canonicalize()
-        && let Some(relative) = ct_open_beneath::files_relative_path(file_path)
-        && ct_open_beneath::open_beneath(&files_root, &relative).is_ok()
-    {
-        return Ok(ResolvedSource::Embedded {
-            files_root,
-            relative,
-        });
+    if let Ok(files_root) = files_dir.canonicalize() {
+        let places = ct_open_beneath::files_relative_path(file_path)
+            .into_iter()
+            .chain(ct_open_beneath::host_relative_path(requested));
+        for relative in places {
+            if ct_open_beneath::open_beneath(&files_root, &relative).is_ok() {
+                return Ok(ResolvedSource::Embedded {
+                    files_root,
+                    relative,
+                });
+            }
+        }
     }
 
     // 2. A path the recording's source list names.
@@ -4763,6 +4771,41 @@ mod tests {
             .map(|(recorded, text)| (*recorded, Ok(text.to_string())))
             .collect();
         assert_eq!(served, expected);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// On Unix a backslash is part of a name, and a writer that keeps it so
+    /// puts `/proj/odd\name.sh`'s copy at `files/proj/odd\name.sh`; that
+    /// copy is served (the host-rules place, after the writers' layout,
+    /// which separates at the backslash).
+    #[cfg(unix)]
+    #[test]
+    fn test_a_backslash_in_a_posix_name_is_served_its_own_copy() {
+        let tmp = std::env::temp_dir().join(format!(
+            "ct-test-read-source-backslash-name-{}",
+            std::process::id()
+        ));
+        let odd = r"/proj/odd\name.sh";
+        let relative = r"lib\a.sh";
+        let trace_dir = trace_dir_listing(&tmp, "", &[odd, relative]);
+        for (place, text) in [
+            (r"proj/odd\name.sh", "# the backslash name"),
+            (r"lib\a.sh", "# the relative backslash name"),
+        ] {
+            let copy = trace_dir.join("files").join(place);
+            std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+            std::fs::write(&copy, text).unwrap();
+        }
+        let trace = trace_dir.to_str().unwrap();
+        assert_eq!(
+            read_source_from_trace_dir(trace, odd, HostSourceReads::Refused),
+            Ok("# the backslash name".to_string())
+        );
+        assert_eq!(
+            read_source_from_trace_dir(trace, relative, HostSourceReads::Refused),
+            Ok("# the relative backslash name".to_string())
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

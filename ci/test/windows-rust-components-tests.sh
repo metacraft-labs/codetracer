@@ -44,6 +44,11 @@ fi
 
 filter="$(bash "$REPO_ROOT/ci/lib/not-provided-filter.sh" "$REPO_ROOT/ci/test/rust-components-not-provided.windows.txt" "$REPO_ROOT/src/db-backend/tests")"
 
+# `libs/ct-open-beneath` is the one rule both read sides open a recording's
+# copies through. Its Windows-only checks (`tests/windows_names.rs`) run only
+# here; `just test-rust` runs its tests on Linux and macOS.
+( cd "$REPO_ROOT/libs/ct-open-beneath" && cargo test )
+
 cd "$REPO_ROOT/src/db-backend"
 # Unit tests (library and binaries) and integration tests, in one nextest run;
 # the filter only names integration-test binaries.

@@ -37,7 +37,7 @@
 //! either root came from the recording, so a symlink planted there must not
 //! turn "the recording's copy" into a host file.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use crate::expr_loader::{
@@ -193,17 +193,12 @@ pub fn copy_candidates(recorded: &Path) -> Vec<PathBuf> {
     }
 
     // `bundled_source_path` is the raw mapping and does not keep the answer
-    // beneath its root, so the place is rebuilt one component at a time and
-    // kept only when every component is a plain name: on Windows a drive or
-    // UNC path stays absolute, and a name that is a drive designator
-    // re-anchors the rebuilt path, so neither is opened beneath the root.
-    let bundled: PathBuf = bundled_source_path(Path::new(""), Path::new(&resolved), 0)
-        .components()
-        .collect();
-    if !bundled.as_os_str().is_empty()
-        && bundled.components().all(|c| matches!(c, Component::Normal(_)))
-        && !candidates.contains(&bundled)
-    {
+    // beneath its root, so the place is kept only when it is plain names
+    // only (`is_plain_relative`): on Windows a drive or UNC path stays
+    // absolute, and a name that is a drive, a stream or a device is not a
+    // file name there, so none is opened beneath the root.
+    let bundled: PathBuf = bundled_source_path(Path::new(""), Path::new(&resolved), 0);
+    if ct_open_beneath::is_plain_relative(&bundled) && !candidates.contains(&bundled) {
         candidates.push(bundled);
     }
 
@@ -214,7 +209,7 @@ pub fn copy_candidates(recorded: &Path) -> Vec<PathBuf> {
             continue;
         }
         let candidate: PathBuf = suffix.iter().collect();
-        if !candidates.contains(&candidate) {
+        if ct_open_beneath::is_plain_relative(&candidate) && !candidates.contains(&candidate) {
             candidates.push(candidate);
         }
     }
@@ -234,10 +229,10 @@ pub fn read_beneath(root: &Path, recorded: &Path) -> Option<String> {
 /// The text of `candidate`, a path under `root` that a caller derived from a
 /// recorded path, opened beneath `root` without following a symlink below it
 /// (or, failing that, the VFS entry at `candidate`). `None` when `candidate`
-/// is not under `root` with only normal components.
+/// is not under `root` with plain names only (`is_plain_relative`).
 pub fn read_contained(root: &Path, candidate: &Path) -> Option<String> {
     let relative = candidate.strip_prefix(root).ok()?;
-    if !relative.components().all(|c| matches!(c, Component::Normal(_))) {
+    if !ct_open_beneath::is_plain_relative(relative) {
         return None;
     }
     read_relative_beneath(root, relative)
@@ -258,6 +253,7 @@ fn read_relative_beneath(root: &Path, relative: &Path) -> Option<String> {
 #[cfg(test)]
 mod place_tests {
     use super::*;
+    use std::path::Component;
 
     /// A recording made on Windows keeps its copies in `files/` with the
     /// drive and the root dropped and a UNC path's server and share kept
@@ -336,6 +332,31 @@ mod tests {
             copy_candidates(Path::new("res://scene.gd")),
             vec![PathBuf::from("scene.gd")]
         );
+    }
+
+    /// Every candidate is plain names only on this host, whatever the
+    /// recorded path holds; on Windows a name that is a drive, a stream or a
+    /// device is not a file name, so no candidate holds one.
+    #[test]
+    fn every_candidate_is_plain_names_only() {
+        for recorded in [
+            "/a/C:/x.sh",
+            "/x/C:a.sh",
+            r"\\server\share\x\C:\a.sh",
+            "/x/a.sh:stream",
+            "/x/NUL",
+            "/x/../../a.sh",
+            "C:",
+            "/",
+            "",
+        ] {
+            for candidate in copy_candidates(Path::new(recorded)) {
+                assert!(
+                    ct_open_beneath::is_plain_relative(&candidate),
+                    "{recorded:?} gave {candidate:?}"
+                );
+            }
+        }
     }
 
     #[test]

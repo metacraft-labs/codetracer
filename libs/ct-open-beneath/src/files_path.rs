@@ -1,7 +1,7 @@
 //! Where beneath a trace folder's `files/` directory a recording keeps its
 //! copy of a source file, derived from the path it recorded the file at.
 
-use std::path::{Component, PathBuf};
+use std::path::PathBuf;
 
 /// The path, relative to a trace folder's `files/` directory, of the
 /// recording's copy of the source recorded at `recorded`, or `None` when no
@@ -48,9 +48,9 @@ use std::path::{Component, PathBuf};
 /// component before it first, as the copy's writer resolves it. `.` and
 /// empty components are dropped.
 ///
-/// One case depends on the host: on Windows a name that starts with a drive
-/// designator (`/a/C:/x`) cannot be a file name, and appended to a path it
-/// re-anchors the path at that drive, so such a path has no place there.
+/// One case depends on the host: every name must be a plain file name there
+/// ([`crate::is_plain_name`]). On Windows a drive (`/a/C:/x`), a stream or a
+/// device name is not one, so such a path has no place there.
 pub fn files_relative_path(recorded: &str) -> Option<PathBuf> {
     let normalized = recorded.replace('\\', "/");
     let below_root = strip_root(&normalized);
@@ -62,10 +62,29 @@ pub fn files_relative_path(recorded: &str) -> Option<PathBuf> {
             _ => relative.push(name),
         }
     }
-    let plain_names = relative
-        .components()
-        .all(|component| matches!(component, Component::Normal(_)));
-    (plain_names && !relative.as_os_str().is_empty()).then_some(relative)
+    crate::is_plain_relative(&relative).then_some(relative)
+}
+
+/// The place beneath `files/` that this host's own path rules give
+/// `recorded`: its components with any prefix and root dropped, or `None`
+/// when that leaves nothing or a name that is not a plain name here
+/// ([`crate::is_plain_relative`]).
+///
+/// A second candidate after [`files_relative_path`], for a copy written by a
+/// host's path rules rather than the writers' layout: on Unix a backslash is
+/// part of a name (`/a/b\c.sh` has its copy at `a/b\c.sh`), where
+/// [`files_relative_path`] separates at it.
+pub fn host_relative_path(recorded: &std::path::Path) -> Option<PathBuf> {
+    use std::path::Component;
+    let mut relative = PathBuf::new();
+    for component in recorded.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir | Component::CurDir => {}
+            Component::ParentDir => return None,
+            Component::Normal(name) => relative.push(name),
+        }
+    }
+    crate::is_plain_relative(&relative).then_some(relative)
 }
 
 /// `path`, with `/` separators only, without a leading drive, or the DOS
@@ -98,7 +117,7 @@ fn strip_unc_marker(path: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::files_relative_path;
+    use super::{files_relative_path, host_relative_path};
     use std::path::PathBuf;
 
     fn place(names: &[&str]) -> Option<PathBuf> {
@@ -209,5 +228,35 @@ mod tests {
             assert_eq!(mapped, place(&["a", "C:", "x.sh"]));
         }
         assert_eq!(files_relative_path("/a/x:y.sh").is_some(), !cfg!(windows));
+    }
+
+    #[test]
+    fn the_host_rules_place_drops_the_root_and_keeps_plain_names() {
+        use std::path::Path;
+        assert_eq!(
+            host_relative_path(Path::new("/home/u/main.c")),
+            place(&["home", "u", "main.c"])
+        );
+        assert_eq!(
+            host_relative_path(Path::new("src/./a.sh")),
+            place(&["src", "a.sh"])
+        );
+        assert_eq!(host_relative_path(Path::new("/a/../b.sh")), None);
+        assert_eq!(host_relative_path(Path::new("/")), None);
+        assert_eq!(host_relative_path(Path::new("")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn on_unix_the_host_rules_place_keeps_a_backslash_in_a_name() {
+        use std::path::Path;
+        assert_eq!(
+            host_relative_path(Path::new(r"/proj/odd\name.sh")),
+            place(&["proj", r"odd\name.sh"])
+        );
+        assert_eq!(
+            files_relative_path(r"/proj/odd\name.sh"),
+            place(&["proj", "odd", "name.sh"])
+        );
     }
 }
