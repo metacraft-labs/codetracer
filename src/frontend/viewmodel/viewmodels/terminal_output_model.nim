@@ -1634,6 +1634,10 @@ proc feedImpl(s: var TermScreen; data: string; sink: CellWriteSink = nil) =
                 let dataUri =
                   if s.kittyPendingFormat == 100 and s.kittyPendingBuf.len > 0:
                     "data:image/png;base64," & s.kittyPendingBuf
+                  elif s.kittyPendingFormat == 32 and s.kittyPendingPxW > 0 and
+                       s.kittyPendingPxH > 0 and s.kittyPendingBuf.len > 0:
+                    "kitty-rgba:" & $s.kittyPendingPxW & "x" &
+                      $s.kittyPendingPxH & ";" & s.kittyPendingBuf
                   else:
                     ""
                 if s.kittyPendingId > 0'u32 and dataUri.len > 0:
@@ -1690,9 +1694,12 @@ proc feedImpl(s: var TermScreen; data: string; sink: CellWriteSink = nil) =
               s.kittyPending = false
               s.kittyPendingBuf.setLen(0)
               var dataUri = ""
-              if k.action in {'T', 't'} and k.format == 100 and k.dataPayload.len > 0:
-                dataUri = "data:image/png;base64," & k.dataPayload
-                if k.id > 0'u32:
+              if k.action in {'T', 't'} and k.dataPayload.len > 0:
+                if k.format == 100:
+                  dataUri = "data:image/png;base64," & k.dataPayload
+                elif k.format == 32 and k.pxW > 0 and k.pxH > 0:
+                  dataUri = "kitty-rgba:" & $k.pxW & "x" & $k.pxH & ";" & k.dataPayload
+                if dataUri.len > 0 and k.id > 0'u32:
                   s.kittyImages[k.id] = dataUri
               elif k.action == 'p' and k.id > 0'u32:
                 dataUri = s.kittyImages.getOrDefault(k.id, "")

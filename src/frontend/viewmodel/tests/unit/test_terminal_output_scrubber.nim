@@ -25,7 +25,7 @@ import ../../viewmodels/[
 import ../../views/[isonim_terminal_output_view, isonim_cell_history_view]
 
 # Single-line declaration read by `ci/lib/run-nim-test-lane.sh`.
-const ExpectedAssertions = 324
+const ExpectedAssertions = 330
 
 var countedAssertions = 0
 
@@ -861,6 +861,28 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
     ck findAllByClass(panel, "ct-term-raw-bg-track").len == 1
     ck findAllByClass(panel, "ct-term-zoom-window").len == 1
     ck findAllByClass(panel, "ct-term-precision-tick").len == MinPrecisionWindowWrites + 1
+
+  test "Kitty f=32 RGBA32 icons/scrubbers + materializeLiveHistory switches windowed view to tvScreen":
+    var scr = newTermScreen(40, 10)
+    # Transmit 1x1 red RGBA32 icon via a=t + place via a=p
+    scr.feed("\e_Ga=t,f=32,s=1,v=1,i=4801,q=2,m=0;/wAA/w==\e\\\e[1;3H\e_Ga=p,i=4801,p=1,c=2,r=1,C=1,q=2\e\\")
+    ck scr.graphics.len == 1
+    ck scr.graphics[0].imageDataUri == "kitty-rgba:1x1;/wAA/w=="
+    # Transmit+display multi-chunk f=32 scrubber strip via a=T
+    scr.feed("\e[2;1H\e_Ga=T,f=32,s=2,v=1,i=4950,p=1,c=10,r=1,C=1,q=2,m=1;/wAA/w==\e\\\e_Gm=0,q=2;AP8A/w==\e\\")
+    ck scr.graphics.len == 2
+    ck scr.graphics[1].imageDataUri == "kitty-rgba:2x1;/wAA/w==AP8A/w=="
+
+    let backend = newMockBackendService(autoRespond = true)
+    let store = createReplayDataStore(backend.toBackendService())
+    let termVm = createTerminalOutputVM(store)
+    termVm.captureLiveHistory = true
+    termVm.linesTotal.val = 1 # simulates windowed=true initial trace
+    termVm.view.val = tvLines
+    termVm.feedLiveOutput("\e[?1049h\e[1;1HLive TUI")
+    termVm.materializeLiveHistory()
+    ck termVm.screen.offered
+    ck termVm.view.val == tvScreen
 
   whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions

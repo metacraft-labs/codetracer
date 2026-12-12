@@ -970,11 +970,46 @@ when defined(js):
       track.addEventListener('pointercancel', finish);
     })(#, #)""".}
 
+  proc resolveKittyImageUri(uri: cstring): cstring {.importjs: """
+    (function(uri) {
+      if (!uri || uri.indexOf('kitty-rgba:') !== 0) return uri || '';
+      var cache = window.__ctKittyRgbaCache || (window.__ctKittyRgbaCache = new Map());
+      var hit = cache.get(uri);
+      if (hit) return hit;
+      var semi = uri.indexOf(';');
+      if (semi < 0) return '';
+      var dims = uri.slice(11, semi).split('x');
+      var w = parseInt(dims[0], 10), h = parseInt(dims[1], 10);
+      if (!(w > 0 && h > 0)) return '';
+      var b64 = uri.slice(semi + 1);
+      try {
+        var bin = atob(b64);
+        var expected = w * h * 4;
+        if (bin.length < expected) return '';
+        var canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        var ctx = canvas.getContext('2d');
+        if (!ctx) return '';
+        var imgData = ctx.createImageData(w, h);
+        var dst = imgData.data;
+        for (var i = 0; i < expected; i++) dst[i] = bin.charCodeAt(i) & 255;
+        ctx.putImageData(imgData, 0, 0);
+        var pngUrl = canvas.toDataURL('image/png');
+        if (cache.size > 512) cache.clear();
+        cache.set(uri, pngUrl);
+        return pngUrl;
+      } catch (e) {
+        return '';
+      }
+    })(#)""".}
+
   proc syncRawRibbonScroll(ribbonEl, trackWrapEl: isonim_dom.Node;
                            pct: float) {.importjs: """
     (function(ribbon, trackWrap, pct) {
       if (!ribbon || !ribbon.querySelector) return;
-      var active = ribbon.querySelector('.active');
+      var active = ribbon.querySelector('.active[data-raw-kind="kitty"], .active[data-raw-kind="sixel"]')
+                   || ribbon.querySelector('.active');
       if (!active) return;
       var anchorX = ribbon.clientWidth * 0.5;
       if (trackWrap && trackWrap.getBoundingClientRect && ribbon.getBoundingClientRect) {
@@ -1948,7 +1983,15 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
       r.setStyle(card, "width", formatFloat(widthPct, ffDecimal, 2) & "%")
       r.setStyle(card, "height", formatFloat(heightPct, ffDecimal, 2) & "%")
       r.setStyle(card, "box-sizing", "border-box")
-      if g.imageDataUri.len > 0:
+      let resolvedUri =
+        if g.imageDataUri.len > 0:
+          when defined(js):
+            $resolveKittyImageUri(cstring(g.imageDataUri))
+          else:
+            g.imageDataUri
+        else:
+          ""
+      if resolvedUri.len > 0:
         r.setAttribute(card, "data-has-image", "true")
         r.setStyle(card, "pointer-events", if liveMode: "none" else: "auto")
         r.setStyle(card, "cursor", if liveMode: "default" else: "pointer")
@@ -1959,11 +2002,12 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
         r.setStyle(card, "align-items", "center")
         r.setStyle(card, "justify-content", "center")
         let img = el(r, "img", "terminal-graphics-img")
-        r.setAttribute(img, "src", g.imageDataUri)
+        r.setAttribute(img, "src", resolvedUri)
         r.setAttribute(img, "alt", g.summary)
         r.setStyle(img, "width", "100%")
         r.setStyle(img, "height", "100%")
-        r.setStyle(img, "object-fit", "contain")
+        r.setStyle(img, "object-fit",
+          if g.rows == 1 and g.cols >= 4: "fill" else: "contain")
         r.setStyle(img, "display", "block")
         r.setStyle(img, "pointer-events", "none")
         r.appendChild(card, img)

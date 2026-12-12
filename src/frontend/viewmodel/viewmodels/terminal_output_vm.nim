@@ -193,6 +193,9 @@ type
       ## replays the live nested terminal session (including Kitty PNG frames!).
     liveHistoryEvents*: seq[TerminalOutputEvent]
     liveHistoryTimestampsMs*: seq[int64]
+    liveHistoryResizes*: seq[TerminalResizeEvent]
+    liveHistoryInitCols*: int
+    liveHistoryInitRows*: int
     liveHistoryBuf*: string
     liveHistoryLastFlushMs*: int64
     liveHistoryMaterializedCount*: int
@@ -434,6 +437,9 @@ proc flushLiveHistoryChunk*(vm: TerminalOutputVM; force = false) =
     if vm.liveModel.liveScreen.kittyPending or
        not vm.liveModel.liveScreen.isScannerGround():
       return
+  if vm.liveHistoryEvents.len == 0 and vm.liveHistoryInitCols <= 0:
+    vm.liveHistoryInitCols = max(20, vm.paneCols.val)
+    vm.liveHistoryInitRows = max(6, vm.paneRows.val)
   let idx = vm.liveHistoryEvents.len
   let ts = max(vm.liveElapsedMs.val, int64(idx) * 200'i64)
   let ticks = uint64(1000 + idx * 100)
@@ -464,7 +470,7 @@ proc updateHcrMarkerFractions(vm: TerminalOutputVM) =
 proc materializeLiveHistory*(vm: TerminalOutputVM) =
   ## Materialize captured live PTY frames into `vm.events` + `vm.screen` so
   ## outer Replay scrubbing & Raw byte-event inspection operate directly over
-  ## the real live PTY session (including Kitty PNG frames & HCR markers!).
+  ## the real live PTY session (including Kitty PNG/RGBA frames & HCR markers!).
   if vm.isNil or not vm.captureLiveHistory:
     return
   vm.flushLiveHistoryChunk(force = false)
@@ -472,12 +478,21 @@ proc materializeLiveHistory*(vm: TerminalOutputVM) =
     return
   if vm.liveHistoryEvents.len == vm.liveHistoryMaterializedCount and
      not vm.screen.isNil and vm.events.val.len == vm.liveHistoryEvents.len:
+    if vm.screen.offered and vm.view.val != tvScreen:
+      vm.view.val = tvScreen
     return
-  let cols = max(20, vm.paneCols.val)
-  let rows = max(6, vm.paneRows.val)
+  let initCols =
+    if vm.liveHistoryInitCols > 0: vm.liveHistoryInitCols
+    else: max(20, vm.paneCols.val)
+  let initRows =
+    if vm.liveHistoryInitRows > 0: vm.liveHistoryInitRows
+    else: max(6, vm.paneRows.val)
   vm.eventTimestampsMs = vm.liveHistoryTimestampsMs
-  vm.setEvents(vm.liveHistoryEvents, cols = cols, rows = rows)
+  vm.setEvents(vm.liveHistoryEvents, cols = initCols, rows = initRows,
+               resizes = vm.liveHistoryResizes)
   vm.liveHistoryMaterializedCount = vm.liveHistoryEvents.len
+  if not vm.screen.isNil and vm.screen.offered:
+    vm.view.val = tvScreen
   vm.updateHcrMarkerFractions()
 
 proc toggleRawOverlay*(vm: TerminalOutputVM) =
@@ -551,6 +566,20 @@ proc resizePane*(vm: TerminalOutputVM; cols, rows: int) =
     return
   vm.paneCols.val = c
   vm.paneRows.val = r
+  if vm.captureLiveHistory:
+    if vm.liveHistoryEvents.len == 0 and vm.liveHistoryBuf.len == 0:
+      vm.liveHistoryInitCols = c
+      vm.liveHistoryInitRows = r
+    else:
+      vm.flushLiveHistoryChunk(force = false)
+      let evIdx = vm.liveHistoryEvents.len
+      vm.liveHistoryResizes.add TerminalResizeEvent(
+        eventIndex: evIdx,
+        rrTicks: uint64(1000 + evIdx * 100),
+        cols: c,
+        rows: r,
+      )
+      vm.liveHistoryMaterializedCount = -1
   if not vm.liveModel.isNil:
     vm.liveModel.resizePane(c, r)
     vm.liveVersion.val = vm.liveVersion.val + 1
