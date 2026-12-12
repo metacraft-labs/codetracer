@@ -42,7 +42,7 @@ import headless_app/footer_info
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 233
+const ExpectedAssertions = 240
 
 var countedAssertions = 0
 
@@ -482,6 +482,13 @@ suite "PLAT-49 part B review: the status bar's file info":
     ck footerFileInfoText("/a/b/main.rs") == "Rust | UTF-8"
     ck footerFileInfoText("") == ""
     ck footerFileInfoParts("noext") == @["unknown", "UTF-8"]
+    ck footerFileInfoText("styles/theme.css") == "CSS | UTF-8"
+    ck footerFileInfoText("styles/theme.scss") == "SCSS | UTF-8"
+    ck footerFileInfoText("styles/theme.less") == "Less | UTF-8"
+    ck footerFileInfoText("shaders/bloom.glsl") == "GLSL | UTF-8"
+    ck footerFileInfoText("shaders/bloom.frag") == "GLSL | UTF-8"
+    ck footerFileInfoText("shaders/compute.wgsl") == "WGSL | UTF-8"
+    ck footerFileInfoText("shaders/lighting.hlsl") == "HLSL | UTF-8"
 
 whenEveryTestRan "assertion count":
   echo "CHECKS: ", countedAssertions

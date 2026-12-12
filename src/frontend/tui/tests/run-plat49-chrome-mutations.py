@@ -1066,7 +1066,7 @@ ARMS = [
         G2_FOOTER,
         "GPUI's labels over its footer's file info"),
     Arm("FO5", FOOTERINFO,
-        "  @[toName(toLangFromFilename(path)), FooterEncoding]\n",
+        "  @[footerLanguageName(path), FooterEncoding]\n",
         "  @[\"Text\", FooterEncoding]\n",
         V3_INFO,
         "the file info names no language"),
