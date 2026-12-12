@@ -281,7 +281,16 @@ proc loadFrameByIndex*(vm: FrameViewerVM; frame: int) =
     vm.currentFrame.val = nextFrame
     return
   vm.frameInFlight = true
-  let serial = vm.beginFrameLoad()
+  # Keep the previously displayed frame visible during interactive scrubbing so
+  # continuous Coarse/Fine drags update smoothly without blanking to "Loading frame...".
+  let hasShownFrame = vm.frameImageSrc.val.len > 0
+  let serial =
+    if hasShownFrame:
+      inc vm.frameRequestSerial
+      vm.error.val = ""
+      vm.frameRequestSerial
+    else:
+      vm.beginFrameLoad()
   let startMs = vm.nowMs()
   vm.currentFrame.val = nextFrame
   vm.currentGeid.val = none(uint64)
@@ -300,11 +309,13 @@ proc loadFrameByIndex*(vm: FrameViewerVM; frame: int) =
   async_compat.onComplete(fut,
     onSuccess = proc(frameData: VisualReplayFrame) =
       vm.recordFetchLatency(startMs)
-      if vm.landed() or not vm.isCurrentFrameRequest(serial):
+      if not vm.isCurrentFrameRequest(serial):
+        discard vm.landed()
         return
       vm.setFrame(frameData)
       vm.loading.val = false
-      vm.loadDrawCalls(),
+      if not vm.landed():
+        vm.loadDrawCalls(),
     onError = proc(message: string) =
       vm.recordFetchLatency(startMs)
       if vm.landed():

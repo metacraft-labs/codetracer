@@ -1266,6 +1266,10 @@ proc pumpVisual*(s: TuiSession; rt: TuiRuntime; nowMs: int64): bool =
           if panes.history.selectedPixel.val.isSome:
             let px = panes.history.selectedPixel.val.get
             panes.history.loadPixelHistory(px.x, px.y, panes.frame.currentFrame.val)
+          # Refresh Source pane text from disk so live edits in the outer IDE
+          # reflect immediately inside the nested TUI Source view!
+          s.source.discardHeldText()
+          s.serveSourceRequests(s.source.requestMissing())
           changed = true
       except CatchableError:
         discard
