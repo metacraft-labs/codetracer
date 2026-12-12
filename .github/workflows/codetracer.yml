@@ -4809,6 +4809,14 @@ jobs:
         # real materializer run up to its prerequisite gate.
         run: bash ci/test/ct-instrument-target-dir-test.sh
 
+      - name: Assert the layout-renderer comparison fails a planted regression
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        # `ci/perf/layout-renderer-compare.py` judges the native layout
+        # renderer against GoldenLayout from paired samples. Its own check, on
+        # synthetic samples: two equal renderers pass, a 20% slower one fails,
+        # and a scenario one renderer skipped is reported, not dropped.
+        run: bash ci/perf/layout-renderer-compare-test.sh
+
       - name: Assert every job in this workflow declares a timeout
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         # A third static check over this same file, here for the same reason as

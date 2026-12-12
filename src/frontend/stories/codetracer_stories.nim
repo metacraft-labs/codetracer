@@ -1037,9 +1037,9 @@ func panelsSection(): CodeTracerStorySection =
             description = "Side-by-side review group comparing the production " &
               "noirstudio.dev debugger control marks above the experimental " &
               "1.1px directional transport marks"),
-      story("DeepReview", "Deep Review", "layout", "deepreview", check = "deep-review",
+      story("DeepReview", "LiveDiff", "layout", "deepreview", check = "deep-review",
             description = "A review with src/shield.nr selected: the VCS panel in " &
-              "DeepReview mode and the file's diff tab, with the values the " &
+              "LiveDiff mode and the file's diff tab, with the values the " &
               "recording holds beside the changed lines"),
       panel("Editor", "Editor", "editor", check = "editor-gutter"),
       panel("Errors", "Errors", "errors"),
@@ -1176,7 +1176,7 @@ func agenticWindows(): seq[CodeTracerStory] =
              "the failing nargo test, Variables, the call trace, the agent's session"),
     window("L2ReviewingAnAgentsChange", "L2 Reviewing An Agent's Change",
            "review-agent-change",
-           "The agent's clamp in Deep Review (changed lines with recorded values), " &
+           "The agent's clamp in LiveDiff (changed lines with recorded values), " &
              "the tests it ran with their recordings, and the call trace of the " &
              "recording, opened from its session tab"),
     window("L3AgentNeedsInput", "L3 Agent Needs Input Mid-Debugging", "needs-input",
@@ -1186,7 +1186,7 @@ func agenticWindows(): seq[CodeTracerStory] =
     window("L4AgentHarborArrangement", "L4 Agent Harbor Arrangement",
            "harbor-arrangement",
            "The Initiatives panel docked left, each initiative over its sessions, the " &
-             "session in view in the centre, its change in Deep Review on the right"),
+             "session in view in the centre, its change in LiveDiff on the right"),
     window("L5RemoteTestRunsStreaming", "L5 Remote Test Runs Streaming",
            "remote-test-runs",
            "nargo test on the arm64 and macOS runners streaming into Test Results " &
@@ -1200,9 +1200,9 @@ func agenticWindows(): seq[CodeTracerStory] =
            "The control center as a full-window tab: launch on the left with the " &
              "recent launches; every initiative and the sessions waiting for you " &
              "on the right"),
-    window("L8AgentDeliversADeepReview", "L8 Agent Delivers A Deep Review",
+    window("L8AgentDeliversADeepReview", "L8 Agent Delivers A LiveDiff",
            "agent-delivers-review",
-           "The agent's session ends with its result, which opened Deep Review on " &
+           "The agent's session ends with its result, which opened LiveDiff on " &
              "the changed lines with recorded values and the tests it ran"),
     window("L9SessionTabsInASidebar", "L9 Session Tabs In A Sidebar", "session-sidebar",
            "The sessions as a sidebar list beside a debugging layout"),

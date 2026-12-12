@@ -76,7 +76,7 @@ class WindowTransaction(unittest.TestCase):
         self.assertEqual(manifest["sha256"], hashlib.sha256(self.live).hexdigest())
 
     def test_failed_capture_restores_entry_without_reading(self):
-        self.assertEqual(self.run_capture(rc=9), ("DID-NOT-COMPILE", []))
+        self.assertEqual(self.run_capture(rc=9), ("DID-NOT-START", []))
         self.assertEqual(self.reader_calls, [])
         self.assertEqual(self.report.read_bytes(), self.entry)
 

@@ -454,3 +454,98 @@ suite "GAP-3 & GAP-4: Tool call pills and Accept Changes / Discard DOM":
       check pathNodes.len == 1
       check collectText(pathNodes[0]) == "src/settlement.nr"
       check pathNodes[0].attributes.getOrDefault("title", "") == absPath
+
+  test "calm headless-first policy suppresses automatic UI jumps until show_evidence":
+    let originCmd = parseAgentDebuggerCommand(
+      "codetracer_jump_to_value_origin",
+      """{"variable":"can_settle_insolvent","path":"src/settlement.nr","line":4}""")
+    check originCmd.kind == adaJumpToValueOrigin
+    check not originCmd.revealUi
+    check not shouldRevealInEditor(originCmd, followUi = false)
+    check not shouldAutoSyncAcpTool(originCmd, followUi = false)
+
+    let tpCmd = parseAgentDebuggerCommand(
+      "codetracer_add_tracepoint",
+      """{"path":"src/settlement.nr","line":22,"expression":"log(i, remaining_vault)"}""")
+    check tpCmd.kind == adaAddTracepoint
+    check not shouldRevealInEditor(tpCmd, followUi = false)
+
+    let explicitRevealCmd = parseAgentDebuggerCommand(
+      "codetracer_jump_to_value_origin",
+      """{"variable":"can_settle_insolvent","path":"src/settlement.nr","line":4,"reveal":true}""")
+    check explicitRevealCmd.revealUi
+    check shouldRevealInEditor(explicitRevealCmd, followUi = false)
+
+    let evidenceCmd = parseAgentDebuggerCommand(
+      "codetracer_show_evidence",
+      """{"path":"src/settlement.nr","line":22,"row":6}""")
+    check evidenceCmd.kind == adaShowEvidence
+    check evidenceCmd.revealUi
+    check shouldRevealInEditor(evidenceCmd, followUi = false)
+    check shouldAutoSyncAcpTool(evidenceCmd, followUi = false)
+
+  test "tool call rows render expandable Inputs/Output drawer and intentional Show in editor + Unified diff buttons":
+    resetExpandedToolRows()
+    defer: resetExpandedToolRows()
+    createRoot proc(dispose: proc()) =
+      defer: dispose()
+      let vm = createAgentActivityVM(nil)
+      let r = MockRenderer()
+      var revealed: seq[(string, int, int, int)] = @[]
+      var openedDiffs: seq[string] = @[]
+      let callbacks = AgentActivityCallbacks(
+        onShowToolEvidence: proc(path: string; line, row, step: int) =
+          revealed.add((path, line, row, step)),
+        onOpenFileDiff: proc(target: string) =
+          openedDiffs.add(target),
+      )
+      vm.setToolCallDetail(AgentToolCallDetail(
+        toolCallId: "tc-exp-1",
+        rawInput: """{"path":"src/settlement.nr","line":22,"expression":"log(i, remaining_vault)"}""",
+        rawOutput: """{"resultCount":8,"row6":{"remaining_vault":"p - 250"}}""",
+        evidencePath: "src/settlement.nr",
+        evidenceLine: 22,
+        evidenceRow: 6,
+        evidenceStep: -1,
+      ))
+      vm.setMessages(@[
+        AgentActivityMessageEntry(
+          id: "msg-exp",
+          role: aamrAgent,
+          isLoading: false,
+          content: "Root cause verified.",
+          segments: @[
+            AgentActivitySegment(
+              isToolCall: true,
+              toolCallId: "tc-exp-1",
+              toolName: "codetracer_add_tracepoint(src/settlement.nr:22, \"log(i, remaining_vault)\")",
+              toolStatus: "completed"),
+          ],
+          diffs: @[
+            AgentActivityDiffEntry(
+              id: 0,
+              path: "src/settlement.nr",
+              original: "let ok = true;",
+              modified: "let ok = false;",
+            )
+          ]
+        )
+      ])
+      let root = renderAgentActivityPanel[MockRenderer, MockNode](r, vm, 0, "", callbacks)
+      let inputs = findNodesByClass(root, "agent-tc-detail-input")
+      let outputs = findNodesByClass(root, "agent-tc-detail-output")
+      check inputs.len == 1
+      check outputs.len == 1
+      check "remaining_vault" in collectText(inputs[0])
+      check "p - 250" in collectText(outputs[0])
+
+      let showBtns = findNodesByClass(root, "agent-tc-show-evidence")
+      check showBtns.len == 1
+      showBtns[0].fireEvent("click")
+      check revealed == @[("src/settlement.nr", 22, 6, -1)]
+
+      let unifiedBtns = findNodesByClass(root, "agent-diff-unified-btn")
+      check unifiedBtns.len == 1
+      check collectText(unifiedBtns[0]) == AgentUnifiedDiffLabel
+      unifiedBtns[0].fireEvent("click")
+      check openedDiffs == @["unified:msg-exp"]

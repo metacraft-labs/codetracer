@@ -309,6 +309,10 @@ proc openFromInbox(id: string) =
 proc startAgentHarborSessions*(onChange: proc()) =
   ## Starts the window's feed once; `onChange` redraws the caption bar.
   if not feed.isNil: return
+  # A browser served by `ct host` runs this same renderer with no main
+  # process to follow a server for it: no feed, and the strip stays empty
+  # (codetracer-pm issues/2026-12-06-ct-host-in-a-browser-is-a-blank-page-...).
+  if not mainProcessIpcAvailable(): return
   routeActivityInput()
   redraw = onChange
   feed = newAgentHarborWindowFeed(mainProcessIpc())

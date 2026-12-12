@@ -143,9 +143,9 @@ proc clusterBoundariesOf*(s: string): seq[int] =
   if result[^1] != s.len: result.add s.len
 
 when defined(js):
-  func doc*(c: OpCtx): string {.importjs: "ctSharedFlat(#.text)".}
-    ## The document: the handle's bytes, not a copy (the JS backend copies a
-    ## string into a routine's result).
+  template doc*(c: OpCtx): string = text(c.text)
+    ## The document: the handle's bytes (`text_store.text`). Read in place,
+    ## copied when bound to a name.
 else:
   func doc*(c: OpCtx): lent string = c.text.text
     ## The document: the handle's bytes, not a copy.

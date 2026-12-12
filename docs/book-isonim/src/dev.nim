@@ -26,7 +26,7 @@ proc newDocsDevServer*(contentDir = "content";
   ## Exposed so a test drives the exact `just dev-docs` wiring without binding a
   ## socket.
   docsDevServer(bookDocsConfig(), contentDir = contentDir, assetsDirs = assetsDirs,
-                tokensCssProvider = (proc(): string = docsTokensCssLive()),
+                tokensCssProvider = (proc(): string = docsTokensCssLive() & "\n" & bookCssOverrides),
                 watchPaths = @[docsDesignSystemPath],
                 clientEntry = "src/main.nim")
 

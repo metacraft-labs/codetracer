@@ -498,15 +498,15 @@ capture-book-assets:
   CODETRACER_BOOK_SCREENSHOT_DIR="$(pwd)/docs/book-isonim/static/img/visual_recordings" \
     bash scripts/docs/capture-visual-recording-screenshots.sh
 
-# Regenerate the DeepReview screenshots the book serves from
-# `/assets/img/deep_review/`. Same discipline as `capture-book-assets`: it
+# Regenerate the LiveDiff screenshots the book serves from
+# `/assets/img/live_diff/`. Same discipline as `capture-book-assets`: it
 # records a real Noir program, collects a real review dataset and photographs
 # the real `ct review` window, and fails with a named remedy rather than
 # leaving stale images in place. Needs nargo, Xvfb, xdotool and ImageMagick.
 capture-deep-review-assets:
   #!/usr/bin/env bash
   set -euo pipefail
-  CODETRACER_BOOK_SCREENSHOT_DIR="$(pwd)/docs/book-isonim/static/img/deep_review" \
+  CODETRACER_BOOK_SCREENSHOT_DIR="$(pwd)/docs/book-isonim/static/img/live_diff" \
     bash scripts/docs/capture-deep-review-screenshots.sh
 
 # Capture the DeepReview design-review matrix (UD-0): every named view, at
@@ -1327,11 +1327,9 @@ test-rust:
   ( cd libs/ct-data-breakpoints && {{rqt}} cargo nextest run --release )
   # `libs/ct-open-beneath` is the one rule both read sides (backend-manager's
   # MCP `read_source_file`, db-backend's reads of a recording's source copies)
-  # open recorded paths through, without following a symlink below the base,
-  # and the one mapping from a recorded path to its copy's place beneath
-  # `files/` (`files_relative_path`). It is a path dependency of both, so for
-  # the reason above its tests -- the checks on that confinement and on that
-  # mapping -- run only here.
+  # open recorded paths through, without following a symlink below the base.
+  # It is a path dependency of both, so for the reason above its tests --
+  # the checks on that confinement -- run only here.
   ( cd libs/ct-open-beneath && {{rqt}} cargo test )
   # `libs/ct-flow-wire` elides and restores the default fields of a flow
   # update's step values (`valueEncoding: "elided-defaults-1"`), a path
@@ -5467,6 +5465,21 @@ test-calltrace-row-box-in-browser *args:
   mkdir -p test-logs
   exec > >(tee test-logs/test-calltrace-row-box-in-browser.log) 2>&1
   bash ci/test/calltrace-row-box-in-browser.sh {{args}}
+
+# The desktop's shared editor opens 100,000 lines within 1 s, timed in a real
+# page in Chromium. This is the perf lane for that budget. A page has no CPU
+# clock, so the check is wall-clock, and the lane waits for a quiet CPU: it
+# measures only while the 1-minute load average is at or below the core
+# count. It reports NOT MEASURED, which fails, only at its deadline
+# (CT_OPEN_PERF_DEADLINE_S, default 3600 s). The gating Chromium suite
+# asserts the same open's work, counted. Needs nim, node and Chromium from the
+# dev shell; it EXITS 2 rather than passing when one is absent.
+test-shared-editor-open-perf:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-shared-editor-open-perf.log) 2>&1
+  bash ci/test/shared-editor-open-perf.sh
 
 test-noir-replay-in-browser:
   #!/usr/bin/env bash

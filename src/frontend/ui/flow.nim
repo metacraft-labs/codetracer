@@ -36,7 +36,10 @@ import
   # The Omniscience value chip and the parallel column band, factored out so
   # the review's diff tab draws the same elements rather than a look-alike
   # (UD-3, DeepReview-GUI.md §4.4). See flow_value_dom.nim.
-  flow_value_dom
+  flow_value_dom,
+  # Per-slot inline value change detector so stepping iterations subtly
+  # highlights only chips whose displayed value changed.
+  flow_value_change_tracker
 
 # Every element this module places in Monaco is a view generic over the
 # renderer (Shared-DOM-Front-Ends D7.4 (b)), rendered here under `WebRenderer`
@@ -95,6 +98,10 @@ type
   WE = dom_api.Element
 
 let flowRenderer = WebRenderer()
+var inlineValueTracker = initFlowValueChangeTracker()
+
+proc resetFlowValueChangeTrackerForFile*(filePath: string) =
+  inlineValueTracker.clearFile(filePath)
 
 template web(view: untyped): Node =
   ## A view's DOM element, as the `Node` the rest of this module handles.
@@ -1885,6 +1892,66 @@ proc flowSimpleValue*(
       onNamePress: onNamePress, onNameContext: onNameContext,
       onBoxPress: onBoxPress, onBoxContext: onBoxContext,
       onBoxHover: onBoxHover)))
+
+  # Subtle value-change highlight flash when stepping across iterations or
+  # execution positions: ONLY chips whose rendered value changed at this
+  # `(filePath, line, displayName)` receive `.ct-omni-value-changed`.
+  if stepCount >= 0 and stepCount < self.flow.steps.len:
+    let recId =
+      if not self.data.isNil and not self.data.trace.isNil and not self.data.trace.recordingId.isNil:
+        $self.data.trace.recordingId
+      else: ""
+    inlineValueTracker.syncRecording(recId)
+    let filePath =
+      if not self.tab.isNil and not self.tab.path.isNil and self.tab.path.len > 0:
+        $self.tab.path
+      elif not self.editorUI.isNil and not self.editorUI.path.isNil and self.editorUI.path.len > 0:
+        $self.editorUI.path
+      else: ""
+    var sigParts = newSeqOfCap[string](boxes.len)
+    for b in boxes:
+      sigParts.add(b.text)
+    let displaySig = sigParts.join(" => ")
+    if inlineValueTracker.observeChipValue(
+        filePath, self.flow.steps[stepCount].line, displayName, displaySig,
+        nowMs = float(now())):
+      let chipEl = cast[Element](result)
+      let cls = cstring(FlowValueChangedClass)
+      # Add the flash class on the next animation frame so `t = 0%` begins on
+      # the first actual painted frame (after Monaco's synchronous layout/reflow)
+      # rather than burning through the fade before the chip is even visible.
+      {.emit: """
+      (function(el, c) {
+        if (!el) return;
+        var start = function() {
+          if (!el || !el.isConnected) return;
+          try { el.classList.add(c); } catch (e) {}
+          var done = false;
+          var clear = function() {
+            if (done) return;
+            done = true;
+            try { el.classList.remove(c); } catch (e) {}
+          };
+          try { el.addEventListener('animationend', clear, { once: true }); } catch (e) {}
+          try {
+            setTimeout(function() {
+              try {
+                if (el.getAnimations && el.getAnimations().some(function(a) {
+                  return a.animationName === 'ct-omni-value-flash' &&
+                    (a.playState === 'running' || a.playState === 'paused');
+                })) return;
+              } catch (e) {}
+              clear();
+            }, 900);
+          } catch (e) {}
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(start);
+        } else {
+          start();
+        }
+      })(`chipEl`, `cls`);
+      """.}
 
   # Value Origin Tracking (M4 deliverable §3.2.3 + Gap 2) — attach the
   # icon-only origin badge per annotated value.  The per-value summary

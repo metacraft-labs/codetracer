@@ -23,9 +23,10 @@ import ./token_class
 import ./monarch
 import ./json_tokens
 import ./asm_tokens
+import ./css_shader_tokens
 import ../theme/editor_theme
 
-export token_class
+export token_class, css_shader_tokens
 
 func textChecksum*(lines: seq[string]): uint32
   ## A cheap FNV-1a over lines and their boundaries (defined below).
@@ -75,6 +76,8 @@ type
                    ## selects it here — the terminal has the Nim grammar)
     lxAsm          ## Assembly / disassembly (`ViewInstructions`, `.low-level-code`,
                    ## `.asm` / `.s` files in the shared editor)
+    lxCss          ## CSS / SCSS / Less stylesheets and UI compositing rules
+    lxShader       ## GLSL / WGSL / HLSL GPU shaders (and Shader Debug)
 
 const GrammarExtensions*: seq[(string, GrammarId)] = @[
   (".nim", giNim), (".nims", giNim), (".nimble", giNim),
@@ -119,7 +122,8 @@ const LexerExtensions*: seq[(string, LexerId)] = @[
   (".json", lxJson),
   (".yaml", lxYaml), (".yml", lxYaml),
   (".md", lxMarkdown), (".markdown", lxMarkdown),
-  (".ini", lxIni), (".cfg", lxIni)]
+  (".ini", lxIni), (".cfg", lxIni),
+  (".css", lxCss)]
   ## Every extension here opens in the desktop's editor in the same Monaco
   ## language (`diff_document.editorLanguageForPath`;
   ## `test_plat47_monaco_lexers.nim` asserts it). TOML is not here: Monaco has
@@ -187,6 +191,11 @@ proc lexerForPath*(path: string): LexerId =
   for (candidate, lexer) in LexerExtensions:
     if candidate == ext:
       return lexer
+  if ext in [".scss", ".less", ".styl"]:
+    return lxCss
+  if ext in [".glsl", ".vert", ".frag", ".comp", ".geom", ".tesc", ".tese",
+             ".wgsl", ".hlsl", ".slang", ".shader"]:
+    return lxShader
   lxNone
 
 
@@ -242,6 +251,8 @@ func monacoLanguageOf*(lexer: LexerId): string =
   of lxToml: ""
   of lxNim: "nim"
   of lxAsm: "assembly"
+  of lxCss: "css"
+  of lxShader: "glsl"
 
 # ---------------------------------------------------------------------------
 # TOML, for a medium that links no tree-sitter
@@ -499,6 +510,10 @@ const EmbeddedLanguageNames: seq[(string, LexerId)] = @[
 proc embeddedLexerFor*(name: string): LexerId =
   ## The tokenizer a fence's language name selects, or `lxNone`.
   let lower = name.toLowerAscii()
+  if lower in ["css", "scss", "less", "text/css"]:
+    return lxCss
+  if lower in ["glsl", "wgsl", "hlsl", "shader", "vert", "frag"]:
+    return lxShader
   for (n, lexer) in EmbeddedLanguageNames:
     if n == lower:
       return lexer
@@ -510,6 +525,10 @@ proc initialContext*(lexer: LexerId): string =
     encodeJsonState(JsonLineState())
   elif lexer == lxAsm:
     encodeAsmState(AsmLineState())
+  elif lexer == lxCss:
+    encodeCssState(CssLineState())
+  elif lexer == lxShader:
+    encodeShaderState(ShaderLineState())
   elif lexer == lxToml:
     TomlContextTag & "|"
   elif lexer == lxNone:
@@ -596,6 +615,14 @@ proc monacoLineTokens*(lexer: LexerId; line: string;
     var s = if context.len == 0: AsmLineState() else: decodeAsmState(context)
     result = asmTokenizeLine(line, s)
     context = encodeAsmState(s)
+  of lxCss:
+    var s = if context.len == 0: CssLineState() else: decodeCssState(context)
+    result = cssTokenizeLine(line, s)
+    context = encodeCssState(s)
+  of lxShader:
+    var s = if context.len == 0: ShaderLineState() else: decodeShaderState(context)
+    result = shaderTokenizeLine(line, s)
+    context = encodeShaderState(s)
   of lxToml:
     result = tomlLineTokens(line, context)
   else:

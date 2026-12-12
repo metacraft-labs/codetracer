@@ -457,6 +457,15 @@ proc videoPlayerModelFor*(panes: VisualReplayPanesVM;
   result.drawScrubbing = player.drawScrub.held
   result.frameWords = player.frameLabel()
   result.drawWords = player.drawLabel()
+  # Preserve the 3-Scrubber Precision Deck's terminal-local state across
+  # ViewModel refreshes so dragging Precision/Zoom stays smooth.
+  result.precisionZoom = prev.precisionZoom
+  result.precisionZoomSet = prev.precisionZoomSet
+  result.precisionScrubbing = prev.precisionScrubbing
+  result.zoomScrubbing = prev.zoomScrubbing
+  result.precisionCenterFrame =
+    if prev.precisionScrubbing: prev.precisionCenterFrame
+    else: result.frameIndex
   result.gap = result.resolveGap(pictureCols, pictureRows)
   result.degradedMessage =
     if panes.playerError.val.len > 0 and result.gap == fdgPlayerAbsent:

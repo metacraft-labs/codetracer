@@ -60,6 +60,8 @@ import flow_line_styles
 import flow_loop_slider
 import review_flow_adapter
 import review_flow_selection
+import agent_diff_review
+from ../viewmodel/viewmodels/flow_layout import FlowLayoutWindow
 import ../viewmodel/viewmodels/vcs_vm
 import ../viewmodel/input/element_operations
 import ../viewmodel/viewmodels/diff_document
@@ -339,6 +341,123 @@ proc registerAgentDiffEntry*(key: string; paths, originals, modifieds: seq[strin
     })
   agentDiffRegistry[cstring(key)] = arr.toJs
 
+proc appendFlowWindowIfMatching(acc: var seq[FlowLayoutWindow];
+                                seenKeys: var seq[string];
+                                win: FlowLayoutWindow;
+                                targetPath: string;
+                                fallbackPath = "") =
+  if win.steps.len == 0 and win.relevantStepCount.len == 0:
+    return
+  let winPath =
+    if win.highLevelPath.len > 0: win.highLevelPath
+    elif win.path.len > 0: win.path
+    else: fallbackPath
+  if not pathsMatchForReview(winPath, targetPath):
+    return
+  let dedupKey = win.functionName & ":" & $win.location.functionFirst & ":" & $win.location.functionLast
+  if dedupKey in seenKeys:
+    return
+  seenKeys.add(dedupKey)
+  acc.add(win)
+
+proc collectActiveFlowWindowsForPath(data: Data; targetPath: string): seq[FlowLayoutWindow] =
+  ## Collect live `FlowLayoutWindow`s from the active recorded session (open
+  ## editors + active `FlowVM.layoutWindows`) matching `targetPath`.
+  result = @[]
+  if data.isNil or targetPath.len == 0:
+    return
+  var seenKeys: seq[string] = @[]
+
+  # 1. Active session's FlowVM layout windows (holds decoded flow windows for the current stop).
+  let sessionVm = data.activeSessionVM()
+  if not sessionVm.isNil and not sessionVm.flowVM.isNil:
+    for win in sessionVm.flowVM.layoutWindows.val:
+      appendFlowWindowIfMatching(result, seenKeys, win, targetPath)
+
+  # 2. Any open source editor tabs whose FlowComponent holds a loaded flow window.
+  if not data.ui.isNil:
+    for edKey, ed in data.ui.editors:
+      if ed.isNil or ed.flow.isNil or ed.flow.flow.isNil:
+        continue
+      let edPath =
+        if not ed.path.isNil and ed.path.len > 0: $ed.path
+        else: $edKey
+      appendFlowWindowIfMatching(result, seenKeys, ed.flow.flow[], targetPath, edPath)
+
+proc populateAgentFileWithActiveTrace(data: Data; file: DeepReviewFileData;
+                                      path, original, modified: string): bool =
+  ## Enrich an agent-diff `DeepReviewFileData` with live trace execution / Flow
+  ## annotations from the active recorded session so clicking "Unified diff"
+  ## renders genuine DeepReview overlays (executed/skipped lines + inline values).
+  let windows = collectActiveFlowWindowsForPath(data, path)
+  if windows.len == 0:
+    return false
+  var execIdx = 0
+  for win in windows:
+    let adapted = alignAdaptedFlowToModified(
+      adaptFlowWindowToDeepReview(win, execIdx), original, modified)
+    inc execIdx
+    for fn in adapted.functions:
+      file.functions.add(DeepReviewFunctionCoverage(
+        name: cstring(fn.name),
+        startLine: fn.startLine,
+        endLine: fn.endLine,
+        callCount: fn.callCount,
+        executionCount: fn.executionCount,
+      ))
+    for lp in adapted.loops:
+      file.loops.add(DeepReviewLoop(
+        loopId: lp.loopId,
+        headerLine: lp.headerLine,
+        startLine: lp.startLine,
+        endLine: lp.endLine,
+        totalIterations: lp.totalIterations,
+      ))
+    var drSteps: seq[DeepReviewFlowStep] = @[]
+    for st in adapted.steps:
+      var drVals: seq[DeepReviewVariableValue] = @[]
+      for v in st.values:
+        drVals.add(DeepReviewVariableValue(
+          name: cstring(v.name),
+          value: cstring(v.value),
+          kind: cstring(v.kind),
+          truncated: v.truncated,
+          structured: nil,
+        ))
+      drSteps.add(DeepReviewFlowStep(
+        line: st.line,
+        stepCount: st.stepCount,
+        rrTicks: st.rrTicks,
+        loopId: st.loopId,
+        iteration: st.iteration,
+        values: drVals,
+      ))
+    if drSteps.len > 0:
+      file.flow.add(DeepReviewFunctionFlow(
+        functionKey: cstring(adapted.functionKey),
+        executionIndex: adapted.executionIndex,
+        steps: drSteps,
+      ))
+    for cov in adapted.coverage:
+      file.coverage.add(DeepReviewLineCoverage(
+        line: cov.line,
+        executionCount: cov.executionCount,
+        sampleCount: cov.executionCount,
+        executed: cov.executed,
+        unreachable: false,
+        partial: false,
+      ))
+  let hasFlow = file.flow.len > 0
+  let hasCov = file.coverage.len > 0
+  file.flags = DeepReviewFileFlags(
+    hasSymbols: false,
+    hasCoverage: hasCov,
+    hasFlow: hasFlow,
+    isUnreachable: false,
+    isPartial: false,
+  )
+  hasFlow or hasCov
+
 proc loadFromAgentRegistry(self: UnifiedDiffComponent): bool =
   ## Fill the tab from the in-memory agent diff registry.  Returns true when
   ## the target is an ``agent-diff:`` one and the registry entry exists.
@@ -352,44 +471,54 @@ proc loadFromAgentRegistry(self: UnifiedDiffComponent): bool =
   let entries = agentDiffRegistry[ckey]
   let count = entries.length.to(int)
   var files: seq[DeepReviewFileData] = @[]
+  var traceRecordingCount = 0
   for i in 0 ..< count:
     let e = entries[i]
     let path = $(e.path.to(cstring))
     let original = $(e.original.to(cstring))
     let modified = $(e.modified.to(cstring))
-    let origLines = original.splitLines()
-    let modLines = modified.splitLines()
-    var hunkLines: seq[DeepReviewHunkLine] = @[]
-    var oldNum = 1
-    for line in origLines:
-      hunkLines.add(DeepReviewHunkLine(
-        `type`: cstring"removed", content: cstring(line),
-        oldLine: oldNum, newLine: 0))
-      inc oldNum
-    var newNum = 1
-    for line in modLines:
-      hunkLines.add(DeepReviewHunkLine(
-        `type`: cstring"added", content: cstring(line),
-        oldLine: 0, newLine: newNum))
-      inc newNum
-    files.add(DeepReviewFileData(
+    let computed = computeDiffHunks(original, modified, contextLines = 3)
+    var drHunks: seq[DeepReviewHunk] = @[]
+    for h in computed.hunks:
+      var drLines: seq[DeepReviewHunkLine] = @[]
+      for ln in h.lines:
+        drLines.add(DeepReviewHunkLine(
+          `type`: cstring($ln.kind),
+          content: cstring(ln.content),
+          oldLine: ln.oldLine,
+          newLine: ln.newLine,
+        ))
+      drHunks.add(DeepReviewHunk(
+        oldStart: h.oldStart, oldCount: h.oldCount,
+        newStart: h.newStart, newCount: h.newCount,
+        lines: drLines,
+      ))
+    let statusStr =
+      if original.len == 0 and modified.len > 0: cstring"A"
+      elif modified.len == 0 and original.len > 0: cstring"D"
+      else: cstring"M"
+    let fileData = DeepReviewFileData(
       path: cstring(path),
       sourceContent: cstring(modified),
       symbols: @[], coverage: @[], functions: @[], loops: @[], flow: @[],
       diff: DeepReviewFileDiff(
-        status: cstring"M",
-        linesAdded: modLines.len,
-        linesRemoved: origLines.len,
-        hunks: @[DeepReviewHunk(
-          oldStart: 1, oldCount: origLines.len,
-          newStart: 1, newCount: modLines.len,
-          lines: hunkLines)])))
+        status: statusStr,
+        linesAdded: computed.linesAdded,
+        linesRemoved: computed.linesRemoved,
+        hunks: drHunks))
+    if populateAgentFileWithActiveTrace(self.data, fileData, path, original, modified):
+      traceRecordingCount = 1
+    files.add(fileData)
   let title =
-    if count == 1: cstring("Agent Diff: " & $files[0].path)
-    else: cstring"Agent Unified Diff"
+    if count == 1:
+      let p = $files[0].path
+      let slashIdx = p.rfind('/')
+      let baseName = if slashIdx >= 0: p[slashIdx + 1 .. ^1] else: p
+      cstring("LiveDiff: " & baseName)
+    else: cstring"LiveDiff"
   self.diffData = DeepReviewData(
     commitSha: cstring"", baseCommitSha: cstring"",
-    collectionTimeMs: 0, recordingCount: 0,
+    collectionTimeMs: 0, recordingCount: traceRecordingCount,
     sessionTitle: title, files: files)
   self.reviewBacked = true
   true

@@ -39,6 +39,9 @@ type
       ## A table's column header.
     ekValue = "value"
       ## A value shown inline, in the editor or a row.
+    ekDivider = "divider"
+      ## A divider between two layout regions, outside every pane
+      ## (Layout-Gestures §5.5: its double-click is the pointer keymap's).
 
   ScopeElement* = object
     kind*: ElementKind
@@ -332,7 +335,7 @@ func tablesOf*(e: ScopeElement): seq[string] =
     if isListPane(e.paneKind): @[PaneTablePrefix & e.paneKind, ListTable]
     else: @[PaneTablePrefix & e.paneKind]
   of ekTab, ekRow, ekButton, ekGutter, ekMenu, ekOverlay, ekToggle, ekHeader,
-     ekValue: @[]
+     ekValue, ekDivider: @[]
 
 func `$`*(e: ScopeElement): string =
   if e.kind == ekPane: "pane:" & e.paneKind

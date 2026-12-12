@@ -23,7 +23,7 @@ type
   JsEv {.importc: "Event".} = ref object
 
 const
-  PointerBindings: array[299, PointerBinding] = [
+  PointerBindings: array[300, PointerBinding] = [
     (cstring".ct-origin-inline-chain-hop", hkRow, false),
     (cstring".ct-origin-inline-chain-terminator", hkNone, false),
     (cstring".ct-origin-hop", hkRow, false),
@@ -196,6 +196,7 @@ const
     (cstring"#ct-origin-chain-side-panel button", hkControl, false),
     (cstring".ct-origin-breadcrumb-chip.ct-origin-breadcrumb-chip-placeholder", hkNone, false),
     (cstring".pixel-history-component .pixel-history-entry", hkControl, false),
+    (cstring".cell-history-component .cell-history-entry", hkControl, false),
     (cstring".point-list-row", hkControl, false),
     (cstring".problems-filter-btn", hkControl, false),
     (cstring".problems-row", hkControl, false),

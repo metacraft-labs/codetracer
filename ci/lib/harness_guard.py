@@ -355,6 +355,258 @@ def build_timeout(default: int, environ=None) -> int:
     return value
 
 
+def gpui_shim_path(root=None, environ=None):
+    """The isonim-gpui shim a suite compiled in `root` loads, by the rule
+    `isonim_gpui/bindings.nim` applies at compile time: the shim under the
+    isonim-gpui whose `src/` Nim resolves, at `rust/target/debug`. That `src/`
+    is `$ISONIM_GPUI_SRC` when it names a directory (`config.nims` adds it
+    after the sibling, and Nim searches the last added path first), else the
+    sibling checkout beside this repository."""
+    import os
+    import sys
+    from pathlib import Path
+    env = os.environ if environ is None else environ
+    root = Path(root) if root else _repo_root()
+    src = env.get("ISONIM_GPUI_SRC", "")
+    base = (Path(src).parent if src and Path(src).is_dir()
+            else root.parent / "isonim-gpui")
+    name = {"darwin": "libgpui_nim_shim.dylib",
+            "win32": "gpui_nim_shim.dll"}.get(sys.platform, "libgpui_nim_shim.so")
+    return base / "rust" / "target" / "debug" / name
+
+
+NIM_RUN_FAILED = "Error: execution of an external program failed"
+
+# The labels of a run that ended before its suite reported: none is a kill.
+# A harness's grade treats every one as it treated DID-NOT-COMPILE.
+UNFINISHED_RUN = ("DID-NOT-COMPILE", "DID-NOT-START", "DID-NOT-FINISH")
+
+
+def classify_unfinished_run(out):
+    """The label for a `nim c -r` run that printed no `Check failed:` and no
+    `[FAILED]`, or `None` when nothing says it ended early.
+
+    `nim c -r` prints `Error: execution of an external program failed` only
+    when the PROGRAM exits non-zero, so only after it compiled. "An `Error:`
+    line and no check failure" therefore does not mean the suite did not
+    compile. A suite that cannot load isonim-gpui's shim, or whose replay
+    prerequisite is missing (`Error: unhandled exception: prerequisite
+    missing`), dies before its first case, and was labelled DID-NOT-COMPILE:
+    a start failure graded as a fault in the mutant. So:
+
+      * DID-NOT-COMPILE: an `Error:` line and no run-failure line, so the
+        program never ran;
+      * DID-NOT-START: the program ran and printed no result line: a library
+        it loads or a prerequisite it needs is missing, or it died before its
+        first case;
+      * DID-NOT-FINISH: it printed results, then died without a failure line.
+
+    None of these is a kill: no check in the suite saw the mutant."""
+    if NIM_RUN_FAILED in out:
+        results = out.count("[OK]") + out.count("[FAILED]")
+        return "DID-NOT-START" if results == 0 else "DID-NOT-FINISH"
+    if "Error:" in out:
+        return "DID-NOT-COMPILE"
+    return None
+
+
+def lane_run_env(lane, needs_gpui_shim=False, root=None, environ=None):
+    """`(env, problem)`: the environment a suite of test lane `lane` RUNS with,
+    or `(None, why)` when it cannot run as the lane runs it.
+
+    The lane runner prepends `test_lane_run_library_path <lane>`
+    (`ci/lib/test-lane-files.sh`) to `LD_LIBRARY_PATH` when it runs a suite. A
+    harness that compiles and runs the same suite itself must do the same, or
+    a suite that loads isonim-gpui's shim exits 1 before its first case with
+    `could not load: libgpui_nim_shim.so`. It prints no result line, so the
+    harness's control "ran nothing", and the grade measured the person running
+    it rather than the arms. This reads the path from the same helper, so the
+    lane and the harnesses cannot spell it twice.
+
+    With `needs_gpui_shim`, a shim that is not built is a refusal ("shim not
+    built"), and so, on Linux, is an empty run library path: outside the dev
+    shell the shim's window-stack libraries are not on any path (the variable
+    the helper reads is the dev shell's), and the run would be vacuous the
+    same way."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    root = Path(root) if root else _repo_root()
+    env = dict(os.environ if environ is None else environ)
+    import shutil
+    bash = shutil.which("bash", path=env.get("PATH") or os.environ.get("PATH")) or "bash"
+    proc = subprocess.run(
+        [bash, "-c", '. ci/lib/test-lane-files.sh && test_lane_run_library_path "$1"',
+         "lane_run_env", lane],
+        cwd=root, capture_output=True, text=True, env=env)
+    if proc.returncode != 0:
+        return None, (f"could not read the `{lane}` lane's run library path out "
+                      f"of ci/lib/test-lane-files.sh: {proc.stderr.strip()}")
+    extra = proc.stdout.strip()
+    if extra:
+        old = env.get("LD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = extra + (":" + old if old else "")
+    if needs_gpui_shim:
+        shim = gpui_shim_path(root, env)
+        if not shim.exists():
+            return None, (f"shim not built: {shim} does not exist, so every suite "
+                          f"that loads it would exit before its first case. Build "
+                          f"it with `cd {shim.parents[3]} && just rust-build`")
+        if sys.platform.startswith("linux") and not extra:
+            return None, (f"the `{lane}` lane's run library path is empty "
+                          "(CODETRACER_GPUI_RUNTIME_LIB_PATH is unset): run the "
+                          "harness inside the dev shell, which exports it")
+    return env, ""
+
+
+RUN_LOG_ENV = "CT_MUTATION_RUN_LOGS"
+_RUN_LOG = {}
+_RUN_LOG_SKIP_MODES = {"--needle-scan", "--record-control-hashes",
+                       "--enumerate-touched", "--explain", "--help", "-h"}
+
+
+def run_log_start(harness, root=None, environ=None):
+    """Keep every suite run's full output from here on, one file per run, in a
+    directory of its own for this grade: `$CT_MUTATION_RUN_LOGS/<harness>/
+    <time>-<pid>/` (default `test-logs/mutations/`, which git ignores). The
+    directory is made at the first kept run, so a refusal, a needle scan or a
+    record makes none, and an earlier grade's evidence is never overwritten.
+
+    A failure that depends on the environment (a shim that does not load, a
+    prerequisite that is missing, a display that is not there) was visible
+    only as a label: the harness kept no output, and the only way to learn why
+    was to run the suite again, under other conditions. Now the run itself
+    says why."""
+    import os
+    import time
+    from pathlib import Path
+    env = os.environ if environ is None else environ
+    root = Path(root) if root else _repo_root()
+    base = Path(env.get(RUN_LOG_ENV) or root / "test-logs" / "mutations")
+    stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
+    _RUN_LOG.clear()
+    _RUN_LOG.update(dir=base / harness / stamp, made=False, n=0, tag="baseline")
+    return _RUN_LOG["dir"]
+
+
+def run_log_tag(arm):
+    """Name the runs that follow: `"baseline"`, `"control"`, or an arm, given
+    as its id, as an object with an `id` or a `name`, or as a tuple whose first
+    field is the id."""
+    if isinstance(arm, str):
+        tag = arm
+    elif getattr(arm, "id", None) is not None:
+        tag = arm.id
+    elif getattr(arm, "name", None) is not None:
+        tag = arm.name
+    elif isinstance(arm, (tuple, list)) and arm:
+        tag = arm[0]
+    else:
+        tag = arm
+    _RUN_LOG["tag"] = str(tag)
+
+
+def keep_run_output(suite, out, verdict=""):
+    """Write one run's output to the run log; returns its path, or `None` when
+    the harness did not start one."""
+    from pathlib import Path
+    if not _RUN_LOG:
+        return None
+    if not _RUN_LOG["made"]:
+        _RUN_LOG["dir"].mkdir(parents=True, exist_ok=True)
+        _RUN_LOG["made"] = True
+        print(f"suite outputs are kept in {_RUN_LOG['dir']}", flush=True)
+    _RUN_LOG["n"] += 1
+    tag = "".join(c if c.isalnum() or c in "-_." else "_" for c in _RUN_LOG["tag"])[:40]
+    name = "".join(c if c.isalnum() or c in "-_." else "_"
+                   for c in Path(str(suite)).stem)[:60]
+    path = _RUN_LOG["dir"] / f"{_RUN_LOG['n']:03d}-{tag}-{name}.log"
+    text = out if isinstance(out, str) else out.decode("utf-8", "replace")
+    path.write_text(f"# run of: {suite}\n# arm: {_RUN_LOG['tag']}\n"
+                    f"# verdict: {verdict}\n\n{text}")
+    return path
+
+
+def _run_name(args):
+    """The suite, script or tool a captured command ran, for its file name."""
+    import shlex
+    if isinstance(args, str):
+        args = shlex.split(args) if args else []
+    args = [str(a) for a in args]
+    for a in reversed(args):
+        if a.endswith((".nim", ".sh", ".ts", ".js", ".py", ".json")):
+            return a
+    return " ".join(args[:2]) or "command"
+
+
+def _is_bookkeeping(args):
+    text = args if isinstance(args, str) else " ".join(str(a) for a in args)
+    first = text.split()[0] if text.split() else ""
+    return (first.rsplit("/", 1)[-1] == "git" or "test-lane-files.sh" in text
+            or first.rsplit("/", 1)[-1] in ("sha256sum", "realpath", "uname"))
+
+
+def capture_subprocess_runs():
+    """From here on, keep the output of every `subprocess.run` that captures
+    it (a suite, a build, a scenario script), except git and lane bookkeeping.
+    Installed once per process."""
+    import subprocess
+    if getattr(subprocess.run, "_harness_guard_keeps", False):
+        return
+    original = subprocess.run
+
+    def run(*args, **kwargs):
+        p = original(*args, **kwargs)
+        cmd = args[0] if args else kwargs.get("args", "")
+        captured = (kwargs.get("capture_output")
+                    or kwargs.get("stdout") == subprocess.PIPE)
+        if captured and not _is_bookkeeping(cmd):
+            def text(x):
+                return x if isinstance(x, str) else (x or b"").decode("utf-8", "replace")
+            keep_run_output(_run_name(cmd), text(p.stdout) + text(p.stderr),
+                            f"rc {p.returncode}")
+        return p
+    run._harness_guard_keeps = True
+    subprocess.run = run
+
+
+def start_run_log(namespace=None, argv=None, name=None, root=None):
+    """What a harness calls once its arguments are accepted: a run log for
+    this grade, filled by every captured `subprocess.run`. Not for a needle
+    scan, a record or an enumeration, which grade nothing."""
+    import sys
+    from pathlib import Path
+    argv = sys.argv[1:] if argv is None else argv
+    if any(a.split("=", 1)[0] in _RUN_LOG_SKIP_MODES for a in argv):
+        return None
+    if name is None:
+        name = Path(namespace["__file__"]).stem
+        name = name.removeprefix("run-").removesuffix("-mutations")
+    run_log_start(name, root)
+    capture_subprocess_runs()
+    return _RUN_LOG["dir"]
+
+
+def shim_suite_envs(suite_lanes, root=None, environ=None):
+    """`(envs, problem)` for a harness whose suites load isonim-gpui's shim:
+    `suite_lanes` maps each such suite to the test lane that owns it, and
+    `envs` maps it to the environment that lane runs it with
+    (`lane_run_env(lane, needs_gpui_shim=True)`). `(None, why)` when any lane
+    cannot run its suites: the harness refuses before its control, rather than
+    grading a run that could not load the shim."""
+    envs, by_lane = {}, {}
+    for suite, lane in suite_lanes.items():
+        if lane not in by_lane:
+            env, why = lane_run_env(lane, needs_gpui_shim=True, root=root,
+                                    environ=environ)
+            if env is None:
+                return None, f"{suite} cannot run as the `{lane}` lane runs it: {why}"
+            by_lane[lane] = env
+        envs[suite] = by_lane[lane]
+    return envs, ""
+
+
 def _self_test() -> int:
     """The guard's own contract, run by `ci/test/harness-argument-refusal.sh`
     before it probes the harnesses: it accepts declared ids and the flags
@@ -454,9 +706,102 @@ def _self_test() -> int:
             if e.code != 2:
                 print(f"harness_guard self-test: build_timeout {bad!r} exit {e.code}, want 2")
                 failed += 1
+    # lane_run_env: the lane's run library path is prepended; a missing shim,
+    # and on Linux an empty path, are refusals, never a vacuous run.
+    import os
+    import sys
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "isonim-gpui" / "src"
+        src.mkdir(parents=True)
+        base = {"PATH": os.environ.get("PATH", ""),
+                "ISONIM_GPUI_SRC": str(src), "LD_LIBRARY_PATH": "/old",
+                "CODETRACER_GPUI_RUNTIME_LIB_PATH": "/gpui/lib"}
+        env, why = lane_run_env("tui", True, environ=base)
+        if env is not None or not why.startswith("shim not built"):
+            print(f"harness_guard self-test: lane_run_env with no shim -> {why!r}")
+            failed += 1
+        shim = gpui_shim_path(environ=base)
+        shim.parent.mkdir(parents=True)
+        shim.write_bytes(b"")
+        env, why = lane_run_env("tui", True, environ=base)
+        if env is None or env["LD_LIBRARY_PATH"] != "/gpui/lib:/old":
+            print(f"harness_guard self-test: lane_run_env with the shim -> {why!r} "
+                  f"{env and env.get('LD_LIBRARY_PATH')!r}")
+            failed += 1
+        bare = {k: v for k, v in base.items()
+                if k != "CODETRACER_GPUI_RUNTIME_LIB_PATH"}
+        env, why = lane_run_env("tui", True, environ=bare)
+        if sys.platform.startswith("linux") and env is not None:
+            print("harness_guard self-test: lane_run_env ran with an empty "
+                  "run library path")
+            failed += 1
+        env, why = lane_run_env("tui", False, environ=bare)
+        if env is None or env.get("LD_LIBRARY_PATH") != "/old":
+            print(f"harness_guard self-test: lane_run_env without the shim need -> {why!r}")
+            failed += 1
+        envs, why = shim_suite_envs({"a.nim": "tui", "b.nim": "gpui-shell"},
+                                    environ=base)
+        if envs is None or set(envs) != {"a.nim", "b.nim"}:
+            print(f"harness_guard self-test: shim_suite_envs with the shim -> {why!r}")
+            failed += 1
+        shim.unlink()
+        envs, why = shim_suite_envs({"a.nim": "tui"}, environ=base)
+        if envs is not None or "a.nim" not in why or "shim not built" not in why:
+            print(f"harness_guard self-test: shim_suite_envs with no shim -> {why!r}")
+            failed += 1
+    # run log: one file per run, named by the arm and the suite, in a
+    # directory of this grade's own made at the first kept run; a captured
+    # subprocess is kept, git is not; a needle scan starts none.
+    import subprocess as _sp
+    with tempfile.TemporaryDirectory() as tmp:
+        log_dir = run_log_start("selftest", environ={RUN_LOG_ENV: tmp})
+        made_early = log_dir.exists()
+        run_log_tag("control")
+        with contextlib.redirect_stdout(io.StringIO()):
+            first = keep_run_output("src/a/t_one.nim", "[OK] a\n", "GREEN")
+        run_log_tag(("M1", "path", "find"))
+        second = keep_run_output("src/a/t_one.nim", b"could not load: x\n")
+        names = sorted(p.name for p in log_dir.iterdir())
+        saved_run = _sp.run
+        try:
+            capture_subprocess_runs()
+            _sp.run(["git", "--version"], capture_output=True)
+            _sp.run(["sh", "-c", "echo kept-output; exit 3", "x.sh"], capture_output=True, text=True)
+            kept = sorted(p.name for p in log_dir.iterdir())
+        finally:
+            _sp.run = saved_run
+        if (made_early or names != ["001-control-t_one.log", "002-M1-t_one.log"]
+                or first.name != names[0] or "could not load: x" not in second.read_text()
+                or "# arm: M1" not in second.read_text()
+                or kept != names + ["003-M1-x.log"]
+                or "kept-output" not in (log_dir / "003-M1-x.log").read_text()):
+            print(f"harness_guard self-test: run log -> {names} {kept}")
+            failed += 1
+        if start_run_log({"__file__": "run-x-mutations.py"}, ["--needle-scan"]) is not None:
+            print("harness_guard self-test: a needle scan started a run log")
+            failed += 1
+    _RUN_LOG.clear()
+    # classify_unfinished_run: a run that could not load its shim is a start
+    # failure, not a compile failure, and never a kill.
+    run_cases = [
+        ("x.nim(3, 5) Error: undeclared identifier: 'foo'", "DID-NOT-COMPILE"),
+        ("could not load: libgpui_nim_shim.so\n(compile with -d:nimDebugDlOpen "
+         "for more information)\n" + NIM_RUN_FAILED + ": '/tmp/t'", "DID-NOT-START"),
+        (NIM_RUN_FAILED + ": '/tmp/t'", "DID-NOT-START"),
+        ("Error: unhandled exception: prerequisite missing: missing replay-server\n"
+         + NIM_RUN_FAILED + ": '/tmp/t'", "DID-NOT-START"),
+        ("[OK] first case\n" + NIM_RUN_FAILED + ": '/tmp/t'", "DID-NOT-FINISH"),
+        ("[OK] first case\n[OK] second case", None),
+    ]
+    for out, want in run_cases:
+        got = classify_unfinished_run(out)
+        if got != want:
+            print(f"harness_guard self-test: classify_unfinished_run "
+                  f"{out.splitlines()[0]!r} -> {got}, want {want}")
+            failed += 1
     if failed == 0:
         print(f"harness_guard self-test: "
-              f"{len(cases) + 1 + len(subject_cases) + 2 + len(timeout_cases) + 3}"
+              f"{len(cases) + 1 + len(subject_cases) + 2 + len(timeout_cases) + 3 + 6 + 2 + len(run_cases)}"
               " cases as required")
     return 1 if failed else 0
 

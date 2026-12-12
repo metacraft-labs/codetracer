@@ -16,8 +16,18 @@ from ../viewmodel/session_vm import SessionViewModel
 var shaderDebugVMInstance: ShaderDebugVM
 var shaderDebugVMProvider*: proc(): ShaderDebugVM
   ## The Visual Replay panes' model's Shader Debug (`ui/video_player`).
+var shaderDebugVMForStore*: proc(store: ReplayDataStore): ShaderDebugVM
+  ## Per-session provider so multi-process workspaces keep each session's
+  ## Shader Debug independent.
+
+proc bindShaderDebugVM*(vm: ShaderDebugVM) =
+  if not vm.isNil:
+    shaderDebugVMInstance = vm
 
 proc initShaderDebugVM(store: ReplayDataStore = nil) =
+  if not store.isNil and not shaderDebugVMForStore.isNil:
+    shaderDebugVMInstance = shaderDebugVMForStore(store)
+    return
   if not shaderDebugVMInstance.isNil:
     shaderDebugVMInstance.bindReplayStore(store)
     return
@@ -53,9 +63,13 @@ proc loadShaderDebugFromPixelHistoryEntry*(x, y, frame: int;
 setPanelRenderer(Content.ShaderDebug,
   proc(r: WebRenderer; host: dom_api.Element;
        session: SessionViewModel): dom_api.Element =
-    initShaderDebugVM()
-    renderShaderDebugPanel[WebRenderer, dom_api.Element](
-      r, shaderDebugVMInstance))
+    let vm =
+      if not session.isNil and not session.store.isNil and not shaderDebugVMForStore.isNil:
+        shaderDebugVMForStore(session.store)
+      else:
+        initShaderDebugVM()
+        shaderDebugVMInstance
+    renderShaderDebugPanel[WebRenderer, dom_api.Element](r, vm))
 
 method register*(self: ShaderDebugComponent, api: MediatorWithSubscribers) =
   self.api = api

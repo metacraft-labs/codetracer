@@ -326,7 +326,7 @@ suite "Review entry — one routine for all three launch paths (DR-R7)":
     ## empty reviews and agree.  It also covers `reviewDatasetFrom` itself,
     ## which is now the single projection all three launch paths use.
     let dataset = cliLaunchDataset()
-    check dataset.title == "DeepReview: parser cleanup"
+    check dataset.title == "LiveDiff: parser cleanup"
     # DR-R8: the reviewed commit, abbreviated the way the deleted standalone
     # panel's header abbreviated it, so moving the fact to the VCS panel's
     # Changed Files header (DeepReview-GUI.md §3) did not change what it says.
@@ -399,9 +399,9 @@ suite "Review entry — one routine for all three launch paths (DR-R7)":
         check a.rows[i].selected == c.rows[i].selected
       check a.documents == b.documents
       check a.documents == c.documents
-      check a.headerTitle == "DeepReview: parser cleanup"
+      check a.headerTitle == "LiveDiff: parser cleanup"
       check b.headerTitle == "Review: parser cleanup"
-      check c.headerTitle == "DeepReview: parser cleanup"
+      check c.headerTitle == "LiveDiff: parser cleanup"
 
       # Which run each path reviews, named honestly by its own source.
       check a.traceLabels == @["latest passing run", "previous run"]

@@ -24,11 +24,11 @@ import ../src/book_ssr
 import ../../../src/frontend/viewmodel/viewmodels/layout_settings
 import ../../../src/frontend/tui/app/theme/capabilities
 
-const Route = "/usage_guide/terminal-setup"
+const Route = "/core_debugging/terminal_setup"
 
 proc pageSource(): string =
   readFile(currentSourcePath().parentDir().parentDir() /
-           "content/usage_guide/terminal-setup.md")
+           "content/core_debugging/terminal_setup.md")
 
 proc tableRows(md, firstHeader: string): seq[seq[string]] =
   ## The body rows of the Markdown table whose header starts `firstHeader`.
@@ -49,7 +49,7 @@ suite "book: Setting up your terminal (Terminal-Adaptation §11)":
   let (status, html) = renderRoute(Route, "content")
   let md = pageSource()
 
-  test "the page is routed in the Usage Guide, standard layout":
+  test "the page is routed in Core Debugging, standard layout":
     check status == 200
     check html.contains("Setting up your terminal")
     check html.contains("The four things that matter most")
@@ -62,7 +62,7 @@ suite "book: Setting up your terminal (Terminal-Adaptation §11)":
     for e in entries:
       if e.routePath == Route:
         found = true
-        check e.section == "usage_guide"
+        check e.section == "core_debugging"
     check found
 
   test "§11's eight sections, in order":

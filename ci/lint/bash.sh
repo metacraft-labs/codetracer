@@ -457,6 +457,13 @@ lint_step "a stalled build-once is bounded, dumped and retried without the daemo
 lint_step "build-once takes CLI_SPEC_SRC from the checkout it builds" \
 	bash ci/test/build-once-cli-spec-src-test.sh
 
+# The dev shell and .envrc export io-mon's source and the three libraries it
+# builds on as one set or not at all, so reprobuild never compiles io-mon
+# against libraries from another revision set. Measured 0.13 s at
+# codetracer 063857c57 plus this change.
+lint_step "the dev shell and .envrc export io-mon's sources as one set" \
+	bash ci/test/dev-shell-io-mon-src-set-test.sh
+
 # The jobs' background helpers (memory sampler, token refresher) end with the
 # job that started them, on a persistent runner too.
 lint_step "the CI's background helpers end with their job" \

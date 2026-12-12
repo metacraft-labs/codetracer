@@ -31,6 +31,15 @@ CONTROL_BORDER_WIDTH = 0.0625rem
 CONTROL_BORDER_COLOR = colors-ui-border-secondary
 CONTROL_RADIUS = 0.25rem
 
+// Control gap — ONE space between neighbouring controls: button and button,
+// field and button, in a row or stacked (Nikolay, 2026-11-03).  It is the
+// Figma design system's `space / gap/control` variable, Compact density —
+// 6px — read from the generated token so Figma stays the source of truth.
+// Not for tabs: strip tabs and sub-tabs keep their own spacing.
+// widget_constants.styl (imported above) defines this too, for the sheets that
+// do not import this one (editor_pane); keep the two definitions identical.
+CONTROL_GAP = unit(gap-control / 16, 'rem')
+
 // Panel inset — ONE distance between a panel's edges and its content: 8px on
 // the left, the right and the top, in every panel (Nikolay, 2026-09-14).
 //   * top: the panel body's own padding (`.lm_content`, golden_layout.styl; the
@@ -40,6 +49,17 @@ CONTROL_RADIUS = 0.25rem
 //     their content sits PANEL_INSET in.
 // Not for the code editor, whose gutter owns its own spacing.
 PANEL_INSET = 0.5rem
+
+// The hover on a dropdown's rows: a step quieter, so it reads apart from the
+// chosen row's fill (Nikolay, 2026-11-02; docs/UI-Design-Decisions.md, D-30).
+// It only shows on the dark surfaces dropdowns normally have (#161616, #1b1b1b):
+// a dropdown painted #242424 or lighter stays on LIST_HOVER_BG.
+// The same token in both themes.  Light was pure white (`colors/base/white`)
+// from 2026-11-18 to 2026-11-21, which did not look well on the light menus,
+// so it is back to `primary/default-hover` (Nikolay, 2026-11-21, D-30).
+// widget_constants.styl (imported above) defines this too, for the sheets that
+// do not import this one (editor_pane); keep the two definitions identical.
+DROPDOWN_HOVER_BG = colors-ui-surface-primary-default-hover
 
 // Button transition — ONE timing for every button's state change (hover, and
 // the welcome forms' Record / Download turning primary): the colours ease over

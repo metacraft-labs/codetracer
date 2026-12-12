@@ -133,9 +133,9 @@ proc composite(colour, ground: string; opacity: float): string =
   hexOf((ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b)))
 
 proc tick(sess: var TuiTestSession): int =
-  ## The debugger's tick, as the status line's location says it
-  ## (`…:<line>#<ticks>`, `screen_tick`).
-  locationTick(sess.snap().text(Rows - 1))
+  ## The debugger's tick, as the status line says it: its location
+  ## (`…:<line>#<ticks>`), else a note's (`screen_tick.statusTick`).
+  statusTick(sess.snap().text(Rows - 1))
 
 proc waitTickChange(sess: var TuiTestSession; from0: int;
                     timeoutMs = 60000): int =

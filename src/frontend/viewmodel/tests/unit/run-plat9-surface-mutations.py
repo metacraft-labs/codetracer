@@ -677,7 +677,7 @@ MUTATIONS: list[Mutation] = [
         "      result[\"pane\"] = %($node.id)\n"
         "    else:\n"
         "      result[\"contributedPane\"] = %($node.id)",
-        V_HOSTILE, NIM_VM, "containsContributed",
+        V_HOSTILE, NIM_VM, "looking for 'contributedPane' in",
         "the two namespaces share one JSON key again: a contributed pane is "
         "written under `pane` and is not read back as itself. The structural "
         "half of the collision defence, removed.",
@@ -736,7 +736,7 @@ MUTATIONS: list[Mutation] = [
         "M34", LAYOUT,
         "      if cmd.addedFromOutside: vocab.openProblem(cmd.addedPane).len > 0",
         "      if cmd.addedFromOutside: false",
-        V_HOSTILE, NIM_VM, "refused.kind == loRefused",
+        V_HOSTILE, NIM_VM, "refused.problem.kind == lpMalformedContributedPane",
         "the COMMAND door stops validating the id. The decoder is not the only "
         "way a third party's id reaches a layout, and an id that is refused on "
         "the way in from disk and accepted on the way in from a manifest is "
@@ -1097,6 +1097,7 @@ def install_signal_restore() -> None:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -1105,6 +1106,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     # AN UNKNOWN FLAG IS REFUSED BEFORE ANYTHING IS TOUCHED. It used to be
     # dropped, and the run became a full, file-mutating grade: `--only=A,B`
     # or `--derive` here graded every arm; `ci/test/harness-argument-refusal.sh`
@@ -1220,6 +1224,7 @@ def main() -> int:
 
     killed = 0
     for mut in selected:
+        run_log_tag(mut)
         original, err = apply_once(mut.path, mut.find, mut.replace)
         if err:
             print(f"{mut.id:<5} HARNESS-FAILURE      {err}")

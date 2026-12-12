@@ -447,10 +447,12 @@
     # type as well (`[T, E: not void]`), so `unsafeError` on a
     # `Result[void, E]` does not compile under upstream Nim 2.2, and the
     # writer uses exactly that. Every sandboxed build that compiles
-    # trace-format-nim takes `results` from here. Tracks the same branch as
-    # trace-format-nim's own flake.
+    # trace-format-nim takes `results` from here. It is the Metacraft fork's
+    # `codetracer` branch, the same repository repro.lock and the workspace
+    # checkout use: the fork adds only a repro.nim, so the two locks name one
+    # repository at one revision. Move it with `repro lock update nim-results`.
     nim-results = {
-      url = "github:arnetheduck/nim-results";
+      url = "github:metacraft-labs/nim-results/codetracer";
       flake = false;
     };
 
@@ -588,7 +590,7 @@
     # 2026-09-30) and have never been promoted to `dev`, whose tip has not
     # moved since 2026-09-29.
     reprobuild-packages = {
-      url = "github:metacraft-labs/reprobuild-packages/2b0f2d99b2ec4b17f232cadf2df88bf86596c63a";
+      url = "github:metacraft-labs/reprobuild-packages/bd86595b9222e451e730a62e9313419740a62086";
       flake = false;
     };
 
