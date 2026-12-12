@@ -78,6 +78,14 @@ const
     ##   the next line, where GNU changes that line's first word;
     ## * at the end of the buffer, after a word, that word changes, where GNU
     ##   changes nothing.
+    ##
+    ## The word differs too, from any caret: the vocabulary's word takes in
+    ## `_`, so `snake_case` is one word to these bodies (and to `M-f` / `M-b`,
+    ## `M-d`, `M-DEL` and `C-S-Right` / `C-S-Left`). GNU's default syntax
+    ## tables make `_` a symbol character, not a word one, so GNU's `M-u` at
+    ## the start of `snake_case` changes `snake` only; only `superword-mode`
+    ## treats a symbol as one word
+    ## (https://www.gnu.org/software/emacs/manual/html_node/emacs/Misc-for-Programs.html).
     BaseMacro(id: EmacsUpcaseWordMacro,
               steps: @["select-inner-word", "upper-case", "deactivate-mark"]),
     BaseMacro(id: EmacsDowncaseWordMacro,
@@ -160,7 +168,8 @@ const
     # `right-word` / `left-word`: `forward-word` / `backward-word` in
     # left-to-right text, so `M-f` / `M-b`'s operations, which also stop at
     # the start of a word: from the end of `alpha` in `alpha beta` the next
-    # press goes to `beta`'s start, where GNU's goes on to its end.
+    # press goes to `beta`'s start, where GNU's goes on to its end. Their word
+    # takes in `_`, where GNU's does not (`EmacsMacros`).
     BaseRow(chords: "Ctrl+Shift+Right", operation: "editor.extend-group-forward",
             whenText: "editorTextFocus"),
     BaseRow(chords: "Ctrl+Shift+Left", operation: "editor.extend-group-backward",

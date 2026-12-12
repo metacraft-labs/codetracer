@@ -721,7 +721,7 @@ suite "The Emacs base: shift-selection on the paging, buffer and word keys, and 
                                                               # hello world\nFOO\n
       ("foo(bar)\n", 3, "Alt+U", "foo(bar)\n", 4),            # foo(BAR)
       ("hello", 5, "Alt+U", "HELLO", 5),                      # hello
-      ("snake_case x\n", 0, "Alt+U", "SNAKE_CASE x\n", 10),
+      ("snake_case x\n", 0, "Alt+U", "SNAKE_CASE x\n", 10),   # SNAKE_case x
       ("HELLO WORLD\n", 0, "Alt+L", "hello WORLD\n", 5),
       ("HELLO WORLD\n", 3, "Alt+L", "hello WORLD\n", 5),      # HELlo WORLD
       ("HELLO WORLD\n", 5, "Alt+L", "HELLO WORLD\n", 6),      # HELLO world
