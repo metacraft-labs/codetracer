@@ -112,9 +112,27 @@ const
 func operationDisabled*(reason: string): Enablement =
   Enablement(enabled: false, reason: reason)
 
+const EditorNamespace = "editor."
+  ## The namespace a keymap row and a client action spell an editing
+  ## vocabulary operation with (`editor.save` is the vocabulary's `save`).
+  ## Kept equal to `base_rows.EditorOperationPrefix`; this table does not
+  ## import the keymap layer for one constant, and
+  ## `test_plat64_operation_mapping` holds the two rules to the same answer
+  ## for every client action.
+
 proc isKnownOperation*(name: string): bool =
-  ## A catalogued name (it has a namespace) or the editing vocabulary's.
-  if '.' in name: isCatalogued(name) else: operationNamed(name) >= 0
+  ## A catalogued name (it has a namespace), the editing vocabulary's, or the
+  ## vocabulary's under the `editor.` namespace: the same names
+  ## `base_rows.operationProblem` lets a keymap row run, so a name a binding
+  ## can run is a name a table can hold. GPUI builds its menu-actions table
+  ## from `client_actions.ClientActionOperations`, which names `editor.save`;
+  ## a narrower rule here refused it and ended every window at startup.
+  if '.' notin name: operationNamed(name) >= 0
+  elif isCatalogued(name): true
+  elif name.startsWith(EditorNamespace):
+    let vocab = name[EditorNamespace.len .. ^1]
+    '.' notin vocab and operationNamed(vocab) >= 0
+  else: false
 
 proc newOperationTable*[T, C](owner: string;
                               active: proc(): bool {.closure.} = nil):
