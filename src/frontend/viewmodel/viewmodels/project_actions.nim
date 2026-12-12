@@ -39,7 +39,9 @@
 ## `cstring`, no file access — so it compiles and is asserted on both the C
 ## (`vm-unit`) and JS (`vm-unit-js`) backends. Reading the files off disk and
 ## running one of them is a host concern and lives in
-## `../host/project_action_runner.nim`.
+## `../host/project_action_runner.nim`. The one thing a host hands in rather
+## than a value is `TaskVariables.env`, its own environment lookup, for
+## `${env:NAME}`.
 
 import std/[json, options, strutils]
 
@@ -103,6 +105,29 @@ type
     problems*: seq[string]
       ## One line per declaration that could not be read. See rule 2 above.
 
+  TaskVariables* = object
+    ## What the host knows for the VS Code variables a `tasks.json` task may
+    ## write in its `command`, `args` and `options.cwd`
+    ## (https://code.visualstudio.com/docs/reference/variables-reference).
+    ## `parseTasksJson` substitutes the ones whose value needs no open editor
+    ## and no VS Code setting; a task that uses any other is reported and not
+    ## offered (`substituteTaskVariables`), because running it with the
+    ## variable left in would run a different command than VS Code runs.
+    ##
+    ## The default value knows nothing: every variable then refuses its task,
+    ## which is what a reader with no project folder can honestly do.
+    workspaceFolder*: string
+      ## The project folder, as the host names it (`${workspaceFolder}`,
+      ## `${cwd}`, and the folder's name for `${workspaceFolderBasename}`).
+      ## "" when the host knows no folder.
+    windows*: bool
+      ## The task runs on Windows: `${pathSeparator}` and `${/}` are `\`
+      ## there and `/` elsewhere, and `\` also separates the folder's name.
+    env*: proc(name: string): string {.closure.}
+      ## The value of an environment variable of the process the task runs
+      ## under, "" when it is unset (as VS Code reads `${env:NAME}`). `nil`
+      ## when the host cannot read its environment.
+
 const
   TasksJsonNames* = [".vscode/tasks.json", "tasks.json"]
     ## §9.3's task files, relative to the project root, in order of
@@ -163,6 +188,143 @@ proc readJson(text, what: string; doc: var JsonNode): string =
   except:
     return what & " is not valid JSON"
 
+proc jsoncAsJson*(text: string): string {.noSideEffect.} =
+  ## `text`, a JSON-with-comments document as VS Code reads `tasks.json`
+  ## (https://code.visualstudio.com/docs/languages/json#_json-with-comments),
+  ## as strict JSON: every `//` and `/* */` comment outside a string, and
+  ## every comma that only a `}` or `]` follows, turned into spaces.
+  ##
+  ## Needed because the two backends disagree: on the C backend `parseJson`
+  ## skips comments and a trailing comma, while on the JavaScript backend it
+  ## is `JSON.parse`, which refuses both. VS Code's own template opens with a
+  ## `//` line, so without this the desktop read the most common `tasks.json`
+  ## there is as invalid JSON while the terminal read it. A comment's line
+  ## breaks are kept, and nothing moves, so a parse error still points at
+  ## the line and column the developer wrote. Strings are copied untouched,
+  ## escapes included, so `"https://…"` keeps its `//`.
+  var blanked = newStringOfCap(text.len)
+  var i = 0
+  var inString = false
+  while i < text.len:
+    let c = text[i]
+    if inString:
+      blanked.add c
+      if c == '\\' and i + 1 < text.len:
+        blanked.add text[i + 1]
+        i += 2
+        continue
+      if c == '"':
+        inString = false
+      inc i
+    elif c == '"':
+      inString = true
+      blanked.add c
+      inc i
+    elif c == '/' and i + 1 < text.len and text[i + 1] == '/':
+      while i < text.len and text[i] notin {'\n', '\r'}:
+        blanked.add ' '
+        inc i
+    elif c == '/' and i + 1 < text.len and text[i + 1] == '*':
+      blanked.add "  "
+      i += 2
+      while i < text.len and not (text[i] == '*' and i + 1 < text.len and
+                                  text[i + 1] == '/'):
+        blanked.add(if text[i] in {'\n', '\r'}: text[i] else: ' ')
+        inc i
+      if i < text.len:
+        # The closing `*/`. An unclosed comment runs to the end of the text,
+        # which then is not a whole document and is reported as such.
+        blanked.add "  "
+        i += 2
+    else:
+      blanked.add c
+      inc i
+  # A second pass, over text with no comments left, so a comment between a
+  # comma and the `}` it precedes does not hide that the comma is trailing.
+  result = blanked
+  inString = false
+  i = 0
+  while i < blanked.len:
+    let c = blanked[i]
+    if inString:
+      if c == '\\':
+        inc i
+      elif c == '"':
+        inString = false
+    elif c == '"':
+      inString = true
+    elif c == ',':
+      var next = i + 1
+      while next < blanked.len and blanked[next] in {' ', '\t', '\n', '\r'}:
+        inc next
+      if next < blanked.len and blanked[next] in {'}', ']'}:
+        result[i] = ' '
+    inc i
+
+proc folderName(folder: string; windows: bool): string {.noSideEffect.} =
+  ## The last segment of `folder`, ignoring a trailing separator.
+  let separators = if windows: {'/', '\\'} else: {'/'}
+  var last = folder.len
+  while last > 0 and folder[last - 1] in separators:
+    dec last
+  var first = last
+  while first > 0 and folder[first - 1] notin separators:
+    dec first
+  folder[first ..< last]
+
+proc taskVariableValue(name: string; vars: TaskVariables): Option[string] =
+  ## The value of the variable written `${name}`, or none when CodeTracer
+  ## cannot know it. The names VS Code gives a value without an open editor
+  ## or a setting, with its deprecated spellings of the first two
+  ## (`workspaceRoot`, `workspaceRootFolderName`); `${cwd}` is the folder,
+  ## which is what VS Code gives a task that belongs to one.
+  case name
+  of "workspaceFolder", "workspaceRoot", "cwd":
+    if vars.workspaceFolder.len > 0: some(vars.workspaceFolder)
+    else: none(string)
+  of "workspaceFolderBasename", "workspaceRootFolderName":
+    if vars.workspaceFolder.len > 0:
+      some(folderName(vars.workspaceFolder, vars.windows))
+    else: none(string)
+  of "pathSeparator", "/":
+    some(if vars.windows: "\\" else: "/")
+  else:
+    const EnvPrefix = "env:"
+    if name.len > EnvPrefix.len and name.startsWith(EnvPrefix) and
+       not vars.env.isNil:
+      some(vars.env(name[EnvPrefix.len .. ^1]))
+    else:
+      # `${file}` and the other editor variables, `${input:…}`,
+      # `${command:…}`, `${config:…}`, a folder named in a multi-root
+      # workspace, and any name VS Code does not define (which VS Code would
+      # leave for the shell, and our quoting would not).
+      none(string)
+
+proc substituteTaskVariables*(text: string; vars: TaskVariables):
+    tuple[text, refused: string] =
+  ## `text` with each `${name}` replaced by its value, once, left to right, as
+  ## VS Code resolves them (a value is not searched for variables again).
+  ## `refused` is the first variable CodeTracer cannot give a value to,
+  ## written as in the file (`${file}`), and then `text` is not to be used;
+  ## it is "" when every variable was substituted. A `${` with no `}` after
+  ## it is not a variable and stays as written.
+  var i = 0
+  while i < text.len:
+    if text[i] == '$' and i + 1 < text.len and text[i + 1] == '{':
+      let close = text.find('}', i + 2)
+      if close < 0:
+        result.text.add text[i .. ^1]
+        break
+      let value = taskVariableValue(text[i + 2 ..< close], vars)
+      if value.isNone:
+        result.refused = text[i .. close]
+        return
+      result.text.add value.get
+      i = close + 1
+    else:
+      result.text.add text[i]
+      inc i
+
 proc parseGroup(node: JsonNode): tuple[group: ProjectActionGroup;
                                        isDefault: bool] =
   ## VS Code allows `"group": "test"` and
@@ -193,7 +355,8 @@ proc parseGroup(node: JsonNode): tuple[group: ProjectActionGroup;
   # cannot be a default of a group CodeTracer does not understand.
   (pagNone, false)
 
-proc parseTasksJson*(text: string): ProjectActionSet =
+proc parseTasksJson*(text: string; vars = TaskVariables();
+                     onlyGroup = none(ProjectActionGroup)): ProjectActionSet =
   ## Read a VS Code `tasks.json`.
   ##
   ## Deliberately tolerant in one direction only: an entry missing the fields
@@ -202,10 +365,22 @@ proc parseTasksJson*(text: string): ProjectActionSet =
   ## `dependsOn` and the rest — are ignored without comment. CodeTracer does
   ## not implement VS Code's task semantics and must not pretend a
   ## `dependsOn` chain was honoured.
+  ##
+  ## The file is read as VS Code reads it: comments and trailing commas are
+  ## allowed (`jsoncAsJson`), and the variables `vars` can give a value to
+  ## are substituted in `command`, `args` and `options.cwd`
+  ## (`substituteTaskVariables`). A task that uses one it cannot is a problem
+  ## and is not offered, like a task whose arguments cannot be read.
+  ##
+  ## `onlyGroup`, when given, reads only the tasks of that group: the others
+  ## are neither returned nor reported, so a reader that wants the build
+  ## tasks is not told what is wrong with a test task. A problem with the
+  ## file itself, or with an entry that is not even an object, is reported
+  ## either way.
   if text.strip().len == 0:
     return ProjectActionSet()
   var doc: JsonNode
-  let problem = readJson(text, "tasks.json", doc)
+  let problem = readJson(jsoncAsJson(text), "tasks.json", doc)
   if problem.len > 0:
     return ProjectActionSet(problems: @[problem])
   if doc.isNil or doc.kind != JObject:
@@ -220,6 +395,9 @@ proc parseTasksJson*(text: string): ProjectActionSet =
     if entry.kind != JObject:
       result.problems.add "tasks.json: task #" & $index & " is not an object"
       continue
+    let parsedGroup = parseGroup(if entry.hasKey("group"): entry["group"] else: nil)
+    if onlyGroup.isSome and parsedGroup.group != onlyGroup.get:
+      continue   # another group's task: not this reader's to offer or report
     let label =
       if entry.hasKey("label") and entry["label"].kind == JString: entry["label"].getStr
       else: ""
@@ -261,7 +439,23 @@ proc parseTasksJson*(text: string): ProjectActionSet =
       if options.hasKey("cwd") and options["cwd"].kind == JString:
         cwd = options["cwd"].getStr
 
-    let parsedGroup = parseGroup(if entry.hasKey("group"): entry["group"] else: nil)
+    # The variables, in the three fields VS Code substitutes them in and
+    # CodeTracer reads. The first that cannot be substituted refuses the task.
+    let resolvedCommand = substituteTaskVariables(command, vars)
+    var refused = resolvedCommand.refused
+    var resolvedArgs: seq[string] = @[]
+    for arg in args:
+      let resolved = substituteTaskVariables(arg, vars)
+      if refused.len == 0:
+        refused = resolved.refused
+      resolvedArgs.add resolved.text
+    let resolvedCwd = substituteTaskVariables(cwd, vars)
+    if refused.len == 0:
+      refused = resolvedCwd.refused
+    if refused.len > 0:
+      result.problems.add "tasks.json: task \"" & label & "\" uses " & refused &
+        ", which CodeTracer cannot substitute; not offered"
+      continue
 
     result.actions.add ProjectAction(
       id: $pasTasksJson & ":" & label,
@@ -269,9 +463,9 @@ proc parseTasksJson*(text: string): ProjectActionSet =
       detail:
         if entry.hasKey("detail") and entry["detail"].kind == JString: entry["detail"].getStr
         else: "",
-      command: command,
-      args: args,
-      cwd: cwd,
+      command: resolvedCommand.text,
+      args: resolvedArgs,
+      cwd: resolvedCwd.text,
       group: parsedGroup.group,
       isDefault: parsedGroup.isDefault,
       isBackground:
@@ -280,13 +474,17 @@ proc parseTasksJson*(text: string): ProjectActionSet =
       source: pasTasksJson,
     )
 
-proc parsePackageScripts*(text: string): ProjectActionSet =
+proc parsePackageScripts*(text: string; onlyScript = ""): ProjectActionSet =
   ## Read the `scripts` map of a `package.json`.
   ##
   ## The whole script line becomes `command` with no `args`. npm scripts are
   ## shell strings — `verno fv && echo done` is a legal one — and a naive
   ## whitespace split would turn some of them into commands that are not what
   ## the project wrote. Handing the line to a shell is the host's job.
+  ##
+  ## `onlyScript`, when given, reads only the script of that name: the others
+  ## are neither returned nor reported. A problem with the file itself is
+  ## reported either way.
   if text.strip().len == 0:
     return ProjectActionSet()
   var doc: JsonNode
@@ -302,6 +500,8 @@ proc parsePackageScripts*(text: string): ProjectActionSet =
     return ProjectActionSet(problems: @["package.json: `scripts` is not an object"])
 
   for name, body in scripts.pairs:
+    if onlyScript.len > 0 and name != onlyScript:
+      continue
     if body.kind != JString or body.getStr.strip().len == 0:
       result.problems.add "package.json: script \"" & name & "\" is not a command string"
       continue

@@ -40,7 +40,8 @@ from ../viewmodel/viewmodels/build_auto_reveal import BuildAutoReveal,
   brsDismiss, initBuildAutoReveal, observe, interact, pending,
   DefaultBuildRevealSetting
 from ../viewmodel/viewmodels/build_tasks import BuildTaskConfig,
-  BuildTaskHost, BuildTaskFileRead, loadBuildTasks, loadProjectBuildTasks,
+  BuildTaskHost, BuildTaskFileRead, TaskVariables, loadBuildTasks,
+  loadProjectBuildTasks,
   parseBuildVerb, runBuildVerb, runBuildChoice, buildTaskEntries, pickerNote,
   defaultTask, BuildAlreadyRunningText
 from ../viewmodel/viewmodels/omnibar_vm import OmnibarEntry
@@ -548,6 +549,22 @@ proc projectFolder(): string =
   if data.isNil or data.startOptions.folder.isNil: ""
   else: $data.startOptions.folder
 
+proc rendererOnWindows(): bool {.importjs:
+  "(typeof process !== 'undefined' && process.platform === 'win32')".}
+proc rendererHasEnv(): bool {.importjs:
+  "(typeof process !== 'undefined' && !!process.env)".}
+proc rendererEnv(name: cstring): cstring {.importjs: "(process.env[#] || '')".}
+
+proc desktopTaskVariables(folder: string): TaskVariables =
+  ## VS Code's variables as this window knows them: the project folder, the
+  ## platform and, where the window has Node's `process` (Electron's
+  ## renderer, which inherits the environment of the main process that runs
+  ## the build), the environment. A browser tab has none, so `${env:NAME}`
+  ## refuses its task there rather than reading as "".
+  result = TaskVariables(workspaceFolder: folder, windows: rendererOnWindows())
+  if rendererHasEnv():
+    result.env = proc(name: string): string = $rendererEnv(cstring(name))
+
 proc desktopBuildTasks*(): BuildTaskConfig =
   ## The project's tasks, read NOW from the files `build_tasks` names
   ## (`loadProjectBuildTasks`: `tasks.json` and `package.json`, then
@@ -563,7 +580,8 @@ proc desktopBuildTasks*(): BuildTaskConfig =
     return loadBuildTasks("", false, inferred)
   loadProjectBuildTasks(proc(relative: string): BuildTaskFileRead =
     let read = readProjectText(folder & "/" & relative)
-    BuildTaskFileRead(found: read.ok, text: read.text), inferred)
+    BuildTaskFileRead(found: read.ok, text: read.text),
+    desktopTaskVariables(folder), inferred)
 
 proc desktopBuildRunning(): bool =
   not buildVMInstance.isNil and buildVMInstance.running.val

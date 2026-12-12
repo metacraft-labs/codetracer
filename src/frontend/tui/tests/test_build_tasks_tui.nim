@@ -12,6 +12,10 @@
 ##     project's tasks (`.codetracer/build.yaml`, read from disk), the default
 ##     first, then the pane's words; `Enter` builds the default task — the real
 ##     `gcc` — into the pane;
+##   * THE SOURCES: a `.vscode/tasks.json` beside `build.yaml` is what the
+##     picker lists — its build tasks, the `isDefault` one first and run by
+##     `Enter`, with `${workspaceFolder}` given this project's folder — and a
+##     `package.json` alone offers `npm: build` (`loadProjectBuildTasks`);
 ##   * THE COMMANDS typed into the omnibox: `:build: <task>`, `:build`, an
 ##     unknown task named, `problemMatcher: none`, `:build: stop` cancelling a
 ##     running task, `:build: history` opening the pane's picker,
@@ -53,7 +57,7 @@ import ct_docking_layout/layout_interaction
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.
-const ExpectedAssertions = 73
+const ExpectedAssertions = 84
 
 var countedAssertions = 0
 
@@ -359,6 +363,57 @@ suite "build tasks on the terminal":
     # A NEW BUILD CLEARS THE MARKS (its diagnostics are another file's).
     ck s.run(":build: pass") == bvSucceeded
     ck s.rt.app.editPaneModel().diagnostics.len == 0
+
+  test "tasks.json beside build.yaml: Ctrl+Shift+B lists its build tasks, isDefault first":
+    # The terminal reads the project's tasks through `loadProjectBuildTasks`:
+    # `.vscode/tasks.json`'s build tasks, not build.yaml's, with VS Code's
+    # variables given this window's project folder.
+    let other = writePlat56Project("ct-build-tasks-vscode-")
+    createDir(other / ".codetracer")
+    writeFile(other / ".codetracer" / "build.yaml", taskFile())
+    createDir(other / ".vscode")
+    const VsCodeTasks = """{
+  // Two build tasks, the second the default, and a test task.
+  "version": "2.0.0",
+  "tasks": [
+    {"label": "compile", "type": "shell", "command": "FAIL_COMMAND",
+     "group": "build"},
+    {"label": "clean build", "type": "shell", "command": "gcc",
+     "args": ["-fdiagnostics-color=always", "-c", "${workspaceFolder}/src/ok.c",
+              "-o", "/dev/null"],
+     "options": {"cwd": "${workspaceFolder}/src"},
+     "group": {"kind": "build", "isDefault": true}},
+    {"label": "unit", "type": "shell", "command": "make check", "group": "test"}
+  ]
+}"""
+    writeFile(other / ".vscode" / "tasks.json",
+              VsCodeTasks.replace("FAIL_COMMAND", Plat56FailCommand))
+    var s = open(other)
+    s.held.b = nil
+    discard s.rt.handleToken("\x1b[98;6u", 0)
+    ck s.rt.app.omnibar.mode == omBuildTask
+    ck s.rt.app.omnibar.resultLabels ==
+      @["clean build", "compile", "stop", "clear", "history"]
+    ck s.rt.app.notification == "build tasks: Enter runs clean build"
+    discard s.rt.handleToken("\r", 0)
+    ck not s.held.b.isNil
+    ck s.settle() == bvSucceeded
+    ck s.taskName == "clean build"
+    ck s.held.b.session.command.contains(other & "/src/ok.c")
+    ck s.held.b.session.workingDir == other & "/src"
+    removeDir(other)
+
+  test "only package.json: the picker offers npm: build":
+    let other = writePlat56Project("ct-build-tasks-npm-")
+    writeFile(other / "package.json",
+              """{"name": "demo", "scripts": {"build": "tsc -p .", "lint": 3}}""")
+    var s = open(other)
+    discard s.rt.handleToken("\x1b[98;6u", 0)
+    ck s.rt.app.omnibar.mode == omBuildTask
+    ck s.rt.app.omnibar.resultLabels == @["npm: build", "stop", "clear", "history"]
+    ck s.rt.app.notification == "build tasks: Enter runs npm: build"
+    discard s.rt.handleToken("\x1b", 0)
+    removeDir(other)
 
 removeDir(project)
 

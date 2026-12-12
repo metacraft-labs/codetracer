@@ -2033,16 +2033,26 @@ proc runFilesMenuAction(rt: TuiRuntime; action: ContextAction;
 proc revealBuildPane*(rt: TuiRuntime)
   ## FORWARD-DECLARED for `:build: history`; defined with the pane's readers.
 
+proc buildProjectDir(rt: TuiRuntime): string =
+  ## The folder build tasks are read from and run in: the host's project
+  ## folder, else the app's project root.
+  if rt.editServices.projectDir.isNil: rt.app.projectRoot
+  else: rt.editServices.projectDir()
+
 proc buildTaskConfig*(rt: TuiRuntime): BuildTaskConfig =
   ## The project's tasks, read NOW (an edit to a file is seen at once) from
   ## the files `build_tasks` names (`loadProjectBuildTasks`: `tasks.json` and
-  ## `package.json`, then `.codetracer/build.yaml`), through the host's reader.
+  ## `package.json`, then `.codetracer/build.yaml`), through the host's
+  ## reader, with VS Code's variables given this folder, this platform and
+  ## this process's environment — the one a task inherits from it.
   if rt.editServices.readFile.isNil:
     return BuildTaskConfig()
   let readFile = rt.editServices.readFile
   loadProjectBuildTasks(proc(relative: string): BuildTaskFileRead =
     let read = readFile(relative)
-    BuildTaskFileRead(found: read.ok, text: read.text))
+    BuildTaskFileRead(found: read.ok, text: read.text),
+    TaskVariables(workspaceFolder: rt.buildProjectDir, windows: defined(windows),
+                  env: proc(name: string): string = getEnv(name)))
 
 proc buildRunning(rt: TuiRuntime): bool =
   not rt.app.build.isNil and rt.app.build.verdict == bvRunning
@@ -2061,8 +2071,7 @@ proc openBuildTaskPicker*(rt: TuiRuntime): string =
 proc buildTaskHost*(rt: TuiRuntime): BuildTaskHost =
   ## What this window does for `build_tasks` (its runner, its pane).
   result.running = rt.buildRunning
-  result.projectDir = (if rt.editServices.projectDir.isNil: rt.app.projectRoot
-                       else: rt.editServices.projectDir())
+  result.projectDir = rt.buildProjectDir
   result.start = proc(command, dir, task, matcher: string): string =
     if rt.editServices.startTask.isNil:
       return "this session has no build runner"

@@ -22,8 +22,12 @@
 ## The files are read again every time a task is asked for, so an edit is seen
 ## without a restart. A task runs in the folder, or in its `cwd` (relative to
 ## the folder). A front-end supplies only HOW a file is read
-## (`BuildTaskFileReader`); WHICH files are read, and in which order, is this
-## module's, so the desktop, the terminal and GPUI cannot disagree about it.
+## (`BuildTaskFileReader`) and what it knows for VS Code's variables
+## (`TaskVariables`: the folder, the platform, the environment); WHICH files
+## are read, and in which order, is this module's, so the desktop, the
+## terminal and GPUI cannot disagree about it. A `tasks.json` is read as VS
+## Code reads it — comments allowed, variables substituted — by
+## `project_actions.parseTasksJson`.
 ##
 ## ## How `:build <command>` and `:build: <task>` share one omnibox
 ##
@@ -72,11 +76,14 @@
 ##
 ## Pure Nim: no filesystem, no process. C and JavaScript backends.
 
-import std/strutils
+import std/[options, strutils]
 
 import ./omnibar_vm
 import ./project_actions
 from ./no_project_folder import NoProjectFolderText
+
+export TaskVariables
+  # A host passes one to `loadProjectBuildTasks`, and imports it from here.
 
 type
   BuildTaskGroup* = enum
@@ -444,20 +451,22 @@ proc addDeclaredTask(c: var BuildTaskConfig; t: BuildTask; file: string) =
       return
   c.tasks.add t
 
-proc declaredBuildTasks(read: BuildTaskFileReader): BuildTaskConfig =
+proc declaredBuildTasks(read: BuildTaskFileReader;
+                        vars: TaskVariables): BuildTaskConfig =
   ## The build tasks of the project's `tasks.json` and `package.json`, and
-  ## what those files got wrong, in their reader's (`project_actions`) words.
+  ## what those files got wrong about them, in their reader's
+  ## (`project_actions`) words. Only build tasks are read: what is wrong with
+  ## a test task, or with a script other than `build`, is not the build
+  ## picker's to say.
   for name in TasksJsonNames:
     let file = read(name)
     if not file.found:
       continue
     # The first that exists is the project's `tasks.json`, as for every other
     # reader of it (`project_action_runner.tasksJsonPath`).
-    let declared = parseTasksJson(file.text)
+    let declared = parseTasksJson(file.text, vars, some(pagBuild))
     result.problems.add declared.problems
     for action in declared.actions:
-      if action.group != pagBuild:
-        continue   # a test task, or one in no group, is not a build task
       result.addDeclaredTask(BuildTask(
         name: action.label, command: taskCommandLine(action), group: btgBuild,
         isDefault: action.isDefault, cwd: action.cwd), "tasks.json")
@@ -477,24 +486,29 @@ proc declaredBuildTasks(read: BuildTaskFileReader): BuildTaskConfig =
     break
   let package = read(PackageJsonName)
   if package.found:
-    let declared = parsePackageScripts(package.text)
+    let declared = parsePackageScripts(package.text, onlyScript = "build")
     result.problems.add declared.problems
     for action in declared.actions:
-      if action.label == "build":
-        let before = result.tasks.len
-        result.addDeclaredTask(BuildTask(
-          name: NpmBuildTaskName, command: NpmBuildCommand, group: btgBuild),
-          PackageJsonName)
-        if result.source.len == 0 and result.tasks.len > before:
-          result.source = PackageJsonName
+      let before = result.tasks.len
+      result.addDeclaredTask(BuildTask(
+        name: NpmBuildTaskName, command: NpmBuildCommand, group: btgBuild),
+        PackageJsonName)
+      if result.source.len == 0 and result.tasks.len > before:
+        result.source = PackageJsonName
 
-proc loadProjectBuildTasks*(read: BuildTaskFileReader;
+proc loadProjectBuildTasks*(read: BuildTaskFileReader; vars: TaskVariables;
                             inferredCommand = ""): BuildTaskConfig =
   ## The project's task list, read NOW through the front-end's `read`, in the
   ## order the module header gives: the build tasks of its `tasks.json` and
   ## its `package.json`; else `.codetracer/build.yaml`'s tasks, read only
   ## then; else `inferredCommand` (the session's own build command, "" when
   ## it knows none) as the one task `default`; else none.
+  ##
+  ## `vars` is what the host knows for the VS Code variables a `tasks.json`
+  ## task may use — the project folder first of all. A task that uses a
+  ## variable it gives no value to is a problem and is not listed, so a
+  ## `tasks.json` whose only build task needs an open editor's `${file}`
+  ## leaves the order to go on to `build.yaml`.
   ##
   ## What a file it read got wrong is in `problems` either way, so a broken
   ## `tasks.json` is said in the picker even while `build.yaml`'s tasks are
@@ -503,7 +517,7 @@ proc loadProjectBuildTasks*(read: BuildTaskFileReader;
   ## to read) declares nothing.
   if read.isNil:
     return BuildTaskConfig()
-  let declared = declaredBuildTasks(read)
+  let declared = declaredBuildTasks(read, vars)
   if declared.tasks.len > 0:
     return declared
   let yaml = read(BuildTasksFile)

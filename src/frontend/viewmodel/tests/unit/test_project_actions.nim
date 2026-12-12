@@ -179,3 +179,133 @@ suite "VN-M3 declared actions are reachable from the omnibar":
     check problems[0].kind == cprkProjectAction
     check problems[0].level == cpnlWarning
     check problems[0].value.contains("no `label`")
+
+proc knownVars(windows = false): TaskVariables =
+  ## A host that knows its folder, its platform and its environment, in which
+  ## only `CC` is set.
+  TaskVariables(
+    workspaceFolder: if windows: "C:\\dev\\proj" else: "/home/dev/proj",
+    windows: windows,
+    env: proc(name: string): string = (if name == "CC": "clang" else: ""))
+
+suite "tasks.json is read as VS Code reads it":
+
+  test "comments and trailing commas are read, and strings are left alone":
+    let declared = parseTasksJson("""{
+      // See https://go.microsoft.com/fwlink/?LinkId=733558
+      "version": "2.0.0", /* a block
+      comment over two lines */
+      "tasks": [
+        {"label": "fetch", "command": "curl", // the program
+         "args": ["https://example.com//a", "/* kept */", "a,]",
+                  "say \"hi\" // still text",],
+         "group": "build",},
+      ],
+    }""")
+    check declared.problems.len == 0
+    check declared.actions.len == 1
+    check declared.actions[0].args == @["https://example.com//a", "/* kept */",
+                                        "a,]", "say \"hi\" // still text"]
+    check declared.actions[0].group == pagBuild
+
+  test "what is blanked keeps every line and column where the developer wrote it":
+    let text = "{\"a\": 1, // one\n /* two\n three */ \"b\": [2,],\n}"
+    let json = jsoncAsJson(text)
+    check json.len == text.len
+    check json.count('\n') == text.count('\n')
+    check json == "{\"a\": 1,       \n       \n          \"b\": [2 ] \n}"
+    # An unclosed comment swallows the rest, which is then reported.
+    let broken = parseTasksJson("{\"tasks\": [] /* never closed")
+    check broken.actions.len == 0
+    check broken.problems.len == 1
+    check broken.problems[0].contains("not valid JSON")
+
+  test "the variables the host knows are substituted in command, args and cwd":
+    let declared = parseTasksJson("""{"tasks": [{"label": "b", "command": "${env:CC}",
+      "args": ["-o", "${workspaceFolder}${/}out${pathSeparator}${workspaceFolderBasename}",
+               "${env:UNSET}x", "${workspaceRoot}", "${workspaceRootFolderName}"],
+      "options": {"cwd": "${cwd}/sub"}}]}""", knownVars())
+    check declared.problems.len == 0
+    check declared.actions.len == 1
+    check declared.actions[0].command == "clang"
+    check declared.actions[0].args == @["-o", "/home/dev/proj/out/proj", "x",
+                                        "/home/dev/proj", "proj"]
+    check declared.actions[0].cwd == "/home/dev/proj/sub"
+    # On Windows the separator is `\`, which also ends the folder's name.
+    let windows = parseTasksJson("""{"tasks": [{"label": "b", "command": "cl",
+      "args": ["${workspaceFolder}${/}out", "${workspaceFolderBasename}"]}]}""",
+      knownVars(windows = true))
+    check windows.actions[0].args == @["C:\\dev\\proj\\out", "proj"]
+
+  test "a value is substituted once, and an unclosed variable is not one":
+    let vars = TaskVariables(workspaceFolder: "/p", env: proc(name: string): string =
+      "${workspaceFolder}")
+    let once = substituteTaskVariables("${env:X}/a", vars)
+    check once.text == "${workspaceFolder}/a"
+    check once.refused == ""
+    let unclosed = substituteTaskVariables("cost ${5 and $HOME", vars)
+    check unclosed.text == "cost ${5 and $HOME"
+    check unclosed.refused == ""
+    # A trailing separator is not the folder's name.
+    let name = substituteTaskVariables("${workspaceFolderBasename}",
+                                       TaskVariables(workspaceFolder: "/p/proj/"))
+    check name.text == "proj"
+    check name.refused == ""
+
+  test "a variable CodeTracer cannot substitute refuses its task, and says which":
+    let cases = @[
+      ("${file}", knownVars()), ("${fileBasenameNoExtension}", knownVars()),
+      ("${input:target}", knownVars()), ("${command:pickProcess}", knownVars()),
+      ("${config:cmake.buildDirectory}", knownVars()),
+      ("${workspaceFolder:other}", knownVars()), ("${HOME}", knownVars()),
+      ("${}", knownVars()), ("${env:}", knownVars()),
+      # What the host does not know: its environment, or a folder.
+      ("${env:CC}", TaskVariables(workspaceFolder: "/p")),
+      ("${workspaceFolder}", TaskVariables()), ("${cwd}", TaskVariables()),
+      ("${workspaceFolderBasename}", TaskVariables())]
+    for (variable, vars) in cases:
+      for field in ["command", "arg", "cwd"]:
+        let task =
+          case field
+          of "command": "\"command\": \"run " & variable & "\""
+          of "arg": "\"command\": \"run\", \"args\": [\"a\", \"" & variable & "\"]"
+          else: "\"command\": \"run\", \"options\": {\"cwd\": \"" & variable & "\"}"
+        let declared = parseTasksJson("{\"tasks\": [{\"label\": \"t\", " & task &
+          "}, {\"label\": \"ok\", \"command\": \"make\"}]}", vars)
+        checkpoint(variable & " in " & field)
+        check declared.actions.len == 1
+        check declared.actions[0].label == "ok"
+        check declared.problems == @["tasks.json: task \"t\" uses " & variable &
+          ", which CodeTracer cannot substitute; not offered"]
+    # A reader that passes no variables at all refuses even the folder.
+    check collectProjectActions(
+      """{"tasks": [{"label": "t", "command": "${workspaceFolder}/go"}]}""",
+      "").actions.len == 0
+
+  test "a reader of one group is told only about that group's tasks":
+    let text = """{"tasks": [
+      {"label": "current test", "command": "pytest", "args": ["${file}"],
+       "group": "test"},
+      {"label": "watch", "group": "test"},
+      {"label": "b", "command": "make", "group": "build"},
+      {"label": "no command", "group": {"kind": "build"}},
+      {"command": "unlabelled", "group": "build"},
+      42]}"""
+    let all = parseTasksJson(text, knownVars())
+    check all.actions.len == 1
+    check all.problems.len == 5
+    let builds = parseTasksJson(text, knownVars(), some(pagBuild))
+    check builds.actions.len == 1
+    check builds.actions[0].label == "b"
+    check builds.problems == @[
+      "tasks.json: task \"no command\" has no `command`",
+      "tasks.json: task #4 has no `label`",
+      "tasks.json: task #5 is not an object"]
+    # And package.json, read for one script.
+    let package = """{"scripts": {"lint": 5, "build": "tsc", "test": ""}}"""
+    check parsePackageScripts(package).problems.len == 2
+    let onlyBuild = parsePackageScripts(package, onlyScript = "build")
+    check onlyBuild.problems.len == 0
+    check onlyBuild.actions.len == 1
+    check onlyBuild.actions[0].command == "tsc"
+    check parsePackageScripts("{ nope", onlyScript = "build").problems.len == 1

@@ -9921,16 +9921,21 @@ proc startGpuiTask(r: GpuiRenderer; command, dir, task,
 proc gpuiBuildTasks(): BuildTaskConfig =
   ## The project's tasks, read NOW from the files `build_tasks` names
   ## (`loadProjectBuildTasks`: `tasks.json` and `package.json`, then
-  ## `.codetracer/build.yaml`). A file that is there and cannot be read is
-  ## read as empty, as `build.yaml` always was here.
+  ## `.codetracer/build.yaml`), with VS Code's variables given this folder,
+  ## this platform and this process's environment, which a task inherits. A
+  ## file that is there and cannot be read is read as empty, as `build.yaml`
+  ## always was here.
   let root = if gBuildRoot.len > 0: gBuildRoot else: getCurrentDir()
-  loadProjectBuildTasks(proc(relative: string): BuildTaskFileRead =
+  let read = proc(relative: string): BuildTaskFileRead =
     let file = root / relative
     if not fileExists(file):
       return BuildTaskFileRead(found: false)
     result = BuildTaskFileRead(found: true)
     try: result.text = readFile(file)
-    except IOError: discard)
+    except IOError: discard
+  loadProjectBuildTasks(read, TaskVariables(
+    workspaceFolder: root, windows: defined(windows),
+    env: proc(name: string): string = getEnv(name)))
 
 proc openGpuiBuildTaskPicker(r: GpuiRenderer): string =
   ## §3.11: `Ctrl+Shift+B` — the omnibox on `:build: `, the default task

@@ -21,7 +21,12 @@
 ##   5. The default task: the tasks.json build task with `isDefault`; two of
 ##      them make no default (the picker asks), and say so.
 ##   6. A file the loader read and could not use is a problem the picker
-##      shows; it never hides the tasks another file declares.
+##      shows; it never hides the tasks another file declares. Only build
+##      tasks' problems are the picker's: a test task's are not.
+##   7. A `tasks.json` is read as VS Code reads it: comments and trailing
+##      commas are allowed on every backend, and the variables the host can
+##      give a value to are substituted; a build task that needs another (an
+##      open editor's `${file}`) is refused, saying so, and the order goes on.
 ##
 ## Each case hands the loader a project folder through a reader — the seam
 ## every front-end installs over its own file access — so what the loader read
@@ -43,7 +48,7 @@ template ck(condition: untyped) =
   inc asserted
   check condition
 
-const ExpectedAssertions = when defined(js): 88 else: 92
+const ExpectedAssertions = when defined(js): 109 else: 113
 
 const
   TwoBuildTasksJson = """{
@@ -82,6 +87,71 @@ const
 
   PackageJsonWithoutBuild = """{"name": "demo", "scripts": {"test": "jest"}}"""
 
+  VsCodeTemplateTasksJson = """{
+	// See https://go.microsoft.com/fwlink/?LinkId=733558
+	// for the documentation about the tasks.json format
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "build",
+			"type": "shell",
+			"command": "make",
+			"group": {
+				"kind": "build",
+				"isDefault": true
+			},
+			/* the problem matcher is the shared scanner's */
+			"problemMatcher": [],
+		},
+	]
+}"""
+    ## VS Code's own template, as "Tasks: Configure Task" writes it, with the
+    ## block comment and trailing commas VS Code also reads.
+
+  CppActiveFileTasksJson = """{
+	"tasks": [
+		{
+			"type": "cppbuild",
+			"label": "C/C++: g++ build active file",
+			"command": "/usr/bin/g++",
+			"args": [
+				"-fdiagnostics-color=always",
+				"-g",
+				"${file}",
+				"-o",
+				"${fileDirname}/${fileBasenameNoExtension}"
+			],
+			"options": {
+				"cwd": "${fileDirname}"
+			},
+			"problemMatcher": [
+				"$gcc"
+			],
+			"group": {
+				"kind": "build",
+				"isDefault": true
+			},
+			"detail": "compiler: /usr/bin/g++"
+		}
+	],
+	"version": "2.0.0"
+}"""
+    ## The task VS Code's C/C++ extension generates: it builds whichever file
+    ## the editor has open, which a build started from CodeTracer has not.
+
+  WorkspaceFolderTasksJson = """{"version": "2.0.0", "tasks": [
+    {"label": "app", "type": "shell", "command": "make",
+     "args": ["-C", "${workspaceFolder}/src", "CFLAGS=${env:CT_TEST_FLAGS}"],
+     "options": {"cwd": "${workspaceFolder}/packages/app"},
+     "group": {"kind": "build", "isDefault": true}}]}"""
+
+  TestTaskProblemsJson = """{"version": "2.0.0", "tasks": [
+    {"label": "current test", "command": "pytest", "args": ["${file}"],
+     "group": "test"},
+    {"label": "watch", "group": "test"},
+    {"label": "compile", "command": "make", "group": "build"}]}"""
+    ## Two test tasks the build picker cannot use, beside one build task.
+
   NoTasksSentence = "No build tasks: add a `tasks.json` build task or " &
                     "`.codetracer/build.yaml` to the project"
     ## Spelled out rather than taken from `NoBuildTasksText`, so a change to
@@ -99,8 +169,14 @@ proc readerOf(folder: Folder; asked: ref seq[string] = nil): BuildTaskFileReader
     if relative in folder: BuildTaskFileRead(found: true, text: folder[relative])
     else: BuildTaskFileRead(found: false)
 
+proc projectVars(): TaskVariables =
+  ## What a host knows for VS Code's variables in the folder `/p` (the
+  ## folder `recordingHost` runs tasks in), with one environment variable set.
+  TaskVariables(workspaceFolder: "/p", env: proc(name: string): string =
+    if name == "CT_TEST_FLAGS": "-O2" else: "")
+
 proc load(folder: Folder; inferred = ""): BuildTaskConfig =
-  loadProjectBuildTasks(readerOf(folder), inferred)
+  loadProjectBuildTasks(readerOf(folder), projectVars(), inferred)
 
 proc names(c: BuildTaskConfig): seq[string] =
   for t in c.tasks: result.add t.name
@@ -124,7 +200,7 @@ suite "tasks.json and package.json come first":
     let asked = new seq[string]
     let c = loadProjectBuildTasks(readerOf({
       ".vscode/tasks.json": TwoBuildTasksJson,
-      BuildTasksFile: BuildYaml}.toTable, asked))
+      BuildTasksFile: BuildYaml}.toTable, asked), projectVars())
     checkpoint(c.problems.join(" | "))
     ck c.problems.len == 0
     # The test-group task is not a build task; build.yaml's are not listed.
@@ -161,7 +237,7 @@ suite "tasks.json and package.json come first":
   test "only package.json with a build script: that task, run with npm":
     let asked = new seq[string]
     let c = loadProjectBuildTasks(readerOf({
-      "package.json": PackageJsonWithBuild}.toTable, asked))
+      "package.json": PackageJsonWithBuild}.toTable, asked), projectVars())
     checkpoint(c.problems.join(" | "))
     ck c.problems.len == 0
     ck c.names == @["npm: build"]
@@ -183,7 +259,8 @@ suite "tasks.json and package.json come first":
   test "a root tasks.json is read when .vscode/tasks.json is absent":
     let asked = new seq[string]
     var c = loadProjectBuildTasks(readerOf({
-      "tasks.json": RootTasksJson, BuildTasksFile: BuildYaml}.toTable, asked))
+      "tasks.json": RootTasksJson, BuildTasksFile: BuildYaml}.toTable, asked),
+      projectVars())
     ck c.names == @["build app"]
     ck c.tasks[0].command == "cargo build"
     ck c.source == "tasks.json"
@@ -194,7 +271,7 @@ suite "tasks.json and package.json come first":
     asked[].setLen(0)
     c = loadProjectBuildTasks(readerOf({
       ".vscode/tasks.json": TwoBuildTasksJson,
-      "tasks.json": RootTasksJson}.toTable, asked))
+      "tasks.json": RootTasksJson}.toTable, asked), projectVars())
     ck c.names == @["compile", "release"]
     ck "tasks.json" notin asked[]
 
@@ -251,7 +328,8 @@ suite "build.yaml, then the session's command, then nothing":
 
   test "no file and no command: no task, and the sentence names tasks.json first":
     let asked = new seq[string]
-    let c = loadProjectBuildTasks(readerOf(initTable[string, string](), asked))
+    let c = loadProjectBuildTasks(readerOf(initTable[string, string](), asked),
+                                  projectVars())
     ck c.tasks.len == 0
     ck c.problems.len == 0
     ck c.source == ""
@@ -264,7 +342,7 @@ suite "build.yaml, then the session's command, then nothing":
       NoTasksSentence
     ck log[].len == 0
     # A host with no reader has no folder to read: no task either.
-    ck loadProjectBuildTasks(nil).tasks.len == 0
+    ck loadProjectBuildTasks(nil, projectVars()).tasks.len == 0
 
 suite "the default, ambiguity and what could not be read":
 
@@ -332,17 +410,69 @@ suite "the default, ambiguity and what could not be read":
         let file = dir / relative
         if fileExists(file): BuildTaskFileRead(found: true, text: readFile(file))
         else: BuildTaskFileRead(found: false)
-      var c = loadProjectBuildTasks(read)
+      let vars = TaskVariables(workspaceFolder: dir)
+      var c = loadProjectBuildTasks(read, vars)
       ck c.names == @["compile", "release"]
       ck c.defaultTask.task.name == "release"
       # The files are read again whenever tasks are asked for: without
       # tasks.json, build.yaml's tasks are the project's.
       removeFile(dir / ".vscode" / "tasks.json")
-      c = loadProjectBuildTasks(read)
+      c = loadProjectBuildTasks(read, vars)
       ck c.names == @["default", "lint"]
       writeFile(dir / "package.json", PackageJsonWithBuild)
-      c = loadProjectBuildTasks(read)
+      c = loadProjectBuildTasks(read, vars)
       ck c.names == @["npm: build"]
+
+suite "tasks.json as VS Code reads it":
+
+  test "VS Code's template, comments and trailing commas, is read on every backend":
+    let c = load({".vscode/tasks.json": VsCodeTemplateTasksJson,
+                  BuildTasksFile: BuildYaml}.toTable)
+    checkpoint(c.problems.join(" | "))
+    ck c.problems.len == 0
+    ck c.names == @["build"]
+    ck c.source == ".vscode/tasks.json"
+    ck c.defaultTask.task.name == "build"
+    ck pickerNote(c) == ""
+
+  test "the folder and environment variables are substituted, and the task runs there":
+    let c = load({".vscode/tasks.json": WorkspaceFolderTasksJson}.toTable)
+    checkpoint(c.problems.join(" | "))
+    ck c.problems.len == 0
+    ck c.tasks[0].cwd == "/p/packages/app"
+    ck c.tasks[0].command == "make -C /p/src CFLAGS=-O2"
+    let log = new seq[string]
+    ck runBuildVerb(recordingHost(log), c, parseBuildVerb(":build")) ==
+      "running task app: make -C /p/src CFLAGS=-O2"
+    ck log[] == @["make -C /p/src CFLAGS=-O2 @ /p/packages/app [app]"]
+    # A host that knows no folder cannot run it, and says so.
+    let blind = loadProjectBuildTasks(
+      readerOf({".vscode/tasks.json": WorkspaceFolderTasksJson}.toTable),
+      TaskVariables())
+    ck blind.tasks.len == 0
+    ck blind.problems == @["tasks.json: task \"app\" uses ${workspaceFolder}, " &
+                           "which CodeTracer cannot substitute; not offered"]
+
+  test "the C/C++ extension's active-file task is refused, and build.yaml is read":
+    let c = load({".vscode/tasks.json": CppActiveFileTasksJson,
+                  BuildTasksFile: BuildYaml}.toTable)
+    ck c.names == @["default", "lint"]
+    ck c.source == BuildTasksFile
+    ck c.problems == @["tasks.json: task \"C/C++: g++ build active file\" " &
+                       "uses ${file}, which CodeTracer cannot substitute; not offered"]
+    ck pickerNote(c) == c.problems[0]
+    # With no build.yaml either, nothing is run in its place.
+    let alone = load({".vscode/tasks.json": CppActiveFileTasksJson}.toTable)
+    ck alone.tasks.len == 0
+    ck pickerNote(alone) == alone.problems[0]
+
+  test "what is wrong with a test task or another script is not the build picker's":
+    let c = load({".vscode/tasks.json": TestTaskProblemsJson,
+                  "package.json": """{"scripts": {"lint": 3, "build": "tsc"}}"""}.toTable)
+    checkpoint(c.problems.join(" | "))
+    ck c.names == @["compile", "npm: build"]
+    ck c.problems.len == 0
+    ck pickerNote(c) == ""
 
 whenEveryTestRan "every assertion ran":
   # The runtime count `ci/lib/run-nim-test-lane.sh` reads for this file.
