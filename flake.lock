@@ -7052,17 +7052,17 @@
     "nim-stew_5": {
       "flake": false,
       "locked": {
-        "lastModified": 1657272861,
-        "narHash": "sha256-VwzRBT99TYX3i3xMh2MFEy79A9Ty4IbZQ81v6oWGR2w=",
-        "owner": "status-im",
+        "lastModified": 1794790228,
+        "narHash": "sha256-jU7Kf5o6O5kTpI+H+BBXoU1pZPlQqIknUTLzZFKHViw=",
+        "owner": "metacraft-labs",
         "repo": "nim-stew",
-        "rev": "9c3596d9de809a5933fd777cec1183c2cdf521ec",
+        "rev": "dc32244eb18e35c20145330a179de38d64867c49",
         "type": "github"
       },
       "original": {
-        "owner": "status-im",
+        "owner": "metacraft-labs",
         "repo": "nim-stew",
-        "rev": "9c3596d9de809a5933fd777cec1183c2cdf521ec",
+        "rev": "dc32244eb18e35c20145330a179de38d64867c49",
         "type": "github"
       }
     },
@@ -10861,17 +10861,17 @@
     "noir": {
       "flake": false,
       "locked": {
-        "lastModified": 1795455980,
-        "narHash": "sha256-4rtFbKsv/z5N6fvw1wWD6jsbLYuMjpE2Xb1MpW8+dq0=",
+        "lastModified": 1795999991,
+        "narHash": "sha256-QAk3J+TUci3pNXYNejGCFFh9pzv1jVjkHI9Wxu0z634=",
         "ref": "codetracer",
-        "rev": "6a3d93ddfaf6c3e77d9d24a6923f9802bdf4df5e",
-        "revCount": 8657,
+        "rev": "01677c19a001f0709b8bbd5140e0824645f6e6d5",
+        "revCount": 8658,
         "type": "git",
         "url": "https://github.com/metacraft-labs/noir.git"
       },
       "original": {
         "ref": "codetracer",
-        "rev": "6a3d93ddfaf6c3e77d9d24a6923f9802bdf4df5e",
+        "rev": "01677c19a001f0709b8bbd5140e0824645f6e6d5",
         "type": "git",
         "url": "https://github.com/metacraft-labs/noir.git"
       }

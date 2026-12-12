@@ -26,8 +26,8 @@
 	branch = master
 [submodule "libs/nim-stew"]
 	path = libs/nim-stew
-	url = https://github.com/status-im/nim-stew.git
-	branch = master
+	url = https://github.com/metacraft-labs/nim-stew.git
+	branch = codetracer
 [submodule "libs/nim-json-serialization"]
 	path = libs/nim-json-serialization
 	url = ../nim-json-serialization.git

@@ -67,7 +67,7 @@
     # THIS INPUT WAS A FLAKE.  Dropping ``flake = true`` is what let the pin
     # move to a branch that produces a trace this product can open.
     noir = {
-      url = "git+https://github.com/metacraft-labs/noir.git?ref=codetracer&rev=6a3d93ddfaf6c3e77d9d24a6923f9802bdf4df5e";
+      url = "git+https://github.com/metacraft-labs/noir.git?ref=codetracer&rev=01677c19a001f0709b8bbd5140e0824645f6e6d5";
       flake = false;
     };
 
@@ -436,8 +436,11 @@
     # building the locked Python recorder. The main source input does not
     # include Git submodules, so pin the exact nim-stew revision recorded by
     # this repository's libs/nim-stew gitlink for sandboxed recorder builds.
+    # It is the Metacraft fork's `codetracer` branch, the repository and
+    # revision repro.lock and the workspace checkout use; the fork carries the
+    # slim-system std/assertions guard the column-aware compiler needs.
     nim-stew = {
-      url = "github:status-im/nim-stew/9c3596d9de809a5933fd777cec1183c2cdf521ec";
+      url = "github:metacraft-labs/nim-stew/dc32244eb18e35c20145330a179de38d64867c49";
       flake = false;
     };
 
