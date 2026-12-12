@@ -9,6 +9,8 @@
 // Figma design system's `space / gap/control` variable, Compact density —
 // 6px — read from the generated token so Figma stays the source of truth.
 // Not for tabs: strip tabs and sub-tabs keep their own spacing.
+// button.styl defines this again, identically, because D-32's guard reads it
+// there; keep the two definitions identical.
 CONTROL_GAP = unit(gap-control / 16, 'rem')
 
 // List hover — ONE hover for every row of a list, menu, table or tree: the row's
@@ -27,6 +29,8 @@ LIST_HOVER_BG = colors-ui-surface-primary-secondary-hover
 // The same token in both themes.  Light was pure white (`colors/base/white`)
 // from 2026-11-18 to 2026-11-21, which did not look well on the light menus,
 // so it is back to `primary/default-hover` (Nikolay, 2026-11-21, D-30).
+// button.styl defines this again, identically, because D-30's guard reads it
+// there; keep the two definitions identical.
 DROPDOWN_HOVER_BG = colors-ui-surface-primary-default-hover
 
 TRACE_LOG_EDITOR_Z_INDEX = 50

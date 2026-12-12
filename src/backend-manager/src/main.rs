@@ -21,6 +21,7 @@ pub mod observability_fetch;
 pub mod origin_renderer;
 mod paths;
 pub mod python_bridge;
+mod replay_supervision;
 mod script_confinement;
 mod script_executor;
 mod session;

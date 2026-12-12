@@ -101,29 +101,40 @@ func utf8Start(s: string; i: int): int =
     dec j
   j
 
+var leafedBytes* = 0
+  ## How many bytes of text were cut into leaves, by any route: a whole
+  ## build or a `RopeBuilder`'s steps. A sliced build's step reads its own
+  ## cost here.
+
+func leafStop(s: string; i: int): int =
+  ## Where the chunk starting at `i` ends. A chunk prefers to end just after
+  ## a newline so a line rarely straddles two chunks, and never ends inside
+  ## a code point.
+  result = min(i + MaxLeafBytes, s.len)
+  if result < s.len:
+    var nlAt = -1
+    var k = result - 1
+    let floorK = i + (MaxLeafBytes div 2)
+    while k >= floorK:
+      if s[k] == '\n':
+        nlAt = k
+        break
+      dec k
+    if nlAt >= 0:
+      result = nlAt + 1
+    else:
+      let b = utf8Start(s, result)
+      result = if b > i: b else: min(i + MaxLeafBytes, s.len)
+
 proc buildLeaves(s: string): seq[RopeNode] =
-  ## Chunk `s` into leaves. A chunk prefers to end just after a newline so a
-  ## line rarely straddles two chunks, and never ends inside a code point.
+  ## Chunk `s` into leaves (`leafStop`).
   result = @[]
   var i = 0
   while i < s.len:
-    var stop = min(i + MaxLeafBytes, s.len)
-    if stop < s.len:
-      var nlAt = -1
-      var k = stop - 1
-      let floorK = i + (MaxLeafBytes div 2)
-      while k >= floorK:
-        if s[k] == '\n':
-          nlAt = k
-          break
-        dec k
-      if nlAt >= 0:
-        stop = nlAt + 1
-      else:
-        let b = utf8Start(s, stop)
-        stop = if b > i: b else: min(i + MaxLeafBytes, s.len)
+    let stop = leafStop(s, i)
     result.add newLeaf(s[i ..< stop])
     i = stop
+  {.cast(noSideEffect).}: leafedBytes += s.len
 
 proc treeFromLeaves(leaves: seq[RopeNode]): RopeNode =
   ## Bottom-up build. Each pass groups the level into nodes of at most
@@ -145,6 +156,39 @@ proc treeFromLeaves(leaves: seq[RopeNode]): RopeNode =
 
 proc initRope*(text: string): Rope =
   Rope(root: treeFromLeaves(buildLeaves(text)))
+
+type
+  RopeBuilder* = ref object
+    ## `initRope` in slices: the leaves of the text's first `pos` bytes, cut
+    ## exactly where a whole build cuts them, so the finished rope is the
+    ## one `initRope` builds. The text is passed to every call and must be
+    ## the same bytes each time.
+    pos: int
+    leaves: seq[RopeNode]
+
+proc newRopeBuilder*(): RopeBuilder = RopeBuilder(pos: 0, leaves: @[])
+
+func builtBytes*(b: RopeBuilder): int = b.pos
+  ## How much of the text is cut into leaves so far.
+
+proc buildStep*(b: RopeBuilder; text: string; budget: int): bool =
+  ## Cut the next `budget` bytes of `text` into leaves, rounded up to the
+  ## end of a leaf (at most `MaxLeafBytes` more). True once the whole text
+  ## is cut.
+  let goal = b.pos + max(1, budget)
+  while b.pos < text.len and b.pos < goal:
+    let stop = leafStop(text, b.pos)
+    b.leaves.add newLeaf(text[b.pos ..< stop])
+    {.cast(noSideEffect).}: leafedBytes += stop - b.pos
+    b.pos = stop
+  b.pos >= text.len
+
+proc finish*(b: RopeBuilder; text: string): Rope =
+  ## The rope: the leaves not cut yet are cut now, then the tree is built
+  ## over all of them.
+  discard b.buildStep(text, text.len)
+  result = Rope(root: treeFromLeaves(b.leaves))
+  b.leaves = @[]
 
 # ---------------------------------------------------------------------------
 # Join and split

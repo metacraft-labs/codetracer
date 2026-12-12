@@ -633,7 +633,7 @@ def run_window(suite, test_filter):
     cmd = os.environ.get("PLAT54_WINDOW_CAPTURE")
     if not cmd:
         print("PLAT54_WINDOW_CAPTURE is not set: no window to capture")
-        return "DID-NOT-COMPILE", []
+        return "DID-NOT-START", []
     report = path_of(RECORD47)
     entry = report.read_bytes() if report.exists() else None
     try:
@@ -643,8 +643,9 @@ def run_window(suite, test_filter):
         except subprocess.TimeoutExpired:
             return "HUNG", []
         if p.returncode != 0:
+            # The capture did not run: nothing here compiled anything.
             print((p.stdout + p.stderr)[-2000:])
-            return "DID-NOT-COMPILE", []
+            return "DID-NOT-START", []
         return run_suite(suite.split(":", 1)[1], test_filter)
     finally:
         try:
@@ -708,7 +709,8 @@ def run_suite(suite, test_filter):
     if refused:
         return "RED", refused[:1]
     if not failures and "Error:" in out and "[FAILED]" not in out:
-        return "DID-NOT-COMPILE", failures
+        # A run that could not start is not one that did not compile (ci/lib/harness_guard.py).
+        return classify_unfinished_run(out), failures
     if not failures:
         failures = [portable_cause(ln.strip()) for ln in out.splitlines()
                     if "[FAILED]" in ln or "Unhandled exception" in ln][:1]
@@ -719,7 +721,7 @@ def grade(suites):
     first, verdict = "", "GREEN"
     for s, flt in suites:
         v, f = run_suite(s, flt)
-        if v in ("HUNG", "DID-NOT-COMPILE", "RAN-NOTHING"):
+        if v in ("HUNG", *UNFINISHED_RUN, "RAN-NOTHING"):
             return v, ""
         if v == "RED":
             verdict = "RED"
@@ -730,6 +732,8 @@ def grade(suites):
 
 sys.path.insert(0, str(REPO / "ci" / "lib"))
 from harness_guard import build_timeout, refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+from harness_guard import classify_unfinished_run, UNFINISHED_RUN  # noqa: E402
 
 
 def main():
@@ -738,6 +742,9 @@ def main():
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--needle-scan", action="store_true")
@@ -794,6 +801,7 @@ def main():
     digests = {rel: control_snapshot[rel] for rel in SUBJECTS}
     derived, bad = {}, []
     for arm_id, edits, suites, what in selected:
+        run_log_tag(arm_id)
         files = sorted({rel for rel, _, _ in edits} |
                        ({RECORD47} if any(s in WINDOW_SUITES
                                           for s, _ in suites) else set()))

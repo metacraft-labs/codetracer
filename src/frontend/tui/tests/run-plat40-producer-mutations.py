@@ -213,12 +213,15 @@ def run_suite(suite):
     if p.returncode == 0:
         return "GREEN", ""
     if not failures and "Error:" in out and "[OK]" not in out:
-        return "DID-NOT-COMPILE", out[-600:]
+        # A run that could not start is not one that did not compile (ci/lib/harness_guard.py).
+        return classify_unfinished_run(out), out[-600:]
     return "RED", failures[0] if failures else ""
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+from harness_guard import classify_unfinished_run, UNFINISHED_RUN  # noqa: E402
 
 
 def main():
@@ -227,6 +230,9 @@ def main():
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--needle-scan", action="store_true")
@@ -252,6 +258,7 @@ def main():
     digests = {rel: sha(rel) for rel in SUBJECTS}
     derived, bad = {}, []
     for arm_id, rel, find, replace, suites, what in ARMS:
+        run_log_tag(arm_id)
         if only and arm_id not in only:
             continue
         path = REPO / rel
@@ -262,7 +269,7 @@ def main():
             path.write_text(path.read_text().replace(find, replace, 1))
             for s in suites:
                 v, detail = run_suite(s)
-                if v in ("HUNG", "DID-NOT-COMPILE"):
+                if v in ("HUNG", *UNFINISHED_RUN):
                     verdict, first = v, detail
                     break
                 if v == "RED" and verdict == "GREEN":
@@ -283,7 +290,7 @@ def main():
         else:
             ok = False
             mark = verdict if verdict != "GREEN" else "SURVIVED — NOT ENFORCED"
-            if verdict == "DID-NOT-COMPILE":
+            if verdict in UNFINISHED_RUN:
                 print(first)
         print(f"  {arm_id:<4} {mark:<30} {what}")
         if not ok:

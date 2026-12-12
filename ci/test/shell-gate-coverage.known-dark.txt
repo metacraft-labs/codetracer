@@ -13,7 +13,7 @@
 # where a reviewer sees it; wiring one up means editing it downward, which the
 # both-directions rule already forces in the same commit.
 #
-# RECORDED-DARK-CEILING: 50
+# RECORDED-DARK-CEILING: 51
 #
 # TWO KINDS OF DARK, AND ONLY ONE OF THEM MAY BE ADDED HERE.
 #
@@ -794,3 +794,22 @@ ci/test/runquota-bridge-test.sh
 # wired the moment that gate is: delete this line with the one above and lower
 # the ceiling by two.
 ci/test/build-siblings-runquota-test.sh
+
+# BLOCKED: no CI lane runs on a quiet runner. `just
+# test-shared-editor-open-perf` times the desktop's 1 s open of 100,000 lines
+# in Chromium, and wall-clock is all a page has. So the gate measures only
+# while the host's 1-minute load average is at or below its core count. It
+# waits up to its deadline and is NOT MEASURED (a failure) when the load
+# never drops that far. Every self-hosted lane that runs Chromium today is on
+# gpu-server-001, at about two runnable tasks per core, where the gate would
+# be red by construction. The gating suite asserts the open's work instead
+# (shared_editor_chromium_test.nim's open case). Once a lane runs on a runner
+# whose load stays at or below its cores (a dedicated perf runner, or an
+# ephemeral VM with no co-tenants), give it a step that calls the recipe,
+# delete this line and lower the ceiling by one. The lane itself works when it
+# gets one. On 2026-12-10, on a 24-core workstation shared with other agents,
+# it waited about 19 minutes at loads of 1.4 to 3.1 per core, then measured
+# at 0.94 per core: 290, 66 and 63 ms, within budget, exit 0. That run was of
+# codetracer cca79ca01, whose code is this entry's commit without this
+# paragraph.
+ci/test/shared-editor-open-perf.sh

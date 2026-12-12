@@ -135,7 +135,7 @@ import ./host/frame_image   # PLAT-59: the Video Player's frame at tier 0
 import ./app/theme/palette
 import ../viewmodel/host/keymap_preference
 import ../viewmodel/host/keybindings_file
-import ../viewmodel/host/nested_tiling_socket   # PLAT-98: a window manager's gestures
+import ./host/nested_tiling_host   # PLAT-98: a window manager's gestures
 import ct_docking_layout/layout_gestures        # `Direction`, for `pass`
 import ../viewmodel/keymap/keymap_router
 

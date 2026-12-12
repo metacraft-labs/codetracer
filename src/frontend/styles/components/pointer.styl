@@ -39,6 +39,13 @@ unless pointer-editor-pane-only
     &:disabled
       cursor: default
 
+  // The caption bar's inbox group (the bell, Previous and Next): its own
+  // sheet, session_tabs.styl, set these until they moved here.
+  .session-tab-inbox-group button
+    cursor: pointer
+    &[disabled]
+      cursor: default
+
 unless pointer-editor-pane-only
   for shape in default pointer text col-resize row-resize grab grabbing not-allowed
     [data-pointer=\"{shape}\"]

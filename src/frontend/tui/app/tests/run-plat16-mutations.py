@@ -1023,6 +1023,7 @@ def run_suite(suite: str) -> RunResult:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -1031,6 +1032,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     # AN UNKNOWN FLAG IS REFUSED BEFORE ANYTHING IS TOUCHED. It used to be
     # dropped, and the run became a full, file-mutating grade: `--only=A,B`
     # or `--derive` here graded every arm; `ci/test/harness-argument-refusal.sh`
@@ -1125,6 +1129,7 @@ def main() -> int:
     problems = 0
     collected = {}
     for mut in arms:
+        run_log_tag(mut)
         path = ROOT / mut.path
         original = path.read_text()
         if original.count(mut.find) != 1:

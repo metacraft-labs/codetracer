@@ -118,6 +118,13 @@ const
             whenText: "elementKind == tab && paneKind != topBar",
             table: PointerTable),
 
+    # --- A divider between two regions (Layout-Gestures §5.5): a
+    # double-click equalizes its row or column, one level. The terminal and
+    # the GPUI window decide the same press on their own dividers.
+    BaseRow(chords: "DoubleClick", operation: "layout.equalize",
+            whenText: "elementKind == divider",
+            table: PointerTable),
+
     # --- A session tab on the top bar's strip (K4). The bar's buttons (the
     # menu, the omnibox, a tab's close and the strip's "+") carry their
     # operation; a user's row for `paneKind == topBar` takes any of them.

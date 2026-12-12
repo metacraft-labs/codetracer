@@ -86,6 +86,7 @@ ROOT = HERE.parents[4]            # .../codetracer
 # The subjects: the code each arm mutates.
 STOPLOADER = "src/frontend/viewmodel/sdk/stop_loader.nim"
 FLOWVM = "src/frontend/viewmodel/viewmodels/flow_vm.nim"
+FLOWTEXT = "src/frontend/viewmodel/viewmodels/flow_value_text.nim"
 ADAPTER = "src/common/value_presentation/json_adapter.nim"
 CHANGES = "src/frontend/viewmodel/viewmodels/value_changes.nim"
 STATEVM = "src/frontend/viewmodel/viewmodels/state_vm.nim"
@@ -100,7 +101,7 @@ T_FOLLOW = "src/frontend/viewmodel/tests/unit/test_calltrace_follows_debugger.ni
 SUITES = [T_LOADER, T_JOBS, T_FOLLOW]
 BACKENDS = ["c", "js"]
 
-TOUCHED = [STOPLOADER, FLOWVM, ADAPTER, CHANGES, STATEVM, CALLTRACEVM,
+TOUCHED = [STOPLOADER, FLOWVM, FLOWTEXT, ADAPTER, CHANGES, STATEVM, CALLTRACEVM,
            EVENTLOGVM, STORE, T_LOADER, T_JOBS, T_FOLLOW]
 CONTROL_HASHES = HERE / "hsf-sdk-mutation-control.sha256"
 
@@ -190,13 +191,16 @@ ARMS = [
         "L/the-value-kind-is-misread",
     ),
     Arm(
-        "F1", FLOWVM,
+        "F1", FLOWTEXT,
         # Re-aimed 2026-11-28: ddda832de (present each recorded value of a
-        # flow window once) moved the presentation into `presentFlowValue`;
-        # the text is now assigned through the tuple.  Same meaning: a value
-        # carrying a "text" (a recorded string) is blanked.
-        "  (result.text, result.truncated) = presentFlowValue(value)\n",
-        "  (result.text, result.truncated) = presentFlowValue(value)\n"
+        # flow window once) moved the presentation into `presentFlowValue`.
+        # Re-aimed 2026-12-09: a flow value is now presented when it is drawn
+        # (1adabea3a), so the decode no longer presents it; every reader's
+        # text comes from `presentFlowValue`, and the arm blanks it there.
+        # Same meaning: a value carrying a "text" (a recorded string) is
+        # blanked.
+        "  (sanitizeInlineFlowText(presented.root.text), presented.truncated, valueTooltip(pv))\n",
+        "  result = (sanitizeInlineFlowText(presented.root.text), presented.truncated, valueTooltip(pv))\n"
         '  if not value{"text"}.isNil: result.text = ""\n',
         K_STRING,
         "**A RECORDED STRING IS DRAWN BLANK.** The overlay keeps its labels, "
@@ -274,9 +278,14 @@ ARMS += [
     ),
     Arm(
         "SE", STORE,
-        '  if v.getOrDefault("kind").getInt(NoneValueKind) == NoneValueKind: return ""\n',
+        # Re-aimed 2026-12-09: the call's return TOOLTIP (`callReturnTooltipOf`)
+        # repeats the guard line, so the needle carries the line after it,
+        # which only the row's text (`callReturnTextOf`) has.
         '  if v.getOrDefault("kind").getInt(NoneValueKind) == NoneValueKind: return ""\n'
-        '  if v.getOrDefault("kind").getInt(NoneValueKind) == 24: return ""\n',
+        '  present(toPValue(v), CalltraceArgBudget).root.text\n',
+        '  if v.getOrDefault("kind").getInt(NoneValueKind) == NoneValueKind: return ""\n'
+        '  if v.getOrDefault("kind").getInt(NoneValueKind) == 24: return ""\n'
+        '  present(toPValue(v), CalltraceArgBudget).root.text\n',
         K_ERRORRETURN,
         "**A FAILED CALL'S ERROR IS DROPPED FROM ITS ROW.** The call is drawn, "
         "named and placed, and reads as one that returned nothing: a Starknet "
@@ -463,6 +472,7 @@ def check_control_hashes() -> bool:
 
 sys.path.insert(0, str(ROOT / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -471,6 +481,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     parser = argparse.ArgumentParser(
         prog=Path(__file__).name, description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group()
@@ -514,6 +527,7 @@ def main() -> int:
     problems = 0
     global _ACTIVE
     for arm in ARMS + DECLARED_SURVIVORS:
+        run_log_tag(arm)
         if only and arm.id not in only:
             continue
         original = read_source(arm.path)

@@ -31,7 +31,7 @@ src/frontend/ui/origin_badge.nim click 1
 src/frontend/ui/shortcuts.nim click 2
 src/frontend/ui/trace.nim click 9
 src/frontend/viewmodel/views/context_menu_bridge.nim click 2
-src/frontend/viewmodel/views/isonim_agent_activity_view.nim click 46
+src/frontend/viewmodel/views/isonim_agent_activity_view.nim click 45
 src/frontend/viewmodel/views/isonim_agent_harbor_fleet_view.nim click 5
 src/frontend/viewmodel/views/isonim_agent_harbor_initiative_tabs_view.nim click 10
 src/frontend/viewmodel/views/isonim_agent_harbor_initiatives_view.nim click 6

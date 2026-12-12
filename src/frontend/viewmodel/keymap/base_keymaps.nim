@@ -45,9 +45,17 @@ var
   definitions: array[BaseKeymap, KeymapDefinition]
   built: array[BaseKeymap, bool]
 
-proc keymapOf*(model: BaseKeymap): KeymapDefinition =
+var baseBuilds*: array[BaseKeymap, int]
+  ## How many times each base was built: once per process. Every document
+  ## under a base reads the one definition; a document's own bindings (an
+  ## imported configuration) are its own keymap, layered over it.
+
+proc keymapOf*(model: BaseKeymap): lent KeymapDefinition =
   ## The four shipped bases, by name, each built on its first request.
+  ## Lent, not copied: every key looks its base up, and a copy of a whole
+  ## base's rows per key was ~0.1 ms of a JavaScript keystroke (PLAT-95).
   if not built[model]:
+    inc baseBuilds[model]
     definitions[model] = buildBase(model)
     built[model] = true
   definitions[model]

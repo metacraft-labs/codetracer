@@ -1862,7 +1862,14 @@
             # The WASM plugin host: the prefix's `bin/ct-plugin-host`, which
             # the desktop's main process and `ct host` resolve (§11.9).
             ct-plugin-host
+          ]
+          ++ pkgs.lib.optionals (pkgs.lib.meta.availableOn stdenv.hostPlatform ctRemote) [
+            # Published only as a prebuilt x86_64-linux binary (its
+            # `meta.platforms`), so other platforms go without it rather than
+            # failing to evaluate.
             ctRemote
+          ]
+          ++ [
             codetracer-electron
             node-modules-derivation
             stdenv.cc
@@ -2265,8 +2272,15 @@
             pkgs.libzip
             pkgs.openssl
             pkgs.libuv
+          ]
+          # The BPF backend modules are Linux-only, and so are libbpf and
+          # elfutils (their `meta.platforms`): taking them on darwin stops the
+          # whole package at evaluation, before anything is built.
+          ++ pkgs.lib.optionals stdenv.hostPlatform.isLinux [
             pkgs.libbpf
             pkgs.elfutils
+          ]
+          ++ [
             pkgs.zstd
             # pkgs.zip
           ];
@@ -2277,9 +2291,13 @@
             echo ${runtimeDeps.outPath}/bin
             ls -al ${runtimeDeps.outPath}/bin
 
+          ''
+          + pkgs.lib.optionalString stdenv.hostPlatform.isLinux ''
             # Ensure the C compiler can find libbpf headers for BPF backend modules
             export C_INCLUDE_PATH="${pkgs.libbpf}/include''${C_INCLUDE_PATH:+:$C_INCLUDE_PATH}"
             export LIBRARY_PATH="${pkgs.libbpf.out}/lib:${pkgs.elfutils.out}/lib''${LIBRARY_PATH:+:$LIBRARY_PATH}"
+          ''
+          + ''
 
             # `ct` is compiled with -d:ctTest and therefore imports the
             # incremental test runner.  In a normal workspace these are sibling
@@ -2303,7 +2321,7 @@
               -d:ssl \
               -d:ctTest -d:testing --hint[XDeclaredButNotUsed]:off \
               -d:codetracerPrefixConst=${runtimeDeps.outPath}/ \
-              -d:libcPath=${pkgs.glibc.out} \
+              ${pkgs.lib.optionalString stdenv.hostPlatform.isLinux "-d:libcPath=${pkgs.glibc.out}"} \
               -d:builtWithNix \
               -d:ctEntrypoint \
               -d:pathToNodeModules=${node-modules-derivation.outPath}/bin/node_modules \
@@ -2322,7 +2340,7 @@
               -d:ssl \
               -d:ctTest -d:testing --hint[XDeclaredButNotUsed]:off \
               -d:codetracerPrefixConst=${runtimeDeps.outPath}/ \
-              -d:libcPath=${pkgs.glibc.out} \
+              ${pkgs.lib.optionalString stdenv.hostPlatform.isLinux "-d:libcPath=${pkgs.glibc.out}"} \
               -d:builtWithNix \
               -d:ctEntrypoint \
               --passL:${pkgs.sqlite.out}/lib/libsqlite3.so.0 \
@@ -2418,7 +2436,7 @@
             # looks (`<bin>/../lib`).
             cp ${ct-io-mon}/bin/io-mon $out/bin/
             cp ${ct-io-mon}/lib/librepro_monitor_shim.* $out/lib/
-            cp -L ${ctRemote}/bin/ct-remote $out/bin/
+            ${pkgs.lib.optionalString (pkgs.lib.meta.availableOn stdenv.hostPlatform ctRemote) "cp -L ${ctRemote}/bin/ct-remote $out/bin/"}
 
             cp -r src/frontend/index.html $out/
             cp -r src/frontend/subwindow.html $out/

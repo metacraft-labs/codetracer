@@ -44,7 +44,7 @@ from ../../common/key_names import kpNative
 import ../tui/app/syntax/token_class
 import ../tui/app/theme/editor_theme
 import ../styles/generated/design_tokens
-from ../viewmodel/editor/wrap import linesRewrapped
+from ../viewmodel/editor/wrap import linesRewrapped, linesMeasured
 from ../viewmodel/editor/operations import derivationSpanBytes
 
 proc ctPress(selector, key: cstring): Future[void] {.importjs:
@@ -141,7 +141,7 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 317
+  ExpectedChecks = 342
     ## Written from a run. See the end of `main`.
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
@@ -207,6 +207,16 @@ proc caseRendersTheDocument() {.async.} =
   await settle()
   ck $styleOf(light.root, "background-color") == hexToRgb("#282828"),
     "switched ground " & $styleOf(light.root, "background-color")
+  # ...and its spans: the cached colours are the dark theme's after it.
+  let skw = light.root.querySelector(cstring(".view-line[data-line=\"1\"] span.mtk-tcKeyword"))
+  ck not isNull(skw) and
+     $styleOf(skw, "color") == hexToRgb(DesignTokenHex[tokenClassToken(tcKeyword)][dmDark]),
+    "switched keyword colour " & (if isNull(skw): "none" else: $styleOf(skw, "color"))
+  # A frame looks no colour up in the design tokens: it reads them from
+  # the per-theme cache, where a lookup built a new string per span.
+  tokenColourLookups = 0
+  light.render()
+  ck tokenColourLookups == 0, "a frame looked up " & $tokenColourLookups & " colours"
   endCase("the document's lines, coloured by the Monarch runner, with the gutter")
 
 proc caseTypingReachesTheCore() {.async.} =
@@ -260,6 +270,11 @@ proc caseImeComposition() {.async.} =
   ck str(ed.root.getAttribute(cstring"data-ct-composing")) == "true",
     "the editor shows a composition in progress"
   ck ed.text == Source, "nothing is committed while composing"
+  # A frame drawn during the composition does not overwrite it.
+  ed.render()
+  await settle()
+  ck ($ed.textarea.value.to(cstring)).contains("にほ"),
+    "the composition is still the text area's: " & $ed.textarea.value.to(cstring)
   await ctIme("", "日本")
   await settle()
   ck ed.text.startsWith("日本def"), "the commit went into the document: `" &
@@ -1439,6 +1454,7 @@ proc caseJumpLaysOutOnce() {.async.} =
   ck phasesWith(log, "write-measured") == 0,
     "no layout read after the frame's last write"
   ck phasesWith(log, "write") == 0, "no layout read while the lines are written"
+  await settle()
   ck ed.textarea.style.top.to(cstring) != cstring"" and
      ed.textarea.style.left.to(cstring) != cstring"",
     "the text area still sits at the caret"
@@ -1601,16 +1617,31 @@ proc caseTextareaWritesOnlyChanges() {.async.} =
   ed.focusEditor()
   discard facadeOf(ed).setPosition(js{lineNumber: 2, column: 3})
   ed.render()
+  await settle()
   let before = ed.textareaWrites
   ed.render()
   ed.render()
+  await settle()
   ck ed.textareaWrites == before, "two unchanged frames wrote the text area " &
     $(ed.textareaWrites - before) & " times"
+  # A keystroke's frame (drawn inside the key's handler) leaves the text
+  # area alone; the next animation frame syncs it, once for several keys.
+  let syncs = ed.textareaSyncs
   discard ed.applyKeyName("x")
   ed.render()
-  ck ed.textareaWrites > before, "a keystroke wrote the text area"
-  ck $ed.textarea.value.to(cstring) == "bexta", "the text area holds the typed line: " &
+  discard ed.applyKeyName("y")
+  ed.render()
+  ck ed.textareaWrites == before, "the keystrokes' frames wrote the text area " &
+    $(ed.textareaWrites - before) & " times"
+  await settle()
+  ck ed.textareaSyncs - syncs == 1, "two keys in one frame were " &
+    $(ed.textareaSyncs - syncs) & " syncs"
+  ck ed.textareaWrites > before, "the next frame wrote the text area"
+  ck $ed.textarea.value.to(cstring) == "bexyta", "the text area holds the typed line: " &
     $ed.textarea.value.to(cstring)
+  ck ed.textarea.selectionStart.to(int) == 4 and ed.textarea.selectionEnd.to(int) == 4,
+    "the text area's caret is the document's (after `bexy`): " &
+    $ed.textarea.selectionStart.to(int)
   endCase("the text area is written only when what it shows changed")
 
 proc caseAsciiColumnsWithoutLayout() {.async.} =
@@ -1654,6 +1685,79 @@ proc caseHiddenPaneMeasuresWhenShown() {.async.} =
   ck ed.monospace, "drawn shown, the editor measured a monospace font"
   ck ed.charWidth > 5.0, "and its cell (" & $ed.charWidth & " px)"
   endCase("an editor made hidden measures its font when first drawn shown")
+
+proc caseKeystrokeCutsOneLine() {.async.} =
+  beginCase()
+  # A keystroke's frame cuts into spans only the line it changed: every
+  # other line in view is drawn from the same inputs as the frame before
+  # (its text, decorations, tokenizer state, place), so its rows are kept
+  # without being cut again.
+  var src: seq[string]
+  for i in 1 .. 60: src.add "    value_" & $i & " = compute(" & $i & ") # n"
+  let ed = fresh(src.join("\n"))
+  ed.focusEditor()
+  discard facadeOf(ed).setPosition(js{lineNumber: 5, column: 5})
+  ed.render()
+  ed.render()
+  let before = ed.lineSpansBuilt
+  discard ed.applyKeyName("x")
+  ed.render()
+  let cut = ed.lineSpansBuilt - before
+  ck cut == 1, "a keystroke's frame cut " & $cut & " lines into spans"
+  ck ($textOf(viewLine(5))).contains("x"), "the typed line shows the key"
+  endCase("a keystroke's frame cuts only the line it changed")
+
+proc caseLineRedrawsOnItsInputs() {.async.} =
+  beginCase()
+  # A kept line is redrawn when anything its spans are drawn from changes:
+  # an inline decoration (a squiggle, a hit marker), injected text (an
+  # inline hint, a value chip), the theme's token colours and the font's
+  # line height. Selection, the current line, find matches, the matching
+  # bracket and the debugger's line are drawn in the overlay layer, which
+  # every frame redraws, not in the line's spans.
+  var src: seq[string]
+  for i in 1 .. 20: src.add "    value_" & $i & " = compute(" & $i & ")"
+  let ed = fresh(src.join("\n"))
+  let f = facadeOf(ed)
+  ed.render()
+  # A line drawn before the tokenizer reached it is keyed on the tokenizer's
+  # frontier, and is redrawn as the frontier moves. On a cold page the
+  # background tokenizer is still catching up here, so the counts below
+  # would read its progress, not the change. Wait for it (on its state,
+  # not on time) and draw the view once more.
+  var waits = 0
+  while ed.tokenizerFrontier < 20 and waits < 400:
+    await settle()
+    inc waits
+  ed.render()
+  proc cutBy(change: proc()): int =
+    let before = ed.lineSpansBuilt
+    change()
+    ed.render()
+    ed.lineSpansBuilt - before
+  let squiggle = cutBy(proc() =
+    discard f.deltaDecorations(newJsArray(), toJs([js{
+      range: js{startLineNumber: 3, startColumn: 5, endLineNumber: 3, endColumn: 10},
+      options: js{inlineClassName: cstring"squiggly-error"}}])))
+  ck squiggle == 1 and not isNull(ed.root.querySelector(
+    cstring(".view-line[data-line=\"3\"] .squiggly-error"))),
+    "an inline decoration redraws its line (" & $squiggle & " cut)"
+  let hint = cutBy(proc() =
+    discard f.deltaDecorations(newJsArray(), toJs([js{
+      range: js{startLineNumber: 4, startColumn: 10, endLineNumber: 4, endColumn: 10},
+      options: js{showIfCollapsed: true,
+                  after: js{content: cstring": int", inlineClassName: cstring"inlay-hint"}}}])))
+  ck hint == 1 and not isNull(ed.root.querySelector(
+    cstring(".view-line[data-line=\"4\"] .inlay-hint"))),
+    "injected text redraws its line (" & $hint & " cut)"
+  let lines = ed.visible.len
+  let theme = cutBy(proc() = ed.setDarkTheme(not ed.darkTheme))
+  ck theme == lines, "a theme change redraws every line (" & $theme & " of " & $lines & ")"
+  let zoom = cutBy(proc() = ed.setFont(ed.fontSize + 2, ""))
+  # Taller lines: fewer of them in view.
+  ck zoom == ed.visible.len, "a font size change redraws every line (" & $zoom &
+    " of " & $ed.visible.len & ")"
+  endCase("a kept line is redrawn when what its spans are drawn from changes")
 
 proc caseKeystrokeKeepsOtherLines() {.async.} =
   beginCase()
@@ -1740,6 +1844,84 @@ proc caseFarViewFrameDoesNotTokenizeAhead() {.async.} =
     $ed.tokenizerFrontier & " lines)"
   endCase("a frame of a far view leaves tokenizing ahead to the background")
 
+proc caseOpenPreparesInIdleSlices() {.async.} =
+  beginCase()
+  # Opening a file has a budget of 1 s, from the request
+  # to open it until it is shown and takes a key. The whole-document
+  # derivation the first key used to pay (seconds at 100,000 lines) runs
+  # after that, in idle slices that each hold the page for one deadline, so
+  # the first key costs its edit and nothing freezes on the way.
+  var src: seq[string]
+  for i in 0 ..< 100_000: src.add "  let total" & $i & " = compute(x, " & $(i mod 97) & ") # sum"
+  let text = src.join("\n") & "\n"
+  let steps0 = prepareSteps
+  let measured0 = linesMeasured
+  let t0 = perfNow()
+  let ed = fresh(text)
+  let opened = perfNow() - t0
+  # What the open did, counted rather than timed, so a loaded host cannot
+  # blur it: no prepare step ran inside it, and it measured and drew the
+  # lines of the viewport, not the file's.
+  let stepsInOpen = prepareSteps - steps0
+  let measuredInOpen = linesMeasured - measured0
+  let drawnInOpen = int(num(qsa(ed.root, ".view-line").length))
+  echo "    open: 100,000 lines shown in ", opened, " ms; ", stepsInOpen,
+    " prepare steps, ", measuredInOpen, " lines measured, ", drawnInOpen, " drawn"
+  # The open's 1 s is wall-clock and a loaded host inflates it, so it is
+  # checked by the perf lane that waits for a quiet CPU
+  # (ci/test/shared-editor-open-perf.sh); this gating suite checks the
+  # open's work, which load cannot change.
+  ck stepsInOpen == 0, "the open ran " & $stepsInOpen & " prepare steps"
+  ck ed.prepareSlices == 0, "the prepare started before the first frame"
+  ck measuredInOpen <= 512, "the open measured " & $measuredInOpen & " lines"
+  ck drawnInOpen > 0 and drawnInOpen < 60, "the open drew " & $drawnInOpen & " lines"
+  var waits = 0
+  while ed.preparedDerivations == 0 and waits < 2000:
+    await settle()
+    inc waits
+  echo "    prepare: ", ed.prepareSlices, " slices, at most ",
+    ed.prepareSliceMaxSteps, " steps and ", ed.prepareStepMaxBytes,
+    " bytes a step"
+  ck ed.preparedDerivations == 1, "the document was prepared in idle time"
+  # Sliced: no step read more than its budget (and the line it ends in), no
+  # slice ran more than its steps, and the ~4 MB took many slices, not one.
+  ck ed.prepareStepMaxBytes > 0 and ed.prepareStepMaxBytes <= 16 * 1024 + 256,
+    "a prepare step read " & $ed.prepareStepMaxBytes & " bytes"
+  ck ed.prepareSliceMaxSteps <= 32,
+    "a prepare slice ran " & $ed.prepareSliceMaxSteps & " steps"
+  ck ed.prepareSlices >= 8, "the prepare ran in " & $ed.prepareSlices & " slices"
+  discard facadeOf(ed).setPosition(js{lineNumber: 50_000, column: 5})
+  # The counter holds the LAST derivation's span: cleared so it reads the
+  # key's alone.
+  derivationSpanBytes = 0
+  discard ed.applyKeyName("x")
+  ck derivationSpanBytes <= 64, "the first key after open derived " &
+    $derivationSpanBytes & " bytes"
+  # A key typed while the prepare is part-way lands, and the prepare still
+  # finishes: the key after it costs its edit.
+  let ed2 = fresh(text)
+  waits = 0
+  while ed2.prepareSlices == 0 and waits < 200:
+    await settle()
+    inc waits
+  ck ed2.prepareSlices > 0 and ed2.preparedDerivations == 0,
+    "the second editor was caught part-way through its prepare"
+  discard facadeOf(ed2).setPosition(js{lineNumber: 2, column: 3})
+  discard ed2.applyKeyName("y")
+  ck ed2.text.contains("  ylet total1 ") or ed2.text.contains("  lyet total1 "),
+    "a key during the prepare landed"
+  waits = 0
+  while ed2.preparedDerivations == 0 and waits < 2000:
+    await settle()
+    inc waits
+  ck ed2.preparedDerivations == 1, "the prepare finished after a key"
+  discard facadeOf(ed2).setPosition(js{lineNumber: 60_000, column: 5})
+  derivationSpanBytes = 0
+  discard ed2.applyKeyName("z")
+  ck derivationSpanBytes <= 64, "a key after the interrupted prepare derived " &
+    $derivationSpanBytes & " bytes"
+  endCase("a file opens within its budget and is prepared in idle slices")
+
 proc caseHugeFile() {.async.} =
   beginCase()
   # 200,000 lines (PLAT-24's corpus size): the editor opens it, draws only
@@ -1815,6 +1997,10 @@ proc caseHugeFile() {.async.} =
   await settle()
   # The structure of one keystroke at the top of the document.
   let cached = ed.tokenizedLines
+  # The counter holds the LAST derivation's span, and the editor's idle
+  # prepare derives the document whole while the tokenizer is waited for:
+  # cleared so it reads the Enter's alone.
+  derivationSpanBytes = 0
   discard enterAt(ed, 1)
   ck cached >= 3_000, "the tokenizer reached line 3,000"
   echo "    huge file: Enter re-tokenized " & $ed.linesRetokenized &
@@ -2246,11 +2432,14 @@ proc main() {.async.} =
   await guarded(caseTokenizeAndLanguageAsMonaco, "caseTokenizeAndLanguageAsMonaco")
   await guarded(caseFindWidgetAsMonaco, "caseFindWidgetAsMonaco")
   await guarded(caseKeystrokeKeepsOtherLines, "caseKeystrokeKeepsOtherLines")
+  await guarded(caseKeystrokeCutsOneLine, "caseKeystrokeCutsOneLine")
+  await guarded(caseLineRedrawsOnItsInputs, "caseLineRedrawsOnItsInputs")
   await guarded(caseHiddenPaneMeasuresWhenShown, "caseHiddenPaneMeasuresWhenShown")
   await guarded(caseAsciiColumnsWithoutLayout, "caseAsciiColumnsWithoutLayout")
   await guarded(caseTextareaWritesOnlyChanges, "caseTextareaWritesOnlyChanges")
   await guarded(caseFarLinesTokenizeOnce, "caseFarLinesTokenizeOnce")
   await guarded(caseFarViewFrameDoesNotTokenizeAhead, "caseFarViewFrameDoesNotTokenizeAhead")
+  await guarded(caseOpenPreparesInIdleSlices, "caseOpenPreparesInIdleSlices")
   await guarded(caseHugeFile, "caseHugeFile")
   await guarded(caseSoftWrap, "caseSoftWrap")
   await guarded(caseFlowWidgetsClipBeforeScrollbar, "caseFlowWidgetsClipBeforeScrollbar")
