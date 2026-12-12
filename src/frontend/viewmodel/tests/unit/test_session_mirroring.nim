@@ -103,6 +103,21 @@ proc callLine(i: int; name: string): CallLine =
   CallLine(index: i.int64, name: name, depth: i mod 3,
            rrTicks: uint64(i * 10))
 
+proc requestSpansAnswer(total: int; open = false; rows = 0): JsonNode =
+  ## The engine's answer to `ct/load-request-spans` for a completed
+  ## recording, as a DAP response: the first `rows` of the `total` requests
+  ## that match, and whether the recorder still writes the container
+  ## (`open`, which makes the panel keep polling the count).
+  var requests = newJArray()
+  for i in 1 .. rows:
+    requests.add %*{"id": i, "httpMethod": "GET", "url": "/api/" & $i,
+                    "statusCode": 200, "durationMs": 2,
+                    "startGeid": i * 10, "status": "ok"}
+  %*{"type": "response", "command": "ct/load-request-spans",
+     "success": true,
+     "body": {"requests": requests, "total": total,
+              "source": "span-stream", "open": open}}
+
 proc agree(primary, mirror: SessionViewModel): seq[string] =
   ## The keys whose values differ between the two sessions; empty when they
   ## agree on every mirrored signal.
@@ -1113,6 +1128,146 @@ suite "a ct host page's mirror (Shared-DOM-Front-Ends D2)":
       link.settle()
       ck host.actionsApplied == before
       ck opened == @["/other/trace"]
+      mirror.dispose()
+      host.dispose()
+      done()
+
+  test "a completed recording's request count reaches the page from the server's session":
+    # The request panel's count (`recordedCount`) and its auto-reveal read
+    # `recordedTotal`, which the first poll of a completed recording fills
+    # (`ReplayDataStore.requestRequestSpansSince`: one `limit: 1` page). A
+    # `ct host` page polled (`ui/request_panel.pollRequestSpans`) on its
+    # mirror's store, whose backend is inert, so the poll never settled, and
+    # the server's session never polled at all: the count stayed unknown.
+    # The poll is relayed: the server's session asks over its own
+    # connection, and the count reaches the page with its next batch.
+    createRoot proc(done: proc()) =
+      let (primary, mock) = newPrimary()
+      let host = newSyncHost(manual)
+      host.addPrimary("ct-host/replay-0", primary)
+      let link = newInMemoryLink()
+      host.attach(link.a, follow = "ct-host/replay-0")
+      let mirror = createHostedPageMirror(link.b)
+      link.settle()
+      let page = mirror.session.store
+      # The page measures its list, and the server's session loads the
+      # window of matching rows; the recording's count is not known yet.
+      mock.expect("ct/load-request-spans",
+                  requestSpansAnswer(total = 3, rows = 3))
+      mirror.session.requestPanelVM.setViewport(Viewport(rows: 9))
+      link.settle()
+      drainPlatformCallbacks()
+      link.settle()
+      ck mirror.session.requestPanelVM.matchingCount == 3
+      ck page.requestSpans.recordedTotal.val == -1
+
+      # THE PAGE'S POLL, as its timer makes it.
+      mock.expect("ct/load-request-spans",
+                  requestSpansAnswer(total = 3, rows = 1))
+      mock.clearReceivedCommands()
+      page.requestRequestSpansSince()
+      link.settle()
+      drainPlatformCallbacks()
+      link.settle()
+      let asked = mock.findCommand("ct/load-request-spans")
+      ck asked.isSome
+      if asked.isSome:
+        ck asked.get.args{"limit"}.getInt(0) == 1
+      ck primary.store.requestSpans.recordedTotal.val == 3
+      ck page.requestSpans.recordedTotal.val == 3
+      ck page.requestSpans.recordedTotal.val ==
+        primary.store.requestSpans.recordedTotal.val
+      ck mirror.session.requestPanelVM.recordedCount == 3
+
+      # A completed recording is asked once: the page's next poll asks the
+      # replay nothing more, and the count stays.
+      mock.clearReceivedCommands()
+      page.requestRequestSpansSince()
+      link.settle()
+      drainPlatformCallbacks()
+      link.settle()
+      ck mock.findCommand("ct/load-request-spans").isNone
+      ck page.requestSpans.recordedTotal.val == 3
+      mirror.dispose()
+      host.dispose()
+      done()
+
+  test "a followed container's request count keeps reaching the page":
+    # A container the recorder still writes answers `open: true`, and the
+    # panel polls its count at the poll interval until an answer is closed.
+    # Each of the page's polls is asked by the server's session.
+    createRoot proc(done: proc()) =
+      let (primary, mock) = newPrimary()
+      let host = newSyncHost(manual)
+      host.addPrimary("ct-host/replay-0", primary)
+      let link = newInMemoryLink()
+      host.attach(link.a, follow = "ct-host/replay-0")
+      let mirror = createHostedPageMirror(link.b)
+      link.settle()
+      let page = mirror.session.store
+      mock.expect("ct/load-request-spans",
+                  requestSpansAnswer(total = 3, open = true))
+      page.requestRequestSpansSince()
+      link.settle()
+      drainPlatformCallbacks()
+      link.settle()
+      ck primary.store.requestSpans.recordedTotal.val == 3
+      ck page.requestSpans.recordedTotal.val == 3
+
+      # Still open: the next poll asks again, and the new count shows.
+      mock.expect("ct/load-request-spans",
+                  requestSpansAnswer(total = 5, open = false))
+      mock.clearReceivedCommands()
+      page.requestRequestSpansSince()
+      link.settle()
+      drainPlatformCallbacks()
+      link.settle()
+      ck mock.findCommand("ct/load-request-spans").isSome
+      ck primary.store.requestSpans.recordedTotal.val == 5
+      ck page.requestSpans.recordedTotal.val == 5
+
+      # Closed: the polls stop asking.
+      mock.clearReceivedCommands()
+      page.requestRequestSpansSince()
+      link.settle()
+      drainPlatformCallbacks()
+      link.settle()
+      ck mock.findCommand("ct/load-request-spans").isNone
+      ck page.requestSpans.recordedTotal.val == 5
+      mirror.dispose()
+      host.dispose()
+      done()
+
+  test "a live session's request tail is not polled for the page":
+    # What is relayed is a completed recording's count. A live session's
+    # tail (`ct/load-request-spans-since`) is not polled by the server's
+    # session on a page's behalf: the page does not hand its poll on, and a
+    # poll it sent before it knew the session was live is refused.
+    createRoot proc(done: proc()) =
+      let (primary, mock) = newPrimary()
+      let host = newSyncHost(manual)
+      host.addPrimary("ct-host/replay-0", primary)
+      let link = newInMemoryLink()
+      host.attach(link.a, follow = "ct-host/replay-0")
+      var live = primary.store.session.val
+      live.debugSessionMode = liveMcr
+      primary.store.session.val = live
+      let mirror = createHostedPageMirror(link.b)
+      link.settle()
+      let page = mirror.session.store
+      ck page.session.val.debugSessionMode == liveMcr
+      mock.clearReceivedCommands()
+      let queued = link.pending
+      page.requestRequestSpansSince()
+      ck link.pending == queued
+      let applied = host.actionsApplied
+      mirror.relay("requestSpans", "poll")
+      link.settle()
+      drainPlatformCallbacks()
+      link.settle()
+      ck host.actionsApplied == applied
+      ck mock.findCommand("ct/load-request-spans-since").isNone
+      ck mock.findCommand("ct/load-request-spans").isNone
       mirror.dispose()
       host.dispose()
       done()

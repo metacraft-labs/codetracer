@@ -393,6 +393,21 @@ proc applyAction*(session: SessionViewModel; msg: JsonNode): bool =
       return false
     session.store.requestBreakpoints(path, specs)
 
+  of "requestSpans":
+    # A mirror's poll of the request panel's count
+    # (`ReplayDataStore.requestRequestSpansSince`, handed on because a
+    # mirror's backend is inert): asked here, over this session's backend,
+    # and the count (`recordedTotal`) reaches the mirror with the next batch.
+    # A store action rather than a ViewModel's: the requests are the store's.
+    #
+    # Only a completed recording's count is asked for a mirror: a live
+    # session's tail is not polled on a mirror's behalf, even by a poll the
+    # mirror sent before it knew the session was live.
+    if action != "poll" or session.store.isNil or
+       session.store.session.val.debugSessionMode.historicalModeTarget():
+      return false
+    session.store.requestRequestSpansSince()
+
   of "originChain":
     # A hop clicked in a mirror's side panel: the chain is the primary's
     # (the mirror shows the primary's `activeChain`), so the hop is found

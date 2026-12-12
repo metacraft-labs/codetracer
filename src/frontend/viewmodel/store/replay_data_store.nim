@@ -443,10 +443,12 @@ type
       ## step list, the origin chain, the event log's counterpart lookup):
       ## they ask over this connection too (`directBackend`).
     actionSink*: ActionSink
-      ## Where a MIRROR's store hands the changes it does not make itself:
-      ## a breakpoint change (`sdk/breakpoints.requestBreakpoints`, as
-      ## `breakpoints` / `set`). Set by `mirror_session` with the panels'
-      ## sinks; nil on a primary, which sends them over `backend`.
+      ## Where a MIRROR's store hands what it does not do itself: a
+      ## breakpoint change (`sdk/breakpoints.requestBreakpoints`, as
+      ## `breakpoints` / `set`) and a completed recording's request poll
+      ## (`requestRequestSpansSince`, as `requestSpans` / `poll`). Set by
+      ## `mirror_session` with the panels' sinks; nil on a primary, which
+      ## sends them over `backend`.
     requestTracker*: RequestTracker
     stops*: StopTimeline
       ## PLAT-29. The stops the debugger has been at, as versions — so a
@@ -969,6 +971,18 @@ proc requestRequestSpansSince*(store: ReplayDataStore) =
   ## Every transport resolves the future with either the DAP response or
   ## its body (`responseBody` normalizes the envelope). Live deltas may also
   ## arrive through `installBackendEventHandlers`; merging both is idempotent.
+  # A MIRROR'S POLL IS ITS PRIMARY'S. A mirror's backend is inert, so a count
+  # it asked for itself would never be answered, and `recordedTotal` (the
+  # request panel's count and its auto-reveal) would stay unknown. A
+  # completed recording's poll is handed to the session the mirror shows
+  # (`requestSpans` / `poll`), which asks over its own connection; the count
+  # reaches the mirror with that session's next batch. Every poll is handed
+  # on, not only the first: whether the recorder still writes the container
+  # (`following`) is known only there. A live session's tail is not handed
+  # on (`sync/action_relay` does not poll one for a mirror either).
+  if not store.session.val.debugSessionMode.historicalModeTarget() and
+      store.actionSink.forwards("requestSpans", "poll"):
+    return
   let key = "load-request-spans-since"
   let cursor = store.requestSpans.cursor.val
   if store.requestTracker.isDuplicate(key, $cursor):
