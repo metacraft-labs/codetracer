@@ -22,7 +22,8 @@ from ../viewmodel/viewmodels/agent_activity_vm import
   clearPastedImages, getPastedImages, toggleSettingsOpen,
   addContextPath, removeContextPath, clearContextPaths, getContextPaths,
   harborDrivesPane, applyAgentSession,
-  acceptMessageDiffs, discardMessageDiffs, resetMessageDiffs
+  acceptMessageDiffs, discardMessageDiffs, resetMessageDiffs,
+  AgentToolCallDetail, setToolCallDetail
 import ./agent_trace_sync
 when defined(js) and not defined(ctAgentTraceSyncPureTest):
   export agent_trace_sync.onUiMcpRequest
@@ -74,6 +75,25 @@ proc extractRawInputJson(response: JsObject): cstring =
       return rawStr
   if jsHasKey(response, cstring"rawInput"):
     return safeStringifyJs(response[cstring"rawInput"])
+  cstring""
+
+proc extractRawOutputJson(response: JsObject): cstring =
+  if jsHasKey(response, cstring"rawOutputJson"):
+    let rawStr = response[cstring"rawOutputJson"].to(cstring)
+    if not rawStr.isNil and rawStr.len > 0:
+      return rawStr
+  if jsHasKey(response, cstring"rawOutput"):
+    let s = safeStringifyJs(response[cstring"rawOutput"])
+    if not s.isNil and s.len > 0:
+      return s
+  if jsHasKey(response, cstring"output"):
+    let s = safeStringifyJs(response[cstring"output"])
+    if not s.isNil and s.len > 0:
+      return s
+  if jsHasKey(response, cstring"content"):
+    let s = safeStringifyJs(response[cstring"content"])
+    if not s.isNil and s.len > 0:
+      return s
   cstring""
 
 proc createModel*(value, language: cstring): js
@@ -947,11 +967,16 @@ when defined(js):
                 })
                 let ed = resolveEditorForPath($diffPath)
                 if not ed.isNil and not ed.monacoEditor.isNil:
+                  if not ed.flow.isNil:
+                    try: ed.flow.clear()
+                    except: discard
                   setEditorModelValueSafe(ed.monacoEditor, diffOriginal)
             break
       let vm = ensureAgentActivityVM(self)
       if not vm.isNil:
         vm.discardMessageDiffs(msgId)
+    result.onShowToolEvidence = proc(path: string; line, row, step: int) =
+      discard showToolEvidenceInEditor(path, line, row, step)
 
   proc hostComponentId(host: isonim_dom_api.Element): int {.importjs:
     "(function(e){var p=(e.id||'').split('-');var n=Number(p[p.length-1]);return isNaN(n)?0:n;})(#)".}
@@ -1252,6 +1277,20 @@ proc onAcpToolCall*(sender: js, response: JsObject) {.async.} =
       cstring""
   let rawInputJson = extractRawInputJson(response)
   let displayToolName = cstring(formatToolCallDisplayName($toolName, $rawInputJson))
+  # Record expandable inputs & evidence target on the ViewModel so every tool
+  # call row can be expanded cleanly by the user.
+  let vm = ensureAgentActivityVM(self)
+  if not vm.isNil and toolCallId.len > 0:
+    let parsedCmd = parseAgentDebuggerCommand($toolName, $rawInputJson, $toolCallId)
+    vm.setToolCallDetail(AgentToolCallDetail(
+      toolCallId: $toolCallId,
+      rawInput: $rawInputJson,
+      rawOutput: lookupLastMcpOutput($toolName, $rawInputJson),
+      evidencePath: parsedCmd.path,
+      evidenceLine: parsedCmd.line,
+      evidenceRow: parsedCmd.row,
+      evidenceStep: parsedCmd.step,
+    ))
   # Add the tool call to the current active agent message (not as a new message)
   if self.sessionMessageIds.hasKey(self.sessionId) and
      self.sessionMessageIds[self.sessionId].len > 0:
@@ -1299,6 +1338,7 @@ proc onAcpToolCallUpdate*(sender: js, response: JsObject) {.async.} =
     else:
       cstring"completed"
   let rawInputJson = extractRawInputJson(response)
+  let rawOutputJson = extractRawOutputJson(response)
   var matchedToolName =
     if jsHasKey(response, cstring"toolName"):
       response[cstring"toolName"].to(cstring)
@@ -1322,6 +1362,21 @@ proc onAcpToolCallUpdate*(sender: js, response: JsObject) {.async.} =
             if matchedToolName.len == 0:
               matchedToolName = seg.toolName
             break foundSeg
+  let vm = ensureAgentActivityVM(self)
+  if not vm.isNil and toolCallId.len > 0:
+    let parsedCmd = parseAgentDebuggerCommand($matchedToolName, $rawInputJson, $toolCallId)
+    let outText =
+      if rawOutputJson.len > 0: $rawOutputJson
+      else: lookupLastMcpOutput($matchedToolName, $rawInputJson)
+    vm.setToolCallDetail(AgentToolCallDetail(
+      toolCallId: $toolCallId,
+      rawInput: $rawInputJson,
+      rawOutput: outText,
+      evidencePath: parsedCmd.path,
+      evidenceLine: parsedCmd.line,
+      evidenceRow: parsedCmd.row,
+      evidenceStep: parsedCmd.step,
+    ))
   self.requestAgentActivityPanelRefresh()
   if matchedToolName.len > 0 and rawInputJson.len > 0:
     discard handleAcpToolCallSync(matchedToolName, rawInputJson, toolCallId)

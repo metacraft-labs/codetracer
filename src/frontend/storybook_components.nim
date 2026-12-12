@@ -820,7 +820,7 @@ proc mountDeepReview(container: isonim_dom.Element; fixture: string;
       defineCodeTracerMonacoThemes()
       disposeEditor = storyReviewDiffEditor(diffVm, file, DefaultEditorFontSize)
     except:
-      console.error(cstring("the Deep Review story could not create its diff editor: " &
+      console.error(cstring("the LiveDiff story could not create its diff editor: " &
                             getCurrentExceptionMsg()))
     isonim_dom.removeAttribute(diffMount, cstring"data-story-pending"))
   return proc() =

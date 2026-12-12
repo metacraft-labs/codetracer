@@ -1183,6 +1183,8 @@ type
 
   PixelHistoryComponent* = ref object of Component
 
+  CellHistoryComponent* = ref object of Component
+
   ShaderDebugComponent* = ref object of Component
 
   VideoPlayerComponent* = ref object of Component
@@ -2036,6 +2038,10 @@ type
       ## why it is named for it.
     editModeLayout*: GoldenLayoutResolvedConfig         # NEW - persistent edit layout
     layout*:         GoldenLayout
+    nativeDock*:     RootRef
+      ## The native layout renderer's state (`ui/native_dock.NativeDock`)
+      ## when `layoutRenderer: native` drew this window's layout; nil under
+      ## GoldenLayout. A `RootRef` because `native_dock` imports this module.
     mode*:           LayoutMode
     readOnly*:       bool
     # not the same: we might want DebugMode layout with readonly off soon
@@ -2377,6 +2383,10 @@ type
       ## The `vcs:` entry, or nil in a config file written before it existed.
       ## Read through `vcsFileClickOpensFullFile`.
     sharedEditor*:            bool
+    layoutRenderer*:          cstring
+      ## `layoutRenderer:` (see `common/config.nim`), read only through
+      ## `ui/layout_renderer_flag`; undefined in a config written before it
+      ## existed, which reads as GoldenLayout.
     agentHarbor*:             AgentHarborConfig
       ## `agentHarbor:` (Agentic-Coding-Integration.md §6.8); nil when the
       ## file has none. `index/config` applies `CODETRACER_AGENT_HARBOR_URL`
@@ -2392,6 +2402,9 @@ type
       ## whatever the user typed, so they are read defensively
       ## (`index/window.windowLaunchOf`) and validated by
       ## `common/window_policy`, never trusted as typed here.
+    autoHide*:                AutoHideConfig
+      ## Default sidebar strip mode. nil in a config written before this
+      ## entry existed; read through layout.nim's `applyAutoHideConfigDefaults`.
 
   AgentHarborConfig* = ref object
     ## `agentHarbor:` (see `common/config.nim`), as js-yaml read it; nil in a
@@ -2401,6 +2414,15 @@ type
     agent*:     cstring
     agentArgs*: seq[cstring]
     model*:     cstring
+
+  AutoHideConfig* = ref object
+    ## `autoHide:` (see `common/config.nim`), as js-yaml read it. nil when
+    ## the config file was written before this entry existed. Read through
+    ## `autoHideConfigLeftMinimal` / `autoHideConfigRightMinimal`.
+    leftMinimal*: bool
+      ## Start the left sidebar collapsed to a thin line.
+    rightMinimal*: bool
+      ## Start the right sidebar collapsed to a thin line.
 
   VcsConfig* = ref object
     fileClickOpensFullFile*: bool

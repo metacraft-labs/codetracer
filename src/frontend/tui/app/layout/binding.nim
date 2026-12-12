@@ -109,9 +109,10 @@ import ./profile
 import ./project
 import ./tab_strip
 import ./cells
+import ./drop_overlay_leaf
 
 export layout_interaction, layout_model, codetracer_panes
-export profile, project, tab_strip
+export profile, project, tab_strip, drop_overlay_leaf
 export mouse, motions
 
 type
@@ -717,8 +718,9 @@ proc tabStripOf*(geom: LayoutGeometry; stackPath: string): TabStripGeometry =
     if entry[1] == stackPath:
       let r = geom.projection.regions[i]
       if r.activeTab < 0 and r.area.row == bounds.row:
+        let loneTitle = if r.title.len > 0: r.title else: terminalPaneName(r.pane)
         return TabStripGeometry(
-          found: true, tabs: @[terminalPaneName(r.pane)], active: 0,
+          found: true, tabs: @[loneTitle], active: 0,
           area: CellArea(col: bounds.col, row: bounds.row,
                          width: bounds.width, height: 1))
 
@@ -859,7 +861,9 @@ proc goldenHitOf*(layout: Layout; geom: LayoutGeometry;
         idx = geom.regionIndexOfPane(entry[0])
         if idx >= 0:
           region = geom.projection.regions[idx]
-          loneLabel = loneLabelCells(region.pane)
+          loneLabel =
+            if region.title.len > 0: textCells(" " & region.title & " ")
+            else: loneLabelCells(region.pane)
         break
     if idx < 0:
       for entry in geom.contributedPaths:
@@ -1054,23 +1058,8 @@ proc halfOf(area: CellArea; side: LayoutEdge): CellArea =
   ## The half of `area` on `side` — what a split's new pane would take. The
   ## odd cell of an odd extent goes to the side named (a 9-column pane's left
   ## half is 5 wide), so a one-cell pane still shows a one-cell half.
-  if area.isEmptyArea:
-    return CellArea()
-  case side
-  of leLeft:
-    CellArea(col: area.col, row: area.row, width: (area.width + 1) div 2,
-             height: area.height)
-  of leRight:
-    let w = (area.width + 1) div 2
-    CellArea(col: area.col + area.width - w, row: area.row, width: w,
-             height: area.height)
-  of leTop:
-    CellArea(col: area.col, row: area.row, width: area.width,
-             height: (area.height + 1) div 2)
-  of leBottom:
-    let h = (area.height + 1) div 2
-    CellArea(col: area.col, row: area.row + area.height - h,
-             width: area.width, height: h)
+  ## Delegated to the pure relocation-free HCR leaf `computeDropOverlayRect`.
+  computeDropOverlayRect(area, side)
 
 proc dropIndicationCells*(geom: LayoutGeometry; ind: DropIndication;
                           placeholderCells = 0):
@@ -1104,21 +1093,24 @@ proc dropIndicationCells*(geom: LayoutGeometry; ind: DropIndication;
     if not strip.found:
       (tint: CellArea(), caret: CellArea())
     else:
-      # PLAT-51: with GoldenLayout's placeholder open in the strip, the caret
-      # IS the placeholder — the gap the tabs moved apart for, where the tab
-      # would land.
+      # Render the tab-bar drop indicator directly at the exact insertion slot
+      # where the dragged tab will land (inside the opened placeholder gap or
+      # immediately after the last tab) instead of tinting the whole strip.
       let spans = tabSpans(strip.tabs, strip.active)
       let at =
-        if placeholderCells > 0 and spans.len > 0 and ind.slot >= spans.len:
+        if spans.len == 0: 0
+        elif ind.slot >= spans.len:
           spans[^1].startCol + spans[^1].width + TabGapCells
-        else: tabSlotCaret(strip.tabs, strip.active, ind.slot)
+        else:
+          tabSlotCaret(strip.tabs, strip.active, ind.slot)
       let col = strip.area.col + min(at, max(0, strip.area.width - 1))
-      (tint: strip.area,
-       caret: CellArea(col: col, row: strip.area.row,
-                       width: max(1, min(placeholderCells,
-                                         strip.area.col + strip.area.width -
-                                           col)),
-                       height: 1))
+      let avail = max(1, strip.area.col + strip.area.width - col)
+      let slotW =
+        if placeholderCells > 0: max(1, min(placeholderCells, avail))
+        else: max(1, min(3, avail))
+      let slotArea = CellArea(col: col, row: strip.area.row,
+                              width: slotW, height: 1)
+      (tint: slotArea, caret: slotArea)
 
 proc ghostLabelFor*(source: PaneKind): string =
   ## The dragged pane's name as the ghost shows it, padded like a tab.
@@ -1453,6 +1445,30 @@ proc redoLayout*(b: LayoutBinding): LayoutAction =
     action(lasApplied, "layout redone")
   else: action(lasNoOp, "nothing to redo")
 
+proc describeDropTarget(target: DropTarget): string =
+  ## Clean user-facing statusbar copy during drag-and-drop (zero internal AST
+  ## strings like `would splitAfter(...) @strip(...)`).
+  case target.kind
+  of dtSplitBefore:
+    if target.axis == saRow:
+      "Docking: drop to split left · Esc to cancel"
+    else:
+      "Docking: drop to split top · Esc to cancel"
+  of dtSplitAfter:
+    if target.axis == saRow:
+      "Docking: drop to split right · Esc to cancel"
+    else:
+      "Docking: drop to split bottom · Esc to cancel"
+  of dtIntoStack:
+    if target.region.kind == drTabSlot:
+      "Docking: drop to insert into tab bar · Esc to cancel"
+    else:
+      "Docking: drop on center to stack · Esc to cancel"
+  of dtSplitRoot:
+    "Docking: drop on window edge to split · Esc to cancel"
+  of dtDockEdge:
+    "Docking: drop on edge to auto-hide · Esc to cancel"
+
 proc beginDrag*(b: LayoutBinding; pane: PaneRef): LayoutAction =
   ## Pick a pane up — a built-in pane or an extension's, through the same
   ## machine. Refused — reported, not silent — when it is in neither the tree
@@ -1467,7 +1483,7 @@ proc beginDrag*(b: LayoutBinding; pane: PaneRef): LayoutAction =
   b.glState = GlDragState(placeholderStack: -1, placeholderIndex: -1,
                           lastValid: -1)
   b.glPaths = @[]
-  action(lasPending, "dragging " & $pane)
+  action(lasPending, "Docking: drop on edge to split, or center to stack · Esc to cancel")
 
 proc beginDrag*(b: LayoutBinding; pane: PaneKind): LayoutAction =
   b.beginDrag(builtinRef(pane))
@@ -1499,10 +1515,10 @@ proc hoverAtPx*(b: LayoutBinding; geom: LayoutGeometry;
   b.interaction = b.interaction.hoverGolden(b.layout, shown,
                                             goldenDropOf(d, hit.paths))
   if not d.found:
-    return action(lasPending, "over nothing droppable")
+    return action(lasPending, "Docking: drop on edge to split, or center to stack · Esc to cancel")
   if b.interaction.hover.isNone:
-    return action(lasPending, "no drop target here")
-  action(lasPending, "would " & $b.interaction.hover.get)
+    return action(lasPending, "Docking: move over a pane edge or tab bar · Esc to cancel")
+  action(lasPending, describeDropTarget(b.interaction.hover.get))
 
 proc pixelOf*(event: MouseEvent): (float, float) =
   ## Where a report points, in pixels: its own pixel under SGR-pixel mode
@@ -1535,8 +1551,12 @@ proc dropDrag*(b: LayoutBinding): LayoutAction =
   b.dragLayout = Layout()
   b.glPaths = @[]
   if cmd.isNone:
-    return action(lasNoOp, "the drop changed nothing")
-  b.dispatch(cmd.get)
+    return action(lasNoOp, "Docking unchanged")
+  result = b.dispatch(cmd.get)
+  if result.status == lasApplied:
+    result.message = "Pane docked"
+  elif result.status == lasNoOp:
+    result.message = "Docking unchanged"
 
 proc cancelGesture*(b: LayoutBinding): LayoutAction =
   ## Abandon whatever is in flight. `cancel` takes no layout, so this cannot

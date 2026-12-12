@@ -577,6 +577,10 @@ type
       ## What the circuit costs, as `nargo info --json` reports it. See
       ## `src/common/noir_constraints.nim` for why the rows are per ACIR
       ## function rather than the per-module roll-up §1a's picture draws.
+    CellHistory = 50
+      ## Terminal Output per-cell write history (Terminal-Output-Pane.md §§5-6).
+      ## Additive tab opened beside `Content.State` (Variables / Watch) when a
+      ## terminal cell is clicked in Screen view, mirroring `PixelHistory`.
 
   ConnectionLossReason* = enum
     ConnectionLossNone,
@@ -727,6 +731,7 @@ proc editModeHiddenContentIds*(): seq[int] =
     ord(Content.AgentActivityDeepReview),
     # Content.FrameViewer removed in M3 — pane no longer dispatched.
     ord(Content.PixelHistory),
+    ord(Content.CellHistory),
     ord(Content.ShaderDebug),
     ord(Content.VideoPlayer)
   ]

@@ -205,45 +205,7 @@ RESPONSE_RESIDUE_NO_RESPONSE: dict[str, str] = {}
 #     event carrying the same data) is idempotent at the receiving VM. Adding
 #     an arm that double-applies a calltrace or an event-log page is a worse
 #     bug than the log line. See the M45 report.
-RESPONSE_RESIDUE_KNOWN_GAPS = {
-    "ct/calltrace-jump": "dap_handler.rs::calltrace_jump calls respond_dap.",
-    "ct/event-jump": "dap_handler.rs::event_jump calls respond_dap.",
-    "ct/event-load": (
-        "dap_handler.rs::event_load calls respond_dap; ui_js.nim's own comment "
-        "already names this command as one the fan-out raises on."
-    ),
-    "ct/goto-ticks": "dap_handler.rs::goto_ticks calls respond_dap.",
-    "ct/load-calltrace-section": (
-        "dap_handler.rs::load_calltrace_section calls respond_dap AND emits "
-        "`ct/updated-calltrace`; the double-delivery question is live here."
-    ),
-    "ct/load-flow": (
-        "dap_handler.rs::load_flow calls respond_dap AND emits "
-        "`ct/updated-flow`."
-    ),
-    "ct/load-history": (
-        "dap_handler.rs::load_history calls respond_dap AND emits "
-        "`ct/updated-history`."
-    ),
-    "ct/load-terminal": "dap_handler.rs::load_terminal calls respond_dap.",
-    "ct/search-calltrace": (
-        "dap_handler.rs::calltrace_search calls respond_dap; the results also "
-        "travel as `ct/calltrace-search-res`."
-    ),
-    "ct/source-call-jump": "dap_handler.rs::source_call_jump calls respond_dap.",
-    "ct/source-line-jump": "dap_handler.rs::source_line_jump calls respond_dap.",
-    "ct/timeline-seek": (
-        "the arm routes to dap_handler.rs::goto_ticks, which calls respond_dap "
-        "— and respond_dap echoes the REQUEST's command, so the frame comes "
-        "back labelled `ct/timeline-seek`, not `ct/goto-ticks`."
-    ),
-    "ct/trace-jump": "dap_handler.rs::trace_jump calls respond_dap.",
-    "ct/update-table": (
-        "dap_handler.rs::update_table calls respond_dap AND emits "
-        "`ct/updated-table`."
-    ),
-    "setBreakpoints": "dap_handler.rs::set_breakpoints calls respond_dap.",
-}
+RESPONSE_RESIDUE_KNOWN_GAPS: dict = {}
 
 EXPECTED_RESPONSE_RESIDUE = (
     set(RESPONSE_RESIDUE_NO_RESPONSE) | set(RESPONSE_RESIDUE_KNOWN_GAPS)

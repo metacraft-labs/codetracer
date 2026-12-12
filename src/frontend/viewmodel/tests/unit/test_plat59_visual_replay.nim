@@ -40,14 +40,16 @@
 ## answers for a real recording is the `tui` and `gpui-shell` lanes'
 ## `test_plat59_*` suites.
 
-import std/[json, options, strutils, unittest]
+import std/[json, options, strutils, tables, unittest]
 import ../../../../common/assertion_tally
 
 import isonim/core/[owner, signals, computation, async_compat]
+import isonim/testing/mock_dom
 
 import ../../backend/backend_service
 import ../../store/replay_data_store
 import ../../viewmodels/visual_replay_panes_vm
+import ../../views/[isonim_video_player_view, isonim_shader_debug_view]
 
 var asserted = 0
 
@@ -55,7 +57,7 @@ template ck(condition: untyped) =
   inc asserted
   check condition
 
-const ExpectedAssertions = 129
+const ExpectedAssertions = 250
 
 proc drain() = drainPlatformCallbacks()
 
@@ -458,6 +460,342 @@ suite "the panes joined":
     ck g.pixels.len == 0
     ck frameByFrameDrawUrl("http://player/", 3, 2) ==
       "http://player/frame?frame=3&draw=2"
+
+proc findAllByAttr(node: MockNode; attr, val: string): seq[MockNode] =
+  if node.isNil: return
+  if node.attributes.getOrDefault(attr, "") == val:
+    result.add node
+  for ch in node.children:
+    result.add findAllByAttr(ch, attr, val)
+
+proc findAllByClass(node: MockNode; cls: string): seq[MockNode] =
+  if node.isNil: return
+  if cls in node.attributes.getOrDefault("class", "").splitWhitespace():
+    result.add node
+  for ch in node.children:
+    result.add findAllByClass(ch, cls)
+
+proc collectText(node: MockNode): string =
+  if node.isNil: return ""
+  if node.kind == mnkText: return node.text
+  for ch in node.children:
+    result.add collectText(ch)
+
+suite "unified 3-scrubber precision timeline & shader debug polish":
+
+  test "VideoPlayerVM 3-scrubber precision window math & rock-steady anchor":
+    let (_, client) = newPlayer()
+    let vm = createVisualReplayPanesVM(client)
+    vm.frame.frameCount.val = 60
+    vm.frame.currentFrame.val = 30
+    # Default precisionZoom (0.72) narrows the Fine window around frame 30
+    let wDef = vm.player.precisionWindowRange()
+    ck wDef.span >= MinVideoPrecisionWindowFrames and wDef.span < 20
+    ck wDef.lo < 30 and wDef.hi > 30
+    # Precision = 0.0 spans the full timeline (0..59)
+    vm.player.setPrecisionZoom(0.0)
+    let wFull = vm.player.precisionWindowRange()
+    ck wFull.lo == 0 and wFull.hi == 59 and wFull.span == 59
+    # Precision = 1.0 narrows to MinVideoPrecisionWindowFrames (6f)
+    vm.player.setPrecisionZoom(1.0)
+    let wTight = vm.player.precisionWindowRange()
+    ck wTight.span == MinVideoPrecisionWindowFrames
+    ck wTight.lo <= 30 and wTight.hi >= 30
+    # Scrubbing inside the Fine window keeps anchor rock-steady
+    let leftFrame = vm.player.precisionFrameAtFrac(0.0)
+    let rightFrame = vm.player.precisionFrameAtFrac(1.0)
+    ck leftFrame == wTight.lo
+    ck rightFrame == wTight.hi
+    vm.player.scrubPrecisionFrac(0.0)
+    drain()
+    let wAfterInside = vm.player.precisionWindowRange()
+    ck wAfterInside.lo == wTight.lo and wAfterInside.hi == wTight.hi
+    # Coarse jump outside [lo..hi] re-centers smoothly
+    vm.frame.currentFrame.val = 5
+    let wRecentered = vm.player.precisionWindowRange()
+    ck wRecentered.lo <= 5 and wRecentered.hi >= 5 and wRecentered.lo != wTight.lo
+
+  test "isonim_video_player_view renders identical 2-row 3-scrubber chrome with Fine & Precision labels":
+    let (_, client) = newPlayer()
+    let vm = createVisualReplayPanesVM(client)
+    vm.frame.frameCount.val = 60
+    vm.frame.currentFrame.val = 30
+    vm.frame.clearFrames.val = @[0, 20, 45]
+    let r = MockRenderer()
+    let panel = renderVideoPlayerPanel[MockRenderer, MockNode](r, vm.player)
+    ck findAllByAttr(panel, "data-scrubber-role", "coarse").len == 1
+    ck findAllByAttr(panel, "data-scrubber-role", "precision").len == 1
+    ck findAllByAttr(panel, "data-scrubber-role", "zoom").len == 1
+    ck findAllByAttr(panel, "data-icon", "pixel-picker").len == 1
+    ck findAllByAttr(panel, "data-icon", "precision").len == 1
+    let rowLabels = findAllByClass(panel, "ct-vp-row-label")
+    ck rowLabels.len == 2
+    ck collectText(rowLabels[0]) == "Fine"
+    ck collectText(rowLabels[1]) == "Precision"
+    ck findAllByClass(panel, "video-player-scrub-tick").len == 3
+    ck "🎯" notin collectText(panel)
+
+  test "isonim_shader_debug_view syntax highlighter preserves text and classifies GLSL/WGSL tokens":
+    let sample = "  vec4 color = texture(uTex, vUv) * 0.5; // fade"
+    let toks = tokenizeShaderLine(sample)
+    var joined = ""
+    var kinds: seq[ShaderTokenKind] = @[]
+    for t in toks:
+      joined.add t.text
+      kinds.add t.kind
+    ck joined == sample
+    ck stkType in kinds
+    ck stkFunction in kinds
+    ck stkNumber in kinds
+    ck stkComment in kinds
+    let kwToks = tokenizeShaderLine("uniform float uAlpha; return color;")
+    var kwKinds: seq[ShaderTokenKind] = @[]
+    for t in kwToks: kwKinds.add t.kind
+    ck stkKeyword in kwKinds
+
+    # Render ShaderDebugPanel with MockRenderer and verify syntax spans + value rows
+    let (_, client) = newPlayer()
+    let vm = createVisualReplayPanesVM(client)
+    vm.shader.debugInfo.val = some(VisualReplayShaderDebugInfo(
+      shaderStage: "fragment",
+      entryPoint: "main",
+      sourceLines: @[
+        "#version 450",
+        "uniform float uAlpha;",
+        "vec4 color = texture(uTex, vUv) * 0.5; // fade",
+      ],
+      steps: @[
+        VisualReplayShaderStep(
+          stepIndex: 0,
+          instruction: "OpFMul %color %tex %0.5",
+          sourceLine: 3,
+          variables: @[
+            VisualReplayShaderValue(name: "color", valueType: "vec4", value: "(0.42, 0.71, 0.98, 1.00)"),
+            VisualReplayShaderValue(name: "uAlpha", valueType: "float", value: "0.500"),
+          ],
+          registers: @[
+            VisualReplayShaderValue(name: "%tex", valueType: "vec4", value: "(0.84, 1.42, 1.96, 2.00)"),
+          ],
+        ),
+      ],
+    ))
+    let r = MockRenderer()
+    let panel = renderShaderDebugPanel[MockRenderer, MockNode](r, vm.shader)
+    ck findAllByClass(panel, "shader-tok-keyword").len >= 1
+    ck findAllByClass(panel, "shader-tok-type").len >= 2
+    ck findAllByClass(panel, "shader-tok-function").len >= 1
+    ck findAllByClass(panel, "shader-tok-comment").len >= 1
+    ck findAllByClass(panel, "shader-debug-value-row").len == 3
+    let codeLines = findAllByClass(panel, "shader-debug-line-code")
+    ck codeLines.len == 3 and collectText(codeLines[2]) == "vec4 color = texture(uTex, vUv) * 0.5; // fade"
+
+suite "live preview (1 FPS default), spatial viewport math, and multi-session state":
+
+  test "livePreviewFps defaults to 1.0 FPS and supports 0 / 0.5 / 1 / 2 / 5 / 15 with throttling":
+    let (_, client) = newPlayer()
+    let vm = createVisualReplayPanesVM(client)
+    ck abs(vm.player.livePreviewFps.val - 1.0) < 1e-6
+    ck livePreviewFpsLabel(vm.player.livePreviewFps.val) == "1 FPS"
+    ck abs(livePreviewIntervalMs(1.0) - 1000.0) < 1e-6
+
+    var liveRequests = 0
+    vm.player.onLivePreviewRequest = proc() = inc liveRequests
+    vm.player.setLiveSessionAvailable(true, enterLive = true)
+    ck vm.player.liveSessionAvailable.val
+    ck vm.player.isLiveMode.val
+
+    # At 1 FPS (1000 ms interval): fires at t=0, skipped at t=500, fires at t=1000
+    ck vm.player.tickLivePreview(0.0)
+    ck liveRequests == 1
+    ck not vm.player.tickLivePreview(500.0)
+    ck liveRequests == 1
+    ck vm.player.tickLivePreview(1000.0)
+    ck liveRequests == 2
+
+    # Switch to 5 FPS (200 ms interval)
+    vm.player.setLivePreviewFps(5.0)
+    ck abs(vm.player.livePreviewFps.val - 5.0) < 1e-6
+    ck livePreviewFpsLabel(5.0) == "5 FPS"
+    ck vm.player.tickLivePreview(2000.0)
+    ck not vm.player.tickLivePreview(2100.0)
+    ck vm.player.tickLivePreview(2200.0)
+    ck liveRequests == 4
+
+    # Check all remaining supported choices: 0 (Paused), 0.5, 2, 15
+    vm.player.setLivePreviewFps(0.5)
+    ck abs(vm.player.livePreviewFps.val - 0.5) < 1e-6 and livePreviewFpsLabel(0.5) == "0.5 FPS"
+    vm.player.setLivePreviewFps(2.0)
+    ck abs(vm.player.livePreviewFps.val - 2.0) < 1e-6 and livePreviewFpsLabel(2.0) == "2 FPS"
+    vm.player.setLivePreviewFps(15.0)
+    ck abs(vm.player.livePreviewFps.val - 15.0) < 1e-6 and livePreviewFpsLabel(15.0) == "15 FPS"
+    vm.player.setLivePreviewFps(0.0)
+    ck abs(vm.player.livePreviewFps.val - 0.0) < 1e-6 and livePreviewFpsLabel(0.0) == "Paused"
+    ck not vm.player.tickLivePreview(5000.0)
+    ck liveRequests == 4
+
+  test "LIVE <-> History mode transitions on scrub, step, picker, and live-edge snap":
+    let (_, client) = newPlayer()
+    let vm = createVisualReplayPanesVM(client)
+    vm.frame.frameCount.val = 120
+    vm.frame.currentFrame.val = 119
+    var liveTicks = 0
+    vm.player.onLivePreviewRequest = proc() = inc liveTicks
+    vm.player.setLiveSessionAvailable(true, enterLive = true)
+    ck vm.player.isLiveMode.val
+    ck not vm.player.canPanOrInspect()
+
+    # Scrubbing off the live edge immediately enters History mode and stops live ticks
+    vm.player.beginScrub(scrubFrame, 60, 0.0)
+    ck not vm.player.isLiveMode.val
+    ck vm.player.canPanOrInspect()
+    ck not vm.player.tickLivePreview(2000.0)
+    ck liveTicks == 0
+
+    # Snapping release all the way to the right edge restores LIVE mode
+    vm.player.releaseScrub(scrubFrame, 119, 100.0)
+    ck vm.player.isLiveMode.val
+
+    # StepFrame exits LIVE into History mode
+    vm.player.stepFrame(-1)
+    ck not vm.player.isLiveMode.val
+
+    # snapToLive returns to LIVE mode
+    vm.player.snapToLive()
+    ck vm.player.isLiveMode.val
+
+    # Entering picker mode exits LIVE into History mode
+    vm.player.enterPickerMode()
+    ck not vm.player.isLiveMode.val
+    ck vm.player.pickerState.val == PickerActive
+
+  test "aspect-ratio-preserving Fit/100%/200% layout, pan clamping, and exact native pixel mapping":
+    # Native 800x450 (16:9) inside a taller 800x600 stage -> pure black top/bottom letterbox (75px each)
+    let fitLetter = computeViewportLayout(800.0, 600.0, 800.0, 450.0, szFit, 1.0, 0.0, 0.0)
+    ck abs(fitLetter.effectiveScale - 1.0) < 1e-6
+    ck abs(fitLetter.imageWidth - 800.0) < 1e-6
+    ck abs(fitLetter.imageHeight - 450.0) < 1e-6
+    ck abs(fitLetter.imageLeft - 0.0) < 1e-6
+    ck abs(fitLetter.imageTop - 75.0) < 1e-6
+    # Click in top black letterbox margin -> none
+    ck mapStagePointToSourcePixel(400.0, 20.0, fitLetter, 800, 450).isNone
+    # Click on exact glitch pixel (363, 334) -> maps back to (363, 334)
+    let pFit = mapStagePointToSourcePixel(363.5, 75.0 + 334.5, fitLetter, 800, 450)
+    ck pFit.isSome and pFit.get.x == 363 and pFit.get.y == 334
+
+    # Native 800x450 inside a wider 1000x450 stage -> pure black left/right pillarbox (100px each)
+    let fitPillar = computeViewportLayout(1000.0, 450.0, 800.0, 450.0, szFit, 1.0, 0.0, 0.0)
+    ck abs(fitPillar.imageLeft - 100.0) < 1e-6
+    ck abs(fitPillar.imageWidth - 800.0) < 1e-6
+    ck abs(fitPillar.imageHeight - 450.0) < 1e-6
+    ck mapStagePointToSourcePixel(50.0, 225.0, fitPillar, 800, 450).isNone
+
+    # 200% spatial zoom inside a 600x400 stage: image is 1600x900, maxPan=(500, 250)
+    let zoomed = computeViewportLayout(600.0, 400.0, 800.0, 450.0, szCustom, 2.0, 9999.0, -120.0)
+    ck abs(zoomed.imageWidth - 1600.0) < 1e-6
+    ck abs(zoomed.imageHeight - 900.0) < 1e-6
+    ck abs(zoomed.clampedPanX - 500.0) < 1e-6  # clamped!
+    ck abs(zoomed.clampedPanY - (-120.0)) < 1e-6
+    # Reverse map native pixel (363, 334) at 200% zoom with pan=(+120, -80)
+    let zoomedPan = computeViewportLayout(600.0, 400.0, 800.0, 450.0, szCustom, 2.0, 120.0, -80.0)
+    let sx = zoomedPan.imageLeft + (363.5 * 2.0)
+    let sy = zoomedPan.imageTop + (334.5 * 2.0)
+    let pZoom = mapStagePointToSourcePixel(sx, sy, zoomedPan, 800, 450)
+    ck pZoom.isSome and pZoom.get.x == 363 and pZoom.get.y == 334
+
+  test "Live vs History interaction modality and VM viewport controls":
+    let (_, client) = newPlayer()
+    let vm = createVisualReplayPanesVM(client)
+    vm.frame.frameWidth.val = 800
+    vm.frame.frameHeight.val = 450
+    vm.player.setStageCssSize(600.0, 400.0)
+    vm.player.setLiveSessionAvailable(true, enterLive = true)
+
+    # In LIVE mode: panBy and pixel-inspect are suppressed (pass-through)
+    ck not vm.player.panBy(50.0, 20.0)
+    ck vm.player.selectPixelFromStagePoint(300.0, 200.0).isNone
+
+    # Switching to 100% then stepping + (to 150% -> 200%) switches to History mode
+    vm.player.setSpatialActual100()
+    ck not vm.player.isLiveMode.val
+    ck vm.player.spatialZoomLabel() == "100%"
+    vm.player.stepSpatialZoom(1)  # 150%
+    ck vm.player.spatialZoomLabel() == "150%"
+    vm.player.stepSpatialZoom(1)  # 200%
+    ck vm.player.spatialZoomLabel() == "200%"
+    ck vm.player.panBy(80.0, -40.0)
+    ck abs(vm.player.panX.val - 80.0) < 1e-6 and abs(vm.player.panY.val - (-40.0)) < 1e-6
+    let lay = vm.player.currentViewportLayout()
+    let picked = vm.player.selectPixelFromStagePoint(lay.imageLeft + 363.5 * 2.0, lay.imageTop + 334.5 * 2.0)
+    ck picked.isSome and picked.get.x == 363 and picked.get.y == 334
+    ck vm.frame.selectedPixel.val.isSome and vm.frame.selectedPixel.val.get.x == 363
+
+    # Fit resets pan to (0, 0)
+    vm.player.setSpatialFit()
+    ck vm.player.spatialZoomLabel() == "Fit"
+    ck abs(vm.player.panX.val) < 1e-6 and abs(vm.player.panY.val) < 1e-6
+
+  test "multi-session state preservation across client <-> server switch":
+    let (_, client) = newPlayer()
+    let vm = createVisualReplayPanesVM(client)
+    vm.player.activeSessionKey = "orb_client"
+    vm.frame.frameCount.val = 300
+    vm.frame.frameWidth.val = 800
+    vm.frame.frameHeight.val = 450
+    vm.player.setStageCssSize(600.0, 400.0)
+    vm.player.setLiveSessionAvailable(true, enterLive = false)
+    vm.player.setLivePreviewFps(5.0)
+    vm.frame.currentFrame.val = 120
+    vm.player.setPrecisionZoom(0.95)
+    vm.player.setSpatialZoom(2.0)
+    discard vm.player.panBy(65.0, -35.0)
+    vm.frame.selectPixel(363, 334)
+
+    # Switch to non-graphical companion server session -> clean defaults, zero bleed
+    vm.player.switchSessionState("orb_server")
+    ck vm.player.activeSessionKey == "orb_server"
+    ck not vm.player.liveSessionAvailable.val
+    ck abs(vm.player.livePreviewFps.val - 1.0) < 1e-6
+    ck vm.frame.currentFrame.val == 0
+    ck vm.player.spatialZoomMode.val == szFit
+    ck abs(vm.player.panX.val) < 1e-6
+    ck vm.frame.selectedPixel.val.isNone
+
+    # Switch back to graphical client session -> every setting restored cleanly
+    vm.player.switchSessionState("orb_client")
+    ck vm.player.activeSessionKey == "orb_client"
+    ck vm.player.liveSessionAvailable.val
+    ck not vm.player.isLiveMode.val
+    ck abs(vm.player.livePreviewFps.val - 5.0) < 1e-6
+    ck vm.frame.currentFrame.val == 120
+    ck abs(vm.player.precisionZoom.val - 0.95) < 1e-4
+    ck vm.player.spatialZoomMode.val == szCustom
+    ck abs(vm.player.spatialZoom.val - 2.0) < 1e-6
+    ck abs(vm.player.panX.val - 65.0) < 1e-6
+    ck abs(vm.player.panY.val - (-35.0)) < 1e-6
+    ck vm.frame.selectedPixel.val.isSome and vm.frame.selectedPixel.val.get.x == 363 and
+       vm.frame.selectedPixel.val.get.y == 334
+
+  test "isonim_video_player_view renders Live FPS selector, LIVE/HISTORY badge, and Fit/100%/-/+ viewport controls":
+    let (_, client) = newPlayer()
+    let vm = createVisualReplayPanesVM(client)
+    vm.frame.frameWidth.val = 800
+    vm.frame.frameHeight.val = 450
+    vm.player.setLiveSessionAvailable(true, enterLive = true)
+    let r = MockRenderer()
+    let panel = renderVideoPlayerPanel[MockRenderer, MockNode](r, vm.player)
+    ck findAllByClass(panel, "ct-vp-viewport-bar").len == 1
+    let badge = findAllByClass(panel, "ct-vp-mode-badge")
+    ck badge.len == 1 and "LIVE" in collectText(badge[0])
+    let fpsSel = findAllByClass(panel, "ct-vp-fps-select")
+    ck fpsSel.len == 1 and fpsSel[0].attributes.getOrDefault("data-live-fps", "") == "1"
+    ck findAllByClass(panel, "ct-vp-spatial-fit").len == 1
+    ck findAllByClass(panel, "ct-vp-spatial-100").len == 1
+    ck findAllByClass(panel, "ct-vp-spatial-out").len == 1
+    ck findAllByClass(panel, "ct-vp-spatial-in").len == 1
+    ck findAllByClass(panel, "ct-vp-tool-inspect").len == 1
+    ck findAllByClass(panel, "ct-vp-tool-pan").len == 1
+    let res = findAllByClass(panel, "ct-vp-native-res")
+    ck res.len == 1 and collectText(res[0]) == "800×450"
 
 whenEveryTestRan "every assertion ran":
   when not defined(js):

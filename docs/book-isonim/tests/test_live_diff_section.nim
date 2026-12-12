@@ -1,6 +1,6 @@
-## codetracer/docs/book-isonim -- the DeepReview section (DS-1), C-target.
+## codetracer/docs/book-isonim -- the LiveDiff section (DS-1), C-target.
 ##
-## DeepReview used to be ONE page inside `usage_guide`. DS-1 gives it a section
+## LiveDiff used to be ONE page inside `usage_guide`. DS-1 gives it a section
 ## of its own, opening with an Introduction that argues why it exists before any
 ## command appears. Three things have to hold for that to be a move rather than
 ## a regression, and this file is one test per thing:
@@ -8,14 +8,13 @@
 ##   1. **The section is routed and sits in the sidebar where it was placed.**
 ##      `sectionOrder` in `src/docs_config.nim` is the only thing standing
 ##      between a new content directory and the framework's default
-##      *alphabetical* section order -- which would file `deep_review` FIRST, in
-##      front of Getting Started.
-##   2. **The published `/usage_guide/deep_review` URL still resolves.** That URL
-##      is live on both the released and nightly channels, so a move that drops
-##      it is a 404 a reader meets by following a link somebody already shared.
-##      On GitHub Pages only a real file at the old path redirects (see
-##      `src/redirects.nim`), so this is asserted against the BUILT `public/`
-##      tree, not against a table.
+##      *alphabetical* section order.
+##   2. **The published `/usage_guide/deep_review` and `/deep_review/*` URLs
+##      still resolve.** Those URLs are live on both the released and nightly
+##      channels, so a move that drops them is a 404 a reader meets by
+##      following a link somebody already shared. On GitHub Pages only a real
+##      file at the old path redirects (see `src/redirects.nim`), so this is
+##      asserted against the BUILT `public/` tree, not against a table.
 ##   3. **Nothing on the new pages over-claims.** An Introduction is where
 ##      enthusiasm creeps in, and the five deferrals below are the ones this
 ##      feature is most often described as not having. Each is asserted on the
@@ -34,14 +33,14 @@ proc consumerDir(): string =
 
 proc contentDir(): string = consumerDir() / "content"
 proc publicDir(): string = consumerDir() / "public"
-proc sectionDir(): string = contentDir() / "deep_review"
+proc sectionDir(): string = contentDir() / "live_diff"
 
 const sectionRoutes = [
-  "/deep_review",
-  "/deep_review/collecting",
-  "/deep_review/reading",
-  "/deep_review/agent_workflow",
-  "/deep_review/not_yet_available",
+  "/live_diff",
+  "/live_diff/collecting",
+  "/live_diff/reading",
+  "/live_diff/agent_workflow",
+  "/live_diff/not_yet_available",
 ]
 
 proc sectionPages(): seq[(string, string)] =
@@ -55,12 +54,12 @@ proc sectionPages(): seq[(string, string)] =
   ## moment the section were renamed or removed -- a green suite reporting on
   ## content that is not there.
   doAssert dirExists(sectionDir()),
-    "the DeepReview section is missing from content/: " & sectionDir()
+    "the LiveDiff section is missing from content/: " & sectionDir()
   for path in walkDirRec(sectionDir()):
     if path.endsWith(".md"):
       result.add (path.relativePath(sectionDir()), readFile(path))
   doAssert result.len >= sectionRoutes.len,
-    "expected at least " & $sectionRoutes.len & " pages in the DeepReview " &
+    "expected at least " & $sectionRoutes.len & " pages in the LiveDiff " &
     "section, found " & $result.len
 
 type Deferral = object
@@ -180,7 +179,7 @@ proc overClaim(page: string; where: string): string =
         ", in: \"" & sentence & "\""
   ""
 
-suite "DeepReview has its own section (DS-1)":
+suite "LiveDiff has its own section (DS-1)":
   let entries = loadContentEntries(contentDir())
   let routes = entries.mapIt(it.routePath).toHashSet
 
@@ -191,43 +190,48 @@ suite "DeepReview has its own section (DS-1)":
     # the same prose drift, and the redirect below would then point at a route
     # whose content is the stale one.
     check "/usage_guide/deep_review" notin routes
+    check "/deep_review" notin routes
     check not fileExists(contentDir() / "usage_guide" / "deep_review.md")
 
   test "the section appears in the sidebar in the configured order":
-    # Left to the framework's default, sections sort ALPHABETICALLY -- which
-    # puts `deep_review` ahead of `getting_started`. `sectionOrder` is what
-    # places it, so the assertion is on the rendered sidebar, not on the config.
+    # Left to the framework's default, sections sort ALPHABETICALLY. `sectionOrder`
+    # is what places it, so the assertion is on the rendered sidebar, not on the config.
     let manifest = buildManifestFromContent(contentDir())
     let navPages = buildNavPages(manifest,
       proc(p: string): ContentEntry = loadContentEntry(contentDir(), p))
     let sidebar = buildSidebar(navPages, "", bookDocsConfig().sectionOrder)
     let keys = sidebar.sections.mapIt(it.key).filterIt(it.len > 0)
-    check keys == @["getting_started", "usage_guide", "deep_review", "reference"]
+    check keys == @["getting_started", "usage_guide", "live_diff", "reference"]
 
     # ...and inside it, the Introduction leads: a reader arriving cold is told
     # what the feature is FOR before being shown a command.
     var items: seq[string] = @[]
     for section in sidebar.sections:
-      if section.key == "deep_review":
+      if section.key == "live_diff":
         items = section.items.mapIt(it.routePath)
     check items == @sectionRoutes
 
-  test "the old usage_guide URL still resolves, on the built site":
-    # `https://docs.codetracer.com/nightly/usage_guide/deep_review/` is live.
-    # GitHub Pages honours neither `_redirects` nor `.htaccess`, so the only
+  test "the old usage_guide and deep_review URLs still resolve, on the built site":
+    # `https://docs.codetracer.com/nightly/usage_guide/deep_review/` and `/deep_review/`
+    # are live. GitHub Pages honours neither `_redirects` nor `.htaccess`, so the only
     # thing that redirects a reader is a real file at the old path.
     let stub = publicDir() / "usage_guide" / "deep_review" / "index.html"
     check fileExists(stub)
     let html = readFile(stub)
-    check metaRefreshTarget(html) == "/deep_review"
-    check html.contains("rel=\"canonical\" href=\"/deep_review\"")
-    check html.contains("location.replace(\"/deep_review\")")
+    check metaRefreshTarget(html) == "/live_diff"
+    check html.contains("rel=\"canonical\" href=\"/live_diff\"")
+    check html.contains("location.replace(\"/live_diff\")")
+    let legacySectionStub = publicDir() / "deep_review" / "index.html"
+    check fileExists(legacySectionStub)
+    check metaRefreshTarget(readFile(legacySectionStub)) == "/live_diff"
     # ...and the belt-and-braces manifest agrees with the stub.
     check readFile(publicDir() / "_redirects").contains(
-      "/usage_guide/deep_review /deep_review 301")
+      "/usage_guide/deep_review /live_diff 301")
+    check readFile(publicDir() / "_redirects").contains(
+      "/deep_review /live_diff 301")
 
   test "the moved-route redirect follows the reader into a prefixed channel":
-    # A stub that redirected to a bare `/deep_review` from inside `/nightly` or
+    # A stub that redirected to a bare `/live_diff` from inside `/nightly` or
     # `/pr/<N>` would bounce the reader onto the RELEASED site -- silently, and
     # onto the very content the channel exists to show a different version of.
     let outDir = getTempDir() / "ct-book-ds1-moved-redirects"
@@ -238,9 +242,9 @@ suite "DeepReview has its own section (DS-1)":
       discard generateRedirects(outDir, consumerDir() / "../book/src/SUMMARY.md", base)
       let stub = outDir / "usage_guide" / "deep_review" / "index.html"
       check fileExists(stub)
-      check metaRefreshTarget(readFile(stub)) == base & "/deep_review"
+      check metaRefreshTarget(readFile(stub)) == base & "/live_diff"
       check readFile(outDir / "_redirects").contains(
-        base & "/usage_guide/deep_review " & base & "/deep_review 301")
+        base & "/usage_guide/deep_review " & base & "/live_diff 301")
 
   test "the Introduction makes the argument before it shows a command":
     let intro = readFile(sectionDir() / "index.md")
@@ -256,7 +260,7 @@ suite "DeepReview has its own section (DS-1)":
     check intro.contains("questions")
     check intro.count('?') >= 4
     # ...and it shows the feature rather than only describing it.
-    check intro.contains("/assets/img/deep_review/review-window.png")
+    check intro.contains("/assets/img/live_diff/review-window.png")
 
   test "no page in the section over-claims what shipped":
     ## The five deferrals this feature is most often described as not having.
@@ -289,7 +293,7 @@ suite "DeepReview has its own section (DS-1)":
     # Stating the limits on one page while a second page contradicts them is a
     # worse outcome than never having written the limits down.
     for (name, text) in sectionPages():
-      let claim = overClaim(text, "deep_review/" & name)
+      let claim = overClaim(text, "live_diff/" & name)
       if claim.len > 0: echo claim
       check claim == ""
 
@@ -325,7 +329,7 @@ suite "DeepReview has its own section (DS-1)":
           dangling.add name & " -> " & target
         i = close + 1
     if dangling.len > 0:
-      echo "dangling links inside the DeepReview section:"
+      echo "dangling links inside the LiveDiff section:"
       for d in dangling: echo "  ", d
     check dangling.len == 0
 
@@ -335,18 +339,18 @@ suite "DeepReview has its own section (DS-1)":
     ## writes, and the script must actually write every image the pages
     ## reference -- the two halves drift in opposite directions and each is a
     ## different kind of broken.
-    let staticDir = consumerDir() / "static" / "img" / "deep_review"
+    let staticDir = consumerDir() / "static" / "img" / "live_diff"
     let script = consumerDir() / "../../scripts/docs/capture-deep-review-screenshots.sh"
     let scriptText = readFile(script)
     var referenced = initHashSet[string]()
     for (_, text) in sectionPages():
       var i = 0
       while true:
-        let open = text.find("(/assets/img/deep_review/", i)
+        let open = text.find("(/assets/img/live_diff/", i)
         if open < 0: break
         let close = text.find(')', open)
         if close < 0: break
-        referenced.incl text[open + len("(/assets/img/deep_review/") ..< close]
+        referenced.incl text[open + len("(/assets/img/live_diff/") ..< close]
         i = close + 1
     check referenced.len >= 3
     for image in referenced:

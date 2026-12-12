@@ -48,19 +48,21 @@ type
     ## book's own moves are covered". Collapsing them to one number hides a
     ## whole family disappearing behind the other one growing.
 
-const movedRoutes*: array[1, tuple[oldRoute, newRoute: string]] = [
+const movedRoutes*: array[6, tuple[oldRoute, newRoute: string]] = [
   ## Clean routes this book has moved, oldest first. **Append only**: an entry
   ## removed from here is a published URL that starts 404ing, and the reader who
   ## finds out is the one following a link somebody sent them a year ago.
   ##
-  ## DeepReview outgrew being one page inside the usage guide and was given a
-  ## section of its own. `/usage_guide/deep_review` is live on the NIGHTLY
-  ## channel today (`docs.codetracer.com/nightly/usage_guide/deep_review/`
-  ## answers 200; the released channel has not shipped that page yet), and the
-  ## page it served is now the section's Introduction at `/deep_review`. The
-  ## entry is written for both channels regardless -- the redirect costs one
-  ## 400-byte file, and the alternative is remembering to add it at release.
-  (oldRoute: "/usage_guide/deep_review", newRoute: "/deep_review"),
+  ## LiveDiff outgrew being one page inside the usage guide and was given a
+  ## section of its own, then renamed from the legacy `/deep_review` slug to
+  ## `/live_diff`. Redirects preserve every previously published route on both
+  ## channels.
+  (oldRoute: "/usage_guide/deep_review", newRoute: "/live_diff"),
+  (oldRoute: "/deep_review", newRoute: "/live_diff"),
+  (oldRoute: "/deep_review/collecting", newRoute: "/live_diff/collecting"),
+  (oldRoute: "/deep_review/reading", newRoute: "/live_diff/reading"),
+  (oldRoute: "/deep_review/agent_workflow", newRoute: "/live_diff/agent_workflow"),
+  (oldRoute: "/deep_review/not_yet_available", newRoute: "/live_diff/not_yet_available"),
 ]
 
 proc mapNewRoute*(relNoExt: string): string =

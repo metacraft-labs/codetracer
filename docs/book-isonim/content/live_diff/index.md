@@ -3,7 +3,7 @@ title: Introduction
 order: 0
 ---
 
-# DeepReview
+# LiveDiff
 
 A diff is a proposal written in the language of text edits. It tells you,
 exactly and completely, what the author changed. It cannot tell you what the
@@ -15,13 +15,13 @@ you approve. Only the first of those steps is evidence. The rest is a simulation
 you ran in your head against a program you have not seen run — and it is where
 review defects come from.
 
-**DeepReview is code review with the recordings attached.** You give CodeTracer
+**LiveDiff is code review with the recordings attached.** You give CodeTracer
 a diff together with one or more recordings of that code actually running, and
 it renders the diff with what each changed line did: which lines the run
 executed, how many times, and which values they held on each pass through a
 loop.
 
-![A DeepReview window: the VCS panel with the changed file and its coverage badge, the diff tab with the flow overlay, and the Agent Activity panel](/assets/img/deep_review/review-window.png)
+![A LiveDiff window: the VCS panel with the changed file and its coverage badge, the diff tab with the flow overlay, and the Agent Activity panel](/assets/img/live_diff/review-window.png)
 
 ## The questions it lets you answer
 
@@ -72,7 +72,7 @@ the call tree. It is produced once and can be opened later, on another machine,
 without the original recordings — which is what makes a review something you can
 hand to somebody rather than a session you have to be present for.
 
-DeepReview adds **no panel of its own**. A review routes its data into three
+LiveDiff adds **no panel of its own**. A review routes its data into three
 panels CodeTracer already has — the VCS panel, the Editor, and the Agent
 Activity panel — and leaves your layout otherwise alone. Everything you already
 know about the editor still applies inside a review.
@@ -89,7 +89,7 @@ diff invites a stronger reading than it has earned:
   no names, no statuses, no durations — so no surface reports them, and none
   shows a zero in their place. `ct test` is a separate command: a passing run
   of `ct test` issues a test certificate, but a review dataset carries **no test
-  certificates** — see [Not yet available](/deep_review/not_yet_available) for
+  certificates** — see [Not yet available](/live_diff/not_yet_available) for
   exactly how far it goes. Nothing in a review claims otherwise.
 - **Coverage is observation, never reachability.** A recording can say a line
   was not observed. It can never say a line cannot be reached, and a review does
@@ -99,16 +99,16 @@ diff invites a stronger reading than it has earned:
   overlay of its own.
 
 The full list of the things that are deliberately not there yet lives on
-[Not yet available](/deep_review/not_yet_available). It is worth a read before
+[Not yet available](/live_diff/not_yet_available). It is worth a read before
 your first review: everything on it is real behaviour you will meet, written
 down so you do not read it as a bug or, worse, as a measurement.
 
 ## Where to go next
 
-- [Collecting a review](/deep_review/collecting) — the two commands, a worked
+- [Collecting a review](/live_diff/collecting) — the two commands, a worked
   example end to end, and what happens with native (rr) recordings.
-- [Reading a review](/deep_review/reading) — the three panels, the flow overlay
+- [Reading a review](/live_diff/reading) — the three panels, the flow overlay
   and the steppers.
-- [The agent workflow](/deep_review/agent_workflow) — how an agent produces a
+- [The agent workflow](/live_diff/agent_workflow) — how an agent produces a
   review, and how to make it do so reliably.
-- [Not yet available](/deep_review/not_yet_available) — the deferrals, named.
+- [Not yet available](/live_diff/not_yet_available) — the deferrals, named.

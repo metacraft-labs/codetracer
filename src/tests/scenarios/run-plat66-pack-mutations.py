@@ -264,6 +264,7 @@ def run_scenario(flavour, scenario):
     if flavour == "electron":
         env["DISPLAY"] = DISPLAY.ensure()
     rc, out = run(["bash", "ci/test/scenarios.sh", "run", flavour, scenario], env=env)
+    keep_run_output(f"{flavour}-{scenario}", out, f"rc {rc}")
     if rc == 124:
         return "HUNG", ""
     if rc == 0:
@@ -279,6 +280,7 @@ def run_scenario(flavour, scenario):
 
 def run_lint():
     rc, out = run(["bash", "ci/test/scenarios.sh", "lint"])
+    keep_run_output("lint", out, f"rc {rc}")
     if rc == 0:
         return "GREEN", ""
     m = re.search(r"error\[(L\d+)\]", out)
@@ -295,6 +297,7 @@ def grade(kills):
 
 sys.path.insert(0, str(REPO / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import keep_run_output, run_log_start, run_log_tag  # noqa: E402
 
 
 def main():
@@ -323,6 +326,7 @@ def main():
                 print(f"ABORT: the unmutated {part} does not build.")
                 return 1
         kills = sorted({k for arm in selected for k in arm[2]})
+        run_log_start("plat66-pack", REPO)
         for k in kills:
             v, f = run_lint() if k[0] == "lint" else run_scenario(*k)
             if v != "GREEN":
@@ -333,6 +337,7 @@ def main():
         digests = {rel: sha(rel) for rel in SUBJECTS}
         derived, bad, lines = {}, [], []
         for arm_id, edits, arm_kills, what in selected:
+            run_log_tag(arm_id)
             files = sorted({rel for rel, _, _ in edits})
             backups = {}
             for rel in files:

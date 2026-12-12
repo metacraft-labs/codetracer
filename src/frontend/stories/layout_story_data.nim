@@ -520,7 +520,7 @@ proc projectConversation*(moment: string): AgentConversation =
            ("nargo test", "completed")],
           "Clamped the damage to `remaining_shield` in `calculate_damage`. " &
             "nargo test passes 6 of 6; the change and the recording are ready " &
-            "for review in Deep Review.", 0.0, 1324.0)])
+            "for review in LiveDiff.", 0.0, 1324.0)])
     result.messages[^1].diffs = @[AgentActivityDiffEntry(id: 1, path: "src/shield.nr",
       original: ClampOriginal, modified: ClampModified)]
     result.messages.add AgentActivityMessageEntry(id: "a2-run", role: aamrAgent,

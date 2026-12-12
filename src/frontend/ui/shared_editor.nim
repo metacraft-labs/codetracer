@@ -45,6 +45,7 @@ import std/[jsffi, tables, strutils, math]
 
 import ../viewmodel/editing_core
 import ../viewmodel/editor/[selection, document_version, change_set]
+from ../viewmodel/editor/operations import prepareStepBytes
 import ../viewmodel/input/editor_pointer
 import ../viewmodel/keymap/[editing_keymap, context_keys, base_keymaps]
 import ../view_vocabulary/editor_dom_frame
@@ -118,6 +119,9 @@ proc contains(a, b: JsObject): bool {.importjs: "((a, b) => !!a && !!b && a.cont
 proc queueRender(f: proc()) {.importjs: "queueMicrotask(#)".}
 proc rafLater(f: proc()) {.importjs: "((f) => (typeof requestAnimationFrame === 'function') ? requestAnimationFrame(f) : setTimeout(f, 16))(#)".}
 proc setTimeoutJs(f: proc(); ms: int): int {.importjs: "setTimeout(#, #)".}
+proc idleSlice(f: proc(remainingMs: float)) {.importjs:
+  "((f) => (typeof requestIdleCallback === 'function') ? requestIdleCallback((d) => f(d.timeRemaining())) : setTimeout(() => f(5), 0))(#)".}
+proc perfNowMs(): float {.importjs: "performance.now()".}
 proc caretRangeAt(x, y: float): JsObject {.importjs: """
   (function(x, y){
     if (document.caretRangeFromPoint) return document.caretRangeFromPoint(x, y);
@@ -217,6 +221,12 @@ type
       textarea*, vbar, overviewRuler, vslider, hbar, hslider, overlayWidgetsLayer,
       measureSpan: JsObject
     drawnLines: Table[(int, int), tuple[sig: string, node: JsObject]]
+    drawnLineInputs: Table[int, tuple[key: string, rows: int]]
+      ## Per drawn line, everything its rows are drawn from (`render`): when
+      ## it is unchanged the rows are kept without cutting the line into
+      ## spans again.
+    lineSpansBuilt*: int
+      ## Lines `render` cut into spans, for a suite to count.
       ## The `.view-line` drawn for `(line1, row)` and everything it was drawn
       ## from (`render`): a row whose inputs did not change keeps its node.
     drawnGutter: Table[int, tuple[sig: string, node: JsObject]]
@@ -278,6 +288,15 @@ type
       ## reached; `tokenizeInBackground` catches up and redraws.
     tokenTimerQueued: bool
     linesRetokenized*: int
+    prepareQueued: bool
+    preparedDerivations*: int
+      ## Times the editing core finished deriving the document ahead of its
+      ## first key (`schedulePrepare`), for a suite to count.
+    prepareSlices*: int
+      ## Idle slices that prepared the document, and the most core steps and
+      ## the most bytes one step read: the work a slice holds the page for.
+    prepareSliceMaxSteps*: int
+    prepareStepMaxBytes*: int
     farLinesTokenized*: int
     taDrawn: tuple[value, label, top, left: string; selFrom, selTo, lineHeight: int;
                    readOnly: bool]
@@ -286,6 +305,12 @@ type
       ## browser: a value or selection write re-lays the text area, an
       ## aria-label write updates the accessibility tree).
     textareaWrites*: int
+    textareaQueued: bool
+      ## A text-area sync is waiting for the next animation frame
+      ## (`scheduleTextarea`).
+    textareaSyncs*: int
+      ## Deferred text-area syncs run, for a suite to count (several keys in
+      ## one frame are one sync).
       ## The text area writes made, for a suite to count.
       ## Drawn lines tokenized from the nearest state (`lineTokenRuns`), for
       ## a suite to count.
@@ -596,9 +621,39 @@ proc lineTokenRuns*(ed: SharedEditor; line0: int; lt: string): seq[TokenRun] =
   else:
     result = @[TokenRun(text: lt, class: tcPlain)]
 
+var tokenColourLookups* = 0
+  ## How many times a colour was looked up in the design tokens (a new
+  ## string each time on the JavaScript backend). A frame reads its span
+  ## colours from `tokenColourCs`'s cache instead, so a render adds none.
+
 proc tokenColour*(ed: SharedEditor; cls: TokenClass): string =
+  inc tokenColourLookups
   let t = tokenClassToken(cls)
   DesignTokenHex[t][if ed.darkTheme: dmDark else: dmLight]
+
+var tokenColourCache: array[2, array[TokenClass, cstring]]
+  ## Row 1 is the dark theme's, row 0 the light's (an int index: the
+  ## JavaScript backend indexes an `array[bool, _]` by the boolean itself).
+var tokenColourCacheBuilt: array[2, bool]
+
+proc tokenColourCs*(ed: SharedEditor; cls: TokenClass): cstring =
+  ## `tokenColour` as the page's string, from a cache of every class's
+  ## colour per theme: the design tokens are a constant table, so the cache
+  ## is keyed by the theme and a theme switch reads the other row. Render
+  ## asks once per span per frame; looking each one up built a new string
+  ## every time (~3 ms a key in the desktop's profile). The theme is the
+  ## whole key because a class's colour is a constant of it: `TokenClassScope`,
+  ## `EditorThemeRules` and `DesignTokenHex` are constants, and every theme
+  ## name reaches the editor as `setDarkTheme`'s bool. A colour a user or a
+  ## custom theme could set would have to be part of the key.
+  let dark = ed.darkTheme
+  let row = ord(dark)
+  if not tokenColourCacheBuilt[row]:
+    for c in TokenClass:
+      tokenColourCache[row][c] = cstring(
+        DesignTokenHex[tokenClassToken(c)][if dark: dmDark else: dmLight])
+    tokenColourCacheBuilt[row] = true
+  tokenColourCache[row][cls]
 
 # ---------------------------------------------------------------------------
 # Geometry
@@ -634,7 +689,7 @@ proc wrapRowCounts(ed: SharedEditor): seq[int] =
   ## line.
   if ed.wrapCols <= 0: return @[]
   ed.ensureIndex()
-  let text = ed.doc.state.doc
+  let text = sameString(ed.doc.state.doc)
   if ed.wrapRows.len == ed.index.lineCount and
      ed.wrapRowsVersion == ed.doc.timeline.version and
      ed.wrapRowsCols == ed.wrapCols and ed.wrapRowsLen == text.len:
@@ -840,7 +895,14 @@ proc numberLabel(ed: SharedEditor; line1: int): cstring =
   if kind == cstring"off": return cstring""
   if kind != cstring"fn": return cstring($line1)
   let v = callFn(ed.lineNumbersFn, toJs(line1))
-  if isNilOrUndef(v): cstring($line1) else: jsStr(v)
+  if isNilOrUndef(v):
+    return cstring($line1)
+  var s = jsStr(v)
+  {.emit: [s, " = String(", s, ").replace(/<[^>]*>/g, '').trim();"].}
+  # Respect an explicit blank label (`""`) from a custom `lineNumbers` callback
+  # (matching Monaco's `LineNumbersOverlay`), e.g. `@@ ... @@` hunk headers in
+  # LiveDiff / UnifiedDiff that intentionally have no source line number.
+  s
 
 proc spanEl(ed: SharedEditor; s: FrameSpan): JsObject =
   let el = createEl("span")
@@ -850,7 +912,7 @@ proc spanEl(ed: SharedEditor; s: FrameSpan): JsObject =
     # then the token kind by name.
     cls = "mtk" & $(ord(s.tokenClass) - ord(tcPlain) + 1) & " mtk-" & $s.tokenClass
     if s.tokenClass != tcPlain:
-      el.setStyle("color", toCs(ed.tokenColour(s.tokenClass)))
+      el.setStyle("color", ed.tokenColourCs(s.tokenClass))
   for c in s.classes:
     if c.len > 0: cls.add " " & c
   if cls.len > 0: el.setClass(cstring(cls.strip))
@@ -1252,6 +1314,7 @@ proc renderOverviewRulerDom(ed: SharedEditor; vh: int) =
     ed.overviewRuler.appendChild(el)
 
 proc updateTextarea(ed: SharedEditor; measuredX = NaN)
+proc scheduleTextarea(ed: SharedEditor)
 proc updateWrapCols*(ed: SharedEditor): bool
 
 proc render*(ed: SharedEditor) =
@@ -1345,6 +1408,7 @@ proc render*(ed: SharedEditor) =
   var wantLines = jsArray()
   var wantGutter = jsArray()
   var nextLines = initTable[(int, int), tuple[sig: string, node: JsObject]]()
+  var nextInputs = initTable[int, tuple[key: string, rows: int]]()
   var nextGutter = initTable[int, tuple[sig: string, node: JsObject]]()
   # Monaco's text and overlay layers have a box: a page that asks whether
   # `.view-lines` is visible (a zero-height box is not), or presses its
@@ -1376,57 +1440,91 @@ proc render*(ed: SharedEditor) =
        ed.semanticSpans.hasKey(line0):
       for sp in ed.semanticSpans[line0]:
         deco.inline.add (sp.fromCol, sp.toCol, sp.cls)
-    # Soft wrap: one `.view-line` per display row (Monaco's structure), the
-    # spans cut at the row starts so none crosses a row.
+    # Everything this line's rows are drawn from, without cutting it into
+    # spans: its place, its text, its decorations, the tokenizer's state at
+    # its start (the tokens are a function of the text and that state), the
+    # fold and the theme. Unchanged since the last frame, its rows are kept
+    # as they are; a keystroke cuts only the line it changed.
+    let folded = line0 in ed.doc.state.folded
+    var tokenKey = ""
+    if ed.lexer != lxNone:
+      if line0 < ed.contextsValid and line0 < ed.contexts.len:
+        tokenKey = "x" & ed.contexts[line0]
+      else:
+        ed.tokensBehind = true
+        tokenKey = "f" & (if ed.contextsValid < ed.contexts.len: ed.contexts[ed.contextsValid] else: "")
+    let inputs = $top & "|" & $ed.lineHeight & "|" & $ed.wrapCols & "|" &
+      $ed.darkTheme & "|" & $folded & "|" & $ord(ed.lexer) & "|" & tokenKey & "|" &
+      $deco & "|" & lt
     let rows = if ed.wrapCols > 0: wrapRowsOf(lt, ed.wrapCols,
                                               ed.doc.settings.policy, line0)
                else: @[DisplayRow(line: line0, startByte: 0, endByte: lt.len)]
-    var breaks: seq[int] = @[]
-    for k in 1 ..< rows.len: breaks.add rows[k].startByte
-    let spans = lineSpans(lt, ed.lineTokenRuns(line0, lt), deco, breaks)
     let foldable = isFoldable(ed.index, ed.doc.state.doc, line0)
-    let folded = line0 in ed.doc.state.folded
-    var nextSpan = 0
-    for k in 0 ..< rows.len:
-      let last = k == rows.len - 1
-      let firstSpan = nextSpan
-      while nextSpan < spans.len and
-            (last or spans[nextSpan].fromCol < rows[k + 1].startByte):
-        inc nextSpan
-      # Everything the row is drawn from: a row with the same inputs is the
-      # same node (`spanEl`'s colour comes from the theme, so it is in here).
-      var sig = $(top + k * ed.lineHeight) & "|" & $ed.lineHeight
-      for i in firstSpan ..< nextSpan:
-        let sp = spans[i]
-        sig.add "|" & $sp.fromCol & ":" & $sp.kind & ":" & $sp.tokenClass & ":" &
-          sp.classes.join(",") & ":" &
-          (if sp.kind == skText and sp.tokenClass != tcPlain: ed.tokenColour(sp.tokenClass)
-           else: "") & ":" & sp.text
-      if last and folded and foldable: sig.add "|folded"
-      let kept = ed.drawnLines.getOrDefault((line1, k))
-      var vl: JsObject
-      if not kept.node.isNil and kept.sig == sig:
-        vl = kept.node
-      else:
-        vl = createEl("div")
-        vl.setClass("view-line")
-        vl.setAttr("data-line", cstring($line1))
-        vl.setAttr("data-row", cstring($k))
-        vl.setStyle("top", cstring($(top + k * ed.lineHeight) & "px"))
-        vl.setStyle("height", cstring($ed.lineHeight & "px"))
-        vl.setStyle("line-height", cstring($ed.lineHeight & "px"))
-        let outer = createEl("span")
+    var reused = false
+    block reuse:
+      let prev = ed.drawnLineInputs.getOrDefault(line1)
+      if prev.rows == 0 or prev.key != inputs: break reuse
+      var all = true
+      for k in 0 ..< prev.rows:
+        if ed.drawnLines.getOrDefault((line1, k)).node.isNil: all = false
+      if not all: break reuse
+      for k in 0 ..< prev.rows:
+        let kept = ed.drawnLines.getOrDefault((line1, k))
+        nextLines[(line1, k)] = kept
+        wantLines.jsPush(kept.node)
+      nextInputs[line1] = prev
+      reused = true
+    if not reused:
+      # Soft wrap: one `.view-line` per display row (Monaco's structure), the
+      # spans cut at the row starts so none crosses a row.
+      var breaks: seq[int] = @[]
+      for k in 1 ..< rows.len: breaks.add rows[k].startByte
+      let spans = lineSpans(lt, ed.lineTokenRuns(line0, lt), deco, breaks)
+      inc ed.lineSpansBuilt
+      nextInputs[line1] = (inputs, rows.len)
+      var nextSpan = 0
+      for k in 0 ..< rows.len:
+        let last = k == rows.len - 1
+        let firstSpan = nextSpan
+        while nextSpan < spans.len and
+              (last or spans[nextSpan].fromCol < rows[k + 1].startByte):
+          inc nextSpan
+        # Everything the row is drawn from: a row with the same inputs is the
+        # same node (`spanEl`'s colour comes from the theme, so it is in here).
+        # The theme once per line: a span's colour is its class's in the
+        # theme, so the class (below) and the theme decide it.
+        var sig = $(top + k * ed.lineHeight) & "|" & $ed.lineHeight & "|" &
+                  (if ed.darkTheme: "d" else: "l")
         for i in firstSpan ..< nextSpan:
-          outer.appendChild(ed.spanEl(spans[i]))
-        if last and folded and foldable:
-          # Monaco's folded-line ellipsis.
-          let ell = createEl("span")
-          ell.setClass("inline-folded")
-          ell.textContent = cstring(" \u22EF ")
-          outer.appendChild(ell)
-        vl.appendChild(outer)
-      nextLines[(line1, k)] = (sig, vl)
-      wantLines.jsPush(vl)
+          let sp = spans[i]
+          sig.add "|" & $sp.fromCol & ":" & $sp.kind & ":" & $sp.tokenClass & ":" &
+            sp.classes.join(",") & ":" &
+            sp.text
+        if last and folded and foldable: sig.add "|folded"
+        let kept = ed.drawnLines.getOrDefault((line1, k))
+        var vl: JsObject
+        if not kept.node.isNil and kept.sig == sig:
+          vl = kept.node
+        else:
+          vl = createEl("div")
+          vl.setClass("view-line")
+          vl.setAttr("data-line", cstring($line1))
+          vl.setAttr("data-row", cstring($k))
+          vl.setStyle("top", cstring($(top + k * ed.lineHeight) & "px"))
+          vl.setStyle("height", cstring($ed.lineHeight & "px"))
+          vl.setStyle("line-height", cstring($ed.lineHeight & "px"))
+          let outer = createEl("span")
+          for i in firstSpan ..< nextSpan:
+            outer.appendChild(ed.spanEl(spans[i]))
+          if last and folded and foldable:
+            # Monaco's folded-line ellipsis.
+            let ell = createEl("span")
+            ell.setClass("inline-folded")
+            ell.textContent = cstring(" \u22EF ")
+            outer.appendChild(ell)
+          vl.appendChild(outer)
+        nextLines[(line1, k)] = (sig, vl)
+        wantLines.jsPush(vl)
     block gutter:
       let active = line0 == caretLine0
       let highlighted = line0 in caretLines0
@@ -1475,17 +1573,10 @@ proc render*(ed: SharedEditor) =
   ed.linesLayer.syncChildren(wantLines)
   ed.marginOverlays.syncChildren(wantGutter)
   ed.drawnLines = nextLines
+  ed.drawnLineInputs = nextInputs
   ed.drawnGutter = nextGutter
   # ---- read: every x this frame needs, measured after one layout --------
   ed.renderPhase = cstring"read"
-  # The text area's x, at the caret, read here rather than after the last
-  # write, where reading it laid the whole viewport out a second time.
-  var textareaX = NaN
-  block:
-    let head = ed.primaryOffset
-    let l0 = ed.index.lineOfOffset(head)
-    if (l0 + 1) in lines:
-      textareaX = ed.xOfByteCol(l0 + 1, head - ed.index.lineStart(l0))
   type Rect = tuple[line1, row: int; cls, title, marker: string; x0, x1: float]
   var rects: seq[Rect] = @[]
   proc addRects(line1, fc, tc: int; cls, title, marker: string;
@@ -1726,7 +1817,7 @@ proc render*(ed: SharedEditor) =
     if not ed.fullWidthZonesLayer.isNil:
       ed.fullWidthZonesLayer.setStyle("width", cstring($max(0, ed.width) & "px"))
   ed.linesContent.setStyle("height", cstring($max(1, lay.contentHeight) & "px"))
-  ed.updateTextarea(textareaX)
+  ed.scheduleTextarea()
   ed.root.setAttr("data-ct-scrollbar-visibility", cstring($sbVis))
   ed.root.setAttr("data-ct-overview-ruler",
     cstring(if ed.chromeSettings.scrollbar.overviewRuler.enabled: "true" else: "false"))
@@ -1822,6 +1913,30 @@ proc updateTextarea(ed: SharedEditor; measuredX = NaN) =
     ed.textarea.setStyle("height", cstring($ed.lineHeight & "px"))
     ed.taDrawn.lineHeight = ed.lineHeight
 
+proc scheduleTextarea(ed: SharedEditor) =
+  ## The hidden text area follows a frame on the next animation frame, not
+  ## inside it: a frame drawn for a keystroke runs inside the key's handler,
+  ## and writing a focused text area's value there makes the browser lay
+  ## out the lines the frame just drew (Monaco writes its text area in its
+  ## own render, on an animation frame). Several frames before the next one
+  ## are one sync. During an input method's composition nothing is written:
+  ## the composition is the text area's, and `compositionend` syncs it.
+  if ed.textareaQueued or ed.disposed: return
+  ed.textareaQueued = true
+  rafLater(proc() =
+    ed.textareaQueued = false
+    if ed.disposed or ed.composing: return
+    inc ed.textareaSyncs
+    ed.updateTextarea())
+
+proc flushTextarea*(ed: SharedEditor) =
+  ## A pending text-area sync, now (for a caller that reads the text area
+  ## in the same task).
+  if ed.textareaQueued and not ed.composing and not ed.disposed:
+    ed.textareaQueued = false
+    inc ed.textareaSyncs
+    ed.updateTextarea()
+
 # ---------------------------------------------------------------------------
 # Changes
 # ---------------------------------------------------------------------------
@@ -1837,14 +1952,21 @@ proc afterDocumentChange*(ed: SharedEditor; before: DocumentVersion;
   let known = ed.doc.timeline.knows(before)
   let cs = if known: ed.doc.timeline.delta(before)
            else: identityChangeSet(beforeText.len)
-  let oldIx = if ed.index.built and ed.index.version == before and
-                 ed.index.textLen == beforeText.len: ed.index
-              else: buildLineIndex(beforeText, before)
+  # The editor's own index is the one before the change (or is made so); it
+  # is read here and then moved in place, never bound to a second name: on
+  # the JS backend that binding copies every line start.
+  if not (ed.index.built and ed.index.version == before and
+          ed.index.textLen == beforeText.len):
+    installIndex(ed, buildLineIndex(beforeText, before))
+  template oldIx: LineIndex = ed.index
+  let oldLineCount = oldIx.lineCount
   var firstLine0 = high(int)
+  var lastLine0 = 0
   var changes = jsArray()
   for r in cs.changedRangeSeq(individual = true):
     let l0 = oldIx.lineOfOffset(r.fromA)
     firstLine0 = min(firstLine0, l0)
+    lastLine0 = max(lastLine0, oldIx.lineOfOffset(r.toA))
     let ch = jsNew()
     let p1 = oldIx.positionOfOffset(beforeText, r.fromA)
     let p2 = oldIx.positionOfOffset(beforeText, r.toA)
@@ -1860,17 +1982,14 @@ proc afterDocumentChange*(ed: SharedEditor; before: DocumentVersion;
                                    min(r.toB, ed.doc.state.doc.len)]
     ch["text"] = cstring(newText)
     changes.jsPush(ch)
-  # The line index moves by the change rather than being rebuilt.
-  # Installed, not assigned: assigning a line index copies its line starts,
-  # one entry per line of the document.
-  if known: installIndex(ed, updatedLineIndex(oldIx, cs, ed.doc.state.doc, now))
+  # The line index moves by the change in place (`updateLineIndex`: the
+  # starts the edit touched, the later ones shifted lazily), rather than
+  # being rebuilt or copied.
+  if known: ed.index.updateLineIndex(cs, ed.doc.state.doc, now)
   else: installIndex(ed, buildLineIndex(ed.doc.state.doc, now))
   if firstLine0 != high(int):
-    var lastLine0 = firstLine0
-    for r in cs.changedRangeSeq(individual = true):
-      lastLine0 = max(lastLine0, oldIx.lineOfOffset(r.toA))
-    ed.retokenizeChange(firstLine0, lastLine0,
-                        ed.index.lineCount - oldIx.lineCount)
+    ed.retokenizeChange(firstLine0, max(firstLine0, lastLine0),
+                        ed.index.lineCount - oldLineCount)
   ed.decos.followDocument(ed.doc)
   let ev = jsNew()
   ev["changes"] = changes
@@ -2528,7 +2647,7 @@ proc replaceCurrent*(ed: SharedEditor): bool =
   ed.syncReplaceField()
   var r: FindReveal
   discard ed.runCoreStep("find", proc(d: var EditingDocument): EditingOutcome =
-    let before = d.state.doc
+    let before = sameString(d.state.doc)
     r = ed.find.replaceOne(d, int64(nowMs()))
     if d.state.doc != before: eoChanged else: eoMoved)
   ed.afterFindMove(r)
@@ -3000,6 +3119,50 @@ proc installSharedEditorStyles() =
   el.textContent = cstring(css)
   {.emit: ["(document.head || document.documentElement).appendChild(", el, ");"].}
 
+const
+  PrepareStepBytes = 16 * 1024
+    ## What one core step of the prepare reads (`prepareDerivationStep`).
+  PrepareSliceMs = 5.0
+    ## The most an idle slice of the prepare holds the page for: a key
+    ## pressed during it waits at most this long.
+  PrepareSliceSteps = 32
+    ## And the most steps it runs (512 KB), whatever the clock says.
+
+proc prepareSlice(ed: SharedEditor; remainingMs: float) =
+  ed.prepareQueued = false
+  if ed.disposed: return
+  let deadline = perfNowMs() + min(PrepareSliceMs, max(0.0, remainingMs))
+  inc ed.prepareSlices
+  var steps = 0
+  var done = false
+  while true:
+    done = ed.doc.prepareDerivationStep(PrepareStepBytes)
+    inc steps
+    ed.prepareStepMaxBytes = max(ed.prepareStepMaxBytes, prepareStepBytes)
+    if done or steps >= PrepareSliceSteps or perfNowMs() >= deadline: break
+  ed.prepareSliceMaxSteps = max(ed.prepareSliceMaxSteps, steps)
+  if done:
+    inc ed.preparedDerivations
+  else:
+    ed.prepareQueued = true
+    idleSlice(proc(remainingMs: float) = ed.prepareSlice(remainingMs))
+
+proc schedulePrepare(ed: SharedEditor) =
+  ## Derive the document for its first key — its line index and its view's
+  ## wrap cache, seconds at 100,000 lines if done at once — after the file
+  ## is drawn, in idle slices of at most `PrepareSliceMs`, so that key costs
+  ## its edit. Opening a file has a budget of 1 s, which ends when the
+  ## file is shown and takes a key; this comes after it, starts only once
+  ## the first frame is painted (a frame, then a task), and never takes the
+  ## page for longer than a slice. A key typed before it finishes is
+  ## correct: the core goes on from where the slices stopped.
+  if ed.prepareQueued or ed.disposed: return
+  ed.prepareQueued = true
+  rafLater(proc() =
+    discard setTimeoutJs(proc() =
+      if ed.disposed: return
+      idleSlice(proc(remainingMs: float) = ed.prepareSlice(remainingMs)), 0))
+
 proc newSharedEditor*(host: JsObject; text, path, language: string;
                       readOnly: bool; fontSize: int; fontFamily: string;
                       darkTheme: bool; options: JsObject;
@@ -3345,6 +3508,7 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   if ed.width == 0:
     discard setTimeoutJs(proc() = ed.measureHost(), 0)
   ed.render()
+  ed.schedulePrepare()
   ed
 
 proc observeSize*(ed: SharedEditor) =
@@ -3603,6 +3767,9 @@ proc replaceAll*(ed: SharedEditor; text: string) =
   if ro: ed.doc.setReadOnly(true)
   ed.afterDocumentChange(beforeV, beforeText)
   ed.requestRender()
+  # A new text is a new document to prepare (the desktop loads a file into
+  # an open editor this way).
+  ed.schedulePrepare()
 
 proc executeEdits*(ed: SharedEditor; edits: JsObject; force = false): bool =
   ## Monaco's `executeEdits`: each edit's range replaced by its text, as one

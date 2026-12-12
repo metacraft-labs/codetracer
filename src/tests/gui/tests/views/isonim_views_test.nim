@@ -11243,8 +11243,7 @@ suite "IsoNim Agent Activity Panel — structure":
 
       check findByClass(panel, "agent-diff-file-path").textContent == "/repo/a.nim"
       findByClass(panel, "agent-diff-file-row").fireEvent("click")
-      findByClass(panel, "agent-diff-unified-btn").fireEvent("click")
-      check openedTargets == @["file:a1:9", "unified:a1"]
+      check openedTargets == @["file:a1:9"]
       let shell = findByClass(panel, "shell-container")
       check shell != nil
       check shell.attributes["id"] == shellContainerId(42)

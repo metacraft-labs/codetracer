@@ -286,6 +286,7 @@ def run_suite(suite, test_filter):
     except subprocess.TimeoutExpired:
         return "HUNG", []
     out = (p.stdout or "") + (p.stderr or "")
+    keep_run_output(suite, out)
     if p.returncode == 124:
         return "HUNG", []
     failures = [portable_cause(ln.strip().split("Check failed: ", 1)[1])
@@ -300,8 +301,12 @@ def run_suite(suite, test_filter):
                if "BaseRowError" in ln and "unhandled exception" in ln.lower()]
     if refused:
         return "RED", refused[:1]
-    if not failures and "Error:" in out and "[FAILED]" not in out:
-        return "DID-NOT-COMPILE", failures
+    if not failures and "[FAILED]" not in out:
+        # A run that could not START (a shim it cannot load) is not a run that
+        # did not compile, and neither is a kill (`ci/lib/harness_guard.py`).
+        label = classify_unfinished_run(out)
+        if label:
+            return label, failures
     if not failures:
         failures = [portable_cause(ln.strip()) for ln in out.splitlines()
                     if "[FAILED]" in ln or "Unhandled exception" in ln][:1]
@@ -312,7 +317,7 @@ def grade(suites):
     first, verdict = "", "GREEN"
     for s, flt in suites:
         v, f = run_suite(s, flt)
-        if v in ("HUNG", "DID-NOT-COMPILE", "RAN-NOTHING"):
+        if v in ("HUNG", *UNFINISHED_RUN, "RAN-NOTHING"):
             return v, ""
         if v == "RED":
             verdict = "RED"
@@ -323,6 +328,8 @@ def grade(suites):
 
 sys.path.insert(0, str(REPO / "ci" / "lib"))
 from harness_guard import build_timeout, refuse_undeclared_arms  # noqa: E402
+from harness_guard import classify_unfinished_run, UNFINISHED_RUN  # noqa: E402
+from harness_guard import keep_run_output, run_log_start, run_log_tag  # noqa: E402
 
 
 def main():
@@ -360,6 +367,7 @@ def main():
             print("ABORT: the unmutated GPUI binary does not build.")
             return 1
         gpui_digest = sha_path(GPUI_BIN)
+    run_log_start(Path(__file__).stem.removeprefix("run-"), REPO)
     graded = sorted({(s, flt) for arm in selected for s, flt in arm[2]})
     for s, flt in graded:
         v, f = run_suite(s, flt)
@@ -371,6 +379,7 @@ def main():
     digests = {rel: sha(rel) for rel in SUBJECTS}
     derived, bad = {}, []
     for arm_id, edits, suites, what in selected:
+        run_log_tag(arm_id)
         files = sorted({rel for rel, _, _ in edits})
         backups = {}
         for rel in files:

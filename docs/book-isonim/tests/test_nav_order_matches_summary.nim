@@ -162,7 +162,7 @@ suite "book nav matches the book's four-section organization":
       if e.section.len > 0 and e.section notin sections:
         sections.add e.section
     check sections.toHashSet ==
-      ["getting_started", "usage_guide", "deep_review", "reference"].toHashSet
+      ["getting_started", "usage_guide", "live_diff", "reference"].toHashSet
     # the old sections are gone
     check "misc" notin sections
     check "building_and_packaging" notin sections
@@ -189,8 +189,8 @@ suite "book nav matches the book's four-section organization":
       "/reference/troubleshooting", "/reference/environment_variables",
       "/reference/building_docs"])
     # DS-1: the section opens with the Introduction, before any command page.
-    leads("deep_review", @["/deep_review", "/deep_review/collecting",
-      "/deep_review/reading"])
+    leads("live_diff", @["/live_diff", "/live_diff/collecting",
+      "/live_diff/reading"])
 
   test "the sidebar renders the four sections in the configured order":
     let manifest = buildManifestFromContent(dir)
@@ -199,7 +199,7 @@ suite "book nav matches the book's four-section organization":
     let sidebar = buildSidebar(navPages, "", bookDocsConfig().sectionOrder)
     # top-level section keys, in the order the sidebar lays them out
     let keys = sidebar.sections.mapIt(it.key).filterIt(it.len > 0)
-    check keys == @["getting_started", "usage_guide", "deep_review", "reference"]
+    check keys == @["getting_started", "usage_guide", "live_diff", "reference"]
 
   test "every internal link resolves to a page that exists":
     ## Dangling cross-references are the failure mode a hand-maintained book
@@ -261,7 +261,7 @@ suite "book nav matches the book's four-section organization":
     # ...and the overview that routes a reader to them.
     check "/usage_guide/live-request-tracking" in routes
 
-  test "DeepReview is documented, and only as far as it ships":
+  test "LiveDiff is documented, and only as far as it ships":
     ## RV-8's own rule: "Only documents what actually shipped. Any deliverable
     ## deferred in an earlier milestone is either absent from the docs or
     ## explicitly marked as not yet available."
@@ -279,12 +279,12 @@ suite "book nav matches the book's four-section organization":
     ## deliberate: the rule is about what the documentation as a whole says, and
     ## pinning each sentence to the page it currently lives on would fail the
     ## next time an article is rebalanced without anything untrue being written.
-    ## `test_deep_review_section.nim` pins the per-page structure.
+    ## `test_live_diff_section.nim` pins the per-page structure.
     let routes = entries.mapIt(it.routePath).toHashSet
-    check "/deep_review" in routes
+    check "/live_diff" in routes
 
     var page = ""
-    for path in walkDirRec(dir / "deep_review"):
+    for path in walkDirRec(dir / "live_diff"):
       if path.endsWith(".md"):
         page.add readFile(path) & "\n"
     check page.len > 0
@@ -321,16 +321,16 @@ suite "book nav matches the book's four-section organization":
     check unqualifiedCertificateClaim(page,
       allowed = @["a passing run of `ct test` issues a test certificate, but " &
                   "a review dataset carries **no test certificates**"],
-      where = "deep_review/*.md") == ""
+      where = "live_diff/*.md") == ""
     # The obsolete workflow ("commit, then run ct test again to certify the
     # commit") is the over-claim to catch now: it is what a reader who still
     # thinks a certificate attests a commit would write.
-    check obsoleteWorkflowClaim(page, "deep_review/*.md") == ""
+    check obsoleteWorkflowClaim(page, "live_diff/*.md") == ""
 
     # The usage-guide index still routes a reader to the feature, which now
     # lives one section over -- the guide is where somebody learning to record
     # and replay is standing when they first need it.
-    check readFile(dir / "usage_guide" / "index.md").contains("(/deep_review)")
+    check readFile(dir / "usage_guide" / "index.md").contains("(/live_diff)")
     let cli = readFile(dir / "reference" / "ct_cli.md")
     check cli.contains("### ct review collect")
     check cli.contains("### ct review inspect")

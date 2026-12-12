@@ -402,11 +402,14 @@ ARMS = [
     # =======================================================================
     Arm(
         "M6", VERSION,
+        # Re-aimed 2026-12-10: the document's bytes are a shared `SharedText`
+        # now, so the clamp reads their length as `vd.docText.text.len`, as
+        # the rest of `document_version.nim` does. Same mutant.
         "  if since > vd.cur:\n"
         "    raise newException(VersionError,\n"
         '      "delta: " & $since & " is ahead of this document\'s " & $vd.cur &\n',
         "  if since > vd.cur:\n"
-        "    return identityChangeSet(vd.docText.len)\n"
+        "    return identityChangeSet(vd.docText.text.len)\n"
         "  if false:\n"
         "    raise newException(VersionError,\n"
         '      "delta: " & $since & " is ahead of this document\'s " & $vd.cur &\n',
@@ -1239,6 +1242,7 @@ def check_control_hashes() -> bool:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -1247,6 +1251,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -1292,6 +1299,7 @@ def main() -> int:
 
     problems = 0
     for arm in ARMS + DECLARED_SURVIVORS:
+        run_log_tag(arm)
         if only and arm.id not in only:
             continue
         original = read_source(arm.path)

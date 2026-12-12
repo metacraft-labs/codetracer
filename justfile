@@ -498,15 +498,15 @@ capture-book-assets:
   CODETRACER_BOOK_SCREENSHOT_DIR="$(pwd)/docs/book-isonim/static/img/visual_recordings" \
     bash scripts/docs/capture-visual-recording-screenshots.sh
 
-# Regenerate the DeepReview screenshots the book serves from
-# `/assets/img/deep_review/`. Same discipline as `capture-book-assets`: it
+# Regenerate the LiveDiff screenshots the book serves from
+# `/assets/img/live_diff/`. Same discipline as `capture-book-assets`: it
 # records a real Noir program, collects a real review dataset and photographs
 # the real `ct review` window, and fails with a named remedy rather than
 # leaving stale images in place. Needs nargo, Xvfb, xdotool and ImageMagick.
 capture-deep-review-assets:
   #!/usr/bin/env bash
   set -euo pipefail
-  CODETRACER_BOOK_SCREENSHOT_DIR="$(pwd)/docs/book-isonim/static/img/deep_review" \
+  CODETRACER_BOOK_SCREENSHOT_DIR="$(pwd)/docs/book-isonim/static/img/live_diff" \
     bash scripts/docs/capture-deep-review-screenshots.sh
 
 # Capture the DeepReview design-review matrix (UD-0): every named view, at
@@ -5465,6 +5465,21 @@ test-calltrace-row-box-in-browser *args:
   mkdir -p test-logs
   exec > >(tee test-logs/test-calltrace-row-box-in-browser.log) 2>&1
   bash ci/test/calltrace-row-box-in-browser.sh {{args}}
+
+# The desktop's shared editor opens 100,000 lines within 1 s, timed in a real
+# page in Chromium. This is the perf lane for that budget. A page has no CPU
+# clock, so the check is wall-clock, and the lane waits for a quiet CPU: it
+# measures only while the 1-minute load average is at or below the core
+# count. It reports NOT MEASURED, which fails, only at its deadline
+# (CT_OPEN_PERF_DEADLINE_S, default 3600 s). The gating Chromium suite
+# asserts the same open's work, counted. Needs nim, node and Chromium from the
+# dev shell; it EXITS 2 rather than passing when one is absent.
+test-shared-editor-open-perf:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-shared-editor-open-perf.log) 2>&1
+  bash ci/test/shared-editor-open-perf.sh
 
 test-noir-replay-in-browser:
   #!/usr/bin/env bash
