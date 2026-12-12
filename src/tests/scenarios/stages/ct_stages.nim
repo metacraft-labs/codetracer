@@ -17,7 +17,7 @@
 ## reads or writes the user's CodeTracer state (codetracer `AGENTS.md`,
 ## "Tests never touch your real CodeTracer state").
 
-import std/[algorithm, hashes, json, os, osproc, streams, strtabs, strutils, times, tables]
+import std/[algorithm, hashes, json, os, osproc, streams, strtabs, strutils, tempfiles, times, tables]
 
 import ../../../frontend/tui/tests/fixtures/fixture_provider
 import ../../../frontend/tui/tests/fixtures/plat65_nim_project
@@ -63,10 +63,30 @@ type
 
 proc repo*(): string = fixture_provider.repoRoot()
 
+const shortRootDir = when defined(windows): "" else: "/tmp"
+  ## Where a run's state root goes when none is given. Not `getTempDir()`: the
+  ## product's session socket lives under the root
+  ## (`$CODETRACER_HOME/tmp/session-manager/<pid>/0.sock`), and a root under
+  ## `$TMPDIR` inherits every byte of it, plus `nix develop`'s
+  ## `nix-shell.XXXXXX`. A socket address holds 107 bytes (sun_path), so a
+  ## 10-byte TMPDIR prefix made the socket 108 bytes and no replay started
+  ## ("trace-load-error: could not start the replay ... longer than the 107 a
+  ## socket address holds"). A root directly under /tmp keeps the socket near
+  ## 60 bytes whatever TMPDIR is. The Electron main process passes its own
+  ## `$CODETRACER_HOME/tmp` to the session manager, so CODETRACER_TMP_PATH set
+  ## here would not reach it; the root is what has to be short.
+  ## Windows keeps the platform temporary directory.
+
+proc isStageRoot(path: string): bool =
+  ## A root `newStageState` made, and so one `removeStage` may delete.
+  path.startsWith(getTempDir()) or
+    (shortRootDir.len > 0 and path.startsWith(shortRootDir / "cts-"))
+
 proc newStageState*(root = ""): StageState =
   ## A fresh, isolated state root for one run.
   let base =
     if root.len > 0: root
+    elif shortRootDir.len > 0: createTempDir("cts-", "", shortRootDir)
     else: getTempDir() / ("ct-scenario-" & $getCurrentProcessId() & "-" &
                           $int(epochTime() * 1000))
   createDir(base)
@@ -1714,7 +1734,7 @@ proc toJson*(s: StageState): JsonNode =
 
 proc removeStage*(s: StageState) =
   ## The run's scratch root, removed when the run ends.
-  if s.root.len > 0 and s.root.startsWith(getTempDir()):
+  if s.root.len > 0 and isStageRoot(s.root):
     removeDir(s.root)
 
 proc saveTo*(s: StageState; path: string) =
