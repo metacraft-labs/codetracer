@@ -544,6 +544,38 @@ func `==`*(a, b: HistoryState): bool =
     a.prevTime == b.prevTime and a.prevUserEvent == b.prevUserEvent and
     a.groupDelayOf == b.groupDelayOf
 
+func pushedEvent*(before, after: HistoryState): bool =
+  ## Whether `after`'s `done` branch is `before`'s with ONE change event
+  ## pushed on top — what recording an edit that does not join the top event
+  ## does. The branch is one event longer, or, at `MaxHistoryDepth`, where
+  ## the push drops the bottom event, as long with `before`'s top now under
+  ## the new one. An edit grouped into the top event, a selection hung off it
+  ## and an undo (an event popped) are not a push.
+  if after.done.len == 0 or after.done[^1].kind != hekChange: return false
+  if after.done.len == before.done.len + 1: return true
+  before.done.len > 0 and after.done.len == before.done.len and
+    after.done.len >= 2 and after.done[^2] == before.done[^1]
+
+func withUndoSelection*(h: HistoryState; sel: EditorSelection): HistoryState =
+  ## `h` with the selection `undo` restores for its top change event — the
+  ## event's `startSelection` — replaced by `sel`, which is read against the
+  ## document BELOW that event. For a caller that runs several operations as
+  ## one command (`replay-macro`): the event its first edit pushed gives back
+  ## what the user had before the command, not a selection the command's own
+  ## earlier steps made. A top event that is not a change event is left as
+  ## it is.
+  result = h
+  if result.done.len > 0 and result.done[^1].kind == hekChange:
+    result.done[^1].startSelection = sel
+
+func withRedoSelection*(h: HistoryState; sel: EditorSelection): HistoryState =
+  ## The same for the selection `redo` restores — the top change event's
+  ## `endSelection` — read against the document ABOVE that event: the
+  ## selection a command ended with, when the event holds its only edit.
+  result = h
+  if result.done.len > 0 and result.done[^1].kind == hekChange:
+    result.done[^1].endSelection = sel
+
 # ===========================================================================
 # GROUPING — §13.1, two-sided
 # ===========================================================================

@@ -20,12 +20,15 @@
 ## apart by `editorMode` — the editor's own state (Editing-Operations §3), not
 ## a flag of this table's.
 ##
-## SHIFT-SELECTION IS EVERY `^` MOTION'S. GNU's `shift-select-mode` (on by
-## default) extends the region from any command whose `interactive` spec
-## begins with `^` — the arrows and Home / End, and also `scroll-up-command` /
-## `scroll-down-command` (PageDown / PageUp), `beginning-of-buffer` /
-## `end-of-buffer` (C-Home / C-End) and the word motions (C-Left / C-Right):
+## SHIFT-SELECTION. GNU's `shift-select-mode` (on by default) extends the
+## region from any command whose `interactive` spec begins with `^`:
 ## https://www.gnu.org/software/emacs/manual/html_node/emacs/Shift-Selection.html
+## This base shift-selects with the arrows and Home / End, and with the
+## paging, buffer and word keys: `scroll-up-command` / `scroll-down-command`
+## (PageDown / PageUp), `beginning-of-buffer` / `end-of-buffer` (C-Home /
+## C-End) and `right-word` / `left-word` (C-Right / C-Left). GNU's other
+## shift-selected keys (C-S-f/b/n/p/a/e, M-S-f/b, C-S-v, M-S-v) are not bound
+## here, and neither are the unshifted C-Right / C-Left.
 ##
 ## A KEY THAT IS TWO OPERATIONS IS A MACRO ROW: the row binds
 ## `editor.replay-macro(<id>)` and the steps are `EmacsMacros`, data beside
@@ -50,17 +53,35 @@ const
 
   EmacsMacros*: seq[BaseMacro] = @[
     ## The bodies of the macro rows below. The vocabulary has no word-case
-    ## operation, so the word at the caret is selected (`select-inner-word`),
-    ## its case changed (`upper-case` / `lower-case`, which leave the changed
-    ## text selected), and the selection collapsed to its head, the word's
-    ## end (`simplify-selection`) — where `upcase-word` leaves the point, with
-    ## nothing selected for the next typed key to replace. Unlike GNU's
-    ## command, the whole word changes when the caret is inside it, not only
-    ## the part after the caret.
+    ## operation, so the run of characters at the caret is selected
+    ## (`select-inner-word`), its case changed (`upper-case` / `lower-case`,
+    ## which leave the changed text selected), and the mark deactivated
+    ## (`deactivate-mark`): the selection collapses to its head, the end of
+    ## that run, and the editor is back in insert mode, as after GNU's
+    ## command, which deactivates the mark like any other buffer change. One
+    ## key is one undo step, and undo gives back the caret, not the selected
+    ## word (`replay-macro`).
+    ##
+    ## GNU's `upcase-word` / `downcase-word` change the text from the point to
+    ## the end of the NEXT word, so they differ from these bodies wherever the
+    ## caret is not at the start of a word
+    ## (https://www.gnu.org/software/emacs/manual/html_node/emacs/Case.html):
+    ##
+    ## * inside a word, the whole word changes, not only the part after the
+    ##   caret;
+    ## * on whitespace or punctuation, the run at the caret is selected and
+    ##   nothing changes, where GNU changes the next word (`hello| world`,
+    ##   `foo|(bar)`, `foo|, bar`), so pressing the key again from a word's
+    ##   end does not reach the next word — GNU's `M-u M-u M-u` changes three
+    ##   words, these bodies two of them;
+    ## * at the end of a line the newline is selected and the caret moves to
+    ##   the next line, where GNU changes that line's first word;
+    ## * at the end of the buffer, after a word, that word changes, where GNU
+    ##   changes nothing.
     BaseMacro(id: EmacsUpcaseWordMacro,
-              steps: @["select-inner-word", "upper-case", "simplify-selection"]),
+              steps: @["select-inner-word", "upper-case", "deactivate-mark"]),
     BaseMacro(id: EmacsDowncaseWordMacro,
-              steps: @["select-inner-word", "lower-case", "simplify-selection"]),
+              steps: @["select-inner-word", "lower-case", "deactivate-mark"]),
   ]
 
   EmacsRows*: seq[BaseRow] = @[
@@ -119,6 +140,9 @@ const
     BaseRow(chords: "PageUp", operation: "editor.move-page-up", whenText: Inactive),
     BaseRow(chords: "PageUp", operation: "editor.extend-page-up", whenText: Active),
     # --- §3.2 Shift-selection (`shift-select-mode`, on by default) ---------
+    # A shift row extends whatever region there is: after `C-SPC` it extends
+    # the region the mark started, where GNU's `handle-shift-selection` starts
+    # a new region at the point.
     BaseRow(chords: "Shift+Right", operation: "editor.extend-char-right", whenText: "editorTextFocus"),
     BaseRow(chords: "Shift+Left", operation: "editor.extend-char-left", whenText: "editorTextFocus"),
     BaseRow(chords: "Shift+Down", operation: "editor.extend-line-down", whenText: "editorTextFocus"),
@@ -134,7 +158,9 @@ const
     BaseRow(chords: "Ctrl+Shift+End", operation: "editor.extend-doc-end",
             whenText: "editorTextFocus"),
     # `right-word` / `left-word`: `forward-word` / `backward-word` in
-    # left-to-right text, so `M-f` / `M-b`'s operations.
+    # left-to-right text, so `M-f` / `M-b`'s operations, which also stop at
+    # the start of a word: from the end of `alpha` in `alpha beta` the next
+    # press goes to `beta`'s start, where GNU's goes on to its end.
     BaseRow(chords: "Ctrl+Shift+Right", operation: "editor.extend-group-forward",
             whenText: "editorTextFocus"),
     BaseRow(chords: "Ctrl+Shift+Left", operation: "editor.extend-group-backward",
@@ -171,13 +197,23 @@ const
     BaseRow(chords: "Alt+L", operation: "editor.replay-macro(" & EmacsDowncaseWordMacro & ")",
             whenText: Writable),
     # `transpose-lines`: the caret's line and the one above trade places, as
-    # `swap-line-up` moves them; the caret stays on the moved line, where GNU
-    # puts the point on the line after the pair.
+    # `swap-line-up` moves them. The caret stays on the moved line, where GNU
+    # puts the point on the line after the pair, so pressing it again moves
+    # the same line further up (GNU's drags it down); on the first line it
+    # does nothing (GNU's swaps the first two lines), and on a last line with
+    # no final newline it adds none (GNU's adds one).
     BaseRow(chords: "Ctrl+X Ctrl+T", operation: "editor.swap-line-up", whenText: Writable),
     # `delete-indentation`: GNU joins the caret's line to the PREVIOUS one;
-    # `join-lines` joins the next line to the caret's.
+    # `join-lines` joins the next line to the caret's. So on the buffer's
+    # last line, whose next line is the empty one after the final newline, it
+    # removes that newline and leaves a trailing space (GNU's joins the last
+    # line to the one above). `join-lines` also leaves a trailing space when
+    # the next line is blank, and with the mark active it joins every line of
+    # the region and the line after it.
     BaseRow(chords: "Alt+^", operation: "editor.join-lines", whenText: Writable),
-    # `comment-line`.
+    # `comment-line`. GNU's moves the point to the next line, so repeated
+    # presses comment successive lines; `toggle-comment` leaves the caret on
+    # its line, so a second press uncomments it.
     BaseRow(chords: "Ctrl+X Ctrl+;", operation: "editor.toggle-comment", whenText: Writable),
     # `kill-whole-line`, without the kill ring (as `M-d`'s word, above).
     BaseRow(chords: "Ctrl+Shift+Backspace", operation: "editor.delete-line",

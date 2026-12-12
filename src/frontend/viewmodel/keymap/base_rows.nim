@@ -29,8 +29,9 @@
 ## `BaseMacro` the base hands `definitionOf` beside its rows. The definition
 ## carries them (`KeymapDefinition.macros`) and `editing_core` installs them in
 ## a document opened under the base, so the row replays them as a recorded
-## macro is replayed. `definitionOf` refuses rows and macros that do not hold
-## together (`macroProblems`): a row naming no macro or one the base does not
+## macro is replayed. A base whose rows and macros do not hold together does
+## not load: `bindingOf` refuses a macro row that names no macro, and
+## `definitionOf` (`macroProblems`) a row replaying a macro the base does not
 ## define, a macro no row replays, one outside the base's namespace or defined
 ## twice, and a step that names nothing or takes an argument.
 
@@ -52,8 +53,9 @@ const
   MacroRowOperation = EditorOperationPrefix & "replay-macro"
     ## A macro row's operation: `editor.replay-macro(<id>)`, `<id>` naming one
     ## of the base's own macros. The only vocabulary operation a base row may
-    ## give a literal argument; a user's row may not (`operationProblem`),
-    ## because no user file defines a macro for it to name.
+    ## give a literal argument. A user's row may not: it goes through
+    ## `operationProblem`, which refuses an argument to every vocabulary
+    ## operation, so a user's file cannot bind a key to a macro by its id.
   OutputPanesWhen* = "paneKind == terminalOutput || paneKind == buildOutput"
     ## PLAT-70 (Horizontal-Overflow.md §4.4): the text panes with no caret —
     ## the scope of every base's `view.*` rows.
@@ -281,7 +283,9 @@ proc definitionOf*(base: BaseKeymap; rows: openArray[BaseRow];
   ## bodies of its macro rows. RAISES on a conflict between two rows
   ## (`conflictsOf`) and on macro rows and macros that do not hold together
   ## (`macroProblems`): a base that does not hold together does not load, and
-  ## every suite that loads it fails by name.
+  ## every suite that loads it fails by name. The message is the base's name
+  ## and the problems one per line: a problem names chords, and a chord can
+  ## hold the `; ` a one-line list would be split on (`Ctrl+X Ctrl+;`).
   var bindings: seq[EditingBinding] = @[]
   var bound: seq[string] = @[]
   for name in LayerReachedOperations: bound.add name
@@ -292,7 +296,7 @@ proc definitionOf*(base: BaseKeymap; rows: openArray[BaseRow];
       bound.add b.operation
   let problems = conflictsOf(bindings) & macroProblems(base, rows, macros)
   if problems.len > 0:
-    raise newException(BaseRowError, $base & ": " & problems.join("; "))
+    raise newException(BaseRowError, $base & ": " & problems.join("\n"))
   bound.sort()
   KeymapDefinition(model: base, keymap: newEditingKeymap(bindings),
                    filed: filedFor(base, bound), macros: @macros)

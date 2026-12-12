@@ -7969,7 +7969,16 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - Base macro rows: a base's `KeymapDefinition.macros` (`BaseMacro`) are
   installed into `EditorState.macros` by `editing_core.installBaseDefaults`
   (init + `switchModel`); a row binds `replay-macro(base:<id>)`. Vim's `*`
-  family is `vim_keymap.VimMacros`.
+  family is `vim_keymap.VimMacros`. A data base hands its macros to
+  `base_rows.definitionOf` beside its rows (the Emacs `M-u` / `M-l`,
+  `emacs_keymap.EmacsMacros`), which refuses rows and macros that do not hold
+  together (ids `base:<base>-<name>`, every macro replayed and every replayed
+  id defined, steps argument-free since `replay-macro` runs them with empty
+  `OpArgs`); Vim's macros do not go through that check. A user's row still
+  cannot pass `replay-macro` an id (`operationProblem`). `operations.replayMacro`
+  makes a replay one command to the history: isolated before and after, and
+  its first edit's event undoes to the carets the user had before it (a
+  select-then-edit macro would otherwise undo to a selected word).
 - Vim/Kakoune `/` and `?` in the EDITOR now fall through to the navigation
   table's `find.open` (the editor table no longer binds the bare
   `search-forward` / `search-backward`, which are filed).
@@ -8619,7 +8628,7 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - `PointListEntry.id` is written by the store on every write (`replay_data_store.withStableIds`; `pointRowId`: collection rows by collection+kind+path+ANCHOR, breakpoints by path:line:col). `applyVerifiedBreakpoints` keeps a collection breakpoint's collection/anchor/id when the engine binds its line, and keeps unmatched collection rows. `PointListVM.selectedPointId` is the shared selection; `selectedPoint` (index) is renderer-local.
 - Trust identity is `fs2:<dev>:<ino>:<btime>` where statx reports a birth time (`project_trust_store.birthMarker`), else `fs1:`. `keepProjectTrust` forgets entries whose recorded path now holds the same dev:ino with a different identity, and re-annotates a moved checkout's notes; it never forgets on a missing path (a move must keep its grant).
 - The terminal's and the GPUI window's remembered layouts are KEYED BY PRODUCT MODE (Mode-Transitions.md §4b): `tui-layout.json` / `tui-layout-edit.json` and `gpui-layout.json` / `gpui-layout-edit.json` under the native state root. A session restores the document of the mode it starts in (`TuiRuntime.layoutHome`: Debug for a replay, Edit for `ct edit`); a replay reads the Edit document on its first `Ctrl+F5` into Edit mode through the `rt.modeDocumentWanted` hook (`host/layout_store.stageLayoutForMode`), which stages it into the mode register's `bound[pmEdit]` cell; `persistLayoutForSession` writes every bound mode's document from that mode's own arrangement (the binding's, or the register cell's). A mode never entered or restored has no bound document and is never written (2026-11-20).
-- `ci/test/mutation-control-drift.sh` hashes every control entry with one subprocess each: on this host under load ~90 it takes 5 to 10 minutes, and its suggested ledger lines are only valid for the exact bytes it saw — re-run it after the last edit and before committing (2026-11-20).
+- `ci/test/mutation-control-drift.sh` hashes every control entry with one subprocess each: about 10 s on an idle host, 5 to 10 minutes on one under load ~90 (2026-11-20), and its suggested ledger lines are only valid for the exact bytes it saw — re-run it after the last edit and before committing. For MOVED AGAIN it prints a `- ` / `+ ` pair: the `+` line, without `+ `, replaces the old one; for NEW DRIFT it prints the line to add. Never `--record-control-hashes`.
 - isonim-gpui's string-returning exports (`gpui_get_tag`, `gpui_get_attribute`, `gpui_get_text_content`, `gpui_clipboard_text`, `gpui_drawn_text`, the last-event readers) all go through `lib.rs`'s `write_str_out`: a null buffer asks the length, a short buffer is cut and NUL-terminated and still answers the full length (2026-11-20).
 
 ## Terminal graphics: tier 0, the probe, octants, dithering (2026-11-20)
@@ -9005,18 +9014,3 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - Find's bounded scan per frame (2026-12-06): GPUI (`findScanTick`, armed at 16 ms in `armHoverTick` while `findScanning()`; a scripted `wait:<ms>` steps it too) and the terminal (`runtime.tickFind`, the loop's idle wait at `FindScanFrameMs` while `findScanning`) carry an unfinished find scan on through `find_dispatch.findScanFrame`, as zgui does. The terminal reaches `find_dispatch` through the `codetracer_embed` facade, which re-exports it. A file over 512 KiB (`FindKeystrokeScanUnits`) is needed to see a partial count (`i of n+`) after a keystroke.
 - About CodeTracer (2026-12-07): one model, `viewmodels/about_vm.nim` (labels, version + revision stamped by the compiler via `gorgeEx git`, or `-d:ctBuildCommit=<sha>` where there is no `.git`; build line `<front end> · <release|debug> · <platform>`; the license notices). The notices are `resources/third-party-notices.json`, written by `scripts/third-party-notices.py generate` (needs the dev shell's `cargo metadata` and an installed `node_modules`, e.g. the Nix `node-modules-derivation`; `--registry-cache` reads another platform's optional npm packages from the registry) from `scripts/third-party-notices.toml` plus the shipped Cargo.lock files and yarn.lock; `check` (run by ci/lint/bash.sh) needs only the tree and fails on a lock entry, submodule, repro.lock repository or vendored file with no entry/classification. Regenerate after any dependency move. The JS bundles and the WASM core embed the file (`staticRead`); native front ends read `<prefix>/share/codetracer/` then the checkout. Under `nim js`, `parseJson` failures are the engine's SyntaxError, caught only by a bare `except:`; and walking a large `const` string at run time is very slow (do it at compile time).
 - GPUI Edit windows route keys through `editKey`, not `handleTopKey`: a text shown over the window (`gContent`) did not see `Esc` there until `editWindowRoutesKey` gave it every key while it is open (2026-12-07, for the About dialog).
-- A data base's key that runs several vocabulary operations (the Emacs base's
-  `M-u` / `M-l`) is a MACRO ROW: the row binds `editor.replay-macro(<id>)` and
-  the steps are a `BaseMacro` (`emacs_keymap.EmacsMacros`) that
-  `base_keymaps.buildBase` hands `base_rows.definitionOf` beside the rows. The
-  loader refuses rows and macros that do not hold together (ids must be
-  `base:<base>-<name>`; every macro replayed by a row and every replayed id
-  defined; steps are argument-free operation names, since `replay-macro` runs
-  them with empty `OpArgs`). `editing_core.installBaseDefaults` copies the
-  definition's macros into `EditorState.macros`; `switchModel` drops them. A
-  user row still cannot pass `replay-macro` an id (`operationProblem`).
-  Editing a subject that a `*-mutation-control.sha256` digests
-  (`emacs_keymap.nim` and the plat68 suites are) needs the drift ledger line's
-  current digest updated in the same change: run
-  `bash ci/test/mutation-control-drift.sh`, apply the exact line it prints into
-  `ci/test/mutation-control-drift.known-stale.txt`; never `--record-control-hashes`.

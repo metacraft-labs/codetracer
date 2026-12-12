@@ -3429,6 +3429,60 @@ proc runNamed(st: EditorState; name: string; settings: WrapSettings;
   if i < 0: return refused(st, rrNoMatch)
   applyOperationAt(st, i, OpArgs(), settings, viewportRows, depth + 1, nowMs)
 
+func caretsAt(sel: EditorSelection): EditorSelection =
+  ## Every range of `sel` collapsed to its head: where the carets were, with
+  ## nothing selected.
+  var ranges: seq[SelectionRange] = @[]
+  for r in sel: ranges.add caret(r.head)
+  editorSelection(ranges, sel.primaryIndex)
+
+proc replayMacro(st: EditorState; steps: seq[string]; settings: WrapSettings;
+                 viewportRows: int; depth: int; nowMs: int64): OpResult =
+  ## `replay-macro`'s body: the macro's steps run in order, each by name with
+  ## empty arguments, and THE REPLAY IS ONE COMMAND TO THE HISTORY.
+  ##
+  ## A macro's steps may make a selection only to hand it to an edit: the
+  ## Emacs base's `M-u` selects the word at the caret, upper-cases it and
+  ## deactivates the mark. Recorded step by step, that edit's undo event would
+  ## start from the selection the replay made, so `undo` would give the user
+  ## back a selected word in insert mode, and the next key typed would replace
+  ## it. So:
+  ##
+  ## * the history is isolated before the first step and, when the replay
+  ##   edited, after the last, so the replay's first edit is an undo event of
+  ##   its own and the user's next edit does not join it — GNU Emacs puts an
+  ##   undo boundary before each command
+  ##   (https://www.gnu.org/software/emacs/manual/html_node/elisp/Undo.html);
+  ## * undoing the event the first edit pushed gives back the carets the user
+  ##   had before the replay, with nothing selected — GNU's undo restores the
+  ##   point and leaves the mark inactive, and the replay may have ended the
+  ##   user's selection — and when that edit is the replay's only one, redoing
+  ##   it gives back the selection the replay ended with.
+  ##
+  ## A replay with more than one edit still records an event per edit (or
+  ## per group the history's own rules make of them).
+  var cur = st
+  cur.history = isolate(st.history)
+  var acted = false
+  var edits = 0
+  var firstEditPushed = false
+  for step in steps:
+    let r = runNamed(cur, step, settings, viewportRows, depth, nowMs)
+    if r.outcome == ooActed: acted = true
+    var next = r.state
+    if not sameDocument(next, cur):
+      inc edits
+      if edits == 1 and pushedEvent(cur.history, next.history):
+        firstEditPushed = true
+        next.history = withUndoSelection(next.history, caretsAt(st.selection))
+    cur = next
+  if not acted: return settle(st, st)
+  if edits == 1 and firstEditPushed:
+    cur.history = withRedoSelection(cur.history, cur.selection)
+  if edits > 0:
+    cur.history = isolate(cur.history)
+  settle(st, cur)
+
 proc applyOperationAt*(st: EditorState; index: int; args: OpArgs;
                        settings: WrapSettings; viewportRows = 20;
                        depth = 0; nowMs: int64 = 0): OpResult =
@@ -3459,13 +3513,8 @@ proc applyOperationAt*(st: EditorState; index: int; args: OpArgs;
         if args.id.len == 0: refused(st, rrMissingArgument)
         elif not st.macros.hasKey(args.id): refused(st, rrNoMacro)
         else:
-          var cur = st
-          var acted = false
-          for step in st.macros[args.id]:
-            let r = runNamed(cur, step, settings, viewportRows, depth, nowMs)
-            if r.outcome == ooActed: acted = true
-            cur = r.state
-          if acted: settle(st, cur) else: settle(st, st)
+          replayMacro(st, st.macros[args.id], settings, viewportRows, depth,
+                      nowMs)
       elif d.name == "repeat-last-change":
         if st.lastChange.len == 0: refused(st, rrNothingToRepeat)
         else:
