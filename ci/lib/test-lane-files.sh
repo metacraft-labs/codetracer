@@ -788,7 +788,7 @@ test_lane_run_library_path() {
 }
 
 # test_lane_prerequisites_gate ID — the one file that checks what the lane's
-# other files need in order to compile and link, or empty.
+# other files need in order to compile and link, and nothing else; or empty.
 #
 # ci/lib/run-nim-test-lane.sh compiles and runs it FIRST in every run of the
 # lane — the whole lane, a NIM_TEST_LANE_SHARD=i/n shard, a --file run — and
@@ -809,14 +809,15 @@ test_lane_run_library_path() {
 # `tui-native` and `tui-real-terminal` not at all.
 #
 # A gate's import closure must link none of the prerequisites it checks, so
-# that it is the one file that still links when they are missing. It may
-# import product code that links none of them (the TUI gate imports the CLI
-# parser, and through it isonim and other siblings it needs in order to
-# compile at all). It is RUN even in a --compile-only run, since a gate
-# compiled and not run establishes nothing. The runner sees its verdict, not
-# which of its checks failed, so a failed check that is not a build
-# prerequisite stops the run too. `test_tui_build_prerequisites.nim`'s header
-# says why it qualifies.
+# that it is the one file that still links when they are missing (the TUI
+# gate's is the standard library and test support). It is RUN even in a
+# --compile-only run, since a gate compiled and not run establishes nothing.
+# The runner sees the gate's verdict, not which of its checks failed, so
+# EVERY check in it must be a prerequisite of the lane's compiles and links:
+# one that failed for any other reason would stop every run of the lane over
+# something none of its files needs. `test_tui_build_prerequisites.nim`'s
+# header says why it qualifies; the TUI build checks that are not
+# prerequisites are `test_tui_build_contract.nim`, an ordinary `tui` suite.
 #
 # The GPUI lanes link no terminal renderer (see `gpui-shell`), so they declare
 # no gate: a stale TUI archive must not stop them, and
@@ -1056,8 +1057,10 @@ test_lane_extra_flags() {
 		#       link takes whatever sits at that sibling path — which isonim-tui's
 		#       own `just grammars` replaces with a TWO-grammar archive as soon as
 		#       anyone builds there, degrading the highlighter from ten languages
-		#       to two with nothing failing. `test_tui_build_prerequisites.nim`
-		#       asserts the member count at both paths for the same reason.
+		#       to two with nothing failing. For the same reason
+		#       `test_tui_build_prerequisites.nim` asserts the member count of
+		#       our archive, and `test_tui_build_contract.nim` of the one at
+		#       that sibling path.
 		local tui_flags="--path:src/frontend/viewmodel"
 		tui_flags="${tui_flags} -d:isonimTuiGrammarArchive=${PWD}/build/grammars/libcodetracer_tui_grammars.a"
 		if [ -r build/grammars/tui-link-flags.txt ]; then

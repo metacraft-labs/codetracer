@@ -20,7 +20,7 @@
 ##
 ## The rule that makes that safe is stated as an assertion rather than as a
 ## convention: NOTHING UNDER `testing/` IS REACHABLE FROM `main.nim`.
-## `src/frontend/tui/tests/test_tui_build_prerequisites.nim` walks the release
+## `src/frontend/tui/tests/test_tui_build_contract.nim` walks the release
 ## entrypoint's resolved import closure on every run and fails if a module under
 ## this directory appears in it. That is what keeps `--test-ipc` — the flag this
 ## module parses — out of a release build, which is CTUI-2's contract for it.
@@ -113,7 +113,7 @@ import term_assert_client
 # SHIPS. CTUI-3 puts SIGWINCH in `host/resize.nim` because a signal handler and
 # an `ioctl` are host capabilities; this directory is the third layer that is
 # allowed to need both halves (see this module's header), and
-# `tests/test_tui_build_prerequisites.nim` asserts that nothing under
+# `tests/test_tui_build_contract.nim` asserts that nothing under
 # `testing/` is reachable from `main.nim`, so the release binary links none of
 # it.
 import ../host/resize
@@ -121,7 +121,7 @@ import ../host/resize
 # CTUI-11. THE FRAMING, THE TIMED READ AND THE FRAME BYTES ARE THE DRIVER'S NOW,
 # and this module consumes them rather than carrying its own copies.
 #
-# The direction is forced. `tests/test_tui_build_prerequisites.nim` asserts that
+# The direction is forced. `tests/test_tui_build_contract.nim` asserts that
 # no module under `testing/` appears in `main.nim`'s import closure, so the
 # shipped driver cannot import this file; the shared code therefore has to live
 # in `host/` and this file reaches down to it. That is also the arrangement that
@@ -163,7 +163,7 @@ const
     ##
     ## THIS IS NOT A FLAG and adds nothing to any command line. `--test-ipc`,
     ## `--never-settle` and `--reflow` remain the only three test-only flags,
-    ## which is what `tests/test_tui_build_prerequisites.nim` asserts about.
+    ## which is what `tests/test_tui_build_contract.nim` asserts about.
   TestAppQuitByte* = 'q'
   TestAppDeadlineSeconds* = 30
     ## A child that is never told anything must still die, or a failing test
@@ -177,7 +177,8 @@ const
 type
   TestAppOptions* = object
     ## The child's command line, as a value — parsed apart from any effect so
-    ## `test_tui_build_prerequisites.nim` can ask what the flag surface IS.
+    ## `real_terminal/test_ipc_settled_frame.nim` can ask what the flag
+    ## surface IS.
     cols*: int
     rows*: int
     testIpc*: bool
@@ -185,7 +186,7 @@ type
       ## else. `app/cli.parseTuiCommand` refuses it, `TuiHelpText` does not
       ## mention it, and no module under `testing/` is reachable from
       ## `main.nim` — all three asserted by
-      ## `src/frontend/tui/tests/test_tui_build_prerequisites.nim`.
+      ## `src/frontend/tui/tests/test_tui_build_contract.nim`.
     label*: string
       ## The screenshot label the child asks the harness to record under.
     settle*: bool

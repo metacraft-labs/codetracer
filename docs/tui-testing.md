@@ -256,7 +256,7 @@ the app declares it, and the test asserts on the frame the app declared.
 **`--test-ipc` is a test-only flag.** It is parsed by
 `src/frontend/tui/testing/test_app_runtime.nim` and nowhere else. Three
 assertions keep it out of a release build, all in
-`tests/test_tui_build_prerequisites.nim`:
+`tests/test_tui_build_contract.nim`:
 
 * `app/cli.parseTuiCommand` **refuses** it, in every argument position — asked
   of the parser, not of the source text, because a scan for the spelling would
@@ -396,6 +396,20 @@ The lanes are discovered, not enumerated: `ci/lib/test-lane-files.sh` globs
 **and** `src/tests/launcher/test_*.nim` one level deep for `tui`, and finds
 `src/frontend/tui/tests/real_terminal/test_*.nim` recursively for
 `tui-real-terminal`. Adding a suite needs no edit there.
+
+**Every run of `tui`, `tui-native` and `tui-real-terminal` starts with
+`tests/test_tui_build_prerequisites.nim`** — the whole lane, each
+`NIM_TEST_LANE_SHARD` shard and each `--file` run — and stops there when it
+fails, naming `just tui-prereqs`, before any other suite is compiled. A
+missing or stale grammar archive, tree-sitter runtime or Yoga submodule
+otherwise fails every suite at the link step, with an error that does not
+name the cause. Because any failure of that file stops three lanes, it checks
+the link prerequisites and nothing else, and imports only the standard
+library. The rest of what CTUI-0 and
+CTUI-2 assert about the build — the spec's grammar count, grammar submodules
+left clean, the archive at the path `isonim_tui` bakes in, the test-only flags
+and modules the release binary must not have — is
+`tests/test_tui_build_contract.nim`, an ordinary suite of the `tui` lane.
 
 `tui-native` is the part of those Tier-1 globs that imports
 `fixtures/native_recording`: suites that record a native program from the
@@ -716,7 +730,7 @@ The pairing is therefore established in two halves, both falsifiable:
 `testing/test_app_runtime.nim` no longer carries its own byte-to-token state
 machine, timed read or `frameBytes`. All three moved to
 `host/terminal_driver.nim` and it imports them. The direction is forced:
-`tests/test_tui_build_prerequisites.nim` asserts that no module under `testing/`
+`tests/test_tui_build_contract.nim` asserts that no module under `testing/`
 is in `main.nim`'s import closure, so the shipped driver cannot import the
 runtime.
 
@@ -884,9 +898,9 @@ app, takes the geometry from `ioctl(TIOCGWINSZ)` rather than from `--cols` /
 `--rows`, and repaints on a kernel-delivered resize. All three are asserted to
 be **refused by `app/cli.parseTuiCommand`, absent from `TuiHelpText`, and
 unreachable from `main.nim`'s import closure** in
-`tests/test_tui_build_prerequisites.nim`.
+`tests/test_tui_build_contract.nim`.
 
 `tests/test_tui_facade_boundary.nim` walks `app/`'s import graph structurally —
 imports resolved to files, with seven mutation arms — and
-`tests/test_tui_build_prerequisites.nim` walks `main.nim`'s closure to keep
+`tests/test_tui_build_contract.nim` walks `main.nim`'s closure to keep
 `testing/` out of it. Neither is a source grep; both resolve.

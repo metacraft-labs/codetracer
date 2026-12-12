@@ -199,7 +199,7 @@ TEST_MARKERS = (
 trees, not product code, and are classified by what reads them: every module
 that imports either is a suite, a suite's ``config.nims`` or the lane runner.
 ``tui/testing/`` says so in its own LAYER RULE (nothing under it is reachable
-from the release entrypoint, which ``test_tui_build_prerequisites.nim``
+from the release entrypoint, which ``test_tui_build_contract.nim``
 asserts on every run), and ``test_support/`` exists to be force-imported into
 the test trees (``state_isolation.nim``) or to locate a published oracle for a
 suite (``spec_documents.nim``). Scanning them as PRODUCT counted a helper a

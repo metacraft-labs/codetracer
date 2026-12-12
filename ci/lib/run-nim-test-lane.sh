@@ -51,12 +51,12 @@
 #     invisible-coverage failure this whole area is about.
 #
 #   * A lane may declare a PREREQUISITES GATE (`test_lane_prerequisites_gate`
-#     in ci/lib/test-lane-files.sh): the one file that checks, among other
-#     things, what every other file of the lane needs in order to compile and
-#     link. It is compiled and RUN FIRST in every run (the whole lane, a
-#     shard, a --file run, a --compile-only run), and when it fails, or ends
-#     without a verdict, the run stops there, before any other file is
-#     compiled, naming the recipe that provides the prerequisites
+#     in ci/lib/test-lane-files.sh): the one file that checks what every other
+#     file of the lane needs in order to compile and link, and nothing else.
+#     It is compiled and RUN FIRST in every run (the whole lane, a shard, a
+#     --file run, a --compile-only run), and when it fails, or ends without a
+#     verdict, the run stops there, before any other file is compiled, naming
+#     the recipe that provides the prerequisites
 #     (`test_lane_prerequisites_recipe`). The lanes that link `isonim_tui`
 #     declare src/frontend/tui/tests/test_tui_build_prerequisites.nim and
 #     `just tui-prereqs`. See "THE PREREQUISITES GATE RUNS FIRST" below.
@@ -1116,16 +1116,17 @@ printf 'file\toutcome\tcompile_s\trun_s\n' >"${_ct_timings}"
 # pooled file starts). It is the same per-file run as every other file's —
 # the lane's flags, nimcache, CODETRACER_HOME, user-state guard and scoring —
 # with one difference: it is RUN even in a --compile-only run, because a gate
-# that is compiled and not run establishes nothing, and the build
-# prerequisites among its checks are what the compiles are about to need.
+# that is compiled and not run establishes nothing, and what it checks is
+# what the compiles are about to need.
 # When it fails, or ends without a verdict (its run killed), what it printed
 # is shown and the run ends, naming the recipe that provides the
 # prerequisites as the usual remedy; no other file is compiled. That gives up
 # the results of the suites that would not have needed the missing piece: the
 # run fails either way, and this way it fails once, up front, with the cause
 # and the remedy instead of a row of link errors. The runner sees the gate's
-# verdict, not which of its checks failed, so ANY failed check stops the run,
-# a check that is not a build prerequisite included.
+# verdict, not which of its checks failed, so ANY failed check stops the run:
+# a gate checks build prerequisites and nothing else
+# (`test_lane_prerequisites_gate` in ci/lib/test-lane-files.sh).
 #
 # EXACTLY ONCE, AND COUNTED ONLY WHERE IT BELONGS. When the gate is one of this
 # run's own files (its shard, the whole `tui` lane, `--file` of the gate), this

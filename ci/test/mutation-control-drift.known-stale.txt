@@ -706,6 +706,11 @@
 
 # 2026-12-08: feat(ui): the Vim base's :wincmd on the desktop. Re-grades owed.
 
+# 2026-12-12, the TUI lanes' prerequisites gate: ci/lib/run-nim-test-lane.sh
+# runs it first in every run and keeps it to the lanes that execute their files,
+# and ci/lib/test-lane-files.sh declares it. plat17-wasm, plat33-collab,
+# plat34-front-end and plat70e-origin owe a re-grade for those bytes.
+
 
 
 
@@ -1219,6 +1224,7 @@ src/frontend/tui/tests/plat70d-grep-mutation-control.sha256	src/frontend/tui/app
 src/frontend/tui/tests/plat70d-grep-mutation-control.sha256	src/frontend/tui/app/views/top_bar.nim	3ac860005a9014b9b162e81a30c4281b47518fba7e03208e9230c71e06a5b019	e82a993061a70002164284864ed89b2cc39440ad061258e603390cd7880df452
 src/frontend/tui/tests/plat70d-grep-mutation-control.sha256	src/frontend/tui/host/tui_session.nim	a50d120fd983aa255ad7fceb714380150a658b1c9367b696b042f89ba87ca9cb	420d4e5d8420b4b9272f7f776a75d1c3dc7e053835469fcd24e3564b58fe7f76
 src/frontend/tui/tests/plat70d-grep-mutation-control.sha256	src/frontend/ui_js.nim	df4b11a8a1625562da49c7cbce2d9338590ecca383cfe32260dbeda39ffaed2e	656b3de12d6f0f969a0f467ac3b202a82634ca6a8d492f471ebce0519059d466
+src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	90a52b4834b3ca8f2347b5509127319d5d9f8b896d5d148c72d734169f33da6e
 src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	src/common/key_names.nim	f1a70bdb7cbc96c678dee9f08374a322033a7d0ca8d9ab7422d6cd1030c1b741	d612747949c09bb52fe918d88d0612cdc5dba900c2b583972409d8997c9dcd90
 src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	src/frontend/gpui/main.nim	5b5b0c5049ad9e77e2536a0f3323dcb7e99b2daee382a9d0b78ab61b0ff21a6a	ea0e2eb5fc7a1b628706c5ae60f3b2bcbb33f6581880765311ad8788d389d1b6
 src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	src/frontend/tui/app/runtime.nim	4da562d3c190869c25c3ed85de4512259a488e54654404a57d59d73daad3d705	e589ceab9b68a4ffeeeada301ab8e1e9099c21b58dfc82dba2075d6941693579
@@ -1266,6 +1272,8 @@ src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/fronten
 src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/frontend/tui/main.nim	7391aab5706d4ecb90977cd166a88ae8492040769a97245249289e5f064c92b2	6aa8073680f5f195c1a6e661c573ebea7942620ec4fe575d2150cdb7beef4e41
 src/frontend/tui/tests/plat83-ct-lens-mutation-control.sha256	src/frontend/host/plugin_processes.nim	9879f05fc67a2041642f9a5ad036906274331f33a0adb97ac4a9a15333aa0cab	abf95c72aa183dce96d908ba6d04e2763388ee2b1f0a1bb8778f9910b501e00a
 src/frontend/tui/tests/plat83-ct-lens-mutation-control.sha256	src/frontend/tui/app/runtime.nim	4da562d3c190869c25c3ed85de4512259a488e54654404a57d59d73daad3d705	e589ceab9b68a4ffeeeada301ab8e1e9099c21b58dfc82dba2075d6941693579
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	90a52b4834b3ca8f2347b5509127319d5d9f8b896d5d148c72d734169f33da6e
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466	9f76091b9711e5c30e87bff9af16d154dcf8fb05f1d13809c6927ec95182bb2d
 src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	f9c43f2efcb23a0a59a73d519ec39775dcfccf76cea49288082417b7b698a5dc	ea545a1db537237a2200c29f0b2af08e41b76eaa1dde9204da8de561fe0d7e1e
 src/frontend/viewmodel/tests/unit/plat24-text-store-mutation-control.sha256	src/frontend/viewmodel/editor/rope.nim	1ec42d993801844fa009a642ae953658c5e151bce3f9641e5ffa49aeb4818b46	32b7b433ef60a998fcb812ab0b5086dba1bb03a353512b8b62c1bcc313647ae0
 src/frontend/viewmodel/tests/unit/plat24-text-store-mutation-control.sha256	src/frontend/viewmodel/editor/text_store.nim	2a287e82856c2c58331c82c266c64cd2b2c2cf4992dca9d5c9bd7514b300a802	0c0f52107e277ad86e724231c87367219dc63153a1f7a71b44dce6da74101a66
@@ -1287,7 +1295,9 @@ src/frontend/viewmodel/tests/unit/plat31-keymap-mutation-control.sha256	src/comm
 src/frontend/viewmodel/tests/unit/plat32-history-mutation-control.sha256	src/frontend/viewmodel/editor/editor_state.nim	d7928b9cb8fb58746f9f4e662e01b6645b393885407eadff9c956ecabd93288d	7c7d898fb490eff7e9662da96095d200025a28cb2b2a37e26c35f0bec7ed73e0
 src/frontend/viewmodel/tests/unit/plat32-history-mutation-control.sha256	src/frontend/viewmodel/editor/history.nim	e01e274c6e32ea5ea562c867f19fe654a06d91cd042efb76a057830d47a2caf0	6e492aae5917a4ec2f614d611b9ea076595e495ee554f2a7d7219511dca8741b
 src/frontend/viewmodel/tests/unit/plat32-history-mutation-control.sha256	src/frontend/viewmodel/editor/operations.nim	f291fe43f4ad1c15874813385d1b3cb54252929c33dd31fe6a8e80c9202bb1ab	aeaba2e9df9ae2f5174619f9631b3d20bfda045395adea9cd2ce43ef0dbaa85d
+src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466	9f76091b9711e5c30e87bff9af16d154dcf8fb05f1d13809c6927ec95182bb2d
 src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	src/frontend/viewmodel/editor/operations.nim	f291fe43f4ad1c15874813385d1b3cb54252929c33dd31fe6a8e80c9202bb1ab	aeaba2e9df9ae2f5174619f9631b3d20bfda045395adea9cd2ce43ef0dbaa85d
+src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	ci/lib/test-lane-files.sh	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466	9f76091b9711e5c30e87bff9af16d154dcf8fb05f1d13809c6927ec95182bb2d
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/gpui/main.nim	5b5b0c5049ad9e77e2536a0f3323dcb7e99b2daee382a9d0b78ab61b0ff21a6a	ea0e2eb5fc7a1b628706c5ae60f3b2bcbb33f6581880765311ad8788d389d1b6
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/tui/app/runtime.nim	4da562d3c190869c25c3ed85de4512259a488e54654404a57d59d73daad3d705	e589ceab9b68a4ffeeeada301ab8e1e9099c21b58dfc82dba2075d6941693579
 src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	src/frontend/tui/app/tui_app.nim	f56617bee5417a4c7b218c60c2db1d750290cb8cb06522e9cb12682f870d907f	e70eb5ea445ba24b43e3476108872aa1a51bbeafe6192dfddf11dace39b6655e

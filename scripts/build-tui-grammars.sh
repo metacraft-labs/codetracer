@@ -314,7 +314,7 @@ fi
 # `src/parser.c` and `src/tree_sitter/parser.h` are identical before and after
 # a full regeneration through `-o`, and `git -C libs/tree-sitter-nim status`
 # stays empty. The check below asserts it on every run, and
-# `test_tui_build_prerequisites.nim` asserts it again from the outside.
+# `test_tui_build_contract.nim` asserts it again from the outside.
 # ---------------------------------------------------------------------------
 gen_root="${out_dir}/generated"
 
@@ -547,9 +547,9 @@ fi
 # after which the `[ -e ]` guard below sees a file and leaves it. For a build
 # that passes the define that is harmless; for one that does not it is a silent
 # degradation from eleven grammars to two, so
-# `src/frontend/tui/tests/test_tui_build_prerequisites.nim` asserts the member
-# count at THIS path as well as at ours, and a dangling link fails it rather
-# than satisfying a `symlinkExists`.
+# `src/frontend/tui/tests/test_tui_build_contract.nim` asserts the member
+# count at THIS path (`test_tui_build_prerequisites.nim` at ours), and a
+# dangling link fails it rather than satisfying a `symlinkExists`.
 # ---------------------------------------------------------------------------
 ensure_isonim_tui_archive() {
 	local sibling="${repo_root}/../isonim-tui"

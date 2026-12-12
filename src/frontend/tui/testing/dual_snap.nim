@@ -3,7 +3,7 @@
 ## (which may, and is the release binary's only door to those): it needs both
 ## capabilities and the shipped binary links none of it. Nothing under this
 ## directory is reachable from `main.nim`, and
-## `src/frontend/tui/tests/test_tui_build_prerequisites.nim` walks the release
+## `src/frontend/tui/tests/test_tui_build_contract.nim` walks the release
 ## entrypoint's resolved import closure on every run to keep that a fact.
 ##
 ## testing/dual_snap.nim — CTUI-2. One component tree, two tiers, one verdict.

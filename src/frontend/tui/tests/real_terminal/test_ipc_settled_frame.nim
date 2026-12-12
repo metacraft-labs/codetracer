@@ -214,8 +214,8 @@ suite "CTUI-2: the IPC settled frame":
     # complementary halves — that `app/cli.parseTuiCommand` refuses it, that
     # `TuiHelpText` does not mention it, and that no module under `testing/` is
     # reachable from `main.nim` — are asserted by
-    # `src/frontend/tui/tests/test_tui_build_prerequisites.nim`, which is the
-    # file CTUI-2 names for that job.
+    # `src/frontend/tui/tests/test_tui_build_contract.nim`, which holds the
+    # build checks CTUI-2 names for that job.
     ck parseTestAppArgs(["--test-ipc"]).testIpc
     ck not parseTestAppArgs([]).testIpc
     ck parseTestAppArgs(["--label=x"]).label == "x"
