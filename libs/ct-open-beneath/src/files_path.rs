@@ -66,8 +66,10 @@ pub fn files_relative_path(recorded: &str) -> Option<PathBuf> {
 }
 
 /// The place beneath `files/` that this host's own path rules give
-/// `recorded`: its components with any prefix and root dropped, or `None`
-/// when that leaves nothing or a name that is not a plain name here
+/// `recorded`: its components with the root dropped, or `None` when the path
+/// has a prefix (on Windows a drive or UNC prefix, whose place only
+/// [`files_relative_path`] knows: a UNC prefix is the whole `\\server\share`),
+/// when nothing is left, or when a name is not a plain name here
 /// ([`crate::is_plain_relative`]).
 ///
 /// A second candidate after [`files_relative_path`], for a copy written by a
@@ -79,8 +81,8 @@ pub fn host_relative_path(recorded: &std::path::Path) -> Option<PathBuf> {
     let mut relative = PathBuf::new();
     for component in recorded.components() {
         match component {
-            Component::Prefix(_) | Component::RootDir | Component::CurDir => {}
-            Component::ParentDir => return None,
+            Component::RootDir | Component::CurDir => {}
+            Component::Prefix(_) | Component::ParentDir => return None,
             Component::Normal(name) => relative.push(name),
         }
     }
@@ -216,9 +218,9 @@ mod tests {
         }
     }
 
-    /// The answer only ever holds normal components, so joining it onto
-    /// `files/` cannot leave `files/`. On Windows that rules out a name
-    /// starting with a drive designator, which re-anchors a path.
+    /// The answer only ever holds plain names, so joining it onto `files/`
+    /// names a place within `files/`. On Windows that rules out a name that
+    /// starts with a drive designator, which is not a file name there.
     #[test]
     fn a_name_that_is_a_drive_on_windows_has_no_place_there() {
         let mapped = files_relative_path("/a/C:/x.sh");
@@ -258,5 +260,14 @@ mod tests {
             files_relative_path(r"/proj/odd\name.sh"),
             place(&["proj", "odd", "name.sh"])
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_a_prefixed_path_has_no_host_rules_place() {
+        use std::path::Path;
+        for recorded in [r"\\server\share\x\a.sh", r"C:\x\a.sh", r"\\?\C:\x\a.sh"] {
+            assert_eq!(host_relative_path(Path::new(recorded)), None, "{recorded}");
+        }
     }
 }

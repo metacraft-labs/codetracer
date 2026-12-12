@@ -3620,8 +3620,8 @@ fn resolve_recorded_source(
     //    following any symlink below it (`open_beneath`).
     //    Then the place this host's path rules give it (`host_relative_path`),
     //    where a copy written by those rules sits: on Unix a backslash is part
-    //    of a name, so `/a/b\c.sh`'s copy is `files/a/b\c.sh`. db-backend
-    //    tries the same two places first (`source_access::copy_candidates`).
+    //    of a name, so `/a/b\c.sh`'s copy is `files/a/b\c.sh`. A path with a
+    //    prefix (on Windows a drive or UNC path) has no such place.
     let files_dir = trace_dir.join("files");
     if let Ok(files_root) = files_dir.canonicalize() {
         let places = ct_open_beneath::files_relative_path(file_path)
@@ -3709,7 +3709,7 @@ fn resolve_recorded_source(
 /// The file [`resolve_recorded_source`] chose for a request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ResolvedSource {
-    /// An embedded copy: `relative` (only normal components) beneath the
+    /// An embedded copy: `relative` (plain names only) beneath the
     /// canonical `files_root`.
     Embedded {
         files_root: std::path::PathBuf,

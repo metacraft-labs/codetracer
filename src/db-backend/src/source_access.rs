@@ -253,7 +253,6 @@ fn read_relative_beneath(root: &Path, relative: &Path) -> Option<String> {
 #[cfg(test)]
 mod place_tests {
     use super::*;
-    use std::path::Component;
 
     /// A recording made on Windows keeps its copies in `files/` with the
     /// drive and the root dropped and a UNC path's server and share kept
@@ -292,6 +291,42 @@ mod place_tests {
             ]
         );
     }
+
+    /// Every candidate is plain names only on this host, whatever the
+    /// recorded path holds. On Windows no component holds a `:` or names a
+    /// device.
+    #[test]
+    fn every_candidate_is_plain_names_only() {
+        for recorded in [
+            "/a/C:/x.sh",
+            "/x/C:a.sh",
+            r"\\server\share\x\C:\a.sh",
+            "/x/a.sh:stream",
+            "/x/NUL",
+            "/x/con.h",
+            "/x/../../a.sh",
+            "C:",
+            "/",
+            "",
+        ] {
+            for candidate in copy_candidates(Path::new(recorded)) {
+                assert!(
+                    ct_open_beneath::is_plain_relative(&candidate),
+                    "{recorded:?} gave {candidate:?}"
+                );
+                if cfg!(windows) {
+                    for name in candidate.iter() {
+                        let name = name.to_string_lossy().to_ascii_uppercase();
+                        let stem = name.split('.').next().unwrap_or_default();
+                        assert!(
+                            !name.contains(':') && !matches!(stem, "NUL" | "CON"),
+                            "{recorded:?} gave {candidate:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -300,6 +335,7 @@ mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::symlink;
+    use std::path::Component;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("ct-source-access-{name}-{}", std::process::id()));
@@ -332,31 +368,6 @@ mod tests {
             copy_candidates(Path::new("res://scene.gd")),
             vec![PathBuf::from("scene.gd")]
         );
-    }
-
-    /// Every candidate is plain names only on this host, whatever the
-    /// recorded path holds; on Windows a name that is a drive, a stream or a
-    /// device is not a file name, so no candidate holds one.
-    #[test]
-    fn every_candidate_is_plain_names_only() {
-        for recorded in [
-            "/a/C:/x.sh",
-            "/x/C:a.sh",
-            r"\\server\share\x\C:\a.sh",
-            "/x/a.sh:stream",
-            "/x/NUL",
-            "/x/../../a.sh",
-            "C:",
-            "/",
-            "",
-        ] {
-            for candidate in copy_candidates(Path::new(recorded)) {
-                assert!(
-                    ct_open_beneath::is_plain_relative(&candidate),
-                    "{recorded:?} gave {candidate:?}"
-                );
-            }
-        }
     }
 
     #[test]

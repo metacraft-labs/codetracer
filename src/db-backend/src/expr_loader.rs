@@ -12,7 +12,7 @@ use once_cell::sync::Lazy;
 use std::collections::HashMap;
 use std::error::Error;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 #[cfg(feature = "syntax-highlight")]
 use tree_sitter::{Node, Parser, Tree}; // Language,
@@ -3271,7 +3271,10 @@ pub fn is_within_bundle_root(root: &Path, candidate: &Path) -> bool {
     let Ok(relative) = candidate.strip_prefix(root) else {
         return false;
     };
-    if !relative.components().all(|c| matches!(c, Component::Normal(_))) {
+    // Plain names only, the rule every read beneath the root applies
+    // (`ct_open_beneath::is_plain_relative`): on Windows a drive, a stream or
+    // a device name is not a file within the root.
+    if !ct_open_beneath::is_plain_relative(relative) {
         return false;
     }
     match (fs::canonicalize(root), fs::canonicalize(candidate)) {

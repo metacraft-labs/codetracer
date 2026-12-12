@@ -53,6 +53,11 @@ fn a_name_that_is_not_one_plain_name_here_is_refused() {
         let error =
             open_beneath(&root, Path::new(&relative)).expect_err(&format!("{relative} was opened"));
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{relative}: {error}");
+        // Refused as a name, before anything is opened, not after.
+        assert!(
+            error.to_string().contains("plain names"),
+            "{relative}: {error}"
+        );
     }
     fs::remove_dir_all(&dir).unwrap();
 }
@@ -61,10 +66,15 @@ fn a_name_that_is_not_one_plain_name_here_is_refused() {
 fn a_name_windows_reserves_for_a_device_is_refused() {
     let dir = scratch("devices");
     let root = dir.join("root");
-    for relative in [r"x\NUL", r"x\nul.txt", r"x\CON"] {
+    for relative in [r"x\NUL", r"x\nul.txt", r"x\CON", r"x\a.sh.", r"x\a.sh "] {
         let error =
             open_beneath(&root, Path::new(relative)).expect_err(&format!("{relative} was opened"));
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{relative}: {error}");
+        // Refused as a name, before anything is opened, not after.
+        assert!(
+            error.to_string().contains("plain names"),
+            "{relative}: {error}"
+        );
     }
     fs::remove_dir_all(&dir).unwrap();
 }
