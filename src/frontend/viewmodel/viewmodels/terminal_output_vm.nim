@@ -199,6 +199,9 @@ type
     liveHistoryBuf*: string
     liveHistoryLastFlushMs*: int64
     liveHistoryMaterializedCount*: int
+    cachedRawTokens*: seq[RawOutputToken]
+    cachedRawTokensEventsLen*: int
+    cachedRawTokensFilter*: RawStreamFilter
     onCellClick*: proc(col, row: int) {.closure.}
       ## Fired when a cell (or terminal graphic overlay) is clicked in Screen view.
     onLiveStartRequest*: proc(): bool {.closure.}
@@ -281,6 +284,7 @@ proc setEvents*(vm: TerminalOutputVM; events: seq[TerminalOutputEvent];
   ## if they did, else the screen view when the output drives a screen.
   vm.screen = newTerminalScreenModel(events, cols, rows, resizes)
   vm.events.val = events
+  vm.cachedRawTokensEventsLen = -1
   vm.scrubPreview.val = -1
   vm.scrubSent = -1
   vm.scrubHeld = false
@@ -480,7 +484,7 @@ proc updateHcrMarkerFractions(vm: TerminalOutputVM) =
   var updated = list
   for i in 0 ..< updated.len:
     if updated[i].writeIndex >= 0:
-      updated[i].fraction = clamp(float(updated[i].writeIndex) / denom, 0.06, 0.92)
+      updated[i].fraction = clamp(float(updated[i].writeIndex) / denom, 0.06, 0.82)
   vm.hcrMarkers.val = updated
 
 proc materializeLiveHistory*(vm: TerminalOutputVM) =
@@ -636,7 +640,16 @@ proc setRawHexMode*(vm: TerminalOutputVM; hexMode: bool) =
     vm.liveModel.rawHexMode = hexMode
 
 proc rawTokens*(vm: TerminalOutputVM): seq[RawOutputToken] =
-  tokenizeRawOutput(vm.events.val, vm.rawFilter.val)
+  let evs = vm.events.val
+  let filt = vm.rawFilter.val
+  if vm.cachedRawTokensEventsLen == evs.len and
+     vm.cachedRawTokensFilter == filt and
+     (evs.len == 0 or vm.cachedRawTokens.len > 0):
+    return vm.cachedRawTokens
+  result = tokenizeRawOutput(evs, filt)
+  vm.cachedRawTokens = result
+  vm.cachedRawTokensEventsLen = evs.len
+  vm.cachedRawTokensFilter = filt
 
 proc rawHexRows*(vm: TerminalOutputVM; bytesPerRow = 16): seq[HexDumpRow] =
   formatRawHexAscii(vm.events.val, vm.rawFilter.val, bytesPerRow)
@@ -700,8 +713,8 @@ proc feedLiveOutput*(vm: TerminalOutputVM; data: string) =
     if frameComplete:
       let elapsed = vm.liveElapsedMs.val
       if vm.liveHistoryEvents.len == 0 or
-         vm.liveHistoryBuf.len >= 1024 or
-         (elapsed - vm.liveHistoryLastFlushMs) >= 80 or
+         vm.liveHistoryBuf.len >= 4096 or
+         (elapsed - vm.liveHistoryLastFlushMs) >= 320 or
          ("\x1b_G" in vm.liveHistoryBuf):
         vm.flushLiveHistoryChunk(force = false)
         vm.updateHcrMarkerFractions()
