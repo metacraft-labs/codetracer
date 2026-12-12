@@ -48,7 +48,9 @@ import ../../../../common/assertion_tally
 import ../../editing_core
 import ../../keymap/[overlay_rows, pointer_rows]
 
-const ExpectedAssertions = 1474
+const ExpectedAssertions = 1481
+  ## +7 on 2026-12-12, measured: a replayed macro's edit joins no edit
+  ## around it, and the control that three fast `x` are one undo step.
   ## +124 on 2026-12-12, measured: the Emacs suite's new and widened cases —
   ## M-u / M-l from twelve caret positions, pressed three times, with the mark
   ## active, undone and redone, and before typing; every shift row with the
@@ -809,6 +811,39 @@ suite "The Emacs base: shift-selection on the paging, buffer and word keys, and 
     ck d.text == "HELLO world\n"
     discard d.pressSpec("Ctrl+/")
     ck d.text == "hello world\n"
+
+  test "a replayed macro's edit joins no edit around it, however fast the keys come":
+    # `replay-macro` isolates the history before its first step and after
+    # its last edit (`operations.replayMacro`). M-u / M-l cannot show it:
+    # they select before their edit and deactivate the mark after it, and a
+    # selection already ends an undo group. A recorded Vim macro of a bare
+    # `x` can. Each key below comes 10 ms after the one before, well inside
+    # the history's grouping delay.
+    #
+    # The control first: three `x` typed that fast are ONE undo step, so the
+    # three steps after the replay are the replay's doing.
+    var c = docUnder(bkVim, "bcdefgh\n")
+    var t = 10_000'i64
+    for k in ["x", "x", "x"]:
+      discard c.applyKey(editScopeOf(c), k, t)
+      t += 10
+    ck c.text == "efgh\n"
+    discard c.press(["u"], startMs = 20_000)
+    ck c.text == "bcdefgh\n"
+    var d = docUnder(bkVim, "abcdefgh\n")
+    discard d.press(["q", "a", "x", "q", "a"])
+    ck d.text == "bcdefgh\n"
+    var now = 10_000'i64
+    for k in ["x", "@", "a", "x"]:
+      discard d.applyKey(editScopeOf(d), k, now)
+      now += 10
+    ck d.text == "efgh\n"
+    discard d.press(["u"], startMs = 20_000)
+    ck d.text == "defgh\n"    # the last `x` alone: the replay's event did not take it in
+    discard d.press(["u"], startMs = 21_000)
+    ck d.text == "cdefgh\n"   # the replay's `x` alone: it did not join the `x` before it
+    discard d.press(["u"], startMs = 22_000)
+    ck d.text == "bcdefgh\n"
 
   test "read-only: the shift rows still select; the writable rows resolve to nothing and leave the text":
     var d = docUnder(bkEmacs, "one\ntwo\n")
