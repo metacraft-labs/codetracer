@@ -1228,13 +1228,15 @@ proc jumpToEnd*(vm: VideoPlayerVM) =
   else:
     vm.frameVm.loadFrameByIndex(last)
 
-proc scrubTo*(vm: VideoPlayerVM; frame: int) =
+proc scrubTo*(vm: VideoPlayerVM; frame: int; recenterPrecision = true) =
   ## Scrub slider: implicit pause, then load the requested frame. Scrubbing off
   ## the right-hand LIVE edge immediately switches into History/Replay mode;
   ## snapping all the way to the right on a live session restores LIVE mode.
   vm.pause()
   let maxFrame = max(0, vm.frameVm.frameCount.val - 1)
   let clamped = if vm.frameVm.frameCount.val > 0: clamp(frame, 0, maxFrame) else: max(0, frame)
+  if recenterPrecision:
+    vm.precisionAnchor = clamped
   if vm.liveSessionAvailable.val and maxFrame > 0 and clamped >= maxFrame:
     vm.snapToLive()
   else:
@@ -1269,7 +1271,7 @@ proc clampScrub(vm: VideoPlayerVM; axis: ScrubAxis; position: int): int =
   if count > 0: max(0, min(position, count - 1)) else: max(0, position)
 
 proc beginScrub*(vm: VideoPlayerVM; axis: ScrubAxis; position: int;
-                 nowMs: float) =
+                 nowMs: float; recenterPrecision = true) =
   ## A press on a scrubber: the drag holds it, playback pauses (and is
   ## resumed on the release), and the pressed position is asked for.
   ## Scrubbing off the right-hand LIVE edge immediately enters History mode.
@@ -1279,6 +1281,8 @@ proc beginScrub*(vm: VideoPlayerVM; axis: ScrubAxis; position: int;
   if g.resumePlaying:
     vm.pause()
   let p = vm.clampScrub(axis, position)
+  if axis == scrubFrame and recenterPrecision:
+    vm.precisionAnchor = p
   if axis == scrubDraw or
       (vm.frameVm.frameCount.val > 0 and p < vm.frameVm.frameCount.val - 1):
     vm.enterHistoryMode()
@@ -1288,13 +1292,15 @@ proc beginScrub*(vm: VideoPlayerVM; axis: ScrubAxis; position: int;
     vm.askScrub(axis, step.request)
 
 proc dragScrub*(vm: VideoPlayerVM; axis: ScrubAxis; position: int;
-                nowMs: float): bool =
+                nowMs: float; recenterPrecision = true): bool =
   ## The pointer moved while the scrubber is held: the pane shows
   ## `position` at once; the player is asked for it only outside the
   ## coalescing window. Whether a request went.
   if not vm.gestureOf(axis).held:
     return false
   let clampedPos = vm.clampScrub(axis, position)
+  if axis == scrubFrame and recenterPrecision:
+    vm.precisionAnchor = clampedPos
   if axis == scrubDraw or
       (vm.frameVm.frameCount.val > 0 and clampedPos < vm.frameVm.frameCount.val - 1):
     vm.enterHistoryMode()
@@ -1436,11 +1442,12 @@ proc precisionFrameAtFrac*(vm: VideoPlayerVM; frac: float): int =
 
 proc scrubPrecisionFrac*(vm: VideoPlayerVM; frac: float) =
   ## Convenience headless/pointer scrubber for Scrubber 2 (Fine): maps `frac`
-  ## into `[win.lo .. win.hi]` and seeks directly via `scrubTo`.
+  ## into `[win.lo .. win.hi]` and seeks directly via `scrubTo` while keeping
+  ## `precisionAnchor` locked so `[win.lo .. win.hi]` never shifts under the pointer.
   if vm.isNil:
     return
   let target = vm.precisionFrameAtFrac(frac)
-  vm.scrubTo(target)
+  vm.scrubTo(target, recenterPrecision = false)
 
 proc frameLabel*(vm: VideoPlayerVM): string =
   ## The frame shown, over the last frame's index (the desktop's label,

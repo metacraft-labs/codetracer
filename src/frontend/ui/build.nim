@@ -838,71 +838,42 @@ when defined(js):
 @keyframes ct-build-hcr-emerald-flash {
   0% {
     box-shadow: inset 0 0 0 1.5px rgba(74, 222, 128, 0.95), inset 0 0 12px rgba(74, 222, 128, 0.34);
-    background-color: rgba(74, 222, 128, 0.22);
+    background-color: #2f4b3a;
   }
   100% {
     box-shadow: inset 0 0 0 1px rgba(74, 222, 128, 0.72), inset 0 0 6px rgba(74, 222, 128, 0.14);
-    background-color: rgba(74, 222, 128, 0.12);
+    background-color: #2a3c31;
   }
-}
-@keyframes ct-build-hcr-dot-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.42; transform: scale(0.82); }
 }
 .ct-build-hcr-indicator {
   position: relative !important;
   overflow: hidden !important;
 }
-.ct-build-hcr-indicator::before {
-  content: "";
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 5px;
-  height: 5px;
-  min-width: 5px;
-  min-height: 5px;
-  border-radius: 50%;
-  pointer-events: none;
-  z-index: 2;
+.ct-build-hcr-indicator.ct-build-hcr-compiling {
+  background-color: #3d3726 !important;
+  color: #fde047 !important;
+  animation: ct-build-hcr-amber-pulse 1.15s ease-in-out infinite !important;
 }
-.ct-build-hcr-indicator::after {
+.ct-build-hcr-indicator.ct-build-hcr-compiling::after {
   content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: 1;
-}
-.ct-build-hcr-indicator.ct-build-hcr-compiling {
-  background-color: rgba(250, 204, 21, 0.11) !important;
-  color: #fde047 !important;
-  animation: ct-build-hcr-amber-pulse 1.15s ease-in-out infinite !important;
-}
-.ct-build-hcr-indicator.ct-build-hcr-compiling::before {
-  background: #facc15;
-  animation: ct-build-hcr-dot-pulse 0.85s ease-in-out infinite;
-}
-.ct-build-hcr-indicator.ct-build-hcr-compiling::after {
-  background: linear-gradient(105deg, transparent 25%, rgba(250, 204, 21, 0.24) 50%, transparent 75%);
+  background: linear-gradient(105deg, transparent 25%, rgba(250, 204, 21, 0.22) 50%, transparent 75%);
   background-size: 220% 100%;
   animation: ct-build-hcr-shimmer 1.25s linear infinite;
 }
 .ct-build-hcr-indicator.ct-build-hcr-reloaded {
-  background-color: rgba(74, 222, 128, 0.12) !important;
+  background-color: #2a3c31 !important;
   box-shadow: inset 0 0 0 1px rgba(74, 222, 128, 0.72), inset 0 0 6px rgba(74, 222, 128, 0.14) !important;
   color: #bbf7d0 !important;
   animation: ct-build-hcr-emerald-flash 0.55s ease-out 1 !important;
 }
-.ct-build-hcr-indicator.ct-build-hcr-reloaded::before {
-  background: #4ade80;
-}
 .ct-build-hcr-indicator.ct-build-hcr-error {
-  background-color: rgba(248, 113, 113, 0.14) !important;
+  background-color: #3f2b2b !important;
   box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.80), inset 0 0 6px rgba(248, 113, 113, 0.18) !important;
   color: #fecaca !important;
-}
-.ct-build-hcr-indicator.ct-build-hcr-error::before {
-  background: #f87171;
 }
 """
 
@@ -970,6 +941,7 @@ when defined(js):
           host.removeAttribute('data-reprobuild-state');
           host.removeAttribute('data-hcr-gen');
           host.removeAttribute('data-hcr-symbol');
+          host.removeAttribute('title');
           return;
         }
         var cls = (state === 'compiling') ? 'ct-build-hcr-compiling'

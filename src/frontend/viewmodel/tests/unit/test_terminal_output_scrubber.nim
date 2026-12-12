@@ -25,7 +25,7 @@ import ../../viewmodels/[
 import ../../views/[isonim_terminal_output_view, isonim_cell_history_view]
 
 # Single-line declaration read by `ci/lib/run-nim-test-lane.sh`.
-const ExpectedAssertions = 330
+const ExpectedAssertions = 341
 
 var countedAssertions = 0
 
@@ -883,6 +883,60 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
     termVm.materializeLiveHistory()
     ck termVm.screen.offered
     ck termVm.view.val == tvScreen
+
+  test "Coarse drag stays 1:1 with pointer, glides precision window smoothly, and preserves monotonic replay clock":
+    let backend = newMockBackendService(autoRespond = true)
+    let store = createReplayDataStore(backend.toBackendService())
+    let termVm = createTerminalOutputVM(store)
+    var evs: seq[TerminalOutputEvent] = @[]
+    for i in 0 ..< 53:
+      evs.add mkEv("\e[1;1Hrow-" & $i, uint64(100 + i * 10), i)
+    termVm.setEvents(evs, cols = 40, rows = 6)
+    termVm.liveModel = newTerminalOutputModel(evs, cols = 40, rows = 6, hasLiveProcess = true)
+    termVm.hasLiveProcess.val = true
+    discard termVm.switchToLive()
+    termVm.setLiveElapsedMs(59_100'i64)
+    termVm.setPrecisionZoom(0.72)
+
+    # Clicking at 94% on Coarse track enters Replay without snapping back to LIVE
+    # (old bug: >= 0.93 snapped back to LIVE and oscillated when track resized!)
+    let slot94 = termVm.coarseSlotForFrac(0.94)
+    ck slot94 < evs.len
+    termVm.scrubToSlot(slot94)
+    ck termVm.paneMode.val == tmdRecorded
+    let pct94 = scrubberProgressPct(termVm)
+    ck abs(pct94 - 94.0) <= 2.5
+
+    # Only far-right LIVE zone (>= 0.985) snaps back to LIVE, and resets scrub state cleanly
+    ck termVm.coarseSlotForFrac(0.99) == evs.len
+    termVm.scrubToSlot(evs.len)
+    ck termVm.paneMode.val == tmdLive
+    ck not termVm.scrubHeld
+    ck not termVm.scrubInFlight
+    ck termVm.scrubPreview.val == -1
+
+    # Advancing liveElapsedMs after returning to LIVE does NOT make earlier Replay timestamps drift forward!
+    termVm.setLiveElapsedMs(64_000'i64)
+    termVm.scrubToSlot(52)
+    let ts52 = termVm.displayedClockMs()
+    termVm.scrubToSlot(50)
+    let ts50 = termVm.displayedClockMs()
+    ck ts50 < ts52
+
+    # Dragging Coarse smoothly glides precisionAnchor (zero sawtooth jump on Fine thumb!)
+    termVm.scrubToSlot(30, recenterPrecision = true)
+    let p30 = termVm.precisionProgressPct()
+    termVm.scrubToSlot(25, recenterPrecision = true)
+    let p25 = termVm.precisionProgressPct()
+    ck abs(p30 - p25) < 10.0
+
+    # Dragging Fine keeps precisionWindowRange rock-steady under the pointer
+    let winBefore = termVm.precisionWindowRange()
+    termVm.scrubPrecisionFrac(0.0)
+    let winAfterLo = termVm.precisionWindowRange()
+    termVm.scrubPrecisionFrac(1.0)
+    let winAfterHi = termVm.precisionWindowRange()
+    ck winAfterLo == winBefore and winAfterHi == winBefore
 
   whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions

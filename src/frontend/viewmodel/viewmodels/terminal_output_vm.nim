@@ -178,6 +178,9 @@ type
       ## Dynamically measured terminal row count for real PTY reflow.
     liveElapsedMs*: Signal[int64]
       ## Running session clock in milliseconds while snapped to LIVE.
+    recordedDurationMs*: int64
+      ## Frozen replay timeline duration floor captured when leaving LIVE so
+      ## recorded write timestamps remain strictly monotonic across LIVE <-> REPLAY.
     hcrMarkers*: Signal[seq[TerminalHcrMarker]]
       ## Hot Code Reload event markers rendered on the scrubber track.
     eventTimestampsMs*: seq[int64]
@@ -291,6 +294,7 @@ proc setEvents*(vm: TerminalOutputVM; events: seq[TerminalOutputEvent];
   vm.scrubInFlight = false
   vm.scrubPending = -1
   vm.externalJumpPin = false
+  vm.recordedDurationMs = 0'i64
   if not vm.liveModel.isNil:
     vm.liveModel.recordedEvents = events
     vm.liveModel.recordedResizes = resizes
@@ -347,6 +351,7 @@ proc clearLines*(vm: TerminalOutputVM) =
   vm.scrubInFlight = false
   vm.scrubPending = -1
   vm.externalJumpPin = false
+  vm.recordedDurationMs = 0'i64
   vm.screenVersion.val = vm.screenVersion.val + 1
 
 proc landScrub(vm: TerminalOutputVM; rrTicks: uint64)
@@ -404,7 +409,10 @@ proc writeTimestampMs*(vm: TerminalOutputVM; writeIdx: int): int64 =
   let idx = min(writeIdx, evs.len - 1)
   if idx < vm.eventTimestampsMs.len and vm.eventTimestampsMs[idx] >= 0:
     return vm.eventTimestampsMs[idx]
-  let liveFloor = max(int64(evs.len) * 850'i64, vm.liveElapsedMs.val)
+  let durationRef =
+    if vm.recordedDurationMs > 0'i64: vm.recordedDurationMs
+    else: vm.liveElapsedMs.val
+  let liveFloor = max(int64(evs.len) * 850'i64, durationRef)
   if evs.len == 1:
     return max(0'i64, liveFloor - 400'i64)
   let firstTick = evs[0].rrTicks
@@ -655,6 +663,8 @@ proc rawHexRows*(vm: TerminalOutputVM; bytesPerRow = 16): seq[HexDumpRow] =
   formatRawHexAscii(vm.events.val, vm.rawFilter.val, bytesPerRow)
 
 proc switchToRecorded*(vm: TerminalOutputVM; snapshotEventIndex = -1): bool =
+  if vm.liveElapsedMs.val > 0'i64 and vm.recordedDurationMs <= 0'i64:
+    vm.recordedDurationMs = vm.liveElapsedMs.val
   if vm.captureLiveHistory:
     vm.materializeLiveHistory()
   if vm.liveModel.isNil:
@@ -681,6 +691,10 @@ proc switchToLive*(vm: TerminalOutputVM): tuple[ok: bool; reason: string] =
   if result.ok:
     vm.cellPickerActive.val = false
     vm.scrubPreview.val = -1
+    vm.scrubSent = -1
+    vm.scrubHeld = false
+    vm.scrubInFlight = false
+    vm.scrubPending = -1
     vm.externalJumpPin = false
     vm.liveStatusMessage.val = ""
     vm.liveVersion.val = vm.liveVersion.val + 1
@@ -890,6 +904,8 @@ proc scrubTo*(vm: TerminalOutputVM; write: int) =
   if n == 0:
     return
   let w = max(0, min(n - 1, write))
+  if vm.scrubHeld and vm.scrubPreview.val == w:
+    return
   vm.externalJumpPin = false
   vm.scrubPreview.val = w
   vm.scrubHeld = true
@@ -952,23 +968,57 @@ proc scrubberCurrentSlot*(vm: TerminalOutputVM): int =
     let w = vm.shownWrite.val
     if w < 0: 0 else: min(w, max(0, n - 1))
 
-proc scrubToSlot*(vm: TerminalOutputVM; slot: int) =
+const
+  CoarseLiveSnapThreshold* = 0.985
+    ## Only the far-right 1.5% LIVE zone on the Coarse scrubber snaps to LIVE,
+    ## keeping the recorded range linearly aligned 1:1 with `scrubberProgressPct`
+    ## with zero systematic thumb overshoot and zero LIVE/REPLAY oscillation.
+
+proc coarseSlotForFrac*(vm: TerminalOutputVM; frac: float): int =
+  ## Exact inverse of `scrubberProgressPct`: maps normalized track fraction
+  ## `[0.0 .. 1.0]` linearly onto `[0 .. scrubberMaxSlot()]` so the Coarse
+  ## thumb stays directly under the pointer at every pixel.
+  if vm.isNil:
+    return 0
+  let f = clamp(frac, 0.0, 1.0)
+  let n =
+    if vm.captureLiveHistory: max(vm.events.val.len, vm.liveHistoryEvents.len)
+    else: vm.events.val.len
+  if vm.canSnapLive():
+    if f >= CoarseLiveSnapThreshold:
+      return n
+    if n <= 0:
+      return 0
+    return max(0, min(n - 1, int(round(f * float(n)))))
+  if n <= 1:
+    return 0
+  max(0, min(n - 1, int(round(f * float(n - 1)))))
+
+proc scrubToSlot*(vm: TerminalOutputVM; slot: int;
+                  recenterPrecision = true) =
   ## Unified scrubber seek: dragging/snapping to the far-right LIVE slot enters
   ## LIVE mode automatically; dragging to any earlier slot enters Replay mode
-  ## and seeks to that write.
+  ## and seeks to that write. When `recenterPrecision` is true (Coarse drag),
+  ## `precisionAnchor` glides smoothly with the cursor so the Fine bracket &
+  ## thumb never sawtooth/teleport.
   if vm.isNil:
     return
   if vm.captureLiveHistory:
     vm.materializeLiveHistory()
   let n = vm.events.val.len
   if vm.canSnapLive() and slot >= n:
+    if recenterPrecision:
+      vm.precisionAnchor = n
     discard vm.switchToLive()
     return
   if n == 0:
     return
+  let clamped = max(0, min(n - 1, slot))
+  if recenterPrecision:
+    vm.precisionAnchor = clamped
   if vm.paneMode.val == tmdLive:
-    discard vm.switchToRecorded(snapshotEventIndex = max(0, min(n - 1, slot)))
-  vm.scrubTo(max(0, min(n - 1, slot)))
+    discard vm.switchToRecorded(snapshotEventIndex = clamped)
+  vm.scrubTo(clamped)
 
 proc stepTarget*(vm: TerminalOutputVM; delta: int): int =
   ## The write a step of `delta` writes from the shown one lands on, -1 when
@@ -1060,6 +1110,7 @@ proc precisionProgressPct*(vm: TerminalOutputVM): float =
 
 proc scrubPrecisionFrac*(vm: TerminalOutputVM; frac: float) =
   ## Scrub within Scrubber 2's zoomed `[lo .. hi]` vicinity window (`frac` in `0..1`).
+  ## Keeps `precisionAnchor` locked so `[lo .. hi]` never slides under the pointer.
   if vm.isNil:
     return
   if vm.captureLiveHistory:
@@ -1069,7 +1120,7 @@ proc scrubPrecisionFrac*(vm: TerminalOutputVM; frac: float) =
     return
   let clamped = max(0.0, min(1.0, frac))
   let target = win.lo + int(round(clamped * float(win.span)))
-  vm.scrubToSlot(target)
+  vm.scrubToSlot(target, recenterPrecision = false)
 
 proc stepByteGroup*(vm: TerminalOutputVM; delta: int): int =
   ## Fine byte-group stepper (`‹` / `›`): steps by EXACTLY 1 terminal-affecting

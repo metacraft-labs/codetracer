@@ -550,7 +550,6 @@ when defined(js):
   background: #f3f3f3;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
   pointer-events: none;
-  transition: background-color 100ms ease;
 }
 
 .isonim-video-player .ct-vp-track-wrap:hover .ct-vp-track-thumb {
@@ -580,9 +579,13 @@ when defined(js):
   font-size: 9.5px;
   font-variant-numeric: tabular-nums;
   color: #8c8c94;
-  min-width: 14px;
+  width: 26px;
+  min-width: 26px;
+  max-width: 26px;
   text-align: center;
-  flex: 0 0 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  flex: 0 0 26px;
   user-select: none;
 }
 
@@ -669,6 +672,7 @@ when defined(js):
   align-items: center;
   justify-content: center;
   gap: 5px;
+  min-width: 96px;
   height: 20px;
   margin: 0 !important;
   padding: 0 6px;
@@ -843,27 +847,59 @@ body.theme-light .isonim-video-player .ct-vp-live-edge-btn.is-live {
     (function(el, onEvent) {
       if (!el || el.__ctVpTrackBound) return;
       el.__ctVpTrackBound = true;
-      function fracFor(ev) {
+      function measureRail() {
+        var rail = el.querySelector ? el.querySelector('.ct-vp-track-rail') : null;
+        if (rail) {
+          var rr = rail.getBoundingClientRect();
+          if (rr && rr.width > 0) return { left: rr.left, width: rr.width };
+        }
         var rect = el.getBoundingClientRect();
-        if (!rect || rect.width <= 0) return 0;
+        if (!rect || rect.width <= 0) return null;
         var pad = 4;
-        var span = Math.max(1, rect.width - pad * 2);
-        var rel = (ev.clientX - rect.left - pad) / span;
+        return { left: rect.left + pad, width: Math.max(1, rect.width - pad * 2) };
+      }
+      function fracFor(ev, lockedRect) {
+        var r = lockedRect || measureRail();
+        if (!r || r.width <= 0) return 0;
+        var rel = (ev.clientX - r.left) / r.width;
         return Math.max(0, Math.min(1, rel));
       }
       el.addEventListener('pointerdown', function(ev) {
         if (ev.button !== 0) return;
         ev.preventDefault();
+        var lockedRect = measureRail();
+        var rafId = 0;
+        var pendingFrac = 0;
+        var active = true;
         if (el.setPointerCapture) {
           try { el.setPointerCapture(ev.pointerId); } catch (_) {}
         }
-        onEvent(fracFor(ev), 0);
-        function onMove(mv) { onEvent(fracFor(mv), 1); }
+        onEvent(fracFor(ev, lockedRect), 0);
+        function onMove(mv) {
+          if (!active) return;
+          pendingFrac = fracFor(mv, lockedRect);
+          if (typeof requestAnimationFrame === 'function') {
+            if (!rafId) {
+              rafId = requestAnimationFrame(function() {
+                rafId = 0;
+                if (active) onEvent(pendingFrac, 1);
+              });
+            }
+          } else {
+            onEvent(pendingFrac, 1);
+          }
+        }
         function onUp(up) {
+          if (!active) return;
+          active = false;
+          if (rafId && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
           window.removeEventListener('pointermove', onMove);
           window.removeEventListener('pointerup', onUp);
           window.removeEventListener('pointercancel', onUp);
-          onEvent(fracFor(up), 2);
+          onEvent(fracFor(up, lockedRect), 2);
         }
         window.addEventListener('pointermove', onMove);
         window.addEventListener('pointerup', onUp);
@@ -2114,31 +2150,33 @@ when defined(js):
         else:
           applyViewportImageRect(stage, image, false,
             0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-    proc dispatchFrameScrub(frame, phase: int) =
+    proc dispatchFrameScrub(frame, phase: int; recenterPrecision = true) =
       if scrubDisabled(capturedVm): return
       let now = nowMs()
       case phase
       of 0:
-        capturedVm.beginScrub(scrubFrame, frame, now)
+        capturedVm.beginScrub(scrubFrame, frame, now, recenterPrecision)
       of 1:
         if not capturedVm.frameScrub.held:
-          capturedVm.beginScrub(scrubFrame, frame, now)
+          capturedVm.beginScrub(scrubFrame, frame, now, recenterPrecision)
         else:
-          discard capturedVm.dragScrub(scrubFrame, frame, now)
+          discard capturedVm.dragScrub(scrubFrame, frame, now, recenterPrecision)
       else:
         # A keyboard change (or a programmatic one) arrives with no press:
         # it is a whole drag of its own.
         if not capturedVm.frameScrub.held:
-          capturedVm.beginScrub(scrubFrame, frame, now)
+          capturedVm.beginScrub(scrubFrame, frame, now, recenterPrecision)
         capturedVm.releaseScrub(scrubFrame, frame, now)
 
     let scrub = querySelector(panel, cstring".video-player-scrub-range")
     if not isNilElement(scrub):
-      setScrubRangeHandler(scrub, dispatchFrameScrub)
+      setScrubRangeHandler(scrub, proc(frame, phase: int) =
+        dispatchFrameScrub(frame, phase, recenterPrecision = true))
 
     let precRange = querySelector(panel, cstring".video-player-precision-range")
     if not isNilElement(precRange):
-      setScrubRangeHandler(precRange, dispatchFrameScrub)
+      setScrubRangeHandler(precRange, proc(frame, phase: int) =
+        dispatchFrameScrub(frame, phase, recenterPrecision = false))
 
     let zoomRange = querySelector(panel, cstring".video-player-zoom-range")
     if not isNilElement(zoomRange):
@@ -2153,14 +2191,14 @@ when defined(js):
       wireVpTrackPointer(coarseWrap, proc(frac: float; phase: int) =
         let maxF = capturedVm.coarseMaxFrame()
         let frame = int(round(clamp(frac, 0.0, 1.0) * float(maxF)))
-        dispatchFrameScrub(frame, phase))
+        dispatchFrameScrub(frame, phase, recenterPrecision = true))
 
     # Scrubber 2: Fine time-window pointer track
     let precWrap = querySelector(panel, cstring".ct-vp-precision-wrap")
     if not isNilElement(precWrap):
       wireVpTrackPointer(precWrap, proc(frac: float; phase: int) =
         let frame = capturedVm.precisionFrameAtFrac(frac)
-        dispatchFrameScrub(frame, phase))
+        dispatchFrameScrub(frame, phase, recenterPrecision = false))
 
     # Slider 3: Precision time-window span pointer track
     let zoomWrap = querySelector(panel, cstring".ct-vp-zoom-wrap")

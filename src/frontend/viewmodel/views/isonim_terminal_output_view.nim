@@ -432,9 +432,13 @@ when defined(js):
   font-size: 9.5px;
   font-variant-numeric: tabular-nums;
   color: #8c8c94;
-  min-width: 18px;
+  width: 28px;
+  min-width: 28px;
+  max-width: 28px;
   text-align: center;
-  flex: 0 0 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  flex: 0 0 28px;
   user-select: none;
 }
 
@@ -635,7 +639,6 @@ when defined(js):
   background: #f3f3f3;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
   pointer-events: none;
-  transition: background-color 100ms ease;
 }
 
 .isonim-terminal-output .ct-term-track-wrap:hover .ct-term-track-thumb {
@@ -704,11 +707,16 @@ when defined(js):
   pointer-events: none;
 }
 
-/* Matches `.ct-omniscience-loop` readout pill */
+/* Matches `.ct-omniscience-loop` readout pill — FIXED WIDTH so LIVE <-> REPLAY
+   and changing write counts (9/53 -> 10/53 -> 53/53) cause 0.00px Coarse track resize! */
 .isonim-terminal-output .ct-term-clock-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 5px;
+  width: 170px;
+  min-width: 170px;
+  max-width: 170px;
   height: 22px;
   padding: 0 7px;
   border-radius: 4px;
@@ -716,8 +724,9 @@ when defined(js):
   background: #222222;
   color: #f3f3f3;
   cursor: pointer;
-  flex: 0 0 auto;
+  flex: 0 0 170px;
   box-sizing: border-box;
+  overflow: hidden;
   transition: background-color 100ms ease, border-color 100ms ease;
 }
 
@@ -751,6 +760,9 @@ when defined(js):
   letter-spacing: 0.04em;
   color: #bbf7d0;
   text-transform: uppercase;
+  min-width: 42px;
+  text-align: left;
+  flex: 0 0 42px;
 }
 
 .isonim-terminal-output .ct-term-clock-pill:not(.is-live) .ct-term-live-badge {
@@ -763,6 +775,9 @@ when defined(js):
   font-variant-numeric: tabular-nums;
   color: #f3f3f3;
   letter-spacing: -0.01em;
+  min-width: 46px;
+  text-align: left;
+  flex: 0 0 46px;
 }
 
 .isonim-terminal-output .ct-term-clock-meta {
@@ -770,6 +785,10 @@ when defined(js):
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   color: #919191;
+  margin-left: auto;
+  text-align: right;
+  white-space: nowrap;
+  flex: 1 1 auto;
 }
 
 .isonim-terminal-output .ct-term-divider {
@@ -941,16 +960,33 @@ when defined(js):
       if (!track || track.__ctTrackPointerWired) return;
       track.__ctTrackPointerWired = true;
       var dragging = false;
+      var lockedRect = null;
+      var rafId = 0;
+      var pendingFrac = 0;
+      function measureRail() {
+        var rail = track.querySelector ? track.querySelector('.ct-term-track-rail') : null;
+        var r = (rail || track).getBoundingClientRect();
+        if (r && r.width > 0) return { left: r.left, width: r.width };
+        return null;
+      }
       function calcFrac(ev) {
-        var r = track.getBoundingClientRect();
+        var r = lockedRect || measureRail();
         if (!r || r.width <= 0) return 0;
         var f = (ev.clientX - r.left) / r.width;
         return Math.max(0, Math.min(1, f));
       }
+      function cancelPending() {
+        if (rafId && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(rafId);
+        }
+        rafId = 0;
+      }
       track.addEventListener('pointerdown', function(ev) {
         if (ev.button !== 0) return;
         ev.preventDefault();
+        cancelPending();
         dragging = true;
+        lockedRect = measureRail();
         if (track.setPointerCapture) {
           try { track.setPointerCapture(ev.pointerId); } catch (e) {}
         }
@@ -959,12 +995,25 @@ when defined(js):
       track.addEventListener('pointermove', function(ev) {
         if (!dragging) return;
         ev.preventDefault();
-        onFrac(calcFrac(ev), false);
+        pendingFrac = calcFrac(ev);
+        if (typeof requestAnimationFrame === 'function') {
+          if (!rafId) {
+            rafId = requestAnimationFrame(function() {
+              rafId = 0;
+              if (dragging) onFrac(pendingFrac, false);
+            });
+          }
+        } else {
+          onFrac(pendingFrac, false);
+        }
       });
       function finish(ev) {
         if (!dragging) return;
+        cancelPending();
         dragging = false;
-        onFrac(calcFrac(ev), true);
+        var finalFrac = calcFrac(ev);
+        lockedRect = null;
+        onFrac(finalFrac, true);
       }
       track.addEventListener('pointerup', finish);
       track.addEventListener('pointercancel', finish);
@@ -1679,11 +1728,11 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.addEventListener(precRange, "input", proc() =
     let v = valueOf[R, N](r, precRange)
     if v.len > 0:
-      try: vm.scrubToSlot(parseInt(v)) except ValueError: discard)
+      try: vm.scrubToSlot(parseInt(v), recenterPrecision = false) except ValueError: discard)
   r.addEventListener(precRange, "change", proc() =
     let v = valueOf[R, N](r, precRange)
     if v.len > 0:
-      try: vm.scrubToSlot(parseInt(v)) except ValueError: discard
+      try: vm.scrubToSlot(parseInt(v), recenterPrecision = false) except ValueError: discard
     if vm.paneMode.val == tmdRecorded:
       discard vm.releaseScrub())
 
@@ -1694,26 +1743,15 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
 
   when defined(js):
     when N is isonim_dom.Element:
-      # Scrubber 1: Coarse pointer drag (right-edge snaps to LIVE)
+      # Scrubber 1: Coarse pointer drag (exact 1:1 bijection with scrubberProgressPct;
+      # only the far-right LIVE zone >= 0.985 snaps to LIVE, with zero track resize!)
       wireScrubberTrackPointer(isonim_dom.Node(trackWrap), proc(frac: float; commit: bool) =
         if vm.captureLiveHistory:
           vm.materializeLiveHistory()
-        let n = vm.events.val.len
-        if vm.canSnapLive():
-          if frac >= 0.93:
-            vm.scrubToSlot(n)
-            return
-          if n > 0:
-            let scaled = clamp(frac / 0.93, 0.0, 1.0)
-            let target = int(round(scaled * float(max(0, n - 1))))
-            vm.scrubToSlot(target)
-            if commit:
-              discard vm.releaseScrub()
-        elif n > 0:
-          let target = int(round(frac * float(max(0, n - 1))))
-          vm.scrubToSlot(target)
-          if commit:
-            discard vm.releaseScrub())
+        let slot = vm.coarseSlotForFrac(frac)
+        vm.scrubToSlot(slot, recenterPrecision = true)
+        if commit and vm.paneMode.val == tmdRecorded:
+          discard vm.releaseScrub())
 
       # Scrubber 2: Precision zoomed-vicinity pointer drag
       wireScrubberTrackPointer(isonim_dom.Node(precWrap), proc(frac: float; commit: bool) =

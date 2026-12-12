@@ -26,7 +26,7 @@
 .ct-origin-terminator-row
 .ct-origin-badge-text
 .ct-origin-badge-fn
-  font-family: "SpaceMono"
+  font-family: "SpaceMono", "FiraMono", monospace
 
 // Event log and table cells: ticks, indexes and program output.  Header cells
 // and the empty-table message stay on the interface face.
@@ -34,7 +34,7 @@
 .rr-ticks-time
 .direct-location-rr-ticks
 .data-table td:not(.dt-empty):not(.dataTables_empty)
-  font-family: "SpaceMono"
+  font-family: "SpaceMono", "FiraMono", monospace
 
 // Flow steps, low-level instructions and addresses.
 .flow-step-index
@@ -63,14 +63,14 @@
 .agent-test-run-output
 .agent-evidence-command
 .agent-evidence-output
-  font-family: "SpaceMono"
+  font-family: "SpaceMono", "FiraMono", monospace
 
 // Code typed into a terminal.  `!important`, and a class-qualified selector,
 // only to beat `input { font-family: "SpaceGrotesk" !important }` (input.styl),
 // which is right for every other field.
 .shell-component .shell-input
 #repl-input
-  font-family: "SpaceMono" !important
+  font-family: "SpaceMono", "FiraMono", monospace !important
 
 // Locations, URLs and graphics data.
 .request-row .request-col-url
@@ -94,4 +94,4 @@
 .video-player-loupe-readout
 .video-player-loupe-rgba
 .video-player-selected-pixel
-  font-family: "SpaceMono"
+  font-family: "SpaceMono", "FiraMono", monospace
