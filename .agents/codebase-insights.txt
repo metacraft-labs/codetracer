@@ -15,15 +15,14 @@
   there Expand Selection answers by its fallback chain (word, quotes,
   brackets, indent block, line, document) and the tree-only operations
   refuse `rrStaleParse`. Only the eleven tree-sitter grammars produce trees.
-- 2026-12-10: `reindent-selection` (Vim's and Kakoune's `=`) is gated on the
-  bare `parse == pfFresh` flag, and past the gate its body is a placeholder:
-  every selected line gets exactly ONE indent unit, whatever its depth. It
-  was unreachable while no parse was ever fresh; now that the terminal
-  installs one, `==` there rewrites indentation instead of refusing. The
-  vocabulary sweep asserts that every operation acts, this one included
-  (`vocabulary_generator`'s `reindent-selection` row expects the text to
-  change), so making it refuse until it can ask the language — as its own
-  doc comment says it should — means restating that sweep.
+- 2026-12-12: `reindent-selection` (Vim's and Kakoune's `=`) refuses by name
+  with `rrHostRequired`, whatever the parse: the core has no indenter, and
+  the only guess it could make (one indent unit per selected line) flattens
+  nested code. The vocabulary sweep holds it to that as a DECLARED refusal
+  (`ScenarioSpec.refuses`, listed by name in the laws suite's
+  `DeclaredRefusalNames`); every other row must act. When an indenter lands
+  (a grammar's indent queries, or the host's formatting), drop the row's
+  `refuses`, give it witnesses and take it off that list.
 - 2026-12-12: `history.popUndoSelection` is CodeMirror's `undoSelection`: when
   the top event is an edit with no selection recorded after it, it returns
   the edit's own inverse (`hskChange`). Anything that means "walk back the

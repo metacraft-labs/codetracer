@@ -1683,11 +1683,14 @@ proc cDedentSelection(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
 proc cReindentSelection(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   ## §2.2 C: *"ask the language for the right indentation"*. There is no
   ## language service in the model, so this refuses by name rather than
-  ## guessing — §5.1's rule, and the same refusal the syntax motions take.
-  if st.parse != pfFresh: return refused(st, rrStaleParse)
-  let unit = st.indentUnit
-  settle(st, rewriteLines(env, st, proc (s: string): string =
-    unit & s.strip(leading = true, trailing = false)))
+  ## guessing — §5.1's rule — WITH A PARSE OR WITHOUT ONE. A syntax tree says
+  ## where the blocks are, not how deep each line belongs (that is a
+  ## grammar's indent rules, or a language server's formatting), and the one
+  ## guess the core could make, a single indent unit per selected line,
+  ## flattens nested code: in Python or Nim that changes what the program
+  ## means. Vim's `=` and Kakoune's `=` are bound to this and refuse with it,
+  ## until an indenter the host provides answers instead.
+  refused(st, rrHostRequired)
 
 proc commentedLine(st: EditorState; s: string): string =
   let i = indentWidthOf(s)

@@ -86,7 +86,13 @@ import ../generators/vocabulary_generator
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a static assertion count when a suite dies before printing.
-const ExpectedAssertions = 10226
+const ExpectedAssertions = 10422
+  ## **+196 ON 2026-12-12**: `reindent-selection` refuses by name with a
+  ## parse too, so the sweep holds its row to that declared refusal (three
+  ## checks a document instead of two, +18); it left the parse-hungry list
+  ## (−4); the declared refusals are asserted by name (+1); and a new test
+  ## holds it to refusing on every document at every parse state
+  ## (18 × 10 + 1 = 181).
   ## **+117 ON 2026-12-10**: `select-parent-syntax` left the parse-hungry
   ## list (fourteen to thirteen, four checks each), each of the thirteen
   ## also checks that the `pfFresh` flag without a tree refuses (twelve of
@@ -135,6 +141,13 @@ const
   ExpectedDisplayIndependent = 233
   ExpectedScenarioDocs = 18
   ExpectedCorpusClasses = 9
+
+  DeclaredRefusalNames = ["reindent-selection"]
+    ## **THE MAIN SWEEP'S DECLARED REFUSALS, BY NAME** (`ScenarioSpec.refuses`):
+    ## operations that refuse with a declared reason on every document however
+    ## their scenario is prepared, so the sweep holds them to that instead of
+    ## to acting. `reindent-selection` has no indenter in the core to answer
+    ## with (`operations.cReindentSelection`).
 
   DisplayDependentNames = [
     ## **THE SECOND SWEEP'S POSITIVE CASES, ASSERTED BY NAME.** 200 of the 224
@@ -491,10 +504,13 @@ suite "PLAT-30: the population is declared, and every part of it is asserted":
     for m in mismatched: checkpoint(m)
     ck mismatched.len == 0
     # …and every row carries at least one witness. A row with an empty check
-    # set would be an operation swept and graded on nothing.
+    # set would be an operation swept and graded on nothing. A row that
+    # declares its refusal has the reason as its witness, which the sweep
+    # asserts with "moves nothing", and no checks: they would never be read.
     var witnessless: seq[string] = @[]
     for s in specs:
-      if s.checks.card == 0: witnessless.add s.decl
+      if s.refuses == rrNone and s.checks.card == 0: witnessless.add s.decl
+      if s.refuses != rrNone and s.checks.card > 0: witnessless.add s.decl
     for w in witnessless: checkpoint("no witness: " & w)
     ck witnessless.len == 0
 
@@ -534,6 +550,14 @@ suite "PLAT-30: every operation, driven directly against corpus documents":
         of ooActed: inc actedTotal
         of ooNoOp: inc noOpTotal
         of ooRefused: inc refusedTotal
+        if sc.spec.refuses != rrNone:
+          # A DECLARED REFUSAL (`ScenarioSpec.refuses`, by name in
+          # `DeclaredRefusalNames`): on the scenario built for it, it refuses
+          # with exactly the declared reason and moves nothing.
+          ck res.outcome == ooRefused
+          ck res.refusal == sc.spec.refuses
+          ck res.state == sc.state
+          continue
         if res.outcome != ooActed:
           checkpoint(d.id & " / " & op.name & ": " & $res.outcome & " " & $res.refusal)
         # §34: the INPUT made it act. An operation that no-ops on the
@@ -653,14 +677,24 @@ suite "PLAT-30: the sweeps' own counts, asserted as equalities":
 
   whenEveryTestRan "the operation sweep ACTED on every operation of every document":
     let cells = ExpectedOperations * ExpectedScenarioDocs
+    let declared = DeclaredRefusalNames.len * ExpectedScenarioDocs
     checkpoint("acted " & $actedTotal & " / no-op " & $noOpTotal &
                " / refused " & $refusedTotal & " of " & $cells)
     # §34's second rule: EQUALITIES, not floors. A population in which most
     # operations no-op passes every "at least one acted" check ever written.
-    ck actedTotal == cells
+    # The only refusals are the declared ones, on every document.
+    ck actedTotal == cells - declared
     ck noOpTotal == 0
-    ck refusedTotal == 0
+    ck refusedTotal == declared
     ck actedTotal + noOpTotal + refusedTotal == cells
+
+  test "the declared refusals are by name":
+    # A row that declares a refusal leaves the main sweep's acted count, so
+    # which rows do is asserted by name, as the display sweep's 24 are.
+    var declared: seq[string] = @[]
+    for op in ops:
+      if specFor(vocab[op.decl].name).refuses != rrNone: declared.add op.name
+    ck declared == @DeclaredRefusalNames
 
   whenEveryTestRan "every scenario document was used, the same number of times":
     ck docsUsed.len == ExpectedScenarioDocs
@@ -675,19 +709,20 @@ suite "PLAT-30: the sweeps' own counts, asserted as equalities":
     ck positiveDiffering + negativeIdentical == ExpectedOperations
 
   test "the refusal arm exists and is reached, two-sidedly":
-    # The main sweep asserts nothing refuses. That is only meaningful if a
-    # refusal is REACHABLE — otherwise `acted == 4032` is a statement about a
-    # model with no refusals in it at all. Thirteen operations need a parse;
-    # with `pfStale` they refuse by name, and with a parse installed they do
-    # not. (`select-parent-syntax` was the fourteenth until it learned to
-    # answer without one; the test after this one holds it to that.)
+    # The main sweep asserts nothing refuses but its declared refusals. That
+    # is only meaningful if a refusal is REACHABLE — otherwise `acted == 4032`
+    # is a statement about a model with no refusals in it at all. Twelve
+    # operations need a parse; with `pfStale` they refuse by name, and with a
+    # parse installed they do not. (`select-parent-syntax` was the
+    # fourteenth until it learned to answer without one, and
+    # `reindent-selection` the thirteenth until it refused with one too; the
+    # tests after this one hold each to that.)
     let parseHungry = ["move-syntax-left", "extend-syntax-left", "select-syntax-left",
                        "move-syntax-right", "extend-syntax-right", "select-syntax-right",
                        "select-inner-syntax-node", "select-around-syntax-node",
                        "select-inner-function", "select-around-function",
-                       "select-inner-argument", "select-around-argument",
-                       "reindent-selection"]
-    ck parseHungry.len == 13
+                       "select-inner-argument", "select-around-argument"]
+    ck parseHungry.len == 12
     let d = docs[0]
     for name in parseHungry:
       let op = ops[operationNamed(name)]
@@ -710,8 +745,33 @@ suite "PLAT-30: the sweeps' own counts, asserted as equalities":
       flagOnly.syntax = nil
       let noTree = applyOperationAt(flagOnly, operationNamed(name), sc.args,
                                     wrapSettings(WrapA), ViewportRows)
-      if name != "reindent-selection":
-        ck noTree.refusal == rrStaleParse
+      ck noTree.refusal == rrStaleParse
+
+  test "reindent-selection refuses by name, with a parse or without one":
+    # REGRESSION. It was gated on the bare `pfFresh` flag and, past it, gave
+    # every selected line one indent unit: a placeholder no parse reached
+    # until the terminal began installing them, when Vim's `==` started
+    # flattening nested code. There is no indenter in the core, so it
+    # refuses on every document whatever the parse, and edits nothing.
+    let idx = operationNamed("reindent-selection")
+    let spec = specFor(vocab[ops[idx].decl].name)
+    var refusals = 0
+    for d in docs:
+      let sc = scenarioFor(d, spec)
+      ck sc.state.parse == pfFresh and not sc.state.syntax.isNil
+      for parse in [pfAbsent, pfStale, pfFresh]:
+        var st = sc.state
+        st.parse = parse
+        if parse != pfFresh: st.syntax = nil
+        let res = applyOperationAt(st, idx, sc.args, wrapSettings(WrapA),
+                                   ViewportRows)
+        checkpoint(d.id & " " & $parse & ": " & $res.outcome & " " &
+                   $res.refusal)
+        ck res.outcome == ooRefused
+        ck res.refusal == rrHostRequired
+        ck res.state == st
+        if res.outcome == ooRefused: inc refusals
+    ck refusals == 3 * docs.len
 
   test "Expand Selection answers on every document with no parse at all":
     # The regression this pins: `select-parent-syntax` (Shift+Alt+Right)

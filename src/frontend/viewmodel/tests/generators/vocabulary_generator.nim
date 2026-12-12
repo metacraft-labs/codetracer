@@ -26,7 +26,10 @@
 ## stack), and the argument its declaration takes. The suite asserts
 ## `acted == 224` as an EQUALITY, per operation and in total, and the
 ## refusals get their own two-sided sweep rather than being what the main one
-## silently measures.
+## silently measures. The one exception is a row that DECLARES its refusal
+## (`ScenarioSpec.refuses`): an operation that must refuse however its
+## scenario is prepared, which the suite lists by name and holds to that
+## reason instead.
 ##
 ## =========================================================================
 ## THE DOCUMENTS ARE CORPUS TEXT WITH STRUCTURE BUILT AROUND IT
@@ -274,6 +277,11 @@ type
     checks*: set[Check]
     delimiters*: string
     landmark*: LandmarkKind
+    refuses*: RefusalReason
+      ## A DECLARED REFUSAL: the operation refuses by name on every document,
+      ## with this reason, however its scenario is prepared, and moves
+      ## nothing. `rrNone` (every row but the ones the suite lists by name)
+      ## means it must act, and `checks` are its witnesses.
 
   Scenario* = object
     doc*: ScenarioDoc
@@ -504,9 +512,11 @@ proc scenarioDocs*(): seq[ScenarioDoc] =
 
 func sp(decl: string; caret: CaretAt; checks: set[Check];
         preps: set[Prep] = {}; args = OpArgs();
-        delimiters = ""; landmark = lkNone): ScenarioSpec =
+        delimiters = ""; landmark = lkNone;
+        refuses = rrNone): ScenarioSpec =
   ScenarioSpec(decl: decl, caret: caret, preps: preps, args: args,
-               checks: checks, delimiters: delimiters, landmark: landmark)
+               checks: checks, delimiters: delimiters, landmark: landmark,
+               refuses: refuses)
 
 proc scenarioSpecs*(): seq[ScenarioSpec] =
   result = @[
@@ -593,7 +603,10 @@ proc scenarioSpecs*(): seq[ScenarioSpec] =
     sp("paste-replace", spLine0Clusters, {ckDocChanged}, {prRegister}),
     sp("indent-selection", spLine0Clusters, {ckDocGrew, ckIndented}),
     sp("dedent-selection", spLine2Indented, {ckDocShrank}),
-    sp("reindent-selection", spLine2Indented, {ckDocChanged}, {prFresh}),
+    # No indenter in the core: it refuses by name even with a fresh parse,
+    # which is what `prFresh` is here to show.
+    sp("reindent-selection", spLine2Indented, {}, {prFresh},
+       refuses = rrHostRequired),
     sp("toggle-comment", spLine0Clusters, {ckDocGrew, ckCommented}),
     sp("line-comment", spLine0Clusters, {ckDocGrew, ckCommented}),
     sp("line-uncomment", spCommentedLine, {ckDocShrank, ckUncommented}),

@@ -29,7 +29,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 155
+const ExpectedAssertions = 167
   ## Asserted against the runtime tally after the last test
   ## (`whenEveryTestRan`). Written last, from a run.
 
@@ -377,6 +377,33 @@ suite "a parse delivered for the current version":
     d.moveCaretTo(1, 7)
     counted d.applyNamed("select-inner-function", OpArgs(), clock) == eoMoved
     counted d.selected == "echo x"
+
+suite "a fresh parse is not an indenter":
+  test "Vim's == and Kakoune's = refuse with a parse, and leave the text":
+    # REGRESSION. `reindent-selection` was gated on the bare parse flag and,
+    # past it, gave every selected line one indent unit. Once the terminal
+    # installed parses, `==` flattened `echo 1` to one level, which in Nim
+    # moves it out of the `if`. It refuses until an indenter answers. The
+    # body is two levels deep at either usual unit (two or four spaces), so
+    # one unit would change it.
+    const Nested = "proc f() =\n    if x:\n        echo 1\n"
+    for keymap in [bkVim, bkKakoune]:
+      var d = initEditingDocument("demo.nim", Nested, keymap,
+                                  terminalWrapSettings(), 20, Desktop)
+      counted d.install(treeOf(Nested.len,
+                               [(0, Nested.len, -1, "module", true)])) ==
+              roApplied
+      d.moveCaretTo(2, 10)                  # on `echo 1`
+      var ran: seq[string] = @[]
+      for key in (if keymap == bkVim: @["=", "="] else: @["="]):
+        ran.add d.press(key).operations
+      counted "reindent-selection" in ran
+      counted d.text == Nested
+      counted d.state.hasFreshParse         # nothing was edited
+      let named = applyOperation(d.state, "reindent-selection", OpArgs(),
+                                 d.settings)
+      counted named.outcome == ooRefused
+      counted named.refusal == rrHostRequired
 
 suite "a parse is only believed for the text it read":
   test "an edit retires the installed parse":
