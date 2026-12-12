@@ -1,4 +1,4 @@
-## viewmodel/bench/layout_core_bench.nim — **the docking core's own cost,
+## viewmodel/benchmarks/layout_core_bench.nim — **the docking core's own cost,
 ## measured apart from any renderer**, for the layout-renderer performance
 ## comparison (codetracer-pm PLAT-104, "library cost").
 ##
@@ -6,7 +6,7 @@
 ## the one that matters; the C build is for comparison):
 ##
 ##   nim js -d:nodejs -d:release --path:src/frontend/viewmodel \
-##     -o:/tmp/layout_core_bench.js src/frontend/viewmodel/bench/layout_core_bench.nim
+##     -o:/tmp/layout_core_bench.js src/frontend/viewmodel/benchmarks/layout_core_bench.nim
 ##   node /tmp/layout_core_bench.js [repetitions] > core-bench.json
 ##
 ## Each scenario runs on the shared default layout (`sharedDefaultLayout`,

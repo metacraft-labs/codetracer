@@ -116,7 +116,7 @@ is reported too.
 | The pairs (A B, B A, …) and the comparison | `ci/perf/layout-renderer-pairs.sh` |
 | Ratios, bootstrap intervals, verdicts, JSON and HTML | `ci/perf/layout-renderer-compare.py`, checked by `ci/perf/layout-renderer-compare-test.sh` |
 | The bench panes of the stress layout | `src/frontend/ui/layout_bench_pane.nim` |
-| The core's own cost, without a renderer | `src/frontend/viewmodel/bench/layout_core_bench.nim` |
+| The core's own cost, without a renderer | `src/frontend/viewmodel/benchmarks/layout_core_bench.nim` |
 
 Two layouts are measured, each into its own directory: `default`, the shared
 default with its real panes, and `stress`, 60 fixed-content bench panes in
