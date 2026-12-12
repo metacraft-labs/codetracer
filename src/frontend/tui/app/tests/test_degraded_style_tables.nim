@@ -66,7 +66,7 @@ import ../views/styled_row
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 3751
+const ExpectedAssertions = 3757
   ## -28 on 2026-11-30, measured: the role `srTabBarFocused` was removed
   ## (only the focused pane's active tab shows the focus now), and its
   ## per-tier and per-palette sweep with it.

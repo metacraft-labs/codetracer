@@ -616,8 +616,30 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     "Lines or screen is a per-viewer choice, remembered per recording by each front-end.")
   entries.addEntry("TerminalOutputVM", "scrubPreview", vscRendererLocal,
     "A dragged screen scrubber's preview moves no debugger and belongs to the viewer dragging it.")
+  entries.addMany("TerminalOutputVM",
+    ["paneMode", "hasLiveProcess", "cellPickerActive", "rawFilter",
+     "rawHexMode", "rawOverlayOpen", "precisionZoom", "paneCols", "paneRows",
+     "liveElapsedMs", "hcrMarkers", "liveVersion", "selectedCellCol",
+     "selectedCellRow", "liveStatusMessage"],
+    vscRendererLocal,
+    "Per-viewer terminal pane mode, live PTY session status/markers, raw stream filters, precision zoom, viewport dimensions, and cell-picker state are local terminal UI state.")
   entries.addDerived("TerminalOutputVM",
     ["isLoading", "isEmpty", "screenOffered", "shownWrite"])
+
+  for f in ["selectedCell", "selectedCol", "selectedRow", "selectedEventIndex"]:
+    entries.addEntry("CellHistoryVM", f, vscSharedSessionViewState,
+      "Cell-history target can be shared once tied to stable terminal event and coordinate identity.",
+      requiresStableId = true,
+      stableIdNote = "Needs stable terminal write/event identity plus cell coordinate identity.")
+  entries.addEntry("CellHistoryVM", "entries", vscBackendAuthoritative,
+    "Cell-history write rows are derived from the terminal output trace and provenance resolvers.")
+  for f in ["selectedEntry", "selectedEntryIndex"]:
+    entries.addEntry("CellHistoryVM", f, vscSharedSessionViewState,
+      "Cell-history row selection can be shared with stable write-entry ids.",
+      requiresStableId = true,
+      stableIdNote = "Current fields reference a row/index; needs stable cell-history entry id.")
+  entries.addEntry("CellHistoryVM", "tabBringForwardCount", vscRendererLocal,
+    "Monotonic counter nudging this front-end to bring the Cell History pane forward.")
 
   entries.addMany("StepListVM", ["lineSteps", "currentLocation"],
     vscBackendAuthoritative,

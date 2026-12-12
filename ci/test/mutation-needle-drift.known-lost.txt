@@ -2,9 +2,19 @@
 # one line per arm, <control><TAB><arm id>. Read by ci/lib/needle_gate.py
 # (step 7 of ci/test/mutation-control-drift.sh), which fails a lost needle that
 # no line names, and a line whose needle is found again.
+src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	IC4
+src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	KB1
+src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	CT14
+src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	CT4
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	ST1
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	ST5
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	ST9
+src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	M12
+src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	M3
+src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	M5
+src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	M8
+src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	M9
+src/frontend/tui/tests/plat52-terminal-mutation-control.sha256	V4
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	C3
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	E3
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	E5
@@ -16,5 +26,8 @@ src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X1
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X2
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X3
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	X5
-src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	CT14
-src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	CT4
+src/frontend/tui/tests/plat59-visual-replay-mutation-control.sha256	T15
+src/frontend/tui/tests/plat59-visual-replay-mutation-control.sha256	T2
+src/frontend/tui/tests/plat59-visual-replay-mutation-control.sha256	T7
+src/frontend/tui/tests/plat59-visual-replay-mutation-control.sha256	V3
+src/frontend/tui/tests/plat61-shell-mutation-control.sha256	E4
