@@ -1107,9 +1107,11 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
 
   entries.addMany("VideoPlayerVM",
     ["playState", "direction", "rate", "pickerState", "magnifier",
-     "magnifierCenterColor", "bufferingDegraded"],
+     "magnifierCenterColor", "bufferingDegraded",
+     "precisionZoom", "liveSessionAvailable", "isLiveMode", "livePreviewFps",
+     "spatialZoomMode", "spatialZoom", "panX", "panY", "viewportTool"],
     vscRendererLocal,
-    "Video playback controls, picker state, loupe sampling, and buffering hints are local visual-replay UI state.")
+    "Video playback controls, picker state, loupe sampling, live preview rate, spatial viewport state, and buffering hints are local visual-replay UI state.")
 
   entries.addEntry("PixelHistoryVM", "selectedPixel", vscSharedSessionViewState,
     "Pixel-history target can be shared once tied to stable frame identity.",

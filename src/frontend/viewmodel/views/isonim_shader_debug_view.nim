@@ -255,17 +255,17 @@ when defined(js):
 
 .isonim-shader-debug .shader-debug-body {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(200px, 0.85fr);
+  grid-template-columns: minmax(0, 1.48fr) minmax(175px, 0.72fr);
   min-height: 0;
   flex: 1 1 auto;
 }
 
-/* On narrow docked panes (< 560px), stack Shader Source ABOVE Inspector so
-   neither shader code nor variable values are ever squished/truncated! */
-@container (max-width: 560px) {
+/* On narrow docked panes (< 500px), stack Shader Source ABOVE Inspector so
+   neither shader code nor variable/register values are ever squished/clipped! */
+@container (max-width: 500px) {
   .isonim-shader-debug .shader-debug-body {
     grid-template-columns: minmax(0, 1fr) !important;
-    grid-template-rows: minmax(144px, 0.96fr) minmax(136px, 1.04fr);
+    grid-template-rows: minmax(0, 1fr) auto;
   }
   .isonim-shader-debug .shader-debug-source {
     border-right: none !important;
@@ -276,17 +276,18 @@ when defined(js):
 .isonim-shader-debug .shader-debug-source {
   background: #161616;
   border-right: 1px solid #333338;
-  padding: 4px 0;
+  padding: 3px 0;
+  max-height: none !important;
   overflow: auto;
 }
 
 .isonim-shader-debug .shader-debug-source-line {
   display: grid;
-  grid-template-columns: 34px minmax(0, 1fr);
-  min-height: 19px;
-  line-height: 19px;
+  grid-template-columns: 26px minmax(0, 1fr);
+  min-height: 15px;
+  line-height: 15px;
   align-items: baseline;
-  padding-right: 10px;
+  padding-right: 6px;
 }
 
 .isonim-shader-debug .shader-debug-source-line.current {
@@ -295,10 +296,10 @@ when defined(js):
 }
 
 .isonim-shader-debug .shader-debug-line-number {
-  padding: 0 8px 0 4px;
+  padding: 0 5px 0 3px;
   color: #72727a;
   font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 11px;
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
   text-align: right;
   user-select: none;
@@ -311,10 +312,10 @@ when defined(js):
 
 .isonim-shader-debug .shader-debug-line-code {
   font-family: "SpaceMono", "FiraMono", "DejaVu Sans Mono", monospace;
-  font-size: 11.5px;
-  white-space: pre;
+  font-size: 10.25px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   overflow: visible;
-  text-overflow: clip;
   color: #f3f3f3;
 }
 
@@ -332,16 +333,17 @@ when defined(js):
 /* Inspector & Variables-panel-aligned value rows (matches state.styl) */
 .isonim-shader-debug .shader-debug-inspector {
   background: #1b1b1b;
-  padding: 6px 10px 10px 10px;
+  padding: 3px 6px 5px 6px;
   overflow: auto;
 }
 
 .isonim-shader-debug .shader-debug-instruction {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 3px 8px;
-  margin-bottom: 7px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 2px 6px;
+  margin-bottom: 4px;
   border-radius: 4px;
   background: #222226;
   border: 1px solid #333338;
@@ -349,7 +351,7 @@ when defined(js):
 
 .isonim-shader-debug .shader-debug-instruction-label {
   color: #8c8c94;
-  font-size: 10px;
+  font-size: 8.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -358,16 +360,17 @@ when defined(js):
 
 .isonim-shader-debug .shader-debug-instruction-value {
   font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 11.5px;
+  font-size: 9.5px;
+  line-height: 12.5px;
   color: #f3f3f3;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: visible;
 }
 
 .isonim-shader-debug .shader-debug-values-section {
-  margin-bottom: 7px;
+  margin-bottom: 4px;
 }
 
 .isonim-shader-debug .shader-debug-values-section:last-child {
@@ -376,59 +379,69 @@ when defined(js):
 
 .isonim-shader-debug .shader-debug-values-title {
   color: #8c8c94;
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  margin-bottom: 4px;
+  margin-bottom: 1px;
 }
 
 .isonim-shader-debug .shader-debug-values-table {
-  display: grid;
-  grid-template-columns: max-content max-content minmax(0, 1fr) !important;
+  display: flex !important;
+  flex-direction: column;
   gap: 0;
   border-top: 1px solid #2e2e34;
 }
 
 .isonim-shader-debug .shader-debug-value-row {
-  display: contents;
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: 0;
+  column-gap: 5px;
+  padding: 2px 1px 2px 1px;
+  border-bottom: 1px solid #26262b;
 }
 
 .isonim-shader-debug .shader-debug-value-name,
 .isonim-shader-debug .shader-debug-value-type,
 .isonim-shader-debug .shader-debug-value-current {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 4px 8px 4px 4px;
-  line-height: 18px;
-  border-bottom: 1px solid #26262b;
-  font-size: 11.5px;
+  padding: 0;
+  border-bottom: none;
 }
 
 /* Matches .value-name / .value-type / value data in Variables panel (state.styl) */
 .isonim-shader-debug .shader-debug-value-name {
   color: #f3f3f3;
   font-family: "SpaceGrotesk", sans-serif;
-  font-weight: 500;
-  padding-left: 2px;
-  padding-right: 12px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .isonim-shader-debug .shader-debug-value-type {
   color: #8be9fd;
-  opacity: 0.85;
+  opacity: 0.88;
   font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 11px;
-  padding-right: 14px;
+  font-size: 9.5px;
+  line-height: 13px;
+  text-align: right;
+  white-space: nowrap;
 }
 
 .isonim-shader-debug .shader-debug-value-current {
+  grid-column: 1 / -1;
   color: #bd93f9;
   font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 11.5px;
+  font-size: 9.5px;
+  line-height: 12.5px;
   font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: visible;
 }
 
 .isonim-shader-debug .shader-debug-values-empty {

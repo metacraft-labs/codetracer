@@ -14,6 +14,9 @@ type
     frameCount*: int
     width*: int
     height*: int
+    live*: bool
+      ## True when the recreator/player is attached to a live running graphical
+      ## process streaming new frames to the right-hand LIVE edge.
     clearFrames*: seq[int]
       ## M5-followup (Visual-Replay.milestones.org "M5-followup:
       ## clear-frame ticks need /info endpoint extension"): frame
@@ -344,6 +347,7 @@ proc infoFromJson*(node: JsonNode): VisualReplayInfo =
     frameCount: node{"frameCount"}.getInt(node{"frames"}.getInt(0)),
     width: node{"width"}.getInt(0),
     height: node{"height"}.getInt(0),
+    live: node{"live"}.getBool(false),
   )
   let clearFrames = node{"clearFrames"}
   if not clearFrames.isNil and clearFrames.kind == JArray:

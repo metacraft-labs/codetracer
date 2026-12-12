@@ -33,18 +33,299 @@ const
   SvgVpRewind = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M8 4L3 8L8 12V4ZM13.5 4L8.5 8L13.5 12V4Z" fill="currentColor"/></svg>"""
   SvgVpFastForward = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M2.5 4L7.5 8L2.5 12V4ZM8 4L13 8L8 12V4Z" fill="currentColor"/></svg>"""
   SvgVpJumpEnd = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M12.5 3.5V12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M4 3.75L9.5 8L4 12.25V3.75Z" fill="currentColor"/></svg>"""
+  SvgVpPan = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M8 2V14M2 8H14M8 2L6 4M8 2L10 4M8 14L6 12M8 14L10 12M2 8L4 6M2 8L4 10M14 8L12 6M14 8L12 10" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
+  SvgVpInspect = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="8" cy="8" r="3.75" stroke="currentColor" stroke-width="1.35"/><path d="M8 2V4.25M8 11.75V14M2 8H4.25M11.75 8H14" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><circle cx="8" cy="8" r="1" fill="currentColor"/></svg>"""
 
 when defined(js):
   const VideoPlayerScrubberCss = """
+/* Strict black letterbox/pillarbox stage & spatial viewport header bar */
+.isonim-video-player {
+  container-type: inline-size;
+}
+
+.isonim-video-player .video-player-stage {
+  background: #000000 !important;
+  position: relative;
+  overflow: hidden;
+  user-select: none;
+}
+
+.isonim-video-player .video-player-stage[data-viewport-mode="live"] {
+  cursor: default;
+}
+
+.isonim-video-player .video-player-stage[data-viewport-mode="history"][data-viewport-tool="inspect"] {
+  cursor: crosshair;
+}
+
+.isonim-video-player .video-player-stage[data-viewport-mode="history"][data-viewport-tool="pan"] {
+  cursor: grab;
+}
+
+.isonim-video-player .video-player-stage.is-panning {
+  cursor: grabbing !important;
+}
+
+.isonim-video-player .video-player-image {
+  object-fit: contain;
+  display: block;
+}
+
+.isonim-video-player .ct-vp-viewport-bar {
+  flex: 0 0 auto;
+  min-height: 28px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 6px;
+  padding: 3px 8px;
+  background: #1d1d20;
+  border-bottom: 1px solid #34343a;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.isonim-video-player .ct-vp-live-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+/* Prevent crushed 1-char inactive tabs in dense Visual Replay stacks by showing
+   pin/close chrome only on the active tab (also avoids layout shift on hover) */
+.lm_stack:has(.isonim-video-player, .isonim-shader-debug, .isonim-pixel-history) .lm_header .lm_tab:not(.lm_active) .lm_pin_tab,
+.lm_stack:has(.isonim-video-player, .isonim-shader-debug, .isonim-pixel-history) .lm_header .lm_tab:not(.lm_active) .lm_close_tab {
+  display: none !important;
+}
+
+.isonim-video-player .ct-vp-mode-badge {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 5px;
+  width: max-content !important;
+  min-width: max-content !important;
+  max-width: none !important;
+  height: 20px;
+  padding: 0 7px !important;
+  border-radius: 4px;
+  border: 1px solid #3f3f46;
+  background: #27272c;
+  color: #d4d4d8;
+  font-family: "SpaceGrotesk", sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: default;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  user-select: none;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.isonim-video-player .ct-vp-mode-badge.is-live {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(34, 197, 94, 0.50);
+  color: #86efac;
+}
+
+.isonim-video-player .ct-vp-mode-badge.can-snap-live {
+  cursor: pointer;
+}
+
+.isonim-video-player .ct-vp-mode-badge.can-snap-live:hover {
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.45);
+  color: #bbf7d0;
+}
+
+.isonim-video-player .ct-vp-mode-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #818cf8;
+  flex: 0 0 auto;
+}
+
+.isonim-video-player .ct-vp-mode-badge.is-live .ct-vp-mode-dot {
+  background: #22c55e;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.75);
+}
+
+.isonim-video-player .ct-vp-fps-select {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid #3f3f46;
+  background: #27272c;
+  color: #e4e4e7;
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  cursor: pointer;
+  outline: none;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+}
+
+.isonim-video-player .ct-vp-fps-select:hover,
+.isonim-video-player .ct-vp-fps-select:focus {
+  border-color: #818cf8;
+  background: #2f2f36;
+}
+
+.isonim-video-player .ct-vp-native-res {
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: #8c8c94;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.isonim-video-player .ct-vp-native-res:empty {
+  display: none;
+}
+
+.isonim-video-player .ct-vp-spatial-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+}
+
+.isonim-video-player .ct-vp-spatial-btn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: max-content !important;
+  min-width: max-content !important;
+  max-width: none !important;
+  height: 20px;
+  padding: 0 7px !important;
+  border-radius: 4px;
+  border: 1px solid #34343a;
+  background: #27272c;
+  color: #d4d4d8;
+  font-family: "SpaceGrotesk", sans-serif;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  user-select: none;
+  transition: background-color 100ms ease, border-color 100ms ease, color 100ms ease, opacity 100ms ease;
+}
+
+.isonim-video-player .ct-vp-spatial-btn:hover {
+  background: #35353d;
+  border-color: #52525b;
+  color: #ffffff;
+}
+
+.isonim-video-player .ct-vp-spatial-btn.is-active {
+  background: rgba(129, 140, 248, 0.24);
+  border-color: #818cf8;
+  color: #ffffff;
+}
+
+.isonim-video-player .ct-vp-spatial-btn.is-dimmed {
+  opacity: 0.48;
+}
+
+.isonim-video-player .ct-vp-spatial-btn.is-step {
+  width: 22px !important;
+  min-width: 22px !important;
+  padding: 0 !important;
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 12px;
+}
+
+.isonim-video-player .ct-vp-spatial-readout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid #34343a;
+  background: #18181b;
+  color: #e4e4e7;
+  font-family: "SpaceMono", "FiraMono", monospace;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  user-select: none;
+}
+
+.isonim-video-player .ct-vp-tool-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+}
+
+.isonim-video-player .ct-vp-live-edge-btn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: max-content !important;
+  min-width: max-content !important;
+  max-width: none !important;
+  height: 18px;
+  padding: 0 6px !important;
+  border-radius: 3px;
+  border: 1px solid #3f3f46;
+  background: #27272c;
+  color: #a1a1aa;
+  font-family: "SpaceGrotesk", sans-serif;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1;
+  cursor: pointer;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+}
+
+.isonim-video-player .ct-vp-live-edge-btn.is-live {
+  background: rgba(34, 197, 94, 0.20);
+  border-color: rgba(34, 197, 94, 0.55);
+  color: #86efac;
+}
+
+.isonim-video-player .ct-vp-live-edge-btn:hover {
+  border-color: rgba(34, 197, 94, 0.60);
+  color: #bbf7d0;
+}
+
 /* Shared Loop-Iteration-Picker 2-row 3-Scrubber chrome for Visual Replay Video Player
    (pixel-aligned with Terminal Output's `.ct-term-scrubber-dock`) */
 .isonim-video-player .video-player-transport {
   flex: 0 0 auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
-  height: 28px;
-  padding: 0 6px;
+  gap: 3px 2px;
+  min-height: 28px;
+  padding: 3px 6px;
   box-sizing: border-box;
   border-top: 1px solid #3a3a3a;
   background: #222222;
@@ -95,18 +376,18 @@ when defined(js):
 }
 
 .isonim-video-player .video-player-selected-pixel {
-  flex: 1 1 0;
-  min-width: 0;
-  padding: 0 4px;
+  flex: 1 0 auto;
+  min-width: max-content;
+  padding: 0 6px;
   height: 20px;
   line-height: 20px;
   text-align: right;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
+  text-overflow: clip;
   white-space: nowrap;
-  color: #8c8c94;
+  color: #a1a1aa;
   font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 10px;
+  font-size: 10.5px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -170,7 +451,7 @@ when defined(js):
   align-items: center;
   gap: 4px;
   height: 27px;
-  padding: 0 6px;
+  padding: 0 8px 0 6px;
   box-sizing: border-box;
   background: #1e1e21;
   border-top: 1px solid #2e2e32;
@@ -431,6 +712,47 @@ when defined(js):
   pointer-events: none;
 }
 
+/* Responsive container rules MUST sit after base rules so CSS cascade applies them! */
+@container (max-width: 470px) {
+  .isonim-video-player .ct-vp-viewport-bar {
+    padding: 3px 6px;
+    gap: 3px 4px;
+  }
+  .isonim-video-player .ct-vp-native-res,
+  .isonim-video-player .ct-vp-tool-label {
+    display: none;
+  }
+  .isonim-video-player .ct-vp-spatial-btn:not(.is-step) {
+    padding: 0 5px !important;
+  }
+}
+
+@container (max-width: 350px) {
+  .isonim-video-player .ct-vp-zoom-icon {
+    display: none;
+  }
+  .isonim-video-player .ct-vp-icon-btn {
+    width: 16px;
+  }
+  .isonim-video-player .ct-vp-track-wrap {
+    flex: 1 1 28px;
+    min-width: 24px;
+  }
+  .isonim-video-player .ct-vp-zoom-wrap {
+    width: 30px;
+    min-width: 20px;
+    flex: 0 1 30px;
+  }
+  .isonim-video-player .ct-vp-precision-bound {
+    min-width: 12px;
+    font-size: 9px;
+  }
+  .isonim-video-player .ct-vp-precision-bar {
+    gap: 3px;
+    padding: 0 6px;
+  }
+}
+
 /* Preserve light-theme Storybook contrast when body.theme-light is active */
 body.theme-light .isonim-video-player .video-player-transport,
 body.theme-light .isonim-video-player .video-player-scrubber.ct-vp-scrubber-dock,
@@ -470,6 +792,28 @@ body.theme-light .isonim-video-player .ct-vp-track-rail {
 
 body.theme-light .isonim-video-player .ct-vp-track-thumb {
   background: #1d1c1a;
+}
+
+body.theme-light .isonim-video-player .ct-vp-viewport-bar {
+  background: #cfd5e0;
+  border-bottom-color: #9aa3b5;
+}
+
+body.theme-light .isonim-video-player .ct-vp-mode-badge,
+body.theme-light .isonim-video-player .ct-vp-fps-select,
+body.theme-light .isonim-video-player .ct-vp-spatial-btn,
+body.theme-light .isonim-video-player .ct-vp-spatial-readout,
+body.theme-light .isonim-video-player .ct-vp-live-edge-btn {
+  background: #eef0f4;
+  border-color: #9aa3b5;
+  color: #1d1c1a;
+}
+
+body.theme-light .isonim-video-player .ct-vp-mode-badge.is-live,
+body.theme-light .isonim-video-player .ct-vp-live-edge-btn.is-live {
+  background: rgba(22, 163, 74, 0.16);
+  border-color: #16a34a;
+  color: #14532d;
 }
 """
 
@@ -571,6 +915,8 @@ proc rateBadge(vm: VideoPlayerVM): string =
   if vm.playState.val == Playing:
     let arrow = if vm.direction.val == Forward: "▶" else: "◀"
     arrow & " " & $int(vm.rate.val) & "×"
+  elif vm.isLiveMode.val:
+    "Live · " & livePreviewFpsLabel(vm.livePreviewFps.val)
   else:
     "Paused"
 
@@ -696,6 +1042,75 @@ proc selectedPixelText(vm: VideoPlayerVM): string =
   else:
     "No pixel selected"
 
+proc modeBadgeClass(vm: VideoPlayerVM): string =
+  if vm.isLiveMode.val:
+    "ct-vp-mode-badge is-live"
+  elif vm.liveSessionAvailable.val:
+    "ct-vp-mode-badge is-history can-snap-live"
+  else:
+    "ct-vp-mode-badge is-history"
+
+proc modeBadgeLabel(vm: VideoPlayerVM): string =
+  if vm.isLiveMode.val: "LIVE" else: "HISTORY"
+
+proc modeBadgeTitle(vm: VideoPlayerVM): string =
+  if vm.isLiveMode.val:
+    "Live recreator preview active — scrub off edge for History/Replay"
+  elif vm.liveSessionAvailable.val:
+    "History / Replay mode — click to snap back to LIVE"
+  else:
+    "History / Replay mode"
+
+proc nativeResText(vm: VideoPlayerVM): string =
+  let w = vm.frameVm.frameWidth.val
+  let h = vm.frameVm.frameHeight.val
+  if w > 0 and h > 0:
+    $w & "×" & $h
+  else:
+    ""
+
+proc spatialFitBtnClass(vm: VideoPlayerVM): string =
+  if vm.spatialZoomMode.val == szFit:
+    "ct-vp-spatial-btn ct-vp-spatial-fit is-active"
+  else:
+    "ct-vp-spatial-btn ct-vp-spatial-fit"
+
+proc spatial100BtnClass(vm: VideoPlayerVM): string =
+  if vm.spatialZoomMode.val == szActual100:
+    "ct-vp-spatial-btn ct-vp-spatial-100 is-active"
+  else:
+    "ct-vp-spatial-btn ct-vp-spatial-100"
+
+proc toolInspectBtnClass(vm: VideoPlayerVM): string =
+  if vm.isLiveMode.val:
+    "ct-vp-spatial-btn ct-vp-tool-inspect is-dimmed"
+  elif vm.viewportTool.val == vtInspectPixel:
+    "ct-vp-spatial-btn ct-vp-tool-inspect is-active"
+  else:
+    "ct-vp-spatial-btn ct-vp-tool-inspect"
+
+proc toolPanBtnClass(vm: VideoPlayerVM): string =
+  if vm.isLiveMode.val:
+    "ct-vp-spatial-btn ct-vp-tool-pan is-dimmed"
+  elif vm.viewportTool.val == vtPan:
+    "ct-vp-spatial-btn ct-vp-tool-pan is-active"
+  else:
+    "ct-vp-spatial-btn ct-vp-tool-pan"
+
+proc liveEdgeBtnClass(vm: VideoPlayerVM): string =
+  if vm.isLiveMode.val:
+    "ct-vp-live-edge-btn is-live"
+  else:
+    "ct-vp-live-edge-btn"
+
+proc liveEdgeBtnDisplay(vm: VideoPlayerVM): string =
+  if vm.liveSessionAvailable.val: "inline-flex" else: "none"
+
+proc fpsOptionValueStr(fps: float): string =
+  if fps <= 0.0: "0"
+  elif abs(fps - 0.5) < 0.05: "0.5"
+  else: $int(round(fps))
+
 # ---------------------------------------------------------------------------
 # Event handlers (button onclicks).
 # ---------------------------------------------------------------------------
@@ -730,6 +1145,29 @@ proc onStepDrawForwardClick(vm: VideoPlayerVM): proc() =
 proc onPickerClick(vm: VideoPlayerVM): proc() =
   result = proc() = vm.togglePicker()
 
+proc onModeBadgeClick(vm: VideoPlayerVM): proc() =
+  result = proc() =
+    if vm.liveSessionAvailable.val and not vm.isLiveMode.val:
+      vm.snapToLive()
+
+proc onSpatialFitClick(vm: VideoPlayerVM): proc() =
+  result = proc() = vm.setSpatialFit()
+
+proc onSpatial100Click(vm: VideoPlayerVM): proc() =
+  result = proc() = vm.setSpatialActual100()
+
+proc onSpatialZoomOutClick(vm: VideoPlayerVM): proc() =
+  result = proc() = vm.stepSpatialZoom(-1)
+
+proc onSpatialZoomInClick(vm: VideoPlayerVM): proc() =
+  result = proc() = vm.stepSpatialZoom(1)
+
+proc onToolInspectClick(vm: VideoPlayerVM): proc() =
+  result = proc() = vm.setViewportTool(vtInspectPixel, exitLiveIfNeeded = true)
+
+proc onToolPanClick(vm: VideoPlayerVM): proc() =
+  result = proc() = vm.setViewportTool(vtPan, exitLiveIfNeeded = true)
+
 # ---------------------------------------------------------------------------
 # Template.
 # ---------------------------------------------------------------------------
@@ -757,6 +1195,7 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
   when defined(js):
     ensureVideoPlayerScrubberStyles(cstring(VideoPlayerScrubberCss))
   var
+    stageEl, imageEl, fpsSelectEl, inspectIconEl, panIconEl: N
     ticks, scrub, pickerBtn: N
     jumpStartBtn, rewindBtn, fastForwardBtn, jumpEndBtn: N
     coarseWrap, coarseFill, zoomWin, coarseThumb: N
@@ -765,8 +1204,72 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
     precIcon, zoomWrap, zoomFill, zoomThumb, zoomRange, zoomLabel: N
   let panel = ui(r):
     tdiv(class = rootClassFor(vm, "video-player-component isonim-video-player")):
+      ## --- Top Viewport & Live Preview Bar ---------------------------------
+      tdiv(class = "ct-vp-viewport-bar"):
+        tdiv(class = "ct-vp-live-group"):
+          button(class = modeBadgeClass(vm),
+                 title = modeBadgeTitle(vm),
+                 onclick = onModeBadgeClick(vm)):
+            span(class = "ct-vp-mode-dot"):
+              discard
+            span(class = "ct-vp-mode-text"):
+              text modeBadgeLabel(vm)
+          select(class = "ct-vp-fps-select",
+                 title = "Live preview refresh rate (per session, 1 FPS default)",
+                 ref = fpsSelectEl):
+            option(value = "0"):
+              text "Paused"
+            option(value = "0.5"):
+              text "0.5 FPS"
+            option(value = "1", selected = "selected"):
+              text "1 FPS"
+            option(value = "2"):
+              text "2 FPS"
+            option(value = "5"):
+              text "5 FPS"
+            option(value = "15"):
+              text "15 FPS"
+          span(class = "ct-vp-native-res",
+               title = "Target native framebuffer resolution (unchanged by panel resize)"):
+            text nativeResText(vm)
+        tdiv(class = "ct-vp-spatial-group"):
+          button(class = spatialFitBtnClass(vm),
+                 title = "Fit frame inside panel preserving aspect ratio with black letterbox",
+                 onclick = onSpatialFitClick(vm)):
+            text "Fit"
+          button(class = spatial100BtnClass(vm),
+                 title = "Native 1:1 pixel scale (100%)",
+                 onclick = onSpatial100Click(vm)):
+            text "100%"
+          button(class = "ct-vp-spatial-btn ct-vp-spatial-out is-step",
+                 title = "Zoom out image viewport",
+                 onclick = onSpatialZoomOutClick(vm)):
+            text "−"
+          span(class = "ct-vp-spatial-readout",
+               title = "Spatial image scale (separate from Row 2 timeline Precision)"):
+            text vm.spatialZoomLabel()
+          button(class = "ct-vp-spatial-btn ct-vp-spatial-in is-step",
+                 title = "Zoom in image viewport",
+                 onclick = onSpatialZoomInClick(vm)):
+            text "+"
+          span(class = "ct-vp-divider"):
+            discard
+          button(class = toolInspectBtnClass(vm),
+                 title = "History mode: click frame to inspect native pixel (x, y)",
+                 onclick = onToolInspectClick(vm)):
+            span(class = "ct-vp-tool-icon", ref = inspectIconEl):
+              discard
+            span(class = "ct-vp-tool-label"):
+              text "Inspect"
+          button(class = toolPanBtnClass(vm),
+                 title = "History mode: drag zoomed frame to pan (or Space+drag)",
+                 onclick = onToolPanClick(vm)):
+            span(class = "ct-vp-tool-icon", ref = panIconEl):
+              discard
+            span(class = "ct-vp-tool-label"):
+              text "Pan"
       ## --- Canvas area -----------------------------------------------------
-      tdiv(class = "video-player-stage"):
+      tdiv(class = "video-player-stage", ref = stageEl):
         tdiv(class = "video-player-empty", display = emptyDisplay(vm)):
           text "No visual recording loaded"
         tdiv(class = "video-player-loading", display = loadingDisplay(vm)):
@@ -794,7 +1297,8 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
         img(class = "video-player-image",
             src = vm.frameVm.frameImageSrc.val,
             alt = "Visual replay frame",
-            display = frameImageDisplay(vm))
+            display = frameImageDisplay(vm),
+            ref = imageEl)
         ## Hidden mirror canvas at 1:1 source resolution. The frame image is
         ## blitted here once per frame so the loupe can sample 11×11 pixel
         ## neighbourhoods cheaply (getImageData) without bouncing through
@@ -907,6 +1411,11 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
                   max = maxFrameValue(vm),
                   value = currentFrameValue(vm),
                   ref = scrub)
+          button(class = liveEdgeBtnClass(vm),
+                 title = "Snap timeline to LIVE edge",
+                 display = liveEdgeBtnDisplay(vm),
+                 onclick = onModeBadgeClick(vm)):
+            text "LIVE"
           tdiv(class = "ct-vp-readout-pill video-player-scrub-labels"):
             tdiv(class = "video-player-frame-label"):
               text currentFrameLabel(vm)
@@ -983,8 +1492,11 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
   attachVpSvgIcon[R, N](r, stepPrevBtn, "step-back", SvgVpStepBack)
   attachVpSvgIcon[R, N](r, stepNextBtn, "step-fwd", SvgVpStepFwd)
   attachVpSvgIcon[R, N](r, precIcon, "precision", SvgVpPrecision)
+  attachVpSvgIcon[R, N](r, inspectIconEl, "inspect-pixel", SvgVpInspect)
+  attachVpSvgIcon[R, N](r, panIconEl, "pan-viewport", SvgVpPan)
 
-  # Semantic role & accessibility attributes for all 3 scrubbers
+  # Semantic role & accessibility attributes for all 3 scrubbers & viewport
+  r.setAttribute(fpsSelectEl, "aria-label", "Live preview frame rate")
   r.setAttribute(coarseWrap, "role", "slider")
   r.setAttribute(coarseWrap, "data-scrubber-role", "coarse")
   r.setAttribute(coarseWrap, "aria-label", "Coarse visual replay timeline scrubber")
@@ -994,6 +1506,24 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
   r.setAttribute(zoomWrap, "role", "slider")
   r.setAttribute(zoomWrap, "data-scrubber-role", "zoom")
   r.setAttribute(zoomWrap, "aria-label", "Time-window precision level")
+
+  # Reactive sync of viewport mode, tool, spatial zoom, and Live FPS dropdown
+  createEffect proc() =
+    let isLive = vm.isLiveMode.val
+    let tool = vm.viewportTool.val
+    let fpsVal = fpsOptionValueStr(vm.livePreviewFps.val)
+    let modeStr = if isLive: "live" else: "history"
+    let toolStr = if tool == vtPan: "pan" else: "inspect"
+    r.setAttribute(stageEl, "data-viewport-mode", modeStr)
+    r.setAttribute(stageEl, "data-viewport-tool", toolStr)
+    r.setAttribute(stageEl, "data-spatial-zoom", vm.spatialZoomLabel())
+    r.setAttribute(fpsSelectEl, "value", fpsVal)
+    r.setAttribute(fpsSelectEl, "data-live-fps", fpsVal)
+    when defined(js):
+      when N is isonim_dom.Element:
+        proc syncSelectValue(el: isonim_dom.Element; val: cstring) {.importjs: """
+          (function(el, v) { if (el && el.value !== v) el.value = v; })(#, #)""".}
+        syncSelectValue(fpsSelectEl, cstring(fpsVal))
 
   # `disabled` is a boolean attribute: present at all, even empty, it
   # disables the slider, so it is set while the player has errored and
@@ -1333,24 +1863,42 @@ when defined(js):
   ##    recent request's image is rendered."
   proc installPlaybackTickLoop(
       panel: isonim_dom.Element;
-      onTick: proc(nowMs: float) {.closure.})
+      onTick: proc(nowMs: float) {.closure.};
+      onLiveTick: proc(nowMs: float) {.closure.})
       {.importjs: """
-        (function(panel, onTick) {
+        (function(panel, onTick, onLiveTick) {
           if (panel.__videoPlayerTickHandle) return;
           var raf = (typeof window !== "undefined" &&
                      typeof window.requestAnimationFrame === "function")
             ? window.requestAnimationFrame.bind(window)
             : function(cb) { return setTimeout(function() { cb(Date.now()); }, 16); };
+          function nowVal() {
+            return (typeof performance !== "undefined" && typeof performance.now === "function")
+              ? performance.now()
+              : Date.now();
+          }
           function tick(now) {
             try {
-              onTick(typeof now === "number" ? now : Date.now());
+              var t = typeof now === "number" ? now : nowVal();
+              onTick(t);
+              onLiveTick(t);
             } catch (err) {
               console.warn("video player tick error:", err);
             }
             panel.__videoPlayerTickHandle = raf(tick);
           }
           panel.__videoPlayerTickHandle = raf(tick);
-        })(#, #);
+          // Independent 50ms timer keeps Live Graphical Preview (0.5..15 FPS)
+          // steady even when Chromium throttles rAF during resizes or when the
+          // target graphical window is focused in front of CodeTracer.
+          panel.__videoPlayerLiveInterval = setInterval(function() {
+            try {
+              onLiveTick(nowVal());
+            } catch (err) {
+              console.warn("video player live tick error:", err);
+            }
+          }, 50);
+        })(#, #, #);
       """.}
 
   proc clearLoupe(panel: isonim_dom.Element)
@@ -1372,23 +1920,136 @@ when defined(js):
   ## component's ``onEscape``).
   ## Spec: Visual-Replay.md §Pixel Picker Mode → Activation.
 
-  proc observeDevicePixelSize(el: isonim_dom.Element;
-                              cb: proc(width, height: int)) {.importjs: """
+  proc observeStageSize(el: isonim_dom.Element;
+                        cb: proc(devW, devH: int; cssW, cssH: float)) {.importjs: """
     (function(el, cb) {
       if (!el) return;
       const report = function() {
         const ratio = window.devicePixelRatio || 1;
-        cb(Math.round(el.clientWidth * ratio), Math.round(el.clientHeight * ratio));
+        const cw = el.clientWidth || 0;
+        const ch = el.clientHeight || 0;
+        cb(Math.round(cw * ratio), Math.round(ch * ratio), cw, ch);
       };
       if (typeof ResizeObserver === 'function') new ResizeObserver(report).observe(el);
       report();
     })(#, #)""".}
+
+  proc wireFpsSelect(el: isonim_dom.Element;
+                     onChange: proc(fps: float)) {.importjs: """
+    (function(el, onChange) {
+      if (!el || el.__ctVpFpsBound) return;
+      el.__ctVpFpsBound = true;
+      el.addEventListener('change', function() {
+        var v = parseFloat(el.value);
+        if (!isNaN(v)) onChange(v);
+      });
+    })(#, #)""".}
+
+  proc syncImageNaturalSize(img: isonim_dom.Element;
+                            onSize: proc(w, h: int)) {.importjs: """
+    (function(img, onSize) {
+      if (!img || img.__ctVpNatBound) return;
+      img.__ctVpNatBound = true;
+      function report() {
+        var w = img.naturalWidth | 0;
+        var h = img.naturalHeight | 0;
+        if (w > 0 && h > 0) onSize(w, h);
+      }
+      img.addEventListener('load', report);
+      if (img.complete && img.naturalWidth > 0) report();
+    })(#, #)""".}
+
+  proc applyViewportImageRect(stage, img: isonim_dom.Element;
+                              hasLayout: bool;
+                              left, top, width, height, effScale, panX, panY: float) {.importjs: """
+    (function(stage, img, hasLayout, l, t, w, h, effScale, panX, panY) {
+      if (!stage || !img) return;
+      stage.setAttribute('data-effective-scale', effScale.toFixed(4));
+      stage.setAttribute('data-pan-x', panX.toFixed(1));
+      stage.setAttribute('data-pan-y', panY.toFixed(1));
+      if (!hasLayout || w <= 0 || h <= 0) {
+        img.style.position = '';
+        img.style.left = '';
+        img.style.top = '';
+        img.style.width = '';
+        img.style.height = '';
+        img.style.maxWidth = '100%';
+        img.style.maxHeight = '100%';
+        return;
+      }
+      img.style.position = 'absolute';
+      img.style.left = l.toFixed(2) + 'px';
+      img.style.top = t.toFixed(2) + 'px';
+      img.style.width = w.toFixed(2) + 'px';
+      img.style.height = h.toFixed(2) + 'px';
+      img.style.maxWidth = 'none';
+      img.style.maxHeight = 'none';
+      img.style.imageRendering = effScale >= 1.0 ? 'pixelated' : 'auto';
+    })(#, #, #, #, #, #, #, #, #, #)""".}
+
+  proc wireStageViewportInteractions(
+      stage: isonim_dom.Element;
+      canPan: proc(): bool;
+      isPanTool: proc(): bool;
+      onPanDelta: proc(dx, dy, stageW, stageH: float);
+      onWheelZoom: proc(delta: int; stageW, stageH: float)) {.importjs: """
+    (function(stage, canPan, isPanTool, onPanDelta, onWheelZoom) {
+      if (!stage || stage.__ctVpPanBound) return;
+      stage.__ctVpPanBound = true;
+      var spaceDown = false;
+      window.addEventListener('keydown', function(ev) {
+        if (ev.code === 'Space') spaceDown = true;
+      });
+      window.addEventListener('keyup', function(ev) {
+        if (ev.code === 'Space') spaceDown = false;
+      });
+      stage.addEventListener('pointerdown', function(ev) {
+        if (!canPan()) return;
+        var panGesture = (ev.button === 1) || (ev.button === 0 && (isPanTool() || spaceDown));
+        if (!panGesture) return;
+        ev.preventDefault();
+        var lastX = ev.clientX;
+        var lastY = ev.clientY;
+        var moved = false;
+        stage.classList.add('is-panning');
+        function onMove(mv) {
+          var dx = mv.clientX - lastX;
+          var dy = mv.clientY - lastY;
+          if (Math.abs(dx) > 0 || Math.abs(dy) > 0) moved = true;
+          lastX = mv.clientX;
+          lastY = mv.clientY;
+          var r = stage.getBoundingClientRect();
+          onPanDelta(dx, dy, r.width, r.height);
+        }
+        function onUp() {
+          stage.classList.remove('is-panning');
+          if (moved) {
+            stage.__ctVpJustPanned = Date.now();
+          }
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
+        }
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+      });
+      stage.addEventListener('wheel', function(ev) {
+        if (!canPan()) return;
+        if (!ev.ctrlKey && !ev.metaKey) return;
+        ev.preventDefault();
+        var r = stage.getBoundingClientRect();
+        onWheelZoom(ev.deltaY < 0 ? 1 : -1, r.width, r.height);
+      }, { passive: false });
+    })(#, #, #, #, #)""".}
+
   proc parentOf(el: isonim_dom.Element): isonim_dom.Element
       {.importjs: "#.parentElement".}
 
   proc decorateVideoPlayer(panel: isonim_dom.Element; vm: VideoPlayerVM) =
     ## The browser's half of the panel: the picker's mouse handling, the
-    ## stage size, the scrubber, the loupe and the playback loop.
+    ## stage size, aspect-ratio viewport layout, pan/zoom, Live FPS select,
+    ## the scrubber, the loupe and the playback/live-preview loop.
 
     setCanvasMouseHandlers(panel,
       proc(renderedX, renderedY, renderedWidth, renderedHeight: float) =
@@ -1402,14 +2063,57 @@ when defined(js):
     # performed by the front-end (on the desktop `ui/video_player.nim`'s
     # procedure, at the press's position over `.video-player-image`).
 
-    # FRAMES SIZED (Viewport-Driven-Loading, Decided Q5): the stage the
-    # image is shown in, which the VM turns into the frame size it asks for.
-    let image = querySelector(panel, cstring".video-player-image")
-    if not isNilElement(image):
-      observeDevicePixelSize(parentOf(image), proc(width, height: int) =
-        vm.setStageSize(width, height))
-
+    let stageLayoutRev = createSignal(0)
     let capturedVm = vm
+
+    let fpsSel = querySelector(panel, cstring".ct-vp-fps-select")
+    if not isNilElement(fpsSel):
+      wireFpsSelect(fpsSel, proc(fps: float) =
+        capturedVm.setLivePreviewFps(fps))
+
+    # FRAMES SIZED (Viewport-Driven-Loading, Decided Q5) + aspect-ratio-preserving
+    # Fit/100%/Zoom layout inside the black stage.
+    let image = querySelector(panel, cstring".video-player-image")
+    let stage = querySelector(panel, cstring".video-player-stage")
+    if not isNilElement(image):
+      syncImageNaturalSize(image, proc(w, h: int) =
+        if capturedVm.frameVm.frameWidth.val <= 0 and w > 0:
+          capturedVm.frameVm.frameWidth.val = w
+        if capturedVm.frameVm.frameHeight.val <= 0 and h > 0:
+          capturedVm.frameVm.frameHeight.val = h
+        stageLayoutRev.val = stageLayoutRev.val + 1)
+    if not isNilElement(stage):
+      observeStageSize(stage, proc(devW, devH: int; cssW, cssH: float) =
+        capturedVm.setStageSize(devW, devH)
+        capturedVm.setStageCssSize(cssW, cssH)
+        stageLayoutRev.val = stageLayoutRev.val + 1)
+      wireStageViewportInteractions(
+        stage,
+        canPan = proc(): bool = capturedVm.canPanOrInspect(),
+        isPanTool = proc(): bool = capturedVm.viewportTool.val == vtPan,
+        onPanDelta = proc(dx, dy, sw, sh: float) =
+          discard capturedVm.panBy(dx, dy, sw, sh),
+        onWheelZoom = proc(delta: int; sw, sh: float) =
+          capturedVm.stepSpatialZoom(delta, sw, sh))
+
+      createEffect proc() =
+        discard stageLayoutRev.val
+        let fw = float(capturedVm.frameVm.frameWidth.val)
+        let fh = float(capturedVm.frameVm.frameHeight.val)
+        let sw = capturedVm.stageCssWidth
+        let sh = capturedVm.stageCssHeight
+        let mode = capturedVm.spatialZoomMode.val
+        let z = capturedVm.spatialZoom.val
+        let px = capturedVm.panX.val
+        let py = capturedVm.panY.val
+        if sw > 0.0 and sh > 0.0 and fw > 0.0 and fh > 0.0:
+          let lay = computeViewportLayout(sw, sh, fw, fh, mode, z, px, py)
+          applyViewportImageRect(stage, image, true,
+            lay.imageLeft, lay.imageTop, lay.imageWidth, lay.imageHeight,
+            lay.effectiveScale, lay.clampedPanX, lay.clampedPanY)
+        else:
+          applyViewportImageRect(stage, image, false,
+            0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0)
     proc dispatchFrameScrub(frame, phase: int) =
       if scrubDisabled(capturedVm): return
       let now = nowMs()
@@ -1518,7 +2222,11 @@ when defined(js):
         # A held drag's coalesced frame, once its window passed.
         discard vm.pumpScrub(nowMs)
         if not isInTest():
-          vm.tickPlayback(nowMs))
+          vm.tickPlayback(nowMs),
+      proc(nowMs: float) =
+        # Live Graphical Preview polling at the per-session livePreviewFps
+        # (default 1 FPS; no-op in History mode or when Paused).
+        discard vm.tickLivePreview(nowMs))
 
     ## Escape → cancelPicker flows through the standard ClientAction
     ## pipeline (M4).  No raw keydown listener is installed here — it is a
