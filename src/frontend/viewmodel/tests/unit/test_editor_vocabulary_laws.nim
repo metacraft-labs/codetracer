@@ -18,7 +18,9 @@
 ##   3. **`FUZZ-8`** — 9 cases, one per corpus class, over random operation
 ##      sequences with adversarial arguments. It is the only check that grades
 ##      all 224 at once, and the only one that can see an operation that
-##      raises on an input nobody wrote down.
+##      raises on an input nobody wrote down. Each case prints the seed its
+##      stream is drawn from before it draws anything, so the output of a red
+##      case names the stream it went red on.
 ##
 ## =========================================================================
 ## EVERY OPERATION IS DRIVEN DIRECTLY, AND THAT IS NOT A CONVENIENCE
@@ -86,7 +88,12 @@ import ../generators/vocabulary_generator
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a static assertion count when a suite dies before printing.
-const ExpectedAssertions = 10109
+const ExpectedAssertions = 10128
+  ## **+19 ON 2026-12-12**: `FUZZ-8` states its seed. Two checks per cell, on
+  ## the line the cell stated: it names the class's seed in all eight digits,
+  ## and a stream started from the seed it names is the stream the cell
+  ## draws. One whole-run check that the nine cells recorded the nine lines,
+  ## in class order.
   ## **+222 ON 2026-11-29**: two motion declarations joined (`word-start-left`,
   ## `word-end-right`), six operations swept by every law.
   ## **+37 ON 2026-10-24 (PLAT-70 Part C)**: one declaration joined the
@@ -581,10 +588,97 @@ suite "PLAT-30: display-dependence is a two-sided equality at two wrap columns":
 # FUZZ-8 — every operation is total
 # ===========================================================================
 
+const SeedTag = "SEED: 0x"
+  ## How a seed line names its seed, spelled once for the printer and the
+  ## reader below. `SEED: ` opens the line, the spelling most of the other
+  ## law suites here use, so one search of a log finds theirs and these.
+
+var fuzzSeedLines: seq[string] = @[]
+  ## The seed line each `FUZZ-8` cell stated, in the order the cells ran:
+  ## the strings `stateFuzzSeed` echoed, kept in memory, NOT read back from
+  ## the output. Read by one whole-run check in the gates below and by no
+  ## test: a cell run on its own sees only its own line.
+
+proc fuzzSeedOf(cls: int): uint32 =
+  ## The seed corpus class `cls`'s `FUZZ-8` stream is drawn from. One
+  ## derivation, so the seed a cell prints and the seed it draws from are the
+  ## same value rather than two spellings of one expression.
+  FuzzSeed xor uint32(cls * 7919)
+
+proc fuzzSeedLine(cls: int; seed: uint32): string =
+  ## `SEED: 0x<eight hex digits>  FUZZ-8 x corpus class <cls>`: the line a
+  ## cell states its seed in. One formatter, for the cells that state it and
+  ## for the whole-run check that says which lines a whole run states.
+  SeedTag & toHex(seed) & "  FUZZ-8 x corpus class " & $cls
+
+proc stateFuzzSeed(cls: int; seed: uint32): string =
+  ## States cell `cls`'s seed: echoes `fuzzSeedLine(cls, seed)`, checkpoints
+  ## it, records it in `fuzzSeedLines` and returns it.
+  ##
+  ## **THE CHECKS SEE THE STRING, NOT THE OUTPUT.** The cell's checks read
+  ## the line this returns and the whole-run check reads the record, and
+  ## both are the string that was echoed; but nothing in this process reads
+  ## what reached stdout, so a deleted `echo` leaves every check here green.
+  ## That the line reaches the output is for a check outside the process.
+  ##
+  ## Stated twice over, for two readers. `echo` writes the line to the output
+  ## of every run, green ones included, and flushes it, so a log of any run
+  ## names the streams it drew, and a cell that takes the whole process down
+  ## part-way through its stream still leaves its seed behind. `checkpoint`
+  ## puts the line in the report of the cell's FIRST failing check only:
+  ## unittest clears its checkpoints once it has reported them, and from the
+  ## second failure on, the echoed line above them is the one to read.
+  result = fuzzSeedLine(cls, seed)
+  echo result
+  checkpoint(result)
+  fuzzSeedLines.add result
+
+proc seedOfLine(line: string): Option[uint32] =
+  ## The seed a seed line names, read back from the TEXT (the eight hex
+  ## digits after `SEED: 0x`) the way a reader of the log reads it, not from
+  ## the value the line was formatted from. `none` for a line that
+  ## names no complete seed, absent or cut short, so a check over it fails
+  ## rather than raises.
+  let at = line.find(SeedTag)
+  if at < 0:
+    return none(uint32)
+  let first = at + SeedTag.len
+  var last = first
+  while last < line.len and line[last] in HexDigits:
+    inc last
+  # All eight digits or nothing. `toHex` writes all eight of a `uint32`, so
+  # any other count is a line that was cut or altered, even the one case
+  # where the digits left still parse to the seed: a cut leading zero.
+  if last - first != 8:
+    return none(uint32)
+  some(fromHex[uint32](line[first ..< last]))
+
+proc peekDraw(r: FuzzRng): uint32 =
+  ## What `r` draws next, drawn from a copy (`FuzzRng` is a value), so the
+  ## stream itself does not move. One draw tells two streams apart: each
+  ## xorshift step maps distinct states to distinct values.
+  var copy = r
+  copy.nextU32()
+
 suite "PLAT-30: FUZZ-8 — every operation is total, over the corpus classes":
   for cls in 1 .. ExpectedCorpusClasses:
     test "FUZZ-8 x corpus class " & $cls:
-      var r = initFuzzRng(FuzzSeed xor uint32(cls * 7919))
+      # THE SEED FIRST, BEFORE ANYTHING IS DRAWN, so a red cell's seed is in
+      # the output above whatever went wrong after it. Two checks hold the
+      # line `stateFuzzSeed` returned (the string it echoed; see there for
+      # what no check here sees) to this cell's stream:
+      #   * the line names the class's seed in all eight digits, so a digit
+      #     cut, or the shared `FuzzSeed` stated for the class's own, is red;
+      #   * a stream started from the seed the line names draws what this
+      #     cell's stream draws next, so a stream started from any other
+      #     seed is red, and so is a seed stated after anything was drawn.
+      #     A line naming no seed is compared as `not seed`, which no stream
+      #     started from `seed` can match.
+      let seed = fuzzSeedOf(cls)
+      let seedLine = stateFuzzSeed(cls, seed)
+      ck seedOfLine(seedLine) == some(seed)
+      var r = initFuzzRng(seed)
+      ck peekDraw(r) == peekDraw(initFuzzRng(seedOfLine(seedLine).get(not seed)))
       var classDocs: seq[ScenarioDoc] = @[]
       for d in docs:
         if d.cls == cls: classDocs.add d
@@ -668,6 +762,19 @@ suite "PLAT-30: the sweeps' own counts, asserted as equalities":
     ck positiveDiffering == ExpectedDisplayDependent
     ck negativeIdentical == ExpectedDisplayIndependent
     ck positiveDiffering + negativeIdentical == ExpectedOperations
+
+  whenEveryTestRan "every FUZZ-8 cell recorded its seed line once, in class order":
+    # Each cell holds its own line to its own stream. This holds the record
+    # of the whole run to the nine lines the classes state, in class order,
+    # from the same formatter, as ONE EQUALITY: a cell that stated none, one
+    # that stated two, and one that stated another class's label are each
+    # red, including when the lines still number nine. It reads the record
+    # `stateFuzzSeed` keeps, not the output (see there).
+    var expected: seq[string] = @[]
+    for cls in 1 .. ExpectedCorpusClasses:
+      expected.add fuzzSeedLine(cls, fuzzSeedOf(cls))
+    for line in fuzzSeedLines: checkpoint(line)
+    ck fuzzSeedLines == expected
 
   test "the refusal arm exists and is reached, two-sidedly":
     # The main sweep asserts nothing refuses. That is only meaningful if a

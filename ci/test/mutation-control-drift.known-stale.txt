@@ -706,6 +706,11 @@
 
 # 2026-12-08: feat(ui): the Vim base's :wincmd on the desktop. Re-grades owed.
 
+# 2026-12-12, every FUZZ-8 cell of the vocabulary law suite states its seed
+# and holds the stated line to the stream it draws, so
+# test_editor_vocabulary_laws.nim moved under the plat30 vocabulary harness,
+# whose arm aimed at that file (U1) owes a re-grade for those bytes.
+
 
 
 
@@ -1283,6 +1288,7 @@ src/frontend/viewmodel/tests/unit/plat30-vocabulary-mutation-control.sha256	src/
 src/frontend/viewmodel/tests/unit/plat30-vocabulary-mutation-control.sha256	src/frontend/viewmodel/editor/editor_state.nim	0479a61b90e86e9d8a572c4cd047f287e931b421ed1486f1d0f7e11139a6bb5c	7c7d898fb490eff7e9662da96095d200025a28cb2b2a37e26c35f0bec7ed73e0
 src/frontend/viewmodel/tests/unit/plat30-vocabulary-mutation-control.sha256	src/frontend/viewmodel/editor/operations.nim	f291fe43f4ad1c15874813385d1b3cb54252929c33dd31fe6a8e80c9202bb1ab	aeaba2e9df9ae2f5174619f9631b3d20bfda045395adea9cd2ce43ef0dbaa85d
 src/frontend/viewmodel/tests/unit/plat30-vocabulary-mutation-control.sha256	src/frontend/viewmodel/keymap/cua_keymap.nim	149d780b1cb50a4a54eb0c3034978c378163fc50f0bc17f661512333e51a490d	373d7d60382e79fc5da0733b3c16e72b90866c76fb5a06bf9c0178139da7122a
+src/frontend/viewmodel/tests/unit/plat30-vocabulary-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_vocabulary_laws.nim	8a8747d7ccf327a44daa8d2b17c1aa4e3f7b97315089e22b13a3e6bd1083cc72	410f5ebbded5affcd0bbd0983fda135b5054f5cf670c8cf466aa4c580ec1e6ea
 src/frontend/viewmodel/tests/unit/plat31-keymap-mutation-control.sha256	src/common/key_names.nim	f1a70bdb7cbc96c678dee9f08374a322033a7d0ca8d9ab7422d6cd1030c1b741	d612747949c09bb52fe918d88d0612cdc5dba900c2b583972409d8997c9dcd90
 src/frontend/viewmodel/tests/unit/plat32-history-mutation-control.sha256	src/frontend/viewmodel/editor/editor_state.nim	d7928b9cb8fb58746f9f4e662e01b6645b393885407eadff9c956ecabd93288d	7c7d898fb490eff7e9662da96095d200025a28cb2b2a37e26c35f0bec7ed73e0
 src/frontend/viewmodel/tests/unit/plat32-history-mutation-control.sha256	src/frontend/viewmodel/editor/history.nim	e01e274c6e32ea5ea562c867f19fe654a06d91cd042efb76a057830d47a2caf0	6e492aae5917a4ec2f614d611b9ea076595e495ee554f2a7d7219511dca8741b
