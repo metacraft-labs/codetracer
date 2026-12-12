@@ -1856,7 +1856,18 @@ proc waitForLayoutGround*(data: Data): Future[bool] {.async.} =
   ##
   ## Timing out is now a REPORTED failure rather than a silent fall-through;
   ## see the call site.
+  ##
+  ## ## On the native layout renderer
+  ##
+  ## There is no GoldenLayout there: the layout is ready once the native
+  ## renderer has drawn it (`nativeDockOf`), and `openLayoutTab` places the
+  ## pane through it. Waiting for a ground item there only held every first
+  ## editor tab back by the whole budget — a window opened by "Send to New
+  ## Window" showed its pane for five seconds without the editor GoldenLayout's
+  ## window opens with.
   for _ in 0 ..< 250:
+    if not data.nativeDockOf().isNil:
+      return true
     if not data.ui.layout.isNil and not data.ui.layout.groundItem.isNil and
         data.ui.layout.groundItem.contentItems.len > 0:
       return true

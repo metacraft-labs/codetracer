@@ -37,7 +37,13 @@
 ## (`removeChild`, `container.getElement`; `restorePane` for an unpin), and
 ## the layout is resized only where GoldenLayout's is (`updateSize`).
 ##
-## Not yet, each a later slice measured against GoldenLayout: popouts, zoom. GoldenLayout is the default and is untouched.
+## A pane goes to another window and arrives from one as on GoldenLayout
+## (PLAT-104 S7): its item's `toConfig()` carries its title, it leaves through
+## `parent.removeChild`, and an arriving pane is placed by `addItem`'s rule
+## (`restorePane` at the start; `layout`'s `panel-attach` handler).
+##
+## Not yet, a later slice measured against GoldenLayout: zoom. GoldenLayout is
+## the default and is untouched.
 ##
 ## ## The writer
 ##
@@ -750,8 +756,14 @@ proc itemOf*(dock: NativeDock; pane: DockPane): JsObject =
   config.`type` = cstring"component"
   config.componentType = componentType
   config.componentState = p.state.toJs
+  config.title = p.componentTitle
   o.config = config
-  o.toConfig = proc (): JsObject = config
+  o.toConfig = proc (): JsObject =
+    # `ComponentItem.toConfig` carries the item's title: the config's, else
+    # the component type, until `setTitle` changes it. A pane sent to another
+    # window takes it along (`panel_transfer.serializePanelConfig`).
+    config.title = if p.title.len > 0: p.title else: p.componentTitle
+    config
   o.setTitle = proc (title: cstring) = d.setTitle(p, title)
   o.remove = proc () = d.closePane(p)
   o.defineGetter(cstring"parent", proc (): JsObject =
@@ -782,18 +794,7 @@ proc insertTopLevel(dock: NativeDock; node: LayoutNode; index: int): bool =
   ## the sizes first resolved to percentages as GoldenLayout holds them.
   ## False when there is no top container to add to (GoldenLayout refuses
   ## then too: `utils.openNewLayoutContainer`).
-  let top = dock.tree
-  if top.isNil or top.kind notin {lnRow, lnColumn}: return false
-  var weights: seq[float] = @[]
-  for c in top.children: weights.add c.weight
-  let percents = goldenLayoutPercents(weights)
-  let n = top.children.len + 1
-  let share = (1.0 / float(n)) * 100.0
-  for i, c in top.children:
-    c.weight = percents[i] * ((100.0 - share) / 100.0)
-  node.weight = share
-  top.children.insert(node, max(0, min(index, top.children.len)))
-  true
+  addTopLevel(dock.tree, node, index)
 
 proc applyRegionPercent(dock: NativeDock; node: LayoutNode; wanted: float) =
   ## `utils.openNewLayoutContainer`'s width for the editor: `wanted` percent
@@ -1183,26 +1184,23 @@ proc openPane*(dock: NativeDock; state: GoldenItemState; kind: PaneKind;
   dock.activeChanged(dock.stackOf(leaf))
 
 proc restorePane*(dock: NativeDock; state: GoldenItemState; kind: PaneKind;
-                  atStart: bool): DockPane =
-  ## `auto_hide`'s unpin (`layout`'s `unpinPanelTarget`): GoldenLayout's
-  ## `addItem(config, index)` on the layout's top item, at index 0 (`atStart`:
-  ## a pane pinned to the left) or at the end. A top row or column gets a new
-  ## stack holding the pane, sized as `RowOrColumn.addChild` sizes it; a top
-  ## stack gets the pane as a tab there, made active (`Stack.addChild`); an
-  ## empty layout gets the stack as its top. Renders and mounts it; the mount
-  ## moves the pinned pane's live content in (`layout.mountNativePane`).
+                  atStart: bool; title: cstring = cstring""): DockPane =
+  ## GoldenLayout's `addItem(config, index)` on the layout's top item, at
+  ## index 0 (`atStart`) or at the end (`dock_tree_ops.addItemToTop`): what
+  ## `auto_hide`'s unpin does (`layout`'s `unpinPanelTarget`; at the start for
+  ## a pane pinned to the left) and what a pane arriving from another window
+  ## gets (`layout`'s `panel-attach` handler, at the start, as
+  ## `panel_transfer.handlePanelAttach`). Renders and mounts it; for an unpin
+  ## the mount moves the pinned pane's live content in
+  ## (`layout.mountNativePane`).
   let leaf = pane(kind)
-  if dock.tree.isNil:
-    dock.tree = stack([leaf])
-  elif dock.tree.kind in {lnRow, lnColumn}:
-    discard dock.insertTopLevel(stack([leaf]),
-                                if atStart: 0 else: dock.tree.children.len)
-  else:
-    let n = if dock.tree.kind == lnStack: dock.tree.children.len else: 1
-    dropOnHeader(dock.tree, dock.tree, leaf, if atStart: 0 else: n)
+  ## `title` is the config's title, which GoldenLayout's new item keeps
+  ## (else its component type, as for a loaded pane, `componentTitleOf`).
+  addItemToTop(dock.tree, leaf, atStart)
   result = DockPane(node: leaf, state: state,
     componentTitle:
-      if state.isEditor and state.content == Content.EditorView: cstring"editorComponent"
+      if title.len > 0: title
+      elif state.isEditor and state.content == Content.EditorView: cstring"editorComponent"
       else: cstring"genericUiComponent",
     attachSeq: dock.nextSeq)
   inc dock.nextSeq

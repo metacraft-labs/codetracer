@@ -36,6 +36,13 @@
 ##      combined size in the ratio of the pixels either side of the release
 ##      point, the others keep theirs, and the sizes held are GoldenLayout's
 ##      percentages after `respectMinItemSize`.
+##   7. A pane added to the top item (`addItemToTop`: an unpin, and a pane
+##      arriving from another window) lands where GoldenLayout's `addItem` on
+##      the ground item's first child puts it: a top row or column gets a new
+##      stack at the start or the end with `1/n` of it, the others scaled into
+##      the rest (`RowOrColumn.addChild`); a top stack, or a bare pane, gets
+##      it as its last tab, active (`Stack.addChild`); an empty layout gets
+##      the stack as its top.
 ##
 ## No mocks: every case is a pure function of values.
 
@@ -226,6 +233,63 @@ suite "dock_tree_ops: drops":
     ck root.kind == lnColumn
     ck root.children[0] == oldRoot
     ck abs(oldRoot.weight - 50.0) < 1e-9
+
+suite "dock_tree_ops: adding to the top item":
+  test "a top row gets a new stack at the end with 1/n, the others scaled":
+    let a = stack([pane(paneState)], weight = 40.0)
+    let b = stack([pane(paneEventLog)], weight = 60.0)
+    var root = row([a, b])
+    let arrived = pane(paneScratchpad)
+    addItemToTop(root, arrived, atStart = false)
+    ck root.kind == lnRow and root.children.len == 3
+    ck root.children[2].kind == lnStack and root.children[2].children == @[arrived]
+    ck abs(root.children[2].weight - 100.0 / 3.0) < 1e-9
+    ck abs(a.weight - 40.0 * (200.0 / 3.0) / 100.0) < 1e-9
+    ck abs(b.weight - 60.0 * (200.0 / 3.0) / 100.0) < 1e-9
+
+  test "at the start, the new stack goes first":
+    let a = stack([pane(paneState)], weight = 50.0)
+    let b = stack([pane(paneEventLog)], weight = 50.0)
+    var root = column([a, b])
+    let arrived = pane(paneScratchpad)
+    addItemToTop(root, arrived, atStart = true)
+    ck root.kind == lnColumn and root.children.len == 3
+    ck root.children[0].children == @[arrived]
+    ck root.children[1] == a and root.children[2] == b
+
+  test "a top stack gets it as its last tab, made active":
+    let a = pane(paneState)
+    let b = pane(paneEventLog)
+    var root = stack([a, b], activeIndex = 0)
+    let arrived = pane(paneScratchpad)
+    addItemToTop(root, arrived, atStart = false)
+    ck root.kind == lnStack
+    ck root.children == @[a, b, arrived]
+    ck root.activeIndex == 2
+
+  test "a bare pane at the top becomes a stack of the two":
+    let lone = pane(paneState)
+    var root = lone
+    let arrived = pane(paneScratchpad)
+    addItemToTop(root, arrived, atStart = false)
+    ck root.kind == lnStack
+    ck root.children == @[lone, arrived]
+    ck root.activeIndex == 1
+
+  test "an empty layout gets the stack as its top":
+    var root: LayoutNode = nil
+    let arrived = pane(paneScratchpad)
+    addItemToTop(root, arrived, atStart = false)
+    ck not root.isNil and root.kind == lnStack and root.children == @[arrived]
+
+  test "the planted twin: the new stack does not take half the row":
+    let a = stack([pane(paneState)], weight = 25.0)
+    let b = stack([pane(paneEventLog)], weight = 25.0)
+    let c = stack([pane(paneCalltrace)], weight = 50.0)
+    var root = row([a, b, c])
+    addItemToTop(root, pane(paneScratchpad), atStart = false)
+    ck abs(root.children[3].weight - 25.0) < 1e-9
+    ck abs(c.weight - 37.5) < 1e-9
 
 proc splittersOf(frame: DockElem): seq[DockElem] =
   var found: seq[DockElem] = @[]

@@ -2209,9 +2209,9 @@ proc notOnNativeRenderer(what: string): proc (ev: kdom.Event) =
 
 proc addNativeTabMenu(tab: kdom.Element; item: JsObject) =
   ## `addPanelTransferContextMenu`'s menu on a native tab: the same entries in
-  ## the same order. Pinning pins the pane to that edge and Close closes it;
-  ## maximising (with zoom) and sending to another window (with popouts) come
-  ## with their slices and report that until then.
+  ## the same order. Pinning pins the pane to that edge, Close closes it and
+  ## the "Send to" entries move it to another window (PLAT-104 S7);
+  ## maximising comes with zoom (S8) and reports that until then.
   setPressMenu(cast[JsObject](tab), proc(event: JsObject): bool =
     let x = event.clientX.to(int)
     let y = event.clientY.to(int)
@@ -2235,10 +2235,10 @@ proc addNativeTabMenu(tab: kdom.Element; item: JsObject) =
       let session = data.activeSession
       let tabId = if session.isNil: 0 else: int(session.id)
       let replayId = if session.isNil: -1 else: session.replayId
-      var sendTo = buildSendToWindowMenuItems(cast[GoldenContentItem](item),
+      # The pane leaves through its item, `toConfig()` and
+      # `parent.removeChild`, as on GoldenLayout (`detachAndSendPanel`).
+      let sendTo = buildSendToWindowMenuItems(cast[GoldenContentItem](item),
         tabId, replayId, knownOtherWindows)
-      for entry in sendTo.mitems:
-        entry.handler = notOnNativeRenderer("sending a pane to a window")
       showContextMenu(items & sendTo, x, y)
       proc refreshWindows() {.async.} =
         knownOtherWindows = await requestWindowList()
@@ -2333,6 +2333,16 @@ proc updateNativeLayoutSize*() =
   if not dock.isNil:
     dock.updateSize()
 
+when not defined(ctWeb):
+  proc windowHasTab(sessionId: int): bool =
+    ## Whether this window has the tab a pane from another window is for
+    ## (`panel_transfer.registerPanelAttachHandler`); a pane for another tab
+    ## is refused, on either renderer.
+    for session in data.sessions:
+      if not session.isNil and int(session.id) == sessionId:
+        return true
+    false
+
 proc initNativeLayout(root: kdom.Element;
                       initialLayout: GoldenLayoutResolvedConfig): bool =
   ## The `layoutRenderer: native` path (`ui/layout_renderer_flag`): draw the
@@ -2354,6 +2364,26 @@ proc initNativeLayout(root: kdom.Element;
   # auto-hide docks ask through this hook, as they ask GoldenLayout through
   # `autoHideLayout`.
   nativeLayoutUpdateSize = proc() = dock.updateSize()
+  # A pane sent from another window ("Send to: <window>") is placed as
+  # GoldenLayout's `handlePanelAttach` places it: `addItem` on the top item,
+  # at index 0, the binding's default index (`types.GoldenContentItem.addItem`;
+  # GoldenLayout's own default is the end) (PLAT-104 S7). Desktop only, as on
+  # GoldenLayout.
+  when not defined(ctWeb):
+    registerPanelAttachHandler(proc(config: JsObject) =
+      let state = cast[GoldenItemState](config.componentState)
+      if state.isNil:
+        cwarn "panel_transfer: a pane arrived without its state"
+        return
+      let kind = paneOfContent(ord(state.content))
+      if kind.isNone:
+        cwarn "panel_transfer: the native layout renderer has no pane for '" &
+          $config.title.to(cstring) & "'"
+        return
+      let title = if config.title.isNil or config.title.isUndefined: cstring""
+                  else: config.title.to(cstring)
+      discard dock.restorePane(state, kind.get, atStart = true, title = title),
+      windowHasTab)
   true
 
 proc initGoldenLayout(root: kdom.Element;
@@ -2628,11 +2658,7 @@ proc initGoldenLayout(root: kdom.Element;
   # Desktop only: a web build has no second window to receive a pane FROM, so
   # there is no event to handle. See this file's `panel_transfer` import.
   when not defined(ctWeb):
-    registerPanelAttachHandler(layout, proc(sessionId: int): bool =
-      for session in data.sessions:
-        if not session.isNil and int(session.id) == sessionId:
-          return true
-      false)
+    registerPanelAttachHandler(layout, windowHasTab)
   layout
 
 proc wireGoldenLayoutEvents(layout: GoldenLayout) =

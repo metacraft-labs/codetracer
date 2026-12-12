@@ -220,6 +220,44 @@ proc dropOnSide*(root: var LayoutNode; leaf: LayoutNode; side: GlSide) =
     added.weight = sibling.weight
     resolvePercents(root)
 
+proc addTopLevel*(root, node: LayoutNode; index: int): bool =
+  ## `RowOrColumn.addChild` on the layout's top container: `node` goes in at
+  ## `index` and gets `1/n` of it, and every other child is scaled by
+  ## `(100 - that) / 100`, the sizes first resolved to percentages as
+  ## GoldenLayout holds them. False when the top is not a row or column
+  ## (GoldenLayout refuses then too: `utils.openNewLayoutContainer`).
+  if root.isNil or root.kind notin {lnRow, lnColumn}: return false
+  var weights: seq[float] = @[]
+  for c in root.children: weights.add c.weight
+  let percents = goldenLayoutPercents(weights)
+  let n = root.children.len + 1
+  let share = (1.0 / float(n)) * 100.0
+  for i, c in root.children:
+    c.weight = percents[i] * ((100.0 - share) / 100.0)
+  node.weight = share
+  root.children.insert(node, max(0, min(index, root.children.len)))
+  true
+
+proc addItemToTop*(root: var LayoutNode; leaf: LayoutNode; atStart: bool) =
+  ## GoldenLayout's `addItem(config, index)` on the layout's top item (the
+  ## ground item's first child), at index 0 (`atStart`) or at the end:
+  ## - a top row or column gets a new stack holding `leaf`, sized as
+  ##   `RowOrColumn.addChild` sizes it (`addTopLevel`);
+  ## - a top stack, or a bare pane, gets `leaf` as a tab there, made active
+  ##   (`Stack.addChild`);
+  ## - an empty layout gets the stack as its top.
+  ## The placement of an unpinned pane (`auto_hide`'s unpin) and of a pane
+  ## arriving from another window (`panel_transfer.handlePanelAttach`, which
+  ## adds at index 0: its `addItem` binding's default index).
+  if root.isNil:
+    root = stack([leaf])
+  elif root.kind in {lnRow, lnColumn}:
+    discard addTopLevel(root, stack([leaf]),
+                        if atStart: 0 else: root.children.len)
+  else:
+    let n = if root.kind == lnStack: root.children.len else: 1
+    dropOnHeader(root, root, leaf, if atStart: 0 else: n)
+
 type
   SplitterSpan* = object
     ## What a splitter drag reads when it starts: the splitter's container
