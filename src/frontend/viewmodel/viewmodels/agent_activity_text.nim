@@ -18,6 +18,7 @@ const
   AgentDiscardChangesLabel* = "Discard"
   AgentDiffAcceptedLabel* = "Changes accepted"
   AgentDiffDiscardedLabel* = "Changes discarded"
+  AgentShowEvidenceLabel* = "Show in editor"
 
 type
   AgentToolPillParts* = object
@@ -31,7 +32,9 @@ proc isDebuggerSyncToolName*(toolName: string): bool {.noSideEffect.} =
     lower.contains("add_tracepoint") or
     lower.contains("step_to_tracepoint_row") or
     lower.contains("step_to_event") or
-    lower.contains("re_record_trace")
+    lower.contains("re_record_trace") or
+    lower.contains("show_evidence") or
+    lower.contains("present_finding")
 
 proc parseToolCallPill*(toolName: string): AgentToolPillParts {.noSideEffect.} =
   ## Split a tool call label (e.g. `🔍 jump_to_value_origin("can_settle_insolvent")`)

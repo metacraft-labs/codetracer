@@ -111,6 +111,86 @@ proc resetMessageDiffs*(vm: AgentActivityVM; messageId: string) =
   ## Reset the diff section for `messageId` back to pending.
   vm.setDiffResolution(messageId, adrPending)
 
+# ---------------------------------------------------------------------------
+# Per-tool-call expandable details (inputs, structured output, evidence target)
+# ---------------------------------------------------------------------------
+
+type
+  AgentToolCallDetail* = object
+    toolCallId*: string
+    rawInput*: string
+    rawOutput*: string
+    evidencePath*: string
+    evidenceLine*: int
+    evidenceRow*: int
+    evidenceStep*: int
+
+  VmToolDetailSlot = object
+    vm: AgentActivityVM
+    sig: Signal[seq[AgentToolCallDetail]]
+
+proc `==`*(a, b: AgentToolCallDetail): bool {.noSideEffect.} =
+  a.toolCallId == b.toolCallId and
+    a.rawInput == b.rawInput and
+    a.rawOutput == b.rawOutput and
+    a.evidencePath == b.evidencePath and
+    a.evidenceLine == b.evidenceLine and
+    a.evidenceRow == b.evidenceRow and
+    a.evidenceStep == b.evidenceStep
+
+var vmToolDetailSignals: seq[VmToolDetailSlot] = @[]
+
+proc toolDetailSignal(vm: AgentActivityVM): Signal[seq[AgentToolCallDetail]] =
+  if vm.isNil:
+    return nil
+  for i in 0 ..< vmToolDetailSignals.len:
+    if vmToolDetailSignals[i].vm == vm:
+      return vmToolDetailSignals[i].sig
+  let sig = createSignal[seq[AgentToolCallDetail]](@[])
+  vmToolDetailSignals.add(VmToolDetailSlot(vm: vm, sig: sig))
+  sig
+
+proc toolCallDetail*(vm: AgentActivityVM; toolCallId: string): AgentToolCallDetail =
+  result = AgentToolCallDetail(toolCallId: toolCallId, evidenceRow: -1, evidenceStep: -1)
+  if vm.isNil or toolCallId.len == 0:
+    return
+  let sig = toolDetailSignal(vm)
+  if sig.isNil:
+    return
+  for entry in sig.val:
+    if entry.toolCallId == toolCallId:
+      return entry
+
+proc setToolCallDetail*(vm: AgentActivityVM; detail: AgentToolCallDetail) =
+  if vm.isNil or detail.toolCallId.len == 0:
+    return
+  let sig = toolDetailSignal(vm)
+  if sig.isNil:
+    return
+  var entries = sig.val
+  for i in 0 ..< entries.len:
+    if entries[i].toolCallId == detail.toolCallId:
+      var merged = entries[i]
+      if detail.rawInput.len > 0: merged.rawInput = detail.rawInput
+      if detail.rawOutput.len > 0: merged.rawOutput = detail.rawOutput
+      if detail.evidencePath.len > 0: merged.evidencePath = detail.evidencePath
+      if detail.evidenceLine > 0: merged.evidenceLine = detail.evidenceLine
+      if detail.evidenceRow >= 0: merged.evidenceRow = detail.evidenceRow
+      if detail.evidenceStep >= 0: merged.evidenceStep = detail.evidenceStep
+      if merged != entries[i]:
+        entries[i] = merged
+        sig.val = entries
+      return
+  entries.add(detail)
+  sig.val = entries
+
+proc clearToolCallDetails*(vm: AgentActivityVM) =
+  if vm.isNil:
+    return
+  let sig = toolDetailSignal(vm)
+  if not sig.isNil and sig.val.len > 0:
+    sig.val = @[]
+
 proc projectTestRuns*(messages: openArray[AgentActivityMessageEntry]):
     seq[AgentTestRunEntry] =
   ## Find the `ct test` executions in a conversation.

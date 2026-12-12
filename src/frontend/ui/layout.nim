@@ -2130,6 +2130,8 @@ proc genericTabTitle(state: GoldenItemState): cstring =
           let slashIdx = filepath.rfind('/')
           let baseName = if slashIdx >= 0: filepath[slashIdx + 1 .. ^1] else: filepath
           return cstring("Diff: " & baseName)
+        elif target.startsWith("agent-diff:"):
+          return cstring"LiveDiff"
         elif target.startsWith("commit:"):
           let commitPart = target[7 .. ^1]
           let colonIdx = commitPart.find(':')

@@ -180,6 +180,12 @@ type
 
   MonacoLineStyle* = object
     line*: int
+    startColumn*: int
+      ## Optional 1-based inclusive start column for exact-span inline
+      ## decorations (e.g. per-condition Flow highlights). When `<= 0`,
+      ## `toDeltaDecorations` spans from the line's first non-whitespace col.
+    endColumn*: int
+      ## Optional 1-based exclusive end column paired with `startColumn`.
     class*: cstring
     inlineClass*: cstring
     afterContent*: cstring

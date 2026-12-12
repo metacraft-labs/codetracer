@@ -549,6 +549,19 @@ proc requestInitialPanelData*(data: Data) =
 # proc saveClose(data: Data, index: int) =
 #   ipc.send "CODETRACER::save-close", index
 
+var clearEditorFlowOnReloadHook*: proc(ed: EditorViewComponent) = nil
+  ## Installed by `ui/editor.nim`: clears stale flow widgets/zones and flow
+  ## Monaco decorations before replacing an editor's text on external reload.
+
+proc clearEditorFlowBeforeReload(ed: EditorViewComponent) =
+  if ed.isNil:
+    return
+  if not clearEditorFlowOnReloadHook.isNil:
+    clearEditorFlowOnReloadHook(ed)
+  elif not ed.monacoEditor.isNil and not ed.monacoEditor.decorations.toJs.isNil:
+    ed.monacoEditor.decorations = ed.monacoEditor.deltaDecorations(
+      ed.monacoEditor.decorations, newSeq[DeltaDecoration]())
+
 proc onTabReloaded*(sender: js, response: jsobject(argId=cstring, value=TabInfo)) =
   var tab = data.services.editor.open[response.value.path]
   tab.source = response.value.source
@@ -556,7 +569,10 @@ proc onTabReloaded*(sender: js, response: jsobject(argId=cstring, value=TabInfo)
   tab.changed = false
   redrawAll()
   tab.reloadChange = true
-  data.ui.editors[response.value.path].monacoEditor.setValue(response.value.source)
+  let ed = data.ui.editors[response.value.path]
+  if not ed.isNil:
+    clearEditorFlowBeforeReload(ed)
+    ed.monacoEditor.setValue(response.value.source)
   tab.changed = false
 
 proc placeByRRTicks*(stops: var seq[Stop], currentStop: Stop): int =
@@ -2054,7 +2070,13 @@ proc reloadOpenFileFromDisk(data: Data, targetPath: cstring) {.async.} =
         let beforeValue = $editorView.monacoEditor.getValue()
         let afterValue = $tab.source
         clog fmt"reload-file: applying refreshed content to {name} ({tab.path}); len before={beforeValue.len}, len after={afterValue.len}, changed={beforeValue != afterValue}"
-        editorView.monacoEditor.setValue(tab.source)
+        if beforeValue != afterValue:
+          # Clear stale flow decorations and inline value widgets BEFORE
+          # `setValue` replaces `(1,1)..(EOF,EOL)`, preventing Monaco from
+          # stretching stale branch/skip decorations across the entire file
+          # (the all-green editor flash during agent edits).
+          clearEditorFlowBeforeReload(editorView)
+          editorView.monacoEditor.setValue(tab.source)
     except:
       cerror fmt"reload-file: failed to refresh {name}: {getCurrentExceptionMsg()}"
 

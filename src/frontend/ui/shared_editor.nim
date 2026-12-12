@@ -899,7 +899,10 @@ proc numberLabel(ed: SharedEditor; line1: int): cstring =
     return cstring($line1)
   var s = jsStr(v)
   {.emit: [s, " = String(", s, ").replace(/<[^>]*>/g, '').trim();"].}
-  if s.len == 0: cstring($line1) else: s
+  # Respect an explicit blank label (`""`) from a custom `lineNumbers` callback
+  # (matching Monaco's `LineNumbersOverlay`), e.g. `@@ ... @@` hunk headers in
+  # LiveDiff / UnifiedDiff that intentionally have no source line number.
+  s
 
 proc spanEl(ed: SharedEditor; s: FrameSpan): JsObject =
   let el = createEl("span")

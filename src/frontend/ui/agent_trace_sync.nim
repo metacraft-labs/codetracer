@@ -37,6 +37,7 @@ type
     adaAddTracepoint = "add_tracepoint"
     adaStepToTracepointRow = "step_to_tracepoint_row"
     adaReRecordTrace = "re_record_trace"
+    adaShowEvidence = "show_evidence"
 
   AgentDebuggerCommand* = object
     kind*: AgentDebuggerActionKind
@@ -50,6 +51,7 @@ type
     step*: int         ## >= 0 when targeting a step / event / ticks index
     delayMs*: int      ## visual beat before executing UI sync (default 400ms)
     projectOnly*: bool ## optional flag for `re_record_trace`
+    revealUi*: bool    ## calm headless-first default (false); true only when explicitly requested or show_evidence
 
   AgentTraceSyncHooks* = object
     hasActiveTrace*: proc(): bool
@@ -59,7 +61,14 @@ type
     onAddTracepoint*: proc(cmd: AgentDebuggerCommand): bool
     onStepToTracepointRow*: proc(cmd: AgentDebuggerCommand): bool
     onReRecordTrace*: proc(cmd: AgentDebuggerCommand): bool
+    onShowEvidence*: proc(cmd: AgentDebuggerCommand): bool
     onPulseLine*: proc(path: string; line: int; durationMs: int)
+
+var followAgentUi* = false
+  ## Calm headless-first default: intermediate agent debugging tool calls run
+  ## without yanking the user's open editor tab/viewport. Explicit evidence
+  ## reveals (`codetracer_show_evidence` or user click on "Show in editor")
+  ## always navigate calmly.
 
 proc stripQuotes(s: string): string =
   result = s.strip()
@@ -82,6 +91,8 @@ proc detectActionKind*(toolName: string): AgentDebuggerActionKind =
     return adaStepToTracepointRow
   if lower.contains("re_record_trace"):
     return adaReRecordTrace
+  if lower.contains("show_evidence") or lower.contains("present_finding"):
+    return adaShowEvidence
   adaNone
 
 proc extractParenArgs(toolName: string): string =
@@ -221,6 +232,10 @@ proc parseAgentDebuggerCommand*(toolName: string;
     result.step = jsonFirstInt(argNode, ["step", "stepId", "event", "eventId", "ticks", "rrTicks"], -1)
     result.delayMs = max(0, jsonFirstInt(argNode, ["delayMs", "delay_ms"], DefaultAgentSyncDelayMs))
     result.projectOnly = jsonFirstBool(argNode, ["projectOnly", "project_only"], false)
+    result.revealUi = jsonFirstBool(argNode, ["reveal", "focusUi", "focus_ui", "showInEditor"],
+                                    result.kind == adaShowEvidence)
+  else:
+    result.revealUi = (result.kind == adaShowEvidence)
 
   # Fallback: extract arguments embedded in the formatted tool title, e.g.:
   #   jump_to_value_origin("can_settle_insolvent")
@@ -263,6 +278,13 @@ proc parseAgentDebuggerCommand*(toolName: string;
             result.row = num
         except ValueError:
           discard
+    of adaShowEvidence:
+      if parts.len >= 1 and (result.path.len == 0 or result.line <= 0):
+        let (p, l) = parseFileLineSpec(parts[0])
+        if result.path.len == 0 and p.len > 0:
+          result.path = p
+        if result.line <= 0 and l > 0:
+          result.line = l
     of adaReRecordTrace, adaNone:
       discard
 
@@ -298,6 +320,13 @@ proc formatToolCallDisplayName*(toolName: string; rawInputJson: string = ""): st
       result = result & "(" & $cmd.step & ")"
   of adaReRecordTrace:
     result = result & "()"
+  of adaShowEvidence:
+    if cmd.path.len > 0 and cmd.line > 0:
+      result = result & "(" & cmd.path & ":" & $cmd.line & ")"
+    elif cmd.path.len > 0:
+      result = result & "(" & cmd.path & ")"
+    elif cmd.line > 0:
+      result = result & "(line " & $cmd.line & ")"
   of adaNone:
     let trimmed = rawInputJson.strip()
     if trimmed.len > 0:
@@ -343,6 +372,16 @@ proc commandFingerprint*(cmd: AgentDebuggerCommand): string =
       ""
   of adaReRecordTrace:
     if cmd.projectOnly: "project" else: "full"
+  of adaShowEvidence:
+    let norm = cmd.path.replace('\\', '/').strip()
+    let slash = norm.rfind('/')
+    let base = if slash >= 0: norm[slash + 1 .. ^1] else: norm
+    if base.len > 0 and cmd.line > 0:
+      base.toLowerAscii() & ":" & $cmd.line
+    elif cmd.line > 0:
+      ":" & $cmd.line
+    else:
+      ""
   of adaNone:
     ""
 
@@ -388,6 +427,12 @@ proc dispatchAgentDebuggerCommand*(cmd: AgentDebuggerCommand;
     of adaReRecordTrace:
       if hooks.onReRecordTrace != nil:
         discard hooks.onReRecordTrace(cmd)
+    of adaShowEvidence:
+      var ok = false
+      if hooks.onShowEvidence != nil:
+        ok = hooks.onShowEvidence(cmd)
+      if ok and cmd.line > 0 and hooks.onPulseLine != nil:
+        hooks.onPulseLine(cmd.path, cmd.line, AgentFocusPulseDurationMs)
     of adaNone:
       discard
 
@@ -421,6 +466,20 @@ proc normalizeTracepointExpression*(rawExpr: string): string =
     if parts.len > 0:
       tpExpr = "log(" & parts.join(", ") & ")"
   tpExpr
+
+proc shouldRevealInEditor*(cmd: AgentDebuggerCommand; followUi = followAgentUi): bool =
+  ## Calm headless-first policy: intermediate debugging tool calls
+  ## (`jump_to_value_origin`, `add_tracepoint`, `step_to_tracepoint_row`) do
+  ## NOT yank the user's open editor tab/viewport unless `cmd.revealUi` was
+  ## explicitly requested (including `codetracer_show_evidence`) or `followUi`
+  ## is enabled.
+  cmd.kind == adaShowEvidence or cmd.revealUi or followUi
+
+proc shouldAutoSyncAcpTool*(cmd: AgentDebuggerCommand; followUi = followAgentUi): bool =
+  ## Whether an incoming ACP `tool_call` notification should proactively drive
+  ## the visible desktop UI. Always true for intentional `show_evidence` and
+  ## `re_record_trace`, otherwise gated by `shouldRevealInEditor`.
+  cmd.kind in {adaShowEvidence, adaReRecordTrace} or shouldRevealInEditor(cmd, followUi)
 
 proc shouldQueryOriginChain*(cmd: AgentDebuggerCommand): bool =
   ## Query `CtOriginChain` only when no explicit target line was supplied
@@ -926,9 +985,10 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
     if not hasActiveDesktopTrace():
       return false
     ensureOriginPulseListener()
+    let reveal = shouldRevealInEditor(cmd)
     var acted = false
     if shouldQueryOriginChain(cmd) and not data.dapApi.isNil:
-      pendingOriginPulse = true
+      pendingOriginPulse = reveal
       let args = js{
         variableName: cstring(cmd.variable),
         variablePath: [],
@@ -942,7 +1002,7 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
       }
       data.dapApi.sendCtRequest(CtOriginChain, args)
       acted = true
-    if cmd.line > 0:
+    if cmd.line > 0 and reveal:
       revealAndPulseLine(cmd.path, cmd.line, AgentFocusPulseDurationMs)
       acted = true
     acted
@@ -953,11 +1013,13 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
     let editorUI = resolveEditorForPath(cmd.path)
     if editorUI.isNil or editorUI.monacoEditor.isNil:
       return false
-    if not data.services.isNil and not data.services.editor.isNil and
-       not editorUI.name.isNil and editorUI.name.len > 0:
-      data.services.editor.active = editorUI.name
-    revealLineCenterSafe(editorUI.monacoEditor, cmd.line)
-    setMonacoCursorPosition(editorUI.monacoEditor, cmd.line, 1)
+    let reveal = shouldRevealInEditor(cmd)
+    if reveal:
+      if not data.services.isNil and not data.services.editor.isNil and
+         not editorUI.name.isNil and editorUI.name.len > 0:
+        data.services.editor.active = editorUI.name
+      revealLineCenterSafe(editorUI.monacoEditor, cmd.line)
+      setMonacoCursorPosition(editorUI.monacoEditor, cmd.line, 1)
     editorUI.lastTraceToggleTime = 0
     if not editorUI.traces.hasKey(cmd.line):
       editorUI.toggleTrace(editorUI.name, cmd.line)
@@ -1036,7 +1098,7 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
                       NewOperation(name: "agent trace jump", stableBusy: true))
         elif not data.viewsApi.isNil:
           data.viewsApi.emit(CtTraceJump, traceValue)
-        if targetLine > 0:
+        if targetLine > 0 and shouldRevealInEditor(cmd):
           revealAndPulseLine($targetPath, targetLine, AgentFocusPulseDurationMs)
         return true
     if cmd.step >= 0:
@@ -1046,14 +1108,14 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
           if ev.rrEventId == cmd.step or ev.eventIndex == cmd.step:
             if not data.viewsApi.isNil:
               data.viewsApi.emit(CtEventJump, ev)
-              if ev.highLevelLine > 0:
+              if ev.highLevelLine > 0 and shouldRevealInEditor(cmd):
                 revealAndPulseLine($ev.highLevelPath, ev.highLevelLine,
                                    AgentFocusPulseDurationMs)
               return true
         if cmd.step < events.len and not data.viewsApi.isNil:
           let ev = events[cmd.step]
           data.viewsApi.emit(CtEventJump, ev)
-          if ev.highLevelLine > 0:
+          if ev.highLevelLine > 0 and shouldRevealInEditor(cmd):
             revealAndPulseLine($ev.highLevelPath, ev.highLevelLine,
                                AgentFocusPulseDurationMs)
           return true
@@ -1061,6 +1123,56 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
         data.dapApi.sendCtRequest(CtGotoTicks, js{"ticks": cmd.step})
         return true
     false
+
+  proc showToolEvidenceInEditor*(path: string; line: int;
+                                 row: int = -1; step: int = -1): bool =
+    ## Calm, intentional navigation to a specific evidence screen — invoked
+    ## either by the agent's explicit `codetracer_show_evidence` tool call or
+    ## by the user clicking "Show in editor" inside an expanded tool-call row.
+    if not hasActiveDesktopTrace():
+      if line > 0:
+        revealAndPulseLine(path, line, AgentFocusPulseDurationMs)
+        return true
+      return false
+    var acted = false
+    if row >= 0 or step >= 0:
+      let stepCmd = AgentDebuggerCommand(
+        kind: adaStepToTracepointRow,
+        path: path,
+        line: line,
+        row: row,
+        step: step,
+        revealUi: true,
+      )
+      acted = executeDesktopStepToTracepointRow(stepCmd)
+    if line > 0:
+      revealAndPulseLine(path, line, AgentFocusPulseDurationMs)
+      acted = true
+    acted
+
+  proc executeDesktopShowEvidence*(cmd: AgentDebuggerCommand): bool =
+    showToolEvidenceInEditor(cmd.path, cmd.line, cmd.row, cmd.step)
+
+  var lastMcpOutputs = JsAssoc[cstring, cstring]{}
+
+  proc recordMcpOutputText(canonical, fingerprint: string; payload: JsObject) =
+    let key = cstring(canonical & "|" & fingerprint.strip().toLowerAscii())
+    let serialized = jsStringifySync(payload)
+    if not serialized.isNil and serialized.len > 0:
+      lastMcpOutputs[key] = serialized
+      lastMcpOutputs[cstring(canonical)] = serialized
+
+  proc lookupLastMcpOutput*(toolName, rawInputJson: string): string =
+    let canonical = canonicalUiMcpToolName(toolName)
+    if canonical.len == 0:
+      return ""
+    let cmd = parseAgentDebuggerCommand(canonical, rawInputJson)
+    let key = cstring(canonical & "|" & commandFingerprint(cmd).strip().toLowerAscii())
+    if lastMcpOutputs.hasKey(key):
+      return $lastMcpOutputs[key]
+    if lastMcpOutputs.hasKey(cstring(canonical)):
+      return $lastMcpOutputs[cstring(canonical)]
+    ""
 
   proc executeDesktopReRecordTrace*(cmd: AgentDebuggerCommand): bool =
     if not hasActiveDesktopTrace():
@@ -1194,7 +1306,9 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
     ensureOriginPulseListener()
     var cmd = parseAgentDebuggerCommand(canonical, argsJsonStr)
     cmd.delayMs = 0
-    recordMcpExecution(mcpCallDedup, canonical, commandFingerprint(cmd), jsNowMs())
+    let reveal = shouldRevealInEditor(cmd)
+    let fp = commandFingerprint(cmd)
+    recordMcpExecution(mcpCallDedup, canonical, fp, jsNowMs())
 
     case canonical
     of ToolJumpToValueOrigin:
@@ -1221,7 +1335,7 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
       let (hopPath, hopLine) = extractOriginTarget(originPayload)
       let targetPath = if hopPath.len > 0: hopPath else: cmd.path
       let targetLine = if hopLine > 0: hopLine else: cmd.line
-      if targetLine > 0:
+      if targetLine > 0 and reveal:
         revealAndPulseLine(targetPath, targetLine, AgentFocusPulseDurationMs)
       let hopsVal =
         if not originPayload.isNull and not originPayload.isUndefined and
@@ -1229,18 +1343,18 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
           originPayload[cstring"hops"]
         else:
           toJs(newSeq[JsObject]())
-      return js{
-        "ok": true,
-        "result": js{
-          "variable": cstring(cmd.variable),
-          "targetPath": cstring(targetPath),
-          "targetLine": targetLine,
-          "timedOutWaitingForOriginChain": timedOut,
-          "hops": hopsVal,
-          "originChain": originPayload,
-          "currentLocation": serializeCurrentLocation()
-        }
+      let resObj = js{
+        "variable": cstring(cmd.variable),
+        "targetPath": cstring(targetPath),
+        "targetLine": targetLine,
+        "headless": not reveal,
+        "timedOutWaitingForOriginChain": timedOut,
+        "hops": hopsVal,
+        "originChain": originPayload,
+        "currentLocation": serializeCurrentLocation()
       }
+      recordMcpOutputText(canonical, fp, resObj)
+      return js{ "ok": true, "result": resObj }
 
     of ToolAddTracepoint:
       if cmd.line <= 0:
@@ -1249,7 +1363,8 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
       let ok = executeDesktopAddTracepoint(cmd)
       if not ok:
         return js{ "ok": false, "error": cstring("Failed to create tracepoint at " & cmd.path & ":" & $cmd.line) }
-      revealAndPulseLine(cmd.path, cmd.line, AgentFocusPulseDurationMs)
+      if reveal:
+        revealAndPulseLine(cmd.path, cmd.line, AgentFocusPulseDurationMs)
       let updated = await waitFut
       # Brief settle so TraceComponent.onUpdatedTrace / onTracepointResultsAggregate finishes storing results.
       if updated:
@@ -1262,26 +1377,53 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
         tc = findTraceComponentForStep(cmd)
       let normalizedExpr = normalizeTracepointExpression(cmd.expression)
       if tc.isNil:
-        return js{
-          "ok": true,
-          "result": js{
-            "path": cstring(cmd.path),
-            "line": cmd.line,
-            "expression": cstring(cmd.expression),
-            "normalizedExpression": cstring(normalizedExpr),
-            "timedOutWaitingForResults": not updated,
-            "resultCount": 0,
-            "rows": newSeq[JsObject]()
-          }
+        let emptyRes = js{
+          "path": cstring(cmd.path),
+          "line": cmd.line,
+          "expression": cstring(cmd.expression),
+          "normalizedExpression": cstring(normalizedExpr),
+          "headless": not reveal,
+          "timedOutWaitingForResults": not updated,
+          "resultCount": 0,
+          "rows": newSeq[JsObject]()
         }
+        recordMcpOutputText(canonical, fp, emptyRes)
+        return js{ "ok": true, "result": emptyRes }
       let serialized = serializeTraceComponent(tc)
       serialized[cstring"normalizedExpression"] = cstring(normalizedExpr)
+      serialized[cstring"headless"] = not reveal
       serialized[cstring"timedOutWaitingForResults"] = not updated
+      recordMcpOutputText(canonical, fp, serialized)
       return js{ "ok": true, "result": serialized }
 
     of ToolStepToTracepointRow:
       if cmd.row < 0 and cmd.step < 0:
         return js{ "ok": false, "error": cstring"codetracer_step_to_tracepoint_row requires a non-negative row or step." }
+      # Calm headless-first inspection: when not explicitly revealing, read the
+      # target tracepoint stop directly without jumping the user's open editor.
+      if not reveal and cmd.row >= 0:
+        let tc = findTraceComponentForStep(cmd)
+        if not tc.isNil and not tc.tracepoint.isNil and
+           cmd.row < tc.tracepoint.results.len:
+          let stop = tc.tracepoint.results[cmd.row]
+          let stopJson = serializeTracepointStop(cmd.row, stop)
+          let resObj = js{
+            "jumped": false,
+            "headless": true,
+            "row": cmd.row,
+            "step": cmd.step,
+            "stop": stopJson,
+            "currentLocation": js{
+              "path": stopJson[cstring"path"],
+              "line": stopJson[cstring"line"],
+              "functionName": stopJson[cstring"functionName"],
+              "event": stopJson[cstring"event"],
+              "rrTicks": stopJson[cstring"rrTicks"]
+            },
+            "locals": stopJson[cstring"values"]
+          }
+          recordMcpOutputText(canonical, fp, resObj)
+          return js{ "ok": true, "result": resObj }
       let waitFut = waitForCompleteMove(8_000)
       let ok = executeDesktopStepToTracepointRow(cmd)
       if not ok:
@@ -1289,17 +1431,32 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
       let moved = await waitFut
       if moved:
         await jsSleepMs(120)
-      return js{
-        "ok": true,
-        "result": js{
-          "jumped": true,
-          "row": cmd.row,
-          "step": cmd.step,
-          "timedOutWaitingForStop": not moved,
-          "currentLocation": serializeCurrentLocation(),
-          "locals": serializeCurrentLocals()
-        }
+      let resObj = js{
+        "jumped": true,
+        "headless": not reveal,
+        "row": cmd.row,
+        "step": cmd.step,
+        "timedOutWaitingForStop": not moved,
+        "currentLocation": serializeCurrentLocation(),
+        "locals": serializeCurrentLocals()
       }
+      recordMcpOutputText(canonical, fp, resObj)
+      return js{ "ok": true, "result": resObj }
+
+    of ToolShowEvidence:
+      if cmd.line <= 0 and cmd.row < 0 and cmd.step < 0:
+        return js{ "ok": false, "error": cstring"codetracer_show_evidence requires a target line, row, or step." }
+      let ok = executeDesktopShowEvidence(cmd)
+      let resObj = js{
+        "revealed": ok,
+        "path": cstring(cmd.path),
+        "line": cmd.line,
+        "row": cmd.row,
+        "step": cmd.step,
+        "currentLocation": serializeCurrentLocation()
+      }
+      recordMcpOutputText(canonical, fp, resObj)
+      return js{ "ok": ok, "result": resObj }
 
     of ToolReRecordTrace:
       let prevRecordingId =
@@ -1386,6 +1543,7 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
       onAddTracepoint: executeDesktopAddTracepoint,
       onStepToTracepointRow: executeDesktopStepToTracepointRow,
       onReRecordTrace: executeDesktopReRecordTrace,
+      onShowEvidence: executeDesktopShowEvidence,
       onPulseLine: revealAndPulseLine,
     )
 
@@ -1394,8 +1552,10 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
                               toolCallId: cstring = cstring""): bool =
     ## Entry point called by `ui/agent_activity.nim` when an ACP tool call
     ## arrives. Deduplicates by `toolCallId` (across `tool_call` and
-    ## `tool_call_update`) AND skips calls already executed through the real
-    ## `ui_mcp_bridge` MCP path.
+    ## `tool_call_update`), skips calls already executed through the real
+    ## `ui_mcp_bridge` MCP path, and enforces calm headless-first execution
+    ## (only driving the editor automatically for explicit `show_evidence`,
+    ## `re_record_trace`, or when `followAgentUi` is enabled).
     let idStr = if toolCallId.isNil: "" else: $toolCallId
     if idStr.len > 0 and idStr in dispatchedToolCallIds:
       return false
@@ -1404,6 +1564,8 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
       if rawInputJson.isNil: "" else: $rawInputJson,
       idStr)
     if cmd.kind == adaNone:
+      return false
+    if not shouldAutoSyncAcpTool(cmd):
       return false
     if wasRecentlyExecutedByMcp(mcpCallDedup, $cmd.kind, commandFingerprint(cmd), jsNowMs()):
       return false
