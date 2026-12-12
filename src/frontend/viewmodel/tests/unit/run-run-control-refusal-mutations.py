@@ -143,6 +143,7 @@ def failing_arms(output):
 
 sys.path.insert(0, os.path.join(REPO, "ci", "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -162,6 +163,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     argparse.ArgumentParser(
         prog=Path(__file__).name,
         description=__doc__.splitlines()[0]).parse_args(sys.argv[1:])
@@ -179,6 +183,7 @@ def main() -> int:
 
     problems = 0
     for mutation in MUTATIONS:
+        run_log_tag(mutation)
         arm, what, anchor, replacement, path = mutation[:5]
         second = mutation[5] if len(mutation) > 5 else None
         name = f"{arm} {what}"

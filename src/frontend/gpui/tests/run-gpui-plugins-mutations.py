@@ -164,7 +164,10 @@ ARMS = [
 ]
 
 
-HARNESS = Harness("gpui-plugins", HERE, SUBJECTS, SUITES, ARMS, IN_BINARY)
+# The suite draws through the real isonim-gpui shim in its own process, so it
+# runs as the `gpui-shell` lane runs it (ci/lib/harness_guard.py).
+HARNESS = Harness("gpui-plugins", HERE, SUBJECTS, SUITES, ARMS, IN_BINARY,
+                  shim_suites={SUITE: "gpui-shell"})
 
 if __name__ == "__main__":
     sys.exit(HARNESS.main(sys.argv[1:], globals()))

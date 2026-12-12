@@ -71,7 +71,7 @@ import ../views/source_pane
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 159
+const ExpectedAssertions = 160
 
 var countedAssertions = 0
 
@@ -177,12 +177,10 @@ suite "CTUI-5: syntax highlighting and its ANSI styles":
       let style = tokenStyle(class)
       ck style notin seen
       seen.add style
-    # Twelve since PLAT-47: a string's quote, a square bracket and a
-    # decorator, the scopes the desktop's Monaco Python tokenizer colours on
-    # their own; twenty since its B4, the eight scopes the desktop's other
-    # Monaco tokenizers colour on their own.
-    ck seen.len == 20
-    ck ord(high(TokenClass)) - ord(low(TokenClass)) + 1 == 20
+    # Twelve since PLAT-47, twenty since B4, twenty-one with `tcFunction`
+    # (`support.function`: CSS functions & shader calls).
+    ck seen.len == 21
+    ck ord(high(TokenClass)) - ord(low(TokenClass)) + 1 == 21
     # And the default class really is the terminal default, so unhighlighted
     # text is unstyled rather than styled-to-look-unstyled.
     ck tokenStyle(tcPlain).isDefault

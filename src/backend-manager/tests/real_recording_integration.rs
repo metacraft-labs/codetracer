@@ -18685,3 +18685,279 @@ fn every_session_manager_spawn_gets_the_replay_test_env() {
          match the file, so this test would pass vacuously"
     );
 }
+
+// ===========================================================================
+// Desktop-Self-Diagnostics M3: a killed REAL replay-server is restarted alone
+// ===========================================================================
+
+/// The `replay-server` children of process `pid`, from
+/// `/proc/<pid>/task/*/children`, told apart from the daemon's other children
+/// by their program name.
+#[cfg(target_os = "linux")]
+fn replay_children(pid: u32, replay_name: &std::ffi::OsStr) -> Vec<u32> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut found = Vec::new();
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        return found;
+    };
+    for task in tasks.flatten() {
+        let Ok(list) = std::fs::read_to_string(task.path().join("children")) else {
+            continue;
+        };
+        for child in list
+            .split_whitespace()
+            .filter_map(|c| c.parse::<u32>().ok())
+        {
+            let cmdline = std::fs::read(format!("/proc/{child}/cmdline")).unwrap_or_default();
+            let argv0 = cmdline.split(|b| *b == 0).next().unwrap_or_default();
+            let argv0 = Path::new(std::ffi::OsStr::from_bytes(argv0));
+            if argv0.file_name() == Some(replay_name) && !found.contains(&child) {
+                found.push(child);
+            }
+        }
+    }
+    found.sort_unstable();
+    found
+}
+
+/// Sends `request` and reads until its response, keeping every event that
+/// arrives meanwhile in `events`.
+async fn request_keeping_events(
+    client: &mut UnixStream,
+    request: Value,
+    events: &mut Vec<Value>,
+    log_path: &Path,
+) -> Result<Value, String> {
+    let seq = request["seq"].as_i64().unwrap_or_default();
+    let command = request["command"].as_str().unwrap_or_default().to_string();
+    log_line(log_path, &format!("-> {command} seq={seq}"));
+    client
+        .write_all(&dap_encode(&request))
+        .await
+        .map_err(|e| format!("write {command}: {e}"))?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let msg = timeout(remaining, dap_read(client))
+            .await
+            .map_err(|_| format!("timeout waiting for the {command} response (seq {seq})"))?
+            .map_err(|e| format!("read {command}: {e}"))?;
+        if msg.get("type").and_then(Value::as_str) == Some("event") {
+            log_line(log_path, &format!("event: {msg}"));
+            events.push(msg);
+            continue;
+        }
+        log_line(log_path, &format!("<- {msg}"));
+        if msg.get("request_seq").and_then(Value::as_i64) == Some(seq) {
+            return Ok(msg);
+        }
+    }
+}
+
+/// Reads events for `wait`, keeping them in `events`.
+async fn collect_events(
+    client: &mut UnixStream,
+    wait: Duration,
+    events: &mut Vec<Value>,
+    log_path: &Path,
+) {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return;
+        }
+        match timeout(remaining, dap_read(client)).await {
+            Ok(Ok(msg)) => {
+                log_line(log_path, &format!("event: {msg}"));
+                events.push(msg);
+            }
+            _ => return,
+        }
+    }
+}
+
+fn step_over(seq: i64, trace: &Path) -> Value {
+    json!({
+        "type": "request",
+        "command": "ct/py-navigate",
+        "seq": seq,
+        "arguments": { "tracePath": trace.to_string_lossy(), "method": "step_over" },
+    })
+}
+
+fn crashed_events<'a>(events: &'a [Value], trace: &Path) -> Vec<&'a Value> {
+    let trace = trace.to_string_lossy();
+    events
+        .iter()
+        .filter(|e| e.get("event").and_then(Value::as_str) == Some("ct/session-crashed"))
+        .filter(|e| e["body"]["tracePath"].as_str() == Some(trace.as_ref()))
+        .collect()
+}
+
+/// Desktop-Self-Diagnostics DSD-M3's e2e, on real processes end to end: the
+/// daemon holds two sessions on two real Ruby recordings, each with its own
+/// real `replay-server`. One replay-server is killed with SIGKILL. The daemon
+/// restarts that one alone: `ct/session-crashed` names its trace, SIGKILL and
+/// `restarted: true`; a new replay-server takes its place and answers for its
+/// session; the other replay-server is the same process throughout and its
+/// session answers every request while the first is down and coming back.
+/// Negative control: a replay-server the daemon stops itself (`ct/close-trace`)
+/// is not restarted and raises no `ct/session-crashed`.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn e2e_backend_manager_restarts_killed_replay_server() {
+    let (test_dir, log_path) = setup_test_dir("e2e_restarts_killed_replay_server");
+    let mut success = false;
+
+    let result: Result<(), String> = async {
+        let db_backend = find_db_backend().ok_or("replay-server not found")?;
+        let recorder = find_ruby_recorder().ok_or("ruby recorder not found")?;
+        let replay_name = std::fs::canonicalize(&db_backend)
+            .unwrap_or_else(|_| db_backend.clone())
+            .file_name()
+            .map(std::ffi::OsStr::to_os_string)
+            .ok_or("replay-server path has no file name")?;
+        log_line(&log_path, &format!("replay-server: {}", db_backend.display()));
+
+        let mut traces = Vec::new();
+        for name in ["a", "b"] {
+            let dir = test_dir.join(name);
+            std::fs::create_dir_all(&dir).map_err(|e| format!("create {name}: {e}"))?;
+            traces.push(create_ruby_recording(&dir, &recorder, &log_path)?);
+        }
+        let (trace_a, trace_b) = (traces[0].clone(), traces[1].clone());
+
+        let (mut daemon, socket_path) =
+            start_daemon_with_real_backend(&test_dir, &log_path, &db_backend, &[]).await;
+        // `daemon start` may hand over to a detached daemon: its pid file
+        // names the process that holds the replays.
+        let pid_file = socket_path.with_extension("pid");
+        let daemon_pid: u32 = match std::fs::read_to_string(&pid_file) {
+            Ok(text) => text.trim().parse().map_err(|e| format!("pid file: {e}"))?,
+            Err(_) => daemon.id().ok_or("daemon has no pid")?,
+        };
+        log_line(&log_path, &format!("daemon pid {daemon_pid}"));
+
+        let mut client = connect_to_daemon_socket(&socket_path)
+            .await
+            .map_err(|e| format!("connect: {e}"))?;
+        sleep(Duration::from_millis(200)).await;
+        let mut events = Vec::new();
+
+        let open = open_trace(&mut client, 21_000, &trace_a, &log_path).await?;
+        if open["success"].as_bool() != Some(true) {
+            return Err(format!("open A failed: {open}"));
+        }
+        let after_a = replay_children(daemon_pid, &replay_name);
+        let open = open_trace(&mut client, 21_001, &trace_b, &log_path).await?;
+        if open["success"].as_bool() != Some(true) {
+            return Err(format!("open B failed: {open}"));
+        }
+        let after_b = replay_children(daemon_pid, &replay_name);
+        log_line(&log_path, &format!("replay children: after A {after_a:?}, after B {after_b:?}"));
+        let [pid_a] = after_a[..] else {
+            return Err(format!("expected one replay-server after opening A, found {after_a:?}"));
+        };
+        let pid_b = match after_b.iter().copied().filter(|p| *p != pid_a).collect::<Vec<_>>()[..] {
+            [pid] if after_b.len() == 2 => pid,
+            _ => return Err(format!("expected A's and one new replay-server, found {after_b:?}")),
+        };
+        collect_events(&mut client, Duration::from_millis(500), &mut events, &log_path).await;
+
+        for (seq, trace) in [(21_002, &trace_a), (21_003, &trace_b)] {
+            let resp = request_keeping_events(&mut client, step_over(seq, trace), &mut events, &log_path).await?;
+            if resp["success"].as_bool() != Some(true) {
+                return Err(format!("step_over before the kill failed for {}: {resp}", trace.display()));
+            }
+        }
+
+        // Kill A's replay-server. B must answer throughout, and A's
+        // `ct/session-crashed` must arrive, within 20 s.
+        log_line(&log_path, &format!("SIGKILL replay-server {pid_a} (trace A)"));
+        // SAFETY: plain kill(2) on a pid this test just read as the daemon's child.
+        if unsafe { libc::kill(pid_a as libc::pid_t, libc::SIGKILL) } != 0 {
+            return Err(format!("kill {pid_a}: {}", std::io::Error::last_os_error()));
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        let mut seq = 21_100;
+        let mut b_answers = 0;
+        while crashed_events(&events, &trace_a).is_empty() {
+            if tokio::time::Instant::now() > deadline {
+                return Err("no ct/session-crashed for trace A within 20 s of the kill".into());
+            }
+            let resp = request_keeping_events(&mut client, step_over(seq, &trace_b), &mut events, &log_path).await?;
+            seq += 1;
+            if resp["success"].as_bool() != Some(true) {
+                return Err(format!("session B stopped answering while A was down: {resp}"));
+            }
+            b_answers += 1;
+            collect_events(&mut client, Duration::from_millis(250), &mut events, &log_path).await;
+        }
+        log_line(&log_path, &format!("session B answered {b_answers} request(s) while A was down"));
+
+        let crashed = crashed_events(&events, &trace_a);
+        let body = &crashed[0]["body"];
+        if body["exit"]["signalName"].as_str() != Some("SIGKILL") || body["restarted"].as_bool() != Some(true) {
+            return Err(format!("ct/session-crashed should name SIGKILL and restarted=true: {}", crashed[0]));
+        }
+        if !crashed_events(&events, &trace_b).is_empty() {
+            return Err("session B was reported crashed".into());
+        }
+
+        let now = replay_children(daemon_pid, &replay_name);
+        log_line(&log_path, &format!("replay children after the restart: {now:?}"));
+        if now.contains(&pid_a) || !now.contains(&pid_b) || now.len() != 2 {
+            return Err(format!(
+                "expected B's replay-server {pid_b} untouched and one new one in place of {pid_a}, found {now:?}"
+            ));
+        }
+
+        // A's session works again, on the new replay-server, and B's still.
+        for trace in [&trace_a, &trace_b] {
+            let resp = request_keeping_events(&mut client, step_over(seq, trace), &mut events, &log_path).await?;
+            seq += 1;
+            if resp["success"].as_bool() != Some(true) {
+                return Err(format!("step_over after the restart failed for {}: {resp}", trace.display()));
+            }
+        }
+
+        // Negative control: closing B stops its replay-server; that exit is
+        // not restarted and is not reported.
+        let close = json!({
+            "type": "request",
+            "command": "ct/close-trace",
+            "seq": seq,
+            "arguments": { "tracePath": trace_b.to_string_lossy() },
+        });
+        let resp = request_keeping_events(&mut client, close, &mut events, &log_path).await?;
+        if resp["success"].as_bool() != Some(true) {
+            return Err(format!("ct/close-trace B failed: {resp}"));
+        }
+        collect_events(&mut client, Duration::from_secs(3), &mut events, &log_path).await;
+        let left = replay_children(daemon_pid, &replay_name);
+        log_line(&log_path, &format!("replay children after closing B: {left:?}"));
+        if left.contains(&pid_b) || left.len() != 1 {
+            return Err(format!("closing B should leave A's replay-server alone running, found {left:?}"));
+        }
+        if !crashed_events(&events, &trace_b).is_empty() {
+            return Err("closing B raised ct/session-crashed".into());
+        }
+
+        shutdown_daemon(&mut client, &mut daemon).await;
+        Ok(())
+    }
+    .await;
+
+    match result {
+        Ok(()) => success = true,
+        Err(e) => log_line(&log_path, &format!("TEST FAILED: {e}")),
+    }
+    report(
+        "e2e_backend_manager_restarts_killed_replay_server",
+        &log_path,
+        success,
+    );
+    assert!(success, "see log at {}", log_path.display());
+    let _ = std::fs::remove_dir_all(&test_dir);
+}

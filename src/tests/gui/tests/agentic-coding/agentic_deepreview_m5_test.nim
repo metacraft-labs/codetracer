@@ -238,7 +238,7 @@ suite "agentic coding M5 evidence handoff":
       f.deepReview.setViewMode(drpvmFullFiles)
       check f.deepReview.files.val.mapIt(it.path) ==
         f.deepReview.unifiedFiles.val.mapIt(it.path)
-      check f.activity.messages.val.anyIt(it.content.contains("DeepReview"))
+      check f.activity.messages.val.anyIt(it.content.contains("LiveDiff"))
 
   test "test_agentic_handoff_needs_no_deepreview_component":
     ## DR-R7.  The M5 handoff must reach full review state with no standalone
@@ -272,7 +272,7 @@ suite "agentic coding M5 evidence handoff":
       # The review dataset the launcher publishes, from the same projection it
       # builds its `DeepReviewData` with.
       let dataset = f.vm.agenticReviewDataset()
-      check dataset.title.contains("DeepReview")
+      check dataset.title.contains("LiveDiff")
       check dataset.files.len == 1
       check dataset.files[0].path == "src/feature.nim"
       check dataset.traceContexts.len == 1

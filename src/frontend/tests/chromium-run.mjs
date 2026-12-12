@@ -56,6 +56,7 @@
 // Usage: node src/frontend/tests/chromium-run.mjs <compiled-suite.js>
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -112,6 +113,10 @@ try {
   let finish;
   const finished = new Promise((resolve) => { finish = resolve; });
   await page.exposeFunction('ctFinish', (code) => finish(Number(code) || 0));
+  // The host's 1-minute load average per core, for a wall-clock check to
+  // refuse to measure on a loaded host (it reports NOT MEASURED, a failure).
+  await page.exposeFunction('ctHostLoad', () =>
+    os.loadavg()[0] / Math.max(1, os.cpus().length));
   // `keyboard.press` knows only the keys of a US layout; a combining mark or
   // an emoji is an "Unknown key". Those go through the DevTools protocol's
   // `Input.dispatchKeyEvent` — the call `keyboard.press` itself makes — with

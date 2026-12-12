@@ -11,7 +11,7 @@
 ## Spec: codetracer-specs/GUI/Debugging-Features/Visual-Replay.md
 ## Milestones: codetracer-specs/GUI/Debugging-Features/Visual-Replay.milestones.org
 
-import std/options
+import std/[math, options, strformat, tables]
 
 import isonim/core/[graph, owner, signals]
 import isonim/viewmodel
@@ -38,6 +38,21 @@ const
   ## hysteresis; we use 1000 ms exactly.
   BufferingClearHysteresisMs* = 1_000
 
+  ## Tightest time-window span (in frames) for Scrubber 2 (Fine time scrubber)
+  ## when Slider 3 (Precision) is set to maximum (1.0).
+  MinVideoPrecisionWindowFrames* = 6
+
+  ## Default Live Graphical Preview rate (Visual-Replay.md § Live Graphical Preview):
+  ## 1 FPS by default, selectable right in the Visual Replay panel chrome.
+  DefaultLivePreviewFps* = 1.0
+  LivePreviewFpsChoices* = [0.0, 0.5, 1.0, 2.0, 5.0, 15.0]
+
+  ## Spatial viewport zoom bounds and discrete button steps (distinct from Row 2
+  ## Precision time-window scaling).
+  MinSpatialZoom* = 0.25
+  MaxSpatialZoom* = 8.0
+  SpatialZoomSteps* = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0]
+
 type
   VideoPlayerDirection* = enum
     Forward, Reverse
@@ -54,6 +69,51 @@ type
 
   VideoPlayerPickerState* = enum
     PickerOff, PickerActive
+
+  SpatialZoomMode* = enum
+    ## Image-space viewport scaling mode (Visual-Replay.md § Aspect-Ratio-Preserving
+    ## Scaling & Spatial Viewport Controls). Strictly separate from Row 2's
+    ## `Precision` time-window span slider.
+    szFit         ## Scale to fit panel with black letterboxing/pillarboxing
+    szActual100   ## Native 1:1 source-pixel scale
+    szCustom      ## Custom spatial zoom factor (`spatialZoom`, 0.25 .. 8.0)
+
+  ViewportToolMode* = enum
+    ## History/Replay canvas interaction tool. In LIVE mode canvas pointer events
+    ## follow/pass through to the live running program rather than panning or
+    ## inspecting pixels.
+    vtInspectPixel
+    vtPan
+
+  ViewportLayout* = object
+    ## Computed aspect-ratio-preserving image rectangle inside the stage (CSS px).
+    imageLeft*: float
+    imageTop*: float
+    imageWidth*: float
+    imageHeight*: float
+    effectiveScale*: float
+    fitScale*: float
+    maxPanX*: float
+    maxPanY*: float
+    clampedPanX*: float
+    clampedPanY*: float
+
+  VideoPlayerSessionSnapshot* = object
+    ## Per-session Visual Replay state preserved across multi-process / multi-tab
+    ## switches (e.g., graphical client <-> continuously-recorded server).
+    liveSessionAvailable*: bool
+    isLiveMode*: bool
+    livePreviewFps*: float
+    currentFrame*: int
+    frameCount*: int
+    precisionZoom*: float
+    precisionAnchor*: int
+    spatialZoomMode*: SpatialZoomMode
+    spatialZoom*: float
+    panX*: float
+    panY*: float
+    viewportTool*: ViewportToolMode
+    selectedPixel*: Option[FrameViewerPixel]
 
   MagnifierPosition* = object
     ## Cursor position used to drive the loupe overlay. Coordinates are in
@@ -174,6 +234,42 @@ type
     ## perceived rate stable instead of dropping every other frame at
     ## low rates.
     frameAccumulator*: float
+
+    ## 3-Scrubber Precision Time-Window state (shared visual & interaction model
+    ## with `TerminalOutputVM`):
+    ##   * Scrubber 1 (Coarse): full timeline `0 .. frameCount-1`
+    ##   * Scrubber 2 (Fine): time-zoomed vicinity around `precisionAnchor`
+    ##   * Slider 3 (Precision): controls time-window span in `[0.0 .. 1.0]`
+    ##     (`0.0` = full timeline, `1.0` = tightest `MinVideoPrecisionWindowFrames`).
+    precisionZoom*: Signal[float]
+    precisionAnchor*: int
+
+    ## Live Graphical Preview (Visual-Replay.md § Live Graphical Preview):
+    ##   * `liveSessionAvailable`: true when attached to a live graphical target
+    ##   * `isLiveMode`: true while snapped to the right LIVE edge; scrubbing off
+    ##     the live edge immediately switches to History/Replay mode (`false`)
+    ##   * `livePreviewFps`: `1.0` (1 FPS) default; selectable from `0` (Paused),
+    ##     `0.5`, `1`, `2`, `5`, `15` FPS right in the panel chrome.
+    liveSessionAvailable*: Signal[bool]
+    isLiveMode*: Signal[bool]
+    livePreviewFps*: Signal[float]
+    lastLivePollMs*: float
+    onLivePreviewRequest*: proc() {.closure.}
+
+    ## Aspect-Ratio-Preserving Spatial Viewport state (distinct from Row 2
+    ## `Precision` time-window scaling):
+    spatialZoomMode*: Signal[SpatialZoomMode]
+    spatialZoom*: Signal[float]
+    panX*: Signal[float]
+    panY*: Signal[float]
+    viewportTool*: Signal[ViewportToolMode]
+    stageCssWidth*, stageCssHeight*: float
+
+    ## Per-session Visual Replay snapshot store for multi-process choreography
+    ## (preserves per-process live/history, FPS, frame, Precision, and viewport
+    ## state across session/process switches with zero cross-session bleed).
+    activeSessionKey*: string
+    sessionSnapshots*: Table[string, VideoPlayerSessionSnapshot]
 
 # ---------------------------------------------------------------------------
 # Pure state-machine helpers (no I/O, no signals — easy to unit-test).
@@ -694,10 +790,388 @@ proc tickPlayback*(vm: VideoPlayerVM; nowMs: float) =
   if advance.shouldPause:
     vm.pause()
 
+# ---------------------------------------------------------------------------
+# Pure Live Graphical Preview & Spatial Viewport math helpers.
+# ---------------------------------------------------------------------------
+
+proc normalizeLivePreviewFps*(fps: float): float =
+  ## Snap a requested live preview FPS to the nearest supported choice in
+  ## `LivePreviewFpsChoices` (`0` = Paused, `0.5`, `1`, `2`, `5`, `15`).
+  if fps <= 0.0:
+    return 0.0
+  var best = DefaultLivePreviewFps
+  var bestDist = 1e9
+  for c in LivePreviewFpsChoices:
+    let d = abs(c - fps)
+    if d < bestDist:
+      bestDist = d
+      best = c
+  best
+
+proc livePreviewIntervalMs*(fps: float): float =
+  ## Interval in milliseconds between live preview frame requests.
+  ## Returns `0.0` when live preview is Paused (`fps <= 0`).
+  if fps <= 0.0:
+    return 0.0
+  1000.0 / fps
+
+proc livePreviewFpsLabel*(fps: float): string =
+  ## Compact toolbar label for the in-panel Live FPS selector.
+  if fps <= 0.0:
+    "Paused"
+  elif abs(fps - 0.5) < 0.05:
+    "0.5 FPS"
+  else:
+    $int(round(fps)) & " FPS"
+
+proc computeFitScale*(stageW, stageH, srcW, srcH: float): float =
+  ## Aspect-ratio-preserving Fit scale inside `stageW x stageH` for a
+  ## `srcW x srcH` framebuffer. Never stretches; returns 1.0 if sizes are invalid.
+  if stageW <= 0.0 or stageH <= 0.0 or srcW <= 0.0 or srcH <= 0.0:
+    return 1.0
+  min(stageW / srcW, stageH / srcH)
+
+proc computeViewportLayout*(stageW, stageH, srcW, srcH: float;
+                            mode: SpatialZoomMode;
+                            customZoom, panX, panY: float): ViewportLayout =
+  ## Compute exact CSS pixel geometry for the aspect-ratio-preserving image
+  ## inside the black-letterboxed stage, with pan clamped to overflow bounds.
+  let fitScale = computeFitScale(stageW, stageH, srcW, srcH)
+  let effScale =
+    case mode
+    of szFit: fitScale
+    of szActual100: 1.0
+    of szCustom: clamp(customZoom, MinSpatialZoom, MaxSpatialZoom)
+  let imgW = if srcW > 0.0: srcW * effScale else: 0.0
+  let imgH = if srcH > 0.0: srcH * effScale else: 0.0
+  let maxPanX = max(0.0, (imgW - stageW) * 0.5)
+  let maxPanY = max(0.0, (imgH - stageH) * 0.5)
+  let cPanX =
+    if mode == szFit: 0.0
+    else: clamp(panX, -maxPanX, maxPanX)
+  let cPanY =
+    if mode == szFit: 0.0
+    else: clamp(panY, -maxPanY, maxPanY)
+  ViewportLayout(
+    imageLeft: (stageW - imgW) * 0.5 + cPanX,
+    imageTop: (stageH - imgH) * 0.5 + cPanY,
+    imageWidth: imgW,
+    imageHeight: imgH,
+    effectiveScale: effScale,
+    fitScale: fitScale,
+    maxPanX: maxPanX,
+    maxPanY: maxPanY,
+    clampedPanX: cPanX,
+    clampedPanY: cPanY,
+  )
+
+proc mapStagePointToSourcePixel*(stageX, stageY: float;
+                                 layout: ViewportLayout;
+                                 srcW, srcH: int): Option[tuple[x, y: int]] =
+  ## Reverse-map a pointer point in stage-local CSS coordinates back through
+  ## letterbox offset, spatial zoom, and pan to exact native `(x, y)` framebuffer
+  ## coordinates. Returns `none` if the point lies in the black letterbox/pillarbox
+  ## margin outside the rendered frame image.
+  if srcW <= 0 or srcH <= 0 or layout.imageWidth <= 0.0 or layout.imageHeight <= 0.0:
+    return none(tuple[x, y: int])
+  let relX = stageX - layout.imageLeft
+  let relY = stageY - layout.imageTop
+  if relX < 0.0 or relY < 0.0 or relX >= layout.imageWidth or relY >= layout.imageHeight:
+    return none(tuple[x, y: int])
+  let px = clamp(int(floor((relX / layout.imageWidth) * float(srcW))), 0, srcW - 1)
+  let py = clamp(int(floor((relY / layout.imageHeight) * float(srcH))), 0, srcH - 1)
+  some((px, py))
+
+proc nextSpatialZoomStep*(currentScale: float; delta: int): float =
+  ## Step spatial magnification up (`delta > 0`) or down (`delta < 0`) along
+  ## `SpatialZoomSteps`.
+  if delta > 0:
+    for s in SpatialZoomSteps:
+      if s > currentScale + 0.01:
+        return s
+    return MaxSpatialZoom
+  elif delta < 0:
+    for i in countdown(SpatialZoomSteps.high, 0):
+      if SpatialZoomSteps[i] < currentScale - 0.01:
+        return SpatialZoomSteps[i]
+    return MinSpatialZoom
+  clamp(currentScale, MinSpatialZoom, MaxSpatialZoom)
+
+proc applyFrameSize(vm: VideoPlayerVM)
+
+proc enterHistoryMode*(vm: VideoPlayerVM) =
+  ## Switch out of live recreator preview into History / Replay mode so exact
+  ## recorded frame reconstruction, spatial pan/zoom, and pixel debugging take over.
+  if vm.isNil: return
+  if vm.isLiveMode.val:
+    vm.isLiveMode.val = false
+
+proc snapToLive*(vm: VideoPlayerVM) =
+  ## Snap back to the right-hand LIVE edge of a live graphical session.
+  ## Resumes live preview polling at the session's configured `livePreviewFps`.
+  if vm.isNil: return
+  if not vm.liveSessionAvailable.val:
+    return
+  vm.pause()
+  if vm.pickerState.val == PickerActive:
+    vm.pickerState.val = PickerOff
+    vm.magnifier.val = none(MagnifierPosition)
+    vm.magnifierCenterColor.val = none(VisualReplayPixelColor)
+  let last = max(0, vm.frameVm.frameCount.val - 1)
+  vm.isLiveMode.val = true
+  vm.lastLivePollMs = -1.0
+  if vm.frameVm.frameCount.val > 0 and vm.frameVm.currentFrame.val != last:
+    vm.frameVm.loadFrameByIndex(last)
+  if not vm.onLivePreviewRequest.isNil and vm.livePreviewFps.val > 0.0:
+    vm.onLivePreviewRequest()
+
+proc setLiveSessionAvailable*(vm: VideoPlayerVM; available: bool;
+                              enterLive = true) =
+  ## Attach or detach live graphical preview capability for the current session.
+  if vm.isNil: return
+  vm.liveSessionAvailable.val = available
+  if available and enterLive:
+    vm.isLiveMode.val = true
+    vm.lastLivePollMs = -1.0
+  elif not available:
+    vm.isLiveMode.val = false
+
+proc setLivePreviewFps*(vm: VideoPlayerVM; fps: float) =
+  ## Set the per-session Live Graphical Preview rate (`0` = Paused, `0.5`, `1`,
+  ## `2`, `5`, `15` FPS). Takes effect immediately.
+  if vm.isNil: return
+  let snapped = normalizeLivePreviewFps(fps)
+  vm.livePreviewFps.val = snapped
+  vm.lastLivePollMs = -1.0
+
+proc tickLivePreview*(vm: VideoPlayerVM; nowMs: float): bool =
+  ## Periodic live-preview throttle tick driven by the view's rAF loop (or
+  ## unit tests). Only fires when `isLiveMode` is true and `livePreviewFps > 0`.
+  ## Immediately stops requesting live frames the moment the user scrubs into
+  ## History mode. Returns `true` when a live preview frame refresh was issued.
+  if vm.isNil or not vm.isLiveMode.val:
+    return false
+  let fps = vm.livePreviewFps.val
+  if fps <= 0.0:
+    return false
+  let intervalMs = livePreviewIntervalMs(fps)
+  if vm.lastLivePollMs < 0.0 or (nowMs - vm.lastLivePollMs) >= intervalMs - 1e-6:
+    vm.lastLivePollMs = nowMs
+    if not vm.onLivePreviewRequest.isNil:
+      vm.onLivePreviewRequest()
+    elif vm.frameVm.frameCount.val > 0:
+      vm.frameVm.loadFrameByIndex(vm.frameVm.frameCount.val - 1)
+    return true
+  false
+
+proc canPanOrInspect*(vm: VideoPlayerVM): bool =
+  ## Spec § Live vs. History/Replay viewport interaction modality:
+  ## Canvas panning and pixel inspection are active in History/Replay mode
+  ## (scrubbed off LIVE, or offline `.ct` trace), and suppressed during LIVE
+  ## pass-through.
+  not vm.isNil and not vm.isLiveMode.val
+
+proc setViewportTool*(vm: VideoPlayerVM; tool: ViewportToolMode;
+                      exitLiveIfNeeded = true) =
+  if vm.isNil: return
+  if exitLiveIfNeeded and vm.isLiveMode.val:
+    vm.enterHistoryMode()
+  vm.viewportTool.val = tool
+  if tool == vtPan and vm.pickerState.val == PickerActive:
+    vm.pickerState.val = PickerOff
+    vm.magnifier.val = none(MagnifierPosition)
+    vm.magnifierCenterColor.val = none(VisualReplayPixelColor)
+
+proc currentViewportLayout*(vm: VideoPlayerVM;
+                            stageW = 0.0; stageH = 0.0): ViewportLayout =
+  let sw = if stageW > 0.0: stageW else: vm.stageCssWidth
+  let sh = if stageH > 0.0: stageH else: vm.stageCssHeight
+  let fw = float(vm.frameVm.frameWidth.val)
+  let fh = float(vm.frameVm.frameHeight.val)
+  computeViewportLayout(sw, sh, fw, fh,
+    vm.spatialZoomMode.val, vm.spatialZoom.val,
+    vm.panX.val, vm.panY.val)
+
+proc clampPanToStage*(vm: VideoPlayerVM; stageW = 0.0; stageH = 0.0) =
+  if vm.isNil: return
+  let layout = vm.currentViewportLayout(stageW, stageH)
+  if abs(vm.panX.val - layout.clampedPanX) > 1e-4:
+    vm.panX.val = layout.clampedPanX
+  if abs(vm.panY.val - layout.clampedPanY) > 1e-4:
+    vm.panY.val = layout.clampedPanY
+
+proc setSpatialFit*(vm: VideoPlayerVM) =
+  if vm.isNil: return
+  vm.spatialZoomMode.val = szFit
+  vm.panX.val = 0.0
+  vm.panY.val = 0.0
+  vm.applyFrameSize()
+
+proc setSpatialActual100*(vm: VideoPlayerVM) =
+  if vm.isNil: return
+  if vm.isLiveMode.val:
+    vm.enterHistoryMode()
+  vm.spatialZoomMode.val = szActual100
+  vm.spatialZoom.val = 1.0
+  vm.panX.val = 0.0
+  vm.panY.val = 0.0
+  vm.applyFrameSize()
+
+proc setSpatialZoom*(vm: VideoPlayerVM; scale: float;
+                     stageW = 0.0; stageH = 0.0) =
+  if vm.isNil: return
+  if vm.isLiveMode.val:
+    vm.enterHistoryMode()
+  let clamped = clamp(scale, MinSpatialZoom, MaxSpatialZoom)
+  vm.spatialZoom.val = clamped
+  if abs(clamped - 1.0) < 1e-4:
+    vm.spatialZoomMode.val = szActual100
+  else:
+    vm.spatialZoomMode.val = szCustom
+  vm.clampPanToStage(stageW, stageH)
+  vm.applyFrameSize()
+
+proc stepSpatialZoom*(vm: VideoPlayerVM; delta: int;
+                      stageW = 0.0; stageH = 0.0) =
+  if vm.isNil: return
+  let layout = vm.currentViewportLayout(stageW, stageH)
+  let baseScale =
+    if vm.spatialZoomMode.val == szFit and layout.fitScale > 0.0:
+      layout.fitScale
+    elif vm.spatialZoomMode.val == szActual100:
+      1.0
+    else:
+      vm.spatialZoom.val
+  let target = nextSpatialZoomStep(baseScale, delta)
+  vm.setSpatialZoom(target, stageW, stageH)
+
+proc panBy*(vm: VideoPlayerVM; dx, dy: float;
+            stageW = 0.0; stageH = 0.0): bool =
+  ## Pan the zoomed canvas by `(dx, dy)` CSS pixels. Clamped to overflow bounds;
+  ## no-op in LIVE mode or Fit mode.
+  if vm.isNil or not vm.canPanOrInspect():
+    return false
+  if vm.spatialZoomMode.val == szFit:
+    return false
+  let nextX = vm.panX.val + dx
+  let nextY = vm.panY.val + dy
+  let sw = if stageW > 0.0: stageW else: vm.stageCssWidth
+  let sh = if stageH > 0.0: stageH else: vm.stageCssHeight
+  let fw = float(vm.frameVm.frameWidth.val)
+  let fh = float(vm.frameVm.frameHeight.val)
+  let layout = computeViewportLayout(sw, sh, fw, fh,
+    vm.spatialZoomMode.val, vm.spatialZoom.val, nextX, nextY)
+  vm.panX.val = layout.clampedPanX
+  vm.panY.val = layout.clampedPanY
+  true
+
+proc spatialZoomLabel*(vm: VideoPlayerVM): string =
+  if vm.isNil: return "Fit"
+  case vm.spatialZoomMode.val
+  of szFit: "Fit"
+  of szActual100: "100%"
+  of szCustom: $int(round(vm.spatialZoom.val * 100.0)) & "%"
+
+proc selectPixelFromStagePoint*(vm: VideoPlayerVM;
+                                stageX, stageY: float;
+                                stageW = 0.0; stageH = 0.0): Option[tuple[x, y: int]] =
+  ## Map a click in stage-local CSS coordinates through aspect-ratio letterbox +
+  ## spatial zoom + pan back to native `(x, y)` framebuffer coordinates and
+  ## select that pixel (History/Replay mode only).
+  if vm.isNil or not vm.canPanOrInspect():
+    return none(tuple[x, y: int])
+  let layout = vm.currentViewportLayout(stageW, stageH)
+  let mapped = mapStagePointToSourcePixel(
+    stageX, stageY, layout,
+    vm.frameVm.frameWidth.val, vm.frameVm.frameHeight.val)
+  if mapped.isSome:
+    let p = mapped.get
+    vm.frameVm.selectPixel(p.x, p.y)
+  mapped
+
+proc captureSessionSnapshot*(vm: VideoPlayerVM): VideoPlayerSessionSnapshot =
+  ## Capture all per-session Visual Replay state for clean preservation across
+  ## multi-process / multi-session switches.
+  if vm.isNil:
+    return VideoPlayerSessionSnapshot(
+      livePreviewFps: DefaultLivePreviewFps,
+      precisionZoom: 0.72,
+      precisionAnchor: -1,
+      spatialZoomMode: szFit,
+      spatialZoom: 1.0,
+      viewportTool: vtInspectPixel,
+    )
+  VideoPlayerSessionSnapshot(
+    liveSessionAvailable: vm.liveSessionAvailable.val,
+    isLiveMode: vm.isLiveMode.val,
+    livePreviewFps: vm.livePreviewFps.val,
+    currentFrame: vm.frameVm.currentFrame.val,
+    frameCount: vm.frameVm.frameCount.val,
+    precisionZoom: vm.precisionZoom.val,
+    precisionAnchor: vm.precisionAnchor,
+    spatialZoomMode: vm.spatialZoomMode.val,
+    spatialZoom: vm.spatialZoom.val,
+    panX: vm.panX.val,
+    panY: vm.panY.val,
+    viewportTool: vm.viewportTool.val,
+    selectedPixel: vm.frameVm.selectedPixel.val,
+  )
+
+proc restoreSessionSnapshot*(vm: VideoPlayerVM; snap: VideoPlayerSessionSnapshot) =
+  ## Restore a previously captured per-session Visual Replay snapshot with zero
+  ## cross-session bleed.
+  if vm.isNil: return
+  vm.pause()
+  vm.liveSessionAvailable.val = snap.liveSessionAvailable
+  vm.isLiveMode.val = snap.isLiveMode
+  vm.livePreviewFps.val = normalizeLivePreviewFps(snap.livePreviewFps)
+  vm.lastLivePollMs = -1.0
+  vm.frameVm.frameCount.val = snap.frameCount
+  vm.frameVm.currentFrame.val = snap.currentFrame
+  vm.precisionAnchor = snap.precisionAnchor
+  vm.precisionZoom.val = clamp(snap.precisionZoom, 0.0, 1.0)
+  vm.spatialZoomMode.val = snap.spatialZoomMode
+  vm.spatialZoom.val = clamp(snap.spatialZoom, MinSpatialZoom, MaxSpatialZoom)
+  vm.panX.val = snap.panX
+  vm.panY.val = snap.panY
+  vm.viewportTool.val = snap.viewportTool
+  vm.frameVm.selectedPixel.val = snap.selectedPixel
+  vm.applyFrameSize()
+
+proc switchSessionState*(vm: VideoPlayerVM; nextSessionKey: string) =
+  ## Save the active session's Visual Replay state under `activeSessionKey` and
+  ## restore `nextSessionKey`'s preserved state (or clean defaults for a fresh
+  ## session). Guarantees zero cross-session bleed when switching between a
+  ## graphical client and a companion server session.
+  if vm.isNil or nextSessionKey == vm.activeSessionKey:
+    return
+  if vm.activeSessionKey.len > 0:
+    vm.sessionSnapshots[vm.activeSessionKey] = vm.captureSessionSnapshot()
+  vm.activeSessionKey = nextSessionKey
+  if vm.sessionSnapshots.hasKey(nextSessionKey):
+    vm.restoreSessionSnapshot(vm.sessionSnapshots[nextSessionKey])
+  else:
+    vm.restoreSessionSnapshot(VideoPlayerSessionSnapshot(
+      liveSessionAvailable: false,
+      isLiveMode: false,
+      livePreviewFps: DefaultLivePreviewFps,
+      currentFrame: 0,
+      frameCount: 0,
+      precisionZoom: 0.72,
+      precisionAnchor: -1,
+      spatialZoomMode: szFit,
+      spatialZoom: 1.0,
+      panX: 0.0,
+      panY: 0.0,
+      viewportTool: vtInspectPixel,
+      selectedPixel: none(FrameViewerPixel),
+    ))
+
 proc stepFrame*(vm: VideoPlayerVM; delta: int) =
   ## Step-Frame (±1). No-op when playing — the spec ties this to the paused
   ## state. Callers wiring keyboard shortcuts may choose to auto-pause first.
   if vm.playState.val == Playing: return
+  vm.enterHistoryMode()
   let target = stepFrameDelta(delta, vm.frameVm.currentFrame.val,
                               vm.frameVm.frameCount.val)
   vm.frameVm.loadFrameByIndex(target)
@@ -709,6 +1183,7 @@ proc stepDrawCall*(vm: VideoPlayerVM; delta: int) =
   ## rolls into the next frame at draw 0" — and otherwise over the
   ## recording's draw-call list through /frame?draw=N.
   if vm.playState.val == Playing: return
+  vm.enterHistoryMode()
   let count = vm.frameVm.frameDrawCount.val
   if count > 0:
     let frame = vm.frameVm.currentFrame.val
@@ -742,19 +1217,31 @@ proc stepDrawCall*(vm: VideoPlayerVM; delta: int) =
 
 proc jumpToStart*(vm: VideoPlayerVM) =
   vm.pause()
+  vm.enterHistoryMode()
   vm.frameVm.loadFrameByIndex(0)
 
 proc jumpToEnd*(vm: VideoPlayerVM) =
   vm.pause()
   let last = max(0, vm.frameVm.frameCount.val - 1)
-  vm.frameVm.loadFrameByIndex(last)
+  if vm.liveSessionAvailable.val:
+    vm.snapToLive()
+  else:
+    vm.frameVm.loadFrameByIndex(last)
 
-proc scrubTo*(vm: VideoPlayerVM; frame: int) =
-  ## Scrub slider: implicit pause, then load the requested frame. The view is
-  ## responsible for capturing the previous play state if it wants to resume
-  ## on slider release (see Visual-Replay.md §Scrub Slider).
+proc scrubTo*(vm: VideoPlayerVM; frame: int; recenterPrecision = true) =
+  ## Scrub slider: implicit pause, then load the requested frame. Scrubbing off
+  ## the right-hand LIVE edge immediately switches into History/Replay mode;
+  ## snapping all the way to the right on a live session restores LIVE mode.
   vm.pause()
-  vm.frameVm.loadFrameByIndex(frame)
+  let maxFrame = max(0, vm.frameVm.frameCount.val - 1)
+  let clamped = if vm.frameVm.frameCount.val > 0: clamp(frame, 0, maxFrame) else: max(0, frame)
+  if recenterPrecision:
+    vm.precisionAnchor = clamped
+  if vm.liveSessionAvailable.val and maxFrame > 0 and clamped >= maxFrame:
+    vm.snapToLive()
+  else:
+    vm.enterHistoryMode()
+    vm.frameVm.loadFrameByIndex(clamped)
 
 # ---------------------------------------------------------------------------
 # Picker mode and magnifier.
@@ -784,28 +1271,40 @@ proc clampScrub(vm: VideoPlayerVM; axis: ScrubAxis; position: int): int =
   if count > 0: max(0, min(position, count - 1)) else: max(0, position)
 
 proc beginScrub*(vm: VideoPlayerVM; axis: ScrubAxis; position: int;
-                 nowMs: float) =
+                 nowMs: float; recenterPrecision = true) =
   ## A press on a scrubber: the drag holds it, playback pauses (and is
   ## resumed on the release), and the pressed position is asked for.
+  ## Scrubbing off the right-hand LIVE edge immediately enters History mode.
   var g = ScrubGesture(held: true, position: -1, requested: -1,
                        lastRequestMs: 0.0,
                        resumePlaying: vm.playState.val == Playing)
   if g.resumePlaying:
     vm.pause()
   let p = vm.clampScrub(axis, position)
+  if axis == scrubFrame and recenterPrecision:
+    vm.precisionAnchor = p
+  if axis == scrubDraw or
+      (vm.frameVm.frameCount.val > 0 and p < vm.frameVm.frameCount.val - 1):
+    vm.enterHistoryMode()
   let step = scrubStep(g, p, nowMs, release = false)
   vm.setGesture(axis, step.gesture)
   if step.request >= 0:
     vm.askScrub(axis, step.request)
 
 proc dragScrub*(vm: VideoPlayerVM; axis: ScrubAxis; position: int;
-                nowMs: float): bool =
+                nowMs: float; recenterPrecision = true): bool =
   ## The pointer moved while the scrubber is held: the pane shows
   ## `position` at once; the player is asked for it only outside the
   ## coalescing window. Whether a request went.
   if not vm.gestureOf(axis).held:
     return false
-  let step = scrubStep(vm.gestureOf(axis), vm.clampScrub(axis, position),
+  let clampedPos = vm.clampScrub(axis, position)
+  if axis == scrubFrame and recenterPrecision:
+    vm.precisionAnchor = clampedPos
+  if axis == scrubDraw or
+      (vm.frameVm.frameCount.val > 0 and clampedPos < vm.frameVm.frameCount.val - 1):
+    vm.enterHistoryMode()
+  let step = scrubStep(vm.gestureOf(axis), clampedPos,
                        nowMs, release = false)
   vm.setGesture(axis, step.gesture)
   if step.request >= 0:
@@ -829,15 +1328,22 @@ proc releaseScrub*(vm: VideoPlayerVM; axis: ScrubAxis; position: int;
                    nowMs: float) =
   ## The release settles on `position` (asked for unless it already was)
   ## and resumes playback when the drag paused it.
+  ## Snapping a frame scrub all the way to the right on a live session restores
+  ## LIVE mode.
   let before = vm.gestureOf(axis)
   if not before.held:
     return
-  let step = scrubStep(before, vm.clampScrub(axis, position), nowMs,
+  let clampedPos = vm.clampScrub(axis, position)
+  let step = scrubStep(before, clampedPos, nowMs,
                        release = true)
   vm.setGesture(axis, step.gesture)
   if step.request >= 0:
     vm.askScrub(axis, step.request)
-  if before.resumePlaying:
+  if axis == scrubFrame and vm.liveSessionAvailable.val and
+      vm.frameVm.frameCount.val > 0 and clampedPos >= vm.frameVm.frameCount.val - 1:
+    vm.isLiveMode.val = true
+    vm.lastLivePollMs = -1.0
+  elif before.resumePlaying:
     vm.applyPlayState(Playing, vm.resumeDirection, vm.resumeRate)
 
 proc scrubPosition*(vm: VideoPlayerVM; axis: ScrubAxis): int =
@@ -849,6 +1355,99 @@ proc scrubPosition*(vm: VideoPlayerVM; axis: ScrubAxis): int =
   case axis
   of scrubFrame: vm.frameVm.currentFrame.val
   of scrubDraw: vm.frameVm.drawInFrame.val
+
+proc coarseMaxFrame*(vm: VideoPlayerVM): int =
+  ## Highest frame index on the Coarse scrubber (`0` when empty).
+  if vm.isNil: return 0
+  max(0, vm.frameVm.frameCount.val - 1)
+
+proc coarseProgressPct*(vm: VideoPlayerVM): float =
+  ## Percentage `[0.0 .. 100.0]` of the current frame along the Coarse scrubber.
+  let maxFrame = vm.coarseMaxFrame()
+  if maxFrame <= 0:
+    return 0.0
+  let cur = max(0, min(vm.scrubPosition(scrubFrame), maxFrame))
+  100.0 * (float(cur) / float(maxFrame))
+
+proc setPrecisionZoom*(vm: VideoPlayerVM; zoom: float) =
+  ## Adjust Slider 3 (Precision time-window control in `0.0 .. 1.0`).
+  ## Re-centers the Fine scrubber window around the current frame.
+  if vm.isNil:
+    return
+  let clamped = max(0.0, min(1.0, zoom))
+  vm.precisionAnchor = vm.scrubPosition(scrubFrame)
+  if abs(vm.precisionZoom.val - clamped) > 1e-4:
+    vm.precisionZoom.val = clamped
+
+proc precisionWindowSpan*(vm: VideoPlayerVM): int =
+  ## Frame span covered by Scrubber 2 (Fine time scrubber) at the current
+  ## `precisionZoom` level.
+  let maxFrame = vm.coarseMaxFrame()
+  if maxFrame <= 1:
+    return max(1, maxFrame)
+  let minSpan = min(maxFrame, MinVideoPrecisionWindowFrames)
+  let z = max(0.0, min(1.0, vm.precisionZoom.val))
+  let ratio = float(maxFrame) / float(max(1, minSpan))
+  let span = int(round(float(maxFrame) / pow(ratio, z)))
+  max(minSpan, min(maxFrame, span))
+
+proc precisionWindowRange*(vm: VideoPlayerVM): tuple[lo, hi, span: int] =
+  ## Active time-zoomed `[lo .. hi]` frame window around `precisionAnchor` for
+  ## Scrubber 2 (Fine time scrubber). Stays rock-steady while the cursor moves
+  ## inside `[lo .. hi]` (Fine dragging / 1-frame stepping), and re-centers
+  ## smoothly whenever the cursor leaves the window (Coarse scrubbing / jump).
+  let maxFrame = vm.coarseMaxFrame()
+  if maxFrame <= 0:
+    return (0, 0, 0)
+  let span = vm.precisionWindowSpan()
+  let cur = max(0, min(vm.scrubPosition(scrubFrame), maxFrame))
+  proc boundsFor(center: int): tuple[lo, hi: int] =
+    let half = span div 2
+    var lo = center - half
+    var hi = lo + span
+    if lo < 0:
+      lo = 0
+      hi = min(maxFrame, span)
+    elif hi > maxFrame:
+      hi = maxFrame
+      lo = max(0, maxFrame - span)
+    (lo, hi)
+  if vm.precisionAnchor < 0:
+    vm.precisionAnchor = cur
+  var (lo, hi) = boundsFor(vm.precisionAnchor)
+  if cur < lo or cur > hi:
+    vm.precisionAnchor = cur
+    (lo, hi) = boundsFor(cur)
+  (lo, hi, max(1, hi - lo))
+
+proc precisionProgressPct*(vm: VideoPlayerVM): float =
+  ## Percentage `[0.0 .. 100.0]` of the current frame within Scrubber 2's
+  ## time-zoomed `[lo .. hi]` window.
+  let win = vm.precisionWindowRange()
+  if win.span <= 0:
+    return 0.0
+  let cur = max(win.lo, min(win.hi, vm.scrubPosition(scrubFrame)))
+  100.0 * (float(cur - win.lo) / float(win.span))
+
+proc precisionFrameAtFrac*(vm: VideoPlayerVM; frac: float): int =
+  ## Map a normalized `[0.0 .. 1.0]` drag fraction on Scrubber 2 (Fine) to
+  ## the corresponding integer frame inside the active `[lo .. hi]` window.
+  if vm.isNil:
+    return 0
+  let win = vm.precisionWindowRange()
+  if win.span <= 0:
+    return win.lo
+  let clamped = max(0.0, min(1.0, frac))
+  win.lo + int(round(clamped * float(win.span)))
+
+proc scrubPrecisionFrac*(vm: VideoPlayerVM; frac: float) =
+  ## Convenience headless/pointer scrubber for Scrubber 2 (Fine): maps `frac`
+  ## into `[win.lo .. win.hi]` and seeks directly via `scrubTo` while keeping
+  ## `precisionAnchor` locked so `[win.lo .. win.hi]` never shifts under the pointer.
+  if vm.isNil:
+    return
+  let target = vm.precisionFrameAtFrac(frac)
+  vm.scrubTo(target, recenterPrecision = false)
 
 proc frameLabel*(vm: VideoPlayerVM): string =
   ## The frame shown, over the last frame's index (the desktop's label,
@@ -878,9 +1477,9 @@ proc drawLabel*(vm: VideoPlayerVM): string =
 
 proc applyFrameSize(vm: VideoPlayerVM) =
   ## Frames at the stage's size (Viewport-Driven-Loading, Decided Q5) — and
-  ## at the framebuffer's own while the pixel picker is on, because its loupe
-  ## samples source pixels 1:1 (Visual-Replay.md §Loupe Specification).
-  if vm.pickerState.val == PickerActive:
+  ## at the framebuffer's own while the pixel picker is on or spatial zoom is
+  ## active (`100%` / custom), so pixels are sampled 1:1 without downscaling.
+  if vm.pickerState.val == PickerActive or vm.spatialZoomMode.val != szFit:
     vm.frameVm.setFrameSize(0, 0)
   elif vm.stageWidth > 0 and vm.stageHeight > 0:
     vm.frameVm.setFrameSize(vm.stageWidth, vm.stageHeight)
@@ -894,8 +1493,19 @@ proc setStageSize*(vm: VideoPlayerVM; width, height: int) =
   vm.stageHeight = height
   vm.applyFrameSize()
 
+proc setStageCssSize*(vm: VideoPlayerVM; width, height: float) =
+  ## Track the stage's CSS pixel box for aspect-ratio-preserving Fit/100%/zoom
+  ## layout and pan clamping.
+  if width <= 0.0 or height <= 0.0:
+    return
+  vm.stageCssWidth = width
+  vm.stageCssHeight = height
+  vm.clampPanToStage(width, height)
+
 proc enterPickerMode*(vm: VideoPlayerVM) =
   vm.pause()
+  vm.enterHistoryMode()
+  vm.viewportTool.val = vtInspectPixel
   vm.pickerState.val = PickerActive
   vm.applyFrameSize()
 
@@ -1060,6 +1670,21 @@ proc createVideoPlayerVM*(frameVm: FrameViewerVM): VideoPlayerVM =
       scrubRevision: createSignal(0),
       frameScrub: ScrubGesture(requested: -1, position: -1),
       drawScrub: ScrubGesture(requested: -1, position: -1),
+      precisionZoom: createSignal(0.72),
+      precisionAnchor: -1,
+      liveSessionAvailable: createSignal(false),
+      isLiveMode: createSignal(false),
+      livePreviewFps: createSignal(DefaultLivePreviewFps),
+      lastLivePollMs: -1.0,
+      spatialZoomMode: createSignal(szFit),
+      spatialZoom: createSignal(1.0),
+      panX: createSignal(0.0),
+      panY: createSignal(0.0),
+      viewportTool: createSignal(vtInspectPixel),
+      stageCssWidth: 0.0,
+      stageCssHeight: 0.0,
+      activeSessionKey: "",
+      sessionSnapshots: initTable[string, VideoPlayerSessionSnapshot](),
       disposeProc: dispose,
     )
     vm

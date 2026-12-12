@@ -45,9 +45,8 @@ import headless_app/file_tree_menu   # K19: the Files pane's menu
 import headless_app/layout_arrange_mode   # Layout-Gestures §5.3
 import headless_app/layout_focus_history  # `layout.focus-last`, MRU ties
 import headless_app/layout_gesture_ops    # Layout-Gestures §5.2
-import ../../viewmodel/host/nested_tiling_socket   # Nested-Tiling-Protocol §6 (PLAT-98)
+import headless_app/nested_tiling   # Nested-Tiling-Protocol §6 (PLAT-98): the decisions; the socket is the host's
 import ct_docking_layout/layout_gestures   # `Direction`, `NestedOp`, `edgeQuery`
-import ../../viewmodel/input/click_counter # the divider's double-click
 
 import ./commands/interpreter
 import ./edit_binding
@@ -4207,28 +4206,46 @@ proc videoPlayerOwnsToken*(rt: TuiRuntime; token: string): bool =
 
 proc routeVideoPlayerDrag*(rt: TuiRuntime; event: MouseEvent;
                            outcome: var RuntimeOutcome): bool =
-  ## A press held on one of the Video Player's scrubbers: motion follows the
-  ## pointer (the frame under it shown at once, the player asked at most every
-  ## `ScrubCoalesceMs`), the release settles where it is.
+  ## A press held on one of the Video Player's scrubbers (Coarse, Precision,
+  ## Zoom Slider, or Draw-Call): motion follows the pointer smoothly, and the
+  ## release settles where it is.
   let m = rt.app.frameViewer
-  if not m.pane or not (m.scrubbing or m.drawScrubbing):
+  if not m.pane or not (m.scrubbing or m.precisionScrubbing or
+                        m.zoomScrubbing or m.drawScrubbing):
     return false
-  let axis = if m.scrubbing: scrubFrame else: scrubDraw
   let (area, _) = rt.videoPlayerScreen()
+  if m.zoomScrubbing:
+    let z = m.zoomAtColumn(area, event.col)
+    rt.app.frameViewer.precisionZoom = z
+    rt.app.frameViewer.precisionZoomSet = true
+    if event.kind != mekMotion:
+      rt.app.frameViewer.zoomScrubbing = false
+    outcome.repaint = true
+    return event.kind in {mekMotion, mekRelease}
+  let axis = if m.drawScrubbing: scrubDraw else: scrubFrame
   let at =
-    if axis == scrubFrame: m.frameAtColumn(area, event.col)
+    if m.precisionScrubbing: m.precisionFrameAtColumn(area, event.col)
+    elif axis == scrubFrame: m.frameAtColumn(area, event.col)
     else: m.drawAtColumn(area, event.col)
   case event.kind
   of mekMotion:
     if at >= 0:
+      if not m.precisionScrubbing and axis == scrubFrame:
+        rt.app.frameViewer.precisionCenterFrame = at
       discard rt.actOnVisual(VisualAct(kind: vaScrubDrag, axis: axis,
                                        position: at,
                                        nowMs: float(nowMonoMs())), outcome)
   of mekRelease:
+    if m.precisionScrubbing:
+      rt.app.frameViewer.precisionScrubbing = false
+      rt.app.frameViewer.precisionCenterFrame = max(0, at)
+    elif axis == scrubFrame:
+      rt.app.frameViewer.precisionCenterFrame = max(0, at)
     discard rt.actOnVisual(VisualAct(kind: vaScrubRelease, axis: axis,
                                      position: max(0, at),
                                      nowMs: float(nowMonoMs())), outcome)
   else:
+    rt.app.frameViewer.precisionScrubbing = false
     discard rt.actOnVisual(VisualAct(kind: vaScrubRelease, axis: axis,
                                      position: max(0, at),
                                      nowMs: float(nowMonoMs())), outcome)
@@ -4237,8 +4254,9 @@ proc routeVideoPlayerDrag*(rt: TuiRuntime; event: MouseEvent;
 
 proc pressVideoPlayer(rt: TuiRuntime; event: MouseEvent;
                       outcome: var RuntimeOutcome): bool =
-  ## A press in the Video Player: a transport control, a scrubber (held), the
-  ## picture (§5's stages), or nothing.
+  ## A press in the Video Player: a transport control, a scrubber (Coarse,
+  ## Precision, Zoom Slider, or Draw-Call), the picture (§5's stages), or
+  ## nothing.
   if event.button != mbLeft or not rt.app.frameViewer.pane:
     return false
   rt.app.layoutBinding.focus = paneVideoPlayer
@@ -4257,9 +4275,43 @@ proc pressVideoPlayer(rt: TuiRuntime; event: MouseEvent;
   if event.row == screen.scrubberRow and screen.scrubberRow >= 0:
     let f = m.frameAtColumn(area, event.col)
     if f >= 0:
+      rt.app.frameViewer.precisionScrubbing = false
+      rt.app.frameViewer.precisionCenterFrame = f
       discard rt.actOnVisual(VisualAct(kind: vaScrubBegin, axis: scrubFrame,
                                        position: f,
                                        nowMs: float(nowMonoMs())), outcome)
+    return true
+  if event.row == screen.precisionScrubberRow and screen.precisionScrubberRow >= 0:
+    if event.col == screen.precisionStepBackCol:
+      discard rt.pressElement(event, paneVideoPlayer, ekButton,
+                              VideoPlayerOperations[VpaStepFrameBack],
+                              ContextTarget(pane: paneVideoPlayer), outcome)
+      return true
+    if event.col == screen.precisionStepFwdCol:
+      discard rt.pressElement(event, paneVideoPlayer, ekButton,
+                              VideoPlayerOperations[VpaStepFrameForward],
+                              ContextTarget(pane: paneVideoPlayer), outcome)
+      return true
+    if screen.zoomSliderRow == event.row and screen.zoomSliderWidth > 0 and
+       event.col >= screen.zoomSliderCol and
+       event.col < screen.zoomSliderCol + screen.zoomSliderWidth:
+      rt.app.frameViewer.precisionZoom = m.zoomAtColumn(area, event.col)
+      rt.app.frameViewer.precisionZoomSet = true
+      rt.app.frameViewer.zoomScrubbing = true
+      outcome.repaint = true
+      return true
+    if screen.precisionScrubberWidth > 0 and
+       event.col >= screen.precisionScrubberCol and
+       event.col < screen.precisionScrubberCol + screen.precisionScrubberWidth:
+      let f = m.precisionFrameAtColumn(area, event.col)
+      if f >= 0:
+        if rt.app.frameViewer.precisionCenterFrame < 0:
+          rt.app.frameViewer.precisionCenterFrame = m.frameIndex
+        rt.app.frameViewer.precisionScrubbing = true
+        discard rt.actOnVisual(VisualAct(kind: vaScrubBegin, axis: scrubFrame,
+                                         position: f,
+                                         nowMs: float(nowMonoMs())), outcome)
+      return true
     return true
   if event.row == screen.drawScrubberRow and screen.drawScrubberRow >= 0:
     let d = m.drawAtColumn(area, event.col)
@@ -8826,6 +8878,7 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
     var hovered = -1
     var hoveredTab = -1
     var hoveredStop = false
+    var hoveredExtra = TopBarHitKind.thNone
     var hoveredAdd = false
     var hoveredInbox = 0
     # The screen-reader mode (Terminal-Adaptation §9.4 SR-D4): no hover
@@ -8836,6 +8889,9 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
         hovered = hit.index
       elif hit.kind == thStop:
         hoveredStop = true
+      elif hit.kind in {thHistoryBack, thHistoryForward, thResetOperation,
+                        thRunTests}:
+        hoveredExtra = hit.kind
       elif hit.kind == thTab:
         hoveredTab = hit.index
       elif hit.kind == thTabAdd:
@@ -8882,6 +8938,20 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
       elif hovered < 0:
         rt.app.hoveredTooltip = ""
       outcome.repaint = true
+    if hoveredExtra != rt.app.hoveredExtra:
+      rt.app.hoveredExtra = hoveredExtra
+      if hoveredExtra != TopBarHitKind.thNone:
+        let part =
+          case hoveredExtra
+          of thHistoryBack: tpHistoryBack
+          of thHistoryForward: tpHistoryForward
+          of thResetOperation: tpResetOperation
+          else: tpRunTests
+        rt.app.hoveredTooltip = extraControlOf(part).label
+        rt.note(rt.app.hoveredTooltip)
+      elif not hoveredStop and hovered < 0:
+        rt.app.hoveredTooltip = ""
+      outcome.repaint = true
     if hovered != rt.app.hoveredControl:
       rt.app.hoveredControl = hovered
       # PLAT-49: the tooltip is the ViewModel's (`transportTooltip`: label
@@ -8892,7 +8962,7 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
         rt.app.hoveredTooltip = transportTooltip(
           c.id, rt.chordOf(transportKeyAction(c.id)))
         rt.note(rt.app.hoveredTooltip)
-      elif not hoveredStop:
+      elif not hoveredStop and hoveredExtra == TopBarHitKind.thNone:
         rt.app.hoveredTooltip = ""
       outcome.repaint = true
     return true
@@ -8949,6 +9019,31 @@ proc routeTopBarMouse(rt: TuiRuntime; event: MouseEvent;
   case hit.kind
   of thMenuButton:
     press(ekButton, "menu.toggle")
+  of thHistoryBack:
+    if rt.app.controls.isNil or not rt.app.controls.canGoBack.val:
+      rt.note("History back is not available here")
+    else:
+      rt.app.controls.invokeToolbarAction("history-back")
+      rt.note("History back")
+  of thHistoryForward:
+    if rt.app.controls.isNil or not rt.app.controls.canGoForward.val:
+      rt.note("History forward is not available here")
+    else:
+      rt.app.controls.invokeToolbarAction("history-forward")
+      rt.note("History forward")
+  of thResetOperation:
+    if not rt.app.hasDebugSession or rt.app.controls.isNil:
+      rt.note("Reset operation is not available here")
+    else:
+      rt.app.controls.invokeToolbarAction("reset-operation")
+      rt.note("Reset operation")
+  of thRunTests:
+    if not rt.app.hasDebugSession or rt.app.controls.isNil or
+       rt.app.controls.runTestsPending.val:
+      rt.note("Run tests is not available here")
+    else:
+      rt.app.controls.invokeToolbarAction("run-tests")
+      rt.note("Run tests")
   of thControl:
     # A toolbar button carries its operation (Input-Routing §5.1): the action
     # it names, by the one table.
@@ -9437,22 +9532,25 @@ proc performGesture*(rt: TuiRuntime; operation: string;
     return false
   true
 
-proc answerNestedGesture*(rt: TuiRuntime; client: NestedTilingClient;
-                          ev: NestedEvent; nowMs: int64): bool =
+proc nestedDecisionOf*(rt: TuiRuntime; ev: NestedEvent): GestureDecision =
   ## Nested-Tiling-Protocol §6.2: the window manager's `gesture` for this
-  ## terminal, decided on the bound layout with the focused pane, answered,
-  ## and acted on only when the answer is `handled` in time. True when the
-  ## layout or the focus changed.
+  ## terminal, decided on the bound layout with the focused pane — `at-edge`
+  ## when there is no bound layout or no focused pane. The host answers it
+  ## (`tui/host/nested_tiling_host`) and, when the answer went out in time,
+  ## hands it back to `actOnNestedDecision`.
   let (had, focused) = rt.focus.focusedPane()
   if not had or not rt.layoutBindingEnabled():
-    let d = GestureDecision(result: ntrAtEdge)
-    discard client.answer(ev, d, nowMs)
+    return GestureDecision(result: ntrAtEdge)
+  decideGesture(rt.app.layoutBinding.layout, toPaneId(focused), ev.message,
+                rt.nestedSettings)
+
+proc actOnNestedDecision*(rt: TuiRuntime; decision: GestureDecision): bool =
+  ## Acts on a `handled` decision answered in time: the focus moves to its
+  ## target, or its command is dispatched on the bound layout. True when the
+  ## layout or the focus changed.
+  if not rt.layoutBindingEnabled():
     return false
   let b = rt.app.layoutBinding
-  let decision = decideGesture(b.layout, toPaneId(focused), ev.message,
-                               rt.nestedSettings)
-  if not client.answer(ev, decision, nowMs):
-    return false
   if decision.edge.target.isSome:
     let kind = paneKind(decision.edge.target.get)
     if kind.isSome and rt.focus.focusPaneKind(kind.get):
@@ -9483,47 +9581,6 @@ proc enterFromNested*(rt: TuiRuntime; ev: NestedEvent): bool =
     rt.noteFocus(kind.get)
     return true
   false
-
-# ---------------------------------------------------------------------------
-# Nested-Tiling-Protocol §6 (PLAT-98): a window manager's gestures
-# ---------------------------------------------------------------------------
-
-proc startNestedTiling*(rt: TuiRuntime; path = advertisedSocket();
-                        windows = terminalWindowsFromEnv()): NestedTilingClient =
-  ## Connect to the socket a window manager or multiplexer advertised
-  ## (`NESTED_TILING_SOCKET`), registering this terminal's window by the
-  ## handle its host knows it by. Nil — and the terminal as before — when
-  ## nothing is advertised, no handle is known, or the socket is not there.
-  if path.len == 0 or windows.len == 0:
-    return nil
-  let connected = connectNestedTiling("codetracer", windows, path = path)
-  if connected.isNone:
-    return nil
-  let client = connected.get
-  rt.nestedPass = proc(op: NestedOp; dir: Direction): bool =
-    client.pass(client.endpoint.windows[0].handle, op, some(dir))
-  client
-
-proc pumpNestedTiling*(rt: TuiRuntime; client: NestedTilingClient;
-                      nowMs: int64): bool =
-  ## What the window manager sent since the last turn: its gestures answered
-  ## (and acted on when handled in time), focus entering, the connection
-  ## ending. True when the screen changed.
-  if client.isNil:
-    return false
-  for ev in client.poll(nowMs):
-    case ev.kind
-    of neGesture:
-      if rt.answerNestedGesture(client, ev, nowMs): result = true
-    of neEnter:
-      if rt.enterFromNested(ev): result = true
-    of neBye, neClosed:
-      rt.nestedPass = nil
-    of neWelcome:
-      discard
-
-proc nestedWakeFds*(client: NestedTilingClient): seq[cint] =
-  if client.isNil or not client.isOpen: @[] else: @[cint(client.fd)]
 
 proc routeKey*(rt: TuiRuntime; name: string; nowMs: int64): EditingResolution =
   ## One canonical key through the shared router, for THIS terminal's scope
@@ -12647,6 +12704,14 @@ proc pointerTargetAt(rt: TuiRuntime; event: MouseEvent): HitTarget =
              HitTarget(kind: hkControl,
                        disabled: not (hit.index < model.controlsEnabled.len and
                                       model.controlsEnabled[hit.index]))
+           of thHistoryBack:
+             HitTarget(kind: hkControl, disabled: not model.historyBackEnabled)
+           of thHistoryForward:
+             HitTarget(kind: hkControl, disabled: not model.historyForwardEnabled)
+           of thResetOperation:
+             HitTarget(kind: hkControl, disabled: not model.resetOperationEnabled)
+           of thRunTests:
+             HitTarget(kind: hkControl, disabled: not model.runTestsEnabled)
            of thStop: HitTarget(kind: hkControl, disabled: not model.stopEnabled)
            of thEditCommand:
              HitTarget(kind: hkControl,

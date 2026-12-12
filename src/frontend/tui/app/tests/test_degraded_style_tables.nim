@@ -66,7 +66,7 @@ import ../views/styled_row
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 3733
+const ExpectedAssertions = 3757
   ## -28 on 2026-11-30, measured: the role `srTabBarFocused` was removed
   ## (only the focused pane's active tab shows the focus now), and its
   ## per-tier and per-palette sweep with it.
@@ -93,7 +93,7 @@ const
   AllModes = [dmDark, dmLight]
   AllPalettes = [pkDesign, pkTerminal]
 
-  ExpectedRoleCount = 138
+  ExpectedRoleCount = 139
     ## 2026-11-30: -1, the focused pane's strip ground (`srTabBarFocused`):
     ## the focused strip is now on an unfocused strip's ground, and only its
     ## active tab (`srTabActiveFocused`) shows the focus.
@@ -130,7 +130,7 @@ const
   ExpectedGroupCount = 22
     ## PLAT-70 Part H: +1, `dgScrollbar`.
     ## PLAT-52: `dgScrubber`.
-  ExpectedMergeCount = 22
+  ExpectedMergeCount = 25
     ## PLAT-51: + (chrome-text, editor-text), the omnibox's editor foreground.
     ## `degradation.PermittedMerges`'s size, asserted so a second merge cannot
     ## be added without the number moving in a diff a reviewer reads.
@@ -595,8 +595,10 @@ suite "CTUI-11 Tier 1: degraded style tables":
     checkpoint("chrome glyphs from the role table: " & $expected.len)
     ck expected.len <= mapped
     # PLAT-61: the Shell pane's working mark `◌` (`~`) (83); 2026-11-09: the
-    # tracepoint glyph `◉` (`@`) `ffec0f79a` added (84).
-    ck mapped == 84
+    # tracepoint glyph `◉` (`@`) `ffec0f79a` added (84); 2026-12-05: the
+    # Agent Harbor status marks `✗`, `■` and `⟳` that the progress pie
+    # replaced, dropped with their roles in `b95bb1e33` (81).
+    ck mapped == 81
     # A rune that is NOT chrome passes through unchanged, in both modes — the
     # rule that keeps a Python identifier or a recorded path out of the
     # substitution table.

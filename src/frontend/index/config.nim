@@ -5,6 +5,7 @@ import
   ../lib/[ jslib, electron_lib, misc_lib ],
   ./layout_config_repair,
   ./mode_default_layout,
+  ../ui/layout_renderer_flag,
   ../../common/[ paths, ct_logging, trace_source_paths, review_source_paths,
                  config_file_write ]
 
@@ -468,6 +469,11 @@ proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring""
       config.sharedEditor = true
     elif sharedEditorEnv == cstring"0":
       config.sharedEditor = false
+    # `layoutRenderer`'s per-launch override (`ui/layout_renderer_flag`):
+    # `native` or `goldenlayout`. Applied here, in the process that loads the
+    # configuration, so it reaches a browser served by `ct host` as well.
+    applyLayoutRendererOverride(config,
+      nodeProcess.env[cstring"CODETRACER_LAYOUT_RENDERER"])
     # Agentic-Coding-Integration.md §6.8: the Harbor server's URL and key may
     # be given for one launch.
     let harborUrlEnv = envOrEmpty(cstring"CODETRACER_AGENT_HARBOR_URL")

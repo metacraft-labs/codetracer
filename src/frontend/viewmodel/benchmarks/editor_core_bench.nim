@@ -627,7 +627,7 @@ const Budgets* = [
   b("reflow-120/100k", Instant, 2_000_000, KnownLinear),   # 0.70 s
   b("reflow-80/long-lines-10kB", Instant, 1_000_000, KnownLinear), # 0.36 s
   # Opening a file.
-  b("open/100k", Open),                                   # 0.82 s
+  b("open/100k", Open),                                   # 61 ms (0.82 s before lazy line metrics)
 ]
 
 func budgetOf(name: string): Option[Budget] =

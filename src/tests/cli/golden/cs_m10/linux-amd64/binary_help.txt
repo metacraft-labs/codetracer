@@ -415,7 +415,7 @@ argv: ct "review" "--help"
 env: (none)
 exit: 0
 --- stdout
-`ct review` — review a diff with its recorded executions (DeepReview).
+`ct review` — review a diff with its recorded executions (LiveDiff).
 
 Usage:
   ct review <PATH>                    open a review over an exported dataset
@@ -445,7 +445,7 @@ argv: ct "review" "-h"
 env: (none)
 exit: 0
 --- stdout
-`ct review` — review a diff with its recorded executions (DeepReview).
+`ct review` — review a diff with its recorded executions (LiveDiff).
 
 Usage:
   ct review <PATH>                    open a review over an exported dataset
@@ -475,7 +475,7 @@ argv: ct "review" "help"
 env: (none)
 exit: 0
 --- stdout
-`ct review` — review a diff with its recorded executions (DeepReview).
+`ct review` — review a diff with its recorded executions (LiveDiff).
 
 Usage:
   ct review <PATH>                    open a review over an exported dataset

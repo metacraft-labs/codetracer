@@ -806,8 +806,10 @@ proc paintTabRow(g: var StyledGrid; row, col: int; tabs: seq[string];
     let hasRight = lastEnd > width
     if hasRight:
       g.paint(row, col, fitCells(line, width - 1), CellStyle(role: barRole))
+      # In the bar's role, as the left indicator is (part of `line`): the
+      # muted fill and restyle below give it its own surface and ink.
       g.paint(row, col + width - 1, g.glyphText(grOverflowRight),
-              CellStyle(role: srChromeMuted, surface: barRole))
+              CellStyle(role: barRole))
     else:
       g.paint(row, col, fitCells(line, width), CellStyle(role: barRole))
     # Style each visible tab span.
@@ -1435,8 +1437,20 @@ proc shellScreen*(model: ShellModel; width, height: int;
   # so this is the same call CTUI-3 made, and every golden written before
   # PLAT-6 is byte-identical.
   let composed = initLayout(model.layout, model.docked)
-  let geometry = geometryOf(composed, body, model.interaction, policy,
+  var geometry = geometryOf(composed, body, model.interaction, policy,
                             footerLeadCells(model.fileInfo))
+  # Align lone-editor tab title in `geometry` with the filename `paintPane`
+  # actually draws so `dropIndicationCells` places the tab-bar drop indicator
+  # right where the new tab will be inserted.
+  for i in 0 ..< geometry.projection.regions.len:
+    if geometry.projection.regions[i].pane == paneEditor and
+       geometry.projection.regions[i].activeTab < 0:
+      let file =
+        if model.product == pmEdit: editorTabLabel(model.edit.path,
+                                                   model.edit.dirty)
+        else: editorTabLabel(model.source.path, false)
+      if file.len > 0:
+        geometry.projection.regions[i].title = file
   let projection = geometry.projection
   let decorations = decorationsFor(
     composed, geometry, model.interaction, policy,

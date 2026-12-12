@@ -36,7 +36,7 @@ export const TOOLS = [
   {
     name: 'codetracer_jump_to_value_origin',
     description:
-      'Query CodeTracer Value Origin for a variable and jump/highlight the originating expression in the active editor. Returns the resolved origin chain hops and target location.',
+      'Query CodeTracer Value Origin for a variable headlessly (without yanking the active editor unless reveal=true). Returns the resolved origin chain hops and target location.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -46,12 +46,16 @@ export const TOOLS = [
         },
         path: {
           type: 'string',
-          description: 'Optional source file path to reveal.',
+          description: 'Optional source file path.',
         },
         line: {
           type: 'integer',
           minimum: 1,
-          description: 'Optional 1-based source line number to reveal directly.',
+          description: 'Optional 1-based source line number.',
+        },
+        reveal: {
+          type: 'boolean',
+          description: 'Optional flag to also navigate the visible editor (defaults to false for calm headless execution).',
         },
       },
       required: ['variable'],
@@ -61,7 +65,7 @@ export const TOOLS = [
   {
     name: 'codetracer_add_tracepoint',
     description:
-      'Create and evaluate an inline CodeTracer tracepoint at a source file line and return the evaluated tracepoint rows.',
+      'Create and evaluate an inline CodeTracer tracepoint at a source file line headlessly (without yanking editor tabs unless reveal=true) and return the evaluated tracepoint rows.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -79,6 +83,10 @@ export const TOOLS = [
           description:
             'Tracepoint expression (e.g. "log(i, remaining_vault)" or "i, note.amount").',
         },
+        reveal: {
+          type: 'boolean',
+          description: 'Optional flag to focus and scroll the visible editor (defaults to false).',
+        },
       },
       required: ['path', 'line', 'expression'],
       additionalProperties: false,
@@ -87,19 +95,19 @@ export const TOOLS = [
   {
     name: 'codetracer_step_to_tracepoint_row',
     description:
-      'Jump CodeTracer replay to a specific tracepoint result row or execution step/event and return the new stop location and locals.',
+      'Inspect or jump CodeTracer replay to a specific tracepoint result row or execution step/event and return the stop location and locals (headless by default unless reveal=true).',
     inputSchema: {
       type: 'object',
       properties: {
         row: {
           type: 'integer',
           minimum: 0,
-          description: '0-based tracepoint result row index to jump to.',
+          description: '0-based tracepoint result row index.',
         },
         step: {
           type: 'integer',
           minimum: 0,
-          description: 'Execution step, event id, or tick index to jump to.',
+          description: 'Execution step, event id, or tick index.',
         },
         path: {
           type: 'string',
@@ -110,7 +118,50 @@ export const TOOLS = [
           minimum: 1,
           description: 'Optional 1-based source line number to disambiguate tracepoints.',
         },
+        reveal: {
+          type: 'boolean',
+          description: 'Optional flag to focus and scroll the visible editor (defaults to false).',
+        },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'codetracer_show_evidence',
+    description:
+      'Intentionally navigate the visible CodeTracer editor to a specific finding/evidence location (file, line, and optional tracepoint row or step) with a calm focus highlight.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: {
+          type: 'string',
+          description: 'Source file path to reveal in the editor.',
+        },
+        line: {
+          type: 'integer',
+          minimum: 1,
+          description: '1-based source line number to reveal and highlight.',
+        },
+        row: {
+          type: 'integer',
+          minimum: 0,
+          description: 'Optional 0-based tracepoint result row index to jump to.',
+        },
+        step: {
+          type: 'integer',
+          minimum: 0,
+          description: 'Optional execution step/event index to jump to.',
+        },
+        title: {
+          type: 'string',
+          description: 'Optional short finding label.',
+        },
+        summary: {
+          type: 'string',
+          description: 'Optional concise explanation of the evidence being revealed.',
+        },
+      },
+      required: ['path', 'line'],
       additionalProperties: false,
     },
   },

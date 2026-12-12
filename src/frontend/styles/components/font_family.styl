@@ -2,6 +2,107 @@
 // See scripts/tokens-to-styl.sh and src/frontend/styles/generated/fonts.styl.
 @import "../generated/fonts"
 
+// Self-contained bundled fallback URLs inside `public/resources/fonts/` so
+// relocated/packaged Electron builds, Nix bundles, and isolated `XDG_DATA_HOME`
+// environments ALWAYS load SpaceGrotesk, SpaceMono, and FiraMono without
+// depending on `../../../../libs/codetracer-design-system/` existing outside
+// the application root.
+@font-face {
+  font-family: "SpaceGrotesk";
+  font-weight: 300;
+  font-style: normal;
+  src: url('../../public/resources/fonts/SpaceGrotesk-Light.woff2') format('woff2'),
+       url('../../../../libs/codetracer-design-system/SpaceGrotesk_Complete/Fonts/WEB/fonts/SpaceGrotesk-Light.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: "SpaceGrotesk";
+  font-weight: 400;
+  font-style: normal;
+  src: url('../../public/resources/fonts/SpaceGrotesk-Regular.woff2') format('woff2'),
+       url('../../../../libs/codetracer-design-system/SpaceGrotesk_Complete/Fonts/WEB/fonts/SpaceGrotesk-Regular.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: "SpaceGrotesk";
+  font-weight: 500;
+  font-style: normal;
+  src: url('../../public/resources/fonts/SpaceGrotesk-Medium.woff2') format('woff2'),
+       url('../../../../libs/codetracer-design-system/SpaceGrotesk_Complete/Fonts/WEB/fonts/SpaceGrotesk-Medium.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: "SpaceGrotesk";
+  font-weight: 600;
+  font-style: normal;
+  src: url('../../public/resources/fonts/SpaceGrotesk-SemiBold.woff2') format('woff2'),
+       url('../../../../libs/codetracer-design-system/SpaceGrotesk_Complete/Fonts/WEB/fonts/SpaceGrotesk-SemiBold.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: "SpaceGrotesk";
+  font-weight: 700;
+  font-style: normal;
+  src: url('../../public/resources/fonts/SpaceGrotesk-Bold.woff2') format('woff2'),
+       url('../../../../libs/codetracer-design-system/SpaceGrotesk_Complete/Fonts/WEB/fonts/SpaceGrotesk-Bold.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: "SpaceMono";
+  font-weight: 400;
+  font-style: normal;
+  src: url('../../public/resources/fonts/SpaceMono-Regular.ttf') format('truetype'),
+       url('../../../../libs/codetracer-design-system/SpaceGrotesk_Complete/Fonts/Space_Mono/SpaceMono-Regular.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: "SpaceMono";
+  font-weight: 700;
+  font-style: normal;
+  src: url('../../public/resources/fonts/SpaceMono-Bold.ttf') format('truetype'),
+       url('../../../../libs/codetracer-design-system/SpaceGrotesk_Complete/Fonts/Space_Mono/SpaceMono-Bold.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: "SpaceMono";
+  font-weight: 400;
+  font-style: italic;
+  src: url('../../public/resources/fonts/SpaceMono-Italic.ttf') format('truetype'),
+       url('../../../../libs/codetracer-design-system/SpaceGrotesk_Complete/Fonts/Space_Mono/SpaceMono-Italic.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: "SpaceMono";
+  font-weight: 700;
+  font-style: italic;
+  src: url('../../public/resources/fonts/SpaceMono-BoldItalic.ttf') format('truetype'),
+       url('../../../../libs/codetracer-design-system/SpaceGrotesk_Complete/Fonts/Space_Mono/SpaceMono-BoldItalic.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: "FiraMono";
+  font-weight: 400;
+  font-style: normal;
+  src: url('../../public/resources/fonts/FiraMono-Regular.ttf') format('truetype'),
+       url('../../../../libs/codetracer-design-system/Fira_Mono/FiraMono-Regular.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: "FiraMono";
+  font-weight: 500;
+  font-style: normal;
+  src: url('../../public/resources/fonts/FiraMono-Medium.ttf') format('truetype'),
+       url('../../../../libs/codetracer-design-system/Fira_Mono/FiraMono-Medium.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: "FiraMono";
+  font-weight: 700;
+  font-style: normal;
+  src: url('../../public/resources/fonts/FiraMono-Bold.ttf') format('truetype'),
+       url('../../../../libs/codetracer-design-system/Fira_Mono/FiraMono-Bold.ttf') format('truetype');
+}
+
 // FONT USAGE RULE
 //
 // Space Mono ("SpaceMono") is for CODE only:

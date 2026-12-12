@@ -77,6 +77,7 @@ ROUTED_WRITERS=(
 	src/ct/online_sharing/activate_command.nim
 	src/ct/online_sharing/remote_config.nim
 	src/frontend/gpui/layout_memory.nim
+	src/frontend/host/plugin_processes.nim
 	src/frontend/index/config.nim
 	src/frontend/index/facade_endpoint.nim
 	src/frontend/index/install.nim

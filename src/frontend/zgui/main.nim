@@ -63,6 +63,7 @@ import ../viewmodel/keymap/[keymap_router, editing_keymap, context_keys,
 from ../viewmodel/keymap/operation_catalogue import ArrangeTable,
   ArrangeResizeTable
 import ../../common/key_names
+import ./zgui_keys   # the zgui keystroke decoder (one decoder per device)
 import ../../common/value_presentation
 import ../../common/view_vocabulary
 import ./app/[zgui_leaves, zgui_top_bar, zgui_low_level, zgui_sessions,
@@ -648,37 +649,6 @@ proc pressRow(paneId: string; press: RowPress) =
 # ---------------------------------------------------------------------------
 # Keys
 # ---------------------------------------------------------------------------
-
-const DomNamedKeys = {
-  "Escape": "Esc", "Enter": "Enter", "Backspace": "Backspace", "Tab": "Tab",
-  " ": "Space", "Delete": "Delete", "Home": "Home", "End": "End",
-  "PageUp": "PageUp", "PageDown": "PageDown", "Insert": "Insert",
-  "ArrowUp": "Up", "ArrowDown": "Down", "ArrowLeft": "Left",
-  "ArrowRight": "Right", "F1": "F1", "F2": "F2", "F3": "F3", "F4": "F4",
-  "F5": "F5", "F6": "F6", "F7": "F7", "F8": "F8", "F9": "F9", "F10": "F10",
-  "F11": "F11", "F12": "F12"}.toTable
-  ## zgui reports keys in the DOM's spelling (`KeyboardEvent.key`).
-
-const
-  ModShift = 1'u32
-  ModCtrl = 2'u32
-  ModAlt = 4'u32
-  ModMeta = 8'u32
-
-proc canonicalKeyOfZgui*(key: string; modifiers: uint32): string =
-  ## The canonical name of one zgui key press, or "" when there is none.
-  var mods: KeyModifiers
-  if (modifiers and ModCtrl) != 0: mods.incl kmodCtrl
-  if (modifiers and ModAlt) != 0: mods.incl kmodAlt
-  if (modifiers and ModMeta) != 0: mods.incl kmodMeta
-  if DomNamedKeys.hasKey(key):
-    if (modifiers and ModShift) != 0: mods.incl kmodShift
-    return chordName(mods, DomNamedKeys[key])
-  if key.len == 1 and key[0] >= ' ' and key[0] <= '~':
-    # A printable key arrives already shifted (`G`, `{`); `chordName` folds
-    # the shift into it.
-    return chordName(mods, key)
-  ""
 
 proc windowFacts(): SessionFacts =
   SessionFacts(product: pmDebug, replayLoaded: not gSession.isNil)

@@ -27,7 +27,7 @@
 ##
 ## Pure; compiles on C, JS and wasm32.
 
-import std/strutils
+import std/[strutils, tables]
 
 import ./scope_path
 
@@ -853,10 +853,17 @@ func parseColumnResize*(arg: string):
     return (false, "", 0)
   (true, column, delta)
 
+const CatalogueIndex = (block:
+  var index = initTable[string, int]()
+  for i, o in Catalogue: index[o.name] = i
+  index)
+  ## Each catalogued name's position, built when this module compiles. A
+  ## base checks every row's operation here as it loads; the scan this
+  ## replaced copied each of the catalogue's 507 entries it passed on the
+  ## JavaScript backend, about half of building a base there.
+
 func operationIndex*(name: string): int =
-  for i, o in Catalogue:
-    if o.name == name: return i
-  -1
+  CatalogueIndex.getOrDefault(name, -1)
 
 func isCatalogued*(name: string): bool =
   ## A namespaced name (it contains a dot) that this catalogue lists. A

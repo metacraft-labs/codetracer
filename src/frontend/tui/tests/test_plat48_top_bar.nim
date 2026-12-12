@@ -62,7 +62,9 @@ import ./fixtures/fixture_provider
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 527
+const ExpectedAssertions = 528
+  ## 527 -> 528 (2026-12-10): the omnibar frame case checks the ranked first
+  ## result on row 2 and that the debugger's step commands are still listed.
   ## 515 -> 527 (2026-11-29): the session header left the row. The narrow
   ## case moved from 80 to 30 columns (at 80 every control now fits, and its
   ## priority-prefix loop counts the controls shown), a new 80-column case
@@ -379,10 +381,21 @@ suite "PLAT-48: the omnibar":
     for ch in ":step":
       discard rt.handleToken($ch, 0)
     let rows = rt.visible()
+    let labels = rt.app.omnibar.resultLabels()
+    checkpoint("results: " & $labels)
     # PLAT-50: the results are framed (the dropdown surface's border on row
-    # 1), the first result on row 2.
+    # 1), the ranked first result on row 2. Which command ranks first is the
+    # shared fuzzy score's (`omnibar_vm.fuzzyScore`), not this suite's: since
+    # the `resize-step` setting's entries (`Resize step: 5`, …) joined the
+    # index, `step` starts a word nearer the start of their label than of
+    # `Debug › Step …`'s, and they rank first.
     ck rows[1].contains("┌")
-    ck rows[2].contains("Debug › Step")
+    ck labels.len >= 1 and rows[2].contains(labels[0])
+    # The debugger's step commands are still listed.
+    var debugStep = false
+    for r in rows[2 .. ^1]:
+      if r.contains("Debug › Step"): debugStep = true
+    ck debugStep
     discard rt.handleToken(Esc, 0)
     ck not rt.app.omnibar.isOpen
 

@@ -753,6 +753,7 @@ def check_control_hashes() -> bool:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -761,6 +762,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -809,6 +813,7 @@ def main() -> int:
 
     problems = 0
     for arm in ARMS + DECLARED_SURVIVORS:
+        run_log_tag(arm)
         if only and arm.id not in only:
             continue
         original = read_source(arm.path)

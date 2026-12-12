@@ -390,11 +390,9 @@ proc forgetParse*(st: var EditorState) =
     st.parse = pfStale
 
 when defined(js):
-  func doc*(st: EditorState): string {.importjs: "ctSharedFlat(#.docText)".}
-    ## The document. The bytes the state holds, not a copy of them. An
-    ## import rather than a Nim body: the JS backend copies a string into a
-    ## routine's `result`, and a `let` bound to this call takes the array
-    ## itself.
+  template doc*(st: EditorState): string = text(st.docText)
+    ## The document: the state's own bytes (`text_store.text`). Read in
+    ## place, copied when bound to a name, as on the native backend.
 
   proc `doc=`*(st: var EditorState; text: string) =
     ## Install `text` as the document. It is TAKEN, not copied: the caller

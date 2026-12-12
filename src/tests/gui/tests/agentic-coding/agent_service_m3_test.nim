@@ -198,7 +198,7 @@ suite "CodeTracer agent service M3":
         "--session agent:harbor:prompt-key"
       check outgoingPrompt.contains(session.evidenceCommand)
       check outgoingPrompt.contains("Before finishing, run one or more tests")
-      check outgoingPrompt.contains("DeepReview")
+      check outgoingPrompt.contains("LiveDiff")
       check outgoingPrompt.contains("Work only inside the Agent Harbor git worktree workspace")
       check outgoingPrompt.contains("Implement the requested feature.")
 

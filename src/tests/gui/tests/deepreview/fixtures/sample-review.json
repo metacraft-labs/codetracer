@@ -3,7 +3,7 @@
   "baseCommitSha": "0000000000000000000000000000000000000000000000000000000000000000",
   "collectionTimeMs": 1542,
   "recordingCount": 2,
-  "sessionTitle": "DeepReview: parser cleanup",
+  "sessionTitle": "LiveDiff: parser cleanup",
   "traceContexts": [
     {"id": 0, "label": "latest passing run", "recordingId": ""},
     {"id": 1, "label": "previous run", "recordingId": ""}

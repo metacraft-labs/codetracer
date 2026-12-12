@@ -34,6 +34,7 @@ const
   ToolAddTracepoint* = "codetracer_add_tracepoint"
   ToolStepToTracepointRow* = "codetracer_step_to_tracepoint_row"
   ToolReRecordTrace* = "codetracer_re_record_trace"
+  ToolShowEvidence* = "codetracer_show_evidence"
 
   CodetracerUiMcpTools* = [
     ToolGetState,
@@ -41,6 +42,7 @@ const
     ToolAddTracepoint,
     ToolStepToTracepointRow,
     ToolReRecordTrace,
+    ToolShowEvidence,
   ]
 
   DefaultUiMcpToolTimeoutMs* = 15_000
@@ -171,6 +173,8 @@ proc normalizeDedupTool(toolName: string): string =
     return ToolStepToTracepointRow
   if lower.contains("re_record_trace"):
     return ToolReRecordTrace
+  if lower.contains("show_evidence") or lower.contains("present_finding"):
+    return ToolShowEvidence
   ""
 
 proc pruneExpired(dedup: var UiMcpCallDeduplicator; nowMs: int64) =

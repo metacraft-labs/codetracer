@@ -26,7 +26,7 @@ ct <command> [options] [<program>] [<args>]
 | `ct trace export --portable -o <out> <trace>` | Export a portable trace (embeds binaries and debug symbols)          |
 | `ct gfx-replay --gfx-stream <dir>`            | Replay an extracted graphics stream (used by the visual replay GUI)  |
 
-#### DeepReview
+#### LiveDiff
 
 | Command                      | Description                                                          |
 | ---------------------------- | -------------------------------------------------------------------- |
@@ -37,7 +37,7 @@ ct <command> [options] [<program>] [<args>]
 | `ct agent end-of-turn`       | Run `ct review collect` then `ct agent evidence`, for a project hook |
 | `ct agent prompt`            | Print the prompt text that teaches an agent the pair                 |
 
-See the [DeepReview](/deep_review) section for the workflow.
+See the [LiveDiff](/live_diff) section for the workflow.
 
 #### Testing
 
@@ -172,7 +172,7 @@ Accepts the same options as `ct record`.
 
 Opens a review over an exported review dataset — the diff, its recorded
 executions, coverage and flow. See
-[Reading a review](/deep_review/reading).
+[Reading a review](/live_diff/reading).
 
 ```
 ct review <PATH>
@@ -190,9 +190,8 @@ A path that does not exist is diagnosed by `ct` rather than by the renderer.
 usage, not just the launch form.
 
 :::note
-`ct --deepreview <PATH>` and the `ct-native-replay deepreview
-{collect,export,inspect}` subcommands are retired. They fail with a message
-naming the `ct review` replacement rather than being kept as aliases.
+Legacy review flags and replay subcommands have been retired. They fail with a
+message naming the `ct review` replacement rather than being kept as aliases.
 :::
 
 ### ct review collect

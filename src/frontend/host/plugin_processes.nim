@@ -32,11 +32,10 @@ when defined(js):
   # are not this backend's (common/node_os).
   import ../../common/node_os
   proc readFile(path: string): string = readFileBytes(path)
-  proc writeFile(path, content: string) = writeFileBytes(path, content)
 else:
   import std/os
 
-import ../../common/[ct_home, plugin_model]
+import ../../common/[config_file_write, ct_home, plugin_model]
 import ../../common/plugin_host_path
 import ../../ct/launch/[grant_store, plugin_components]
 import ../viewmodel/session_vm
@@ -71,11 +70,11 @@ proc readSettings(path: string): JsonNode =
   %*{"plugins": {}}
 
 proc writeSettings(p: SessionPlugins) =
-  try:
-    createDir(p.settingsPath.parentDir)
-    writeFile(p.settingsPath, p.settings.pretty)
-  except CatchableError as e:
-    p.problems.add "could not save " & p.settingsPath & ": " & e.msg
+  # In place, through any symlink (`config_file_write`): the plugin settings
+  # are the user's choices and may be kept in dotfiles.
+  let written = writeConfigFile(p.settingsPath, p.settings.pretty)
+  if not written.ok:
+    p.problems.add "could not save " & p.settingsPath & ": " & written.message
 
 proc entryFor(p: SessionPlugins; id: string): JsonNode =
   if p.settings{"plugins"}.isNil or p.settings["plugins"].kind != JObject:

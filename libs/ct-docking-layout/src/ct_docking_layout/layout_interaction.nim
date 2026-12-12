@@ -1260,9 +1260,16 @@ proc targetOfGolden*(layout, dragLayout: Layout; source: PaneId;
                   else: max(0, min(drop.index, tabs))
       let anchor = if isStack: node.children[0].id
                    else: node.id
-      target = intoStackTarget(anchor, (if isStack: index else: 1),
-                               DropRegion(kind: drTabSlot,
-                                          path: drop.stackPath, slot: index))
+      # Only an actual header/tab-bar hover (`gdHeader`) should illuminate a
+      # tab-bar insertion slot (`drTabSlot`). Dragging across the center of a
+      # pane's body (`gdCentre`) uses `drWholeNode` so crossing pane content
+      # toward a split edge never flashes a spurious tab-bar drop indicator.
+      let reg =
+        if drop.kind == gdHeader:
+          DropRegion(kind: drTabSlot, path: drop.stackPath, slot: index)
+        else:
+          DropRegion(kind: drWholeNode, path: drop.stackPath)
+      target = intoStackTarget(anchor, (if isStack: index else: 1), reg)
   if not isLegal(layout, source, target):
     return none(DropTarget)
   some(target)

@@ -7,7 +7,7 @@ import
   trace_macro, trace_static,
   editor_scope,
   editor_decoration_layers, trace_redraw_policy,
-  flow_line_styles, review_flow_adapter, review_flow_selection,
+  flow_line_styles, flow_condition_highlight, review_flow_adapter, review_flow_selection,
   ../[ renderer, communication, event_helpers, lsp_router ],
   ../../common/[ ct_event, review_source_paths ]
 
@@ -59,6 +59,7 @@ import ../view_vocabulary/editor_replay_classes
 import ./word_wrap
 # The shared flow line-styling rule over the flow model's window.
 from ../viewmodel/viewmodels/flow_vm import flowStyledLinesOf
+from ../viewmodel/viewmodels/flow_layout import textOf
 # The developer setting `sharedEditor`: the source editor is the shared
 # editing core behind Monaco's API (`shared_editor_facade`) instead of Monaco.
 import ./shared_editor, ./shared_editor_facade, ./shared_editor_flag,
@@ -482,11 +483,22 @@ proc toDeltaDecorations(
             inlineClassName: line.afterClass,
             inlineClassNameAffectsLetterSpacing: true}}))
       continue
+    let hasExplicitCols = line.startColumn > 0 and line.endColumn > line.startColumn
+    let rangeStart =
+      if hasExplicitCols: min(line.startColumn, endIndex)
+      else: startIndex
+    let rangeEnd =
+      if hasExplicitCols: min(line.endColumn, endIndex)
+      else: endIndex
+    if hasExplicitCols and rangeEnd <= rangeStart:
+      continue
     result.add(DeltaDecoration(
-      `range`: newMonacoRange(line.line, startIndex, line.line, endIndex),
+      `range`: newMonacoRange(line.line, rangeStart, line.line, rangeEnd),
       options: js{
-        isWholeLine: isWholeLineStyle(if line.class.isNil: "" else: $line.class,
-                                      classSet = not line.class.isNil),
+        isWholeLine: (if hasExplicitCols: false
+                      else: isWholeLineStyle(if line.class.isNil: "" else: $line.class,
+                                             classSet = not line.class.isNil)),
+        stickiness: 1,
         className: line.class,
         inlineClassName: line.inlineClass}))
 
@@ -649,6 +661,29 @@ proc isEditorInEditState*(self: EditorViewComponent): bool =
   ## a clean code surface.
   not self.isNil and not self.data.isNil and not self.data.ui.isNil and
     (isEditingMode(self.data.ui.mode) or not self.data.ui.readOnly)
+
+proc clearFlowOverlayForSourceReload*(self: EditorViewComponent) =
+  ## Clear stale flow widgets, view zones, loop sliders, and Monaco flow/exec
+  ## decorations BEFORE replacing the editor buffer (`setValue`) on an external
+  ## file reload.
+  ##
+  ## Without this, Monaco's `setValue` replaces `(1,1)..(EOF,EOL)` while old
+  ## decorations are still attached, stretching stale branch/skip decorations
+  ## across the entire file (the all-green editor flash during agent edits) and
+  ## leaving old inline value pills colliding with the updated source lines.
+  if self.isNil:
+    return
+  if not self.path.isNil and self.path.len > 0:
+    resetFlowValueChangeTrackerForFile($self.path)
+  if not self.flow.isNil:
+    try:
+      self.flow.clear()
+    except:
+      discard
+  if not self.monacoEditor.isNil:
+    self.styleLines(self.monacoEditor, @[], @[], flowDataAvailable = true)
+
+clearEditorFlowOnReloadHook = clearFlowOverlayForSourceReload
 
 method clear*(self: EditorViewComponent) =
   if not self.flow.isNil:
@@ -858,6 +893,80 @@ proc reviewFlowStyleLines(self: EditorViewComponent): seq[MonacoLineStyle] =
             afterContent: cstring(chip.text),
             afterClass: cstring(ReviewInlineValueBoxClass)))
 
+proc lineTextAt(self: EditorViewComponent; position: int): string =
+  if position < 1:
+    return ""
+  if not self.monacoEditor.isNil:
+    try:
+      let model = self.monacoEditor.getModel()
+      if not model.isNil and position <= model.getLineCount():
+        return $cast[cstring](model.getLineContent(position))
+    except:
+      discard
+  if not self.tabInfo.isNil and position <= self.tabInfo.sourceLines.len:
+    return $self.tabInfo.sourceLines[position - 1]
+  ""
+
+proc collectConditionVarValues(self: EditorViewComponent; flow: FlowComponent;
+                               loopId, loopIteration, position: int): Table[string, string] =
+  ## Gather recorded Flow variable values available at `position` within
+  ## `(loopId, loopIteration)` so compound conditions (`a && b`, `a || b`) can
+  ## highlight each evaluated sub-condition independently.
+  result = initTable[string, string]()
+  if flow.isNil or flow.flow.isNil:
+    return
+  # Pass 1: outer (non-loop) steps at or before `position`.
+  for step in flow.flow.steps:
+    if step.loopIndex == 0 and step.line > 0 and step.line <= position:
+      for v in step.beforeValues:
+        if v.expression.len > 0 and not v.value.isNil:
+          result[v.expression] = textOf(v)
+      for v in step.afterValues:
+        if v.expression.len > 0 and not v.value.isNil:
+          result[v.expression] = textOf(v)
+  # Pass 2: steps inside the active `(loopId, loopIteration)` up to `position`.
+  if loopId != 0:
+    for step in flow.flow.steps:
+      if step.loopIndex == loopId and step.iteration == loopIteration and
+         step.line > 0 and step.line <= position:
+        for v in step.beforeValues:
+          if v.expression.len > 0 and not v.value.isNil:
+            result[v.expression] = textOf(v)
+        for v in step.afterValues:
+          if v.expression.len > 0 and not v.value.isNil:
+            result[v.expression] = textOf(v)
+  # Pass 3: earlier branch outcomes in the same `(loopId, loopIteration)` whose
+  # condition expression was already proven true/false and whose base variable
+  # was not mutated between that branch and `position`.
+  if loopId >= 0 and loopId < flow.flow.branchesTaken.len and
+     loopIteration >= 0 and loopIteration < flow.flow.branchesTaken[loopId].len:
+    let bt = flow.flow.branchesTaken[loopId][loopIteration].table
+    for bLine, bStateOrd in bt:
+      if bLine < position and
+         bStateOrd >= ord(low(BranchState)) and bStateOrd <= ord(high(BranchState)):
+        let bState = BranchState(bStateOrd)
+        if bState in {Taken, NotTaken}:
+          let bText = self.lineTextAt(bLine)
+          let cr = extractConditionRange(bText)
+          if cr.found:
+            let condExpr = bText[cr.startIdx ..< cr.endIdx].strip()
+            if condExpr.len > 0 and not result.hasKey(condExpr):
+              let dotPos = condExpr.find('.')
+              let baseIdent = if dotPos > 0: condExpr[0 ..< dotPos].strip() else: condExpr
+              var mutated = false
+              for step in flow.flow.steps:
+                if step.loopIndex == loopId and
+                   (loopId == 0 or step.iteration == loopIteration) and
+                   step.line > bLine and step.line <= position:
+                  for v in step.afterValues:
+                    if v.expression == condExpr or v.expression == baseIdent:
+                      mutated = true
+                      break
+                if mutated:
+                  break
+              if not mutated:
+                result[condExpr] = if bState == Taken: "true" else: "false"
+
 proc conditionToLine(self: EditorViewComponent, loopId: int, loopIteration: int): seq[MonacoLineStyle] =
   var lines: seq[MonacoLineStyle] = @[]
   var flow = self.flow
@@ -876,43 +985,26 @@ proc conditionToLine(self: EditorViewComponent, loopId: int, loopIteration: int)
         if (position >= flow.flow.location.functionFirst and position <= flow.flow.location.functionLast) or
           (flow.flow.location.functionFirst == -1 and flow.flow.location.functionLast == -1):
           case typ:
-          of Taken:
-            lines.add(MonacoLineStyle(line: position, class: cstring"flow-taken"))
+          of Taken, NotTaken:
+            let lineText = self.lineTextAt(position)
+            let varValues = self.collectConditionVarValues(flow, loopId, loopIteration, position)
+            let condSpans = computeConditionHighlights(
+              lineText,
+              branchTaken = (typ == Taken),
+              varValues = varValues)
+            for span in condSpans:
+              lines.add(MonacoLineStyle(
+                line: position,
+                startColumn: span.startCol,
+                endColumn: span.endCol,
+                inlineClass: cstring(conditionHighlightClass(span.kind))))
             if position in flow.flow.relevantStepCount:
               lines.add(MonacoLineStyle(line: position, inlineClass: cstring"line-flow-hit"))
             else:
               lines.add(MonacoLineStyle(line: position, inlineClass: cstring"line-flow-skip"))
 
-          of NotTaken:
-            lines.add(MonacoLineStyle(line: position, class: cstring"flow-not-taken"))
-            if position notin flow.flow.relevantStepCount:
-              lines.add(MonacoLineStyle(line: position, inlineClass: cstring"line-flow-skip"))
-            else:
-              lines.add(MonacoLineStyle(line: position, inlineClass: cstring"line-flow-hit"))
-
           of Unknown:
-            # NOTHING IS PAINTED, and the deleted line here used to paint
-            # `flow-not-taken` — the same red, the same dimming, as a branch the
-            # run was PROVED not to enter.
-            #
-            # `Omniscience-Flow.md` § *Dimming means "the run did not take this
-            # branch"*: "A line with no branch information is left alone.
-            # Undimmed is the correct rendering of 'nothing is claimed about
-            # this line' — it is the absence of a statement, not a statement of
-            # absence. Two states the reader can see, not three." `Unknown` IS
-            # that absence, and rendering it as a decision made the debugger
-            # assert something it does not know.
-            #
-            # This costs nothing today and is therefore the cheap moment to fix
-            # it: nothing writes `Unknown` into `BranchesTaken.table` at all.
-            # The three producers in `expr_loader.rs` / `flow_preloader.rs` emit
-            # only `Taken` and `NotTaken`, and an absent key is absent rather
-            # than `Unknown` — `BranchState::default()` never reaches the wire.
-            # Measured over all three fixtures of
-            # `src/db-backend/tests/flow_branch_state_test.rs`: no `Unknown` in
-            # any cell of any payload. So this arm changes no pixel of any
-            # recording that exists, and stops the NEXT producer of `Unknown`
-            # from silently inheriting "not taken".
+            # NOTHING IS PAINTED — see `Omniscience-Flow.md`.
             discard
 
   lines
@@ -4484,6 +4576,7 @@ proc applySourceRevisionForLocation(self: EditorViewComponent;
     self.tabInfo.changed = false
     self.tabInfo.reloadChange = false
     if not self.monacoEditor.isNil:
+      self.clearFlowOverlayForSourceReload()
       self.monacoEditor.setValue(desiredSource)
 
 proc syncCodeStateLine(self: EditorViewComponent; location: types.Location) =

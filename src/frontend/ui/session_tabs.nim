@@ -106,12 +106,18 @@ proc primaryRecordingLabel(session: ReplaySession, index: int): string =
 
 proc workspaceFolderLabelOf(data: Data; session: ReplaySession;
                             hasSubTabs: bool; index: int): string =
-  ## Workspace tab title: always prefers the workspace folder basename
-  ## (`failing-test`) when the session has a workspace folder or carries
-  ## same-workspace trace sub-tabs, rather than the first recording's name.
+  ## Workspace tab title: prefers the workspace folder basename when the
+  ## session is an edit workspace or carries same-workspace trace sub-tabs;
+  ## standalone single-trace replay tabs keep their distinct recorded program
+  ## basename (e.g. `orb_client.c`, `orb_server.rs`).
   let startFolder =
     if session.isNil or session.startOptions.folder.isNil: ""
-    else: $session.startOptions.folder
+    elif not session.startOptions.edit and not hasSubTabs and
+         not session.trace.isNil and not session.trace.program.isNil and
+         session.trace.program.len > 0:
+      ""
+    else:
+      $session.startOptions.folder
   let wsFolder =
     if data.isNil or data.workspaceFolder.isNil: ""
     else: $data.workspaceFolder

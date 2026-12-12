@@ -24,3 +24,24 @@
 
 [class*="ct-omni-name"]
     margin-right: 0.5em
+
+// Subtle inline-value change flash on loop iteration change / code motion.
+// Uses inset box-shadow + refined accent tint with a brief hold-then-fade
+// envelope so changed chips read clearly on the first painted frame with zero
+// layout jitter.
+@keyframes ct-omni-value-flash
+    0%
+        background-color: by-mode(rgba(129, 140, 248, 0.34), rgba(79, 70, 229, 0.22))
+        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(165, 180, 252, 0.80), rgba(79, 70, 229, 0.56))
+    30%
+        background-color: by-mode(rgba(129, 140, 248, 0.30), rgba(79, 70, 229, 0.19))
+        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(165, 180, 252, 0.72), rgba(79, 70, 229, 0.48))
+    100%
+        background-color: colors-editor-surface-primary
+        box-shadow: inset 0 0 0 0.0625rem transparent
+
+.ct-omni-value.ct-omni-value-changed
+    animation: ct-omni-value-flash 650ms ease-out 1
+
+    @media (prefers-reduced-motion: reduce)
+        animation: none

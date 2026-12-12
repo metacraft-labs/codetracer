@@ -70,7 +70,7 @@ commands, in that order*, and prints each one as it runs it:
 ```console
 $ ct agent end-of-turn
 + ct review collect --repo /home/you/scale_sum --diff HEAD~..HEAD --recordings .ct/runs --output .ct/review
-DeepReview collect complete: 2 recordings collected, 1 files, 1 with coverage, 2 function executions
+LiveDiff collect complete: 2 recordings collected, 1 files, 1 with coverage, 2 function executions
 Review dataset ready: .ct/review/review.json
 Associated with agent session: rv8-demo-session (acp)
 Open it with: ct review .ct/review
@@ -100,12 +100,12 @@ the hook will do and does not duplicate it.
 
 The session a review is collected under is what the Agent Activity panel shows
 when the review is opened — see
-[The Agent Activity panel](/deep_review/reading). The session is stored **by
+[The Agent Activity panel](/live_diff/reading). The session is stored **by
 reference**, so the dataset carries an id rather than a transcript.
 
 ## See also
 
-- [Collecting a review](/deep_review/collecting) — the commands, in the
+- [Collecting a review](/live_diff/collecting) — the commands, in the
   non-agent case.
 - [`ct` CLI reference](/reference/ct_cli) — the full `ct agent` flag tables.
-- [Not yet available](/deep_review/not_yet_available) — the deferrals, named.
+- [Not yet available](/live_diff/not_yet_available) — the deferrals, named.

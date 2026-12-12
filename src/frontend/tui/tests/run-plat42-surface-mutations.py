@@ -255,8 +255,9 @@ def run_suite(suite):
     cmd = ["nim", "c", "-r", "--hints:off", "--warnings:off",
            f"--nimcache:{NIMCACHE}/{stem}", f"-o:{NIMCACHE}/{stem}.out"] + \
         suite_flags(suite) + [suite]
-    env = dict(os.environ, LD_LIBRARY_PATH=str(SHIM) + ":" +
-               os.environ.get("LD_LIBRARY_PATH", ""),
+    base = SUITE_ENV.get(suite, os.environ)
+    env = dict(base, LD_LIBRARY_PATH=str(SHIM) + ":" +
+               base.get("LD_LIBRARY_PATH", ""),
                CODETRACER_REPO_ROOT=str(REPO))
     try:
         p = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True,
@@ -271,7 +272,8 @@ def run_suite(suite):
     if p.returncode == 0:
         return "GREEN", ""
     if not failures and "Error:" in out and "[OK]" not in out:
-        return "DID-NOT-COMPILE", out[-600:]
+        # A run that could not start is not one that did not compile (ci/lib/harness_guard.py).
+        return classify_unfinished_run(out), out[-600:]
     return "RED", failures[0] if failures else ""
 
 
@@ -287,11 +289,12 @@ def compile_suite(suite, out):
     return p.returncode == 0, (p.stdout or "") + (p.stderr or "")
 
 
-def run_binary(binary, mutant):
+def run_binary(binary, mutant, suite=None):
     """A compiled suite run with `CT_MUTANT=<mutant>` ("" for none), read as
     `run_suite` reads a run."""
-    env = dict(os.environ, LD_LIBRARY_PATH=str(SHIM) + ":" +
-               os.environ.get("LD_LIBRARY_PATH", ""),
+    base = SUITE_ENV.get(suite, os.environ)
+    env = dict(base, LD_LIBRARY_PATH=str(SHIM) + ":" +
+               base.get("LD_LIBRARY_PATH", ""),
                CODETRACER_REPO_ROOT=str(REPO))
     env.pop("CT_MUTANT", None)
     if mutant:
@@ -313,6 +316,25 @@ def run_binary(binary, mutant):
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+from harness_guard import shim_suite_envs  # noqa: E402
+
+# The suites that load isonim-gpui's shim IN THE TEST PROCESS, by the lane
+# that owns each. They run with that lane's run library path
+# (`test_lane_run_library_path`), and a shim that is not built is a refusal,
+# not a run that could not start (`ci/lib/harness_guard.py`).
+SHIM_SUITES = {LAWS: "tui", EDITING: "gpui-shell"}
+SUITE_ENV = {}
+
+
+def prepare_suite_env():
+    envs, why = shim_suite_envs(SHIM_SUITES, root=REPO)
+    if envs is None:
+        print(f"REFUSING TO RUN: {why}")
+        return False
+    SUITE_ENV.update(envs)
+    return True
+from harness_guard import classify_unfinished_run, UNFINISHED_RUN  # noqa: E402
 import mutant_schemata  # noqa: E402
 
 
@@ -333,7 +355,7 @@ def schemata_binaries(selected):
             print(f"  schemata: {s} does not build; its arms go per-arm\n"
                   f"{log[-600:]}")
             continue
-        v, detail = run_binary(out, "")
+        v, detail = run_binary(out, "", s)
         if v != "GREEN":
             print(f"  schemata: {s}'s unswitched build is {v} ({detail}); its "
                   "arms go per-arm")
@@ -362,6 +384,9 @@ def main():
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--needle-scan", action="store_true")
@@ -378,6 +403,8 @@ def main():
     if not needle_scan() or not controls_match():
         print("the tree is not at the control bytes; nothing was mutated.")
         return 3
+    if not prepare_suite_env():
+        return 2
     for s in SUITES:
         v, detail = run_suite(s)
         if v != "GREEN":
@@ -391,11 +418,12 @@ def main():
     selected = [arm for arm in ARMS if not only or arm[0] in only]
     schemata = {} if a.per_arm else schemata_binaries(selected)
     for arm_id, rel, find, replace, suites, what in selected:
+        run_log_tag(arm_id)
         verdict, first = "GREEN", ""
         if suites and all(s in schemata and arm_id in schemata[s][1]
                           for s in suites):
             for s in suites:
-                v, detail = run_binary(schemata[s][0], arm_id)
+                v, detail = run_binary(schemata[s][0], arm_id, s)
                 if v == "HUNG":
                     verdict, first = v, detail
                     break
@@ -414,7 +442,7 @@ def main():
             path.write_text(path.read_text().replace(find, replace, 1))
             for s in suites:
                 v, detail = run_suite(s)
-                if v in ("HUNG", "DID-NOT-COMPILE"):
+                if v in ("HUNG", *UNFINISHED_RUN):
                     verdict, first = v, detail
                     break
                 if v == "RED" and verdict == "GREEN":
@@ -426,7 +454,7 @@ def main():
                 return 1
         derived[arm_id] = first
         ok, mark = grade_mark(arm_id, verdict, first, because, a.derive)
-        if verdict == "DID-NOT-COMPILE":
+        if verdict in UNFINISHED_RUN:
             print(first)
         print(f"  {arm_id:<4} {mark:<30} {what}")
         if not ok:

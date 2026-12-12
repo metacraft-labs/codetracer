@@ -331,6 +331,13 @@ newTracePolicy: "tab"
 # palette's "Developer: Toggle Shared Editor" switches an open window.
 sharedEditor: true
 
+# What the desktop draws its docking layout with: goldenlayout (the default),
+# or native, the shared docking core's own renderer, which is being built
+# beside GoldenLayout and does not yet do everything GoldenLayout does.
+# CODETRACER_LAYOUT_RENDERER=native (or goldenlayout) overrides it for one
+# launch.
+layoutRenderer: goldenlayout
+
 # The Agent Harbor server a worktree agent session starts on (codetracer-pm
 # DeepReview/Agentic-Coding-Integration.md §6.8). Empty baseUrl: none, and the
 # Agent Activity prompt goes to the ACP agent. CODETRACER_AGENT_HARBOR_URL and

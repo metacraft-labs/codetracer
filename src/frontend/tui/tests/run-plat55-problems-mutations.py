@@ -404,6 +404,7 @@ def run_spec_capture(suite):
     except subprocess.TimeoutExpired:
         return "HUNG", []
     out = (p.stdout or "") + (p.stderr or "")
+    keep_run_output(suite, out)
     if p.returncode == 0:
         return ("GREEN", []) if " passed" in out else ("RAN-NOTHING", [])
     plain = re.sub(r"\x1b\[[0-9;]*m", "", out)
@@ -433,6 +434,7 @@ def run_suite(suite, test_filter):
     # Merge at the pipe so a stderr exception cannot be reordered behind a
     # later stdout count check when selecting the first behavioural cause.
     out = p.stdout or ""
+    keep_run_output(suite, out)
     if p.returncode == 124:
         return "HUNG", []
     failures = output_order_failures(out)
@@ -440,7 +442,8 @@ def run_suite(suite, test_filter):
         ran = out.count("[OK]")
         return ("GREEN", failures) if ran > 0 else ("RAN-NOTHING", [])
     if not failures and "Error:" in out and "[FAILED]" not in out:
-        return "DID-NOT-COMPILE", failures
+        # A run that could not start is not one that did not compile (ci/lib/harness_guard.py).
+        return classify_unfinished_run(out), failures
     if not failures:
         failures = [portable_cause(ln.strip()) for ln in out.splitlines()
                     if "[FAILED]" in ln or "Unhandled exception" in ln][:1]
@@ -451,7 +454,7 @@ def grade(suites):
     first, verdict = "", "GREEN"
     for s, flt in suites:
         v, f = run_suite(s, flt)
-        if v in ("HUNG", "DID-NOT-COMPILE", "RAN-NOTHING"):
+        if v in ("HUNG", *UNFINISHED_RUN, "RAN-NOTHING"):
             return v, ""
         if v == "RED":
             verdict = "RED"
@@ -462,6 +465,8 @@ def grade(suites):
 
 sys.path.insert(0, str(REPO / "ci" / "lib"))
 from harness_guard import build_timeout, refuse_undeclared_arms  # noqa: E402
+from harness_guard import classify_unfinished_run, UNFINISHED_RUN  # noqa: E402
+from harness_guard import keep_run_output, run_log_start, run_log_tag  # noqa: E402
 
 
 def main():
@@ -504,6 +509,7 @@ def main():
     if needs_desktop and not build_desktop():
         print("ABORT: the unmutated desktop does not build.")
         return 1
+    run_log_start(Path(__file__).stem.removeprefix("run-"), REPO)
     graded = sorted({(s, flt or "") for arm in selected for s, flt in arm[2]})
     for s, flt in graded:
         v, f = run_suite(s, flt or None)
@@ -518,6 +524,7 @@ def main():
     digests = {rel: sha(rel) for rel in SUBJECTS}
     derived, bad = {}, []
     for arm_id, edits, suites, what in selected:
+        run_log_tag(arm_id)
         files = sorted({rel for rel, _, _ in edits})
         backups = {}
         for rel in files:

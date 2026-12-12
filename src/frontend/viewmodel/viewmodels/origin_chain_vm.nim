@@ -344,6 +344,31 @@ proc onShowPixelOrigin*(vm: OriginChainVM; query: PixelOriginQuery) =
     vm.breadcrumbChains.setLen(stack.len - 1)
   vm.refuseSidePanel(pixelOriginRefusalText(query))
 
+proc onShowCellOrigin*(vm: OriginChainVM; query: CellOriginQuery;
+                       resolvedChain: Option[OriginChain] = none(OriginChain)) =
+  ## "Show value origin" on a Terminal Output cell write (a Cell History entry,
+  ## `CellHistoryVM.showValueOriginForEntry`, Terminal-Output-Pane.md §5.3).
+  ## Mirrors `onShowPixelOrigin` 1-to-1: opens the side panel and pushes a
+  ## breadcrumb `cell <col>, <row> event <e>`. When `resolvedChain` is provided
+  ## (Level 2 provenance resolved), displays that chain; otherwise refuses by
+  ## name (`cellOriginRefusalText`) — never a fake chain.
+  vm.sidePanelOpen.val = true
+  var stack = vm.breadcrumbStack.val
+  stack.add(BreadcrumbEntry(variableName: cellOriginLabel(query),
+                            stepId: int64(query.eventIndex)))
+  vm.breadcrumbStack.val = stack
+  if vm.breadcrumbChains.len >= stack.len:
+    vm.breadcrumbChains.setLen(stack.len - 1)
+  if vm.breadcrumbRefusals.len >= stack.len:
+    vm.breadcrumbRefusals.setLen(stack.len - 1)
+  if resolvedChain.isSome:
+    vm.onCancelLoad()
+    vm.setRefusal("")
+    vm.activeChain.val = resolvedChain
+    vm.rememberBreadcrumbChain(resolvedChain.get)
+  else:
+    vm.refuseSidePanel(cellOriginRefusalText(query))
+
 proc recordRowChain(vm: OriginChainVM; expression, stop: string;
                     chain: OriginChain) =
   var chains = vm.rowChains.val

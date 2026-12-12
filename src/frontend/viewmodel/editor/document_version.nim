@@ -158,8 +158,9 @@ proc initVersionedDocument*(text: string;
   VersionedDocument(docText: sharedText(text), cur: at, oldest: at, log: @[])
 
 when defined(js):
-  func text*(vd: VersionedDocument): string {.importjs: "ctSharedFlat(#.docText)".}
-    ## The text at `cur`; the timeline's own array, not a copy.
+  template text*(vd: VersionedDocument): string = text(vd.docText)
+    ## The text at `cur` (`text_store.text`): read in place, copied when
+    ## bound to a name.
 else:
   func text*(vd: VersionedDocument): lent string =
     ## The text at `cur`; the timeline's own bytes, not a copy.
@@ -266,7 +267,9 @@ proc keepRecent*(vd: var VersionedDocument; count: int) =
   if count < 0 or vd.log.len <= count: return
   let drop = vd.log.len - count
   vd.oldest = DocumentVersion(int(vd.oldest) + drop)
-  vd.log = vd.log[drop .. ^1]
+  # In place: a slice builds a second log and copies every change set into
+  # it, and a session past `count` changes trims on every keystroke.
+  for _ in 0 ..< drop: vd.log.delete(0)
 
 proc forget*(vd: var VersionedDocument; upTo: DocumentVersion) =
   ## Drop the change sets below `upTo`, making every version before it

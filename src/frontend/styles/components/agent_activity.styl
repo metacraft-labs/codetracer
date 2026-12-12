@@ -961,7 +961,28 @@ AGENT_BUTTON_TEXT = 0.75rem
   align-items: center
   flex-wrap: wrap
   gap: 0.375rem
-  flex: 0 0 auto
+  flex: 0 1 auto
+  min-width: 0
+  max-width: 100%
+
+.agent-diff-decision-badge
+  display: inline-flex
+  align-items: center
+  padding: 0.125rem 0.5rem
+  border-radius: 999rem
+  font-size: 0.75rem
+  font-weight: 500
+  white-space: nowrap
+
+.agent-diff-decision-accepted
+  background: colors-ui-surface-primary-tertiary
+  color: colors-ui-text-success-primary
+  border: 0.0625rem solid colors-ui-border-success
+
+.agent-diff-decision-discarded
+  background: colors-ui-surface-primary-tertiary
+  color: colors-ui-text-error-primary
+  border: 0.0625rem solid colors-ui-border-error
 
 
 .agent-diff-file-row
@@ -1019,12 +1040,18 @@ AGENT_BUTTON_TEXT = 0.75rem
   display: flex
   flex-direction: column
   gap: 0.25em
+  min-width: 0
+  max-width: 100%
+  container-type: inline-size
+  container-name: agent-tc-panel
 
 // History rows: hidden by default, shown when .agent-tc-history-expanded is toggled
 .agent-tc-history
   display: none
   flex-direction: column
   gap: 0.25em
+  min-width: 0
+  max-width: 100%
 
   &.agent-tc-history-expanded
     display: flex
@@ -1055,12 +1082,15 @@ AGENT_BUTTON_TEXT = 0.75rem
 .agent-tc-history-expanded ~ .agent-tc-toggle .agent-tc-toggle-icon
   transform: none
 
-// Individual tool call pill (GAP-4: crisp, high-contrast badge readable at 4K)
+// Individual tool call pill (GAP-4: crisp, high-contrast badge readable at 4K,
+// overflow-proof at every docked panel width with expandable details drawer).
 .agent-tc-row
   display: flex
-  align-items: center
-  gap: 0.5rem
-  padding: 0.4375rem 0.75rem
+  flex-direction: column
+  min-width: 0
+  max-width: 100%
+  box-sizing: border-box
+  overflow: hidden
   border-radius: 0.5rem
   border: 0.0625rem solid colors-ui-border-secondary
   background: colors-ui-surface-base-card
@@ -1069,6 +1099,17 @@ AGENT_BUTTON_TEXT = 0.75rem
 
   &:hover
     border-color: colors-ui-border-primary
+
+.agent-tc-row-header
+  display: flex
+  align-items: center
+  gap: 0.5rem
+  padding: 0.4375rem 0.625rem
+  min-width: 0
+  max-width: 100%
+  box-sizing: border-box
+  cursor: pointer
+  user-select: none
 
 .agent-tc-pill-debugger
   border-color: by-mode(colors-brand-500, colors-brand-600)
@@ -1081,21 +1122,78 @@ AGENT_BUTTON_TEXT = 0.75rem
   &.agent-tc-pill-debugger
     border-color: by-mode(colors-brand-400, colors-brand-600)
 
-// Expanded state: full tool name and args wrap instead of truncating
-.agent-tc-row-expanded
-  align-items: flex-start
-  flex-wrap: wrap
+// Expandable details drawer inside a tool-call row
+.agent-tc-details
+  display: none
+  flex-direction: column
+  gap: 0.4375rem
+  padding: 0.5rem 0.625rem 0.625rem
+  border-top: 0.0625rem solid colors-ui-border-secondary
+  background: colors-ui-surface-primary-secondary
+  min-width: 0
+  max-width: 100%
+  box-sizing: border-box
 
-  .agent-tc-name,
-  .agent-tc-args
-    white-space: normal
-    overflow: visible
-    text-overflow: unset
-    word-break: break-word
+.agent-tc-detail-meta
+  display: flex
+  align-items: center
+  min-width: 0
+
+.agent-tc-detail-tool
+  font-family: "SpaceMono", monospace
+  font-size: 0.72rem
+  line-height: 1.35
+  color: colors-ui-text-primary-body-subtle
+  overflow-wrap: anywhere
+  word-break: normal
+
+.agent-tc-detail-block
+  display: flex
+  flex-direction: column
+  gap: 0.25rem
+  min-width: 0
+
+.agent-tc-detail-label
+  font-family: "SpaceGrotesk", sans-serif
+  font-size: 0.6875rem
+  font-weight: 600
+  text-transform: uppercase
+  letter-spacing: 0.04em
+  color: colors-ui-text-primary-body-subtle
+
+.agent-tc-detail-pre
+  margin: 0
+  padding: 0.375rem 0.5rem
+  border-radius: 0.25rem
+  background: colors-editor-surface-primary
+  border: 0.0625rem solid colors-ui-border-secondary
+  font-family: "SpaceMono", monospace
+  font-size: 0.72rem
+  line-height: 1.35
+  color: colors-ui-text-primary-body
+  white-space: pre-wrap
+  word-break: break-word
+  max-height: 9rem
+  overflow: auto
+
+.agent-tc-detail-actions
+  display: flex
+  align-items: center
+  justify-content: flex-end
+  gap: 0.375rem
+  padding-top: 0.125rem
+
+.agent-tc-show-evidence
+  font-size: 0.75rem
+  padding: 0.1875rem 0.625rem
+
+// Expanded state: reveal structured details drawer and rotate chevron down
+.agent-tc-row-expanded
+  .agent-tc-details
+    display: flex
 
   .agent-tc-icon
     transform: rotate(0deg)
-    margin-top: 0.2em
 
 // Chevron icon (left side of each row) — same icon as model/branch arrow buttons.
 // Default: rotate -90deg so it points right (collapsed). When expanded: 0deg (down).
@@ -1109,11 +1207,12 @@ AGENT_BUTTON_TEXT = 0.75rem
   &:hover
     color: colors-ui-text-primary-body
 
-// Tool name — high-contrast primary label (Space Grotesk: UI label, not code)
-// Keep tool names unshrunk so debugger tool names never clip while long arg chips ellipsize.
+// Tool name — high-contrast primary label (Space Grotesk: UI label, not code).
+// Flex-shrinks cleanly (`0 1 auto; min-width: 0`) so the status indicator never
+// overflows the right edge of the panel at any docked width.
 .agent-tc-name
-  flex: 0 0 auto
-  max-width: 65%
+  flex: 0 1 auto
+  min-width: 0
   font-family: "SpaceGrotesk", sans-serif
   font-size: 0.8125rem
   line-height: 1.25rem
@@ -1122,12 +1221,9 @@ AGENT_BUTTON_TEXT = 0.75rem
   text-overflow: ellipsis
   white-space: nowrap
 
-.agent-tc-pill-debugger .agent-tc-name
-  max-width: none
-
 // Concise arguments summary chip (Space Mono: code / identifier arguments)
 .agent-tc-args
-  flex: 1 1 0
+  flex: 1 1 2rem
   min-width: 0
   font-family: "SpaceMono", monospace
   font-size: 0.75rem
@@ -1141,10 +1237,12 @@ AGENT_BUTTON_TEXT = 0.75rem
   text-overflow: ellipsis
   white-space: nowrap
 
-// Status pill (right side: dot + readable status text)
+// Status pill (right side: indicator + status label on wide panels; collapses
+// cleanly to a crisp compact icon with tooltip on narrow/medium panels).
 .agent-tc-status
   display: inline-flex
   align-items: center
+  justify-content: center
   gap: 0.375rem
   margin-left: auto
   flex-shrink: 0
@@ -1152,6 +1250,7 @@ AGENT_BUTTON_TEXT = 0.75rem
   border-radius: 999rem
   background: colors-ui-surface-primary-tertiary
   border: 0.0625rem solid colors-ui-border-secondary
+  box-sizing: border-box
 
 .agent-tc-status-label
   font-family: "SpaceGrotesk", sans-serif
@@ -1195,6 +1294,65 @@ AGENT_BUTTON_TEXT = 0.75rem
 
 .agent-tc-dot-failed
   background: colors-ui-icon-error-primary
+
+// Narrow & medium Agent Activity panels (<= 26rem / 416px): collapse the
+// status text label ("Completed" / "Running" / "Failed") into a crisp compact
+// circular indicator icon (keeping the native `title` tooltip) so the badge
+// NEVER overflows or clips at 260px or 360px widths.
+@container agent-tc-panel (max-width: 26rem)
+  .agent-tc-status
+    width: 1.375rem
+    height: 1.375rem
+    padding: 0
+    gap: 0
+
+  .agent-tc-status-label
+    display: none
+
+  .agent-tc-state-done .agent-tc-dot-done
+    width: 0.75rem
+    height: 0.75rem
+    border-radius: 0
+    background: transparent
+    position: relative
+
+    &:after
+      content: ""
+      position: absolute
+      left: 0.25rem
+      top: 0.0625rem
+      width: 0.25rem
+      height: 0.5rem
+      border: solid colors-ui-icon-success-primary
+      border-width: 0 0.125rem 0.125rem 0
+      transform: rotate(45deg)
+
+  .agent-tc-state-failed .agent-tc-dot-failed
+    width: 0.625rem
+    height: 0.625rem
+    border-radius: 0
+    background: transparent
+    position: relative
+
+    &:before,
+    &:after
+      content: ""
+      position: absolute
+      left: 0.25rem
+      top: 0
+      width: 0.125rem
+      height: 0.625rem
+      background: colors-ui-icon-error-primary
+
+    &:before
+      transform: rotate(45deg)
+
+    &:after
+      transform: rotate(-45deg)
+
+@container agent-tc-panel (max-width: 18rem)
+  .agent-tc-args
+    display: none
 
 @keyframes agent-tc-pulse
   0%, 100%

@@ -7,7 +7,7 @@ import
   trace, event_log, terminal_output,
   repl, request_panel, trace_log, scratchpad, filesystem,
   test_results, constraints,
-  frame_viewer, pixel_history, shader_debug, video_player,
+  frame_viewer, pixel_history, cell_history, shader_debug, video_player,
   vcs, unified_diff, verification,
   agent_activity, agent_workspace,
   session_switch, auto_hide, auto_hide_overlay,
@@ -46,6 +46,9 @@ from ../headless_app/codetracer_panes import sharedDefaultDocked, pane
 from ../headless_app/desktop_panes import PaneContent, paneOfContent
 # Extensibility-Model.md §6.1, §11: an installed plugin's contributed pane.
 from ./plugin_panes import mountPluginPane
+from ./layout_renderer_flag import layoutRendererNative
+from ./layout_bench_pane import isLayoutBenchPane, mountLayoutBenchPane
+import ./native_dock
 from dom import Element, getAttribute, Node, preventDefault, document,
                 getElementById, querySelectorAll, querySelector
 
@@ -1940,6 +1943,7 @@ proc mountPaneForState(state: GoldenItemState; host: Element = nil) =
       # supersedes it.  ``FrameViewerVM`` remains as the data source the
       # Video Player wraps; see ``viewmodel/viewmodels/frame_viewer_vm.nim``.
       Content.PixelHistory,
+      Content.CellHistory,
       Content.ShaderDebug,
       Content.VideoPlayer,
     }
@@ -2001,88 +2005,361 @@ proc mountPaneForState(state: GoldenItemState; host: Element = nil) =
       discard component.afterInit()
 
 
-proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
-                 containerElement: kdom.Element = nil) =
-  ## Initialise GoldenLayout for the active session.
+proc mountGenericPaneInto(element: Element; state: GoldenItemState) =
+  ## Build the pane's `.component-container` inside `element` and mount the
+  ## pane `state` names into it. The one mount both layout renderers use: the
+  ## GoldenLayout registration of `genericUiComponent` below, and the native
+  ## renderer (`ui/native_dock`) for each pane it places.
+  let editorLabel = state.label
+  element.mountComponentContainer(editorLabel)
+  # The layout-renderer performance harness's fixed-content pane
+  # (`ui/layout_bench_pane`), only when the harness asked for it.
+  if isLayoutBenchPane(state):
+    mountLayoutBenchPane(cast[kdom.Element](element.firstChild), state)
+    return
+  # THE PANEL HOST (Shared-DOM-Front-Ends D4): the container exists now,
+  # because it was just built, so the pane is mounted into it now.
+  if state.content in PanelHostKinds:
+    # The pane's component (its key handling, its legacy state) exists
+    # before its view does, as `mountPaneForState` ensured for it.
+    if not data.ui.componentMapping[state.content].hasKey(state.id):
+      discard data.makeComponent(state.content, state.id)
+    discard mountPanel(cast[dom_api.Element](element.firstChild),
+                       state.content)
+  else:
+    # The panes the panel host does not render (the caption bar
+    # progress), mounted now into the same container.
+    mountPaneForState(state, cast[Element](element.firstChild))
+
+proc editorTabText(label: cstring): cstring =
+  ## An editor tab's text: the last two parts of its path (`src/main.nr`), or
+  ## the event name of an `event:` tab. Shared by both layout renderers.
   ##
-  ## ``containerElement`` is the DOM element GL will bind to.  When nil
-  ## (the default, used during initial page load) we look up
-  ## ``session-container-<activeSessionIndex>`` inside ``#ROOT``.
-  ## For new sessions created at runtime the caller passes the freshly
-  ## created container element directly.
-  echo "initLayout"
-  echo data.ui.layout.isNil
+  ## Editor tab labels carry native absolute paths. Split on both `/` and `\`
+  ## so a Windows path (`D:\repo\src\main.nr`) renders as the `src/main.nr`
+  ## tail instead of the whole path. The split is done with a literal JS regex
+  ## in an `{.emit.}` block: a Nim `cstring` backslash literal round-trips as a
+  ## two-character JS string, so `split("\\")` would never match a single
+  ## separator (see the matching note in `types.baseName`).
+  var labelTokens: seq[cstring]
+  {.emit: """
+  `labelTokens` = (`label` || "").split(/[\\/]/);
+  """.}
+  if not ($label).startsWith("event:"):
+    if labelTokens.len > 1: labelTokens[^2] & cstring"/" & labelTokens[^1]
+    else: labelTokens[^1]
+  else:
+    if labelTokens.len > 1: labelTokens[0] & labelTokens[^1]
+    else: label
 
-  if data.startOptions.shellUi:
-    renderer.sharedDirectRedraw = proc() =
-      if not data.ui.menu.isNil:
-        try:
-          data.ui.menu.requestMenuRender()
-        except:
-          cerror "layout: menu redraw failed: " & getCurrentExceptionMsg()
-      if not data.ui.status.isNil:
-        try:
-          data.ui.status.requestStatusRender()
-        except:
-          cerror "layout: status redraw failed: " & getCurrentExceptionMsg()
-      try:
-        requestFixedSearchRender()
-      except:
-        cerror "layout: fixed search redraw failed: " & getCurrentExceptionMsg()
-    if not data.ui.menu.isNil:
-      discard windowSetTimeout(proc() = data.ui.menu.requestMenuRender(), 0)
-    discard windowSetTimeout(proc() = requestFixedSearchRender(), 0)
-    return
+proc editorComponentFor(state: GoldenItemState): Component =
+  ## THE EDITOR THAT ALREADY OWNS THIS PATH, IF THERE IS ONE. `state.label`
+  ## is the tab's full path, and `data.ui.editors` is keyed by exactly that.
+  ## When a mode transition destroys the editor pane and a later one rebuilds
+  ## it, the component holding the loaded source, the tab info and the live
+  ## Monaco instance is STILL in `data.ui.editors` — only its GoldenLayout
+  ## container went. Building a second, empty `EditorViewComponent` on a
+  ## `componentMapping` miss left an editor pane with no editor in it after
+  ## Stop (`ci/test/noir-mode-roundtrip.sh`); reusing the live one carries its
+  ## Monaco instance into the new container (`reattachMonacoIfDetached`).
+  if data.ui.editors.hasKey(state.label):
+    return data.ui.editors[state.label]
+  if not data.ui.componentMapping[state.content].hasKey(state.id):
+    discard data.makeComponent(state.content, state.id)
+  data.ui.componentMapping[state.content][state.id]
 
-  # DeepReview mode: uses the normal GL layout path.  The DeepReview-specific
-  # layout config (built in onStartDeepReview) includes a Modified Files
-  # panel and an empty editor stack.  The DeepReviewComponent is registered
-  # as a genericUiComponent and rendered inside the GL container like any
-  # other panel.  File selection in the sidebar opens editor tabs via
-  # data.openTab with diff decorations applied by the component.
+proc registerOpenComponent(state: GoldenItemState) =
+  ## Record component `state.id` of `state.content` as open, as
+  ## `bindLayoutItemForTab` does for a GoldenLayout tab.
+  if data.ui.openComponentIds[state.content].find(state.id) == -1:
+    data.ui.openComponentIds[state.content].add(state.id)
 
-  # Shared chrome must be available even when this session mounts the welcome
-  # screen instead of GoldenLayout.
-  ensureSharedRenderers()
+proc editorTabActivated(editorPath: cstring) =
+  ## An editor tab became its stack's active tab (GoldenLayout's
+  ## `activeContentItemChanged` on the editor's stack, or the native
+  ## renderer's): the editor service, the flow, the generated-code listing
+  ## and the tab history follow it.
+  if not data.ui.editors.hasKey(editorPath): return
+  cdebug "layout: tab changed: active = " & $editorPath
+  data.services.editor.active = editorPath
+  let editor = data.ui.editors[editorPath]
+  editor.refreshFlowAfterActivation()
 
-  if data.startOptions.welcomeScreen and data.trace.isNil:
-    clog "initLayout: mounting IsoNim welcome screen"
-    if not data.ui.welcomeScreen.isNil:
-      data.ui.welcomeScreen.syncLegacyWelcomeScreenIntoVM()
-    welcome_screen.mountWelcomeScreen()
-    return
+  # A GENERATED-CODE LISTING FOLLOWS THE ACTIVE SOURCE TAB.
+  # `Generated-Code-Listing.md` §6.2: the leader is the document the
+  # user last interacted with, and switching tabs IS that
+  # interaction. The line travels with the path because each tab
+  # carries its own cursor — a consumer told only the path would
+  # keep the previous tab's line under the new tab's name until the
+  # user happened to move the caret.
+  #
+  # Read from the Monaco instance rather than from `tabInfo
+  # .viewLine`, which is a scroll target and not a caret: they agree
+  # after a jump and diverge the moment a user clicks a line.
+  if not editorActiveTabChangedHook.isNil:
+    var activeLine = 1
+    if not editor.monacoEditor.isNil:
+      let position = editor.monacoEditor.getPosition()
+      if not position.isNil:
+        activeLine = cast[int](position.lineNumber)
+    editorActiveTabChangedHook(editorPath, activeLine)
+  let tab = EditorViewTabArgs(name: editorPath, editorView: editor.editorView)
+  # check if current active tab is newly created or it exists in tab history
+  if data.services.editor.tabHistory.find(tab) == -1:
+    # if the tab is newly created it needs to be added to history without time limit (immediately)
+    data.services.editor.addTabToHistory(tab)
+  else:
+    # if it is existing (already is in the history), the tab history time limit should expire
+    # because existing tab is added to history only if the user keeps it open
+    # if the user switch to another tab before the limit expires - the tab should not be added to history
+    data.services.editor.eventuallyUpdateTabHistory(tab)
 
-  # Determine the GL container element.
-  # On initial load (session 0) there is no session-container-0 in the DOM
-  # yet.  We create it here so that hide/show session switching can toggle
-  # its visibility without special-casing the first session.
-  let root = if not containerElement.isNil:
-      containerElement
+proc genericTabTitle(state: GoldenItemState): cstring =
+  ## A generic pane's tab title, as both layout renderers set it: a diff's
+  ## names its target, every other pane its kind's caption.
+  if state.content == Content.UnifiedDiff:
+    let component = data.ui.componentMapping[state.content][state.id]
+    if not component.isNil:
+      let diffComp = UnifiedDiffComponent(component)
+      if not diffComp.diffTarget.isNil and ($diffComp.diffTarget).startsWith("diff:"):
+        let target = ($diffComp.diffTarget)[5 .. ^1]
+        if target == "Working Tree":
+          return "Diff: Working Tree"
+        elif target.startsWith("file:"):
+          let filepath = target[5 .. ^1]
+          let slashIdx = filepath.rfind('/')
+          let baseName = if slashIdx >= 0: filepath[slashIdx + 1 .. ^1] else: filepath
+          return cstring("Diff: " & baseName)
+        elif target.startsWith("agent-diff:"):
+          return cstring"LiveDiff"
+        elif target.startsWith("commit:"):
+          let commitPart = target[7 .. ^1]
+          let colonIdx = commitPart.find(':')
+          if colonIdx >= 0:
+            let filepath = commitPart[colonIdx + 1 .. ^1]
+            let slashIdx = filepath.rfind('/')
+            let baseName = if slashIdx >= 0: filepath[slashIdx + 1 .. ^1] else: filepath
+            return cstring("Diff: " & baseName & " (" & commitPart[0 ..< min(6, colonIdx)] & ")")
+          else:
+            return cstring("Diff: " & commitPart[0 ..< min(6, commitPart.len)])
+        else:
+          return cstring("Diff: " & target)
+      else:
+        return cstring(convertTabTitle($state.content))
     else:
-      let containerId = cstring("session-container-" & $data.activeSessionIndex)
-      var el = document.getElementById(containerId)
-      if el.isNil:
-        # Create the container inside #ROOT.
-        el = document.createElement("div")
-        el.id = containerId
-        el.class = cstring"session-container"
-        let rootEl = document.getElementById(cstring"ROOT")
-        if not rootEl.isNil:
-          rootEl.appendChild(el)
-      el
+      return cstring(convertTabTitle($state.content))
+  else:
+    return cstring(convertTabTitle($state.content))
 
-  # The session tab is a scope element (Base-Keymaps §5.2: window, session
-  # tab, pane, …), as on the terminal and GPUI, so the scope path the desktop
-  # reads off the DOM focus chain (`key_router.desktopScopePath`) has it too.
-  # Stamped here because the first tab's container comes from `index.html`;
-  # `session_switch.createSessionContainer` stamps the ones it makes.
-  let rootElement = cast[kdom.Element](root)
-  if not rootElement.isNil and
-     rootElement.getAttribute(cstring"data-scope-kind").isNil:
-    rootElement.setAttribute(cstring"data-scope-kind", cstring"tab")
-    rootElement.setAttribute(cstring"data-scope-id",
-                             cstring("tab:" & $(data.activeSessionIndex + 1)))
+proc mountNativePane(host: kdom.Element; state: GoldenItemState;
+                     item: JsObject) =
+  ## The native renderer's mount (`ui/native_dock`): what the GoldenLayout
+  ## registrations of `editorComponent` and `genericUiComponent` do when they
+  ## mount a pane, into the `lm_content` element the renderer made for it,
+  ## and what their `tab` handlers do (`bindLayoutItemForTab`): the component
+  ## gets the pane's item.
+  let element = cast[Element](host)
+  markPaneScope(element, state)
+  registerOpenComponent(state)
+  # An unpin (`auto_hide.unpinPanel`): the pinned pane's live content moves
+  # into the new pane, as both registrations move it.
+  let panel = if not autoHideState.isNil: autoHideState.findPanelByContentAndId(state.content, state.id) else: nil
+  let isReparenting = not panel.isNil and not panel.liveElement.isNil and
+    (data.ui.isReparenting or state.isReparenting)
+  {.emit: """
+  if (`state`) {
+    delete `state`.isReparenting;
+  }
+  """.}
+  if isReparenting:
+    element.innerHTML = cstring""
+    while panel.liveElement.childNodes.len > 0:
+      element.appendChild(panel.liveElement.childNodes[0])
+    releaseReparentedPanel(panel)
+    dispatchLayoutUpdated()
+    if state.isEditor and state.content == Content.EditorView:
+      let component = editorComponentFor(state)
+      if not component.isNil:
+        component.layoutItem = cast[GoldenContentItem](item)
+    elif data.ui.componentMapping[state.content].hasKey(state.id):
+      let component = data.ui.componentMapping[state.content][state.id]
+      if not component.isNil:
+        component.layoutItem = cast[GoldenContentItem](item)
+    return
+  if state.isEditor and state.content == Content.EditorView:
+    element.mountComponentContainer(cstring(fmt"editorComponent-{state.id}"))
+    let component = editorComponentFor(state)
+    if not component.isNil:
+      component.layoutItem = cast[GoldenContentItem](item)
+      EditorViewComponent(component).renderTopLevelEditorDirect(
+        cast[dom_api.Element](element.firstChild))
+  else:
+    mountGenericPaneInto(element, state)
+    if data.ui.componentMapping[state.content].hasKey(state.id):
+      let component = data.ui.componentMapping[state.content][state.id]
+      if not component.isNil:
+        component.layoutItem = cast[GoldenContentItem](item)
 
+proc notOnNativeRenderer(what: string): proc (ev: kdom.Event) =
+  ## A tab menu entry whose behaviour comes with a later slice of the native
+  ## renderer: it is listed as on GoldenLayout, and says so when chosen.
+  result = proc (ev: kdom.Event) =
+    cwarn cstring("layout: " & what & " is not done by the native layout " &
+      "renderer yet")
+
+proc addNativeTabMenu(tab: kdom.Element; item: JsObject) =
+  ## `addPanelTransferContextMenu`'s menu on a native tab: the same entries in
+  ## the same order. Pinning pins the pane to that edge and Close closes it;
+  ## maximising (with zoom) and sending to another window (with popouts) come
+  ## with their slices and report that until then.
+  setPressMenu(cast[JsObject](tab), proc(event: JsObject): bool =
+    let x = event.clientX.to(int)
+    let y = event.clientY.to(int)
+    var items = @[
+      ContextMenuItem(name: cstring"Pin to Left", hint: cstring"",
+        handler: proc(ev: kdom.Event) =
+          pinPanel(nil, cast[GoldenContentItem](item), AutoHideEdge.Left)),
+      ContextMenuItem(name: cstring"Pin to Bottom", hint: cstring"",
+        handler: proc(ev: kdom.Event) =
+          pinPanel(nil, cast[GoldenContentItem](item), AutoHideEdge.Bottom)),
+      ContextMenuItem(name: cstring"Pin to Right", hint: cstring"",
+        handler: proc(ev: kdom.Event) =
+          pinPanel(nil, cast[GoldenContentItem](item), AutoHideEdge.Right)),
+      ContextMenuItem(name: cstring"Close", hint: cstring"",
+        handler: proc(ev: kdom.Event) =
+          discard item.remove()),
+      ContextMenuItem(name: cstring"Maximise container", hint: cstring"",
+        handler: notOnNativeRenderer("maximising a container"))
+    ]
+    when not defined(ctWeb):
+      let session = data.activeSession
+      let tabId = if session.isNil: 0 else: int(session.id)
+      let replayId = if session.isNil: -1 else: session.replayId
+      var sendTo = buildSendToWindowMenuItems(cast[GoldenContentItem](item),
+        tabId, replayId, knownOtherWindows)
+      for entry in sendTo.mitems:
+        entry.handler = notOnNativeRenderer("sending a pane to a window")
+      showContextMenu(items & sendTo, x, y)
+      proc refreshWindows() {.async.} =
+        knownOtherWindows = await requestWindowList()
+      discard refreshWindows()
+    else:
+      showContextMenu(items, x, y)
+    true)
+
+proc decorateNativeTab(tab: kdom.Element; state: GoldenItemState;
+                       item: JsObject) =
+  ## What the GoldenLayout registrations' `tab` handlers give a tab, on a tab
+  ## the native renderer made: the title (`Tab.setTitle` writes the text into
+  ## `lm_title` and the full title on the tab), the tab menu, the pane marker
+  ## and the pin button, which pins the pane to the left edge; and for an
+  ## editor's tab, the editor's stack as the active editor panel. What a press
+  ## on the tab does is its operation's (`native_dock.wireTab`,
+  ## `nativeTabPressed`), not a listener here.
+  let title = cast[kdom.Element](tab.toJs.querySelector(cstring".lm_title"))
+  let isEditor = state.isEditor and state.content == Content.EditorView
+  let full =
+    if isEditor: state.label
+    else: genericTabTitle(state)
+  tab.setAttribute(cstring"title", full)
+  if not title.isNil:
+    title.textContent = if isEditor: editorTabText(state.label) else: full
+  addNativeTabMenu(tab, item)
+  if isEditor:
+    let panel = cast[GoldenContentItem](item.parent)
+    data.ui.activeEditorPanel = panel
+    for view, _ in data.ui.editorPanels:
+      data.ui.editorPanels[view] = panel
+  else:
+    markPanelTab(tab.toJs, state.content)
+    # The pane a tab drag starts from, for the drag-to-pin listener
+    # (`setupDragToPinListeners`): set on a press, as the generic
+    # registration's tab handler sets it; an editor's tab never sets it.
+    let pressed = cast[GoldenContentItem](item)
+    tab.addEventListener(cstring"mousedown", proc(ev: kdom.Event) =  # ir1-gate: gesture (the tab drag)
+      activeDraggedItem = pressed)
+  let pinned = cast[GoldenContentItem](item)
+  injectPinButton(tab.toJs, proc() =
+    pinPanel(nil, pinned, AutoHideEdge.Left))
+
+proc nativePaneClosed(host: kdom.Element; state: GoldenItemState) =
+  ## A pane the native renderer closed: GoldenLayout's `itemDestroyed`
+  ## handler's work (`wireGoldenLayoutEvents`) and the component container's
+  ## `destroy` (its panels disposed with it).
+  if not host.isNil:
+    disposePanelsIn(cast[dom_api.Element](host))
+  if not data.ui.isNil and data.ui.isReparenting:
+    # A pin moving the pane to an edge strip, not a close (`itemDestroyed`
+    # is suppressed the same way).
+    return
+  if state.isEditor:
+    let id = state.fullPath
+    if data.services.editor.open.hasKey(id):
+      data.closeEditorTab(id)
+  data.closeLayoutTab(state.content, state.id)
+  data.ui.saveLayout = true
+  dispatchLayoutUpdated()
+
+proc nativeTabPressed(host: kdom.Element; state: GoldenItemState) =
+  ## A press on a native tab activated its pane (`layout.activate-tab`): what
+  ## the editor registration's tab `click` handler does on GoldenLayout — the
+  ## file becomes the active editor and its flow is refreshed, now and after
+  ## the layout has settled.
+  if not (state.isEditor and state.content == Content.EditorView):
+    return
+  let editorPathForTab = state.label
+  if data.ui.editors.hasKey(editorPathForTab):
+    let editor = data.ui.editors[editorPathForTab]
+    data.services.editor.active = editorPathForTab
+    editor.refreshFlowAfterActivation()
+    discard setTimeout(proc() =
+      editor.refreshFlowAfterActivation()
+    , 250)
+    discard setTimeout(proc() =
+      editor.refreshFlowAfterActivation()
+    , 1000)
+
+proc nativePaneActivated(host: kdom.Element; state: GoldenItemState) =
+  ## A pane became its stack's active tab on the native renderer: for an
+  ## editor's file, what the editor stack's `activeContentItemChanged`
+  ## handler does.
+  if state.content == Content.EditorView and state.isEditor:
+    editorTabActivated(state.fullPath)
+
+proc updateNativeLayoutSize*() =
+  ## The native renderer's `updateSize`, for the places that call
+  ## GoldenLayout's (`ui_js`); nothing under GoldenLayout.
+  let dock = nativeDockOf(data)
+  if not dock.isNil:
+    dock.updateSize()
+
+proc initNativeLayout(root: kdom.Element;
+                      initialLayout: GoldenLayoutResolvedConfig): bool =
+  ## The `layoutRenderer: native` path (`ui/layout_renderer_flag`): draw the
+  ## layout with the shared docking core's renderer (`ui/native_dock`) instead
+  ## of GoldenLayout. False when that renderer cannot draw the layout; the
+  ## caller then sets GoldenLayout up as usual, so the window is never blank.
+  let dock = newNativeDock(root, initialLayout.toJs, mountNativePane,
+                           decorateNativeTab)
+  if dock.isNil:
+    cwarn "layout: the native layout renderer cannot draw this layout; " &
+      "using GoldenLayout"
+    return false
+  dock.closed = nativePaneClosed
+  dock.activated = nativePaneActivated
+  dock.tabPressed = nativeTabPressed
+  data.ui.nativeDock = dock
+  dock.render()
+  # Resized where GoldenLayout would be (`NativeDock.updateSize`); the
+  # auto-hide docks ask through this hook, as they ask GoldenLayout through
+  # `autoHideLayout`.
+  nativeLayoutUpdateSize = proc() = dock.updateSize()
+  true
+
+proc initGoldenLayout(root: kdom.Element;
+                      initialLayout: GoldenLayoutResolvedConfig): GoldenLayout =
+  ## The GoldenLayout half of `initLayout`: create GoldenLayout in `root`,
+  ## register its components and load `initialLayout` into it.
   var layout = newGoldenLayout(
     cast[JsObject](root),
     proc() = (cdebug "layout: component binded"),
@@ -2206,32 +2483,11 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
 
       tab.setTitle(state.label)
 
-      # Editor tab labels carry native absolute paths.  Split on both `/`
-      # and `\` so a Windows path (`D:\repo\src\main.nr`) renders as the
-      # `src/main.nr` tail instead of the whole path.  The split is done
-      # with a literal JS regex in an `{.emit.}` block: a Nim `cstring`
-      # backslash literal round-trips as a two-character JS string, so
-      # `split("\\")` would never match a single separator (see the
-      # matching note in `types.baseName`).
-      var labelTokens: seq[cstring]
-      {.emit: """
-      `labelTokens` = (`state`.label || "").split(/[\\/]/);
-      """.}
-      # `textContent`, not `innerHTML`: the comment above says it — this label
-      # is a native absolute path, and a path is not markup.  Written as
-      # markup, a source file under a directory named
-      # `<img src=x onerror=...>` executes in the Electron renderer the moment
-      # its tab is drawn.
-      if not ($state.label).startsWith("event:"):
-        tab.titleElement.textContent = if labelTokens.len > 1:
-            labelTokens[^2] & cstring"/" & labelTokens[^1]
-          else:
-            labelTokens[^1]
-      else:
-        tab.titleElement.textContent = if labelTokens.len > 1:
-            labelTokens[0] & labelTokens[^1]
-          else:
-            state.label
+      # `textContent`, not `innerHTML`: this label is a native absolute path,
+      # and a path is not markup.  Written as markup, a source file under a
+      # directory named `<img src=x onerror=...>` executes in the Electron
+      # renderer the moment its tab is drawn.
+      tab.titleElement.textContent = editorTabText(state.label)
 
       let editorPathForTab = state.label
       tab.element.addEventListener(cstring"click", proc(event: JsObject) =
@@ -2269,39 +2525,7 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
               return
 
             let editorPath = componentState.fullPath.to(cstring)
-            cdebug "layout: tab changed: active = " & $editorPath
-            data.services.editor.active = editorPath
-            let editor = data.ui.editors[editorPath]
-            editor.refreshFlowAfterActivation()
-
-            # A GENERATED-CODE LISTING FOLLOWS THE ACTIVE SOURCE TAB.
-            # `Generated-Code-Listing.md` §6.2: the leader is the document the
-            # user last interacted with, and switching tabs IS that
-            # interaction. The line travels with the path because each tab
-            # carries its own cursor — a consumer told only the path would
-            # keep the previous tab's line under the new tab's name until the
-            # user happened to move the caret.
-            #
-            # Read from the Monaco instance rather than from `tabInfo
-            # .viewLine`, which is a scroll target and not a caret: they agree
-            # after a jump and diverge the moment a user clicks a line.
-            if not editorActiveTabChangedHook.isNil:
-              var activeLine = 1
-              if not editor.monacoEditor.isNil:
-                let position = editor.monacoEditor.getPosition()
-                if not position.isNil:
-                  activeLine = cast[int](position.lineNumber)
-              editorActiveTabChangedHook(editorPath, activeLine)
-            let tab = EditorViewTabArgs(name: editorPath, editorView: editor.editorView)
-            # check if current active tab is newly created or it exists in tab history
-            if data.services.editor.tabHistory.find(tab) == -1:
-              # if the tab is newly created it needs to be added to history without time limit (immediately)
-              data.services.editor.addTabToHistory(tab)
-            else:
-              # if it is existing (already is in the history), the tab history time limit should expire
-              # because existing tab is added to history only if the user keeps it open
-              # if the user switch to another tab before the limit expires - the tab should not be added to history
-              data.services.editor.eventuallyUpdateTabHistory(tab)
+            editorTabActivated(editorPath)
 
       # M21: Attach "Send to Window" context menu to the tab.
       addPanelTransferContextMenu(tab, cast[GoldenContentItem](tab.contentItem))
@@ -2317,23 +2541,9 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
       # (Shared-DOM-Front-Ends D4) — not after a timer, and not by looking the
       # container up by id later.
       #
-      # THE EDITOR THAT ALREADY OWNS THIS PATH, IF THERE IS ONE. `state.label`
-      # is the tab's full path, and `data.ui.editors` is keyed by exactly that.
-      # When a mode transition destroys the editor pane and a later one rebuilds
-      # it, the component holding the loaded source, the tab info and the live
-      # Monaco instance is STILL in `data.ui.editors` — only its GoldenLayout
-      # container went. Building a second, empty `EditorViewComponent` on a
-      # `componentMapping` miss left an editor pane with no editor in it after
-      # Stop (`ci/test/noir-mode-roundtrip.sh`); reusing the live one carries its
-      # Monaco instance into the new container (`reattachMonacoIfDetached`).
-      let editorPathForMount = state.label
-      var component: Component
-      if data.ui.editors.hasKey(editorPathForMount):
-        component = data.ui.editors[editorPathForMount]
-      else:
-        if not data.ui.componentMapping[state.content].hasKey(state.id):
-          discard data.makeComponent(state.content, state.id)
-        component = data.ui.componentMapping[state.content][state.id]
+      # The editor that already owns this path, if there is one
+      # (`editorComponentFor`).
+      let component = editorComponentFor(state)
 
       if not component.isNil:
         EditorViewComponent(component).renderTopLevelEditorDirect(
@@ -2371,20 +2581,7 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
       dispatchLayoutUpdated()
     else:
       cdebug "[GENERIC_REG] Regular mount (non-reparenting)"
-      element.mountComponentContainer(editorLabel)
-      # THE PANEL HOST (Shared-DOM-Front-Ends D4): the container exists now,
-      # because it was just built, so the pane is mounted into it now.
-      if state.content in PanelHostKinds:
-        # The pane's component (its key handling, its legacy state) exists
-        # before its view does, as `mountPaneForState` ensured for it.
-        if not data.ui.componentMapping[state.content].hasKey(state.id):
-          discard data.makeComponent(state.content, state.id)
-        discard mountPanel(cast[dom_api.Element](element.firstChild),
-                           state.content)
-      else:
-        # The panes the panel host does not render (the caption bar
-        # progress), mounted now into the same container.
-        mountPaneForState(state, cast[Element](element.firstChild))
+      mountGenericPaneInto(element, state)
 
     # Whatever pane is still inside this container when GoldenLayout destroys
     # it is disposed with it (a reparented pane has already moved out).
@@ -2400,37 +2597,7 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
       # above shares.
       bindLayoutItemForTab(state, container)
 
-      if state.content == Content.UnifiedDiff:
-        let component = data.ui.componentMapping[state.content][state.id]
-        if not component.isNil:
-          let diffComp = UnifiedDiffComponent(component)
-          if not diffComp.diffTarget.isNil and ($diffComp.diffTarget).startsWith("diff:"):
-            let target = ($diffComp.diffTarget)[5 .. ^1]
-            if target == "Working Tree":
-              tab.setTitle("Diff: Working Tree")
-            elif target.startsWith("file:"):
-              let filepath = target[5 .. ^1]
-              let slashIdx = filepath.rfind('/')
-              let baseName = if slashIdx >= 0: filepath[slashIdx + 1 .. ^1] else: filepath
-              tab.setTitle(cstring("Diff: " & baseName))
-            elif target.startsWith("commit:"):
-              let commitPart = target[7 .. ^1]
-              let colonIdx = commitPart.find(':')
-              if colonIdx >= 0:
-                let filepath = commitPart[colonIdx + 1 .. ^1]
-                let slashIdx = filepath.rfind('/')
-                let baseName = if slashIdx >= 0: filepath[slashIdx + 1 .. ^1] else: filepath
-                tab.setTitle(cstring("Diff: " & baseName & " (" & commitPart[0 ..< min(6, colonIdx)] & ")"))
-              else:
-                tab.setTitle(cstring("Diff: " & commitPart[0 ..< min(6, commitPart.len)]))
-            else:
-              tab.setTitle(cstring("Diff: " & target))
-          else:
-            tab.setTitle(cstring(convertTabTitle($state.content)))
-        else:
-          tab.setTitle(cstring(convertTabTitle($state.content)))
-      else:
-        tab.setTitle(cstring(convertTabTitle($state.content)))
+      tab.setTitle(genericTabTitle(state))
 
       # M21: Attach "Send to Window" context menu to the tab.
       addPanelTransferContextMenu(tab, cast[GoldenContentItem](tab.contentItem))
@@ -2450,15 +2617,6 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
         )
 
 
-  # Widen the splitter grab zone so it is easier to grab with the mouse.
-  # The per-stack minimum width is enforced dynamically by enforceMinStackWidth
-  # (called after loadLayout and on every stateChanged) so it stays constant
-  # regardless of how many tabs are open in the stack.
-  {.emit: """
-    if (!`initialLayout`.dimensions) `initialLayout`.dimensions = {};
-    `initialLayout`.dimensions.borderGrabWidth = 8;
-    `initialLayout`.dimensions.headerHeight = `data`.ui.fontSize * 2;
-  """.}
   # NEVER call `loadLayout` directly here: a config GoldenLayout rejects
   # throws a native JS Error that Nim cannot catch, which would abort the
   # rest of this proc (auto-hide, event handlers, standalone panels) and
@@ -2475,6 +2633,218 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
         if not session.isNil and int(session.id) == sessionId:
           return true
       false)
+  layout
+
+proc wireGoldenLayoutEvents(layout: GoldenLayout) =
+  ## The GoldenLayout half of `initLayout`'s last step: what happens when
+  ## GoldenLayout reports a change of its arrangement.
+  # THE SHUTDOWN SEAM. `renderer.saveCurrentLayoutConfig` runs on
+  # `beforeunload` and cannot reach `mode_layouts` (the import runs the other
+  # way), so it calls this. Assigned here, beside the layout it is about, and
+  # only once a layout exists to snapshot.
+  persistModeLayoutHook = proc(d: Data) =
+    mode_layouts.rememberModeLayout(d, d.ui.mode)
+
+  layout.on(cstring"stateChanged") do (event: js):
+    cdebug "layout event: stateChanged"
+    enforceMinStackWidth(layout)
+
+    # check if only one tab is left and prevent user from close/drag it
+    # groundItem.contentItems can be empty during loadLayout/swapLayout
+    # (GL2 defers stateChanged via rAF, so it can fire after the old tree
+    # is destroyed but before the new one is built).
+    if data.ui.layout.groundItem.contentItems.len > 0:
+      let mainContainer = data.ui.layout.groundItem.contentItems[0]
+      if mainContainer.contentItems.len == 1 and
+        mainContainer.contentItems[0].isStack and
+        mainContainer.contentItems[0].contentItems.len == 1 and
+        mainContainer.contentItems[0].contentItems[0].isComponent:
+        mainContainer.contentItems[0].contentItems[0]
+          .tab.element.style.pointerEvents = cstring"none"
+      else:
+        let tabElements = jqAll(".lm_tab")
+        for element in tabElements:
+          element.style.pointerEvents = cstring"auto"
+    if not data.ui.layout.isNil and data.ui.saveLayout:
+      data.ui.resolvedConfig = data.ui.layout.saveLayout()
+      data.saveConfig(data.ui.layoutConfig.fromResolved(data.ui.resolvedConfig))
+      # AND INTO THE CURRENT MODE'S OWN CELL AND STORE.
+      #
+      # `saveConfig` above is the DESKTOP's persistence: it sends the layout to
+      # the index process, which picks the file by mode. A browser has no index
+      # process, so before this line a web user's arrangement reached nothing
+      # that survived the tab — every drag was forgotten by the next reload,
+      # and "saved between sessions" was true of one platform.
+      #
+      # It is also what keeps the register current between switches. Without
+      # it, `applyModeLayout` would snapshot the live layout at the moment of
+      # the switch and that would be enough — but only for a session that
+      # switches. A user who arranges Edit mode and reloads without ever
+      # entering Debug mode has made an arrangement that nothing recorded.
+      #
+      # `data.ui.mode` is the right mode to read HERE, unlike at a transition:
+      # this fires on a user gesture in a settled session, so the layout on
+      # screen is by definition the current mode's.
+      mode_layouts.rememberModeLayout(data, data.ui.mode)
+      data.ui.saveLayout = false
+
+      # Persist auto-hide panel state alongside the GL layout config.
+      # It travels on its own IPC channel and lands in its own file because
+      # a pinned panel is precisely a panel the GoldenLayout config no
+      # longer contains.  `autoHideState.onChanged` writes it too — this
+      # call additionally covers changes that never reach that hook, such
+      # as a resized overlay.
+      persistAutoHideState()
+
+    dispatchLayoutUpdated()
+
+  layout.on(cstring"stackCreated") do (event: js):
+    cdebug "layout event: stackCreated"
+
+    # prepare layout to be saved on upcoming stateChanged event
+    data.ui.saveLayout = true
+
+  layout.on(cstring"columnCreated") do (event: js):
+    cdebug "layout event: columnCreated"
+
+    # prepare layout to be saved on upcoming stateChanged event
+    data.ui.saveLayout = true
+
+  layout.on(cstring"rowCreated") do (event: js):
+    cdebug "layout event: rowCreated"
+
+    # prepare layout to be saved on upcoming stateChanged event
+    data.ui.saveLayout = true
+
+  layout.on(cstring"itemDestroyed") do (event: js):
+    cdebug "layout event: itemDestroyed"
+    if not data.ui.isNil and data.ui.isReparenting:
+      cdebug "layout event: itemDestroyed - suppressed during reparenting"
+      return
+    if not data.ui.isNil and data.ui.isLoadingLayout:
+      # A wholesale layout swap is not the user closing tabs — see `swapLayout`.
+      cdebug "layout event: itemDestroyed - suppressed during a layout swap"
+      return
+
+    let eventTarget = cast[GoldenContentItem](event.target)
+
+    if eventTarget.isComponent:
+      let componentState = cast[GoldenItemState](eventTarget.toConfig().componentState)
+
+      if componentState.isEditor:
+        let id = componentState.fullPath
+        let editorService = data.services.editor
+
+        if editorService.open.hasKey(id):
+          data.closeEditorTab(id)
+
+      data.closeLayoutTab(componentState.content, componentState.id)
+
+    data.ui.saveLayout = true
+    dispatchLayoutUpdated()
+
+proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
+                 containerElement: kdom.Element = nil) =
+  ## Initialise GoldenLayout for the active session.
+  ##
+  ## ``containerElement`` is the DOM element GL will bind to.  When nil
+  ## (the default, used during initial page load) we look up
+  ## ``session-container-<activeSessionIndex>`` inside ``#ROOT``.
+  ## For new sessions created at runtime the caller passes the freshly
+  ## created container element directly.
+  echo "initLayout"
+  echo data.ui.layout.isNil
+
+  if data.startOptions.shellUi:
+    renderer.sharedDirectRedraw = proc() =
+      if not data.ui.menu.isNil:
+        try:
+          data.ui.menu.requestMenuRender()
+        except:
+          cerror "layout: menu redraw failed: " & getCurrentExceptionMsg()
+      if not data.ui.status.isNil:
+        try:
+          data.ui.status.requestStatusRender()
+        except:
+          cerror "layout: status redraw failed: " & getCurrentExceptionMsg()
+      try:
+        requestFixedSearchRender()
+      except:
+        cerror "layout: fixed search redraw failed: " & getCurrentExceptionMsg()
+    if not data.ui.menu.isNil:
+      discard windowSetTimeout(proc() = data.ui.menu.requestMenuRender(), 0)
+    discard windowSetTimeout(proc() = requestFixedSearchRender(), 0)
+    return
+
+  # DeepReview mode: uses the normal GL layout path.  The DeepReview-specific
+  # layout config (built in onStartDeepReview) includes a Modified Files
+  # panel and an empty editor stack.  The DeepReviewComponent is registered
+  # as a genericUiComponent and rendered inside the GL container like any
+  # other panel.  File selection in the sidebar opens editor tabs via
+  # data.openTab with diff decorations applied by the component.
+
+  # Shared chrome must be available even when this session mounts the welcome
+  # screen instead of GoldenLayout.
+  ensureSharedRenderers()
+
+  if data.startOptions.welcomeScreen and data.trace.isNil:
+    clog "initLayout: mounting IsoNim welcome screen"
+    if not data.ui.welcomeScreen.isNil:
+      data.ui.welcomeScreen.syncLegacyWelcomeScreenIntoVM()
+    welcome_screen.mountWelcomeScreen()
+    return
+
+  # Determine the GL container element.
+  # On initial load (session 0) there is no session-container-0 in the DOM
+  # yet.  We create it here so that hide/show session switching can toggle
+  # its visibility without special-casing the first session.
+  let root = if not containerElement.isNil:
+      containerElement
+    else:
+      let containerId = cstring("session-container-" & $data.activeSessionIndex)
+      var el = document.getElementById(containerId)
+      if el.isNil:
+        # Create the container inside #ROOT.
+        el = document.createElement("div")
+        el.id = containerId
+        el.class = cstring"session-container"
+        let rootEl = document.getElementById(cstring"ROOT")
+        if not rootEl.isNil:
+          rootEl.appendChild(el)
+      el
+
+  # The session tab is a scope element (Base-Keymaps §5.2: window, session
+  # tab, pane, …), as on the terminal and GPUI, so the scope path the desktop
+  # reads off the DOM focus chain (`key_router.desktopScopePath`) has it too.
+  # Stamped here because the first tab's container comes from `index.html`;
+  # `session_switch.createSessionContainer` stamps the ones it makes.
+  let rootElement = cast[kdom.Element](root)
+  if not rootElement.isNil and
+     rootElement.getAttribute(cstring"data-scope-kind").isNil:
+    rootElement.setAttribute(cstring"data-scope-kind", cstring"tab")
+    rootElement.setAttribute(cstring"data-scope-id",
+                             cstring("tab:" & $(data.activeSessionIndex + 1)))
+
+  # Widen the splitter grab zone so it is easier to grab with the mouse, and
+  # size the stack headers to the font. Set before either renderer reads the
+  # dimensions.
+  # The per-stack minimum width is enforced dynamically by enforceMinStackWidth
+  # (called after loadLayout and on every stateChanged) so it stays constant
+  # regardless of how many tabs are open in the stack.
+  {.emit: """
+    if (!`initialLayout`.dimensions) `initialLayout`.dimensions = {};
+    `initialLayout`.dimensions.borderGrabWidth = 8;
+    `initialLayout`.dimensions.headerHeight = `data`.ui.fontSize * 2;
+  """.}
+
+  # THE ONE FORK between the two layout renderers (`layoutRenderer`,
+  # `ui/layout_renderer_flag`): GoldenLayout below, unless the native
+  # renderer was asked for and can draw this layout.
+  let native = layoutRendererNative(data.config) and
+    initNativeLayout(rootElement, initialLayout)
+  var layout: GoldenLayout = nil
+  if not native:
+    layout = initGoldenLayout(rootElement, initialLayout)
 
   # Auto-hide panes: initialise state and set up the edge strip renderer
   # and overlay event handlers.
@@ -2509,6 +2879,10 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
     if not savedAutoHideState.isNil and not savedAutoHideState.isUndefined:
       restoreAutoHideState(savedAutoHideState)
 
+  # Pinning by drag: on either renderer, a tab released within 40 px of the
+  # window's left, right or bottom edge is pinned there, after the drop the
+  # layout made of it (`layout` is nil on the native renderer, which
+  # `pinPanel` does not need).
   setupDragToPinListeners(layout)
   setupClickToFocusListeners()
   setupSelectedPanelOutline()
@@ -2524,6 +2898,20 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
     # line one and never reached `addItem` at all.  That is the inner half of
     # issue #692; `auto_hide.unpinPanel` now validates the config before
     # calling this, but a dead dereference should not be here either way.
+    if layout.isNil:
+      # The native renderer: the same placement, by GoldenLayout's
+      # `addItem(config, index)` rules (`NativeDock.restorePane`).
+      let dock = nativeDockOf(data)
+      if dock.isNil:
+        return
+      let state = cast[GoldenItemState](panel.config.componentState)
+      let kind = paneOfContent(ord(state.content))
+      if kind.isNone:
+        cwarn "auto_hide: the native layout renderer has no pane for '" &
+          $panel.title & "'"
+        return
+      discard dock.restorePane(state, kind.get, panel.edge == AutoHideEdge.Left)
+      return
     let edge = panel.edge
     # Place the panel in its own new standalone group at the correct edge.
     # We call addItem(config, index) directly on the main row/column —
@@ -2659,7 +3047,8 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
     AutoHideEdge.Right)
   requestAutoHideBottomStripRender(cstring"auto-hide-bottom-strip")
 
-  # Wire overlay header buttons and dismissal handlers.
+  # Wire overlay header buttons and dismissal handlers (on either renderer:
+  # `layout` is nil on the native one).
   setupAutoHideOverlay(layout)
 
   # Register the standalone auto-hide bottom panes — BUILD, PROBLEMS,
@@ -2776,7 +3165,8 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
             $panelDef.title & "': the saved layout holds it as a tab"
           autoHideState.panels = autoHideState.panels.filterIt(it != restoredEntry)
         let component = data.ui.componentMapping[panelDef.content][0]
-        if not component.isNil and not component.layoutItem.isNil:
+        if (not layout.isNil or not data.ui.nativeDock.isNil) and
+           not component.isNil and not component.layoutItem.isNil:
           cdebug "auto_hide: pinning GL panel '" & $panelDef.title & "' to bottom auto-hide"
           pinPanel(layout, component.layoutItem, AutoHideEdge.Bottom)
         else:
@@ -2878,7 +3268,8 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
   proc pinContentItemToEdge(contentItemJs: js, edgeInt: int) =
     let edge = AutoHideEdge(edgeInt)
     let contentItem = cast[GoldenContentItem](contentItemJs)
-    pinPanel(layout, contentItem, edge)
+    if not layout.isNil:
+      pinPanel(layout, contentItem, edge)
 
   # Expose a helper to create a new session tab.
   # Used by E2E tests because the "+" button is hidden when only one
@@ -2959,110 +3350,119 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
     });
   """.}
 
-  # THE SHUTDOWN SEAM. `renderer.saveCurrentLayoutConfig` runs on
-  # `beforeunload` and cannot reach `mode_layouts` (the import runs the other
-  # way), so it calls this. Assigned here, beside the layout it is about, and
-  # only once a layout exists to snapshot.
-  persistModeLayoutHook = proc(d: Data) =
-    mode_layouts.rememberModeLayout(d, d.ui.mode)
+  if not layout.isNil:
+    wireGoldenLayoutEvents(layout)
 
-  layout.on(cstring"stateChanged") do (event: js):
-    cdebug "layout event: stateChanged"
-    enforceMinStackWidth(layout)
+# Layout-Gestures §5.5 (Hyprland / i3 nearest-quadrant pane resize):
+# Ctrl+Alt + right-drag inside any GoldenLayout pane grabs the nearest
+# vertical or horizontal `.lm_splitter` for the pointer's quadrant and drags
+# it smoothly until release, suppressing the context menu for that gesture.
+proc installModifierPaneResize() {.importjs: """
+(function() {
+  if (typeof document === 'undefined' || window.__ctModifierPaneResizeInstalled) return;
+  window.__ctModifierPaneResizeInstalled = true;
+  var activeDrag = null;
+  var suppressContextUntil = 0;
+  var dispatching = false;
 
-    # check if only one tab is left and prevent user from close/drag it
-    # groundItem.contentItems can be empty during loadLayout/swapLayout
-    # (GL2 defers stateChanged via rAF, so it can fire after the old tree
-    # is destroyed but before the new one is built).
-    if data.ui.layout.groundItem.contentItems.len > 0:
-      let mainContainer = data.ui.layout.groundItem.contentItems[0]
-      if mainContainer.contentItems.len == 1 and
-        mainContainer.contentItems[0].isStack and
-        mainContainer.contentItems[0].contentItems.len == 1 and
-        mainContainer.contentItems[0].contentItems[0].isComponent:
-        mainContainer.contentItems[0].contentItems[0]
-          .tab.element.style.pointerEvents = cstring"none"
-      else:
-        let tabElements = jqAll(".lm_tab")
-        for element in tabElements:
-          element.style.pointerEvents = cstring"auto"
-    if not data.ui.layout.isNil and data.ui.saveLayout:
-      data.ui.resolvedConfig = data.ui.layout.saveLayout()
-      data.saveConfig(data.ui.layoutConfig.fromResolved(data.ui.resolvedConfig))
-      # AND INTO THE CURRENT MODE'S OWN CELL AND STORE.
-      #
-      # `saveConfig` above is the DESKTOP's persistence: it sends the layout to
-      # the index process, which picks the file by mode. A browser has no index
-      # process, so before this line a web user's arrangement reached nothing
-      # that survived the tab — every drag was forgotten by the next reload,
-      # and "saved between sessions" was true of one platform.
-      #
-      # It is also what keeps the register current between switches. Without
-      # it, `applyModeLayout` would snapshot the live layout at the moment of
-      # the switch and that would be enough — but only for a session that
-      # switches. A user who arranges Edit mode and reloads without ever
-      # entering Debug mode has made an arrangement that nothing recorded.
-      #
-      # `data.ui.mode` is the right mode to read HERE, unlike at a transition:
-      # this fires on a user gesture in a settled session, so the layout on
-      # screen is by definition the current mode's.
-      mode_layouts.rememberModeLayout(data, data.ui.mode)
-      data.ui.saveLayout = false
+  function findNearestSplitter(paneRect, clientX, clientY) {
+    var splitters = document.querySelectorAll('.lm_splitter');
+    if (!splitters || splitters.length === 0) return null;
+    var rightHalf = clientX >= (paneRect.left + paneRect.width * 0.5);
+    var bottomHalf = clientY >= (paneRect.top + paneRect.height * 0.5);
+    var targetX = rightHalf ? paneRect.right : paneRect.left;
+    var targetY = bottomHalf ? paneRect.bottom : paneRect.top;
+    var bestV = null, bestVDist = 1e9;
+    var bestH = null, bestHDist = 1e9;
+    for (var i = 0; i < splitters.length; i++) {
+      var s = splitters[i];
+      var r = s.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      var isVert = r.height >= r.width;
+      if (isVert) {
+        if (clientY >= r.top - 24 && clientY <= r.bottom + 24) {
+          var d = Math.abs((r.left + r.right) * 0.5 - targetX);
+          if (d < bestVDist) { bestVDist = d; bestV = {el: s, rect: r}; }
+        }
+      } else {
+        if (clientX >= r.left - 24 && clientX <= r.right + 24) {
+          var dh = Math.abs((r.top + r.bottom) * 0.5 - targetY);
+          if (dh < bestHDist) { bestHDist = dh; bestH = {el: s, rect: r}; }
+        }
+      }
+    }
+    if (bestV && bestVDist <= 64) return bestV;
+    if (bestH && bestHDist <= 64) return bestH;
+    return bestV || bestH;
+  }
 
-      # Persist auto-hide panel state alongside the GL layout config.
-      # It travels on its own IPC channel and lands in its own file because
-      # a pinned panel is precisely a panel the GoldenLayout config no
-      # longer contains.  `autoHideState.onChanged` writes it too — this
-      # call additionally covers changes that never reach that hook, such
-      # as a resized overlay.
-      persistAutoHideState()
+  function firePointerAndMouse(target, pType, mType, clientX, clientY, buttons) {
+    dispatching = true;
+    try {
+      if (typeof PointerEvent === 'function') {
+        target.dispatchEvent(new PointerEvent(pType, {
+          bubbles: true, cancelable: true, isPrimary: true, pointerId: 1,
+          pointerType: 'mouse', button: 0, buttons: buttons,
+          clientX: clientX, clientY: clientY
+        }));
+      }
+      target.dispatchEvent(new MouseEvent(mType, {
+        bubbles: true, cancelable: true, button: 0, buttons: buttons,
+        clientX: clientX, clientY: clientY
+      }));
+    } finally {
+      dispatching = false;
+    }
+  }
 
-    dispatchLayoutUpdated()
+  document.addEventListener('mousedown', function(ev) {
+    if (dispatching) return;
+    if (ev.button !== 2 || !ev.ctrlKey || !ev.altKey || ev.shiftKey) return;
+    var target = ev.target;
+    var stack = target && target.closest ? target.closest('.lm_stack') : null;
+    if (!stack) return;
+    var hit = findNearestSplitter(stack.getBoundingClientRect(), ev.clientX, ev.clientY);
+    if (!hit) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    suppressContextUntil = Date.now() + 800;
+    var sx = (hit.rect.left + hit.rect.right) * 0.5;
+    var sy = (hit.rect.top + hit.rect.bottom) * 0.5;
+    activeDrag = {
+      splitter: hit.el,
+      offsetX: sx - ev.clientX,
+      offsetY: sy - ev.clientY
+    };
+    firePointerAndMouse(hit.el, 'pointerdown', 'mousedown', sx, sy, 1);
+  }, true);
 
-  layout.on(cstring"stackCreated") do (event: js):
-    cdebug "layout event: stackCreated"
+  document.addEventListener('mousemove', function(ev) {
+    if (dispatching || !activeDrag) return;
+    ev.preventDefault();
+    var nx = ev.clientX + activeDrag.offsetX;
+    var ny = ev.clientY + activeDrag.offsetY;
+    firePointerAndMouse(document, 'pointermove', 'mousemove', nx, ny, 1);
+  }, true);
 
-    # prepare layout to be saved on upcoming stateChanged event
-    data.ui.saveLayout = true
+  document.addEventListener('mouseup', function(ev) {
+    if (dispatching || !activeDrag) return;
+    var d = activeDrag;
+    activeDrag = null;
+    suppressContextUntil = Date.now() + 300;
+    var nx = ev.clientX + d.offsetX;
+    var ny = ev.clientY + d.offsetY;
+    firePointerAndMouse(document, 'pointerup', 'mouseup', nx, ny, 0);
+  }, true);
 
-  layout.on(cstring"columnCreated") do (event: js):
-    cdebug "layout event: columnCreated"
+  document.addEventListener('contextmenu', function(ev) {
+    if (activeDrag || Date.now() < suppressContextUntil) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+  }, true);
+})()""".}
 
-    # prepare layout to be saved on upcoming stateChanged event
-    data.ui.saveLayout = true
-
-  layout.on(cstring"rowCreated") do (event: js):
-    cdebug "layout event: rowCreated"
-
-    # prepare layout to be saved on upcoming stateChanged event
-    data.ui.saveLayout = true
-
-  layout.on(cstring"itemDestroyed") do (event: js):
-    cdebug "layout event: itemDestroyed"
-    if not data.ui.isNil and data.ui.isReparenting:
-      cdebug "layout event: itemDestroyed - suppressed during reparenting"
-      return
-    if not data.ui.isNil and data.ui.isLoadingLayout:
-      # A wholesale layout swap is not the user closing tabs — see `swapLayout`.
-      cdebug "layout event: itemDestroyed - suppressed during a layout swap"
-      return
-
-    let eventTarget = cast[GoldenContentItem](event.target)
-
-    if eventTarget.isComponent:
-      let componentState = cast[GoldenItemState](eventTarget.toConfig().componentState)
-
-      if componentState.isEditor:
-        let id = componentState.fullPath
-        let editorService = data.services.editor
-
-        if editorService.open.hasKey(id):
-          data.closeEditorTab(id)
-
-      data.closeLayoutTab(componentState.content, componentState.id)
-
-    data.ui.saveLayout = true
-    dispatchLayoutUpdated()
+installModifierPaneResize()
 
 # Wire the initLayout proc into session_switch to break the circular
 # import dependency (layout -> session_tabs -> session_switch -> layout).

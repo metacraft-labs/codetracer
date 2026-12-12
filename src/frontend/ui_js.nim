@@ -36,7 +36,7 @@ import
       trace_log, terminal_output, shell,
       no_source, ui_imports, shortcuts, chord_display, step_list,
       request_panel, session_switch, tab_answer_routing, session_tabs, command, frame_viewer,
-      pixel_history, shader_debug, video_player, agentic_session_launcher],
+      pixel_history, cell_history, shader_debug, video_player, agentic_session_launcher],
   # `layout_config_repair` is dependency-free by design (its own header says
   # so) precisely so a non-Electron caller can use it; `onNoTrace` reads the
   # editor's declared width out of the layout config with it.
@@ -1481,6 +1481,94 @@ proc constructDeclaredComponents(data: Data; config: js) =
     except:
       cerror "layout: component " & $declared.content & " failed"
 
+proc ensureTerminalOutputInEditLayout(config: js; terminalContentId, constraintsContentId: int): js {.importjs: """
+  (function(config, termId, constraintsId) {
+    if (!config || !config.root) return config;
+
+    // Strip unavailable Noir Constraints panel from Edit Mode so Editor + Live
+    // Terminal Output have clean breathing room with zero wasted columns.
+    function pruneConstraints(node) {
+      if (!node) return null;
+      if (node.type === 'component' && node.componentState &&
+          Number(node.componentState.content) === constraintsId) {
+        return null;
+      }
+      if (Array.isArray(node.content)) {
+        var kept = [];
+        for (var i = 0; i < node.content.length; i++) {
+          var ch = pruneConstraints(node.content[i]);
+          if (ch) kept.push(ch);
+        }
+        node.content = kept;
+        if (kept.length === 0) return null;
+        if (node.type === 'stack' && typeof node.activeItemIndex === 'number') {
+          node.activeItemIndex = Math.max(0, Math.min(kept.length - 1, node.activeItemIndex));
+        }
+      }
+      return node;
+    }
+    var pruned = pruneConstraints(config.root);
+    if (pruned) config.root = pruned;
+
+    var hasTerm = false;
+    function scan(node) {
+      if (!node) return;
+      if (node.type === 'component' && node.componentState &&
+          Number(node.componentState.content) === termId) {
+        hasTerm = true;
+        return;
+      }
+      if (Array.isArray(node.content)) {
+        for (var i = 0; i < node.content.length; i++) scan(node.content[i]);
+      }
+    }
+    scan(config.root);
+    if (hasTerm) return config;
+
+    var termStack = {
+      type: 'stack',
+      size: '46%',
+      content: [{
+        type: 'component',
+        componentType: 'genericUiComponent',
+        componentState: {
+          id: 0,
+          label: 'terminalOutputComponent-0',
+          content: termId
+        },
+        title: 'TERMINAL OUTPUT'
+      }]
+    };
+
+    if (config.root.type === 'row' && Array.isArray(config.root.content)) {
+      var items = config.root.content;
+      var parsed = [];
+      var sum = 0;
+      for (var i = 0; i < items.length; i++) {
+        var sz = items[i] && items[i].size ? parseFloat(String(items[i].size)) : 0;
+        if (!isFinite(sz) || sz <= 0) sz = 100 / Math.max(1, items.length);
+        parsed.push(sz);
+        sum += sz;
+      }
+      if (sum <= 0) sum = 100;
+      for (var j = 0; j < items.length; j++) {
+        var scaled = Math.max(12, Math.round((parsed[j] / sum) * 54));
+        items[j].size = String(scaled) + '%';
+      }
+      items.push(termStack);
+    } else {
+      var prev = config.root;
+      prev.size = '54%';
+      config.root = {
+        type: 'row',
+        size: '100%',
+        isClosable: false,
+        content: [prev, termStack]
+      };
+    }
+    return config;
+  })(#, #, #)""".}
+
 proc applyModeLayout(data: Data; leaving, entering: LayoutMode) =
   ## THE LAYOUT MOVES WITH THE MODE, in both directions and every time.
   ##
@@ -1557,8 +1645,11 @@ proc applyModeLayout(data: Data; leaving, entering: LayoutMode) =
             cast[GoldenLayoutResolvedConfig](config)))
         else: config
       data.ui.editorAreaPercent = max(0, unclaimedTopLevelPercent(unresolved))
-      let merged = carryEditorWorkingSet(unresolved, liveEditors,
-                                        ord(Content.EditorView), activeEditor)
+      var merged = carryEditorWorkingSet(unresolved, liveEditors,
+                                         ord(Content.EditorView), activeEditor)
+      if entering == EditMode:
+        merged = ensureTerminalOutputInEditLayout(
+          merged, ord(Content.TerminalOutput), ord(Content.Constraints))
       data.constructDeclaredComponents(merged)
       data.swapLayout(cast[GoldenLayoutResolvedConfig](merged))
       data.ui.resolvedConfig = data.ui.layout.saveLayout()
@@ -1647,6 +1738,10 @@ proc switchToEdit*(data: Data) =
     switched = true
 
     for content, map in data.ui.componentMapping:
+      if content == Content.TerminalOutput:
+        # Keep the live Terminal Output session alive and uninterrupted across
+        # Debug -> Edit transitions while debug-only panels hide.
+        continue
       for id, component in map:
         # NIL IS A REAL ENTRY IN THIS TABLE, and until now it ended the whole
         # transition.
@@ -1890,6 +1985,8 @@ proc configure(data: Data) =
   domwindow.onresize = proc(e: js) =
     if not data.isNil and not data.ui.isNil and not data.ui.layout.isNil:
       data.ui.layout.updateSize()
+    elif not data.isNil and not data.ui.isNil:
+      updateNativeLayoutSize()
 
   # AA-2 — drilling from a `ct test` result in the Agent Activity session feed
   # into the recording of that test.
@@ -2821,6 +2918,8 @@ proc bindWindowToSession(session: ReplaySession) =
     frame_viewer.initFrameViewerVMWithStore(vm.store)
   initPanelVM("initPixelHistoryVMWithStore"):
     pixel_history.initPixelHistoryVMWithStore(vm.store)
+  initPanelVM("initCellHistoryVMWithStore"):
+    cell_history.initCellHistoryVMWithStore(vm.store)
   initPanelVM("initShaderDebugVMWithStore"):
     shader_debug.initShaderDebugVMWithStore(vm.store)
   initPanelVM("initVideoPlayerVMWithStore"):
@@ -4562,10 +4661,14 @@ proc onNoTrace(
   redrawAll()
   if not data.ui.layout.isNil:
     data.ui.layout.updateSize()
+  else:
+    updateNativeLayoutSize()
   discard windowSetTimeout(proc =
     redrawAll()
     if not data.ui.layout.isNil:
-      data.ui.layout.updateSize(), 1_000)
+      data.ui.layout.updateSize()
+    else:
+      updateNativeLayoutSize(), 1_000)
   discard windowSetTimeout(proc = redrawAll(), 5_000)
   # sometimes stuff isn't rendered and it needs redraw
 
@@ -6089,7 +6192,10 @@ proc updateLayout(data: Data) =
   dom.document.documentElement.style.fontSize = &"{data.ui.fontSize}px"
   data.updateGoldenLayoutHeaderHeight(2)
 
-  data.ui.layout.updateSize()
+  if not data.ui.layout.isNil:
+    data.ui.layout.updateSize()
+  else:
+    updateNativeLayoutSize()
 
 proc zoomInEditors*(data: Data) =
   if data.ui.fontSize < MAX_FONTSIZE:

@@ -902,7 +902,9 @@ def lane_flags(lane: str) -> list:
 
 
 def suite_env() -> dict:
-    env = dict(os.environ)
+    # Every suite runs in one environment here; the shim suites are all the
+    # `gpui-shell` lane's, so it is that lane's.
+    env = dict(SUITE_ENV.get(GEDITOR, os.environ))
     env["LD_LIBRARY_PATH"] = str(SHIM) + ":" + env.get("LD_LIBRARY_PATH", "")
     env["CODETRACER_REPO_ROOT"] = str(ROOT)
     # Never the user's own remembered layout (a remembered arrangement from
@@ -1221,6 +1223,24 @@ def check_control_hashes() -> bool:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import build_timeout, refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+from harness_guard import shim_suite_envs  # noqa: E402
+
+# The suites that load isonim-gpui's shim IN THE TEST PROCESS, by the lane
+# that owns each. They run with that lane's run library path
+# (`test_lane_run_library_path`), and a shim that is not built is a refusal,
+# not a run that could not start (`ci/lib/harness_guard.py`).
+SHIM_SUITES = {GEDITOR: "gpui-shell", GVCSR: "gpui-shell"}
+SUITE_ENV = {}
+
+
+def prepare_suite_env():
+    envs, why = shim_suite_envs(SHIM_SUITES, root=ROOT)
+    if envs is None:
+        print(f"REFUSING TO RUN: {why}")
+        return False
+    SUITE_ENV.update(envs)
+    return True
 
 
 def main() -> int:
@@ -1229,6 +1249,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -1251,6 +1274,8 @@ def main() -> int:
     if not check_control_hashes():
         print("REFUSING TO RUN: a control digest moved or is absent (§32)")
         return 1
+    if not prepare_suite_env():
+        return 2
     if not os.environ.get("REPLAY_SERVER_BIN"):
         print("REFUSING TO RUN: REPLAY_SERVER_BIN is not exported")
         return 1
@@ -1288,6 +1313,7 @@ def main() -> int:
     killed = 0
     global _ACTIVE
     for arm in wanted:
+        run_log_tag(arm)
         originals = {path: read_source(path) for path, _f, _r in arm.edits()}
         if any(originals[path].count(find) != 1
                for path, find, _r in arm.edits()):

@@ -996,7 +996,7 @@ BECAUSE: dict = {
     # values (E4) or, once the form's submit navigates the page, every line
     # before the reload (E5).
     'E1': 'FAIL: a step crossed N operations for N rows (ceiling N) — unchanged writes are not elided',
-    'E2': 'parity js-direct/js-crossing EXPAND (rows): item 2 differs at character 439: " data-ct-cell=\\"call-trace|2|call\\" data-ct-full=\\"worker_2 #2(item=Record(id=2, stage=\'parse\'), budget=6)\\" data-ct-calle',
+    'E2': 'parity js-direct/js-crossing EXPAND (rows): item 2 differs at character 484: " data-ct-cell=\\"call-trace|2|call\\" data-ct-full=\\"worker_2 #2(item=Record(id=2, stage=\'parse\'), budget=6)\\" data-ct-calle',
     'E3': "FAIL: c: a child change makes the parent's next text write cross",
     'E4': 'FAIL: chromium/js: the log reads "click N\\nclick N\\nfocus\\ninput \\nblur \\nchange \\nsubmit go\\nkeydown ctrl+V\\npaste ls -la\\nkeydown ctrl+shift+ArrowDown\\nwheel down\\ninner"',
     'E5': 'FAIL: chromium/js: the log reads "keydown ctrl+V\\npaste ls -la\\nkeydown ctrl+shift+ArrowDown\\nwheel down\\ninner"',
@@ -1481,6 +1481,7 @@ def enumerate_touched() -> int:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main(argv: list) -> int:
@@ -1489,6 +1490,9 @@ def main(argv: list) -> int:
     refused = refuse_undeclared_arms(argv, globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     # AN UNKNOWN FLAG IS REFUSED BEFORE ANYTHING IS TOUCHED. It used to be
     # dropped, and the run became a full, file-mutating grade: `--only=A,B`
     # or `--derive` here graded every arm; `ci/test/harness-argument-refusal.sh`
@@ -1595,6 +1599,7 @@ def main(argv: list) -> int:
         problems = 0
         collected = {}
         for a in arms:
+            run_log_tag(a)
             path = ROOT / a.path
             original = path.read_text()
             if original.count(a.find) != 1:
@@ -1681,6 +1686,7 @@ def main(argv: list) -> int:
         # property" from "any edit to this file breaks the build".
         print(f"\n--- {len(arms)} behaviour-preserving control(s) ---", flush=True)
         for a in arms:
+            run_log_tag(a)
             path = ROOT / a.path
             original = path.read_text()
             if original.count(a.control_find) != 1:
