@@ -1628,7 +1628,10 @@ proc feedImpl(s: var TermScreen; data: string; sink: CellWriteSink = nil) =
               s.graphics.setLen(0)
           elif k.isContinuation:
             if s.kittyPending:
-              s.kittyPendingBuf.add k.dataPayload
+              when defined(js):
+                s.kittyPendingBuf = s.kittyPendingBuf & k.dataPayload
+              else:
+                s.kittyPendingBuf.add k.dataPayload
               s.kittyPendingBytes += t.payloadBytes
               if k.more == 0:
                 let dataUri =

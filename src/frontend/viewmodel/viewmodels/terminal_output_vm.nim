@@ -428,6 +428,19 @@ proc setLiveElapsedMs*(vm: TerminalOutputVM; ms: int64) =
   if vm.liveElapsedMs.val != clamped:
     vm.liveElapsedMs.val = clamped
 
+proc appendStrSafe(dst: var string; src: string) =
+  ## Append `src` to `dst` without hitting Nim JS's `Array.push.apply` V8
+  ## call-stack limit when live PTY chunks exceed ~65 KB (e.g. Kitty PNGs).
+  if src.len == 0:
+    return
+  if dst.len == 0:
+    dst = src
+  else:
+    when defined(js):
+      dst = dst & src
+    else:
+      dst.add src
+
 proc flushLiveHistoryChunk*(vm: TerminalOutputVM; force = false) =
   ## Coalesce buffered live PTY bytes into a clean scrubbable event at safe
   ## ANSI/Kitty boundaries (never splitting an escape or Kitty chunk mid-flight).
@@ -441,7 +454,10 @@ proc flushLiveHistoryChunk*(vm: TerminalOutputVM; force = false) =
     vm.liveHistoryInitCols = max(20, vm.paneCols.val)
     vm.liveHistoryInitRows = max(6, vm.paneRows.val)
   let idx = vm.liveHistoryEvents.len
-  let ts = max(vm.liveElapsedMs.val, int64(idx) * 200'i64)
+  let prevTs =
+    if vm.liveHistoryTimestampsMs.len > 0: vm.liveHistoryTimestampsMs[^1]
+    else: 0'i64
+  let ts = max(prevTs + 80'i64, max(vm.liveElapsedMs.val, int64(idx) * 200'i64))
   let ticks = uint64(1000 + idx * 100)
   vm.liveHistoryEvents.add TerminalOutputEvent(
     content: vm.liveHistoryBuf,
@@ -677,7 +693,7 @@ proc feedLiveOutput*(vm: TerminalOutputVM; data: string) =
       discard vm.liveModel.sendLiveKey(rep)
   # Record coalesced live PTY frames for real outer-level scrubbing across HCR!
   if vm.captureLiveHistory and data.len > 0:
-    vm.liveHistoryBuf.add data
+    appendStrSafe(vm.liveHistoryBuf, data)
     if not vm.liveModel.liveScreen.kittyPending and
        vm.liveModel.liveScreen.isScannerGround():
       let elapsed = vm.liveElapsedMs.val
