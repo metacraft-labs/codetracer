@@ -5979,6 +5979,9 @@ test-tui: tui-prereqs
   # `viewmodel/backend/engine_stall_dump.nim`, written before anything tears
   # the engine down, says whether a `DapStalledError` was a hang or starvation.
   export CODETRACER_STALL_DIAGNOSTICS_DIR="${CODETRACER_STALL_DIAGNOSTICS_DIR:-$PWD/test-logs/engine-stalls}"
+  # The CTF-M13 suites' Agent Harbor inputs, pinned (nix/ah-test-kit.nix);
+  # a variable already set is left alone.
+  source scripts/ah-test-inputs.sh
   bash ci/lib/run-nim-test-lane.sh tui
 
 # Tier 1, the rr half: the TUI suites that open an rr recording of a native
@@ -6190,11 +6193,20 @@ build-gpui:
 # two projections needs both and only that lane links `isonim_tui`. This is
 # noted here rather than only in `ci/lib/test-lane-files.sh` so somebody
 # running `just test-gpui-shell` to check PLAT-20 knows it is half the story.
+# Pin the Agent Harbor test kit published for one agent-harbor commit
+# (nix/ah-test-kit.nix): reads its published .sha256 and rewrites the pin.
+# Re-run `just test-tui` and `just test-gpui-shell` before committing it.
+bump-ah-test-kit commit:
+  bash scripts/bump-ah-test-kit.sh {{commit}}
+
 test-gpui-shell:
   #!/usr/bin/env bash
   set -euo pipefail
   mkdir -p test-logs
   exec > >(tee test-logs/test-gpui-shell.log) 2>&1
+  # The CTF-M13 suites' Agent Harbor inputs, pinned (nix/ah-test-kit.nix);
+  # a variable already set is left alone.
+  source scripts/ah-test-inputs.sh
   bash ci/lib/run-nim-test-lane.sh gpui-shell
 
 # The story-parity harness: every story in tools/story-parity/stories.txt drawn

@@ -2285,84 +2285,86 @@
             # pkgs.zip
           ];
 
-          buildPhase = prepareIsonimSiblings + ''
-            ls -al ${pkgs.sqlite.out}/lib/
-            ls -al ${staticDeps.outPath}/bin
-            echo ${runtimeDeps.outPath}/bin
-            ls -al ${runtimeDeps.outPath}/bin
+          buildPhase =
+            prepareIsonimSiblings
+            + ''
+              ls -al ${pkgs.sqlite.out}/lib/
+              ls -al ${staticDeps.outPath}/bin
+              echo ${runtimeDeps.outPath}/bin
+              ls -al ${runtimeDeps.outPath}/bin
 
-          ''
-          + pkgs.lib.optionalString stdenv.hostPlatform.isLinux ''
-            # Ensure the C compiler can find libbpf headers for BPF backend modules
-            export C_INCLUDE_PATH="${pkgs.libbpf}/include''${C_INCLUDE_PATH:+:$C_INCLUDE_PATH}"
-            export LIBRARY_PATH="${pkgs.libbpf.out}/lib:${pkgs.elfutils.out}/lib''${LIBRARY_PATH:+:$LIBRARY_PATH}"
-          ''
-          + ''
+            ''
+            + pkgs.lib.optionalString stdenv.hostPlatform.isLinux ''
+              # Ensure the C compiler can find libbpf headers for BPF backend modules
+              export C_INCLUDE_PATH="${pkgs.libbpf}/include''${C_INCLUDE_PATH:+:$C_INCLUDE_PATH}"
+              export LIBRARY_PATH="${pkgs.libbpf.out}/lib:${pkgs.elfutils.out}/lib''${LIBRARY_PATH:+:$LIBRARY_PATH}"
+            ''
+            + ''
 
-            # `ct` is compiled with -d:ctTest and therefore imports the
-            # incremental test runner.  In a normal workspace these are sibling
-            # repos reached through src/ct_test/nim.cfg; in the Nix sandbox the
-            # flake inputs are the only available source layout.
-            export RUNQUOTA_SRC="${inputs.runquota}"
-            export CODETRACER_TRACE_FORMAT_NIM_SRC="${inputs.codetracer-trace-format-nim}/src"
-            export CODETRACER_RESULTS_SRC="${inputs.nim-results}"
-            export IO_MON_SRC="${inputs.io-mon}/src"
-            export NIM_STACKABLE_HOOKS_SRC="${inputs.nim-stackable-hooks}/src"
-            export TEST_CERTIFICATES_TOOLS_SRC="${inputs.test-certificates-tools}/src"
+              # `ct` is compiled with -d:ctTest and therefore imports the
+              # incremental test runner.  In a normal workspace these are sibling
+              # repos reached through src/ct_test/nim.cfg; in the Nix sandbox the
+              # flake inputs are the only available source layout.
+              export RUNQUOTA_SRC="${inputs.runquota}"
+              export CODETRACER_TRACE_FORMAT_NIM_SRC="${inputs.codetracer-trace-format-nim}/src"
+              export CODETRACER_RESULTS_SRC="${inputs.nim-results}"
+              export IO_MON_SRC="${inputs.io-mon}/src"
+              export NIM_STACKABLE_HOOKS_SRC="${inputs.nim-stackable-hooks}/src"
+              export TEST_CERTIFICATES_TOOLS_SRC="${inputs.test-certificates-tools}/src"
 
-            ${nim-codetracer.out}/bin/nim2 \
-              ${isonimNimPaths} \
-              -d:debug -d:asyncBackend=asyncdispatch \
-              --mm:refc --hints:off --warnings:off \
-              --debugInfo --lineDir:on \
-              --boundChecks:on --stacktrace:on --linetrace:on \
-              -d:chronicles_sinks=json -d:chronicles_line_numbers=true \
-              -d:chronicles_timestamps=UnixTime \
-              -d:ssl \
-              -d:ctTest -d:testing --hint[XDeclaredButNotUsed]:off \
-              -d:codetracerPrefixConst=${runtimeDeps.outPath}/ \
-              ${pkgs.lib.optionalString stdenv.hostPlatform.isLinux "-d:libcPath=${pkgs.glibc.out}"} \
-              -d:builtWithNix \
-              -d:ctEntrypoint \
-              -d:pathToNodeModules=${node-modules-derivation.outPath}/bin/node_modules \
-              --passL:${pkgs.sqlite.out}/lib/libsqlite3.so.0 \
-              --nimcache:nimcache \
-              --out:ct c ./src/ct/codetracer.nim
+              ${nim-codetracer.out}/bin/nim2 \
+                ${isonimNimPaths} \
+                -d:debug -d:asyncBackend=asyncdispatch \
+                --mm:refc --hints:off --warnings:off \
+                --debugInfo --lineDir:on \
+                --boundChecks:on --stacktrace:on --linetrace:on \
+                -d:chronicles_sinks=json -d:chronicles_line_numbers=true \
+                -d:chronicles_timestamps=UnixTime \
+                -d:ssl \
+                -d:ctTest -d:testing --hint[XDeclaredButNotUsed]:off \
+                -d:codetracerPrefixConst=${runtimeDeps.outPath}/ \
+                ${pkgs.lib.optionalString stdenv.hostPlatform.isLinux "-d:libcPath=${pkgs.glibc.out}"} \
+                -d:builtWithNix \
+                -d:ctEntrypoint \
+                -d:pathToNodeModules=${node-modules-derivation.outPath}/bin/node_modules \
+                --passL:${pkgs.sqlite.out}/lib/libsqlite3.so.0 \
+                --nimcache:nimcache \
+                --out:ct c ./src/ct/codetracer.nim
 
-            ${nim-codetracer.out}/bin/nim2 \
-              ${isonimNimPaths} \
-              -d:debug -d:asyncBackend=asyncdispatch \
-              --mm:refc --hints:off --warnings:off \
-              --debugInfo --lineDir:on \
-              --boundChecks:on --stacktrace:on --linetrace:on \
-              -d:chronicles_sinks=json -d:chronicles_line_numbers=true \
-              -d:chronicles_timestamps=UnixTime \
-              -d:ssl \
-              -d:ctTest -d:testing --hint[XDeclaredButNotUsed]:off \
-              -d:codetracerPrefixConst=${runtimeDeps.outPath}/ \
-              ${pkgs.lib.optionalString stdenv.hostPlatform.isLinux "-d:libcPath=${pkgs.glibc.out}"} \
-              -d:builtWithNix \
-              -d:ctEntrypoint \
-              --passL:${pkgs.sqlite.out}/lib/libsqlite3.so.0 \
-              --passL:${pkgs.openssl.out}/lib/libssl.so \
-              --passL:${pkgs.openssl.out}/lib/libcrypto.so \
-              --nimcache:nimcache \
-              --out:db-backend-record c ./src/ct/db_backend_record.nim
+              ${nim-codetracer.out}/bin/nim2 \
+                ${isonimNimPaths} \
+                -d:debug -d:asyncBackend=asyncdispatch \
+                --mm:refc --hints:off --warnings:off \
+                --debugInfo --lineDir:on \
+                --boundChecks:on --stacktrace:on --linetrace:on \
+                -d:chronicles_sinks=json -d:chronicles_line_numbers=true \
+                -d:chronicles_timestamps=UnixTime \
+                -d:ssl \
+                -d:ctTest -d:testing --hint[XDeclaredButNotUsed]:off \
+                -d:codetracerPrefixConst=${runtimeDeps.outPath}/ \
+                ${pkgs.lib.optionalString stdenv.hostPlatform.isLinux "-d:libcPath=${pkgs.glibc.out}"} \
+                -d:builtWithNix \
+                -d:ctEntrypoint \
+                --passL:${pkgs.sqlite.out}/lib/libsqlite3.so.0 \
+                --passL:${pkgs.openssl.out}/lib/libssl.so \
+                --passL:${pkgs.openssl.out}/lib/libcrypto.so \
+                --nimcache:nimcache \
+                --out:db-backend-record c ./src/ct/db_backend_record.nim
 
-            # CTC-3i: the ORC test runner, installed beside `ct`. `ct test run`
-            # hands the run to it (src/ct_test/ct_test_delegate.nim), because
-            # the parallel runner is unsafe under the refc `ct` above. Same
-            # flags as `repro build ct-test` (repro.nim) and the AppImage
-            # (appimage-scripts/build_with_nim.sh); it links none of `ct`'s
-            # native libraries. Its own nimcache: refc and ORC C output for the
-            # same modules must not share one.
-            ${nim-codetracer.out}/bin/nim2 \
-              --mm:orc --threads:on --hints:off --warnings:off \
-              --debugInfo --lineDir:on \
-              --boundChecks:on --stacktrace:on --linetrace:on \
-              --nimcache:nimcache-ct-test \
-              --out:ct-test c ./src/ct_test/ct_test.nim
-          '';
+              # CTC-3i: the ORC test runner, installed beside `ct`. `ct test run`
+              # hands the run to it (src/ct_test/ct_test_delegate.nim), because
+              # the parallel runner is unsafe under the refc `ct` above. Same
+              # flags as `repro build ct-test` (repro.nim) and the AppImage
+              # (appimage-scripts/build_with_nim.sh); it links none of `ct`'s
+              # native libraries. Its own nimcache: refc and ORC C output for the
+              # same modules must not share one.
+              ${nim-codetracer.out}/bin/nim2 \
+                --mm:orc --threads:on --hints:off --warnings:off \
+                --debugInfo --lineDir:on \
+                --boundChecks:on --stacktrace:on --linetrace:on \
+                --nimcache:nimcache-ct-test \
+                --out:ct-test c ./src/ct_test/ct_test.nim
+            '';
 
           installPhase = ''
 
@@ -2848,6 +2850,10 @@
       # needs /dev/kvm). See the file's header for what it is for.
       // pkgs.lib.optionalAttrs stdenv.hostPlatform.isLinux {
         codetracer-incus-vm = import ./incus-vm.nix { inherit pkgs; };
-      };
+      }
+      # The pinned Agent Harbor inputs of the CTF-M13 suites, which
+      # `scripts/ah-test-inputs.sh` builds for `just test-tui` and
+      # `just test-gpui-shell` (x86_64-linux only, as the tarballs are).
+      // pkgs.lib.optionalAttrs (system == "x86_64-linux") (import ../ah-test-kit.nix { inherit pkgs; });
     };
 }
