@@ -237,7 +237,7 @@ pub fn run(args: &ReviewCollectArgs) -> Result<CollectReport, Box<dyn Error>> {
     std::fs::write(&json_path, text)?;
 
     println!(
-        "DeepReview collect complete: {} recordings collected, {} files, {} with coverage, {} function executions",
+        "LiveDiff collect complete: {} recordings collected, {} files, {} with coverage, {} function executions",
         report.recordings_collected, report.files_in_diff, report.files_with_coverage, report.flow_executions
     );
     for (path, error) in &report.recordings_failed {

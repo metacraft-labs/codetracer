@@ -69,7 +69,7 @@ const
   DefaultEvidenceRequirement* =
     "Before finishing, run one or more tests that demonstrate the change, " &
     "then run this CodeTracer evidence command so the GUI can switch to " &
-    "DeepReview for the recorded test execution."
+    "LiveDiff for the recorded test execution."
 
 proc toStoreBackend(backend: CodeTracerAgentBackend): AgentServiceBackend =
   case backend
@@ -379,7 +379,7 @@ proc registerAgentEvidence*(service: CodeTracerAgentService;
       kind: if notification.status == aesReady: aseStatus else: aseError,
       text:
       if notification.status == aesReady:
-          "Recorded test evidence ready for DeepReview"
+          "Recorded test evidence ready for LiveDiff"
       else:
           "Recorded test evidence error: " & notification.status.statusString(),
       status: notification.status.statusString())

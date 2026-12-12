@@ -347,7 +347,7 @@ proc applyDeepReviewEvidence*(vm: AgenticSessionVM;
   if not vm.deepReview.isNil:
     vm.deepReview.setHasData(true)
     vm.deepReview.setHeader(
-      "DeepReview: " & (if session.title.len >
+      "LiveDiff: " & (if session.title.len >
           0: session.title else: session.tabId),
       if session.evidence.traceId.len > 0: session.evidence.traceId
         else: session.evidence.tracePath,
@@ -391,7 +391,7 @@ proc agenticReviewDataset*(vm: AgenticSessionVM): ReviewDataset =
   if vm.isNil:
     return ReviewDataset(files: @[], traceContexts: @[])
   let session = vm.activeSession()
-  result.title = "DeepReview: " & session.captionForSession()
+  result.title = "LiveDiff: " & session.captionForSession()
   result.files = @[]
   for file in vm.vcs.changedFiles.val:
     result.files.add(ReviewFile(

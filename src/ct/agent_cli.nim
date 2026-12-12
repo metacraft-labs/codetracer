@@ -108,7 +108,7 @@ const
   DefaultHookOutputDir* = ".ct/review"
 
   AgentUsage* = """
-`ct agent` — the agent handoff into DeepReview.
+`ct agent` — the agent handoff into LiveDiff.
 
 Usage:
   ct agent evidence <PATH>            hand a review dataset to CodeTracer

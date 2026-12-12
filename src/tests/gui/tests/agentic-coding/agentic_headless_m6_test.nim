@@ -302,4 +302,4 @@ suite "CodeTracer agentic M6 headless integration gate":
         "e2e_codetracer_headless_agent_harbor_worktree_deepreview"
       check f.deepReview.files.val.anyIt(it.path == "src/feature.nim")
       check f.deepReview.unifiedFiles.val.anyIt(it.path == "src/feature.nim")
-      check f.activity.messages.val.anyIt(it.content.contains("DeepReview"))
+      check f.activity.messages.val.anyIt(it.content.contains("LiveDiff"))
