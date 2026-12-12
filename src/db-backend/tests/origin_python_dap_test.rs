@@ -755,8 +755,13 @@ fn loop_variable_reaches_collection(chain: &OriginChain, loop_line: i64) -> Resu
             "the loop hop must name the iterable `groups.items()` and continue to the collection `groups`".into(),
         );
     }
-    if loop_hop.confidence < 0.7 {
-        return Err("a tuple-unpacked loop target is classified with confidence 0.7 (spec §6.1.5)".into());
+    // `groups.items()` is taken for a dict view by its method's name alone,
+    // so `groups` is a heuristically identified source (spec §6.1.5).
+    if (loop_hop.confidence - 0.3).abs() > 1e-6 {
+        return Err(format!(
+            "a loop over a dict view names its collection heuristically, with confidence 0.3 (spec §6.1.5), not {}",
+            loop_hop.confidence
+        ));
     }
 
     // The line that called `summarize` calls `.items()` on its result too;

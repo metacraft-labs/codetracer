@@ -338,6 +338,12 @@ fn classify_destructuring(
 /// loop is drawn from `d` itself.
 const DICT_VIEW_METHODS: &[&str] = &["items", "values", "keys"];
 
+/// The confidence spec §6.1.5 gives a source variable that a heuristic
+/// named. A dict view is recognised by its method's name alone (any object
+/// can have an `items()` method), so taking its receiver for the collection
+/// a loop draws from is a heuristic.
+const HEURISTIC_SOURCE_CONFIDENCE: f32 = 0.3;
+
 /// Classify the target of a loop header `for <targets> in <iterable>:`.
 ///
 /// Every iteration binds the target to an element of the iterable (to one
@@ -397,7 +403,7 @@ fn classify_loop_target(
 /// followed as the universal table follows that expression on the RHS of an
 /// assignment. A dict view (`d.items()`) yields what its receiver holds, and
 /// is recognised by the method name alone, so it names the receiver with
-/// confidence 0.7.
+/// [`HEURISTIC_SOURCE_CONFIDENCE`].
 fn iterated_collection(
     ast: &AssignmentAst,
     iterable: Node<'_>,
@@ -434,7 +440,7 @@ fn iterated_collection(
     }
     let receiver = method.child_by_field_name("object")?;
     let (collection, confidence) = iterated_collection(ast, receiver, target, lang, patterns)?;
-    Some((collection, confidence.min(0.7)))
+    Some((collection, confidence.min(HEURISTIC_SOURCE_CONFIDENCE)))
 }
 
 // ---------------------------------------------------------------------------

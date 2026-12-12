@@ -39,8 +39,10 @@ fn a_tuple_unpacked_target_of_a_dict_view_continues_to_the_dict() {
     let c = classify_binding(line, "values");
     assert_eq!(c.kind, OriginKind::IndexAccess);
     assert_eq!(c.source_variable.as_deref(), Some("groups"));
-    // Picked out of two targets: a disambiguated reading (spec §6.1.5).
-    assert_eq!(c.confidence, 0.7);
+    // `groups.items()` is taken for a dict view by its method's name alone,
+    // so `groups` is a heuristically identified source: 0.3 (spec §6.1.5),
+    // below the 0.7 of a target picked out of two.
+    assert_eq!(c.confidence, 0.3);
     assert_eq!(c.source, ClassificationSource::LoopIterator);
     assert_eq!(c.source.render_provenance(), "built-in: loop iterator");
     assert!(c.operand_snapshots.is_empty());
@@ -113,7 +115,9 @@ fn the_collection_is_followed_as_the_universal_table_follows_the_iterable() {
         (c.kind, c.source_variable.as_deref()),
         (OriginKind::IndexAccess, Some("xs"))
     );
-    // Every dict view, on any receiver the table can follow.
+    // Every dict view, on any receiver the table can follow. A dict view is
+    // recognised by its method's name alone, so the collection it names is
+    // a heuristic identification: 0.3 (spec §6.1.5), one target or two.
     for line in [
         "for v in d.values():",
         "for k in d.keys():",
@@ -123,7 +127,7 @@ fn the_collection_is_followed_as_the_universal_table_follows_the_iterable() {
         let c = classify_binding(line, target);
         assert_eq!(
             (c.kind, c.source_variable.as_deref(), c.confidence),
-            (OriginKind::IndexAccess, Some("d"), 0.7),
+            (OriginKind::IndexAccess, Some("d"), 0.3),
             "{line}"
         );
     }
