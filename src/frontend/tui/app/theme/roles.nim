@@ -249,6 +249,7 @@ type
     srSyntaxNamespace = "syntax-namespace"
     srSyntaxAttributeName = "syntax-attribute-name"
     srSyntaxMetatag = "syntax-metatag"
+    srSyntaxFunction = "syntax-function"
 
     # ---- dgTimeline: §3.3.5's scrubber ------------------------------------
     srTimelineTrack = "timeline-track"
@@ -733,6 +734,8 @@ const
                                   mono = {raBold, raUnderline}),
     srSyntaxMetatag: fgOnly(dgSyntax, tokenClassToken(tcMetatag),
                             mono = {raBold}),
+    srSyntaxFunction: fgOnly(dgSyntax, tokenClassToken(tcFunction),
+                             mono = {raBold}),
 
     srTimelineTrack: fgOnly(dgTimeline, dtColorsUiDividerSecondary,
                             mono = {raItalic}),

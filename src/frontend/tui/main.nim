@@ -133,6 +133,7 @@ from ./app/views/file_tree import FileTreeModel
 import ./host/control_icons
 import ./host/image_probe
 import ./host/frame_image   # PLAT-59: the Video Player's frame at tier 0
+import ./host/scrubber_graphics   # Graphical Kitty/Sixel 3-Scrubber + Transport
 import ./app/theme/palette
 import ../viewmodel/host/keymap_preference
 import ../viewmodel/host/keybindings_file
@@ -351,6 +352,7 @@ proc adoptMouseMetrics(driver: TerminalDriver; n: StartupNegotiation) =
 
 var gIconState: ControlIconState
 var gFrameImage: FrameImageState
+var gScrubberGraphics: ScrubberGraphicsState
   ## PLAT-59: what the terminal holds of the Video Player's tier-0 frame.
   ## What the terminal already holds of the controls' pictures (one terminal
   ## per process).
@@ -477,17 +479,67 @@ proc paint(driver: TerminalDriver; rt: TuiRuntime) =
   # cells the top bar reserved — only on a terminal measured to draw them,
   # and never in the screen-reader mode, which reads text (SR-D3).
   let mode = rt.caps.mode
-  if not rt.caps.screenReader:
-    epilogue.add controlIconBytes(gIconState, screen.topBarLayout,
-                                  rt.app.controlsEnabledOf(),
-                                  RoleColourTable[mode][srChromeText].fgRgb,
-                                  RoleColourTable[mode][srChromeMuted].fgRgb)
+  let vpScreen = rt.videoPlayerScreen().screen
+  let frameRect =
+    if rt.app.frameViewer.transmitsProtocol: vpScreen.protocolRect
+    else: CellArea()
+
+  proc emitIconBytes(): string =
+    if rt.caps.screenReader:
+      return ""
+    let tb = screen.topBar
+    let logoHex = if mode == dmDark: "#f3f3f3"
+                  else: RoleColourTable[mode][srChromeText].fgRgb
+    let iconProto = if rt.imageCapability.protocol == ipSixel: ipSixel
+                    else: ipKitty
+    let (cellW, cellH) = rt.imageCapability.sixelCellPx
+    controlIconBytes(
+      gIconState, screen.topBarLayout,
+      rt.app.controlsEnabledOf(),
+      RoleColourTable[mode][srChromeText].fgRgb,
+      RoleColourTable[mode][srChromeMuted].fgRgb,
+      wrapForTmux = rt.imageCapability.wrapForMultiplexer,
+      extra = ExtraControlStates(
+        historyBack: tb.historyBackEnabled,
+        historyForward: tb.historyForwardEnabled,
+        resetOperation: tb.resetOperationEnabled,
+        runTests: tb.runTestsEnabled,
+        stop: tb.stopEnabled),
+      logoInk = logoHex,
+      cellWidthPx = cellW,
+      cellHeightPx = cellH,
+      protocol = iconProto)
+
+  proc emitScrubberBytes(): string =
+    if rt.caps.screenReader:
+      return ""
+    scrubberGraphicsBytes(
+      gScrubberGraphics, vpScreen, rt.app.frameViewer,
+      RoleColourTable[mode][srChromeText].fgRgb,
+      RoleColourTable[mode][srChromeMuted].fgRgb,
+      dark = (mode == dmDark))
+
+  # Full frames emit `ClearScreenBytes` (`\x1b[2J\x1b[H`), which in Kitty
+  # deletes both active placements AND stored image data on the alternate
+  # screen. Clearing both placement signatures and transmitted caches before a
+  # known full frame (startup or resize) re-transmits and re-places every active
+  # graphic cleanly in the same epilogue.
+  let sz = driver.size()
+  let willFullFrame = not driver.emitter.diffing or
+                      not driver.emitter.hasPrevious or
+                      driver.emitter.previous.cols != sz.cols or
+                      driver.emitter.previous.rowsCount != sz.rows
+  if willFullFrame:
+    gIconState.resetPlaced()
+    gScrubberGraphics.signature = ""
+    gFrameImage.placed = CellArea()
+    gFrameImage.key = ""
+
+  epilogue.add emitIconBytes()
   # PLAT-59: the Video Player's frame at tier 0, transmitted over the cells
   # the pane reserved (taken down when they go).
-  let frameRect =
-    if rt.app.frameViewer.transmitsProtocol: rt.videoPlayerScreen().screen.protocolRect
-    else: CellArea()
   epilogue.add frameImageBytes(gFrameImage, frameRect, rt.app.frameViewer)
+  epilogue.add emitScrubberBytes()
   if gFrameImage.repaintNeeded:
     # An iTerm2 or Sixel frame went away or moved: its pixels stay on the
     # terminal until the cells under them are written, so this frame writes
@@ -569,10 +621,27 @@ proc paint(driver: TerminalDriver; rt: TuiRuntime) =
     rt.clipboardRead.open = true
     rt.clipboardRead.deadlineMs = nowMs() + ClipboardReadWaitMs
     driver.expectReplies(true)
+  let fullFramesBefore = driver.emitter.fullFrames
   driver.paint(screen.styledRows,
                prologue = cursorControlBytes(rt.modal.mode),
                epilogue = epilogue,
                overlays = screen.frameOverlays)
+  if driver.emitter.fullFrames > fullFramesBefore and not willFullFrame:
+    # `FrameEmitter` chose a full frame (`ClearScreenBytes` = `\x1b[2J\x1b[H`),
+    # e.g. because `diffBody.len >= fullBody.len` after a full-viewport syntax
+    # highlight or scroll. `\x1b[2J` erases both placements and stored images
+    # in Kitty, so invalidate caches and re-transmit/re-place all active graphics.
+    var rePlace = ""
+    gIconState.resetPlaced()
+    rePlace.add emitIconBytes()
+    if frameRect.width > 0 and frameRect.height > 0:
+      gFrameImage.placed = CellArea()
+      gFrameImage.key = ""
+      rePlace.add frameImageBytes(gFrameImage, frameRect, rt.app.frameViewer)
+    gScrubberGraphics.signature = ""
+    rePlace.add emitScrubberBytes()
+    if rePlace.len > 0:
+      writeAll(driver.outFd, bracketFrame(driver.caps, rePlace))
 
 proc takeClipboardReply(rt: TuiRuntime; driver: TerminalDriver;
                         token: string): bool =
@@ -1709,12 +1778,17 @@ proc interactive(command: TuiCommand): int =
       cellAspect = initCellAspect(negotiation.probe.cellWidthPx,
                                   negotiation.probe.cellHeightPx))
   proc adoptImageCapability() =
-    ## Re-resolve and, when the answer moved, repaint the Video Player.
+    ## Re-resolve and, when the answer moved, repaint the Video Player and
+    ## refresh aspect-corrected top bar graphics.
     let next = imageCapabilityNow()
     if next != rt.imageCapability:
       rt.imageCapability = next
-      if session.refreshVisualIfShown(rt):
-        paint(driver, rt)
+      if next.protocol in {ipKitty, ipSixel} and not rt.app.graphicsDrawn:
+        rt.app.graphicsDrawn = true
+        if not rt.app.iconsChosen:
+          rt.app.icons = imGraphics
+      discard session.refreshVisualIfShown(rt)
+      paint(driver, rt)
   if graphicsWanted(rt, not session.visualPanes.isNil):
     graphics.askGraphics(driver, command.flags.noMouse)
   adoptImageCapability()
@@ -2431,6 +2505,28 @@ proc editInteractive(command: TuiCommand): int =
   # (Find-And-Incremental-Search.md §5.1); a result opens in the editor.
   let editSearch = newEditSearchSource(rt, root)
 
+  # PLAT-48 + Desktop-Parity Graphical Top Bar: probe Kitty/Sixel graphics in
+  # Edit mode just as `interactive` does so the canonical CodeTracer logo
+  # (`ct_logo_dark.svg`) replaces the fallback `≡` glyph on graphical terminals.
+  var graphics = GraphicsProbeState()
+  proc imageCapabilityNow(): ImageCapability =
+    resolveImageCapability(readTerminalEnv(), graphics.imageEnvOf(),
+      rt.caps, command.editFlags, graphics.probe,
+      cellAspect = initCellAspect(negotiation.probe.cellWidthPx,
+                                  negotiation.probe.cellHeightPx))
+  proc adoptImageCapability() =
+    let next = imageCapabilityNow()
+    if next != rt.imageCapability:
+      rt.imageCapability = next
+      if next.protocol in {ipKitty, ipSixel} and not rt.app.graphicsDrawn:
+        rt.app.graphicsDrawn = true
+        if not rt.app.iconsChosen:
+          rt.app.icons = imGraphics
+      paint(driver, rt)
+
+  if graphicsWanted(rt, hasVisual = false):
+    graphics.askGraphics(driver, command.editFlags.noMouse)
+  adoptImageCapability()
   paint(driver, rt)
 
   # Nested-Tiling-Protocol §6: a window manager's socket, as in replay.
@@ -2452,7 +2548,7 @@ proc editInteractive(command: TuiCommand): int =
       if rt.pumpNestedTiling(nested, nowMs()):
         paint(driver, rt)
       discard rt.clipboardReadDue(driver)
-      if not rt.clipboardRead.open:
+      if not graphics.waiting and not rt.clipboardRead.open:
         negotiation.closeReplyWindow(driver)
       let searched = editSearch.tick(rt)
       # THE BUILD IS ADVANCED FROM THE SAME LOOP THAT READS THE KEYBOARD, which
@@ -2500,9 +2596,24 @@ proc editInteractive(command: TuiCommand): int =
     of dekToken:
       if rt.takeClipboardReply(driver, ev.token):
         continue
+      if graphics.asked and (isProbeReplyToken(ev.token) or
+          (isFenceToken(ev.token) and not graphics.fenced and
+           negotiation.probe.answered)):
+        if graphics.probe.noteProbeReplies(ev.token):
+          graphics.fenced = true
+        graphics.waiting = graphics.waiting and not graphics.fenced and
+                           not graphics.probe.kitty
+        if graphics.probe.kitty and not rt.app.graphicsDrawn:
+          rt.app.graphicsDrawn = true
+          if not rt.app.iconsChosen:
+            rt.app.icons = imGraphics
+          paint(driver, rt)
+        adoptImageCapability()
+        continue
       let (wasReply, changed) = negotiation.takeReply(driver, ev.token)
       if wasReply:
         adoptMouseMetrics(driver, negotiation)
+        adoptImageCapability()
         if changed:
           rt.adoptCaps(negotiation.caps)
           let (write, text) = noteSlot.lateNote(

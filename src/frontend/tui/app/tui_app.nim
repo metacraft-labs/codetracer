@@ -409,6 +409,9 @@ type
     hoveredControl*: int
     hoveredStop*: bool
       ## M76: the pointer is on the top bar's Stop control.
+    hoveredExtra*: TopBarHitKind
+      ## Desktop parity: hovered extra toolbar control (`thHistoryBack`,
+      ## `thHistoryForward`, `thResetOperation`, `thRunTests`), or `thNone`.
     hoveredTab*: int
       ## PLAT-49 part B: the session tab under the pointer, -1 for none.
     hoveredTabAdd*: bool
@@ -841,6 +844,15 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
                         hoveredControl: app.hoveredControl,
                         stopEnabled: app.hasDebugSession,
                         hoveredStop: app.hoveredStop,
+                        historyBackEnabled: (not app.controls.isNil and
+                                             app.controls.canGoBack.val),
+                        historyForwardEnabled: (not app.controls.isNil and
+                                                app.controls.canGoForward.val),
+                        resetOperationEnabled: app.hasDebugSession,
+                        runTestsEnabled: (app.hasDebugSession and
+                                          not app.controls.isNil and
+                                          not app.controls.runTestsPending.val),
+                        hoveredExtra: app.hoveredExtra,
                         hoverTooltip: app.hoveredTooltip,
                         hoveredTab: app.hoveredTab,
                         canAddTab: not app.welcomeHost.isNil or

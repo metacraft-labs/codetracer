@@ -66,7 +66,7 @@ import ../views/styled_row
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 3727
+const ExpectedAssertions = 3751
   ## -28 on 2026-11-30, measured: the role `srTabBarFocused` was removed
   ## (only the focused pane's active tab shows the focus now), and its
   ## per-tier and per-palette sweep with it.
@@ -93,7 +93,7 @@ const
   AllModes = [dmDark, dmLight]
   AllPalettes = [pkDesign, pkTerminal]
 
-  ExpectedRoleCount = 138
+  ExpectedRoleCount = 139
     ## 2026-11-30: -1, the focused pane's strip ground (`srTabBarFocused`):
     ## the focused strip is now on an unfocused strip's ground, and only its
     ## active tab (`srTabActiveFocused`) shows the focus.
@@ -130,7 +130,7 @@ const
   ExpectedGroupCount = 22
     ## PLAT-70 Part H: +1, `dgScrollbar`.
     ## PLAT-52: `dgScrubber`.
-  ExpectedMergeCount = 22
+  ExpectedMergeCount = 25
     ## PLAT-51: + (chrome-text, editor-text), the omnibox's editor foreground.
     ## `degradation.PermittedMerges`'s size, asserted so a second merge cannot
     ## be added without the number moving in a diff a reviewer reads.
