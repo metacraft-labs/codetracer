@@ -422,11 +422,20 @@ proc loadBuildTasks*(fileText: string; fileFound: bool;
 
 proc shellWord(arg: string): string =
   ## `arg` as one word of a POSIX shell line: as it is when the shell would
-  ## read it as itself, else in single quotes (a `'` in it as `'\''`). Every
-  ## runner hands a task's command to a shell — `/bin/sh -c` natively
-  ## (`host/build_runner.shellCommandFor`), Node's `shell: true` on the
-  ## desktop — so an argument with a space, a `$` or a `;` must reach the
-  ## program as the one argument `tasks.json` declared.
+  ## read it as itself, else in single quotes (a `'` in it as `'\''`). A
+  ## task's line is run by a shell: `/bin/sh -c` natively
+  ## (`host/build_runner.shellCommandFor`), and on the desktop Node's
+  ## `child_process.spawn` with `shell: true` (`index/build_runner`), which
+  ## is `/bin/sh` on Linux and macOS. There an argument with a space, a `$`
+  ## or a `;` reaches the program as the one argument `tasks.json` declared.
+  ##
+  ## NOT ON WINDOWS. There Node's `shell: true` is `cmd.exe`, which does not
+  ## read single quotes as quotes: an argument this quotes reaches the
+  ## program with the quotes in it, and one it leaves bare is read by
+  ## `cmd.exe`'s own rules (`&`, `|`, `%NAME%`). A Windows `tasks.json` task
+  ## whose arguments need quoting therefore runs with them wrong until the
+  ## line is quoted for the shell that runs it, or the runner is handed the
+  ## arguments instead of a line.
   const Plain = {'a'..'z', 'A'..'Z', '0'..'9', '_', '-', '.', '/', ':', '=',
                  '+', ',', '@', '%'}
   if arg.len > 0 and arg.allCharsInSet(Plain): arg
@@ -435,7 +444,8 @@ proc shellWord(arg: string): string =
 proc taskCommandLine(action: ProjectAction): string =
   ## A `tasks.json` task as the shell line its build runs: the `command` as
   ## the project wrote it — a shell task's whole line (`make -j4`) or a
-  ## program — then its `args`, each quoted for the shell.
+  ## program — then its `args`, each quoted for a POSIX shell (`shellWord`,
+  ## which says why that is wrong on Windows).
   result = action.command
   for arg in action.args:
     result.add ' '
@@ -488,7 +498,16 @@ proc declaredBuildTasks(read: BuildTaskFileReader;
   if package.found:
     let declared = parsePackageScripts(package.text, onlyScript = "build")
     result.problems.add declared.problems
+    var definedInTasksJson = false
+    for t in result.tasks:
+      if t.name == NpmBuildTaskName:
+        definedInTasksJson = true
     for action in declared.actions:
+      if definedInTasksJson:
+        # `npm: build` is VS Code's own name for this script, so a tasks.json
+        # task with that label is the project defining how it runs, not a
+        # second task: the script adds nothing, and nothing is wrong.
+        continue
       let before = result.tasks.len
       result.addDeclaredTask(BuildTask(
         name: NpmBuildTaskName, command: NpmBuildCommand, group: btgBuild),
@@ -555,12 +574,22 @@ proc findTask*(c: BuildTaskConfig; name: string): tuple[found: bool;
       return (true, t)
   (false, BuildTask())
 
+proc isAbsoluteTaskPath(path: string): bool =
+  ## Absolute on any platform a task runs on: `/…` (POSIX), a drive
+  ## (`C:\…` or `C:/…`), or a leading backslash (`\\server\share\…`, `\…`).
+  ## The path is a task's, not this process's, so it is read by every
+  ## platform's rule rather than by the one CodeTracer was built for: a
+  ## `${workspaceFolder}` on Windows is `C:\…`.
+  path.startsWith("/") or path.startsWith("\\") or
+    (path.len >= 3 and path[0] in {'a'..'z', 'A'..'Z'} and path[1] == ':' and
+     path[2] in {'\\', '/'})
+
 proc workingDirectoryOf*(t: BuildTask; projectDir: string): string =
   ## Where the task runs: the project folder, or its `cwd` under it (an
-  ## absolute `cwd` as written).
+  ## absolute `cwd`, POSIX or Windows, as written).
   if t.cwd.len == 0:
     return projectDir
-  if t.cwd.startsWith("/") or projectDir.len == 0:
+  if t.cwd.isAbsoluteTaskPath or projectDir.len == 0:
     return t.cwd
   var rel = t.cwd
   while rel.startsWith("./"):

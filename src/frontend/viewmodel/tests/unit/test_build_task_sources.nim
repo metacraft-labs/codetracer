@@ -10,8 +10,11 @@
 ##   1. A `tasks.json` — `.vscode/tasks.json`, else the root `tasks.json`,
 ##      the first that exists — contributes its tasks whose group kind is
 ##      `build`, and a `package.json` with a `build` script contributes one
-##      task that runs `npm run build`. A tasks.json task's arguments are
-##      quoted for the shell that runs it.
+##      task that runs `npm run build` — unless a tasks.json build task is
+##      already called `npm: build`, which is then the project's own way to
+##      run that script, not a second task. A tasks.json task's arguments are
+##      quoted for the shell that runs it, and its `cwd` is taken as written
+##      when it is absolute by POSIX or by Windows rules.
 ##   2. `.codetracer/build.yaml` is read only when neither of those declares a
 ##      build task, and is read as it always was (the control case).
 ##   3. With no task from any file, and no `build.yaml`, the session's own
@@ -48,7 +51,7 @@ template ck(condition: untyped) =
   inc asserted
   check condition
 
-const ExpectedAssertions = when defined(js): 109 else: 113
+const ExpectedAssertions = when defined(js): 119 else: 123
 
 const
   TwoBuildTasksJson = """{
@@ -290,6 +293,18 @@ suite "tasks.json and package.json come first":
     discard runBuildVerb(recordingHost(log), c, parseBuildVerb(":build"))
     ck log[] == @["picker"]
 
+  test "a tasks.json task called npm: build is the script's, not a second task":
+    let c = load({".vscode/tasks.json": """{"tasks": [
+      {"label": "npm: build", "type": "shell", "group": "build",
+       "command": "npm run build -- --mode production"}]}""",
+                  "package.json": PackageJsonWithBuild}.toTable)
+    checkpoint(c.problems.join(" | "))
+    ck c.problems.len == 0
+    ck c.names == @["npm: build"]
+    ck c.tasks.len == 1 and
+      c.tasks[0].command == "npm run build -- --mode production"
+    ck c.source == ".vscode/tasks.json"
+
 suite "build.yaml, then the session's command, then nothing":
 
   test "control: only build.yaml lists its tasks, as it always did":
@@ -389,6 +404,14 @@ suite "the default, ambiguity and what could not be read":
       "package.json: script \"build\" is not a command string"]
     # The one usable build task is the default.
     ck c.defaultTask.task.name == "ok"
+
+  test "a cwd that is absolute on Windows is taken as written":
+    # `${workspaceFolder}` on Windows is `C:\…`, so a task's cwd can be.
+    for cwd in ["C:\\proj\\app", "d:/proj/app", "\\\\server\\share\\app",
+                "\\proj\\app", "/proj/app"]:
+      ck workingDirectoryOf(BuildTask(cwd: cwd), "C:\\proj") == cwd
+    # A relative one is still under the project folder (Windows reads `/`).
+    ck workingDirectoryOf(BuildTask(cwd: "app"), "C:\\proj") == "C:\\proj/app"
 
   test "arguments are quoted for the shell the task runs in":
     let c = load({"tasks.json": """{"tasks": [{"label": "q", "group": "build",

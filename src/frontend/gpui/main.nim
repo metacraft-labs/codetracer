@@ -9923,16 +9923,17 @@ proc gpuiBuildTasks(): BuildTaskConfig =
   ## (`loadProjectBuildTasks`: `tasks.json` and `package.json`, then
   ## `.codetracer/build.yaml`), with VS Code's variables given this folder,
   ## this platform and this process's environment, which a task inherits. A
-  ## file that is there and cannot be read is read as empty, as `build.yaml`
-  ## always was here.
+  ## file that is there and cannot be read is not found, as the reader's rule
+  ## (`BuildTaskFileRead.found`) says and the other two front-ends read it.
   let root = if gBuildRoot.len > 0: gBuildRoot else: getCurrentDir()
   let read = proc(relative: string): BuildTaskFileRead =
     let file = root / relative
-    if not fileExists(file):
-      return BuildTaskFileRead(found: false)
-    result = BuildTaskFileRead(found: true)
-    try: result.text = readFile(file)
-    except IOError: discard
+    if fileExists(file):
+      try:
+        return BuildTaskFileRead(found: true, text: readFile(file))
+      except IOError:
+        discard
+    BuildTaskFileRead(found: false)
   loadProjectBuildTasks(read, TaskVariables(
     workspaceFolder: root, windows: defined(windows),
     env: proc(name: string): string = getEnv(name)))
