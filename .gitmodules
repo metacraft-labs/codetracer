@@ -22,8 +22,8 @@
 	branch = master
 [submodule "libs/nim-faststreams"]
 	path = libs/nim-faststreams
-	url = https://github.com/status-im/nim-faststreams.git
-	branch = master
+	url = https://github.com/metacraft-labs/nim-faststreams.git
+	branch = agents
 [submodule "libs/nim-stew"]
 	path = libs/nim-stew
 	url = https://github.com/metacraft-labs/nim-stew.git
