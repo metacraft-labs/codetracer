@@ -29,7 +29,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 141
+const ExpectedAssertions = 155
   ## Asserted against the runtime tally after the last test
   ## (`whenEveryTestRan`). Written last, from a run.
 
@@ -182,6 +182,37 @@ suite "shrink selection with no parse (Shift+Alt+Left)":
     counted r.outcome == ooNoOp
     counted d.selected == "echo(alpha, beta)\n"
 
+  test "right after an edit it never undoes the edit":
+    # REGRESSION. Right after an edit the history's top event is the edit,
+    # and `popUndoSelection` hands back the edit's own inverse (the step
+    # `undo-selection` takes). Shrink took it whenever the selection from
+    # before the edit expanded to the one after it: commenting `foo` leaves
+    # `# foo` selected, which is what Expand makes of the old `foo` range
+    # over the new text, so Shift+Alt+Left uncommented the line.
+    var d = docOf("foo\nbar\n")
+    d.selectSpan(0, 3)
+    discard d.press("Ctrl+/")
+    counted d.text == "# foo\nbar\n"
+    let commented = d.state.selection
+    let r = d.press("Shift+Alt+Left")
+    counted r.operations == @["select-child-syntax"]
+    counted r.outcome == eoMoved            # the key was ours; no text moved
+    counted d.text == "# foo\nbar\n"
+    counted d.state.selection == commented
+    discard d.press("Ctrl+z")               # the edit is still Undo's to take
+    counted d.text == "foo\nbar\n"
+
+  test "nor an indent":
+    var d = docOf("foo\nbar\n")
+    d.selectSpan(0, 3)
+    discard d.press("Ctrl+]")
+    let indented = d.text
+    counted indented != "foo\nbar\n"
+    let r = d.press("Shift+Alt+Left")
+    counted r.operations == @["select-child-syntax"]
+    counted r.outcome == eoMoved
+    counted d.text == indented
+
 # ===========================================================================
 # WITH A PARSE — installed for the current version, retired by an edit
 # ===========================================================================
@@ -277,6 +308,21 @@ suite "a parse delivered for the current version":
     discard d.install(assignmentTree())
     d.selectSpan(4, 13)                     # `a + b * c`, by hand
     counted d.shrinkSteps(1) == @["a"]
+
+  test "with a parse of the edited text, Shrink still leaves the edit alone":
+    # The tree makes the comment a node, so the selection from before the
+    # edit expands to it exactly: the same trap, reached through the parse.
+    var d = docOf("foo\nbar\n")
+    d.selectSpan(0, 3)
+    discard d.press("Ctrl+/")
+    counted d.text == "# foo\nbar\n"
+    counted d.install(treeOf(10, [(0, 10, -1, "module", true),
+                                  (0, 5, 0, "comment", true),
+                                  (6, 9, 0, "identifier", true)])) ==
+            roApplied
+    let r = d.press("Shift+Alt+Left")
+    counted r.outcome == eoMoved
+    counted d.text == "# foo\nbar\n"
 
   test "syntax-left and syntax-right climb out to the enclosing nodes":
     var d = docOf(Assignment)

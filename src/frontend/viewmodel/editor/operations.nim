@@ -2735,16 +2735,24 @@ proc cSelectChildSyntax(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   ##    that one — the same step `undo-selection` takes, so the step it
   ##    leaves goes onto the redo side and `redo-selection` re-expands. VS
   ##    Code's Shrink Selection walks back the chain its Expand built, and
-  ##    does nothing without one. Recomputing the expansion is what tells an
-  ##    expansion from any other recorded selection change (`select-all` from
-  ##    a caret records the caret too), so no other change is undone by it.
+  ##    does nothing without one. Only a selection-only step is taken: right
+  ##    after an edit, `popUndoSelection` hands back the edit's own inverse
+  ##    (the step `undo-selection` takes, as CodeMirror's `undoSelection`
+  ##    does: https://codemirror.net/docs/ref/#commands.undoSelection), and
+  ##    taking it would undo the edit whenever the selection from
+  ##    before it expands to the one after — commenting `foo` leaves `# foo`
+  ##    selected, which is what Expand makes of the old range. Recomputing
+  ##    the expansion is what tells an expansion from any other recorded
+  ##    selection change (`select-all` from a caret records the caret too).
+  ##    So no edit, and no other selection change, is undone by it.
   ## 2. **Into the parse**, when the selection was made some other way and a
   ##    parse is fresh: the first named node strictly inside each range —
   ##    Helix's `shrink_selection` with no history to walk.
   ##
   ## Otherwise there is nothing to shrink to and it is a no-op.
   let step = st.history.popUndoSelection(st.docText.textLen, st.selection)
-  if step.isSome and step.get.tr.selection.isSome:
+  if step.isSome and step.get.kind == hskSelection and
+     step.get.tr.selection.isSome:
     let previous = step.get.tr.selection.get
     if previous != st.selection and
        expandedSelection(env, st, previous) == st.selection:

@@ -24,6 +24,11 @@
   (`vocabulary_generator`'s `reindent-selection` row expects the text to
   change), so making it refuse until it can ask the language — as its own
   doc comment says it should — means restating that sweep.
+- 2026-12-12: `history.popUndoSelection` is CodeMirror's `undoSelection`: when
+  the top event is an edit with no selection recorded after it, it returns
+  the edit's own inverse (`hskChange`). Anything that means "walk back the
+  selection only" (Shrink Selection does) must check
+  `step.kind == hskSelection`, or it undoes the edit.
 - 2026-12-10: A new module in `viewmodel/editor/` must be named in the
   `ScannedModules` lists of the async, history, decoration and wrap laws
   suites (the wrap suite also reads it through `OtherModules`); each goes
