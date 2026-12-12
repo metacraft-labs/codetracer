@@ -127,8 +127,8 @@ ARMS = [
     (
         "LOC-a", "the locator",
         f"{ORACLE}/region_locator.nim",
-        "  let rects = detectWindowRects(img, threshold = threshold,",
-        "  let rects = detectWindowRects(img, threshold = threshold, subdivideFullBleed = false,",
+        "  let rects = detectWindowRectsWith(img, threshold = threshold,",
+        "  let rects = detectWindowRectsWith(img, threshold = threshold, subdivideFullBleed = false,",
         "DECLARED SURVIVOR, measured 2026-11-21 on the six Electron and six GPUI "
         "frames: both front-ends draw a separator under the tool bar and over the "
         "status bar, so at the frame's own threshold every pane is its own "
