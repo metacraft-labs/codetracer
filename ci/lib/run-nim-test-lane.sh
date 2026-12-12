@@ -57,8 +57,10 @@
 #     --file run, a --compile-only run), and when it fails, or ends without a
 #     verdict, the run stops there, before any other file is compiled, naming
 #     the recipe that provides the prerequisites
-#     (`test_lane_prerequisites_recipe`). The lanes that link `isonim_tui`
-#     declare src/frontend/tui/tests/test_tui_build_prerequisites.nim and
+#     (`test_lane_prerequisites_recipe`). The known-failure ledger cannot
+#     excuse its failure, and a lane that never executes its files cannot
+#     declare one. The lanes that link `isonim_tui` declare
+#     src/frontend/tui/tests/test_tui_build_prerequisites.nim and
 #     `just tui-prereqs`. See "THE PREREQUISITES GATE RUNS FIRST" below.
 #
 # Usage:
@@ -437,8 +439,10 @@ lane_run_libs="$(test_lane_run_library_path "${lane}")"
 # — or, far worse, load far enough to report nothing and be scored `OK (0
 # tests)` by a runner that only knows "exit status 0". Forcing it here means
 # `just`, CI and a developer typing the command by hand cannot disagree.
+_ct_never_runs=""
 if [ "${backend}" = "js-browser" ]; then
 	compile_only=1
+	_ct_never_runs="its backend is js-browser, whose output needs a browser"
 fi
 
 # And a lane may declare the same property for itself, for the same reason.
@@ -449,6 +453,28 @@ fi
 # that needs a running issuer and a browser.
 if [ "$(test_lane_is_compile_only "${lane}")" = "1" ]; then
 	compile_only=1
+	_ct_never_runs="test_lane_is_compile_only declares it compile-only"
+fi
+
+# A PREREQUISITES GATE NEEDS A LANE THAT EXECUTES ITS FILES. The gate is RUN
+# even in a --compile-only run ("THE PREREQUISITES GATE RUNS FIRST"), so on a
+# lane that is compile-only by construction (the two blocks above) it would be
+# the one file the lane ever executed, under the backend or in the environment
+# its own declaration says its files cannot run in. Whether it then failed for
+# that reason, stopping every run of the lane over nothing it checks, or passed
+# by luck, it would not be checking what the lane's compiles need. So the
+# declaration is refused here, before anything is compiled, as a declared gate
+# that is missing is refused above.
+if [ -n "${_ct_gate}" ] && [ -n "${_ct_never_runs}" ]; then
+	{
+		echo "run-nim-test-lane.sh: lane '${lane}' declares the prerequisites gate"
+		echo "    ${_ct_gate}"
+		echo "  (test_lane_prerequisites_gate in ci/lib/test-lane-files.sh), but the lane"
+		echo "  never executes its files: ${_ct_never_runs}."
+		echo "  A gate is run, not only compiled, so it cannot belong to such a lane."
+		echo "  Declare no gate for it, or give its checks to a lane that runs its files."
+	} >&2
+	exit 2
 fi
 
 # A WASM lane needs `emcc` ON THE PATH, and its absence must be a FAILURE
@@ -586,11 +612,12 @@ lane_full_output() {
 # tallies (and times) to <i>.res, written when the subshell exits, whichever
 # branch it leaves by -- each `exit 0` below is the old loop's `continue`.
 # `lane_one_file` runs `lane_file_body` in that subshell. A third argument
-# `run` runs the file even in a compile-only run: the lane's prerequisites
-# gate (see "THE PREREQUISITES GATE RUNS FIRST").
+# `gate` marks the lane's prerequisites gate (see "THE PREREQUISITES GATE RUNS
+# FIRST"): it is run even in a compile-only run, and the known-failure ledger
+# cannot excuse it.
 lane_file_body() {
 	# Not `local`: the EXIT trap reads them after the function has returned.
-	idx="$1" f="$2" run_anyway="${3:-}"
+	idx="$1" f="$2" role="${3:-}"
 	files=0 failed=0 passed=0 total_oks=0 total_skips=0 total_checks=0
 	declared_files=0 undeclared_files=0 platform_skipped=0
 	_ct_started="$(_ct_now)"
@@ -770,7 +797,7 @@ printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
 	fi
 	_ct_compiled="$(_ct_now)"
 
-	if [ "${compile_only}" -eq 1 ] && [ "${run_anyway}" != run ]; then
+	if [ "${compile_only}" -eq 1 ] && [ "${role}" != gate ]; then
 		echo "COMPILES (not executed)"
 		passed=$((passed + 1))
 		exit 0
@@ -960,6 +987,19 @@ printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
 		failed=$((failed + 1))
 		exit 0
 	fi
+	# NEVER FOR THE PREREQUISITES GATE. Settled, it would count as passed and
+	# the run would go on to compile every other file against the missing or
+	# stale prerequisite its registered reds report: the row of link errors with
+	# no diagnosis that running the gate first exists to head off. So a gate
+	# whose every red is registered is FAILED, and says why.
+	if [ "${kf_rc}" -eq 3 ] && [ "${role}" = gate ]; then
+		echo "      but this is the lane's prerequisites gate, which the ledger cannot"
+		echo "      excuse: provide what it reports missing, and delete its rows from"
+		echo "      ci/lib/known-test-failures.tsv."
+		lane_full_output "${f}" "test output" "${output}"
+		failed=$((failed + 1))
+		exit 0
+	fi
 	if [ "${kf_rc}" -eq 3 ]; then
 		# Settled: every red is registered and failed for its registered
 		# reason. Counted as passed so the lane's verdict reflects "nothing
@@ -1115,9 +1155,12 @@ printf 'file\toutcome\tcompile_s\trun_s\n' >"${_ct_timings}"
 # So the gate runs HERE, before the loop, in every run, and alone (before any
 # pooled file starts). It is the same per-file run as every other file's —
 # the lane's flags, nimcache, CODETRACER_HOME, user-state guard and scoring —
-# with one difference: it is RUN even in a --compile-only run, because a gate
-# that is compiled and not run establishes nothing, and what it checks is
-# what the compiles are about to need.
+# with two differences. It is RUN even in a --compile-only run, because a gate
+# that is compiled and not run establishes nothing, and what it checks is what
+# the compiles are about to need (which is why a lane that never executes its
+# files may not declare one; that is refused at startup). And the
+# known-failure ledger cannot excuse it: a gate whose every red is registered
+# counts as failed, not settled (THE KNOWN-FAILURE LEDGER, in lane_file_body).
 # When it fails, or ends without a verdict (its run killed), what it printed
 # is shown and the run ends, naming the recipe that provides the
 # prerequisites as the usual remedy; no other file is compiled. That gives up
@@ -1152,7 +1195,7 @@ if [ -n "${_ct_gate}" ]; then
 		echo "    (prerequisites gate, run first: ${_ct_gate};"
 		echo "     not one of this run's files, so it is not counted below)"
 	fi
-	lane_one_file gate "${_ct_gate}" run
+	lane_one_file gate "${_ct_gate}" gate
 	_ct_gate_rc=$?
 	_ct_gate_r="${_ct_pool_dir}/gate"
 	# THE GATE'S VERDICT. Only a verdict lets the run go on: the gate passed

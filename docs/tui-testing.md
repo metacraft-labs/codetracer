@@ -404,8 +404,8 @@ fails, naming `just tui-prereqs`, before any other suite is compiled. A
 missing or stale grammar archive, tree-sitter runtime or Yoga submodule
 otherwise fails every suite at the link step, with an error that does not
 name the cause. Because any failure of that file stops three lanes, it checks
-the link prerequisites and nothing else, and imports only the standard
-library. The rest of what CTUI-0 and
+the link prerequisites and nothing else, imports only the standard library,
+and cannot be excused by the known-failure ledger. The rest of what CTUI-0 and
 CTUI-2 assert about the build — the spec's grammar count, grammar submodules
 left clean, the archive at the path `isonim_tui` bakes in, the test-only flags
 and modules the release binary must not have — is

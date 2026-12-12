@@ -811,13 +811,17 @@ test_lane_run_library_path() {
 # A gate's import closure must link none of the prerequisites it checks, so
 # that it is the one file that still links when they are missing (the TUI
 # gate's is the standard library and test support). It is RUN even in a
-# --compile-only run, since a gate compiled and not run establishes nothing.
-# The runner sees the gate's verdict, not which of its checks failed, so
-# EVERY check in it must be a prerequisite of the lane's compiles and links:
-# one that failed for any other reason would stop every run of the lane over
-# something none of its files needs. `test_tui_build_prerequisites.nim`'s
-# header says why it qualifies; the TUI build checks that are not
-# prerequisites are `test_tui_build_contract.nim`, an ordinary `tui` suite.
+# --compile-only run, since a gate compiled and not run establishes nothing;
+# so a lane that never executes its files (a js-browser backend,
+# `test_lane_is_compile_only` above) cannot declare one, and the runner
+# refuses it at startup. The runner sees the gate's verdict, not which of its
+# checks failed, so EVERY check in it must be a prerequisite of the lane's
+# compiles and links: one that failed for any other reason would stop every
+# run of the lane over something none of its files needs. Nor can the
+# known-failure ledger excuse a gate's failure.
+# `test_tui_build_prerequisites.nim`'s header says why it qualifies; the TUI
+# build checks that are not prerequisites are `test_tui_build_contract.nim`,
+# an ordinary `tui` suite.
 #
 # The GPUI lanes link no terminal renderer (see `gpui-shell`), so they declare
 # no gate: a stale TUI archive must not stop them, and

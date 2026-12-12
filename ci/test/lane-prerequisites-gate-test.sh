@@ -44,7 +44,15 @@
 #   * asked to (a `gate-signal` file naming a signal), the gate fixture sends
 #     that signal to the runner's file subshell that is running it, as the
 #     OOM killer or an operator's `kill` would. A gate whose run was killed
-#     reached no verdict, and must stop the run as a failure does.
+#     reached no verdict, and must stop the run as a failure does;
+#   * the known-failure ledger registers the stale archive's two failing gate
+#     checks, each with its reason, and settles them (it says so): the gate is
+#     still FAILED and the run still stops, while the same ledger settles an
+#     ordinary suite's registered red;
+#   * the lane data, overridden in the scratch copy, makes a lane that
+#     declares the gate compile-only by construction (by declaration, and by a
+#     js-browser backend): the runner refuses it at startup, exit 2, before
+#     anything is compiled.
 #
 # Each run's exact compile list, the files its report gives a verdict, its
 # NIM-LANE-COUNTS line and its timings table are asserted, not only its exit
@@ -555,6 +563,108 @@ for arm in "no-gate-file:${rc_file}:--file test_alpha_pane.nim" "no-gate-shard:$
 		ok "a missing gate fails ${what} (exit 2) by name, before any compile"
 	else
 		bad "a missing gate, ${what}: exit ${rc}, compiled '$(compiled "${name}")'"
+		show "${scratch}/${name}.out"
+	fi
+done
+
+echo "-- the known-failure ledger never excuses the gate"
+# Registered as the ledger requires: the case's exact name, and a signature
+# its own output carries. The ledger SETTLES these rows (it prints so), which
+# is what makes the arm worth anything: the runner must still fail the gate.
+ledger="${work}/ci/lib/known-test-failures.tsv"
+set_archive stale
+{
+	printf 'tui\t%s\t%s\t%s\n' "${gate}" \
+		"the grammar archive exists and is newer than every grammar source" \
+		"grammar sources newer than the archive"
+	printf 'tui\t%s\t%s\t%s\n' "${gate}" \
+		"the archive carries one member per declared grammar" \
+		"archive has no member ct_ts_toml_parser.o"
+} >"${ledger}"
+rc="$(run ledger-gate 1/2 tui)"
+: >"${ledger}"
+stopped_at_gate ledger-gate "${rc}" tui "tui shard 1/2, both of the gate's reds registered" \
+	"None of its 3 file(s) was compiled."
+if grep -qF '2 registered known failure(s), each failing for its registered reason' \
+	"${scratch}/ledger-gate.out" &&
+	grep -qF "but this is the lane's prerequisites gate, which the ledger cannot" \
+		"${scratch}/ledger-gate.out" &&
+	grep -qF "its prerequisites gate failed, so this run stopped" "${scratch}/ledger-gate.out"; then
+	ok "the ledger settles the gate's two registered reds, and the gate is failed anyway, saying why"
+else
+	bad "the registered gate: no settle line, no 'cannot excuse' line, or no 'gate failed' stop message"
+	show "${scratch}/ledger-gate.out"
+fi
+# The control: the same ledger, the same lane and run shape, an ordinary
+# suite. Its registered red is settled and counted passed, so it is the role
+# of the file, and nothing about the rows, that keeps the gate failed.
+set_archive fresh
+cat >"${work}/${alpha}" <<'FIX'
+#!/usr/bin/env bash
+# import isonim_tui
+echo "[Suite] alpha"
+echo "  [OK] alpha renders"
+echo "    alpha drew the wrong border"
+echo "  [FAILED] alpha draws its border"
+exit 1
+FIX
+printf 'tui\t%s\t%s\t%s\n' "${alpha}" "alpha draws its border" "alpha drew the wrong border" >"${ledger}"
+rc="$(run ledger-suite "" tui --file "${alpha}")"
+: >"${ledger}"
+suite alpha >"${work}/${alpha}"
+fresh_run ledger-suite "${rc}" "control: --file test_alpha_pane.nim with its one red registered is settled and passes" \
+	"${gate} ${alpha}" "${gate} ${alpha}" "lane=tui files=1 files-failed=0 case-ok=1" "${alpha}:passed"
+if grep -qF '1 registered known failure(s), each failing for its registered reason' \
+	"${scratch}/ledger-suite.out"; then
+	ok "control: the ledger says it settled the ordinary suite's registered red"
+else
+	bad "control: the ledger did not settle the ordinary suite's registered red"
+	show "${scratch}/ledger-suite.out"
+fi
+
+echo "-- a lane that never executes its files cannot declare a gate"
+# The lane data, overridden in the scratch copy: `tui` made compile-only by
+# its own declaration, then by a js-browser backend. The archive is fresh, so
+# a gate that ran would pass and the run would go on: only the refusal stops
+# it, and before anything is compiled.
+set_archive fresh
+cp "${work}/ci/lib/test-lane-files.sh" "${scratch}/lane-data.saved"
+cat >>"${work}/ci/lib/test-lane-files.sh" <<'SH'
+
+test_lane_is_compile_only() {
+	case "$1" in
+	tui) echo 1 ;;
+	*) echo 0 ;;
+	esac
+}
+SH
+rc_shard="$(run never-runs-shard 1/2 tui)"
+rc_file="$(run never-runs-file "" tui --file "${alpha}")"
+cp "${scratch}/lane-data.saved" "${work}/ci/lib/test-lane-files.sh"
+cat >>"${work}/ci/lib/test-lane-files.sh" <<'SH'
+
+test_lane_backend() {
+	case "$1" in
+	tui) echo js-browser ;;
+	*) echo c ;;
+	esac
+}
+SH
+rc_whole="$(run never-runs-browser "" tui)"
+cp "${scratch}/lane-data.saved" "${work}/ci/lib/test-lane-files.sh"
+for arm in "never-runs-shard:${rc_shard}:test_lane_is_compile_only declares it compile-only:shard 1/2" \
+	"never-runs-file:${rc_file}:test_lane_is_compile_only declares it compile-only:--file test_alpha_pane.nim" \
+	"never-runs-browser:${rc_whole}:its backend is js-browser:the whole lane, js-browser"; do
+	name="${arm%%:*}" rest="${arm#*:}"
+	rc="${rest%%:*}" rest="${rest#*:}"
+	why="${rest%%:*}" what="${rest#*:}"
+	if [ "${rc}" = 2 ] && [ ! -s "${scratch}/${name}.nim" ] &&
+		grep -qF "lane 'tui' declares the prerequisites gate" "${scratch}/${name}.out" &&
+		grep -qF "${gate}" "${scratch}/${name}.out" &&
+		grep -qF "never executes its files: ${why}" "${scratch}/${name}.out"; then
+		ok "${what}: a gate on a lane that never executes its files is refused (exit 2), before any compile"
+	else
+		bad "${what}: exit ${rc}, compiled '$(compiled "${name}")' (want exit 2, nothing compiled, the gate and '${why}' named)"
 		show "${scratch}/${name}.out"
 	fi
 done

@@ -52,6 +52,11 @@
 ## ordinary suite of the `tui` lane, whose failure fails that suite and stops
 ## nothing. A case that is not a link prerequisite belongs there, not here.
 ##
+## Nor can the known-failure ledger (`ci/lib/known-test-failures.tsv`) excuse
+## a failure here: the runner counts a registered failure of the gate as a
+## failure, because a registration would let the run go on to the link errors
+## this file exists to head off.
+##
 ## ## It imports nothing that needs a prerequisite to link
 ##
 ## Deliberately: the prerequisites this file checks are what a compile of the
