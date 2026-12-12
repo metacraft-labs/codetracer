@@ -792,10 +792,11 @@ test_lane_run_library_path() {
 #
 # ci/lib/run-nim-test-lane.sh compiles and runs it FIRST in every run of the
 # lane — the whole lane, a NIM_TEST_LANE_SHARD=i/n shard, a --file run — and
-# when it fails, stops the run there, before any other file is compiled, and
-# names `just <test_lane_prerequisites_recipe>`. When the gate is one of the
-# run's own files it runs once, first, and is counted; otherwise it is run and
-# reported but not counted, so the shards still count each file once.
+# when it fails or ends without a verdict, stops the run there, before any
+# other file is compiled, and names `just <test_lane_prerequisites_recipe>`.
+# When the gate is one of the run's own files it runs once, first, and is
+# counted; otherwise it is run and reported but not counted, so the shards
+# still count each file once.
 #
 # WHY. A missing or stale prerequisite fails each file that needs it, on its
 # own and far from its cause. The three lanes below link `isonim_tui`, so a
@@ -807,10 +808,15 @@ test_lane_run_library_path() {
 # the `tui` lane: in one shard of a sharded run, in no --file run, and in
 # `tui-native` and `tui-real-terminal` not at all.
 #
-# A gate must import nothing that needs the prerequisites it checks — it is the
-# one file that still links when they are missing — and it is RUN even in a
-# --compile-only run, since a gate compiled and not run establishes nothing.
-# `test_tui_build_prerequisites.nim`'s header says why it qualifies.
+# A gate's import closure must link none of the prerequisites it checks, so
+# that it is the one file that still links when they are missing. It may
+# import product code that links none of them (the TUI gate imports the CLI
+# parser, and through it isonim and other siblings it needs in order to
+# compile at all). It is RUN even in a --compile-only run, since a gate
+# compiled and not run establishes nothing. The runner sees its verdict, not
+# which of its checks failed, so a failed check that is not a build
+# prerequisite stops the run too. `test_tui_build_prerequisites.nim`'s header
+# says why it qualifies.
 #
 # The GPUI lanes link no terminal renderer (see `gpui-shell`), so they declare
 # no gate: a stale TUI archive must not stop them, and
@@ -1028,9 +1034,10 @@ test_lane_extra_flags() {
 		#
 		#       READ AT LANE TIME, NOT WRITTEN HERE, and the file's absence is
 		#       deliberately NOT fatal here: the runner runs
-		#       `test_tui_build_prerequisites.nim` — which imports no product
-		#       code precisely so that it still runs — FIRST in every run of
-		#       these lanes, shards and --file runs included
+		#       `test_tui_build_prerequisites.nim` — whose imports link neither
+		#       the grammar archive nor the tree-sitter runtime, precisely so
+		#       that it still runs — FIRST in every run of these lanes, shards
+		#       and --file runs included
 		#       (`test_lane_prerequisites_gate`), and it reports the missing
 		#       record and names `just tui-prereqs` before any suite reaches the
 		#       link step. Failing in this function instead would take that

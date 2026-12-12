@@ -38,11 +38,21 @@
 #     every grammar source; one `ct_ts_<lang>_parser.o` per declared grammar)
 #     and reports it in the real gate's words. The real gate is Nim and needs
 #     a compiler; what is under test here is the RUNNER — that it runs the
-#     gate first, everywhere (a --compile-only run included), and stops on
-#     its failure.
+#     gate first, everywhere (a --compile-only run and a pooled run
+#     included), exactly once, counted only in the run it belongs to, and
+#     stops on its failure;
+#   * asked to (a `gate-signal` file naming a signal), the gate fixture sends
+#     that signal to the runner's file subshell that is running it, as the
+#     OOM killer or an operator's `kill` would. A gate whose run was killed
+#     reached no verdict, and must stop the run as a failure does.
 #
-# Pure bash, git (for `git config -f .gitmodules`) and python3 (the runner's
-# known-failure ledger). Hermetic; a few seconds.
+# Each run's exact compile list, the files its report gives a verdict, its
+# NIM-LANE-COUNTS line and its timings table are asserted, not only its exit
+# status.
+#
+# Pure bash, git (for `git config -f .gitmodules`), python3 (the runner's
+# known-failure ledger) and ps (to find the subshell to signal). Hermetic; a
+# few seconds.
 
 set -uo pipefail
 
@@ -66,6 +76,10 @@ show() { tail -25 "$1" | sed 's/^/       | /'; }
 work="${scratch}/repo"
 tests=src/frontend/tui/tests
 gate="${tests}/test_tui_build_prerequisites.nim"
+alpha="${tests}/test_alpha_pane.nim"
+beta="${tests}/test_beta_pane.nim"
+gamma="${tests}/test_gamma_pane.nim"
+zeta="${tests}/test_zeta_pane.nim"
 archive=build/grammars/libcodetracer_tui_grammars.a
 mkdir -p "${work}/ci" "${work}/${tests}/real_terminal" "${work}/src/frontend/gpui/tests" \
 	"${work}/build/grammars" "${scratch}/bin" "${scratch}/home" "${scratch}/tmp"
@@ -131,10 +145,10 @@ echo "[Suite] $1"
 echo "  [OK] $1 renders"
 FIX
 }
-suite alpha >"${work}/${tests}/test_alpha_pane.nim"
-suite beta >"${work}/${tests}/test_beta_pane.nim"
-suite gamma >"${work}/${tests}/test_gamma_pane.nim"
-suite zeta >"${work}/${tests}/test_zeta_pane.nim"
+suite alpha >"${work}/${alpha}"
+suite beta >"${work}/${beta}"
+suite gamma >"${work}/${gamma}"
+suite zeta >"${work}/${zeta}"
 suite tier2 >"${work}/${tests}/real_terminal/test_tier2_pty.nim"
 # The rr half of Tier 1 is selected by what a suite imports; the line sits
 # after the script's exit, where only the lane's discovery reads it.
@@ -151,11 +165,32 @@ echo "  [OK] gpui projects the dock"
 FIX
 
 # The gate: what test_tui_build_prerequisites.nim asserts about the archive,
-# in its words, with its remedies.
+# in its words, with its remedies. With a `gate-signal` file it instead sends
+# the signal named there to the runner's file subshell that is running it.
 cat >"${work}/${gate}" <<'FIX'
 #!/usr/bin/env bash
 archive=build/grammars/libcodetracer_tui_grammars.a
 echo "[Suite] CTUI-0: TUI build prerequisites"
+if [ -f gate-signal ]; then
+	# The runner's processes among this one's ancestors, outermost first: its
+	# own shell, then the file subshell running this gate (then, when bash
+	# forked one, the command substitution capturing this output).
+	runners=""
+	pid="${PPID}"
+	while [ -n "${pid}" ] && [ "${pid}" -gt 1 ]; do
+		case "$(ps -o args= -p "${pid}")" in
+		"bash ci/lib/run-nim-test-lane.sh "*) runners="${pid} ${runners}" ;;
+		esac
+		pid="$(ps -o ppid= -p "${pid}" | tr -d ' ')"
+	done
+	set -- ${runners}
+	if [ $# -lt 2 ]; then
+		echo "  [FAILED] gate-signal: no runner file subshell among this gate's ancestors"
+		exit 1
+	fi
+	kill -s "$(cat gate-signal)" "$2"
+	exit 0
+fi
 rc=0 stale="" found=0 total=0 missing=""
 for g in $(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' |
 	awk '{print $2}' | grep '^libs/tree-sitter-'); do
@@ -189,7 +224,8 @@ exit "${rc}"
 FIX
 
 # The archive: an `ar` magic and the member names, which is all either reader
-# looks at. `fresh` is built from every grammar, after every source; `stale`
+# looks at. Every one is stamped, so no case depends on the wall clock.
+# `fresh` is built from every grammar, after every source; `stale`
 # predates tree-sitter-toml, as an archive built before it was added does;
 # `older` has every member and a source newer than it.
 build_archive() { # MEMBER-LANGS...
@@ -209,6 +245,7 @@ set_archive() {
 		sources_at 202601010000
 		# shellcheck disable=SC2086 # the list of grammar names
 		build_archive ${langs}
+		touch -t 202601020000 "${work}/${archive}"
 		;;
 	stale)
 		sources_at 202601010000
@@ -227,12 +264,15 @@ set_archive() {
 }
 
 # run NAME SHARD LANE [ARGS...] — the runner in the scratch tree, its report
-# in ${scratch}/NAME.out, the files it compiled in ${scratch}/NAME.nim; prints
-# its exit status. SHARD is i/n, or "" for none.
+# in ${scratch}/NAME.out, the files it compiled in ${scratch}/NAME.nim, the
+# timings table it wrote in ${scratch}/NAME.timings; prints its exit status.
+# SHARD is i/n, or "" for none. ${run_env[@]} adds to its environment.
+run_env=()
 run() {
-	local name="$1" shard="$2"
+	local name="$1" shard="$2" rc
 	shift 2
 	: >"${scratch}/${name}.nim"
+	rm -f "${work}"/test-logs/*.timings.tsv
 	(
 		cd "${work}" || exit 2
 		env -u CODETRACER_HOME -u CODETRACER_TUI_LAYOUT_DIR -u XDG_STATE_HOME \
@@ -240,19 +280,36 @@ run() {
 			-u NIM_TEST_LANE_SHARD ${shard:+NIM_TEST_LANE_SHARD="${shard}"} \
 			HOME="${scratch}/home" TMPDIR="${scratch}/tmp" CT_USER_STATE_SANDBOX=0 \
 			PATH="${scratch}/bin:${PATH}" CT_NIM_CACHE_ROOT="${scratch}/cache/${name}" \
-			STUB_NIM_LOG="${scratch}/${name}.nim" \
+			STUB_NIM_LOG="${scratch}/${name}.nim" ${run_env[@]+"${run_env[@]}"} \
 			timeout 120 bash ci/lib/run-nim-test-lane.sh "$@"
 	) >"${scratch}/${name}.out" 2>&1
-	echo $?
+	rc=$?
+	cat "${work}"/test-logs/*.timings.tsv >"${scratch}/${name}.timings" 2>/dev/null
+	echo "${rc}"
 }
 # compiled NAME — the files the stub compiled, in order, on one line.
 compiled() { tr '\n' ' ' <"${scratch}/$1.nim" | sed 's/ $//'; }
+# reported NAME — the files the run's report gives a verdict line, in order.
+reported() {
+	sed -n 's/^  \(src\/[^ ]*\.nim\) \.\.\. .*/\1/p' "${scratch}/$1.out" | tr '\n' ' ' | sed 's/ $//'
+}
+# counts NAME — the run's NIM-LANE-COUNTS line, from `lane=` to `case-ok=`.
+counts() {
+	sed -n 's/^NIM-LANE-COUNTS: \(lane=[^ ]* files=[0-9]* files-failed=[0-9]* case-ok=[0-9]*\) .*/\1/p' \
+		"${scratch}/$1.out"
+}
+# timings NAME — the rows of the run's timings table, FILE:OUTCOME in order.
+timings() {
+	awk -F'\t' '$1 != "file" { printf "%s%s:%s", sep, $1, $2; sep = " " }' "${scratch}/$1.timings"
+}
 # runner_error NAME — the runner's own stop message, from its ERROR line on.
 runner_error() { sed -n "/^ERROR: lane '/,\$p" "${scratch}/$1.out"; }
 
-# stopped_at_gate NAME RC LANE WHAT — the assertions every stopped run makes.
+# stopped_at_gate NAME RC LANE WHAT HELD — the assertions every stopped run
+# makes. HELD is the message's count of the files it did not compile ("None
+# of its … was compiled."), or "" when the run had no other file.
 stopped_at_gate() {
-	local name="$1" rc="$2" lane="$3" what="$4" err
+	local name="$1" rc="$2" lane="$3" what="$4" held="$5" err got
 	err="$(runner_error "${name}")"
 	if [ "${rc}" = 1 ] && [ "$(compiled "${name}")" = "${gate}" ]; then
 		ok "${what}: stops after the gate (exit 1) and compiles nothing else"
@@ -280,6 +337,35 @@ stopped_at_gate() {
 	else
 		ok "${what}: no link error reaches the report"
 	fi
+	got="$(sed -n 's/^ *\(None of its .* was compiled\.\)$/\1/p' <<<"${err}")"
+	if [ "${got}" = "${held}" ]; then
+		ok "${what}: the message counts what it held back: '${held:-no line, there was none}'"
+	else
+		bad "${what}: the message says '${got}' of what it held back, want '${held}'"
+	fi
+}
+
+# fresh_run NAME RC WHAT COMPILED REPORTED COUNTS TIMINGS — a run that passes:
+# exit 0, and exactly these compiles, verdict lines, counts and timing rows.
+fresh_run() {
+	local name="$1" rc="$2" what="$3" i all=1
+	local -a part=(compiled reported counts timings) want=("$4" "$5" "$6" "$7") got
+	got=("$(compiled "${name}")" "$(reported "${name}")" "$(counts "${name}")" "$(timings "${name}")")
+	[ "${rc}" = 0 ] || all=0
+	for i in 0 1 2 3; do
+		[ "${got[i]}" = "${want[i]}" ] || all=0
+	done
+	if [ "${all}" = 1 ]; then
+		ok "${what}"
+		return
+	fi
+	bad "${what}: exit ${rc}"
+	for i in 0 1 2 3; do
+		[ "${got[i]}" = "${want[i]}" ] && continue
+		echo "       ${part[i]}: got  '${got[i]}'"
+		echo "       ${part[i]}: want '${want[i]}'"
+	done
+	show "${scratch}/${name}.out"
 }
 
 echo "lane-prerequisites-gate-test:"
@@ -290,7 +376,7 @@ set_archive stale
 # would decide a pipeline into grep.
 probe="$(cd "${work}" && STUB_NIM_LOG=/dev/null "${scratch}/bin/nim" c \
 	"-d:isonimTuiGrammarArchive=${work}/${archive}" -o:"${scratch}/probe" \
-	"${tests}/test_alpha_pane.nim" 2>&1)"
+	"${alpha}" 2>&1)"
 probe_rc=$?
 if [ "${probe_rc}" = 1 ] && grep -qF "undefined reference to \`tree_sitter_toml'" <<<"${probe}"; then
 	ok "a suite linked against the stale archive fails: undefined reference to tree_sitter_toml"
@@ -303,8 +389,8 @@ s1="$(cd "${work}" && NIM_TEST_LANE_SHARD=1/2 bash ci/lib/run-nim-test-lane.sh t
 	tr '\n' ' ' | sed 's/ $//')"
 s2="$(cd "${work}" && NIM_TEST_LANE_SHARD=2/2 bash ci/lib/run-nim-test-lane.sh tui --list-shard |
 	tr '\n' ' ' | sed 's/ $//')"
-want_s1="${tests}/test_alpha_pane.nim ${tests}/test_gamma_pane.nim ${tests}/test_zeta_pane.nim"
-want_s2="${tests}/test_beta_pane.nim ${gate}"
+want_s1="${alpha} ${gamma} ${zeta}"
+want_s2="${beta} ${gate}"
 if [ "${s1}" = "${want_s1}" ] && [ "${s2}" = "${want_s2}" ]; then
 	ok "shard 1/2 lists three suites and not the gate; 2/2 lists the gate (--list-shard is the lane's split, gate or no gate)"
 else
@@ -313,21 +399,36 @@ fi
 
 echo "-- a stale archive stops every run up front"
 rc="$(run shard-stale 1/2 tui)"
-stopped_at_gate shard-stale "${rc}" tui "tui shard 1/2"
-rc="$(run file-stale "" tui --file "${tests}/test_alpha_pane.nim")"
-stopped_at_gate file-stale "${rc}" tui "tui --file test_alpha_pane.nim"
+stopped_at_gate shard-stale "${rc}" tui "tui shard 1/2" "None of its 3 file(s) was compiled."
+rc="$(run file-stale "" tui --file "${alpha}")"
+stopped_at_gate file-stale "${rc}" tui "tui --file test_alpha_pane.nim" "None of its 1 file(s) was compiled."
 rc="$(run whole-stale "" tui)"
-stopped_at_gate whole-stale "${rc}" tui "the whole tui lane (the gate sorts fourth)"
+stopped_at_gate whole-stale "${rc}" tui "the whole tui lane (the gate sorts fourth)" \
+	"None of its other 4 file(s) was compiled."
+rc="$(run gate-file-stale "" tui --file "${gate}")"
+stopped_at_gate gate-file-stale "${rc}" tui "tui --file of the gate itself" ""
 rc="$(run compile-only-stale 1/2 tui --compile-only)"
-stopped_at_gate compile-only-stale "${rc}" tui "tui shard 1/2 --compile-only (the gate is run, not only compiled)"
+stopped_at_gate compile-only-stale "${rc}" tui "tui shard 1/2 --compile-only (the gate is run, not only compiled)" \
+	"None of its 3 file(s) was compiled."
+if grep -qF "(except the lane's prerequisites gate, which is run first" "${scratch}/compile-only-stale.out"; then
+	ok "a --compile-only run's banner says the gate is the one file it runs"
+else
+	bad "a --compile-only run's banner does not say that the gate is run"
+	show "${scratch}/compile-only-stale.out"
+fi
+run_env=(CT_LANE_JOBS=2)
+rc="$(run pool-stale 1/2 tui)"
+run_env=()
+stopped_at_gate pool-stale "${rc}" tui "tui shard 1/2, CT_LANE_JOBS=2 (the gate runs before the pool starts)" \
+	"None of its 3 file(s) was compiled."
 rc="$(run tier2-stale 1/1 tui-real-terminal)"
-stopped_at_gate tier2-stale "${rc}" tui-real-terminal "tui-real-terminal shard 1/1"
+stopped_at_gate tier2-stale "${rc}" tui-real-terminal "tui-real-terminal shard 1/1" "None of its 1 file(s) was compiled."
 rc="$(run native-stale "" tui-native --file "${tests}/test_native_pane.nim")"
-stopped_at_gate native-stale "${rc}" tui-native "tui-native --file test_native_pane.nim"
+stopped_at_gate native-stale "${rc}" tui-native "tui-native --file test_native_pane.nim" "None of its 1 file(s) was compiled."
 set_archive older
 rc="$(run shard-older 1/2 tui)"
 if [ "${rc}" = 1 ] && [ "$(compiled shard-older)" = "${gate}" ] &&
-	runner_error shard-older | grep -qF 'just tui-prereqs'; then
+	grep -qF 'just tui-prereqs' <<<"$(runner_error shard-older)"; then
 	ok "an archive older than a grammar source (every member present) stops shard 1/2 too"
 else
 	bad "an archive older than a grammar source: exit ${rc}, compiled '$(compiled shard-older)'"
@@ -344,48 +445,119 @@ else
 	show "${scratch}/gpui-stale.out"
 fi
 
-echo "-- a fresh archive: the gate first, then the run's own files, counted as before"
+echo "-- a fresh archive: the gate first and once, then the run's own files, counted as before"
 set_archive fresh
+rc="$(run whole-fresh "" tui)"
+fresh_run whole-fresh "${rc}" \
+	"the whole lane: the gate first (it sorts fourth), each file once, all five counted and timed in that order" \
+	"${gate} ${alpha} ${beta} ${gamma} ${zeta}" "${gate} ${alpha} ${beta} ${gamma} ${zeta}" \
+	"lane=tui files=5 files-failed=0 case-ok=6" \
+	"${gate}:passed ${alpha}:passed ${beta}:passed ${gamma}:passed ${zeta}:passed"
+if grep -qx 'tui: 5 file(s) passed, 0 failed, 6 case(s)' "${scratch}/whole-fresh.out"; then
+	ok "the whole lane's summary counts the gate among its five files"
+else
+	bad "the whole lane's summary: $(grep '^tui: ' "${scratch}/whole-fresh.out" | head -1)"
+fi
+rc="$(run gate-file-fresh "" tui --file "${gate}")"
+fresh_run gate-file-fresh "${rc}" "--file of the gate: compiled and run once, and counted" \
+	"${gate}" "${gate}" "lane=tui files=1 files-failed=0 case-ok=2" "${gate}:passed"
 rc="$(run shard-fresh 1/2 tui)"
-if [ "${rc}" = 0 ] && [ "$(compiled shard-fresh)" = "${gate} ${want_s1}" ]; then
-	ok "shard 1/2 compiles the gate first, then its three suites, and passes"
-else
-	bad "shard 1/2, fresh: exit ${rc}, compiled '$(compiled shard-fresh)'"
-	show "${scratch}/shard-fresh.out"
-fi
-if grep -qE '^NIM-LANE-COUNTS: lane=tui files=3 files-failed=0 case-ok=3 ' "${scratch}/shard-fresh.out"; then
-	ok "shard 1/2 counts its own three files, not the gate it ran for them"
-else
-	bad "shard 1/2 counts: $(grep '^NIM-LANE-COUNTS' "${scratch}/shard-fresh.out")"
-fi
+fresh_run shard-fresh "${rc}" \
+	"shard 1/2: the gate first, reported, and neither counted nor timed; then its three suites" \
+	"${gate} ${want_s1}" "${gate} ${want_s1}" "lane=tui files=3 files-failed=0 case-ok=3" \
+	"${alpha}:passed ${gamma}:passed ${zeta}:passed"
 rc="$(run own-fresh 2/2 tui)"
-if [ "${rc}" = 0 ] && [ "$(compiled own-fresh)" = "${gate} ${tests}/test_beta_pane.nim" ] &&
-	[ "$(grep -c "^  ${gate} \.\.\. " "${scratch}/own-fresh.out")" = 1 ] &&
-	grep -qE '^NIM-LANE-COUNTS: lane=tui files=2 files-failed=0 case-ok=3 ' "${scratch}/own-fresh.out"; then
-	ok "shard 2/2, which holds the gate, runs it once, first, and counts it"
+fresh_run own-fresh "${rc}" "shard 2/2, which holds the gate: it runs once, first, and is counted and timed" \
+	"${gate} ${beta}" "${gate} ${beta}" "lane=tui files=2 files-failed=0 case-ok=3" \
+	"${gate}:passed ${beta}:passed"
+rc="$(run file-fresh "" tui --file "${zeta}")"
+fresh_run file-fresh "${rc}" "--file test_zeta_pane.nim: the gate, then the file, which alone is counted" \
+	"${gate} ${zeta}" "${gate} ${zeta}" "lane=tui files=1 files-failed=0 case-ok=1" "${zeta}:passed"
+rc="$(run compile-only-fresh 1/2 tui --compile-only)"
+fresh_run compile-only-fresh "${rc}" \
+	"shard 1/2 --compile-only: the gate is run, its three suites are only compiled (no case runs)" \
+	"${gate} ${want_s1}" "${gate} ${want_s1}" "lane=tui files=3 files-failed=0 case-ok=0" \
+	"${alpha}:passed ${gamma}:passed ${zeta}:passed"
+if grep -qxF "  ${gate} ... OK (2 tests)" "${scratch}/compile-only-fresh.out" &&
+	[ "$(grep -c ' \.\.\. COMPILES (not executed)$' "${scratch}/compile-only-fresh.out")" = 3 ]; then
+	ok "shard 1/2 --compile-only: the gate ran its two cases; its three suites were compiled, not executed"
 else
-	bad "shard 2/2: exit ${rc}, compiled '$(compiled own-fresh)'; $(grep '^NIM-LANE-COUNTS' "${scratch}/own-fresh.out")"
-	show "${scratch}/own-fresh.out"
+	bad "shard 1/2 --compile-only: the gate did not run, or a suite was executed"
+	show "${scratch}/compile-only-fresh.out"
 fi
-rc="$(run file-fresh "" tui --file "${tests}/test_zeta_pane.nim")"
-if [ "${rc}" = 0 ] && [ "$(compiled file-fresh)" = "${gate} ${tests}/test_zeta_pane.nim" ] &&
-	grep -qE '^NIM-LANE-COUNTS: lane=tui files=1 files-failed=0 case-ok=1 ' "${scratch}/file-fresh.out"; then
-	ok "--file test_zeta_pane.nim runs the gate, then the file, and counts the file alone"
+run_env=(CT_LANE_JOBS=2)
+rc="$(run pool-fresh "" tui)"
+run_env=()
+pool_sorted="$(sort "${scratch}/pool-fresh.nim" | tr '\n' ' ' | sed 's/ $//')"
+want_sorted="$(printf '%s\n' "${gate}" "${alpha}" "${beta}" "${gamma}" "${zeta}" | sort | tr '\n' ' ' | sed 's/ $//')"
+if [ "$(head -1 "${scratch}/pool-fresh.nim")" = "${gate}" ] && [ "${pool_sorted}" = "${want_sorted}" ]; then
+	ok "the whole lane, CT_LANE_JOBS=2: the gate is compiled first, before the pool, and each file once"
 else
-	bad "--file, fresh: exit ${rc}, compiled '$(compiled file-fresh)'"
-	show "${scratch}/file-fresh.out"
+	bad "the whole lane, CT_LANE_JOBS=2: compiled '$(compiled pool-fresh)'"
 fi
+fresh_run pool-fresh "${rc}" "the whole lane, CT_LANE_JOBS=2: reported, counted and timed in the lane's order, gate first" \
+	"$(compiled pool-fresh)" "${gate} ${alpha} ${beta} ${gamma} ${zeta}" \
+	"lane=tui files=5 files-failed=0 case-ok=6" \
+	"${gate}:passed ${alpha}:passed ${beta}:passed ${gamma}:passed ${zeta}:passed"
 
-echo "-- a declared gate that is missing is refused by name"
+echo "-- a gate whose run is killed reached no verdict, and stops the run"
+set_archive fresh
+for sig in TERM KILL; do
+	echo "${sig}" >"${work}/gate-signal"
+	rc="$(run "killed-${sig}" 1/2 tui)"
+	rm -f "${work}/gate-signal"
+	err="$(runner_error "killed-${sig}")"
+	if [ "${rc}" = 1 ] && [ "$(compiled "killed-${sig}")" = "${gate}" ]; then
+		ok "SIG${sig} to the gate's file subshell: the run stops (exit 1) and compiles nothing else"
+	else
+		bad "SIG${sig} to the gate's file subshell: exit ${rc}, compiled '$(compiled "killed-${sig}")'"
+		show "${scratch}/killed-${sig}.out"
+	fi
+	if grep -qF "its prerequisites gate ended without a verdict" <<<"${err}" &&
+		grep -qF "(exit status $((128 + $(kill -l "${sig}")))" <<<"${err}"; then
+		ok "SIG${sig}: the message says the gate ended without a verdict, and how its run ended"
+	else
+		bad "SIG${sig}: no message that the gate ended without a verdict (status $((128 + $(kill -l "${sig}"))))"
+		show "${scratch}/killed-${sig}.out"
+	fi
+done
+
+echo "-- a gate that this platform skips does not hold the run"
+# As any file declared for another platform is skipped: here, by the lane
+# data's own declaration, overridden in the scratch copy for this one run.
+cp "${work}/ci/lib/test-lane-files.sh" "${scratch}/lane-data.saved"
+cat >>"${work}/ci/lib/test-lane-files.sh" <<'SH'
+
+test_lane_file_skip_reason() {
+	case "$1" in
+	src/frontend/tui/tests/test_tui_build_prerequisites.nim) printf '%s\n' elsewhere-only ;;
+	esac
+	return 0
+}
+SH
+rc="$(run gate-skipped 1/2 tui)"
+cp "${scratch}/lane-data.saved" "${work}/ci/lib/test-lane-files.sh"
+fresh_run gate-skipped "${rc}" "shard 1/2, the gate skipped on this platform: reported as skipped, then its three suites" \
+	"${want_s1}" "${gate} ${want_s1}" "lane=tui files=3 files-failed=0 case-ok=3" \
+	"${alpha}:passed ${gamma}:passed ${zeta}:passed"
+
+echo "-- a declared gate that is missing is refused by name, in every kind of run"
 mv "${work}/${gate}" "${scratch}/gate.saved"
-rc="$(run no-gate "" tui --file "${tests}/test_alpha_pane.nim")"
+rc_file="$(run no-gate-file "" tui --file "${alpha}")"
+rc_shard="$(run no-gate-shard 1/2 tui)"
+rc_whole="$(run no-gate-whole "" tui)"
 mv "${scratch}/gate.saved" "${work}/${gate}"
-if [ "${rc}" = 2 ] && [ ! -s "${scratch}/no-gate.nim" ] && grep -qF "${gate}" "${scratch}/no-gate.out"; then
-	ok "a missing gate fails the run (exit 2) by name, before any compile"
-else
-	bad "a missing gate: exit ${rc}, compiled '$(compiled no-gate)'"
-	show "${scratch}/no-gate.out"
-fi
+for arm in "no-gate-file:${rc_file}:--file test_alpha_pane.nim" "no-gate-shard:${rc_shard}:shard 1/2" \
+	"no-gate-whole:${rc_whole}:the whole lane"; do
+	name="${arm%%:*}" rest="${arm#*:}"
+	rc="${rest%%:*}" what="${rest#*:}"
+	if [ "${rc}" = 2 ] && [ ! -s "${scratch}/${name}.nim" ] && grep -qF "${gate}" "${scratch}/${name}.out"; then
+		ok "a missing gate fails ${what} (exit 2) by name, before any compile"
+	else
+		bad "a missing gate, ${what}: exit ${rc}, compiled '$(compiled "${name}")'"
+		show "${scratch}/${name}.out"
+	fi
+done
 
 echo
 if [ "${failures}" -eq 0 ]; then

@@ -184,6 +184,15 @@ pkgs.mkShell {
     # nothing.
     pre-commit
     prek
+
+    # `ci/test/lane-prerequisites-gate-test.sh` kills a TUI lane's
+    # prerequisites gate mid-run, as the OOM killer or an operator would, to
+    # show that a gate with no verdict stops the run; its fixture finds the
+    # runner's file subshell among its ancestors with `ps -o ppid=` and
+    # `ps -o args=`.
+    # On Linux this is procps-ng; nixpkgs maps it to the platform's own `ps`
+    # elsewhere.
+    procps
   ];
 
   shellHook = ''

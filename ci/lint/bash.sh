@@ -84,7 +84,7 @@ export GIT_CONFIG_KEY_1=tag.gpgsign GIT_CONFIG_VALUE_1=false
 # while `command -v python3` said yes throughout. Requirements are declared here
 # in the form `require-tools.sh` can actually check.
 lint_step "tools this stage invokes are present" \
-	bash ci/lib/require-tools.sh shellcheck bash just git python3 python3:yaml node awk diff sort comm timeout openssl sha256sum curl pre-commit prek direnv
+	bash ci/lib/require-tools.sh shellcheck bash just git python3 python3:yaml node awk diff sort comm timeout openssl sha256sum curl pre-commit prek direnv ps
 
 # In parallel, a few files per shellcheck: with `external-sources=true` every
 # script re-analyses what it sources, so single files take 10-30 s, and one
@@ -920,7 +920,8 @@ lint_step "contract suite: a test lane does not wait for its own RunQuota relay"
 # shard only; every other shard reported `undefined reference to
 # tree_sitter_toml` link failures and no cause. The suite runs the real runner
 # and lane data over a scratch tree, with a `nim` stub that links the way ld
-# does. Pure bash, git and python3.
+# does, and kills the gate mid-run to show that no verdict stops the run too.
+# Pure bash, git, python3 and ps.
 lint_step "contract suite: a TUI lane's prerequisites gate runs first in every shard and --file run" \
 	bash ci/test/lane-prerequisites-gate-test.sh
 

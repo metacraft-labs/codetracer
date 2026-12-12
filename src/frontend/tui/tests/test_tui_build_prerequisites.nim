@@ -38,11 +38,17 @@
 ## So it is the one file in the lane that still runs when everything else
 ## cannot.
 ##
-## The one product module it does import is `app/cli`, and the rule is intact
-## rather than bent: `cli.nim` imports `std/strutils` and `src/ct/version` (which
-## imports `strutils` and nothing else). It emits no `{.passl.}`, links no
-## archive and spawns nothing, so importing it cannot make this suite depend on
-## a prerequisite it exists to report. It is imported because the alternative —
+## The rule is about what the import closure LINKS. The one product module this
+## file imports is `app/cli`, and through it (its theme modules and
+## `codetracer_embed`) the closure reaches isonim, isonim-tui's text and width
+## modules, nim-agents and nim-everywhere: this file needs those checkouts to
+## compile, as every suite of the lane does. None of it reaches a module that
+## puts a prerequisite this file checks on the link line — isonim-tui's
+## `treesitter_ffi` (the grammar archive and `-ltree-sitter`), the syntax
+## highlighter (the grammars' `tree_sitter_<lang>` symbols) or isonim's Yoga
+## bindings (which `{.compile.}` the Yoga sources) — so a missing or stale
+## archive, runtime or Yoga submodule leaves it linking, and an import added
+## here must keep it so. `app/cli` is imported because the alternative —
 ## grepping `cli.nim` for a flag spelling — is the vocabulary match
 ## Verification-Harness-Traps §4d is about: a future comment mentioning the flag
 ## would redden it, and a parser that started ACCEPTING the flag while the
@@ -58,8 +64,10 @@
 ## (`test_lane_prerequisites_gate` in `ci/lib/test-lane-files.sh`). As one
 ## file of the `tui` lane it reached one shard only, and no `--file` run: the
 ## other shards reported a stale grammar archive only as link errors, one per
-## suite that reaches the syntax highlighter. The import rule above is what
-## makes running it first possible.
+## suite that reaches the syntax highlighter. The rule above is what makes
+## running it first possible. The runner sees this file's verdict, not which
+## case failed, so ANY failed case here stops every run of those lanes, a case
+## that checks no build prerequisite included.
 
 # `std/times` is here for the `<` on `Time` that the freshness comparison
 # needs; `std/os` returns `Time` values but does not export the comparison.

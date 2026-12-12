@@ -51,11 +51,12 @@
 #     invisible-coverage failure this whole area is about.
 #
 #   * A lane may declare a PREREQUISITES GATE (`test_lane_prerequisites_gate`
-#     in ci/lib/test-lane-files.sh): the one file that checks what every other
-#     file of the lane needs in order to compile and link. It is compiled and
-#     RUN FIRST in every run (the whole lane, a shard, a --file run), and when
-#     it fails the run stops there, before any other file is compiled, naming
-#     the recipe that provides the prerequisites
+#     in ci/lib/test-lane-files.sh): the one file that checks, among other
+#     things, what every other file of the lane needs in order to compile and
+#     link. It is compiled and RUN FIRST in every run (the whole lane, a
+#     shard, a --file run, a --compile-only run), and when it fails, or ends
+#     without a verdict, the run stops there, before any other file is
+#     compiled, naming the recipe that provides the prerequisites
 #     (`test_lane_prerequisites_recipe`). The lanes that link `isonim_tui`
 #     declare src/frontend/tui/tests/test_tui_build_prerequisites.nim and
 #     `just tui-prereqs`. See "THE PREREQUISITES GATE RUNS FIRST" below.
@@ -72,10 +73,12 @@
 # (ci/test/php-recorder-consumers.sh) runs one vm-native suite this way.
 #
 # NIM_TEST_LANE_SHARD=i/n runs one shard of the lane: every n-th of its files,
-# starting with the i-th, so the n shards together run each file exactly once
-# (ci/test/nim-test-lane-shard-test.sh holds them to the lane). CI runs the
-# terminal lanes in shards because one job cannot compile ~225 files within its
-# timeout (run 43859070538). --list-shard prints the shard's files and exits.
+# starting with the i-th, so the n shards together run and count each file
+# exactly once (ci/test/nim-test-lane-shard-test.sh holds them to the lane).
+# The one exception is a lane's prerequisites gate: every shard runs it first,
+# and only the shard it belongs to counts it. CI runs the terminal lanes in
+# shards because one job cannot compile ~225 files within its timeout (run
+# 43859070538). --list-shard prints the shard's files and exits.
 #
 # Environment:
 #   CT_NIM_CACHE_ROOT  nimcache root (default /tmp/ct-nim-cache-<uid>/<checkout>-<tag>)
@@ -506,6 +509,10 @@ fi
 if [ "${compile_only}" -eq 1 ]; then
 	echo "    (compile-only: these files are never executed — see"
 	echo "     ci/lib/test-lane-files.sh for why)"
+	if [ -n "${_ct_gate}" ]; then
+		echo "    (except the lane's prerequisites gate, which is run first: a gate"
+		echo "     that is compiled and not run establishes nothing)"
+	fi
 fi
 
 failed=0
@@ -1109,13 +1116,16 @@ printf 'file\toutcome\tcompile_s\trun_s\n' >"${_ct_timings}"
 # pooled file starts). It is the same per-file run as every other file's —
 # the lane's flags, nimcache, CODETRACER_HOME, user-state guard and scoring —
 # with one difference: it is RUN even in a --compile-only run, because a gate
-# that is compiled and not run establishes nothing, and what it checks is
-# what the compiles are about to need. When it fails, its whole report is
-# printed and the run ends, naming the recipe that provides the
-# prerequisites; no other file is compiled. That gives up the results of the
-# suites that would not have needed the missing piece: the run fails either
-# way, and this way it fails once, up front, with the cause and the remedy
-# instead of a row of link errors.
+# that is compiled and not run establishes nothing, and the build
+# prerequisites among its checks are what the compiles are about to need.
+# When it fails, or ends without a verdict (its run killed), what it printed
+# is shown and the run ends, naming the recipe that provides the
+# prerequisites as the usual remedy; no other file is compiled. That gives up
+# the results of the suites that would not have needed the missing piece: the
+# run fails either way, and this way it fails once, up front, with the cause
+# and the remedy instead of a row of link errors. The runner sees the gate's
+# verdict, not which of its checks failed, so ANY failed check stops the run,
+# a check that is not a build prerequisite included.
 #
 # EXACTLY ONCE, AND COUNTED ONLY WHERE IT BELONGS. When the gate is one of this
 # run's own files (its shard, the whole `tui` lane, `--file` of the gate), this
@@ -1142,33 +1152,55 @@ if [ -n "${_ct_gate}" ]; then
 		echo "     not one of this run's files, so it is not counted below)"
 	fi
 	lane_one_file gate "${_ct_gate}" run
+	_ct_gate_rc=$?
 	_ct_gate_r="${_ct_pool_dir}/gate"
-	# Field 3 of a report's tallies is its failed-file count. No tallies at all
-	# means its subshell was killed before it could write them: not a pass.
-	_ct_gate_failed=1
-	if [ -f "${_ct_gate_r}.res" ]; then
-		IFS=$'\t' read -r _ _ _ct_gate_failed _ <"${_ct_gate_r}.res"
+	# THE GATE'S VERDICT. Only a verdict lets the run go on: the gate passed
+	# (a file the known-failure ledger settles counts as passed, as it does
+	# anywhere in the lane), or this platform skips it, as it skips any file
+	# declared for another platform. A failure stops the run, and so does NO
+	# verdict, which is not a pass. A file subshell writes its tallies from
+	# its EXIT trap, and SIGTERM, SIGINT and SIGHUP run that trap too: a gate
+	# ended by one leaves tallies with nothing passed and nothing failed, and
+	# dies of the signal (status 128+n). One ended by SIGKILL leaves no tallies
+	# at all. Fields 2, 3 and 9 of the tallies are the passed, failed and
+	# platform-skipped file counts.
+	_ct_gate_verdict=none
+	if [ "${_ct_gate_rc}" -lt 128 ] && [ -f "${_ct_gate_r}.res" ]; then
+		IFS=$'\t' read -r _ _ct_gate_passed _ct_gate_failed _ _ _ _ _ _ct_gate_skipped _ \
+			<"${_ct_gate_r}.res"
+		if [ "${_ct_gate_failed}" != 0 ]; then
+			_ct_gate_verdict=failed
+		elif [ "${_ct_gate_passed}" = 1 ] || [ "${_ct_gate_skipped}" = 1 ]; then
+			_ct_gate_verdict=passed
+		fi
 	fi
-	if [ "${_ct_gate_failed}" != 0 ]; then
+	if [ "${_ct_gate_verdict}" != passed ]; then
 		cat "${_ct_gate_r}.out" 2>/dev/null
 		cat "${_ct_gate_r}.err" >&2 2>/dev/null
 		{
 			echo ""
-			echo "ERROR: lane '${lane}': its prerequisites gate failed, so this run stopped"
-			echo "       before compiling any of its other ${#_ct_rest[@]} file(s)."
-			if [ -f "${_ct_gate_r}.res" ]; then
-				echo "       gate: ${_ct_gate} (its report is above)"
+			if [ "${_ct_gate_verdict}" = failed ]; then
+				echo "ERROR: lane '${lane}': its prerequisites gate failed, so this run stopped."
 			else
-				echo "       gate: ${_ct_gate} (it left no report: was its run killed?)"
+				echo "ERROR: lane '${lane}': its prerequisites gate ended without a verdict"
+				echo "       (exit status ${_ct_gate_rc}: was its run killed?), so this run stopped."
 			fi
-			echo "       This lane's suites need what the gate checks in order to compile"
-			echo "       and link. Run anyway, each suite that needs a missing or stale"
-			echo "       piece fails on its own, typically at the link step, with an error"
-			echo "       that does not name the cause."
-			if [ -n "${_ct_gate_recipe}" ]; then
-				echo "       For a missing or stale prerequisite, run"
-				echo "         just ${_ct_gate_recipe}"
-				echo "       and then this run again."
+			if [ "${#_ct_rest[@]}" -gt 0 ]; then
+				echo "       None of its ${_ct_gate_own:+other }${#_ct_rest[@]} file(s) was compiled."
+			fi
+			echo "       gate: ${_ct_gate}"
+			if [ "${_ct_gate_verdict}" = failed ]; then
+				echo "       Its report is above, and each check that failed there names its"
+				echo "       remedy: do what it says, then run this again."
+				if [ -n "${_ct_gate_recipe}" ]; then
+					echo "       For a missing or stale build prerequisite that is usually"
+					echo "         just ${_ct_gate_recipe}"
+				fi
+				echo "       A file built without a prerequisite it needs fails on its own,"
+				echo "       typically at the link step, with an error that does not name the"
+				echo "       cause, which is why the run stops here."
+			else
+				echo "       What it printed before it ended is above. Run this again."
 			fi
 		} >&2
 		exit 1

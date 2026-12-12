@@ -11,11 +11,12 @@
 # each lane run hung after its last file, each side waiting for the other
 # (codetracer-pm issues/2026-12-04-the-nim-lane-runner-waits-forever-for-its-own-runquota-relay.md).
 #
-# This runs the real runner, from a scratch copy of ci/lib, on one file, with
-# a stub `nim` and with the sandbox replaced by a stand-in relay of the same
-# shape: a background job of the runner's shell that exits only when its
-# parent does. The run must end well inside the timeout, report its file, and
-# leave the stand-in gone with the shell.
+# This runs the real runner, from a scratch copy of ci/lib, on one file (after
+# the `tui` lane's prerequisites gate, which every run of the lane runs first;
+# a stub stands in for it), with a stub `nim` and with the sandbox replaced by
+# a stand-in relay of the same shape: a background job of the runner's shell
+# that exits only when its parent does. The run must end well inside the
+# timeout, report its file, and leave the stand-in gone with the shell.
 set -uo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
