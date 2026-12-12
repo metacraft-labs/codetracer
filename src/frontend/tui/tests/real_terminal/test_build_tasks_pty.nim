@@ -199,7 +199,7 @@ suite "build tasks and the editor's marks on a real terminal":
     ck sess.snap().findRow("int first = 1;")[0] < 0
     sess.omnibox(":build")
     let (nr, _) = sess.waitFor(
-      "No build tasks: add a `tasks.json` build task or `.codetracer/build.yaml`")
+      "No build tasks: add a tasks.json build task or .codetracer/build.yaml")
     ck nr >= 0
     sess.send("\x1b")
     sleep(400)

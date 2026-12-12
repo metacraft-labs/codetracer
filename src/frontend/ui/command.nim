@@ -182,13 +182,13 @@ proc eventuallyClearPlaceholder(self: CommandPaletteComponent, value: cstring) =
 
 var buildTaskChoices: seq[OmnibarEntry]
   ## The build task picker's entries as the palette lists them, row for row
-  ## (a row with an empty target is the task file's problem, said).
+  ## (a row with an empty target is what `pickerNote` says, not a task).
 
 proc buildTaskResults(query: string): seq[CommandPanelResult] =
   ## Build-Output-Pane.md §3.11, §3.12: `:build: …` — the project's tasks and
   ## the BUILD panel's commands, ranked by the shared omnibox rule (the
-  ## default task first with nothing typed); the task file's first problem,
-  ## if it has one, as a warning row above them.
+  ## default task first with nothing typed); what `pickerNote` says (a task
+  ## file's problem, or a `build.yaml` ignored) as a warning row above them.
   let c = build_pane.desktopBuildTasks()
   let needle = classifyOmnibarQuery(query).needle
   buildTaskChoices = @[]

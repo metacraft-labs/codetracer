@@ -10,10 +10,11 @@
 ##
 ## 1. a `tasks.json` — `.vscode/tasks.json`, else one at the folder's root,
 ##    the first that exists — whose tasks in the `build` group are build
-##    tasks, and a `package.json` whose `build` script is the task
-##    `npm: build` (`npm run build`), after them;
-## 2. `.codetracer/build.yaml`, read only when neither of those declares a
-##    build task;
+##    tasks (an npm task runs `npm run <script>`), and a `package.json` whose
+##    `build` script is the task `npm: build` (`npm run build`), after them;
+## 2. `.codetracer/build.yaml`, used only when neither of those declares a
+##    build task; when one does, a `build.yaml` that is there is said to be
+##    ignored (`notes`), so its tasks never vanish without a word;
 ## 3. with no `build.yaml` either, the command the session's program was built
 ##    with, when it knows one (the desktop's `trace.compileCommand`, from the
 ##    configuration's `defaultBuild`), as the one task, `default`;
@@ -114,6 +115,15 @@ type
     problems*: seq[string]
       ## What the file got wrong, each `<source>:<line>: <what>`. A task with
       ## a problem is not in `tasks`.
+    notes*: seq[string]
+      ## What the picker says about how the list was made that is no file's
+      ## fault: a `build.yaml` that is there and is ignored, because
+      ## `tasks.json` or `package.json` declares the build tasks.
+    noDefault*: bool
+      ## The file marked more than one task as the default, so none is: not
+      ## the task named `default`, not the only build task either. The
+      ## project asked for a default and did not say which; `problems` names
+      ## the tasks it marked.
     inferred*: bool
       ## The one task is the session's own build command (§5.2), not a file's.
 
@@ -191,10 +201,11 @@ const
     "Show an earlier build", "List the build tasks"]
     ## The picker's second column for the four words, in `BuildVerbWords`'
     ## order.
-  NoBuildTasksText* = "No build tasks: add a `tasks.json` build task or `" &
-                      BuildTasksFile & "` to the project"
+  NoBuildTasksText* = "No build tasks: add a tasks.json build task or " &
+                      BuildTasksFile & " to the project"
     ## What a build asked for in a project that declares no task says: the
-    ## files a task can be added to, in the order they are read.
+    ## files a task can be added to, in the order they are read. Plain text,
+    ## no Markdown: the status lines that show it print every character.
   BuildAlreadyRunningText* = "a build is already running; :build: stop it first"
   NoProjectFolderBuildText* = NoProjectFolderText &
     " There is nothing to build: open the project's folder to build it."
@@ -266,6 +277,32 @@ proc boolOf(v: string): tuple[ok, value: bool] =
   of "false", "no", "off": (true, false)
   else: (false, false)
 
+proc quotedNames(names: seq[string]): string =
+  ## `"a" and "b"`; `"a", "b" and "c"`.
+  for i, name in names:
+    if i > 0:
+      result.add(if i == names.high: " and " else: ", ")
+    result.add '"' & name & '"'
+
+proc refuseSeveralDefaults(c: var BuildTaskConfig; file, mark: string) =
+  ## Two defaults are no default, in either file: which one `:build` ran
+  ## would depend on the order of the file, which nothing on screen shows.
+  ## The tasks are listed unmarked (`noDefault`), the picker asks, and a
+  ## problem names every task that says `mark` — plain text, for the status
+  ## line it is shown on.
+  var marked: seq[string]
+  for t in c.tasks:
+    if t.isDefault:
+      marked.add t.name
+  if marked.len < 2:
+    return
+  for t in c.tasks.mitems:
+    t.isDefault = false
+  c.noDefault = true
+  c.problems.add file & ": tasks " & quotedNames(marked) &
+    (if marked.len == 2: " both say " else: " all say ") & mark &
+    "; none is the default"
+
 proc parseBuildTasks*(text: string; source = BuildTasksFile): BuildTaskConfig =
   ## `.codetracer/build.yaml` (§3.6):
   ##
@@ -280,7 +317,8 @@ proc parseBuildTasks*(text: string; source = BuildTasksFile): BuildTaskConfig =
   ## The block YAML of §3.6 and §5.2, read strictly: an unknown key, a task
   ## without a `command`, a value that is not a scalar is a problem with its
   ## line, and the task it is in is left out — a file that half-parsed must not
-  ## run the half it understood under the name of the whole.
+  ## run the half it understood under the name of the whole. Two tasks with
+  ## `default: true` make no default (`refuseSeveralDefaults`).
   result.source = source
   let lines = text.splitLines
   var inTasks = false
@@ -396,12 +434,7 @@ proc parseBuildTasks*(text: string; source = BuildTasksFile): BuildTaskConfig =
                      "' (command, problemMatcher, group, default, cwd)")
       curBad = true
   result.flush()
-  var defaults = 0
-  for t in result.tasks:
-    if t.isDefault: inc defaults
-  if defaults > 1:
-    result.problems.add source & ": " & $defaults &
-      " tasks say `default: true`; the first is the default"
+  result.refuseSeveralDefaults(source, "default: true")
 
 proc inferredBuildTasks*(command: string): BuildTaskConfig =
   ## §5.2: no project file, and the session knows the command its program was
@@ -480,17 +513,7 @@ proc declaredBuildTasks(read: BuildTaskFileReader;
       result.addDeclaredTask(BuildTask(
         name: action.label, command: taskCommandLine(action), group: btgBuild,
         isDefault: action.isDefault, cwd: action.cwd), "tasks.json")
-    var defaults = 0
-    for t in result.tasks:
-      if t.isDefault: inc defaults
-    if defaults > 1:
-      # Two defaults are no default: which one `:build` ran would depend on
-      # the order of the file, which nothing on screen shows. The picker
-      # asks instead, and says why.
-      for t in result.tasks.mitems:
-        t.isDefault = false
-      result.problems.add "tasks.json: " & $defaults &
-        " build tasks say `isDefault`; none is the default"
+    result.refuseSeveralDefaults("tasks.json", "isDefault")
     if result.tasks.len > 0:
       result.source = name
     break
@@ -519,9 +542,10 @@ proc loadProjectBuildTasks*(read: BuildTaskFileReader; vars: TaskVariables;
                             inferredCommand = ""): BuildTaskConfig =
   ## The project's task list, read NOW through the front-end's `read`, in the
   ## order the module header gives: the build tasks of its `tasks.json` and
-  ## its `package.json`; else `.codetracer/build.yaml`'s tasks, read only
-  ## then; else `inferredCommand` (the session's own build command, "" when
-  ## it knows none) as the one task `default`; else none.
+  ## its `package.json`; else `.codetracer/build.yaml`'s tasks, used only
+  ## then (when they are not, a `build.yaml` that is there is said to be
+  ## ignored, in `notes`); else `inferredCommand` (the session's own build
+  ## command, "" when it knows none) as the one task `default`; else none.
   ##
   ## `vars` is what the host knows for the VS Code variables a `tasks.json`
   ## task may use — the project folder first of all. A task that uses a
@@ -538,7 +562,13 @@ proc loadProjectBuildTasks*(read: BuildTaskFileReader; vars: TaskVariables;
     return BuildTaskConfig()
   let declared = declaredBuildTasks(read, vars)
   if declared.tasks.len > 0:
-    return declared
+    result = declared
+    if read(BuildTasksFile).found:
+      # Its tasks are not offered, and the developer who wrote them is told
+      # so rather than left to wonder where they went.
+      result.notes.add BuildTasksFile & " is ignored: " & declared.source &
+        " declares the build tasks"
+    return
   let yaml = read(BuildTasksFile)
   result = loadBuildTasks(yaml.text, yaml.found, inferredCommand)
   result.problems = declared.problems & result.problems
@@ -550,9 +580,11 @@ proc shadowed*(t: BuildTask): bool =
 
 proc defaultTask*(c: BuildTaskConfig): tuple[found: bool; task: BuildTask] =
   ## The task `:build` runs and the picker puts first: the `tasks.json` build
-  ## task with `group.isDefault`, or `build.yaml`'s first `default: true`
-  ## (the loader marks no `tasks.json` task when two say `isDefault`); else
-  ## the one named `default`; else the only task in the `build` group.
+  ## task with `group.isDefault`, or `build.yaml`'s task with `default: true`;
+  ## else the one named `default`; else the only task in the `build` group.
+  ## A file that marked two or more has none (`noDefault`): the picker asks.
+  if c.noDefault:
+    return (false, BuildTask())
   for t in c.tasks:
     if t.isDefault:
       return (true, t)
@@ -741,12 +773,14 @@ proc runBuildChoice*(host: BuildTaskHost; c: BuildTaskConfig;
 
 proc pickerNote*(c: BuildTaskConfig; hasProjectFolder = true): string =
   ## What a front-end says when the picker opens: that the session has no
-  ## project folder (EMT-D34), the file's problems, or that there is no task,
-  ## or nothing.
+  ## project folder (EMT-D34); the files' first problem; that there is no
+  ## task; a note (a `build.yaml` ignored); or nothing. "(and N more)" counts
+  ## the problems and notes not shown.
+  let said = c.problems & c.notes
   if not hasProjectFolder:
     NoProjectFolderBuildText
-  elif c.problems.len > 0:
-    c.problems[0] & (if c.problems.len > 1: " (and " & $(c.problems.len - 1) &
-                     " more)" else: "")
-  elif c.tasks.len == 0: NoBuildTasksText
+  elif c.problems.len == 0 and c.tasks.len == 0:
+    NoBuildTasksText
+  elif said.len > 0:
+    said[0] & (if said.len > 1: " (and " & $(said.len - 1) & " more)" else: "")
   else: ""

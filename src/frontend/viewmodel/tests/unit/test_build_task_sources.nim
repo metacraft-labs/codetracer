@@ -9,20 +9,25 @@
 ##
 ##   1. A `tasks.json` — `.vscode/tasks.json`, else the root `tasks.json`,
 ##      the first that exists — contributes its tasks whose group kind is
-##      `build`, and a `package.json` with a `build` script contributes one
+##      `build` (an npm task, `"type": "npm"`, runs `npm run <script>`),
+##      and a `package.json` with a `build` script contributes one
 ##      task that runs `npm run build` — unless a tasks.json build task is
 ##      already called `npm: build`, which is then the project's own way to
 ##      run that script, not a second task. A tasks.json task's arguments are
 ##      quoted for the shell that runs it, and its `cwd` is taken as written
 ##      when it is absolute by POSIX or by Windows rules.
-##   2. `.codetracer/build.yaml` is read only when neither of those declares a
-##      build task, and is read as it always was (the control case).
+##   2. `.codetracer/build.yaml` is used only when neither of those declares
+##      a build task, and is read as it always was (the control case). Beside
+##      declared build tasks it is said to be ignored, naming the file that
+##      declares them.
 ##   3. With no task from any file, and no `build.yaml`, the session's own
 ##      build command is the one task, `default`.
 ##   4. With none of these there is no task, and the sentence that says so
 ##      names `tasks.json` first.
-##   5. The default task: the tasks.json build task with `isDefault`; two of
-##      them make no default (the picker asks), and say so.
+##   5. The default task: the tasks.json build task with `isDefault`, or the
+##      build.yaml task with `default: true`. Two of either make no default —
+##      not even a task named `default` or the only build task stands in —
+##      the picker asks, and a problem names the tasks.
 ##   6. A file the loader read and could not use is a problem the picker
 ##      shows; it never hides the tasks another file declares. Only build
 ##      tasks' problems are the picker's: a test task's are not.
@@ -51,7 +56,7 @@ template ck(condition: untyped) =
   inc asserted
   check condition
 
-const ExpectedAssertions = when defined(js): 119 else: 123
+const ExpectedAssertions = when defined(js): 144 else: 148
 
 const
   TwoBuildTasksJson = """{
@@ -155,10 +160,14 @@ const
     {"label": "compile", "command": "make", "group": "build"}]}"""
     ## Two test tasks the build picker cannot use, beside one build task.
 
-  NoTasksSentence = "No build tasks: add a `tasks.json` build task or " &
-                    "`.codetracer/build.yaml` to the project"
+  NoTasksSentence = "No build tasks: add a tasks.json build task or " &
+                    ".codetracer/build.yaml to the project"
     ## Spelled out rather than taken from `NoBuildTasksText`, so a change to
     ## the sentence is a change to this suite too.
+
+const YamlIgnoredForTasksJson = ".codetracer/build.yaml is ignored: " &
+  ".vscode/tasks.json declares the build tasks"
+  ## What the picker says when tasks.json's build tasks win over build.yaml.
 
 type Folder = Table[string, string]
   ## A project folder: each file's text by its path relative to the folder.
@@ -219,12 +228,13 @@ suite "tasks.json and package.json come first":
     # A task's arguments follow its command on the shell line.
     ck c.tasks[0].command == "make -C src all"
     ck not c.tasks[0].isDefault
-    # build.yaml is not read when tasks.json declares a build task.
-    ck BuildTasksFile notin asked[]
+    # build.yaml's tasks are not used when tasks.json declares a build task:
+    # it is asked for only to say that it is ignored.
+    ck asked[] == @[".vscode/tasks.json", "package.json", BuildTasksFile]
     # The picker: the default first, then the file's order, then the words.
     ck labels(buildTaskEntries(c)) ==
       @["release", "compile", "stop", "clear", "history"]
-    ck pickerNote(c) == ""
+    ck pickerNote(c) == YamlIgnoredForTasksJson
 
   test "`:build` runs the tasks.json default, in its cwd":
     let c = load({".vscode/tasks.json": TwoBuildTasksJson}.toTable)
@@ -252,8 +262,10 @@ suite "tasks.json and package.json come first":
     ck c.defaultTask.found
     ck c.defaultTask.task.name == "npm: build"
     ck pickerNote(c) == ""
-    # With no build task declared there, build.yaml would have been next.
-    ck asked[] == @[".vscode/tasks.json", "tasks.json", "package.json"]
+    # build.yaml is asked for only to say whether it is ignored: it is not
+    # there, so nothing is said.
+    ck asked[] == @[".vscode/tasks.json", "tasks.json", "package.json",
+                    BuildTasksFile]
     let log = new seq[string]
     ck runBuildVerb(recordingHost(log), c, parseBuildVerb(":build: npm: build")) ==
       "running task npm: build: npm run build"
@@ -268,7 +280,11 @@ suite "tasks.json and package.json come first":
     ck c.tasks[0].command == "cargo build"
     ck c.source == "tasks.json"
     ck c.defaultTask.task.name == "build app"
-    ck asked[] == @[".vscode/tasks.json", "tasks.json", "package.json"]
+    ck asked[] == @[".vscode/tasks.json", "tasks.json", "package.json",
+                    BuildTasksFile]
+    # The note names the file that declared the tasks, the root one here.
+    ck pickerNote(c) == BuildTasksFile &
+                        " is ignored: tasks.json declares the build tasks"
     # Both exist: `.vscode/tasks.json` is the project's, and the root one is
     # not read.
     asked[].setLen(0)
@@ -304,6 +320,28 @@ suite "tasks.json and package.json come first":
     ck c.tasks.len == 1 and
       c.tasks[0].command == "npm run build -- --mode production"
     ck c.source == ".vscode/tasks.json"
+
+  test "an npm task in tasks.json runs its script, and stands for package.json's":
+    let c = load({".vscode/tasks.json": """{"tasks": [
+      {"type": "npm", "script": "build",
+       "group": {"kind": "build", "isDefault": true}},
+      {"type": "npm", "script": "bundle", "path": "web/", "group": "build"}]}""",
+                  "package.json": PackageJsonWithBuild}.toTable)
+    checkpoint(c.problems.join(" | "))
+    ck c.problems.len == 0
+    # Named as VS Code names them; the first is package.json's build script,
+    # so that script is not listed a second time.
+    ck c.names == @["npm: build", "npm: bundle - web"]
+    ck c.defaultTask.task.name == "npm: build"
+    let log = new seq[string]
+    let host = recordingHost(log)
+    ck runBuildVerb(host, c, parseBuildVerb(":build")) ==
+      "running task npm: build: npm run build"
+    ck runBuildVerb(host, c, parseBuildVerb(":build: npm: bundle - web")) ==
+      "running task npm: bundle - web: npm run bundle"
+    # The second runs in the folder its `path` names.
+    ck log[] == @["npm run build @ /p [npm: build]",
+                  "npm run bundle @ /p/web [npm: bundle - web]"]
 
 suite "build.yaml, then the session's command, then nothing":
 
@@ -341,6 +379,29 @@ suite "build.yaml, then the session's command, then nothing":
     ck c.names == @["npm: build"]
     ck not c.inferred
 
+  test "build.yaml beside declared build tasks is ignored, and the picker says so":
+    var c = load({".vscode/tasks.json": TwoBuildTasksJson,
+                  BuildTasksFile: BuildYaml}.toTable)
+    ck c.names == @["compile", "release"]
+    ck c.problems.len == 0
+    ck c.notes == @[YamlIgnoredForTasksJson]
+    ck pickerNote(c) == YamlIgnoredForTasksJson
+    # package.json alone declares one: the note names package.json.
+    c = load({"package.json": PackageJsonWithBuild,
+              BuildTasksFile: BuildYaml}.toTable)
+    ck c.names == @["npm: build"]
+    ck c.notes == @[".codetracer/build.yaml is ignored: " &
+                    "package.json declares the build tasks"]
+    # A problem is said first, and the note is counted after it.
+    c = load({".vscode/tasks.json": TwoBuildTasksJson,
+              "package.json": "{ not json",
+              BuildTasksFile: BuildYaml}.toTable)
+    ck c.problems.len == 1
+    ck pickerNote(c) == c.problems.join & " (and 1 more)"
+    # No build.yaml, or build.yaml used: nothing to say.
+    ck load({".vscode/tasks.json": TwoBuildTasksJson}.toTable).notes.len == 0
+    ck load({BuildTasksFile: BuildYaml}.toTable).notes.len == 0
+
   test "no file and no command: no task, and the sentence names tasks.json first":
     let asked = new seq[string]
     let c = loadProjectBuildTasks(readerOf(initTable[string, string](), asked),
@@ -370,16 +431,47 @@ suite "the default, ambiguity and what could not be read":
       {"label": "c", "command": "make c", "group": "build"},
       {"label": "b", "command": "make b", "group": {"kind": "build", "isDefault": true}},
       {"label": "a", "command": "make a", "group": {"kind": "build", "isDefault": true}}]}"""
-    for text in [TwoDefaults, Reordered]:
+    for (text, named) in [(TwoDefaults, "\"a\" and \"b\""),
+                          (Reordered, "\"b\" and \"a\"")]:
       let c = load({".vscode/tasks.json": text}.toTable)
       ck c.tasks.len == 3
       ck not c.defaultTask.found
-      ck c.problems == @["tasks.json: 2 build tasks say `isDefault`; " &
-                         "none is the default"]
+      ck c.problems == @["tasks.json: tasks " & named &
+                         " both say isDefault; none is the default"]
       ck pickerNote(c) == c.problems[0]
       let log = new seq[string]
       discard runBuildVerb(recordingHost(log), c, parseBuildVerb(":build"))
       ck log[] == @["picker"]
+
+  test "two build.yaml defaults: none is the default, and the tasks are named":
+    # A task named default, or the only build task, stands in for a default
+    # the file did not mark; neither stands in for one it marked twice.
+    const TwoDefaults = "tasks:\n" &
+      "  debug:\n    command: make debug\n    default: true\n" &
+      "  release:\n    command: make release\n    default: true\n" &
+      "  default:\n    command: make\n"
+    const TwoNamed = ".codetracer/build.yaml: tasks \"debug\" and " &
+      "\"release\" both say default: true; none is the default"
+    var c = load({BuildTasksFile: TwoDefaults}.toTable)
+    ck c.names == @["debug", "release", "default"]
+    ck not c.defaultTask.found
+    ck c.problems == @[TwoNamed]
+    ck pickerNote(c) == TwoNamed
+    # The picker lists them as the file does, and `:build` opens it.
+    ck labels(buildTaskEntries(c)) ==
+      @["debug", "release", "default", "stop", "clear", "history"]
+    let log = new seq[string]
+    discard runBuildVerb(recordingHost(log), c, parseBuildVerb(":build"))
+    ck log[] == @["picker"]
+    # Three, one of them the only build task: none, and all three named.
+    const ThreeDefaults = "tasks:\n" &
+      "  build:\n    command: make\n    default: true\n" &
+      "  check:\n    command: make check\n    group: test\n    default: true\n" &
+      "  lint:\n    command: make lint\n    group: test\n    default: true\n"
+    c = load({BuildTasksFile: ThreeDefaults}.toTable)
+    ck not c.defaultTask.found
+    ck c.problems == @[".codetracer/build.yaml: tasks \"build\", \"check\" " &
+                       "and \"lint\" all say default: true; none is the default"]
 
   test "a broken tasks.json is said and does not hide build.yaml's tasks":
     let c = load({".vscode/tasks.json": "{ not json",
@@ -456,7 +548,8 @@ suite "tasks.json as VS Code reads it":
     ck c.names == @["build"]
     ck c.source == ".vscode/tasks.json"
     ck c.defaultTask.task.name == "build"
-    ck pickerNote(c) == ""
+    # No problem to say: the picker's line is the build.yaml beside it.
+    ck pickerNote(c) == YamlIgnoredForTasksJson
 
   test "the folder and environment variables are substituted, and the task runs there":
     let c = load({".vscode/tasks.json": WorkspaceFolderTasksJson}.toTable)

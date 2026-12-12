@@ -14,7 +14,8 @@
 ##     `gcc` — into the pane;
 ##   * THE SOURCES: a `.vscode/tasks.json` beside `build.yaml` is what the
 ##     picker lists — its build tasks, the `isDefault` one first and run by
-##     `Enter`, with `${workspaceFolder}` given this project's folder — and a
+##     `Enter`, with `${workspaceFolder}` given this project's folder, and
+##     the notification saying `build.yaml` is ignored — and a
 ##     `package.json` alone offers `npm: build` (`loadProjectBuildTasks`);
 ##   * THE COMMANDS typed into the omnibox: `:build: <task>`, `:build`, an
 ##     unknown task named, `problemMatcher: none`, `:build: stop` cancelling a
@@ -394,7 +395,9 @@ suite "build tasks on the terminal":
     ck s.rt.app.omnibar.mode == omBuildTask
     ck s.rt.app.omnibar.resultLabels ==
       @["clean build", "compile", "stop", "clear", "history"]
-    ck s.rt.app.notification == "build tasks: Enter runs clean build"
+    # The build.yaml beside it is ignored, and the picker says so.
+    ck s.rt.app.notification == ".codetracer/build.yaml is ignored: " &
+      ".vscode/tasks.json declares the build tasks"
     discard s.rt.handleToken("\r", 0)
     ck not s.held.b.isNil
     ck s.settle() == bvSucceeded

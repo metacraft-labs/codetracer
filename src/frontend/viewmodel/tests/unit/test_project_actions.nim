@@ -309,3 +309,44 @@ suite "tasks.json is read as VS Code reads it":
     check onlyBuild.actions.len == 1
     check onlyBuild.actions[0].command == "tsc"
     check parsePackageScripts("{ nope", onlyScript = "build").problems.len == 1
+
+suite "an npm task names a package.json script":
+
+  test "it runs npm run with the script, named as VS Code names it":
+    let declared = parseTasksJson("""{"tasks": [
+      {"type": "npm", "script": "build", "group": "build"},
+      {"type": "npm", "script": "compile", "path": "packages/app/",
+       "group": "build"},
+      {"type": "npm", "script": "watch", "label": "watch the app",
+       "command": "not this", "args": ["nor", "these"],
+       "options": {"cwd": "${workspaceFolder}/web"}}]}""", knownVars())
+    check declared.problems.len == 0
+    check declared.actions.len == 3
+    if declared.actions.len == 3:
+      let build = declared.actions[0]
+      check build.label == "npm: build"
+      check build.command == "npm"
+      check build.args == @["run", "build"]
+      check build.cwd == ""
+      check build.group == pagBuild
+      check commandLine(build) == "npm run build"
+      check launchArgv(build, windows = false) == @["npm", "run", "build"]
+      # A `path` is where its package.json is, and is in its name.
+      check declared.actions[1].label == "npm: compile - packages/app"
+      check declared.actions[1].cwd == "packages/app"
+      # A label of its own is kept; a command or args beside the script are
+      # not what VS Code runs, and are not what we run either.
+      check declared.actions[2].label == "watch the app"
+      check declared.actions[2].command == "npm"
+      check declared.actions[2].args == @["run", "watch"]
+      check declared.actions[2].cwd == "/home/dev/proj/web"
+
+  test "an npm task that names no script is said, not run":
+    let declared = parseTasksJson("""{"tasks": [
+      {"type": "npm", "group": "build"},
+      {"type": "npm", "label": "lint", "script": 3},
+      {"type": "shell", "label": "make", "command": "make"}]}""", knownVars())
+    check declared.actions.len == 1
+    check declared.problems == @[
+      "tasks.json: task #0 is an npm task that names no script",
+      "tasks.json: task \"lint\" is an npm task that names no script"]

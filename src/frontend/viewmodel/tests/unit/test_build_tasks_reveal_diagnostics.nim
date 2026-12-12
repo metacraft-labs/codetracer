@@ -250,10 +250,11 @@ settings:
     ck c.defaultTask.task.name == "a"
     c = parseBuildTasks("tasks:\n  a:\n    command: x\n  b:\n    command: y\n")
     ck not c.defaultTask.found
+    # Two marked are none: the file asked for a default and did not say which.
     c = parseBuildTasks("tasks:\n  a:\n    command: x\n    default: true\n  b:\n    command: y\n    default: true\n")
-    ck c.defaultTask.task.name == "a"
-    ck c.problems == @[".codetracer/build.yaml: 2 tasks say `default: true`; " &
-                       "the first is the default"]
+    ck not c.defaultTask.found
+    ck c.problems == @[".codetracer/build.yaml: tasks \"a\" and \"b\" both say " &
+                       "default: true; none is the default"]
 
   test "§5.2: no file, and the session's own build command":
     let c = loadBuildTasks("", fileFound = false,

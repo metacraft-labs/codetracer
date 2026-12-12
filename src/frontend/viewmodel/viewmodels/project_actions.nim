@@ -67,7 +67,8 @@ type
       ## Stable identity, `<source>:<label>`. Used as the omnibar row key and
       ## as the run id, so two runs of the same action are the same row.
     label*: string
-      ## What the developer called it. Never rewritten.
+      ## What the developer called it. Never rewritten. An npm task with no
+      ## `label` has the name VS Code gives it (`NpmTask.defaultLabel`).
     detail*: string
       ## VS Code's `detail`, or the raw script body for a `package.json`
       ## script — in both cases the project's own words.
@@ -355,6 +356,35 @@ proc parseGroup(node: JsonNode): tuple[group: ProjectActionGroup;
   # cannot be a default of a group CodeTracer does not understand.
   (pagNone, false)
 
+type
+  NpmTask = object
+    ## VS Code's npm task, `"type": "npm"`: a `package.json` script named by
+    ## `script`, run as `npm run <script>` in the folder `path` names (the
+    ## project folder when there is none), instead of a `command`. VS Code
+    ## writes one into `tasks.json` when a detected npm script is customised.
+    ## https://code.visualstudio.com/docs/editor/tasks#_customizing-autodetected-tasks
+    isNpm: bool
+    script: string
+    path: string
+      ## Relative to the project folder, without the `/` VS Code ends it with.
+
+proc npmTaskOf(entry: JsonNode): NpmTask =
+  ## The npm task `entry` declares; `isNpm` false when it is another type.
+  if not (entry.hasKey("type") and entry["type"].kind == JString and
+          entry["type"].getStr == "npm"):
+    return
+  result.isNpm = true
+  if entry.hasKey("script") and entry["script"].kind == JString:
+    result.script = entry["script"].getStr
+  if entry.hasKey("path") and entry["path"].kind == JString:
+    result.path = entry["path"].getStr.strip(leading = false, chars = {'/', '\\'})
+
+proc defaultLabel(npm: NpmTask): string =
+  ## What VS Code calls an npm task that has no `label`: `npm: <script>`,
+  ## with the folder after it when the `package.json` is not the project
+  ## folder's (`npm: build - packages/app`).
+  "npm: " & npm.script & (if npm.path.len > 0: " - " & npm.path else: "")
+
 proc parseTasksJson*(text: string; vars = TaskVariables();
                      onlyGroup = none(ProjectActionGroup)): ProjectActionSet =
   ## Read a VS Code `tasks.json`.
@@ -365,6 +395,10 @@ proc parseTasksJson*(text: string; vars = TaskVariables();
   ## `dependsOn` and the rest — are ignored without comment. CodeTracer does
   ## not implement VS Code's task semantics and must not pretend a
   ## `dependsOn` chain was honoured.
+  ##
+  ## The one task type read for what it is: an npm task (`"type": "npm"`)
+  ## names a `package.json` script instead of a command, and runs as
+  ## `npm run <script>` (`NpmTask`). One that names no script is a problem.
   ##
   ## The file is read as VS Code reads it: comments and trailing commas are
   ## allowed (`jsoncAsJson`), and the variables `vars` can give a value to
@@ -398,14 +432,23 @@ proc parseTasksJson*(text: string; vars = TaskVariables();
     let parsedGroup = parseGroup(if entry.hasKey("group"): entry["group"] else: nil)
     if onlyGroup.isSome and parsedGroup.group != onlyGroup.get:
       continue   # another group's task: not this reader's to offer or report
-    let label =
+    let npm = npmTaskOf(entry)
+    var label =
       if entry.hasKey("label") and entry["label"].kind == JString: entry["label"].getStr
       else: ""
+    if label.len == 0 and npm.script.len > 0:
+      label = npm.defaultLabel
+    if npm.isNpm and npm.script.len == 0:
+      result.problems.add "tasks.json: " &
+        (if label.len > 0: "task \"" & label & "\"" else: "task #" & $index) &
+        " is an npm task that names no script"
+      continue
     if label.len == 0:
       result.problems.add "tasks.json: task #" & $index & " has no `label`"
       continue
     let command =
-      if entry.hasKey("command") and entry["command"].kind == JString: entry["command"].getStr
+      if npm.isNpm: "npm"
+      elif entry.hasKey("command") and entry["command"].kind == JString: entry["command"].getStr
       else: ""
     if command.len == 0:
       result.problems.add "tasks.json: task \"" & label & "\" has no `command`"
@@ -413,7 +456,9 @@ proc parseTasksJson*(text: string; vars = TaskVariables();
 
     var args: seq[string] = @[]
     var argsUnreadable = false
-    if entry.hasKey("args"):
+    if npm.isNpm:
+      args = @["run", npm.script]
+    elif entry.hasKey("args"):
       let argsNode = entry["args"]
       if argsNode.kind != JArray:
         argsUnreadable = true
@@ -433,8 +478,8 @@ proc parseTasksJson*(text: string; vars = TaskVariables();
         "\" has arguments CodeTracer cannot read verbatim; not offered"
       continue
 
-    var cwd = ""
-    if entry.hasKey("options") and entry["options"].kind == JObject:
+    var cwd = npm.path
+    if cwd.len == 0 and entry.hasKey("options") and entry["options"].kind == JObject:
       let options = entry["options"]
       if options.hasKey("cwd") and options["cwd"].kind == JString:
         cwd = options["cwd"].getStr

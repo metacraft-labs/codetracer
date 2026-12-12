@@ -1091,7 +1091,7 @@ src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend
 src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/tui/app/runtime.nim	53320025781afb2fe860cce22059b942cbec3679f513c1b66a06f6ac1fc61570	0167b35f0c558924fa0547f9c91e8e71a2271b7674a2dcdadab11fdde00eca44
 src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/tui/host/tui_session.nim	a50d120fd983aa255ad7fceb714380150a658b1c9367b696b042f89ba87ca9cb	420d4e5d8420b4b9272f7f776a75d1c3dc7e053835469fcd24e3564b58fe7f76
 src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/tui/main.nim	634de7f0b7b8a822b4bc8b07b3c1106143ffeedf6dde1f2d77e2e24d7607d507	6aa8073680f5f195c1a6e661c573ebea7942620ec4fe575d2150cdb7beef4e41
-src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/ui/command.nim	cf180723747f8d4842fc53d0ffc6c787388bcd2ca1c7e740206ae12e71a76e41	43146219f0b925499e5dc459ce4053ccbcd9eeaf5072479ec076d9dd9a611996
+src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/ui/command.nim	cf180723747f8d4842fc53d0ffc6c787388bcd2ca1c7e740206ae12e71a76e41	cdec3969d08c033a6db3ab62e059bcf378648341bc53454e1e746575f9c156b4
 src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/viewmodel/keymap/context_keys.nim	51648758dae95ead2a64af5f3dc13fe6fce90abb90f833997dc319a3326258b0	b05e3a8891994641464e3e212ebbcffdb2efb651d5b87f1ff1b0fd48558e05d2
 src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/viewmodel/keymap/cua_keymap.nim	643fb879cc5dbd70044dc62566bed49974e2ffd5103497069e607fa4cab2451d	373d7d60382e79fc5da0733b3c16e72b90866c76fb5a06bf9c0178139da7122a
 src/frontend/tui/tests/plat57-find-in-files-mutation-control.sha256	src/frontend/viewmodel/keymap/emacs_keymap.nim	1b9acaca3df38bc17c99e63c4f6e0d0e088ab37f1d7f67309937e5529242af9c	76c2d13e04a140b1c6ff45b422aeeee2971d4518703b0c6b8f178002dff88f02
@@ -1350,11 +1350,18 @@ src/tests/scenarios/plat66-pack-mutation-control.sha256	src/tests/scenarios/test
 # 2026-12-12, build tasks come from tasks.json and package.json before build.yaml:
 # build_tasks.nim, its pty test and the lone-file spec moved under the
 # build-residuals harness, which owes a re-grade for those bytes.
-src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/viewmodel/viewmodels/build_tasks.nim	599c3b0101b11870048414319ae05daaec56739375b91798290a9f36fb30d179	e29e4d7e289e771865169d20979eca67ffa339e049110235db83637d8feabbd5
-src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_build_tasks_pty.nim	53391633cbf97bbe193f0b7129061d74e58e3f1c0ae6e09ae5f259e56fddb057	e805f3abe195d3140dbe149e9080c308c705098b915ecdc0ce63af195e81e47f
-src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/tests/gui/tests/build/run-build-lone-file.spec.ts	1428fb1e82326e14d6dac2126823ad0150b0d17a98fa67c7366e5a2444b32d7d	29bc43bbda95ee561e5b71dfd13691d63e23cb4cf57303e905d2ce9533b116ba
+src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/viewmodel/viewmodels/build_tasks.nim	599c3b0101b11870048414319ae05daaec56739375b91798290a9f36fb30d179	c447aa3126d72585f0b04bc071448c26d8560d4d20d56156d9fed511c5c87fc8
+src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_build_tasks_pty.nim	53391633cbf97bbe193f0b7129061d74e58e3f1c0ae6e09ae5f259e56fddb057	825cf2437c8508e2a84117695d66424c63e64bd0b4d02d0c3ff9c10ca2e59485
+src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/tests/gui/tests/build/run-build-lone-file.spec.ts	1428fb1e82326e14d6dac2126823ad0150b0d17a98fa67c7366e5a2444b32d7d	e0ea6e9022c87c7c3436d577f6919ffa08ed5a53b6623745eec794c9dd77c4a7
 
 # 2026-12-12, tasks.json is read as VS Code reads it (comments, variables) and
 # the terminal's suite pins Ctrl+Shift+B to it: test_build_tasks_tui.nim moved
 # under the build-residuals harness, which owes a re-grade for those bytes.
-src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/tui/tests/test_build_tasks_tui.nim	64092c07feaf850c8e111ac152113df31e2ff3318f1b3790cc29172d0970eccf	a5c7ad1a43dbb1a318ddf7f87edec67e663ae1b58087529d05c101cfcedbbc33
+src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/tui/tests/test_build_tasks_tui.nim	64092c07feaf850c8e111ac152113df31e2ff3318f1b3790cc29172d0970eccf	d07145565807ede894bb25c77c13a87c418109db2aa5f10f20278ab728939281
+
+# 2026-12-12, an npm task runs its script, a build.yaml beside declared build
+# tasks is said to be ignored, and two defaults are none: command.nim's picker
+# comments and the two-defaults case of test_build_tasks_reveal_diagnostics.nim
+# moved under the build-residuals harness, which owes a re-grade for those bytes.
+src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/ui/command.nim	43146219f0b925499e5dc459ce4053ccbcd9eeaf5072479ec076d9dd9a611996	cdec3969d08c033a6db3ab62e059bcf378648341bc53454e1e746575f9c156b4
+src/frontend/tui/tests/build-residuals-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_build_tasks_reveal_diagnostics.nim	71f606576af965cb821b6ce9d096a492b6b05d06a883d0b6fc5a1330288f284b	0033bd5c258f0ad225ad449b6489c5e73287a8bcb41ad2a3ea72772850494b05
