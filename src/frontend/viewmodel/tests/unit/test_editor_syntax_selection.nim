@@ -29,7 +29,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 167
+const ExpectedAssertions = 209
   ## Asserted against the runtime tally after the last test
   ## (`whenEveryTestRan`). Written last, from a run.
 
@@ -404,6 +404,183 @@ suite "a fresh parse is not an indenter":
                                  d.settings)
       counted named.outcome == ooRefused
       counted named.refusal == rrHostRequired
+
+# ===========================================================================
+# A PARSE'S OFFSETS ARE BYTES; A SELECTION'S ARE CLUSTER BOUNDARIES
+# ===========================================================================
+#
+# Every tree below is the vendored Cadence grammar's parse of its text,
+# node for node, as the terminal's highlighter builds it.
+
+const CrlfComment = "// hi\r\nlet x = 1\r\n"
+  ## `hi` is 3..4, the first CR is at 5 and its LF at 6; `let` is 7..9, `x`
+  ## at 11, `1` at 15, the second CR at 16 and its LF at 17. A CR and the LF
+  ## after it are ONE grapheme cluster (UAX #29 GB3,
+  ## https://www.unicode.org/reports/tr29/#GB3), so 6 and 17 are not
+  ## cluster boundaries and no selection may end there.
+
+proc crlfCommentTree(): SyntaxTree =
+  ## Cadence's line comment is `token(seq('//', /[^\n]*/))`, which keeps
+  ## the CR, so the comment's node ends at 6, between the CR and its LF.
+  treeOf(CrlfComment.len, [
+    (0, 18, -1, "source_file", true),
+    (0, 6, 0, "line_comment", true),
+    (7, 16, 0, "variable_declaration", true),
+    (7, 10, 2, "let", false),
+    (11, 12, 2, "identifier", true),
+    (13, 14, 2, "=", false),
+    (15, 16, 2, "primary_expression", true),
+    (15, 16, 6, "integer_literal", true)])
+
+const Decomposed = "let x = cafe\u0301 * 2\n"
+  ## The `é` is DECOMPOSED: an `e` at 11 and U+0301, the combining acute
+  ## accent, at 12..13, one grapheme cluster `[11, 14)` (UAX #29 GB9,
+  ## https://www.unicode.org/reports/tr29/#GB9), so 12 and 13 are not
+  ## cluster boundaries. `café` is 8..13, `*` is at 15 and `2` at 17.
+
+proc decomposedTree(): SyntaxTree =
+  ## Cadence's identifiers are ASCII (`/[a-zA-Z_][a-zA-Z0-9_]*/`), so the
+  ## identifier is `cafe` and ends at 12, inside the `é`; the mark it stops
+  ## before is an ERROR node, which starts there.
+  treeOf(Decomposed.len, [
+    (0, 19, -1, "source_file", true),
+    (0, 18, 0, "variable_declaration", true),
+    (0, 3, 1, "let", false),
+    (4, 5, 1, "identifier", true),
+    (6, 7, 1, "=", false),
+    (8, 18, 1, "binary_expression", true),
+    (8, 12, 5, "primary_expression", true),
+    (8, 12, 6, "identifier", true),          # `cafe`
+    (12, 14, 5, "ERROR", true),              # the mark
+    (12, 14, 8, "ERROR", true),
+    (15, 16, 5, "*", false),
+    (17, 18, 5, "primary_expression", true),
+    (17, 18, 11, "integer_literal", true)])
+
+func trailingComment(eol: string): string =
+  ## A binary expression broken after its operator, with a comment there.
+  ## `1` is at 8, `+` at 10 and `// hi` is 12..16; `eol` starts at 17.
+  "let x = 1 + // hi" & eol & "  2" & eol
+
+proc trailingCommentTree(eol: string): SyntaxTree =
+  ## Cadence puts the comment INSIDE the expression it interrupts. With
+  ## CRLF the comment keeps the CR, ending at 18; with LF it ends at 17.
+  let k = eol.len                           # 1 for LF, 2 for CRLF
+  treeOf(trailingComment(eol).len, [
+    (0, 20 + 2 * k, -1, "source_file", true),
+    (0, 20 + k, 0, "variable_declaration", true),
+    (0, 3, 1, "let", false),
+    (4, 5, 1, "identifier", true),
+    (6, 7, 1, "=", false),
+    (8, 20 + k, 1, "binary_expression", true),
+    (8, 9, 5, "primary_expression", true),
+    (8, 9, 6, "integer_literal", true),
+    (10, 11, 5, "+", false),
+    (12, 16 + k, 5, "line_comment", true),
+    (19 + k, 20 + k, 5, "primary_expression", true),
+    (19 + k, 20 + k, 10, "integer_literal", true)])
+
+func splitsCrlf(text: string; p: int): bool =
+  ## Whether offset `p` falls between a CR and the LF after it.
+  p > 0 and p < text.len and text[p - 1] == '\r' and text[p] == '\n'
+
+func selectionSplitsCrlf(d: EditingDocument): bool =
+  for r in d.state.selection:
+    if splitsCrlf(d.text, r.rangeFrom) or splitsCrlf(d.text, r.rangeTo):
+      return true
+  false
+
+suite "a parse's offsets reach the selection on cluster boundaries":
+  test "Expand never stops between a CR and its LF":
+    # REGRESSION. Expand took the comment's node as it was, `[0, 6)`, so
+    # the third press ended between the CR and the LF. On boundaries the
+    # node ends at the CR, with its line's text, which the second press has
+    # selected by then, so the line with its terminator is next.
+    var d = docOf(CrlfComment)
+    counted d.install(crlfCommentTree()) == roApplied
+    d.moveCaretTo(0, 3)                     # on `hi`
+    var steps: seq[string] = @[]
+    var splits = 0
+    for _ in 1 .. 5:
+      steps.add d.expandSteps(1)
+      if d.selectionSplitsCrlf: inc splits
+    counted splits == 0
+    counted steps == @["hi", "// hi", "// hi\r\n", "// hi\r\nlet x = 1",
+                       CrlfComment]
+
+  test "Expand climbs past a comment its CR made no larger, as with LF":
+    # REGRESSION. With the comment selected, the LF parse's node around it
+    # is the expression. The CRLF parse's is the comment again, `[12, 18)`,
+    # which on boundaries is `// hi` itself: Expand turned it down and took
+    # the line's text, `let x = 1 + // hi`, never selecting the expression.
+    for eol in ["\n", "\r\n"]:
+      var d = docOf(trailingComment(eol))
+      counted d.install(trailingCommentTree(eol)) == roApplied
+      d.selectSpan(12, 17)                  # `// hi`
+      counted d.expandSteps(1) == @["1 + // hi" & eol & "  2"]
+
+  test "typing over the expanded comment leaves no bare LF":
+    # The review's reproduction: three presses, then `z`, gave
+    # `z\nlet x = 1\r\n` — a CRLF file with an LF-only line in it.
+    var d = docOf(CrlfComment)
+    counted d.install(crlfCommentTree()) == roApplied
+    d.moveCaretTo(0, 3)
+    discard d.expandSteps(3)
+    discard d.press("z")
+    counted d.text == "zlet x = 1\r\n"
+
+  test "Shrink into that node stops before the CR":
+    # REGRESSION. With no expansion to walk back, Shrink takes the first
+    # named node inside the range — here the comment — and took it as it
+    # was, ending between the CR and the LF.
+    var d = docOf(CrlfComment)
+    counted d.install(crlfCommentTree()) == roApplied
+    d.selectSpan(0, 7)                      # the first line, with its CRLF
+    counted d.shrinkSteps(1) == @["// hi"]
+    counted not d.selectionSplitsCrlf
+
+  test "syntax-right moves past the CRLF the node ends inside":
+    # REGRESSION. The comment's end, 6, was snapped BACK, to 5: from 5 the
+    # motion landed where it began and reported a move. A rightward motion
+    # snaps forward, to the start of the next line.
+    var d = docOf(CrlfComment)
+    counted d.install(crlfCommentTree()) == roApplied
+    for column in [3, 5]:                   # on `hi`, and just before the CR
+      d.moveCaretTo(0, column)
+      let r = applyOperation(d.state, "move-syntax-right", OpArgs(),
+                             d.settings)
+      counted r.outcome == ooActed
+      counted r.state.selection.mainRange.head == 7
+
+  test "Expand keeps a decomposed character whole":
+    # REGRESSION. The identifier `cafe` ends inside the `é`: taken as it
+    # was, the first press selected `cafe`, splitting the accent from its
+    # letter. A node's end goes forward to the end of its character, so the
+    # first press selects `café`, as the word does.
+    var d = docOf(Decomposed)
+    counted d.install(decomposedTree()) == roApplied
+    d.moveCaretTo(0, 9)                     # on the `a` of `café`
+    counted d.expandSteps(4) == @["cafe\u0301", "cafe\u0301 * 2",
+                                  "let x = cafe\u0301 * 2", Decomposed]
+
+  test "Shrink keeps it whole too":
+    var d = docOf(Decomposed)
+    counted d.install(decomposedTree()) == roApplied
+    d.selectSpan(8, 18)                     # `café * 2`
+    counted d.shrinkSteps(1) == @["cafe\u0301"]
+
+  test "so do the syntax-node object and syntax-right":
+    # The text objects snapped a node's end BACK, so around this identifier
+    # they selected `caf`, and syntax-right stopped before the `é`.
+    var d = docOf(Decomposed)
+    counted d.install(decomposedTree()) == roApplied
+    d.moveCaretTo(0, 9)
+    counted d.applyNamed("select-around-syntax-node", OpArgs(), clock) ==
+            eoMoved
+    counted d.selected == "cafe\u0301"
+    d.moveCaretTo(0, 9)
+    counted d.applyNamed("move-syntax-right", OpArgs(), clock) == eoMoved
+    counted d.state.selection.mainRange.head == 14   # after the `é`
 
 suite "a parse is only believed for the text it read":
   test "an edit retires the installed parse":

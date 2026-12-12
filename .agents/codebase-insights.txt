@@ -23,6 +23,21 @@
   `DeclaredRefusalNames`); every other row must act. When an indenter lands
   (a grammar's indent queries, or the host's formatting), drop the row's
   `refuses`, give it witnesses and take it off that list.
+- 2026-12-12: A syntax tree's offsets are bytes and can split a grapheme
+  cluster: Cadence's line comment (`//[^\n]*`) keeps the CR of a CRLF line,
+  so its node ends between the CR and the LF, and its ASCII-only
+  identifiers stop before the combining mark of a decomposed `é` (`cafe`
+  ends inside the `é`). Every span an operation reads off the tree goes
+  through `operations.onBoundaries`: start back to its cluster's start, end
+  forward to its cluster's end (`café`, not `caf`), except an end between
+  a CR and its LF, which goes back to the CR. `syntax-right` always snaps
+  forward (`boundaryAtOrAfter`), or it can land on the caret. The CR case
+  can leave a node no larger than the selection: Expand then climbs to the
+  next `parentSpan`, because Cadence puts a trailing comment INSIDE the
+  expression it interrupts and an LF file's parse gives that expression at
+  once. A child Shrink takes can come out as the whole range (`cafe` of
+  `café`) or empty (a lone CR); Shrink then keeps the range. New
+  tree-reading code must go through the same helper.
 - 2026-12-12: `history.popUndoSelection` is CodeMirror's `undoSelection`: when
   the top event is an edit with no selection recorded after it, it returns
   the edit's own inverse (`hskChange`). Anything that means "walk back the

@@ -1146,6 +1146,53 @@ proc mMatchingBracket(env: OpEnv; st: EditorState; r: SelectionRange;
   elif pair.a == i: landing(pair.b)
   else: landing(pair.a)
 
+# ---------------------------------------------------------------------------
+# A parse's offsets, on cluster boundaries
+# ---------------------------------------------------------------------------
+#
+# A syntax tree's offsets are bytes, and a grammar's token can end inside a
+# grapheme cluster (UAX #29, https://www.unicode.org/reports/tr29/):
+#
+# - Cadence's line comment, `//[^\n]*`, keeps the CR of a CRLF line, so its
+#   node ends between the CR and the LF, which are one cluster (GB3);
+# - an ASCII-only identifier stops before the combining mark of a
+#   decomposed `é` (an `e` and U+0301, one cluster by GB9), so Cadence's
+#   `cafe` ends inside the cluster that is the `é`.
+#
+# No such offset may reach a selection — typing over a range that ends
+# between a CR and its LF leaves a bare LF in a CRLF file — so every span
+# read off the tree goes through one rule, `onBoundaries`: a node's START
+# goes back to the start of its cluster and its END forward to the end of
+# its cluster, so the node keeps every character it touches (`café`, not
+# `caf`); except that an end between a CR and its LF goes back to the CR,
+# because that node ended with its line's content — where `lineEndOf` ends
+# a CRLF line too. A rightward motion's landing always goes forward
+# (`boundaryAtOrAfter`): back, it can land on the caret it started from.
+
+proc boundaryAtOrAfter(env: OpEnv; pos: int): int =
+  ## The smallest cluster boundary not below `pos`: `pos` itself when it is
+  ## one. `boundaryAtOrBefore`'s forward twin.
+  if env.ctx.boundaryAtOrBefore(pos) == pos: pos
+  else: env.ctx.nextBoundary(pos)
+
+proc nodeEndOnBoundary(env: OpEnv; pos: int): int =
+  ## Where a node that ends at byte `pos` ends on cluster boundaries (see
+  ## above): `pos` when it is a boundary, else the end of the cluster it is
+  ## inside — or that cluster's start when the cluster is a CRLF.
+  let back = env.ctx.boundaryAtOrBefore(pos)
+  if back == pos or env.clusterAt(back) == "\r\n": back
+  else: env.ctx.nextBoundary(pos)
+
+proc onBoundaries(env: OpEnv; span: TreeSpan): TreeSpan =
+  ## A node's span on cluster boundaries (see above); `NoTreeSpan` as it is.
+  ## A node that holds a range on boundaries still holds it. Only one that
+  ## ends between a CR and its LF can come out no larger than the range it
+  ## held, or empty (a node of the CR alone); the callers that need a
+  ## strictly larger or smaller span check for that.
+  if span.first < 0: span
+  else: (env.ctx.boundaryAtOrBefore(span.first),
+         env.nodeEndOnBoundary(span.last))
+
 proc mSyntaxLeft(env: OpEnv; st: EditorState; r: SelectionRange;
                  args: OpArgs): MotionLanding =
   ## §5.1: *"`syntax-left` on a document whose parse is stale produces a
@@ -1155,6 +1202,7 @@ proc mSyntaxLeft(env: OpEnv; st: EditorState; r: SelectionRange;
   ## With one, it lands on the start of the innermost node that begins
   ## before the caret (`syntax_tree.enclosingStart`), so repeating it climbs
   ## out to each enclosing node's start — Helix's `move_parent_node_start`.
+  ## Snapped back, the landing stays before the caret.
   if not st.hasFreshParse: return refusedLanding(r, rrStaleParse)
   let at = st.syntax.enclosingStart(r.head)
   if at < 0: return refusedLanding(r, rrNoEnclosingObject)
@@ -1163,11 +1211,13 @@ proc mSyntaxLeft(env: OpEnv; st: EditorState; r: SelectionRange;
 proc mSyntaxRight(env: OpEnv; st: EditorState; r: SelectionRange;
                   args: OpArgs): MotionLanding =
   ## `syntax-left`'s mirror: the end of the innermost node that ends after
-  ## the caret (`syntax_tree.enclosingEnd`).
+  ## the caret (`syntax_tree.enclosingEnd`), snapped FORWARD so that it
+  ## stays after the caret: snapped back, a comment ending between a CR and
+  ## its LF landed the caret where it already was.
   if not st.hasFreshParse: return refusedLanding(r, rrStaleParse)
   let at = st.syntax.enclosingEnd(r.head)
   if at < 0: return refusedLanding(r, rrNoEnclosingObject)
-  landing(env.ctx.boundaryAtOrBefore(at))
+  landing(env.boundaryAtOrAfter(at))
 
 proc mParagraphForward(env: OpEnv; st: EditorState; r: SelectionRange;
                        args: OpArgs): MotionLanding =
@@ -1336,12 +1386,10 @@ proc oIndentBlock(env: OpEnv; st: EditorState; r: SelectionRange; around: bool;
   objSpan(start, stop)
 
 proc treeObject(env: OpEnv; r: SelectionRange; span: TreeSpan): ObjectSpan =
-  ## A span read off the parse, on cluster boundaries: the tree's offsets are
-  ## bytes, and a grammar that splits a cluster would otherwise hand the
-  ## selection an offset inside one.
+  ## A span read off the parse, on cluster boundaries (`onBoundaries`).
   if span.first < 0: return objRefused(r, rrNoEnclosingObject)
-  objSpan(env.ctx.boundaryAtOrBefore(span.first),
-          env.ctx.boundaryAtOrBefore(span.last))
+  let s = env.onBoundaries(span)
+  objSpan(s.first, s.last)
 
 proc oSyntaxNode(env: OpEnv; st: EditorState; r: SelectionRange; around: bool;
                  args: OpArgs): ObjectSpan =
@@ -2168,10 +2216,23 @@ proc expansionOf(env: OpEnv; st: EditorState;
        (best.first < 0 or y - x < best.last - best.first):
       best = (first: x, last: y)
 
-  # 0. The parse, when there is one: the smallest named node around `r`.
+  # 0. The parse, when there is one: the smallest named node around `r`, on
+  # cluster boundaries (`onBoundaries`). A node that ends between a CR and
+  # its LF comes out without its CR, and can then be `r` itself: Cadence's
+  # comment `// hi\r` once `// hi` is selected. Climb past such a node to
+  # the first one that is larger on boundaries, which is the node an LF
+  # file's parse gives at once (in `1 + // hi\r\n  2`, the expression around
+  # the comment); turned down instead, it handed the press to the line's
+  # text, and the expression was never selected. `parentSpan` of a node's
+  # own span is the next node out, so the climb ends at the root.
   if st.hasFreshParse:
-    let n = st.syntax.parentSpan(a, b)
-    if n.first >= 0: offer(n.first, n.last)
+    var n = st.syntax.parentSpan(a, b)
+    while n.first >= 0:
+      let s = env.onBoundaries(n)
+      if holdsStrictly(s.first, s.last, a, b):
+        offer(s.first, s.last)
+        break
+      n = st.syntax.parentSpan(n.first, n.last)
 
   # 1. The word at the caret, or the word it touches from the right — VS
   # Code's `getWordAtPosition`, which a caret just past a word still selects.
@@ -2763,8 +2824,16 @@ proc cSelectChildSyntax(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   if not st.hasFreshParse: return settle(st, st)
   var ranges: seq[SelectionRange] = @[]
   for r in st.selection:
-    let c = st.syntax.childSpan(r.rangeFrom, r.rangeTo)
-    ranges.add (if c.first < 0: r else: spanRange(c.first, c.last))
+    # On cluster boundaries (`onBoundaries`), the node can come out as the
+    # whole range again (the identifier `cafe`, inside a selected `café`,
+    # comes out as `café`), or empty (a node of a lone CR): then there is
+    # nothing to shrink this range to.
+    let a = r.rangeFrom
+    let b = r.rangeTo
+    let c = env.onBoundaries(st.syntax.childSpan(a, b))
+    ranges.add (if c.last > c.first and holdsStrictly(a, b, c.first, c.last):
+                  spanRange(c.first, c.last)
+                else: r)
   let shrunk = editorSelection(ranges, st.selection.primaryIndex)
   if shrunk == st.selection: return settle(st, st)
   var after = st
