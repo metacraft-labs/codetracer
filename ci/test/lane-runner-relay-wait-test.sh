@@ -82,7 +82,9 @@ if [ "${rc}" = 124 ]; then
 else
 	ok "the runner ended in ${took} s (exit ${rc})"
 fi
-if printf '%s\n' "${out}" | grep -q "test_lane_relay_stub.nim"; then
+# A here-string: piped into `grep -q` under pipefail, a large report can turn
+# a match into a miss (ci/test/grep-q-pipefail-gate.sh says how).
+if grep -q "test_lane_relay_stub.nim" <<<"${out}"; then
 	ok "it reported its file"
 else
 	bad "it did not report its file:"
