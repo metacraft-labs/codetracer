@@ -692,10 +692,12 @@ proc feedLiveOutput*(vm: TerminalOutputVM; data: string) =
     for rep in replies:
       discard vm.liveModel.sendLiveKey(rep)
   # Record coalesced live PTY frames for real outer-level scrubbing across HCR!
+  let frameComplete =
+    not vm.liveModel.liveScreen.kittyPending and
+    vm.liveModel.liveScreen.isScannerGround()
   if vm.captureLiveHistory and data.len > 0:
     appendStrSafe(vm.liveHistoryBuf, data)
-    if not vm.liveModel.liveScreen.kittyPending and
-       vm.liveModel.liveScreen.isScannerGround():
+    if frameComplete:
       let elapsed = vm.liveElapsedMs.val
       if vm.liveHistoryEvents.len == 0 or
          vm.liveHistoryBuf.len >= 1024 or
@@ -703,7 +705,10 @@ proc feedLiveOutput*(vm: TerminalOutputVM; data: string) =
          ("\x1b_G" in vm.liveHistoryBuf):
         vm.flushLiveHistoryChunk(force = false)
         vm.updateHcrMarkerFractions()
-  vm.liveVersion.val = vm.liveVersion.val + 1
+  # Skip full DOM re-render during intermediate Kitty multi-chunk transfers (`m=1`)
+  # so a 35-chunk PNG frame triggers ONE crisp 60fps render instead of 35 rebuilds!
+  if frameComplete:
+    vm.liveVersion.val = vm.liveVersion.val + 1
 
 proc sendLiveInput*(vm: TerminalOutputVM; data: string): bool =
   if vm.isNil or vm.liveModel.isNil:
