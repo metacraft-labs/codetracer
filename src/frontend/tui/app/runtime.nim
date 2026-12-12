@@ -3145,6 +3145,12 @@ proc editorPaneModel(rt: TuiRuntime; model: var ShellModel; follow: bool) =
   let editShown = model.product == pmEdit or model.editorWritable
   if not editShown and model.source.path != buf.path:
     return
+  # A scroll key's view holds until the caret moves (`edit_binding.rowsHeld`):
+  # a caret moved since releases it here, before either pane's wrap plan is
+  # made, and a hold that stands plans the rows without the caret.
+  let held = buf.refreshRowHold()
+  if editShown: model.edit.rowsHeld = held
+  else: model.source.rowsHeld = held
   let area = rt.paintedAreaOf(paneEditor)
   if editShown:
     rt.wrapEditModel(model.edit, buf)
@@ -5331,6 +5337,23 @@ proc sourceWithView(rt: TuiRuntime): SourcePaneModel =
   if not buf.isNil and buf.path == result.path:
     result.hview = buf.hview
   rt.wrapSourceModel(result)
+
+proc sourceDocument(rt: TuiRuntime): EditBuffer =
+  ## The read-only source pane's document (`debugBuffer`) when it is of the
+  ## file the pane shows; nil otherwise.
+  let buf = rt.debugBuffer()
+  if not buf.isNil and buf.path == rt.app.source.path: buf else: nil
+
+proc sourceRowCount(rt: TuiRuntime): LineRowCount =
+  ## How many rows the read-only source pane draws each line on, at the
+  ## columns its wrap plan breaks rows at (`sourceRowsOf`); nil while it does
+  ## not wrap. The lines are read from the file's document when there is one,
+  ## which holds the lines above and below the window `SourceVM` holds.
+  var text: RowText = nil
+  let doc = rt.sourceDocument()
+  if not doc.isNil:
+    text = doc.rowText
+  rt.sourceWithView().sourceRowsOf(rt.paintedAreaOf(paneEditor), text)
 
 proc placeCaret(rt: TuiRuntime; path: string; line, column: int) =
   ## The read-only editor's caret onto `line:column` (1-based) of `path`:
@@ -7536,6 +7559,14 @@ proc applyLocalAction(rt: TuiRuntime; action: KeyAction;
     # (`runEditorOperation`'s `followCaret`). Until the edit view did, the
     # scroll keys in Edit mode reached the dispatcher, which has no view to
     # move, and nothing scrolled.
+    #
+    # SOFT WRAP. While the file wraps, the steps count the rows the pane
+    # draws (`scrollViewport`'s display-row form, measured by the pane's own
+    # wrap plan), so a page shows the rows after the last one shown instead
+    # of jumping over the wrapped lines below it; and the scrolled view is
+    # held until the caret moves (`holdRows`), so the wrap plan, which
+    # otherwise keeps the caret's row on screen every frame, does not move
+    # it back to the caret.
     if had and focused == paneEditor:
       let rows = max(1, rt.sourcePaneRows())
       let (_, delta) = scrollDelta(action, rows)
@@ -7545,12 +7576,15 @@ proc applyLocalAction(rt: TuiRuntime; action: KeyAction;
         else:
           rt.requestSourceScroll(SourceScroll(kind: sskTo,
             top: scrollViewport(rt.app.source.viewportTop, delta, rows,
-                                rt.app.source.totalLineCount)), outcome)
+                                rt.app.source.totalLineCount,
+                                rt.sourceRowCount())), outcome)
+        rt.sourceDocument().holdRows()
         return true
       let buf = rt.editorBuffer()
       if action != kaCenterOnPointer and not buf.isNil:
         buf.viewportTop = scrollViewport(buf.viewportTop, delta, rows,
-                                         buf.lineCount)
+                                         buf.lineCount, buf.rowCount)
+        buf.holdRows()
         outcome.repaint = true
         return true
     if not had or focused != paneCalltrace or rt.app.callTrace.isEmpty:
@@ -12068,12 +12102,19 @@ proc editorBarShown*(rt: TuiRuntime): bool =
   ## PLAT-70: whether the editor's document is wider than its pane, so its
   ## horizontal bar takes the last row. The buffer is looked up, never
   ## opened: opening one asks `sourcePaneRows` for its height.
+  ##
+  ## Soft wrap: a pane that wraps draws no bar (`edit_pane`'s and
+  ## `source_pane`'s layouts), however wide the document's lines, so its
+  ## rows are all the rectangle's — a page of it is that many rows. The
+  ## frame writes the pane's wrap columns onto the document
+  ## (`editorPaneModel`), 0 while it does not wrap.
   if rt.app.editSession.isNil:
     return false
   let at = if rt.app.modes.product == pmEdit: rt.app.editSession.active
            else: rt.app.editSession.indexOfPath(rt.app.source.path)
   at >= 0 and at < rt.app.editSession.buffers.len and
-    rt.app.editSession.buffers[at].hview.overflows
+    rt.app.editSession.buffers[at].hview.overflows and
+    rt.app.editSession.buffers[at].doc.settings.wrapColumn <= 0
 
 proc sourcePaneRows*(rt: TuiRuntime): int =
   ## How many rows the `editor` rectangle has on the CURRENT screen, minus its

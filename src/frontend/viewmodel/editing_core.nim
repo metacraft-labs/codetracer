@@ -737,6 +737,60 @@ func scrollViewport*(top, delta, rows, lineCount: int): int =
     return max(1, top + delta)
   clamp(top + delta, 1, max(1, lineCount - rows + 1))
 
+type
+  LineRowCount* = proc(line: int): int {.closure.}
+    ## How many display rows a WRAPPING pane draws 1-based `line` on (a count
+    ## below 1 is taken as 1). A front-end hands its own measure — the rows its
+    ## painter lays out — so a scroll moves over exactly the rows on screen.
+
+proc scrollViewport*(top, delta, rows, lineCount: int;
+                     rowsOf: LineRowCount): int =
+  ## `scrollViewport` for a pane that WRAPS: `delta` and `rows` count the
+  ## display rows the pane draws (`rowsOf`), while the window's top stays a
+  ## whole line, as every pane's is. Monaco's `scrollPageDown` pages by view
+  ## lines, and the editor's own PageDown by display rows
+  ## (`editor/operations.pageMove`), so a page counted in lines would jump
+  ## over every row of a wrapped line that the window never showed.
+  ##
+  ## The top is the line holding the row `delta` rows from the old top's
+  ## first row, chosen so no row is jumped over: going down, the line that
+  ## holds it (the rows of it already shown are shown again); going up, the
+  ## first line wholly below it (the new window's last row meets the old top).
+  ## A step moves the top by at least one line while there is one to move to,
+  ## so a line taller than the step does not hold the view still, and the
+  ## bottom bound is the first line from which the rest of the document fits
+  ## in `rows` rows. A nil `rowsOf` (a pane that does not wrap) answers what
+  ## `scrollViewport` answers, and so, from a top inside the document, does a
+  ## measure of one row for every line; so do `rows <= 0` and a `lineCount`
+  ## not known yet.
+  if rowsOf.isNil or rows <= 0 or lineCount <= 0:
+    return scrollViewport(top, delta, rows, lineCount)
+  proc height(line: int): int = max(1, rowsOf(line))
+  let start = clamp(top, 1, lineCount)
+  var t = start
+  if delta > 0:
+    var left = delta
+    while t < lineCount and left >= height(t):
+      left -= height(t)
+      inc t
+    if t == start and t < lineCount:
+      inc t
+  elif delta < 0:
+    var left = -delta
+    while t > 1 and left > 0:
+      dec t
+      left -= height(t)
+    if left < 0:
+      inc t
+    if t == start and t > 1:
+      dec t
+  var lastTop = lineCount
+  var filled = height(lineCount)
+  while lastTop > 1 and filled + height(lastTop - 1) <= rows:
+    dec lastTop
+    filled += height(lastTop)
+  clamp(t, 1, lastTop)
+
 const PageOperations* = ["move-page-up", "move-page-down", "extend-page-up",
                           "extend-page-down", "select-page-up",
                           "select-page-down"]
@@ -905,6 +959,21 @@ proc lineStartOffset*(d: EditingDocument; line: int): int =
     result = i + 1
     inc l
 
+proc lineEndOffset(d: EditingDocument; line: int): int =
+  ## The byte offset where 0-based `line`'s text ends: the next line's start
+  ## less its newline, or the document's end on the last line.
+  if line + 1 < d.lineCount: d.lineStartOffset(line + 1) - 1
+  else: d.state.docText.textLen
+
+proc lineTextOf*(d: EditingDocument; line: int): string =
+  ## The text of 0-based `line` without its newline, "" outside the document:
+  ## one line from the line index and whichever form the document is held
+  ## in, rather than every line (`lines`) — what a front-end measures a
+  ## wrapped line's rows by when it scrolls over lines it has not drawn.
+  if line < 0 or line >= d.lineCount:
+    return ""
+  d.state.docText.sliceText(d.lineStartOffset(line), d.lineEndOffset(line))
+
 proc caretPos(d: EditingDocument): TextPos =
   ## Every front end reads the caret's line and column several times a
   ## frame. Scanning the document from its start for each read cost 20 ms a
@@ -928,13 +997,10 @@ proc caretLineText(d: EditingDocument): tuple[text: string; byteCol: int] =
   let n = d.state.docText.textLen
   let head = clamp(d.state.primaryHead, 0, n)
   let lineStart = head - pos.column
-  # The line's end from the line index (the next line's start, less its
-  # newline), and its bytes from whichever form the document is held in:
-  # reading the caret's line must not build the flat text (PLAT-94).
-  let lineEnd = if pos.line + 1 < d.lineCount:
-                  d.lineStartOffset(pos.line + 1) - 1
-                else: n
-  (d.state.docText.sliceText(lineStart, lineEnd), pos.column)
+  # The line's end from the line index (`lineEndOffset`), and its bytes from
+  # whichever form the document is held in: reading the caret's line must
+  # not build the flat text (PLAT-94).
+  (d.state.docText.sliceText(lineStart, d.lineEndOffset(pos.line)), pos.column)
 
 proc caretColumn*(d: EditingDocument): int =
   ## **0-based GRAPHEME-CLUSTER column within the caret's line.**

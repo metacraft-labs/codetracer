@@ -169,6 +169,13 @@ type
     wrapPolicy*: ColumnPolicy
       ## The editing document's column policy, so the pane breaks rows where
       ## the core's display motions do.
+    rowsHeld*: bool
+      ## A scroll key moved the view and left the caret where it was
+      ## (`edit_binding.rowsHeld`): a wrapping pane's row plan starts at
+      ## `viewportTop` and does not follow the caret back to the screen, as
+      ## an unwrapped pane does not: only a caret move moves the view
+      ## (`edit_binding.followCaret`). False, the plan keeps the caret's row
+      ## on screen.
 
   EditPaneScreen* = object
     ## One painted pane, plus the counts a test asserts on. Same shape as
@@ -286,13 +293,15 @@ proc editRowText(model: EditPaneModel): RowText =
 
 proc editRowPlan*(model: EditPaneModel; area: CellArea): seq[PaneRow] =
   ## The body rows of a WRAPPING pane (`wrap_rows`); empty when the file does
-  ## not wrap. The painter and both read-backs walk it.
+  ## not wrap. The painter and both read-backs walk it. A held view
+  ## (`rowsHeld`) is planned without the caret.
   let cols = model.editWrapColumns(area)
   if cols <= 0 or area.height <= 1:
     return @[]
+  let caret = if model.rowsHeld: 0 else: model.caretLine
   planPaneRows(model.viewportTop, model.lineCount, area.height - 1, cols,
-               model.wrapPolicy, model.editRowText, model.caretLine,
-               (if model.caretLine > 0: model.caretViewColumn else: -1))
+               model.wrapPolicy, model.editRowText, caret,
+               (if caret > 0: model.caretViewColumn else: -1))
 
 proc attachDiagnostics*(model: var EditPaneModel;
                         rows: openArray[BuildProblemLine];

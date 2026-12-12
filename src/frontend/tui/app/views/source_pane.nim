@@ -144,6 +144,11 @@ type
       ## read-only editor"): the read-only editor's CARET — the cell drawn in
       ## reverse video, distinct from the execution line's band and from the
       ## inspection cursor's ` ▹ `. Line 0: no caret.
+    rowsHeld*: bool
+      ## A scroll key moved the window and left the caret where it was
+      ## (`edit_binding.rowsHeld`): a wrapping pane's row plan starts at
+      ## `viewportTop` and does not follow the caret back to the screen
+      ## (`edit_pane.EditPaneModel.rowsHeld`'s rule).
     selected*: seq[tuple[line, fromColumn, toColumn: int]]
       ## PLAT-68: the read-only editor's SELECTION (Shift+arrows, Ctrl+A, a
       ## drag, a find match — its document's selection, Monaco's read-only
@@ -568,16 +573,33 @@ proc sourceRowText(model: SourcePaneModel): RowText =
 
 proc sourceRowPlan*(model: SourcePaneModel; area: CellArea): seq[PaneRow] =
   ## The body rows of a WRAPPING pane (`wrap_rows`); empty when the file does
-  ## not wrap. The painter and the click read-back walk it.
+  ## not wrap. The painter and the click read-back walk it. A held window
+  ## (`rowsHeld`) is planned without the caret.
   let layout = model.sourcePaneLayout(area)
   let cols = wrapColumnsFor(model.wrapMode, layout.codeWidth, model.wrapColumn)
   if cols <= 0 or layout.bodyRows <= 0:
     return @[]
   let lineCount = if model.totalLineCount > 0: model.totalLineCount
                   else: model.firstHeldLine + model.heldLines.len - 1
+  let caret = if model.rowsHeld: 0 else: model.caretLine
   planPaneRows(model.viewportTop, lineCount, layout.bodyRows, cols,
-               DefaultColumnPolicy, model.sourceRowText, model.caretLine,
-               (if model.caretLine > 0: model.caretCellColumn - 1 else: -1))
+               DefaultColumnPolicy, model.sourceRowText, caret,
+               (if caret > 0: model.caretCellColumn - 1 else: -1))
+
+proc sourceRowsOf*(model: SourcePaneModel; area: CellArea;
+                   textOf: RowText = nil): LineRowCount =
+  ## How many body rows each line takes in the pane painted into `area`, at
+  ## the columns and policy `sourceRowPlan` breaks rows at, for a scroll that
+  ## moves over them (`editing_core.scrollViewport`); nil while the file does
+  ## not wrap. `textOf` reads the lines: the file's document, which holds the
+  ## lines above and below the window too. Nil, the window's own lines, a
+  ## line it does not hold counting one row, as the plan draws it.
+  let layout = model.sourcePaneLayout(area)
+  let cols = wrapColumnsFor(model.wrapMode, layout.codeWidth, model.wrapColumn)
+  if cols <= 0 or layout.bodyRows <= 0:
+    return nil
+  rowCounter((if textOf.isNil: model.sourceRowText else: textOf), cols,
+             DefaultColumnPolicy)
 
 proc sourceBarOf(model: SourcePaneModel; area: CellArea):
     tuple[shown: bool; row, left, cols: int; view: HorizontalView] =

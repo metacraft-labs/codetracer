@@ -119,8 +119,15 @@ proc halfPage*(bodyHeight: int): int =
 
 proc fullPage*(bodyHeight: int): int =
   ## `Alt+PageUp` / `Alt+PageDown` (`editor.scroll-page-up` / `-down`): the
-  ## whole window, as the desktop's `scrollPageUp` / `scrollPageDown` scroll
-  ## it. At least one row, for the reason `halfPage` gives.
+  ## whole window. That is the page the editor's own PageUp / PageDown move
+  ## by (`editor/operations.pageMove`, a viewport of rows) and the step the
+  ## shared editor's facade scrolls these two operations by (its full
+  ## height, `ui/shared_editor_facade.nim`). Monaco's `scrollPageUp` /
+  ## `scrollPageDown`, which the desktop's Monaco editor runs for them
+  ## (`ui/monaco_operations.nim`), step two lines less: its `pageSize` is
+  ## `max(1, floor(height / lineHeight) - 2)`
+  ## (https://github.com/microsoft/vscode/blob/main/src/vs/editor/common/cursorCommon.ts).
+  ## At least one row, for the reason `halfPage` gives.
   max(1, bodyHeight)
 
 proc scrollDelta*(action: KeyAction; bodyHeight: int): (bool, int) =

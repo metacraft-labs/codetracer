@@ -30,6 +30,15 @@
 ##   source window, so the key did nothing, and it had no action for the page
 ##   scrolls at all: `CSI 6;3~` arrived and the status line said the
 ##   operation "is not available in the terminal", in both modes.
+## * **Under soft wrap the scroll keys counted lines, and a scroll up came
+##   back.** Reproduced in process here: a page (and half a page) moved the
+##   view by as many LINES as the pane has rows, so it jumped over the rows
+##   of every wrapped line below the window; and with the caret on the
+##   pane's last row, `Ctrl+Up` moved the view up a line that the next
+##   frame's wrap plan, which keeps the caret's row on screen, moved straight
+##   back. The keys now move over the rows the pane draws, and a scrolled
+##   view stays until the caret moves. The page keys reach the focused call
+##   trace and Terminal Output too, which page their own rows.
 ##
 ## Every key is given to the runtime as the BYTES an xterm-compatible terminal
 ## (and tmux) sends for it, `CSI 5;2~` for Shift+PageUp, `CSI 1;2H` for
@@ -47,7 +56,7 @@
 ## through the host's reader, which answers with the same document); the
 ## framer and the key decoder the binary links. Nothing is substituted.
 
-import std/[strutils, unittest]
+import std/[strutils, unicode, unittest]
 import ../../../common/assertion_tally
 
 import codetracer_embed
@@ -58,13 +67,16 @@ import ../app/tui_app
 import ../app/theme/capabilities
 import ../app/views/shell
 import ../app/views/source_pane
+import ../app/views/wrap_rows
+import ../app/views/call_trace
+import ../app/views/terminal_output_pane
 import ../app/input/modal_state
 import ../host/terminal_driver
 import ../../../common/key_names
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.
-const ExpectedAssertions = 146
+const ExpectedAssertions = 227
 
 var countedAssertions = 0
 
@@ -199,6 +211,106 @@ proc windowTopAfter(rt: TuiRuntime; s: SourceScroll): int =
 proc notAvailable(rt: TuiRuntime): bool =
   ## The status line's "<operation> is not available in the terminal".
   "not available" in rt.app.notification
+
+proc runOp(rt: TuiRuntime; operation: string): RuntimeOutcome =
+  ## A catalogued operation by name, as the palette runs it.
+  clock += 50
+  rt.runNamedOperation(operation, "", clock)
+
+# The wrapping file: WrapLineCount lines of none, forty or eighty short words
+# after their number, so the pane draws them on one, two or several rows in
+# turn and a window of rows is never a window of lines.
+const WrapLineCount = 90
+
+proc wrapLineText(i: int): string =
+  result = "w" & $i & ":"
+  for _ in 0 ..< (i mod 3) * 40: result.add " ab"
+
+proc wrapDocument(): string =
+  for i in 1 .. WrapLineCount:
+    result.add wrapLineText(i)
+    if i < WrapLineCount: result.add "\n"
+
+proc wrapOn(rt: TuiRuntime) =
+  ## The shown file wraps (View > Word Wrap), then two frames: the first
+  ## learns where the pane is painted, the next hands its width to the
+  ## document.
+  var outcome: RuntimeOutcome
+  rt.toggleWordWrap(outcome)
+  discard rt.shellScreenOf()
+  discard rt.shellScreenOf()
+
+proc wrappingEditRuntime(): TuiRuntime =
+  ## Edit mode over the wrapping file, wrapping, laid out as the binary lays
+  ## it out: with the layout binding, which is how the runtime knows where
+  ## the editor is painted, and so how wide its rows are.
+  let app = newTuiApp()
+  app.projectRoot = "demo"
+  app.modes = initModeRegister(pmEdit)
+  app.editSession = newEditSession()
+  discard app.editSession.openFile("wrap.txt", wrapDocument())
+  app.fileTree.files = @["wrap.txt"]
+  result = newTuiRuntime(app, caps(), Cols, Rows)
+  discard result.enableLayoutBinding()
+  discard result.focus.focusPaneKind(paneEditor)
+  discard result.shellScreenOf()
+  result.wrapOn()
+
+proc wrappingDebugRuntime(): TuiRuntime =
+  ## Debug mode with the wrapping file in the READ-ONLY source window,
+  ## wrapping, the editor focused (`debugRuntime`'s, laid out as above).
+  let app = newTuiApp()
+  app.projectRoot = "demo"
+  app.modes = initModeRegister(pmDebug)
+  var held: seq[string] = @[]
+  for i in 1 .. WrapLineCount: held.add wrapLineText(i)
+  app.source = SourcePaneModel(path: "wrap.txt", firstHeldLine: 1,
+                               heldLines: held, totalLineCount: WrapLineCount,
+                               viewportTop: 1, executionLine: 1)
+  result = newTuiRuntime(app, caps(), Cols, Rows)
+  discard result.enableLayoutBinding()
+  discard result.focus.focusPaneKind(paneEditor)
+  discard result.shellScreenOf()
+  result.wrapOn()
+
+proc editPlan(rt: TuiRuntime; caretFree = false): seq[PaneRow] =
+  ## The rows the Edit pane draws, as the frame plans them (`editRowPlan`);
+  ## `caretFree`, planned from the view's top as if there were no caret.
+  var m = rt.wrappedEditPaneModel()
+  if caretFree: m.caretLine = 0
+  m.editRowPlan(rt.paintedAreaOf(paneEditor))
+
+proc sourcePlan(rt: TuiRuntime): seq[PaneRow] =
+  ## The rows the read-only source window draws from its top, with the caret
+  ## the user placed (`sourceRowPlan`).
+  var m = rt.app.sourceWithCaret()
+  rt.wrapSourceModel(m)
+  m.sourceRowPlan(rt.paintedAreaOf(paneEditor))
+
+proc firstPaintedLine(rt: TuiRuntime): int =
+  ## The line whose first row the editor pane PAINTS at the top of its body,
+  ## read off the screen: each line of the wrapping file starts with its
+  ## number (`wrapLineText`). 0 when that row starts no line.
+  let area = rt.paintedAreaOf(paneEditor)
+  let rows = rt.shellScreenOf().rows
+  if area.height <= 1 or area.row + 1 >= rows.len:
+    return 0
+  let row = rows[area.row + 1].runeSubStr(area.col, area.width)
+  var at = row.find('w')
+  while at >= 0:
+    var i = at + 1
+    var n = 0
+    while i < row.len and row[i] in {'0' .. '9'}:
+      n = n * 10 + (ord(row[i]) - ord('0'))
+      inc i
+    if i > at + 1 and i < row.len and row[i] == ':':
+      return n
+    at = row.find('w', at + 1)
+
+proc lastWhole(plan: openArray[PaneRow]): int =
+  ## The last line `plan` shows every row of.
+  for r in plan:
+    if r.line > 0 and r.isLast: result = r.line
 
 # ---------------------------------------------------------------------------
 
@@ -572,6 +684,252 @@ suite "Ctrl+Up / Ctrl+Down and Alt+PageUp / Alt+PageDown scroll the view; the ca
     s = rt.requestOf("Ctrl+Up")
     ck doc.viewportTop == top0 + rows
     ck (doc.caretLine, doc.caretColumn) == caret0
+
+  test "Edit mode: half a page scrolls half the pane, and the caret stays":
+    # `editor.scroll-half-page-down` / `-up`: the palette's operations, and
+    # what Vim's `Ctrl+d` / `Ctrl+u` run; the same path as the keys above.
+    let rt = editingRuntime()
+    discard rt.shellScreenOf()
+    let rows = rt.sourcePaneRows()
+    rt.goTo(5, 2)
+    discard rt.runOp("editor.scroll-half-page-down")
+    checkpoint("after half a page: top " & $rt.top & "; " & rt.app.notification)
+    ck not rt.notAvailable
+    ck rt.top == 1 + rows div 2
+    ck rt.caret == (5, 2)
+    discard rt.runOp("editor.scroll-half-page-down")
+    ck rt.top == 1 + 2 * (rows div 2)
+    discard rt.runOp("editor.scroll-half-page-up")
+    ck rt.top == 1 + rows div 2
+    ck rt.caret == (5, 2)
+    ck not rt.selected
+
+  # CUA's `Alt+PageUp` / `Alt+PageDown` are the editor's keys
+  # (`editorTextFocus`, as on the desktop); the page operations they run
+  # (the palette's, or another base's keys) page the list or the output the
+  # focus is on, as the line and half-page scrolls do.
+  test "Debug mode: the page operations page the focused call trace":
+    let app = newTuiApp()
+    app.modes = initModeRegister(pmDebug)
+    var calls: seq[CallTraceRow] = @[]
+    for i in 0 ..< 300:
+      let callee = "call_" & $i
+      calls.add CallTraceRow(index: i.int64, name: callee, depth: 0,
+                             rrTicks: uint64(i),
+                             call: CallRow(index: i.int64, depth: 0,
+                                           callee: callee))
+    app.callTrace = initCallTraceModel(calls, total = calls.len,
+                                       follow = false)
+    let rt = newTuiRuntime(app, caps(), Cols, Rows)
+    discard rt.shellScreenOf()
+    ck rt.focus.focusPaneKind(paneCalltrace)
+    let body = rt.paneBodyRows(paneCalltrace)
+    ck body > 2
+    var o = rt.runOp("editor.scroll-page-down")
+    checkpoint("after a page down: top " & $rt.app.callTrace.scrollTop &
+               " of a " & $body & "-row pane; " & rt.app.notification)
+    ck not rt.notAvailable
+    ck o.pagesCallTrace
+    ck rt.app.callTrace.scrollTop == body
+    o = rt.runOp("editor.scroll-page-down")
+    ck rt.app.callTrace.scrollTop == 2 * body
+    o = rt.runOp("editor.scroll-page-up")
+    ck o.pagesCallTrace
+    ck rt.app.callTrace.scrollTop == body
+
+  test "Debug mode: the page operations page the focused Terminal Output's lines":
+    let app = newTuiApp()
+    app.modes = initModeRegister(pmDebug)
+    var output = TerminalOutputPaneModel(loaded: true, follow: false,
+                                         currentLine: -1, shownWrite: -1)
+    for i in 0 ..< 300:
+      output.lines.add TerminalLine(fragments: @[TerminalEventFragment(
+        text: "output line " & $i, eventIndex: i)])
+    app.terminalOutput = output
+    let rt = newTuiRuntime(app, caps(), Cols, Rows)
+    discard rt.enableLayoutBinding()
+    discard rt.shellScreenOf()
+    # View > Terminal Output: the tab beside the Event Log's, shown and
+    # focused.
+    var shown: RuntimeOutcome
+    rt.runMenuAction("aTerminal", shown)
+    discard rt.shellScreenOf()
+    ck rt.focus.focusedPane() == (true, paneTerminalOutput)
+    let rows = rt.terminalOutputRows()
+    ck rows > 2
+    discard rt.runOp("editor.scroll-page-down")
+    checkpoint("after a page down: top " & $rt.app.terminalOutput.scrollTop &
+               " of " & $rows & " rows; " & rt.app.notification)
+    ck not rt.notAvailable
+    ck rt.app.terminalOutput.scrollTop == rows
+    ck not rt.app.terminalOutput.follow
+    discard rt.runOp("editor.scroll-page-down")
+    ck rt.app.terminalOutput.scrollTop == 2 * rows
+    discard rt.runOp("editor.scroll-page-up")
+    ck rt.app.terminalOutput.scrollTop == rows
+
+suite "under soft wrap the scroll keys move over the rows the pane draws":
+
+  test "Edit mode: a page goes on from the row after the last one shown":
+    let rt = wrappingEditRuntime()
+    let rows = rt.sourcePaneRows()
+    var plan = rt.editPlan()
+    checkpoint("rows " & $rows & ", planned " & $plan.len & ", wrap column " &
+               $rt.buf.doc.settings.wrapColumn)
+    ck rt.buf.doc.settings.wrapColumn > 0
+    # A page is the rows the pane draws, and the file wraps: they hold
+    # fewer lines than that.
+    ck plan.len == rows
+    ck plan[0].line == 1
+    ck lastWhole(plan) < rows
+    for page in 1 .. 3:
+      let shown = lastWhole(plan)
+      rt.press("Alt+PageDown")
+      discard rt.shellScreenOf()
+      plan = rt.editPlan()
+      checkpoint("page " & $page & ": top " & $rt.top & ", last line shown " &
+                 "whole before " & $shown)
+      ck not rt.notAvailable
+      ck rt.top == shown + 1
+      ck plan[0].line == shown + 1
+    ck rt.caret == (1, 0)
+
+  test "Edit mode: a page up meets the old top, and stops at the first line":
+    let rt = wrappingEditRuntime()
+    for _ in 1 .. 3: rt.press("Alt+PageDown")
+    discard rt.shellScreenOf()
+    let old = rt.top
+    ck old > 1
+    rt.press("Alt+PageUp")
+    discard rt.shellScreenOf()
+    checkpoint("Alt+PageUp from " & $old & " to " & $rt.top)
+    ck rt.top < old
+    # No row between the new window and the old one is jumped over: the
+    # line just above the old top is shown whole.
+    ck lastWhole(rt.editPlan()) >= old - 1
+    for _ in 1 .. 4: rt.press("Alt+PageUp")
+    ck rt.top == 1
+    ck rt.caret == (1, 0)
+
+  test "Edit mode: half a page is half the rows the pane draws":
+    let rt = wrappingEditRuntime()
+    let rows = rt.sourcePaneRows()
+    let plan = rt.editPlan()
+    ck plan.len == rows
+    discard rt.runOp("editor.scroll-half-page-down")
+    checkpoint("half a page: top " & $rt.top & ", row " & $(rows div 2) &
+               " was line " & $plan[rows div 2].line)
+    # The line holding the row half a pane down is the new top.
+    ck rt.top == plan[rows div 2].line
+    discard rt.shellScreenOf()
+    ck rt.editPlan()[0].line == plan[rows div 2].line
+    discard rt.runOp("editor.scroll-half-page-up")
+    ck rt.top == 1
+    ck rt.caret == (1, 0)
+
+  test "Edit mode: Ctrl+Up with the caret on the last row moves the view, and the next frame keeps it":
+    let rt = wrappingEditRuntime()
+    # A view whose last row is the first row of a line: the caret goes on
+    # that line's start, the pane's last row.
+    var top, caretLine = 0
+    for t in 3 .. WrapLineCount:
+      rt.buf.viewportTop = t
+      let plan = rt.editPlan(caretFree = true)
+      if plan.len > 0 and plan[^1].line > 0 and plan[^1].k == 0:
+        top = t
+        caretLine = plan[^1].line
+        break
+    checkpoint("top " & $top & ", caret on line " & $caretLine)
+    ck top > 2
+    rt.buf.viewportTop = top
+    rt.buf.moveCaretTo(caretLine - 1, 0)
+    discard rt.shellScreenOf()
+    ck rt.top == top
+    ck rt.editPlan()[^1].line == caretLine
+    rt.press("Ctrl+Up")
+    ck rt.top == top - 1
+    # The next frame does not move the view back to the caret's row, which
+    # is now below the pane, as an unwrapped pane would not.
+    discard rt.shellScreenOf()
+    checkpoint("after Ctrl+Up and a frame: top " & $rt.top)
+    ck rt.top == top - 1
+    ck rt.editPlan()[0].line == top - 1
+    ck rt.firstPaintedLine() == top - 1
+    rt.press("Ctrl+Up")
+    discard rt.shellScreenOf()
+    ck rt.top == top - 2
+    ck rt.caret == (caretLine, 0)
+    # The caret's next move brings its row back on screen.
+    rt.press("Right")
+    discard rt.shellScreenOf()
+    ck rt.caret == (caretLine, 1)
+    ck rt.top == top
+    ck rt.editPlan()[^1].line == caretLine
+
+  test "Debug mode: the read-only window's page and half page go on from the rows shown":
+    let rt = wrappingDebugRuntime()
+    let rows = rt.sourcePaneRows()
+    var plan = rt.sourcePlan()
+    checkpoint("rows " & $rows & ", planned " & $plan.len)
+    ck plan.len == rows
+    ck plan[0].line == 1
+    ck lastWhole(plan) < rows
+    for page in 1 .. 2:
+      let s = rt.requestOf("Alt+PageDown")
+      checkpoint("page " & $page & ": asked " & $s.kind & " top " & $s.top &
+                 ", last line shown whole " & $lastWhole(plan))
+      ck s.kind == sskTo
+      ck s.top == lastWhole(plan) + 1
+      # The host moves the window where it was asked.
+      rt.app.source.viewportTop = s.top
+      discard rt.shellScreenOf()
+      plan = rt.sourcePlan()
+      ck plan[0].line == s.top
+    let half = rt.runOp("editor.scroll-half-page-down").sourceScroll
+    ck half.kind == sskTo
+    ck half.top == plan[rows div 2].line
+    ck rt.app.source.executionLine == 1
+
+  test "Debug mode: Ctrl+Up with the caret on the window's last row, and the next frame":
+    # The read-only window is the host's (`SourceVM`), so a frame does not
+    # move it; what would move is the row plan the pane draws it with, which
+    # keeps the caret's row on screen. The document behind the window, where
+    # the caret is, is the recording's file read through the host's reader.
+    let rt = wrappingDebugRuntime()
+    rt.editServices.readSource = proc(path: string): EditReadResult =
+      EditReadResult(ok: true, text: wrapDocument())
+    var top, caretLine = 0
+    for t in 3 .. WrapLineCount:
+      rt.app.source.viewportTop = t
+      let plan = rt.sourcePlan()
+      if plan.len > 0 and plan[^1].line > 0 and plan[^1].k == 0:
+        top = t
+        caretLine = plan[^1].line
+        break
+    checkpoint("top " & $top & ", caret on line " & $caretLine)
+    ck top > 2
+    rt.app.source.viewportTop = top
+    let doc = rt.debugBuffer()
+    ck not doc.isNil
+    doc.moveCaretTo(caretLine - 1, 0)
+    rt.app.caret = (path: "wrap.txt", line: caretLine, column: 1)
+    ck rt.sourcePlan()[0].line == top
+    ck rt.sourcePlan()[^1].line == caretLine
+    ck rt.firstPaintedLine() == top
+    let s = rt.requestOf("Ctrl+Up")
+    ck s.kind == sskTo
+    ck s.top == top - 1
+    rt.app.source.viewportTop = s.top
+    # The pane paints the window from where the key put it, though the
+    # caret's row is now below it.
+    checkpoint("after Ctrl+Up: the pane paints from line " &
+               $rt.firstPaintedLine())
+    ck rt.firstPaintedLine() == top - 1
+    ck (doc.caretLine, doc.caretColumn) == (caretLine, 0)
+    # The caret's next move brings its row back on screen.
+    rt.press("Right")
+    ck (doc.caretLine, doc.caretColumn) == (caretLine, 1)
+    ck rt.firstPaintedLine() == top
 
 suite "Ctrl+Left and Ctrl+Right move by words, as the desktop editor does":
 

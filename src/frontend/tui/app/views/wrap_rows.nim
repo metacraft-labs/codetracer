@@ -22,7 +22,9 @@
 ## line alone is taller than the pane — which is the minimal scroll the
 ## unwrapped panes make, counted in display rows. A caret whose line the
 ## unwrapped pane would not show either (the wheel moved the window) leaves
-## the window where it is.
+## the window where it is, and so does a caret a scroll key left where it was:
+## the pane then plans without it (`EditPaneModel.rowsHeld`,
+## `SourcePaneModel.rowsHeld`), because only a caret move moves the view.
 ##
 ## Columns here are the terminal's VIEW columns (a tab is one cell, a wide
 ## glyph two: `styled_row.cellWidthOf`), the units every band and caret of
@@ -30,11 +32,12 @@
 ## slice of its line.
 
 from codetracer_embed import WordWrapMode, wrapColumnsFor, wrapRowsOf,
-  rowOfByte, DisplayRow, ColumnPolicy, DefaultColumnPolicy, expandTabs
+  rowOfByte, DisplayRow, ColumnPolicy, DefaultColumnPolicy, expandTabs,
+  LineRowCount
 import ./styled_row
 
 export WordWrapMode, wrapColumnsFor, wrapRowsOf, rowOfByte, DisplayRow,
-  ColumnPolicy, DefaultColumnPolicy, expandTabs
+  ColumnPolicy, DefaultColumnPolicy, expandTabs, LineRowCount
 
 type
   PaneRow* = object
@@ -75,6 +78,16 @@ proc rowsOfLine*(line: int; held: bool; text: string; columns: int;
     result.add PaneRow(line: line, k: k, rows: display.len,
                        startByte: d.startByte, endByte: d.endByte,
                        viewStart: vs, viewEnd: ve)
+
+proc rowCounter*(textOf: RowText; columns: int;
+                 policy: ColumnPolicy): LineRowCount =
+  ## How many body rows `planPaneRows` gives each line at `columns` view
+  ## columns: the measure a pane hands `editing_core.scrollViewport`, so a
+  ## page or a half page of a wrapping pane moves over exactly the rows the
+  ## pane draws (`rowsOfLine`, the plan's own rows).
+  result = proc(line: int): int =
+    let (held, text) = textOf(line)
+    rowsOfLine(line, held, text, columns, policy).len
 
 proc rowCellsText*(text: string; r: PaneRow; policy: ColumnPolicy;
                    cols: int): string =

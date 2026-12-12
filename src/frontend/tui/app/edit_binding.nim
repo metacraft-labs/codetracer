@@ -71,6 +71,7 @@ import ./source_binding
 import ./syntax/highlight_producer
 import ./file_io_producer
 import ./views/edit_pane
+from ./views/wrap_rows import rowCounter, RowText
 
 export edit_pane
 export highlight_producer
@@ -149,6 +150,13 @@ type
     follow*: CaretFollow
       ## The caret the view last followed (§4.5: only the caret moves the
       ## view).
+    rowHold*: CaretFollow
+      ## The caret a scroll key left where it was (`holdRows`): while the
+      ## caret is still there, a wrapping pane plans its rows from the
+      ## scrolled top instead of moving back to the caret (`rowsHeld`), as an
+      ## unwrapped pane, which follows the caret only when it moves, does not
+      ## either. The first frame that finds the caret moved releases it
+      ## (`refreshRowHold`), and so does an editor operation (`followCaret`).
     serial*: int
       ## Which opening of the file this buffer is, within its session — see
       ## `HighlightRequest.bufferSerial`.
@@ -375,10 +383,63 @@ proc followCaret*(buf: EditBuffer; rows: int; margin = 0) =
   ## edge is what makes a terminal editor feel broken.
   ##
   ## The rule is `editing_core.followedViewportTop`, shared with GPUI.
+  ##
+  ## It also releases a scroll key's hold (`holdRows`): an editor operation
+  ## brings the caret back into view even when it left the caret where it
+  ## was (an edit at the caret, a copy), and a wrapping pane's row plan has
+  ## to keep the caret's row on screen for that, as it does once the caret
+  ## moves.
   if buf.isNil:
     return
+  buf.rowHold.armed = false
   buf.viewportTop = followedViewportTop(buf.viewportTop, buf.caretLine, rows,
                                        margin)
+
+proc holdRows*(buf: EditBuffer) =
+  ## A scroll key moved the view and left the caret where it was: hold that
+  ## view (`rowsHeld`) until the caret moves.
+  if not buf.isNil:
+    buf.rowHold = CaretFollow(line: buf.caretLine,
+                              column: buf.doc.caretViewColumn, armed: true)
+
+proc rowsHeld*(buf: EditBuffer): bool =
+  ## Whether the view a scroll key put somewhere still holds: the caret is
+  ## where the scroll left it. A wrapping pane then plans its rows without
+  ## the caret (`EditPaneModel.rowsHeld`), so its row plan does not undo the
+  ## scroll on the next frame by moving back to the caret.
+  not buf.isNil and buf.rowHold.armed and
+    buf.rowHold.line == buf.caretLine and
+    buf.rowHold.column == buf.doc.caretViewColumn
+
+proc refreshRowHold*(buf: EditBuffer): bool =
+  ## Before a frame: a hold whose caret has moved since is released, so the
+  ## view follows the caret again from then on; answers whether the hold
+  ## stands (`rowsHeld`).
+  result = buf.rowsHeld
+  if not result and not buf.isNil:
+    buf.rowHold.armed = false
+
+proc rowText*(buf: EditBuffer): RowText =
+  ## Every 1-based line of `buf`'s document, as a wrap plan or its measure
+  ## reads lines: from the document itself (`lineTextOf`), so lines no
+  ## pane's window holds are measured as they will be drawn.
+  let b = buf
+  result = proc(line: int): tuple[held: bool; text: string] =
+    if b.isNil: (false, "") else: (true, b.doc.lineTextOf(line - 1))
+
+proc rowCount*(buf: EditBuffer): LineRowCount =
+  ## How many rows the editor pane draws each line of `buf` on — the rows
+  ## its wrap plan lays out at the width and column policy the last frame
+  ## gave the document (`EditingDocument.settings`, which the core's display
+  ## motions and paging move over too) — so a scroll moves over exactly those
+  ## rows (`editing_core.scrollViewport`). Every line is measured from the
+  ## document (`rowText`), not from the window the pane's model holds, so a
+  ## page reaches lines the pane has not drawn yet. Nil while the document
+  ## does not wrap.
+  if buf.isNil or buf.doc.settings.wrapColumn <= 0:
+    return nil
+  rowCounter(buf.rowText, buf.doc.settings.wrapColumn,
+             buf.doc.settings.policy)
 
 # ---------------------------------------------------------------------------
 # Keys
@@ -916,6 +977,9 @@ proc editPaneModelFor*(s: EditSession; buf: EditBuffer): EditPaneModel =
   result.spansProvided = true
   result.hview = buf.hview
   result.caretViewColumn = buf.doc.caretViewColumn
+  # A scroll key's view, held until the caret moves: the frame and both
+  # read-backs plan the same rows from it (`EditPaneModel.rowsHeld`).
+  result.rowsHeld = buf.rowsHeld
   # The document's column policy: the tab stops the pane draws the text at,
   # which are the columns `caretViewColumn` and the selection cells use.
   result.wrapPolicy = buf.doc.settings.policy
