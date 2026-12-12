@@ -57,6 +57,7 @@ import ./shared_editor, ./shared_editor_facade
 from ../viewmodel/editing_core import EditingOutcome, eoIgnored
 import ./native_key_operations
 import ./editor_scope
+import ../viewmodel/input/dom_pointer
 import ./video_player   # `videoPlayerHasFocus`, `currentVideoPlayerVM`
 import ./menu_keys
 import ../viewmodel/input/[dom_pointer, dom_pane_presses]
@@ -1475,8 +1476,13 @@ proc installKeyRouter*() =
     else: "`:" & line.strip & "` has nothing to act on here"
   installZoomFollowsFocus(proc(): JsObject =
     if data.isNil or data.ui.isNil: nil else: cast[JsObject](data.ui.layout))
-  installSplitterDoubleClick(proc(): JsObject =
-    if data.isNil or data.ui.isNil: nil else: cast[JsObject](data.ui.layout))
+  # Layout-Gestures §5.5: a double-click on a divider is the pointer
+  # keymap's row (`layout.equalize` on a `divider`), performed here on the
+  # splitter pressed: no listener of its own.
+  registerPaneOperation("layout.equalize", ChromePane,
+    proc(press: ElementPress): bool =
+      if data.isNil or data.ui.isNil: return false
+      equalizeAtSplitter(cast[JsObject](data.ui.layout), press.element))
   {.emit: ["window.addEventListener('keydown', ", onKeyDown, ", true);",
            "window.addEventListener('keyup', ", onKeyUp, ", true);",
            "window.addEventListener('mousedown', ", onPointerDown, ", true);",

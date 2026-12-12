@@ -25,7 +25,7 @@ The materialized collector writes a single `review.json` and no `.dr` chunks, so
 `inspect` over a materialized dataset reports a missing `manifest.dr`. On a
 machine with no native backend installed it reports that instead. Open the
 dataset with `ct review`, or read `review.json` directly — it is plain JSON.
-[Collecting a review](/deep_review/collecting) shows both transcripts.
+[Collecting a review](/live_diff/collecting) shows both transcripts.
 
 ## Values are one strip per line, not the debugger's parallel value columns
 
@@ -63,7 +63,7 @@ pull an arbitrary depth of untouched code into the review.
 
 ## A review carries no test results
 
-`DeepReviewData` has no test name, status or duration field, so nothing in a
+The review dataset schema has no test name, status or duration field, so nothing in a
 review reports test results — and nothing invents a zero in their place.
 `ct test` ships (`ct test discover` and `ct test verify` work from `ct`;
 `ct test run` needs the standalone runner binary, which `ct` tells you when it
@@ -83,5 +83,5 @@ of it.
 
 ## See also
 
-- [Introduction](/deep_review) — what DeepReview is for.
-- [Reading a review](/deep_review/reading) — the surfaces these limits apply to.
+- [Introduction](/live_diff) — what LiveDiff is for.
+- [Reading a review](/live_diff/reading) — the surfaces these limits apply to.

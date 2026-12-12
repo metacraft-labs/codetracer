@@ -3,6 +3,8 @@
 ## of host contention or the number of bindings in a shipped base.
 import std/[tables, unittest]
 import ../../keymap/vim_keymap
+import ../../keymap/base_keymaps
+import ../../editing_core
 
 when defined(js):
   proc sameIdentity(a, b: EditingTrie): bool {.importjs: "(# === #)".}
@@ -168,3 +170,28 @@ suite "compiled editing keymap snapshot isolation":
     check resolve(trieFor(unconditional, changed), initEditorState("abc"), changed,
                   "x", 0).kind == erCharacter
     check km.resolved(live) == "undo"
+
+suite "one shipped base per process, shared by every document":
+  test "two documents share the base; one's own binding stays its own":
+    let before = baseBuilds[bkVim]
+    var a = initEditingDocument("/p/a.txt", "abc def", bkVim)
+    var b = initEditingDocument("/p/b.txt", "abc def", bkVim)
+    discard keymapOf(bkVim)
+    # Built at most once, by whichever document came first in this
+    # process; never again for a later one.
+    check baseBuilds[bkVim] <= 1
+    check baseBuilds[bkVim] - before <= 1
+    let built = baseBuilds[bkVim]
+    # `a` takes a configuration binding `,` (Vim's reverse repeat-find, a
+    # motion) to `D`, which deletes to the end of the line.
+    a.installImported(sourceVimConfig("~/.vimrc", "nnoremap , D\n").imported)
+    discard a.applyKey(editScopeOf(a), ",", 1_000)
+    discard b.applyKey(editScopeOf(b), ",", 1_000)
+    check a.text == ""
+    check b.text == "abc def"
+    # A third document under the same base, after the import, builds
+    # nothing and does not see `a`'s binding either.
+    var c = initEditingDocument("/p/c.txt", "abc def", bkVim)
+    discard c.applyKey(editScopeOf(c), ",", 2_000)
+    check c.text == "abc def"
+    check baseBuilds[bkVim] == built

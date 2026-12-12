@@ -186,6 +186,15 @@ var autoHideState*: AutoHideState = nil
 ## Set by wireOverlayButtons in auto_hide_overlay.nim during layout init.
 var autoHideLayout*: GoldenLayout = nil
 
+var nativeLayoutUpdateSize*: proc ()
+  ## The native layout renderer's `updateSize` (`ui/layout.initNativeLayout`),
+  ## asked wherever GoldenLayout's is; nil under GoldenLayout.
+
+proc layoutToUnpinInto(): bool =
+  ## Whether there is a layout for an unpin to put a pane back into:
+  ## GoldenLayout, or the native layout renderer.
+  not autoHideLayout.isNil or not nativeLayoutUpdateSize.isNil
+
 ## Timer ID for the pending hover-preview open. -1 when idle.
 ## Cancelled when the mouse leaves the tab before 200ms elapses.
 var hoverPreviewTimerId: int = -1
@@ -678,7 +687,11 @@ proc unpinPanel*(layout: GoldenLayout, panel: AutoHidePanel) =
   ##   until the next restart.  The `except` arm used to be the only place that
   ##   cleared it, which covers a raise and nothing else; the `finally` below
   ##   covers every exit.
-  if autoHideState.isNil or layout.isNil or panel.isNil:
+  if autoHideState.isNil or panel.isNil:
+    return
+  # No GoldenLayout on the native renderer: its placement is the
+  # `unpinPanelTarget` hook's (`layout.initLayout`).
+  if layout.isNil and unpinPanelTarget.isNil:
     return
 
   if not isReattachableConfig(panel.config):
@@ -950,6 +963,8 @@ proc updateGLSize() =
   ## the layout is initialised.
   if not autoHideLayout.isNil:
     {.emit: "`autoHideLayout`.updateSize();".}
+  elif not nativeLayoutUpdateSize.isNil:
+    nativeLayoutUpdateSize()
 
 proc deferredUpdateGLSize*() =
   ## Schedule two GL size updates: one on the next animation frame (so the
@@ -958,6 +973,11 @@ proc deferredUpdateGLSize*() =
   ## the first corrects the initial reflow, the second catches the final
   ## post-transition size.
   if autoHideLayout.isNil:
+    if not nativeLayoutUpdateSize.isNil:
+      # The native renderer, on the same two ticks.
+      let update = nativeLayoutUpdateSize
+      {.emit: ["requestAnimationFrame(function() { ", update, "(); });"].}
+      discard windowSetTimeout(proc() = updateGLSize(), 200)
     return
   # `autoHideLayout` in the emit already names the variable's CURRENT value
   # (the JS backend boxes a global, and the backtick expands to the box's
@@ -1901,7 +1921,7 @@ when defined(js):
         if index >= 0 and index < panels.len:
           closePanelFromStrip(panels[index]),
       onUnpin: proc(index: int) =
-        if not autoHideLayout.isNil and index >= 0 and index < panels.len:
+        if layoutToUnpinInto() and index >= 0 and index < panels.len:
           hideOverlay()
           hideDockedPanel()
           unpinPanel(autoHideLayout, panels[index]),
@@ -2005,7 +2025,7 @@ when defined(js):
           items.add(ContextMenuItem(
             name: cstring"Unpin", hint: cstring"",
             handler: proc(ev: kdom.Event) =
-              if not autoHideLayout.isNil:
+              if layoutToUnpinInto():
                 hideOverlay()
                 hideDockedPanel()
                 unpinPanel(autoHideLayout, capturedPanel)))
@@ -2067,7 +2087,7 @@ when defined(js):
         if index >= 0 and index < panels.len:
           closePanelFromStrip(panels[index]),
       onUnpin: proc(index: int) =
-        if not autoHideLayout.isNil and index >= 0 and index < panels.len:
+        if layoutToUnpinInto() and index >= 0 and index < panels.len:
           hideOverlay()
           hideDockedPanel()
           unpinPanel(autoHideLayout, panels[index]),
@@ -2117,7 +2137,7 @@ when defined(js):
             ContextMenuItem(
               name: cstring"Unpin", hint: cstring"",
               handler: proc(ev: kdom.Event) =
-                if not autoHideLayout.isNil:
+                if layoutToUnpinInto():
                   hideOverlay()
                   hideDockedPanel()
                   unpinPanel(autoHideLayout, capturedPanel)),

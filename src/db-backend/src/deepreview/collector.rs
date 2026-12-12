@@ -744,6 +744,10 @@ pub fn collect(options: &CollectOptions) -> Result<(DeepReviewData, CollectRepor
         } else {
             Some(CallTraceData { nodes: call_nodes })
         },
+        // The materialized collector does not yet wire in ct-test result
+        // data; `test_results` is declared so the shape is settled and future
+        // work can populate it without a schema change.
+        test_results: vec![],
         // RV-6: the collector knows nothing about agent sessions, and should
         // not.  The reference is a fact about the *environment the collection
         // ran in*, which only `ct review collect` sees; it stamps the field

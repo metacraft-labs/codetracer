@@ -331,6 +331,13 @@ newTracePolicy: "tab"
 # palette's "Developer: Toggle Shared Editor" switches an open window.
 sharedEditor: true
 
+# What the desktop draws its docking layout with: goldenlayout (the default),
+# or native, the shared docking core's own renderer, which is being built
+# beside GoldenLayout and does not yet do everything GoldenLayout does.
+# CODETRACER_LAYOUT_RENDERER=native (or goldenlayout) overrides it for one
+# launch.
+layoutRenderer: goldenlayout
+
 # The Agent Harbor server a worktree agent session starts on (codetracer-pm
 # DeepReview/Agentic-Coding-Integration.md §6.8). Empty baseUrl: none, and the
 # Agent Activity prompt goes to the ACP agent. CODETRACER_AGENT_HARBOR_URL and
@@ -341,6 +348,15 @@ agentHarbor:
   agent: ""
   agentArgs: []
   model: ""
+
+# Auto-hide sidebar strip mode.  Set `leftMinimal: true` or
+# `rightMinimal: true` to start the corresponding sidebar collapsed to a
+# thin line instead of a full tab strip.  The user's last manual choice
+# (the «/» toggle or the collapse button) overrides these once a choice
+# has been saved.
+autoHide:
+  leftMinimal: false
+  rightMinimal: false
 
 # TODO: Use this somehow
 version: "0.1alpha"

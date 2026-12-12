@@ -65,7 +65,7 @@ type
       ## "" for a role that tints text rather than painting a mark.
 
 const
-  PermittedMerges*: array[22, (SemanticRole, SemanticRole, string)] = [
+  PermittedMerges*: array[25, (SemanticRole, SemanticRole, string)] = [
     (srChromeText, srEditorText,
      "PLAT-51: the omnibox's text is the EDITOR's foreground" &
      " (`editor/theme/rule/default`, Commands-And-Omnibox.md 'Omnibox colours" &
@@ -139,6 +139,12 @@ const
     (srSyntaxTag, srSyntaxMetatag,
      "The shebang and a decorator are both markers: bold, at the monochrome" &
      " rung, as the decorator and the keyword already are."),
+    (srSyntaxKeyword, srSyntaxFunction,
+     "A function call (`rgba()`, `texture()`) is bold at the monochrome rung."),
+    (srSyntaxTag, srSyntaxFunction,
+     "A decorator/tag and a function call share bold at the monochrome rung."),
+    (srSyntaxMetatag, srSyntaxFunction,
+     "A metatag and a function call share bold at the monochrome rung."),
     # PLAT-50: three lines of the chrome's border tier.
     (srBorderPane, srDividerStrip,
      "The two `--dividers` choices for the same pane divider (the user's open" &

@@ -43,6 +43,11 @@ pub struct DapInitResult {
 
     /// The `stopped` event sent by the backend after `configurationDone`.
     pub stopped_event: Value,
+
+    /// The `initialize` and `launch` requests this sequence sent, so that
+    /// the session manager can set the session up again on a restarted
+    /// replay (`replay_supervision`).
+    pub setup_requests: Vec<Value>,
 }
 
 /// Optional parameters for the DAP `launch` request.
@@ -470,6 +475,8 @@ pub async fn run_dap_init(
     if let Some(reads) = opts.host_source_reads {
         launch_args[crate::session::HostSourceReads::REQUEST_FIELD] = json!(reads.is_allowed());
     }
+    let launch_request = json!({"type": "request", "command": "launch", "seq": 2,
+                                "arguments": launch_args.clone()});
     send_request(sender, "launch", 2, launch_args, "launch-send")?;
 
     wait_for_response(
@@ -527,6 +534,11 @@ pub async fn run_dap_init(
     Ok(DapInitResult {
         capabilities,
         stopped_event,
+        setup_requests: vec![
+            json!({"type": "request", "command": "initialize", "seq": 1, "arguments": {}}),
+            launch_request,
+            json!({"type": "request", "command": "configurationDone", "seq": 3, "arguments": {}}),
+        ],
     })
 }
 

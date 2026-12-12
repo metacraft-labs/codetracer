@@ -7,7 +7,7 @@ exit: 1
 --- stdout
 --- stderr
 error: `ct --deepreview <PATH>` was retired: use `ct review <PATH>` instead.
-  DeepReview's whole command-line surface is the `ct review` command group:
+  LiveDiff's whole command-line surface is the `ct review` command group:
     ct review <PATH>            open a review over an exported dataset
     ct review collect …         produce a dataset from recordings
     ct review inspect <PATH>    summarise a dataset
@@ -21,7 +21,7 @@ exit: 1
 --- stdout
 --- stderr
 error: `ct --deepreview <PATH>` was retired: use `ct review <PATH>` instead.
-  DeepReview's whole command-line surface is the `ct review` command group:
+  LiveDiff's whole command-line surface is the `ct review` command group:
     ct review <PATH>            open a review over an exported dataset
     ct review collect …         produce a dataset from recordings
     ct review inspect <PATH>    summarise a dataset
@@ -35,7 +35,7 @@ exit: 1
 --- stdout
 --- stderr
 error: `ct --deepreview <PATH>` was retired: use `ct review <PATH>` instead.
-  DeepReview's whole command-line surface is the `ct review` command group:
+  LiveDiff's whole command-line surface is the `ct review` command group:
     ct review <PATH>            open a review over an exported dataset
     ct review collect …         produce a dataset from recordings
     ct review inspect <PATH>    summarise a dataset
@@ -149,7 +149,7 @@ argv: ct "review" "collect" "--help"
 env: (none)
 exit: 0
 --- stdout
-`ct review` — review a diff with its recorded executions (DeepReview).
+`ct review` — review a diff with its recorded executions (LiveDiff).
 
 Usage:
   ct review <PATH>                    open a review over an exported dataset
@@ -179,7 +179,7 @@ argv: ct "review" "inspect" "--help"
 env: (none)
 exit: 0
 --- stdout
-`ct review` — review a diff with its recorded executions (DeepReview).
+`ct review` — review a diff with its recorded executions (LiveDiff).
 
 Usage:
   ct review <PATH>                    open a review over an exported dataset
@@ -211,7 +211,7 @@ exit: 1
 --- stdout
 --- stderr
 error: `ct agent` needs a subcommand.
-`ct agent` — the agent handoff into DeepReview.
+`ct agent` — the agent handoff into LiveDiff.
 
 Usage:
   ct agent evidence <PATH>            hand a review dataset to CodeTracer
@@ -246,7 +246,7 @@ argv: ct "agent" "--help"
 env: (none)
 exit: 0
 --- stdout
-`ct agent` — the agent handoff into DeepReview.
+`ct agent` — the agent handoff into LiveDiff.
 
 Usage:
   ct agent evidence <PATH>            hand a review dataset to CodeTracer
@@ -284,7 +284,7 @@ exit: 1
 --- stdout
 --- stderr
 error: unknown subcommand 'frob' for `ct agent`.
-`ct agent` — the agent handoff into DeepReview.
+`ct agent` — the agent handoff into LiveDiff.
 
 Usage:
   ct agent evidence <PATH>            hand a review dataset to CodeTracer

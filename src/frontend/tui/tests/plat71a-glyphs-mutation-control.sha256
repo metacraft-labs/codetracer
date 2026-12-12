@@ -4,11 +4,11 @@
 # needle scan.
 81052b81fcb6885647aa3475a9be49591e077fb286a9cca2e44507e4231fe29e  src/frontend/tui/app/views/glyph_table.nim
 006af6b962ebf9c4737a70b2b3b51971cdec937a6cc1d2340e071ae48a2ae938  src/frontend/tui/app/views/scrollbar_styles.nim
-f0de59586572c7cfcf104f9609e160ca6f2fa698da98e292ba78a8a3df7ff007  src/frontend/tui/app/views/styled_row.nim
+2eecedbd68153374e870f8c354d1633113598a96acfbb0823b5af58bba2d5f8d  src/frontend/tui/app/views/styled_row.nim
 9dce6ddf2027ab26ba85d8841af05c76c56351bc05ca5639f79c0cd16f81e061  src/frontend/tui/app/theme/degradation.nim
 1401d5b4cf40ba3ad68794ff1fe38ca34887bf337dac87d553a0eb86f3867e1c  src/frontend/tui/app/views/gutter.nim
 39ec24369108878de5042030e08c8c9374891605c424fba71949fbebed1ff6fa  src/frontend/tui/app/views/call_trace.nim
-f8bb98b5c975489612e48b6f6aa32862e03b9f94aa965b1a3766faffa6d274af  src/frontend/tui/app/views/top_bar.nim
+fb7a3e38d96c7a769eb3e81bbd1258123e9495e9f6fa6b340a0f1a95e1f0ac29  src/frontend/tui/app/views/top_bar.nim
 cea5e87290fe0bd8d9b1e17af26779d7634d100d11ceb64cd147da36dbae0351  src/frontend/tui/host/ssh_tuning.nim
 aac0db5d3efaf494bd1da75fd17cf7c3210c35430ea8a02d9f2ce2e55ea9d0e4  src/frontend/tui/app/views/event_log.nim
 9d018cd51a134de40d25c4643fde417c9c72e21d229204952b08cc9557356602  src/frontend/tui/app/views/tree_node.nim

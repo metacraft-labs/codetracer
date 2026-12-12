@@ -4,7 +4,7 @@
 # scan (§39a).
 55c9a38aaf9318252d261113024489468331995d10d0695195f1d54b89d25ab7  src/frontend/viewmodel/keymap/keymap_selection.nim
 ba76e5129862d1da730a1201085cfc95a5698b597c42aedab4104c0843ea86bb  src/frontend/viewmodel/host/keymap_preference.nim
-f576bfe6f32f50b4b80bb95fa8aee37531160751659482efc394ebd7795c4fe7  src/frontend/tui/app/runtime.nim
+4da562d3c190869c25c3ed85de4512259a488e54654404a57d59d73daad3d705  src/frontend/tui/app/runtime.nim
 e275228e0bf385fba986771f4d32d6111ced1557647f4b22e5543173cbb7fa56  src/frontend/tui/app/edit_binding.nim
 6ff39fbd1c990b974bad096017175fe2fdb3bb06fd1eb8c762968c358e64e966  src/frontend/viewmodel/editing_core.nim
 149d780b1cb50a4a54eb0c3034978c378163fc50f0bc17f661512333e51a490d  src/frontend/viewmodel/keymap/cua_keymap.nim

@@ -226,6 +226,18 @@ type
       ## PLAT-59: the shared labels (`video_player_vm.frameLabel` /
       ## `drawLabel`): `Frame 30 / 59`, `Draw 1 / 3` — the pane's title
       ## says them as the desktop's Video Player does.
+    precisionZoom*: float
+      ## 3-Scrubber Precision Architecture: normalized zoom level `0.0..1.0`
+      ## controlling the Precision Scrubber's window width (0.0 = full timeline,
+      ## 1.0 = tightest precision window). Default `0.65` when `precisionZoomSet`
+      ## is false.
+    precisionZoomSet*: bool
+    precisionCenterFrame*: int
+      ## Frame at the centre of the Precision Scrubber's zoomed vicinity
+      ## (`-1` follows `frameIndex` automatically; stays anchored during a
+      ## precision drag so fine scrubbing never fights the pointer).
+    precisionScrubbing*: bool
+    zoomScrubbing*: bool
 
   VideoTransport* = object
     ## The transport row's state (Visual-Replay.md § Transport Controls,
@@ -277,6 +289,20 @@ type
       ## -1 when it draws none.
     drawScrubberCol*, drawScrubberWidth*: int
     drawScrubberThumbCol*: int
+    precisionScrubberRow*: int
+      ## 3-Scrubber Row 2 (left): zoomed vicinity Precision Scrubber, -1 if none.
+    precisionScrubberCol*, precisionScrubberWidth*: int
+    precisionScrubberThumbCol*: int
+    precisionStepBackCol*, precisionStepFwdCol*: int
+      ## Fine `‹` / `›` 1-frame stepper columns flanking the Precision Scrubber.
+    precisionFirstFrame*, precisionLastFrame*: int
+    zoomSliderRow*: int
+      ## 3-Scrubber Row 2 (right): Zoom / Precision window-width slider, -1 if none.
+    zoomSliderCol*, zoomSliderWidth*: int
+    zoomSliderThumbCol*: int
+    graphicalControls*: bool
+      ## True when transport + 3-scrubber tracks reserve blank cells for
+      ## Kitty/Sixel graphical rendering (`host/scrubber_graphics.nim`).
     pictureTop*: int
       ## PLAT-59: the first row of the picture, -1 when none was painted —
       ## where a press on the frame is read back from.
@@ -339,7 +365,9 @@ func initFrameViewerModel*(): FrameViewerModel =
   ## field must not silently change what "no frame viewer" means.
   FrameViewerModel(open: false, frameIndex: 0, frameCount: 0,
                    gap: fdgNone, magnified: false, history: @[],
-                   selectedDrawCall: -1, historyRequested: false)
+                   selectedDrawCall: -1, historyRequested: false,
+                   precisionZoom: 0.65, precisionZoomSet: false,
+                   precisionCenterFrame: -1)
 
 func isEmpty*(model: FrameViewerModel): bool =
   ## Whether the shell should leave the body alone. Closed IS empty.
@@ -546,6 +574,62 @@ proc gridRowSpans*(grid: CellGrid; row: int; width: int;
 const
   SceneMarkGlyph* = canonical(grBoxCross)
     ## A scene boundary on the frame scrubber's track (ASCII `+`).
+  DefaultPrecisionZoom* = 0.65
+    ## Out-of-the-box zoom level on the Precision Scrubber (`0.0..1.0`):
+    ## focuses on a comfortable vicinity around the playhead so cell-quantized
+    ## terminal drags scrub smoothly frame-by-frame.
+  MinPrecisionWindowFrames* = 8
+    ## Tightest Precision Scrubber span at `precisionZoom == 1.0`.
+  TransportIconCells* = 3
+    ## Width of one graphical transport icon button (matches top bar's 3-cell
+    ## aspect-corrected button slot).
+
+func usesGraphicalControls*(model: FrameViewerModel): bool =
+  ## True when the Video Player pane paints crisp Kitty/Sixel vector controls
+  ## (transport strip + 3-scrubber precision deck) instead of text glyphs.
+  model.pane and model.capability.protocol in {ImageProtocol.ipKitty,
+                                               ImageProtocol.ipSixel}
+
+func effectivePrecisionZoom*(model: FrameViewerModel): float =
+  ## Normalized zoom `0.0..1.0` controlling Precision Scrubber window width.
+  if model.precisionZoomSet:
+    clamp(model.precisionZoom, 0.0, 1.0)
+  else:
+    DefaultPrecisionZoom
+
+func precisionWindow*(model: FrameViewerModel):
+    tuple[firstFrame, lastFrame: int, zoomFactor: float] =
+  ## The `[firstFrame .. lastFrame]` sub-range currently displayed by the
+  ## Precision Scrubber and its magnification factor (`>= 1.0`).
+  if model.frameCount <= 1:
+    return (0, 0, 1.0)
+  let total = model.frameCount
+  let minSpan = min(total, MinPrecisionWindowFrames)
+  let zoom = model.effectivePrecisionZoom()
+  let ratio = float(total) / float(max(1, minSpan))
+  let spanF = float(total) / pow(ratio, zoom)
+  let span = clamp(int(round(spanF)), minSpan, total)
+  let center =
+    if model.precisionCenterFrame >= 0 and model.precisionCenterFrame < total:
+      model.precisionCenterFrame
+    else:
+      clamp(model.frameIndex, 0, total - 1)
+  var firstF = center - (span div 2)
+  var lastF = firstF + span - 1
+  if firstF < 0:
+    firstF = 0
+    lastF = min(total - 1, span - 1)
+  if lastF >= total:
+    lastF = total - 1
+    firstF = max(0, total - span)
+  let actualSpan = max(1, lastF - firstF + 1)
+  let factor = float(total) / float(actualSpan)
+  (firstF, lastF, factor)
+
+func formatPrecisionSpan*(firstFrame, lastFrame: int): string =
+  ## Compact time-window span readout for the `Precision` slider (e.g. `24f`).
+  let span = max(1, lastFrame - firstFrame + 1)
+  $span & "f"
 
 func hasFrameScrubber*(model: FrameViewerModel; area: CellArea): bool =
   ## PLAT-51 (CodeTracer-TUI-Graphics.md §4): the pane has its OWN scrubber,
@@ -554,50 +638,191 @@ func hasFrameScrubber*(model: FrameViewerModel; area: CellArea): bool =
   ## and the track.
   model.frameCount > 1 and area.width >= 2 and area.height >= 3
 
+func hasPrecisionScrubber*(model: FrameViewerModel; area: CellArea): bool =
+  ## 3-Scrubber Row 2: the zoomed Precision Scrubber + Zoom Slider live side
+  ## by side directly underneath the full-width Coarse Scrubber in the Video
+  ## Player pane when there are multiple frames and room.
+  model.pane and model.frameCount > 1 and area.width >= 24 and area.height >= 5
+
 func hasDrawScrubber*(model: FrameViewerModel; area: CellArea): bool =
   ## PLAT-59 (CodeTracer-TUI-Graphics.md §4): "Draw-call granularity … is a
   ## second axis, and it is a nested scrubber INSIDE this pane (under the
-  ## frame scrubber)" — the pane's bottom row, over the shown frame's draw
-  ## calls, when it has more than one and there is room for the title, a
-  ## picture row, the transport and both tracks.
-  model.pane and model.drawCount > 1 and area.width >= 2 and area.height >= 5
+  ## frame scrubbers)" — the pane's bottom row, over the shown frame's draw
+  ## calls, when it has more than one and there is room.
+  model.pane and model.drawCount > 1 and area.width >= 2 and area.height >= 6
 
 func hasTransport*(model: FrameViewerModel; area: CellArea): bool =
   ## PLAT-59: the transport row (Visual-Replay.md § Transport Controls).
   model.pane and area.width >= 2 and area.height >= 3
 
-func frameScrubberRow*(model: FrameViewerModel; area: CellArea): int =
-  if model.hasFrameScrubber(area):
-    area.row + area.height - 1 - (if model.hasDrawScrubber(area): 1 else: 0)
-  else: -1
-
 func drawScrubberRow*(model: FrameViewerModel; area: CellArea): int =
   if model.hasDrawScrubber(area): area.row + area.height - 1 else: -1
 
+func precisionScrubberRow*(model: FrameViewerModel; area: CellArea): int =
+  ## 3-Scrubber Row 2: directly beneath the Coarse Scrubber (above draw
+  ## scrubber when present).
+  if model.hasPrecisionScrubber(area):
+    area.row + area.height - 1 - (if model.hasDrawScrubber(area): 1 else: 0)
+  else: -1
+
+func frameScrubberRow*(model: FrameViewerModel; area: CellArea): int =
+  ## 3-Scrubber Row 1 (Coarse Scrubber): above Precision Scrubber (and Draw
+  ## Scrubber when present). For the PLAT-15 overlay (`pane == false`), this
+  ## remains the bottom row.
+  if model.hasFrameScrubber(area):
+    area.row + area.height - 1 -
+      (if model.hasDrawScrubber(area): 1 else: 0) -
+      (if model.hasPrecisionScrubber(area): 1 else: 0)
+  else: -1
+
 func transportRowOf*(model: FrameViewerModel; area: CellArea): int =
-  ## Above the scrubbers.
+  ## Above the 2-row 3-scrubber deck.
   if not model.hasTransport(area):
     return -1
   area.row + area.height - 1 -
     (if model.hasFrameScrubber(area): 1 else: 0) -
+    (if model.hasPrecisionScrubber(area): 1 else: 0) -
     (if model.hasDrawScrubber(area): 1 else: 0)
+
+func coarseTrackBounds*(model: FrameViewerModel; area: CellArea):
+    tuple[col, width: int] =
+  ## Screen columns of the Coarse Scrubber track. For the overlay (`pane ==
+  ## false`) or very narrow panes, the track spans the whole width; in the
+  ## Video Player pane it is flanked by crisp `0` / `N-1` range labels.
+  if not model.hasFrameScrubber(area):
+    return (-1, 0)
+  if not model.pane or area.width < 24:
+    return (area.col, area.width)
+  let leftLabel = " 0 "
+  let rightLabel = " " & $(model.frameCount - 1) & " "
+  let trackW = area.width - leftLabel.len - rightLabel.len
+  if trackW < 8:
+    return (area.col, area.width)
+  (area.col + leftLabel.len, trackW)
+
+type
+  Row2Layout* = object
+    precLabelCol*: int
+    precLabelText*: string
+    precStepBackCol*: int
+    precStartCol*: int
+    precStartText*: string
+    precTrackCol*, precTrackWidth*: int
+    precEndCol*: int
+    precEndText*: string
+    precStepFwdCol*: int
+    hasZoom*: bool
+    zoomLabelCol*: int
+    zoomLabelText*: string
+    zoomTrackCol*, zoomTrackWidth*: int
+    zoomValCol*: int
+    zoomValText*: string
+
+func row2Layout*(model: FrameViewerModel; area: CellArea): Row2Layout =
+  ## Exact column partitioning for Zahary's 2-row 3-scrubber deck's Row 2:
+  ## two labelled shorter time-scrubbing controls side by side:
+  ##   ` Fine ‹ 18 [====Fine Track====] 42 ›   Precision [==Span==] 25f `
+  if not model.hasPrecisionScrubber(area):
+    return
+  let win = model.precisionWindow()
+  let right = area.col + area.width
+  let compact = area.width < 58
+  let showPrecision = area.width >= 40
+  let precLabel = " Fine "
+  let spanLabel = if compact: " Prec " else: " Precision "
+  let spanVal = " " & formatPrecisionSpan(win.firstFrame, win.lastFrame) & " "
+  let spanBlockW =
+    if showPrecision:
+      let desired = clamp(area.width * 32 div 100, 18, 38)
+      min(desired, area.width - 20)
+    else: 0
+  let precEndCol = right - spanBlockW - (if showPrecision: 2 else: 0)
+
+  var c = area.col
+  result.precLabelCol = c
+  result.precLabelText = precLabel
+  c += precLabel.len
+  result.precStepBackCol = c
+  c += 2   # `‹ `
+  result.precStartCol = c
+  result.precStartText = $win.firstFrame & " "
+  c += result.precStartText.len
+  let endText = " " & $win.lastFrame
+  let tailW = endText.len + 2  # ` 42 ›`
+  let trackW = max(4, precEndCol - c - tailW)
+  result.precTrackCol = c
+  result.precTrackWidth = trackW
+  c += trackW
+  result.precEndCol = c
+  result.precEndText = endText
+  c += endText.len + 1
+  result.precStepFwdCol = min(right - 1, c)
+
+  if showPrecision and spanBlockW >= 12:
+    var zc = right - spanBlockW
+    result.hasZoom = true
+    result.zoomLabelCol = zc
+    result.zoomLabelText = spanLabel
+    zc += spanLabel.len
+    let zTrackW = max(4, right - zc - spanVal.len)
+    result.zoomTrackCol = zc
+    result.zoomTrackWidth = zTrackW
+    result.zoomValCol = zc + zTrackW
+    result.zoomValText = spanVal
+
+func drawTrackBounds*(model: FrameViewerModel; area: CellArea):
+    tuple[col, width: int] =
+  ## Screen columns of the nested Draw-Call Scrubber track.
+  if not model.hasDrawScrubber(area):
+    return (-1, 0)
+  if area.width < 28:
+    return (area.col, area.width)
+  let leftLabel = " Draw "
+  let rightLabel = " " & $(max(0, model.drawInFrame) + 1) & "/" &
+                   $model.drawCount & " "
+  let trackW = area.width - leftLabel.len - rightLabel.len
+  if trackW < 8:
+    return (area.col, area.width)
+  (area.col + leftLabel.len, trackW)
 
 func drawAtColumn*(model: FrameViewerModel; area: CellArea; col: int): int =
   ## The draw call (within the shown frame) a press at screen column `col`
   ## on the draw-call scrubber names; -1 when the pane has none.
   if not model.hasDrawScrubber(area):
     return -1
-  let local = max(0, min(col - area.col, area.width - 1))
-  if area.width <= 1: 0
-  else: int(round(float(local) / float(area.width - 1) *
-                  float(model.drawCount - 1)))
+  let b = model.drawTrackBounds(area)
+  if b.width <= 1: return 0
+  let local = max(0, min(col - b.col, b.width - 1))
+  int(round(float(local) / float(b.width - 1) * float(model.drawCount - 1)))
 
 const
   ActiveControlStyle* = CellStyle(role: srChromeText,
                                   surface: srSurfaceSelection, bold: true)
+  ScrubberLabelStyle* = CellStyle(role: srChromeMuted)
+  ScrubberActiveLabelStyle* = CellStyle(role: srChromeInfo)
+  ScrubberFillStyle* = CellStyle(role: srChromeInfo)
+  PrecisionFillStyle* = CellStyle(role: srSyntaxType)
+  ZoomFillStyle* = CellStyle(role: srSyntaxKeyword)
+  DrawFillStyle* = CellStyle(role: srSyntaxMetatag)
 
 func transportLabel*(t: VideoTransport; action: VideoPlayerAction): string =
   videoTransportLabel(action, t.playing)
+
+func transportUnicodeGlyph*(t: VideoTransport; action: VideoPlayerAction): string =
+  ## Refined Unicode transport symbols for non-graphical fallback (replacing
+  ## raw `[|<][<<][<F]` ASCII brackets).
+  case action
+  of VpaJumpStart: "⏮"
+  of VpaRewind: "⏪"
+  of VpaStepFrameBack: "⏴"
+  of VpaStepDrawBack: "◁"
+  of VpaTogglePlay: (if t.playing: "⏸" else: "▶")
+  of VpaStepDrawForward: "▷"
+  of VpaStepFrameForward: "⏵"
+  of VpaFastForward: "⏩"
+  of VpaJumpEnd: "⏭"
+  of VpaTogglePicker: "⌖"
+  of VpaCancelPicker: "×"
 
 func transportStatus*(t: VideoTransport): string =
   videoTransportStatus(t.playing, t.reverse, t.rate, t.buffering, t.loading,
@@ -611,21 +836,46 @@ func frameColumn*(frameCount, frame, width: int): int =
                   float(frameCount - 1) * float(width - 1)))
 
 func frameAtColumn*(model: FrameViewerModel; area: CellArea; col: int): int =
-  ## The frame a press at screen column `col` on the scrubber names: the
-  ## track's ends are the first and the last frame (Visual-Replay.md "Range
-  ## `0` to `frameCount - 1`"). -1 when the pane has no scrubber.
+  ## The frame a press at screen column `col` on the Coarse Scrubber names:
+  ## range `0` to `frameCount - 1`. -1 when the pane has no scrubber.
   if not model.hasFrameScrubber(area):
     return -1
-  let local = max(0, min(col - area.col, area.width - 1))
-  if area.width <= 1: 0
-  else: int(round(float(local) / float(area.width - 1) *
-                  float(model.frameCount - 1)))
+  let b = model.coarseTrackBounds(area)
+  if b.width <= 1: return 0
+  let local = max(0, min(col - b.col, b.width - 1))
+  int(round(float(local) / float(b.width - 1) * float(model.frameCount - 1)))
+
+func precisionFrameAtColumn*(model: FrameViewerModel; area: CellArea;
+                             col: int): int =
+  ## The frame a press/drag at screen column `col` on the Precision Scrubber
+  ## names, mapped across `[win.firstFrame .. win.lastFrame]`.
+  if not model.hasPrecisionScrubber(area):
+    return -1
+  let r2 = model.row2Layout(area)
+  let win = model.precisionWindow()
+  if r2.precTrackWidth <= 1 or win.lastFrame <= win.firstFrame:
+    return win.firstFrame
+  let local = max(0, min(col - r2.precTrackCol, r2.precTrackWidth - 1))
+  win.firstFrame + int(round(float(local) / float(r2.precTrackWidth - 1) *
+                             float(win.lastFrame - win.firstFrame)))
+
+func zoomAtColumn*(model: FrameViewerModel; area: CellArea; col: int): float =
+  ## Normalized zoom `0.0..1.0` for a press/drag at screen column `col` on the
+  ## Zoom / Precision Slider.
+  if not model.hasPrecisionScrubber(area):
+    return model.effectivePrecisionZoom()
+  let r2 = model.row2Layout(area)
+  if not r2.hasZoom or r2.zoomTrackWidth <= 1:
+    return model.effectivePrecisionZoom()
+  let local = max(0, min(col - r2.zoomTrackCol, r2.zoomTrackWidth - 1))
+  clamp(float(local) / float(r2.zoomTrackWidth - 1), 0.0, 1.0)
 
 proc paintTransport(g: var StyledGrid; area: CellArea;
                     model: FrameViewerModel;
                     screen: var FrameViewerScreen) =
-  ## The transport row: the desktop's controls as `[label]` buttons, the
-  ## picker's pressed while it is on, then the state.
+  ## The transport row: crisp graphical Kitty/Sixel vector buttons when
+  ## graphics are active, or refined Unicode icon pills otherwise, followed by
+  ## the playback status and frame readout.
   let row = model.transportRowOf(area)
   if row < 0:
     return
@@ -633,15 +883,25 @@ proc paintTransport(g: var StyledGrid; area: CellArea;
   var col = area.col
   let right = area.col + area.width
   let disabled = model.transport.error.len > 0
+  let graphical = model.usesGraphicalControls()
+  let asciiOnly = g.glyphs.tier == tierAscii
   for action in VideoTransportOrder:
-    let label = "[" & model.transport.transportLabel(action) & "]"
-    let w = cellWidthOf(label)
+    let (label, w) =
+      if graphical:
+        (spaces(TransportIconCells), TransportIconCells)
+      elif asciiOnly:
+        let s = " " & model.transport.transportLabel(action) & " "
+        (s, cellWidthOf(s))
+      else:
+        let s = " " & model.transport.transportUnicodeGlyph(action) & " "
+        (s, cellWidthOf(s))
     if col + w > right:
       break
+    let active = (action == VpaTogglePicker and model.transport.picker) or
+                 (action == VpaTogglePlay and model.transport.playing)
     let style =
       if disabled: MutedStyle
-      elif action == VpaTogglePicker and model.transport.picker:
-        ActiveControlStyle
+      elif active: ActiveControlStyle
       else: DefaultCellStyle
     g.paint(row, col, label, style)
     screen.transportButtons.add TransportButton(action: action, col: col,
@@ -651,6 +911,30 @@ proc paintTransport(g: var StyledGrid; area: CellArea;
   if col < right:
     let style = if disabled: DegradedStyle else: MutedStyle
     g.paint(row, col, truncateToCells(status, right - col), style)
+  if model.frameWords.len > 0:
+    let readout = " " & model.frameWords & " "
+    let rw = cellWidthOf(readout)
+    if right - rw > col + cellWidthOf(status):
+      g.paint(row, right - rw, readout, MutedStyle)
+
+proc paintRefinedTrack(g: var StyledGrid; row, col, width, thumbIdx: int;
+                       fillStyle: CellStyle; thumbGlyph: string;
+                       vpStart = -1; vpEnd = -1) =
+  ## Clean Unicode fallback track (`━` filled, `─` unfilled, `●`/`◆` thumb)
+  ## with optional viewport bracket markers for the Precision window.
+  let ascii = g.glyphs.tier == tierAscii
+  let filledCh = if ascii: "=" else: "━"
+  let emptyCh = if ascii: "-" else: "─"
+  let thumbCh = if ascii: "O" else: thumbGlyph
+  for i in 0 ..< width:
+    if i == thumbIdx:
+      g.paint(row, col + i, thumbCh, CellStyle(role: srChromeText, bold: true))
+    elif vpStart >= 0 and (i == vpStart or i == vpEnd) and not ascii:
+      g.paint(row, col + i, "┃", PrecisionFillStyle)
+    elif i < thumbIdx:
+      g.paint(row, col + i, filledCh, fillStyle)
+    else:
+      g.paint(row, col + i, emptyCh, TrackStyle)
 
 proc paintDrawScrubber(g: var StyledGrid; area: CellArea;
                        model: FrameViewerModel;
@@ -659,46 +943,141 @@ proc paintDrawScrubber(g: var StyledGrid; area: CellArea;
   let row = model.drawScrubberRow(area)
   if row < 0:
     return
-  let w = area.width
-  let at = frameColumn(model.drawCount, max(0, model.drawInFrame), w)
-  let cells = thumbCells(ThumbSpan(start: at * 8, length: 8), w,
-                         vertical = false,
-                         modern = g.scrollbars.options.modernUnicode,
-                         glyphs = g.glyphs)
-  for i, cell in cells:
-    g.paint(row, area.col + i, cell.glyph, styleOf(cell.kind))
+  let b = model.drawTrackBounds(area)
+  let at = frameColumn(model.drawCount, max(0, model.drawInFrame), b.width)
+  if b.col > area.col:
+    g.paint(row, area.col, " Draw ", ScrubberLabelStyle)
+    let rLabel = " " & $(max(0, model.drawInFrame) + 1) & "/" &
+                 $model.drawCount & " "
+    g.paint(row, b.col + b.width,
+            truncateToCells(rLabel, area.col + area.width - (b.col + b.width)),
+            ScrubberLabelStyle)
+  if model.usesGraphicalControls():
+    g.paint(row, b.col, spaces(b.width), DefaultCellStyle)
+  else:
+    g.paintRefinedTrack(row, b.col, b.width, at, DrawFillStyle, "◆")
   screen.drawScrubberRow = row
-  screen.drawScrubberCol = area.col
-  screen.drawScrubberWidth = w
-  screen.drawScrubberThumbCol = area.col + at
+  screen.drawScrubberCol = b.col
+  screen.drawScrubberWidth = b.width
+  screen.drawScrubberThumbCol = b.col + at
+
+proc paintPrecisionAndZoomRow(g: var StyledGrid; area: CellArea;
+                              model: FrameViewerModel;
+                              screen: var FrameViewerScreen) =
+  ## 3-Scrubber Row 2: two labelled shorter scrubbers side by side below the
+  ## full-width Coarse Scrubber — `Precision` (zoomed vicinity + `‹`/`›` fine
+  ## steppers) on the left and `Zoom` (precision window-width slider) on the
+  ## right.
+  let row = model.precisionScrubberRow(area)
+  if row < 0:
+    return
+  let r2 = model.row2Layout(area)
+  let win = model.precisionWindow()
+  let span = max(1, win.lastFrame - win.firstFrame)
+  let rel = clamp(model.frameIndex - win.firstFrame, 0, span)
+  let precAt =
+    if r2.precTrackWidth <= 1: 0
+    else: int(round(float(rel) / float(span) * float(r2.precTrackWidth - 1)))
+  let ascii = g.glyphs.tier == tierAscii
+
+  g.paint(row, r2.precLabelCol, r2.precLabelText, ScrubberActiveLabelStyle)
+  g.paint(row, r2.precStepBackCol, (if ascii: "<" else: "‹"), DefaultCellStyle)
+  g.paint(row, r2.precStartCol, r2.precStartText, ScrubberLabelStyle)
+  if model.usesGraphicalControls():
+    g.paint(row, r2.precTrackCol, spaces(r2.precTrackWidth), DefaultCellStyle)
+  else:
+    g.paintRefinedTrack(row, r2.precTrackCol, r2.precTrackWidth, precAt,
+                        PrecisionFillStyle, "◆")
+  g.paint(row, r2.precEndCol, r2.precEndText, ScrubberLabelStyle)
+  g.paint(row, r2.precStepFwdCol, (if ascii: ">" else: "›"), DefaultCellStyle)
+
+  screen.precisionScrubberRow = row
+  screen.precisionScrubberCol = r2.precTrackCol
+  screen.precisionScrubberWidth = r2.precTrackWidth
+  screen.precisionScrubberThumbCol = r2.precTrackCol + precAt
+  screen.precisionStepBackCol = r2.precStepBackCol
+  screen.precisionStepFwdCol = r2.precStepFwdCol
+  screen.precisionFirstFrame = win.firstFrame
+  screen.precisionLastFrame = win.lastFrame
+
+  if r2.hasZoom:
+    let z = model.effectivePrecisionZoom()
+    let zAt =
+      if r2.zoomTrackWidth <= 1: 0
+      else: int(round(z * float(r2.zoomTrackWidth - 1)))
+    g.paint(row, r2.zoomLabelCol, r2.zoomLabelText, ScrubberActiveLabelStyle)
+    if model.usesGraphicalControls():
+      g.paint(row, r2.zoomTrackCol, spaces(r2.zoomTrackWidth), DefaultCellStyle)
+    else:
+      g.paintRefinedTrack(row, r2.zoomTrackCol, r2.zoomTrackWidth, zAt,
+                          ZoomFillStyle, "●")
+    g.paint(row, r2.zoomValCol, r2.zoomValText, ScrubberLabelStyle)
+    screen.zoomSliderRow = row
+    screen.zoomSliderCol = r2.zoomTrackCol
+    screen.zoomSliderWidth = r2.zoomTrackWidth
+    screen.zoomSliderThumbCol = r2.zoomTrackCol + zAt
 
 proc paintFrameScrubber(g: var StyledGrid; area: CellArea;
                         model: FrameViewerModel;
                         screen: var FrameViewerScreen) =
+  ## 3-Scrubber Row 1 (Coarse Scrubber) in the Video Player pane, or PLAT-51's
+  ## full-width track on the PLAT-15 overlay (`pane == false`).
   let row = model.frameScrubberRow(area)
   if row < 0:
     return
-  let w = area.width
+  let b = model.coarseTrackBounds(area)
+  let w = b.width
   let at = frameColumn(model.frameCount, model.frameIndex, w)
-  let cells = thumbCells(ThumbSpan(start: at * 8, length: 8), w,
-                         vertical = false,
-                         modern = g.scrollbars.options.modernUnicode,
-                         glyphs = g.glyphs)
-  for i, cell in cells:
-    g.paint(row, area.col + i, cell.glyph, styleOf(cell.kind))
-  for f in model.sceneMarks:
-    if f < 0 or f >= model.frameCount:
-      continue
-    let x = frameColumn(model.frameCount, f, w)
-    if x == at:
-      continue   # the thumb is on top
-    g.paint(row, area.col + x, g.glyphText(grBoxCross), MarkStyle)
-    if x notin screen.sceneMarkCols:
-      screen.sceneMarkCols.add x
+  if not model.pane:
+    # Preserve PLAT-15 / PLAT-51 overlay rendering byte-for-byte.
+    let cells = thumbCells(ThumbSpan(start: at * 8, length: 8), w,
+                           vertical = false,
+                           modern = g.scrollbars.options.modernUnicode,
+                           glyphs = g.glyphs)
+    for i, cell in cells:
+      g.paint(row, b.col + i, cell.glyph, styleOf(cell.kind))
+    for f in model.sceneMarks:
+      if f < 0 or f >= model.frameCount:
+        continue
+      let x = frameColumn(model.frameCount, f, w)
+      if x == at:
+        continue
+      g.paint(row, b.col + x, g.glyphText(grBoxCross), MarkStyle)
+      if x notin screen.sceneMarkCols:
+        screen.sceneMarkCols.add x
+  else:
+    if b.col > area.col:
+      g.paint(row, area.col, " 0 ", ScrubberLabelStyle)
+      let rLabel = " " & $(model.frameCount - 1) & " "
+      g.paint(row, b.col + w,
+              truncateToCells(rLabel, area.col + area.width - (b.col + w)),
+              ScrubberLabelStyle)
+    if model.usesGraphicalControls():
+      g.paint(row, b.col, spaces(w), DefaultCellStyle)
+    else:
+      let win = model.precisionWindow()
+      let vpStart = frameColumn(model.frameCount, win.firstFrame, w)
+      let vpEnd = frameColumn(model.frameCount, win.lastFrame, w)
+      g.paintRefinedTrack(row, b.col, w, at, ScrubberFillStyle, "●",
+                          vpStart = vpStart, vpEnd = vpEnd)
+      for f in model.sceneMarks:
+        if f < 0 or f >= model.frameCount:
+          continue
+        let x = frameColumn(model.frameCount, f, w)
+        if x == at:
+          continue
+        g.paint(row, b.col + x, g.glyphText(grBoxCross), MarkStyle)
+        if x notin screen.sceneMarkCols:
+          screen.sceneMarkCols.add x
+    for f in model.sceneMarks:
+      if f >= 0 and f < model.frameCount:
+        let x = frameColumn(model.frameCount, f, w)
+        if x != at and x notin screen.sceneMarkCols:
+          screen.sceneMarkCols.add x
   screen.scrubberRow = row
-  screen.scrubberCol = area.col
+  screen.scrubberCol = b.col
   screen.scrubberWidth = w
-  screen.scrubberThumbCol = area.col + at
+  screen.scrubberThumbCol = b.col + at
 
 proc paintFrameViewer*(g: var StyledGrid; area: CellArea;
                        model: FrameViewerModel): FrameViewerScreen =
@@ -716,7 +1095,16 @@ proc paintFrameViewer*(g: var StyledGrid; area: CellArea;
                              scrubberCol: -1, scrubberWidth: 0,
                              scrubberThumbCol: -1, transportRow: -1,
                              drawScrubberRow: -1, drawScrubberCol: -1,
-                             drawScrubberThumbCol: -1, pictureTop: -1,
+                             drawScrubberThumbCol: -1,
+                             precisionScrubberRow: -1,
+                             precisionScrubberCol: -1,
+                             precisionScrubberThumbCol: -1,
+                             precisionStepBackCol: -1,
+                             precisionStepFwdCol: -1,
+                             zoomSliderRow: -1, zoomSliderCol: -1,
+                             zoomSliderThumbCol: -1,
+                             graphicalControls: model.usesGraphicalControls(),
+                             pictureTop: -1,
                              protocolRect: CellArea())
   if area.width <= 0 or area.height <= 0:
     return
@@ -737,6 +1125,7 @@ proc paintFrameViewer*(g: var StyledGrid; area: CellArea;
   # the terminal front-end cannot do without.
   # PLAT-51: the pane's own frame scrubber takes the bottom row.
   let scrubberRows = (if model.hasFrameScrubber(area): 1 else: 0) +
+                     (if model.hasPrecisionScrubber(area): 1 else: 0) +
                      (if model.hasDrawScrubber(area): 1 else: 0) +
                      (if model.hasTransport(area): 1 else: 0)
   let body = area.height - 1 - scrubberRows
@@ -849,6 +1238,7 @@ proc paintFrameViewer*(g: var StyledGrid; area: CellArea;
 
   paintTransport(g, area, model, result)
   paintFrameScrubber(g, area, model, result)
+  paintPrecisionAndZoomRow(g, area, model, result)
   paintDrawScrubber(g, area, model, result)
 
   for r in area.row ..< area.row + area.height:
@@ -902,6 +1292,7 @@ proc emitFrameViewerPicture*(model: FrameViewerModel;
   ## than kept as defence in depth over a condition that cannot occur.
   let whole = CellArea(col: 0, row: 0, width: width, height: height)
   let scrubberRows = (if model.hasFrameScrubber(whole): 1 else: 0) +
+                     (if model.hasPrecisionScrubber(whole): 1 else: 0) +
                      (if model.hasDrawScrubber(whole): 1 else: 0) +
                      (if model.hasTransport(whole): 1 else: 0)
   let pictureHeight = max(0, height - 1 - scrubberRows)

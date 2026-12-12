@@ -58,7 +58,7 @@ from ../viewmodel/viewport import Viewport
 
 const
   PanelHostKinds* = {Content.Calltrace, Content.State, Content.LowLevelCode,
-                     Content.PixelHistory, Content.ShaderDebug,
+                     Content.PixelHistory, Content.CellHistory, Content.ShaderDebug,
                      Content.VideoPlayer, Content.PointList,
                      Content.StepList,
                      Content.Build, Content.BuildErrors,

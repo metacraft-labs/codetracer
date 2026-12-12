@@ -68,7 +68,15 @@ export session_tabs
 type
   TopBarPart* = enum
     tpMenuButton = "menu"
+    tpHistoryBack = "history-back"
+      ## Desktop parity: navigation history back (`#history-back-image`).
+    tpHistoryForward = "history-forward"
+      ## Desktop parity: navigation history forward (`#history-forward-image`).
     tpControl = "control"
+    tpResetOperation = "reset-operation"
+      ## Desktop parity: reset current operation (`#reset-operation-image`).
+    tpRunTests = "run-tests"
+      ## Desktop parity: record and replay tests (`#run-tests-image`).
     tpStop = "stop"
       ## M76: the toolbar's Stop, at its tail (`StopControl`).
     tpEditCommand = "edit-command"
@@ -162,6 +170,17 @@ type
       ## M76: a debugging session is open, so the Stop control can end it.
     hoveredStop*: bool
       ## M76: the pointer is on Stop; `hoverTooltip` is its tooltip.
+    historyBackEnabled*: bool
+      ## Desktop parity: jump-history back button availability.
+    historyForwardEnabled*: bool
+      ## Desktop parity: jump-history forward button availability.
+    resetOperationEnabled*: bool
+      ## Desktop parity: reset-operation button availability.
+    runTestsEnabled*: bool
+      ## Desktop parity: run-tests button availability.
+    hoveredExtra*: TopBarHitKind
+      ## Desktop parity: hovered extra toolbar button (`thHistoryBack`,
+      ## `thHistoryForward`, `thResetOperation`, `thRunTests`), or `thNone`.
     hoverTooltip*: string
       ## PLAT-49: its tooltip (`debug_controls_vm.transportTooltip`), drawn
       ## as a one-row label under it (`paintControlTooltip`).
@@ -228,7 +247,8 @@ type
       ## A level with a toggle draws a check column before every label.
 
   TopBarHitKind* = enum
-    thNone, thMenuButton, thControl, thOmnibar, thTab, thTabMore, thTabClose,
+    thNone, thMenuButton, thHistoryBack, thHistoryForward, thControl,
+    thResetOperation, thRunTests, thOmnibar, thTab, thTabMore, thTabClose,
     thTabAdd, thStop, thEditCommand, thAgentHarbor, thInboxBell, thInboxPrev,
     thInboxNext
 
@@ -379,14 +399,45 @@ proc controlCells*(mode: IconsMode; i: int): int =
   of imText: textButtonCells(TransportControls[i])
   else: textCells(TransportControls[i].glyphFor(mode)) + 2
 
-proc stopCells*(mode: IconsMode): int =
-  ## The Stop control's cells, its padding included. `graphics` draws its
-  ## square as text: the desktop's Stop is an image (`stop_16_dark.svg`),
-  ## not one of the marks this terminal rasterises (`debug_control_marks`).
+const
+  HistoryBackControl* = TransportControl(
+    id: "history-back", label: "History back", clientAction: "historyBack",
+    nerd: "\u{EA9B}", unicode: "‹", text: "Back")
+  HistoryForwardControl* = TransportControl(
+    id: "history-forward", label: "History forward",
+    clientAction: "historyForward",
+    nerd: "\u{EA9C}", unicode: "›", text: "Fwd")
+  ResetOperationControl* = TransportControl(
+    id: "reset-operation", label: "Reset operation",
+    clientAction: "resetOperation",
+    nerd: "\u{EB37}", unicode: "↺", text: "Reset")
+  RunTestsControl* = TransportControl(
+    id: "run-tests", label: "Record and replay tests in a new window",
+    clientAction: "runTests",
+    nerd: "\u{EBE5}", unicode: "⎇", text: "Tests")
+
+proc extraControlOf*(part: TopBarPart): TransportControl =
+  case part
+  of tpHistoryBack: HistoryBackControl
+  of tpHistoryForward: HistoryForwardControl
+  of tpResetOperation: ResetOperationControl
+  of tpRunTests: RunTestsControl
+  of tpStop: StopControl
+  else: StopControl
+
+proc extraControlCells*(mode: IconsMode; part: TopBarPart): int =
+  ## One Desktop-parity extra toolbar control's cells, padding included.
+  let c = extraControlOf(part)
   case mode
-  of imText: textButtonCells(StopControl)
-  of imNerd: textCells(StopControl.nerd) + 2
-  else: textCells(StopControl.unicode) + 2
+  of imGraphics: GraphicsControlCells + 1
+  of imText: textButtonCells(c)
+  of imNerd: textCells(c.nerd) + 2
+  else: textCells(c.unicode) + 2
+
+proc stopCells*(mode: IconsMode): int =
+  ## The Stop control's cells, its padding included. In `graphics` mode Stop
+  ## is rasterised from `build_stop.svg` just like the other Desktop marks.
+  extraControlCells(mode, tpStop)
 
 proc controlsSubset*(mode: IconsMode; budget: int): seq[int] =
   ## The controls that fit `budget` cells: every one when they all do, else
@@ -601,6 +652,33 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   if not m.hideControls and controlsW > 0 and
      take(stopCells(result.effectiveIcons) + 1):
     stopW = stopCells(result.effectiveIcons)
+  # 2c. Desktop-parity extra debugger toolbar buttons (matching
+  # `isonim_debug_controls_view.nim`):
+  #   [history-back] [history-forward] ... [reset-operation] [run-tests] [stop]
+  # Added only when all 9 transport controls already fit and room remains
+  # (preserving narrow-row priority subset and keeping room for omnibar field).
+  var histBackW, histFwdW, resetOpW, runTestsW = 0
+  if not m.hideControls and not m.editSurface and
+     result.shownControls.len == TransportControls.len:
+    let extraReserve =
+      if not omnibarOpen and omniW > 0: max(0, OmnibarFieldMinCells - omniW)
+      else: 0
+    proc takeDesktopExtra(n: int): bool =
+      if used + n + extraReserve <= avail:
+        used += n
+        true
+      else: false
+    let hbW = extraControlCells(result.effectiveIcons, tpHistoryBack)
+    let hfW = extraControlCells(result.effectiveIcons, tpHistoryForward)
+    if takeDesktopExtra(hbW + hfW + 1):
+      histBackW = hbW
+      histFwdW = hfW
+    let roW = extraControlCells(result.effectiveIcons, tpResetOperation)
+    if takeDesktopExtra(roW):
+      resetOpW = roW
+    let rtW = extraControlCells(result.effectiveIcons, tpRunTests)
+    if takeDesktopExtra(rtW):
+      runTestsW = rtW
   # 3. The omnibar field. CTF-M3: while an Agent Harbor session's tab is the
   # active one, the cut tab's room (`MinCutTabCells`) is kept from it, so the
   # tab whose body is shown stays on screen.
@@ -707,6 +785,13 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
                                         width: w, index: i)
       col += w
     inc col
+  if histBackW > 0 and histFwdW > 0:
+    result.segments.add TopBarSegment(part: tpHistoryBack, col: col,
+                                      width: histBackW)
+    col += histBackW
+    result.segments.add TopBarSegment(part: tpHistoryForward, col: col,
+                                      width: histFwdW)
+    col += histFwdW + 1
   if controlsW > 0:
     for k, i in result.shownControls:
       if result.effectiveIcons == imText and k > 0:
@@ -716,8 +801,16 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
                                         index: i)
       col += w
     inc col
+  if resetOpW > 0:
+    result.segments.add TopBarSegment(part: tpResetOperation, col: col,
+                                      width: resetOpW)
+    col += resetOpW
+  if runTestsW > 0:
+    result.segments.add TopBarSegment(part: tpRunTests, col: col,
+                                      width: runTestsW)
+    col += runTestsW
   if stopW > 0:
-    # One cell after the last transport, as the controls are spaced.
+    # At the toolbar's tail, matching Desktop GUI (`isonim_debug_controls_view`).
     result.segments.add TopBarSegment(part: tpStop, col: col, width: stopW)
     col += stopW + 1
   if omniW > 0:
@@ -841,10 +934,16 @@ proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
     case s.part
     of tpMenuButton:
       let open = not m.menu.isNil and m.menu.isOpen
-      # Closed, the button sits on the bar's own ground inside a border, as
-      # the desktop's `#menu-root` does (#1b1b1b, 1px ui/border/secondary —
-      # PLAT-50); open, it takes the active tab's surface.
-      if open:
+      if lay.effectiveIcons == imGraphics:
+        # Graphical mode draws the canonical CodeTracer logo (`ct_logo_dark.svg`)
+        # via Kitty/Sixel over these reserved blank cells, matching Desktop's
+        # `#menu-root #menu-logo-img` without the fallback hamburger glyph.
+        let surf = if open: srTabActive else: srSurfaceTopBar
+        g.fillSurface(0, s.col, s.width, 1, surf)
+        g.paint(0, s.col, spaces(s.width),
+                CellStyle(role: (if open: srTabActive else: srChromeText),
+                          surface: surf))
+      elif open:
         g.fillSurface(0, s.col, s.width, 1, srTabActive)
         g.paint(0, s.col, fitCells(" " & g.glyphText(grMenuButton) & " ", s.width),
                 CellStyle(role: srTabActive, bold: true))
@@ -856,32 +955,39 @@ proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
                   CellStyle(role: srBorderPane, surface: srSurfaceTopBar))
           g.paint(0, s.col + s.width - 1, g.glyphText(grFieldEdgeRight),
                   CellStyle(role: srBorderPane, surface: srSurfaceTopBar))
-    of tpControl, tpStop:
-      # M76: Stop (`tpStop`) is drawn exactly as a transport is — the same
-      # ground and roles — with its own enabled state (a session to stop),
-      # its own hover and its square in every mode (`StopControl`).
-      let isStop = s.part == tpStop
+    of tpControl, tpStop, tpHistoryBack, tpHistoryForward, tpResetOperation,
+       tpRunTests:
+      # M76 + Desktop parity: every debugger toolbar button shares the bar's
+      # ground, lifting only on hover; in `graphics` mode every mark (including
+      # history, reset, run-tests and stop) is rasterised via Kitty/Sixel.
       let enabled =
-        if isStop: m.stopEnabled
-        else: s.index < m.controlsEnabled.len and m.controlsEnabled[s.index]
-      let hovered = if isStop: m.hoveredStop
-                    else: m.hoveredControl == s.index
+        case s.part
+        of tpControl: s.index < m.controlsEnabled.len and m.controlsEnabled[s.index]
+        of tpStop: m.stopEnabled
+        of tpHistoryBack: m.historyBackEnabled
+        of tpHistoryForward: m.historyForwardEnabled
+        of tpResetOperation: m.resetOperationEnabled
+        of tpRunTests: m.runTestsEnabled
+        else: false
+      let hovered =
+        case s.part
+        of tpControl: m.hoveredControl == s.index
+        of tpStop: m.hoveredStop
+        of tpHistoryBack: m.hoveredExtra == thHistoryBack
+        of tpHistoryForward: m.hoveredExtra == thHistoryForward
+        of tpResetOperation: m.hoveredExtra == thResetOperation
+        of tpRunTests: m.hoveredExtra == thRunTests
+        else: false
       let role = if hovered: srTabActive
                  elif enabled: srChromeText
                  else: srChromeMuted
-      # PLAT-50 (the user, 2026-10-02: "the toolbar buttons must not have a
-      # separate (black) background"): a control is the BAR'S ground, as the
-      # desktop's `.ct-button-image-md-secondary` buttons are (measured
-      # #1b1b1b on the #1b1b1b `#menu`); only the hovered one is lifted.
       g.fillSurface(0, s.col, s.width, 1,
                     if hovered: srTabActive else: srSurfaceTopBar)
-      let c = if isStop: StopControl else: TransportControls[s.index]
+      let c = if s.part == tpControl: TransportControls[s.index]
+              else: extraControlOf(s.part)
       let text =
         case lay.effectiveIcons
-        of imGraphics:
-          # The picture is drawn over these; Stop has no rasterised mark (the
-          # desktop's is an image), so it keeps its square.
-          if isStop: " " & c.unicode & " " else: spaces(s.width)
+        of imGraphics: spaces(s.width)
         of imText: " " & c.text & " "
         else: " " & c.glyphFor(lay.effectiveIcons) & " "
       g.paint(0, s.col, fitCells(text, s.width),
@@ -1004,7 +1110,9 @@ proc tooltipText*(m: TopBarModel): string =
   ## The tooltip under the pointer: a control's, else a session tab's
   ## (PLAT-49 part B — `SessionTabView.tooltip`, with the agent's task and
   ## progress while one works in that session).
-  if (m.hoveredControl >= 0 or m.hoveredStop) and m.hoverTooltip.len > 0:
+  if (m.hoveredControl >= 0 or m.hoveredStop or
+      m.hoveredExtra in {thHistoryBack, thHistoryForward, thResetOperation,
+                         thRunTests}) and m.hoverTooltip.len > 0:
     m.hoverTooltip
   elif m.hoveredInbox in 1 .. 3 and m.inboxGroup.shown:
     case m.hoveredInbox
@@ -1027,6 +1135,14 @@ proc controlTooltipArea*(m: TopBarModel; lay: TopBarLayout;
     return CellArea()
   let s = if m.hoveredStop and m.hoverTooltip.len > 0:
             lay.segmentOf(tpStop)
+          elif m.hoveredExtra == thHistoryBack and m.hoverTooltip.len > 0:
+            lay.segmentOf(tpHistoryBack)
+          elif m.hoveredExtra == thHistoryForward and m.hoverTooltip.len > 0:
+            lay.segmentOf(tpHistoryForward)
+          elif m.hoveredExtra == thResetOperation and m.hoverTooltip.len > 0:
+            lay.segmentOf(tpResetOperation)
+          elif m.hoveredExtra == thRunTests and m.hoverTooltip.len > 0:
+            lay.segmentOf(tpRunTests)
           elif m.hoveredControl >= 0 and m.hoverTooltip.len > 0:
             lay.segmentOf(tpControl, m.hoveredControl)
           elif m.hoveredInbox in 1 .. 3:
@@ -1304,7 +1420,11 @@ proc topBarHitAt*(lay: TopBarLayout; col: int;
     if col >= s.col and col < s.col + s.width:
       case s.part
       of tpMenuButton: return TopBarHit(kind: thMenuButton)
+      of tpHistoryBack: return TopBarHit(kind: thHistoryBack)
+      of tpHistoryForward: return TopBarHit(kind: thHistoryForward)
       of tpControl: return TopBarHit(kind: thControl, index: s.index)
+      of tpResetOperation: return TopBarHit(kind: thResetOperation)
+      of tpRunTests: return TopBarHit(kind: thRunTests)
       of tpStop: return TopBarHit(kind: thStop)
       of tpEditCommand: return TopBarHit(kind: thEditCommand, index: s.index)
       of tpOmnibar: return TopBarHit(kind: thOmnibar)

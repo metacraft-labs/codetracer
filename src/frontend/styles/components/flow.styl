@@ -1089,6 +1089,21 @@
   // clipping that IS wanted is one level in, on the value text, where an
   // ellipsis can say what happened.
 
+// Per-condition inline Flow highlights: subtle green/red tint strictly over
+// the evaluated condition expression(s), never full-line background blocks.
+.flow-cond-true
+  background: by-mode(rgba(34, 197, 94, 0.22), rgba(22, 163, 74, 0.18))
+  border-radius: 0.1875rem
+  box-shadow: inset 0 -0.0625rem 0 by-mode(rgba(74, 222, 128, 0.55), rgba(22, 163, 74, 0.5))
+
+.flow-cond-false
+  background: by-mode(rgba(239, 68, 68, 0.22), rgba(220, 38, 38, 0.16))
+  border-radius: 0.1875rem
+  box-shadow: inset 0 -0.0625rem 0 by-mode(rgba(248, 113, 113, 0.55), rgba(220, 38, 38, 0.48))
+
+.flow-cond-skipped
+  opacity: 0.45
+
 .flow-taken
   width: 6.25rem
   background: FLOW_CONDITION_TAKEN

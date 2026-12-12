@@ -242,7 +242,8 @@ proc reviewDatasetFrom*[T](drData: T): ReviewDataset =
     # is named after its id rather than dropped.
     result.traceContexts.add(VCSTraceContextRow(
       id: ctx.id,
-      label: if label.len > 0: label else: "Trace " & $ctx.id))
+      label: if label.len > 0: label else: "Trace " & $ctx.id,
+      recordingId: $ctx.recordingId))
 
   result.files = @[]
   var tracedFunctions: seq[string] = @[]

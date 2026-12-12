@@ -286,7 +286,7 @@ template assertProviderContract(f: M8Fixture) =
     "test_agentic_workspace_provider_mode_parity"
   check f.deepReview.files.val.anyIt(it.path == "src/feature.nim")
   check f.deepReview.unifiedFiles.val.anyIt(it.path == "src/feature.nim")
-  check f.activity.messages.val.anyIt(it.content.contains("DeepReview"))
+  check f.activity.messages.val.anyIt(it.content.contains("LiveDiff"))
 
 suite "CodeTracer agentic M8 provider-mode parity":
 

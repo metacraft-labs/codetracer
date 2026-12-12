@@ -733,45 +733,81 @@ proc initWrapCache*(doc: string; settings: WrapSettings): WrapCache =
   wrapCacheOfMetrics(doc, settings, ms)
 
 when true:
+  type
+    LazyWrapBuilder* = ref object
+      ## `initWrapCacheLazy` in slices: the unwrapped view's chunks of line
+      ## lengths for the text's first `start` bytes, cut where a whole build
+      ## cuts them. A handle is never written, so the bytes a step resumes
+      ## over are the ones the earlier steps read.
+      text: SharedText
+      settings: WrapSettings
+      start, chunkStart: int
+      lens: seq[int]
+      chunks: seq[Chunk]
+      done: bool
+
+  proc newLazyWrapBuilder*(text: SharedText;
+                           settings: WrapSettings): LazyWrapBuilder =
+    ## A builder of `initWrapCacheLazy`'s cache. A WRAPPING view's is built
+    ## whole by `finish` (it measures every line's clusters); its steps do
+    ## nothing.
+    LazyWrapBuilder(text: text, settings: settings,
+                    done: settings.wrapColumn > 0)
+
+  func scannedBytes*(b: LazyWrapBuilder): int = b.start
+    ## How much of the text the builder has read.
+
+  proc flushChunk(b: LazyWrapBuilder) =
+    var ch = Chunk(pending: true, src: b.text, srcByte: b.chunkStart,
+                   settings: b.settings)
+    ch.lines = newSeq[EntryRef](b.lens.len)
+    ch.rowOff = newSeq[int](b.lens.len + 1)
+    ch.byteOff = newSeq[int](b.lens.len + 1)
+    for j, n in b.lens:
+      ch.lines[j] = EntryRef(metrics: LineMetrics(byteLen: n))
+      ch.rowOff[j + 1] = j + 1
+      ch.byteOff[j + 1] = ch.byteOff[j] + n + 1
+    b.chunks.add ch
+    b.lens.setLen(0)
+
+  proc buildStep*(b: LazyWrapBuilder; budget: int): bool =
+    ## Read the next `budget` bytes of the text's lines (rounded up to a
+    ## line's end) into chunks. True once the whole text is read.
+    if b.done: return true
+    template doc: untyped = b.text.text   # read in place, never bound
+    let goal = b.start + max(1, budget)
+    while b.start < goal:
+      let i = doc.find('\n', b.start)
+      let stop = if i < 0: doc.len else: i
+      b.lens.add stop - b.start
+      if b.lens.len == ChunkLines:
+        b.flushChunk()
+        b.chunkStart = stop + 1
+      if i < 0:
+        b.start = doc.len
+        b.done = true
+        break
+      b.start = i + 1
+    if b.done and (b.lens.len > 0 or b.chunks.len == 0):
+      b.flushChunk()
+    b.done
+
+  proc finish*(b: LazyWrapBuilder): WrapCache =
+    ## The cache: the lines not read yet are read now.
+    if b.settings.wrapColumn > 0:
+      return initWrapCache(b.text.text, b.settings)
+    while not b.buildStep(high(int) div 2): discard
+    result.settings = b.settings
+    result.docLen = b.text.textLen
+    linesRewrapped = 0
+    result.installChunks(move b.chunks)
+
   proc initWrapCacheLazy*(text: SharedText; settings: WrapSettings): WrapCache =
     ## `initWrapCache` for an UNWRAPPED view, measuring no line: each line is
     ## one row, so the row and byte prefix sums need only the lines' lengths,
     ## and a chunk's cluster metrics wait until a line of it is asked about
     ## (`fillChunk`). Opening a 1,000,000-line file measured every line.
-    if settings.wrapColumn > 0:
-      return initWrapCache(text.text, settings)
-    let doc = text.text
-    result.settings = settings
-    result.docLen = doc.len
-    var chunks: seq[Chunk] = @[]
-    var start = 0
-    var lens: seq[int] = @[]
-    var chunkStart = 0
-    proc flush(chunks: var seq[Chunk]; lens: var seq[int]; chunkStart: int) =
-      var ch = Chunk(pending: true, src: text, srcByte: chunkStart,
-                     settings: settings)
-      ch.lines = newSeq[EntryRef](lens.len)
-      ch.rowOff = newSeq[int](lens.len + 1)
-      ch.byteOff = newSeq[int](lens.len + 1)
-      for j, n in lens:
-        ch.lines[j] = EntryRef(metrics: LineMetrics(byteLen: n))
-        ch.rowOff[j + 1] = j + 1
-        ch.byteOff[j + 1] = ch.byteOff[j] + n + 1
-      chunks.add ch
-      lens.setLen(0)
-    while true:
-      let i = doc.find('\n', start)
-      let stop = if i < 0: doc.len else: i
-      lens.add stop - start
-      if lens.len == ChunkLines:
-        flush(chunks, lens, chunkStart)
-        chunkStart = stop + 1
-      if i < 0: break
-      start = i + 1
-    if lens.len > 0 or chunks.len == 0:
-      flush(chunks, lens, chunkStart)
-    linesRewrapped = 0
-    result.installChunks(chunks)
+    newLazyWrapBuilder(text, settings).finish()
 
 proc rewrap*(c: WrapCache; wrapColumn: int): WrapCache =
   ## The same document at a DIFFERENT wrap column, reusing the cluster metrics.
@@ -1248,7 +1284,7 @@ func displayGoalOf(ctx: DisplayCtx; r: SelectionRange; at: DisplayPos): int =
   if r.goalColumn.isSome: r.goalColumn.get else: at.column
 
 when defined(js):
-  func doc*(c: DisplayCtx): string {.importjs: "ctSharedFlat(#.text)".}
+  template doc*(c: DisplayCtx): string = text(c.text)
 else:
   func doc*(c: DisplayCtx): lent string = c.text.text
 

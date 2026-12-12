@@ -14,13 +14,13 @@ CodeTracer already has — the VCS panel, the Editor, and the Agent Activity pan
 The VCS panel is the review's navigation surface, and it is the visible tab of
 whatever stack hosts it when the review opens.
 
-![The VCS panel in a review: the Review header with the commit id, the trace-context selector, the file totals, the Unified Diff toggle, and the changed-file row with its coverage badge](/assets/img/deep_review/vcs-panel.png)
+![The VCS panel in a review: the Review header with the commit id, the trace-context selector, the file totals, the Unified Diff toggle, and the changed-file row with its coverage badge](/assets/img/live_diff/vcs-panel.png)
 
 - **Header** — `Review: <commit>` and the review's totals (`1 file +3 -2`).
 - **Trace-context selector** — a dropdown naming the recordings the dataset was
   collected from (`run-1`, `run-2`). It appears only when the dataset carries
   more than one, and today it **names** them without filtering by them — see
-  [Not yet available](/deep_review/not_yet_available).
+  [Not yet available](/live_diff/not_yet_available).
 - **`Unified Diff` toggle** — active means clicking a file opens its **diff
   tab**; inactive means clicking opens the **full file**. It changes what a
   click does, not what the panel renders.
@@ -39,7 +39,7 @@ minimap and keyboard navigation all work inside it. It shows one file: a header
 line with the path and its counts, `@@` hunk headers, added lines in green with
 `+`, removed lines in red with `−`, and context lines on the normal background.
 
-![The diff tab: the invocation stepper, the loop-iteration stepper, per-line flow shading, inline value chips and the context-expansion control](/assets/img/deep_review/diff-tab.png)
+![The diff tab: the invocation stepper, the loop-iteration stepper, per-line flow shading, inline value chips and the context-expansion control](/assets/img/live_diff/diff-tab.png)
 
 **Context expansion.** `... Expand 10 lines above` / `... Expand 10 lines below`
 reveal more of the surrounding file, ten lines at a time, and repeat. In a
@@ -71,7 +71,7 @@ that renders them during ordinary debugging:
   the pass you asked for. It clamps at both ends and disappears for a loop
   entered only once.
 
-In the example from [Collecting a review](/deep_review/collecting), stepping the
+In the example from [Collecting a review](/live_diff/collecting), stepping the
 loop control walks `contribution` through `0`, `5`, `10`, `15` — the four terms
 the change introduced — and `sum` through their running total, on the same lines
 the diff added.
@@ -138,8 +138,8 @@ always agree about which call they are showing.
 
 ## See also
 
-- [Collecting a review](/deep_review/collecting) — producing the dataset the
+- [Collecting a review](/live_diff/collecting) — producing the dataset the
   panels above are reading.
-- [Not yet available](/deep_review/not_yet_available) — what these surfaces do
+- [Not yet available](/live_diff/not_yet_available) — what these surfaces do
   not do yet.
 - [Graphical User Interface](/usage_guide/gui) — the panels outside a review.

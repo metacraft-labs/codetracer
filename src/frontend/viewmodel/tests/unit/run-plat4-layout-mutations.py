@@ -468,7 +468,7 @@ def run_one(path: str) -> RunResult:
             ["nim", "c", "-r", *suite_flags(path), "--nimcache:" + nimcache,
              "-o:" + binary, path],
             cwd=ROOT, capture_output=True, text=True, timeout=SUITE_TIMEOUT,
-            encoding="utf-8", errors="replace",
+            encoding="utf-8", errors="replace", env=SUITE_ENV.get(path),
         )
     except subprocess.TimeoutExpired:
         res.hung = True
@@ -615,6 +615,24 @@ def check_control_hashes() -> bool:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+from harness_guard import shim_suite_envs  # noqa: E402
+
+# The suites that load isonim-gpui's shim IN THE TEST PROCESS, by the lane
+# that owns each. They run with that lane's run library path
+# (`test_lane_run_library_path`), and a shim that is not built is a refusal,
+# not a run that could not start (`ci/lib/harness_guard.py`).
+SHIM_SUITES = {CROSS: "tui"}
+SUITE_ENV = {}
+
+
+def prepare_suite_env():
+    envs, why = shim_suite_envs(SHIM_SUITES, root=ROOT)
+    if envs is None:
+        print(f"REFUSING TO RUN: {why}")
+        return False
+    SUITE_ENV.update(envs)
+    return True
 
 
 def main() -> int:
@@ -623,6 +641,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -645,6 +666,8 @@ def main() -> int:
     if not check_control_hashes():
         print("REFUSING TO RUN: a control digest moved or is absent (§32)")
         return 1
+    if not prepare_suite_env():
+        return 2
 
     baseline = {p: digest(p) for p in TOUCHED}
     install_restore_on_signal()
@@ -671,6 +694,7 @@ def main() -> int:
     killed = 0
     global _ACTIVE
     for arm in wanted:
+        run_log_tag(arm)
         original = read_source(arm.path)
         if original.count(arm.find) != 1:
             print(f"{arm.id:<4} HARNESS-FAILURE      needle is not unique")

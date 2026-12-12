@@ -17,7 +17,7 @@ ct review <PATH>      # open it
 running. It writes a `review.json` into the output directory, and the directory
 it names is exactly what `ct review` opens.
 
-## DeepReview is not rr-only
+## LiveDiff is not rr-only
 
 `ct review collect` chooses a collector by **inspecting the recordings you give
 it**. There is no `--backend` flag and you never name one.
@@ -162,7 +162,7 @@ ct review collect --repo . --diff HEAD~..HEAD --recordings .ct/runs --output .ct
 ```
 
 ```console
-DeepReview collect complete: 2 recordings collected, 1 files, 1 with coverage, 2 function executions
+LiveDiff collect complete: 2 recordings collected, 1 files, 1 with coverage, 2 function executions
 Review dataset ready: .ct/review/review.json
 Open it with: ct review .ct/review
 ```
@@ -179,7 +179,7 @@ ct review .ct/review
 Either the directory or the `review.json` inside it works. A path that does not
 exist is diagnosed by `ct` before anything launches.
 
-What you see next is covered by [Reading a review](/deep_review/reading).
+What you see next is covered by [Reading a review](/live_diff/reading).
 
 ## Reviewing native (rr) recordings
 
@@ -242,8 +242,8 @@ which prints file and symbol counts, coverage and flow steps.
 
 ## See also
 
-- [Reading a review](/deep_review/reading) — what the three panels show.
-- [The agent workflow](/deep_review/agent_workflow) — collecting from an agent
+- [Reading a review](/live_diff/reading) — what the three panels show.
+- [The agent workflow](/live_diff/agent_workflow) — collecting from an agent
   session, and the end-of-turn hook.
 - [`ct` CLI reference](/reference/ct_cli) — the full `ct review` flag tables.
-- [Not yet available](/deep_review/not_yet_available) — the deferrals, named.
+- [Not yet available](/live_diff/not_yet_available) — the deferrals, named.

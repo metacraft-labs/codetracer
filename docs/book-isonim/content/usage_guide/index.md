@@ -25,7 +25,7 @@ This guide is structured to help you get started quickly and then dive deeper in
     *   [**Tracepoints**](./tracepoints.md): A deep dive into using tracepoints for advanced debugging scenarios.
     *   [**Tracing Nim compile-time code**](./nim-compile-time-tracing.md): Recording what a macro, a `static:` block or a constant's initializer does when the compiler runs it.
 *   **To review a change with its recordings attached**, see the
-    [**DeepReview**](/deep_review) section: what each changed line did — which
+    [**LiveDiff**](/live_diff) section: what each changed line did — which
     lines ran, with which values — shown on the diff itself, plus the agent
     handoff.
 *   **For advanced use cases**, explore these topics:

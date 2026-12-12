@@ -59,7 +59,6 @@ const
     # `cursor: pointer` itself, which PA-1 leaves to pointer.styl alone).
     (cstring".ah-playback-button", hkControl, false),
     (cstring".agent-msg-thumb", hkControl, false),
-    (cstring".agent-diff-unified-btn", hkControl, false),
     (cstring".agent-diff-file-row", hkControl, false),
     (cstring".agent-tc-toggle", hkControl, false),
     (cstring".agent-tc-icon", hkControl, false),
@@ -197,6 +196,7 @@ const
     (cstring"#ct-origin-chain-side-panel button", hkControl, false),
     (cstring".ct-origin-breadcrumb-chip.ct-origin-breadcrumb-chip-placeholder", hkNone, false),
     (cstring".pixel-history-component .pixel-history-entry", hkControl, false),
+    (cstring".cell-history-component .cell-history-entry", hkControl, false),
     (cstring".point-list-row", hkControl, false),
     (cstring".problems-filter-btn", hkControl, false),
     (cstring".problems-row", hkControl, false),

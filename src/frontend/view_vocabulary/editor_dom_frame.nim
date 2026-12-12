@@ -54,7 +54,11 @@ type
     ## Where each line of one version of the text starts. `starts[i]` is the
     ## byte offset of 0-based line `i`; there is always at least one line.
     starts*: seq[int]
-      ## Empty when `hasStore`.
+      ## Empty when `hasStore`. Read through `startAt`: the entries from
+      ## `shiftFrom` on are stored `shiftBy` short of the offset they stand
+      ## for, so a keystroke shifts the lines after it without touching them.
+    shiftFrom: int
+    shiftBy: int
     textLen*: int
     version*: DocumentVersion
     built*: bool
@@ -92,23 +96,38 @@ proc buildLineIndex*(text: SharedText; version: DocumentVersion): LineIndex =
   LineIndex(textLen: text.textLen, version: version, built: true,
             store: storeOf(text), hasStore: true)
 
-proc updatedLineIndex*[T](old: LineIndex; cs: ChangeSet; text: T;
-                          version: DocumentVersion): LineIndex =
-  when T is SharedText:
-    # The handle's rope already holds the edit: the new index is that rope,
-    # O(1), whatever the edit did to the lines below it.
-    return buildLineIndex(text, version)
-  ## `old` moved through `cs` onto `text`: the line starts before the first
-  ## change are kept, those after the last one shift by the length change, and
-  ## only the changed span of the new text is scanned for newlines — so a
-  ## keystroke in a large document costs its line count in integer copies,
-  ## not a scan of every byte. `buildLineIndex(text)` is the oracle
-  ## (`test_editor_dom_frame.nim`).
+var lineIndexWrites*: int
+  ## Line starts an index update wrote, for a suite to count (a keystroke's
+  ## work must be the edit's, not the document's).
+
+func startAt(ix: LineIndex; i: int): int {.inline.} =
+  ## Line `i`'s start in a flat index (the pending shift applied).
+  ix.starts[i] + (if i >= ix.shiftFrom: ix.shiftBy else: 0)
+
+proc spliceStarts(a: var seq[int]; at, deleteCount: int; items: openArray[int]) =
+  ## `a[at ..< at + deleteCount]` replaced by `items`, in place.
+  let grow = items.len - deleteCount
+  if grow > 0:
+    a.setLen(a.len + grow)
+    for i in countdown(a.high, at + items.len): a[i] = a[i - grow]
+  elif grow < 0:
+    for i in at + items.len ..< a.len + grow: a[i] = a[i - grow]
+    a.setLen(a.len + grow)
+  for k, v in items: a[at + k] = v
+
+proc updateLineIndex*(ix: var LineIndex; cs: ChangeSet; text: string;
+                      version: DocumentVersion) =
+  ## A flat index moved through `cs` onto `text`, in place: the starts the
+  ## edit removed are replaced by those the changed span of the new text
+  ## holds, and the starts after it are shifted lazily (`shiftFrom` /
+  ## `shiftBy`), so a keystroke writes the starts it changed plus those
+  ## between it and the previous keystroke's shift, not every later line.
+  ## `buildLineIndex(text)` is the oracle (`test_editor_dom_frame.nim`).
+  doAssert not ix.hasStore, "updateLineIndex moves a flat index; a store-backed one is rebuilt"
   let rs = cs.changedRangeSeq()
   if rs.len == 0:
-    result = old
-    result.version = version
-    result.textLen = viewLen(text)
+    ix.version = version
+    ix.textLen = text.len
     return
   var loA = rs[0].fromA
   var hiA = rs[0].toA
@@ -119,23 +138,56 @@ proc updatedLineIndex*[T](old: LineIndex; cs: ChangeSet; text: T;
     hiA = max(hiA, r.toA)
     loB = min(loB, r.fromB)
     hiB = max(hiB, r.toB)
-  let delta = viewLen(text) - old.textLen
-  result.starts = newSeqOfCap[int](old.starts.len + 8)
-  var i = 0
-  while i < old.starts.len and old.starts[i] <= loA:
-    result.starts.add old.starts[i]
-    inc i
-  for p in loB ..< min(hiB, viewLen(text)):
-    if viewByte(text, p) == '\n':
-      result.starts.add p + 1
-  while i < old.starts.len and old.starts[i] <= hiA:
-    inc i
-  while i < old.starts.len:
-    result.starts.add old.starts[i] + delta
-    inc i
-  result.textLen = viewLen(text)
-  result.version = version
-  result.built = true
+  let delta = text.len - ix.textLen
+  # The first start after `loA` and the first after `hiA` (binary searches).
+  proc firstAfter(ix: LineIndex; off: int): int =
+    var lo = 0
+    var hi = ix.starts.len
+    while lo < hi:
+      let mid = (lo + hi) div 2
+      if off >= ix.startAt(mid): lo = mid + 1
+      else: hi = mid
+    lo
+  let a = ix.firstAfter(loA)
+  let b = ix.firstAfter(hiA)
+  if ix.shiftBy == 0: ix.shiftFrom = b    # nothing pending
+  # Make the shift start at `b`: the starts between it and `b` take theirs
+  # now, and those after it take this edit's `delta` with it.
+  if ix.shiftFrom < b:
+    for i in ix.shiftFrom ..< min(b, ix.starts.len):
+      ix.starts[i] += ix.shiftBy
+      inc lineIndexWrites
+  else:
+    for i in b ..< min(ix.shiftFrom, ix.starts.len):
+      ix.starts[i] += delta
+      inc lineIndexWrites
+  let from0 = max(ix.shiftFrom, b)
+  let by0 = ix.shiftBy + delta
+  var inserted: seq[int] = @[]
+  for p in loB ..< min(hiB, text.len):
+    if text[p] == '\n':
+      inserted.add p + 1
+  ix.starts.spliceStarts(a, b - a, inserted)
+  lineIndexWrites += inserted.len
+  ix.shiftFrom = from0 + inserted.len - (b - a)
+  ix.shiftBy = by0
+  if ix.shiftFrom >= ix.starts.len:
+    ix.shiftFrom = ix.starts.len
+    ix.shiftBy = 0
+  ix.textLen = text.len
+  ix.version = version
+  ix.built = true
+
+proc updatedLineIndex*[T](old: LineIndex; cs: ChangeSet; text: T;
+                          version: DocumentVersion): LineIndex =
+  ## `old` moved through `cs` onto `text`, as a new index (`old` is left as
+  ## it was). Over the core's handle the index is the handle's rope, O(1);
+  ## over a flat text, `updateLineIndex` on a copy.
+  when T is SharedText:
+    return buildLineIndex(text, version)
+  else:
+    result = old
+    result.updateLineIndex(cs, text, version)
 
 template storeBacked(ix: LineIndex): bool = ix.hasStore
 
@@ -152,20 +204,22 @@ func lineStart*(ix: LineIndex; line0: int): int =
   if line0 <= 0: 0
   elif line0 >= ix.lineCount: ix.textLen
   elif ix.storeBacked: ix.storeLineStart(line0)
-  else: ix.starts[line0]
+  else: ix.startAt(line0)
 
 func lineEnd*(ix: LineIndex; line0: int): int =
   ## The offset just past 0-based `line0`'s last character (its newline
   ## excluded).
   if line0 < 0: return 0
   if line0 + 1 < ix.lineCount:
-    (if ix.storeBacked: ix.storeLineStart(line0 + 1) else: ix.starts[line0 + 1]) - 1
+    (if ix.storeBacked: ix.storeLineStart(line0 + 1) else: ix.startAt(line0 + 1)) - 1
   else: ix.textLen
 
 proc allStarts*(ix: LineIndex): seq[int] =
   ## Every line's start: the list a flat index holds, built from the store
   ## for one that has none (for a suite comparing two indexes).
-  if not ix.storeBacked: return ix.starts
+  if not ix.storeBacked:
+    for i in 0 ..< ix.starts.len: result.add ix.startAt(i)
+    return
   for l in 0 ..< ix.lineCount: result.add ix.lineStart(l)
 
 func lineOfOffset*(ix: LineIndex; offset: int): int =
@@ -179,7 +233,7 @@ func lineOfOffset*(ix: LineIndex; offset: int): int =
   var hi = ix.starts.high
   while lo < hi:
     let mid = (lo + hi + 1) div 2
-    if ix.starts[mid] <= off: lo = mid
+    if ix.startAt(mid) <= off: lo = mid
     else: hi = mid - 1
   lo
 

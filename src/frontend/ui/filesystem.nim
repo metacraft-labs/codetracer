@@ -31,10 +31,11 @@
 ## process (``file-tree-create`` / ``-rename`` / ``-delete``) and handles
 ## the answer (``onFileTreeOperationDone``).  jstree's animated
 ## open/close, search plugin and drag-and-drop have no counterpart yet.
-## The IsoNim view renders a dependency-free collapsible tree; the legacy
-## ``changeIcons`` helper is kept exported because ui_js.nim's
-## ``filesystem-category-loaded`` handler uses it to populate the
-## devicon class on freshly-loaded subtrees.
+## The IsoNim view renders a dependency-free collapsible tree.  The legacy
+## ``changeIcons`` helper is defined here but no longer called from
+## ``ui_js.nim``: both root loads and lazy ``update-path-content`` loads
+## now use the ``file-icons-js`` classes that ``index/files.nim`` assigns,
+## giving the tree a consistent icon set throughout (issue #911).
 ## ---------------------------------------------------------------------------
 
 import
@@ -66,11 +67,10 @@ proc jsHasKey(obj: JsObject; key: cstring): bool {.importjs: "#.hasOwnProperty(#
 # ---------------------------------------------------------------------------
 # Devicon mapping (preserved from the legacy module).
 #
-# Used by the ``filesystem-category-loaded`` IPC handler in ui_js.nim
-# (``response.content.changeIcons()``) so the VM bridge below can query
-# the devicon when translating a CodetracerFile into a
-# FilesystemEntryNode.  Kept verbatim from the legacy implementation so
-# any historical caller keeps the same icon mapping.
+# ``changeIcons`` is no longer called by ui_js.nim (removed as part of the
+# icon-consistency fix for issue #911 — both root and lazy loads now keep
+# the ``file-icons-js`` classes that ``index/files.nim`` assigns).
+# The table and proc are kept here in case a future caller wants the mapping.
 # ---------------------------------------------------------------------------
 
 const ICON_MAP = {

@@ -12,7 +12,7 @@
 # (Verification-Harness-Traps §16).
 
 36af0e461faddf27584de41ec4f134d2b2b08c0883725411b4f06888935e4134  src/common/value_presentation/vocabulary.nim
-d7b203006b0639db094b99c8ae6f7d07dd05bc8b1be0f7f00cca8f2d5e456990  src/common/value_presentation/presenter.nim
+745dc7a5faa621ffcaf03869511f81b45474c96b1b7e52f5110fc378f67c6f16  src/common/value_presentation/presenter.nim
 60e1d468f4b73668f3f4ebad6913195151b66c472599c3240a17ea1e171e5c8f  src/common/value_presentation/surfaces.nim
 9f22ae1b70dda163f3efe03540c38bf8d8c5c4364c7bdd8e3774c264dab787c6  src/common/value_visualisers.nim
 e148a728c438e76138e1754cf9ff51ba2aa30ca67bf3740f91559c4b25c0f1b4  src/frontend/viewmodel/store/value_media_degradation.nim

@@ -362,12 +362,24 @@ test.describe("Layout gestures on the desktop (GoldenLayout path)", () => {
     const palette = new CommandPalette(ctPage);
     // The palette's command line, typed and run as a user does: `:wincmd o`
     // matches no palette entry, so there is no result to wait for.
+    //
+    // Each step waits on the state it needs rather than racing it: the
+    // field holds the whole line once the palette has redrawn after the
+    // input (a redraw that lands between `fill` and `Enter` could leave the
+    // query empty), and the palette is closed before the zoom is read.
+    const query = ctPage.locator("#command-query-text");
     const commandLine = async (line: string) => {
       await palette.open();
-      await ctPage.locator("#command-query-text").fill(`:${line}`);
-      await ctPage.locator("#command-query-text").press("Enter");
-      await expect.poll(() => palette.isVisible()).toBe(false);
+      await query.fill(`:${line}`);
+      await frames(ctPage);
+      await expect(query).toHaveValue(`:${line}`);
+      await query.press("Enter");
+      await expect
+        .poll(() => palette.isVisible(), { timeout: 60_000 })
+        .toBe(false);
+      await frames(ctPage);
     };
+    const maximised = async () => (await focusedStack(ctPage))?.maximised;
 
     // The base a palette pick selects is in force once the router answers
     // with its chords: the arrange mode's is `Ctrl+W A` in Vim, `Ctrl+K A`
@@ -379,20 +391,24 @@ test.describe("Layout gestures on the desktop (GoldenLayout path)", () => {
             "layout.arrange-mode",
           ) as string,
       );
+    // A base switch is confirmed by the router's answer, not assumed: the
+    // keymap is rebuilt off the palette's pick, which takes longer under load.
     await palette.executeCommand("Keymap: vim");
-    await expect.poll(arrangeChord).toMatch(/^Ctrl\+W/);
+    await expect.poll(arrangeChord, { timeout: 30_000 }).toMatch(/^Ctrl\+W/);
     await focusFiles(ctPage);
-    expect((await focusedStack(ctPage))!.maximised).toBe(false);
+    await expect.poll(maximised, { timeout: 30_000 }).toBe(false);
     await commandLine("wincmd o");
-    expect((await focusedStack(ctPage))!.maximised).toBe(true);
+    await expect.poll(maximised, { timeout: 30_000 }).toBe(true);
     await commandLine("wincmd o");
-    expect((await focusedStack(ctPage))!.maximised).toBe(false);
+    await expect.poll(maximised, { timeout: 30_000 }).toBe(false);
 
     await palette.executeCommand("Keymap: cua");
-    await expect.poll(arrangeChord).toMatch(/^Ctrl\+K/);
+    await expect.poll(arrangeChord, { timeout: 30_000 }).toMatch(/^Ctrl\+K/);
     await focusFiles(ctPage);
     await commandLine("wincmd o");
-    expect((await focusedStack(ctPage))!.maximised).toBe(false);
+    // Refused: nothing zooms. Read after the palette closed and the frames
+    // after it, so a zoom that did happen would show.
+    expect(await maximised()).toBe(false);
   });
 
   test("t unstacks and restacks, v splits a tab out; no pane re-mounts", async ({
