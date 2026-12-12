@@ -26,11 +26,14 @@
 ## and which key it broke on.
 ##
 ## That includes a violation that keeps a check from running at all, such as
-## a container whose source-path table does not read: it is reported as that
-## language's violation, and the run goes on to that language's other checks
-## and to every language after it.  This holds for every failure the readers
-## report as a ``Result``; an exception (a fixture file that cannot be read,
-## a reader that raises) still ends the run.
+## a container whose source-path table does not read because the declared
+## reader refuses to open it: it is reported as that language's violation,
+## and the run goes on to that language's other checks and to every language
+## after it.  (A container that opens but has one path record that does not
+## read still gets the binding check, on the path count its table declares.)
+## This holds for every failure the readers report as a ``Result``; an
+## exception (a fixture file that cannot be read, a reader that raises) still
+## ends the run.
 ## ``request_span_conformance_reports_unreadable_path_tables`` holds the
 ## aggregate to this over a damaged private copy of the fixtures.
 ##
@@ -805,8 +808,9 @@ type
     ccAggregates = "aggregates"
       ## ``checkFixtureAggregates``.
     ccBindings = "bindings"
-      ## ``checkBindingsResolvable``.  Not run when the source-path table
-      ## does not read.
+      ## ``checkBindingsResolvable``.  Not run when the declared reader
+      ## refuses to open the container; run on the path count the table
+      ## declares when only one of its records does not read.
     ccContiguity = "contiguity"
       ## ``checkContiguityAgainstThreadSwitches``.
     ccViewModel = "viewmodel"
@@ -828,6 +832,10 @@ type
     unreadablePaths: Table[string, PathTableRefusal]
       ## The languages whose source-path table did not read, by id, and
       ## where the declared reader refused it.
+    bindingPathCounts: Table[string, int]
+      ## The path count each language's binding check ran on, by id: the
+      ## length of its source-path table, or the count the table declares
+      ## when one of its records does not read.
 
 const AllConformanceChecks = {low(ConformanceCheck) .. high(ConformanceCheck)}
 
@@ -842,10 +850,8 @@ proc reports(run: ConformanceRun; prefix: string): bool =
   run.failures.anyIt(it.startsWith(prefix))
 
 proc bindingCheckLoss(fidelity: SourceFidelity): string =
-  ## What a language loses when its binding check does not run, worded for
-  ## the note that reports its source-path table not reading.  Only the two
-  ## handler fidelities resolve steps through the table; the binding check
-  ## of the other two does not use it.
+  ## What a language loses when its binding check does not run, by
+  ## fidelity, worded for the note that reports why it did not.
   case fidelity
   of sfHandlerColumnAware:
     "no row's steps were resolved to a source file"
@@ -853,8 +859,7 @@ proc bindingCheckLoss(fidelity: SourceFidelity): string =
     "no row's steps were decoded against the table's path count or " &
       "resolved to a source file"
   of sfOrderedCoordinateOnly:
-    "the guard that no row's steps carry a source position did not run, " &
-      "although it does not use the table"
+    "the guard that no row's steps carry a source position did not run"
   of sfNoStepStream:
     "a recorder with no step stream has nothing for it to resolve, so " &
       "nothing was lost"
@@ -874,6 +879,7 @@ proc runConformance(root: string): ConformanceRun =
   var checkedLanguages = 0
   var ranByLanguage = initTable[string, set[ConformanceCheck]]()
   var unreadablePaths = initTable[string, PathTableRefusal]()
+  var bindingPathCounts = initTable[string, int]()
 
   for lang in LanguageRows:
     checkpoint("conformance: " & lang.id)
@@ -920,16 +926,41 @@ proc runConformance(root: string): ConformanceRun =
       # language's violation, reported here by name.  It does not end the
       # run: this language's other checks and every language after it still
       # run (a check that opens the container again itself reports a refused
-      # open as its own violation).  Nor is it read as an empty table: the
-      # binding check, which takes the table's path count, is not run at all
-      # rather than run on a count the recording does not have, and the note
-      # says what that leaves unchecked at this language's fidelity.
+      # open as its own violation).  Nor is it read as an empty table.  The
+      # binding check, which takes the table's path count, runs whenever the
+      # declared reader opens the container: on the table's length, or on the
+      # count the table declares when one of its records does not read, so
+      # that it names every row whose steps reach that record.  It is skipped
+      # only when the reader refuses the open, which its own open would meet
+      # too, and the note says what that leaves unchecked at this language's
+      # fidelity.  It never runs on a count the recording does not have.
       let paths = recordedPaths(bytes)
-      if paths.isErr:
-        unreadablePaths[lang.id] = paths.error.refusal
-        d.note("paths", "the source-path table does not read (" &
-          paths.error.message & "), so the binding check did not run: " &
-          bindingCheckLoss(lang.fidelity))
+      var bindingPathCount = none(int)
+      if paths.isOk:
+        bindingPathCount = some(paths.get().len)
+      else:
+        let failure = paths.error
+        unreadablePaths[lang.id] = failure.refusal
+        let unread = "the source-path table does not read (" &
+          failure.message & ")"
+        case failure.refusal
+        of prOpen:
+          d.note("paths", unread & ", and the binding check, which opens " &
+            "the same container, did not run: " &
+            bindingCheckLoss(lang.fidelity))
+        of prRecord:
+          # Range-checked, never truncated: the binding check takes an int.
+          if failure.declaredCount <= uint64(high(int)):
+            bindingPathCount = some(int(failure.declaredCount))
+            d.note("paths", unread & "; the binding check still runs, on " &
+              "the " & $failure.declaredCount & " paths the table " &
+              "declares, and names every row whose steps reach one that " &
+              "does not read")
+          else:
+            d.note("paths", unread & ", and the table declares " &
+              $failure.declaredCount & " paths, more than an int holds, so " &
+              "the binding check did not run: " &
+              bindingCheckLoss(lang.fidelity))
 
       var ran: set[ConformanceCheck] = {}
       checking(ran, ccSpans):
@@ -939,10 +970,11 @@ proc runConformance(root: string): ConformanceRun =
           checkSpan(d, lang, i, span, prev)
       checking(ran, ccAggregates):
         checkFixtureAggregates(d, lang, settled)
-      if paths.isOk:
+      if bindingPathCount.isSome:
         checking(ran, ccBindings):
-          checkBindingsResolvable(d, lang, containerPath, paths.get().len,
-            settled)
+          checkBindingsResolvable(d, lang, containerPath,
+            bindingPathCount.get(), settled)
+        bindingPathCounts[lang.id] = bindingPathCount.get()
       checking(ran, ccContiguity):
         checkContiguityAgainstThreadSwitches(d, lang, containerPath, settled)
       checking(ran, ccViewModel):
@@ -959,7 +991,8 @@ proc runConformance(root: string): ConformanceRun =
       $LanguageRows.len & " language fixtures produced any spans to check")
 
   ConformanceRun(failures: failures, checkedLanguages: checkedLanguages,
-    ran: ranByLanguage, unreadablePaths: unreadablePaths)
+    ran: ranByLanguage, unreadablePaths: unreadablePaths,
+    bindingPathCounts: bindingPathCounts)
 
 # ---------------------------------------------------------------------------
 # A damaged private copy of the fixtures
@@ -1015,7 +1048,7 @@ type
   DamagedFixtures = object
     ## What ``damageFixtureCopy`` did to its copy, by language id.
     unreadablePaths: Table[string, PathTableRefusal]
-      ## The languages whose ``paths.dat`` lost its last byte, and where the
+      ## The languages whose source-path table was damaged, and where the
       ## declared reader is to refuse each.
     planted: string
       ## The later language that was given a defect of its own.
@@ -1024,6 +1057,9 @@ proc damageFixtureCopy(root: string): Result[DamagedFixtures, string] =
   ## Copy every ``LanguageRows`` fixture under ``root`` and damage the copy;
   ## the checked-in fixtures are only read.
   ##
+  ## Three languages get a source-path table that does not read, each one
+  ## refused in its own way:
+  ##
   ## * The first column-aware language and the first line-only one lose the
   ##   last byte of ``paths.dat``.  That leaves the last offset in
   ##   ``paths.off`` past the end of the data, so the reader's record bounds
@@ -1031,25 +1067,35 @@ proc damageFixtureCopy(root: string): Result[DamagedFixtures, string] =
   ##   column-aware container declares its record layout (``meta.dat`` bit
   ##   4), so the reader decodes every record when it opens the container
   ##   and refuses the open.  The line-only recorders store bare path records
-  ##   (neither bit 4 nor bit 14), which are read one at a time, so their
-  ##   container opens and only the last ``path(id)`` is refused.  Between
-  ##   them they take both ways a path-table read fails, and the test checks
-  ##   that each is refused where this expects.
-  ## * The last language, which comes after both, gets a separate defect of
-  ##   its own: a sidecar manifest beside its container.
-  var columnAware, lineOnly = -1
+  ##   (neither bit 4 nor bit 14), which are read one at a time, so that
+  ##   container opens and only the last ``path(id)`` is refused: its
+  ##   binding check still runs, on the path count the table declares.
+  ## * The second line-only language loses the last byte of ``paths.off``,
+  ##   which is then no whole number of 8-byte offsets, and the reader
+  ##   refuses that when it opens the container.  Same fidelity as the
+  ##   line-only language above, refused at open instead, so its binding
+  ##   check is skipped: what decides is whether the container opens.
+  ## * The last language, which comes after all three, gets a separate
+  ##   defect of its own: a sidecar manifest beside its container.
+  ##
+  ## The test checks that each table is refused where this expects.
+  var columnAware, lineOnly, secondLineOnly = -1
   for i, lang in LanguageRows:
-    if columnAware < 0 and lang.fidelity == sfHandlerColumnAware:
-      columnAware = i
-    if lineOnly < 0 and lang.fidelity == sfHandlerLineOnly:
-      lineOnly = i
-  if columnAware < 0 or lineOnly < 0:
-    return err("LanguageRows declares no column-aware or no line-only " &
-      "language to take a path table from")
+    case lang.fidelity
+    of sfHandlerColumnAware:
+      if columnAware < 0: columnAware = i
+    of sfHandlerLineOnly:
+      if lineOnly < 0: lineOnly = i
+      elif secondLineOnly < 0: secondLineOnly = i
+    else:
+      discard
+  if columnAware < 0 or secondLineOnly < 0:
+    return err("LanguageRows declares no column-aware language, or fewer " &
+      "than two line-only ones, to damage a path table of")
   let planted = LanguageRows.high
-  if planted <= max(columnAware, lineOnly):
+  if planted <= max(columnAware, max(lineOnly, secondLineOnly)):
     return err("the last language, " & LanguageRows[planted].id & ", does " &
-      "not come after both damaged ones, so it cannot show that the " &
+      "not come after the damaged ones, so it cannot show that the " &
       "languages after a failure are still checked")
 
   try:
@@ -1059,9 +1105,11 @@ proc damageFixtureCopy(root: string): Result[DamagedFixtures, string] =
     return err("copying the fixtures to " & root & ": " & e.msg)
 
   var damaged = DamagedFixtures(planted: LanguageRows[planted].id)
-  for (i, refusal) in [(columnAware, prOpen), (lineOnly, prRecord)]:
+  for (i, member, refusal) in [(columnAware, "paths.dat", prOpen),
+                               (lineOnly, "paths.dat", prRecord),
+                               (secondLineOnly, "paths.off", prOpen)]:
     let lang = LanguageRows[i]
-    ? shortenMember(root / lang.fixtureDir / lang.containerFile, "paths.dat", 1)
+    ? shortenMember(root / lang.fixtureDir / lang.containerFile, member, 1)
     damaged.unreadablePaths[lang.id] = refusal
   let sidecar = root / LanguageRows[planted].fixtureDir / SidecarNames[0]
   # Never written through something already there, which the copy could
@@ -1092,8 +1140,10 @@ suite "RS-M12 cross-language request-span conformance":
     # table does not read is a violation of THAT language, reported by name
     # like any other.  It is not a reason to stop: that language's other
     # checks and every language after it still run, and the one run reports
-    # all of it.  Nor does an unreadable table read as an empty one: the
-    # binding check, which takes the table's path count, does not run on it.
+    # all of it.  Nor does an unreadable table read as an empty one.  The
+    # binding check, which takes the table's path count, runs whenever the
+    # container opens, on the count the table declares, and is skipped only
+    # when the declared reader refuses the open.
     let root = createTempDir("ct-request-span-conformance-", "")
     try:
       let damaged = damageFixtureCopy(root)
@@ -1107,8 +1157,8 @@ suite "RS-M12 cross-language request-span conformance":
         checkpoint("reported (" & $run.failures.len & "):\n  " &
           run.failures.join("\n  "))
         # Each unreadable path table, as its own language's violation, and
-        # refused where the damage was meant to be refused: one when its
-        # container is opened, the other at a path record...
+        # refused where the damage was meant to be refused: two when their
+        # container is opened, one at a path record...
         for id in expected.unreadablePaths.keys:
           check run.reports("[" & id & "] paths: ")
         if run.unreadablePaths != expected.unreadablePaths:
@@ -1123,20 +1173,36 @@ suite "RS-M12 cross-language request-span conformance":
         # ...the defect planted in a later language, in the same run...
         check run.reports("[" & expected.planted & "] fixture: " &
           "a sidecar manifest sits beside the container")
-        # ...and every language was checked.  The two whose path tables did
-        # not read ran every check but the binding check, and every other
-        # language ran all of them.
+        # ...and every language was checked.  A language whose container the
+        # reader refused to open ran every check but the binding check, which
+        # opens that container too.  Every other language ran all of them,
+        # the one refused at a path record included...
         var expectedRan = initTable[string, set[ConformanceCheck]]()
+        # ...and every binding check ran on the count its table declares:
+        # the count of the checked-in table, which losing the last byte of
+        # paths.dat leaves as it was.  A count of 0, or of the records that
+        # still read, would resolve line-only steps against the wrong files.
+        var expectedCounts = initTable[string, int]()
         for lang in LanguageRows:
-          expectedRan[lang.id] =
-            if lang.id in expected.unreadablePaths:
-              AllConformanceChecks - {ccBindings}
-            else:
-              AllConformanceChecks
+          let refusedAtOpen = lang.id in expected.unreadablePaths and
+            expected.unreadablePaths[lang.id] == prOpen
+          if refusedAtOpen:
+            expectedRan[lang.id] = AllConformanceChecks - {ccBindings}
+          else:
+            expectedRan[lang.id] = AllConformanceChecks
+            let original = recordedPaths(containerBytes(
+              fixturesRoot() / lang.fixtureDir / lang.containerFile))
+            check original.isOk
+            if original.isOk:
+              expectedCounts[lang.id] = original.get().len
         if run.ran != expectedRan:
           checkpoint("checks run, by language: " & $run.ran &
             ", expected " & $expectedRan)
         check run.ran == expectedRan
+        if run.bindingPathCounts != expectedCounts:
+          checkpoint("path counts the binding checks ran on: " &
+            $run.bindingPathCounts & ", expected " & $expectedCounts)
+        check run.bindingPathCounts == expectedCounts
         check run.checkedLanguages == LanguageRows.len
         check not run.reports("[suite]")
     finally:

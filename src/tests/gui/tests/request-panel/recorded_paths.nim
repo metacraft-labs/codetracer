@@ -12,7 +12,8 @@
 ## and every string is kept as the reader returns it.
 ##
 ## A table that does not read is returned as an error that says where the
-## reader refused it, for the caller to fail on by name.  It is never
+## reader refused it (and, for a refused record, how many paths the table
+## declares), for the caller to fail on by name.  It is never
 ## asserted here, because a caller that checks more than this table (the
 ## cross-language conformance aggregate above all) has to report it and go
 ## on; and it is never answered as an empty table, which a container with no
@@ -38,10 +39,18 @@ type
 
   PathTableError* = object
     ## Why a source-path table did not read.
-    refusal*: PathTableRefusal
     message*: string
       ## The reader's own words, after the id and the count of the record
       ## when ``refusal`` is ``prRecord``.
+    case refusal*: PathTableRefusal
+    of prOpen:
+      discard
+    of prRecord:
+      declaredCount*: uint64
+        ## How many paths the table declares (``pathCount``).  The reader
+        ## still answers this when one of the records does not read, so a
+        ## caller can go on with a check that needs the count but not that
+        ## record.
 
 proc `$`*(e: PathTableError): string =
   e.message
@@ -59,7 +68,7 @@ proc recordedPaths*(bytes: seq[byte]): Result[seq[string], PathTableError] =
   for id in 0'u64 ..< count:
     let entry = reader.path(id)
     if entry.isErr:
-      return err(PathTableError(refusal: prRecord,
+      return err(PathTableError(refusal: prRecord, declaredCount: count,
         message: "path " & $id & " of " & $count & " does not read: " &
           entry.error))
     paths.add(entry.get())
