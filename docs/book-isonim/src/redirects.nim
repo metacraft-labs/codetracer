@@ -1,36 +1,19 @@
 ## codetracer/docs/book-isonim -- published-URL redirect generation.
 ##
-## Two kinds of URL have to keep resolving after the content behind them moves,
-## and both are served the same way (see the mechanism note below):
+## Preserves 100% backward compatibility for:
+##   1. Legacy mdBook `*.html` deep links enumerated from `docs/book/src/SUMMARY.md`.
+##   2. Clean routes previously published by `book-isonim` that moved during the
+##      Phase 2 mainstream-first IA reorganization (`movedRoutes`).
 ##
-##   1. **Legacy mdBook `*.html` deep links.** The old mdBook served every page
-##      at `/section/page.html` (with the root chapter also copied to
-##      `/index.html`); the isonim-docs SSG serves clean `/section/page` (output
-##      `<route>/index.html`). Without redirects every existing
-##      `docs.codetracer.com/*.html` deep link would 404.
-##   2. **Clean routes this book has since MOVED** (`movedRoutes` below). The
-##      SSG's own URLs are published too -- on the released channel, on
-##      `/nightly`, and in whatever links readers have shared -- so
-##      reorganizing a section is exactly as breaking as the mdBook migration
-##      was, just less obviously. A page that changes section without an entry
-##      here is a 404 somebody meets by following a link that used to work.
+## Emits both:
+##   * HTML meta-refresh stubs (required for GitHub Pages hosting, which ignores
+##     `_redirects`), and
+##   * a root `_redirects` manifest (`<old> <new> 301`) for Cloudflare Pages.
 ##
-## This module enumerates the legacy `*.html` URL set from the OLD book's
-## `SUMMARY.md` (the authoritative list of published pages -- pages absent
-## from SUMMARY, like `recording-a-browser-app.md`, were never rendered by
-## mdBook and therefore have no legacy URL), maps each to its new clean
-## route, and emits:
-##
-##   1. a meta-refresh HTML stub at each legacy `*.html` path under `public/`
-##      -- the LOAD-BEARING mechanism, because docs.codetracer.com publishes
-##      to GitHub Pages, which honors NEITHER `_redirects` NOR `.htaccess`;
-##      only a real HTML file at the old path reliably redirects there; and
-##   2. a `_redirects` manifest (`/old.html /clean 301`) -- harmless on
-##      Pages, and belt-and-suspenders should Cloudflare ever front the site.
-##
-## The new SSG already emits the real home page at `/index.html`, so the
-## mdBook root copy (`/index.html` -> `/`) is satisfied by that real page
-## and is deliberately NOT overwritten with a stub (the one collision).
+## Supports internal site-relative targets (prefixed with `basePath` on `/nightly`
+## and `/pr/<N>` channels), `#fragment` anchors (kept in refresh/JS/link, stripped
+## from `<link rel="canonical">`), and external `https://` targets (never prefixed
+## with `basePath`, channel-branch parameterised for contributor docs on GitHub).
 
 import std/[os, strutils]
 import core/base_path
@@ -39,67 +22,177 @@ type
   LegacyRedirect* = object
     oldUrl*: string      ## legacy URL, e.g. "/getting_started/python.html"
     oldRelPath*: string  ## public-relative stub path, e.g. "getting_started/python.html"
-    newRoute*: string    ## new clean route, e.g. "/getting_started/python"
+    newRoute*: string    ## new canonical destination (site-relative or https://)
     needsStub*: bool     ## false only for the root /index.html (real home page lives there)
 
   RedirectCounts* = tuple[legacy, moved: int]
-    ## How many stubs each family contributed, reported separately so a build
-    ## log (and the tests) can tell "the mdBook migration is intact" from "the
-    ## book's own moves are covered". Collapsing them to one number hides a
-    ## whole family disappearing behind the other one growing.
 
-const movedRoutes*: array[6, tuple[oldRoute, newRoute: string]] = [
-  ## Clean routes this book has moved, oldest first. **Append only**: an entry
-  ## removed from here is a published URL that starts 404ing, and the reader who
-  ## finds out is the one following a link somebody sent them a year ago.
-  ##
-  ## LiveDiff outgrew being one page inside the usage guide and was given a
-  ## section of its own, then renamed from the legacy `/deep_review` slug to
-  ## `/live_diff`. Redirects preserve every previously published route on both
-  ## channels.
-  (oldRoute: "/usage_guide/deep_review", newRoute: "/live_diff"),
-  (oldRoute: "/deep_review", newRoute: "/live_diff"),
-  (oldRoute: "/deep_review/collecting", newRoute: "/live_diff/collecting"),
-  (oldRoute: "/deep_review/reading", newRoute: "/live_diff/reading"),
-  (oldRoute: "/deep_review/agent_workflow", newRoute: "/live_diff/agent_workflow"),
-  (oldRoute: "/deep_review/not_yet_available", newRoute: "/live_diff/not_yet_available"),
-]
+proc channelBranch*(basePath = ""): string =
+  ## GitHub branch used for external contributor-doc redirects: `stable` on the
+  ## released root channel, `dev` on `/nightly` and `/pr/<N>` channels.
+  if normalizeBasePath(basePath).len == 0: "stable" else: "dev"
 
-proc mapNewRoute*(relNoExt: string): string =
-  ## Map an old book source path (no `.md`, forward-slash) to its new clean
-  ## route, mirroring how the content was ported in M1:
-  ##   introduction        -> /getting_started/introduction  (M5: the Introduction
-  ##                                                            prose moved out of the
-  ##                                                            root landing into its
-  ##                                                            own Getting Started page)
-  ##   CONTRIBUTING         -> /misc/contributing      (SUMMARY groups it under Misc)
-  ##   <section>/overview   -> /<section>              (section overview -> section index)
-  ##   <section>/<page>     -> /<section>/<page>
-  ##   <page>               -> /<page>
-  var route =
-    if relNoExt == "introduction":
-      "/getting_started/introduction"
-    elif relNoExt == "CONTRIBUTING":
-      "/reference/contributing"
-    elif relNoExt.endsWith("/overview"):
+proc isExternalTarget*(target: string): bool =
+  target.startsWith("https://") or target.startsWith("http://")
+
+proc stripFragment*(url: string): string =
+  let hashIdx = url.find('#')
+  if hashIdx >= 0: url[0 ..< hashIdx] else: url
+
+proc githubContributorUrl*(relPath: string; basePath = ""): string =
+  "https://github.com/metacraft-labs/codetracer/blob/" &
+    channelBranch(basePath) & "/" & relPath
+
+proc movedRoutesFor*(basePath = ""): seq[tuple[oldRoute, newRoute: string]] =
+  ## Append-only list of previously published `book-isonim` clean routes that
+  ## moved to new canonical destinations.
+  @[
+    # Legacy DeepReview / LiveDiff routes
+    (oldRoute: "/usage_guide/deep_review", newRoute: "/live_diff"),
+    (oldRoute: "/deep_review", newRoute: "/live_diff"),
+    (oldRoute: "/deep_review/collecting", newRoute: "/live_diff/collecting"),
+    (oldRoute: "/deep_review/reading", newRoute: "/live_diff/reading"),
+    (oldRoute: "/deep_review/agent_workflow", newRoute: "/live_diff/agent_workflow"),
+    (oldRoute: "/deep_review/not_yet_available", newRoute: "/live_diff/not_yet_available"),
+    (oldRoute: "/livediff", newRoute: "/live_diff"),
+    (oldRoute: "/livediff/collecting", newRoute: "/live_diff/collecting"),
+    (oldRoute: "/livediff/reading", newRoute: "/live_diff/reading"),
+    (oldRoute: "/livediff/agent_workflow", newRoute: "/live_diff/agent_workflow"),
+    (oldRoute: "/livediff/not_yet_available", newRoute: "/live_diff/not_yet_available"),
+
+    # Getting Started -> Get Started & Languages (mainstream Depth-1 / ZK Depth-2)
+    (oldRoute: "/getting_started", newRoute: "/languages"),
+    (oldRoute: "/getting_started/introduction", newRoute: "/get_started/what_is_codetracer"),
+    (oldRoute: "/getting_started/installation", newRoute: "/get_started/installation"),
+    (oldRoute: "/getting_started/python", newRoute: "/languages/python"),
+    (oldRoute: "/getting_started/javascript", newRoute: "/languages/javascript"),
+    (oldRoute: "/getting_started/ruby", newRoute: "/languages/ruby"),
+    (oldRoute: "/getting_started/php", newRoute: "/languages/php"),
+    (oldRoute: "/getting_started/elixir", newRoute: "/languages/elixir"),
+    (oldRoute: "/getting_started/wasm", newRoute: "/languages/wasm"),
+    (oldRoute: "/getting_started/noir", newRoute: "/languages/smart_contracts_and_zk/noir"),
+    (oldRoute: "/getting_started/solidity", newRoute: "/languages/smart_contracts_and_zk/solidity"),
+    (oldRoute: "/getting_started/cairo", newRoute: "/languages/smart_contracts_and_zk/cairo"),
+    (oldRoute: "/getting_started/move", newRoute: "/languages/smart_contracts_and_zk/move"),
+    (oldRoute: "/getting_started/solana", newRoute: "/languages/smart_contracts_and_zk/solana"),
+    (oldRoute: "/getting_started/stylus", newRoute: "/languages/smart_contracts_and_zk/stylus"),
+    (oldRoute: "/getting_started/circom", newRoute: "/languages/smart_contracts_and_zk/circom"),
+    (oldRoute: "/getting_started/sway", newRoute: "/languages/smart_contracts_and_zk/sway"),
+    (oldRoute: "/getting_started/aiken", newRoute: "/languages/smart_contracts_and_zk/aiken"),
+    (oldRoute: "/getting_started/cadence", newRoute: "/languages/smart_contracts_and_zk/cadence"),
+    (oldRoute: "/getting_started/leo", newRoute: "/languages/smart_contracts_and_zk/leo"),
+    (oldRoute: "/getting_started/miden", newRoute: "/languages/smart_contracts_and_zk/miden"),
+    (oldRoute: "/getting_started/polkavm", newRoute: "/languages/smart_contracts_and_zk/polkavm"),
+    (oldRoute: "/getting_started/tolk", newRoute: "/languages/smart_contracts_and_zk/tolk"),
+
+    # Usage Guide -> Core Debugging, Live Replay, LiveDiff, Languages
+    (oldRoute: "/usage_guide", newRoute: "/core_debugging"),
+    (oldRoute: "/usage_guide/cli", newRoute: "/core_debugging/desktop_and_terminal_ui"),
+    (oldRoute: "/usage_guide/gui", newRoute: "/core_debugging/desktop_and_terminal_ui"),
+    (oldRoute: "/usage_guide/terminal-setup", newRoute: "/core_debugging/terminal_setup"),
+    (oldRoute: "/usage_guide/tracepoints", newRoute: "/core_debugging/tracepoints"),
+    (oldRoute: "/usage_guide/value-origin-tracking", newRoute: "/core_debugging/value_origin_tracking"),
+    (oldRoute: "/usage_guide/plugins", newRoute: "/core_debugging/plugins"),
+    (oldRoute: "/usage_guide/visual_recordings", newRoute: "/live_replay/visual_replay"),
+    (oldRoute: "/usage_guide/recording-a-browser-app", newRoute: "/live_replay/browser_js_apps"),
+    (oldRoute: "/usage_guide/variable-rename-list", newRoute: "/live_replay/browser_js_apps#variable-rename-list"),
+    (oldRoute: "/usage_guide/live-request-tracking", newRoute: "/live_replay/live_http_requests"),
+    (oldRoute: "/usage_guide/live-requests-python", newRoute: "/live_replay/live_http_requests#python"),
+    (oldRoute: "/usage_guide/live-requests-ruby", newRoute: "/live_replay/live_http_requests#ruby"),
+    (oldRoute: "/usage_guide/live-requests-php", newRoute: "/live_replay/live_http_requests#php"),
+    (oldRoute: "/usage_guide/live-requests-elixir", newRoute: "/live_replay/live_http_requests#elixir"),
+    (oldRoute: "/usage_guide/live-requests-javascript", newRoute: "/live_replay/live_http_requests#javascript"),
+    (oldRoute: "/usage_guide/live-requests-native", newRoute: "/live_replay/live_http_requests#native"),
+    (oldRoute: "/usage_guide/cross-tracer-demo", newRoute: "/live_replay/multi_process"),
+    (oldRoute: "/usage_guide/codetracer_shell", newRoute: "/live_replay/hot_code_reloading"),
+    (oldRoute: "/usage_guide/incremental-testing", newRoute: "/core_debugging/incremental_testing"),
+    (oldRoute: "/usage_guide/nim-compile-time-tracing", newRoute: "/languages/nim"),
+    (oldRoute: "/usage_guide/omniscient-db-size-bench", newRoute: "/core_debugging/backends_and_overhead"),
+    (oldRoute: "/usage_guide/native-omniscient-timing-bench", newRoute: "/core_debugging/backends_and_overhead"),
+    (oldRoute: "/usage_guide/slice-prep-speed-bench", newRoute: "/core_debugging/backends_and_overhead"),
+    (oldRoute: "/usage_guide/gui-ops-latency-bench", newRoute: "/core_debugging/backends_and_overhead"),
+
+    # Reference renames & contributor doc migrations
+    (oldRoute: "/reference/mcp-tools", newRoute: "/reference/mcp_tools"),
+    (oldRoute: "/reference/origin-kinds", newRoute: "/reference/origin_kinds"),
+    (oldRoute: "/reference/environment_variables", newRoute: "/reference/configuration"),
+    (oldRoute: "/reference/logs", newRoute: "/get_started/logs_and_diagnostics"),
+    (oldRoute: "/reference/troubleshooting", newRoute: "/get_started/troubleshooting"),
+    (oldRoute: "/reference/contributing", newRoute: githubContributorUrl("CONTRIBUTING.md", basePath)),
+    (oldRoute: "/reference/build_systems", newRoute: githubContributorUrl("docs/contributors/build-systems.md", basePath)),
+    (oldRoute: "/reference/building_docs", newRoute: githubContributorUrl("docs/contributors/building-docs.md", basePath)),
+
+    # Onboarding & retired auth stubs (CodeTracer docs require no account)
+    (oldRoute: "/sign-in", newRoute: "/get_started/quickstart"),
+    (oldRoute: "/sign-up", newRoute: "/get_started/quickstart"),
+    (oldRoute: "/docs/try", newRoute: "/get_started/quickstart"),
+  ]
+
+const movedRoutes* = movedRoutesFor("")
+
+proc mapNewRoute*(relNoExt: string; basePath = ""): string =
+  ## Map a legacy mdBook source path (no `.md`, forward-slash) directly to its
+  ## canonical Phase 2 destination with zero double-hops.
+  case relNoExt
+  of "introduction": "/get_started/what_is_codetracer"
+  of "installation": "/get_started/installation"
+  of "CONTRIBUTING": githubContributorUrl("CONTRIBUTING.md", basePath)
+  of "getting_started/overview": "/languages"
+  of "getting_started/python": "/languages/python"
+  of "getting_started/ruby": "/languages/ruby"
+  of "getting_started/javascript": "/languages/javascript"
+  of "getting_started/wasm": "/languages/wasm"
+  of "getting_started/noir": "/languages/smart_contracts_and_zk/noir"
+  of "getting_started/circom": "/languages/smart_contracts_and_zk/circom"
+  of "getting_started/miden": "/languages/smart_contracts_and_zk/miden"
+  of "getting_started/leo": "/languages/smart_contracts_and_zk/leo"
+  of "getting_started/solidity": "/languages/smart_contracts_and_zk/solidity"
+  of "getting_started/stylus": "/languages/smart_contracts_and_zk/stylus"
+  of "getting_started/cairo": "/languages/smart_contracts_and_zk/cairo"
+  of "getting_started/aiken": "/languages/smart_contracts_and_zk/aiken"
+  of "getting_started/cadence": "/languages/smart_contracts_and_zk/cadence"
+  of "getting_started/move": "/languages/smart_contracts_and_zk/move"
+  of "getting_started/solana": "/languages/smart_contracts_and_zk/solana"
+  of "getting_started/sway": "/languages/smart_contracts_and_zk/sway"
+  of "getting_started/polkavm": "/languages/smart_contracts_and_zk/polkavm"
+  of "getting_started/tolk": "/languages/smart_contracts_and_zk/tolk"
+  of "usage_guide/overview": "/core_debugging"
+  of "usage_guide/cli": "/core_debugging/desktop_and_terminal_ui"
+  of "usage_guide/gui": "/core_debugging/desktop_and_terminal_ui"
+  of "usage_guide/visual_recordings": "/live_replay/visual_replay"
+  of "usage_guide/tracepoints": "/core_debugging/tracepoints"
+  of "usage_guide/plugins": "/core_debugging/plugins"
+  of "usage_guide/incremental-testing": "/core_debugging/incremental_testing"
+  of "usage_guide/value-origin-tracking": "/core_debugging/value_origin_tracking"
+  of "usage_guide/cross-tracer-demo": "/live_replay/multi_process"
+  of "usage_guide/variable-rename-list": "/live_replay/browser_js_apps#variable-rename-list"
+  of "usage_guide/codetracer_shell": "/live_replay/hot_code_reloading"
+  of "usage_guide/omniscient-db-size-bench",
+     "usage_guide/native-omniscient-timing-bench",
+     "usage_guide/slice-prep-speed-bench",
+     "usage_guide/gui-ops-latency-bench":
+    "/core_debugging/backends_and_overhead"
+  of "reference/ct_cli": "/reference/ct_cli"
+  of "reference/mcp-tools": "/reference/mcp_tools"
+  of "reference/origin-kinds": "/reference/origin_kinds"
+  of "reference/recorders": "/reference/recorders"
+  of "reference/watchpoints": "/reference/watchpoints"
+  of "building_and_packaging/build_systems":
+    githubContributorUrl("docs/contributors/build-systems.md", basePath)
+  of "building_and_packaging/writing_plugins": "/reference/writing_plugins"
+  of "misc/logs": "/get_started/logs_and_diagnostics"
+  of "misc/troubleshooting": "/get_started/troubleshooting"
+  of "misc/environment_variables": "/reference/configuration"
+  of "misc/building_docs":
+    githubContributorUrl("docs/contributors/building-docs.md", basePath)
+  else:
+    if relNoExt.endsWith("/overview"):
       "/" & relNoExt[0 ..< relNoExt.len - "/overview".len]
     else:
       "/" & relNoExt
-  # Reorg to the WebFlow 3-section organization: fold `building_and_packaging`
-  # and `misc` into `reference`, and move the root `installation` page under
-  # `getting_started`. Keeps legacy mdBook URLs redirecting to where the content
-  # actually lives now.
-  for (frm, dst) in [("/misc/", "/reference/"),
-                     ("/building_and_packaging/", "/reference/")]:
-    if route.startsWith(frm):
-      route = dst & route[frm.len .. ^1]
-  if route == "/installation":
-    route = "/getting_started/installation"
-  route
 
 proc parseSummaryPaths*(summaryText: string): seq[string] =
-  ## Extract every `](./PATH.md)` link target from an mdBook SUMMARY.md,
-  ## returning the forward-slash relative paths (with `.md`) in file order.
+  ## Extract every `](./PATH.md)` link target from an mdBook SUMMARY.md.
   for line in summaryText.splitLines():
     var i = 0
     while true:
@@ -113,11 +206,9 @@ proc parseSummaryPaths*(summaryText: string): seq[string] =
         result.add target
       i = close + 1
 
-proc legacyRedirects*(summaryPath: string): seq[LegacyRedirect] =
-  ## Enumerate the legacy URL set from the old book's SUMMARY.md and map
-  ## each entry to its new clean route. Appends the mdBook root copy
-  ## (`/index.html` -> `/`, `needsStub = false`) so completeness checks
-  ## account for it without ever clobbering the real generated home page.
+proc legacyRedirects*(summaryPath: string; basePath = ""): seq[LegacyRedirect] =
+  ## Enumerate legacy `*.html` URLs from `SUMMARY.md` and map each to its
+  ## canonical destination.
   let text = readFile(summaryPath)
   for rel in parseSummaryPaths(text):
     let relNoExt = rel[0 ..< rel.len - ".md".len]
@@ -125,7 +216,7 @@ proc legacyRedirects*(summaryPath: string): seq[LegacyRedirect] =
     result.add LegacyRedirect(
       oldUrl: "/" & oldRelPath,
       oldRelPath: oldRelPath,
-      newRoute: mapNewRoute(relNoExt),
+      newRoute: mapNewRoute(relNoExt, basePath),
       needsStub: true)
   result.add LegacyRedirect(
     oldUrl: "/index.html",
@@ -133,44 +224,33 @@ proc legacyRedirects*(summaryPath: string): seq[LegacyRedirect] =
     newRoute: "/",
     needsStub: false)
 
-proc movedRouteRedirects*(): seq[LegacyRedirect] =
-  ## `movedRoutes` in the same shape as the legacy set, so both families share
-  ## one emitter, one manifest and one set of assertions.
-  ##
-  ## The stub path is the old route's own `index.html` -- the exact file the SSG
-  ## used to write there, and the one GitHub Pages serves for a trailing-slash
-  ## URL. Nothing else at that path would be found: Pages does not fall back to
-  ## a sibling `*.html`.
-  for moved in movedRoutes:
+proc movedRouteRedirects*(basePath = ""): seq[LegacyRedirect] =
+  for moved in movedRoutesFor(basePath):
     result.add LegacyRedirect(
       oldUrl: moved.oldRoute,
       oldRelPath: moved.oldRoute[1 .. ^1] & "/index.html",
       newRoute: moved.newRoute,
       needsStub: true)
 
-proc metaRefreshStub*(cleanUrl: string): string =
-  ## A minimal, self-contained HTML page that redirects to `cleanUrl` three
-  ## ways: an immediate `<meta http-equiv="refresh">`, a `<link rel=canonical>`
-  ## (so search engines fold the old URL into the new one), and a
-  ## `location.replace` fallback (no history entry). `noindex` keeps the stub
-  ## itself out of search results. `cleanUrl` is a site-root path with no
-  ## quotes, so no escaping is required.
+proc metaRefreshStub*(targetUrl: string): string =
+  ## Self-contained HTML redirect stub supporting both site-relative and
+  ## absolute `https://` destinations. Preserves `#fragment` in refresh,
+  ## `location.replace`, and fallback `<a>`, while stripping `#fragment` from
+  ## `<link rel="canonical">`.
+  let canonical = stripFragment(targetUrl)
   "<!doctype html>\n" &
   "<html lang=\"en\">\n<head>\n" &
   "<meta charset=\"utf-8\">\n" &
-  "<meta http-equiv=\"refresh\" content=\"0; url=" & cleanUrl & "\">\n" &
-  "<link rel=\"canonical\" href=\"" & cleanUrl & "\">\n" &
-  "<meta name=\"robots\" content=\"noindex\">\n" &
+  "<meta http-equiv=\"refresh\" content=\"0; url=" & targetUrl & "\">\n" &
+  "<link rel=\"canonical\" href=\"" & canonical & "\">\n" &
+  "<meta name=\"robots\" content=\"noindex, follow\">\n" &
   "<title>Redirecting…</title>\n" &
-  "<script>location.replace(\"" & cleanUrl & "\");</script>\n" &
+  "<script>location.replace(\"" & targetUrl & "\");</script>\n" &
   "</head>\n<body>\n" &
-  "<p>This page has moved to <a href=\"" & cleanUrl & "\">" & cleanUrl & "</a>.</p>\n" &
+  "<p>This page has moved to <a href=\"" & targetUrl & "\">" & targetUrl & "</a>.</p>\n" &
   "</body>\n</html>\n"
 
 proc metaRefreshTarget*(stubHtml: string): string =
-  ## Parse the redirect target back out of a stub's meta-refresh directive
-  ## (`content="0; url=<target>"`). Returns "" if none is present. Used by
-  ## the verification test to confirm each stub points at the right route.
   const marker = "url="
   let mIdx = stubHtml.find("http-equiv=\"refresh\"")
   if mIdx < 0: return ""
@@ -182,42 +262,26 @@ proc metaRefreshTarget*(stubHtml: string): string =
   stubHtml[start ..< close].strip()
 
 proc isRedirectStub*(html: string): bool =
-  ## Whether a file already at a stub's path is one of OUR stubs rather than a
-  ## real rendered page. Used by the overwrite guard below, and by the tests
-  ## that count real pages in `public/`.
   html.contains("http-equiv=\"refresh\"")
+
+proc resolveRedirectTarget*(newRoute, base: string): string =
+  ## Prefix internal site-relative targets with `base`; leave external
+  ## `https://` destinations untouched.
+  if isExternalTarget(newRoute): newRoute
+  else: base & newRoute
 
 proc generateRedirects*(publicDir, summaryPath: string;
                         basePath = ""): RedirectCounts =
-  ## Write a meta-refresh stub at every legacy `*.html` path and every moved
-  ## clean route under `publicDir`, plus a `_redirects` manifest at
-  ## `publicDir/_redirects` covering both. Returns the per-family stub counts.
-  ##
-  ## `basePath` is the channel prefix this build is hosted under (`""` for the
-  ## released book at `docs.codetracer.com/`, `"/nightly"` for the nightly
-  ## channel, `"/pr/<N>"` for a pull-request preview). These stubs are
-  ## hand-emitted HTML the framework's base-path pass never sees, so BOTH the
-  ## URL a stub redirects to and the manifest's old/new URL pair are prefixed
-  ## here -- an unprefixed `/getting_started/python` in a `/nightly` stub would
-  ## bounce the reader out of the nightly site.
-  ##
-  ## **Never overwrites a real generated page.** The moved-route family made
-  ## that guard load-bearing rather than defensive: its stubs live at
-  ## `<route>/index.html`, which is exactly where the SSG writes real pages, so
-  ## a moved-route entry whose old page is still generated would otherwise
-  ## replace that page with a redirect to itself. The guard is on the file's
-  ## CONTENT, not on its name -- re-running is idempotent (a previous stub is
-  ## rewritten in place), while a real page is left alone and reported.
+  ## Write meta-refresh stubs for every legacy `*.html` path and every moved
+  ## clean route under `publicDir`, plus a `_redirects` manifest covering both.
   let base = normalizeBasePath(basePath)
   var lines: seq[string] = @[]
   var counts: RedirectCounts = (legacy: 0, moved: 0)
   var clobbered: seq[string] = @[]
 
   proc emit(r: LegacyRedirect): bool =
-    ## True when a stub was written. Appends the manifest line either way: the
-    ## manifest describes the intended redirect, and (for the root `/index.html`
-    ## collision) the real page at the destination already satisfies it.
-    lines.add base & r.oldUrl & " " & base & r.newRoute & " 301"
+    let target = resolveRedirectTarget(r.newRoute, base)
+    lines.add base & r.oldUrl & " " & target & " 301"
     if not r.needsStub:
       return false
     let outPath = publicDir / r.oldRelPath
@@ -225,20 +289,16 @@ proc generateRedirects*(publicDir, summaryPath: string;
       clobbered.add r.oldUrl
       return false
     createDir(outPath.parentDir())
-    writeFile(outPath, metaRefreshStub(base & r.newRoute))
+    writeFile(outPath, metaRefreshStub(target))
     true
 
-  for r in legacyRedirects(summaryPath):
+  for r in legacyRedirects(summaryPath, base):
     if emit(r): inc counts.legacy
-  for r in movedRouteRedirects():
+  for r in movedRouteRedirects(base):
     if emit(r): inc counts.moved
 
   writeFile(publicDir / "_redirects", lines.join("\n") & "\n")
 
-  # A moved route whose old page is still being generated means the content did
-  # not actually move -- the redirect would be dead on arrival, and silently.
-  # The legacy root `/index.html` is the one designed collision and is marked
-  # `needsStub: false`, so it never reaches the guard.
   if clobbered.len > 0:
     raise newException(ValueError,
       "redirect target is still a real generated page, so the content did " &

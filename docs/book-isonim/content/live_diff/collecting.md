@@ -1,5 +1,8 @@
 ---
 title: Collecting a review
+description: Build a LiveDiff review dataset from native or materialised recordings and a git diff using ct review collect.
+kind: how-to
+persona: P2
 order: 1
 ---
 
@@ -22,10 +25,10 @@ it names is exactly what `ct review` opens.
 `ct review collect` chooses a collector by **inspecting the recordings you give
 it**. There is no `--backend` flag and you never name one.
 
-| Recordings                                                             | Collector                                        |
-| ---------------------------------------------------------------------- | ------------------------------------------------ |
-| Native / rr (C, C++, Rust recorded through the rr backend)             | the native replay backend (`ct-native-replay`)   |
-| Materialized (Python, Ruby, JavaScript, Noir, and every other language that records a trace database) | the db-backend collector, over the same trace the debugger reads |
+| Recordings | Collector |
+| --- | --- |
+| Native / rr (C, C++, Rust recorded through the rr backend) | the native replay backend (`ct-native-replay`) |
+| Materialised (Python, Ruby, JavaScript, Noir, and every other language that records a trace database) | the db-backend collector, over the same trace the debugger reads |
 
 A directory holding recordings of **both** kinds is refused, rather than
 half-collected:
@@ -54,43 +57,23 @@ error: `ct review collect` found no recordings directory at './nope'.
   --recordings names the directory that HOLDS the recordings, one subdirectory each.
 ```
 
-## A worked example: reviewing a Noir change
+## A worked example: reviewing a Python change
 
-This walks the whole loop on a materialized-trace language. Noir is used because
-`nargo` ships with CodeTracer; the steps are identical for Python, Ruby or
-JavaScript — only the `ct record` invocation changes (see the
-[Getting Started](/getting_started) guide for your language).
+This walks the whole loop on a mainstream materialised-trace language (Python). The steps are identical for Ruby, JavaScript/TypeScript, Rust, C/C++, or Noir — only the `ct record` invocation changes (see the [Languages](/languages) guide for your language).
 
 ### 1. The program, before the change
 
-`Nargo.toml`:
+Create `scale_sum.py`:
 
-```toml
-[package]
-name = "scale_sum"
-type = "bin"
-authors = [""]
+```python
+def scale_sum(x: int) -> int:
+    total = 0
+    for i in range(4):
+        total = total + x
+    return total
 
-[dependencies]
-```
-
-`Prover.toml`:
-
-```toml
-x = "5"
-```
-
-`src/main.nr`:
-
-```rust
-fn main(x: Field) {
-    let mut sum: Field = 0;
-    for i in 0..4 {
-        sum = sum + x;
-    }
-    let final_result = sum;
-    assert(final_result == 20);
-}
+if __name__ == "__main__":
+    assert scale_sum(5) == 20
 ```
 
 Commit it:
@@ -105,16 +88,16 @@ git commit -qm "base: sum x four times"
 
 Scale each term by the loop index instead of adding `x` four times:
 
-```rust
-fn main(x: Field) {
-    let mut sum: Field = 0;
-    for i in 0..4 {
-        let contribution = (i as Field) * x;
-        sum = sum + contribution;
-    }
-    let final_result = sum;
-    assert(final_result == 30);
-}
+```python
+def scale_sum(x: int) -> int:
+    total = 0
+    for i in range(4):
+        contribution = i * x
+        total = total + contribution
+    return total
+
+if __name__ == "__main__":
+    assert scale_sum(5) == 30
 ```
 
 ```sh
@@ -124,11 +107,10 @@ git commit -qm "scale each term by the loop index"
 
 ### 3. Record the change running
 
-A review needs recordings. Record the runs you want reviewed into one directory,
-one subdirectory per run:
+Record the runs you want reviewed into one directory, one subdirectory per run:
 
 ```sh
-ct record -o .ct/runs/run-1 .
+ct record -o .ct/runs/run-1 scale_sum.py
 ```
 
 ```console
@@ -136,24 +118,15 @@ Saved trace to /home/you/scale_sum/.ct/runs/run-1
 recordingId:01a016ab-5ec2-7269-ae4c-f99e9003223f
 ```
 
-:::note
-Those are the **last two** lines. Recording a Noir program first prints a block
-of `warning: unused import __debug_member_assign_N` diagnostics — one per
-variable the instrumenter tracks — on **stdout**, not stderr. The eight-line
-program above produces eighteen such lines; a real program produces hundreds.
-They come from `nargo` compiling the instrumented copy, they are not a problem
-with your code, and there is no flag to suppress them today. A script that
-parses this output should read the last lines rather than the first, and cannot
-separate the noise by redirecting stderr.
-:::
-
-Record as many runs as you want reviewed — a second run with a different
-`Prover.toml` input, say, or the same program under a different test. Each
-becomes a **trace context** in the review:
+Record additional runs if you want multiple inputs covered (each becomes a **trace context** in the review):
 
 ```sh
-ct record -o .ct/runs/run-2 .
+ct record -o .ct/runs/run-2 scale_sum.py
 ```
+
+:::note
+When collecting from **Noir** (`nargo`) recordings, `ct record` prints `warning: unused import __debug_member_assign_N` diagnostics from the instrumented compile on **stdout** before the final `Saved trace` / `recordingId` lines. Scripts parsing `ct record` output on Noir should read the last lines rather than the first.
+:::
 
 ### 4. Collect the dataset
 
@@ -183,9 +156,9 @@ What you see next is covered by [Reading a review](/live_diff/reading).
 
 ## Reviewing native (rr) recordings
 
-Nothing about the workflow changes. Record the runs the way you normally would
-for your language (for native programs that means the rr backend — see
-[`ct record`](/reference/ct_cli)), point `--recordings` at the directory holding
+Nothing about the workflow changes. On Linux, record your native runs explicitly
+with `--backend rr` (since `ct record` defaults to `--backend mcr`; see
+[ct record](/reference/ct_cli#ct-record)), point `--recordings` at the directory holding
 them, and `ct review collect` routes to the native collector. The `collect` and
 `review` commands are the same ones used above; only the recordings differ.
 
@@ -209,9 +182,9 @@ commit ids rather than invented ones.
 
 ## Inspecting a dataset without a GUI
 
-**The dataset the worked example above just produced cannot be inspected
-today.** `ct review inspect` reads only the **native** collector's format — the
-directory holding a `manifest.dr` — and the materialized collector writes a
+**The dataset the worked example above produced cannot be inspected today.**
+`ct review inspect` reads only the **native** collector's format — the
+directory holding a `manifest.dr` — and the materialised collector writes a
 single `review.json` and no `.dr` chunks. Running it on `.ct/review` fails:
 
 ```console
@@ -222,9 +195,9 @@ error: `ct review inspect` needs the native replay backend, and no `ct-native-re
 
 With the native backend present it gets one step further and then fails on the
 missing `manifest.dr`. Either way the exit status is 1, so a CI job that shells
-out to it on a materialized dataset will fail rather than print statistics.
+out to it on a materialised dataset fails rather than printing statistics.
 
-For a materialized dataset, read `review.json` directly — it is plain JSON, and
+For a materialised dataset, read `review.json` directly — it is plain JSON, and
 `files[].coverage`, `files[].flow` and `files[].diff` are the same numbers
 `inspect` would summarise:
 
@@ -245,5 +218,5 @@ which prints file and symbol counts, coverage and flow steps.
 - [Reading a review](/live_diff/reading) — what the three panels show.
 - [The agent workflow](/live_diff/agent_workflow) — collecting from an agent
   session, and the end-of-turn hook.
-- [`ct` CLI reference](/reference/ct_cli) — the full `ct review` flag tables.
+- [ct CLI reference](/reference/ct_cli) — the full `ct review` flag tables.
 - [Not yet available](/live_diff/not_yet_available) — the deferrals, named.

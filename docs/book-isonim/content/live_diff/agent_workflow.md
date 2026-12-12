@@ -1,6 +1,9 @@
 ---
 title: The agent workflow
+description: Run calm headless-first AI agent debugging with expandable tool-call drawers, intentional Show in editor reveals, Unified diff LiveDiff overlays, and ct agent hooks.
 order: 3
+kind: how-to
+persona: P2
 ---
 
 # The agent workflow
@@ -72,10 +75,10 @@ $ ct agent end-of-turn
 + ct review collect --repo /home/you/scale_sum --diff HEAD~..HEAD --recordings .ct/runs --output .ct/review
 LiveDiff collect complete: 2 recordings collected, 1 files, 1 with coverage, 2 function executions
 Review dataset ready: .ct/review/review.json
-Associated with agent session: rv8-demo-session (acp)
+Associated with agent session: session-2026-04-01 (acp)
 Open it with: ct review .ct/review
 + ct agent evidence .ct/review
-{"sessionId":"rv8-demo-session","taskId":"rv8-demo-task", …}
+{"sessionId":"session-2026-04-01","taskId":"task-2026-04-01", …}
 ```
 
 It takes all of `ct review collect`'s options, and reads them from the
@@ -96,6 +99,19 @@ reliable but indiscriminate and will produce datasets for turns nobody wanted
 reviewed. A project that uses a hook should still prompt, so the agent knows what
 the hook will do and does not duplicate it.
 
+## Calm headless-first agent debugging in the GUI
+
+When an AI agent queries recordings inside a CodeTracer Desktop session, MCP debugging tool calls run **headlessly by default** instead of yanking your editor cursor, scrolling panes, or hijacking focus on every probe:
+
+- **Compact status indicators:** Each tool call row displays its running or completed status cleanly without overflowing narrow or medium Agent Activity pane widths (collapsing to a circular status icon with a tooltip when space is tight).
+- **Expandable tool call drawers:** Click any tool call row to expand its **Inputs** and **Output** JSON drawers in place so you can audit exactly what the agent asked and what the recording answered.
+- **Intentional Evidence Reveal (`Show in editor`):** Navigating the editor happens only when you click **Show in editor** on a finding or when the agent explicitly invokes `codetracer_show_evidence` to highlight a root-cause line.
+- **LiveDiff `Unified diff` overlay:** Click **Unified diff** in the Agent Activity pane to review the agent's changes as minimal hunks overlaid with recorded Flow values aligned to the post-edit lines, before choosing **Accept Changes** or **Discard**.
+
+![Agent Activity pane running calm headless-first debugging tool calls with status indicators](/assets/img/agent/agent-activity-calm.png)
+
+![Expanded Agent Activity tool call showing Inputs, Output, and intentional Show in editor reveal](/assets/img/agent/agent-tool-expanded.png)
+
 ## Reading the result
 
 The session a review is collected under is what the Agent Activity panel shows
@@ -105,7 +121,9 @@ reference**, so the dataset carries an id rather than a transcript.
 
 ## See also
 
+- [MCP Server Integration](/live_diff/ai_agents_and_mcp) — wiring Claude Code,
+  Codex, or any MCP client to `session-manager trace mcp`.
 - [Collecting a review](/live_diff/collecting) — the commands, in the
   non-agent case.
-- [`ct` CLI reference](/reference/ct_cli) — the full `ct agent` flag tables.
+- [ct CLI reference](/reference/ct_cli) — the full `ct agent` flag tables.
 - [Not yet available](/live_diff/not_yet_available) — the deferrals, named.

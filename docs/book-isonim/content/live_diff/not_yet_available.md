@@ -1,6 +1,9 @@
 ---
 title: Not yet available
-order: 4
+description: Explicit scope limits and deferred capabilities in LiveDiff so reviewers never misread unmeasured surfaces.
+order: 5
+kind: reference
+persona: P2
 ---
 
 # Not yet available
@@ -21,8 +24,8 @@ only (`run-1`) — both collectors leave each context's recording id empty.
 
 ## `ct review inspect` reads native datasets only
 
-The materialized collector writes a single `review.json` and no `.dr` chunks, so
-`inspect` over a materialized dataset reports a missing `manifest.dr`. On a
+The materialised collector writes a single `review.json` and no `.dr` chunks, so
+`inspect` over a materialised dataset reports a missing `manifest.dr`. On a
 machine with no native backend installed it reports that instead. Open the
 dataset with `ct review`, or read `review.json` directly — it is plain JSON.
 [Collecting a review](/live_diff/collecting) shows both transcripts.
@@ -44,7 +47,7 @@ The `Expand N lines` buttons are the supported control.
 
 ## Coverage is what the recording observed
 
-The materialized collector reports the lines a run actually executed, so the
+The materialised collector reports the lines a run actually executed, so the
 badge reads `N/N` on a fully-covered file; a line no recording touched is absent
 from the coverage list rather than listed as uncovered. `unreachable` is always
 `false`: a trace can say a line was not observed, never that it cannot be
@@ -52,7 +55,7 @@ reached.
 
 ## Symbols carry no declared type or visibility
 
-A materialized trace records that a function ran, not how it was declared, so
+A materialised trace records that a function ran, not how it was declared, so
 `typeDesc` and `visibility` are emitted empty rather than guessed.
 
 ## Flow is collected for functions the diff *changed*, not for everything they call
@@ -72,14 +75,16 @@ review dataset carries **no test certificates**: they stay in your local
 store, and handing over a review does not hand them over. See
 [ct test](/reference/ct_cli) for what they cover.
 
-## Sharing a review is still handing over a directory
+## Local `ct review` sharing vs. hosted LiveDiff
 
-`ct review` has exactly three forms — the launch form, `collect` and `inspect`.
-None of them packages a dataset into a single file, uploads one, or produces a
-link; handing a review to somebody means handing over the directory `collect`
-wrote. Note what that hands over: a dataset carries the source text of every
-changed file and the recorded variable values, so whoever receives it gets all
-of it.
+`ct review` itself has three forms — the launch form, `collect`, and `inspect`.
+None of them packages a local dataset into a single archive or creates a share
+link on its own; offline sharing means handing over the directory `collect`
+wrote (or uploading it separately with `ct upload --artifact <dir> --kind review-dataset`
+or publishing via CI to the [LiveDiff Cloud Service](/reference/livediff_api)
+for the CodeTracer Browser Extension). Every local dataset carries the source
+text of each changed file and the recorded variable values, so whoever receives
+the directory gets all of it.
 
 ## See also
 

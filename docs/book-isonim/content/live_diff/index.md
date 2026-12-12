@@ -1,6 +1,9 @@
 ---
 title: Introduction
+description: Review code diffs with recorded execution overlays, per-line coverage, inline runtime values, and calm AI Agent workflows in LiveDiff.
 order: 0
+kind: explanation
+persona: P1
 ---
 
 # LiveDiff
@@ -9,7 +12,7 @@ A diff is a proposal written in the language of text edits. It tells you,
 exactly and completely, what the author changed. It cannot tell you what the
 change **did**.
 
-So a reviewer infers. You read `let contribution = (i as Field) * x;`, you build
+So a reviewer infers. You read `contribution = i * x`, you build
 a model of the loop in your head, you decide the arithmetic comes out right, and
 you approve. Only the first of those steps is evidence. The rest is a simulation
 you ran in your head against a program you have not seen run — and it is where
@@ -110,5 +113,7 @@ down so you do not read it as a bug or, worse, as a measurement.
 - [Reading a review](/live_diff/reading) — the three panels, the flow overlay
   and the steppers.
 - [The agent workflow](/live_diff/agent_workflow) — how an agent produces a
-  review, and how to make it do so reliably.
+  review, and calm headless-first agent debugging in the GUI.
+- [MCP Server Integration](/live_diff/ai_agents_and_mcp) — connecting Claude
+  Code, Codex, or any MCP client to `session-manager trace mcp`.
 - [Not yet available](/live_diff/not_yet_available) — the deferrals, named.

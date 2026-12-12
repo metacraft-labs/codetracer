@@ -40,6 +40,7 @@ const sectionRoutes = [
   "/live_diff/collecting",
   "/live_diff/reading",
   "/live_diff/agent_workflow",
+  "/live_diff/ai_agents_and_mcp",
   "/live_diff/not_yet_available",
 ]
 
@@ -86,8 +87,8 @@ const deferrals = [
   # (`inspect` names a shipped command; `materialized` names a collector). It
   # is the PAIR that makes the claim, so both have to be in the same sentence
   # before the rule applies.
-  Deferral(what: "`ct review inspect` over a materialized dataset",
-           topic: "inspect", alsoTopic: "materializ"),
+  Deferral(what: "`ct review inspect` over a materialised dataset",
+           topic: "inspect", alsoTopic: "materialis"),
 ]
 
 const claimQualifiers = [
@@ -201,7 +202,10 @@ suite "LiveDiff has its own section (DS-1)":
       proc(p: string): ContentEntry = loadContentEntry(contentDir(), p))
     let sidebar = buildSidebar(navPages, "", bookDocsConfig().sectionOrder)
     let keys = sidebar.sections.mapIt(it.key).filterIt(it.len > 0)
-    check keys == @["getting_started", "usage_guide", "live_diff", "reference"]
+    check keys == @[
+      "get_started", "core_debugging", "live_replay",
+      "live_diff", "languages", "reference",
+    ]
 
     # ...and inside it, the Introduction leads: a reader arriving cold is told
     # what the feature is FOR before being shown a command.

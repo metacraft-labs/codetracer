@@ -1,6 +1,9 @@
 ---
 title: Reading a review
+description: Inspect LiveDiff unified diffs, inline Flow overlays, VCS coverage badges, Agent Activity, and the CodeTracer Browser Extension.
 order: 2
+kind: how-to
+persona: P2
 ---
 
 # Reading a review
@@ -73,13 +76,13 @@ that renders them during ordinary debugging:
 
 In the example from [Collecting a review](/live_diff/collecting), stepping the
 loop control walks `contribution` through `0`, `5`, `10`, `15` — the four terms
-the change introduced — and `sum` through their running total, on the same lines
+the change introduced — and `total` through their running sum, on the same lines
 the diff added.
 
 :::note
 The loop stepper counts the **passes over the loop's header line** that this
-invocation recorded. For the `for i in 0..4` above that is five, not four: four
-iterations plus the final exit test, which is a real recorded step with no `i`.
+invocation recorded. For a four-iteration loop (`for i in range(4)`), that is
+five passes: four body iterations plus the final exit test.
 :::
 
 Lines with no recorded steps — including comments, which no collector reports —
@@ -95,22 +98,23 @@ produced the dataset**, so you can read what the agent actually did in the run
 leading up to it.
 
 The session is loaded **by reference**: a dataset stores the session id and
-enough context to resolve it against the agent backend (Agent Harbor, or an ACP
-agent that advertises `session/load`). No transcript is copied into the file, so
+enough context to resolve it against the agent backend (Agent Harbor — Metacraft's
+agent orchestration runtime — or any Agent Client Protocol [ACP] agent that
+advertises `session/load`). No transcript is copied into the file, so
 a dataset never goes stale against the session and sharing a dataset does not
 share the conversation.
 
 `ct review collect` records the reference automatically when it is run inside an
 agent session — it reads `CODETRACER_AGENT_SESSION_ID` and friends, the
-variables the harness already exports:
+variables the agent runtime exports:
 
 ```console
 Review dataset ready: .ct/review/review.json
-Associated with agent session: rv8-demo-session (acp)
+Associated with agent session: session-2026-04-01 (acp)
 Open it with: ct review .ct/review
 ```
 
-A dataset with no session reference is a complete review; the panel simply shows
+A dataset with no session reference is a complete review; the panel shows
 no conversation. When a reference cannot be resolved the panel says which of the
 three things went wrong, in one sentence, rather than rendering an empty
 conversation that reads as "the agent did nothing":
@@ -136,10 +140,22 @@ Full Files mode has **no controls of its own**. It follows the invocation and
 loop-iteration choices made with the diff tab's steppers, so the two surfaces
 always agree about which call they are showing.
 
+## CodeTracer Browser Extension (Preview)
+
+Today, LiveDiff reviews run locally in the CodeTracer Desktop GUI (`Unified Diff` and Full Files mode). The upcoming **CodeTracer Browser Extension** (planned for **GitHub**, **GitLab**, and **Bitbucket** pull requests, backed by the hosted LiveDiff Cloud Service) is designed to bring the same runtime-enriched review into web pull requests:
+
+- Displays per-line execution coverage and inline runtime value chips directly on pull-request diff lines.
+- Turns dynamic symbols in reviewed diffs into jump-to-definition links backed by recorded trace metadata.
+- Provides invocation and loop-iteration controls on changed functions without leaving the forge pull-request view.
+
+See the [LiveDiff REST API Reference](/reference/livediff_api) for the preview Cloud Service contract and [Not yet available](/live_diff/not_yet_available) for current release boundaries.
+
 ## See also
 
 - [Collecting a review](/live_diff/collecting) — producing the dataset the
   panels above are reading.
+- [The agent workflow](/live_diff/agent_workflow) — calm headless-first AI
+  agent debugging and evidence handoff.
 - [Not yet available](/live_diff/not_yet_available) — what these surfaces do
   not do yet.
-- [Graphical User Interface](/usage_guide/gui) — the panels outside a review.
+- [Desktop GUI, Terminal UI & CLI](/core_debugging/desktop_and_terminal_ui) — the panels outside a review.
