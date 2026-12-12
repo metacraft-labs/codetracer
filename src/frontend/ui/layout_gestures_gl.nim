@@ -114,27 +114,21 @@ function ctGlSizes(gl) {
   return out;
 }
 
-function ctGlInstallSplitterDoubleClick(getLayout) {
-  // Layout-Gestures §5.5: a double-click on a divider equalizes its
-  // container, one level. GoldenLayout has no `dblclick` listener; its
-  // splitter is inserted right after the child it follows, so the container
-  // is the row or column one of whose children's element precedes it.
-  document.addEventListener('dblclick', function (ev) {
-    var sp = ev.target && ev.target.closest ? ev.target.closest('.lm_splitter') : null;
-    if (!sp) return;
-    var gl = getLayout();
-    if (!gl) return;
-    var prev = sp.previousElementSibling, found = null;
-    (function walk(it) {
-      if (!it || found) return;
-      (it.contentItems || []).forEach(function (k) { if (k.element === prev) found = it; });
-      (it.contentItems || []).forEach(walk);
-    })(gl.rootItem);
-    if (found && (found.type === 'row' || found.type === 'column')) {
-      ctGlEqualize(found, false);
-      ev.preventDefault();
-    }
-  }, true);
+function ctGlEqualizeAtSplitter(gl, sp) {
+  // Layout-Gestures §5.5: the divider's container equalized, one level.
+  // GoldenLayout inserts a splitter right after the child it follows, so the
+  // container is the row or column one of whose children's element precedes
+  // it. True when there was one.
+  if (!gl || !sp) return false;
+  var prev = sp.previousElementSibling, found = null;
+  (function walk(it) {
+    if (!it || found) return;
+    (it.contentItems || []).forEach(function (k) { if (k.element === prev) found = it; });
+    (it.contentItems || []).forEach(walk);
+  })(gl.rootItem);
+  if (!found || (found.type !== 'row' && found.type !== 'column')) return false;
+  ctGlEqualize(found, false);
+  return true;
 }
 
 function ctGlInstallZoomFollowsFocus(getLayout) {
@@ -210,10 +204,11 @@ proc glGesture*(layout: auto; operation: cstring; stepPercent: int): cstring
   ## What `operation` did: "" when it applied, a note saying why not, or
   ## `"unavailable"` for an operation this path does not perform.
 
-proc installSplitterDoubleClick*(getLayout: proc(): JsObject)
-  {.importjs: "ctGlInstallSplitterDoubleClick(#)".}
-  ## A double-click on a GoldenLayout splitter equalizes its row or column
-  ## (Layout-Gestures §5.5), one capture listener on the document.
+proc equalizeAtSplitter*(layout: JsObject; splitter: JsObject): bool
+  {.importjs: "ctGlEqualizeAtSplitter(#, #)".}
+  ## The row or column a GoldenLayout splitter divides, equalized one level
+  ## (Layout-Gestures §5.5); false when the splitter divides none. The
+  ## pointer keymap's `DoubleClick` on a `divider` runs it (`key_router`).
 
 proc installZoomFollowsFocus*(getLayout: proc(): JsObject)
   {.importjs: "ctGlInstallZoomFollowsFocus(#)".}

@@ -190,12 +190,26 @@ pub const MAX_RECORDING_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 /// How long a read from the gateway may wait for its next bytes.  A gateway
 /// that accepts the connection and then goes silent fails the fetch instead
 /// of holding the tool call forever.
-/// (Two seconds in unit tests, so the silent-gateway test is quick.)
-const READ_IDLE_TIMEOUT: Duration = if cfg!(test) {
-    Duration::from_secs(2)
-} else {
-    Duration::from_secs(60)
-};
+const READ_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[cfg(test)]
+thread_local! {
+    /// The silent-gateway test's shorter wait, set on its own thread only.
+    /// Every other test keeps [`READ_IDLE_TIMEOUT`]: a canned server on a
+    /// loaded machine can take more than a short wait to answer, and that
+    /// test is about sizes, not silence.
+    static READ_IDLE_OVERRIDE: std::cell::Cell<Option<Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// [`READ_IDLE_TIMEOUT`], or a test's override of it.
+fn read_idle_timeout() -> Duration {
+    #[cfg(test)]
+    if let Some(wait) = READ_IDLE_OVERRIDE.with(std::cell::Cell::get) {
+        return wait;
+    }
+    READ_IDLE_TIMEOUT
+}
 
 /// How many bytes of a refused gateway response body an error quotes.
 const ERROR_BODY_QUOTE_BYTES: usize = 512;
@@ -1242,9 +1256,10 @@ impl<R: tokio::io::AsyncRead + Unpin> RawBody<'_, R> {
         // whether or not it ever fetched anything.
         // `tests/record_web_constrained_stack_test.rs` guards this.
         self.buf.reserve(READ_CHUNK);
-        let n = tokio::time::timeout(READ_IDLE_TIMEOUT, self.src.read_buf(&mut self.buf))
+        let idle = read_idle_timeout();
+        let n = tokio::time::timeout(idle, self.src.read_buf(&mut self.buf))
             .await
-            .map_err(|_| format!("the gateway's body stalled for {READ_IDLE_TIMEOUT:?}"))?
+            .map_err(|_| format!("the gateway's body stalled for {idle:?}"))?
             .map_err(|e| format!("read body: {e}"))?;
         // Cooperative yield so a long download does not starve other tasks.
         self.reads = self.reads.wrapping_add(1);
@@ -1473,9 +1488,10 @@ async fn read_response_headers(stream: &mut TcpStream) -> Result<(u16, String, V
     let mut buf: Vec<u8> = Vec::with_capacity(1024);
     let mut tmp = [0u8; 1024];
     loop {
-        let n = tokio::time::timeout(READ_IDLE_TIMEOUT, stream.read(&mut tmp))
+        let idle = read_idle_timeout();
+        let n = tokio::time::timeout(idle, stream.read(&mut tmp))
             .await
-            .map_err(|_| format!("the gateway sent no response within {READ_IDLE_TIMEOUT:?}"))?
+            .map_err(|_| format!("the gateway sent no response within {idle:?}"))?
             .map_err(|e| format!("read headers: {e}"))?;
         if n == 0 {
             return Err("EOF while reading HTTP headers".to_string());
@@ -2322,8 +2338,45 @@ mod tests {
         );
     }
 
+    /// A gateway that takes longer than two seconds to start answering is
+    /// still read: only the silent-gateway test uses a short wait. The size
+    /// check is the one a loaded machine failed with "no response within 2s".
+    #[tokio::test]
+    async fn a_slow_gateway_is_still_read() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 17000000\r\n\r\n{}")
+                .await;
+            let _ = socket.shutdown().await;
+        });
+        let dest = tempfile::tempdir().unwrap();
+        let limits = FetchLimits {
+            manifest_bytes: 64,
+            recording_bytes: 1024,
+        };
+        let err = fetch_recording_into_dir_limited(
+            &origin(&format!("http://{addr}")),
+            "t",
+            &no_credentials(),
+            dest.path(),
+            limits,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("over the 64-byte limit"), "err = {err}");
+    }
+
     #[tokio::test]
     async fn a_silent_gateway_fails_the_fetch() {
+        // A short wait, so this is quick; the runtime is this thread's
+        // (current-thread), so the fetch below reads it.
+        READ_IDLE_OVERRIDE.with(|wait| wait.set(Some(Duration::from_secs(2))));
         // Accepts, reads the request, then never answers (or answers headers
         // only and stalls the body).
         for answer in [

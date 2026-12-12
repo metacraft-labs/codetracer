@@ -39,7 +39,7 @@ import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
 import ../viewmodel/viewmodels/agent_harbor_activity_words
 import ../viewmodel/input/[dom_pointer, dom_pane_presses]
 import ../viewmodel/keymap/[context_keys, editing_keymap, keymap_router, scope_path]
-import ../../common/key_names
+import ../../common/[key_names, key_event_names]
 
 proc writeClipboard(text: cstring) {.importjs: """
   (function (t) {
@@ -69,25 +69,12 @@ proc registerActivityPresses*(shown: proc(): SessionTimelineVM) =
         let target = readerOf(p.element)(PressTargetAttribute)
         vm.runActivityPress(op, target, copyToClipboard))
 
-proc keyNameOf*(key: string; ctrl, alt, meta: bool): string =
-  ## The keymap's name of a DOM `KeyboardEvent.key`
-  ## (https://www.w3.org/TR/uievents-key/): the arrows without their
-  ## `Arrow`, every other key as the event names it, with the modifiers
-  ## (`key_names.chordName`). A printable character already carries its
-  ## Shift (`+` is Shift+`=` on a US keyboard, and its name is `+`).
-  let base = if key.len > 5 and key[0 .. 4] == "Arrow": key[5 .. ^1] else: key
-  var mods: KeyModifiers
-  if ctrl: mods.incl kmodCtrl
-  if alt: mods.incl kmodAlt
-  if meta: mods.incl kmodMeta
-  chordName(mods, base)
-
-proc listenKeys(list: JsObject; onKey: proc(key: cstring; ctrl, alt, meta: bool): bool) {.importjs: """
+proc listenKeys(list: JsObject; onKey: proc(key, code: cstring; ctrl, shift, alt, meta: bool): bool) {.importjs: """
   (function (list, onKey) {
     if (!list || list.__ahActivityKeys) return;
     list.__ahActivityKeys = true;
     list.addEventListener('keydown', function (ev) {
-      if (onKey(ev.key, ev.ctrlKey, ev.altKey, ev.metaKey)) {
+      if (onKey(ev.key, ev.code, ev.ctrlKey, ev.shiftKey, ev.altKey, ev.metaKey)) {
         ev.preventDefault();
         ev.stopPropagation();
       }
@@ -104,10 +91,11 @@ proc routeActivityKeys*(root: JsObject; shown: proc(): SessionTimelineVM) =
   var router = initKeymapRouter(bkCua, KeyDelivery(frontEnd: feWeb,
                                                    platform: hostPlatform(),
                                                    keyProtocol: kpNative))
-  listenKeys(root, proc(key: cstring; ctrl, alt, meta: bool): bool =
+  listenKeys(root, proc(key, code: cstring; ctrl, shift, alt, meta: bool): bool =
     let vm = shown()
     if vm.isNil: return false
-    let name = keyNameOf($key, ctrl, alt, meta)
+    # The desktop's KeyboardEvent decoder: one decoder per device.
+    let name = canonicalKeyOfDom($key, $code, ctrl, shift, alt, meta)
     let res = router.route(SessionFacts(), ActivityScopePath, nmNormal, name, 0)
     res.kind == erOperation and vm.runActivityOperation(res.operation))
 

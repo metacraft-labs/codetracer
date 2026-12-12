@@ -806,8 +806,10 @@ proc paintTabRow(g: var StyledGrid; row, col: int; tabs: seq[string];
     let hasRight = lastEnd > width
     if hasRight:
       g.paint(row, col, fitCells(line, width - 1), CellStyle(role: barRole))
+      # In the bar's role, as the left indicator is (part of `line`): the
+      # muted fill and restyle below give it its own surface and ink.
       g.paint(row, col + width - 1, g.glyphText(grOverflowRight),
-              CellStyle(role: srChromeMuted, surface: barRole))
+              CellStyle(role: barRole))
     else:
       g.paint(row, col, fitCells(line, width), CellStyle(role: barRole))
     # Style each visible tab span.

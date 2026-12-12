@@ -601,13 +601,20 @@ def write_control_hashes():
 
 
 def run_suite(suite: str) -> tuple[int, str]:
+    """One run of `suite`, its output kept in the run log."""
+    rc, out = _run_suite(suite)
+    keep_run_output(suite, out, f"rc {rc}")
+    return rc, out
+
+
+def _run_suite(suite: str) -> tuple[int, str]:
     NIMCACHE.mkdir(parents=True, exist_ok=True)
     stem = Path(suite).stem
     cmd = ["nim", "c", "-r", "--hints:off",
            f"--nimcache:{NIMCACHE}/{stem}",
            f"-o:{NIMCACHE}/{stem}.out"] + SUITE_CMD[suite] + [suite]
     p = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True,
-                       timeout=3600)
+                       timeout=3600, env=SUITE_ENV.get(suite))
     return p.returncode, p.stdout + p.stderr
 
 
@@ -655,6 +662,7 @@ def load_because() -> dict:
 def derive(selected: list[Arm]) -> int:
     derived = {}
     for arm in selected:
+        run_log_tag(arm.name)
         original = (REPO / arm.path).read_text()
         try:
             apply_patch(arm.path, arm.find, arm.replace)
@@ -721,6 +729,7 @@ def grade(selected: list[Arm]) -> int:
 
     results = []
     for arm in selected:
+        run_log_tag(arm.name)
         original = (REPO / arm.path).read_text()
         before = hashlib.sha256(original.encode()).hexdigest()
 
@@ -736,7 +745,7 @@ def grade(selected: list[Arm]) -> int:
             continue
 
         if "Error: " in out and "[OK]" not in out and "[FAILED]" not in out:
-            results.append((arm, "DID-NOT-COMPILE", ""))
+            results.append((arm, classify_unfinished_run(out), ""))
             continue
 
         v = verdict_for(out, arm.kills)
@@ -788,7 +797,30 @@ def grade(selected: list[Arm]) -> int:
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
-from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import lane_run_env, refuse_undeclared_arms  # noqa: E402
+from harness_guard import keep_run_output, run_log_start, run_log_tag  # noqa: E402
+from harness_guard import classify_unfinished_run  # noqa: E402
+
+# The environment each suite RUNS with. Both suites are the `gpui-shell` lane's
+# and load isonim-gpui's shim, so they run as that lane runs them: with
+# `test_lane_run_library_path gpui-shell` on `LD_LIBRARY_PATH`. Filled by
+# `prepare_suite_env` before any suite runs.
+SUITE_ENV = {}
+
+
+def prepare_suite_env() -> bool:
+    """**A SHIM THAT IS NOT BUILT IS A REFUSAL, NOT A RUN THAT COMPILED AND
+    DIED.** Without the shim, or without the lane's run library path, each
+    suite exits 1 before its first case (`could not load:
+    libgpui_nim_shim.so`), and every arm would read that as its own kill."""
+    env, why = lane_run_env("gpui-shell", needs_gpui_shim=True, root=REPO)
+    if env is None:
+        print(f"REFUSING TO RUN: the suites cannot run as the `gpui-shell` "
+              f"lane runs them: {why}")
+        return False
+    for suite in SUITE_CMD:
+        SUITE_ENV[suite] = env
+    return True
 
 
 def main() -> int:
@@ -832,6 +864,10 @@ def main() -> int:
         if not selected:
             print(f"no arm matches {args.only}")
             return 2
+
+    if not prepare_suite_env():
+        return 2
+    run_log_start("plat35-visual", REPO)
 
     if args.derive:
         return derive(selected)

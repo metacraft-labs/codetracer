@@ -29,6 +29,7 @@ import headless_app/codetracer_panes
 
 import ../app/runtime
 import ../../viewmodel/host/nested_tiling_socket
+import ../host/nested_tiling_host
 import ./apps/app_layout_gestures as gestureApp
 
 const ExpectedAssertions = 10

@@ -640,7 +640,8 @@ def run_suite(suites):
                "-o:" + suite_binary(rel), rel])
         try:
             proc = subprocess.run(cmd, cwd=ROOT, capture_output=True,
-                                  timeout=SUITE_TIMEOUT)
+                                  timeout=SUITE_TIMEOUT,
+                                  env=SUITE_ENV.get(rel))
         except subprocess.TimeoutExpired:
             result.hung = True
             return result
@@ -656,6 +657,7 @@ def run_suite(suites):
         # `finally` restored the subject, which is the only reason this was a
         # lost run rather than a mutated tree.
         out = (proc.stdout + proc.stderr).decode("utf-8", errors="replace")
+        keep_run_output(rel, out)
         oks = out.count("[OK]")
         fails = re.findall(r"\[FAILED\] (.+)", out)
         # **A SUITE THAT PRINTED NO RESULT LINE AT ALL DID NOT RUN**, and a
@@ -684,7 +686,28 @@ def install_restore_on_signal():
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
-from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import lane_run_env, refuse_undeclared_arms  # noqa: E402
+from harness_guard import keep_run_output, run_log_start, run_log_tag  # noqa: E402
+
+# The environment each suite RUNS with, when it is not the harness's own. The
+# observed-output suite is the `tui` lane's and loads isonim-gpui's shim, so it
+# runs as that lane runs it: with `test_lane_run_library_path tui` on
+# `LD_LIBRARY_PATH`. Filled by `prepare_suite_env` before the control.
+SUITE_ENV = {}
+
+
+def prepare_suite_env():
+    """**A SHIM THAT IS NOT BUILT IS A REFUSAL, NOT A CONTROL THAT RAN
+    NOTHING.** Without the shim, or without the lane's run library path, the
+    observed suite exits 1 before its first case (`could not load:
+    libgpui_nim_shim.so`), and the control reported only `ran=False`."""
+    env, why = lane_run_env("tui", needs_gpui_shim=True, root=ROOT)
+    if env is None:
+        print(f"REFUSING TO RUN: {OBS} cannot run as the `tui` lane runs it: "
+              f"{why}")
+        return False
+    SUITE_ENV[OBS] = env
+    return True
 
 
 def main():
@@ -726,8 +749,13 @@ def main():
               "--needle-scan, review the tree, then --record-control-hashes.")
         return 1
 
+    if not prepare_suite_env():
+        return 2
+
     baseline = {p: digest(p) for p in TOUCHED}
 
+    run_log_start("plat34-front-end", ROOT)
+    run_log_tag("control")
     print("\n=== control ===")
     control = run_suite(SUITES)
     if control.hung or not control.ran or control.failed:
@@ -742,6 +770,7 @@ def main():
     for arm in ARMS + DECLARED_SURVIVORS:
         if only and arm.id not in only:
             continue
+        run_log_tag(arm.id)
         original = read_source(arm.path)
         occurrences = original.count(arm.find)
         if occurrences != 1:

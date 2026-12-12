@@ -122,11 +122,18 @@ def scan_needles():
     return ok
 
 
+sys.path.insert(0, os.path.join(ROOT, "ci", "lib"))
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+
+
 def main():
     if sys.argv[1:]:
         print(f"unknown argument(s): {sys.argv[1:]}; this harness takes none")
         return 2
     os.chdir(ROOT)
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     print("=== transport marks mutation harness ===\n")
 
     for path in CONTROL_HASHES:
@@ -148,6 +155,7 @@ def main():
 
     killed, survived, hung, misdirected = [], [], [], []
     for arm_id, law, path, needle, repl, because in ARMS:
+        run_log_tag(arm_id)
         full = os.path.join(ROOT, path)
         backup = full + ".marksbak"
         shutil.copy2(full, backup)

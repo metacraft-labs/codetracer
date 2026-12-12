@@ -65,9 +65,9 @@ proc waitScreen(sess: var TuiTestSession; needle: string;
     "'" & needle & "' never appeared; screen:\n" & result.join("\n"))
 
 proc tickOf(line: string): int =
-  ## The debugger's tick in a status row's location (`…:<line>#<ticks>`,
-  ## `screen_tick`).
-  locationTick(line)
+  ## The debugger's tick a status row says: its location (`…:<line>#<ticks>`),
+  ## else a note's (`screen_tick.statusTick`).
+  statusTick(line)
 
 proc press(sess: var TuiTestSession; row, col: int; button = 0) =
   sess.send("\x1b[<" & $button & ";" & $(col + 1) & ";" & $(row + 1) & "M")
