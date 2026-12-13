@@ -12,7 +12,8 @@
 when not defined(js):
   {.error: "storybook_components.nim requires the JS backend (nim js)".}
 
-import std/[json, jsconsole, jsffi, options, strutils, tables]
+import std/[json, jsconsole, jsffi, options, sets, strutils, tables]
+from std/dom import Node, document, createElement, createTextNode, setAttribute, appendChild
 
 import isonim/core/async_compat
 import isonim/rxcore
@@ -100,14 +101,14 @@ import viewmodel/views/[
   isonim_welcome_screen_view,
 ]
 import viewmodel/app/isonim_app_shell
-import lib/monaco_appearance
+import lib/[monaco_appearance, monaco_lib]
 import ui/[shared_editor, shared_editor_facade]
 from view_vocabulary/editor_dom_frame import DecoRequest
 from ../common/types as ct import nil
-import ui/[review_diff_editor, review_flow_selection]
+import ui/[agent_diff_review, flow_value_change_tracker, review_diff_editor, review_flow_selection]
 import viewmodel/viewmodels/[diff_document, context_expansion, review_flow_overlay]
 import viewmodel/views/isonim_unified_diff_view
-import stories/review_story_data
+import stories/[noir_design_stories, review_story_data]
 import stories/story_fixtures
 import stories/visual_replay_story_client
 from viewmodel/viewmodels/editor_gutter_lanes import lineDecorationsWidthPx
@@ -2438,10 +2439,667 @@ proc mountAgenticWindow(container: isonim_dom.Element; fixture: string): Dispose
     for i in countdown(disposers.high, 0): disposers[i]()
     container.innerHTML = ""
 
+# ---------------------------------------------------------------------------
+# Noir design-iteration stories: Flow If Expressions, LiveDiff, Agent Activity,
+# and full-screen Noir workbench layouts.
+# ---------------------------------------------------------------------------
+
+var noirStoryMountSeq = 0
+
+proc nextNoirStoryScope(): int =
+  inc noirStoryMountSeq
+  noirStoryMountSeq
+
+proc noirCreateMonacoEditor(host: isonim_dom.Element; options: JsObject): MonacoEditor
+  {.importjs: "monaco.editor.create(#, #)".}
+
+proc noirDisposeMonacoEditor(editor: MonacoEditor)
+  {.importjs: "(function(e){ if (e && typeof e.dispose === 'function') e.dispose(); })(#)".}
+
+proc noirBindStepMouseDown(btn: dom.Node; onStep: proc()) {.importjs: """
+  (function(el, cb) {
+    if (!el) return;
+    el.addEventListener('mousedown', function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      cb();
+    });
+  })(#, #)
+""".}
+
+proc noirCreateStepButton(label, klass: string; enabled: bool; onStep: proc()): dom.Node =
+  result = dom.document.createElement(cstring"button")
+  result.setAttribute(cstring"type", cstring"button")
+  result.setAttribute(cstring"class", cstring("review-flow-step " & klass))
+  result.appendChild(dom.document.createTextNode(cstring(label)))
+  if not enabled:
+    result.setAttribute(cstring"disabled", cstring"disabled")
+  else:
+    let handler = onStep
+    noirBindStepMouseDown(result, handler)
+
+proc noirInvocationZoneDom(scope: int; zone: ReviewInvocationZone;
+                           onStep: proc(functionKey: string; delta: int)): dom.Node =
+  result = dom.document.createElement(cstring"div")
+  result.setAttribute(cstring"class",
+    cstring"flow-view-zone review-flow-selector review-invocation-selector")
+  result.setAttribute(cstring"id",
+    cstring("review-invocation-selector-" & $scope & "-" & zone.functionKey))
+  result.setAttribute(cstring"data-function", cstring(zone.functionKey))
+  result.setAttribute(cstring"data-ordinal", cstring($zone.ordinal))
+  result.setAttribute(cstring"data-total", cstring($zone.total))
+  let fnKey = zone.functionKey
+  let stepCb = onStep
+  result.appendChild(noirCreateStepButton("‹", "review-invocation-prev", zone.canStepBack(),
+    proc() = stepCb(fnKey, -1)))
+  let lbl = dom.document.createElement(cstring"span")
+  lbl.setAttribute(cstring"class", cstring"review-flow-label review-invocation-label")
+  lbl.appendChild(dom.document.createTextNode(cstring(invocationSelectorLabel(zone))))
+  result.appendChild(lbl)
+  result.appendChild(noirCreateStepButton("›", "review-invocation-next", zone.canStepForward(),
+    proc() = stepCb(fnKey, 1)))
+
+proc noirLoopZoneDom(scope: int; zone: ReviewLoopZone;
+                     onStep: proc(functionKey: string; loopIndex, delta: int)): dom.Node =
+  result = dom.document.createElement(cstring"div")
+  result.setAttribute(cstring"class",
+    cstring"flow-view-zone review-flow-selector review-loop-selector")
+  result.setAttribute(cstring"id",
+    cstring("review-loop-selector-" & $scope & "-" & zone.functionKey & "-" & $zone.loopIndex))
+  result.setAttribute(cstring"data-function", cstring(zone.functionKey))
+  result.setAttribute(cstring"data-loop", cstring($zone.loopIndex))
+  result.setAttribute(cstring"data-iteration", cstring($zone.iteration))
+  result.setAttribute(cstring"data-total", cstring($zone.total))
+  let fnKey = zone.functionKey
+  let lpIdx = zone.loopIndex
+  let stepCb = onStep
+  result.appendChild(noirCreateStepButton("‹", "review-loop-prev", zone.canStepBack(),
+    proc() = stepCb(fnKey, lpIdx, -1)))
+  let lbl = dom.document.createElement(cstring"span")
+  lbl.setAttribute(cstring"class", cstring"review-flow-label review-loop-label")
+  lbl.appendChild(dom.document.createTextNode(cstring(loopSelectorLabel(zone))))
+  result.appendChild(lbl)
+  result.appendChild(noirCreateStepButton("›", "review-loop-next", zone.canStepForward(),
+    proc() = stepCb(fnKey, lpIdx, 1)))
+
+proc noirPlanDecorationsFor(file: ct.DeepReviewFileData; doc: DiffDocument;
+                            branchesByKey: Table[string, seq[AdaptedBranchInfo]]):
+    seq[ReviewFlowDecoration] =
+  result = @[]
+  for plan in reviewDisplayedPlansOf(file, 0, doc):
+    let brKey = file.path & ":" & plan.functionKey & ":" & $plan.executionIndex
+    let branches = branchesByKey.getOrDefault(brKey, @[])
+    let iters = reviewLoopIterationsOf(plan)
+    result.add(planLiveDiffFlowDecorations(doc, 0, plan, iters, branches))
+
+proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string): DisposeProc =
+  ## Production Flow editor view rendering per-condition inline highlights
+  ## (`.flow-cond-true`, `.flow-cond-false`, `.flow-cond-skipped`, `.line-flow-skip`)
+  ## and inline Flow value chips over Noir code, with live invocation/loop stepping.
+  let scene = noirFlowIfScene(fixture)
+  let scope = nextNoirStoryScope()
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let vm = createEditorVM(store)
+    vm.setCursor(scene.stopLine, 5)
+    let host = mountIsoNimEditor(container, vm, scope, scene.path, false, 0)
+    isonim_dom.setAttribute(host, cstring"data-story-pending", cstring"monaco")
+    var disposed = false
+    var editor: MonacoEditor = nil
+    var model: js = nil
+    var flowCollection: js = nil
+    var widgets: seq[js] = @[]
+    var valueZoneIds: seq[int] = @[]
+    var selectorZoneIds: seq[int] = @[]
+    var tracker = initFlowValueChangeTracker("noir-flow-" & $scope)
+
+    proc clearBands() =
+      if editor.isNil: return
+      for w in widgets: editor.udRemoveContentWidget(w)
+      widgets = @[]
+      for z in valueZoneIds: editor.udRemoveViewZone(z)
+      valueZoneIds = @[]
+
+    proc clearSelectors() =
+      if editor.isNil: return
+      for z in selectorZoneIds: editor.udRemoveViewZone(z)
+      selectorZoneIds = @[]
+
+    proc repaintFlow(flashChanges: bool) =
+      if disposed or editor.isNil: return
+      let decs = noirPlanDecorationsFor(scene.file, scene.doc, scene.branchesByKey)
+      let jsDecs = monacoFlowDecorations(decs).toJs
+      if flowCollection.isNil:
+        flowCollection = editor.udCreateDecorationsCollection(jsDecs)
+      else:
+        flowCollection.udCollectionSet(jsDecs)
+
+      clearBands()
+      let anns = reviewValueAnnotationsOf(scene.file, 0, scene.doc, high(int16).int)
+      let changed =
+        if flashChanges:
+          collectLiveDiffChangedChips(tracker, scene.path, anns)
+        else:
+          discard collectLiveDiffChangedChips(tracker, scene.path, anns)
+          initHashSet[tuple[sourceLine: int, name: string]]()
+      placeReviewValueBands(editor, scene.doc, anns, scope, DefaultEditorFontSize,
+        ReviewValueBandSink(
+          bandLeft: proc(px: int) = discard,
+          widget: proc(w: js) = widgets.add(w),
+          zone: proc(z: int) = valueZoneIds.add(z)),
+        changedChips = changed)
+
+      clearSelectors()
+      let zoneHeight = DefaultEditorFontSize + 10
+      for invZone in reviewInvocationZonesOf(scene.file, 0, scene.doc):
+        let afterLn = invZone.afterLineNumber
+        let domNode = noirInvocationZoneDom(scope, invZone,
+          proc(fnKey: string; delta: int) =
+            let curZones = reviewInvocationZonesOf(scene.file, 0, scene.doc)
+            for cz in curZones:
+              if cz.functionKey == fnKey:
+                setReviewInvocationOrdinal(scene.path, fnKey, cz.nextOrdinal(delta))
+                repaintFlow(flashChanges = true)
+                break)
+        selectorZoneIds.add(editor.udAddViewZone(js{
+          afterLineNumber: afterLn,
+          heightInPx: zoneHeight,
+          domNode: domNode,
+        }))
+      for lpZone in reviewLoopZonesOf(scene.file, 0, scene.doc):
+        let afterLn = lpZone.afterLineNumber
+        let domNode = noirLoopZoneDom(scope, lpZone,
+          proc(fnKey: string; lpIdx, delta: int) =
+            let curZones = reviewLoopZonesOf(scene.file, 0, scene.doc)
+            for cz in curZones:
+              if cz.functionKey == fnKey and cz.loopIndex == lpIdx:
+                setReviewLoopIteration(scene.path, fnKey, lpIdx, cz.nextIteration(delta))
+                repaintFlow(flashChanges = true)
+                break)
+        selectorZoneIds.add(editor.udAddViewZone(js{
+          afterLineNumber: afterLn,
+          heightInPx: zoneHeight,
+          domNode: domNode,
+        }))
+
+    whenStoryMonacoLoaded(proc() = whenStoryEditorFontsLoaded(
+        DefaultEditorFontSize, cstring(CodeFontFamily), proc() =
+      if disposed: return
+      try:
+        defineCodeTracerMonacoThemes()
+      except:
+        console.error(cstring("Noir Flow story could not define Monaco themes: " &
+                              getCurrentExceptionMsg()))
+      clearReviewFlowSelections()
+      if fixture != "compound":
+        # Open `settle_batch` on pass 1 (i=1: mixed `note.is_active` true + `debit <= 250` false).
+        setReviewLoopIteration(scene.path, "settle_batch", 1, 1)
+      let theme = monacoThemeFor(storyAppTheme())
+      let language = editorLanguageForPath(scene.path, "rust")
+      setStoryMonacoTheme(cstring(theme))
+      model = udCreateModel(cstring(scene.source), cstring(language))
+      let stopLn = scene.stopLine
+      let options = js{
+        model: model,
+        readOnly: true,
+        domReadOnly: true,
+        theme: cstring(theme),
+        automaticLayout: true,
+        folding: false,
+        fontSize: DefaultEditorFontSize,
+        fontFamily: cstring(CodeFontFamily),
+        fontLigatures: true,
+        minimap: js{ enabled: false },
+        renderLineHighlight: cstring"none",
+        glyphMargin: false,
+        scrollBeyondLastLine: false,
+        smoothScrolling: false,
+        renderOverviewRuler: false,
+        contextmenu: false,
+        padding: js{ top: 6, bottom: 8 },
+        lineNumbersMinChars: 5,
+        lineDecorationsWidth: lineDecorationsWidthPx(DefaultEditorFontSize),
+        lineNumbers: (proc(line: int): cstring =
+          editorGutterLineHtml(cstring($line), executionLine = line == stopLn)),
+      }
+      editor = noirCreateMonacoEditor(host, options)
+      storySetTimeout(proc() =
+        if disposed: return
+        repaintFlow(flashChanges = false)
+        afterNextFrame(proc() =
+          if not disposed:
+            isonim_dom.removeAttribute(host, cstring"data-story-pending")), 0)))
+
+    return proc() =
+      disposed = true
+      clearBands()
+      clearSelectors()
+      if not editor.isNil: noirDisposeMonacoEditor(editor)
+      if not model.isNil: udDisposeModel(model)
+      clearReviewFlowSelections()
+      vm.dispose())
+
+proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeProc =
+  ## Production `LiveDiff` (`renderUnifiedDiffTab` + Monaco inline diff editor)
+  ## over Noir `src/settlement.nr` with live `‹ check_solvency: call 1 / 2 ›` <->
+  ## `‹ check_solvency: call 2 / 2 ›` switching, per-condition highlights, untaken
+  ## arm dimming, and changed-chip value flash.
+  let dataset = noirLiveDiffDataset()
+  let scope = nextNoirStoryScope()
+  let hostId = "unifiedDiffEditor-noir-" & $scope
+  let initialOrdinal = if fixture == "call-2": 1 else: 0
+  var rootDisposer: proc()
+  var diffVm: VCSVM
+  createRoot proc(dispose: proc()) =
+    rootDisposer = dispose
+    diffVm = createVCSVM()
+    diffVm.setDeepReviewMode(true)
+    diffVm.setUnifiedDiff(true, [dataset.row])
+    discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
+      renderUnifiedDiffTab[WebRenderer, isonim_dom.Element](
+        WebRenderer(), diffVm, hostId)))
+
+  var disposed = false
+  var diffEditor: js = nil
+  var originalModel: js = nil
+  var modifiedModel: js = nil
+  var flowCollection: js = nil
+  var widgets: seq[js] = @[]
+  var valueZoneIds: seq[int] = @[]
+  var selectorZoneIds: seq[int] = @[]
+  var tracker = initFlowValueChangeTracker("noir-livediff-" & $scope)
+
+  isonim_dom.setAttribute(container, cstring"data-story-pending", cstring"monaco")
+  whenStoryMonacoLoaded(proc() = whenStoryEditorFontsLoaded(
+      DefaultEditorFontSize, cstring(CodeFontFamily), proc() =
+    if disposed: return
+    try:
+      defineCodeTracerMonacoThemes()
+    except:
+      console.error(cstring("Noir LiveDiff story could not define Monaco themes: " &
+                            getCurrentExceptionMsg()))
+    clearReviewFlowSelections()
+    let pair = diffPairFor(diffVm)
+    let doc = pair.modified
+    let theme = monacoThemeFor(storyAppTheme())
+    setStoryMonacoTheme(cstring(theme))
+    diffEditor = udCreateDiffEditor(cstring(hostId),
+      reviewDiffEditorOptions(cstring(theme),
+                              diffContextLineCount(pair), DefaultEditorFontSize,
+                              cstring(CodeFontFamily)))
+    let language = cstring(pair.language)
+    originalModel = udCreateModel(cstring(documentText(pair.original)), language)
+    modifiedModel = udCreateModel(cstring(documentText(pair.modified)), language)
+    originalModel.udForceTokenization(DiffTokenizeLineLimit)
+    diffEditor.udSetDiffModel(originalModel, modifiedModel)
+    let editor = diffEditor.udDiffModifiedEditor()
+    let originalEditor = diffEditor.udDiffOriginalEditor()
+    let (labels, originalLabels) = reviewDiffLineLabels(pair)
+    applyReviewDiffGutterOptions(editor, originalEditor, labels, originalLabels,
+                                 lineNumberColumnWidth(pair))
+    discard editor.udCreateDecorationsCollection(
+      monacoDecorations(pair.modified, []).toJs)
+    discard originalEditor.udCreateDecorationsCollection(
+      monacoDecorations(pair.original, []).toJs)
+
+    proc clearBands() =
+      if editor.isNil: return
+      for w in widgets: editor.udRemoveContentWidget(w)
+      widgets = @[]
+      for z in valueZoneIds: editor.udRemoveViewZone(z)
+      valueZoneIds = @[]
+
+    proc clearSelectors() =
+      if editor.isNil: return
+      for z in selectorZoneIds: editor.udRemoveViewZone(z)
+      selectorZoneIds = @[]
+
+    proc repaintLiveDiff(flashChanges: bool) =
+      if disposed or editor.isNil: return
+      let decs = noirPlanDecorationsFor(dataset.file, doc, dataset.branchesByKey)
+      let jsDecs = monacoFlowDecorations(decs).toJs
+      if flowCollection.isNil:
+        flowCollection = editor.udCreateDecorationsCollection(jsDecs)
+      else:
+        flowCollection.udCollectionSet(jsDecs)
+
+      clearBands()
+      let anns = reviewValueAnnotationsOf(dataset.file, 0, doc, high(int16).int)
+      let changed =
+        if flashChanges:
+          collectLiveDiffChangedChips(tracker, dataset.file.path, anns)
+        else:
+          discard collectLiveDiffChangedChips(tracker, dataset.file.path, anns)
+          initHashSet[tuple[sourceLine: int, name: string]]()
+      placeReviewValueBands(editor, doc, anns, scope, DefaultEditorFontSize,
+        ReviewValueBandSink(
+          bandLeft: proc(px: int) = discard,
+          widget: proc(w: js) = widgets.add(w),
+          zone: proc(z: int) = valueZoneIds.add(z)),
+        changedChips = changed,
+        diffEditor = diffEditor)
+
+      clearSelectors()
+      let zoneHeight = DefaultEditorFontSize + 22
+      let hiddenLines = editor.udHiddenLineSet(diffEditor)
+      for invZone in reviewInvocationZonesOf(dataset.file, 0, doc):
+        if udIsLineHidden(hiddenLines, invZone.firstModelLine):
+          continue
+        let afterLn = invZone.afterLineNumber
+        let domNode = noirInvocationZoneDom(scope, invZone,
+          proc(fnKey: string; delta: int) =
+            let curZones = reviewInvocationZonesOf(dataset.file, 0, doc)
+            for cz in curZones:
+              if cz.functionKey == fnKey:
+                setReviewInvocationOrdinal(dataset.file.path, fnKey, cz.nextOrdinal(delta))
+                repaintLiveDiff(flashChanges = true)
+                break)
+        selectorZoneIds.add(editor.udAddViewZone(js{
+          afterLineNumber: afterLn,
+          heightInPx: zoneHeight,
+          domNode: domNode,
+        }))
+      for lpZone in reviewLoopZonesOf(dataset.file, 0, doc):
+        if udIsLineHidden(hiddenLines, lpZone.firstModelLine):
+          continue
+        let afterLn = lpZone.afterLineNumber
+        let domNode = noirLoopZoneDom(scope, lpZone,
+          proc(fnKey: string; lpIdx, delta: int) =
+            let curZones = reviewLoopZonesOf(dataset.file, 0, doc)
+            for cz in curZones:
+              if cz.functionKey == fnKey and cz.loopIndex == lpIdx:
+                setReviewLoopIteration(dataset.file.path, fnKey, lpIdx, cz.nextIteration(delta))
+                repaintLiveDiff(flashChanges = true)
+                break)
+        selectorZoneIds.add(editor.udAddViewZone(js{
+          afterLineNumber: afterLn,
+          heightInPx: zoneHeight,
+          domNode: domNode,
+        }))
+
+    if initialOrdinal == 1:
+      # Prime tracker with Call 1 values first so Call 2 flashes ONLY changed `total_debit`.
+      setReviewInvocationOrdinal(dataset.file.path, "check_solvency", 0)
+      let baselineAnns = reviewValueAnnotationsOf(dataset.file, 0, doc, high(int16).int)
+      discard collectLiveDiffChangedChips(tracker, dataset.file.path, baselineAnns)
+      setReviewInvocationOrdinal(dataset.file.path, "check_solvency", 1)
+    else:
+      setReviewInvocationOrdinal(dataset.file.path, "check_solvency", 0)
+
+    storySetTimeout(proc() =
+      if disposed: return
+      repaintLiveDiff(flashChanges = initialOrdinal == 1)
+      scheduleReviewDeletedLineTokens(
+        proc(): ReviewDiffEditorRefs =
+          if not disposed: result = (diffEditor, originalModel),
+        cstring(hostId), 0)
+      afterNextFrame(proc() =
+        if not disposed:
+          isonim_dom.removeAttribute(container, cstring"data-story-pending")), 0)))
+
+  return proc() =
+    disposed = true
+    if not diffEditor.isNil:
+      let ed = diffEditor.udDiffModifiedEditor()
+      if not ed.isNil:
+        for w in widgets: ed.udRemoveContentWidget(w)
+        for z in valueZoneIds: ed.udRemoveViewZone(z)
+        for z in selectorZoneIds: ed.udRemoveViewZone(z)
+      udDisposeDiffEditor(diffEditor)
+    if not originalModel.isNil: udDisposeModel(originalModel)
+    if not modifiedModel.isNil: udDisposeModel(modifiedModel)
+    if diffVm != nil: diffVm.dispose()
+    if rootDisposer != nil: rootDisposer()
+    clearReviewFlowSelections()
+    container.innerHTML = ""
+
+proc noirConfigureAgentCardsDom(root: isonim_dom.Element; fixture: cstring;
+                                openDrawers: bool) {.importjs: """
+  (function(root, fixture, openDrawers) {
+    if (!root) return;
+    function byId(id) {
+      return root.querySelector('[id="' + id + '"]');
+    }
+    function openThought(msgId) {
+      var content = byId('msg-content-' + msgId);
+      var chevron = byId('chevron-' + msgId);
+      if (content) content.classList.remove('agent-thought-collapsed');
+      if (chevron) chevron.classList.remove('agent-chevron-collapsed');
+    }
+    function setHistoryExpanded(histId, expanded) {
+      var hist = byId(histId);
+      if (!hist) return;
+      if (expanded) hist.classList.add('agent-tc-history-expanded');
+      else hist.classList.remove('agent-tc-history-expanded');
+    }
+    function expandRow(rowId) {
+      var row = byId(rowId);
+      if (!row) return;
+      row.classList.add('agent-tc-row-expanded');
+      var hdr = row.querySelector(':scope > .agent-tc-row-header');
+      if (hdr) hdr.setAttribute('aria-expanded', 'true');
+    }
+    if (fixture === 'collapsed') {
+      // Turn 1 stays collapsed (`Thought for 14s` collapsed + Root cause + diff actions);
+      // its inner tool history starts collapsed when expanded.
+      setHistoryExpanded('tool-history-noir-agent-1-1', false);
+      // Turn 2 shows the collapsed `5 tools used` summary row + 1 compact tool pill.
+      openThought('noir-agent-2');
+      setHistoryExpanded('tool-history-noir-agent-2-0', false);
+    } else if (fixture === 'expanded' || fixture === 'expanded-pending' || fixture === 'narrow') {
+      openThought('noir-agent-1');
+      setHistoryExpanded('tool-history-noir-agent-1-1', true);
+      if (openDrawers) {
+        expandRow('tc-noir-tc-value-origin');
+        expandRow('tc-noir-tc-tracepoint');
+      }
+    }
+  })(#, #, #)
+""".}
+
+proc noirBindAgentDiffActions(root: isonim_dom.Element;
+                              onAction: proc(op, msgId: cstring)) {.importjs: """
+  (function(root, cb) {
+    if (!root) return;
+    root.addEventListener('click', function(e) {
+      var target = e.target && e.target.closest ? e.target.closest('[data-ct-operation]') : null;
+      if (!target || !root.contains(target)) return;
+      var op = target.getAttribute('data-ct-operation') || '';
+      var msgId = target.getAttribute('data-message-id') || '';
+      if (op && msgId) {
+        e.preventDefault();
+        e.stopPropagation();
+        cb(op, msgId);
+      }
+    });
+  })(#, #)
+""".}
+
+proc mountNoirAgentActivity(container: isonim_dom.Element; fixture: string;
+                            openDrawers = true; accepted = false): DisposeProc =
+  ## Production `isonim_agent_activity_view` over the Noir settlement
+  ## investigation in collapsed, expanded, or narrow container-query width.
+  let scope = nextNoirStoryScope()
+  resetToolHistoryToggleState()
+  resetExpandedToolRows()
+  resetThoughtCollapsedOverrides()
+  if fixture == "collapsed":
+    discard toggleThoughtBlockOverride("noir-agent-2", true)
+  elif fixture in ["expanded", "expanded-pending", "narrow"]:
+    discard toggleThoughtBlockOverride("noir-agent-1", true)
+  let hostTarget =
+    if fixture == "narrow":
+      let wrap = isonim_dom.createElement(isonim_dom.document, cstring"div")
+      isonim_dom.setAttribute(wrap, cstring"class", cstring"ct-noir-narrow-agent-host")
+      isonim_dom.setAttribute(wrap, cstring"style",
+        cstring"width:320px;max-width:100%;height:100%;margin:0 auto;display:flex;flex-direction:column;min-height:0;")
+      discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(wrap))
+      wrap
+    else:
+      container
+  let dispose = mountWithStore(hostTarget, proc(store: ReplayDataStore): DisposeProc =
+    let vm = createAgentActivityVM(store)
+    let msgs = noirAgentConversation(
+      if fixture == "expanded-pending": "expanded" else: fixture)
+    vm.setMessages(msgs)
+    for detail in noirAgentToolDetails():
+      vm.setToolCallDetail(detail)
+      var v2Detail = detail
+      v2Detail.toolCallId = "v2-" & detail.toolCallId
+      vm.setToolCallDetail(v2Detail)
+    vm.setBranchState("fix/solvency-guard", ["main", "fix/solvency-guard"])
+    vm.setSelectedModel("Claude Opus 4.6")
+    if accepted or fixture == "expanded":
+      vm.acceptMessageDiffs("noir-agent-1")
+    let callbacks = AgentActivityCallbacks()
+    let panel = renderAgentActivityPanel[WebRenderer, isonim_dom.Element](
+      WebRenderer(), vm, 200 + scope, "noir-agent-input-" & $scope, callbacks)
+    discard isonim_dom.appendChild(isonim_dom.Node(hostTarget), isonim_dom.Node(panel))
+    noirBindAgentDiffActions(panel, proc(op, msgId: cstring) =
+      let opStr = $op
+      let idStr = $msgId
+      if opStr == AgentAcceptChangesOperation:
+        acceptChanges(vm, callbacks, idStr)
+      elif opStr == AgentDiscardChangesOperation:
+        discardChanges(vm, callbacks, idStr))
+    let shouldOpenDrawers = openDrawers and fixture != "narrow" and fixture != "collapsed"
+    noirConfigureAgentCardsDom(panel, cstring(fixture), shouldOpenDrawers)
+    return proc() =
+      resetToolHistoryToggleState()
+      resetExpandedToolRows()
+      resetThoughtCollapsedOverrides()
+      vm.dispose())
+  return proc() =
+    dispose()
+    container.innerHTML = ""
+
+proc mountNoirVariables(container: isonim_dom.Element): DisposeProc =
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    store.debugger.val = DebuggerState(
+      location: Location(file: NoirSettlementPath, line: 15, column: 5, callstackDepth: 2),
+      rrTicks: 42'u64, status: dsIdle, threadId: 1'u32)
+    store.locals.codeStateLine.val = "15 | if vault_u64 >= total_debit {"
+    store.locals.locals.val = noirSettlementLocals()
+    store.locals.globals.val = @[]
+    let vm = createStateVM(store)
+    vm.selectPath("total_debit")
+    drainPlatformCallbacks()
+    mountIsoNimStatePanel(container, vm)
+    return proc() = vm.dispose())
+
+proc mountNoirCalltrace(container: isonim_dom.Element): DisposeProc =
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let lines = noirSettlementCalltraceLines()
+    store.calltrace.lines.val = lines
+    store.calltrace.args.val = noirSettlementCalltraceArgs()
+    store.calltrace.totalCallsCount.val = uint64(lines.len)
+    store.calltrace.finished.val = true
+    let vm = createCalltraceVM(store)
+    vm.setViewport(Viewport(rows: 24))
+    vm.selectEntry(some(3'i64))
+    discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
+      renderCalltracePanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)))
+    return proc() = vm.dispose())
+
+proc mountNoirFilesystem(container: isonim_dom.Element): DisposeProc =
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let vm = createFilesystemVM(store)
+    vm.setRoot(noirSettlementFilesystem())
+    vm.expandPath("/workspace/zk_settlement")
+    vm.expandPath("/workspace/zk_settlement/src")
+    vm.setDiffEntries(@[])
+    discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
+      renderFilesystemPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)))
+    return proc() = vm.dispose())
+
+proc renderNoirStatusBar(r: WebRenderer; container: isonim_dom.Element;
+                         locationText: string) =
+  let footerHost = isonim_dom.createElement(isonim_dom.document, cstring"footer")
+  let status = createHost(footerHost, "div", "status")
+  discard isonim_dom.appendChild(isonim_dom.Node(container),
+                                 isonim_dom.Node(footerHost))
+  renderStatusInto(r, status, StatusShellModel(
+    activeNotifications: @[],
+    base: StatusBaseModel(language: "Noir", encoding: "UTF-8",
+                          processClass: "debug-status-ready",
+                          processText: "ready",
+                          locationText: locationText,
+                          locationTitle: locationText),
+    showNotifications: false,
+  ))
+
+proc mountNoirWorkbench(container: isonim_dom.Element; fixture: string): DisposeProc =
+  ## Full-screen CodeTracer workbench Pages for iterating on Noir designs:
+  ##   * `flow-if-expressions`: Flow `if`-expressions + loop scrubber + Variables/Calltrace
+  ##   * `livediff-review`: Multi-invocation LiveDiff (`Call 1/2` <-> `Call 2/2`) + Agent Activity
+  ##   * `agent-activity-collapsed`: Calm collapsed Agent Activity + green patched Flow editor
+  ##   * `agent-activity-expanded`: Expanded Agent Activity tool cards + LiveDiff Call 2/2
+  let r = WebRenderer()
+  var disposers: seq[DisposeProc] = @[]
+  let menuHost = createHost(container, "div", "menu")
+  isonim_dom.setAttribute(menuHost, cstring"class", cstring"menu")
+  disposers.add fillDebugCaptionBar(r, menuHost, @[
+    SessionTabRecord(label: "noir-zk-settlement"),
+    SessionTabRecord(label: "noir-space-ship"),
+  ])
+
+  let rootContainer = createHost(container, "div", "root-container")
+  let layoutRow = createHost(rootContainer, "div", "auto-hide-layout-row")
+  discard createHost(layoutRow, "div", "auto-hide-strip-left")
+  let root = createHost(layoutRow, "div", "ROOT")
+  let session = createHost(root, "div", "session-container-0")
+  isonim_dom.setAttribute(session, cstring"class", cstring"session-container")
+  discard createHost(session, "section", "main")
+  discard createHost(layoutRow, "div", "auto-hide-strip-right")
+  isonim_dom.setAttribute(root, cstring"style", cstring(
+    "display: flex; flex: 1 1 auto; width: 100%; height: 100%; " &
+    "min-width: 0; min-height: 0"))
+  isonim_dom.setAttribute(session, cstring"style", cstring(
+    "flex: 1 1 auto; width: 100%; height: 100%; min-width: 0; min-height: 0"))
+
+  let row = storyStackRow(session)
+  case fixture
+  of "flow-if-expressions":
+    disposers.add mountNoirFilesystem(stack(row, "FILES", "0 0 16%"))
+    disposers.add mountNoirFlowIfExpressions(stack(row, "src/settlement.nr", "1 1 0"), "settlement")
+    let side = column(row, "0 0 28%")
+    disposers.add mountNoirVariables(stack(side, "VARIABLES", "1 1 0"))
+    disposers.add mountNoirCalltrace(stack(side, "CALLTRACE", "1 1 0"))
+    renderNoirStatusBar(r, rootContainer, "src/settlement.nr:15")
+  of "livediff-review":
+    disposers.add mountNoirLiveDiff(stack(row, "LiveDiff: src/settlement.nr", "1 1 0"), "call-1")
+    disposers.add mountNoirAgentActivity(
+      stack(row, "Agent Activity", "0 0 34%"), "expanded-pending",
+      openDrawers = false, accepted = false)
+    renderNoirStatusBar(r, rootContainer, "src/settlement.nr:15 (call 1 / 2)")
+  of "agent-activity-collapsed":
+    let left = column(row, "0 0 22%")
+    disposers.add mountNoirVariables(stack(left, "VARIABLES", "1 1 0"))
+    disposers.add mountNoirCalltrace(stack(left, "CALLTRACE", "1 1 0"))
+    disposers.add mountNoirFlowIfExpressions(stack(row, "src/settlement.nr", "1 1 0"), "settlement")
+    disposers.add mountNoirAgentActivity(
+      stack(row, "Agent Activity", "0 0 34%"), "collapsed",
+      openDrawers = false, accepted = false)
+    renderNoirStatusBar(r, rootContainer, "src/settlement.nr:15 (patched)")
+  of "agent-activity-expanded":
+    disposers.add mountNoirLiveDiff(stack(row, "LiveDiff: src/settlement.nr", "1 1 0"), "call-2")
+    disposers.add mountNoirAgentActivity(
+      stack(row, "Agent Activity", "0 0 38%"), "expanded",
+      openDrawers = true, accepted = true)
+    renderNoirStatusBar(r, rootContainer, "src/settlement.nr:15 (call 2 / 2)")
+  else:
+    raise newException(ValueError, "unknown noir-workbench fixture: " & fixture)
+
+  return proc() =
+    for i in countdown(disposers.high, 0): disposers[i]()
+    container.innerHTML = ""
+
 proc mountLayout(container: isonim_dom.Element; name, fixture: string): DisposeProc =
   if name == "agentic-window":
     # A whole window, caption bar and status bar included.
     return mountAgenticWindow(container, fixture)
+  if name == "noir-workbench":
+    # Full-screen Noir design-iteration workbenches.
+    return mountNoirWorkbench(container, fixture)
   if name == "deepreview":
     # The VCS panel and the diff tab side by side, as a review opens them.
     return mountDeepReview(container, fixture)
@@ -2541,6 +3199,7 @@ proc mountCodeTracerStory*(container: isonim_dom.Element;
   else:
     case n
     of "agent-activity": mountAgentActivity(container, f)
+    of "agent-activity-noir": mountNoirAgentActivity(container, f, openDrawers = false)
     of "agent-workspace": mountAgentWorkspace(container, f)
     of "agent-harbor-fleet": mountAgentHarborFleet(container, f, o)
     of "agent-harbor-session-list": mountAgentHarborSessionList(container, f, o)
@@ -2563,6 +3222,8 @@ proc mountCodeTracerStory*(container: isonim_dom.Element;
     of "event-log": mountEventLog(container, f)
     of "filesystem": mountFilesystem(container, f)
     of "flow": mountFlow(container, f)
+    of "flow-if-expressions": mountNoirFlowIfExpressions(container, f)
+    of "livediff-noir": mountNoirLiveDiff(container, f)
     of "frame-viewer": mountFrameViewer(container, f)
     of "pixel-history": mountPixelHistory(container, f)
     of "shader-debug": mountShaderDebug(container, f)

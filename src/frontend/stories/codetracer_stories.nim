@@ -1023,6 +1023,38 @@ func panelsSection(): CodeTracerStorySection =
     description: "Every CodeTracer panel over its populated fixture",
     stories: @[
       panel("AgentActivity", "Agent Activity", "agent-activity"),
+      CodeTracerStory(
+        exportName: "AgentActivityCardsCollapsed",
+        name: "Agent Activity: Cards Collapsed",
+        frameTitle: "Agent Activity",
+        kind: "panel",
+        surface: "agent-activity-noir",
+        fixture: "collapsed",
+        state: "data",
+        description: "Calm post-investigation Agent Activity: collapsed Thought for 14s, " &
+          "collapsed 5 tools used summary row, Root cause explanation, Unified diff + " &
+          "Accept Changes buttons, with live expand/collapse toggles"),
+      CodeTracerStory(
+        exportName: "AgentActivityCardsExpanded",
+        name: "Agent Activity: Cards Expanded",
+        frameTitle: "Agent Activity",
+        kind: "panel",
+        surface: "agent-activity-noir",
+        fixture: "expanded",
+        state: "data",
+        description: "Expanded Agent Activity turn: Thought for 14s and 5 tools used unfolded " &
+          "showing Get state, Value Origin (with Field wrap output), Tracepoint (8-pass log), " &
+          "Run command, Re-record trace, green Completed badges, Root cause, and Changes accepted"),
+      CodeTracerStory(
+        exportName: "AgentActivityNarrowCards",
+        name: "Agent Activity: Narrow Badge Collapse",
+        frameTitle: "Agent Activity",
+        kind: "panel",
+        surface: "agent-activity-noir",
+        fixture: "narrow",
+        state: "data",
+        description: "Narrow 320px Agent Activity panel demonstrating @container badge collapse " &
+          "to compact green checkmark indicators with 0px horizontal overflow"),
       panel("AgentWorkspace", "Agent Workspace", "agent-workspace"),
       panel("Build", "Build", "build"),
       panel("Calltrace", "Calltrace", "calltrace"),
@@ -1041,11 +1073,56 @@ func panelsSection(): CodeTracerStorySection =
             description = "A review with src/shield.nr selected: the VCS panel in " &
               "LiveDiff mode and the file's diff tab, with the values the " &
               "recording holds beside the changed lines"),
+      CodeTracerStory(
+        exportName: "LiveDiffNoirCall1",
+        name: "LiveDiff: Noir Call 1 / 2 (Passing Guard)",
+        frameTitle: "LiveDiff: src/settlement.nr",
+        kind: "panel",
+        surface: "livediff-noir",
+        fixture: "call-1",
+        state: "data",
+        description: "Production LiveDiff on Noir settlement.nr at check_solvency call 1 / 2 " &
+          "(vault_u64=1000, total_debit=730, min_reserve=50): green passing guard, green " &
+          "boolean expression, dimmed else body, inline Flow chips, and interactive call switcher"),
+      CodeTracerStory(
+        exportName: "LiveDiffNoirCall2",
+        name: "LiveDiff: Noir Call 2 / 2 (Failing Guard)",
+        frameTitle: "LiveDiff: src/settlement.nr",
+        kind: "panel",
+        surface: "livediff-noir",
+        fixture: "call-2",
+        state: "data",
+        description: "Production LiveDiff on Noir settlement.nr at check_solvency call 2 / 2 " &
+          "(vault_u64=1000, total_debit=1250): coral-red failing guard, dimmed if body, bright " &
+          "else { false }, changed inline chip flash, and interactive call switcher"),
       panel("Editor", "Editor", "editor", check = "editor-gutter"),
       panel("Errors", "Errors", "errors"),
       panel("EventLog", "Event Log", "event-log"),
       panel("Filesystem", "Filesystem", "filesystem"),
       panel("Flow", "Flow", "flow"),
+      CodeTracerStory(
+        exportName: "FlowIfExpressions",
+        name: "Flow: If Expressions",
+        frameTitle: "src/settlement.nr",
+        kind: "panel",
+        surface: "flow-if-expressions",
+        fixture: "settlement",
+        state: "data",
+        description: "Production Flow editor on Noir settlement.nr showing per-condition inline " &
+          "highlights (.flow-cond-true / .flow-cond-false / .flow-cond-skipped), dimmed else " &
+          "body, Noir & compound guard, standalone boolean expression, inline Flow chips, and " &
+          "interactive call and loop pass steppers"),
+      CodeTracerStory(
+        exportName: "FlowIfExpressionsCompound",
+        name: "Flow: If Expressions (Compound & Short-Circuit)",
+        frameTitle: "src/guards.nr",
+        kind: "panel",
+        surface: "flow-if-expressions",
+        fixture: "compound",
+        state: "data",
+        description: "Focused Flow editor comparing single if, compound && mixed (green + red), " &
+          "&& short-circuit (red + skipped), || short-circuit (green + skipped), || mixed, " &
+          "else if with Noir &, uncolored plain else with dimmed body, and standalone boolean expression"),
       panel("FrameViewer", "Frame Viewer", "frame-viewer", check = "frame-viewer"),
       panel("PixelHistory", "Pixel History", "pixel-history"),
       panel("ShaderDebug", "Shader Debugger", "shader-debug"),
@@ -1265,6 +1342,24 @@ func layoutsSection(): CodeTracerStorySection =
       debug("NoirTraceLogOpen", "Noir Trace Log Open", "trace-log-open"),
       debug("NoirDebugControlsHeader", "Noir Debug Controls Header",
             "debug-controls-header"),
+      story("NoirFlowIfExpressions", "Noir Flow: If Expressions", "layout",
+            "noir-workbench", "flow-if-expressions",
+            description = "Full-screen CodeTracer workbench focused on settlement.nr with " &
+              "Flow per-condition if-expression highlights, dimmed else body, loop pass " &
+              "stepper, inline value chips, Variables, and Calltrace panels"),
+      story("NoirLiveDiffReview", "Noir LiveDiff: Multi-Invocation Review", "layout",
+            "noir-workbench", "livediff-review",
+            description = "Full-screen CodeTracer workbench matching the Noir video review " &
+              "moment: interactive LiveDiff (Call 1 / 2 <-> Call 2 / 2 on settlement.nr) " &
+              "beside Agent Activity with expanded MCP tool cards and Accept Changes"),
+      story("NoirAgentActivityCollapsed", "Noir Agent Activity: Collapsed", "layout",
+            "noir-workbench", "agent-activity-collapsed",
+            description = "Full-screen CodeTracer workbench showing calm collapsed post-turn " &
+              "Agent Activity cards beside the green patched settlement.nr Flow editor"),
+      story("NoirAgentActivityExpanded", "Noir Agent Activity: Expanded", "layout",
+            "noir-workbench", "agent-activity-expanded",
+            description = "Full-screen CodeTracer workbench showing expanded Agent Activity " &
+              "MCP tool cards (Value Origin and Tracepoint drawers open) beside LiveDiff Call 2 / 2"),
       story("StandaloneAppShell", "Standalone App Shell", "layout",
             "standalone-app-shell"),
       panel("Welcome", "Welcome", "welcome-screen"),

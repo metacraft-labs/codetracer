@@ -131,25 +131,31 @@ proc annotateWrappedBn254Fields*(s: string): string =
 proc unwrapMcpJsonString(raw: string): JsonNode =
   ## Parse raw JSON or MCP `[{"text":"{...}","type":"text"}]` wrapper cleanly.
   let trimmed = raw.strip()
-  if trimmed.len == 0: return nil
+  if trimmed.len == 0 or trimmed[0] notin {'{', '['}: return nil
   try:
     var node = parseJson(trimmed)
     if node.kind == JArray and node.len > 0 and node[0].kind == JObject:
       let inner = node[0].getOrDefault("text")
       if inner != nil and inner.kind == JString:
-        try:
-          return parseJson(inner.getStr())
-        except CatchableError:
-          return inner
+        let innerStr = inner.getStr().strip()
+        if innerStr.len > 0 and innerStr[0] in {'{', '['}:
+          try:
+            return parseJson(innerStr)
+          except:
+            return inner
+        return inner
     if node.kind == JObject and node.hasKey("content") and node["content"].kind == JArray and node["content"].len > 0:
       let c0 = node["content"][0]
       if c0.kind == JObject and c0.hasKey("text") and c0["text"].kind == JString:
-        try:
-          return parseJson(c0["text"].getStr())
-        except CatchableError:
-          return c0["text"]
+        let c0Str = c0["text"].getStr().strip()
+        if c0Str.len > 0 and c0Str[0] in {'{', '['}:
+          try:
+            return parseJson(c0Str)
+          except:
+            return c0["text"]
+        return c0["text"]
     return node
-  except CatchableError:
+  except:
     return nil
 
 proc formatDiffDisplayPath*(path: string; workspaceRoot: string = ""): string {.noSideEffect.}
