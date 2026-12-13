@@ -262,6 +262,11 @@ proc sidecarRequestRows*(manifestPath: string): seq[RequestRow] =
 proc printRequestRows(rows: seq[RequestRow], opts: PrintOptions) =
   ## Render request rows.  Shared by the span-stream and sidecar paths so the
   ## two can never present different columns for the same recording.
+  ##
+  ## The closing `Total: N requests` counts the rows printed: the rows the
+  ## filters keep, cut at `--limit` when one is given.  `--limit`'s help is
+  ## "Maximum number of events to print" and nothing else defines the total
+  ## under a limit, so a row the limit refuses is neither printed nor counted.
   if opts.format == "csv":
     echo "method,url,status_code,duration_ms,status"
   elif opts.format != "json":
@@ -278,9 +283,12 @@ proc printRequestRows(rows: seq[RequestRow], opts: PrintOptions) =
     if opts.function.len > 0 and opts.function notin row.url:
       continue
 
-    inc count
-    if opts.limit > 0 and count > opts.limit:
+    # Test the limit BEFORE counting the row: counting first made the row
+    # that hit the limit part of the total although it was never printed
+    # (`--limit 2` over four requests printed two rows and "Total: 3").
+    if opts.limit > 0 and count >= opts.limit:
       break
+    inc count
 
     if opts.format == "json":
       echo row.raw

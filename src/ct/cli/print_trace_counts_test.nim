@@ -1,0 +1,183 @@
+## print_trace_counts_test.nim
+##
+## What `ct print` counts, and that every count it reports is the count of
+## what it says it counted.
+##
+## * **The request total under `--limit`.** `printRequestRows` advanced its
+##   counter before it tested the limit, so the row that hit the limit was
+##   counted and then dropped: `ct print --limit 2` over four requests
+##   printed two rows and then `Total: 3 requests`. The total is the number
+##   of rows printed. `--limit`'s help is "Maximum number of events to
+##   print", and nothing else (`ct print --help`, `tests/test_ct_print.sh`,
+##   the docs) says what the total is under a limit; the only total that
+##   script pins is a filter's (`--filter errors` over the span-stream
+##   fixture: `Total: 3 requests`), which is the rows that matched and were
+##   printed. So under a limit the total is what was printed, never the row
+##   that was refused.
+##
+## No mocks: real manifests and a real container in real temporary
+## directories, through the production entry points. A print runs in a
+## child process (this binary, re-executed with `ChildFlag`) because
+## `runPrint` writes to standard output and may end the process, and the
+## suite has to read what it wrote.
+##
+## Lane: `ct-cli-units` (discovered by `src/ct/**/*_test.nim`).
+
+import
+  std / [ os, osproc, sequtils, streams, strutils, tempfiles, unittest ],
+  ./print_trace
+
+const
+  ChildFlag = "--print-trace-counts-child"
+    ## argv[1] of a child that prints one trace (see `runChildPrint`).
+  NoValue = "-"
+    ## Stands for an empty option on the child's command line, where an empty
+    ## argument would be easy to lose.
+  SpanFixture = currentSourcePath().parentDir() / ".." / ".." / "db-backend" /
+    "tests" / "fixtures" / "span_stream" / "web_session.ct"
+    ## Written by the canonical span-stream writer (its `regenerate.sh` sits
+    ## beside it): nine web requests, three of them errors.
+
+# ---------------------------------------------------------------------------
+# The child: one `ct print` of one trace
+# ---------------------------------------------------------------------------
+
+proc orEmpty(arg: string): string =
+  if arg == NoValue: "" else: arg
+
+proc runChildPrint() =
+  ## `<this binary> ChildFlag <path> <limit> <filter> <format>`: print the
+  ## trace through the production entry point, as `ct print` does, and exit.
+  let opts = PrintOptions(
+    path: paramStr(2),
+    limit: parseInt(paramStr(3)),
+    filter: orEmpty(paramStr(4)),
+    format: orEmpty(paramStr(5)))
+  runPrint(opts)
+  quit(0)
+
+# Must come before any `suite`: the child prints, it does not run tests.
+if paramCount() == 5 and paramStr(1) == ChildFlag:
+  runChildPrint()
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+proc printed(path: string; limit = 0; filter = ""; format = "text"): string =
+  ## Everything `ct print` writes for `path` with these options (standard
+  ## output and standard error together). A child that fails is a test
+  ## failure, reported with what it wrote.
+  let child = startProcess(getAppFilename(),
+    args = [ChildFlag, path, $limit,
+            (if filter.len == 0: NoValue else: filter),
+            (if format.len == 0: NoValue else: format)],
+    options = {poStdErrToStdOut})
+  result = child.outputStream.readAll()
+  let code = child.waitForExit()
+  child.close()
+  check code == 0
+  if code != 0:
+    checkpoint "the child printing " & path & " exited " & $code & ":\n" &
+      result
+
+proc linesWith(output, needle: string): int =
+  ## How many lines of `output` contain `needle`.
+  output.splitLines().countIt(needle in it)
+
+proc totalLine(output: string): string =
+  ## The `Total: ...` line of a text listing, or "" when there is none.
+  for line in output.splitLines():
+    if line.startsWith("Total: "):
+      return line
+  ""
+
+proc scratchDir(name: string): string =
+  ## A fresh, empty directory for one test.
+  result = createTempDir("ct-print-counts-", "-" & name)
+
+const ItemUrl = "/api/item/"
+  ## Every request URL of `writeManifest` starts with this, and no other
+  ## line of a listing contains it, so it counts the request rows.
+
+proc writeManifest(dir: string; statuses: openArray[string]): string =
+  ## A legacy span manifest (`session_manifest.jsonl`) in `dir`, one web
+  ## request per entry of `statuses` ("ok" or "error"), at
+  ## `/api/item/<n>`. Returns the manifest's path.
+  result = dir / "session_manifest.jsonl"
+  var text = ""
+  for i, status in statuses:
+    let code = if status == "error": "500" else: "200"
+    text.add """{"span_type":"web-request","metadata":{"http.method":"GET",""" &
+      """"http.url":"""" & ItemUrl & $(i + 1) & """","http.status_code":"""" &
+      code & """","http.duration_ms":"5"},"status":"""" & status & """"}""" &
+      "\n"
+  writeFile(result, text)
+
+# ---------------------------------------------------------------------------
+# The request total under --limit
+# ---------------------------------------------------------------------------
+
+suite "ct print: the request total is the rows printed":
+  test "--limit 2 over four requests prints two rows and a total of 2":
+    let manifest = writeManifest(scratchDir("limit-2"), ["ok", "ok", "ok", "ok"])
+    let output = printed(manifest, limit = 2)
+    checkpoint output
+    check linesWith(output, ItemUrl) == 2
+    check totalLine(output) == "Total: 2 requests"
+
+  test "--limit 1 prints one row and a total of 1":
+    let manifest = writeManifest(scratchDir("limit-1"), ["ok", "ok", "ok"])
+    let output = printed(manifest, limit = 1)
+    checkpoint output
+    check linesWith(output, ItemUrl) == 1
+    check totalLine(output) == "Total: 1 requests"
+
+  test "a limit equal to the request count prints them all":
+    let manifest = writeManifest(scratchDir("limit-exact"), ["ok", "ok", "ok"])
+    let output = printed(manifest, limit = 3)
+    checkpoint output
+    check linesWith(output, ItemUrl) == 3
+    check totalLine(output) == "Total: 3 requests"
+
+  test "a limit above the request count, and no limit, print them all":
+    let manifest = writeManifest(scratchDir("limit-above"),
+      ["ok", "error", "ok", "ok"])
+    for limit in [0, 4, 10]:
+      let output = printed(manifest, limit = limit)
+      checkpoint "limit " & $limit & ":\n" & output
+      check linesWith(output, ItemUrl) == 4
+      check totalLine(output) == "Total: 4 requests"
+
+  test "the limit applies to the rows a filter keeps, and so does the total":
+    # Three errors among five requests: `--filter errors --limit 2` prints
+    # the first two errors, and its total is those two.
+    let manifest = writeManifest(scratchDir("limit-filter"),
+      ["ok", "error", "error", "ok", "error"])
+    let output = printed(manifest, limit = 2, filter = "errors")
+    checkpoint output
+    check linesWith(output, ItemUrl) == 2
+    check linesWith(output, ItemUrl & "2") == 1
+    check linesWith(output, ItemUrl & "3") == 1
+    check totalLine(output) == "Total: 2 requests"
+    # Without the limit the filter's total is every error: the total the
+    # shell contract pins for the span stream, here for the sidecar.
+    check totalLine(printed(manifest, filter = "errors")) == "Total: 3 requests"
+
+  test "--format csv and json print no more rows than the limit":
+    let manifest = writeManifest(scratchDir("limit-formats"),
+      ["ok", "ok", "ok", "ok"])
+    for format in ["csv", "json"]:
+      let output = printed(manifest, limit = 2, format = format)
+      checkpoint format & ":\n" & output
+      check linesWith(output, ItemUrl) == 2
+      check totalLine(output) == ""
+
+  test "the span stream's listing has the same total under --limit":
+    # The container path renders through the same `printRequestRows`, so it
+    # must report the same total for the same limit.
+    check fileExists(SpanFixture)
+    let output = printed(SpanFixture, limit = 2)
+    checkpoint output
+    check totalLine(output) == "Total: 2 requests"
+    check totalLine(printed(SpanFixture)) == "Total: 9 requests"
