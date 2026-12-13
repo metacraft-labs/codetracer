@@ -6425,9 +6425,15 @@ Two traps in the same area, both live:
   plan is written before the window restructures the tree). The pixel reading
   of the window's first screen is `ci/test/plat45-arrangement-window.sh` +
   `just plat45-window-record` -> `src/tests/visual/plat45-gpui-arrangement.json`.
-- A TERMINAL TAB STRIP DOES NOT SCROLL TO ITS ACTIVE TAB: `tabRow` lays the
-  labels out left to right and the region's edge cuts them, so in a narrow
-  stack the active label can be clipped. Since PLAT-47 `tabRow`'s TEXT does not
+- A TERMINAL TAB STRIP SCROLLS TO ITS ACTIVE TAB when its labels do not fit
+  (`tab_strip.tabStripView`: a window from `tabStripFirst(tabs, active,
+  width - 2)`, `‹` / `›` on the end cells). The painter (`shell.paintTabRow`)
+  and the click-to-tab hit-test (`binding.tabAtCell` / `stackTabAt`, and the
+  zoomed strip's press in `runtime`) read that one value at the painted width
+  (`binding.stripWidthOf` = `cells.paneFrame(area, geom.inner).box.width`);
+  `tabSpans` / `tabSpanAt` are the UNSCROLLED table, which the drop hit-test
+  (`goldenHitOf`, `tabSlotCaret`) still reads, and a strip with a drag's
+  placeholder open is drawn unscrolled. Since PLAT-47 `tabRow`'s TEXT does not
   mark the active tab at all (no brackets, no `─` rule); only the painter's
   role (`shell.paintTabRow`: srTabActive vs srTabInactive) does, so a test
   that wants the active tab must read styles, not text.
@@ -6440,10 +6446,12 @@ Two traps in the same area, both live:
     table, `tui/app/theme/editor_theme.TokenClassScope`; `UnmappedCaptures`
     (in `tests/test_plat47_editor_theme.nim`, its only reader) lists
     lexical-looking grammar categories with no class (coverage test).
-  * Pane frames: `shell.paneFrame` gives each pane a right `│` AND a bottom `─`
-    divider when not flush; `paintDividers` joins junctions and paints the
-    focus ring (`focusRing`: all four sides, whoever owns the divider) in
-    srBorderFocused = `ui/border/primary` (desktop's measured outline).
+  * Pane frames: `paneFrame` (in `layout/cells.nim` since the tab-strip click
+    fix, re-exported by `shell`) gives each pane a right `│` divider when not
+    flush (PLAT-50 removed the bottom `─` one); `paintDividers` joins
+    junctions and paints the focus ring (`focusRing`: all four sides,
+    whoever owns the divider) in srBorderFocused = `ui/border/primary`
+    (desktop's measured outline).
   * FILES was empty in the tty because only `host/headless.nim` filled
     `app.fileTree`; `tui_session.refresh` fills it now (and the call trace
     from the session's `CalltraceVM`). `TuiSession.calltrace` is NOT

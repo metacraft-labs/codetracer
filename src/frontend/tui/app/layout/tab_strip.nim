@@ -60,6 +60,16 @@
 ## reflow when a tab is activated. One space separates neighbouring labels.
 ## That constancy is not cosmetic — it is what makes a drop caret computed on
 ## one frame land on the same column on the next.
+##
+## ## A strip its labels do not fit SCROLLS, and is hit-tested scrolled
+##
+## `tabSpans` is the UNSCROLLED table: tab `i` where it sits when every label
+## fits. A strip narrower than its labels shows a window of them that keeps
+## the active tab whole (`tabStripFirst`, `tabSpansFrom`, `‹` / `›` on its end
+## cells), and the window is ONE value too — `TabStripView` — which the
+## painter draws and the click-to-tab hit-test reads (`shownTabAt`). While
+## only the painter applied the scroll, a click on a strip scrolled by N tabs
+## landed N tabs early (`app/tests/test_tab_strip_scroll_clicks.nim`).
 
 import ../views/header
 
@@ -131,6 +141,9 @@ proc tabSpanAt*(tabs: seq[string]; active, col: int): int =
   ## -1 rather than a nearest-tab guess: a gap cell is genuinely not over a
   ## tab, and a hit-test that rounded would make the strip's two halves behave
   ## differently for no reason a user could see.
+  ##
+  ## The UNSCROLLED table's answer. A click on a strip as drawn — scrolled
+  ## when its labels do not fit — is read through `shownTabAt` instead.
   if col < 0:
     return -1
   for span in tabSpans(tabs, active):
@@ -228,3 +241,98 @@ proc tabSpansFrom*(tabs: seq[string]; active, first, width: int): seq[TabSpan] =
       break
     result.add TabSpan(index: span.index, startCol: sc,
                        width: min(span.width, width - sc))
+
+type
+  TabStripView* = object
+    ## HOW A STRIP `width` CELLS WIDE SHOWS ITS TABS — scrolled or not — as
+    ## ONE value that the painter (`views/shell.paintTabRow`) draws and the
+    ## click-to-tab hit-test reads (`binding.tabAtCell`, `binding.stackTabAt`,
+    ## the zoomed strip's press in `runtime`).
+    ##
+    ## A strip whose labels fit shows them all from its first cell, where
+    ## `tabSpans` puts them. One whose labels do NOT fit SCROLLS: it shows the
+    ## labels from tab `first` on — the first tab that keeps the ACTIVE one
+    ## whole (`tabStripFirst`) — with `‹` on its first cell when tabs before
+    ## `first` are hidden, and `›` on its last when a label after the window
+    ## is cut or hidden.
+    ##
+    ## **WHY THE HIT-TEST READS THIS AND NOT `tabSpanAt`.** `tabSpanAt` answers
+    ## from the UNSCROLLED table. Until this value existed only the painter
+    ## applied the scroll, so after a strip scrolled by N tabs a click on the
+    ## k-th tab DRAWN there activated the tab the unscrolled table puts under
+    ## that column — tab k, or one hidden behind `‹` — instead of tab N + k.
+    ## Read from one value, the offset, the marks and the clipping cannot come
+    ## apart again; `app/tests/test_tab_strip_scroll_clicks.nim` holds the
+    ## clicks to the strip the shell actually painted.
+    width*: int
+      ## The strip's width in cells: the pane's box (`cells.paneFrame`), the
+      ## width the shell paints the strip at.
+    scrolled*: bool
+      ## The labels are wider than the strip, so it shows a window of them.
+      ## Never below `MinScrolledStripCells`: a strip that narrow is clipped,
+      ## not scrolled.
+    first*: int
+      ## The first tab drawn; 0 unless `scrolled`.
+    leftMark*: bool
+      ## `‹` is drawn on the strip's first cell: tabs before `first` are
+      ## hidden.
+    rightMark*: bool
+      ## `›` is drawn on the strip's last cell: a label after the window is
+      ## cut or hidden.
+    spans*: seq[TabSpan]
+      ## The labels drawn, left to right, RELATIVE to the strip's first column
+      ## (one cell in when `leftMark`), clipped to `width`. A span can reach
+      ## the cell `›` is drawn on; the painter styles it as the span says and
+      ## then draws the mark there, and `tabAt` answers the mark, not the tab.
+
+const
+  MinScrolledStripCells* = 4
+    ## The narrowest strip that scrolls: room for `‹`, `›` and two cells of a
+    ## label between them. A narrower one is clipped at its edge instead.
+
+proc tabStripView*(tabs: seq[string]; active, width: int): TabStripView =
+  ## The strip as shown at `width` cells — see `TabStripView`.
+  ##
+  ## The painter adds one case of its own: while a drag's tab-drop placeholder
+  ## is open in this strip it draws the UNSCROLLED labels with the gap among
+  ## them (`paintTabRow`'s `gapAt`). That is a drag's feedback, and no click
+  ## reads a strip in that state.
+  result = TabStripView(width: max(0, width))
+  result.scrolled = width >= MinScrolledStripCells and
+                    tabStripCells(tabs, active) > width
+  if not result.scrolled:
+    result.spans = tabSpansFrom(tabs, active, 0, width)
+    return
+  # `width - 2`: the active label must end before the cell `›` may take, and
+  # start after the one `‹` takes (`tabStripFirst`).
+  result.first = tabStripFirst(tabs, active, width - 2)
+  result.leftMark = result.first > 0
+  result.spans = tabSpansFrom(tabs, active, result.first, width)
+  # `›` when the LAST label would end past the strip, measured from where the
+  # window puts tab `first` (one cell in when `‹` is drawn).
+  let all = tabSpans(tabs, active)
+  if result.first < all.len:
+    let leftW = if result.leftMark: 1 else: 0
+    let lastEnd = all[^1].startCol - all[result.first].startCol + leftW +
+                  all[^1].width
+    result.rightMark = lastEnd > width
+
+proc tabAt*(view: TabStripView; col: int): int =
+  ## Which tab is DRAWN at the RELATIVE column `col` of the strip, or -1: a
+  ## gap, the filler past the last label, a column outside the strip, or a
+  ## cell `‹` or `›` is drawn on. A mark is not a tab — the tab the unscrolled
+  ## table puts under it is hidden — so a click there activates nothing.
+  if col < 0 or col >= view.width:
+    return -1
+  if (view.leftMark and col == 0) or
+     (view.rightMark and col == view.width - 1):
+    return -1
+  for span in view.spans:
+    if col >= span.startCol and col < span.startCol + span.width:
+      return span.index
+  -1
+
+proc shownTabAt*(tabs: seq[string]; active, width, col: int): int =
+  ## `tabAt` over the strip `width` cells wide: the click-to-tab mapping of a
+  ## strip as it is drawn, scrolled or not.
+  tabStripView(tabs, active, width).tabAt(col)

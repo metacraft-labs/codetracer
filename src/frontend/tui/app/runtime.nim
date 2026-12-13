@@ -6953,7 +6953,9 @@ proc routeMouseReport(rt: TuiRuntime; event: MouseEvent;
   # Read from the PAINTED geometry and the zoomed region's own node: the
   # painted geometry's paths are the zoomed subtree's, not the binding's
   # tree's, so the binding's own strip hit-test would look them up in the
-  # wrong tree.
+  # wrong tree. The column is read through the strip AS DRAWN
+  # (`tab_strip.shownTabAt` at the painted width), as the binding reads it:
+  # a zoomed strip too narrow for its labels is scrolled.
   if rt.shownZoom.active and event.kind == mekPress and
      event.button == mbLeft and binding.interaction.kind == ikNone:
     let idx = geometry.regionIndexAt(event.row, event.col)
@@ -6963,8 +6965,9 @@ proc routeMouseReport(rt: TuiRuntime; event: MouseEvent;
       let at =
         if region.activeTab >= 0 and region.tabs.len > 0 and
            event.row == region.area.row:
-          tabSpanAt(region.tabs, region.activeTab,
-                    event.col - region.area.col)
+          shownTabAt(region.tabs, region.activeTab,
+                     geometry.stripWidthOf(region.area),
+                     event.col - region.area.col)
         else: -1
       if at >= 0 and at < zoomed.children.len and
          zoomed.children[at].kind == lnPane:

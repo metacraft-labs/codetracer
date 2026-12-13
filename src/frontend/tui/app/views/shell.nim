@@ -755,16 +755,17 @@ proc paintTabRow(g: var StyledGrid; row, col: int; tabs: seq[string];
   ##
   ## When all tabs exceed `width` the strip scrolls so the active tab is always
   ## visible: `‹` appears at the left when earlier tabs are hidden, `›` at the
-  ## right when later ones are.
+  ## right when later ones are. WHICH tabs, from where, and the two marks are
+  ## `tab_strip.tabStripView` — the value the click-to-tab hit-test reads too
+  ## (`binding.tabAtCell`), so a click lands on the tab drawn under it.
   let barRole = srTabBar
   let activeRole = if focused: srTabActiveFocused else: srTabActive
   let inactiveRole = srTabInactive
   g.fillSurface(row, col, width, 1, barRole)
   # Overflow: show only the tabs that fit, keeping the active one visible.
   # Drag-and-drop (gapAt >= 0) uses the original full layout unchanged.
-  let totalW = tabStripCells(tabs, active)
-  let overflow = gapAt < 0 and totalW > width and width >= 4
-  let first = if overflow: tabStripFirst(tabs, active, width - 2) else: 0
+  let view = tabStripView(tabs, active, width)
+  let overflow = gapAt < 0 and view.scrolled
   if not overflow:
     if gapAt < 0 or gapCells <= 0:
       let text = tabRow(tabs, active, width)
@@ -787,10 +788,10 @@ proc paintTabRow(g: var StyledGrid; row, col: int; tabs: seq[string];
       g.restyleRole(row, start, w, barRole, tabRole)
   else:
     # Overflow rendering: left indicator, visible tabs, right indicator.
-    let leftW = if first > 0: 1 else: 0
-    let visSpans = tabSpansFrom(tabs, active, first, width)
+    let leftW = if view.leftMark: 1 else: 0
+    let visSpans = view.spans
     # Build the text row for this scrolled view.
-    var line = if first > 0: g.glyphText(grOverflowLeft) else: ""
+    var line = if view.leftMark: g.glyphText(grOverflowLeft) else: ""
     var cursor = leftW
     for span in visSpans:
       while cursor < span.startCol:
@@ -799,11 +800,7 @@ proc paintTabRow(g: var StyledGrid; row, col: int; tabs: seq[string];
       line.add tabLabel(tabs[span.index], span.index == active)
       cursor = span.startCol + span.width
     # Right indicator when any tab is clipped on the right.
-    let allSpans = tabSpans(tabs, active)
-    let lastEnd = if allSpans.len > first:
-      allSpans[^1].startCol - allSpans[first].startCol + leftW + allSpans[^1].width
-    else: 0
-    let hasRight = lastEnd > width
+    let hasRight = view.rightMark
     if hasRight:
       g.paint(row, col, fitCells(line, width - 1), CellStyle(role: barRole))
       # In the bar's role, as the left indicator is (part of `line`): the
@@ -824,38 +821,17 @@ proc paintTabRow(g: var StyledGrid; row, col: int; tabs: seq[string];
       g.fillSurface(row, start, w, 1, tabRole)
       g.restyleRole(row, start, w, barRole, tabRole)
     # Style the overflow indicators with the muted chrome role.
-    if first > 0:
+    if view.leftMark:
       g.fillSurface(row, col, 1, 1, srChromeMuted)
       g.restyleRole(row, col, 1, barRole, srChromeMuted)
     if hasRight:
       g.fillSurface(row, col + width - 1, 1, 1, srChromeMuted)
       g.restyleRole(row, col + width - 1, 1, barRole, srChromeMuted)
 
-type
-  PaneFrame* = object
-    ## Where a pane's own box ends and its divider begins (PLAT-47).
-    box*: CellArea
-      ## The cells the pane's painters get: its rectangle minus its divider.
-    rightDivider*: bool
-      ## The rectangle's last column is a divider: another pane is to the
-      ## right. A pane flush with the body's right edge has none.
-      ##
-      ## PLAT-50: THERE IS NO BOTTOM DIVIDER. PLAT-47 put a `─` row between
-      ## vertically adjacent panes; since PLAT-49 every pane opens with its tab
-      ## strip, and the user (2026-10-02) asked for the row above a tab bar to
-      ## go — the strip IS the separator, as GoldenLayout's header is. A pane
-      ## keeps its whole height; a vertical resize is picked up on the lower
-      ## pane's strip, off its tabs (`binding.dividerAt`).
-
-proc paneFrame*(area, body: CellArea): PaneFrame =
-  ## A pane's frame inside `body`. A rectangle one cell wide keeps that cell
-  ## for its content rather than giving it to a divider.
-  let right = area.col + area.width < body.col + body.width and area.width > 1
-  PaneFrame(
-    box: CellArea(col: area.col, row: area.row,
-                  width: area.width - (if right: 1 else: 0),
-                  height: area.height),
-    rightDivider: right)
+# `PaneFrame` / `paneFrame` — where a pane's own box ends and its divider
+# begins — live in `layout/cells.nim`, re-exported here through `binding`, so
+# the binding's click-to-tab hit-test reads a strip at the width this module
+# paints it (`binding.stripWidthOf`).
 
 proc dividerCells*(regions: seq[PaneRegion]; body: CellArea): HashSet[(int, int)] =
   ## Every divider cell of the screen, as `(row, col)`.

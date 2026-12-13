@@ -150,3 +150,34 @@ proc minContributedHeight*(id: string): int =
   ## A tab strip and one row of the extension's view, as for every pane.
   discard id
   2
+
+type
+  PaneFrame* = object
+    ## Where a pane's own box ends and its divider begins (PLAT-47).
+    ##
+    ## Here rather than in `views/shell.nim`, which paints every pane by it:
+    ## the binding's click-to-tab hit-test has to read a tab strip at the
+    ## width the shell paints it (`binding.stripWidthOf`), and the binding is
+    ## below the shell. `shell` re-exports it, so its callers are unchanged.
+    box*: CellArea
+      ## The cells the pane's painters get: its rectangle minus its divider.
+    rightDivider*: bool
+      ## The rectangle's last column is a divider: another pane is to the
+      ## right. A pane flush with the body's right edge has none.
+      ##
+      ## PLAT-50: THERE IS NO BOTTOM DIVIDER. PLAT-47 put a `─` row between
+      ## vertically adjacent panes; since PLAT-49 every pane opens with its tab
+      ## strip, and the user (2026-10-02) asked for the row above a tab bar to
+      ## go — the strip IS the separator, as GoldenLayout's header is. A pane
+      ## keeps its whole height; a vertical resize is picked up on the lower
+      ## pane's strip, off its tabs (`binding.dividerAt`).
+
+proc paneFrame*(area, body: CellArea): PaneFrame =
+  ## A pane's frame inside `body`. A rectangle one cell wide keeps that cell
+  ## for its content rather than giving it to a divider.
+  let right = area.col + area.width < body.col + body.width and area.width > 1
+  PaneFrame(
+    box: CellArea(col: area.col, row: area.row,
+                  width: area.width - (if right: 1 else: 0),
+                  height: area.height),
+    rightDivider: right)

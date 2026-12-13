@@ -825,7 +825,7 @@ proc regionIndexOfPane(geom: LayoutGeometry; pane: PaneKind): int =
   -1
 
 proc boxOfRegion*(geom: LayoutGeometry; a: CellArea): CellArea =
-  ## A region minus the divider column on its right (`shell.paneFrame`): the
+  ## A region minus the divider column on its right (`cells.paneFrame`): the
   ## pane's own box, GoldenLayout's stack element.
   let flushRight = a.col + a.width >= geom.inner.col + geom.inner.width
   CellArea(col: a.col, row: a.row,
@@ -1663,6 +1663,16 @@ proc moveFocus*(b: LayoutBinding; geom: LayoutGeometry;
 # event onto a gesture.
 # ---------------------------------------------------------------------------
 
+proc stripWidthOf*(geom: LayoutGeometry; area: CellArea): int =
+  ## The width a region's tab strip is PAINTED at: its box, the rectangle
+  ## minus the divider column on its right (`cells.paneFrame`, by which
+  ## `views/shell` paints every pane and its strip).
+  ##
+  ## The click-to-tab hit-test reads a strip at this width and no other,
+  ## because whether the strip scrolls, how far, and where it is clipped all
+  ## depend on it (`tab_strip.tabStripView`).
+  paneFrame(area, geom.inner).box.width
+
 proc tabAtCell(b: LayoutBinding; geom: LayoutGeometry;
                row, col: int): Option[PaneKind] =
   ## Which pane's TAB is under the cell, if the cell is on a tab strip.
@@ -1671,13 +1681,20 @@ proc tabAtCell(b: LayoutBinding; geom: LayoutGeometry;
   ## PLAT-49 part B names the tab AFTER this one over its right half
   ## (GoldenLayout's insertion rule): a click there is still a click on
   ## this tab.
+  ##
+  ## The tab DRAWN there: a strip whose labels do not fit is scrolled, and
+  ## the column is read through the same `tabStripView` the painter drew,
+  ## so a click on the k-th tab shown after a scroll by N is tab N + k — not
+  ## the tab the unscrolled table puts at that column — and a click on `‹`
+  ## or `›` is on no tab.
   let idx = geom.regionIndexAt(row, col)
   if idx < 0:
     return none(PaneKind)
   let region = geom.projection.regions[idx]
   if region.activeTab < 0 or region.tabs.len == 0 or row != region.area.row:
     return none(PaneKind)
-  let at = tabSpanAt(region.tabs, region.activeTab, col - region.area.col)
+  let at = shownTabAt(region.tabs, region.activeTab,
+                      geom.stripWidthOf(region.area), col - region.area.col)
   let panePath = geom.pathOfPane(region.pane)
   if at < 0 or panePath.isNone:
     return none(PaneKind)
@@ -1692,12 +1709,16 @@ proc tabAtCell(b: LayoutBinding; geom: LayoutGeometry;
     return none(PaneKind)
   some(info.get.pane)
 
-proc stackTabAt(b: LayoutBinding; area: CellArea; tabs: seq[string];
-                activeTab: int; path: Option[string]; row, col: int):
-    Option[PaneRef] =
+proc stackTabAt(b: LayoutBinding; geom: LayoutGeometry; area: CellArea;
+                tabs: seq[string]; activeTab: int; path: Option[string];
+                row, col: int): Option[PaneRef] =
+  ## The pane — of either namespace — whose tab is DRAWN at `(row, col)` on
+  ## the strip of the region at `area`: read through the strip as shown,
+  ## scrolled or not, exactly as `tabAtCell` reads a built-in region's.
   if activeTab < 0 or tabs.len == 0 or row != area.row or path.isNone:
     return none(PaneRef)
-  let at = tabSpanAt(tabs, activeTab, col - area.col)
+  let at = shownTabAt(tabs, activeTab, geom.stripWidthOf(area),
+                      col - area.col)
   let stackPath = parentPath(path.get)
   if at < 0 or stackPath.isNone:
     return none(PaneRef)
@@ -1713,15 +1734,15 @@ proc contributedTabAtCell*(b: LayoutBinding; geom: LayoutGeometry;
   let idx = geom.regionIndexAt(row, col)
   if idx >= 0:
     let r = geom.projection.regions[idx]
-    let hit = b.stackTabAt(r.area, r.tabs, r.activeTab, geom.pathOfPane(r.pane),
-                           row, col)
+    let hit = b.stackTabAt(geom, r.area, r.tabs, r.activeTab,
+                           geom.pathOfPane(r.pane), row, col)
     if hit.isSome and hit.get.isContributed: return some(hit.get.id)
     return none(string)
   let c = geom.contributedIndexAt(row, col)
   if c < 0:
     return none(string)
   let r = geom.projection.contributed[c]
-  let hit = b.stackTabAt(r.area, r.tabs, r.activeTab,
+  let hit = b.stackTabAt(geom, r.area, r.tabs, r.activeTab,
                          geom.pathOfContributed(r.id), row, col)
   if hit.isSome and hit.get.isContributed: return some(hit.get.id)
   none(string)
@@ -1734,7 +1755,7 @@ proc builtinTabInContributedAt(b: LayoutBinding; geom: LayoutGeometry;
   if c < 0:
     return none(PaneKind)
   let r = geom.projection.contributed[c]
-  let hit = b.stackTabAt(r.area, r.tabs, r.activeTab,
+  let hit = b.stackTabAt(geom, r.area, r.tabs, r.activeTab,
                          geom.pathOfContributed(r.id), row, col)
   if hit.isSome and not hit.get.isContributed: return some(hit.get.builtin)
   none(PaneKind)
@@ -1787,7 +1808,7 @@ proc dividerAt(b: LayoutBinding; geom: LayoutGeometry;
   ##
   ## PLAT-50: THE HORIZONTAL DIVIDER IS THE LOWER PANE'S TAB STRIP. There is no
   ## divider row between vertically adjacent panes any more (the strip is the
-  ## separator, `shell.paneFrame`), so a vertical resize is picked up on the
+  ## separator, `cells.paneFrame`), so a vertical resize is picked up on the
   ## lower pane's strip row OFF its tabs — the strip's empty ground, the way
   ## GoldenLayout's header is the edge of the stack below a splitter. The pair
   ## answered is the UPPER pane's, as the old divider row's was.
