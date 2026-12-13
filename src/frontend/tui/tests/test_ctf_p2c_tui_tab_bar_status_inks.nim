@@ -138,9 +138,18 @@ suite "CTF-P2c: the tab bars' status inks on their grounds":
     check seen == 8
     # Each popup draws running and waiting sessions (three of them).
     check words >= 8 * 3
-    # Light's popup draws its words on the card (the 800 steps hold) and,
-    # over a panel, on #c8c2b5 (orange and green/800 do not).
-    check on800 > 0
+    # Light's popup drops on surface/primary/tertiary-hover (#cfccc7) over
+    # the window and over a panel alike (`dropGround`). Since D-44 the card
+    # is the window's own colour, and the next step 1.3:1 off it, #d9d6d1, is
+    # the grey of the active tab the popup hangs from, which `dropGround`
+    # passes over. On #cfccc7 green/800 is 4.45:1 and amber/800 4.43:1,
+    # under the floor, so every running and needs-input word there takes
+    # the darker ink (`darker`), and the 800 step holds on none (red/800,
+    # 5.19:1, has no word in these popups). Before D-44 the popup over the
+    # window was on the card, where the 800 steps held. "Light draws
+    # orange/800, 4.5:1 on the buttons' ground" below still covers the
+    # 800 step where it holds.
+    check on800 == 0
     check darker > 0
     if problems.len > 0: echo problems.join("\n")
     check problems.len == 0
