@@ -7,6 +7,13 @@ name: Build ct for the shards
 # ran a scenario (run 43935388749), against that job's 90-minute bound.
 on:
   workflow_call:
+    secrets:
+      ATTIC_TOKEN:
+        required: false
+      CI_TOKEN_PROVIDER_APP_ID:
+        required: false
+      CI_TOKEN_PROVIDER_PRIVATE_KEY:
+        required: false
 
 permissions:
   contents: read
