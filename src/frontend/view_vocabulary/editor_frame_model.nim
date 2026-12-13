@@ -14,7 +14,8 @@
 ##     line starts in, tokenized ahead under a budget the host sets
 ##     (`TokenBudget`: the desktop's is time-based, a native host's can be
 ##     unbounded), moved through an edit by Monaco's rule (a change that leaves
-##     the state it found re-tokenizes only its own lines);
+##     the state it found re-tokenizes only its own lines), and dropped and
+##     rebuilt when the timeline has forgotten the version it was taken at;
 ##   * SOFT WRAP's display rows per line, counted once per version and width;
 ##   * the VERTICAL LAYOUT: folds and hidden areas taken out, view zones and
 ##     wrapped rows put in;
@@ -216,15 +217,44 @@ proc retokenizeChange(m: EditorFrameModel; first0, oldLast0, lineDelta: int;
       m.contexts.add states[i]
     m.contextsValid = first0 + runs.len
 
+proc rebuildTokens(m: EditorFrameModel; budget: TokenBudget) =
+  ## The cache dropped whole and re-tokenized from the first line, for a
+  ## change it cannot be moved through (`followChange` when the timeline has
+  ## forgotten the version the cache was taken at). `m.index` is already the
+  ## new text's.
+  ##
+  ## Every state and run of the old text goes, whatever the budget: an entry
+  ## kept here would be drawn over a new line as that line's tokens, and a
+  ## kept state is what the lines below it are tokenized from. The budget
+  ## only bounds how far the rebuild gets: as far as the cache reached
+  ## before, in lines, and no further (the lines past that were not
+  ## tokenized before either). What it leaves, `contextAt` tokenizes on
+  ## demand from the states put back.
+  let reached = min(m.contextsValid, m.index.lineCount)
+  m.invalidateTokensFrom(0)
+  discard m.contextAt(reached, budget)
+  m.linesRetokenized = m.contextsValid
+
 proc followChange*(m: EditorFrameModel; before: DocumentVersion; beforeText: string;
                    budget = unbounded()) =
-  ## The document moved from `before`: the line index moves by the change
-  ## set, the tokenizer cache by `retokenizeChange`, the decorations by the
-  ## core's mapping.
+  ## The document moved from `before`, whose text was `beforeText`: the line
+  ## index moves by the change set, the tokenizer cache by
+  ## `retokenizeChange`, the decorations by the core's mapping.
+  ##
+  ## When the timeline no longer holds `before`, there is no change set to
+  ## move anything by. That happens when more than `TimelineDepth` versions
+  ## were minted between two frames, in one burst of edits or many. The index
+  ## is then rebuilt from the text, and the tokenizer cache, which holds the
+  ## old text's states and runs, is dropped and rebuilt (`rebuildTokens`)
+  ## rather than kept.
   let now = m.doc.timeline.version
   if now == before: return
-  let known = m.doc.timeline.knows(before)
-  let cs = if known: m.doc.timeline.delta(before) else: identityChangeSet(beforeText.len)
+  if not m.doc.timeline.knows(before):
+    m.index = buildLineIndex(m.doc.state.docText, now)
+    m.rebuildTokens(budget)
+    m.decos.followDocument(m.doc)
+    return
+  let cs = m.doc.timeline.delta(before)
   let oldIx = if m.index.built and m.index.version == before and
                  m.index.textLen == beforeText.len: m.index
               else: buildLineIndex(beforeText, before)
@@ -233,8 +263,7 @@ proc followChange*(m: EditorFrameModel; before: DocumentVersion; beforeText: str
   for r in cs.changedRangeSeq(individual = true):
     firstLine0 = min(firstLine0, oldIx.lineOfOffset(r.fromA))
     lastLine0 = max(lastLine0, oldIx.lineOfOffset(r.toA))
-  m.index = if known: updatedLineIndex(oldIx, cs, m.doc.state.docText, now)
-            else: buildLineIndex(m.doc.state.docText, now)
+  m.index = updatedLineIndex(oldIx, cs, m.doc.state.docText, now)
   if firstLine0 != high(int):
     m.retokenizeChange(firstLine0, lastLine0, m.index.lineCount - oldIx.lineCount, budget)
   m.decos.followDocument(m.doc)
