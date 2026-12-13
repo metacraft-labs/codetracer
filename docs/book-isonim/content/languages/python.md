@@ -65,4 +65,5 @@ See [Live HTTP Request Tracking — Python](/live_replay/live_http_requests#pyth
 ## Next steps
 
 - Inspect all Python recorder flags (`--activation-path`, `--trace-filter`, `--io-capture`) in the [Recorder CLI Reference](/reference/recorders#python-recorder).
+- Query recorded Python traces programmatically with [[sym:open_trace]] and [[sym:Trace]] in the [Python SDK Reference](/reference/sdk).
 - Trace any variable backward with [Value Origin Tracking](/core_debugging/value_origin_tracking).

@@ -1,0 +1,2435 @@
+{
+  "schema": "cli-ref/1",
+  "program": "ct",
+  "version": "0.3",
+  "summary": "CodeTracer command-line interface for recording executions, time-travel replay, LiveDiff code review, workspace test certificates, and CI automation.",
+  "parsing": {
+    "flagMatching": "ignoreStyle",
+    "commandMatching": "ignoreStyle",
+    "rules": [
+      "Place `ct` options before `--` and target program flags after `--`.",
+      "One-letter flags are case-sensitive (`-T` is distinct from `-t`).",
+      "Both `--flag value` and `--flag=value` (or `--flag:value`) forms are accepted."
+    ]
+  },
+  "exitCodes": [
+    {
+      "code": 0,
+      "name": "OK",
+      "severity": "success",
+      "meaning": "Command completed successfully (or verification passed).",
+      "recovery": "No action required."
+    },
+    {
+      "code": 1,
+      "name": "RUNTIME_ERROR",
+      "severity": "error",
+      "meaning": "Recording, replay, upload, or quality verification failed.",
+      "recovery": "Inspect stderr diagnostics or run `ct doctor` to verify recorder and runtime readiness."
+    },
+    {
+      "code": 2,
+      "name": "USAGE_ERROR",
+      "severity": "warning",
+      "meaning": "Invalid command-line flags, missing required argument, or mutually exclusive options.",
+      "recovery": "Run `ct <subcommand> --help` and place program arguments after `--`."
+    }
+  ],
+  "command": {
+    "name": "ct",
+    "help": "Time-travel debugger CLI — record once, replay anywhere.",
+    "parameters": [
+      {
+        "name": "cwd",
+        "kind": "flag",
+        "spellings": [
+          "--cwd"
+        ],
+        "valueMode": "required",
+        "valueName": "string",
+        "metavar": "<cwd>",
+        "required": false,
+        "help": "Working directory for CodeTracer (useful when launched via macOS 'open' which starts with cwd=/)",
+        "envVars": [
+          "CODETRACER_CWD"
+        ]
+      },
+      {
+        "name": "env-file",
+        "kind": "flag",
+        "spellings": [
+          "--env-file"
+        ],
+        "valueMode": "required",
+        "valueName": "string",
+        "metavar": "<env-file>",
+        "required": false,
+        "help": "Environment file(s) to load (newline-separated KEY=VALUE format). Can be specified multiple times; later files override earlier ones.",
+        "envVars": [
+          "CODETRACER_ENV_FILE"
+        ]
+      },
+      {
+        "name": "env0-file",
+        "kind": "flag",
+        "spellings": [
+          "--env0-file"
+        ],
+        "valueMode": "required",
+        "valueName": "string",
+        "metavar": "<env0-file>",
+        "required": false,
+        "help": "Environment file(s) to load (null-separated KEY=VALUE format from 'env -0'). Can be specified multiple times; later files override earlier ones.",
+        "envVars": [
+          "CODETRACER_ENV0_FILE"
+        ]
+      },
+      {
+        "name": "tmp-env-file",
+        "kind": "flag",
+        "spellings": [
+          "--tmp-env-file"
+        ],
+        "valueMode": "required",
+        "valueName": "string",
+        "metavar": "<tmp-env-file>",
+        "required": false,
+        "help": "Temporary environment file(s) to load (newline-separated KEY=VALUE format). Files are deleted after loading.",
+        "envVars": [
+          "CODETRACER_TMP_ENV_FILE"
+        ]
+      },
+      {
+        "name": "tmp-env0-file",
+        "kind": "flag",
+        "spellings": [
+          "--tmp-env0-file"
+        ],
+        "valueMode": "required",
+        "valueName": "string",
+        "metavar": "<tmp-env0-file>",
+        "required": false,
+        "help": "Temporary environment file(s) to load (null-separated KEY=VALUE format from 'env -0'). Files are deleted after loading.",
+        "envVars": [
+          "CODETRACER_TMP_ENV0_FILE"
+        ]
+      },
+      {
+        "name": "new-tab",
+        "kind": "flag",
+        "spellings": [
+          "--new-tab"
+        ],
+        "valueMode": "none",
+        "valueName": "bool",
+        "metavar": "",
+        "required": false,
+        "help": "Open trace as a new tab in the existing window (overrides config)",
+        "default": "false",
+        "envVars": [
+          "CODETRACER_NEW_TAB"
+        ]
+      },
+      {
+        "name": "new-window",
+        "kind": "flag",
+        "spellings": [
+          "--new-window"
+        ],
+        "valueMode": "none",
+        "valueName": "bool",
+        "metavar": "",
+        "required": false,
+        "help": "Open trace in a new Electron window (overrides config)",
+        "default": "false",
+        "envVars": [
+          "CODETRACER_NEW_WINDOW"
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "name": "record",
+        "help": "Record a program execution into a CodeTracer trace container.",
+        "group": "Recording & Replay",
+        "parameters": [
+          {
+            "name": "lang",
+            "kind": "flag",
+            "spellings": [
+              "--lang"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<lang>",
+            "required": false,
+            "help": "Language of the recording (auto-detected from the program path).",
+            "longHelp": "Leave blank to auto-detect. Python scripts use the db backend and run with the same interpreter you would get from `python`, honoring CODETRACER_PYTHON_INTERPRETER, PYTHON_EXECUTABLE, PYTHONEXECUTABLE, PYTHON, or PATH. Ensure that interpreter has the codetracer_python_recorder package installed.",
+            "envVars": [
+              "CODETRACER_LANG"
+            ]
+          },
+          {
+            "name": "output-folder",
+            "kind": "flag",
+            "spellings": [
+              "--output-folder",
+              "-o"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<output-folder>",
+            "required": false,
+            "help": "Output folder for the recording",
+            "default": ".",
+            "envVars": [
+              "CODETRACER_OUTPUT_FOLDER"
+            ]
+          },
+          {
+            "name": "backend",
+            "kind": "flag",
+            "spellings": [
+              "--backend"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<backend>",
+            "required": false,
+            "help": "Native recording backend. MCR is the default on every host, and `mcr` also pins it. Linux additionally accepts `rr`; Windows accepts `ttd`. A value this host cannot honour is refused, never silently downgraded. Not a language selector: see --lang.",
+            "envVars": [
+              "CODETRACER_BACKEND"
+            ]
+          },
+          {
+            "name": "export",
+            "kind": "flag",
+            "spellings": [
+              "--export",
+              "-e"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<export>",
+            "required": false,
+            "help": "Export zip file for the recording",
+            "envVars": [
+              "CODETRACER_EXPORT"
+            ]
+          },
+          {
+            "name": "stylus-trace",
+            "kind": "flag",
+            "spellings": [
+              "--stylus-trace",
+              "-t"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<stylus-trace>",
+            "required": false,
+            "help": "Path to a stylus emv trace json file",
+            "envVars": [
+              "CODETRACER_STYLUS_TRACE"
+            ]
+          },
+          {
+            "name": "address",
+            "kind": "flag",
+            "spellings": [
+              "--address",
+              "-a"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<address>",
+            "required": false,
+            "help": "Address when we are recording in ci mode/environment",
+            "envVars": [
+              "CODETRACER_ADDRESS"
+            ]
+          },
+          {
+            "name": "socket",
+            "kind": "flag",
+            "spellings": [
+              "--socket"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<socket>",
+            "required": false,
+            "help": "Path to socket for sending the trace events metadata when in ci mode/environment",
+            "envVars": [
+              "CODETRACER_SOCKET"
+            ]
+          },
+          {
+            "name": "with-diff",
+            "kind": "flag",
+            "spellings": [
+              "--with-diff"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<with-diff>",
+            "required": false,
+            "help": "Record a diff related to this trace and produce a multitrace. Arg can be `last-commit`, path to a diff file (must be from the current repo!) or a valid `git diff <arg>` arg",
+            "envVars": [
+              "CODETRACER_WITH_DIFF"
+            ]
+          },
+          {
+            "name": "upload",
+            "kind": "flag",
+            "spellings": [
+              "--upload"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "metavar": "",
+            "required": false,
+            "help": "upload the trace directly after recording and processing it",
+            "envVars": [
+              "CODETRACER_UPLOAD"
+            ]
+          },
+          {
+            "name": "use-interpose",
+            "kind": "flag",
+            "spellings": [
+              "--use-interpose"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "metavar": "",
+            "required": false,
+            "help": "Record graphics API calls for visual replay (MCR backend only).",
+            "default": "false",
+            "envVars": [
+              "CODETRACER_USE_INTERPOSE"
+            ]
+          },
+          {
+            "name": "server",
+            "kind": "flag",
+            "spellings": [
+              "--server"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "metavar": "",
+            "required": false,
+            "help": "Record a long-lived server. The recording stays readable while it runs, so `ct replay -t <folder>` in another terminal shows requests arriving live; stop it with Ctrl-C.",
+            "default": "false",
+            "envVars": [
+              "CODETRACER_SERVER"
+            ]
+          },
+          {
+            "name": "portable",
+            "kind": "flag",
+            "spellings": [
+              "--portable"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "metavar": "",
+            "required": false,
+            "help": "Make the trace replayable on another machine, or later after its files change: the MCR backend bundles every file the program mapped, their debug symbols and the platform description into the trace, and the rr backend packs the files the trace mapped into it. A backend that cannot do this yet refuses the flag. Also honors CODETRACER_PORTABLE=on|off; --upload implies it, and warns where it is not implemented.",
+            "default": "false",
+            "envVars": [
+              "CODETRACER_PORTABLE"
+            ]
+          },
+          {
+            "name": "record-program",
+            "kind": "positional",
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<record-program>",
+            "required": true,
+            "rest": false,
+            "help": "Program to record",
+            "envVars": [
+              "CODETRACER_RECORDPROGRAM"
+            ]
+          },
+          {
+            "name": "record-args",
+            "kind": "positional",
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<record-args>",
+            "required": false,
+            "rest": true,
+            "help": "Arguments for the recorded program",
+            "longHelp": "Everything after `--` is passed to the recorded program unchanged, including flags.",
+            "envVars": [
+              "CODETRACER_RECORDARGS"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Record a native binary into a trace folder",
+            "commandSh": "ct record -o ./my-trace -- ./target/debug/my_app --flag",
+            "help": "Place ct record options before `--` and target program arguments after `--`."
+          },
+          {
+            "title": "Record a portable MCR trace for cross-machine replay",
+            "commandSh": "ct record --portable -o ./portable-trace -- ./build/server --port 8080",
+            "help": "Embeds mapped binaries, shared libraries, and DWARF symbols into the `.ct` container."
+          },
+          {
+            "title": "Record a long-lived HTTP server for live request inspection",
+            "commandSh": "ct record --server --lang python -o ./py-server server.py",
+            "help": "Keeps the container readable while running so `ct replay -t ./py-server` streams incoming requests."
+          }
+        ]
+      },
+      {
+        "name": "replay",
+        "help": "Open and replay a recorded trace in the Desktop GUI, Terminal UI, or Web UI.",
+        "group": "Recording & Replay",
+        "parameters": [
+          {
+            "name": "id",
+            "kind": "flag",
+            "spellings": [
+              "--id"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<id>",
+            "required": false,
+            "help": "a recording id (UUIDv7) — accepts 8+ char short prefix",
+            "envVars": [
+              "CODETRACER_ID"
+            ]
+          },
+          {
+            "name": "trace-folder",
+            "kind": "flag",
+            "spellings": [
+              "--trace-folder",
+              "-t"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<trace-folder>",
+            "required": false,
+            "help": "the trace output folder or a multitrace archive",
+            "envVars": [
+              "CODETRACER_TRACE_FOLDER"
+            ]
+          },
+          {
+            "name": "last-trace-matching-pattern",
+            "kind": "positional",
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<last-trace-matching-pattern>",
+            "required": false,
+            "rest": false,
+            "help": "a string matching the name of the traced program",
+            "envVars": [
+              "CODETRACER_LASTTRACEMATCHINGPATTERN"
+            ]
+          },
+          {
+            "name": "interactive",
+            "kind": "flag",
+            "spellings": [
+              "--interactive",
+              "-i"
+            ],
+            "valueMode": "required",
+            "valueName": "bool",
+            "metavar": "<interactive>",
+            "required": false,
+            "help": "explicit flag for interactively choosing a trace",
+            "envVars": [
+              "CODETRACER_INTERACTIVE"
+            ]
+          },
+          {
+            "name": "thread-sync-order",
+            "kind": "flag",
+            "spellings": [
+              "--thread-sync-order"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<thread-sync-order>",
+            "required": false,
+            "help": "Thread synchronization order the replay enforces on a Windows native recording: 'total' or 'per-object' (env CT_THREAD_SYNC_ORDER; the flag wins). Unset: the replay backend's default",
+            "envVars": [
+              "CODETRACER_THREAD_SYNC_ORDER"
+            ]
+          },
+          {
+            "name": "os-simulation",
+            "kind": "flag",
+            "spellings": [
+              "--os-simulation"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<os-simulation>",
+            "required": false,
+            "help": "Replay mode for a native recording: 'weak-userspace', 'strong-userspace' or 'strong-kernel' (env CT_OS_SIMULATION; the flag wins). Unset: the replay backend's default",
+            "envVars": [
+              "CODETRACER_OS_SIMULATION"
+            ]
+          },
+          {
+            "name": "follow-request-spans",
+            "kind": "flag",
+            "spellings": [
+              "--follow-request-spans"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<follow-request-spans>",
+            "required": false,
+            "help": "Follow requests in a growing container: '1' or '0' (env CT_FOLLOW_REQUEST_SPANS; the flag wins). Default off",
+            "envVars": [
+              "CODETRACER_FOLLOW_REQUEST_SPANS"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Replay a trace folder in the Desktop GUI",
+            "commandSh": "ct replay --trace-folder=./my-trace"
+          },
+          {
+            "title": "Replay a recording by short UUIDv7 prefix",
+            "commandSh": "ct replay --id=0196f8a2"
+          },
+          {
+            "title": "Follow live HTTP request spans in a growing server recording",
+            "commandSh": "ct replay --trace-folder=./py-server --follow-request-spans=1"
+          }
+        ]
+      },
+      {
+        "name": "run",
+        "help": "Record a program (or open an existing trace path/ID) and immediately launch the replay UI.",
+        "group": "Recording & Replay",
+        "parameters": [
+          {
+            "name": "run-trace-path-or-id",
+            "kind": "positional",
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<run-trace-path-or-id>",
+            "required": true,
+            "rest": false,
+            "help": "If not a valid trace ID, interpreted as a path to a trace, if not a valid path, interpreted as a program to run",
+            "envVars": [
+              "CODETRACER_RUNTRACEPATHORID"
+            ]
+          },
+          {
+            "name": "run-args",
+            "kind": "positional",
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<run-args>",
+            "required": false,
+            "rest": true,
+            "help": "Arguments to forward to trace run command",
+            "envVars": [
+              "CODETRACER_RUNARGS"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Record and immediately open a Python script",
+            "commandSh": "ct run ./app.py --input sample.csv"
+          }
+        ]
+      },
+      {
+        "name": "host",
+        "help": "Serve a recorded trace over HTTP to a local or remote browser tab.",
+        "group": "Recording & Replay",
+        "parameters": [
+          {
+            "name": "port",
+            "kind": "flag",
+            "spellings": [
+              "--port"
+            ],
+            "valueMode": "required",
+            "valueName": "int",
+            "metavar": "<port>",
+            "required": false,
+            "help": "Port to listen on (default: auto-assign; CODETRACER_HOST_PORT)",
+            "envVars": [
+              "CODETRACER_PORT"
+            ]
+          },
+          {
+            "name": "bind",
+            "kind": "flag",
+            "spellings": [
+              "--bind"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<bind>",
+            "required": false,
+            "help": "Interface to bind (default: 127.0.0.1; CODETRACER_HOST_BIND)",
+            "envVars": [
+              "CODETRACER_BIND"
+            ]
+          },
+          {
+            "name": "backend-socket-port",
+            "kind": "flag",
+            "spellings": [
+              "--backend-socket-port"
+            ],
+            "valueMode": "required",
+            "valueName": "int",
+            "metavar": "<backend-socket-port>",
+            "required": false,
+            "help": "Port to listen on for backend socket",
+            "envVars": [
+              "CODETRACER_BACKEND_SOCKET_PORT"
+            ]
+          },
+          {
+            "name": "frontend-socket",
+            "kind": "flag",
+            "spellings": [
+              "--frontend-socket"
+            ],
+            "valueMode": "required",
+            "valueName": "int",
+            "metavar": "<frontend-socket>",
+            "required": false,
+            "help": "Port to listen on for frontend socket",
+            "envVars": [
+              "CODETRACER_FRONTEND_SOCKET"
+            ]
+          },
+          {
+            "name": "frontend-socket-parameters",
+            "kind": "flag",
+            "spellings": [
+              "--frontend-socket-parameters"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<frontend-socket-parameters>",
+            "required": false,
+            "help": "Parameters to forward to frontend socket",
+            "envVars": [
+              "CODETRACER_FRONTEND_SOCKET_PARAMETERS"
+            ]
+          },
+          {
+            "name": "idle-timeout",
+            "kind": "flag",
+            "spellings": [
+              "--idle-timeout"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<idle-timeout>",
+            "required": false,
+            "help": "Host idle timeout (e.g., 30s, 5m, 1h). Default 10m. Use 0/never to disable.",
+            "envVars": [
+              "CODETRACER_IDLE_TIMEOUT"
+            ]
+          },
+          {
+            "name": "trace-path",
+            "kind": "flag",
+            "spellings": [
+              "--trace-path"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<trace-path>",
+            "required": false,
+            "help": "Path to a .ct file, trace folder, or local trace-storage manifest to auto-import and host. Skips the need for a separate ct import.",
+            "envVars": [
+              "CODETRACER_TRACE_PATH"
+            ]
+          },
+          {
+            "name": "manifest",
+            "kind": "flag",
+            "spellings": [
+              "--manifest"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<manifest>",
+            "required": false,
+            "help": "Path to a local shared trace-storage or recording manifest to host.",
+            "envVars": [
+              "CODETRACER_MANIFEST"
+            ]
+          },
+          {
+            "name": "storage-base-url",
+            "kind": "flag",
+            "spellings": [
+              "--storage-base-url"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<storage-base-url>",
+            "required": false,
+            "help": "Base URL for storage-server manifest object reads. Also honors CODETRACER_STORAGE_BASE_URL.",
+            "envVars": [
+              "CODETRACER_STORAGE_BASE_URL"
+            ]
+          },
+          {
+            "name": "storage-tenant-id",
+            "kind": "flag",
+            "spellings": [
+              "--storage-tenant-id"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<storage-tenant-id>",
+            "required": false,
+            "help": "Tenant id for storage-server object reads. Also honors CODETRACER_STORAGE_TENANT_ID.",
+            "envVars": [
+              "CODETRACER_STORAGE_TENANT_ID"
+            ]
+          },
+          {
+            "name": "storage-token",
+            "kind": "flag",
+            "spellings": [
+              "--storage-token"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<storage-token>",
+            "required": false,
+            "help": "Replay credential bearer token for storage-server object reads. Also honors CODETRACER_STORAGE_REPLAY_TOKEN.",
+            "envVars": [
+              "CODETRACER_STORAGE_TOKEN"
+            ]
+          },
+          {
+            "name": "storage-protocol",
+            "kind": "flag",
+            "spellings": [
+              "--storage-protocol"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<storage-protocol>",
+            "required": false,
+            "help": "Storage protocol selector (default local-storage). Also honors CODETRACER_STORAGE_PROTOCOL.",
+            "envVars": [
+              "CODETRACER_STORAGE_PROTOCOL"
+            ]
+          },
+          {
+            "name": "host-trace-arg",
+            "kind": "positional",
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<host-trace-arg>",
+            "required": false,
+            "rest": false,
+            "help": "Trace id to run. If not a valid trace id, treats it as a trace folder",
+            "envVars": [
+              "CODETRACER_HOSTTRACEARG"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Host a `.ct` container on a fixed local port",
+            "commandSh": "ct host --trace-path=./my-trace --port 8090 --bind 127.0.0.1"
+          }
+        ]
+      },
+      {
+        "name": "print",
+        "help": "Stream or verify recorded trace events directly on the command line.",
+        "group": "Inspection & Diagnostics",
+        "parameters": [
+          {
+            "name": "print-path",
+            "kind": "positional",
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<print-path>",
+            "required": true,
+            "rest": false,
+            "help": "Path to trace directory, .ct file, or JSONL manifest",
+            "envVars": [
+              "CODETRACER_PRINTPATH"
+            ]
+          },
+          {
+            "name": "filter",
+            "kind": "flag",
+            "spellings": [
+              "--filter",
+              "-f"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<filter>",
+            "required": false,
+            "help": "Filter events (e.g. 'calls', 'steps', 'http', 'errors')",
+            "envVars": [
+              "CODETRACER_FILTER"
+            ]
+          },
+          {
+            "name": "function",
+            "kind": "flag",
+            "spellings": [
+              "--function"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<function>",
+            "required": false,
+            "help": "Show only events for this function name",
+            "envVars": [
+              "CODETRACER_FUNCTION"
+            ]
+          },
+          {
+            "name": "limit",
+            "kind": "flag",
+            "spellings": [
+              "--limit",
+              "-n"
+            ],
+            "valueMode": "required",
+            "valueName": "int",
+            "metavar": "<limit>",
+            "required": false,
+            "help": "Maximum number of events to print",
+            "envVars": [
+              "CODETRACER_LIMIT"
+            ]
+          },
+          {
+            "name": "format",
+            "kind": "flag",
+            "spellings": [
+              "--format"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<format>",
+            "required": false,
+            "help": "Output format: text (default), json, csv",
+            "envVars": [
+              "CODETRACER_FORMAT"
+            ]
+          },
+          {
+            "name": "verify",
+            "kind": "flag",
+            "spellings": [
+              "--verify"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "metavar": "",
+            "required": false,
+            "help": "Verify recording quality (exit 0 if valid, 1 if not). Checks: trace files exist, events present, HTTP requests found.",
+            "default": "false",
+            "envVars": [
+              "CODETRACER_VERIFY"
+            ]
+          },
+          {
+            "name": "follow",
+            "kind": "flag",
+            "spellings": [
+              "--follow",
+              "-F"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "metavar": "",
+            "required": false,
+            "help": "Follow mode: watch for new events (like tail -f)",
+            "default": "false",
+            "envVars": [
+              "CODETRACER_FOLLOW"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Print HTTP events from a server trace as JSON",
+            "commandSh": "ct print ./py-server --filter http --format json --limit 50"
+          },
+          {
+            "title": "Verify recording quality in CI (exit 0 on valid, 1 on invalid)",
+            "commandSh": "ct print ./my-trace --verify"
+          }
+        ]
+      },
+      {
+        "name": "review",
+        "help": "Open a LiveDiff review dataset (`review.json` directory) in the Desktop GUI.",
+        "group": "LiveDiff & Code Review",
+        "parameters": [
+          {
+            "name": "review-path",
+            "kind": "positional",
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<review-path>",
+            "required": false,
+            "rest": false,
+            "help": "Path to a review dataset: a review.json file, or a directory produced by `ct review collect`",
+            "envVars": [
+              "CODETRACER_REVIEWPATH"
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "name": "collect",
+            "help": "Build a self-contained LiveDiff review dataset (`review.json`) from a git diff and recorded traces.",
+            "parameters": [
+              {
+                "name": "repo",
+                "kind": "flag",
+                "spellings": [
+                  "--repo"
+                ],
+                "valueMode": "required",
+                "valueName": "dir",
+                "metavar": "<dir>",
+                "help": "Path to the git repository root."
+              },
+              {
+                "name": "diff",
+                "kind": "flag",
+                "spellings": [
+                  "--diff"
+                ],
+                "valueMode": "required",
+                "valueName": "revrange",
+                "metavar": "<base..head>",
+                "help": "Git revision range to diff (e.g. `main..HEAD`). Mutually exclusive with `--diff-file`.",
+                "conflictsWith": [
+                  "diff-file"
+                ]
+              },
+              {
+                "name": "diff-file",
+                "kind": "flag",
+                "spellings": [
+                  "--diff-file"
+                ],
+                "valueMode": "required",
+                "valueName": "file",
+                "metavar": "<path>",
+                "help": "Path to a unified diff file. Mutually exclusive with `--diff`.",
+                "conflictsWith": [
+                  "diff"
+                ]
+              },
+              {
+                "name": "recordings",
+                "kind": "flag",
+                "spellings": [
+                  "--recordings"
+                ],
+                "valueMode": "required",
+                "valueName": "dir",
+                "metavar": "<dir>",
+                "required": true,
+                "help": "Directory containing recorded traces to index into the review dataset."
+              },
+              {
+                "name": "output",
+                "kind": "flag",
+                "spellings": [
+                  "--output",
+                  "-o"
+                ],
+                "valueMode": "required",
+                "valueName": "dir",
+                "metavar": "<dir>",
+                "required": true,
+                "help": "Output directory where `review.json` and `manifest.dr` are written."
+              }
+            ],
+            "examples": [
+              {
+                "title": "Collect a LiveDiff review dataset from git diff",
+                "commandSh": "ct review collect --repo . --diff main..HEAD --recordings ./traces -o ./review-out"
+              }
+            ]
+          },
+          {
+            "name": "inspect",
+            "help": "Inspect a native `rr` LiveDiff review dataset from the terminal.",
+            "parameters": [
+              {
+                "name": "dataset",
+                "kind": "positional",
+                "valueMode": "required",
+                "valueName": "path",
+                "metavar": "<path>",
+                "required": true,
+                "help": "Path to a native `rr` LiveDiff review dataset directory."
+              }
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Open a collected LiveDiff review dataset",
+            "commandSh": "ct review ./review-out"
+          }
+        ]
+      },
+      {
+        "name": "test",
+        "group": "Testing & Certificates",
+        "help": "Discover workspace tests, run tests with content-bound test certificates, verify coverage, or run trace-based incremental test selection.",
+        "parameters": [
+          {
+            "name": "incremental",
+            "kind": "flag",
+            "spellings": [
+              "--incremental"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "help": "Run only tests whose recorded traces touch modified source lines."
+          },
+          {
+            "name": "language",
+            "kind": "flag",
+            "spellings": [
+              "--language"
+            ],
+            "valueMode": "required",
+            "valueName": "enum",
+            "metavar": "<lang>",
+            "choices": [
+              "python",
+              "ruby",
+              "native"
+            ],
+            "help": "Recorder language for `--incremental` test selection."
+          },
+          {
+            "name": "program",
+            "kind": "flag",
+            "spellings": [
+              "--program"
+            ],
+            "valueMode": "required",
+            "valueName": "path",
+            "metavar": "<path>",
+            "help": "Target test suite entry point for `--incremental` runs."
+          }
+        ],
+        "commands": [
+          {
+            "name": "discover",
+            "help": "List test suites discovered from `.codetracer/test.toml` in a workspace.",
+            "parameters": [
+              {
+                "name": "workspace",
+                "kind": "flag",
+                "spellings": [
+                  "--workspace"
+                ],
+                "valueMode": "required",
+                "valueName": "dir",
+                "metavar": "<dir>",
+                "default": ".",
+                "help": "Workspace root directory."
+              }
+            ]
+          },
+          {
+            "name": "run",
+            "help": "Run discovered workspace tests via `ct-test` and issue a content-bound test certificate on pass.",
+            "parameters": [
+              {
+                "name": "workspace",
+                "kind": "flag",
+                "spellings": [
+                  "--workspace"
+                ],
+                "valueMode": "required",
+                "valueName": "dir",
+                "metavar": "<dir>",
+                "default": ".",
+                "help": "Workspace root directory."
+              },
+              {
+                "name": "no-certificate",
+                "kind": "flag",
+                "spellings": [
+                  "--no-certificate"
+                ],
+                "valueMode": "none",
+                "valueName": "bool",
+                "help": "Run tests without writing a certificate to the local certificate store."
+              }
+            ]
+          },
+          {
+            "name": "verify",
+            "help": "Verify that a valid passing test certificate covers the staged tree, worktree, or a specific commit.",
+            "parameters": [
+              {
+                "name": "staged",
+                "kind": "flag",
+                "spellings": [
+                  "--staged"
+                ],
+                "valueMode": "none",
+                "valueName": "bool",
+                "help": "Verify certificates against the git index (staged tree).",
+                "conflictsWith": [
+                  "worktree",
+                  "commit"
+                ]
+              },
+              {
+                "name": "worktree",
+                "kind": "flag",
+                "spellings": [
+                  "--worktree"
+                ],
+                "valueMode": "none",
+                "valueName": "bool",
+                "help": "Verify certificates against the current working tree.",
+                "conflictsWith": [
+                  "staged",
+                  "commit"
+                ]
+              },
+              {
+                "name": "commit",
+                "kind": "flag",
+                "spellings": [
+                  "--commit"
+                ],
+                "valueMode": "required",
+                "valueName": "rev",
+                "metavar": "<rev>",
+                "help": "Verify certificates against a specific git commit SHA or ref.",
+                "conflictsWith": [
+                  "staged",
+                  "worktree"
+                ]
+              }
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Run workspace tests and verify staged tree coverage",
+            "commandSh": "ct test run --workspace . && ct test verify --staged"
+          },
+          {
+            "title": "Run incremental Python test selection",
+            "commandSh": "ct test --incremental --language python --program tests/"
+          }
+        ]
+      },
+      {
+        "name": "trace",
+        "help": "Post-process `.ct` trace containers (extract graphics streams, export portable bundles, prepare OmniscientDB).",
+        "group": "Trace Processing",
+        "parameters": [],
+        "commands": [
+          {
+            "name": "extract-gfx",
+            "help": "Run `ct extract-gfx`.",
+            "group": "Commands",
+            "parameters": [
+              {
+                "name": "output-dir",
+                "kind": "flag",
+                "spellings": [
+                  "--output-dir",
+                  "-o"
+                ],
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<output-dir>",
+                "required": true,
+                "help": "Directory to extract the graphics stream into. Required.",
+                "envVars": [
+                  "CODETRACER_OUTPUT_DIR"
+                ]
+              },
+              {
+                "name": "trace-extract-gfx-path",
+                "kind": "positional",
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<trace-extract-gfx-path>",
+                "required": true,
+                "rest": false,
+                "help": "Path to the .ct trace container to extract.",
+                "envVars": [
+                  "CODETRACER_TRACEEXTRACTGFXPATH"
+                ]
+              }
+            ]
+          },
+          {
+            "name": "export",
+            "help": "Run `ct export`.",
+            "group": "Commands",
+            "parameters": [
+              {
+                "name": "portable",
+                "kind": "flag",
+                "spellings": [
+                  "--portable"
+                ],
+                "valueMode": "none",
+                "valueName": "bool",
+                "metavar": "",
+                "required": false,
+                "help": "Produce a portable export with embedded binaries and debug symbols.",
+                "default": "false",
+                "envVars": [
+                  "CODETRACER_PORTABLE"
+                ]
+              },
+              {
+                "name": "output",
+                "kind": "flag",
+                "spellings": [
+                  "--output",
+                  "-o"
+                ],
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<output>",
+                "required": true,
+                "help": "Output path for the exported trace (required).",
+                "envVars": [
+                  "CODETRACER_OUTPUT"
+                ]
+              },
+              {
+                "name": "trace-export-path",
+                "kind": "positional",
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<trace-export-path>",
+                "required": true,
+                "rest": false,
+                "help": "Path to the source trace to export.",
+                "envVars": [
+                  "CODETRACER_TRACEEXPORTPATH"
+                ]
+              }
+            ]
+          },
+          {
+            "name": "omniscient-prep",
+            "help": "Run `ct omniscient-prep`.",
+            "group": "Commands",
+            "parameters": [
+              {
+                "name": "mode",
+                "kind": "flag",
+                "spellings": [
+                  "--mode"
+                ],
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<mode>",
+                "required": false,
+                "help": "OmniscientDB preparation mode.",
+                "default": "on",
+                "envVars": [
+                  "CODETRACER_MODE"
+                ]
+              },
+              {
+                "name": "trace-omniscient-prep-path",
+                "kind": "positional",
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<trace-omniscient-prep-path>",
+                "required": true,
+                "rest": false,
+                "help": "Path to the trace or trace folder.",
+                "envVars": [
+                  "CODETRACER_TRACEOMNISCIENTPREPPATH"
+                ]
+              }
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Export a portable `.ct` bundle with embedded symbols",
+            "commandSh": "ct trace export --portable -o ./bug-portable.ct ./my-trace"
+          },
+          {
+            "title": "Extract recorded graphics API frames for Visual Replay",
+            "commandSh": "ct trace extract-gfx -o ./gfx-out ./my-trace"
+          }
+        ]
+      },
+      {
+        "name": "gfx-replay",
+        "help": "Launch the Visual Replay graphics player on an extracted graphics stream directory.",
+        "group": "Trace Processing",
+        "parameters": [
+          {
+            "name": "gfx-stream",
+            "kind": "flag",
+            "spellings": [
+              "--gfx-stream"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<gfx-stream>",
+            "required": true,
+            "help": "Path to the extracted graphics-stream directory (required).",
+            "envVars": [
+              "CODETRACER_GFX_STREAM"
+            ]
+          },
+          {
+            "name": "http",
+            "kind": "flag",
+            "spellings": [
+              "--http"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "metavar": "",
+            "required": false,
+            "help": "Start the player as an HTTP server (used by the GUI).",
+            "default": "false",
+            "envVars": [
+              "CODETRACER_HTTP"
+            ]
+          },
+          {
+            "name": "port",
+            "kind": "flag",
+            "spellings": [
+              "--port"
+            ],
+            "valueMode": "required",
+            "valueName": "int",
+            "metavar": "<port>",
+            "required": false,
+            "help": "Port for the HTTP player (only meaningful with --http).",
+            "envVars": [
+              "CODETRACER_PORT"
+            ]
+          },
+          {
+            "name": "backend",
+            "kind": "flag",
+            "spellings": [
+              "--backend"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<backend>",
+            "required": false,
+            "help": "Rendering backend selector (e.g. 'software' or 'hardware').",
+            "envVars": [
+              "CODETRACER_BACKEND"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Start the Visual Replay HTTP player",
+            "commandSh": "ct gfx-replay --gfx-stream ./gfx-out --http --port 8120"
+          }
+        ]
+      },
+      {
+        "name": "upload",
+        "help": "Upload a recorded trace or LiveDiff review dataset to CodeTracer Cloud (supports client-side encryption).",
+        "group": "Sharing & CI",
+        "parameters": [
+          {
+            "name": "id",
+            "kind": "flag",
+            "spellings": [
+              "--id"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<id>",
+            "required": false,
+            "help": "a recording id (UUIDv7) — accepts 8+ char short prefix",
+            "envVars": [
+              "CODETRACER_ID"
+            ]
+          },
+          {
+            "name": "trace-folder",
+            "kind": "flag",
+            "spellings": [
+              "--trace-folder",
+              "-t"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<trace-folder>",
+            "required": false,
+            "help": "the trace output folder",
+            "envVars": [
+              "CODETRACER_TRACE_FOLDER"
+            ]
+          },
+          {
+            "name": "upload-last-trace-matching-pattern",
+            "kind": "positional",
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<upload-last-trace-matching-pattern>",
+            "required": false,
+            "rest": false,
+            "help": "a string matching the name of the traced program",
+            "envVars": [
+              "CODETRACER_UPLOADLASTTRACEMATCHINGPATTERN"
+            ]
+          },
+          {
+            "name": "interactive",
+            "kind": "flag",
+            "spellings": [
+              "--interactive",
+              "-i"
+            ],
+            "valueMode": "required",
+            "valueName": "bool",
+            "metavar": "<interactive>",
+            "required": false,
+            "help": "explicit flag for interactively choosing a trace",
+            "envVars": [
+              "CODETRACER_INTERACTIVE"
+            ]
+          },
+          {
+            "name": "org",
+            "kind": "flag",
+            "spellings": [
+              "--org"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<org>",
+            "required": false,
+            "help": "organization to upload to",
+            "envVars": [
+              "CODETRACER_ORG"
+            ]
+          },
+          {
+            "name": "token",
+            "kind": "flag",
+            "spellings": [
+              "--token"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<token>",
+            "required": false,
+            "help": "bearer token (uses stored token if omitted)",
+            "envVars": [
+              "CODETRACER_TOKEN"
+            ]
+          },
+          {
+            "name": "base-url",
+            "kind": "flag",
+            "spellings": [
+              "--base-url"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<base-url>",
+            "required": false,
+            "help": "override the remote server URL",
+            "envVars": [
+              "CODETRACER_BASE_URL"
+            ]
+          },
+          {
+            "name": "no-portable",
+            "kind": "flag",
+            "spellings": [
+              "--no-portable"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "metavar": "",
+            "required": false,
+            "help": "skip adding portable binaries/symbols to MCR traces before upload",
+            "envVars": [
+              "CODETRACER_NO_PORTABLE"
+            ]
+          },
+          {
+            "name": "no-split-upload",
+            "kind": "flag",
+            "spellings": [
+              "--no-split-upload"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "metavar": "",
+            "required": false,
+            "help": "skip pre-split slice detection and force full trace upload even when slices are present",
+            "envVars": [
+              "CODETRACER_NO_SPLIT_UPLOAD"
+            ]
+          },
+          {
+            "name": "omniscient-db",
+            "kind": "flag",
+            "spellings": [
+              "--omniscient-db"
+            ],
+            "valueMode": "required",
+            "valueName": "enum",
+            "metavar": "<omniscient-db>",
+            "required": false,
+            "help": "how the server prepares the omniscient-DB artefacts for the uploaded slice (off | on | lazy | pre-prepared; default off). See spec §6.8.6 / M31.",
+            "choices": [
+              "off",
+              "on",
+              "lazy",
+              "pre-prepared"
+            ],
+            "envVars": [
+              "CODETRACER_OMNISCIENT_DB"
+            ]
+          },
+          {
+            "name": "artifact",
+            "kind": "flag",
+            "spellings": [
+              "--artifact"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<artifact>",
+            "required": false,
+            "help": "path of a local artifact to share (a recording folder, or a review dataset directory produced by `ct review collect`)",
+            "envVars": [
+              "CODETRACER_ARTIFACT"
+            ]
+          },
+          {
+            "name": "kind",
+            "kind": "flag",
+            "spellings": [
+              "--kind"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<kind>",
+            "required": false,
+            "help": "what --artifact holds (recording | review-dataset); only needed when it cannot be recognised from the path itself",
+            "envVars": [
+              "CODETRACER_KIND"
+            ]
+          },
+          {
+            "name": "encrypt",
+            "kind": "flag",
+            "spellings": [
+              "--encrypt"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "metavar": "",
+            "required": false,
+            "help": "encrypt the payload on this computer before uploading. The password is never sent to the service, and a lost password cannot be recovered — not by you and not by CodeTracer",
+            "envVars": [
+              "CODETRACER_ENCRYPT"
+            ]
+          },
+          {
+            "name": "password-file",
+            "kind": "flag",
+            "spellings": [
+              "--password-file"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<password-file>",
+            "required": false,
+            "help": "read the encryption password from this file instead of prompting. Passing a password as a command-line argument is not supported: it would be visible to every process on the machine",
+            "envVars": [
+              "CODETRACER_PASSWORD_FILE"
+            ]
+          },
+          {
+            "name": "password-stdin",
+            "kind": "flag",
+            "spellings": [
+              "--password-stdin"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "metavar": "",
+            "required": false,
+            "help": "read the encryption password from standard input (for scripts and CI). Mutually exclusive with --password-file",
+            "envVars": [
+              "CODETRACER_PASSWORD_STDIN"
+            ],
+            "conflictsWith": [
+              "password-file"
+            ]
+          },
+          {
+            "name": "visibility",
+            "kind": "flag",
+            "spellings": [
+              "--visibility"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<visibility>",
+            "required": false,
+            "help": "who may read the stored artifact: 'tenant' (members of the owning organisation, the default) or 'tenant-or-invite' (those, plus anyone holding an invite link)",
+            "envVars": [
+              "CODETRACER_VISIBILITY"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Upload a recording with client-side encryption",
+            "commandSh": "ct upload -t ./my-trace --encrypt --password-stdin < secret.txt"
+          },
+          {
+            "title": "Share a LiveDiff review dataset within your organization",
+            "commandSh": "ct upload --artifact ./review-out --kind review-dataset --visibility tenant"
+          }
+        ]
+      },
+      {
+        "name": "download",
+        "help": "Download a shared trace or review dataset by URL.",
+        "group": "Sharing & CI",
+        "parameters": [
+          {
+            "name": "trace-download-url",
+            "kind": "positional",
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<trace-download-url>",
+            "required": true,
+            "rest": false,
+            "help": "an url for an uploaded trace",
+            "envVars": [
+              "CODETRACER_TRACEDOWNLOADURL"
+            ]
+          },
+          {
+            "name": "token",
+            "kind": "flag",
+            "spellings": [
+              "--token"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<token>",
+            "required": false,
+            "help": "bearer token (uses stored token if omitted)",
+            "envVars": [
+              "CODETRACER_TOKEN"
+            ]
+          },
+          {
+            "name": "base-url",
+            "kind": "flag",
+            "spellings": [
+              "--base-url"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<base-url>",
+            "required": false,
+            "help": "override the remote server URL",
+            "envVars": [
+              "CODETRACER_BASE_URL"
+            ]
+          },
+          {
+            "name": "password-file",
+            "kind": "flag",
+            "spellings": [
+              "--password-file"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<password-file>",
+            "required": false,
+            "help": "read the decryption password from this file, when the artifact turns out to be encrypted",
+            "envVars": [
+              "CODETRACER_PASSWORD_FILE"
+            ]
+          },
+          {
+            "name": "password-stdin",
+            "kind": "flag",
+            "spellings": [
+              "--password-stdin"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "metavar": "",
+            "required": false,
+            "help": "read the decryption password from standard input (for scripts and CI). Mutually exclusive with --password-file",
+            "envVars": [
+              "CODETRACER_PASSWORD_STDIN"
+            ],
+            "conflictsWith": [
+              "password-file"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Download a shared recording",
+            "commandSh": "ct download https://api.codetracer.com/t/0196f8a2"
+          }
+        ]
+      },
+      {
+        "name": "ci",
+        "help": "Manage CodeTracer CI runs, BPF process monitoring, and recorded CI jobs.",
+        "group": "Sharing & CI",
+        "parameters": [
+          {
+            "name": "token",
+            "kind": "flag",
+            "spellings": [
+              "--token"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<token>",
+            "required": false,
+            "help": "CI API token (uses CODETRACER_TOKEN env var if omitted)",
+            "envVars": [
+              "CODETRACER_TOKEN"
+            ]
+          },
+          {
+            "name": "base-url",
+            "kind": "flag",
+            "spellings": [
+              "--base-url"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<base-url>",
+            "required": false,
+            "help": "Override the remote server URL",
+            "envVars": [
+              "CODETRACER_BASE_URL"
+            ]
+          }
+        ],
+        "commands": [
+          {
+            "name": "start",
+            "help": "Run `ct start`.",
+            "group": "Commands",
+            "parameters": [
+              {
+                "name": "repo",
+                "kind": "flag",
+                "spellings": [
+                  "--repo"
+                ],
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<repo>",
+                "required": false,
+                "help": "Repository URL (auto-detected from git remote if omitted)",
+                "envVars": [
+                  "CODETRACER_REPO"
+                ]
+              },
+              {
+                "name": "commit",
+                "kind": "flag",
+                "spellings": [
+                  "--commit"
+                ],
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<commit>",
+                "required": false,
+                "help": "Git commit SHA (auto-detected from HEAD if omitted)",
+                "envVars": [
+                  "CODETRACER_COMMIT"
+                ]
+              },
+              {
+                "name": "branch",
+                "kind": "flag",
+                "spellings": [
+                  "--branch"
+                ],
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<branch>",
+                "required": false,
+                "help": "Git branch name (auto-detected if omitted)",
+                "envVars": [
+                  "CODETRACER_BRANCH"
+                ]
+              },
+              {
+                "name": "base-commit",
+                "kind": "flag",
+                "spellings": [
+                  "--base-commit"
+                ],
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<base-commit>",
+                "required": false,
+                "help": "Base commit SHA for diffing",
+                "envVars": [
+                  "CODETRACER_BASE_COMMIT"
+                ]
+              },
+              {
+                "name": "label",
+                "kind": "flag",
+                "spellings": [
+                  "--label"
+                ],
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<label>",
+                "required": false,
+                "help": "Human-readable label for the run",
+                "envVars": [
+                  "CODETRACER_LABEL"
+                ]
+              },
+              {
+                "name": "monitor-processes",
+                "kind": "flag",
+                "spellings": [
+                  "--monitor-processes"
+                ],
+                "valueMode": "none",
+                "valueName": "bool",
+                "metavar": "",
+                "required": false,
+                "help": "Enable BPF process tree monitoring",
+                "default": "false",
+                "envVars": [
+                  "CODETRACER_MONITOR_PROCESSES"
+                ]
+              }
+            ]
+          },
+          {
+            "name": "attach",
+            "help": "Run `ct attach`.",
+            "group": "Commands",
+            "parameters": [
+              {
+                "name": "ci-attach-run-id",
+                "kind": "positional",
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<ci-attach-run-id>",
+                "required": true,
+                "rest": false,
+                "help": "Run ID to attach to",
+                "envVars": [
+                  "CODETRACER_CIATTACHRUNID"
+                ]
+              }
+            ]
+          },
+          {
+            "name": "exec",
+            "help": "Run `ct exec`.",
+            "group": "Commands",
+            "parameters": [
+              {
+                "name": "monitor-processes",
+                "kind": "flag",
+                "spellings": [
+                  "--monitor-processes"
+                ],
+                "valueMode": "none",
+                "valueName": "bool",
+                "metavar": "",
+                "required": false,
+                "help": "Enable BPF-based process tree monitoring",
+                "default": "false",
+                "envVars": [
+                  "CODETRACER_MONITOR_PROCESSES"
+                ]
+              },
+              {
+                "name": "record",
+                "kind": "flag",
+                "spellings": [
+                  "--record"
+                ],
+                "valueMode": "none",
+                "valueName": "bool",
+                "metavar": "",
+                "required": false,
+                "help": "Wrap command in ct record and auto-upload trace",
+                "default": "false",
+                "envVars": [
+                  "CODETRACER_RECORD"
+                ]
+              },
+              {
+                "name": "ci-exec-program",
+                "kind": "positional",
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<ci-exec-program>",
+                "required": true,
+                "rest": false,
+                "help": "Command to execute",
+                "envVars": [
+                  "CODETRACER_CIEXECPROGRAM"
+                ]
+              },
+              {
+                "name": "ci-exec-args",
+                "kind": "positional",
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<ci-exec-args>",
+                "required": false,
+                "rest": true,
+                "help": "Arguments for the command",
+                "envVars": [
+                  "CODETRACER_CIEXECARGS"
+                ]
+              }
+            ]
+          },
+          {
+            "name": "finish",
+            "help": "Run `ct finish`.",
+            "group": "Commands",
+            "parameters": [
+              {
+                "name": "status",
+                "kind": "flag",
+                "spellings": [
+                  "--status"
+                ],
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<status>",
+                "required": false,
+                "help": "Override run status (passed/failed/error)",
+                "envVars": [
+                  "CODETRACER_STATUS"
+                ]
+              }
+            ]
+          },
+          {
+            "name": "run",
+            "help": "Record a program (or open an existing trace path/ID) and immediately launch the replay UI.",
+            "group": "Recording & Replay",
+            "parameters": [
+              {
+                "name": "repo",
+                "kind": "flag",
+                "spellings": [
+                  "--repo"
+                ],
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<repo>",
+                "required": false,
+                "help": "Repository URL (auto-detected from git remote if omitted)",
+                "envVars": [
+                  "CODETRACER_REPO"
+                ]
+              },
+              {
+                "name": "commit",
+                "kind": "flag",
+                "spellings": [
+                  "--commit"
+                ],
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<commit>",
+                "required": false,
+                "help": "Git commit SHA (auto-detected from HEAD if omitted)",
+                "envVars": [
+                  "CODETRACER_COMMIT"
+                ]
+              },
+              {
+                "name": "branch",
+                "kind": "flag",
+                "spellings": [
+                  "--branch"
+                ],
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<branch>",
+                "required": false,
+                "help": "Git branch name (auto-detected if omitted)",
+                "envVars": [
+                  "CODETRACER_BRANCH"
+                ]
+              },
+              {
+                "name": "base-commit",
+                "kind": "flag",
+                "spellings": [
+                  "--base-commit"
+                ],
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<base-commit>",
+                "required": false,
+                "help": "Base commit SHA for diffing",
+                "envVars": [
+                  "CODETRACER_BASE_COMMIT"
+                ]
+              },
+              {
+                "name": "label",
+                "kind": "flag",
+                "spellings": [
+                  "--label"
+                ],
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<label>",
+                "required": false,
+                "help": "Human-readable label for the run",
+                "envVars": [
+                  "CODETRACER_LABEL"
+                ]
+              },
+              {
+                "name": "monitor-processes",
+                "kind": "flag",
+                "spellings": [
+                  "--monitor-processes"
+                ],
+                "valueMode": "none",
+                "valueName": "bool",
+                "metavar": "",
+                "required": false,
+                "help": "Enable BPF process tree monitoring",
+                "default": "false",
+                "envVars": [
+                  "CODETRACER_MONITOR_PROCESSES"
+                ]
+              },
+              {
+                "name": "record",
+                "kind": "flag",
+                "spellings": [
+                  "--record"
+                ],
+                "valueMode": "none",
+                "valueName": "bool",
+                "metavar": "",
+                "required": false,
+                "help": "Wrap command in ct record and auto-upload trace",
+                "default": "false",
+                "envVars": [
+                  "CODETRACER_RECORD"
+                ]
+              },
+              {
+                "name": "ci-run-program",
+                "kind": "positional",
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<ci-run-program>",
+                "required": true,
+                "rest": false,
+                "help": "Command to execute",
+                "envVars": [
+                  "CODETRACER_CIRUNPROGRAM"
+                ]
+              },
+              {
+                "name": "ci-run-args",
+                "kind": "positional",
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<ci-run-args>",
+                "required": false,
+                "rest": true,
+                "help": "Arguments for the command",
+                "envVars": [
+                  "CODETRACER_CIRUNARGS"
+                ]
+              }
+            ],
+            "examples": [
+              {
+                "title": "Record and immediately open a Python script",
+                "commandSh": "ct run ./app.py --input sample.csv"
+              }
+            ]
+          },
+          {
+            "name": "log",
+            "help": "Run `ct log`.",
+            "group": "Commands",
+            "parameters": [
+              {
+                "name": "ci-log-message",
+                "kind": "positional",
+                "valueMode": "required",
+                "valueName": "string",
+                "metavar": "<ci-log-message>",
+                "required": true,
+                "rest": false,
+                "help": "Log message to append",
+                "envVars": [
+                  "CODETRACER_CILOGMESSAGE"
+                ]
+              }
+            ]
+          },
+          {
+            "name": "status",
+            "help": "Run `ct status`.",
+            "group": "Commands",
+            "parameters": []
+          },
+          {
+            "name": "cancel",
+            "help": "Run `ct cancel`.",
+            "group": "Commands",
+            "parameters": []
+          }
+        ],
+        "examples": [
+          {
+            "title": "Run a CI test command with recording and automatic upload",
+            "commandSh": "ct ci run --record --label 'checkout-tests' -- pytest tests/test_checkout.py"
+          }
+        ]
+      },
+      {
+        "name": "list",
+        "help": "List local or remote recordings in text or JSON format.",
+        "group": "Inspection & Diagnostics",
+        "parameters": [
+          {
+            "name": "format",
+            "kind": "flag",
+            "spellings": [
+              "--format"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<format>",
+            "required": false,
+            "help": "text or json",
+            "default": "text",
+            "envVars": [
+              "CODETRACER_FORMAT"
+            ]
+          },
+          {
+            "name": "target",
+            "kind": "positional",
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<target>",
+            "required": true,
+            "rest": false,
+            "help": "target for list: local or remote",
+            "default": "local",
+            "envVars": [
+              "CODETRACER_TARGET"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "List local recordings as JSON",
+            "commandSh": "ct list --format json local"
+          }
+        ]
+      },
+      {
+        "name": "doctor",
+        "help": "Probe installed language recorders or check terminal graphics/Unicode capabilities.",
+        "group": "Setup & Maintenance",
+        "parameters": [
+          {
+            "name": "doctor-language",
+            "kind": "positional",
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<doctor-language>",
+            "required": false,
+            "rest": false,
+            "help": "Recorder to probe (python, ruby, javascript, ...), or `terminal` for this terminal's capability report and glyph test card. Omit to probe every known recorder.",
+            "envVars": [
+              "CODETRACER_DOCTORLANGUAGE"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Verify Python recorder installation",
+            "commandSh": "ct doctor python"
+          },
+          {
+            "title": "Inspect terminal capabilities for the TUI",
+            "commandSh": "ct doctor terminal"
+          }
+        ]
+      },
+      {
+        "name": "login",
+        "help": "Authenticate `ct` with a CodeTracer Cloud or self-hosted server and optionally set a default organization.",
+        "group": "Sharing & CI",
+        "parameters": [
+          {
+            "name": "default-org",
+            "kind": "flag",
+            "spellings": [
+              "--default-org"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<default-org>",
+            "required": false,
+            "help": "set a default organization for uploads",
+            "envVars": [
+              "CODETRACER_DEFAULT_ORG"
+            ]
+          },
+          {
+            "name": "base-url",
+            "kind": "flag",
+            "spellings": [
+              "--base-url"
+            ],
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<base-url>",
+            "required": false,
+            "help": "override the remote server URL",
+            "envVars": [
+              "CODETRACER_BASE_URL"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Sign in and pin a default organization",
+            "commandSh": "ct login --default-org acme-eng"
+          }
+        ]
+      },
+      {
+        "name": "install",
+        "help": "Install `ct` onto PATH, register desktop entries, and configure optional BPF/Agent Harbor components.",
+        "group": "Setup & Maintenance",
+        "parameters": [
+          {
+            "name": "path",
+            "kind": "flag",
+            "spellings": [
+              "--path",
+              "-p"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "metavar": "",
+            "required": false,
+            "help": "Add ct to PATH (pass --no-path to skip)",
+            "negation": "--no-path",
+            "default": "true",
+            "envVars": [
+              "CODETRACER_PATH"
+            ]
+          },
+          {
+            "name": "desktop",
+            "kind": "flag",
+            "spellings": [
+              "--desktop",
+              "-d"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "metavar": "",
+            "required": false,
+            "help": "Install .desktop file (pass --no-desktop to skip, Linux only)",
+            "negation": "--no-desktop",
+            "default": "true",
+            "envVars": [
+              "CODETRACER_DESKTOP"
+            ]
+          },
+          {
+            "name": "bpf",
+            "kind": "flag",
+            "spellings": [
+              "--bpf"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "metavar": "",
+            "required": false,
+            "help": "Set up BPF monitoring (--no-bpf to skip)",
+            "negation": "--no-bpf",
+            "default": "true",
+            "envVars": [
+              "CODETRACER_BPF"
+            ]
+          },
+          {
+            "name": "agent-harbor",
+            "kind": "flag",
+            "spellings": [
+              "--agent-harbor"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "metavar": "",
+            "required": false,
+            "help": "Install Agent Harbor (pass --no-agent-harbor to skip)",
+            "negation": "--no-agent-harbor",
+            "default": "true",
+            "envVars": [
+              "CODETRACER_AGENT_HARBOR"
+            ]
+          },
+          {
+            "name": "json",
+            "kind": "flag",
+            "spellings": [
+              "--json"
+            ],
+            "valueMode": "none",
+            "valueName": "bool",
+            "metavar": "",
+            "required": false,
+            "help": "Output newline-delimited JSON progress events",
+            "default": "false",
+            "envVars": [
+              "CODETRACER_JSON"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Install `ct` without modifying Linux `.desktop` entries",
+            "commandSh": "ct install --no-desktop"
+          }
+        ]
+      },
+      {
+        "name": "plugins",
+        "help": "Inspect installed CodeTracer plugins, permissions, load status, and recent faults.",
+        "group": "Setup & Maintenance",
+        "parameters": [
+          {
+            "name": "plugins-action",
+            "kind": "positional",
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<plugins-action>",
+            "required": false,
+            "rest": false,
+            "help": "status (the default): every installed plugin, whether it is enabled, its grants, why a package did not load, and the last session's plugin faults.",
+            "envVars": [
+              "CODETRACER_PLUGINSACTION"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Show plugin status and permissions",
+            "commandSh": "ct plugins status"
+          }
+        ]
+      },
+      {
+        "name": "completion",
+        "help": "Print a shell's completion script",
+        "group": "Setup & Maintenance",
+        "parameters": [
+          {
+            "name": "completion-shell",
+            "kind": "positional",
+            "valueMode": "required",
+            "valueName": "string",
+            "metavar": "<completion-shell>",
+            "required": true,
+            "rest": false,
+            "help": "The shell whose completion script to print (`pwsh` is `powershell`)",
+            "choices": [
+              "bash",
+              "zsh",
+              "fish",
+              "powershell",
+              "pwsh"
+            ]
+          }
+        ],
+        "examples": [
+          {
+            "title": "Enable bash completions",
+            "commandSh": "eval \"$(ct completion bash)\""
+          }
+        ]
+      }
+    ],
+    "examples": [
+      {
+        "title": "Record and replay a native program",
+        "commandSh": "ct record -o ./trace -- ./app && ct replay --trace-folder=./trace"
+      }
+    ]
+  }
+}

@@ -208,6 +208,10 @@ const bookCssOverrides* = """
     box-sizing: border-box;
   }
 
+  .docs-main.docs-main--reference {
+    padding: 0;
+  }
+
   .docs-md-hero {
     padding: 1.25rem 0.95rem;
     max-width: 100%;
@@ -295,6 +299,112 @@ const bookCssOverrides* = """
     padding-left: 0.85rem;
     padding-right: 0.85rem;
     box-sizing: border-box;
+  }
+}
+
+/* Reference-page mobile Menu bar + desktop back link (injected post-SSR by
+ * polishRenderedHtml, so these rules live in bookCssOverrides after CSS purge). */
+.docs-ref-mobile-bar {
+  display: none;
+}
+
+.docs-ref-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: var(--docs-space-3, 0.75rem);
+  font-family: var(--docs-font-sans);
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--docs-fg-muted);
+  text-decoration: none;
+}
+
+.docs-ref-back-link:hover {
+  color: var(--docs-link);
+  text-decoration: none;
+}
+
+@media (max-width: 960px) {
+  .docs-ref-nav {
+    position: static;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
+    padding: 0.6rem 0.85rem;
+    border-right: none;
+    border-bottom: 1px solid var(--docs-border);
+  }
+
+  .docs-ref-mobile-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    width: 100%;
+  }
+
+  .docs-ref-mobile-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.38rem;
+    padding: 0.4rem 0.8rem;
+    border: 1px solid var(--docs-border);
+    border-radius: var(--docs-radius-sm, 4px);
+    background: var(--docs-bg-raised);
+    color: var(--docs-fg);
+    font-family: var(--docs-font-sans);
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.25;
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+    flex: 0 0 auto;
+  }
+
+  .docs-ref-mobile-toggle:hover {
+    border-color: var(--docs-accent);
+  }
+
+  .docs-ref-mobile-title {
+    font-family: var(--docs-font-sans);
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--docs-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .docs-ref-mobile-back {
+    font-family: var(--docs-font-sans);
+    font-size: 0.78rem;
+    font-weight: 500;
+    color: var(--docs-fg-muted);
+    text-decoration: none;
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+
+  .docs-ref-mobile-back:hover {
+    color: var(--docs-link);
+    text-decoration: none;
+  }
+
+  .docs-ref-nav:not([data-open="true"]) > :not(.docs-ref-mobile-bar) {
+    display: none;
+  }
+
+  .docs-ref-nav[data-open="true"] {
+    max-height: 70vh;
+    overflow-y: auto;
+    padding-bottom: 0.9rem;
+  }
+
+  .docs-ref-nav[data-open="true"] .docs-ref-back-link {
+    display: none;
   }
 }
 """
