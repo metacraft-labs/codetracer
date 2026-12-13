@@ -38,6 +38,10 @@
 //!   run named computes all their results again, so the older run is kept as
 //!   the `ct/setup-trace-session` it starts with: its tables are still made,
 //!   in the same order, but only the newest run sweeps.
+//! * A kept `ct/setup-trace-session` whose tables the kept requests before
+//!   it already make is dropped: making a table that exists does nothing.
+//!   With the rule above, a client that runs the same tracepoints again and
+//!   again keeps a record of one run, not one entry per run.
 //!
 //! A refused request is not kept: the client was told it did not take
 //! effect. A launch of another trace or program starts an empty record.
@@ -46,7 +50,7 @@
 //! request sent again fails or panics, is the thread's business
 //! (`dap_server::reapply_client_settings`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use serde_json::Value;
@@ -128,12 +132,17 @@ impl ClientSettings {
                 },
                 request,
             ),
-            "ct/setup-trace-session" | "ct/tracepoint-toggle" | "ct/tracepoint-delete" => self.keep(None, request),
+            "ct/tracepoint-toggle" | "ct/tracepoint-delete" => self.keep(None, request),
+            "ct/setup-trace-session" => {
+                self.keep(None, request);
+                self.drop_setups_that_make_nothing();
+            }
             "ct/run-tracepoints" => {
                 if let Some(ids) = tracepoint_ids(request) {
                     self.sweep_only_in_the_newest_run(&ids, trace_slot(request));
                 }
                 self.keep(None, request);
+                self.drop_setups_that_make_nothing();
             }
             _ => {}
         }
@@ -190,6 +199,34 @@ impl ClientSettings {
             }
         }
     }
+
+    /// Drop every kept `ct/setup-trace-session` all of whose tables the kept
+    /// requests before it make (in the same trace of the session): sent
+    /// again, it would make nothing (`EventDb::ensure_tracepoint_table`).
+    /// A `ct/tracepoint-delete` empties a table and leaves it, so it makes
+    /// no table and unmakes none.
+    fn drop_setups_that_make_nothing(&mut self) {
+        let mut made: HashMap<TraceSlot, HashSet<u64>> = HashMap::new();
+        self.kept.retain(|kept| {
+            let request = &kept.request;
+            let ids = match request.command.as_str() {
+                "ct/setup-trace-session" | "ct/run-tracepoints" => tracepoint_ids(request),
+                "ct/tracepoint-toggle" => request
+                    .arguments
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .map(|id| HashSet::from([id])),
+                _ => None,
+            };
+            let Some(ids) = ids else {
+                return true;
+            };
+            let made_in_trace = made.entry(trace_slot(request)).or_default();
+            let makes_nothing = request.command == "ct/setup-trace-session" && ids.is_subset(made_in_trace);
+            made_in_trace.extend(ids);
+            !makes_nothing
+        });
+    }
 }
 
 /// The session trace a request is routed to: the slot of its `threadId`,
@@ -206,8 +243,9 @@ fn trace_slot(request: &dap::Request) -> TraceSlot {
         .map_or(0, |thread_id| decompose_thread_id(thread_id).0)
 }
 
-/// The ids of the tracepoints a `ct/run-tracepoints` names, or `None` when
-/// its arguments do not list them (it is then never taken for covered).
+/// The ids of the tracepoints a `ct/run-tracepoints` or a
+/// `ct/setup-trace-session` names, or `None` when its arguments do not list
+/// them (it is then never taken for covered, nor dropped).
 fn tracepoint_ids(request: &dap::Request) -> Option<HashSet<u64>> {
     request
         .arguments
@@ -325,14 +363,16 @@ mod tests {
         assert_eq!(seqs(&sent_again(&mut settings, trace("t"))), vec![2, 3]);
     }
 
+    fn setup(seq: i64, ids: &[u64]) -> dap::Request {
+        let mut request = run(seq, ids);
+        request.command = "ct/setup-trace-session".to_string();
+        request
+    }
+
     #[test]
     fn tracepoint_requests_are_kept_in_order_and_a_covered_run_only_makes_its_tables() {
         let mut settings = ClientSettings::new(Some(trace("t")));
-        settings.note(&request(
-            1,
-            "ct/setup-trace-session",
-            json!({ "session": { "tracepoints": [] } }),
-        ));
+        settings.note(&setup(1, &[7]));
         settings.note(&run(2, &[7, 8]));
         settings.note(&request(3, "ct/tracepoint-toggle", json!({ "id": 8 })));
         // Names a tracepoint run 2 does not: run 2 keeps its sweep.
@@ -351,7 +391,8 @@ mod tests {
             ]
         );
         // Names every tracepoint of runs 2 and 4: they only make their
-        // tables now, and only run 7 sweeps.
+        // tables now (each makes one nothing before it makes: 8, then 9),
+        // and only run 7 sweeps.
         settings.note(&run(7, &[7, 8, 9]));
         assert_eq!(
             sent_again(&mut settings, trace("t")),
@@ -365,6 +406,38 @@ mod tests {
                 (7, "ct/run-tracepoints".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn running_the_same_tracepoints_again_keeps_one_run() {
+        let mut settings = ClientSettings::new(Some(trace("t")));
+        for seq in 1..=5 {
+            settings.note(&run(seq, &[7, 8]));
+        }
+        // Run 1 makes the tables (kept as the setup it starts with); runs 2
+        // to 4 would make none, and only run 5 sweeps.
+        assert_eq!(
+            sent_again(&mut settings, trace("t")),
+            vec![
+                (1, "ct/setup-trace-session".to_string()),
+                (5, "ct/run-tracepoints".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_setup_is_dropped_only_when_the_requests_before_it_make_its_tables() {
+        let mut settings = ClientSettings::new(Some(trace("t")));
+        // A toggle makes the table it switches, so setup 2 makes nothing.
+        settings.note(&request(1, "ct/tracepoint-toggle", json!({ "id": 7 })));
+        settings.note(&setup(2, &[7]));
+        // Makes table 8: kept.
+        settings.note(&setup(3, &[7, 8]));
+        // The same tables in another trace of the session: kept.
+        let mut other_trace = setup(4, &[7, 8]);
+        other_trace.arguments["threadId"] = json!(compose_thread_id(1, 1).expect("slot 1 composes"));
+        settings.note(&other_trace);
+        assert_eq!(seqs(&sent_again(&mut settings, trace("t"))), vec![1, 3, 4]);
     }
 
     #[test]
