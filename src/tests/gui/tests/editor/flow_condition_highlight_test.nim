@@ -154,3 +154,22 @@ suite "per-condition inline flow highlighting":
     check ambigSpans.len == 2
     check ambigSpans[0].kind == chkFalse
     check ambigSpans[1].kind == chkSkipped
+
+  test "standalone boolean comparison expression highlights inline green/red with arithmetic operands":
+    let line = "        (vault_u64 - total_debit) >= min_reserve"
+    let trueVals = {"vault_u64": "1000", "total_debit": "730", "min_reserve": "50"}.toTable
+    let trueSpans = computeBooleanExprHighlights(line, varValues = trueVals)
+    check trueSpans.len == 1
+    check sliceSpan(line, trueSpans[0]) == "(vault_u64 - total_debit) >= min_reserve"
+    check trueSpans[0].kind == chkTrue
+
+    let falseVals = {"vault_u64": "1000", "total_debit": "980", "min_reserve": "50"}.toTable
+    let falseSpans = computeBooleanExprHighlights(line, varValues = falseVals)
+    check falseSpans.len == 1
+    check sliceSpan(line, falseSpans[0]) == "(vault_u64 - total_debit) >= min_reserve"
+    check falseSpans[0].kind == chkFalse
+
+    # Non-comparison statements and bare literals receive NO highlight.
+    check computeBooleanExprHighlights("        false", varValues = trueVals).len == 0
+    check computeBooleanExprHighlights("    let vault_u64 = vault_balance as u64;", varValues = trueVals).len == 0
+    check computeBooleanExprHighlights("    if vault_u64 >= total_debit {", varValues = trueVals).len == 0

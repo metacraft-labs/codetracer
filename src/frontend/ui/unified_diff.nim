@@ -52,16 +52,21 @@
 import
   ui_imports, session_viewmodels
 
-import std/strformat
+import std/[asyncjs, json, sets, strformat, tables]
 import ../viewmodel/page_lifetime
 import isonim/core/signals
 import git_cli
 import flow_line_styles
 import flow_loop_slider
+import flow_value_change_tracker
 import review_flow_adapter
 import review_flow_selection
 import agent_diff_review
+import ../dap
+import ../../common/ct_event
+import ../../common/flow_wire
 from ../viewmodel/viewmodels/flow_layout import FlowLayoutWindow
+from ../viewmodel/viewmodels/flow_vm import flowLayoutWindowOf
 import ../viewmodel/viewmodels/vcs_vm
 import ../viewmodel/input/element_operations
 import ../viewmodel/viewmodels/diff_document
@@ -89,6 +94,22 @@ var unifiedDiffSourceCaches: JsAssoc[int, SourceTextCache] =
   ## §4.2).  Per tab rather than global because a tab's lifetime is exactly the
   ## lifetime the cached blobs are wanted for, and `forgetUnifiedDiffTab`
   ## drops both this and the tab's ViewModel when the tab closes.
+var unifiedDiffValueTrackers = initTable[int, FlowValueChangeTracker]()
+  ## Per-tab inline value-change tracker for subtle `.ct-omni-value-changed`
+  ## flashes when switching invocations (`Call 1 / 2` ↔ `Call 2 / 2`) or loop
+  ## iterations inside LiveDiff.
+var unifiedDiffBranchTables = initTable[int, Table[string, seq[AdaptedBranchInfo]]]()
+  ## Per-tab branch state & extent table keyed by
+  ## `filePath & ":" & functionKey & ":" & $executionIndex`, populated from
+  ## live `FlowLayoutWindow.branchesTaken` + source analysis.
+var unifiedDiffHydrationSerial = initTable[int, int]()
+  ## Monotonic generation counter per tab so stale async multi-invocation trace
+  ## probes ignore themselves if the tab reloads or closes.
+
+proc udPerfNow(): float {.importjs: "(typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now())".}
+proc requestFrame(f: proc()) {.importjs: "requestAnimationFrame(#)".}
+proc udJsonStringify(v: JsObject): cstring {.importjs: "((x) => { try { return JSON.stringify(x); } catch (e) { return ''; } })(#)".}
+proc udHasOwn(o: JsObject; k: cstring): bool {.importjs: "((obj, key) => obj != null && Object.prototype.hasOwnProperty.call(obj, key))(#, #)".}
 
 # The Monaco bindings, the editor's options, its decorations and the value
 # bands are `review_diff_editor`'s: the half of this tab that needs no `Data`,
@@ -163,6 +184,9 @@ proc forgetUnifiedDiffTab*(componentId: int) =
     discard jsDelete(unifiedDiffSourceCaches[componentId])
   if unifiedDiffComponentRefs.hasKey(componentId):
     discard jsDelete(unifiedDiffComponentRefs[componentId])
+  unifiedDiffValueTrackers.del(componentId)
+  unifiedDiffBranchTables.del(componentId)
+  unifiedDiffHydrationSerial.del(componentId)
 
 # ---------------------------------------------------------------------------
 # Data loading
@@ -354,7 +378,7 @@ proc appendFlowWindowIfMatching(acc: var seq[FlowLayoutWindow];
     else: fallbackPath
   if not pathsMatchForReview(winPath, targetPath):
     return
-  let dedupKey = win.functionName & ":" & $win.location.functionFirst & ":" & $win.location.functionLast
+  let dedupKey = invocationIdentityKey(win)
   if dedupKey in seenKeys:
     return
   seenKeys.add(dedupKey)
@@ -384,37 +408,44 @@ proc collectActiveFlowWindowsForPath(data: Data; targetPath: string): seq[FlowLa
         else: $edKey
       appendFlowWindowIfMatching(result, seenKeys, ed.flow.flow[], targetPath, edPath)
 
-proc populateAgentFileWithActiveTrace(data: Data; file: DeepReviewFileData;
-                                      path, original, modified: string): bool =
-  ## Enrich an agent-diff `DeepReviewFileData` with live trace execution / Flow
-  ## annotations from the active recorded session so clicking "Unified diff"
-  ## renders genuine DeepReview overlays (executed/skipped lines + inline values).
-  let windows = collectActiveFlowWindowsForPath(data, path)
+proc applyAdaptedCollectionToFile(tabKey: int; file: DeepReviewFileData;
+                                  path, original, modified: string;
+                                  windows: openArray[FlowLayoutWindow]): bool =
+  ## Populate `file` (`functions`, `loops`, `flow`, `coverage`, `flags`) and
+  ## `unifiedDiffBranchTables[tabKey]` from all collected `FlowLayoutWindow`s.
   if windows.len == 0:
     return false
-  var execIdx = 0
-  for win in windows:
-    let adapted = alignAdaptedFlowToModified(
-      adaptFlowWindowToDeepReview(win, execIdx), original, modified)
-    inc execIdx
-    for fn in adapted.functions:
-      file.functions.add(DeepReviewFunctionCoverage(
-        name: cstring(fn.name),
-        startLine: fn.startLine,
-        endLine: fn.endLine,
-        callCount: fn.callCount,
-        executionCount: fn.executionCount,
-      ))
-    for lp in adapted.loops:
-      file.loops.add(DeepReviewLoop(
-        loopId: lp.loopId,
-        headerLine: lp.headerLine,
-        startLine: lp.startLine,
-        endLine: lp.endLine,
-        totalIterations: lp.totalIterations,
-      ))
+  let collection = adaptFlowWindowsToDeepReview(windows, original, modified)
+  if collection.invocations.len == 0 and collection.coverage.len == 0:
+    return false
+
+  file.functions = @[]
+  file.loops = @[]
+  file.flow = @[]
+  file.coverage = @[]
+
+  for fn in collection.functions:
+    file.functions.add(DeepReviewFunctionCoverage(
+      name: cstring(fn.name),
+      startLine: fn.startLine,
+      endLine: fn.endLine,
+      callCount: fn.callCount,
+      executionCount: fn.executionCount,
+    ))
+  for lp in collection.loops:
+    file.loops.add(DeepReviewLoop(
+      loopId: lp.loopId,
+      headerLine: lp.headerLine,
+      startLine: lp.startLine,
+      endLine: lp.endLine,
+      totalIterations: lp.totalIterations,
+    ))
+
+  if not unifiedDiffBranchTables.hasKey(tabKey):
+    unifiedDiffBranchTables[tabKey] = initTable[string, seq[AdaptedBranchInfo]]()
+  for inv in collection.invocations:
     var drSteps: seq[DeepReviewFlowStep] = @[]
-    for st in adapted.steps:
+    for st in inv.steps:
       var drVals: seq[DeepReviewVariableValue] = @[]
       for v in st.values:
         drVals.add(DeepReviewVariableValue(
@@ -434,19 +465,23 @@ proc populateAgentFileWithActiveTrace(data: Data; file: DeepReviewFileData;
       ))
     if drSteps.len > 0:
       file.flow.add(DeepReviewFunctionFlow(
-        functionKey: cstring(adapted.functionKey),
-        executionIndex: adapted.executionIndex,
+        functionKey: cstring(inv.functionKey),
+        executionIndex: inv.executionIndex,
         steps: drSteps,
       ))
-    for cov in adapted.coverage:
-      file.coverage.add(DeepReviewLineCoverage(
-        line: cov.line,
-        executionCount: cov.executionCount,
-        sampleCount: cov.executionCount,
-        executed: cov.executed,
-        unreachable: false,
-        partial: false,
-      ))
+      let brKey = path & ":" & inv.functionKey & ":" & $inv.executionIndex
+      unifiedDiffBranchTables[tabKey][brKey] = inv.branches
+
+  for cov in collection.coverage:
+    file.coverage.add(DeepReviewLineCoverage(
+      line: cov.line,
+      executionCount: cov.executionCount,
+      sampleCount: cov.executionCount,
+      executed: cov.executed,
+      unreachable: false,
+      partial: false,
+    ))
+
   let hasFlow = file.flow.len > 0
   let hasCov = file.coverage.len > 0
   file.flags = DeepReviewFileFlags(
@@ -457,6 +492,272 @@ proc populateAgentFileWithActiveTrace(data: Data; file: DeepReviewFileData;
     isPartial: false,
   )
   hasFlow or hasCov
+
+proc populateAgentFileWithActiveTrace(tabKey: int; data: Data; file: DeepReviewFileData;
+                                      path, original, modified: string): bool =
+  ## Synchronously enrich an agent-diff `DeepReviewFileData` with live trace
+  ## windows already held in memory for the active recorded session.
+  let windows = collectActiveFlowWindowsForPath(data, path)
+  applyAdaptedCollectionToFile(tabKey, file, path, original, modified, windows)
+
+type
+  TraceCallCandidate = object
+    path: string
+    line: int
+    rrTicks: int
+    functionName: string
+    functionFirst: int
+    functionLast: int
+
+proc extractCallCandidatesFromSearchBody(body: JsObject): seq[TraceCallCandidate] =
+  result = @[]
+  if body.isNil or body.isUndefined:
+    return
+  let rawStr = $udJsonStringify(body)
+  if rawStr.len == 0:
+    return
+  try:
+    let node = parseJson(rawStr)
+    let callsNode =
+      if node.kind == JObject and node.hasKey("calls") and node["calls"].kind == JArray:
+        node["calls"]
+      elif node.kind == JArray:
+        node
+      else:
+        nil
+    if callsNode.isNil:
+      return
+    for item in callsNode:
+      if item.kind != JObject:
+        continue
+      let loc = item{"location"}
+      if loc.isNil or loc.kind != JObject:
+        continue
+      var callPath = loc{"highLevelPath"}.getStr("")
+      if callPath.len == 0:
+        callPath = loc{"path"}.getStr("")
+      let callLine =
+        if loc{"highLevelLine"}.getInt(0) > 0: loc{"highLevelLine"}.getInt(0)
+        else: loc{"line"}.getInt(0)
+      let ticks = loc{"rrTicks"}.getInt(0)
+      var fnName = loc{"highLevelFunctionName"}.getStr("")
+      if fnName.len == 0:
+        fnName = loc{"functionName"}.getStr("")
+      if fnName.len == 0:
+        fnName = item{"rawName"}.getStr("")
+      if callPath.len == 0 or ticks <= 0:
+        continue
+      result.add(TraceCallCandidate(
+        path: callPath,
+        line: callLine,
+        rrTicks: ticks,
+        functionName: fnName,
+        functionFirst: loc{"functionFirst"}.getInt(0),
+        functionLast: loc{"functionLast"}.getInt(0),
+      ))
+  except CatchableError:
+    discard
+
+proc collectStoreCallCandidates(data: Data): seq[TraceCallCandidate] =
+  result = @[]
+  if data.isNil:
+    return
+  let sessionVm = data.activeSessionVM()
+  if sessionVm.isNil or sessionVm.store.isNil:
+    return
+  for cl in sessionVm.store.calltrace.lines.val:
+    let callPath =
+      if cl.location.file.len > 0: cl.location.file
+      else: ""
+    if callPath.len == 0 or cl.rrTicks == 0'u64:
+      continue
+    result.add(TraceCallCandidate(
+      path: callPath,
+      line: cl.location.line,
+      rrTicks: int(cl.rrTicks),
+      functionName: cl.name,
+      functionFirst: 0,
+      functionLast: 0,
+    ))
+
+proc applyFlowDecorations(self: UnifiedDiffComponent; doc: DiffDocument)
+proc rebuildInvocationZones(self: UnifiedDiffComponent; doc: DiffDocument)
+
+when not defined(ctInExtension):
+  proc probeSingleInvocationFlow(dapApi: DapApi; cand: TraceCallCandidate):
+      Future[tuple[ok: bool, win: FlowLayoutWindow]] =
+    ## Issue one private `ct/load-flow` side-replay request for `cand` and
+    ## capture its `ct/updated-flow` payload without touching `FlowVM` or open
+    ## source editors.
+    newPromise proc(resolve: proc(res: tuple[ok: bool, win: FlowLayoutWindow])) =
+      var done = false
+      var timerId = -1
+      proc finish(ok: bool; win: FlowLayoutWindow) =
+        if done:
+          return
+        done = true
+        setPrivateFlowInterceptor(nil)
+        if timerId >= 0:
+          windowClearTimeout(timerId)
+          timerId = -1
+        resolve((ok: ok, win: win))
+
+      setPrivateFlowInterceptor(proc(incomingDap: DapApi; rawValue: JsObject): bool =
+        if incomingDap != dapApi or rawValue.isNil:
+          return false
+        if udHasOwn(rawValue, cstring"mode") and $rawValue["mode"].to(cstring) == "diff":
+          return false
+        let rawJson = $udJsonStringify(rawValue)
+        if rawJson.len == 0:
+          finish(false, FlowLayoutWindow(tabSize: 4))
+          return true
+        try:
+          let node = parseJson(rawJson)
+          let unreadable = restoreElidedFlowValues(node)
+          if unreadable.len > 0:
+            finish(false, FlowLayoutWindow(tabSize: 4))
+            return true
+          let views = node{"viewUpdates"}
+          if not views.isNil and views.kind == JArray and views.len > 0:
+            var win = flowLayoutWindowOf(views[0], node)
+            if win.functionName.len == 0:
+              win.functionName = cand.functionName
+            if win.highLevelPath.len == 0 and win.path.len == 0:
+              win.path = cand.path
+            finish(win.steps.len > 0 or win.relevantStepCount.len > 0, win)
+          else:
+            finish(false, FlowLayoutWindow(tabSize: 4))
+        except CatchableError:
+          finish(false, FlowLayoutWindow(tabSize: 4))
+        true
+      )
+
+      timerId = windowSetTimeout(proc() =
+        finish(false, FlowLayoutWindow(tabSize: 4))
+      , 3000)
+
+      let args = js{
+        flowMode: cstring"call",
+        location: js{
+          path: cstring(cand.path),
+          highLevelPath: cstring(cand.path),
+          line: cand.line,
+          rrTicks: cand.rrTicks,
+          functionName: cstring(cand.functionName),
+          functionFirst: cand.functionFirst,
+          functionLast: cand.functionLast
+        }
+      }
+      dapApi.sendCtRequestForOutcome(CtLoadFlow, args, proc(outcome: DapRequestOutcome) =
+        if not outcome.succeeded:
+          finish(false, FlowLayoutWindow(tabSize: 4))
+      , private = true)
+
+  proc searchAllTraceCalls(dapApi: DapApi; data: Data): Future[seq[TraceCallCandidate]] =
+    newPromise proc(resolve: proc(res: seq[TraceCallCandidate])) =
+      var done = false
+      proc finish(cands: seq[TraceCallCandidate]) =
+        if done:
+          return
+        done = true
+        resolve(cands)
+      let fallback = collectStoreCallCandidates(data)
+      if dapApi.isNil or not dapApi.hasReplay:
+        finish(fallback)
+        return
+      dapApi.sendCtRequestForOutcome(CtSearchCalltrace,
+        js{value: cstring".*", limit: 500},
+        proc(outcome: DapRequestOutcome) =
+          if outcome.succeeded:
+            let found = extractCallCandidatesFromSearchBody(outcome.body)
+            if found.len > 0:
+              finish(found)
+              return
+          finish(fallback)
+      , private = true)
+
+  proc hydrateAgentFilesFromActiveTrace(
+      self: UnifiedDiffComponent;
+      tabKey, serial: int;
+      expectedDiff: DeepReviewData;
+      fileSpecs: seq[tuple[file: DeepReviewFileData, path, original, modified: string]]) {.async.} =
+    ## Enumerate ALL recorded calls in the active trace matching each modified
+    ## file in this LiveDiff tab, load each invocation's real `FlowLayoutWindow`
+    ## via private side-replay `ct/load-flow` probes, and repaint the tab once
+    ## every invocation (`Call 1 / N` ↔ `Call N / N`) is populated.
+    if self.isNil or self.data.isNil or self.data.dapApi.isNil:
+      return
+    let dapApi = self.data.dapApi
+    if not dapApi.hasReplay:
+      return
+    let allCalls = await searchAllTraceCalls(dapApi, self.data)
+    if allCalls.len == 0:
+      return
+    if unifiedDiffHydrationSerial.getOrDefault(tabKey, -1) != serial or
+       self.diffData != expectedDiff:
+      return
+
+    const MaxInvocationsPerFile = 24
+    var anyUpdated = false
+    for spec in fileSpecs:
+      if unifiedDiffHydrationSerial.getOrDefault(tabKey, -1) != serial or
+         self.diffData != expectedDiff:
+        return
+      var windows = collectActiveFlowWindowsForPath(self.data, spec.path)
+      var existingEntryTicks = initHashSet[int]()
+      for w in windows:
+        let t = windowFirstStepRRTicks(w)
+        if t > 0:
+          existingEntryTicks.incl(t)
+
+      var matchingCalls: seq[TraceCallCandidate] = @[]
+      var seenTicks = initHashSet[int]()
+      for cand in allCalls:
+        if not pathsMatchForReview(cand.path, spec.path):
+          continue
+        if cand.rrTicks in seenTicks:
+          continue
+        seenTicks.incl(cand.rrTicks)
+        matchingCalls.add(cand)
+
+      if matchingCalls.len == 0:
+        continue
+
+      var probedCount = 0
+      for cand in matchingCalls:
+        if probedCount >= MaxInvocationsPerFile:
+          break
+        if cand.rrTicks in existingEntryTicks:
+          continue
+        if unifiedDiffHydrationSerial.getOrDefault(tabKey, -1) != serial or
+           self.diffData != expectedDiff:
+          return
+        let res = await probeSingleInvocationFlow(dapApi, cand)
+        inc probedCount
+        if res.ok:
+          windows.add(res.win)
+          let entryTick = windowFirstStepRRTicks(res.win)
+          if entryTick > 0:
+            existingEntryTicks.incl(entryTick)
+
+      if unifiedDiffHydrationSerial.getOrDefault(tabKey, -1) != serial or
+         self.diffData != expectedDiff:
+        return
+
+      if applyAdaptedCollectionToFile(
+          tabKey, spec.file, spec.path, spec.original, spec.modified, windows):
+        anyUpdated = true
+        if unifiedDiffValueTrackers.hasKey(tabKey):
+          unifiedDiffValueTrackers[tabKey].clearFile(spec.path)
+
+    if anyUpdated and self.diffData == expectedDiff:
+      self.diffData.recordingCount = 1
+      if self.editorInitialized and not self.editor.isNil:
+        let vm = self.ensureUnifiedDiffVM()
+        if not vm.isNil:
+          let doc = diffPairFor(vm).modified
+          self.applyFlowDecorations(doc)
+          self.rebuildInvocationZones(doc)
 
 proc loadFromAgentRegistry(self: UnifiedDiffComponent): bool =
   ## Fill the tab from the in-memory agent diff registry.  Returns true when
@@ -470,7 +771,9 @@ proc loadFromAgentRegistry(self: UnifiedDiffComponent): bool =
     return false
   let entries = agentDiffRegistry[ckey]
   let count = entries.length.to(int)
+  let tabKey = self.scopedKey()
   var files: seq[DeepReviewFileData] = @[]
+  var hydrateSpecs: seq[tuple[file: DeepReviewFileData, path, original, modified: string]] = @[]
   var traceRecordingCount = 0
   for i in 0 ..< count:
     let e = entries[i]
@@ -506,9 +809,10 @@ proc loadFromAgentRegistry(self: UnifiedDiffComponent): bool =
         linesAdded: computed.linesAdded,
         linesRemoved: computed.linesRemoved,
         hunks: drHunks))
-    if populateAgentFileWithActiveTrace(self.data, fileData, path, original, modified):
+    if populateAgentFileWithActiveTrace(tabKey, self.data, fileData, path, original, modified):
       traceRecordingCount = 1
     files.add(fileData)
+    hydrateSpecs.add((file: fileData, path: path, original: original, modified: modified))
   let title =
     if count == 1:
       let p = $files[0].path
@@ -516,11 +820,16 @@ proc loadFromAgentRegistry(self: UnifiedDiffComponent): bool =
       let baseName = if slashIdx >= 0: p[slashIdx + 1 .. ^1] else: p
       cstring("LiveDiff: " & baseName)
     else: cstring"LiveDiff"
-  self.diffData = DeepReviewData(
+  let builtDiff = DeepReviewData(
     commitSha: cstring"", baseCommitSha: cstring"",
     collectionTimeMs: 0, recordingCount: traceRecordingCount,
     sessionTitle: title, files: files)
+  self.diffData = builtDiff
   self.reviewBacked = true
+  when not defined(ctInExtension):
+    let nextSerial = unifiedDiffHydrationSerial.getOrDefault(tabKey, 0) + 1
+    unifiedDiffHydrationSerial[tabKey] = nextSerial
+    discard hydrateAgentFilesFromActiveTrace(self, tabKey, nextSerial, builtDiff, hydrateSpecs)
   true
 
 proc ensureLoaded(self: UnifiedDiffComponent) =
@@ -637,7 +946,19 @@ proc reviewLoopIterationsFor(self: UnifiedDiffComponent;
 proc reviewFlowDecorationsFor(self: UnifiedDiffComponent; doc: DiffDocument):
     seq[ReviewFlowDecoration] =
   let (file, fileIndex) = self.reviewFlowFile()
-  reviewFlowDecorationsOf(file, fileIndex, doc, FlowUpdate, ViewSource)
+  if file.isNil or fileIndex < 0:
+    return @[]
+  let tabKey = self.scopedKey()
+  let filePath = safeStr(file.path)
+  let hasTabBranches = unifiedDiffBranchTables.hasKey(tabKey)
+  result = @[]
+  for plan in reviewDisplayedPlansOf(file, fileIndex, doc):
+    let brKey = filePath & ":" & plan.functionKey & ":" & $plan.executionIndex
+    let branches =
+      if hasTabBranches: unifiedDiffBranchTables[tabKey].getOrDefault(brKey, @[])
+      else: @[]
+    let iters = reviewLoopIterationsOf(plan)
+    result.add(planLiveDiffFlowDecorations(doc, fileIndex, plan, iters, branches))
 
 proc reviewValueAnnotationsFor(self: UnifiedDiffComponent; doc: DiffDocument;
                                maxColumns: int = 1):
@@ -678,6 +999,21 @@ proc applyFlowValueBands(self: UnifiedDiffComponent; doc: DiffDocument) =
   # from the room that line's band has. A cap here would be a cap on what the
   # loop control can ever scroll to.
   let annotations = reviewValueAnnotationsFor(self, doc, high(int16).int)
+  let (file, _) = self.reviewFlowFile()
+  let filePath = if file.isNil: "" else: safeStr(file.path)
+  let tabKey = self.scopedKey()
+  if not unifiedDiffValueTrackers.hasKey(tabKey):
+    unifiedDiffValueTrackers[tabKey] = initFlowValueChangeTracker()
+  let recId =
+    if not self.data.isNil and not self.data.trace.isNil and not self.data.trace.recordingId.isNil:
+      $self.data.trace.recordingId
+    else: ""
+  unifiedDiffValueTrackers[tabKey].syncRecording(recId)
+  let changedChips = collectLiveDiffChangedChips(
+    unifiedDiffValueTrackers[tabKey],
+    filePath,
+    annotations,
+    nowMs = udPerfNow())
   let fontSize =
     if self.data.isNil or self.data.ui.isNil: 14 else: self.data.ui.fontSize
   # Recorded on `self` as each is added, so `clearFlowValueWidgets` can
@@ -686,7 +1022,9 @@ proc applyFlowValueBands(self: UnifiedDiffComponent; doc: DiffDocument) =
     ReviewValueBandSink(
       bandLeft: proc(px: int) = self.flowValueWidgetMax = px,
       widget: proc(widget: js) = self.flowValueWidgets.add(widget),
-      zone: proc(zoneId: int) = self.flowValueZoneIds.add(zoneId)))
+      zone: proc(zoneId: int) = self.flowValueZoneIds.add(zoneId)),
+    changedChips = changedChips,
+    diffEditor = self.diffEditor)
 
 proc applyFlowDecorations(self: UnifiedDiffComponent; doc: DiffDocument) =
   ## Repaint the whole overlay: the per-line classes and the value bands.
@@ -705,7 +1043,6 @@ proc applyFlowDecorations(self: UnifiedDiffComponent; doc: DiffDocument) =
     self.flowDecorationCollection.udCollectionSet(decorations.toJs)
   self.applyFlowValueBands(doc)
 
-proc rebuildInvocationZones(self: UnifiedDiffComponent; doc: DiffDocument)
 proc scheduleLoopSliders(self: UnifiedDiffComponent; doc: DiffDocument;
                          attempt: int)
 
@@ -966,9 +1303,12 @@ proc rebuildInvocationZones(self: UnifiedDiffComponent; doc: DiffDocument) =
   # `div.ct-diff-expand-boundary`. The clearance moves the control out from
   # under it.
   let lineHeight = self.data.ui.fontSize + 22
+  let hiddenLines = self.editor.udHiddenLineSet(self.diffEditor)
   # `afterLineNumber` is copied out of each `lent` zone before the descriptor
   # closes over it — see `monacoDecorations` for the lifetime rule.
   for zone in self.reviewInvocationZonesFor(doc):
+    if udIsLineHidden(hiddenLines, zone.firstModelLine):
+      continue
     let
       dom = self.invocationZoneDom(zone)
       afterLine = zone.afterLineNumber
@@ -978,6 +1318,8 @@ proc rebuildInvocationZones(self: UnifiedDiffComponent; doc: DiffDocument) =
       domNode: dom
     }))
   for zone in self.reviewLoopZonesFor(doc):
+    if udIsLineHidden(hiddenLines, zone.firstModelLine):
+      continue
     let
       dom = self.loopZoneDom(zone)
       afterLine = zone.afterLineNumber
@@ -1247,6 +1589,22 @@ proc initEditor(self: UnifiedDiffComponent) =
       return
     component.handleHunkClick(line, udMouseShift(e), udMouseCtrl(e)))
 
+  var hiddenRefreshQueued = false
+  self.editor.udOnDidChangeHiddenAreas(self.diffEditor, proc() =
+    if hiddenRefreshQueued or not component.editorInitialized or component.editor.isNil:
+      return
+    hiddenRefreshQueued = true
+    requestFrame(proc() =
+      hiddenRefreshQueued = false
+      if not component.editorInitialized or component.editor.isNil:
+        return
+      let cvm = component.ensureUnifiedDiffVM()
+      if cvm.isNil:
+        return
+      let modDoc = diffPairFor(cvm).modified
+      component.applyFlowDecorations(modDoc)
+      component.rebuildInvocationZones(modDoc)))
+
   # UD-2: the expansion gesture.  The drag and the click are Monaco's own —
   # see `ui/diff_expansion.nim` — and this adds the affordance, the accessible
   # name, the keyboard path and the context menu on top of them.
@@ -1312,8 +1670,6 @@ proc isCurrent(self: UnifiedDiffComponent; host: isonim_dom_api.Element): bool =
 
 proc hostIsConnected(host: isonim_dom_api.Element): bool
   {.importjs: "Boolean(#.isConnected)".}
-
-proc requestFrame(f: proc()) {.importjs: "requestAnimationFrame(#)".}
 
 const EditorAttachFrameLimit = 120
   ## About two seconds of frames: GoldenLayout attaches a container it has

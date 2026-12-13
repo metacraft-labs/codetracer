@@ -420,7 +420,21 @@ proc on*[T](dap: DapApi, kind: CtEventKind, handler: proc(kind: CtEventKind, val
   dap.handlers[kind].add(proc(kind: CtEventKind, rawValue: JsObject) =
     handler(kind, rawValue.to(T)))
 
+var privateFlowInterceptor: proc(dap: DapApi; rawValue: JsObject): bool = nil
+
+proc setPrivateFlowInterceptor*(interceptor: proc(dap: DapApi; rawValue: JsObject): bool) =
+  ## Install or clear an exclusive interceptor for `CtUpdatedFlow` events
+  ## belonging to background LiveDiff multi-invocation probes so they never
+  ## clobber the active editor's `FlowVM` window.
+  privateFlowInterceptor = interceptor
+
 proc receive*(dap: DapApi, kind: CtEventKind, rawValue: JsObject) =
+  if kind == CtUpdatedFlow and not privateFlowInterceptor.isNil:
+    try:
+      if privateFlowInterceptor(dap, rawValue):
+        return
+    except:
+      echo "dap private flow interceptor error: ", getCurrentExceptionMsg()
   for handler in dap.handlers[kind]:
     try:
       handler(kind, rawValue)

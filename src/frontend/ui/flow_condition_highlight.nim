@@ -475,6 +475,44 @@ func tryParseNumber(raw: string): tuple[ok: bool, val: float] =
   except CatchableError:
     return (false, 0.0)
 
+func findTopLevelArithOp(expr: string; ops: set[char]): tuple[found: bool, op: char, lhs: string, rhs: string] =
+  var parenDepth = 0
+  var bracketDepth = 0
+  var inSingle = false
+  var inDouble = false
+  var i = expr.len - 1
+  while i >= 0:
+    let c = expr[i]
+    if c == '"' and not inSingle:
+      inDouble = not inDouble
+      dec i
+      continue
+    if c == '\'' and not inDouble:
+      inSingle = not inSingle
+      dec i
+      continue
+    if inSingle or inDouble:
+      dec i
+      continue
+    case c
+    of ')': inc parenDepth
+    of '(':
+      if parenDepth > 0: dec parenDepth
+    of ']': inc bracketDepth
+    of '[':
+      if bracketDepth > 0: dec bracketDepth
+    else:
+      discard
+    if parenDepth == 0 and bracketDepth == 0 and c in ops:
+      # Require a left operand (avoid unary `-x` or `+x`).
+      var k = i - 1
+      while k >= 0 and expr[k] in {' ', '\t'}:
+        dec k
+      if k >= 0 and expr[k] in {'a'..'z', 'A'..'Z', '0'..'9', '_', ')', ']'}:
+        return (true, c, expr[0 ..< i].strip(), expr[i + 1 .. ^1].strip())
+    dec i
+  (false, '\0', "", "")
+
 func resolveOperandText(expr: string; values: Table[string, string]): tuple[found: bool, val: string] =
   let (s, e) = unwrapOuterParens(expr, 0, expr.len)
   let clean = expr[s ..< e].strip()
@@ -495,7 +533,28 @@ func resolveOperandText(expr: string; values: Table[string, string]): tuple[foun
     let looked = lookupExprValue(baseExpr, values)
     if looked.found:
       return looked
-  lookupExprValue(clean, values)
+  let direct = lookupExprValue(clean, values)
+  if direct.found:
+    return direct
+  # Evaluate simple arithmetic sub-expressions like `(vault_u64 - total_debit)`.
+  var arith = findTopLevelArithOp(clean, {'+', '-'})
+  if not arith.found:
+    arith = findTopLevelArithOp(clean, {'*'})
+  if arith.found and arith.lhs.len > 0 and arith.rhs.len > 0:
+    let lhsRes = resolveOperandText(arith.lhs, values)
+    let rhsRes = resolveOperandText(arith.rhs, values)
+    if lhsRes.found and rhsRes.found:
+      let (lOk, lVal) = tryParseNumber(lhsRes.val)
+      let (rOk, rVal) = tryParseNumber(rhsRes.val)
+      if lOk and rOk:
+        let computed =
+          case arith.op
+          of '+': lVal + rVal
+          of '-': lVal - rVal
+          of '*': lVal * rVal
+          else: 0.0
+        return (true, $computed)
+  (false, "")
 
 func findTopLevelComparison(expr: string): tuple[found: bool, op: string, lhs: string, rhs: string] =
   var parenDepth = 0
@@ -808,4 +867,69 @@ proc computeConditionHighlights*(
     return
   let tree = parseCondTree(lineText, extracted.startIdx, extracted.endIdx)
   let expected = if branchTaken: tbTrue else: tbFalse
+  emitNodeSpans(tree, lineText, expected, varValues, result)
+
+proc computeBooleanExprHighlights*(
+    lineText: string;
+    varValues: Table[string, string] = initTable[string, string]();
+    explicitOutcome: int = 0): seq[ConditionHighlightSpan] =
+  ## Compute exact 1-based inline condition highlight spans for an executed
+  ## standalone boolean comparison or compound boolean expression line (such as
+  ## an implicit/explicit return expression `(vault_u64 - total_debit) >= min_reserve`).
+  ##
+  ## * Returns `@[]` for `if` / `else` / `while` headers (handled by
+  ##   `computeConditionHighlights`), declarations, assignments, assertions,
+  ##   and bare literals like `false`.
+  ## * `explicitOutcome`: `> 0` for known true, `< 0` for known false, `0` to
+  ##   evaluate from `varValues`. Returns `@[]` when the outcome is unknown.
+  result = @[]
+  if extractConditionRange(lineText).found:
+    return
+  let codeEnd = stripLineCommentEnd(lineText)
+  var (s, e) = trimSpan(lineText, 0, codeEnd)
+  if s >= e:
+    return
+  # Skip plain `else` / declarations / statements that are not standalone boolean expressions.
+  for kw in ["else", "let", "var", "const", "mut", "fn", "pub", "for", "assert", "match", "switch", "case", "def", "proc", "func"]:
+    if matchKeywordAt(lineText, s, e, kw):
+      return
+  if matchKeywordAt(lineText, s, e, "return"):
+    s += 6
+    (s, e) = trimSpan(lineText, s, e)
+  while e > s and lineText[e - 1] in {';', ' ', '\t'}:
+    dec e
+  if s >= e:
+    return
+  let exprSlice = lineText[s ..< e]
+  # Reject assignment lines (single `=` not part of `==`, `!=`, `>=`, `<=`).
+  var hasAssign = false
+  var depth = 0
+  var inSingle = false
+  var inDouble = false
+  for i in 0 ..< exprSlice.len:
+    let c = exprSlice[i]
+    if c == '"' and not inSingle: inDouble = not inDouble
+    elif c == '\'' and not inDouble: inSingle = not inSingle
+    elif not inSingle and not inDouble:
+      if c in {'(', '[', '{'}: inc depth
+      elif c in {')', ']', '}'} and depth > 0: dec depth
+      elif depth == 0 and c == '=':
+        let prev = if i > 0: exprSlice[i - 1] else: '\0'
+        let next = if i + 1 < exprSlice.len: exprSlice[i + 1] else: '\0'
+        if prev notin {'=', '!', '>', '<', '+', '-', '*', '/', '%'} and next != '=':
+          hasAssign = true
+          break
+  if hasAssign:
+    return
+  let tree = parseCondTree(lineText, s, e)
+  let isCompound = tree.kind != cnkAtom
+  let hasCmp = findTopLevelComparison(exprSlice).found
+  if not isCompound and not hasCmp:
+    return
+  let expected =
+    if explicitOutcome > 0: tbTrue
+    elif explicitOutcome < 0: tbFalse
+    else: evalTreeTruthiness(tree, lineText, varValues)
+  if expected == tbUnknown:
+    return
   emitNodeSpans(tree, lineText, expected, varValues, result)

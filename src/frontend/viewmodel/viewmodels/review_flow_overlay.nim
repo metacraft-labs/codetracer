@@ -62,9 +62,16 @@ type
     ## `MonacoLineStyle.inlineClass` into `inlineClassName`), and
     ## `styles/components/flow.styl` styles them as text weight and opacity.
     ## A whole-line background would not look like the debugger's overlay.
+    ##
+    ## When `startColumn > 0` and `endColumn > startColumn`, the decoration is
+    ## scoped to those exact 1-based columns (e.g. per-condition inline
+    ## `.flow-cond-true` / `.flow-cond-false` / `.flow-cond-skipped` spans);
+    ## otherwise it covers the whole line text (`1 .. 100000`).
     modelLine*: int
     sourceLine*: int
     inlineClassName*: string
+    startColumn*: int
+    endColumn*: int
 
   ReviewInvocationZone* = object
     ## The in-editor invocation selector for one function, and where it goes.
