@@ -62,7 +62,11 @@ import ./personas/personas
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.
-const ExpectedAssertions = 629
+const ExpectedAssertions = 620
+  ## 629 -> 620, measured: `b95bb1e33` removed the glyph table's
+  ## `grStatusRunning`, `grStatusError` and `grStatusStopped` roles (the
+  ## session tab's agent marks, which the progress pie replaced), and §6.3's
+  ## per-role sweep makes three checks for each role it visits.
   ## 626 -> 629, measured: the new `grPluginMarker` role, which the
   ## per-role sweeps visit once each.
   ## 613 -> 626, measured: the report's `screenReader` axis (§9.4), which
