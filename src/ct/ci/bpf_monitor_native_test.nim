@@ -5,6 +5,12 @@
 ##   - Ring buffer callback event dispatch and accumulation
 ##   - Environment ID computation and deduplication
 ##   - Default BPF object path resolution
+##   - The wall-clock time of a BPF timestamp: `bpf_ktime_get_ns()` reads
+##     CLOCK_MONOTONIC, which stops while the machine is suspended, so the
+##     conversion must offset it by CLOCK_REALTIME - CLOCK_MONOTONIC. It used
+##     /proc/uptime (CLOCK_BOOTTIME, which counts suspend) and dated every
+##     event early by the time the machine had spent suspended since boot.
+##     Fake clocks model such a machine; the last suite uses the real ones.
 ##
 ## Run with:
 ##   nim c -r --hints:off --warnings:off -d:ssl -d:useOpenssl3 --mm:refc \
@@ -14,7 +20,8 @@
 ## Or via the justfile:
 ##   just test-bpf-native
 
-import std/[os, strutils, unittest]
+import std/[monotimes, os, strutils, times, unittest]
+from std/posix import ClockId, CLOCK_REALTIME, CLOCK_MONOTONIC
 import bpf_monitor_native
 
 # ---------------------------------------------------------------------------
@@ -271,3 +278,117 @@ suite "Helper functions":
     let path = defaultBpfObjectPath()
     check path != "/nonexistent/path.o" or not fileExists(path)
     putEnv("CODETRACER_BPF_OBJECT", saved)
+
+# ---------------------------------------------------------------------------
+# BPF timestamps: bpf_ktime_get_ns() to wall-clock time, on fake clocks
+# ---------------------------------------------------------------------------
+
+const
+  Second = 1_000_000_000'i64
+  Millisecond = 1_000_000'i64
+  ClockBoottime = ClockId(7)
+    ## CLOCK_BOOTTIME (linux/time.h), which std/posix does not name: time
+    ## since boot INCLUDING time spent suspended, the clock /proc/uptime
+    ## shows. The BPF timestamps do not count on it.
+
+proc utcNs(text: string): int64 =
+  ## Nanoseconds since the Unix epoch of a UTC time `yyyy-MM-ddTHH:mm:ss`.
+  parse(text, "yyyy-MM-dd'T'HH:mm:ss", utc()).toTime.toUnix * Second
+
+proc machine(realtimeNs, monotonicNs: int64; suspendedNs = 0'i64;
+             reads: ref seq[ClockId] = nil): ClockReader =
+  ## The clocks of a machine whose wall clock (CLOCK_REALTIME) reads
+  ## `realtimeNs` and whose CLOCK_MONOTONIC reads `monotonicNs`, and which has
+  ## spent `suspendedNs` suspended since boot, so that its CLOCK_BOOTTIME
+  ## (and /proc/uptime) reads that much more than CLOCK_MONOTONIC. Each read
+  ## is recorded in `reads` when one is given. A clock no conversion has a
+  ## reason to read reads 0, which no expected answer survives.
+  result = proc (clock: ClockId): int64 {.gcsafe, raises: [].} =
+    if reads != nil:
+      reads[].add(clock)
+    if clock == CLOCK_REALTIME: realtimeNs
+    elif clock == CLOCK_MONOTONIC: monotonicNs
+    elif clock == ClockBoottime: monotonicNs + suspendedNs
+    else: 0'i64
+
+suite "BPF timestamps: bpf_ktime_get_ns() to wall-clock time":
+  # The machines below read 10:00:00.250 on the wall clock, and 5000.9 s on
+  # CLOCK_MONOTONIC: the two fractions differ on purpose.
+  let now = utcNs("2026-12-13T10:00:00") + 250 * Millisecond
+  let mono = 5_000 * Second + 900 * Millisecond
+
+  test "an event stamped now is dated now":
+    check ktimeNsToWallNs(uint64(mono), machine(now, mono)) == now
+    check ktimeNsToIso8601(uint64(mono), machine(now, mono)) ==
+      "2026-12-13T10:00:00.250Z"
+
+  test "an event stamped 2.5 s ago is dated 2.5 s ago":
+    check ktimeNsToIso8601(uint64(mono - 2_500 * Millisecond),
+      machine(now, mono)) == "2026-12-13T09:59:57.750Z"
+
+  test "an hour spent suspended since boot does not move the timestamps":
+    # CLOCK_BOOTTIME, and /proc/uptime, run an hour ahead of CLOCK_MONOTONIC
+    # on this machine. Converting from boot time dated these events an hour
+    # early: 09:00:00.250 and 08:59:57.750.
+    let laptop = machine(now, mono, suspendedNs = 3_600 * Second)
+    check ktimeNsToWallNs(uint64(mono), laptop) == now
+    check ktimeNsToIso8601(uint64(mono), laptop) == "2026-12-13T10:00:00.250Z"
+    check ktimeNsToIso8601(uint64(mono - 2_500 * Millisecond), laptop) ==
+      "2026-12-13T09:59:57.750Z"
+
+  test "the conversion reads the wall clock and CLOCK_MONOTONIC, nothing else":
+    let reads = new(seq[ClockId])
+    discard ktimeNsToIso8601(uint64(mono),
+      machine(now, mono, suspendedNs = 3_600 * Second, reads = reads))
+    check reads[].len == 2
+    check CLOCK_REALTIME in reads[]
+    check CLOCK_MONOTONIC in reads[]
+    check ClockBoottime notin reads[]
+
+  test "the milliseconds are the event's, not the fraction of its stamp":
+    # The stamp's own fraction is .900 s; the event happened at .250 s.
+    check ktimeNsToIso8601(uint64(mono), machine(now, mono)).endsWith(".250Z")
+    check ktimeNsToIso8601(uint64(mono + 800 * Millisecond),
+      machine(now, mono)) == "2026-12-13T10:00:01.050Z"
+
+# ---------------------------------------------------------------------------
+# BPF timestamps on this machine's real clocks
+# ---------------------------------------------------------------------------
+# Only what the monitor has always exported is used here, so this suite
+# also runs against the conversion that read /proc/uptime. Run it under
+# `unshare --time --boottime 3600` (a time namespace whose CLOCK_BOOTTIME,
+# and /proc/uptime, is an hour ahead, as after an hour of suspend) to see
+# what a suspended machine saw: that conversion dated the process an hour
+# early.
+
+suite "BPF timestamps on this machine's clocks":
+  test "a process that starts now is dated now":
+    # Stamped as the BPF program stamps it, with CLOCK_MONOTONIC (which
+    # `getMonoTime` reads on Linux), and converted by the ring-buffer
+    # callback the monitor polls with.
+    var mon = initTestNativeMonitor()
+    let before = getTime()
+    var beginEv: BpfExecBeginEvent
+    beginEv.eventType = BPF_EVENT_EXEC_BEGIN
+    beginEv.pid = 4242
+    beginEv.ppid = 100
+    beginEv.timestampNs = uint64(getMonoTime().ticks)
+    discard testRingBufferCallback(mon, addr beginEv,
+      csize_t(sizeof(beginEv)))
+    var endEv: BpfExecEndEvent
+    endEv.eventType = BPF_EVENT_EXEC_END
+    endEv.pid = 4242
+    endEv.execveRet = 0
+    discard testRingBufferCallback(mon, addr endEv, csize_t(sizeof(endEv)))
+    let after = getTime()
+    check mon.pendingStarts.len == 1
+    if mon.pendingStarts.len == 1:
+      let startedAt = mon.pendingStarts[0].startedAt
+      let stamped = parse(startedAt, "yyyy-MM-dd'T'HH:mm:ss'.'fff'Z'",
+                          utc()).toTime
+      checkpoint "startedAt " & startedAt & ", between " &
+        $before.utc & " and " & $after.utc
+      # A second either side: the conversion is exact to the millisecond,
+      # and the slack absorbs a wall-clock adjustment during the test.
+      check stamped >= before - initDuration(seconds = 1)
+      check stamped <= after + initDuration(seconds = 1)

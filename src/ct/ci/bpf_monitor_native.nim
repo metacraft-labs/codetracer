@@ -22,7 +22,9 @@
 ##       # process mon.pendingStarts, mon.pendingExits, etc.
 ##     stopNativeMonitor(mon)
 
-import std/[algorithm, os, strformat, strutils, tables, times]
+import std/[algorithm, math, os, strformat, strutils, tables, times]
+from std/posix import ClockId, Timespec, clock_gettime, CLOCK_REALTIME,
+  CLOCK_MONOTONIC
 import nimcrypto/[sha2, hash]
 import ../online_sharing/api_client
 import ci_api_client
@@ -150,40 +152,57 @@ type
 # Timestamp conversion
 # ---------------------------------------------------------------------------
 
-proc ktime_nsToIso8601(ns: uint64): string =
-  ## Converts a ktime_get_ns() nanosecond timestamp to ISO 8601 UTC.
+type
+  ClockReader* = proc (clock: ClockId): int64 {.gcsafe, raises: [].}
+    ## Reads one of the kernel's clocks in nanoseconds, as `clock_gettime(2)`
+    ## does.  The conversion below takes one so that a test can stand in a
+    ## machine whose clocks it chooses (one that has spent an hour
+    ## suspended, say); production reads the real clocks (`systemClock`).
+
+proc systemClock*(clock: ClockId): int64 {.gcsafe, raises: [].} =
+  ## `clock_gettime(clock)` in nanoseconds.  The conversion reads only
+  ## CLOCK_REALTIME and CLOCK_MONOTONIC, which every Linux kernel provides,
+  ## so the call cannot fail for them (EINVAL is an unknown clock, EFAULT a
+  ## bad pointer); a failure reads as 0, as `std/monotimes` ignores it too.
+  var ts: Timespec
+  if clock_gettime(clock, ts) != 0:
+    return 0
+  int64(ts.tv_sec) * 1_000_000_000'i64 + int64(ts.tv_nsec)
+
+proc ktimeNsToWallNs*(ktimeNs: uint64;
+                      readClock: ClockReader = systemClock): int64 =
+  ## The wall-clock time, in nanoseconds since the Unix epoch, of a timestamp
+  ## the BPF program took with `bpf_ktime_get_ns()`.
   ##
-  ## ktime_get_ns() returns time since boot (CLOCK_MONOTONIC).
-  ## We convert to wall-clock time by computing the offset between
-  ## CLOCK_MONOTONIC and CLOCK_REALTIME at the current moment.
-  ## This is approximate (the offset can drift by a few ms over time)
-  ## but sufficient for process monitoring timestamps.
-  let now = epochTime()
-  # CLOCK_MONOTONIC as nanoseconds (approximate — we use the BPF event's
-  # own ktime value, which was captured atomically in the kernel).
-  # Wall clock conversion:
-  # wall_ns = ktime_ns + (realtime - monotonic).
-  # We approximate (realtime - monotonic) as (now - uptime).
-  # For simplicity, just use the current wall clock time for events
-  # arriving in near-real-time (< 1s latency from kernel to userspace).
-  let secs = int64(ns) div 1_000_000_000'i64
-  let millis = (int64(ns) mod 1_000_000_000'i64) div 1_000_000'i64
+  ## `bpf_ktime_get_ns()` reads CLOCK_MONOTONIC: "the time elapsed since
+  ## system boot, in nanoseconds. Does not include time the system was
+  ## suspended" (bpf-helpers(7),
+  ## https://man7.org/linux/man-pages/man7/bpf-helpers.7.html).  The offset
+  ## from it to wall-clock time is therefore CLOCK_REALTIME minus
+  ## CLOCK_MONOTONIC, both read now.  It used to be taken from
+  ## `/proc/uptime`, which is CLOCK_BOOTTIME and DOES count suspend
+  ## (proc_uptime(5)): on a machine that had spent S seconds suspended since
+  ## boot, every event was dated S seconds too early.
+  ##
+  ## The offset is read when the event is converted, which is as
+  ## `pollNativeEvents` drains the ring buffer.  An event the kernel stamped
+  ## before a suspend and the poll read after it comes out early by that
+  ## suspend; nothing in a CLOCK_MONOTONIC stamp can tell the two apart.
+  ## Stamping with `bpf_ktime_get_boot_ns()` and converting with
+  ## CLOCK_BOOTTIME would close that window, at the price of a rebuilt BPF
+  ## object and a Linux 5.8 floor.
+  readClock(CLOCK_REALTIME) - readClock(CLOCK_MONOTONIC) + int64(ktimeNs)
 
-  # Read system boot time from /proc/stat to compute the offset.
-  # Fallback: use current time if we can't read it.
-  var bootTimeS: int64 = 0
-  try:
-    let uptimeStr = readFile("/proc/uptime").split(" ")[0]
-    let uptimeS = int64(parseFloat(uptimeStr))
-    let realtimeS = int64(now)
-    bootTimeS = realtimeS - uptimeS
-  except:
-    # Fallback: approximate boot time as (now - ktime/1e9).
-    bootTimeS = int64(now) - secs
-
-  let wallSecs = bootTimeS + secs
-  let dt = fromUnix(wallSecs).utc()
-  dt.format("yyyy-MM-dd'T'HH:mm:ss") & fmt".{millis:03d}Z"
+proc ktimeNsToIso8601*(ktimeNs: uint64;
+                       readClock: ClockReader = systemClock): string =
+  ## A `bpf_ktime_get_ns()` timestamp as ISO 8601 UTC with milliseconds
+  ## (`2026-12-13T10:00:00.250Z`), the form the CI API takes.  The
+  ## milliseconds are the wall-clock time's own: the offset is applied in
+  ## nanoseconds, before the time is split into seconds and a fraction.
+  let wallNs = ktimeNsToWallNs(ktimeNs, readClock)
+  let secs = floorDiv(wallNs, 1_000_000_000'i64)
+  let millis = floorMod(wallNs, 1_000_000_000'i64) div 1_000_000'i64
+  fromUnix(secs).utc().format("yyyy-MM-dd'T'HH:mm:ss") & fmt".{millis:03d}Z"
 
 # ---------------------------------------------------------------------------
 # C char array → Nim string conversion
@@ -314,7 +333,7 @@ proc ringBufferCallback(ctx: pointer, data: pointer,
         commandLine: cmdLine,
         workingDirectory: workDir,
         environmentId: envId,
-        startedAt: ktime_nsToIso8601(accum.timestampNs),
+        startedAt: ktimeNsToIso8601(accum.timestampNs),
       ))
 
   of BPF_EVENT_EXIT:
@@ -324,7 +343,7 @@ proc ringBufferCallback(ctx: pointer, data: pointer,
     monitor.pendingExits.add(ProcessExitEvent(
       pid: int(ev.pid),
       exitCode: int(ev.exitCode),
-      exitedAt: ktime_nsToIso8601(ev.timestampNs),
+      exitedAt: ktimeNsToIso8601(ev.timestampNs),
       maxMemoryBytes: int64(ev.memMaxKb) * 1024,
       totalNetRecvBytes: int64(ev.netRecvBytes),
       totalNetSendBytes: int64(ev.netSendBytes),
@@ -344,7 +363,7 @@ proc ringBufferCallback(ctx: pointer, data: pointer,
     # TODO Phase 2: convert cpu_ns to percent using interval duration.
     monitor.pendingMetrics.add(ProcessMetricsEvent(
       pid: int(ev.pid),
-      timestamp: ktime_nsToIso8601(ev.timestampNs),
+      timestamp: ktimeNsToIso8601(ev.timestampNs),
       cpuPercent: 0.0,  # Phase 2: cpuNs / intervalNs * 100
       memoryBytes: int64(ev.memRssKb) * 1024,
       diskReadBytes: int64(ev.diskReadBytes),
