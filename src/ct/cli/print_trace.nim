@@ -669,10 +669,11 @@ proc verifyTraceDirectory*(path: string): VerifyResult =
         result.addTrace(verifyMcrTrace(entry))
         traceCount += 1
       elif subType == ttMaterialized:
-        let subResult = verifyMaterializedTrace(entry)
-        result.eventCount += subResult.eventCount
-        result.callCount += subResult.callCount
-        result.stepCount += subResult.stepCount
+        # A legacy bundle is refused with a migration error, and that error
+        # is the directory's too: copying only the counts (all zero) left a
+        # directory holding just a bundle failing with no reason given, and
+        # one that also held a real recording passing.
+        result.addTrace(verifyMaterializedTrace(entry))
         traceCount += 1
 
   # Check for .ct files

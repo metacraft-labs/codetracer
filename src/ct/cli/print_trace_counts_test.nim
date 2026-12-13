@@ -24,6 +24,12 @@
 ##   listed every recording in it. A subfolder holding a container now counts
 ##   as `ct print --verify <subfolder>` reports it: its events, its
 ##   span-stream requests and its errors.
+## * **The errors of a legacy subfolder.** A legacy materialised bundle
+##   (`<dir>/<run>/trace.bin`) in a directory was counted as a trace, but the
+##   migration error `verifyMaterializedTrace` reports for it was dropped. A
+##   directory holding only such a bundle failed with no error listed, and
+##   one that also held a real recording PASSED, the legacy bundle unseen.
+##   The bundle's errors are now the directory's errors.
 ##
 ## No mocks: real manifests and a real container in real temporary
 ## directories, through the production entry points. A print runs in a
@@ -287,3 +293,55 @@ suite "ct print --verify: every recording in a directory is counted":
     check output.splitLines().anyIt(it.strip() == "Events:         2")
     check output.splitLines().anyIt(it.strip() == "HTTP requests:  9")
     check output.splitLines().anyIt(it.strip() == "Status:         PASS")
+
+# ---------------------------------------------------------------------------
+# Directory verification: the errors of a legacy materialised subfolder
+# ---------------------------------------------------------------------------
+
+const LegacyError = "is no longer supported (CTFS-only)"
+  ## What `verifyMaterializedTrace` says about a legacy bundle.
+
+proc addLegacyBundle(dir, name: string): string =
+  ## A subfolder `name` of `dir` shaped like a legacy materialised bundle
+  ## (`trace.bin` beside its JSON files), which `ct print` no longer reads
+  ## and refuses with a migration message. Returns it.
+  result = dir / name
+  createDir(result)
+  writeFile(result / "trace.bin", "legacy materialised trace")
+  writeFile(result / "trace_metadata.json", """{"program":"main.nim"}""")
+
+suite "ct print --verify: a legacy subfolder's errors are the directory's":
+  test "the bundle is detected as a legacy materialised trace":
+    let dir = scratchDir("legacy-detect")
+    let bundle = addLegacyBundle(dir, "old-run")
+    check detectTraceType(bundle) == ttMaterialized
+    check detectTraceType(dir) == ttTraceDirectory
+
+  test "a directory holding only a legacy bundle fails, saying why":
+    let dir = scratchDir("legacy-only")
+    let bundle = addLegacyBundle(dir, "old-run")
+    let verdict = verifyTraceDirectory(dir)
+    checkpoint $verdict
+    check not verdict.valid
+    check verdict.errors.anyIt(LegacyError in it and bundle in it)
+
+  test "a legacy bundle beside a real recording fails the directory":
+    # The recording alone would pass; the bundle beside it must not be
+    # waved through.
+    let dir = scratchDir("legacy-beside-recording")
+    discard addRecording(dir, "new-run", NoSpansFixture)
+    let bundle = addLegacyBundle(dir, "old-run")
+    let verdict = verifyTraceDirectory(dir)
+    checkpoint $verdict
+    check not verdict.valid
+    check verdict.errors.anyIt(LegacyError in it and bundle in it)
+
+  test "ct print --verify <dir> lists the legacy bundle's error and fails":
+    let dir = scratchDir("legacy-cli")
+    let bundle = addLegacyBundle(dir, "old-run")
+    let (output, exitCode) = verified(dir)
+    checkpoint output
+    check exitCode == 1
+    check output.splitLines().anyIt(it.strip() == "Errors:")
+    check output.splitLines().anyIt(LegacyError in it and bundle in it)
+    check output.splitLines().anyIt(it.strip() == "Status:         FAIL")
