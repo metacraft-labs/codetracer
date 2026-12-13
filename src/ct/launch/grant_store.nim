@@ -73,7 +73,45 @@
 ## the view-model's grant-lifecycle suite — so the gap is recorded here rather
 ## than closed with a `LockFileEx` arm no test in this tree can run.
 ##
-## And the read is total: it reports unusable lines rather than raising.
+## ## A LEDGER THAT CANNOT BE READ IN FULL IS REFUSED, NEVER OVERWRITTEN
+##
+## A write REPLACES the file, and the replacement is built from what the load
+## before it could read. When that load had nothing to report, that is the
+## whole file. Otherwise it is less: a file that could not be read at all
+## loads as an EMPTY ledger plus a problem, and a file with a row this build
+## cannot parse loads as the rows that did parse plus one problem per row that
+## did not. Until 2026-12-13 both writers wrote anyway. An update over a ledger
+## the user could not read (a mode, an owner, a failing disk) replaced every
+## grant and every REVOCATION in it with the one row the update added, and
+## answered "": renaming over a file needs the DIRECTORY to be writable, not
+## the file, so the mode that stopped the read did not stop the write. A lost
+## revocation is a capability `grantDeclared` hands back at the next
+## acceptance. `plugin_components_test.nim` measures it, red at 5d83489.
+##
+## So both writers ask `unusableLedgerRefusal` under the lock, and unless the
+## load was clean they write NOTHING and say what could not be read. A refusal,
+## and not a timestamped backup before starting afresh, for three reasons:
+##
+##   * **grants are security state, and a backup is not in force.** A ledger
+##     moved aside and started afresh is one whose revocations no longer
+##     apply, so the next acceptance would grant again what the user took
+##     back, while the rows that said otherwise sit in a file nothing reads;
+##   * **a refusal is recoverable and a rewrite is not.** A user who is told
+##     can make the file readable, repair the row, or move the file aside
+##     themselves, and the next write keeps every earlier decision;
+##   * **a row this build cannot read is not necessarily a broken one.** A
+##     newer build that knows a capability this one does not writes rows this
+##     one reports as problems; a rewrite would erase that build's decisions,
+##     its revocations with them, the first time this one recorded anything.
+##
+## The cost is named rather than hidden: while the file is unusable NO decision
+## can be recorded, a revocation included. That is a failure the caller is
+## TOLD about, with the file and the problem in hand, instead of a success that
+## destroyed the record the revocation belongs in.
+##
+## And the read is total: it reports unusable lines rather than raising,
+## because a start-up that refused every plugin over one stray byte would be
+## the same outage in the other direction. Only a WRITE refuses.
 
 import std/strutils
 when defined(js):
@@ -233,6 +271,30 @@ proc loadGrantLedgerFrom*(path: string): LedgerParse =
 proc loadGrantLedger*(root = ""): LedgerParse =
   loadGrantLedgerFrom(grantLedgerPath(root))
 
+proc unusableLedgerRefusal(path: string; onDisk: LedgerParse): string =
+  ## "" WHEN THE FILE AT `path` MAY BE REPLACED, and otherwise the refusal,
+  ## given the load of that file taken under the same lock as the write.
+  ##
+  ## It may be replaced when that load had nothing to report: the file is
+  ## absent (the ordinary first run) or every row of it parsed. Anything else
+  ## — a file that could not be read, or a row this build cannot parse — is
+  ## refused, because the replacement would hold only what was parsed. See the
+  ## header for why this refuses rather than moving the file aside.
+  ##
+  ## ONE PREDICATE FOR BOTH WRITERS (Verification-Harness-Traps §14), so an
+  ## update and a plain save cannot come to disagree about what may be
+  ## replaced. The answer names the file and its first problem, because the
+  ## user has to find and fix that file before anything can be recorded.
+  if onDisk.problems.len == 0:
+    return ""
+  result = "nothing was written to the grant ledger at '" & path &
+    "', because it could not be read in full and a write would replace it " &
+    "with only the part that could: " & onDisk.problems[0]
+  if onDisk.problems.len > 1:
+    result.add " (and " & $(onDisk.problems.len - 1) & " more)"
+  result.add ". It is left exactly as it was; make it readable or repair " &
+    "it, or move it aside to start a new ledger, then try again."
+
 proc writeLedgerLocked(ledger: GrantLedger; path: string): string =
   ## The write itself. **THE CALLER HOLDS THE LOCK** — this proc does not take
   ## it, and that is not an oversight to be tidied away.
@@ -258,11 +320,19 @@ proc saveGrantLedgerTo*(ledger: GrantLedger; path: string): string =
   ##
   ## This serialises the WRITE. It cannot serialise a read-modify-write it did
   ## not see the read of — for that, see `updateGrantLedger`.
+  ##
+  ## IT REFUSES TO REPLACE A FILE IT CANNOT READ IN FULL, like the update: a
+  ## caller whose own load failed holds an EMPTY ledger, and saving that is the
+  ## same loss by the other door. So the file is read again under the lock and
+  ## asked the same question (`unusableLedgerRefusal`) before anything is
+  ## written.
   if path.len == 0:
     return "no user root: neither " & userRootEnvVar & " nor HOME is set, " &
       "so there is nowhere to record a capability grant"
   withGrantLedgerLock(path):
-    result = writeLedgerLocked(ledger, path)
+    result = unusableLedgerRefusal(path, loadGrantLedgerFrom(path))
+    if result.len == 0:
+      result = writeLedgerLocked(ledger, path)
 
 proc saveGrantLedger*(ledger: GrantLedger; root = ""): string =
   saveGrantLedgerTo(ledger, grantLedgerPath(root))
@@ -284,10 +354,24 @@ proc updateGrantLedgerAt*(path: string;
   ## `edit` receives the ledger AS IT IS ON DISK RIGHT NOW, not as the caller
   ## last saw it, which is also why this takes a callback rather than a value.
   ##
-  ## Returns "" on success, or the problem. A ledger whose file carried unusable
-  ## lines is still edited and still saved: `parseLedger` keeps what parsed, and
-  ## refusing to record a revocation because an unrelated line was malformed
-  ## would be the store failing open.
+  ## Returns "" on success, or the problem.
+  ##
+  ## ## A LEDGER IT CANNOT READ IN FULL IS REFUSED, AND `edit` NEVER RUNS
+  ##
+  ## This used to edit and save whatever the load returned, on the argument
+  ## that refusing to record a revocation over an unrelated malformed line
+  ## would be the store failing open. The save was the loss: what the load
+  ## returns for an unreadable file is an EMPTY ledger, and for a malformed
+  ## one only the rows that parsed, so the save replaced every grant and every
+  ## revocation it could not read with nothing — silently, answering "". A
+  ## refusal is an answer the caller can report, and what it leaves in force
+  ## is what the file already said until the file is repaired; the rewrite
+  ## left in force only what it could read, for good, because the revocations
+  ## it dropped were gone. See the module header for the decision and its
+  ## cost.
+  ##
+  ## `edit` is not called on a refused ledger: there is no ledger "as it is
+  ## on disk" to hand it, and an empty one in its place is the mistake itself.
   ##
   ## ## "" IS THE STORE'S ANSWER AND NOT THE LEDGER'S — CARRY THE OUTCOME OUT
   ##
@@ -314,9 +398,12 @@ proc updateGrantLedgerAt*(path: string;
     return "no user root: neither " & userRootEnvVar & " nor HOME is set, " &
       "so there is nowhere to record a capability grant"
   withGrantLedgerLock(path):
-    var current = loadGrantLedgerFrom(path).ledger
-    edit(current)
-    result = writeLedgerLocked(current, path)
+    let onDisk = loadGrantLedgerFrom(path)
+    result = unusableLedgerRefusal(path, onDisk)
+    if result.len == 0:
+      var current = onDisk.ledger
+      edit(current)
+      result = writeLedgerLocked(current, path)
 
 proc updateGrantLedger*(root = ""; edit: proc(l: var GrantLedger)): string =
   updateGrantLedgerAt(grantLedgerPath(root), edit)
