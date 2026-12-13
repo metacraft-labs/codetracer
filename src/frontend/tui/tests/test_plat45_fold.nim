@@ -63,8 +63,12 @@ proc stripTabs(row: string): seq[string] =
   ## brackets of the active tab and the trailing rule removed.
   ## A region's right border (`│`; since PLAT-50 the divider's `▏`) is not
   ## part of any label: where a region is exactly as wide as its active tab's
-  ## bracketed name, the border touches the closing bracket.
-  for raw in row.replace("─", " ").replace("│", " ").replace("▏", " ").split("  "):
+  ## bracketed name, the border touches the closing bracket. Nor are the
+  ## overflow marks a strip narrower than its labels draws (`310a88492`): `‹`
+  ## where tabs are hidden on its left, `›` where they run on past its right
+  ## edge, which touches the label it cuts.
+  for raw in row.replace("─", " ").replace("│", " ").replace("▏", " ").
+      replace("‹", " ").replace("›", " ").split("  "):
     var t = raw.strip(chars = {' ', '-', '|', '[', ']'})
     if t.len > 0:
       result.add t
@@ -98,15 +102,31 @@ suite "PLAT-45: the terminal's fold at every size":
             for title in r.tabs:
               tabs.add paneOfName(title)
             # THE PAINTED STRIP: its first label is the active tab's name, or
-            # a prefix of it where the region is too narrow to spell it all —
-            # the strip truncates labels to the region, and a tab whose label
-            # was cut is still a tab of the region (the wheel and `Alt`
-            # cycle to it).
+            # a prefix of it where the region is too narrow to spell it all.
+            # A strip narrower than its labels scrolls to keep the active tab
+            # visible (`310a88492`, codetracer#839) and marks the tabs it
+            # hides; the shared default opens every stack on its first tab,
+            # so the strip starts there, and where the region is narrower
+            # than that tab's own label the label is cut by the mark. A tab
+            # the strip hides or cuts is still a tab of the region (`Alt`
+            # cycles to it, and the wheel with `tab-strip-wheel` on).
             let rowText = screen.rows[r.area.row]
-            let painted = stripTabs(rowText.runeSubStr(r.area.col, r.area.width))
+            let stripText = rowText.runeSubStr(r.area.col, r.area.width)
+            let painted = stripTabs(stripText)
             ck painted.len > 0
             if painted.len > 0:
               ck r.tabs[r.activeTab].startsWith(painted[0])
+            # …and a mark shows exactly where the labels do not fit: each is
+            # its name padded by a cell, a cell apart. (A region exactly as
+            # wide as its labels fits them or not by its divider; skipped.)
+            var need = -1
+            for t in r.tabs:
+              need += t.runeLen + 3
+            let marked = stripText.contains("‹") or stripText.contains("›")
+            if need > r.area.width and r.area.width > 4:
+              ck marked
+            elif need < r.area.width:
+              ck not marked
           else:
             tabs.add $r.pane
           var needW, needH = 0
