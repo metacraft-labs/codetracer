@@ -14,6 +14,16 @@
 ##   fixture: `Total: 3 requests`), which is the rows that matched and were
 ##   printed. So under a limit the total is what was printed, never the row
 ##   that was refused.
+## * **The recordings in a directory.** `ct print --verify <dir>` reaches
+##   `verifyTraceDirectory` for a directory that holds no container, sidecar
+##   or oracle output of its own, which is exactly a directory of recordings
+##   (`<dir>/<run>/trace.ct`). It counted a `.ct` only at the top level and a
+##   subfolder only when it was a legacy materialised bundle, so a subfolder
+##   holding a container was never counted, and the directory failed with
+##   "No traces or requests found in directory" while `ct print <dir>`
+##   listed every recording in it. A subfolder holding a container now counts
+##   as `ct print --verify <subfolder>` reports it: its events, its
+##   span-stream requests and its errors.
 ##
 ## No mocks: real manifests and a real container in real temporary
 ## directories, through the production entry points. A print runs in a
@@ -30,6 +40,8 @@ import
 const
   ChildFlag = "--print-trace-counts-child"
     ## argv[1] of a child that prints one trace (see `runChildPrint`).
+  ChildVerifyFlag = "--print-trace-counts-verify-child"
+    ## argv[1] of a child that verifies one trace (see `runChildVerify`).
   NoValue = "-"
     ## Stands for an empty option on the child's command line, where an empty
     ## argument would be easy to lose.
@@ -37,6 +49,8 @@ const
     "tests" / "fixtures" / "span_stream" / "web_session.ct"
     ## Written by the canonical span-stream writer (its `regenerate.sh` sits
     ## beside it): nine web requests, three of them errors.
+  NoSpansFixture = SpanFixture.parentDir() / "no_spans.ct"
+    ## A real container from the same writer, with no span stream.
 
 # ---------------------------------------------------------------------------
 # The child: one `ct print` of one trace
@@ -56,9 +70,18 @@ proc runChildPrint() =
   runPrint(opts)
   quit(0)
 
+proc runChildVerify() =
+  ## `<this binary> ChildVerifyFlag <path>`: `ct print --verify <path>`
+  ## through the production entry point, which ends the process with the
+  ## verdict's exit code.
+  runPrint(PrintOptions(path: paramStr(2), verify: true))
+  quit(0)
+
 # Must come before any `suite`: the child prints, it does not run tests.
 if paramCount() == 5 and paramStr(1) == ChildFlag:
   runChildPrint()
+if paramCount() == 2 and paramStr(1) == ChildVerifyFlag:
+  runChildVerify()
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -80,6 +103,14 @@ proc printed(path: string; limit = 0; filter = ""; format = "text"): string =
   if code != 0:
     checkpoint "the child printing " & path & " exited " & $code & ":\n" &
       result
+
+proc verified(path: string): tuple[output: string, exitCode: int] =
+  ## What `ct print --verify <path>` writes, and the exit code it ends with.
+  let child = startProcess(getAppFilename(), args = [ChildVerifyFlag, path],
+    options = {poStdErrToStdOut})
+  result.output = child.outputStream.readAll()
+  result.exitCode = child.waitForExit()
+  child.close()
 
 proc linesWith(output, needle: string): int =
   ## How many lines of `output` contain `needle`.
@@ -181,3 +212,78 @@ suite "ct print: the request total is the rows printed":
     checkpoint output
     check totalLine(output) == "Total: 2 requests"
     check totalLine(printed(SpanFixture)) == "Total: 9 requests"
+
+# ---------------------------------------------------------------------------
+# Directory verification: a subfolder holding a `.ct` container
+# ---------------------------------------------------------------------------
+
+proc addRecording(dir, name, fixture: string): string =
+  ## A subfolder `name` of `dir` holding a copy of `fixture` as its
+  ## `trace.ct`: one recording of a directory of recordings. Returns it.
+  result = dir / name
+  createDir(result)
+  copyFile(fixture, result / "trace.ct")
+
+suite "ct print --verify: every recording in a directory is counted":
+  test "the fixtures are real containers":
+    check fileExists(SpanFixture)
+    check fileExists(NoSpansFixture)
+
+  test "subfolders holding a .ct container are counted":
+    let dir = scratchDir("ct-subfolders")
+    discard addRecording(dir, "run-1", NoSpansFixture)
+    discard addRecording(dir, "run-2", NoSpansFixture)
+    # A directory of recordings holds no trace of its own, so `--verify`
+    # reaches `verifyTraceDirectory` for it.
+    check detectTraceType(dir) == ttTraceDirectory
+    let verdict = verifyTraceDirectory(dir)
+    checkpoint $verdict
+    check verdict.errors.len == 0
+    check verdict.eventCount == 2
+    check verdict.valid
+
+  test "a subfolder's span-stream requests are counted":
+    let dir = scratchDir("ct-subfolder-spans")
+    discard addRecording(dir, "web", SpanFixture)
+    discard addRecording(dir, "batch", NoSpansFixture)
+    let verdict = verifyTraceDirectory(dir)
+    checkpoint $verdict
+    check verdict.errors.len == 0
+    check verdict.eventCount == 2
+    check verdict.httpRequestCount == 9
+    check verdict.valid
+
+  test "a subfolder holding a damaged container fails the directory, saying why":
+    # What `ct print --verify <subfolder>` says about it, the directory says.
+    let dir = scratchDir("ct-subfolder-small")
+    discard addRecording(dir, "good", NoSpansFixture)
+    let bad = dir / "truncated"
+    createDir(bad)
+    writeFile(bad / "trace.ct", "\xC0\xDE\x72\xAC\xE2truncated")
+    let verdict = verifyTraceDirectory(dir)
+    checkpoint $verdict
+    check not verdict.valid
+    check verdict.errors.anyIt("suspiciously small" in it)
+    check not verdict.errors.anyIt("No traces or requests found" in it)
+
+  test "a directory with no recording in it still fails":
+    let dir = scratchDir("ct-subfolders-none")
+    createDir(dir / "empty")
+    writeFile(dir / "notes.txt", "not a trace")
+    let verdict = verifyTraceDirectory(dir)
+    check not verdict.valid
+    check verdict.errors.anyIt("No traces or requests found" in it)
+
+  test "ct print --verify <dir> passes where ct print <dir> lists recordings":
+    let dir = scratchDir("ct-subfolders-cli")
+    discard addRecording(dir, "run-1", NoSpansFixture)
+    discard addRecording(dir, "run-2", SpanFixture)
+    # The listing has always shown them ...
+    check totalLine(printed(dir)) == "Total: 2 traces"
+    # ... and the verification counts the same two.
+    let (output, exitCode) = verified(dir)
+    checkpoint output
+    check exitCode == 0
+    check output.splitLines().anyIt(it.strip() == "Events:         2")
+    check output.splitLines().anyIt(it.strip() == "HTTP requests:  9")
+    check output.splitLines().anyIt(it.strip() == "Status:         PASS")

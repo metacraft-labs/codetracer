@@ -616,8 +616,26 @@ proc verifyMcrTrace(inputPath: string): VerifyResult =
   if requests.isSome:
     result.httpRequestCount = requests.get().len
 
+proc addTrace(total: var VerifyResult; trace: VerifyResult) =
+  ## Add one trace's verification to a directory's: its counts and its
+  ## errors, so the directory reports what `ct print --verify <trace>` would
+  ## have reported for each trace in it.  `valid` is not merged: the
+  ## directory decides it once every trace has been added.
+  total.eventCount += trace.eventCount
+  total.callCount += trace.callCount
+  total.stepCount += trace.stepCount
+  total.httpRequestCount += trace.httpRequestCount
+  total.sourceFileCount += trace.sourceFileCount
+  total.errors.add(trace.errors)
+
 proc verifyTraceDirectory*(path: string): VerifyResult =
   ## Verify a directory containing traces or span manifests.
+  ##
+  ## `runVerify` sends a directory here when it holds no container, sidecar or
+  ## oracle output of its own, which is what a directory of recordings is
+  ## (`<dir>/<run>/trace.ct`).  Each subfolder that is a recording is
+  ## verified as `ct print --verify <subfolder>` would verify it, and counts
+  ## as one trace: the same subfolders `printTraceDirectory` lists.
   result.traceType = ttTraceDirectory
   var traceCount = 0
 
@@ -643,6 +661,13 @@ proc verifyTraceDirectory*(path: string): VerifyResult =
       let subType = detectTraceType(entry)
       if subType == ttTestOracle:
         result.errors.add(testOracleRefusal(entry))
+      elif subType == ttMcrTrace:
+        # A subfolder holding a `.ct` container: one recording.  Only the
+        # top-level `.ct` files below used to be counted, so a directory of
+        # recordings failed with "No traces or requests found" while
+        # `ct print <dir>` listed every one of them.
+        result.addTrace(verifyMcrTrace(entry))
+        traceCount += 1
       elif subType == ttMaterialized:
         let subResult = verifyMaterializedTrace(entry)
         result.eventCount += subResult.eventCount
