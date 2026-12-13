@@ -404,6 +404,28 @@ impl WorkerProgress {
     }
 }
 
+/// What [`wait_for_worker_socket`] learns from each look at a starting
+/// worker. [`WorkerProgress`] measures it from `/proc`; the wait's own tests
+/// script it, so that its policy (wait while the worker works, give up once a
+/// `base` passes with it idle) is tested apart from how much CPU a loaded host
+/// gives a test's process within one `base`.
+trait StartupProgress {
+    /// Take the first look, unless one was taken.
+    fn first_look(&mut self);
+    /// Whether the worker worked since the last look, `waited` into the wait.
+    fn worked_since_last_look(&mut self, waited: Duration) -> bool;
+}
+
+impl StartupProgress for WorkerProgress {
+    fn first_look(&mut self) {
+        self.begin();
+    }
+
+    fn worked_since_last_look(&mut self, waited: Duration) -> bool {
+        self.still_working(waited)
+    }
+}
+
 /// Wait for a starting worker's socket: `connect` is tried until it answers,
 /// `check` (superseded, exited) may end the wait with its error, and the wait
 /// gives up after `base` only when the worker's processes did no work during
@@ -421,19 +443,19 @@ impl WorkerProgress {
 fn wait_for_worker_socket<T>(
     mut connect: impl FnMut() -> Option<T>,
     mut check: impl FnMut() -> Result<(), String>,
-    progress: &mut WorkerProgress,
+    progress: &mut impl StartupProgress,
     base: Duration,
 ) -> Result<T, String> {
     let started = Instant::now();
     let mut deadline = started + base;
-    progress.begin();
+    progress.first_look();
     loop {
         if let Some(connected) = connect() {
             return Ok(connected);
         }
         check()?;
         if Instant::now() >= deadline {
-            if progress.still_working(started.elapsed()) {
+            if progress.worked_since_last_look(started.elapsed()) {
                 info!(
                     "[rr-worker] no socket after {}s, but the worker is working: waiting another {}s",
                     started.elapsed().as_secs(),
@@ -2647,47 +2669,114 @@ while True:
         assert!(working, "a worker whose traced process burns CPU is working");
     }
 
-    /// A worker that is busy starting (here: a process burning CPU, whose
-    /// "socket" appears only after three `base` periods) is waited for: the
-    /// wait goes on while the worker works. The same wait with an idle worker
-    /// gives up after one `base`, naming the idle worker.
-    #[cfg(target_os = "linux")]
+    /// A starting worker's looks, scripted: each look after the first answers
+    /// the next of `answers` (idle once they run out), and is counted.
+    struct ScriptedLooks<'a> {
+        answers: std::collections::VecDeque<bool>,
+        looks: &'a std::cell::Cell<usize>,
+    }
+
+    impl StartupProgress for ScriptedLooks<'_> {
+        fn first_look(&mut self) {}
+
+        fn worked_since_last_look(&mut self, _waited: Duration) -> bool {
+            self.looks.set(self.looks.get() + 1);
+            self.answers.pop_front().unwrap_or(false)
+        }
+    }
+
+    /// A worker that is busy starting is waited for, a `base` at a time, for
+    /// as long as each look finds it working: here its "socket" appears only
+    /// once two looks have found it working. The same wait with an idle worker
+    /// gives up at its first look, after one `base`, naming the idle worker.
+    ///
+    /// The looks are scripted. They used to be measured on a process burning
+    /// CPU over a 400 ms `base`, and a loaded host can give that process less
+    /// than one clock tick (10 ms) of CPU within a `base`: the working worker
+    /// was then read as idle and given up on (3 runs in about 100, 2026-12;
+    /// every run with the test on one CPU beside 40 busy loops). What a real
+    /// process is seen doing is the subject of
+    /// `worker_progress_sees_a_busy_process_work_and_a_sleeping_one_idle`.
     #[test]
     fn a_starting_worker_that_is_working_is_waited_for_past_the_startup_timeout() {
-        let base = Duration::from_millis(400);
-        let ready_at = Instant::now() + base * 3;
+        let base = Duration::from_millis(50);
 
-        let mut busy = std::process::Command::new("sh")
-            .args(["-c", "while :; do :; done"])
-            .spawn()
-            .expect("sh");
-        let mut progress = WorkerProgress::deferred(Some(busy.id()));
+        let looks = std::cell::Cell::new(0);
+        let mut progress = ScriptedLooks {
+            answers: [true, true].into(),
+            looks: &looks,
+        };
         let waited = Instant::now();
         let busy_result = wait_for_worker_socket(
-            || (Instant::now() >= ready_at).then_some("connected"),
+            || (looks.get() >= 2).then_some("connected"),
             || Ok(()),
             &mut progress,
             base,
         );
         let busy_waited = waited.elapsed();
-        let _ = busy.kill();
-        let _ = busy.wait();
         assert_eq!(busy_result, Ok("connected"), "a working worker is waited for");
-        assert!(busy_waited >= base * 3, "it was waited for past base: {busy_waited:?}");
+        assert_eq!(looks.get(), 2, "it was looked at once a base until it answered");
+        assert!(busy_waited >= base * 2, "it was waited for past base: {busy_waited:?}");
 
-        let mut idle = std::process::Command::new("sleep").arg("30").spawn().expect("sleep");
-        let mut progress = WorkerProgress::deferred(Some(idle.id()));
+        let looks = std::cell::Cell::new(0);
+        let mut progress = ScriptedLooks {
+            answers: [false].into(),
+            looks: &looks,
+        };
         let waited = Instant::now();
         let idle_result = wait_for_worker_socket(|| None::<&str>, || Ok(()), &mut progress, base);
         let idle_waited = waited.elapsed();
-        let _ = idle.kill();
-        let _ = idle.wait();
         let err = idle_result.expect_err("an idle worker is given up on");
         assert!(err.contains("with the worker idle"), "{err}");
+        assert_eq!(looks.get(), 1, "given up at the first look, after one base, not more");
         assert!(
-            idle_waited < base * 3,
-            "given up after one base, not more: {idle_waited:?}"
+            idle_waited >= base,
+            "given up before a base had passed: {idle_waited:?}"
         );
+    }
+
+    /// The looks the startup wait takes, on real processes: one burning CPU is
+    /// seen working, and one asleep is not. The busy one is looked at until it
+    /// shows work, for up to 10 s, because a loaded host can give it less than
+    /// one clock tick of CPU between two looks, which is no defect of the look.
+    /// The sleeping one is looked at once it is asleep, because its start-up
+    /// (the exec, the dynamic loader) uses CPU.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn worker_progress_sees_a_busy_process_work_and_a_sleeping_one_idle() {
+        let mut busy = std::process::Command::new("sh")
+            .args(["-c", "while :; do :; done"])
+            .spawn()
+            .expect("sh");
+        let mut progress = WorkerProgress::deferred(Some(busy.id()));
+        progress.begin();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut working = false;
+        while !working && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+            working = progress.still_working(Duration::ZERO);
+        }
+        let _ = busy.kill();
+        let _ = busy.wait();
+        assert!(working, "a process burning CPU was not seen working within 10 s");
+
+        let mut idle = std::process::Command::new("sleep").arg("30").spawn().expect("sleep");
+        let state = |pid: u32| {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            stat.rfind(')')
+                .and_then(|close| stat[close + 1..].split_whitespace().next().map(str::to_string))
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while state(idle.id()).as_deref() != Some("S") && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut progress = WorkerProgress::deferred(Some(idle.id()));
+        progress.begin();
+        std::thread::sleep(Duration::from_millis(300));
+        let working = progress.still_working(Duration::ZERO);
+        let _ = idle.kill();
+        let _ = idle.wait();
+        assert!(!working, "a sleeping process was seen working");
     }
 
     /// The wait still ends at once on what `check` reports (a worker that
