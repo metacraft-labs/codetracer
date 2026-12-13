@@ -545,13 +545,15 @@ proc changesInboxStyleProblems*(m: AhTuiMount; look: P3Look): seq[string] =
     if word.fg != p.roleInk(ink, role):
       result.add "the state word '" & w.attr("state-word") & "' is in " & word.fg & ", its role " &
                  role & " gives " & p.roleInk(ink, role)
-  # The active tab on the selection's ground, the others on the band's.
+  # The active tab on the selection's ground, the others on the band's:
+  # surface/base/canvas in both modes. Light took surface/base/raised until
+  # D-44 made it its stripe's colour (#f7f6f4), which a stripe or a degraded
+  # note under the Previous / Next band then met.
   for t in view.all("changes-tab"):
     if t.row >= m.rows: continue
     let bg = look(t.row, t.col).bg
     let want = if t.attr("active") == "true": blendOver(p.selectedTint, p.panel)
-               else: (if m.mode == dmDark: tokenHexOf(dtColorsUiSurfaceBaseCanvas, m.mode)
-                      else: tokenHexOf(dtColorsUiSurfaceBaseRaised, m.mode))
+               else: tokenHexOf(dtColorsUiSurfaceBaseCanvas, m.mode)
     if bg != want:
       result.add "the tab " & t.attr("changes-tab") & " (active " & t.attr("active") &
                  ") is on " & bg & ", not " & want
