@@ -37,7 +37,7 @@ import ../../../../common/assertion_tally
 import ../../../../common/key_names
 import ../../../../common/key_event_names
 
-const ExpectedAssertions = 1702
+const ExpectedAssertions = 2189
 
 var countedAssertions = 0
 
@@ -245,6 +245,31 @@ suite "PLAT-68: the desktop's KeyboardEvent decoder names the same chords":
     ck canonicalKeyOfDom(" ", "Space", false, false, false, false) == "Space"
     ck canonicalKeyOfDom("é", "KeyE", false, false, false, false) == ""
     ck canonicalKeyOfDom("Shift", "ShiftLeft", false, true, false, false) == ""
+  test "an event with no code is decoded from its key (regression: 15bf62935)":
+    # A play's synthetic keydown and an input-method event carry key only.
+    # Each must name the chord its fully populated twin names.
+    for (key, code) in [("ArrowUp", "ArrowUp"), ("ArrowDown", "ArrowDown"),
+                        ("ArrowLeft", "ArrowLeft"), ("ArrowRight", "ArrowRight"),
+                        ("Home", "Home"), ("End", "End"), ("Enter", "Enter"),
+                        ("Escape", "Escape"), ("Tab", "Tab"), (" ", "Space"),
+                        ("F5", "F5"), ("a", "KeyA"), ("7", "Digit7"),
+                        ("[", "BracketLeft"), ("/", "Slash")]:
+      for mods in 0 .. 15:
+        let (c, s, a, m) = ((mods and 1) != 0, (mods and 2) != 0,
+                            (mods and 4) != 0, (mods and 8) != 0)
+        ck canonicalKeyOfDom(key, "", c, s, a, m) ==
+           canonicalKeyOfDom(key, code, c, s, a, m)
+        ck canonicalKeyOfDom(key, "Unidentified", c, s, a, m) ==
+           canonicalKeyOfDom(key, code, c, s, a, m)
+    ck canonicalKeyOfDom("ArrowDown", "", false, false, false, false) == "Down"
+    ck canonicalKeyOfDom("ArrowUp", "", false, true, false, false) == "Shift+Up"
+    ck canonicalKeyOfDom("a", "", true, false, false, false) == "Ctrl+a"
+    # A shifted symbol names its character without a command modifier; with
+    # one, the physical key behind `?` is layout-specific and is not guessed.
+    ck canonicalKeyOfDom("?", "", false, true, false, false) == "?"
+    ck canonicalKeyOfDom("?", "", true, true, false, false) == ""
+    ck canonicalKeyOfDom("é", "", false, false, false, false) == ""
+    ck canonicalKeyOfDom("Process", "", false, false, false, false) == ""
 
   whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
