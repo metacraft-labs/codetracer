@@ -16,6 +16,7 @@ use log::{debug, error, info, warn};
 use crate::dap::{self, Capabilities, DapMessage, Event, ProtocolMessage, Response};
 use crate::dap_types;
 
+use crate::client_settings::{ClientSettings, LaunchTarget};
 use crate::dap_handler::Handler;
 use crate::db::Db;
 use crate::flow_supersession::{FlowCancel, FlowSuperseded, FlowSupersession};
@@ -3763,6 +3764,99 @@ fn set_flow_cancel(session: &mut SessionHandler, cancel: Option<FlowCancel>) {
     }
 }
 
+/// What a launch with `args` loads (see [`LaunchTarget`]), as the launch arm
+/// of [`task_thread`] chooses it: the trace folder (and the trace file in it)
+/// when the launch names one, else the live program; `None` when it names
+/// neither.
+fn launch_target(args: &dap::LaunchRequestArguments) -> Option<LaunchTarget> {
+    match (&args.trace_folder, &args.program) {
+        (Some(folder), _) => Some(LaunchTarget::Trace {
+            folder: folder.clone(),
+            file: resolve_launch_trace_file(folder, args.trace_file.as_ref()),
+        }),
+        (None, Some(program)) => Some(LaunchTarget::Program {
+            program: PathBuf::from(program),
+            args: args.args.clone().unwrap_or_default(),
+        }),
+        (None, None) => None,
+    }
+}
+
+/// What the launch cached in `ctx` loaded (see [`launch_target`]).
+fn cached_launch_target(ctx: &Ctx) -> LaunchTarget {
+    match &ctx.launch_program {
+        Some(program) => LaunchTarget::Program {
+            program: program.clone(),
+            args: ctx.launch_program_args.clone(),
+        },
+        None => LaunchTarget::Trace {
+            folder: ctx.launch_trace_folder.clone(),
+            file: ctx.launch_trace_file.clone(),
+        },
+    }
+}
+
+/// A request [`reapply_client_settings`] sent again that panicked.
+struct ReapplyPanic {
+    request: dap::Request,
+    /// The panic, worded for the poison it leaves (see [`ThreadPoison`]).
+    panic: String,
+}
+
+/// Send `requests` (what the client had set on the session a reload just
+/// replaced, from [`ClientSettings::reloaded`]) to the new session, in order,
+/// the way the thread serves a request: routed by the session, under the
+/// panic net.
+///
+/// The client already holds the answers to these requests and the events
+/// they sent (a `setBreakpoints` verdict, the results of a
+/// `ct/run-tracepoints`), so whatever they send now goes to a channel of its
+/// own and is dropped: a second answer to an old `seq`, or results nobody
+/// asked for this time, could be taken for the answer to a request the client
+/// sends next. A request that is refused now is logged and the next one is
+/// sent: the rest of what the client set is still worth having. A request
+/// that panics stops the restore, as a panic stops a thread from serving, and
+/// is returned.
+fn reapply_client_settings(
+    thread_name: &str,
+    session: &mut SessionHandler,
+    requests: &[dap::Request],
+) -> Result<(), ReapplyPanic> {
+    let (sink, sent) = mpsc::channel::<DapMessage>();
+    for request in requests {
+        let res = run_answering_panics(thread_name, request, || {
+            handle_request_via_session(session, request.clone(), sink.clone())
+        });
+        let refusal = sent.try_iter().find_map(|message| match message {
+            DapMessage::Response(response) if !response.success => Some(response.message.unwrap_or_default()),
+            _ => None,
+        });
+        match res {
+            Ok(Ok(())) => match refusal {
+                None => info!(
+                    "'{thread_name}' reload: set the client's {} (seq {}) again",
+                    request.command, request.base.seq
+                ),
+                Some(message) => warn!(
+                    "'{thread_name}' reload: the client's {} (seq {}) was refused when sent again: {message}",
+                    request.command, request.base.seq
+                ),
+            },
+            Ok(Err(e)) => warn!(
+                "'{thread_name}' reload: the client's {} (seq {}) was refused when sent again: {e}",
+                request.command, request.base.seq
+            ),
+            Err(panic) => {
+                return Err(ReapplyPanic {
+                    request: request.clone(),
+                    panic: format!("{panic} (sent again by the reload, to restore what the client had set)"),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Serve the requests routed to one task thread (`name`) against the session
 /// it loads on `launch`. `announces_session` is true for the one thread whose
 /// session answers the client — see [`announce_session_load`].
@@ -3903,6 +3997,11 @@ fn task_thread(
     // Set when a handler panics; while set, this thread refuses every request
     // but `launch` (see [`run_answering_panics`]).
     let mut poison: Option<ThreadPoison> = None;
+    // What the client sets on this thread's session (breakpoints,
+    // watchpoints, tracepoints), sent again when a reload replaces the session
+    // (see [`ClientSettings`]). A session loaded from the cached launch belongs
+    // to that launch's target.
+    let mut client_settings = ClientSettings::new(cached_launch.then(|| cached_launch_target(ctx_with_cached_launch)));
     // Requests that arrived while this thread was busy; see
     // [`next_task_request`].
     let mut backlog = std::collections::VecDeque::new();
@@ -3929,8 +4028,12 @@ fn task_thread(
             // `session_loaded` says whether it replaced the session, which is
             // what clears a poisoned thread.
             let mut session_loaded = false;
+            // What the launch loads; the client's settings are sent again to
+            // the session only when it is what they were set for.
+            let mut target: Option<LaunchTarget> = None;
             let launch_result = run_answering_panics(name, &request, || {
                 let args = request.load_args::<dap::LaunchRequestArguments>()?;
+                target = launch_target(&args);
                 if let Some(folder) = &args.trace_folder {
                     let launch_trace_folder = folder.clone();
                     let launch_trace_file = resolve_launch_trace_file(folder, args.trace_file.as_ref());
@@ -4094,6 +4197,25 @@ fn task_thread(
                 Ok(Ok(())) => {
                     if session_loaded {
                         poison = None;
+                        // The new session holds nothing the client set on the
+                        // one it replaces; the client still shows it all, so
+                        // set it again. A launch that kept the session (the
+                        // same trace, already loaded) skips this: what the
+                        // client set is still there.
+                        let requests = target
+                            .map(|target| client_settings.reloaded(target))
+                            .unwrap_or_default();
+                        if let Err(failure) = reapply_client_settings(name, &mut session, &requests) {
+                            // The request that panicked is not sent again by
+                            // the next reload, or no reload could ever clear
+                            // the poison it leaves.
+                            client_settings.forget(&failure.request);
+                            send_launch_failure_notification(&sender, &failure.panic);
+                            poison = Some(ThreadPoison { panic: failure.panic });
+                            loaded_trace_folder = None;
+                            loaded_trace_file = None;
+                            loaded_raw_diff_index = None;
+                        }
                     }
                 }
                 Ok(Err(e)) => {
@@ -4182,7 +4304,7 @@ fn task_thread(
                     (res, _) => res,
                 };
                 match res {
-                    Ok(Ok(())) => {}
+                    Ok(Ok(())) => client_settings.note(&request),
                     Ok(Err(e)) => {
                         warn!("  handle_request error in thread: {e:?}");
                         // Send an error response back to the daemon so it does not

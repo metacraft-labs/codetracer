@@ -44,6 +44,13 @@
 //! code path a defect in any handler would take. Without that variable the
 //! binary never panics on purpose, which `named_refusals_*` relies on.
 //!
+//! One real panic is still there, and
+//! `a_relaunch_after_a_tracepoint_panic_restores_the_tracepoints` uses it, as
+//! a client would meet it: a tracepoint expression that divides an integer by
+//! zero (`log(1 / 0)`) panics the `ct/run-tracepoints` sweep in the
+//! tracepoint interpreter's `operator_div`. That test says what to arm
+//! instead once the interpreter refuses it by name.
+//!
 //! # No mocks
 //!
 //! The server is the `replay-server` binary this crate builds, spoken to over

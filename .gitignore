@@ -193,8 +193,9 @@ src/tests/run/quicktests/*/*.js
 /codetracer
 !python-api/codetracer/
 client*
-# `client*` is for build outputs; this source module only shares the prefix.
+# `client*` is for build outputs; these source modules only share the prefix.
 !src/frontend/viewmodel/keymap/client_actions.nim
+!src/db-backend/src/client_settings.rs
 server
 *.nims
 # ct_test ships a checked-in NimScript config that resolves the runquota_process

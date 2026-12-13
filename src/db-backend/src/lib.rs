@@ -57,6 +57,9 @@ pub mod watch_expression;
 
 pub mod bench_matrix_report;
 pub mod calltrace;
+// What a client set on a task thread, sent again when a reload replaces the
+// thread's session (`dap_server::task_thread`).
+pub mod client_settings;
 // M25 — Correlation markers (tracepoint-based; no protocol shims).
 // Spec: `codetracer-specs/GUI/Debugging-Features/Correlation-Markers.md`.
 // The scanner + per-language prefix table + TOML loader live here;

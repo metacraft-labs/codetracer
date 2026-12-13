@@ -31,6 +31,7 @@ use std::{error::Error, panic};
 
 mod async_continuation;
 mod calltrace;
+mod client_settings;
 mod core;
 // M25 — Correlation markers. Both modules belong to the bin's tree
 // because `main.rs::run_correlations_subcommand` reaches in directly.
