@@ -36,7 +36,7 @@ Open any `.ct` container or legacy `trace.bin` trace folder with `ct replay --tr
 
 ## Python replay SDK (`exec_script` and `session-manager trace exec`)
 
-Both the MCP `exec_script` tool and `session-manager trace exec --script <file.py> <trace-path>` provide a pre-bound `trace` object in Python:
+Both the MCP `exec_script` tool and `session-manager trace exec --script <file.py> <trace-path>` provide a pre-bound [[sym:Trace]] handle (opened programmatically via [[sym:open_trace]]). See the full [Python SDK Reference](/reference/sdk) for all exported symbols including [[sym:Location]], [[sym:Variable]], [[sym:ValueTrace]], and [[sym:OriginChain]]:
 
 | Method | Returns | Description |
 | --- | --- | --- |

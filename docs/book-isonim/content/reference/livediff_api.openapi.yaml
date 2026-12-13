@@ -1,0 +1,903 @@
+openapi: 3.1.0
+info:
+  title: LiveDiff Cloud REST API
+  version: "1.0.0"
+  summary: Preview HTTP and MessagePack API for LiveDiff execution overlays, browser extension queries, and trace-backed code review.
+  description: |
+    Canonical HTTP API for the hosted LiveDiff Cloud Service (`https://api.codetracer.com/v1`),
+    serving pre-computed inline value overlays, symbol navigation, line coverage, Omniscience
+    Flow step data, call trees, and bounded trace queries to the CodeTracer Browser Extension
+    and hosted CI pipelines.
+
+    Local LiveDiff reviews (`ct review collect` and `ct review <PATH>`) operate fully offline
+    against self-contained `review.json` directories with no API key or cloud dependency.
+servers:
+  - url: https://api.codetracer.com/v1
+    description: LiveDiff Cloud API (preview)
+security:
+  - bearerAuth: []
+tags:
+  - name: Health
+    description: Service liveness and readiness probes.
+  - name: Overlays
+    description: Pre-materialised LiveDiff annotations and bounded server-side trace queries.
+  - name: Commit Resources
+    description: ETag-cached commit manifests, symbols, coverage, flow, call trees, and cache prefetching.
+paths:
+  /healthz:
+    get:
+      tags:
+        - Health
+      operationId: getHealthz
+      summary: Liveness probe
+      description: Returns 200 when the LiveDiff API worker process is alive and serving requests.
+      security: []
+      responses:
+        "200":
+          description: Service is healthy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+  /readyz:
+    get:
+      tags:
+        - Health
+      operationId: getReadyz
+      summary: Readiness probe
+      description: Confirms object storage connectivity and bearer-token verification readiness.
+      security: []
+      responses:
+        "200":
+          description: Service is ready to handle traffic.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+        "503":
+          description: Backing storage or identity provider is temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /annotations:
+    get:
+      tags:
+        - Overlays
+      operationId: getAnnotations
+      summary: Fetch LiveDiff inline annotations
+      description: Returns pre-materialised inline value, coverage, and branch annotations for a reviewed commit and file path.
+      parameters:
+        - name: owner
+          in: query
+          required: true
+          description: Repository owner or organization slug.
+          schema:
+            type: string
+        - name: repo
+          in: query
+          required: true
+          description: Repository name.
+          schema:
+            type: string
+        - name: commit_sha
+          in: query
+          required: true
+          description: Full 40-character Git commit SHA.
+          schema:
+            type: string
+        - name: file_path
+          in: query
+          required: true
+          description: Repository-relative source file path.
+          schema:
+            type: string
+        - name: trace_context_id
+          in: query
+          required: false
+          description: Optional execution context filter (unit test, process, or thread ID).
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Inline annotations payload (`application/msgpack` in production, JSON representation shown).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnnotationsResponse"
+        "304":
+          description: Not Modified (matched client `If-None-Match` ETag).
+        "401":
+          description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: No collected LiveDiff dataset exists for this commit or file.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Per-key rate limit exceeded; inspect `X-RateLimit-Reset`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /trace-query:
+    post:
+      tags:
+        - Overlays
+      operationId: runTraceQuery
+      summary: Execute a bounded server-side trace query
+      description: Queries stored trace artefacts for invocation expansion, loop iteration slicing, or expression evaluation within server bounds.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TraceQueryRequest"
+      responses:
+        "200":
+          description: Bounded trace query result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlowResponse"
+        "400":
+          description: Invalid query bounds or malformed request body.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Target commit or function trace artefact not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /manifest/{owner}/{repo}/{commit_sha}:
+    get:
+      tags:
+        - Commit Resources
+      operationId: getCommitManifest
+      summary: Get commit LiveDiff manifest
+      description: Returns available files, functions, execution contexts, and aggregate collection statistics for a commit. Supports `ETag` and `Cache-Control`.
+      parameters:
+        - $ref: "#/components/parameters/OwnerParam"
+        - $ref: "#/components/parameters/RepoParam"
+        - $ref: "#/components/parameters/CommitShaParam"
+        - name: base_commit
+          in: query
+          required: false
+          description: Optional base commit SHA when collecting diff-scoped manifests.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Commit manifest with file inventory and trace contexts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManifestResponse"
+        "304":
+          description: Not Modified.
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Commit manifest not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /symbols/{owner}/{repo}/{commit_sha}/{file_path}:
+    get:
+      tags:
+        - Commit Resources
+      operationId: getFileSymbols
+      summary: Get file symbol spans and definitions
+      description: Returns 1-based line and 0-based column spans for symbol navigation, with fallback token data when the browser DOM checksum differs.
+      parameters:
+        - $ref: "#/components/parameters/OwnerParam"
+        - $ref: "#/components/parameters/RepoParam"
+        - $ref: "#/components/parameters/CommitShaParam"
+        - $ref: "#/components/parameters/FilePathParam"
+        - name: dom_checksum
+          in: query
+          required: false
+          description: SHA-256 checksum of the rendered diff DOM for span verification.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: File symbol metadata response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SymbolMetadataResponse"
+        "404":
+          description: Symbol metadata not available for this file.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /coverage/{owner}/{repo}/{commit_sha}/{file_path}:
+    get:
+      tags:
+        - Commit Resources
+      operationId: getFileCoverage
+      summary: Get line and branch coverage
+      description: Returns per-line execution counts, sample counts, touched-by test contexts, loops, and unreachable lines for a file.
+      parameters:
+        - $ref: "#/components/parameters/OwnerParam"
+        - $ref: "#/components/parameters/RepoParam"
+        - $ref: "#/components/parameters/CommitShaParam"
+        - $ref: "#/components/parameters/FilePathParam"
+        - name: trace_context_id
+          in: query
+          required: false
+          description: Optional trace context ID to filter coverage to a single test or process.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Line-level coverage payload.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverageResponse"
+        "404":
+          description: Coverage artefact not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /flow-summary/{owner}/{repo}/{commit_sha}/{file_path}:
+    get:
+      tags:
+        - Commit Resources
+      operationId: getFileFlowSummary
+      summary: Get single-round-trip file flow summary
+      description: Populates inline variable values across all visible lines of a file in one request for browser diff overlays.
+      parameters:
+        - $ref: "#/components/parameters/OwnerParam"
+        - $ref: "#/components/parameters/RepoParam"
+        - $ref: "#/components/parameters/CommitShaParam"
+        - $ref: "#/components/parameters/FilePathParam"
+        - name: trace_context_id
+          in: query
+          required: false
+          description: Execution context selector.
+          schema:
+            type: string
+        - name: execution_indices
+          in: query
+          required: false
+          description: Comma-separated `function_key:index` pairs selecting active invocations.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: File-level flow summary.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlowSummaryResponse"
+        "404":
+          description: Flow summary not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /flow/{owner}/{repo}/{commit_sha}/{file_path}:
+    get:
+      tags:
+        - Commit Resources
+      operationId: getFunctionFlow
+      summary: Get paginated function flow steps
+      description: Paginates detailed step-level line values, loop iterations, and branch outcomes for a single function invocation (`limit` default 100, max 500).
+      parameters:
+        - $ref: "#/components/parameters/OwnerParam"
+        - $ref: "#/components/parameters/RepoParam"
+        - $ref: "#/components/parameters/CommitShaParam"
+        - $ref: "#/components/parameters/FilePathParam"
+        - name: function_key
+          in: query
+          required: true
+          description: Unique function key from the commit manifest.
+          schema:
+            type: string
+        - name: execution_index
+          in: query
+          required: false
+          description: Zero-based invocation index of the function.
+          schema:
+            type: integer
+            default: 0
+        - name: loop_id
+          in: query
+          required: false
+          description: Loop identifier when expanding loop iterations.
+          schema:
+            type: integer
+        - name: iteration
+          in: query
+          required: false
+          description: Zero-based loop iteration index.
+          schema:
+            type: integer
+        - name: offset
+          in: query
+          required: false
+          description: Step pagination offset.
+          schema:
+            type: integer
+            default: 0
+        - name: limit
+          in: query
+          required: false
+          description: Maximum flow steps returned (1..500, default 100).
+          schema:
+            type: integer
+            default: 100
+      responses:
+        "200":
+          description: Paginated flow values, loops, and branches.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlowResponse"
+        "400":
+          description: Pagination limit out of bounds or missing `function_key`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Function flow data not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /calltrace/{owner}/{repo}/{commit_sha}:
+    get:
+      tags:
+        - Commit Resources
+      operationId: getCallTrace
+      summary: Get recorded call tree
+      description: Returns the recorded call trace tree up to `depth` levels (default 3, max 10), optionally restricted to test frames.
+      parameters:
+        - $ref: "#/components/parameters/OwnerParam"
+        - $ref: "#/components/parameters/RepoParam"
+        - $ref: "#/components/parameters/CommitShaParam"
+        - name: trace_context_id
+          in: query
+          required: false
+          description: Optional trace context filter.
+          schema:
+            type: string
+        - name: depth
+          in: query
+          required: false
+          description: Maximum call-tree expansion depth (1..10, default 3).
+          schema:
+            type: integer
+            default: 3
+        - name: tests_only
+          in: query
+          required: false
+          description: When true, return only test-case entry roots and test frames.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: Hierarchical call trace tree.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CallTraceResponse"
+        "404":
+          description: Call trace not found for commit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /definition/{owner}/{repo}/{commit_sha}:
+    get:
+      tags:
+        - Commit Resources
+      operationId: resolveDefinition
+      summary: Resolve symbol definition location
+      description: Resolves a `symbol_id` from `/symbols` to its defining file path, 1-based line, 0-based column, and source preview.
+      parameters:
+        - $ref: "#/components/parameters/OwnerParam"
+        - $ref: "#/components/parameters/RepoParam"
+        - $ref: "#/components/parameters/CommitShaParam"
+        - name: symbol_id
+          in: query
+          required: true
+          description: Stable symbol identifier returned by `/symbols`.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Resolved symbol definition location.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SymbolLocation"
+        "404":
+          description: Definition not found for `symbol_id`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /prefetch/{owner}/{repo}/{commit_sha}:
+    post:
+      tags:
+        - Commit Resources
+      operationId: prefetchCommitFiles
+      summary: Warm edge cache for diff files
+      description: Pre-warms edge caches for a batch of diff files in a pull request so subsequent overlay requests hit hot storage.
+      parameters:
+        - $ref: "#/components/parameters/OwnerParam"
+        - $ref: "#/components/parameters/RepoParam"
+        - $ref: "#/components/parameters/CommitShaParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PrefetchRequest"
+      responses:
+        "202":
+          description: Prefetch batch accepted for cache warming.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PrefetchResponse"
+        "401":
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: API Token
+      description: Pass `Authorization: Bearer <api_key_or_token>` along with `X-CodeTracer-Client: browser-extension/<version>`.
+  parameters:
+    OwnerParam:
+      name: owner
+      in: path
+      required: true
+      description: Repository owner or organization name.
+      schema:
+        type: string
+    RepoParam:
+      name: repo
+      in: path
+      required: true
+      description: Repository name.
+      schema:
+        type: string
+    CommitShaParam:
+      name: commit_sha
+      in: path
+      required: true
+      description: Full 40-character Git commit SHA.
+      schema:
+        type: string
+    FilePathParam:
+      name: file_path
+      in: path
+      required: true
+      description: Repository-relative source file path.
+      schema:
+        type: string
+  schemas:
+    HealthStatus:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          description: Health indicator (`ok`).
+        version:
+          type: string
+          description: Deployed service build version.
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - message
+        - request_id
+      properties:
+        code:
+          type: string
+          description: Machine-readable error code (e.g. `UNAUTHORIZED`, `NOT_FOUND`, `RATE_LIMITED`).
+        message:
+          type: string
+          description: Human-readable explanation of the failure.
+        details:
+          type: string
+          description: Optional diagnostic context.
+        request_id:
+          type: string
+          description: Correlating `X-Request-ID` UUID for support lookup.
+    CollectionStats:
+      type: object
+      required:
+        - total_diff_lines
+        - executed_lines
+        - unreachable_lines
+        - functions_with_flow
+        - total_flow_steps
+        - recordings_processed
+      properties:
+        total_diff_lines:
+          type: integer
+        executed_lines:
+          type: integer
+        unreachable_lines:
+          type: integer
+        functions_with_flow:
+          type: integer
+        total_flow_steps:
+          type: integer
+        recordings_processed:
+          type: integer
+    FunctionManifestEntry:
+      type: object
+      required:
+        - function_key
+        - name
+        - start_line
+        - end_line
+        - execution_count
+      properties:
+        function_key:
+          type: string
+        name:
+          type: string
+        start_line:
+          type: integer
+        end_line:
+          type: integer
+        execution_count:
+          type: integer
+    FileManifestEntry:
+      type: object
+      required:
+        - path
+        - content_hash
+        - dom_checksum
+        - has_symbols
+        - has_coverage
+        - has_flow
+      properties:
+        path:
+          type: string
+        content_hash:
+          type: string
+        dom_checksum:
+          type: string
+        has_symbols:
+          type: boolean
+        has_coverage:
+          type: boolean
+        has_flow:
+          type: boolean
+        functions:
+          type: array
+          items:
+            $ref: "#/components/schemas/FunctionManifestEntry"
+    TraceContext:
+      type: object
+      required:
+        - id
+        - name
+        - kind
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+            - all
+            - process
+            - thread
+            - unitTest
+    ManifestResponse:
+      type: object
+      required:
+        - commit_sha
+        - collected_at
+        - trace_available
+        - files
+        - trace_contexts
+        - stats
+      properties:
+        commit_sha:
+          type: string
+        base_commit_sha:
+          type: string
+        collected_at:
+          type: string
+        trace_available:
+          type: boolean
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/FileManifestEntry"
+        trace_contexts:
+          type: array
+          items:
+            $ref: "#/components/schemas/TraceContext"
+        stats:
+          $ref: "#/components/schemas/CollectionStats"
+    SymbolLocation:
+      type: object
+      required:
+        - path
+        - line
+        - column
+      properties:
+        path:
+          type: string
+        line:
+          type: integer
+        column:
+          type: integer
+    SymbolSpan:
+      type: object
+      required:
+        - line
+        - start_col
+        - end_col
+        - symbol_id
+        - kind
+      properties:
+        line:
+          type: integer
+        start_col:
+          type: integer
+        end_col:
+          type: integer
+        symbol_id:
+          type: string
+        kind:
+          type: string
+          enum:
+            - Function
+            - Method
+            - Variable
+            - Parameter
+            - Constant
+            - Type
+            - Class
+            - Interface
+            - Struct
+            - Enum
+            - Module
+            - Field
+            - Property
+        definition:
+          $ref: "#/components/schemas/SymbolLocation"
+    SymbolMetadataResponse:
+      type: object
+      required:
+        - checksum_match
+        - symbols
+      properties:
+        checksum_match:
+          type: boolean
+        symbols:
+          type: array
+          items:
+            $ref: "#/components/schemas/SymbolSpan"
+    LineCoverage:
+      type: object
+      required:
+        - line
+        - executed
+        - execution_count
+        - sample_count
+      properties:
+        line:
+          type: integer
+        executed:
+          type: boolean
+        execution_count:
+          type: integer
+        sample_count:
+          type: integer
+        touched_by:
+          type: array
+          items:
+            type: string
+    CoverageResponse:
+      type: object
+      required:
+        - path
+        - max_samples_per_line
+        - lines
+      properties:
+        path:
+          type: string
+        trace_context_id:
+          type: string
+        max_samples_per_line:
+          type: integer
+        lines:
+          type: array
+          items:
+            $ref: "#/components/schemas/LineCoverage"
+        unreachable_lines:
+          type: array
+          items:
+            type: integer
+    AnnotationsResponse:
+      type: object
+      required:
+        - commit_sha
+        - file_path
+        - lines
+      properties:
+        commit_sha:
+          type: string
+        file_path:
+          type: string
+        trace_context_id:
+          type: string
+        lines:
+          type: array
+          items:
+            $ref: "#/components/schemas/LineCoverage"
+    TraceQueryRequest:
+      type: object
+      required:
+        - owner
+        - repo
+        - commit_sha
+        - file_path
+        - function_key
+      properties:
+        owner:
+          type: string
+        repo:
+          type: string
+        commit_sha:
+          type: string
+        file_path:
+          type: string
+        function_key:
+          type: string
+        execution_index:
+          type: integer
+          default: 0
+        offset:
+          type: integer
+          default: 0
+        limit:
+          type: integer
+          default: 100
+    LineValueSample:
+      type: object
+      required:
+        - line
+        - expression
+        - value
+      properties:
+        line:
+          type: integer
+        expression:
+          type: string
+        value:
+          type: string
+        type_name:
+          type: string
+    FlowSummaryResponse:
+      type: object
+      required:
+        - path
+        - line_values
+      properties:
+        path:
+          type: string
+        trace_context_id:
+          type: string
+        line_values:
+          type: array
+          items:
+            $ref: "#/components/schemas/LineValueSample"
+    FlowResponse:
+      type: object
+      required:
+        - function_key
+        - execution_index
+        - total_steps
+        - line_values
+      properties:
+        function_key:
+          type: string
+        execution_index:
+          type: integer
+        total_steps:
+          type: integer
+        has_more:
+          type: boolean
+        line_values:
+          type: array
+          items:
+            $ref: "#/components/schemas/LineValueSample"
+    CallTraceNode:
+      type: object
+      required:
+        - call_id
+        - function_name
+        - file_path
+        - line
+      properties:
+        call_id:
+          type: integer
+        function_name:
+          type: string
+        file_path:
+          type: string
+        line:
+          type: integer
+        duration_ticks:
+          type: integer
+    CallTraceResponse:
+      type: object
+      required:
+        - commit_sha
+        - roots
+      properties:
+        commit_sha:
+          type: string
+        trace_context_id:
+          type: string
+        roots:
+          type: array
+          items:
+            $ref: "#/components/schemas/CallTraceNode"
+    PrefetchRequest:
+      type: object
+      required:
+        - file_paths
+      properties:
+        file_paths:
+          type: array
+          items:
+            type: string
+          description: Repository-relative file paths to warm in edge cache.
+        trace_context_id:
+          type: string
+    PrefetchResponse:
+      type: object
+      required:
+        - queued
+      properties:
+        queued:
+          type: integer
+          description: Number of file artefacts queued for cache warming.

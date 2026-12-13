@@ -11,13 +11,17 @@ Exhaustive lookup tables for CodeTracer's command-line tools, wire protocols, fi
 
 ## Command-line tools
 
-- **[ct CLI Reference](/reference/ct_cli)** — Every `ct` subcommand, flag, exit code, and `ct test` certificate rule.
+- **[Interactive `ct` CLI Reference](/reference/cli)** — Filterable command tree, interactive synopsis builder, flags, environment variables, and exit codes extracted from `ct`.
+- **[ct CLI Guide & Recipes](/reference/ct_cli)** — Detailed usage workflows, `ct test` certificate rules, and `session-manager` subcommands.
 - **[Recorder CLI Reference](/reference/recorders)** — Command flags for standalone language recorders (`python`, `ruby`, `javascript`, EVM, Cairo, Move, Solana, Circom, Sway, Aiken, Cadence, Leo, Miden, PolkaVM, Tolk).
 
 ## Protocols and APIs
 
-- **[JSON-RPC & MCP API Reference](/reference/mcp_tools)** — All 15 tools served by `session-manager trace mcp` over JSON-RPC 2.0 stdio, plus CodeTracer DAP `ct/*` extensions.
-- **[LiveDiff REST API Reference](/reference/livediff_api)** — Preview HTTP + MessagePack API (`https://api.codetracer.com/v1`) designed for the upcoming CodeTracer Browser Extension and hosted CI pipelines.
+- **[Interactive MCP & JSON-RPC Reference](/reference/mcp)** — Machine-extracted JSON schemas, wire payloads, resource templates, and error catalog for all 15 tools in `session-manager trace mcp`.
+- **[Interactive LiveDiff REST API Reference](/reference/api)** — OpenAPI 3.1 endpoint explorer, request/response schemas, authentication, and multi-language examples for `https://api.codetracer.com/v1`.
+- **[Python SDK Symbol Reference](/reference/sdk)** — Exported classes, methods, type annotations, and docstrings for the `codetracer` Trace Query SDK.
+- **[JSON-RPC & MCP Guide](/reference/mcp_tools)** — Overview of `session-manager trace mcp` and CodeTracer DAP `ct/*` extensions.
+- **[LiveDiff REST API Overview](/reference/livediff_api)** — Wire conventions, MessagePack caching, and local vs. cloud deployment notes.
 - **[Trace Format & SDKs](/reference/trace_format)** — CTFS `.ct` containers, materialised traces, portable bundles, Python `exec_script` `trace` SDK, and bundler plugins.
 
 ## Configuration, debugging primitives, and terminology
