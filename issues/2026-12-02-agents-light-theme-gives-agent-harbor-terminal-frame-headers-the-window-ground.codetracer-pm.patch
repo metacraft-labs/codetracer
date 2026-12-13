@@ -1,0 +1,186 @@
+From 1ec64053371ec25d54034128dc13cdd7cd46c8ff Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 11:18:43 +0000
+Subject: [PATCH] spec(tui): record the terminal's Light area grounds after
+ D-44
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+CodeTracer-TUI.md §3.4 named Light roles (the card for a head band, a
+notice and the playback bar, raised and card for group headers, raised
+for the CTF-P3 tab band) that D-44's Light mode made the window's own
+colour, #f7f6f4. codetracer 59049b9af took that mode on purpose (D-43,
+D-44 and D-46 record it), so the TUI's role choices change, not the
+tokens:
+
+- the head band, the playback bar, a story's status line and a tab
+  bar's notice go on surface/primary/tertiary-hover (#cfccc7);
+- the session tree's group headers alternate the canvas and the head
+  band's ground; a dropped surface never takes the active tab's grey;
+  the composer's field goes on the canvas;
+- CTF-P3's tab band goes on the canvas in both modes; its controls, its
+  list/page gap and a docked list's edge column take border/primary
+  (#a8a49c), the colour the web draws the border there in, because the
+  views touch all five Light surface greys there.
+
+The rule (two areas side by side never share a ground) is unchanged. The
+issue file records the partial fix and what is still open: the
+real-terminal playback suite was not run, and Light's chip is 1.25:1 off
+the panel. The issue stays open.
+---
+ ...erminal-frame-headers-the-window-ground.md | 29 ++++++++
+ spec/Front-Ends/CodeTracer-TUI.md             | 69 ++++++++++++++-----
+ 2 files changed, 81 insertions(+), 17 deletions(-)
+
+diff --git a/issues/2026-12-02-agents-light-theme-gives-agent-harbor-terminal-frame-headers-the-window-ground.md b/issues/2026-12-02-agents-light-theme-gives-agent-harbor-terminal-frame-headers-the-window-ground.md
+index e179c7d..9e619d3 100644
+--- a/issues/2026-12-02-agents-light-theme-gives-agent-harbor-terminal-frame-headers-the-window-ground.md
++++ b/issues/2026-12-02-agents-light-theme-gives-agent-harbor-terminal-frame-headers-the-window-ground.md
+@@ -122,3 +122,32 @@ Measured in one lease, the same checkout and siblings, codetracer `agents`
+   both.
+ - Light-pass commits on `agents` before `cd19e138d` (`e8bc922ab`,
+   `b5179694c`) did not change either count.
++
++## Fixed in part (2026-12-13, codetracer branch `claude/light-surface-no-box-borders-8j9fxk`)
++
++Cause, confirmed from the commit: `59049b9af` took the design system's Light
++mode (D-44 in codetracer `docs/UI-Design-Decisions.md`, with D-43 and D-46),
++where `surface/primary/default`, `surface/base/card`, `surface/base/raised`
++and `surface/input/default` are one colour (`#f7f6f4`), and
++`surface/primary/secondary-hover` and `-tertiary` another (`#d9d6d1`). The
++merge was intended, so the tokens stay. The terminal's Light roles change
++instead (TUI spec §3.4, "Light after D-44"). Dark is unchanged.
++
++- codetracer `ccb0fc4aa` fixes the suite's own crash after its first case
++  (SIGSEGV at line 364: Nim 2.2's code generator and a `mitems` loop at
++  module level). The crash had hidden the suite's later cases.
++- codetracer `8fcf27609` moves the Light grounds. At its base, `agents`
++  `063857c57`, the suite fails 397 of 1162 renderings, all Light (389 on
++  `#f7f6f4`, 8 on `#d9d6d1`). At `8fcf27609`, nothing fails and all ten
++  cases pass. A new case, `groundPairProblems`, checks the roles pair by pair
++  in both modes.
++- Still open:
++  - `test_ctf_p1c_playback_stories_agree_at_each_moment` (lane
++    `tui-real-terminal`) was not run; that cloud container has no real
++    terminal. Its Light playback bar is now `surface/primary/tertiary-hover`
++    (`#cfccc7`; 1.48:1 off the window, 1.38:1 off a panel, 1.24:1 off the
++    canvas), no longer the window's colour. Close this issue (by deleting
++    it) once that lane passes.
++  - Light's control ground `AhTone.chip` (`surface/primary/tertiary`,
++    `#d9d6d1`) is 1.25:1 off the panel since D-44, under §3.4's 1.3:1 for a
++    control. No test checks that ratio.
+diff --git a/spec/Front-Ends/CodeTracer-TUI.md b/spec/Front-Ends/CodeTracer-TUI.md
+index 7f9ab98..3d6437d 100644
+--- a/spec/Front-Ends/CodeTracer-TUI.md
++++ b/spec/Front-Ends/CodeTracer-TUI.md
+@@ -947,17 +947,18 @@ the shell. These are the terminal's own decisions the rules above leave open:
+ - **Where the web draws a hairline, the terminal changes the ground.** A panel
+   frame's header is on the window's ground with the panel's tab on the panel's;
+   a section head (title, source, summary) is a band (Dark
+-  `surface/primary/secondary-hover`, Light `surface/base/card`); the fleet's
+-  filters are a band of `surface/base/raised` between it and the column names;
+-  a list is on `surface/base/panel`; the session tree's group headers alternate
+-  `surface/base/raised` and the head band's ground, so two folded groups never
+-  share one; the fleet's rows and the Initiatives' rows
++  `surface/primary/secondary-hover`, Light `surface/primary/tertiary-hover`
++  since D-44, below); the fleet's filters are a band of `surface/base/raised`
++  between it and the column names; a list is on `surface/base/panel`; the
++  session tree's group headers alternate a ground of their own (Dark
++  `surface/base/raised`, Light `surface/base/canvas` since D-44) and the head
++  band's ground, so two folded groups never share one; the fleet's rows and the Initiatives' rows
+   alternate the panel and a stripe (Dark `surface/primary/secondary-hover`;
+   Light `surface/primary/default`, a step lighter than the panel, because on
+   the web's card band the Light status words fell to about 2.3:1); a dropdown
+   or the popup is on `surface/base/card`, or a step off it where the card is
+-  too near what it covers (below). Two areas side by side never share a
+-  ground. In Light this costs the popup's and the menus' words contrast against
++  too near what it covers (below), never on the grey of the active tab it
++  hangs from. Two areas side by side never share a ground. In Light this costs the popup's and the menus' words contrast against
+   the web, which draws them on the window's `surface/primary/default` with an
+   outline: on the card `running` reads at 2.28:1 (3.05:1 on the web's
+   ground), `needs input` 2.46:1 (3.30:1), a caption 3.17:1 (4.25:1) and the
+@@ -1025,16 +1026,46 @@ the shell. These are the terminal's own decisions the rules above leave open:
+   A control on a panel or a row is on a ground of its own, at least 1.3:1 off
+   what it lies on, where the web outlines it: a panel's Retry on the
+   controls' ground (Dark `#3c3c3c`, 1.34:1 against the panel, as the tab bar's
+-  Retry; Light `surface/primary/tertiary`, 1.71:1), the selected fleet row's
++  Retry; Light `surface/primary/tertiary`, 1.71:1 before D-44 and 1.25:1
++  since, under this rule: open, see codetracer-pm issue
++  `2026-12-02-agents-light-theme-gives-agent-harbor-terminal-frame-headers-the-window-ground.md`),
++  the selected fleet row's
+   `+N` / `less` chip on `surface/action/primary-hover` (1.77:1 and 1.50:1
+   against the selection). A tab bar's notice (loading, empty, an error) is tab-shaped by a
+   ground of its own where the web draws a dashed outline: Dark
+-  `surface/primary/secondary-hover`, Light `surface/base/card`, each at
+-  least 1.3:1 against the bar (1.36:1 and 1.34:1). A ground nearer the
+-  active tab's own step from the bar (1.56:1, 2.04:1) is the active tab's
+-  grey in Dark, and in Light one the notice's caption and error text read on
+-  at about 2.6:1; `surface/base/raised` would differ from the bar
++  `surface/primary/secondary-hover`, Light `surface/primary/tertiary-hover`
++  (the card until D-44 made it the bar's own colour), each at least 1.3:1
++  against the bar (1.36:1 and 1.48:1), and never the active tab's grey
++  (Dark `#3c3c3c`, Light `#d9d6d1` since D-44). Before D-44 a Light ground
++  nearer the active tab's own step from the bar (2.04:1) was one the
++  notice's caption and error text read on at about 2.6:1; `surface/base/raised` would differ from the bar
+   by 1.03:1 to 1.05:1 and read as loose text.
++- **Light after D-44 (2026-12-13).** The design system's Light mode (D-44 in
++  codetracer `docs/UI-Design-Decisions.md`, taken by codetracer `59049b9af`)
++  gives `surface/primary/default`, `surface/base/card`, `surface/base/raised`
++  and `surface/input/default` one colour (`#f7f6f4`), and
++  `surface/primary/secondary-hover` and `-tertiary` another (`#d9d6d1`, also
++  the active tab's, the selected row's, a chip's and the selection's): five
++  surface greys (`#f7f6f4`, the panel `#efeeec`, the canvas `#e4e2df`,
++  `#d9d6d1`, `-tertiary-hover` `#cfccc7`). The rules above stand; in Light the
++  terminal takes these roles. A section head band, the playback bar, a story's
++  status line and a tab bar's notice are on `surface/primary/tertiary-hover`
++  (1.48:1 off the window, 1.38:1 off the panel, 1.24:1 off the canvas a
++  control center is drawn on, 1.10:1 off `#d9d6d1`). The session tree's group
++  headers alternate the canvas and the head band's ground. A dropped surface
++  is never on the active tab's grey. The composer's field is on the canvas,
++  since `surface/input/default` is now the sheet's colour. Where a view needs
++  a sixth grey, Light fills the cells with the colour the web draws the border
++  there in, `border/primary` (`#a8a49c`): CTF-P3's controls and the column
++  between the inbox's rows and the page, and the column at a docked session
++  list's edge. The caption ink reads at 4.36:1 on the Light head band (3.1:1
++  on the card before D-44). Dark is unchanged.
++  `test_ctf_p1b_tui_no_box_borders_between_areas` checks the views story by
++  story and the roles pair by pair (`groundPairProblems`), in both modes.
++  Proposed by a cloud agent session on 2026-12-13 (codetracer branch
++  `claude/light-surface-no-box-borders-8j9fxk`) as a provisional prototype
++  design decision (ACI-AREQ4, `spec/LiveDiff/Agentic-Coding-Integration.md`);
++  it awaits the manager's capture review.
+ - **An Initiatives session line's status word takes its role's text hover
+   step in Light.** The status word (`needs input`, `running`, `failed`) is
+   the line's only word for its state, beside a dot of the same hue, so it is
+@@ -1167,17 +1198,21 @@ and listed in the CTF-P3 study's §11.7:
+   tab's files and inbox rows alternate the panel and the stripe, as the fleet's
+   rows do; a row on the panel's own ground is part of the panel, not an area
+   of its own. A spec tier, a milestone's tests or details and a fleet inbox's
+-  server are headed by a band (Dark `surface/base/raised`, Light
+-  `surface/base/card`). An open card and the selected file carry `▎` in the
++  server are headed by a band (Dark `surface/base/raised`, Light the session
++  tree's second group ground, `surface/primary/tertiary-hover`, since D-44). An open card and the selected file carry `▎` in the
+   action border role down their left edge; the item on screen is on the
+   selection's ground with the same bar.
+ - **The tab bar and Previous / Next are a band** off the head band above and
+-  a group head below: Dark `surface/base/canvas`, Light `surface/base/raised`.
++  a group head below: `surface/base/canvas` in both modes (Light took
++  `surface/base/raised` until D-44 made it the stripe's colour).
+   The active tab is on the selection's ground (the palette's tint over the
+   panel), not the panel's: a select's control ground or the panel under the
+   bar would otherwise touch a ground of its own.
+ - **Controls.** A primary button is filled in the action role with the
+-  on-action ink, the others on the controls' ground (`AhTone.chip`); a
++  on-action ink, the others on the controls' ground (`AhTone.chip`; in Light
++  since D-44 `border/primary`, `#a8a49c`, the colour the web outlines a
++  control in, because every Light surface grey is a ground a control lies on
++  or touches); a
+   disabled one keeps its shape in the disabled ink (the primary's text at
+   half strength, as GPUI draws it). A select is the design system's
+   dropdown, drawn closed (`value ▾`) as wide as the value it shows, whole
+
+base-commit: 863933a6d93641da3c2a6840b0e8924b7d747ca0
+-- 
+2.43.0
+
