@@ -48,7 +48,9 @@ pub enum ReplayQuery {
     /// Whether the worker interrupts a motion in flight when it receives
     /// `SIGUSR1` (a DAP `pause`), answering the motion from where it got to.
     /// Answered `true` by a worker that installs the handler; an older one
-    /// refuses the query, and is never signalled.
+    /// refuses the query, and is never signalled. Asked once per worker
+    /// process, just before the first motion a `pause` can stop, never on
+    /// connecting (`ReplayWorker::dispatch_replay_query`).
     SupportsMotionInterrupt,
     RunToEntry,
     LoadLocation,

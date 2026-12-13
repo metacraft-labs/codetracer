@@ -24,6 +24,15 @@ pub fn set(flag: Option<Arc<AtomicBool>>) {
     CURRENT.with(|current| *current.borrow_mut() = flag);
 }
 
+/// Whether the move running on this thread is one a `pause` can stop: a flag
+/// is installed for it ([`set`]), raised or not. The rr session asks its
+/// native worker whether it can interrupt a motion only before such a move
+/// (`recreator_session::ReplayWorker::dispatch_replay_query`): no other
+/// motion would use the answer.
+pub fn installed() -> bool {
+    CURRENT.with(|current| current.borrow().is_some())
+}
+
 /// Whether the move running on this thread has been asked to stop.
 pub fn requested() -> bool {
     CURRENT.with(|current| {

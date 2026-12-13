@@ -700,8 +700,10 @@ pub struct ReplayWorker {
     waits_on_busy_motions: bool,
     /// Whether this worker interrupts a motion on `SIGUSR1`
     /// (`ReplayQuery::SupportsMotionInterrupt`), asked once per worker
-    /// process as it starts. An older worker would be KILLED by the signal
-    /// (its default action), so it is never sent one.
+    /// process, before the first motion a `pause` can stop
+    /// ([`ReplayWorker::negotiate_motion_interrupt`]); `None` until then. An
+    /// older worker would be KILLED by the signal (its default action), so it
+    /// is never sent one.
     motion_interrupt: Option<bool>,
 }
 
@@ -969,15 +971,40 @@ impl ReplayWorker {
         // A fresh worker replaces the one that died: the death no longer
         // describes this worker.
         self.last_death = None;
-        // Whether a `pause` may signal this worker. A worker that predates the
-        // query answers it with an error, and one that fails to answer is
-        // found dead by the next query: neither is ever signalled.
-        let supported = self.dispatch_replay_query(ReplayQuery::SupportsMotionInterrupt);
-        if let Err(e) = &supported {
-            info!("worker {}[{}] does not interrupt motions: {e}", self.name, self.index);
-        }
-        self.motion_interrupt = Some(supported.is_ok_and(|answer| answer.trim() == "true"));
+        // Whether a `pause` may signal this worker is NOT asked here: it is
+        // asked before the first motion a pause can stop
+        // (`negotiate_motion_interrupt`). Asked here, it was a query of the
+        // session's own on every connection, and its failure had no caller to
+        // go to: a worker that died answering it, or was stopped for not
+        // answering, left `start` returning Ok with no worker, and the next
+        // query failed with "the replay worker is not connected" instead of
+        // how the worker ended.
         Ok(())
+    }
+
+    /// Ask this worker process, once, whether it interrupts a motion on
+    /// `SIGUSR1` (`ReplayQuery::SupportsMotionInterrupt`), before the first
+    /// motion a DAP `pause` can stop (`move_cancel::installed`): only such a
+    /// motion uses the answer. A worker that predates the query refuses it
+    /// and is never signalled, since the signal's default action would end it.
+    ///
+    /// `Err` only when asking cost the connection: the worker died answering
+    /// (`record_death` remembered how) or was stopped for not answering in
+    /// time. The motion cannot be sent then, and this error says why.
+    #[cfg(any(unix, windows))]
+    fn negotiate_motion_interrupt(&mut self) -> Result<(), Box<dyn Error>> {
+        match self.dispatch_replay_query(ReplayQuery::SupportsMotionInterrupt) {
+            Ok(answer) => {
+                self.motion_interrupt = Some(answer.trim() == "true");
+                Ok(())
+            }
+            Err(e) if self.stream.is_none() => Err(e),
+            Err(e) => {
+                info!("worker {}[{}] does not interrupt motions: {e}", self.name, self.index);
+                self.motion_interrupt = Some(false);
+                Ok(())
+            }
+        }
     }
 
     #[cfg(unix)]
@@ -1227,7 +1254,6 @@ impl ReplayWorker {
             self.refuse_if_superseded()?;
         }
 
-        let worker_pid = self.process.as_ref().map(Child::id);
         if self.stream.is_some() && worker_has_exited(self.process.as_mut()) {
             // The worker died between queries. Its socket can outlive it
             // (`rr` and the replayed program inherit it), so the send would
@@ -1236,6 +1262,17 @@ impl ReplayWorker {
                 self.record_death(&raw_json, "its process had exited before the query was sent"),
             ));
         }
+        // The first motion a `pause` can stop asks first whether this worker
+        // process can be interrupted (see `negotiate_motion_interrupt`). Every
+        // other query goes out alone, as it did before the pause existed.
+        if self.motion_interrupt.is_none()
+            && self.stream.is_some()
+            && is_motion(&raw_json)
+            && crate::move_cancel::installed()
+        {
+            self.negotiate_motion_interrupt()?;
+        }
+        let worker_pid = self.process.as_ref().map(Child::id);
         let Some(stream) = self.stream.as_mut() else {
             return Err(format!("the replay worker is not connected; cannot send: {raw_json}").into());
         };
