@@ -48,3 +48,14 @@ suite "book chrome: header nav buttons + sidebar social + theme pill":
     check html.contains("class=\"docs-theme-switch-wrap\"")
     let header = headerRegion(html)
     check not header.contains("docs-theme-toggle")
+
+  test "structured reference pages share the identical header + sidebar theme-pill chrome":
+    for route in ["/reference/cli", "/reference/mcp", "/reference/api", "/reference/sdk"]:
+      let (status, html) = renderRoute(route, "content")
+      check status == 200
+      check html.contains("class=\"docs-header-nav-btn\" href=\"/faq\">FAQ</a>")
+      check html.contains("class=\"docs-theme-switch-wrap\"")
+      check html.count("id=\"docs-theme-toggle\"") == 1
+      let header = headerRegion(html)
+      check header.len > 0
+      check not header.contains("docs-theme-toggle")

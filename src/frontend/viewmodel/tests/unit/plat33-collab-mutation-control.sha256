@@ -11,5 +11,5 @@ ad86eb216187c9ad08577e8b2ad42f9b32832fe8d35f894e995a80c0b1e42cc9  src/frontend/v
 ca5907537ee0f3bccfe8547053ab124f422db41985a64c3b6eff47bf25769206  .github/workflows/codetracer.yml#plat33-collab-lanes
 23ce51fd843fe66fcb378cc2b17e3a8babf6f9091adab7fd5f6d5127b668983d  justfile#plat33-collab-recipes
 6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466  ci/lib/test-lane-files.sh
-0e8da78fea766878da3718ece9c2bef502e4bf3491c52c34a0c7fb46aeae7008  ../codetracer-pm/spec/Architecture/Editor-ViewModel.md
+62185af904bc1b8e5b2617287056142bf3ddf7cdba76311797051b6ad682b3e5  ../codetracer-pm/spec/Architecture/Editor-ViewModel.md
 90e806948ca5c8d48000f53b2791a523d3855c8860060a4de41ab52d00b3c04f  src/frontend/viewmodel/tests/unit/test_collab_authority_m4.nim

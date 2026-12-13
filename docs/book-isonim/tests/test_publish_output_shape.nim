@@ -2,6 +2,7 @@
 
 import std/[unittest, os, strutils]
 import core/content
+import ../src/docs_config
 import ../src/redirects
 import ./book_inventory
 
@@ -41,8 +42,9 @@ suite "the gh-pages publish output has the expected shape":
         if isRedirectStub(readFile(path)): inc stubsAtPagePaths
         else: inc pageCount
     let files = contentPageFiles(contentDir())
+    let refRoutes = structuredReferenceRoutes()
     check files.len >= MinContentPages
-    check pageCount == files.len
+    check pageCount == files.len + refRoutes.len
     let entries = loadContentEntries(contentDir())
     check entries.len == files.len
     for e in entries:
@@ -51,7 +53,66 @@ suite "the gh-pages publish output has the expected shape":
       check fileExists(page)
       if fileExists(page):
         check not isRedirectStub(readFile(page))
+    for r in refRoutes:
+      let page = pub / r.canonicalPath.strip(chars = {'/'}) / "index.html"
+      checkpoint r.canonicalPath
+      check fileExists(page)
+      if fileExists(page):
+        check not isRedirectStub(readFile(page))
     check stubsAtPagePaths == movedRoutes.len
+
+  test "all four structured non-Markdown reference pages render production content with backlinks":
+    let cliHtml = readFile(pub / "reference" / "cli" / "index.html")
+    check cliHtml.contains("docs-frame--reference")
+    check cliHtml.contains("data-ref-kind=\"cli\"")
+    check cliHtml.contains("ct record")
+    check cliHtml.contains("docs-theme-toggle")
+
+    let mcpHtml = readFile(pub / "reference" / "mcp" / "index.html")
+    check mcpHtml.contains("docs-frame--reference")
+    check mcpHtml.contains("data-ref-kind=\"rpc\"")
+    check mcpHtml.contains("get_recording_digest")
+    check mcpHtml.contains("get_value_origin")
+
+    let apiHtml = readFile(pub / "reference" / "api" / "index.html")
+    check apiHtml.contains("docs-frame--reference")
+    check apiHtml.contains("data-ref-kind=\"api\"")
+    check apiHtml.contains("/annotations")
+    check apiHtml.contains("/manifest/{owner}/{repo}/{commit_sha}")
+
+    let sdkHtml = readFile(pub / "reference" / "sdk" / "index.html")
+    check sdkHtml.contains("docs-frame--reference")
+    check sdkHtml.contains("data-ref-kind=\"symbol\"")
+    check sdkHtml.contains("open_trace")
+    check sdkHtml.contains("OriginChain")
+    check sdkHtml.contains("Mentioned in:")
+
+  test "generated static site contains zero showcase or placeholder wording":
+    const forbidden = [
+      "showcase",
+      "demo site",
+      "sample page",
+      "placeholder",
+      "lorem ipsum",
+      "isonim-docs reference view",
+      "built to demonstrate",
+      "example theme",
+    ]
+    var hits: seq[string] = @[]
+    for path in walkDirRec(pub, yieldFilter = {pcFile}):
+      if not path.endsWith(".html"): continue
+      let rel = path.relativePath(pub).replace('\\', '/')
+      let lowered = readFile(path).toLowerAscii
+      for needle in forbidden:
+        # Ignore HTML input attribute `placeholder="..."`
+        let stripped = lowered.replace("placeholder=\"", "")
+        if needle in stripped:
+          hits.add rel & " (" & needle & ")"
+      if rel != "reference/glossary/index.html" and "deepreview" in lowered:
+        hits.add rel & " (deepreview)"
+    for h in hits:
+      checkpoint h
+    check hits.len == 0
 
   test "a representative page from every top-level section is present":
     let pages = [
