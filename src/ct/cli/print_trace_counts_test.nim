@@ -32,10 +32,10 @@
 ##   The bundle's errors are now the directory's errors.
 ##
 ## No mocks: real manifests and a real container in real temporary
-## directories, through the production entry points. A print runs in a
-## child process (this binary, re-executed with `ChildFlag`) because
-## `runPrint` writes to standard output and may end the process, and the
-## suite has to read what it wrote.
+## directories (each removed when its test ends), through the production
+## entry points. A print runs in a child process (this binary, re-executed
+## with `ChildFlag`) because `runPrint` writes to standard output and may
+## end the process, and the suite has to read what it wrote.
 ##
 ## Lane: `ct-cli-units` (discovered by `src/ct/**/*_test.nim`).
 
@@ -129,9 +129,24 @@ proc totalLine(output: string): string =
       return line
   ""
 
+var scratchDirs: seq[string]
+  ## The directories `scratchDir` made for the test that is running; each
+  ## suite's `teardown` removes them (`removeScratchDirs`).
+
 proc scratchDir(name: string): string =
-  ## A fresh, empty directory for one test.
+  ## A fresh, empty directory for one test, removed when the test ends.
   result = createTempDir("ct-print-counts-", "-" & name)
+  scratchDirs.add result
+
+proc removeScratchDirs() =
+  ## Remove the directories the test that just ended made, so a run leaves
+  ## nothing in the temporary directory (fifteen directories, 650 KiB, were
+  ## left behind on every run). A test's children have exited by now:
+  ## `printed` and `verified` wait for them. A removal that fails raises,
+  ## and fails the test, rather than leave a directory behind unreported.
+  for dir in scratchDirs:
+    removeDir(dir)
+  scratchDirs.setLen(0)
 
 const ItemUrl = "/api/item/"
   ## Every request URL of `writeManifest` starts with this, and no other
@@ -156,6 +171,8 @@ proc writeManifest(dir: string; statuses: openArray[string]): string =
 # ---------------------------------------------------------------------------
 
 suite "ct print: the request total is the rows printed":
+  teardown: removeScratchDirs()
+
   test "--limit 2 over four requests prints two rows and a total of 2":
     let manifest = writeManifest(scratchDir("limit-2"), ["ok", "ok", "ok", "ok"])
     let output = printed(manifest, limit = 2)
@@ -231,6 +248,8 @@ proc addRecording(dir, name, fixture: string): string =
   copyFile(fixture, result / "trace.ct")
 
 suite "ct print --verify: every recording in a directory is counted":
+  teardown: removeScratchDirs()
+
   test "the fixtures are real containers":
     check fileExists(SpanFixture)
     check fileExists(NoSpansFixture)
@@ -311,6 +330,8 @@ proc addLegacyBundle(dir, name: string): string =
   writeFile(result / "trace_metadata.json", """{"program":"main.nim"}""")
 
 suite "ct print --verify: a legacy subfolder's errors are the directory's":
+  teardown: removeScratchDirs()
+
   test "the bundle is detected as a legacy materialised trace":
     let dir = scratchDir("legacy-detect")
     let bundle = addLegacyBundle(dir, "old-run")
