@@ -34,6 +34,15 @@
 ## assigns a module-level `testStatusIMPL` and the case prints the failed
 ## comparison and then reports `[OK]`.
 ##
+## ## ONE CASE REQUIRES A NON-ROOT USER, AND SAYS SO RATHER THAN SKIPPING
+##
+## "An UNREADABLE ledger is refused" rests on the kernel enforcing a file mode,
+## and `root` is not subject to one. The case PROVES its fixture first — an
+## ordinary `readFile` of the unreadable ledger must fail — and goes red rather
+## than quiet when it does not, as `project_executable_tier_test.nim` (the same
+## lane) does. As root, run it with the two capabilities that bypass a mode
+## dropped: `capsh --drop=cap_dac_override,cap_dac_read_search -- -c <binary>`.
+##
 ## Compile and run:
 ##   nim c -r --mm:refc src/ct/launch/plugin_components_test.nim
 
@@ -85,7 +94,7 @@ if paramCount() == 3 and paramStr(1) == LedgerWriterFlag:
       quit(1)
   quit(0)
 
-const ExpectedAssertions = 147
+const ExpectedAssertions = 181
   ## Written from a run, and asserted against the tally at the end of the file.
 
 var countedAssertions = 0
@@ -478,6 +487,20 @@ suite "PLAT-10: levels, in the launcher's priority order":
     ckEq d.plugins.len, 0
     ck d.report().contains("ct install")
 
+const
+  # A ledger AS BYTES, written by hand rather than by `render`, so the cases
+  # that compare a file with it compare against something the writer under
+  # test did not produce. It holds a REVOCATION on purpose: a lost grant fails
+  # closed, a lost revocation is a capability `grantDeclared` hands back at the
+  # next acceptance, and that is the loss these cases measure.
+  DecisionsOnRecord =
+    "# codetracer plugin capability grants, v1\n" &
+    "grant\tdemo-plugin\tprocess\t2026-08-14T09:00:00Z\tat install\n" &
+    "grant\tother-plugin\ttrace\t2026-08-14T09:00:00Z\n" &
+    "revoke\tdemo-plugin\tprocess\t2026-09-11T14:30:00Z\ttaken back\n"
+
+  LateDecisionAt = "2026-12-13T09:00:00Z"
+
 suite "PLAT-10: the grant ledger on disk":
 
   setup:
@@ -664,6 +687,122 @@ suite "PLAT-10: the grant ledger on disk":
     let errs = ledgerProblemErrors(parse)
     ckEq errs.len, 1
     ck errs[0].namesPlugin()
+
+  test "an UNREADABLE ledger is refused, never overwritten: its bytes survive the write":
+    # THE LOSS THIS CLOSES. A load that cannot READ the file answers an EMPTY
+    # ledger and a problem, which is right for a reader: the problem is
+    # reported and an empty ledger grants nothing. `updateGrantLedgerAt` then
+    # edited that empty ledger and renamed it over the file — one new row in,
+    # every grant and every REVOCATION the file held gone, and "" for an
+    # answer. Renaming over a file needs the DIRECTORY to be writable, not the
+    # file, so a mode the user cannot read does not stop it.
+    #
+    # THE FIXTURE IS PROVED before anything is concluded from it: `root` is not
+    # subject to a file mode, and this case goes RED rather than quiet there
+    # (see the header).
+    let path = grantLedgerPath()
+    createDir(path.parentDir)
+    writeFile(path, DecisionsOnRecord)
+    let before = loadGrantLedgerFrom(path)
+    ckEq before.problems.len, 0
+    ckEq before.ledger.stateOf("demo-plugin", capProcess), gsRevoked
+    setFilePermissions(path, {})
+    var enforced = false
+    try:
+      discard readFile(path)
+    except CatchableError:
+      enforced = true
+    ck enforced
+    var edited = false
+    let refusal = updateGrantLedgerAt(path, proc(l: var GrantLedger) =
+      edited = true
+      discard l.grant("new-plugin", capFsRead, LateDecisionAt))
+    setFilePermissions(path, {fpUserRead, fpUserWrite})
+    # SURFACED: the answer names the file, says nothing was written and
+    # carries the read failure itself…
+    ck refusal.contains("nothing was written")
+    ck refusal.contains(path)
+    ck refusal.contains("could not read the grant ledger")
+    # …and the edit never ran: there was no ledger "as it is on disk" to hand
+    # it, and an empty one in its place is exactly the mistake.
+    ck not edited
+    # PRESERVED: the same bytes, and no staging file beside them.
+    ckEq readFile(path), DecisionsOnRecord
+    ck not fileExists(grantLedgerStagingPath(path))
+    # THE TWIN, OVER THE SAME FILE (§4a): readable again, the same update is
+    # recorded beside every decision that was already there. A store that
+    # refused every update would pass every line above and fail these.
+    ckEq updateGrantLedgerAt(path, proc(l: var GrantLedger) =
+      discard l.grant("new-plugin", capFsRead, LateDecisionAt)), ""
+    let after = loadGrantLedgerFrom(path)
+    ckEq after.problems.len, 0
+    ckEq after.ledger.entries.len, 4
+    ckEq after.ledger.stateOf("demo-plugin", capProcess), gsRevoked
+    ckEq after.ledger.stateOf("new-plugin", capFsRead), gsGranted
+
+  test "a CORRUPTED ledger is refused, never rewritten: no unusable row is dropped":
+    # THE SAME LOSS THROUGH THE PARSE. `parseLedger` is total — it keeps the
+    # rows that parse and reports the rest — and the update re-rendered what
+    # parsed and renamed it over the file, so every row the parse could not
+    # read was gone for good, though a repair would have brought it back. The
+    # realistic corruption keeps NOTHING: an editor that expands tabs leaves
+    # every row one field wide, and the update then wrote a ledger holding its
+    # own edit and nothing else.
+    let path = grantLedgerPath()
+    createDir(path.parentDir)
+    let corrupted = DecisionsOnRecord.replace("\t", "    ")
+    writeFile(path, corrupted)
+    let before = loadGrantLedgerFrom(path)
+    ckEq before.ledger.entries.len, 0
+    ckEq before.problems.len, 3
+    var edited = false
+    let refusal = updateGrantLedgerAt(path, proc(l: var GrantLedger) =
+      edited = true
+      discard l.grant("new-plugin", capFsRead, LateDecisionAt))
+    ck refusal.contains("nothing was written")
+    ck refusal.contains(path)
+    ck refusal.contains("line 2: expected four or five")
+    ck refusal.contains("and 2 more")
+    ck not edited
+    ckEq readFile(path), corrupted
+    ck not fileExists(grantLedgerStagingPath(path))
+
+  test "one unusable row is enough: the update refuses rather than drop it":
+    # A row this build cannot read is not necessarily a broken one. A NEWER
+    # build that knows a capability this one does not writes rows this one
+    # reports as problems, and rewriting would erase that build's decisions —
+    # its revocations with them — the first time this one recorded anything.
+    let path = grantLedgerPath()
+    createDir(path.parentDir)
+    let mixed = DecisionsOnRecord &
+      "revoke\tdemo-plugin\tnet:raw\t2026-10-01T08:00:00Z\tfrom a newer build\n"
+    writeFile(path, mixed)
+    let before = loadGrantLedgerFrom(path)
+    ckEq before.ledger.entries.len, 3
+    ckEq before.problems.len, 1
+    let refusal = updateGrantLedgerAt(path, proc(l: var GrantLedger) =
+      discard l.revoke("other-plugin", capTrace, LateDecisionAt))
+    ck refusal.contains("nothing was written")
+    ck refusal.contains("line 5")
+    ckEq readFile(path), mixed
+    ck not fileExists(grantLedgerStagingPath(path))
+
+  test "a plain save does not replace an unusable ledger either":
+    # `saveGrantLedgerTo` REPLACES the file with the caller's value: the same
+    # loss by the other door, since a caller whose load failed holds an empty
+    # ledger. Both writers ask ONE predicate before they write (§14), so they
+    # cannot come to disagree about what may be replaced.
+    let path = grantLedgerPath()
+    createDir(path.parentDir)
+    let corrupted = DecisionsOnRecord.replace("\t", "    ")
+    writeFile(path, corrupted)
+    var l: GrantLedger
+    ckEq l.grant("new-plugin", capFsRead, LateDecisionAt), groRecorded
+    let refusal = saveGrantLedger(l)
+    ck refusal.contains("nothing was written")
+    ck refusal.contains(path)
+    ckEq readFile(path), corrupted
+    ck not fileExists(grantLedgerStagingPath(path))
 
   test "no user root at all is a problem rather than a path in the wrong place":
     delEnv(userRootEnvVar)
