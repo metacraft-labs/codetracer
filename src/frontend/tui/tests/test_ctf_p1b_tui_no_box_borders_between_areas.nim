@@ -47,8 +47,9 @@ import ../agent_harbor/ah_tui_stories
 import ../../stories/agent_harbor_pending_views
 import ../../styles/generated/design_tokens
 
-const ExpectedAssertions = 18
-  ## 17, then 1 for the pending views (CTF-P4 step 3c).
+const ExpectedAssertions = 23
+  ## 17, then 1 for the pending views (CTF-P4 step 3c), then 5 for the
+  ## by-mode parse (`byModeNames`).
 
 const Modes = [dmDark, dmLight]
 
@@ -146,6 +147,23 @@ proc timelineLineProblems*(c: AhCanvas): seq[string] =
         if c.bgAt(r, col) != ground:
           return @["the timeline line " & line.attr("line") & " at (" & $r & "," & $col &
                    ") is on " & c.bgAt(r, col) & ", not the timeline's ground " & ground]
+
+proc byModeNames*(value: string): seq[string] =
+  ## The two token names a stylesheet value gives Dark and Light: both from
+  ## `by-mode(<dark>, <light>)`, each stripped, or the one token twice. A
+  ## malformed `by-mode` gives as many names as it has commas plus one, which
+  ## the caller reports.
+  ##
+  ## A proc, not inline in a `test` body: a `test` body is module-level code,
+  ## and there Nim 2.2's C code generator resets a `mitems` loop variable (a
+  ## global pointer) by writing through it before the iterator assigns it.
+  ## `for n in names.mitems: n = n.strip` in that body crashed the suite
+  ## with SIGSEGV (`.agents/codebase-insights.txt`, "mitems at module level").
+  if value.startsWith("by-mode(") and value.endsWith(")"):
+    result = value["by-mode(".len ..< value.high].split(',')
+    for n in result.mitems: n = n.strip
+  else:
+    result = @[value, value]
 
 const CardlessRowFacts = ["card", "test", "vcs-row", "item"]
   ## CTF-P3's rows: a spec card, a test, a Code tab file, an inbox row.
@@ -358,10 +376,7 @@ suite "CTF-P1c: an ended mark and word keep their contrast on every surface":
     for (selector, property, word) in [
         (".ah-att-ended .ah-session-row-status", "color", true)]:
       let value = declaration(selector, property)
-      var names = @[value, value]
-      if value.startsWith("by-mode(") and value.endsWith(")"):
-        names = value["by-mode(".len ..< value.high].split(',')
-        for n in names.mitems: n = n.strip
+      let names = byModeNames(value)
       if names.len != 2:
         problems.add selector & ": " & property & " '" & value & "' is not one token or by-mode of two"
         continue
@@ -377,6 +392,20 @@ suite "CTF-P1c: an ended mark and word keep their contrast on every surface":
         else: inc resolved
     for problem in problems: echo "  ", problem
     ck problems.len == 0 and resolved == 2
+
+  test "a by-mode value gives its two token names, stripped; a token gives itself twice":
+    # The parse the case above reads every rule with. It ran inline in that
+    # case's body, at module level, where Nim 2.2's code generator wrote
+    # through the `mitems` loop variable before assigning it: the suite died
+    # of SIGSEGV at that line before this case, or the tally, could report.
+    # As a proc it runs on locals; this case holds its answers.
+    ck byModeNames("by-mode(colors-ui-text-primary-caption, colors-ui-text-primary-label)") ==
+       @["colors-ui-text-primary-caption", "colors-ui-text-primary-label"]
+    ck byModeNames("by-mode( a ,b )") == @["a", "b"]
+    ck byModeNames("colors-ui-text-primary-label") ==
+       @["colors-ui-text-primary-label", "colors-ui-text-primary-label"]
+    ck byModeNames("by-mode(a, b, c)").len == 3   # reported by the caller
+    ck byModeNames("by-mode(a)") == @["a"]        # likewise
 
 whenEveryTestRan "every assertion ran":
   check countedAssertions == ExpectedAssertions
