@@ -47,7 +47,51 @@ tab. Its comment says so.
 
 The branch that updated the five suites for `310a88492` fixed only
 `tabStripFirst`, which could start the strip past its active tab. The
-hit-test half is a design choice for the strip's owner: the binding needs
-the strip's painted width (it has the region and the divider rule) to
-derive the same window the painter draws, and the `‹`/`›` cells need a
-meaning of their own (a step, or the hidden neighbour's tab).
+hit-test half is a separate change: the binding needs the strip's painted
+width (it has the region and the divider rule) to derive the same window the
+painter draws (`tabStripFirst` and `tabSpansFrom` over the same budget), and
+the `‹`/`›` cells need a meaning of their own, which is a product decision
+(below).
+
+## Proposed (awaiting the owner): what a click on `‹` or `›` does
+
+This is a recommendation from the branch that filed the issue. It is not
+decided. The strip's owner decides it.
+
+**A mark is a step button. It activates the nearest tab hidden on its side.**
+
+- A click on `‹` activates the tab just before the first one painted
+  (`first - 1`).
+- A click on `›` activates the first tab whose label is not painted whole:
+  the tab the mark cuts, or else the first one after the last tab painted.
+- The strip then scrolls by the rule it already has (`tabStripFirst`), so each
+  click shows one more hidden tab and the active tab stays visible.
+- Press and release work as they do on a tab label: the release activates,
+  with the same focus rule as a click on a label. A drag that starts on a mark
+  picks nothing, because a mark is not a tab.
+- A drop caret over a mark stays at the gap the mark stands next to: before
+  the first tab painted, or after the last.
+
+Why this one:
+
+- **By default the strip gives the mouse no way to a hidden tab.** Since
+  `db9296dc6` the wheel over a strip is off unless `tab-strip-wheel` is on
+  (Layout-Gestures §5.5 D10). Without it, a hidden tab is reached only
+  through the keyboard or a menu, not through the strip.
+- **It needs no new state.** The strip's scroll is derived from the active
+  tab. A mark that changes the active tab keeps #839's rule ("The active tab
+  should never remain outside the visible portion of the tab bar"), and every
+  click reveals a tab, matching #839's "navigation arrows".
+
+Alternatives considered:
+
+- **Scroll the strip without changing the active tab** (a per-strip offset).
+  This adds state, and it can scroll the active tab out of view, which #839
+  rules out.
+- **Step the active tab by one (`active ± 1`), as the wheel does.** When the
+  active tab sits at one end of the strip, its neighbour is often already
+  visible, so the click reveals nothing hidden.
+- **Open a list of the tabs hidden on that side.** This meets #839's "browse
+  all tabs without having to select them blindly" best, but it is a new
+  popup and needs keyboard handling. It is worth a follow-up whichever click
+  rule is chosen.
