@@ -17,7 +17,10 @@ import ../views/source_pane
 import ../layout/[binding, cells]
 import ../theme/capabilities
 
-const ExpectedAssertions = 58
+const ExpectedAssertions = 65
+  ## 58 -> 65, measured: the wheel over a tab strip follows `tab-strip-wheel`
+  ## (`db9296dc6`), so the wheel case has a default-off half (+6) and its
+  ## opt-in half checks the setting reached the binding (+1).
 var countedAssertions = 0
 
 template ck(condition: untyped) =
@@ -140,9 +143,27 @@ suite "keyboard focus during layout input":
     ck b.focus == paneEditor
     ck rt.focus.focusedPane() == (true, paneEditor)
 
-  test "the wheel changes tabs without taking keyboard focus":
+  test "the wheel over a tab strip is no gesture while tab-strip-wheel is off":
+    # `tab-strip-wheel` (Layout-Gestures §5.5, D10; `db9296dc6`): the wheel
+    # over a strip steps its tabs only once the setting is on, and it is off
+    # by default. Off, the wheel changes neither the tab nor the focus.
     let rt = newRuntime()
     let b = rt.app.layoutBinding
+    let state = rt.areaOf(paneState)
+    ck not rt.tabStripWheel and not b.tabStripWheel
+    ck rt.focus.focusedPane() == (true, paneEditor)
+    rt.mouse(65, state.row, state.col + 2)
+    ck rt.visible(paneState)
+    ck not rt.visible(paneScratchpad)
+    ck rt.focus.focusedPane() == (true, paneEditor)
+    ck b.focus == paneEditor
+
+  test "the wheel changes tabs without taking keyboard focus":
+    # With `tab-strip-wheel` on (the opt-in; off, the case above).
+    let rt = newRuntime()
+    let b = rt.app.layoutBinding
+    discard rt.applyLayoutSetting(lsTabStripWheel, "on", remember = false)
+    ck rt.tabStripWheel and b.tabStripWheel
     let state = rt.areaOf(paneState)
     ck rt.focus.focusedPane() == (true, paneEditor)
     rt.mouse(65, state.row, state.col + 2)
