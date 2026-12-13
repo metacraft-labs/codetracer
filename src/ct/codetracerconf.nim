@@ -1206,20 +1206,40 @@ func ctConfutilsKind(k: CliErrorKind): ConfigurationErrorKind =
   of CliErrorKind.cekMissingRequired: ConfigurationErrorKind.cekMissingRequired
   of cekConflictingSources: ConfigurationErrorKind.cekOther
 
-proc ctFirstValueError(argv: openArray[string]; options: CliOptions): string =
+type
+  CtRefusal = object
+    ## A refusal of ct's command line in confutils' words, together with the
+    ## fault it describes: the fields `ConfigurationError` carries beside its
+    ## text.  They are decided in one place, from one fault, so the text and
+    ## the fields cannot name two different faults.  An empty `text` means
+    ## there is no such refusal.
+    text: string
+      ## The message, with ct's colour codes.
+    kind: ConfigurationErrorKind
+    option: string
+      ## The parameter, as clispec names it in its own refusals: the
+      ## spelling the line used (`--limit`, `-n`), or the parameter's display
+      ## name (`--output-dir`, `<printPath>`) when the line did not spell it.
+    value: string
+      ## The rejected value, or "".
+    detail: string
+      ## Why the value was rejected (what the parameter accepts), or "".
+
+proc ctFirstValueError(argv: openArray[string]; options: CliOptions): CtRefusal =
   ## The first value in `argv` (argv order) that its parameter rejects, in
-  ## confutils' words, or "": confutils rejected a value at the option that
-  ## took it, before it read any later word.  Clispec converts values only
-  ## once the whole line is read.
+  ## confutils' words, or no refusal: confutils rejected a value at the
+  ## option that took it, before it read any later word.  Clispec converts
+  ## values only once the whole line is read.
   let g = CtCli.cliGrammar
   var tokens: CliTokens
   try:
     tokens = cliTokenize(g, argv, cliWithValueCheck(options, cliValueCheckOfCtCli))
   except CatchableError:
-    return ""
+    return
   var first = -1
   var firstId = -1
-  var firstText, firstProblem = ""
+  var firstCand: CliCandidate
+  var firstProblem = ""
   for id, cands in tokens.candidates:
     for c in cands:
       if c.form == ccfValue and (first < 0 or c.argvIndex < first):
@@ -1227,20 +1247,29 @@ proc ctFirstValueError(argv: openArray[string]; options: CliOptions): string =
         if problem.len > 0:
           first = c.argvIndex
           firstId = id
-          firstText = c.text
+          firstCand = c
           firstProblem = problem
   if firstId < 0:
-    return ""
+    return
+  let p = g.params[firstId]
   let msg =
-    if g.params[firstId].isSwitch:
-      "'" & firstText & "' is not a valid boolean value. Supported " &
+    if p.isSwitch:
+      "'" & firstCand.text & "' is not a valid boolean value. Supported " &
         "values are on/off, yes/no, true/false or 1/0"
     else: firstProblem
-  "Error while processing the " & CtOption & ctOptName(g, firstId) &
-    "=" & firstText & CtReset & " parameter: " & msg & CtReset
+  CtRefusal(
+    text: "Error while processing the " & CtOption & ctOptName(g, firstId) &
+      "=" & firstCand.text & CtReset & " parameter: " & msg & CtReset,
+    kind: ConfigurationErrorKind.cekInvalidValue,
+    # The flag as the line spelled it, which is how clispec names the flag
+    # of a value it rejects; a positional's word has no spelling.
+    option: if firstCand.spelling.len > 0: firstCand.spelling
+            else: cliDisplayName(p),
+    value: firstCand.text,
+    detail: msg)
 
 proc ctConfutilsErrorOrder(e: ref CliUsageError; argv: openArray[string];
-                           options: CliOptions; sources: CliSources): string =
+                           options: CliOptions; sources: CliSources): CtRefusal =
   ## Which refusal confutils printed for a line clispec refuses with `e`,
   ## when the order differs.  confutils read the line word by word and
   ## rejected a value at the option that took it, so the first refusal in
@@ -1252,27 +1281,33 @@ proc ctConfutilsErrorOrder(e: ref CliUsageError; argv: openArray[string];
   ## missing required parameter, any rejected value, then the first missing
   ## one with the outermost command first and each command's in declaration
   ## order (clispec decides the missing ones before it converts a value,
-  ## innermost first).  Empty: clispec's own error stands.
+  ## innermost first).  No refusal (an empty `text`): clispec's own error
+  ## stands.
+  ##
+  ## The refusal returned is a different fault from `e` whenever the order
+  ## differs, so it carries its own `option`, `value` and `detail`: `load`
+  ## used to take those from `e`, and `ct print --limit abc --bogus x` was
+  ## refused with the `--limit=abc` message and the option `--bogus`.
   case e.kind
   of cekUnexpectedPositional, cekUnknownSubcommand, cekUnknownFlag,
      CliErrorKind.cekMissingValue:
     if e.argvIndex > 0 and e.argvIndex <= argv.len:
       return ctFirstValueError(argv[0 ..< e.argvIndex], options)
-    return ""
+    return
   of CliErrorKind.cekInvalidValue, cekSwitchFalseValue:
     return ctFirstValueError(argv, options)
   of CliErrorKind.cekMissingRequired:
     result = ctFirstValueError(argv, options)
-    if result.len > 0:
+    if result.text.len > 0:
       return
   else:
-    return ""
+    return
   let g = CtCli.cliGrammar
   var tokens: CliTokens
   try:
     tokens = cliTokenize(g, argv, cliWithValueCheck(options, cliValueCheckOfCtCli))
   except CatchableError:
-    return ""
+    return
   for command in tokens.selected:
     for id in g.commands[command].ownParams:
       let p = g.params[id]
@@ -1281,8 +1316,12 @@ proc ctConfutilsErrorOrder(e: ref CliUsageError; argv: openArray[string];
         if name in sources.env: fromEnv = true
       if p.required and not p.hasDefault and tokens.candidates[id].len == 0 and
           not fromEnv:
-        return "The required option '" & ctOptName(g, id) &
-          "' was not specified" & CtReset
+        # Named as clispec names a missing parameter (`cliDisplayName`).
+        return CtRefusal(
+          text: "The required option '" & ctOptName(g, id) &
+            "' was not specified" & CtReset,
+          kind: ConfigurationErrorKind.cekMissingRequired,
+          option: cliDisplayName(p))
 
 func ctCliOptions*(version: string): CliOptions =
   ## The options ct parses its command line with (`version` is the text
@@ -1434,26 +1473,24 @@ proc load*(T: typedesc[CodetracerConf]; cmdLine = commandLineParams();
       discard
     quit QuitSuccess
   except CliUsageError as e:
-    var kind = ctConfutilsKind(e.kind)
-    var text = ctConfutilsErrorOrder(e, cmdLine, options, sources)
-    if text.len == 0:
-      text = ctErrorText(e)
-    elif text.startsWith("Error while processing"):
-      # confutils' refusal is an earlier rejected value: its kind goes with
-      # the text (the `record ... --` probe reads it).
-      kind = ConfigurationErrorKind.cekInvalidValue
-    else:
-      kind = ConfigurationErrorKind.cekMissingRequired
+    # The refusal confutils printed for this line when it differs from
+    # clispec's, else clispec's own in confutils' words.  Its kind (which the
+    # `record ... --` probe reads), text, option, value and detail all
+    # describe that one fault.
+    var refusal = ctConfutilsErrorOrder(e, cmdLine, options, sources)
+    if refusal.text.len == 0:
+      refusal = CtRefusal(text: ctErrorText(e), kind: ctConfutilsKind(e.kind),
+        option: e.spelling, value: e.value, detail: e.expected)
     if not quitOnFailure:
       let err = newException(ConfigurationError,
-        text.multiReplace((CtReset, ""), (CtOption, "")))
-      err.kind = kind
-      err.option = e.spelling
-      err.value = e.value
-      err.detail = e.expected
+        refusal.text.multiReplace((CtReset, ""), (CtOption, "")))
+      err.kind = refusal.kind
+      err.option = refusal.option
+      err.value = refusal.value
+      err.detail = refusal.detail
       raise err
     try:
-      stderr.write text & "\n" & "Try " & CtCommand & CtProgram &
+      stderr.write refusal.text & "\n" & "Try " & CtCommand & CtProgram &
         " --help" & CtReset & " for more information.\n"
       stderr.flushFile()
     except IOError:
