@@ -3814,7 +3814,9 @@ struct ReapplyPanic {
 /// own and is dropped: a second answer to an old `seq`, or results nobody
 /// asked for this time, could be taken for the answer to a request the client
 /// sends next. A request that is refused now is logged and the next one is
-/// sent: the rest of what the client set is still worth having. A request
+/// sent: the rest of what the client set is still worth having. The client
+/// is not told of the refusal yet; a `ct/notification` naming what was not
+/// restored is the planned follow-up. A request
 /// that panics stops the restore, as a panic stops a thread from serving, and
 /// is returned.
 fn reapply_client_settings(

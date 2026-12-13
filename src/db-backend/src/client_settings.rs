@@ -46,6 +46,18 @@
 //! A refused request is not kept: the client was told it did not take
 //! effect. A launch of another trace or program starts an empty record.
 //!
+//! # Decisions (2026-12-13)
+//!
+//! * The record is sent again on every reload of the same target, not only
+//!   on the relaunch that clears a poisoned thread: a launch that carries
+//!   `restoreLocation` replaces the sessions just the same, and one rule for
+//!   both is simpler to predict.
+//! * The newest `ct/run-tracepoints` is sent again in full, so a reload of
+//!   the tracepoint thread sweeps the trace once more and the client gets
+//!   back exactly the results it was showing. On a large trace that slows
+//!   the relaunch. Making only the tables and the toggles again, and letting
+//!   the client run its tracepoints again, is the alternative kept open.
+//!
 //! The record decides what to send again; sending it, and what to do when a
 //! request sent again fails or panics, is the thread's business
 //! (`dap_server::reapply_client_settings`).
