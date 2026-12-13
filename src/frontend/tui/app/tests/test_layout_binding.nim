@@ -233,12 +233,38 @@ proc specStrip(tabs: seq[string]; active, width: int): string =
   ## paint and the hit-test together and the column-by-column walk below stays
   ## green; this does not. It calls `tabSpans`, `tabLabel`, `tabStripCells` and
   ## `TabGapCells` nowhere, which is the whole of its value.
+  ##
+  ## **A STRIP NARROWER THAN ITS LABELS SCROLLS** (`310a88492`,
+  ## codetracer#839: the active tab is always visible, and a mark says where
+  ## tabs are hidden), and that rule is written out here too rather than read
+  ## from `tabStripFirst`. The strip shows the row from a tab: the first one
+  ## from which the active label still ends two cells inside the strip (one
+  ## cell for each mark), and never one past the active tab. `‹` takes the
+  ## first cell when tabs are hidden on the left, `›` the last when labels run
+  ## on past the right edge. A strip under four cells has no room for a mark
+  ## and a label, and is cut as before.
   if width <= 0:
     return ""
   var parts: seq[string] = @[]
   for i, t in tabs:
     parts.add " " & t & " "
-  fitCells(parts.join(" "), width)
+  let row = parts.join(" ")
+  if textCells(row) <= width or width < 4 or active < 0 or active >= tabs.len:
+    return fitCells(row, width)
+  var starts: seq[int] = @[]
+  var at = 0
+  for p in parts:
+    starts.add at
+    at += textCells(p) + 1
+  let activeEnd = starts[active] + textCells(parts[active])
+  var first = 0
+  while first < active and activeEnd - starts[first] > width - 2:
+    inc first
+  let window = (if first > 0: "‹" else: "") & parts[first .. ^1].join(" ")
+  if textCells(window) > width:
+    fitCells(window, width - 1) & "›"
+  else:
+    fitCells(window, width)
 
 proc innerWidthOf(geom: LayoutGeometry; area: CellArea): int =
   ## The width `views/shell.paintPane` paints a pane's rows at: its whole
@@ -704,6 +730,17 @@ suite "PLAT-6: the terminal front-end is a BINDING to the layout model":
         # so must this walk: a column beyond it is the neighbour's, and a tab
         # whose label was cut is still that tab up to the cut.
         let clip = innerWidthOf(geom, region.area)
+        # 310a88492: where the labels run past the strip, its last cell is the
+        # `›` overflow mark rather than a label cell, so the labels the
+        # painter wrote end one cell sooner (the absolute half below holds the
+        # mark itself). The walk reads the strip as the span table lays it
+        # out, which is how a strip that starts at its first tab is painted —
+        # every strip these geometries produce. A strip scrolled past its
+        # first tab is painted off that table while the hit-test still reads
+        # it, and this walk would report it.
+        let overflows = spans.len > 0 and clip >= 4 and
+          spans[^1].startCol + spans[^1].width > clip
+        let labelClip = if overflows: clip - 1 else: clip
         for span in spans:
           let visible = min(span.width, clip - span.startCol)
           if visible <= 0:
@@ -744,14 +781,17 @@ suite "PLAT-6: the terminal front-end is a BINDING to the layout model":
                 " rather than index " & $wantSlot & " (region " &
                 $region.area & " span " & $span & " offset " & $offset &
                 " tabs " & $region.tabs & ")"
-          # …and the label the painter actually wrote is at those columns.
-          # BY CELL, NOT BY BYTE — see `sliceCells`.
+          # …and the label the painter actually wrote is at those columns,
+          # up to the overflow mark. BY CELL, NOT BY BYTE — see `sliceCells`.
+          let labelCells = min(visible, labelClip - span.startCol)
+          if labelCells <= 0:
+            continue
           let label = sliceCells(tabLabel(region.tabs[span.index],
                                           span.index == region.activeTab),
-                                 0, visible)
+                                 0, labelCells)
           inc labelledColumns
           let onScreen = sliceCells(strip, region.area.col + span.startCol,
-                                    visible)
+                                    labelCells)
           if onScreen != label:
             disagreements.add "painted '" & onScreen & "' where tab " &
               $span.index & " should read '" & label & "'"
