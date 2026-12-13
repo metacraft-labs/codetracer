@@ -926,6 +926,24 @@ proc lineTextAt(self: EditorViewComponent; position: int): string =
     return $self.tabInfo.sourceLines[position - 1]
   ""
 
+proc allSourceLines(self: EditorViewComponent): seq[string] =
+  result = @[]
+  if not self.monacoEditor.isNil:
+    try:
+      let model = self.monacoEditor.getModel()
+      if not model.isNil:
+        let lineCount = model.getLineCount()
+        result = newSeq[string](lineCount)
+        for ln in 1 .. lineCount:
+          result[ln - 1] = $cast[cstring](model.getLineContent(ln))
+        return
+    except:
+      discard
+  if not self.tabInfo.isNil and self.tabInfo.sourceLines.len > 0:
+    result = newSeq[string](self.tabInfo.sourceLines.len)
+    for i, ln in self.tabInfo.sourceLines:
+      result[i] = $ln
+
 proc collectConditionVarValues(self: EditorViewComponent; flow: FlowComponent;
                                loopId, loopIteration, position: int): Table[string, string] =
   ## Gather recorded Flow variable values available at `position` within
@@ -966,7 +984,8 @@ proc collectConditionVarValues(self: EditorViewComponent; flow: FlowComponent;
         let bState = BranchState(bStateOrd)
         if bState in {Taken, NotTaken}:
           let bText = self.lineTextAt(bLine)
-          let cr = extractConditionRange(bText)
+          let langPath = if self.path.isNil: "" else: $self.path
+          let cr = extractConditionRange(bText, langPath)
           if cr.found:
             let condExpr = bText[cr.startIdx ..< cr.endIdx].strip()
             if condExpr.len > 0 and not result.hasKey(condExpr):
@@ -996,6 +1015,8 @@ proc conditionToLine(self: EditorViewComponent, loopId: int, loopIteration: int)
     # The flow model keeps a branch's state as `BranchState`'s ordinal.
     let branchTable = flow.flow.branchesTaken[loopId][loopIteration].table
     if branchTable.len > 0:
+      var branchOutcomes = initTable[int, bool]()
+      var varValuesByLine = initTable[int, Table[string, string]]()
       for position, state in branchTable:
         let typ =
           if state >= ord(low(BranchState)) and state <= ord(high(BranchState)):
@@ -1005,18 +1026,9 @@ proc conditionToLine(self: EditorViewComponent, loopId: int, loopIteration: int)
           (flow.flow.location.functionFirst == -1 and flow.flow.location.functionLast == -1):
           case typ:
           of Taken, NotTaken:
-            let lineText = self.lineTextAt(position)
-            let varValues = self.collectConditionVarValues(flow, loopId, loopIteration, position)
-            let condSpans = computeConditionHighlights(
-              lineText,
-              branchTaken = (typ == Taken),
-              varValues = varValues)
-            for span in condSpans:
-              lines.add(MonacoLineStyle(
-                line: position,
-                startColumn: span.startCol,
-                endColumn: span.endCol,
-                inlineClass: cstring(conditionHighlightClass(span.kind))))
+            branchOutcomes[position] = (typ == Taken)
+            varValuesByLine[position] =
+              self.collectConditionVarValues(flow, loopId, loopIteration, position)
             if position in flow.flow.relevantStepCount:
               lines.add(MonacoLineStyle(line: position, inlineClass: cstring"line-flow-hit"))
             else:
@@ -1025,6 +1037,19 @@ proc conditionToLine(self: EditorViewComponent, loopId: int, loopIteration: int)
           of Unknown:
             # NOTHING IS PAINTED — see `Omniscience-Flow.md`.
             discard
+
+      if branchOutcomes.len > 0:
+        let langPath = if self.path.isNil: "" else: $self.path
+        let sourceLines = self.allSourceLines()
+        let condSpansByLine = computeFileConditionHighlights(
+          sourceLines, langPath, branchOutcomes, varValuesByLine)
+        for lineNo, condSpans in condSpansByLine:
+          for span in condSpans:
+            lines.add(MonacoLineStyle(
+              line: lineNo,
+              startColumn: span.startCol,
+              endColumn: span.endCol,
+              inlineClass: cstring(conditionHighlightClass(span.kind))))
 
   lines
 

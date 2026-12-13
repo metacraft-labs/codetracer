@@ -80,6 +80,7 @@ from std/unicode import runeLen
 import ../../viewmodel/host/terminal_output_source   # PLAT-52
 import ../app/call_stack_binding
 import ../app/frame_viewer_binding
+import ../app/syntax/condition_ast
 import ../app/runtime
 import ../app/views/search_results_pane   # PLAT-57
 import ../app/views/agent_activity_pane   # PLAT-54
@@ -2013,16 +2014,24 @@ proc buildSourceModel(s: TuiSession; rt: TuiRuntime; tick: uint64) =
   # (Omniscience-Flow.md "A flow value is presented when it is drawn").
   let screen = max(1, s.source.viewportHeight.val)
   let top = max(1, s.source.viewportTop.val)
+  let flowVisible = not editorVM.isNil and editorVM.showFlowOverlay.val
   let flowValues = flowValuesByLine(
     flowVM, s.source.path.val, int(tick),
-    not editorVM.isNil and editorVM.showFlowOverlay.val, vis,
+    flowVisible, vis,
     firstLine = top - screen, lastLine = top + 2 * screen)
+  # Install bundled tree-sitter AST condition extraction on the native TUI
+  # host and project per-condition highlights from the shared FlowVM window.
+  installTreeSitterConditionExtractor()
+  let condSpans = flowConditionHighlights(
+    flowVM, s.source.path.val, s.source.heldLines.val, int(tick),
+    visible = flowVisible, firstLine = s.source.heldFirstLine.val)
   rt.app.source = sourcePaneModelFor(
     s.source, s.session.session.store.degraded.sourceAvailability.val,
     points = s.points,
     notTakenLines = notTaken,
     inlineValues = values,
-    lineValues = flowValues)
+    lineValues = flowValues,
+    conditionSpans = condSpans)
 
 proc askPlugins(s: TuiSession) =
   ## The values on screen, to the plugins' computed visualisers.

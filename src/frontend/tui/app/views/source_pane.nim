@@ -80,7 +80,8 @@ import ./styled_row
 import ./scrubber_track
 import ./wrap_rows
 from codetracer_embed import HorizontalView, setViewport, overflows, barModel,
-  ScrubberModel, scrubberModel
+  ScrubberModel, scrubberModel, ConditionHighlightSpan, ConditionHighlightKind,
+  chkTrue, chkFalse, chkSkipped
 
 export gutter, heatmap, inline_annotations, styled_row, highlighter, profile
 
@@ -176,6 +177,11 @@ type
       ## which is the desktop editor's `.line-flow-skip` (half opacity) in the
       ## terminal's vocabulary. Empty when the overlay is hidden or the flow
       ## window claims nothing — and then the pane is exactly CTUI-5's.
+    conditionSpans*: seq[(int, seq[ConditionHighlightSpan])]
+      ## Per-condition inline Flow highlight spans (`chkTrue`, `chkFalse`,
+      ## `chkSkipped`) keyed by 1-based line number, computed by the shared
+      ## ViewModel planner (`flowConditionHighlights`). Rendered inline over
+      ## the exact condition expression cells with green/red/dim ANSI styles.
     gutterMode*: GutterMode
     degradedMessage*: string
       ## Page-Descriptions.md §14's row, when there is one. Rendered in the
@@ -268,6 +274,12 @@ const
     ## subject (the path, the rule, the loading placeholder); the syntax
     ## colours are dropped on such a line because a highlighted keyword on a
     ## dimmed line reads as live code.
+  FlowCondTrueStyle* = CellStyle(role: srChromeSuccess, bold: true)
+    ## Evaluated condition sub-expression that resolved to true (inline green).
+  FlowCondFalseStyle* = CellStyle(role: srChromeError, bold: true)
+    ## Evaluated condition sub-expression that resolved to false (inline red).
+  FlowCondSkippedStyle* = CellStyle(role: srLineNotTaken, dim: true)
+    ## Short-circuited / unevaluated condition sub-expression (inline dim).
 
   TokenStyles*: array[TokenClass, CellStyle] = [
     tcPlain: DefaultCellStyle,
@@ -329,7 +341,8 @@ proc initSourcePaneModel*(path = ""; revisionLabel = "";
                           notTakenLines: seq[int] = @[];
                           entryContext = "";
                           columnMarks: seq[(int, int)] = @[];
-                          lineValues: seq[(int, seq[Annotation])] = @[]):
+                          lineValues: seq[(int, seq[Annotation])] = @[];
+                          conditionSpans: seq[(int, seq[ConditionHighlightSpan])] = @[]):
                          SourcePaneModel =
   ## `inspectionLine` is LAST and defaults to 0, so every CTUI-5 call site
   ## builds exactly the model it built before CTUI-6 existed.
@@ -340,8 +353,22 @@ proc initSourcePaneModel*(path = ""; revisionLabel = "";
     totalLineCount: totalLineCount, viewportTop: viewportTop,
     executionLine: executionLine, inspectionLine: inspectionLine,
     marks: marks, columnMarks: columnMarks, values: values, heat: heat,
-    notTakenLines: notTakenLines, gutterMode: gutterMode,
-    degradedMessage: degradedMessage, lineValues: lineValues)
+    notTakenLines: notTakenLines, conditionSpans: conditionSpans,
+    gutterMode: gutterMode, degradedMessage: degradedMessage,
+    lineValues: lineValues)
+
+proc conditionSpansFor*(model: SourcePaneModel; line: int): seq[ConditionHighlightSpan] =
+  ## Per-condition inline Flow highlight spans for 1-based `line`, if any.
+  for (l, spans) in model.conditionSpans:
+    if l == line:
+      return spans
+  @[]
+
+proc conditionHighlightStyle*(kind: ConditionHighlightKind): CellStyle =
+  case kind
+  of chkTrue: FlowCondTrueStyle
+  of chkFalse: FlowCondFalseStyle
+  of chkSkipped: FlowCondSkippedStyle
 
 proc annotationsAt*(model: SourcePaneModel; line: int;
                     lineText: string): seq[Annotation] =
@@ -748,6 +775,23 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
           var out2 = FlowNotTakenStyle
           out2.surface = s.surface
           out2)
+      elif shown > 0:
+        # Per-condition inline Flow highlights strictly over evaluated
+        # condition expressions (green/red/dim), preserving the row's surface.
+        let condSpans = model.conditionSpansFor(line)
+        for cspan in condSpans:
+          if cspan.startCol >= 1 and cspan.endCol > cspan.startCol:
+            let startCell = cellOffsetAtByte(raw, cspan.startCol - 1)
+            let endCell = cellOffsetAtByte(raw, cspan.endCol - 1)
+            let lo = codeCol + max(0, startCell - rowLeft)
+            let hi = codeCol + min(shown, endCell - rowLeft)
+            if hi > lo:
+              let cStyle = conditionHighlightStyle(cspan.kind)
+              restyleClamped(g, row, lo, hi - lo, codeCol, codeCol + codeW,
+                             proc(s: CellStyle): CellStyle =
+                               var out2 = cStyle
+                               out2.surface = s.surface
+                               out2)
       # PLAT-50 (K14): A COLUMN BREAKPOINT'S CELL, underlined in the
       # breakpoint's colour — the desktop's inline `ct-column-breakpoint-
       # marker` on the one character the breakpoint is anchored at.

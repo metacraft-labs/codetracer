@@ -121,3 +121,18 @@ proc replayRowRequests*(rows: openArray[EditorRow]; ix: LineIndex;
     let flow = flowRowInlineClass(row.flow)
     if flow.len > 0:
       result.add lineStyleRequest(ix, text, row.line, "", flow, classSet = false)
+    if row.conditionSpans.len > 0:
+      let line0 = row.line - 1
+      let lineStart = ix.lineStart(line0)
+      let lineLen = ix.lineText(text, line0).len
+      for span in row.conditionSpans:
+        if span.startCol >= 1 and span.endCol > span.startCol:
+          let sOff = lineStart + min(lineLen, span.startCol - 1)
+          let eOff = lineStart + min(lineLen, span.endCol - 1)
+          if eOff > sOff:
+            result.add DecoRequest(
+              fromOffset: sOff,
+              toOffset: eOff,
+              options: DecoOptions(
+                inlineClassName: conditionHighlightClass(span.kind),
+                isWholeLine: false))

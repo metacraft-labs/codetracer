@@ -58,7 +58,8 @@ import ../store/[replay_data_store, types]
 import ../../ui/flow_loop_math
 import ./flow_layout
 import ./flow_value_text
-export flow_value_text
+import ./flow_condition_highlight
+export flow_value_text, flow_condition_highlight
 # PLAT-42 — the per-line flow decision. `flowStyledLines` is the body of the
 # desktop editor's `flowStyleLines`; calling it here rather than re-deriving
 # "which lines ran" is what keeps every medium on ONE rule
@@ -585,6 +586,180 @@ proc flowLineFacts*(view: JsonNode): seq[FlowStyledLine] =
   if view.isNil or view.kind != JObject:
     return @[]
   flowLineFactsOf(flowLayoutWindowOf(view))
+
+proc activeLoopIterationForWindow*(window: FlowLayoutWindow; loopIdx: int;
+                                   tick: int): int =
+  ## Active 0-based iteration of `window.loops[loopIdx]` at `tick`.
+  if loopIdx <= 0 or loopIdx >= window.loops.len:
+    return 0
+  let loop = window.loops[loopIdx]
+  if loop.rrTicksForIterations.len > 0 and tick > 0:
+    return activeIterationForTicks(loop.rrTicksForIterations, tick)
+  max(0, loop.iteration)
+
+proc flowBranchOutcomesOf*(window: FlowLayoutWindow; tick: int = 0):
+    Table[int, bool] =
+  ## Extract active branch outcomes (`1-based header line -> taken: bool`) from
+  ## a decoded `FlowLayoutWindow` for outer branches `(0, 0)` plus each loop's
+  ## active iteration at `tick`.
+  result = initTable[int, bool]()
+  let fnFirst = window.location.functionFirst
+  let fnLast = window.location.functionLast
+  let checkBounds = not (fnFirst <= 0 and fnLast <= 0)
+
+  proc adoptTable(bt: FlowBranchTable; dst: var Table[int, bool]) =
+    for lineNo, stateOrd in bt.table:
+      if lineNo <= 0:
+        continue
+      if checkBounds and (lineNo < fnFirst or lineNo > fnLast):
+        continue
+      if stateOrd == Taken:
+        dst[lineNo] = true
+      elif stateOrd == NotTaken:
+        dst[lineNo] = false
+
+  if window.branchesTaken.len > 0 and window.branchesTaken[0].len > 0:
+    adoptTable(window.branchesTaken[0][0], result)
+
+  for loopIdx in 1 ..< window.branchesTaken.len:
+    let iters = window.branchesTaken[loopIdx]
+    if iters.len == 0:
+      continue
+    let activeIter =
+      if loopIdx < window.loops.len:
+        activeLoopIterationForWindow(window, loopIdx, tick)
+      else: 0
+    if activeIter >= 0 and activeIter < iters.len:
+      adoptTable(iters[activeIter], result)
+
+proc flowConditionVarValuesOf*(
+    window: FlowLayoutWindow;
+    branchOutcomes: Table[int, bool];
+    tick: int = 0;
+    sourceLines: openArray[string] = [];
+    firstLine: int = 1;
+    languageId: string = ""): Table[int, Table[string, string]] =
+  ## Gather recorded Flow variable values up to each branch header line in
+  ## `branchOutcomes` so compound boolean conditions (`a && b`, `a || b`,
+  ## `a and b`, Noir `a & b`) highlight each evaluated sub-condition
+  ## independently.
+  result = initTable[int, Table[string, string]]()
+  if branchOutcomes.len == 0:
+    return
+
+  # Map each loop index to its active iteration at `tick`.
+  var activeIterByLoop = initTable[int, int]()
+  for loopIdx in 1 ..< window.loops.len:
+    activeIterByLoop[loopIdx] = activeLoopIterationForWindow(window, loopIdx, tick)
+
+  proc loopOwningLine(lineNo: int): int =
+    result = 0
+    for loopIdx in 1 ..< window.loops.len:
+      let lp = window.loops[loopIdx]
+      if lp.first > 0 and lp.last >= lp.first and
+         lineNo >= lp.first and lineNo <= lp.last:
+        result = loopIdx
+
+  for headerLine in branchOutcomes.keys:
+    var vals = initTable[string, string]()
+    let targetLoop = loopOwningLine(headerLine)
+    let targetIter = activeIterByLoop.getOrDefault(targetLoop, 0)
+
+    # Pass 1: outer (non-loop) steps up to `headerLine`.
+    for si in 0 ..< window.steps.len:
+      template st: untyped = window.steps[si]
+      if st.loopIndex == 0 and st.line > 0 and st.line <= headerLine:
+        for v in st.beforeValues:
+          if v.expression.len > 0 and not v.value.isNil:
+            vals[v.expression] = textOf(v)
+        for v in st.afterValues:
+          if v.expression.len > 0 and not v.value.isNil:
+            vals[v.expression] = textOf(v)
+
+    # Pass 2: steps inside the active `(targetLoop, targetIter)` up to `headerLine`.
+    if targetLoop != 0:
+      for si in 0 ..< window.steps.len:
+        template st: untyped = window.steps[si]
+        if st.loopIndex == targetLoop and st.iteration == targetIter and
+           st.line > 0 and st.line <= headerLine:
+          for v in st.beforeValues:
+            if v.expression.len > 0 and not v.value.isNil:
+              vals[v.expression] = textOf(v)
+          for v in st.afterValues:
+            if v.expression.len > 0 and not v.value.isNil:
+              vals[v.expression] = textOf(v)
+
+    # Pass 3: earlier proven branch conditions whose base variable was not mutated.
+    if sourceLines.len > 0:
+      for prevLine, prevTaken in branchOutcomes:
+        if prevLine >= headerLine:
+          continue
+        let idx = prevLine - firstLine
+        if idx < 0 or idx >= sourceLines.len:
+          continue
+        let cr = extractConditionRange(sourceLines[idx], languageId)
+        if cr.found:
+          let condExpr = sourceLines[idx][cr.startIdx ..< cr.endIdx].strip()
+          if condExpr.len > 0 and not vals.hasKey(condExpr):
+            let dotPos = condExpr.find('.')
+            let baseIdent = if dotPos > 0: condExpr[0 ..< dotPos].strip() else: condExpr
+            var mutated = false
+            for si in 0 ..< window.steps.len:
+              template st: untyped = window.steps[si]
+              if st.loopIndex == targetLoop and
+                 (targetLoop == 0 or st.iteration == targetIter) and
+                 st.line > prevLine and st.line <= headerLine:
+                for v in st.afterValues:
+                  if v.expression == condExpr or v.expression == baseIdent:
+                    mutated = true
+                    break
+              if mutated:
+                break
+            if not mutated:
+              vals[condExpr] = if prevTaken: "true" else: "false"
+
+    result[headerLine] = vals
+
+proc flowConditionHighlightsOf*(
+    window: FlowLayoutWindow;
+    pathOrLang: string;
+    sourceLines: openArray[string];
+    tick: int = 0;
+    firstLine: int = 1;
+    astExtractor: AstConditionExtractor = nil):
+    Table[int, seq[ConditionHighlightSpan]] =
+  ## Plan per-condition inline Flow highlight spans for `sourceLines` (starting
+  ## at 1-based `firstLine`) from a decoded `FlowLayoutWindow`.
+  let outcomes = flowBranchOutcomesOf(window, tick)
+  if outcomes.len == 0:
+    return initTable[int, seq[ConditionHighlightSpan]]()
+  let varsByLine = flowConditionVarValuesOf(
+    window, outcomes, tick, sourceLines, firstLine, pathOrLang)
+  computeFileConditionHighlights(
+    sourceLines, pathOrLang, outcomes, varsByLine,
+    firstLine = firstLine, astExtractor = astExtractor)
+
+proc flowConditionHighlights*(
+    flow: FlowVM;
+    path: string;
+    sourceLines: openArray[string];
+    tick: int = 0;
+    visible: bool = true;
+    firstLine: int = 1;
+    astExtractor: AstConditionExtractor = nil):
+    Table[int, seq[ConditionHighlightSpan]] =
+  ## Shared ViewModel entry point for per-condition inline Flow highlights,
+  ## consumed identically by `editor_surface`, Desktop GUI, and CodeTracer TUI.
+  if flow.isNil or not visible or sourceLines.len == 0:
+    return initTable[int, seq[ConditionHighlightSpan]]()
+  let window = flow.layoutWindow.val
+  let langOrPath =
+    if path.len > 0: path
+    elif window.highLevelPath.len > 0: window.highLevelPath
+    else: window.path
+  flowConditionHighlightsOf(
+    window, langOrPath, sourceLines, tick,
+    firstLine = firstLine, astExtractor = astExtractor)
 
 const
   FlowWriteEventKinds = {1, 14}

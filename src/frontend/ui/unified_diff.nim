@@ -958,7 +958,8 @@ proc reviewFlowDecorationsFor(self: UnifiedDiffComponent; doc: DiffDocument):
       if hasTabBranches: unifiedDiffBranchTables[tabKey].getOrDefault(brKey, @[])
       else: @[]
     let iters = reviewLoopIterationsOf(plan)
-    result.add(planLiveDiffFlowDecorations(doc, fileIndex, plan, iters, branches))
+    result.add(planLiveDiffFlowDecorations(doc, fileIndex, plan, iters, branches,
+                                           languageId = filePath))
 
 proc reviewValueAnnotationsFor(self: UnifiedDiffComponent; doc: DiffDocument;
                                maxColumns: int = 1):

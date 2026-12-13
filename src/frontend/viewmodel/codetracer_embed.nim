@@ -198,6 +198,9 @@ export value_changes
 import viewmodels/flow_vm
 export flow_vm
 
+import viewmodels/flow_condition_highlight
+export flow_condition_highlight
+
 # Omniscience's renderer-neutral layout: where each inline value goes, which
 # expression heads which column, how deep a line is nested, which steps belong
 # to which pass of a loop, and whether a label reads `[x=10]`, `[→230]` or

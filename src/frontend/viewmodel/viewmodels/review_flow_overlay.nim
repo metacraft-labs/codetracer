@@ -47,6 +47,7 @@
 ## and the two zone types into Monaco view zones.
 
 import ./diff_document
+import ./flow_condition_highlight
 import ../../ui/flow_line_styles
 import ../../ui/review_flow_adapter
 import ../../ui/review_flow_selection
@@ -187,6 +188,31 @@ proc reviewFlowDecorations*(doc: DiffDocument; fileIndex: int;
         sourceLine: line.newNumber,
         inlineClassName: flowLineStyleClass(entry.kind)))
       break
+
+proc reviewConditionDecorations*(
+    doc: DiffDocument;
+    fileIndex: int;
+    conditionSpansByLine: Table[int, seq[ConditionHighlightSpan]]):
+    seq[ReviewFlowDecoration] =
+  ## Map per-line condition highlight spans (`ConditionHighlightSpan`) onto
+  ## `doc`'s modified model lines for `fileIndex`.
+  result = @[]
+  if conditionSpansByLine.len == 0:
+    return
+  for i, line in doc.lines:
+    if line.fileIndex != fileIndex:
+      continue
+    if line.kind notin {dlkAdded, dlkContext}:
+      continue
+    if line.newNumber <= 0 or not conditionSpansByLine.hasKey(line.newNumber):
+      continue
+    for span in conditionSpansByLine[line.newNumber]:
+      result.add(ReviewFlowDecoration(
+        modelLine: i + 1,
+        sourceLine: line.newNumber,
+        inlineClassName: conditionHighlightClass(span.kind),
+        startColumn: span.startCol,
+        endColumn: span.endCol))
 
 proc functionSpanInDocument(doc: DiffDocument; fileIndex, startLine,
                             endLine: int): int =

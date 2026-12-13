@@ -1038,12 +1038,14 @@ proc planLiveDiffFlowDecorations*(
     fileIndex: int;
     plan: ReviewFlowPlan;
     iterations: openArray[(int, int)] = [];
-    branches: openArray[AdaptedBranchInfo] = []): seq[ReviewFlowDecoration] =
+    branches: openArray[AdaptedBranchInfo] = [];
+    languageId: string = ""): seq[ReviewFlowDecoration] =
   ## Plan all inline Flow decorations for one displayed invocation inside
   ## LiveDiff (`UnifiedDiffComponent`):
   ##   * `.flow-cond-true` / `.flow-cond-false` / `.flow-cond-skipped` strictly
   ##     on exact condition expression columns (`isWholeLine: false`) for `if` /
-  ##     `else if` / `elif` / `while` headers and executed boolean comparisons.
+  ##     `else if` / `elif` / `elsif` / `elseif` / `unless` / `while` headers
+  ##     (including multi-line headers) and executed boolean comparisons.
   ##   * `.line-flow-skip` on untaken branch body lines so declined arms dim
   ##     out completely without painting any red/green background on `else`.
   ##   * `.line-flow-hit` on executed lines.
@@ -1051,10 +1053,18 @@ proc planLiveDiffFlowDecorations*(
   if not plan.found:
     return
 
+  let effectiveLang =
+    if languageId.len > 0: languageId
+    else: plan.path
+
   var sourceByLine = initTable[int, string]()
+  var minLine = high(int)
+  var maxLine = 0
   for ln in doc.lines:
     if ln.fileIndex == fileIndex and ln.kind in {dlkAdded, dlkContext} and ln.newNumber > 0:
       sourceByLine[ln.newNumber] = ln.text
+      if ln.newNumber < minLine: minLine = ln.newNumber
+      if ln.newNumber > maxLine: maxLine = ln.newNumber
 
   var executedLines = initHashSet[int]()
   for pos in plan.relevantStepCount:
@@ -1082,6 +1092,81 @@ proc planLiveDiffFlowDecorations*(
         inUntaken = true
     inUntaken
 
+  # First pass: build the contiguous source window and determine per-header
+  # branch outcomes and recorded variable maps, then run the shared multi-line
+  # file-level condition highlight planner.
+  var fileLines: seq[string] = @[]
+  var fullMasked = ""
+  var fullLineStarts: seq[int] = @[]
+  let syntaxProfile = syntaxProfileFor(effectiveLang)
+  if maxLine >= minLine and minLine > 0:
+    fileLines = newSeq[string](maxLine - minLine + 1)
+    for lineNo, txt in sourceByLine:
+      fileLines[lineNo - minLine] = txt
+    var joined = ""
+    fullLineStarts = newSeq[int](fileLines.len)
+    for idx, fl in fileLines:
+      fullLineStarts[idx] = joined.len
+      joined.add(fl)
+      if idx < fileLines.high:
+        joined.add('\n')
+    fullMasked = maskComments(joined, syntaxProfile)
+
+  var branchOutcomes = initTable[int, bool]()
+  var varValuesByLine = initTable[int, Table[string, string]]()
+  var conditionalHeaderLines = initHashSet[int]()
+
+  for ln in doc.lines:
+    if ln.fileIndex != fileIndex or ln.kind notin {dlkAdded, dlkContext}:
+      continue
+    let srcLine = ln.newNumber
+    if srcLine <= 0:
+      continue
+    if plan.functionFirst > 0 and srcLine < plan.functionFirst:
+      continue
+    if plan.functionLast > 0 and srcLine > plan.functionLast:
+      continue
+    if isDimmedLine(srcLine):
+      continue
+    let wasExecuted = srcLine in executedLines
+    let idx = srcLine - minLine
+    let condFound =
+      if idx >= 0 and idx < fileLines.len:
+        let lStart = fullLineStarts[idx]
+        extractConditionFromMasked(
+          fullMasked, lStart, lStart + fileLines[idx].len, syntaxProfile).found
+      else:
+        extractConditionRange(ln.text, effectiveLang).found
+    if condFound and (wasExecuted or branchByHeader.hasKey(srcLine)):
+      conditionalHeaderLines.incl(srcLine)
+      let (varValues, _) = collectPlanVarValuesAtLine(plan, srcLine, iterations)
+      var branchTaken = false
+      var hasDecision = false
+      let loopIdx = plan.loopAtLine(srcLine)
+      if loopIdx > 0 and branchByHeader.hasKey(srcLine):
+        let br = branchByHeader[srcLine]
+        let selIter = plan.selectedLoopIteration(loopIdx, iterations)
+        if br.hasExtent:
+          var iterBodyHit = false
+          for bodyLn in br.firstLine .. br.lastLine:
+            if plan.stepAtLineIteration(bodyLn, selIter) >= 0:
+              iterBodyHit = true
+              break
+          branchTaken = iterBodyHit
+          hasDecision = true
+      if not hasDecision and branchByHeader.hasKey(srcLine):
+        branchTaken = branchByHeader[srcLine].taken
+        hasDecision = true
+      if hasDecision:
+        branchOutcomes[srcLine] = branchTaken
+        varValuesByLine[srcLine] = varValues
+
+  var condSpansByLine = initTable[int, seq[ConditionHighlightSpan]]()
+  if branchOutcomes.len > 0 and fileLines.len > 0:
+    condSpansByLine = computeFileConditionHighlights(
+      fileLines, effectiveLang, branchOutcomes, varValuesByLine,
+      firstLine = minLine)
+
   for i, line in doc.lines:
     if line.fileIndex != fileIndex:
       continue
@@ -1105,40 +1190,17 @@ proc planLiveDiffFlowDecorations*(
       continue
 
     let wasExecuted = srcLine in executedLines
-    let condRange = extractConditionRange(line.text)
-    if condRange.found and (wasExecuted or branchByHeader.hasKey(srcLine)):
-      let (varValues, _) = collectPlanVarValuesAtLine(plan, srcLine, iterations)
-      var branchTaken = false
-      var hasDecision = false
-      let loopIdx = plan.loopAtLine(srcLine)
-      if loopIdx > 0 and branchByHeader.hasKey(srcLine):
-        # For a conditional inside a loop, check if its body executed on the
-        # selected iteration first, so switching loop iterations flips the
-        # condition color accurately.
-        let br = branchByHeader[srcLine]
-        let selIter = plan.selectedLoopIteration(loopIdx, iterations)
-        if br.hasExtent:
-          var iterBodyHit = false
-          for bodyLn in br.firstLine .. br.lastLine:
-            if plan.stepAtLineIteration(bodyLn, selIter) >= 0:
-              iterBodyHit = true
-              break
-          branchTaken = iterBodyHit
-          hasDecision = true
-      if not hasDecision and branchByHeader.hasKey(srcLine):
-        branchTaken = branchByHeader[srcLine].taken
-        hasDecision = true
-      if hasDecision:
-        let spans = computeConditionHighlights(
-          line.text, branchTaken = branchTaken, varValues = varValues)
-        for span in spans:
-          result.add(ReviewFlowDecoration(
-            modelLine: modelLine,
-            sourceLine: srcLine,
-            inlineClassName: conditionHighlightClass(span.kind),
-            startColumn: span.startCol,
-            endColumn: span.endCol,
-          ))
+    let hasPlannedCond = condSpansByLine.hasKey(srcLine)
+    if hasPlannedCond:
+      for span in condSpansByLine[srcLine]:
+        result.add(ReviewFlowDecoration(
+          modelLine: modelLine,
+          sourceLine: srcLine,
+          inlineClassName: conditionHighlightClass(span.kind),
+          startColumn: span.startCol,
+          endColumn: span.endCol,
+        ))
+    if srcLine in conditionalHeaderLines or hasPlannedCond:
       if wasExecuted:
         result.add(ReviewFlowDecoration(
           modelLine: modelLine,
@@ -1150,7 +1212,8 @@ proc planLiveDiffFlowDecorations*(
     if wasExecuted:
       let (varValues, retOutcome) = collectPlanVarValuesAtLine(plan, srcLine, iterations)
       let exprSpans = computeBooleanExprHighlights(
-        line.text, varValues = varValues, explicitOutcome = retOutcome)
+        line.text, varValues = varValues, explicitOutcome = retOutcome,
+        languageId = effectiveLang)
       for span in exprSpans:
         result.add(ReviewFlowDecoration(
           modelLine: modelLine,
