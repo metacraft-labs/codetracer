@@ -307,10 +307,15 @@ suite "CTUI-3: breakpoint profiles and pane geometry":
     # weight), not bracketed.
     ck firstTabs.startsWith(" Event Log ")
     ck boldAt(h, 62) and not boldAt(h, 74)
-    # The strip is 19 cells wide at 80x24 and cuts at the region's edge — the
-    # second label to its first cells; the stack still holds it, in the
-    # shared default's order (PLAT-51: Event Log | Terminal Output).
-    ck firstTabs.startsWith(" Event Log   Termin")
+    # The strip is 19 cells wide at 80x24 and its two labels need 29, so it
+    # SCROLLS rather than cutting at the region's edge (`310a88492`,
+    # codetracer#839: the active tab is always visible, and a mark says where
+    # tabs are hidden). The active Event Log is first and whole; Terminal
+    # Output runs up to the last cell, where `›` says a tab goes on past the
+    # edge. The stack still holds it, in the shared default's order (PLAT-51:
+    # Event Log | Terminal Output).
+    ck firstTabs == " Event Log   Termi›"
+    ck not boldAt(h, 79)
     ck stackTabs(model.layout)[^1][1] == paneTerminalOutput
 
     ck model.layout.activate(paneTerminalOutput)
@@ -318,12 +323,16 @@ suite "CTUI-3: breakpoint profiles and pane geometry":
       renderShellTree(model, r, 80, 24))
     let secondTabs = strip(h)
     checkpoint("tab strip after the click: '" & secondTabs.strip() & "'")
-    ck secondTabs.startsWith(" Event Log   Termin")
-    # The two strips differ ONLY in which tab is bold — a repaint that rebuilt
-    # the layout from the profile would have reset the active tab and left
-    # `Event Log` bold, which is the failure `shell.reprofile` guards.
-    ck firstTabs == secondTabs
-    ck not boldAt(h, 61) and boldAt(h, 73)
+    # Terminal Output does not fit after Event Log, so the strip scrolls to
+    # it: `‹` says Event Log is hidden on the left, the active label is whole,
+    # and no `›` follows, as no tab is hidden on the right.
+    ck secondTabs == "‹ Terminal Output  "
+    # The bold moved to the label the strip scrolled to, every cell of it. A
+    # repaint that rebuilt the layout from the profile would have reset the
+    # active tab and painted the first strip again with `Event Log` bold,
+    # which is the failure `shell.reprofile` guards.
+    ck not boldAt(h, 61) and boldAt(h, 62) and boldAt(h, 78) and
+      not boldAt(h, 79)
     h.dispose()
 
   test "the status bar carries no key-hint strip, at any profile or mode":
