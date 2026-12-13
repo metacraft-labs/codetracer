@@ -199,6 +199,14 @@ proc tabStripFirst*(tabs: seq[string]; active, budget: int): int =
   ## The first tab index to render so that tab `active` is fully visible within
   ## `budget` cells.  Returns 0 when all labels fit or `active` is out of range.
   ## Call with `budget = width - 2` so both overflow indicators fit.
+  ##
+  ## NEVER PAST `active`. When the active label alone is wider than `budget`,
+  ## no first tab makes it fit, and the strip starts AT the active tab: its
+  ## label is cut by the right overflow mark (a narrow region shows ` Files›`).
+  ## Starting at the next tab instead hid the active one entirely (a 7-cell
+  ## Files | VCS | Tests strip showed `‹ VCS ›`), which is the one thing the
+  ## scroll exists to prevent (codetracer#839: the active tab is always
+  ## visible). `tests/test_plat45_fold.nim` holds it at 100 columns.
   if tabs.len == 0 or active < 0 or active >= tabs.len:
     return 0
   let spans = tabSpans(tabs, active)
@@ -206,10 +214,10 @@ proc tabStripFirst*(tabs: seq[string]; active, budget: int): int =
   if rightEdge <= budget:
     return 0
   let minFirstCol = rightEdge - budget
-  for i, s in spans:
-    if s.startCol >= minFirstCol:
+  for i in 0 ..< active:
+    if spans[i].startCol >= minFirstCol:
       return i
-  max(0, spans.len - 1)
+  active
 
 proc tabSpansFrom*(tabs: seq[string]; active, first, width: int): seq[TabSpan] =
   ## The visible tab spans when the strip starts from tab `first`.
