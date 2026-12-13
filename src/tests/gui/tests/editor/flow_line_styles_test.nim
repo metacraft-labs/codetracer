@@ -392,3 +392,29 @@ suite "dimming means the run declined a branch":
     check deepInTheFunction == @[29, 30]
     check justArrived == deepInTheFunction
     check nothingWalkedYet == deepInTheFunction
+
+  test "active loop body lines skipped on the selected iteration dim while header and hit lines stay lit":
+    # Loop 0 registered at line 10:
+    # - iteration 0 executes header (10), body (12), and if-arm (14)
+    # - iteration 1 executes header (10), body (12), and else-arm (16)
+    let steps = @[
+      (loopIndex: 0, iteration: 0, line: 10),
+      (loopIndex: 0, iteration: 0, line: 12),
+      (loopIndex: 0, iteration: 0, line: 14),
+      (loopIndex: 0, iteration: 1, line: 10),
+      (loopIndex: 0, iteration: 1, line: 12),
+      (loopIndex: 0, iteration: 1, line: 16),
+    ]
+    let skippedIter1 = skippedActiveLoopBodyLines(
+      [(loopIndex: 0, iteration: 1, registeredLine: 10)], steps)
+    check skippedIter1 == @[14]
+    check flowLineStyleClassForIteration(flskHit, 10, skippedIter1) == FlowLineHitClass
+    check flowLineStyleClassForIteration(flskHit, 12, skippedIter1) == FlowLineHitClass
+    check flowLineStyleClassForIteration(flskHit, 14, skippedIter1) == FlowLineSkipClass
+    check flowLineStyleClassForIteration(flskHit, 16, skippedIter1) == FlowLineHitClass
+
+    let skippedIter0 = skippedActiveLoopBodyLines(
+      [(loopIndex: 0, iteration: 0, registeredLine: 10)], steps)
+    check skippedIter0 == @[16]
+    check flowLineStyleClassForIteration(flskHit, 14, skippedIter0) == FlowLineHitClass
+    check flowLineStyleClassForIteration(flskHit, 16, skippedIter0) == FlowLineSkipClass

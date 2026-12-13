@@ -2741,9 +2741,10 @@ proc configureWindowMiddleware() =
   initPanelVM("trackOriginChainRequests"):
     trackCtRequests(CtOriginChain,
       onSent = proc(requestId: cstring) =
-        let ocvm = originChainVMForRequest(requestId)
-        if not ocvm.isNil:
-          ocvm.noteChainRequestSent($requestId),
+        if not headlessOriginQueryInFlight:
+          let ocvm = originChainVMForRequest(requestId)
+          if not ocvm.isNil:
+            ocvm.noteChainRequestSent($requestId),
       onAnswered = proc(requestId: cstring) = discard)
 
 proc findSessionIndex(data: Data; target: ReplaySession): int =

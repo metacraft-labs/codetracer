@@ -34,6 +34,23 @@ export signals, computation, components, agent_activity_text
 
 var expandedToolRowIds = initHashSet[string]()
 var toggledToolHistoryIds = initHashSet[string]()
+var thoughtCollapsedOverrides = initTable[string, bool]()
+
+proc isThoughtBlockCollapsed*(msgId: string; defaultCollapsed: bool): bool =
+  ## Preserve the user's explicit expand/collapse state for `Thought for Xs`
+  ## across reactive re-renders (e.g. clicking Accept/Discard Changes).
+  if thoughtCollapsedOverrides.hasKey(msgId):
+    return thoughtCollapsedOverrides[msgId]
+  defaultCollapsed
+
+proc toggleThoughtBlockOverride*(msgId: string; defaultCollapsed: bool): bool =
+  let nowCollapsed = not isThoughtBlockCollapsed(msgId, defaultCollapsed)
+  thoughtCollapsedOverrides[msgId] = nowCollapsed
+  nowCollapsed
+
+proc resetThoughtCollapsedOverrides*() =
+  ## Clear explicit thought-block expand/collapse overrides (for unit tests).
+  thoughtCollapsedOverrides.clear()
 
 proc isToolRowExpanded(rowId: string): bool =
   ## Whether the user expanded the tool-call row `rowId`. Not generic, so the
@@ -730,7 +747,9 @@ proc renderMessage[R](r: R; vm: AgentActivityVM; componentId: int;
     let canceledSuffix = canceledSuffix(durationLabel)
     # Completed messages start collapsed so the conversation stays readable;
     # one whose flat content is all there is stays open (`startsCollapsed`).
-    let isCollapsed = startsCollapsed(message, segGroups)
+    # Respect any explicit user toggle across reactive re-renders (e.g. Accept Changes).
+    let defaultCollapsed = startsCollapsed(message, segGroups)
+    let isCollapsed = isThoughtBlockCollapsed(message.id, defaultCollapsed)
     let chevronClass = if isCollapsed: "agent-chevron agent-chevron-collapsed" else: "agent-chevron"
     let contentClass = if isCollapsed: AgentActivityMessageContentClass & " agent-thought-collapsed" else: AgentActivityMessageContentClass
     let wrapperClass =
@@ -739,20 +758,19 @@ proc renderMessage[R](r: R; vm: AgentActivityVM; componentId: int;
       else:
         "agent-msg-wrapper agent-thought-wrapper"
     let failureText = turnFailureText(message)
+    let toggleMsgId = message.id
     ui(r):
       tdiv(class = wrapperClass):
         tdiv(class = "agent-thought-header", role = "button", tabindex = "0",
              onclick = proc() =
+               discard toggleThoughtBlockOverride(toggleMsgId, defaultCollapsed)
                when defined(js):
                  let contentEl = jsQuerySelector(cstring("#" & contentId))
                  let chevronEl = jsQuerySelector(cstring("#" & chevronId))
-                 let finalMsgEl = jsQuerySelector(cstring("#" & finalMsgId))
                  if not contentEl.isNil:
                    classListToggle(contentEl, "agent-thought-collapsed")
                  if not chevronEl.isNil:
-                   classListToggle(chevronEl, "agent-chevron-collapsed")
-                 if not finalMsgEl.isNil:
-                   classListToggle(finalMsgEl, "agent-final-message-hidden")):
+                   classListToggle(chevronEl, "agent-chevron-collapsed")):
           tdiv(class = "agent-thought-header-left"):
             span(class = chevronClass, id = chevronId)
             # An empty label is left out rather than drawn as an empty
@@ -853,6 +871,10 @@ proc renderMessage[R](r: R; vm: AgentActivityVM; componentId: int;
                   else: "agent-tc-history"
                 tdiv(class = "agent-tc-section"):
                   if grpTools.len > 1:
+                    tdiv(class = "agent-tc-toggle", role = "button", tabindex = "0",
+                         onclick = toolHistoryToggleHandler(grpHistId)):
+                      span(class = "agent-tc-toggle-icon")
+                      text toolsUsedText(grpTools.len)
                     tdiv(class = histClass, id = grpHistId):
                       for i in 0 ..< grpTools.len - 1:
                         let tc = grpTools[i]
@@ -868,11 +890,12 @@ proc renderMessage[R](r: R; vm: AgentActivityVM; componentId: int;
                           " agent-tc-state-" & $tcState
                         let histClickHandler = makeToolRowClickHandler(stableId)
                         let detail = vm.toolCallDetail(tc.toolCallId)
-                        let inputsText =
+                        let rawInputsText =
                           if detail.rawInput.len > 0: detail.rawInput
                           elif pill.argsSummary.len > 0: pill.argsSummary
                           else: ""
-                        let outputText = detail.rawOutput
+                        let inputsText = formatToolInputForDisplay(tc.toolName, rawInputsText)
+                        let outputText = formatToolOutputForDisplay(tc.toolName, detail.rawOutput)
                         let hasEvidenceTarget =
                           detail.evidenceLine > 0 or detail.evidenceRow >= 0 or
                           detail.evidenceStep >= 0 or detail.evidencePath.len > 0
@@ -914,10 +937,6 @@ proc renderMessage[R](r: R; vm: AgentActivityVM; componentId: int;
                                          callbacks, detail.evidencePath, detail.evidenceLine,
                                          detail.evidenceRow, detail.evidenceStep)):
                                   text evidenceBtnLabel
-                    tdiv(class = "agent-tc-toggle", role = "button", tabindex = "0",
-                         onclick = toolHistoryToggleHandler(grpHistId)):
-                      span(class = "agent-tc-toggle-icon")
-                      text toolsUsedText(grpTools.len)
                   let currentTc = grpTools[^1]
                   let currentPill = parseToolCallPill(currentTc.toolName)
                   let currentState = toolState(currentTc.toolStatus)
@@ -934,11 +953,12 @@ proc renderMessage[R](r: R; vm: AgentActivityVM; componentId: int;
                     " agent-tc-state-" & $currentState
                   let currentClickHandler = makeToolRowClickHandler(currentStableId)
                   let currentDetail = vm.toolCallDetail(currentTc.toolCallId)
-                  let currentInputsText =
+                  let rawCurrentInputsText =
                     if currentDetail.rawInput.len > 0: currentDetail.rawInput
                     elif currentPill.argsSummary.len > 0: currentPill.argsSummary
                     else: ""
-                  let currentOutputText = currentDetail.rawOutput
+                  let currentInputsText = formatToolInputForDisplay(currentTc.toolName, rawCurrentInputsText)
+                  let currentOutputText = formatToolOutputForDisplay(currentTc.toolName, currentDetail.rawOutput)
                   let currentHasEvidenceTarget =
                     currentDetail.evidenceLine > 0 or currentDetail.evidenceRow >= 0 or
                     currentDetail.evidenceStep >= 0 or currentDetail.evidencePath.len > 0
@@ -1031,8 +1051,8 @@ proc renderMessage[R](r: R; vm: AgentActivityVM; componentId: int;
                   if seg.lang.len > 0:
                     span(class = "agent-code-block-lang"): text seg.lang
                   tdiv(class = "agent-code-block-content"): text seg.content
-        # Final text summary: always visible outside the collapsed block when done.
-        # Hidden via agent-final-message-hidden when the user expands the block.
+        # Final text summary: always visible outside the collapsible thought block
+        # when done (stays visible even when the user expands the thought block).
         if finalTextContent.len > 0:
           tdiv(class = "agent-final-message msg-content", id = finalMsgId):
             for msegLent in parseInlineCode(finalTextContent):
@@ -1477,6 +1497,11 @@ proc renderModelOption[R](r: R; vm: AgentActivityVM; model: string): auto =
       span(class = "ct-menu-item-label"):
         text name
 
+proc displayAgentModelLabel*(rawModelName: string): string {.noSideEffect.} =
+  ## Shorten the default Codex button label to `Codex` in the compact composer bar.
+  if rawModelName == "Codex 6.2": "Codex"
+  else: rawModelName
+
 proc renderModelButton[R](r: R; vm: AgentActivityVM;
                           callbacks: AgentActivityCallbacks): auto =
   mixin createElement
@@ -1484,8 +1509,9 @@ proc renderModelButton[R](r: R; vm: AgentActivityVM;
   var wrapperRef: typeof(r.createElement("div"))
   var listRef: typeof(r.createElement("div"))
   let isOpen = vm.modelDropdownOpen.val
-  let modelName = if vm.selectedModel.val.len > 0: vm.selectedModel.val
-                  else: AvailableAgentModels[0]
+  let rawModelName = if vm.selectedModel.val.len > 0: vm.selectedModel.val
+                     else: AvailableAgentModels[0]
+  let modelName = displayAgentModelLabel(rawModelName)
   let panel = ui(r):
     tdiv(ref = wrapperRef, class = "agent-model-wrapper"):
       # `title`: the name on hover, which is the only place it shows when a

@@ -885,3 +885,26 @@ suite "the cost of grouping a window's steps by line":
     let heavyNs = groupingNanos(heavyWindow)
     checkpoint "light steps: " & $lightNs & " ns, heavy steps: " & $heavyNs & " ns"
     check heavyNs <= 3 * lightNs + 2_000_000
+
+suite "activeLoopBodyLineVisibility hides stale loop-iteration chips on skipped lines":
+  test "partitions active pass lines vs skipped loop-body lines and restores on pass switch":
+    let steps = @[
+      (stepCount: 0, loopIndex: 0, iteration: 0, line: 10), # registered loop header
+      (stepCount: 1, loopIndex: 0, iteration: 0, line: 12),
+      (stepCount: 2, loopIndex: 0, iteration: 0, line: 14), # taken only in iter 0
+      (stepCount: 3, loopIndex: 0, iteration: 1, line: 10),
+      (stepCount: 4, loopIndex: 0, iteration: 1, line: 12),
+      (stepCount: 5, loopIndex: 0, iteration: 1, line: 16), # taken only in iter 1
+    ]
+
+    let iter1 = activeLoopBodyLineVisibility(
+      [(loopIndex: 0, iteration: 1, registeredLine: 10)], steps)
+    check iter1.activeStepCounts == @[3, 4, 5]
+    check 12 in iter1.visibleLines and 16 in iter1.visibleLines
+    check iter1.hiddenLines == @[14]
+
+    let iter0 = activeLoopBodyLineVisibility(
+      [(loopIndex: 0, iteration: 0, registeredLine: 10)], steps)
+    check iter0.activeStepCounts == @[0, 1, 2]
+    check 12 in iter0.visibleLines and 14 in iter0.visibleLines
+    check iter0.hiddenLines == @[16]

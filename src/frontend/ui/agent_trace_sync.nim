@@ -525,6 +525,99 @@ proc pathsMatchSuffix*(candidate, target: string): bool =
     return true
   false
 
+const
+  ReRecordTraceTimeoutMs* = 90_000
+    ## Upper bound for `codetracer_re_record_trace` to rebuild, re-record, and
+    ## settle on the updated trace (slow toolchains like Noir/Rust/C++ need
+    ## well beyond 24s).
+
+var headlessOriginQueryInFlight* = false
+  ## True synchronously while a headless MCP `codetracer_jump_to_value_origin`
+  ## request is dispatched so `trackCtRequests(CtOriginChain)` does not
+  ## register it as a user-initiated side-panel query and pop open
+  ## `#ct-origin-chain-side-panel` on top of Agent Activity.
+
+template withHeadlessOriginQueryGuard*(headless: bool; body: untyped) =
+  let prevHeadless = headlessOriginQueryInFlight
+  if headless:
+    headlessOriginQueryInFlight = true
+  try:
+    body
+  finally:
+    headlessOriginQueryInFlight = prevHeadless
+
+type
+  CalltraceCalleeInput* = object
+    name*: string
+    depth*: int
+    rrTicks*: uint64
+    path*: string
+    line*: int
+    args*: string
+
+  CalltraceCalleeEntry* = object
+    name*: string
+    depth*: int
+    path*: string
+    line*: int
+    args*: string
+
+proc collectCalleeChainFromCalltrace*(
+    lines: openArray[CalltraceCalleeInput];
+    hopSrc: string;
+    hopTicks: uint64): seq[CalltraceCalleeEntry] =
+  ## Locate the latest call matching the origin hop's source expression at or
+  ## before `hopTicks`, then return that call and its nested callee subtree
+  ## with depths re-based to 0.
+  var matchIdx = -1
+  for idx, cl in lines:
+    if cl.name.len > 0 and hopSrc.contains(cl.name):
+      if hopTicks == 0 or cl.rrTicks <= hopTicks:
+        matchIdx = idx
+  if matchIdx < 0:
+    return @[]
+  let baseDepth = lines[matchIdx].depth
+  for idx in matchIdx ..< lines.len:
+    let cl = lines[idx]
+    if idx > matchIdx and cl.depth <= baseDepth:
+      break
+    result.add(CalltraceCalleeEntry(
+      name: cl.name,
+      depth: cl.depth - baseDepth,
+      path: cl.path,
+      line: cl.line,
+      args: cl.args,
+    ))
+
+proc extractTraceLogLinesFromEventLoad*(evJson: JsonNode; traceKindId: int): seq[string] =
+  ## Extract evaluated tracepoint log strings from a `ct/event-load` JSON
+  ## response (accepting either top-level `events` or DAP-wrapped `body.events`).
+  if evJson.isNil or evJson.kind != JObject:
+    return @[]
+  let evArr =
+    if evJson.hasKey("events") and evJson["events"].kind == JArray:
+      evJson["events"]
+    elif evJson.hasKey("body") and evJson["body"].kind == JObject and
+         evJson["body"].hasKey("events") and evJson["body"]["events"].kind == JArray:
+      evJson["body"]["events"]
+    else:
+      nil
+  if evArr.isNil:
+    return @[]
+  for item in evArr:
+    if item.kind != JObject:
+      continue
+    let kId = if item.hasKey("kind") and item["kind"].kind == JInt: item["kind"].getInt() else: -1
+    let kStr = if item.hasKey("kind") and item["kind"].kind == JString: item["kind"].getStr().toLowerAscii() else: ""
+    if kId == traceKindId or kStr.contains("trace"):
+      var txt = ""
+      if item.hasKey("content") and item["content"].kind == JString:
+        txt = item["content"].getStr().strip()
+      elif item.hasKey("value") and item["value"].kind == JString:
+        txt = item["value"].getStr().strip()
+      if txt.len > 0:
+        result.add(txt)
+
 # ---------------------------------------------------------------------------
 # Desktop JS runtime integration
 # ---------------------------------------------------------------------------
@@ -536,6 +629,11 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
   import ../../common/ct_event
   import ./trace
   import ./presented_value
+  import ./panel_host
+  import isonim/core/signals
+  from isonim/core/async_compat import onComplete
+  from ../viewmodel/backend/backend_service import send
+  from ../viewmodel/viewmodels/event_log_vm import TraceLogEventKindId, eventLogText
 
   var dispatchedToolCallIds = initHashSet[string]()
   var mcpCallDedup = initUiMcpCallDeduplicator()
@@ -1329,7 +1427,8 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
           sessionId: cstring"",
           classifySource: true,
         }
-        data.dapApi.sendCtRequest(CtOriginChain, reqArgs)
+        withHeadlessOriginQueryGuard(not reveal):
+          data.dapApi.sendCtRequest(CtOriginChain, reqArgs)
         originPayload = await waitFut
         timedOut = originPayload.isNull or originPayload.isUndefined
       let (hopPath, hopLine) = extractOriginTarget(originPayload)
@@ -1343,6 +1442,49 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
           originPayload[cstring"hops"]
         else:
           toJs(newSeq[JsObject]())
+      var calleeChain: seq[JsObject] = @[]
+      try:
+        let session = panelSession()
+        if not session.isNil and not session.store.isNil:
+          let lines = session.store.calltrace.lines.val
+          let argsMap = session.store.calltrace.args.val
+          # Locate the latest call matching the origin hop's source expression at or before hopTicks.
+          var hopTicks: uint64 = 0
+          var hopSrc = ""
+          if not originPayload.isNull and not originPayload.isUndefined and
+             jsHasKeySync(originPayload, cstring"hops") and originPayload[cstring"hops"].length.to(int) > 0:
+            let h0 = originPayload[cstring"hops"][0]
+            if jsHasKeySync(h0, cstring"sourceExpr"):
+              hopSrc = $h0[cstring"sourceExpr"].to(cstring)
+            if jsHasKeySync(h0, cstring"location") and jsHasKeySync(h0[cstring"location"], cstring"rrTicks"):
+              hopTicks = uint64(h0[cstring"location"][cstring"rrTicks"].to(int))
+          var callInputs: seq[CalltraceCalleeInput] = @[]
+          for cl in lines:
+            var argParts: seq[string] = @[]
+            if argsMap.hasKey(cl.callKey):
+              for a in argsMap[cl.callKey]:
+                if a.name.len > 0:
+                  argParts.add(a.name & "=" & a.text)
+                elif a.text.len > 0:
+                  argParts.add(a.text)
+            callInputs.add(CalltraceCalleeInput(
+              name: cl.name,
+              depth: cl.depth,
+              rrTicks: cl.rrTicks,
+              path: cl.location.file,
+              line: cl.location.line,
+              args: argParts.join(", "),
+            ))
+          for entry in collectCalleeChainFromCalltrace(callInputs, hopSrc, hopTicks):
+            calleeChain.add(js{
+              "name": cstring(entry.name),
+              "depth": entry.depth,
+              "path": cstring(entry.path),
+              "line": entry.line,
+              "args": cstring(entry.args)
+            })
+      except CatchableError:
+        discard
       let resObj = js{
         "variable": cstring(cmd.variable),
         "targetPath": cstring(targetPath),
@@ -1350,6 +1492,7 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
         "headless": not reveal,
         "timedOutWaitingForOriginChain": timedOut,
         "hops": hopsVal,
+        "calleeChain": calleeChain,
         "originChain": originPayload,
         "currentLocation": serializeCurrentLocation()
       }
@@ -1366,9 +1509,9 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
       if reveal:
         revealAndPulseLine(cmd.path, cmd.line, AgentFocusPulseDurationMs)
       let updated = await waitFut
-      # Brief settle so TraceComponent.onUpdatedTrace / onTracepointResultsAggregate finishes storing results.
+      # Brief settle so TraceComponent & EventLog finish receiving tracepoint log rows.
       if updated:
-        await jsSleepMs(60)
+        await jsSleepMs(120)
       let editorUI = resolveEditorForPath(cmd.path)
       var tc: TraceComponent = nil
       if not editorUI.isNil and editorUI.traces.hasKey(cmd.line):
@@ -1389,7 +1532,47 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
         }
         recordMcpOutputText(canonical, fp, emptyRes)
         return js{ "ok": true, "result": emptyRes }
+      # Collect evaluated tracepoint log strings from EventLog store — or fetch directly
+      # via `ct/event-load` when the Event Log tab is hidden in the background.
+      var logLines: seq[cstring] = @[]
+      try:
+        let session = panelSession()
+        if not session.isNil and not session.store.isNil:
+          for evRow in session.store.eventLog.rows.val:
+            if evRow.kindId == TraceLogEventKindId or evRow.kind == "trace":
+              let txt = eventLogText(evRow).strip()
+              if txt.len > 0:
+                logLines.add(cstring(txt))
+          if logLines.len < tc.tracepoint.results.len and not session.store.backend.isNil:
+            let evJson = await newPromise(proc(resolve: proc(v: JsonNode)) =
+              var done = false
+              let fut = session.store.backend.send("ct/event-load", %*{
+                "start": 0,
+                "count": 64,
+                "sortAscending": true
+              })
+              onComplete(fut, proc(resp: JsonNode) =
+                if not done:
+                  done = true
+                  resolve(resp),
+                proc(errMsg: string) =
+                  if not done:
+                    done = true
+                    resolve(nil))
+              discard setTimeout(proc() =
+                if not done:
+                  done = true
+                  resolve(nil), 1500)
+            )
+            let fetchedStrs = extractTraceLogLinesFromEventLoad(evJson, TraceLogEventKindId)
+            if fetchedStrs.len > logLines.len:
+              logLines = @[]
+              for txt in fetchedStrs:
+                logLines.add(cstring(txt))
+      except CatchableError:
+        discard
       let serialized = serializeTraceComponent(tc)
+      serialized[cstring"logLines"] = toJs(logLines)
       serialized[cstring"normalizedExpression"] = cstring(normalizedExpr)
       serialized[cstring"headless"] = not reveal
       serialized[cstring"timedOutWaitingForResults"] = not updated
@@ -1462,12 +1645,12 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
       let prevRecordingId =
         if not data.isNil and not data.trace.isNil: $safeCstr(data.trace.recordingId)
         else: ""
-      let waitFut = waitForCompleteMove(24_000)
+      let waitFut = waitForCompleteMove(ReRecordTraceTimeoutMs)
       let ok = executeDesktopReRecordTrace(cmd)
       if not ok:
         return js{ "ok": false, "error": cstring"Failed to start re-record for the active trace." }
       var settled = false
-      let deadline = jsNowNumber() + 24_000.0
+      let deadline = jsNowNumber() + float(ReRecordTraceTimeoutMs)
       while jsNowNumber() < deadline:
         ensureOriginPulseListener()
         let curRecordingId =

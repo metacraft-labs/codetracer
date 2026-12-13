@@ -87,7 +87,7 @@ from ../viewmodel/viewmodels/flow_layout import
   orderExpressionsByColumn, inlineLabelAnchorColumn,
   FlowTokenLanguage, flowTokenLanguage, nimFlowTokenLanguage,
   FlowSourceToken, tokenizeSourceExpressions,
-  stepIndexForTicks, orderIterationSteps, firstBodyStepIn,
+  stepIndexForTicks, orderIterationSteps, activeLoopBodyLineVisibility, firstBodyStepIn,
   closestIterationStepCount, FlowLayoutLoop, FlowLayoutStep, FlowLayoutWindow,
   FlowLayoutEvent, FlowValueText, groupStepsByLine,
   textOf, truncatedOf, tooltipOf
@@ -3975,10 +3975,11 @@ proc renderActiveLoopIterationValues(self: FlowComponent) =
   ## Repaint the values of whichever pass each on-screen loop is showing.
   ##
   ## The selection is this file's (it reads the live `flowLoops` DOM registry);
-  ## the deduplication and reading order are `flow_layout.orderIterationSteps`,
-  ## the same ordering `activeLoopIterationStepCounts` uses — which is the point
-  ## of sharing it, since the two used to carry identical copies.
-  var candidates: seq[tuple[stepCount: int, line: int]] = @[]
+  ## the deduplication, reading order, and skipped-line visibility partition are
+  ## `flow_layout.activeLoopBodyLineVisibility`.
+  var activeLoops: seq[tuple[loopIndex, iteration, registeredLine: int]] = @[]
+  var seenLoopIds: seq[int] = @[]
+  var stepInputs: seq[tuple[stepCount, loopIndex, iteration, line: int]] = @[]
 
   for stepCount in 0 ..< self.flow.steps.len:
     let step = self.flow.steps[stepCount]
@@ -3990,12 +3991,53 @@ proc renderActiveLoopIterationValues(self: FlowComponent) =
       continue
 
     let loopStep = self.flowLoops[registeredLine].loopStep
-    if loopStep.loopIndex == step.loopIndex and loopStep.iteration == step.iteration:
-      candidates.add((stepCount: stepCount, line: step.line))
+    if loopStep.loopIndex == step.loopIndex:
+      if step.loopIndex notin seenLoopIds:
+        seenLoopIds.add(step.loopIndex)
+        activeLoops.add((
+          loopIndex: loopStep.loopIndex,
+          iteration: loopStep.iteration,
+          registeredLine: registeredLine,
+        ))
+      stepInputs.add((
+        stepCount: stepCount,
+        loopIndex: step.loopIndex,
+        iteration: step.iteration,
+        line: step.line,
+      ))
 
-  let stepCounts = orderIterationSteps(candidates)
+  let vis = activeLoopBodyLineVisibility(activeLoops, stepInputs)
 
-  for stepCount in stepCounts:
+  # Hide stale inline value chips from earlier iterations on loop-body lines
+  # skipped during the active iteration, and restore lines hit in this pass.
+  for st in stepInputs:
+    let regLine = self.flow.loops[st.loopIndex].registeredLine
+    if st.line != regLine:
+      let disp = if st.line in vis.visibleLines: cstring"" else: cstring"none"
+      if self.stepNodes.hasKey(st.stepCount):
+        let sn = cast[JsObject](self.stepNodes[st.stepCount])
+        if not sn.isNil and not sn.style.isNil:
+          sn.style.display = disp
+      if self.flowLines.hasKey(st.line):
+        let fl = self.flowLines[st.line]
+        if not fl.isNil:
+          if not fl.mainLoopContainer.isNil:
+            let mlc = cast[JsObject](fl.mainLoopContainer)
+            if not mlc.style.isNil:
+              mlc.style.display = disp
+          if not fl.contentWidget.isNil:
+            let wJs = cast[JsObject](fl.contentWidget)
+            if not wJs.getDomNode.isNil:
+              let dn = wJs.getDomNode()
+              if not dn.isNil and not dn.style.isNil:
+                dn.style.display = disp
+          for _, dNode in fl.decorationsDoms:
+            if not dNode.isNil:
+              let dJs = cast[JsObject](dNode)
+              if not dJs.style.isNil:
+                dJs.style.display = disp
+
+  for stepCount in vis.activeStepCounts:
     let step = self.flow.steps[stepCount]
     self.renderLoopIterationStepValue(step.loopIndex, step)
 

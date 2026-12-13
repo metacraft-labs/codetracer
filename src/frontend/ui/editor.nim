@@ -776,6 +776,24 @@ proc flowStyleLines(self: EditorViewComponent, conditionFlowLines: seq[MonacoLin
   var flow = self.flow
 
   if not flow.isNil and not flow.flow.isNil:
+    # Track per-iteration active loop lines so loop-body lines skipped on the
+    # currently selected iteration dim with `line-flow-skip` instead of staying
+    # lit from earlier iterations.
+    var activeLoopSpecs: seq[tuple[loopIndex, iteration, registeredLine: int]] = @[]
+    for flowLoop in flow.flowLoops:
+      let curLoopStep = flowLoop.loopStep
+      if curLoopStep.loopIndex >= 0 and curLoopStep.loopIndex < flow.flow.loops.len:
+        activeLoopSpecs.add((
+          loopIndex: curLoopStep.loopIndex,
+          iteration: curLoopStep.iteration,
+          registeredLine: flow.flow.loops[curLoopStep.loopIndex].registeredLine,
+        ))
+    var stepSpecs: seq[tuple[loopIndex, iteration, line: int]] = @[]
+    if activeLoopSpecs.len > 0:
+      for st in flow.flow.steps:
+        stepSpecs.add((loopIndex: st.loopIndex, iteration: st.iteration, line: st.line))
+    let skippedLoopBodyLines = skippedActiveLoopBodyLines(activeLoopSpecs, stepSpecs)
+
     # The per-line decision lives in `ui/flow_line_styles.nim` so it can be
     # unit-tested headlessly, and so the guard it carries is shared with every
     # other reader of `branchesTaken`. Before RV-5 this loop indexed
@@ -785,7 +803,8 @@ proc flowStyleLines(self: EditorViewComponent, conditionFlowLines: seq[MonacoLin
       if isLineStyleSet(conditionFlowLines, styled.position):
         lines.add(MonacoLineStyle(
           line: styled.position,
-          inlineClass: cstring(flowLineStyleClass(styled.kind))))
+          inlineClass: cstring(flowLineStyleClassForIteration(
+            styled.kind, styled.position, skippedLoopBodyLines))))
 
   lines
 

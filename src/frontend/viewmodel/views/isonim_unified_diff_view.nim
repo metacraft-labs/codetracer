@@ -27,6 +27,7 @@ when defined(js):
 
 import ../viewmodels/vcs_vm
 import ../viewmodels/diff_document
+import ../viewmodels/agent_activity_text
 
 export signals, computation, components
 
@@ -145,10 +146,11 @@ proc renderFileHeader[R, N](r: R; entry: DiffFileEntry;
       # VCS-Panel.md: "the path in the heading is a link that opens the full
       # file" — the way to the full file while a click on a file row opens
       # the diff (the owner's 2026-10-23 decision).
+      let displayPath = formatDiffDisplayPath(entry.path)
       span(class = headerPathClass(entry),
-           title = (if entry.opensFullFile: "Open " & entry.path else: ""),
+           title = (if entry.opensFullFile: "Open " & displayPath else: ""),
            onclick = openFullFileHandler(callbacks, entry)):
-        text entry.path
+        text displayPath
       span(class = UnifiedDiffFileHeaderStatsClass):
         text fileStatsText(entry.additions, entry.deletions)
 

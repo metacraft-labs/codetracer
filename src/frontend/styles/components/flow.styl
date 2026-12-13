@@ -1089,17 +1089,23 @@
   // clipping that IS wanted is one level in, on the value text, where an
   // ellipsis can say what happened.
 
-// Per-condition inline Flow highlights: subtle green/red tint strictly over
+// Per-condition inline Flow highlights: crisp green/red tint strictly over
 // the evaluated condition expression(s), never full-line background blocks.
 .flow-cond-true
-  background: by-mode(rgba(34, 197, 94, 0.22), rgba(22, 163, 74, 0.18))
+  background: by-mode(rgba(34, 197, 94, 0.28), rgba(22, 163, 74, 0.22))
   border-radius: 0.1875rem
-  box-shadow: inset 0 -0.0625rem 0 by-mode(rgba(74, 222, 128, 0.55), rgba(22, 163, 74, 0.5))
+  box-shadow: inset 0 -0.125rem 0 by-mode(rgba(74, 222, 128, 0.85), rgba(22, 163, 74, 0.7))
 
 .flow-cond-false
-  background: by-mode(rgba(239, 68, 68, 0.22), rgba(220, 38, 38, 0.16))
+  background: by-mode(rgba(239, 68, 68, 0.42), rgba(220, 38, 38, 0.28))
   border-radius: 0.1875rem
-  box-shadow: inset 0 -0.0625rem 0 by-mode(rgba(248, 113, 113, 0.55), rgba(220, 38, 38, 0.48))
+  box-shadow: inset 0 -0.125rem 0 by-mode(rgba(248, 113, 113, 0.95), rgba(220, 38, 38, 0.8))
+
+// Over green diff-addition lines inside LiveDiff, keep false conditions
+// unmistakably crimson rather than alpha-blending to olive-brown.
+.monaco-diff-editor .flow-cond-false
+  background: rgba(220, 38, 38, 0.58) !important
+  box-shadow: inset 0 -0.125rem 0 rgba(252, 165, 165, 0.98) !important
 
 .flow-cond-skipped
   opacity: 0.45

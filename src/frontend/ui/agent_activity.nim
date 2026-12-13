@@ -26,7 +26,7 @@ from ../viewmodel/viewmodels/agent_activity_vm import
   AgentToolCallDetail, setToolCallDetail
 import ./agent_trace_sync
 when defined(js) and not defined(ctAgentTraceSyncPureTest):
-  export agent_trace_sync.onUiMcpRequest
+  export agent_trace_sync.onUiMcpRequest, agent_trace_sync.headlessOriginQueryInFlight
 from ../viewmodel/viewmodels/trace_open import
   TraceOpenService, TraceOpenRequest, TraceOpenPolicy, topCurrentTab, topNewTab
 from ../viewmodel/viewmodels/review_open import ReviewOpenService
@@ -280,9 +280,9 @@ proc flushMessageBuffer(self: AgentActivityComponent, messageId: cstring, role: 
   if self.messageBuffers.hasKey(messageId):
     content = self.messageBuffers[messageId]
   self.messageBuffers.del(messageId)
-  msgSegmentStartOffset.del(messageId)
   console.log cstring(fmt"[agent-activity] flush sessionKey={self.currentSessionKey()} componentId={self.id} messageId={messageId} len={content.len} canceled={canceled}")
   self.updateAgentMessageContent(messageId, content, false, role, canceled)
+  msgSegmentStartOffset.del(messageId)
 
 proc addTerminal(self: AgentActivityComponent, terminalId: cstring): AgentTerminal =
   if not self.terminals.hasKey(terminalId):
@@ -1315,6 +1315,7 @@ proc onAcpToolCall*(sender: js, response: JsObject) {.async.} =
   if activeId.len > 0 and self.messageBuffers.hasKey(activeId):
     msgSegmentStartOffset[activeId] = self.messageBuffers[activeId].len
   self.requestAgentActivityPanelRefresh()
+  discard kdom.setTimeout(proc() = scrollAgentCom(), 0)
   # Trigger synchronized frontend debugger action in lockstep (GAP-2).
   discard handleAcpToolCallSync(toolName, rawInputJson, toolCallId)
 
@@ -1378,6 +1379,7 @@ proc onAcpToolCallUpdate*(sender: js, response: JsObject) {.async.} =
       evidenceStep: parsedCmd.step,
     ))
   self.requestAgentActivityPanelRefresh()
+  discard kdom.setTimeout(proc() = scrollAgentCom(), 0)
   if matchedToolName.len > 0 and rawInputJson.len > 0:
     discard handleAcpToolCallSync(matchedToolName, rawInputJson, toolCallId)
 

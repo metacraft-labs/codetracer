@@ -902,6 +902,41 @@ func orderIterationSteps*(candidates: openArray[
   for entry in picked:
     result.add(entry.stepCount)
 
+func activeLoopBodyLineVisibility*(
+    activeLoops: openArray[tuple[loopIndex, iteration, registeredLine: int]],
+    steps: openArray[tuple[stepCount, loopIndex, iteration, line: int]]):
+    tuple[activeStepCounts: seq[int], visibleLines: seq[int], hiddenLines: seq[int]] =
+  ## Partition loop-body lines for the currently selected loop iteration(s)
+  ## into lines hit on the active pass (`visibleLines`) vs lines executed in
+  ## other passes and skipped on the active pass (`hiddenLines`), alongside the
+  ## ordered `activeStepCounts` to render.
+  ##
+  ## Shared with `ui/flow.nim:renderActiveLoopIterationValues` so stale inline
+  ## value chips from earlier iterations are hidden on skipped loop-body lines
+  ## and restored when a later pass executes them.
+  var candidates: seq[tuple[stepCount: int, line: int]] = @[]
+  var activeLines: seq[int] = @[]
+  var allBodyLines: seq[int] = @[]
+  for st in steps:
+    for active in activeLoops:
+      if st.loopIndex == active.loopIndex:
+        if st.line != active.registeredLine and st.line notin allBodyLines:
+          allBodyLines.add(st.line)
+        if st.iteration == active.iteration:
+          candidates.add((stepCount: st.stepCount, line: st.line))
+          if st.line notin activeLines:
+            activeLines.add(st.line)
+        break
+  var hidden: seq[int] = @[]
+  for line in allBodyLines:
+    if line notin activeLines:
+      hidden.add(line)
+  (
+    activeStepCounts: orderIterationSteps(candidates),
+    visibleLines: activeLines,
+    hiddenLines: hidden,
+  )
+
 func firstBodyStepIn*(entries: openArray[tuple[line: int, stepCount: int]];
                       first, last, stepCountLimit: int): int =
   ## The lowest-numbered body line's step among `entries`, or `NoStep`.
