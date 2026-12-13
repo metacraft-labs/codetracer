@@ -28,7 +28,9 @@
 //!   breakpoints and watchpoints on the `stable` thread, its tracepoints
 //!   (and which of them it switched off) on the `tracepoint` thread. The
 //!   client still shows them, so a `continue` after the reload must stop
-//!   where it stopped before the panic;
+//!   where it stopped before the panic. The same holds for the other reload,
+//!   the one of a `launch` that carries a `restoreLocation`, which reloads
+//!   every thread;
 //! * a `launch` whose setup panics reports the failure with the
 //!   `ct/launch-failed` event, as a failed launch does, and the requests after
 //!   it are answered rather than left waiting.
@@ -688,15 +690,20 @@ struct Stop {
     rr_ticks: i64,
 }
 
-/// Send a move and wait for its answer. Where it came to rest is the last
-/// `ct/complete-move` sent before that answer: a move answers after the
-/// events that report it (`Handler::step`).
-fn move_and_stop(client: &mut DapStdioClient, command: &str, arguments: serde_json::Value, what: &str) -> Stop {
+/// Send a move and wait for its answer. Where it came to rest is the
+/// `location` of the last `ct/complete-move` sent before that answer: a move
+/// answers after the events that report it (`Handler::step`).
+fn move_to_location(
+    client: &mut DapStdioClient,
+    command: &str,
+    arguments: serde_json::Value,
+    what: &str,
+) -> serde_json::Value {
     let seq = client
         .send_request(command, arguments)
         .unwrap_or_else(|e| panic!("send {what}: {e}"));
     let deadline = Instant::now() + MOVE_BUDGET;
-    let mut stop: Option<Stop> = None;
+    let mut location: Option<serde_json::Value> = None;
     loop {
         let now = Instant::now();
         assert!(
@@ -705,17 +712,10 @@ fn move_and_stop(client: &mut DapStdioClient, command: &str, arguments: serde_js
             client.recent_stderr(40).join("\n")
         );
         match client.recv_message(deadline - now) {
-            Ok(DapMessage::Event(e)) if e.event == "ct/complete-move" => {
-                let location = &e.body["location"];
-                stop = Some(Stop {
-                    path: location["path"].as_str().unwrap_or_default().to_string(),
-                    line: location["line"].as_i64().unwrap_or_default(),
-                    rr_ticks: location["rrTicks"].as_i64().unwrap_or_default(),
-                });
-            }
+            Ok(DapMessage::Event(e)) if e.event == "ct/complete-move" => location = Some(e.body["location"].clone()),
             Ok(DapMessage::Response(r)) if r.request_seq == seq => {
                 assert!(r.success, "{what} must succeed, but was refused: {:?}", r.message);
-                return stop.unwrap_or_else(|| {
+                return location.unwrap_or_else(|| {
                     panic!("{what} was answered without a `ct/complete-move` saying where it stopped")
                 });
             }
@@ -726,6 +726,21 @@ fn move_and_stop(client: &mut DapStdioClient, command: &str, arguments: serde_js
             ),
         }
     }
+}
+
+/// The place a comparison of stops looks at, in a `ct/complete-move`
+/// `location`.
+fn stop_at(location: &serde_json::Value) -> Stop {
+    Stop {
+        path: location["path"].as_str().unwrap_or_default().to_string(),
+        line: location["line"].as_i64().unwrap_or_default(),
+        rr_ticks: location["rrTicks"].as_i64().unwrap_or_default(),
+    }
+}
+
+/// [`move_to_location`], as the place a comparison of stops looks at.
+fn move_and_stop(client: &mut DapStdioClient, command: &str, arguments: serde_json::Value, what: &str) -> Stop {
+    stop_at(&move_to_location(client, command, arguments, what))
 }
 
 /// `continue` the session's thread, and return where it stopped.
@@ -836,6 +851,60 @@ fn tracepoint_tables(client: &mut DapStdioClient, ids: &[u64], when: &str) -> Ve
         .collect()
 }
 
+/// The client's tracepoints, `(id, line, expression)`: 7 logs `pari` on the
+/// line `fund` reads it, 8 logs on the breakpoint's line (and is switched off
+/// before it runs, by `run_the_tracepoints`).
+const TRACEPOINTS: [(u64, i64, &str); 2] = [(7, 59, "log(pari)"), (8, BREAKPOINT_LINE, "log(1)")];
+
+/// Set up `TRACEPOINTS` at `path`, switch tracepoint 8 off and run them, as
+/// a client does, and return what the `tracepoint` thread then serves (see
+/// `tracepoint_tables`). Checked: both tracepoints log, and the event log
+/// holds tracepoint 7's rows and not those of tracepoint 8, so a comparison
+/// with these tables tells a lost tracepoint, lost results and a lost
+/// switching off apart.
+fn run_the_tracepoints(client: &mut DapStdioClient, path: &str) -> Vec<(String, serde_json::Value)> {
+    let session = trace_session(path, &TRACEPOINTS);
+    served(
+        client,
+        "ct/setup-trace-session",
+        session.clone(),
+        "`ct/setup-trace-session`",
+    );
+    served(
+        client,
+        "ct/tracepoint-toggle",
+        json!({ "id": 8 }),
+        "`ct/tracepoint-toggle` of 8",
+    );
+    served(client, "ct/run-tracepoints", session, "`ct/run-tracepoints`");
+    let tables = tracepoint_tables(client, &[7, 8], "after the run");
+    let (log, seven, eight) = (
+        row_count(&tables[0].1),
+        row_count(&tables[1].1),
+        row_count(&tables[2].1),
+    );
+    assert!(
+        seven > 0 && eight > 0 && log == seven,
+        "both tracepoints must log, and the event log must hold tracepoint 7's rows and not the rows of \
+         tracepoint 8, which is switched off (event log {log}, tracepoint 7 {seven}, tracepoint 8 {eight}); \
+         otherwise a comparison with these tables proves nothing"
+    );
+    tables
+}
+
+/// Check that the `tracepoint` thread serves the event log and the results
+/// of tracepoints 7 and 8 exactly as it did `before` (`run_the_tracepoints`).
+fn assert_same_tables(client: &mut DapStdioClient, before: &[(String, serde_json::Value)], when: &str) {
+    let after = tracepoint_tables(client, &[7, 8], when);
+    for ((what, before), (_, after)) in before.iter().zip(&after) {
+        assert_eq!(
+            after, before,
+            "{when}, {what} must be served exactly as before: the reload must restore the client's \
+             tracepoints, their results, and the switching off of tracepoint 8"
+        );
+    }
+}
+
 /// The rows a `ct/update-table` answer holds.
 fn row_count(body: &serde_json::Value) -> usize {
     body["tableUpdate"]["data"]["data"].as_array().map_or(0, Vec::len)
@@ -913,39 +982,11 @@ fn a_relaunch_after_a_tracepoint_panic_restores_the_tracepoints() {
     set_breakpoint_and_watchpoint(&mut client, &entry.path);
     let stops = stops_from_the_entry(&mut client, "before the panic");
 
-    // Tracepoint 7 logs `pari` on the line `fund` reads it; tracepoint 8
-    // logs on the breakpoint's line, and is switched off before it runs.
-    let tracepoints = [(7, 59, "log(pari)"), (8, BREAKPOINT_LINE, "log(1)")];
-    let session = trace_session(&entry.path, &tracepoints);
-    served(
-        &mut client,
-        "ct/setup-trace-session",
-        session.clone(),
-        "`ct/setup-trace-session`",
-    );
-    served(
-        &mut client,
-        "ct/tracepoint-toggle",
-        json!({ "id": 8 }),
-        "`ct/tracepoint-toggle` of 8",
-    );
-    served(&mut client, "ct/run-tracepoints", session, "`ct/run-tracepoints`");
-    let before = tracepoint_tables(&mut client, &[7, 8], "before the panic");
-    let (log, seven, eight) = (
-        row_count(&before[0].1),
-        row_count(&before[1].1),
-        row_count(&before[2].1),
-    );
-    assert!(
-        seven > 0 && eight > 0 && log == seven,
-        "both tracepoints must log, and the event log must hold tracepoint 7's rows and not the rows of \
-         tracepoint 8, which is switched off (event log {log}, tracepoint 7 {seven}, tracepoint 8 {eight}); \
-         otherwise the comparison after the relaunch proves nothing"
-    );
+    let before = run_the_tracepoints(&mut client, &entry.path);
 
     // The panic: the client adds a tracepoint whose expression divides by
     // zero, and runs the tracepoints again.
-    let mut with_division_by_zero = tracepoints.to_vec();
+    let mut with_division_by_zero = TRACEPOINTS.to_vec();
     with_division_by_zero.push((9, 59, "log(1 / 0)"));
     let answer = ask(
         &mut client,
@@ -975,14 +1016,7 @@ fn a_relaunch_after_a_tracepoint_panic_restores_the_tracepoints() {
     // The relaunch the refusals ask for reloads the poisoned thread. The
     // requests below queue behind it on that thread.
     client.launch(launch_args()).expect("relaunch");
-    let after = tracepoint_tables(&mut client, &[7, 8], "after the relaunch");
-    for ((what, before), (_, after)) in before.iter().zip(&after) {
-        assert_eq!(
-            after, before,
-            "after the relaunch, {what} must be served exactly as before the panic: the reload must \
-             restore the client's tracepoints, their results, and the switching off of tracepoint 8"
-        );
-    }
+    assert_same_tables(&mut client, &before, "after the relaunch");
     served(
         &mut client,
         "ct/tracepoint-delete",
@@ -1003,5 +1037,51 @@ fn a_relaunch_after_a_tracepoint_panic_restores_the_tracepoints() {
         stops,
         "after the relaunch, each `continue` must stop where it stopped before the panic"
     );
+    let _ = client.disconnect();
+}
+
+/// A launch that carries a `restoreLocation` reloads every task thread,
+/// panic or not: `task_thread` takes no same-trace shortcut for it, so that
+/// the location is applied. That reload must keep what the client set as
+/// well: the breakpoint and the watchpoint on the `stable` thread, the
+/// tracepoints (their results, and the switching off of one) on the
+/// `tracepoint` thread. Until the reload re-applied them, the first
+/// `continue` after it ran to the end of the trace and the event log came
+/// back empty.
+#[test]
+fn a_relaunch_that_restores_the_location_keeps_what_the_client_set() {
+    let (mut client, _home) = launched(None);
+    let entry_location = move_to_location(&mut client, "ct/run-to-entry", json!({}), "`ct/run-to-entry`");
+    let entry = stop_at(&entry_location);
+    set_breakpoint_and_watchpoint(&mut client, &entry.path);
+    let stops = stops_from_the_entry(&mut client, "before the relaunch");
+    let before = run_the_tracepoints(&mut client, &entry.path);
+
+    let relaunch = json!({
+        "traceFolder": fixture().to_string_lossy(),
+        "restoreLocation": entry_location,
+    });
+    served(&mut client, "launch", relaunch, "the relaunch with a `restoreLocation`");
+    client
+        .wait_for_stopped(RELAUNCH_BUDGET)
+        .expect("the relaunch stops at the location it restores");
+
+    let entry_after = move_and_stop(
+        &mut client,
+        "ct/run-to-entry",
+        json!({}),
+        "`ct/run-to-entry` after the relaunch",
+    );
+    assert_eq!(
+        entry_after, entry,
+        "the relaunched session must start where the first did"
+    );
+    assert_eq!(
+        stops_from_the_entry(&mut client, "after the relaunch"),
+        stops,
+        "after a relaunch that restores the location, each `continue` must stop where it stopped \
+         before: the reload must re-apply the client's watchpoint and breakpoint"
+    );
+    assert_same_tables(&mut client, &before, "after the relaunch");
     let _ = client.disconnect();
 }
