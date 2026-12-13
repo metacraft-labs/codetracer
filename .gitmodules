@@ -12,7 +12,7 @@
 [submodule "libs/nim-chronicles"]
 	path = libs/nim-chronicles
 	url = https://github.com/metacraft-labs/nim-chronicles.git
-	branch = codetracer-unified-log-format
+	branch = metacraft
 [submodule "libs/nim-prompt"]
 	path = libs/nim-prompt
 	url = https://github.com/surf1nb1rd/nim-prompt
