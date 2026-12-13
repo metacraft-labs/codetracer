@@ -127,6 +127,53 @@ fn launched(panic_on: Option<&str>) -> (DapStdioClient, tempfile::TempDir) {
     (client, home)
 }
 
+/// How long a relaunch may take to load the fixture again and stop at its
+/// entry (the bound `launched` gives the first launch).
+const RELAUNCH_BUDGET: Duration = Duration::from_secs(120);
+
+/// `launch_args`, as the JSON a `launch` request carries.
+fn relaunch_args() -> serde_json::Value {
+    serde_json::to_value(launch_args()).expect("launch arguments serialize")
+}
+
+/// Send a `launch` again, after `configurationDone`, and wait for its answer
+/// and for the `stopped` of the `stable` thread's reload, in whichever order
+/// they come.
+///
+/// After `configurationDone` the server forwards a `launch` to the stable
+/// thread before it answers it (`handle_message`), so a quick reload's
+/// `stopped` can come before the answer. `DapStdioClient::launch` reads up
+/// to the answer and drops what comes before it, and a `wait_for_stopped`
+/// after it then waits out its timeout for a `stopped` that already came.
+fn relaunch_and_stop(client: &mut DapStdioClient, arguments: serde_json::Value, what: &str) {
+    let seq = client
+        .send_request("launch", arguments)
+        .unwrap_or_else(|e| panic!("send {what}: {e}"));
+    let deadline = Instant::now() + RELAUNCH_BUDGET;
+    let (mut answered, mut stopped) = (false, false);
+    while !(answered && stopped) {
+        let now = Instant::now();
+        assert!(
+            now < deadline,
+            "{what}: no {} within {RELAUNCH_BUDGET:?}; server stderr:\n{}",
+            if answered { "`stopped`" } else { "answer" },
+            client.recent_stderr(40).join("\n")
+        );
+        match client.recv_message(deadline - now) {
+            Ok(DapMessage::Response(r)) if r.request_seq == seq => {
+                assert!(r.success, "{what} must be accepted: {:?}", r.message);
+                answered = true;
+            }
+            Ok(DapMessage::Event(e)) if e.event == "stopped" => stopped = true,
+            Ok(DapMessage::Event(e)) if e.event == "ct/launch-failed" => {
+                panic!("{what} failed: {}", e.body)
+            }
+            Ok(_) => {}
+            Err(e) => panic!("{what}: {e}; server stderr:\n{}", client.recent_stderr(40).join("\n")),
+        }
+    }
+}
+
 /// Read until the response to `seq` arrives, or fail after `ANSWER_BUDGET`.
 fn response_to(client: &mut DapStdioClient, seq: i64, what: &str) -> Response {
     let deadline = Instant::now() + ANSWER_BUDGET;
@@ -302,10 +349,7 @@ fn a_handler_panic_is_answered_and_the_thread_refuses_until_relaunched() {
 
     // A launch of the same trace reloads it, and the thread serves again,
     // exactly as before the panic.
-    client.launch(launch_args()).expect("relaunch");
-    client
-        .wait_for_stopped(Duration::from_secs(120))
-        .expect("the relaunch stops at the entry");
+    relaunch_and_stop(&mut client, relaunch_args(), "the relaunch");
     let after = control_answers(&mut client, "after the relaunch");
     assert_same_answers(&before, &after, "after the relaunch");
     let _ = client.disconnect();
@@ -669,10 +713,6 @@ fn moves_and_tracepoint_commands_are_answered_exactly_once() {
 /// room than `ANSWER_BUDGET`.
 const MOVE_BUDGET: Duration = Duration::from_secs(60);
 
-/// How long a relaunch may take to load the fixture again and stop at its
-/// entry (the bound `launched` gives the first launch).
-const RELAUNCH_BUDGET: Duration = Duration::from_secs(120);
-
 /// The line of the fixture's `fund` that stores `new_fund` (its step 9):
 /// where the breakpoint goes.
 const BREAKPOINT_LINE: i64 = 60;
@@ -935,10 +975,7 @@ fn a_relaunch_after_a_panic_keeps_the_clients_breakpoints_and_watchpoints() {
 
     // The relaunch the refusals ask for reloads the stable thread, which
     // stops at the entry again.
-    client.launch(launch_args()).expect("relaunch");
-    client
-        .wait_for_stopped(RELAUNCH_BUDGET)
-        .expect("the relaunch stops at the entry");
+    relaunch_and_stop(&mut client, relaunch_args(), "the relaunch");
     let entry_after = move_and_stop(
         &mut client,
         "ct/run-to-entry",
@@ -1061,10 +1098,7 @@ fn a_relaunch_that_restores_the_location_keeps_what_the_client_set() {
         "traceFolder": fixture().to_string_lossy(),
         "restoreLocation": entry_location,
     });
-    served(&mut client, "launch", relaunch, "the relaunch with a `restoreLocation`");
-    client
-        .wait_for_stopped(RELAUNCH_BUDGET)
-        .expect("the relaunch stops at the location it restores");
+    relaunch_and_stop(&mut client, relaunch, "the relaunch with a `restoreLocation`");
 
     let entry_after = move_and_stop(
         &mut client,
