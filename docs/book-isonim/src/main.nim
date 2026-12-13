@@ -31,7 +31,41 @@ proc siteSearchIndex(): SearchIndex =
     if not entry.front.draft:
       entries.add entry
   sortContentEntries(entries)
-  buildSearchIndex(buildManifestFromEntries(entries), loadEmbeddedContentEntry)
+  result = buildSearchIndex(buildManifestFromEntries(entries), loadEmbeddedContentEntry)
+  result.entries.add @[
+    SearchEntry(
+      routePath: "/reference/cli",
+      title: "CLI Reference",
+      section: "reference",
+      summary: "Interactive command, flag, environment variable, and exit-code reference for the CodeTracer ct CLI.",
+      headings: @["ct record", "ct replay", "ct run", "ct review", "ct test", "ct trace", "ct upload"],
+      aliases: @["/reference/ct_cli"],
+    ),
+    SearchEntry(
+      routePath: "/reference/mcp",
+      title: "MCP & JSON-RPC Reference",
+      section: "reference",
+      summary: "Interactive schema reference for the 15 stdio JSON-RPC 2.0 MCP tools in session-manager trace mcp.",
+      headings: @["get_recording_digest", "get_failure_path", "get_value_origin", "exec_script", "materialize_session"],
+      aliases: @["/reference/mcp_tools"],
+    ),
+    SearchEntry(
+      routePath: "/reference/api",
+      title: "REST API Reference",
+      section: "reference",
+      summary: "OpenAPI 3.1 reference for the LiveDiff Cloud REST API endpoints, authentication, caching, and response schemas.",
+      headings: @["/annotations", "/trace-query", "/manifest", "/symbols", "/coverage", "/flow", "/calltrace"],
+      aliases: @["/reference/livediff_api"],
+    ),
+    SearchEntry(
+      routePath: "/reference/sdk",
+      title: "Python SDK Reference",
+      section: "reference",
+      summary: "Symbol, signature, and type reference for the codetracer Python Trace Query SDK.",
+      headings: @["open_trace", "Trace", "OriginChain", "ValueTrace", "Location", "Variable"],
+      aliases: @["/reference/trace_format"],
+    ),
+  ]
 
 proc getInputValue(e: Element): cstring {.importcpp: "#.value".}
 proc eventKey(e: Event): cstring {.importcpp: "#.key".}
@@ -76,6 +110,8 @@ proc wireSearch(r: WebRenderer; index: SearchIndex) =
   r.addEventListener(inputEl, "input", onInput)
   r.addEventListener(inputEl, "keydown", onKeydown)
 
+proc setTextContent(e: Element; s: cstring) {.importcpp: "(#.textContent = #)".}
+
 proc wireThemeToggle(r: WebRenderer) =
   let btn = getElementById(document, cstring(themeToggleId))
   if elemIsNil(btn): return
@@ -90,6 +126,7 @@ proc wireThemeToggle(r: WebRenderer) =
     setAttribute(btn, "data-theme", cstring(themeStr))
     setAttribute(btn, "aria-pressed", cstring(if vm.theme == thDark: "true" else: "false"))
     setAttribute(btn, "aria-label", cstring("Switch to " & otherStr & " theme"))
+    setTextContent(btn, cstring(if vm.theme == thDark: "\xE2\x98\x80" else: "\xE2\x98\xBE"))
 
   applyTheme()
   proc onClick(ev: Event) =
@@ -130,6 +167,61 @@ proc wireSidebarCollapse() {.importcpp: """
     if (activeItem && typeof activeItem.scrollIntoView === 'function') {
       activeItem.scrollIntoView({ block: 'nearest' });
     }
+    var refMobileToggle = document.querySelector('.docs-ref-mobile-toggle');
+    if (refMobileToggle) {
+      var refNav = refMobileToggle.closest('.docs-ref-nav');
+      if (refNav) {
+        refMobileToggle.addEventListener('click', function(){
+          var open = refNav.getAttribute('data-open') === 'true';
+          refNav.setAttribute('data-open', open ? 'false' : 'true');
+          refMobileToggle.setAttribute('aria-expanded', open ? 'false' : 'true');
+        });
+        refNav.querySelectorAll('a.docs-cli-tree-link, a.docs-rpc-nav-link, a.docs-api-nav-link, a.docs-sym-nav-link').forEach(function(link){
+          link.addEventListener('click', function(){
+            refNav.setAttribute('data-open', 'false');
+            refMobileToggle.setAttribute('aria-expanded', 'false');
+          });
+        });
+      }
+    }
+    var refSearchInputs = document.querySelectorAll('.docs-ref-search');
+    refSearchInputs.forEach(function(inp){
+      inp.addEventListener('input', function(){
+        var q = (inp.value || '').trim().toLowerCase();
+        var root = inp.closest('.docs-ref-layout') || document;
+        root.querySelectorAll('.docs-cli-command, .docs-rpc-entry, .docs-api-operation, .docs-sym-entry').forEach(function(sec){
+          if (!q) { sec.hidden = false; return; }
+          sec.hidden = (sec.textContent || '').toLowerCase().indexOf(q) < 0;
+        });
+      });
+    });
+    document.querySelectorAll('.docs-ref-btn-copy').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var card = btn.closest('.docs-cli-synopsis, .docs-ref-code-card');
+        var codeEl = card && card.querySelector('pre code');
+        if (codeEl && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(codeEl.textContent || '').catch(function(){});
+        }
+        var prev = btn.textContent;
+        btn.textContent = 'Copied!';
+        btn.setAttribute('data-copied', 'true');
+        setTimeout(function(){
+          btn.textContent = prev === 'Copied!' ? 'Copy' : prev;
+          btn.setAttribute('data-copied', 'false');
+        }, 1500);
+      });
+    });
+    document.querySelectorAll('.docs-ref-segmented [role="tab"]').forEach(function(tab){
+      tab.addEventListener('click', function(){
+        var list = tab.closest('[role="tablist"]');
+        if (!list) return;
+        list.querySelectorAll('[role="tab"]').forEach(function(t){
+          var active = t === tab;
+          t.setAttribute('aria-selected', active ? 'true' : 'false');
+          t.setAttribute('tabindex', active ? '0' : '-1');
+        });
+      });
+    });
   } catch (e) {}
 })()
 """.}

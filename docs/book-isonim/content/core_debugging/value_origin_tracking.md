@@ -37,7 +37,7 @@ Supported output formats:
 - `markdown` — Fenced chain with classification badges and a hop table for pasting into issues.
 - `json` — Canonical `OriginChain` JSON for downstream scripts.
 
-For multi-step scripted queries that keep the trace loaded across calls, run a Python script via `session-manager trace exec --script inspect.py <trace-path>` and call `trace.value_origin("total", step=..., frame=..., max_hops=16)`.
+For multi-step scripted queries that keep the trace loaded across calls, run a Python script via `session-manager trace exec --script inspect.py <trace-path>` and call `trace.value_origin("total", step=..., frame=..., max_hops=16)`, which returns an [[sym:OriginChain]] containing ordered [[sym:OriginHop]] records classified by [[sym:OriginKind]] and ending at a [[sym:Terminator]].
 
 ## Querying Value Origin from AI agents (MCP)
 

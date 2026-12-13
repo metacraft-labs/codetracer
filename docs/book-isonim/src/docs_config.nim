@@ -11,6 +11,7 @@
 import std/strutils
 import core/config
 import core/base_path
+import core/routes
 
 const docsSiteOrigin* = "https://docs.codetracer.com"
   ## The canonical origin all channels are served from; the channel's
@@ -20,6 +21,52 @@ const collapsedSubsections* = @["languages/smart_contracts_and_zk"]
   ## Depth-2 subsections that render collapsed by default on pages outside the
   ## subsection so mainstream onboarding remains scannable while specialist
   ## guides stay two clicks away.
+
+proc structuredReferenceRoutes*(): seq[RouteEntry] =
+  ## Non-Markdown structured reference routes backed by specs extracted from
+  ## the CodeTracer codebase (CLI clispec, MCP JSON-RPC manifest, LiveDiff
+  ## OpenAPI 3.1, and Python SDK griffe JSON).
+  @[
+    newRouteEntry(
+      "/reference/cli", pkCliReference, lkReference,
+      meta = RouteMeta(
+        title: "CLI Reference",
+        description: "Interactive command, flag, environment variable, and exit-code reference for the CodeTracer ct CLI.",
+        contentPath: "reference/ct_cli.cli.json",
+      ),
+    ),
+    newRouteEntry(
+      "/reference/mcp", pkRpcReference, lkReference,
+      meta = RouteMeta(
+        title: "MCP & JSON-RPC Reference",
+        description: "Interactive schema reference for the 15 stdio JSON-RPC 2.0 MCP tools, resource templates, and prompts in session-manager trace mcp.",
+        contentPath: "reference/mcp_tools.mcp.json",
+      ),
+    ),
+    newRouteEntry(
+      "/reference/api", pkApiReference, lkReference,
+      meta = RouteMeta(
+        title: "REST API Reference",
+        description: "OpenAPI 3.1 reference for the LiveDiff Cloud REST API endpoints, authentication, caching, and response schemas.",
+        contentPath: "reference/livediff_api.openapi.yaml",
+      ),
+    ),
+    newRouteEntry(
+      "/reference/sdk", pkSymbolReference, lkReference,
+      meta = RouteMeta(
+        title: "Python SDK Reference",
+        description: "Symbol, signature, and type reference for the codetracer Python Trace Query SDK.",
+        contentPath: "reference/python_sdk.griffe.json",
+      ),
+    ),
+  ]
+
+proc bookManifest*(contentDir = "content"): RouteManifest =
+  ## Full site manifest: auto-discovered Markdown content routes plus the
+  ## four structured non-Markdown reference routes.
+  result = buildManifestFromContent(contentDir)
+  for r in structuredReferenceRoutes():
+    result.entries.add r
 
 proc bookDocsConfig*(basePath = ""): DocsConfig =
   ## This book's `DocsConfig`. `basePath` is the URL prefix the build is hosted
@@ -239,3 +286,25 @@ proc polishRenderedHtml*(html, routePath: string): string =
     ">Languages Smart Contracts And Zk</a>",
     ">Smart Contracts &amp; ZK</a>",
   )
+
+  # Add a mobile collapsible Menu bar + desktop back-to-reference link inside reference nav sidebars
+  if cleanRoute in ["reference/cli", "reference/mcp", "reference/api", "reference/sdk"]:
+    const navHeaderMarker = "<div class=\"docs-ref-nav-header\">"
+    if navHeaderMarker in result and "docs-ref-back-link" notin result:
+      let mobileTitle =
+        case cleanRoute
+        of "reference/cli": "CLI Reference"
+        of "reference/mcp": "MCP &amp; JSON-RPC"
+        of "reference/api": "LiveDiff REST API"
+        of "reference/sdk": "Python SDK"
+        else: "Reference"
+      result = result.replace(
+        navHeaderMarker,
+        "<div class=\"docs-ref-mobile-bar\">" &
+          "<button type=\"button\" class=\"docs-ref-mobile-toggle\" aria-expanded=\"false\">Menu</button>" &
+          "<span class=\"docs-ref-mobile-title\">" & mobileTitle & "</span>" &
+          "<a class=\"docs-ref-mobile-back\" href=\"/reference/\">&#8592; Reference</a>" &
+        "</div>" &
+        "<a class=\"docs-ref-back-link\" href=\"/reference/\">&#8592; All Reference Docs</a>" &
+        navHeaderMarker,
+      )

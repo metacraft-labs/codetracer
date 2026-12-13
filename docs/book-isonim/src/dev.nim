@@ -17,7 +17,7 @@ import docs_scaffold
 import ./docs_config
 import ./theme_tokens
 
-export docs_scaffold
+export docs_scaffold except renderRoute, renderNotFoundPage
 
 proc newDocsDevServer*(contentDir = "content";
                        assetsDirs = @["assets", "static"]): DevServer =

@@ -1,0 +1,1278 @@
+{
+  "name": "codetracer",
+  "kind": "module",
+  "docstring": {
+    "value": "CodeTracer Trace Query API.\n\nNavigate, inspect, and analyze recorded program executions.\n\nProgrammatic Python SDK for opening recorded `.ct` traces, stepping forward and backward through execution, evaluating expressions, querying Omniscience Flow values, walking backward `OriginChain` provenance, and generating token-budgeted recording digests. Pre-bound as `trace` inside `session-manager trace exec` and the MCP `exec_script` tool."
+  },
+  "members": {
+    "Trace": {
+      "name": "Trace",
+      "kind": "class",
+      "docstring": {
+        "value": "Handle for a single recorded program execution. Instances are normally created via `open_trace` rather than by calling the constructor directly. The trace maintains a current position (file, line, column, ticks) that is updated by navigation methods. The position is available through the `location` and `ticks` properties."
+      },
+      "members": {
+        "location": {
+          "name": "location",
+          "kind": "function",
+          "parameters": [],
+          "returns": "Location",
+          "docstring": {
+            "value": "Current execution location (path, line, column). Updated automatically by navigation methods such as `step_over`, `goto_ticks`, etc."
+          },
+          "return_doc": "A `Location` representing the current source position.",
+          "labels": [
+            "property"
+          ]
+        },
+        "ticks": {
+          "name": "ticks",
+          "kind": "function",
+          "parameters": [],
+          "returns": "int",
+          "docstring": {
+            "value": "Current execution timestamp (rr ticks). The ticks value is the current thread's rr tick count: a counter of retired conditional branches (approximated in rr's soft-counter mode) that never decreases as execution moves forward. It does not identify a single stop: consecutive stops with no counted branch between them, often several lines, share one value. `goto_ticks` returns to the earliest point that has it."
+          },
+          "return_doc": "An integer tick value.",
+          "labels": [
+            "property"
+          ]
+        },
+        "source_files": {
+          "name": "source_files",
+          "kind": "function",
+          "parameters": [],
+          "returns": "list[str]",
+          "docstring": {
+            "value": "Source files present in the trace. Returns the list of source file paths that were captured when the trace was recorded. These paths can be passed to `read_source` to retrieve file contents."
+          },
+          "return_doc": "A list of file path strings.",
+          "labels": [
+            "property"
+          ]
+        },
+        "total_events": {
+          "name": "total_events",
+          "kind": "function",
+          "parameters": [],
+          "returns": "int",
+          "docstring": {
+            "value": "Total number of events in the trace. Events include I/O operations (stdout/stderr), signals, and other observable side effects."
+          },
+          "return_doc": "A non-negative integer event count.",
+          "labels": [
+            "property"
+          ]
+        },
+        "language": {
+          "name": "language",
+          "kind": "function",
+          "parameters": [],
+          "returns": "str",
+          "docstring": {
+            "value": "Detected source language of the traced program. Examples: `\"nim\"`, `\"rust\"`, `\"c\"`, `\"go\"`."
+          },
+          "return_doc": "A lowercase language identifier string.",
+          "labels": [
+            "property"
+          ]
+        },
+        "step_over": {
+          "name": "step_over",
+          "kind": "function",
+          "parameters": [],
+          "returns": "Location",
+          "docstring": {
+            "value": "Step to the next line (over function calls)."
+          },
+          "return_doc": "The new `Location`.",
+          "raises": [
+            "StopIteration: At end of trace."
+          ]
+        },
+        "step_in": {
+          "name": "step_in",
+          "kind": "function",
+          "parameters": [],
+          "returns": "Location",
+          "docstring": {
+            "value": "Step into the next function call."
+          },
+          "return_doc": "The new `Location`.",
+          "raises": [
+            "StopIteration: At end of trace."
+          ]
+        },
+        "step_out": {
+          "name": "step_out",
+          "kind": "function",
+          "parameters": [],
+          "returns": "Location",
+          "docstring": {
+            "value": "Step out of the current function."
+          },
+          "return_doc": "The new `Location`.",
+          "raises": [
+            "StopIteration: At end of trace."
+          ]
+        },
+        "step_back": {
+          "name": "step_back",
+          "kind": "function",
+          "parameters": [],
+          "returns": "Location",
+          "docstring": {
+            "value": "Step backwards one line."
+          },
+          "return_doc": "The new `Location`.",
+          "raises": [
+            "StopIteration: At start of trace."
+          ]
+        },
+        "reverse_step_in": {
+          "name": "reverse_step_in",
+          "kind": "function",
+          "parameters": [],
+          "returns": "Location",
+          "docstring": {
+            "value": "Reverse step into."
+          },
+          "return_doc": "The new `Location`.",
+          "raises": [
+            "StopIteration: At start of trace."
+          ]
+        },
+        "reverse_step_out": {
+          "name": "reverse_step_out",
+          "kind": "function",
+          "parameters": [],
+          "returns": "Location",
+          "docstring": {
+            "value": "Reverse step out."
+          },
+          "return_doc": "The new `Location`.",
+          "raises": [
+            "StopIteration: At start of trace."
+          ]
+        },
+        "continue_forward": {
+          "name": "continue_forward",
+          "kind": "function",
+          "parameters": [],
+          "returns": "Location",
+          "docstring": {
+            "value": "Continue forward until breakpoint or end of trace."
+          },
+          "return_doc": "The new `Location`.",
+          "raises": [
+            "StopIteration: At end of trace."
+          ]
+        },
+        "continue_reverse": {
+          "name": "continue_reverse",
+          "kind": "function",
+          "parameters": [],
+          "returns": "Location",
+          "docstring": {
+            "value": "Continue reverse until breakpoint or start of trace."
+          },
+          "return_doc": "The new `Location`.",
+          "raises": [
+            "StopIteration: At start of trace."
+          ]
+        },
+        "goto_ticks": {
+          "name": "goto_ticks",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "ticks",
+              "annotation": "int",
+              "description": "The target rr tick value."
+            }
+          ],
+          "returns": "Location",
+          "docstring": {
+            "value": "Jump to a specific execution point by ticks. On an rr recording the replay goes to the first point at which the current thread's tick count equals `ticks`, and `ticks` then reads `ticks` (one more when the instruction there is itself a counted branch: after the seek the debugger is resynchronised with one instruction step). Since consecutive stops can share a tick value (see `ticks`), that point can be lines before the stop the value was read at, and can be in code without source (`location.line == 0`)."
+          },
+          "return_doc": "The new `Location`.",
+          "raises": [
+            "NavigationError: When the recording never reaches `ticks`."
+          ]
+        },
+        "goto_geid": {
+          "name": "goto_geid",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "geid",
+              "annotation": "int",
+              "description": "The global event id to go to, a positive integer (geid 0 names no event)."
+            }
+          ],
+          "returns": "Location",
+          "docstring": {
+            "value": "Jump to the event with global event id `geid` in a native recording. A geid is the recorder's global event id: the `ct.mcr.geid` a span marker carries and the `geid` parameter of a dive-in link. The replay stops right after that event (after a span marker, right after the recorder call that wrote it), and `location`, `locals`, `evaluate` and `stack_trace` describe the program there. A geid behind the current position replays from the recording's start, so geids can be visited in any order. The forward steps and `continue_forward` execute the program from the restored position; the reverse steps (`step_back`, `reverse_step_in`, `reverse_step_out`) raise `NavigationError` naming `E0C`, as the replay of these recordings does not execute backward. It wraps the backend's `ct/seek-to-geid` request and is available for native (MCR) recordings only."
+          },
+          "return_doc": "The new `Location`.",
+          "raises": [
+            "ValueError: If `geid` is not a positive integer. Nothing is sent to the daemon.",
+            "NavigationError: If the replay refuses the geid or cannot seek by geid. The message carries the replay's reason, for example `E02` for a geid beyond the recording, `E09` for a geid that names no position the replay can stop after (a lock release, the thread's start). A recording the replay cannot serve (a multi-threaded one) is refused when it is opened."
+          ]
+        },
+        "current_location": {
+          "name": "current_location",
+          "kind": "function",
+          "parameters": [],
+          "returns": "Location",
+          "docstring": {
+            "value": "Return the source location at the current execution point. Equivalent to reading the `location` property."
+          },
+          "return_doc": "A `Location` representing the current source position."
+        },
+        "locals": {
+          "name": "locals",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "depth",
+              "annotation": "int",
+              "default": "3",
+              "description": "How many levels of nested children to expand. `1` returns top-level variables with empty children; `3` (the default) provides three levels of nesting."
+            },
+            {
+              "name": "count_budget",
+              "annotation": "int",
+              "default": "3000",
+              "description": "Maximum total number of variable nodes to return."
+            }
+          ],
+          "returns": "list[Variable]",
+          "docstring": {
+            "value": "Return the local variables at the current execution point. Sends `ct/py-locals` to the daemon, which translates it to `ct/load-locals` on the backend. Variables are returned with their children expanded up to `depth` levels."
+          },
+          "return_doc": "A list of `Variable` instances.",
+          "raises": [
+            "TraceError: If the daemon reports an error."
+          ]
+        },
+        "evaluate": {
+          "name": "evaluate",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "expression",
+              "annotation": "str",
+              "description": "The expression to evaluate (e.g., `\"x + y\"`)."
+            }
+          ],
+          "returns": "str",
+          "docstring": {
+            "value": "Evaluate `expression` in the current scope. Sends `ct/py-evaluate` to the daemon, which translates it to the DAP `evaluate` command on the backend."
+          },
+          "return_doc": "The string representation of the result.",
+          "raises": [
+            "ExpressionError: If the expression cannot be evaluated."
+          ]
+        },
+        "value_origin": {
+          "name": "value_origin",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "expression",
+              "annotation": "str",
+              "description": "The identifier to query. V1 is identifier-only; dotted paths are reserved for a future milestone."
+            },
+            {
+              "name": "step",
+              "annotation": "Optional[int]",
+              "default": "None",
+              "description": "Optional step id at which to query. Defaults to the trace's current execution point."
+            },
+            {
+              "name": "frame",
+              "annotation": "Optional[int]",
+              "default": "None",
+              "description": "Optional DAP frame id. Defaults to the topmost frame."
+            },
+            {
+              "name": "max_hops",
+              "annotation": "int",
+              "default": "16",
+              "description": "Maximum hops to walk in a single request (default 16). Bumping this above ~32 is rarely useful; use `lazy` + the response's `continuation_token` instead."
+            },
+            {
+              "name": "lazy",
+              "annotation": "bool",
+              "default": "False",
+              "description": "When `True`, the server may return early with a continuation token so the chain can be lazily extended."
+            },
+            {
+              "name": "continuation_token",
+              "annotation": "Optional[str]",
+              "default": "None",
+              "description": "Opaque cursor previously returned in `OriginChain.continuation_token` — resumes the walk from where the prior request stopped."
+            }
+          ],
+          "returns": "OriginChain",
+          "docstring": {
+            "value": "Walk the backward dataflow chain for `expression`. Sends a `ct/py-origin-chain` request to the daemon, which forwards it to the backend's `ct/originChain` handler. The backward search follows trivial copies / parameter passes / return captures / field-or-index accesses until it hits a computational expression, a literal, a parameter at the recording boundary, or another terminator (see spec §4.1)."
+          },
+          "return_doc": "An `~codetracer.origin.OriginChain` whose attributes mirror the wire fields documented in the spec §4.1 table.",
+          "raises": [
+            "TraceError: When the daemon reports an error."
+          ]
+        },
+        "stack_trace": {
+          "name": "stack_trace",
+          "kind": "function",
+          "parameters": [],
+          "returns": "list[Frame]",
+          "docstring": {
+            "value": "Return the full call stack at the current execution point. Sends `ct/py-stack-trace` to the daemon, which translates it to the DAP `stackTrace` command on the backend."
+          },
+          "return_doc": "A list of `Frame` instances, ordered from innermost (current function) to outermost (entry point).",
+          "raises": [
+            "TraceError: If the daemon reports an error."
+          ]
+        },
+        "current_frame": {
+          "name": "current_frame",
+          "kind": "function",
+          "parameters": [],
+          "returns": "Frame",
+          "docstring": {
+            "value": "Return the topmost call frame at the current execution point. This is a convenience method equivalent to `stack_trace()[0]`."
+          },
+          "return_doc": "A `Frame` for the currently executing function.",
+          "raises": [
+            "TraceError: If the daemon reports an error."
+          ]
+        },
+        "backtrace": {
+          "name": "backtrace",
+          "kind": "function",
+          "parameters": [],
+          "returns": "list[Frame]",
+          "docstring": {
+            "value": "Return the full call stack at the current execution point. Alias for `stack_trace`."
+          },
+          "return_doc": "A list of `Frame` instances, ordered from innermost (current function) to outermost (entry point).",
+          "raises": [
+            "TraceError: If the daemon reports an error."
+          ]
+        },
+        "processes": {
+          "name": "processes",
+          "kind": "function",
+          "parameters": [],
+          "returns": "list[Process]",
+          "docstring": {
+            "value": "List processes in the trace. Multi-process traces contain multiple recorded processes. Single-process traces return a list with exactly one entry. Sends `ct/py-processes` to the daemon, which queries the backend for the list of recorded processes."
+          },
+          "return_doc": "A list of `Process` instances.",
+          "raises": [
+            "TraceError: If the daemon reports an error."
+          ]
+        },
+        "select_process": {
+          "name": "select_process",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "process_id",
+              "annotation": "int",
+              "description": "The `Process.id` of the process to select."
+            }
+          ],
+          "returns": "None",
+          "docstring": {
+            "value": "Switch to a different process in a multi-process trace. After calling this method, all subsequent navigation and query methods (`step_over`, `locals`, `evaluate`, etc.) operate on the selected process. For single-process traces this is a no-op: the only process is already selected. Sends `ct/py-select-process` to the daemon, which issues a `ct/select-replay` command to the backend."
+          },
+          "raises": [
+            "TraceError: If the daemon reports an error."
+          ]
+        },
+        "add_breakpoint": {
+          "name": "add_breakpoint",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "path",
+              "annotation": "str",
+              "description": "The source file path where the breakpoint should be set. Best taken from `source_files`, which lists the paths exactly as the trace spells them."
+            },
+            {
+              "name": "line",
+              "annotation": "int",
+              "description": "The line number for the breakpoint."
+            }
+          ],
+          "returns": "int",
+          "docstring": {
+            "value": "Set a breakpoint at the given source location. The daemon translates this into a DAP `setBreakpoints` command containing all breakpoints for the affected file, and waits for the backend to say whether the breakpoint actually bound. A returned ID therefore means the breakpoint is live in the replay engine, not merely that the request was accepted. If the backend cannot place it — most commonly because `path` is not one of the paths the trace recorded — this raises rather than handing back an ID for a breakpoint that would never be hit. (It used to return an ID regardless; the following `continue_forward` then ran to the end of the trace and raised `StopIteration` with nothing to explain why.) Note that binding is per `file`, not per line: a line inside a recorded file that no recorded step ever reached binds successfully and simply never fires."
+          },
+          "return_doc": "A positive integer breakpoint ID that can be passed to `remove_breakpoint` to remove this breakpoint later.",
+          "raises": [
+            "TraceError: If the daemon reports an error, or if the backend could not bind the breakpoint at `path`."
+          ]
+        },
+        "remove_breakpoint": {
+          "name": "remove_breakpoint",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "bp_id",
+              "annotation": "int",
+              "description": "The breakpoint ID returned by `add_breakpoint`."
+            }
+          ],
+          "returns": "None",
+          "docstring": {
+            "value": "Remove a previously set breakpoint by its ID."
+          },
+          "raises": [
+            "TraceError: If the daemon reports an error (e.g., unknown ID)."
+          ]
+        },
+        "add_watchpoint": {
+          "name": "add_watchpoint",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "expression",
+              "annotation": "str",
+              "description": "The variable to watch (e.g., `\"counter\"`). Must be a plain identifier — see above."
+            }
+          ],
+          "returns": "int",
+          "docstring": {
+            "value": "Set a watchpoint that triggers when the expression's value changes. The daemon translates this into a DAP `setDataBreakpoints` command, and waits for the backend to say whether the watchpoint was accepted. A returned ID therefore means the backend accepted the watchpoint, not merely that the request was sent. (It used to return an ID regardless; the following `continue_forward` then ran to the end of the trace and raised `StopIteration` with nothing to explain why.) **What a watchpoint means over a recording.** A live debugger implements one with a hardware watch register that traps on a write to an address. A recording has no CPU — what it has is the value each variable held at each recorded step. So this is a **value-change watchpoint**: the next `continue_forward` stops at the first later step at which `expression`'s recorded value differs from the value it held before. Coming into scope is not a change, and a step that does not record the variable leaves the watch undisturbed. **What cannot be watched.** The backend refuses these, each with a distinct reason carried on the `TraceError`: * Anything that is not a plain variable name. A recording indexes values by variable, not by address or expression, so `obj.field`, `arr[0]`, `*ptr` and `counter + 1` cannot be watched. Reads. A recording samples what a variable `held`; it does not record that a value was `read`, and a read leaves no trace in the data to recover. Only value changes (writes) can be answered. Conditions. `add_breakpoint` supports them; the value-change scan does not yet, and honouring the request while ignoring the condition would stop in the wrong place with nothing to say so. Variables this recording never captured. Recordings held by a backend with no per-step value table — MCR/emulator and recreator traces. Materialized recordings (the Python/Ruby/Noir DB backends) are the ones that support watchpoints."
+          },
+          "return_doc": "A positive integer watchpoint ID that can be passed to `remove_watchpoint`.",
+          "raises": [
+            "TraceError: If the daemon reports an error, or if the backend did not accept the watchpoint. The message carries the backend's own reason."
+          ]
+        },
+        "remove_watchpoint": {
+          "name": "remove_watchpoint",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "wp_id",
+              "annotation": "int",
+              "description": "The watchpoint ID returned by `add_watchpoint`."
+            }
+          ],
+          "returns": "None",
+          "docstring": {
+            "value": "Remove a previously set watchpoint by its ID."
+          },
+          "raises": [
+            "TraceError: If the daemon reports an error (e.g., unknown ID)."
+          ]
+        },
+        "add_tracepoint": {
+          "name": "add_tracepoint",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "path",
+              "annotation": "str",
+              "description": "Source file path (as stored in the trace)."
+            },
+            {
+              "name": "line",
+              "annotation": "int",
+              "description": "Line number to set the tracepoint at."
+            },
+            {
+              "name": "expression",
+              "annotation": "str",
+              "description": "Expression to evaluate at each hit (e.g., `\"log(x, y)\"`)."
+            }
+          ],
+          "returns": "int",
+          "docstring": {
+            "value": "Add a tracepoint that evaluates an expression each time execution passes through the given line. Tracepoints provide printf-style debugging without recompilation: evaluate custom expressions at any line across the entire recorded execution. The expression language supports `log(expr, ...)`, variables, field access, arithmetic, and conditionals. No evaluation happens until `run_tracepoints` is called."
+          },
+          "return_doc": "A positive integer tracepoint ID that can be passed to `remove_tracepoint`.",
+          "raises": [
+            "TraceError: If the daemon reports an error."
+          ]
+        },
+        "remove_tracepoint": {
+          "name": "remove_tracepoint",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "tp_id",
+              "annotation": "int",
+              "description": "The tracepoint ID returned by `add_tracepoint`."
+            }
+          ],
+          "returns": "None",
+          "docstring": {
+            "value": "Remove a previously set tracepoint by its ID."
+          },
+          "raises": [
+            "TraceError: If the daemon reports an error (e.g., unknown ID)."
+          ]
+        },
+        "run_tracepoints": {
+          "name": "run_tracepoints",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "limit",
+              "default": "_REQUIRED",
+              "description": "Maximum number of hits to collect. REQUIRED, so that a script that wants every hit of a long recording says so: pass `limit=None` for every hit."
+            },
+            {
+              "name": "stop_after",
+              "default": "None",
+              "description": "The older spelling of `limit` (`-1` for every hit); accepted when `limit` is not given."
+            }
+          ],
+          "returns": "list",
+          "docstring": {
+            "value": "Execute all active tracepoints across the trace. Replays the recorded execution, evaluating every active tracepoint at each matching line, until `limit` hits were collected."
+          },
+          "return_doc": "A list of dicts, each with keys: - `tracepointId` (int): Which tracepoint produced this hit. - `path` (str): Source file path. - `line` (int): Line number. - `ticks` (int): Execution timestamp. - `iteration` (int): Visit index (0 for first hit, etc.). - `values` (list[dict]): Evaluated expression results, each `{\"name\": str, \"value\": str}`.",
+          "raises": [
+            "TypeError: If neither `limit` nor `stop_after` is given.",
+            "ValueError: If `limit` is not a non-negative int or None.",
+            "TraceError: If the daemon reports an error."
+          ]
+        },
+        "value_trace": {
+          "name": "value_trace",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "path",
+              "annotation": "str",
+              "description": "Source file path (relative or absolute, as stored in the trace metadata)."
+            },
+            {
+              "name": "line",
+              "annotation": "int",
+              "description": "Line number to query."
+            },
+            {
+              "name": "mode",
+              "annotation": "str",
+              "default": "'call'",
+              "description": "`\"call\"` to see the full function call containing the line, or `\"line\"` to see only the specific line's executions."
+            }
+          ],
+          "returns": "ValueTrace",
+          "docstring": {
+            "value": "Return value-trace (omniscience) data for a code location. Shows all variable values across execution of a function or line. This is CodeTracer's signature feature."
+          },
+          "return_doc": "A `ValueTrace` instance with steps and detected loops.",
+          "raises": [
+            "TraceError: If the daemon reports an error."
+          ]
+        },
+        "flow": {
+          "name": "flow",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "path",
+              "annotation": "str"
+            },
+            {
+              "name": "line",
+              "annotation": "int"
+            },
+            {
+              "name": "mode",
+              "annotation": "str",
+              "default": "'call'"
+            }
+          ],
+          "returns": "ValueTrace",
+          "docstring": {
+            "value": "Return value-trace data for a code location. .. deprecated:: Use `value_trace` instead. This method is retained as an alias for backwards compatibility and will be removed in a future release."
+          }
+        },
+        "loops": {
+          "name": "loops",
+          "kind": "function",
+          "parameters": [],
+          "returns": "list[Loop]",
+          "docstring": {
+            "value": "Return all detected loops in the trace. .. note:: Not yet implemented -- will be available in a later milestone."
+          },
+          "raises": [
+            "NotImplementedError: Always."
+          ]
+        },
+        "calltrace": {
+          "name": "calltrace",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "start",
+              "annotation": "int",
+              "default": "0",
+              "description": "Index of the first call to return (0-based)."
+            },
+            {
+              "name": "count",
+              "annotation": "int",
+              "default": "50",
+              "description": "Maximum number of calls to return."
+            },
+            {
+              "name": "depth",
+              "annotation": "int",
+              "default": "10",
+              "description": "Maximum nesting depth to include."
+            }
+          ],
+          "returns": "list[Call]",
+          "docstring": {
+            "value": "Return a section of the call trace. Sends `ct/py-calltrace` to the daemon, which translates it to `ct/load-calltrace-section` on the backend."
+          },
+          "return_doc": "A list of `Call` instances.",
+          "raises": [
+            "TraceError: If the daemon reports an error."
+          ]
+        },
+        "search_calltrace": {
+          "name": "search_calltrace",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "query",
+              "annotation": "str",
+              "description": "Substring to search for in function names."
+            },
+            {
+              "name": "limit",
+              "annotation": "int",
+              "default": "100",
+              "description": "Maximum number of results to return."
+            }
+          ],
+          "returns": "list[Call]",
+          "docstring": {
+            "value": "Search the call trace for functions matching `query`. Sends `ct/py-search-calltrace` to the daemon, which translates it to `ct/search-calltrace` on the backend."
+          },
+          "return_doc": "A list of matching `Call` instances.",
+          "raises": [
+            "TraceError: If the daemon reports an error."
+          ]
+        },
+        "events": {
+          "name": "events",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "start",
+              "annotation": "int",
+              "default": "0",
+              "description": "Index of the first event to return (0-based)."
+            },
+            {
+              "name": "count",
+              "annotation": "int",
+              "default": "100",
+              "description": "Maximum number of events to return."
+            },
+            {
+              "name": "type_filter",
+              "annotation": "Optional[str]",
+              "default": "None",
+              "description": "If provided, only return events of this type (e.g. `\"stdout\"`, `\"stderr\"`)."
+            },
+            {
+              "name": "search",
+              "annotation": "Optional[str]",
+              "default": "None",
+              "description": "If provided, filter events by content matching."
+            }
+          ],
+          "returns": "list[Event]",
+          "docstring": {
+            "value": "Return recorded trace events. Sends `ct/py-events` to the daemon, which translates it to `ct/event-load` on the backend."
+          },
+          "return_doc": "A list of `Event` instances.",
+          "raises": [
+            "TraceError: If the daemon reports an error."
+          ]
+        },
+        "terminal_output": {
+          "name": "terminal_output",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "start_line",
+              "annotation": "int",
+              "default": "0",
+              "description": "First line of output to return (0-based)."
+            },
+            {
+              "name": "end_line",
+              "annotation": "int",
+              "default": "-1",
+              "description": "Last line of output to return (-1 = all lines)."
+            }
+          ],
+          "returns": "str",
+          "docstring": {
+            "value": "Return the recorded terminal (stdout) output. Sends `ct/py-terminal` to the daemon, which translates it to `ct/load-terminal` on the backend."
+          },
+          "return_doc": "The terminal output as a string.",
+          "raises": [
+            "TraceError: If the daemon reports an error."
+          ]
+        },
+        "read_source": {
+          "name": "read_source",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "path",
+              "annotation": "str",
+              "description": "The source file path (as listed in `source_files` or in a `Location`)."
+            }
+          ],
+          "returns": "str",
+          "docstring": {
+            "value": "Read the content of a source file from the trace. Sends `ct/py-read-source` to the daemon, which translates it to a DAP `source` request on the backend. Unless the trace was opened with `host_source_reads=True`, only the recording's own copy of the file is read; a file it carries no copy of is refused."
+          },
+          "return_doc": "The file content as a string.",
+          "raises": [
+            "TraceError: If the daemon reports an error."
+          ]
+        },
+        "calls": {
+          "name": "calls",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "function_name",
+              "annotation": "Optional[str]",
+              "default": "None",
+              "description": "If provided, only return calls matching this name."
+            }
+          ],
+          "returns": "list[Call]",
+          "docstring": {
+            "value": "Return recorded function calls. Convenience wrapper around `calltrace` and `search_calltrace`."
+          },
+          "return_doc": "A list of `Call` instances."
+        },
+        "process_info": {
+          "name": "process_info",
+          "kind": "function",
+          "parameters": [],
+          "returns": "Process",
+          "docstring": {
+            "value": "Return metadata about the recorded process. .. note:: Not yet implemented -- will be available in a later milestone."
+          },
+          "raises": [
+            "NotImplementedError: Always."
+          ]
+        },
+        "memory_diff": {
+          "name": "memory_diff",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "event_a",
+              "annotation": "int",
+              "description": "GEID of the first snapshot to compare."
+            },
+            {
+              "name": "event_b",
+              "annotation": "int",
+              "description": "GEID of the second snapshot to compare."
+            },
+            {
+              "name": "max_diffs",
+              "annotation": "int",
+              "default": "16",
+              "description": "Cap on the number of differing pages returned in the response (default 16). `differing_pages` always reports the true total; `truncated` is set when `differing_pages > len(diffs)`."
+            }
+          ],
+          "returns": "MemoryDiffResult",
+          "docstring": {
+            "value": "Diff two `evMemorySnapshot` events captured by MCR. MCR's MW47 producer (`ct_interpose` on Windows) emits an `evMemorySnapshot` event into the calling thread's per-thread ring at every event boundary when `CT_MEMORY_SNAPSHOT_AT_EVENT=1` is set at recording time. The event carries page-granularity `xxh64` hashes of every writable region in the process. This method asks the daemon to compute the page-by-page diff between snapshot `event_a` and snapshot `event_b` (referenced by Global Event ID). It also scans every snapshot in the open interval `(event_a, event_b]` for the `earliest` one whose page hashes diverge from snapshot A — returned as `MemoryDiffResult.first_divergence_event_geid`. Agents binary- search on this field to localise the exact event boundary at which the missing-capture surface fired. See also: `examples/mcr_memory_diff_bisect.py` for a worked binary-search agent script, and the spec for the agentic cascade-peeling workflow in `codetracer-specs/Planned-Features/CodeTracer-MCP-Server.md`. Per `feedback_mcr_divergence_is_a_bug`: this primitive is diagnostic-only. It surfaces divergence; it must NEVER be used to normalise it away."
+          },
+          "return_doc": "A `MemoryDiffResult` describing the diff.",
+          "raises": [
+            "TraceError: If the daemon reports an error (no snapshot events recorded, GEIDs not found, decoder failure, etc.)."
+          ]
+        },
+        "memory_diff_record_vs_replay": {
+          "name": "memory_diff_record_vs_replay",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "replay_snapshot_path",
+              "annotation": "Union[str, Path]",
+              "description": "Filesystem path to the standalone snapshot file produced by the replayer (the value of `CT_REPLAY_SNAPSHOT_OUT_PATH` for that run)."
+            },
+            {
+              "name": "geid",
+              "annotation": "int",
+              "description": "GEID at which both the recorder and the replayer were configured to take their single-shot snapshot."
+            },
+            {
+              "name": "max_diffs",
+              "annotation": "int",
+              "default": "16",
+              "description": "Cap on the number of differing pages returned in the response (default 16). `differing_pages` always reports the true total; `truncated` is set when `differing_pages > len(diffs)`."
+            }
+          ],
+          "returns": "MemoryDiffResult",
+          "docstring": {
+            "value": "Diff the recorded memory snapshot at `geid` against the replayer's single-shot snapshot at the same GEID (MW47 Phase 3). Use this when you need to localise where the replay diverges from the recording, NOT where two snapshots inside a single recording diverge (that's `memory_diff`). The Phase 3 wire produces ONE matched pair per call: the recorded `evMemorySnapshot` event at `geid` plus the replayer's standalone snapshot file written by `CT_REPLAY_SNAPSHOT_AT_GEID=geid`. `Setup`: record the program with `CT_MEMORY_SNAPSHOT_AT_GEID=N`; replay it with the verify harness and `CT_REPLAY_SNAPSHOT_AT_GEID=N` plus `CT_REPLAY_SNAPSHOT_OUT_PATH=<some path>`; then call this method with the same `N` and the same `<some path>`. The worked example `examples/mcr_record_vs_replay_bisect.py` shows the full binary search. `Algorithm` (the user's 2026-06-01 description, verbatim): > \"We can do something like binary search. Capture snapshot at > event X. If the snapshots differ, look for divergence earlier. > If the snapshots are the same, look later.\" Each iteration re-records + re-replays at the new midpoint, then calls this method; the agent halves the search window until the first divergent GEID is pinned. **CLR non-determinism caveat**: if successive recordings produce diverging event streams (e.g. a CLR fixture whose JIT scheduling introduces a different GEID for \"the same logical operation\" across runs), the bisect may not converge — the agent can spot this by watching whether the diff at the same GEID changes between adjacent iterations. Per `feedback_mcr_divergence_is_a_bug`: this is diagnostic-only. Surface divergence; NEVER normalise it away."
+          },
+          "return_doc": "A `MemoryDiffResult` describing the diff. When the recorded and replayed snapshots agree on every page hash, `differing_pages == 0` and `first_divergence_event_geid == -1`. Otherwise `first_divergence_event_geid == geid`.",
+          "raises": [
+            "TraceError: If the daemon reports an error (recorded snapshot not found at `geid`, replay snapshot file missing / corrupt, GEIDs mismatched, etc.)."
+          ]
+        },
+        "digest": {
+          "name": "digest",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "question",
+              "annotation": "Optional[str]",
+              "default": "None"
+            },
+            {
+              "name": "focus",
+              "annotation": "Optional[str]",
+              "default": "None"
+            },
+            {
+              "name": "budget_tokens",
+              "annotation": "int",
+              "default": "1500"
+            },
+            {
+              "name": "fmt",
+              "annotation": "str",
+              "default": "'text'"
+            }
+          ],
+          "returns": "",
+          "docstring": {
+            "value": "Summarise this recording within `budget_tokens`. Returns a `codetracer.digest.Digest`: `.text` to read, `.to_json()` to parse. `question` ranks the sections and may name a focus; `focus` is `function:<name>`, `line:<path>:<line>` or `variable:<name>`. Raises `ValueError` for a budget outside 200..8000 or a malformed focus."
+          }
+        },
+        "failure_path": {
+          "name": "failure_path",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "symptom",
+              "annotation": "Optional[dict]",
+              "default": "None"
+            },
+            {
+              "name": "max_hops",
+              "annotation": "int",
+              "default": "12"
+            },
+            {
+              "name": "budget_tokens",
+              "annotation": "int",
+              "default": "1500"
+            }
+          ],
+          "returns": "",
+          "docstring": {
+            "value": "Trace a symptom back to its cause. `symptom` is `{\"kind\": \"error\", \"index\": 0}` (the default), `{\"kind\": \"value\", \"path\": ..., \"line\": ..., \"variable\": ..., \"hit\": 1}` or `{\"kind\": \"output\", \"text\": ...}`. Returns a `codetracer.failure_path.FailurePath` with `.hops`, `.root_candidates`, `.text` and `.to_json()`. Raises `ValueError` when the symptom cannot be resolved."
+          }
+        },
+        "close": {
+          "name": "close",
+          "kind": "function",
+          "parameters": [],
+          "returns": "None",
+          "docstring": {
+            "value": "Release resources associated with this trace. Sends `ct/close-trace` to the daemon and closes the socket."
+          }
+        }
+      }
+    },
+    "open_trace": {
+      "name": "open_trace",
+      "kind": "function",
+      "parameters": [
+        {
+          "name": "path",
+          "annotation": "Union[str, Path]",
+          "description": "Filesystem path to the trace directory or file."
+        },
+        {
+          "name": "daemon_socket",
+          "annotation": "Optional[Union[str, Path]]",
+          "default": "None",
+          "description": "Optional explicit path to the daemon's Unix socket. When `None`, `codetracer.connection.default_daemon_socket_path` decides: the socket the daemon handed to this process, else the one the daemon resolves for itself."
+        },
+        {
+          "name": "host_source_reads",
+          "annotation": "bool",
+          "default": "False",
+          "description": "Whether the trace session may read the recording's listed sources from the replay host (its working tree). Off by default: source text, line text and source-derived names then come only from the copies the recording carries. A source list is recording content and can name any file on the machine that replays it, so turn this on only for recordings of your own programs."
+        },
+        {
+          "name": "daemon_fd",
+          "annotation": "Optional[int]",
+          "default": "None",
+          "description": "A connected socket to the daemon this process inherited, used instead of `daemon_socket`. The daemon hands one to a script it runs confined, which may not open a socket itself."
+        }
+      ],
+      "returns": "Trace",
+      "docstring": {
+        "value": "Open a recorded trace for inspection. Connects to the daemon, sends `ct/open-trace`, and returns a `Trace` handle with the initial execution position already populated."
+      },
+      "return_doc": "A `Trace` instance connected to the backend daemon.",
+      "raises": [
+        "TraceNotFoundError: If `path` does not exist or is not a valid trace.",
+        "TraceError: If the daemon is not reachable or returns an error."
+      ]
+    },
+    "Location": {
+      "name": "Location",
+      "kind": "class",
+      "docstring": {
+        "value": "A source-code location (path, line, optional column)."
+      },
+      "members": {}
+    },
+    "Variable": {
+      "name": "Variable",
+      "kind": "class",
+      "docstring": {
+        "value": "A captured variable value at a specific point in execution."
+      },
+      "members": {}
+    },
+    "Frame": {
+      "name": "Frame",
+      "kind": "class",
+      "docstring": {
+        "value": "A single call-frame on the execution stack."
+      },
+      "members": {}
+    },
+    "FlowStep": {
+      "name": "FlowStep",
+      "kind": "class",
+      "docstring": {
+        "value": "One step in a value trace (a single executed source line). Each step captures the variable state before and after execution of the line, along with loop context (which loop iteration the step belongs to, if any)."
+      },
+      "members": {}
+    },
+    "Flow": {
+      "name": "Flow",
+      "kind": "class",
+      "docstring": {
+        "value": "A value trace: a contiguous sequence of executed steps with variable values. Value trace (omniscience) is CodeTracer's signature feature: it shows all variable values across execution of a function or a specific line."
+      },
+      "members": {}
+    },
+    "Loop": {
+      "name": "Loop",
+      "kind": "class",
+      "docstring": {
+        "value": "A detected loop in the execution trace."
+      },
+      "members": {}
+    },
+    "Call": {
+      "name": "Call",
+      "kind": "class",
+      "docstring": {
+        "value": "A recorded function/method call."
+      },
+      "members": {}
+    },
+    "Event": {
+      "name": "Event",
+      "kind": "class",
+      "docstring": {
+        "value": "A trace event (e.g. stdout output, stderr output, signal)."
+      },
+      "members": {}
+    },
+    "Process": {
+      "name": "Process",
+      "kind": "class",
+      "docstring": {
+        "value": "A process in a multi-process trace. Multi-process traces contain multiple recorded processes that can be individually selected and queried. Single-process traces expose exactly one `Process` entry."
+      },
+      "members": {}
+    },
+    "MemoryDiffResult": {
+      "name": "MemoryDiffResult",
+      "kind": "class",
+      "docstring": {
+        "value": "Result of `Trace.memory_diff`. Reports the writable-memory pages whose page hash differs between two `evMemorySnapshot` events in the trace and — crucially for the cascade-peeling workflow — the GEID of the `earliest` snapshot between the two endpoints whose hashes diverge from snapshot A. Agents binary-search on `first_divergence_event_geid` to localise the precise event boundary at which the missing-capture surface fired. See also: `feedback_mcr_divergence_is_a_bug` (no slight divergence is tolerable; the diff is the diagnostic, never a normaliser)."
+      },
+      "members": {}
+    },
+    "MemoryPageDiff": {
+      "name": "MemoryPageDiff",
+      "kind": "class",
+      "docstring": {
+        "value": "A single page that differs between two memory snapshots. Returned inside `MemoryDiffResult.diffs` when `Trace.memory_diff` finds writable-memory differences between two `evMemorySnapshot` events captured by MCR's MW47 producer (`ct_interpose/src/ct_interpose/recording/memory_snapshot_windows.nim`)."
+      },
+      "members": {}
+    },
+    "OriginChain": {
+      "name": "OriginChain",
+      "kind": "class",
+      "docstring": {
+        "value": "The full origin chain returned by `ct/originChain`. See spec §4.1 for the wire-side type definition. Instances are immutable; iterate over `hops` to walk the chain."
+      },
+      "members": {
+        "from_wire": {
+          "name": "from_wire",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "data",
+              "annotation": "dict"
+            }
+          ],
+          "returns": "OriginChain",
+          "docstring": {
+            "value": "Parse a JSON dict (the DAP response `body`) into a chain. The wire shape is camelCase and matches the rendering of `db_backend::task::OriginChain`. Missing fields fall back to sensible defaults so this method accepts both fully-populated responses and stub fixtures used in unit tests."
+          },
+          "labels": [
+            "classmethod"
+          ]
+        },
+        "hop_count": {
+          "name": "hop_count",
+          "kind": "function",
+          "parameters": [],
+          "returns": "int",
+          "docstring": {
+            "value": ""
+          },
+          "labels": [
+            "property"
+          ]
+        },
+        "to_text": {
+          "name": "to_text",
+          "kind": "function",
+          "parameters": [],
+          "returns": "str",
+          "docstring": {
+            "value": "Render the chain in the ASCII layout from spec §3.2. Newest hop first; each hop emits two lines (location + source text); the terminator is the final row. This is what the CLI produces when invoked with `--format text`."
+          }
+        },
+        "to_markdown": {
+          "name": "to_markdown",
+          "kind": "function",
+          "parameters": [],
+          "returns": "str",
+          "docstring": {
+            "value": "Render the chain as a GitHub-friendly markdown report."
+          }
+        }
+      }
+    },
+    "OriginHop": {
+      "name": "OriginHop",
+      "kind": "class",
+      "docstring": {
+        "value": "One hop in a value-origin chain — mirrors `db_backend::task::OriginHop`."
+      },
+      "members": {
+        "from_wire": {
+          "name": "from_wire",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "data",
+              "annotation": "dict"
+            }
+          ],
+          "returns": "OriginHop",
+          "docstring": {
+            "value": ""
+          },
+          "labels": [
+            "classmethod"
+          ]
+        }
+      }
+    },
+    "OperandSnapshot": {
+      "name": "OperandSnapshot",
+      "kind": "class",
+      "docstring": {
+        "value": "One operand value sampled at a Computational hop. Mirrors `db_backend::task::OperandSnapshot`. `value` is rendered by `Trace._value_str`-equivalent logic at parse time so callers don't have to know about the wire's nested `ValueRecordWithType` envelope."
+      },
+      "members": {
+        "from_wire": {
+          "name": "from_wire",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "data",
+              "annotation": "dict"
+            }
+          ],
+          "returns": "OperandSnapshot",
+          "docstring": {
+            "value": ""
+          },
+          "labels": [
+            "classmethod"
+          ]
+        }
+      }
+    },
+    "FrameTransition": {
+      "name": "FrameTransition",
+      "kind": "class",
+      "docstring": {
+        "value": "Per-hop frame-transition descriptor."
+      },
+      "members": {
+        "from_wire": {
+          "name": "from_wire",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "data",
+              "annotation": "dict"
+            }
+          ],
+          "returns": "FrameTransition",
+          "docstring": {
+            "value": ""
+          },
+          "labels": [
+            "classmethod"
+          ]
+        }
+      }
+    },
+    "Terminator": {
+      "name": "Terminator",
+      "kind": "class",
+      "docstring": {
+        "value": "Closed terminator descriptor surfaced in `OriginChain.terminator`."
+      },
+      "members": {
+        "from_wire": {
+          "name": "from_wire",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "data",
+              "annotation": "dict"
+            }
+          ],
+          "returns": "Terminator",
+          "docstring": {
+            "value": ""
+          },
+          "labels": [
+            "classmethod"
+          ]
+        }
+      }
+    },
+    "OriginMetrics": {
+      "name": "OriginMetrics",
+      "kind": "class",
+      "docstring": {
+        "value": "Per-chain budget metrics."
+      },
+      "members": {
+        "from_wire": {
+          "name": "from_wire",
+          "kind": "function",
+          "parameters": [
+            {
+              "name": "data",
+              "annotation": "Optional[dict]"
+            }
+          ],
+          "returns": "OriginMetrics",
+          "docstring": {
+            "value": ""
+          },
+          "labels": [
+            "classmethod"
+          ]
+        }
+      }
+    },
+    "OriginKind": {
+      "name": "OriginKind",
+      "kind": "class",
+      "docstring": {
+        "value": "Per-hop classification — mirrors `db_backend::task::OriginKind`."
+      },
+      "members": {}
+    },
+    "TerminatorKind": {
+      "name": "TerminatorKind",
+      "kind": "class",
+      "docstring": {
+        "value": "Why the backward search stopped — mirrors `db_backend::task::TerminatorKind`."
+      },
+      "members": {}
+    },
+    "FrameTransitionKind": {
+      "name": "FrameTransitionKind",
+      "kind": "class",
+      "docstring": {
+        "value": "Whether a hop crosses `into` a callee or out of one."
+      },
+      "members": {}
+    },
+    "TraceError": {
+      "name": "TraceError",
+      "kind": "class",
+      "docstring": {
+        "value": "Base exception for all CodeTracer trace operations."
+      },
+      "members": {}
+    },
+    "TraceNotFoundError": {
+      "name": "TraceNotFoundError",
+      "kind": "class",
+      "docstring": {
+        "value": "Raised when the requested trace does not exist or cannot be opened."
+      },
+      "members": {}
+    },
+    "NavigationError": {
+      "name": "NavigationError",
+      "kind": "class",
+      "docstring": {
+        "value": "Raised when a navigation operation is invalid. Examples include stepping past the end of the trace, seeking to an invalid step index, or requesting a frame that does not exist."
+      },
+      "members": {}
+    },
+    "ExpressionError": {
+      "name": "ExpressionError",
+      "kind": "class",
+      "docstring": {
+        "value": "Raised when an expression cannot be evaluated in the current context. This may happen because the expression references variables that are not in scope, contains syntax errors, or the backend reports an evaluation failure."
+      },
+      "members": {}
+    }
+  }
+}
