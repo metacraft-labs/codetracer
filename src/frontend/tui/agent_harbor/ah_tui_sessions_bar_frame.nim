@@ -371,6 +371,14 @@ proc drawSessionsBarFrame*(c: var AhCanvas; story: SessionsBarStory;
     let dockW = min(width, SessionsBarDockCells)
     discard c.node(body, g.body.row, 0, dockW, g.body.height, [("sb-dock", "true")])
     c.drawSessionList(vm, g.body.row, 0, dockW, g.body.height)
+    if c.p.mode == dmLight and dockW < width:
+      # Where the web draws the dock's right border, Light fills the column
+      # with the border's own colour (border/primary, #a8a49c), as the
+      # changes inbox's gap does: since D-44 Light's surface greys are all
+      # on the list's edge (its panel, head band, group headers and
+      # selected row) or the empty window's canvas beside it.
+      c.area("dock-gap", g.body.row, dockW, 1, g.body.height,
+             tokenHexOf(dtColorsUiBorderPrimary, c.p.mode))
     return
   if not ready: return
   let up = setting.placement == sbpBottom

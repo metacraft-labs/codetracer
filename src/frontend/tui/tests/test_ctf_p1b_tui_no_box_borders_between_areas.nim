@@ -20,6 +20,15 @@
 ##     above the other belong to different areas, their backgrounds must
 ##     differ, so every boundary the web draws with a hairline is one the
 ##     terminal draws with a change of ground;
+##   * AND THE ROLES BEHIND THOSE GROUNDS DIFFER IN BOTH MODES: every pair of
+##     grounds the views put side by side, resolved from the palette for
+##     Dark and Light (`groundPairProblems`), differs, and a notice and a
+##     dropped surface keep their 1.3:1 step. The design system can give two
+##     roles one colour in a mode: D-44 (`docs/UI-Design-Decisions.md`) made
+##     Light's window, card, raised surface and field one (#f7f6f4), so the
+##     terminal takes its head band, group headers, status line, playback
+##     bar, notices and dropped surfaces from roles that stay apart there,
+##     and a change that merges two of them again is reported by role;
 ##   * AND EVERY AREA IS ITS OWN GROUND: the cells along an area's edges are on
 ##     the background the area declared, so the check above reads the
 ##     grounds the areas really have;
@@ -44,12 +53,14 @@ import ../../../common/assertion_tally
 from std/unicode import runes, Rune, `$`
 
 import ../agent_harbor/ah_tui_stories
+from ../agent_harbor/ah_tui_session_views import noticeGround
 import ../../stories/agent_harbor_pending_views
 import ../../styles/generated/design_tokens
 
-const ExpectedAssertions = 23
+const ExpectedAssertions = 25
   ## 17, then 1 for the pending views (CTF-P4 step 3c), then 5 for the
-  ## by-mode parse (`byModeNames`).
+  ## by-mode parse (`byModeNames`), then 2 for the grounds' roles
+  ## (`groundPairProblems`).
 
 const Modes = [dmDark, dmLight]
 
@@ -164,6 +175,68 @@ proc byModeNames*(value: string): seq[string] =
     for n in result.mitems: n = n.strip
   else:
     result = @[value, value]
+
+proc groundPairProblems*(p: AhPalette; t: AhTone): seq[string] =
+  ## The boundary rule on the roles themselves: every pair of grounds the
+  ## views put side by side or one above the other (`AhTone`'s, the status
+  ## line's, a tab bar's notice's and a dropped surface's), resolved for
+  ## `p`'s mode with the area surfaces `t`, must differ; and a notice and a
+  ## dropped surface keep the 1.3:1 step off what they lie on or cover that
+  ## TUI §3.4 gives them (`DropGroundMinContrast`). The story check above
+  ## reads the grounds the views drew; this one names the two roles a
+  ## design-system change made one colour, in either mode (D-44 made Light's
+  ## window, card, raised surface and field one colour, #f7f6f4, and its
+  ## secondary-hover and tertiary surfaces one, #d9d6d1).
+  var c = newAhCanvas(1, 1, p)
+  c.tone = t
+  let statusLine = c.statusLineInks.ground
+  let notice = noticeGround(p)
+  let dropOverWindow = dropGround(p, [t.frame])
+  let dropOverPanel = dropGround(p, [t.body])
+  let pairs = [
+    ("a panel frame's header", t.frame, "a section head band", t.head),
+    ("the window", t.frame, "a panel", t.body),
+    ("a section head band", t.head, "a panel", t.body),
+    ("a panel", t.body, "a stripe", t.band),
+    ("a group header", t.group[0], "the next group header", t.group[1]),
+    ("a section head band", t.head, "the first group header", t.group[0]),
+    ("the window", t.frame, "a group header", t.group[0]),
+    ("a panel", t.body, "a group header", t.group[0]),
+    ("a panel", t.body, "a group header", t.group[1]),
+    ("a section head band", t.head, "the fleet's filters", t.filters),
+    # What a head band carries, or has under it: a control (the inbox's
+    # stepper, the control center's launch), the chosen filter, the
+    # active tab (the changes inbox's) and the selected row.
+    ("a section head band", t.head, "a control on it", t.chip),
+    ("a section head band", t.head, "the chosen filter on it", t.chosen),
+    ("a section head band", t.head, "the active tab on it", p.activeTab),
+    ("a section head band", t.head, "the selected row under it", p.activeRow),
+    ("a group header", t.group[0], "the selected row under it", p.activeRow),
+    ("a group header", t.group[1], "the selected row under it", p.activeRow),
+    ("the window", t.frame, "the playback bar", t.playbackBar),
+    ("a panel", t.body, "the playback bar", t.playbackBar),
+    ("the window", t.frame, "the status line", statusLine),
+    ("a panel", t.body, "the status line", statusLine),
+    ("a stripe", t.band, "the status line", statusLine),
+    ("a selected row", p.activeRow, "the status line", statusLine),
+    ("the control center's canvas", p.canvas, "the status line", statusLine),
+    ("the control center's canvas", p.canvas, "the playback bar", t.playbackBar),
+    ("the tab bar", t.frame, "a tab bar's notice", notice),
+    ("the active tab", p.activeTab, "a tab bar's notice", notice),
+    ("the window", t.frame, "a surface dropped over it", dropOverWindow),
+    ("a panel", t.body, "a surface dropped over it", dropOverPanel),
+    ("the open tab it hangs from", p.activeTab, "a surface dropped over the window", dropOverWindow),
+    ("the open tab it hangs from", p.activeTab, "a surface dropped over a panel", dropOverPanel)]
+  for (a, ga, b, gb) in pairs:
+    if ga == gb:
+      result.add $p.mode & ": " & a & " and " & b & " share the ground " & ga
+  for (what, ground, under) in [("a tab bar's notice", notice, t.frame),
+                                ("a surface dropped over the window", dropOverWindow, t.frame),
+                                ("a surface dropped over a panel", dropOverPanel, t.body)]:
+    let ratio = contrastOf(ground, under)
+    if ratio < DropGroundMinContrast:
+      result.add $p.mode & ": " & what & " (" & ground & ") is " &
+        formatFloat(ratio, ffDecimal, 2) & ":1 off " & under
 
 const CardlessRowFacts = ["card", "test", "vcs-row", "item"]
   ## CTF-P3's rows: a spec card, a test, a Code tab file, an inbox row.
@@ -302,6 +375,23 @@ suite "CTF-P1b: the checks can fail":
       discard m.canvas.put(r, open.col + open.width - 1, " ", m.canvas.p.textBody,
                            bg = m.canvas.p.menu)
     ck cardlessRowProblems(m.canvas).len > 0
+
+suite "CTF-P1b: the terminal's area grounds stay apart in both modes":
+  test "every pair of grounds the views put side by side differs, Dark and Light":
+    var problems: seq[string]
+    for mode in Modes:
+      let p = ahPalette(mode)
+      problems.add groundPairProblems(p, tone(p))
+    for problem in problems: echo "  ", problem
+    ck problems.len == 0
+
+  test "a head band on the window's colour is reported":
+    # The check can fail: Light's head band as it was before D-44 reached
+    # the terminal, on the card, which D-44 made the window's own colour.
+    let p = ahPalette(dmLight)
+    var t = tone(p)
+    t.head = p.menu
+    ck groundPairProblems(p, t).len > 0
 
 suite "CTF-P1c: an ended mark and word keep their contrast on every surface":
   # The ended role is grey, and grey has no hue to fall back on: on Light's

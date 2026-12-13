@@ -115,13 +115,15 @@ type
     stripe*: string      ## every other row: the fleet rows' stripe (`AhTone.band`)
     groupHead*: string
       ## A group's head (a spec tier, a milestone, a server): Dark
-      ## surface/base/raised (#161616), Light surface/base/card (#dbd6cc),
-      ## each off the panel and the stripe.
+      ## surface/base/raised (#161616), Light the second group header's
+      ## ground (`AhTone.group`, tertiary-hover #cfccc7 since D-44), each
+      ## off the panel and the stripe.
     tabBand*: string
-      ## The tab bar and the Previous / Next bar: Dark surface/base/canvas
-      ## (#1b1b1b), Light surface/base/raised (#f3f3f3): off the head band
-      ## above and off a group's head below (Dark's raised is the group
-      ## head's own).
+      ## The tab bar and the Previous / Next bar: surface/base/canvas in
+      ## both modes (Dark #1b1b1b, Light #e4e2df): off the head band above
+      ## and off a group's head, a stripe and a degraded note below (Dark's
+      ## raised is the group head's own; Light's, the stripe's colour since
+      ## D-44).
     activeTab*: string
       ## The explanation strip and a shown side's toggle: the session strip's
       ## active-tab grey.
@@ -129,11 +131,15 @@ type
       ## The active tab: the selection's ground, off the band and off the
       ## controls' grey of a select under it.
     selection*: string   ## the item on screen: the palette's selection tint over the panel
-    control*: string     ## a button, a closed select: `AhTone.chip`
+    control*: string
+      ## A button, a closed select: `AhTone.chip` in Dark; Light
+      ## border/primary (#a8a49c), the web's outline colour, off every
+      ## Light surface grey (see `p3Grounds`).
     strip*: string
       ## The explanation strip over a page reached by Previous / Next: Dark
-      ## the active tab's grey (#3c3c3c), Light surface/base/card (#dbd6cc),
-      ## off the rows above it and the page under it.
+      ## the active tab's grey (#3c3c3c), Light surface/base/canvas
+      ## (#e4e2df; its card, #dbd6cc before D-44, is now its stripe's
+      ## colour), off the rows above it and the page under it.
     field*: string
       ## A text field: Dark surface/base/raised (#161616, a well 1.29:1 off
       ## the panel), Light surface/base/canvas (#d2ccc1, 1.25:1); the
@@ -142,23 +148,42 @@ type
     banner*: string      ## a question's banner: `AhTone.head`
     gap*: string
       ## The column between the inbox's rows and the page beside them: Dark
-      ## surface/primary/tertiary-hover (#414141), Light surface/base/canvas
-      ## (#d2ccc1), off every ground the column touches.
+      ## surface/primary/tertiary-hover (#414141), Light border/primary
+      ## (#a8a49c, the web's border there: Light's five surface greys since
+      ## D-44 are all on the rows beside it or the band above), off every
+      ## ground the column touches.
 
 proc p3Grounds*(c: AhCanvas): P3Grounds =
   let dark = c.p.mode == dmDark
   P3Grounds(panel: c.tone.body, stripe: c.tone.band,
             groupHead: (if dark: c.tone.group[0] else: c.tone.group[1]),
-            tabBand: (if dark: tokenHexOf(dtColorsUiSurfaceBaseCanvas, c.p.mode)
-                      else: c.tone.filters),
+            # Light's raised surface (the fleet's filters) is its stripe's
+            # colour since D-44, so Light takes the canvas, as Dark does.
+            tabBand: tokenHexOf(dtColorsUiSurfaceBaseCanvas, c.p.mode),
             activeTab: c.p.activeTab, tabActive: selectedGround(c.p),
-            selection: selectedGround(c.p), control: c.tone.chip,
-            strip: (if dark: c.p.activeTab else: c.p.menu),
+            # Light's chip grey (tertiary, #d9d6d1) is its selection's
+            # since D-44, which a select under the active tab or a Previous
+            # / Next button over the item on screen would meet, and every
+            # other Light surface grey is a ground a control lies on or
+            # touches (the panel, the stripe, the band, the head band, a
+            # group's head). Light fills a control with the colour the web
+            # outlines it in, border/primary (#a8a49c; the body ink 6.0:1,
+            # the label ink 4.9:1 on it).
+            selection: selectedGround(c.p),
+            control: (if dark: c.tone.chip
+                      else: tokenHexOf(dtColorsUiBorderPrimary, c.p.mode)),
+            # Light's card is its stripe's colour since D-44: the canvas.
+            strip: (if dark: c.p.activeTab else: c.p.canvas),
             field: (if dark: tokenHexOf(dtColorsUiSurfaceBaseRaised, c.p.mode)
                     else: tokenHexOf(dtColorsUiSurfaceBaseCanvas, c.p.mode)),
             banner: c.tone.head,
+            # The column where the web draws the list's right border. Light
+            # has five surface greys since D-44 and the list beside it uses
+            # all of them (its panel, stripe, selection and group head, the
+            # tab band above), so Light fills the column with the border's
+            # own colour, border/primary (#a8a49c).
             gap: (if dark: tokenHexOf(dtColorsUiSurfacePrimaryTertiaryHover, c.p.mode)
-                  else: tokenHexOf(dtColorsUiSurfaceBaseCanvas, c.p.mode)))
+                  else: tokenHexOf(dtColorsUiBorderPrimary, c.p.mode)))
 
 proc stripeOf*(g: P3Grounds; index: int): string =
   ## Row `index`'s ground in a striped list: the panel, then the stripe.

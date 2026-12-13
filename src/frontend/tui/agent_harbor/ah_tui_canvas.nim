@@ -130,13 +130,16 @@ type
     ## part is the terminal's own choice (the web draws hairlines there).
     frame*: string   ## the window and a panel frame's header row: surface/primary/default
     body*: string    ## a panel body, a list: surface/base/panel
-    head*: string    ## a section head band (title, filters, columns)
+    head*: string
+      ## A section head band (title, filters, columns): Dark
+      ## surface/primary/secondary-hover; Light tertiary-hover (see `tone`).
     band*: string    ## a striped row (Dark: the web's `bandOf`; Light: lighter, see `tone`)
     group*: array[2, string]
       ## A group or status header between rows, by its index's parity: two
       ## folded groups are neighbours, and must not share a ground. Where
       ## the web draws a hairline under each header, the terminal changes
-      ## the ground instead.
+      ## the ground instead. The second is the head band's ground, so the
+      ## first group under a head band takes the first.
     filters*: string ## the fleet's filter strip, between two head bands
     menu*: string
       ## surface/base/card, the web's dropdown surface: a dropped surface's
@@ -153,7 +156,7 @@ type
     milestoneBand*: string
       ## Every other milestone of Initiative Progress at its wide width: the
       ## web's band (`.ah-milestone:nth-child(even)`: Dark's secondary-hover,
-      ## Light's card), a step darker than Light's panel. Unlike `band` it
+      ## Light's card), a step off Light's panel (lighter since D-44). Unlike `band` it
       ## needs no lighter Light ground: a milestone row carries no status word,
       ## only its mark and its caption-coloured counts, which read on the card
       ## as on the web.
@@ -161,8 +164,10 @@ type
       ## A story host's playback bar (`ah_tui_playback_bar`): a step off the
       ## window's ground and a panel's in both modes, where the web and GPUI
       ## draw a hairline above the bar. Dark: surface/base/raised (#161616,
-      ## below the window's #1b1b1b and the panel's #282828); Light: the
-      ## card (#dbd6cc, below the panel's #e6e2db and the window's #f8f6f2).
+      ## below the window's #1b1b1b and the panel's #282828); Light:
+      ## surface/primary/tertiary-hover (#cfccc7), the status line's, below
+      ## the window's #f7f6f4, the panel's #efeeec and the canvas (#e4e2df)
+      ## a control center's story ends on.
 
 # ---------------------------------------------------------------------------
 # Colours
@@ -187,21 +192,51 @@ proc tokenHexOf*(token: DesignToken; mode: DesignMode): string =
 proc tone*(p: AhPalette): AhTone =
   ## The terminal's area surfaces. Dark steps away from the panel (#282828)
   ## both ways — the frame and the group headers darker, the head band
-  ## lighter — and Light likewise around its warm panel, so two neighbouring
+  ## lighter — and Light around its panel likewise, so two neighbouring
   ## areas never share a ground.
+  ##
+  ## Light is the design system's Light mode (D-44 in
+  ## `docs/UI-Design-Decisions.md`): the window (`surface/primary/default`),
+  ## the card, the raised surface and a field (`surface/input/default`) are
+  ## ONE colour there (#f7f6f4), the lightest; the panel is a step under it
+  ## (#efeeec), the canvas another (#e4e2df) and the hover and tertiary
+  ## surfaces one more (#d9d6d1), which is also the active tab's, the
+  ## active row's and a chip's; tertiary-hover (#cfccc7) is the last step.
+  ## The web parts those surfaces with hairlines; the terminal, which draws
+  ## none (TUI §3.4), takes every area that meets the window from a role
+  ## that is not the window's colour: the head band, the playback bar and
+  ## the status line tertiary-hover, the one step that is neither the
+  ## window's, the panel's, the canvas a control center is drawn on, nor
+  ## the #d9d6d1 a chip, the active tab or the selected row puts on or
+  ## beside them; the group headers the canvas, then the head band's
+  ## ground.
   let dark = p.mode == dmDark
   AhTone(frame: p.ground, body: p.panel,
-         head: (if dark: p.hover else: p.menu),
+         # Dark surface/primary/secondary-hover. Light tertiary-hover
+         # (#cfccc7): 1.48:1 off the window, 1.38:1 off the panel, 1.24:1
+         # off the canvas and 1.10:1 off the #d9d6d1 a chip, the active tab
+         # or the selected row puts on or under the band, which
+         # secondary-hover would equal. The card, which Light took before
+         # D-44 (#dbd6cc), is now the window's own colour. The caption ink
+         # reads at 4.36:1 on it (3.1:1 on the card before D-44).
+         head: (if dark: p.hover
+                else: tokenHexOf(dtColorsUiSurfacePrimaryTertiaryHover, p.mode)),
          # Light's stripe is the window's ground, a step LIGHTER than the
          # panel: on the card (the web's band) the status words fell to
          # about 2.3:1 (green `running` on #dbd6cc), below their 2.5:1 on
          # the panel itself; on this ground they read at about 3:1.
          band: (if dark: p.hover else: p.ground),
-         # surface/base/raised: a step off the window's ground in both modes
-         # (#161616 against #1b1b1b, #f3f3f3 against #f8f6f2), so a group
-         # header at a sidebar's edge is not read as the window.
-         group: [tokenHexOf(dtColorsUiSurfaceBaseRaised, p.mode),
-                 (if dark: p.hover else: p.menu)],
+         # A step off the window's ground in both modes, so a group header
+         # at a sidebar's edge is not read as the window: Dark
+         # surface/base/raised (#161616 against #1b1b1b). Light's raised
+         # surface is the window's own colour (D-44) and its hover surface
+         # the selected row's (#d9d6d1), so Light takes the canvas
+         # (#e4e2df), on which the caption ink of a header's counts reads at
+         # 5.4:1. The second is the head band's ground.
+         group: [(if dark: tokenHexOf(dtColorsUiSurfaceBaseRaised, p.mode)
+                  else: p.canvas),
+                 (if dark: p.hover
+                  else: tokenHexOf(dtColorsUiSurfacePrimaryTertiaryHover, p.mode))],
          filters: tokenHexOf(dtColorsUiSurfaceBaseRaised, p.mode),
          menu: p.menu,
          # Dark's tertiary is its stripe's ground: a chip on a stripe takes
@@ -211,7 +246,7 @@ proc tone*(p: AhPalette): AhTone =
          chosen: p.activeTab,
          milestoneBand: (if dark: p.hover else: p.menu),
          playbackBar: (if dark: tokenHexOf(dtColorsUiSurfaceBaseRaised, p.mode)
-                       else: p.menu))
+                       else: tokenHexOf(dtColorsUiSurfacePrimaryTertiaryHover, p.mode)))
 
 proc luminanceOf*(hex: string): float =
   ## WCAG 2 relative luminance of `#rrggbb`
@@ -240,12 +275,20 @@ proc dropGround*(p: AhPalette; covered: openArray[string]): string =
   ## both): the card, the web's dropdown surface, where it is at least
   ## `DropGroundMinContrast` off every one of them, else the next surface
   ## role that is -- `surface/primary/secondary-hover`, then
-  ## `-tertiary-hover`. Light's card is 1.34:1 off the window but 1.12:1
-  ## off its panel; Dark's 1.14:1 and 1.03:1. The one rule every dropped
-  ## surface takes, so the popup and the menus never differ over one ground.
+  ## `-tertiary-hover`. Light's card is the window's own colour (D-44) and
+  ## 1.07:1 off its panel; Dark's 1.14:1 and 1.03:1. The one rule every
+  ## dropped surface takes, so the popup and the menus never differ over one
+  ## ground.
+  ##
+  ## A role that is the active tab's grey is passed over: every dropped
+  ## surface hangs from a tab or a control drawn on that grey while it is
+  ## open, so on it the surface would run into its own anchor. In Light the
+  ## secondary-hover and tertiary surfaces are one colour (#d9d6d1, D-44),
+  ## and the active tab is the tertiary one.
   let candidates = [p.menu, p.hover,
                     tokenHexOf(dtColorsUiSurfacePrimaryTertiaryHover, p.mode)]
   for candidate in candidates:
+    if candidate == p.activeTab: continue
     var clear = true
     for ground in covered:
       if contrastOf(candidate, ground) < DropGroundMinContrast: clear = false
@@ -256,13 +299,17 @@ proc statusLineInks*(c: AhCanvas): tuple[ground, ink: string] =
   ## The status line's ground and its items' ink (a story's status line: the
   ## gaze mark's, the process switcher's hint), on a ground no area of the
   ## control center above it takes. Dark: `surface/base/raised` (#161616),
-  ## the items in the caption role (about 9:1). Light: `surface/base/card`
-  ## (#dbd6cc, 1.34:1 off a highlighted row's #f8f6f2 and 1.12:1 off the
-  ## panel), where the caption role falls to 3.2:1, so the items and the
-  ## mark take the label role (follow-up review round 2: `raised` was 1.03:1
-  ## off a highlighted initiative row at the sidebar's foot).
+  ## the items in the caption role (about 9:1). Light:
+  ## `surface/primary/tertiary-hover` (#cfccc7: 1.48:1 off the window's
+  ## #f7f6f4, 1.38:1 off the panel, 1.24:1 off the canvas a control center
+  ## is drawn on and 1.10:1 off a highlighted row's #d9d6d1), the items and
+  ## the mark in the label role (7.8:1; follow-up review round 2). Light's
+  ## card, which it took before D-44, is now the window's own colour, the
+  ## canvas (the web's status bar, D-46) is the control center's, and
+  ## `raised` was 1.03:1 off a highlighted initiative row at the sidebar's
+  ## foot.
   if c.p.mode == dmDark: (tokenHexOf(dtColorsUiSurfaceBaseRaised, c.p.mode), c.p.textCaption)
-  else: (tokenHexOf(dtColorsUiSurfaceBaseCard, c.p.mode), c.p.textLabel)
+  else: (tokenHexOf(dtColorsUiSurfacePrimaryTertiaryHover, c.p.mode), c.p.textLabel)
 
 proc selectedGround*(p: AhPalette): string =
   ## The palette's selection tint over the panel (the changes inbox's active

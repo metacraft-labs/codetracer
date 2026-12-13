@@ -530,10 +530,14 @@ proc draw*(m: AhTuiMount) =
       # (`agent_activity_feed`, laid out by `app/views/agent_activity_pane`'s
       # `layoutAgent`), each span in the palette's ink for its style -- and
       # a column on the raised ground between them (a step off the window,
-      # the head band and the panel).
+      # the head band and the panel). Light's raised surface is the
+      # window's own colour since D-44, so Light takes the canvas
+      # (#e4e2df), which neither half draws.
       let half = m.cols div 2
       c.drawSessionActivity(m.timeline, top, 0, half - 1, h, press)
-      c.area("against-gap", top, half - 1, 1, h, c.tone.filters)
+      let gapGround = if c.p.mode == dmDark: c.tone.filters
+                      else: c.p.canvas
+      c.area("against-gap", top, half - 1, 1, h, gapGround)
       c.area("card-feed", top, half, m.cols - half, h, c.tone.body)
       let cards = m.cards.cards
       # The caption over the cards half (`AgainstCardsCaption`): today's

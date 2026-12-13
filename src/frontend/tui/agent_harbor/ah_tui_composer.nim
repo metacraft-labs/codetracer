@@ -203,9 +203,12 @@ proc inksFor*(c: AhCanvas): Inks =
     result.cited = p.tertiary
     result.citedText = p.textBody
     result.control = p.menu
-    # The app's input ground, near the window's own; not the sheet's, which
-    # a field on a band's last row would meet under it.
-    result.field = tokenHexOf(dtColorsUiSurfaceBaseRaised, p.mode)
+    # Near the window's own ground; not the sheet's, which a field on a
+    # band's last row would meet under it. The app's input ground and the
+    # raised surface are the sheet's own colour since D-44 (#f7f6f4), so
+    # Light takes the canvas (#e4e2df): 1.20:1 off the sheet, 1.12:1 off
+    # the band, and the body ink at 11.8:1 on it.
+    result.field = p.canvas
     # The add-context menu: 1.37:1 off the band it opens on (TUI §3.4's
     # rule for a dropped surface).
     result.menu = p.hover
