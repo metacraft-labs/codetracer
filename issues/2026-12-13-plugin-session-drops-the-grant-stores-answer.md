@@ -39,3 +39,12 @@ add `ledgerProblemErrors(parse)` to `p.problems` at start-up. Two harness
 controls digest `plugin_processes.nim` and will owe a re-grade:
 `src/frontend/tui/tests/plat83-ct-lens-mutation-control.sha256` and
 `src/frontend/gpui/tests/gpui-plugins-mutation-control.sha256`.
+
+## Priority, and the risk until it is fixed
+
+Recommended as the next task after the grant-store fix. That fix stops the
+data loss, but until this one lands its refusal is invisible in a running
+session. Over a ledger that cannot be read in full, `:plugins grant` still
+answers `granted <id>` and the plugin runs with the grant for that session,
+while nothing was recorded. Nothing tells the user that the ledger at the
+named path needs repair, and the next session asks for consent again.

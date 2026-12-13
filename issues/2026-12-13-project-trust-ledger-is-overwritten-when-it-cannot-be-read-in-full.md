@@ -37,11 +37,21 @@ with the caller's value without looking at it.
 
 ## Proposed
 
-The grant store's shape: under the lock, refuse unless the load of the file
-on disk reported no problem, without calling `edit`, and ask the same
-question in `saveProjectTrustTo`. The grant store's predicate builds its
-message for the grant ledger; if it took the ledger's name and its problems
-as arguments, both stores could share it. `project_executable_tier_test.nim`
-gains the cases `plugin_components_test.nim` gained in `a2e7a06`, and the
-PLAT-13 harness's control (`plat13-executable-mutation-control.sha256`) owes a
-re-grade for `project_trust_store.nim`.
+A task of its own, separate from the grant-store fix, with the same shape:
+under the lock, refuse unless the load of the file on disk reported no
+problem, without calling `edit`, and ask the same question in
+`saveProjectTrustTo`.
+
+Recommended: move the grant store's predicate (`unusableLedgerRefusal`)
+into a module both stores import, taking the ledger's name, its path and its
+problems, rather than writing a second copy here. Then the two stores cannot
+come to disagree about what may be replaced. The module must compile for the
+Node backend too, as `grant_store.nim` does. `plugin_distribution_test.nim`
+pins `grant_store.nim`'s imports to an exact list, so the new module is
+reviewed and added to that list in the same change.
+
+`project_executable_tier_test.nim` gains the cases `plugin_components_test.nim`
+gained in `a2e7a06`. Two harness controls owe a re-grade: PLAT-13's
+(`plat13-executable-mutation-control.sha256`) for `project_trust_store.nim`,
+and PLAT-10's (`plat10-distribution-mutation-control.sha256`) for
+`grant_store.nim`.
