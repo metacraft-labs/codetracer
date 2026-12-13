@@ -9,6 +9,12 @@
 ##   * an edit through the core moves the line index by the change set (it
 ##     equals a rebuild) and re-tokenizes only the changed lines, keeping the
 ##     cache below — Monaco's rule, the large-file case's invariant;
+##   * a burst of more edits between two frames than the timeline remembers
+##     (`TimelineDepth`): the version the first frame was drawn at is
+##     forgotten, there is no change set to move the cache by, and the second
+##     frame's tokens and the cache are still a fresh tokenization's of the
+##     final text — nothing the cache held for the old text survives, under
+##     an unbounded budget or a spent one;
 ##   * a spent token budget draws from the nearest state and says so, and
 ##     tokenizing ahead makes the frame exact;
 ##   * soft wrap: a long line's display rows, its row starts in the frame and
@@ -32,7 +38,7 @@ import ../../../view_vocabulary/editor_frame_model
 import ../../../tui/app/syntax/[lexical, token_class]
 
 var countedAssertions = 0
-const ExpectedAssertions = 29
+const ExpectedAssertions = 47
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -99,6 +105,145 @@ suite "an edit through the core":
     ck m.index.lineCount == 44
     ck m.linesRetokenized == 2
     ck m.tokenizedLines == cached + 1
+
+const BurstEdits = 300
+  ## More edits than the document's timeline remembers (`TimelineDepth`),
+  ## each one version, all between two frames.
+
+const Burst = block:
+  # An unclosed block comment typed over several lines: the burst changes the
+  # lines it types AND the state every line below it starts in, so a cache
+  # entry kept for an untouched line below is as wrong as one for a typed line.
+  var s = "/* "
+  var k = 0
+  while s.len < BurstEdits:
+    s.add "y" & $k
+    s.add(if k mod 6 == 5: "\n" else: " ")
+    inc k
+  s[0 ..< BurstEdits]
+
+type BurstCase = object
+  ## A model whose first frame tokenized the whole file, with `Burst` typed
+  ## into its document since, one edit at a time, and nothing followed yet.
+  m: EditorFrameModel
+  before: DocumentVersion
+  beforeText: string
+  linesBefore, cachedBefore: int
+    ## The old text's lines, and the lines the cache held for it.
+  endStateBefore: string
+    ## The state the old text's last line ends in.
+
+proc burstAfterFirstFrame(): BurstCase =
+  let m = modelOf(Source)
+  m.height = 4000                     # every line drawn, so every line tokenized
+  discard m.frameOf()                 # the first frame
+  result.endStateBefore = m.contextAt(m.index.lineCount, unbounded()).ctx
+  result.linesBefore = m.index.lineCount
+  result.cachedBefore = m.tokenizedLines
+  result.before = m.doc.timeline.version
+  result.beforeText = m.doc.state.doc
+  m.doc.moveCaretTo(2, 0)
+  for c in Burst:
+    discard m.doc.applyNamed("insert-text", OpArgs(text: $c), 0)
+  result.m = m
+
+proc freshTokenizationOf(m: EditorFrameModel): EditorFrameModel =
+  ## The oracle: a model that never saw the old text, over `m`'s text, with
+  ## every line tokenized.
+  result = modelOf(m.doc.state.doc, height = 4000)
+  discard result.tokenizeAhead(result.index.lineCount, unbounded())
+
+proc diffLines[T](a, b: openArray[T]): seq[int] =
+  ## The indices where `a` and `b` differ (an index only one of them has
+  ## counts), for a check that names the lines it found wrong.
+  for i in 0 ..< max(a.len, b.len):
+    if i >= a.len or i >= b.len or a[i] != b[i]: result.add i
+
+proc staleCacheLines(m, fresh: EditorFrameModel): tuple[states, runs: seq[int]] =
+  ## The 0-based lines whose start state (`states`) or token runs (`runs`)
+  ## the cache of `m` holds and the fresh tokenization does not have: every
+  ## entry the cache holds, read with a spent budget so that reading
+  ## tokenizes nothing.
+  let readOnly = TokenBudget(exhausted: proc(): bool = true)
+  let held = min(m.tokenizedLines, m.index.lineCount)
+  var states, freshStates: seq[tuple[ctx: string; exact: bool]] = @[]
+  for l0 in 0 .. held:
+    states.add m.contextAt(l0, readOnly)
+    freshStates.add fresh.contextAt(l0, readOnly)
+  var runs, freshRuns: seq[tuple[runs: seq[TokenRun]; behind: bool]] = @[]
+  for l0 in 0 ..< held:
+    let lt = m.index.lineText(m.doc.state.docText, l0)
+    var behind, freshBehind = false
+    let r = m.lineTokenRuns(l0, lt, readOnly, behind)
+    let fr = fresh.lineTokenRuns(l0, lt, readOnly, freshBehind)
+    runs.add (r, behind)
+    freshRuns.add (fr, freshBehind)
+  result = (diffLines(states, freshStates), diffLines(runs, freshRuns))
+  # A cache longer than the text holds states of lines the text does not have.
+  for l0 in held + 1 .. m.tokenizedLines: result.states.add l0
+
+proc spansOf(f: FrameResult): seq[seq[FrameSpan]] =
+  ## Every drawn line's spans (text and token class), in frame order.
+  for l in f.frame.lines: result.add l.spans
+
+suite "an edit burst the timeline no longer holds":
+  test "300 edits between two frames: the tokens and the cache are the final text's":
+    let b = burstAfterFirstFrame()
+    let m = b.m
+    ck b.cachedBefore == b.linesBefore    # the first frame tokenized every line
+    # One version per edit, more than the timeline keeps: the version the
+    # first frame was drawn at is forgotten, so no change set leads from it.
+    ck BurstEdits > TimelineDepth
+    ck distanceBetween(b.before, m.doc.timeline.version) == BurstEdits
+    ck not m.doc.timeline.knows(b.before)
+    m.followChange(b.before, b.beforeText)
+    ck m.index.allStarts == buildLineIndex(m.doc.state.doc, m.doc.timeline.version).starts
+    let fresh = freshTokenizationOf(m)
+    # The burst moved the state the last line ends in, so it reached the
+    # lines below it, not only the ones it typed.
+    ck fresh.contextAt(fresh.index.lineCount, unbounded()).ctx != b.endStateBefore
+    # Right after `followChange`, under an unbounded budget: the cache is
+    # rebuilt as far as it reached, and holds nothing of the old text.
+    ck m.tokenizedLines == min(b.cachedBefore, m.index.lineCount)
+    let followed = staleCacheLines(m, fresh)
+    checkpoint "after followChange: stale states " & $followed.states &
+      ", stale runs " & $followed.runs
+    ck followed.states.len == 0 and followed.runs.len == 0
+    # The second frame draws every line in the final text's tokens.
+    let second = m.frameOf()
+    ck second.frame.lines.len == m.index.lineCount
+    let wrongLines = diffLines(spansOf(second), spansOf(fresh.frameOf()))
+    checkpoint "lines drawn with stale tokens (0-based): " & $wrongLines
+    ck wrongLines.len == 0
+    # And the whole cache, once it covers the file, is the fresh one.
+    ck m.tokenizeAhead(m.index.lineCount, unbounded())
+    ck m.tokenizedLines == fresh.tokenizedLines
+    let whole = staleCacheLines(m, fresh)
+    checkpoint "whole cache: stale states " & $whole.states &
+      ", stale runs " & $whole.runs
+    ck whole.states.len == 0 and whole.runs.len == 0
+
+  test "the same burst followed under a spent budget keeps nothing of the old text":
+    let b = burstAfterFirstFrame()
+    let m = b.m
+    ck not m.doc.timeline.knows(b.before)
+    let spent = TokenBudget(exhausted: proc(): bool = true)
+    m.followChange(b.before, b.beforeText, spent)
+    let fresh = freshTokenizationOf(m)
+    # Nothing could be tokenized, and still nothing of the old text is held:
+    # the budget bounds the rebuild, never the dropping of what is stale.
+    let followed = staleCacheLines(m, fresh)
+    checkpoint "after followChange: stale states " & $followed.states &
+      ", stale runs " & $followed.runs
+    ck followed.states.len == 0 and followed.runs.len == 0
+    # The frame drawn under the spent budget says it is behind, and
+    # tokenizing on brings the cache to the fresh tokenization.
+    ck m.frameOf(spent).tokensBehind
+    ck m.tokenizeAhead(m.index.lineCount, unbounded())
+    let whole = staleCacheLines(m, fresh)
+    checkpoint "whole cache: stale states " & $whole.states &
+      ", stale runs " & $whole.runs
+    ck whole.states.len == 0 and whole.runs.len == 0
 
 suite "the token budget":
   test "a spent budget draws from the nearest state and says so":
