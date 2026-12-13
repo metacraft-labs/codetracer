@@ -123,7 +123,8 @@ when isMainModule:
   let channelBase = normalizeBasePath(getEnv(basePathEnvVar))
   let n = buildDocsSite(bookDocsConfig(channelBase),
                         docsTokensCss = bookDocsTokensCss(),
-                        clientEntry = "src/main.nim")
+                        clientEntry = "src/main.nim",
+                        manifest = bookManifest("content"))
   pruneNonPublicAssetDocs("public")
   appendBookCssOverrides("public")
   polishBuiltHtmlTree("public")

@@ -152,7 +152,9 @@ suite "book nav matches the Phase 2 mainstream-first six-section IA":
     check readFile(dir / "reference" / "glossary.md").contains("DeepReview")
 
   test "every internal link and static image resolves to a real target":
-    let routes = entries.mapIt(it.routePath).toHashSet
+    var routes = entries.mapIt(it.routePath).toHashSet
+    for r in structuredReferenceRoutes():
+      routes.incl r.canonicalPath
     let staticDir = dir.parentDir / "static"
     var dangling: seq[string] = @[]
     for path in walkDirRec(dir):
