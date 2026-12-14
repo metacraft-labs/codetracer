@@ -75,6 +75,7 @@ import viewmodel/views/[
   isonim_editor_view,
   isonim_errors_view,
   isonim_event_log_view,
+  isonim_event_log_messages_view,
   isonim_filesystem_view,
   isonim_flow_view,
   isonim_frame_viewer_view,
@@ -244,6 +245,51 @@ proc mountEventLog(container: isonim_dom.Element; fixture: string): DisposeProc 
       vm.applyEventLog()
     discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
       renderEventLogPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)))
+    return proc() = vm.dispose())
+
+const accountBalanceMessages = """
+{ "markers": [
+  { "eventIndex": 0, "markerId": 0, "boundaryId": "js-wasm-realm", "direction": "send",
+    "keyText": "call", "keyValue": "1", "showText": "export", "showValue": "wasm export #1",
+    "format": "text", "sourcePath": "frontend/app.js", "sourceLine": 43, "stepId": 15 },
+  { "eventIndex": 1, "markerId": 1, "boundaryId": "js-wasm-realm", "direction": "recv",
+    "keyText": "call", "keyValue": "1", "showText": "export", "showValue": "wasm export #1",
+    "format": "text", "sourcePath": "wasm-src/src/lib.rs", "sourceLine": 71, "stepId": 15 },
+  { "eventIndex": 2, "markerId": 2, "boundaryId": "account-balance", "direction": "send",
+    "keyText": "requestId", "keyValue": "req-0001", "showText": "result", "showValue": "620",
+    "format": "text", "sourcePath": "frontend/app.js", "sourceLine": 51, "stepId": 17 }
+] }
+"""
+  ## The browser tier's three boundary messages in the account-balance
+  ## recording (src/db-backend/tests/fixtures/cross_process/
+  ## account-balance-with-wasm): into WebAssembly and back, then the balance
+  ## sent to the Node server.
+
+proc hideIn(parent: isonim_dom.Element; selector: cstring;
+            before: isonim_dom.Element): bool {.importjs: """
+  (function (p, s, c) {
+    var at = p.querySelector(s);
+    if (!at) return false;
+    at.parentNode.insertBefore(c, at);
+    at.style.display = "none";
+    return true;
+  })(#, #, #)""".}
+  ## Puts `before` in `parent` just ahead of `selector`'s element and hides
+  ## that element.
+
+proc mountEventLogMessages(container: isonim_dom.Element; fixture: string): DisposeProc =
+  ## The Messages section proposal (`isonim_event_log_messages_view`) in the
+  ## Event Log panel, in place of the plain marker rows; `folded` starts it
+  ## folded.
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let vm = createEventLogVM(store)
+    vm.applyEventLog()
+    vm.applyMarkerRowsResponse(parseJson(accountBalanceMessages))
+    let panel = renderEventLogPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)
+    let section = renderEventLogMessagesSection[WebRenderer, isonim_dom.Element](
+      WebRenderer(), vm, startOpen = fixture != "folded")
+    discard hideIn(panel, ".event-log-marker-rows", section)
+    discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(panel))
     return proc() = vm.dispose())
 
 proc mountCalltrace(container: isonim_dom.Element; fixture: string): DisposeProc =
@@ -3220,6 +3266,7 @@ proc mountCodeTracerStory*(container: isonim_dom.Element;
     of "editor": mountEditor(container, f)
     of "errors": mountErrors(container, f)
     of "event-log": mountEventLog(container, f)
+    of "event-log-messages": mountEventLogMessages(container, f)
     of "filesystem": mountFilesystem(container, f)
     of "flow": mountFlow(container, f)
     of "flow-if-expressions": mountNoirFlowIfExpressions(container, f)

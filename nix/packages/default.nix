@@ -1901,6 +1901,11 @@
 
             # index.html file
             cp -L ${codetracer-electron.out}/src/frontend/index.html $out/
+            # Its font preloads name the development tree too (`../../libs/...`):
+            # point them at the packaged copies (see `design-system-fonts` in
+            # the codetracer-electron derivation).
+            chmod u+w $out/index.html
+            sed -i 's|\.\./\.\./libs/codetracer-design-system/|frontend/styles/design-system-fonts/|g' $out/index.html
 
             # subwindow.html file
             cp -L ${codetracer-electron.out}/src/frontend/subwindow.html $out/
@@ -2023,6 +2028,8 @@
             # pkgs.nodejs-18_x
             pkgs.nodejs_20
             node-modules-derivation
+            # Runs scripts/package-design-system-fonts.py (installPhase).
+            pkgs.python3
           ];
 
           buildPhase = ''
@@ -2085,6 +2092,31 @@
           '';
 
           installPhase = ''
+            # The design system's font files, shipped beside the stylesheets.
+            #
+            # The stylesheets name every font by the development tree's path,
+            # `../../../../libs/codetracer-design-system/...`, which from
+            # `<package>/frontend/styles/` is above the package itself, so no
+            # font file loaded and the whole interface was drawn in a stand-in
+            # face: the browser's serif, on Linux (Nikolay, 2026-12-10).  The
+            # shared script copies the files the stylesheets name into
+            # `design-system-fonts/` beside them and points the stylesheets at
+            # the copies; it fails the build when a font is missing.  The
+            # macOS app, the Windows app and the AppImage run the same script.
+            #
+            # FIRST in this phase, and in the build tree, on purpose.  The
+            # stylesheets leave this derivation twice: `cp -Lr src/*` below
+            # puts them in `$out/src/frontend/styles`, which is what the
+            # `codetracer` package installs, and the `mv` further down puts
+            # them in `$out/styles`, which is what the `runtime-deps` join
+            # installs.  Done after either copy, one of the two packages
+            # ships the untouched stylesheets and no font file.
+            #
+            # The pages' preloads are pointed at the copies where each package
+            # installs `index.html` (below), because only there is it known
+            # where the page sits relative to the stylesheets.
+            python3 scripts/package-design-system-fonts.py src/frontend/styles
+
             mkdir -p $out/src/
             mv src/helpers.js $out/src/
             cp src/public/dist/frontend_bundle.js $out/src
@@ -2124,6 +2156,10 @@
             mkdir -p $out/styles
             mv src/frontend/styles/*.css $out/styles/
             mv src/frontend/styles/styl-sources.sha256 $out/styles/
+
+            # The font files those stylesheets name: packaged at the top of this
+            # phase, beside the stylesheets in the build tree.
+            cp -r src/frontend/styles/design-system-fonts $out/styles/
 
             mkdir -p $out/views
             mv views/* $out/views/
@@ -2441,6 +2477,11 @@
             ${pkgs.lib.optionalString (pkgs.lib.meta.availableOn stdenv.hostPlatform ctRemote) "cp -L ${ctRemote}/bin/ct-remote $out/bin/"}
 
             cp -r src/frontend/index.html $out/
+            # Its font preloads name the development tree (`../../libs/...`):
+            # point them at the packaged copies (see `design-system-fonts` in
+            # the codetracer-electron derivation).
+            chmod u+w $out/index.html
+            sed -i 's|\.\./\.\./libs/codetracer-design-system/|frontend/styles/design-system-fonts/|g' $out/index.html
             cp -r src/frontend/subwindow.html $out/
 
           '';

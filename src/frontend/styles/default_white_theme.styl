@@ -112,8 +112,11 @@ CHECKMARK_BORDERS_COLOR=colors-ui-border-primary-hover
 LAYOUT_SPLITTER_COLOR = colors-ui-divider-primary
 // EVENT_LOG_EVENT_ICON_PATH = url('../../public/resources/events/event_icon_13_white.svg')
 
-FLOW_HIDE_ICON = url('../../public/resources/shared/flow_hide_dark.svg')
-FLOW_SHOW_ICON = url('../../public/resources/shared/flow_show_dark.svg')
+// The Flow chip's hide and show buttons: the design system's `edit-view-off` and
+// `edit-view1` (extended-icon-set, theme=dark; Nikolay, 2026-12-11).  The native
+// front-end (gpui/app/leaves.nim) still uses flow_hide_dark.svg.
+FLOW_HIDE_ICON = url('../../public/resources/shared/edit_view_off.svg')
+FLOW_SHOW_ICON = url('../../public/resources/shared/edit_view.svg')
 
 // The caption bar's window buttons, the logo, Stop and Run Tests are masks of
 // one file each, painted in a role (components/menu_bar.styl, button.styl),

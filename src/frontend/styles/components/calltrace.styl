@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 .local-calltrace-view
   flex-grow: 1
   overflow: auto
@@ -405,10 +406,10 @@
   // shared baseline, with the real fonts loaded, and shows each declaration
   // is needed.
   .return
-    font-family: "SpaceMono"
+    font-family: FONT_CODE
 
   .return-arrow
-    font-family: "SpaceGrotesk", sans-serif
+    font-family: FONT_UI
     line-height: 1
 
   .hidden-calls-button
@@ -540,7 +541,7 @@
 .step-list
   background-color: colors-ui-surface-base-panel
   color: colors-ui-text-primary-body
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   font-size: 0.8125rem
   line-height: 1.5em
   overflow: auto
@@ -646,6 +647,19 @@
 
 .excerpt-code
   color: colors-ui-text-primary-body
+
+.code-state-line
+  font-family: FONT_CODE
+  text-overflow: ellipsis
+  overflow: hidden
+  white-space: nowrap
+
+  &:hover .code-tooltip
+    display: block
+    transition-delay: TOOLTIP_DELAY_TIMER
+    opacity: 1
+    visibility: visible
+
 
 .active-trace2, .active-history, .active-dialog
   display: block
@@ -841,15 +855,16 @@
   top: 1.125em
 
 .isonim-calltrace
-  // 0.5em left padding on the search bar so its left edge aligns with the
-  // collapse/expand toggle on depth-0 rows.  Right padding kept smaller so
-  // the input extends close to the panel edge.
+  // D-11: the search field sits PANEL_INSET (8px) in from both sides, like the
+  // field in every other panel (Variables watch, Event Log, Requests, Search
+  // in files).  It was 4px (Nikolay, 2026-12-11).  The left edge then lines up
+  // with the collapse/expand toggle on depth-0 rows below.
   .calltrace-search
-    padding-left: 0.25em
-    padding-right: 0.25em
+    padding-left: PANEL_INSET
+    padding-right: PANEL_INSET
 
   // Row-level padding so the selection highlight spans the full panel
-  // width while the collapse/expand toggle is inset by 0.5em — matching
+  // width while the collapse/expand toggle is inset by 0.5em (8px) — matching
   // the left edge of the search input above.
   .local-calltrace-view .calltrace-call-line
     padding-left: 0.5em

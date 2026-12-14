@@ -1098,6 +1098,21 @@ func panelsSection(): CodeTracerStorySection =
       panel("Editor", "Editor", "editor", check = "editor-gutter"),
       panel("Errors", "Errors", "errors"),
       panel("EventLog", "Event Log", "event-log"),
+      # The Messages section proposal (isonim_event_log_messages_view.nim):
+      # the boundary marker rows as one part of the panel that folds away.
+      CodeTracerStory(
+        exportName: "EventLogMessages", name: "Event Log: Messages",
+        frameTitle: "Event Log", kind: "panel", surface: "event-log-messages",
+        fixture: "open", state: "data",
+        description: "Proposal: the messages this process sent and received " &
+          "(account-balance recording) as a Messages section above the " &
+          "table, open, with Sent / Received filters"),
+      CodeTracerStory(
+        exportName: "EventLogMessagesFolded", name: "Event Log: Messages Folded",
+        frameTitle: "Event Log", kind: "panel", surface: "event-log-messages",
+        fixture: "folded", state: "data",
+        description: "Proposal: the Messages section folded to one line " &
+          "that names the last message"),
       panel("Filesystem", "Filesystem", "filesystem"),
       panel("Flow", "Flow", "flow"),
       CodeTracerStory(

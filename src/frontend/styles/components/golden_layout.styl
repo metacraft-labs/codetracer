@@ -1,4 +1,5 @@
 @import "../generated/index"
+@import "font_stacks"
 // The space between two tabs.
 LAYOUT_TAB_GAP = 0.25em
 
@@ -37,6 +38,33 @@ LAYOUT_TAB_CONNECTOR_RADIUS = 0.5rem
 // The selected-panel outlines read radii back from computed style, so they
 // follow without a change of their own.
 TAB_CORNER_RADIUS = 0.25rem
+
+// A PANEL OUTSIDE THE LAYOUT IS DRAWN AS A PANE (D-58).  The Value origin
+// panel (origin_chain_panel.styl) and the Processes panel (process_tree.styl)
+// are not GoldenLayout panes, so none of the rules below reach them.  They take
+// these, so a pane and a panel beside it cannot drift apart again:
+//
+//   PANE_FRAME        the 4px between two panes, and between a pane and the
+//                     window's edge (GoldenLayout `splitterSize`, ui/layout.nim)
+//   PANE_FRAME_COLOR  what shows through that gap: `.lm_splitter` below (D-46)
+//   pane-tab-title()  `.lm_title` below, value for value
+//
+// with LAYOUT_TAB_TOP and TAB_CORNER_RADIUS above for the tab's place and
+// every corner, and PANEL_INSET (button.styl) for the body's inset.
+PANE_FRAME = 0.25rem
+PANE_FRAME_COLOR = by-mode(colors-ui-surface-primary-default, colors-ui-surface-base-canvas)
+
+pane-tab-title()
+  overflow: hidden
+  white-space: nowrap
+  text-overflow: ellipsis
+  font-family: FONT_UI
+  font-size: 0.875rem
+  font-weight: 400
+  letter-spacing: -0.00875rem
+  line-height: normal
+  text-transform: uppercase
+  color: colors-ui-text-primary-label
 
 .lm_goldenlayout
   background: colors-ui-surface-primary-default !important
@@ -89,7 +117,7 @@ TAB_CORNER_RADIUS = 0.25rem
 // `colors-ui-text-primary-label` is the label tier, which is what a tab is:
 // #c8c8c8 on this rule's own #282828 background, measured at 8.81:1.
 .lm_tab
-  font-family: "SpaceGrotesk", sans-serif !important
+  font-family: FONT_UI !important
   font-size: inherit !important
   font-style: normal
   font-weight: 600 !important

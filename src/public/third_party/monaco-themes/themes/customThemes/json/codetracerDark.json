@@ -204,7 +204,7 @@
     "editorBracketHighlight.foreground6": "#3B82F6",
     "editor.foreground": "#f3f3f3",
     "editor.background": "#2c2c2c",
-    "editor.selectionBackground": "#3a3a3ab3",
+    "editor.selectionBackground": "#3730a3",
     "editor.lineHighlightBackground": "#404040",
     "editorWhitespace.foreground": "#65737e",
     "editorIndentGuide.background": "#65737F",
@@ -247,7 +247,7 @@
     "lineNumber": "#b0b0b0",
     "activeLineNumber": "{colors.ui.text.primary.label}",
     "executionLine": "#404040",
-    "selection": "#353535",
+    "selection": "#3730a3",
     "executionPointer": "{colors.editor.action.secondary}",
     "findMatch": "{colors.editor.surface.find-match}",
     "findMatchHighlight": "{colors.editor.surface.find-match-highlight}"

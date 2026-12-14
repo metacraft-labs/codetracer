@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 // The diff tab's empty state.  It sits as a sibling of the Monaco host inside
 // `.unified-diff-container`, and only one of the two is visible at a time, so it
 // has to fill the tab rather than sit above the editor.  The text treatment
@@ -12,7 +13,7 @@
 // app-wide `body` rule, which is now Space Grotesk (the interface face), so
 // it has to be stated here — diff bodies are source lines.
 .unified-diff
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
 
 // Unified diff editor tab (DR-R4, UD-1).
 //
@@ -110,7 +111,7 @@
     // Monaco's own metrics: 16px at weight 400 against the editor's 14px at
     // 300, so the two panels showed visibly different numbers.
     line-number-type()
-    // The editor dims its numbers to half strength — `opacity: 0.5` on
+    // The editor dims its numbers — `opacity: LINE_NUMBER_OPACITY` on
     // `.gutter-line` (components/text_editor.styl), the box that holds the
     // number inside its gutter markup.  Both gutters already share the colour
     // token; without this the diff painted it at full strength and simply read
@@ -120,15 +121,15 @@
     // identical if the token behind them moves.  It lives here and not in
     // `line-number-type()` because the editor applies it one level further in:
     // putting it in the shared mixin would multiply with `.gutter-line`'s own
-    // 0.5 and take the editor down to a quarter.
-    opacity 0.5
+    // opacity and dim the editor twice.
+    opacity LINE_NUMBER_OPACITY
     white-space pre
     text-align right
     padding-right 0.5rem !important
 
     // ...except the line the cursor is on, which `.active-line-number` in
     // components/text_editor.styl brightens for both gutters.  The lift has to
-    // be repeated here: that rule and the `opacity 0.5` above tie on
+    // be repeated here: that rule and the `opacity` above tie on
     // specificity, and this file loads later, so without it the dimming wins
     // and halves the brighter colour straight back down.
     &.active-line-number
@@ -280,7 +281,7 @@
   // Sides at the panel inset (PANEL_INSET, 8px, button.styl); the row runs
   // edge to edge.  0.9em here came to 13.68px at this 0.95em font size.
   padding 0.25em PANEL_INSET
-  font-family "SpaceGrotesk"
+  font-family FONT_UI
   font-size 0.95em
   // Neutral. A blue tint here measured as `#2C3339` against a `#282828`
   // editor and a `#1b1b1b` panel, and two reviewers inventoried it as
@@ -650,7 +651,9 @@
 .ct-diff-expand-menu
   z-index 10002
   min-width 15em
-  padding 0.25em 0
+  // The menus' inset on every side (DROPDOWN_INSET, shared_widgets.styl; D-51).
+  // It was `0.25em 0`: space above and below the rows, none beside them.
+  padding DROPDOWN_INSET
   border-radius 0.125rem
   // A popup: the raised surface and the primary border in the light theme;
   // the dark theme keeps its colours (`by-mode`, defaults.styl).

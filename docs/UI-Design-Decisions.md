@@ -425,8 +425,8 @@ src/frontend/styles/components/menu_item.styl :: background: DROPDOWN_HOVER_BG
 Every tooltip looks like the Tooltip component in Figma, with no arrow. One line is `sm`:
 2px corners, 12/16 text, padding 6px and 12px in the dark theme, 4px and 8px in the light
 one. Wrapped text is `lg`: 320px wide, 6px corners, padding 6px and 8px. The dark theme
-is `colors/ui/surface/base/raised` with a 1px `colors/ui/border/tertiary` border inside
-its edge. The light theme is `colors/ui/surface/on-color/secondary` with no border and
+is `colors/ui/surface/base/raised` with a 0.5px `colors/ui/border/secondary` border inside
+its edge (1px `border/tertiary` until 2026-12-14, D-61). The light theme is `colors/ui/surface/on-color/secondary` with no border and
 `colors/ui/text/primary/body` text, because Figma's `text/on-color/body` is unreadable
 on that fill in the light mode. Controls
 state their tooltip as a `title`, and `views/tooltips.nim` shows it in place of the
@@ -665,12 +665,13 @@ copy path, unpin, the window controls, the call trace's end-of-program
 mark) are redrawn in the light theme only, by `light-icon()` (button.styl), as a
 mask in an icon token on a layer over the element, so the dark theme's output is
 unchanged. Swapping those pictures for Design System icons in both themes remains
-open. The menu logo (`ct_logo_dark.svg`, `0 0 20 21` viewBox) is a `contain`
+open. The menu logo (`ct_logo_dark.svg`, `0 0 176 185` viewBox since the 2026-12-10 brand symbol) is a `contain`
 mask (`center / contain no-repeat`, never `cover`, so both vertical arrow tips
 stay uncropped) painted with `by-mode(colors-grey-50, colors-ui-icon-primary-default)`
 — preserving the canonical `#F3F3F3` artwork luminance in dark mode and
 `icon/primary/default` in light mode.
 Kept on purpose: the Agent's Stop icon (white on its red fill, D-37).
+The Flow show/hide icons are drawn at the editor's text size + 2px in the light theme too (`FLOW_TOGGLE_ICON_SIZE`, the size the dark theme gets inline from `ui/flow.nim`); `auto` drew them at the files' 24px, bigger than the 18px chip (Nikolay, 2026-12-11).
 (2026-11-18; logo 2026-11-24; uncropped `contain` + `colors-grey-50` dark luminance approved by Zahary Karadjov, 2026-12-01)
 
 ```guard
@@ -681,7 +682,7 @@ src/frontend/styles/components/button.styl :: light-icon(img, size = contain, co
 src/frontend/styles/components/history.styl :: light-icon(HISTORY_VALUE_VIEW_TOGGLE_IMAGE, 0.625rem 0.625rem)
 src/frontend/styles/components/welcome_screen.styl :: light-icon(WELCOME_SCREEN_COPY_BUTTON, 1em 1em, colors-ui-icon-primary-subtle)
 src/frontend/styles/components/vcs.styl :: light-icon(url("../../public/resources/shared/vc-open-diff.svg"))
-src/frontend/styles/components/flow.styl :: light-icon(FLOW_HIDE_ICON, auto)
+src/frontend/styles/components/flow.styl :: light-icon(FLOW_HIDE_ICON, FLOW_TOGGLE_ICON_SIZE)
 src/frontend/styles/components/menu_bar.styl :: background-color: by-mode(colors-grey-50, colors-ui-icon-primary-default)
 src/frontend/styles/components/menu_bar.styl :: -webkit-mask: url('../../public/resources/menu/ct_logo_dark.svg') center / contain no-repeat
 ```
@@ -788,8 +789,10 @@ their fill is `surface/base/canvas`, the frame itself; on hover, and while open
 or switched on, it is `surface/base/panel`; switched on also carries the
 `border/action` outline in Figma; disabled stays on the canvas with the icon in
 `icon/primary/disabled` (D-20). Figma's ❖ Button / `main-menu-buttons`
-(type=primary) holds the same states. The logo is not a button here.
-(Nikolay, 2026-11-19)
+(type=primary) holds the same states. The logo (Linux and Windows, where it is
+shown) takes the same hover and open fill: it opens the application menu, so it
+answers the pointer like the buttons beside it.
+(Nikolay, 2026-11-19; logo hover 2026-12-11)
 
 ```guard
 src/frontend/styles/components/menu_bar.styl :: #menu button[class*="ct-button-image-"]:not(:where(#menu-root *))
@@ -845,6 +848,339 @@ src/frontend/index/online_sharing.nim :: mainWindow.webContents.send "CODETRACER
 src/frontend/styles/components/status_bar.styl :: width: 30rem
 ```
 
+### D-51: Every dropdown keeps its rows 4px inside its frame
+
+Every dropdown and menu pads its surface by `DROPDOWN_INSET` (4px, `0.25rem`) on
+all four sides, so a row's hover or chosen fill never touches the frame and the
+space beside a row equals the space above and below it. Rows are square, the
+first and last too. The value is one constant in `shared_widgets.styl`: a menu
+sets `padding: DROPDOWN_INSET`, never its own number and never an `em` value.
+Before this the add-context menu and the diff's "show more lines" menu padded
+only the top and bottom, the Requests pickers came to 3px, and the command
+palette results, the status bar's tab list, the editor's right-click menu, the
+application menu with its submenus and the Agent Harbor menus had no inset, their
+end rows rounded into the corners. The right-click menu's hint line is a footer,
+not a row: it runs through the inset to the menu's sides. (Nikolay, 2026-12-10)
+
+```guard
+src/frontend/styles/components/shared_widgets.styl :: DROPDOWN_INSET = 0.25rem
+src/frontend/styles/components/shared_widgets.styl :: padding: DROPDOWN_INSET
+src/frontend/styles/components/agent_activity.styl :: padding: DROPDOWN_INSET
+src/frontend/styles/components/vcs.styl :: padding: DROPDOWN_INSET
+src/frontend/styles/components/event_log.styl :: padding: DROPDOWN_INSET
+src/frontend/styles/components/auto_hide.styl :: padding: DROPDOWN_INSET
+src/frontend/styles/components/command-palette.styl :: padding: DROPDOWN_INSET
+src/frontend/styles/components/session_tabs.styl :: padding DROPDOWN_INSET
+src/frontend/styles/components/text_editor.styl :: padding: DROPDOWN_INSET
+src/frontend/styles/components/unified_diff.styl :: padding DROPDOWN_INSET
+src/frontend/styles/components/menu_bar.styl :: padding: DROPDOWN_INSET
+src/frontend/styles/components/agent_harbor_composer.styl :: padding: DROPDOWN_INSET
+src/frontend/styles/components/agent_harbor_changes.styl :: padding: DROPDOWN_INSET
+```
+
+### D-52: A dropdown grows to fit its longest row
+
+A dropdown whose rows hold names (a branch, a model, a file) is as wide as its
+longest row, so a name is read whole instead of being cut to "(HEAD detached
+a…". Three limits hold it: it is never narrower than the button that opens it
+or than 160px (`10rem`), never wider than 384px (`DROPDOWN_FIT_MAX_WIDTH`,
+`24rem`), and never wider than the room left in its toolbar, so it cannot run
+out of the panel. Past a limit the row's label ends in "…", as before. The
+menu still opens at its button, 6px away. While the user types in a menu's
+search field the menu keeps the width it opened with: it does not jump as rows
+are filtered out. The rule is one mixin, `dropdown-fit-content()` in
+`shared_widgets.styl`; a menu calls it and sets no width of its own. A branch
+name stays as git writes it, lower case included: "agents" is not capitalised.
+
+The Agent panel's model and branch menus follow this today. Still as wide as
+their button or panel, and to be moved over: the Requests "Method" filter, the
+Agent settings selects and the VCS branch picker. (Nikolay, 2026-12-10)
+
+```guard
+src/frontend/styles/components/shared_widgets.styl :: DROPDOWN_FIT_MAX_WIDTH = 24rem
+src/frontend/styles/components/shared_widgets.styl :: dropdown-fit-content()
+src/frontend/styles/components/agent_activity.styl :: dropdown-fit-content()
+src/frontend/styles/components/agent_activity.styl :: min-width: unquote("max(10rem, anchor-size(width))")
+src/frontend/styles/components/agent_activity.styl :: position-anchor: --agent-model-trigger
+src/frontend/styles/components/agent_activity.styl :: position-anchor: --agent-branch-trigger
+src/frontend/viewmodel/views/isonim_agent_activity_view.nim :: menu.style.width = menu.getBoundingClientRect().width + 'px';
+```
+
+### D-53: A missing brand font falls to Geist, never to a serif
+
+When Space Grotesk cannot be shown, interface text falls to Geist, then the
+system's own interface font, then Arial, then any sans-serif. When Space Mono
+cannot be shown, code text falls to Geist Mono, then the system's monospace,
+then Menlo, Consolas, DejaVu Sans Mono, then any monospace. Before this most
+rules named the brand font alone, so a font that failed to load left the text
+in the browser's serif (Times). The two lists are written once, in
+`components/font_stacks.styl`, as `FONT_UI` and `FONT_CODE`: a stylesheet
+writes `font-family: FONT_UI` or `font-family: FONT_CODE`, never the font's
+name. Geist is not shipped with the app; it is used where the machine has it.
+The code editor's own font setting (`CodeFontFamily`) is not on the list yet.
+
+The brand fonts must also be inside every package. The Linux package carried
+no font file and its stylesheets pointed at a developer's folder, so the whole
+interface was drawn in a serif there. The package now copies the font files
+the stylesheets name into `frontend/styles/design-system-fonts/` and fails to
+build if one is missing. (Nikolay, 2026-12-10)
+
+```guard
+src/frontend/styles/components/font_stacks.styl :: FONT_UI_FALLBACK = "Geist", system-ui, Arial, sans-serif
+src/frontend/styles/components/font_stacks.styl :: FONT_UI = "SpaceGrotesk", FONT_UI_FALLBACK
+src/frontend/styles/components/font_stacks.styl :: FONT_CODE_FALLBACK = "Geist Mono", ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace
+src/frontend/styles/components/font_stacks.styl :: FONT_CODE = "SpaceMono", FONT_CODE_FALLBACK
+src/frontend/styles/components/menu_item.styl :: font-family: FONT_UI
+src/frontend/ui/flow.nim :: FlowUiFontFamily = "SpaceGrotesk, Geist, system-ui, Arial, sans-serif"
+nix/packages/default.nix :: fontTarget=design-system-fonts
+nix/packages/default.nix :: cp -r src/frontend/styles/design-system-fonts $out/styles/
+```
+
+### D-54: A close button inside a panel is the bare ×, with no outline
+
+Every × inside a panel's content (removing a Scratchpad value or a pinned
+chain, closing the report panel or a tracepoint's results) is one button: the
+16px close icon in the icon colour, no outline, no fill until hover, in a 24px
+button. Icon buttons otherwise carry a fine outline; close buttons in panels
+are the one exception. A new one gets the `ct-panel-close` class beside its
+size class (`ct-button-image-sm-secondary`). The × on a panel's tab is tab
+chrome and keeps its own look; the Value origin panel's × is on its tab, so it
+is the tab's × (D-58), not this one. (Nikolay, 2026-12-11; Value origin moved
+to D-58 on 2026-12-13)
+
+```guard
+src/frontend/styles/components/button.styl :: panel-close-button()
+src/frontend/styles/components/button.styl :: :not(:where(.ct-panel-close))
+src/frontend/viewmodel/views/isonim_scratchpad_view.nim :: ct-panel-close ct-mr-2 scratchpad-value-close
+src/frontend/viewmodel/views/isonim_scratchpad_view.nim :: ct-panel-close ct-mr-2 scratchpad-chain-close
+src/frontend/viewmodel/views/isonim_status_view.nim :: ct-panel-close ct-report-close
+src/frontend/ui/trace.nim :: ct-panel-close modal-close-button
+```
+
+### D-55: Every icon button inside the code editor looks and hovers alike
+
+Icon buttons that sit in the code editor — the Flow chip's "Show the full
+value" eye and "Find where this value came from" badge, and the find bar's
+buttons (Match Case, Whole Word, Regular Expression, Find in Selection,
+previous, next, close) — all behave like the origin badge:
+
+- **Rest:** no outline and no fill (the code or the chip is their surface);
+  the icon in `icon/primary/subtle`.
+- **Hover and keyboard focus:** a `surface/primary/default-hover` fill with
+  `CONTROL_RADIUS` (4px) corners, the icon in `icon/primary/default`; keyboard
+  focus adds `key-focus`.
+- **On** (a toggle that is pressed or open): the hover look, plus the action
+  colour as a hairline inside the edge.
+
+They all take this from one mixin, `editor-icon-button()` in `button.styl`, so
+they can't drift apart. A new icon button in the editor calls it too; each
+button keeps its own size and gaps. Word buttons in the editor ("Replace",
+"All") are not icon buttons and are not covered. (Nikolay, 2026-12-11)
+
+```guard
+src/frontend/styles/components/button.styl :: editor-icon-button(mark = null)
+src/frontend/styles/components/button.styl :: editor-icon-button('.ct-origin-badge-icon')
+src/frontend/styles/components/flow.styl :: editor-icon-button('&::before')
+src/frontend/styles/components/text_editor.styl :: .ct-shared-editor .ct-find-part button
+```
+
+### D-56: A branch mark covers the condition's text, not the whole row
+
+In the editor, the green ("this branch ran") and red ("this branch did not
+run") marks sit behind the text of the condition's row only: from its first
+character to its last. They do not stretch to the editor's right edge and do
+not cover the indent. The colour then points at the test itself. The marks
+keep their colours (`FLOW_CONDITION_TAKEN`, `FLOW_CONDITION_NOT_TAKEN`) in both
+themes. Lines that did not run are shown dimmed; that rule is the flow
+feature's own and is unchanged. (Nikolay, 2026-12-13)
+
+The mark has the shape of a value chip, the dark box under a value on the same
+row (`.ct-omni-value`): the same height (the row less 4px, so 2px clear above
+and below), the same rounded corners, and the same room at the sides (half the
+chip's text size, 7px at the usual 16px editor text) before the first character
+and after the last. It was a square block the full height of the row, cut off
+right at the text. The three values are worked out from the chip's own, so the
+two stay alike at any editor text size. (Nikolay, 2026-12-14)
+
+```guard
+src/frontend/view_vocabulary/editor_replay_classes.nim :: are NOT whole-line
+src/frontend/ui/shared_editor.nim :: textWide = BranchMarkClasses
+src/frontend/viewmodel/tests/unit/test_editor_replay_classes.nim :: check not isWholeLineStyle("flow-not-taken", classSet = true)
+src/frontend/viewmodel/tests/unit/test_editor_replay_classes.nim :: check not isWholeLineStyle("flow-taken", classSet = true)
+src/frontend/styles/components/flow.styl :: FLOW_CHIP_TEXT = "(1em - 0.125rem)"
+src/frontend/styles/components/flow.styl :: height: calc(100% - 0.25rem) !important
+src/frontend/styles/components/flow.styl :: border-radius: unquote("calc(max(0rem, %s * 0.25 - 0.125rem))" % unquote(FLOW_CHIP_TEXT))
+src/frontend/styles/components/omniscience.styl :: border-radius: calc(max(0rem, 0.25em - 0.125rem))
+src/frontend/styles/components/omniscience.styl :: padding: 0.25em 0.5em
+src/frontend/ui/flow.nim :: self.lineHeight = option.lineHeight - 4
+src/frontend/ui/flow.nim :: self.fontSize = option.fontSize - 2
+```
+
+### D-57: An arrow that opens or folds something is a chevron, never a triangle
+
+Every arrow on a menu, a dropdown, an expanding menu or a fold-out row is the
+Design System chevron (`icons-lg=chevron-right` / `chevron-down`,
+`chevron-left` where it points back): right while folded, down while open. A
+filled triangle is never used for these: not the browser's own fold-out marker,
+not a typed "▶", "▼", "▸" or "▾", not a triangle drawn from borders. The
+chevron is painted as a mask in the row's text colour, so it follows the theme
+and the hover. One shared rule in `shared_widgets.styl` gives it to every
+native fold-out (`<details>` / `<summary>`), so a new one needs no rule of its
+own; the Value origin panel's "operand snapshots" row was the first. It is
+written as `details > summary` because Bootstrap loads later and resets a bare
+`summary`. The Agent Harbor dropdowns show the chevron-down too: their view
+still writes a "▾" for the terminal, and the stylesheet paints the chevron over
+it. A triangle that means "play" or "run" is a different sign and is not
+covered.
+
+All chevrons have one line thickness, the Design System's: a 1px line with
+round joins and no end caps (Figma `icons-lg=chevron-*`). The left and right
+files had been thickened to 1.5px with round caps on 2026-12-03, so a folded
+arrow looked bolder than an open one; they are back to 1px. Do not set
+`stroke-width` on a chevron file. (Nikolay, 2026-12-13)
+
+```guard
+src/frontend/styles/components/shared_widgets.styl :: details > summary::-webkit-details-marker
+src/frontend/styles/components/shared_widgets.styl :: -webkit-mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
+src/frontend/styles/components/shared_widgets.styl :: details[open] > summary::before
+src/frontend/styles/components/agent_harbor_changes.styl :: -webkit-mask: ICON_CHEVRON_DOWN center / 1rem no-repeat
+src/public/resources/shared/chevron_right.svg :: <path d="M6 12L10 8L6 4" stroke="#DDDDDD" stroke-linejoin="round"/>
+src/public/resources/shared/chevron_left.svg :: <path d="M10 4L6 8L10 12" stroke="#DDDDDD" stroke-linejoin="round"/>
+src/public/resources/shared/build_chevron_down.svg :: d="M4 6L8 10L12 6" stroke="#DDDDDD" stroke-linejoin="round"/>
+```
+
+### D-58: A panel outside the layout is drawn as a pane
+
+Two panels are not layout panes: Value origin, fixed to the window's right
+edge, and Processes, which stands before the layout on the left. The layout
+makes room for them. They still look like panes, in every part, and take each
+value from the panes' own rules (`golden_layout.styl`, "A panel outside the
+layout") instead of holding a copy:
+
+- **Frame.** 4px of the frame colour between the panel and the pane beside it,
+  and between the panel and the window's edge, as between any two panes.
+- **Tab.** The title sits on a tab: 4px below the top, 24px tall, the panel's
+  colour, 4px top corners, joined to the body with no line under it.
+- **Title.** The tab title of a pane: 14px, regular, capitals, label colour
+  (`pane-tab-title()`).
+- **Close.** Value origin can be closed, so its tab carries the tab's × (10px,
+  the tab icon colour, brighter under the pointer), 8px from the tab's end. Not
+  the `ct-panel-close` of D-54, which is for a × inside a panel's content.
+  Processes cannot be closed and has none.
+- **Body.** The panel's colour, 4px bottom corners, first row 8px below the
+  tab's join (`PANEL_INSET`, D-11). The body scrolls; the tab stays.
+- **Text.** Code and program data are 16px on a 24px line, as the rows of
+  Variables, Calltrace and the Event Log, and a row's name is 16px as in the
+  Files tree. Notes beside them are 14px: in Value origin the confidence and
+  "operand snapshots", in Processes the file and the thread count. Value
+  origin's process chips are 14px in a 24px frame, and its text buttons carry
+  the 12px button label. A pinned chain in the Scratchpad follows: 16px, its
+  hops 14px.
+
+Each had a look of its own: a flat title bar (Value origin's with a rule under
+it and a heavier title), a line down one side, square corners, no frame, and
+text one or two sizes smaller than in the pane beside it. So they read as a
+different kind of thing. Any panel added outside the layout is drawn the same
+way. (Nikolay, 2026-12-13 for Value origin, 2026-12-14 for Processes)
+
+```guard
+src/frontend/styles/components/golden_layout.styl :: PANE_FRAME = 0.25rem
+src/frontend/styles/components/golden_layout.styl :: PANE_FRAME_COLOR = by-mode(colors-ui-surface-primary-default, colors-ui-surface-base-canvas)
+src/frontend/styles/components/golden_layout.styl :: pane-tab-title()
+src/frontend/styles/components/golden_layout.styl :: tab-icon(LAYOUT_TAB_CLOSE_ICON_PATH, 0.625rem 0.625rem)
+src/frontend/styles/components/origin_chain_panel.styl :: padding: 0 PANE_FRAME 0 0
+src/frontend/styles/components/origin_chain_panel.styl :: background-color: PANE_FRAME_COLOR
+src/frontend/styles/components/origin_chain_panel.styl :: margin-top: LAYOUT_TAB_TOP
+src/frontend/styles/components/origin_chain_panel.styl :: border-radius: TAB_CORNER_RADIUS TAB_CORNER_RADIUS 0 0
+src/frontend/styles/components/origin_chain_panel.styl :: pane-tab-title()
+src/frontend/styles/components/origin_chain_panel.styl :: tab-icon(LAYOUT_TAB_CLOSE_ICON_PATH, 0.625rem 0.625rem)
+src/frontend/styles/components/origin_chain_panel.styl :: border-radius: 0 0 TAB_CORNER_RADIUS TAB_CORNER_RADIUS
+src/frontend/styles/components/origin_chain_panel.styl :: padding: PANEL_INSET
+src/frontend/ui/isonim_origin_chain.nim :: close.setAttribute(cstring"class", cstring"ct-origin-panel-close")
+src/frontend/styles/components/process_tree.styl :: padding-left: PANE_FRAME
+src/frontend/styles/components/process_tree.styl :: background-color: PANE_FRAME_COLOR
+src/frontend/styles/components/process_tree.styl :: top: LAYOUT_TAB_TOP
+src/frontend/styles/components/process_tree.styl :: border-radius: TAB_CORNER_RADIUS TAB_CORNER_RADIUS 0 0
+src/frontend/styles/components/process_tree.styl :: pane-tab-title()
+src/frontend/styles/components/process_tree.styl :: border-radius: 0 0 TAB_CORNER_RADIUS TAB_CORNER_RADIUS
+src/frontend/styles/components/process_tree.styl :: margin-top: PANEL_INSET
+```
+
+### D-59: Value chips never overlap, and the code editor scrolls sideways with a scrollbar
+
+**Chips.** The value chips after a line of code share the room left before the
+editor's right edge: long values and then names shorten with "…". A chip never
+gets narrower than its floor: its buttons, a short value (8 characters or
+fewer) whole, and about three characters and "…" of a name or a long value.
+When the floors of a line's chips add up to more than the room, the row keeps
+that width and runs past the edge, to be reached by scrolling sideways; the
+room grows as the editor scrolls. Before the floor, a line with many chips
+squeezed each one below what its buttons need, and the buttons and values
+drew on top of the next chip (eight chips on one line).
+
+**Scrollbar.** The code editor shows a horizontal scrollbar under the text
+while a line, or the chips drawn after it, reach past the right edge. It looks
+and behaves like the vertical one: a thin rounded thumb, fuller on hover and
+while dragged; drag the thumb, or press the track to jump there. It sits in
+the room the editor already kept below the last line for it. Before, nothing
+was drawn there, so only a sideways wheel or Shift + wheel could scroll, and
+nothing showed that a line went on. (Nikolay, 2026-12-14)
+
+**Row backgrounds.** A background that covers a whole row (the stop's grey
+row, the current line) reaches the editor's right edge at every sideways
+scroll. It was as wide as the view and slid left with the text, leaving the
+right end of the row bare. (Nikolay, 2026-12-14)
+
+```guard
+src/frontend/ui/shared_editor.nim :: ed.overlays.setStyle("width", cstring($max(max(1, ed.width - ed.contentLeftPx) +
+src/frontend/ui/flow_chip_fit.nim :: if (chip.style.minWidth !== min) chip.style.minWidth = min;
+src/frontend/ui/flow_chip_fit.nim :: var width = Math.max(job.need, Math.floor(job.room), 0) + 'px';
+src/frontend/ui/shared_editor.nim :: hbar.setClass("invisible scrollbar horizontal")
+src/frontend/ui/shared_editor.nim :: hbar.addListener("mousedown", proc(ev: JsObject) =  # ir1-gate: gesture (horizontal scrollbar scrub)
+src/frontend/ui/shared_editor.nim :: .ct-shared-editor .scrollbar.horizontal .slider {
+```
+
+### D-60: Event Log send / receive arrows are Design System icons
+
+A marker row in the Event Log starts with the way the value crossed the
+process boundary. Sent shows `type=arrows-bend-up-right1, theme=dark`;
+received shows `type=arrows-bend-down-left2, theme=dark`, both from the
+extended-icon-set. They are painted as a mask in the caption colour, in the
+same 16px slot, so the tags still line up. The typed "↑" / "↓" they replace
+read as scroll or sort arrows. An unknown direction keeps its "?".
+(Nikolay, 2026-12-14)
+
+```guard
+src/frontend/styles/components/button.styl :: ICON_SEND = embedurl('../../../public/resources/shared/arrows_bend_up_right1.svg')
+src/frontend/styles/components/button.styl :: ICON_RECEIVE = embedurl('../../../public/resources/shared/arrows_bend_down_left2.svg')
+src/frontend/styles/components/event_log.styl :: mask-icon(ICON_SEND)
+src/frontend/styles/components/event_log.styl :: mask-icon(ICON_RECEIVE)
+```
+
+### D-61: Every box that appears on hover has a 0.5px border
+
+A raised box that pops up when the pointer rests on something has a 0.5px
+`colors/ui/border/secondary` border just inside its edge, so it reads as lifted
+off the panel under it: the Tooltip (D-31, was 1px), the debug toolbar's
+tooltips, the full text of a cut table cell, the VCS commit tooltip (was 1px
+`border/secondary`), the welcome screen's recent-trace tooltip, the Call
+Trace's code hover and the subwindow's tooltip. It is drawn inside the edge,
+so no box grows. In the light theme the Tooltip stays an inverse chip with no
+border (D-31). Secondary, not the Tooltip's old `border/tertiary`: in the dark
+theme tertiary is the panel's own colour, so the edge could not be seen. Figma's
+Tooltip component should take the same border. (Nikolay, 2026-12-14)
+
+```guard
+src/frontend/styles/components/button.styl :: RAISED_BORDER_WIDTH = 0.03125rem
+src/frontend/styles/components/button.styl :: outline: RAISED_BORDER_WIDTH solid colors-ui-border-secondary
+src/frontend/styles/components/button.styl :: TOOLTIP_BORDER_WIDTH = by-mode(RAISED_BORDER_WIDTH, 0)
+src/frontend/styles/components/table_overflow.styl :: hover-raised-border()
+src/frontend/styles/components/vcs.styl :: hover-raised-border()
+src/frontend/styles/components/welcome_screen.styl :: hover-raised-border()
+src/frontend/styles/components/shared_widgets.styl :: hover-raised-border()
+src/frontend/styles/subwindow.styl :: outline: 0.03125rem solid colors-ui-border-secondary
+```
+
 ## Focus rules
 
 Agreed by Nikolay on 2026-11-02, from
@@ -896,6 +1232,8 @@ no guard. Reviewers and agents apply them by hand.
 
 - **Typography:** Space Mono is only for code and program data. All other text,
   including titles, buttons, labels, messages and panel UI, is Space Grotesk.
+  Write them as `FONT_CODE` and `FONT_UI`, which carry the stand-in fonts
+  (D-53).
 - **Dark theme weight:** no font weight above 300. Space Mono stays at 400
   because it has no Light cut. Older declarations still break this rule and are
   being cleaned up.
@@ -912,6 +1250,8 @@ no guard. Reviewers and agents apply them by hand.
   together.
 - **Tooltips:** give every new icon-only control a `title`, saying what it does.
   `views/tooltips.nim` shows it in the design system's Tooltip.
+- **Arrows:** a menu, dropdown or fold-out shows a Design System chevron, never
+  a filled triangle or a typed "▶" / "▾" (D-57).
 
 ## Open questions
 

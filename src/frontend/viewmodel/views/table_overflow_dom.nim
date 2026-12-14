@@ -147,6 +147,10 @@ when defined(js):
   proc rectOf(el: JsObject): JsObject {.importjs: "#.getBoundingClientRect()".}
   proc innerWidth(): float {.importjs: "(window.innerWidth)@".}
   proc innerHeight(): float {.importjs: "(window.innerHeight)@".}
+  proc fontOf(el: JsObject): cstring {.importjs: "getComputedStyle(#).font".}
+  const TooltipEdgePx = 8.0
+    ## The panel inset (PANEL_INSET): the cut-cell tooltip keeps this far
+    ## from the window's edges.
   proc setStyle(el: JsObject; key, value: cstring)
     {.importjs: "#.style.setProperty(#, #)".}
   proc setTimeoutJs(f: proc(); ms: int): int {.importjs: "setTimeout(#, #)".}
@@ -393,9 +397,16 @@ when defined(js):
     let r = cell.rectOf
     let charPx = cell.jsCharPx
     let rowH = max(1.0, r.height.to(float))
-    let view = tooltipView(hover.full, int(innerWidth() / charPx),
+    # The box stays TooltipEdgePx inside the window: it wraps at the room
+    # between those margins (less its own padding, about a character a
+    # side), not at the whole window, so a long line fits.
+    let view = tooltipView(hover.full,
+                           int((innerWidth() - 2 * TooltipEdgePx) / charPx) - 2,
                            int(innerHeight() / rowH), chord())
     let box = createEl(cstring"div", cstring(TableTooltipClass))
+    # Drawn in the cell's own font: it is the cell's text, and it was
+    # wrapped by that font's character width (Nikolay, 2026-12-14).
+    box.setStyle(cstring"font", cell.fontOf)
     box.setAttr(cstring"data-ct-cell-tooltip",
                 cstring(hover.key & "|" & hover.column))
     for line in view.lines:
@@ -405,18 +416,18 @@ when defined(js):
     let below = r.bottom.to(float)
     let h = float(view.lines.len) * rowH
     let top = if below + h <= innerHeight(): below else: max(0.0, r.top.to(float) - h)
-    box.setStyle(cstring"left", cstring($int(max(0.0, r.left.to(float))) & "px"))
     box.setStyle(cstring"top", cstring($int(top) & "px"))
+    box.setStyle(cstring"left", cstring($int(max(0.0, r.left.to(float))) & "px"))
     bodyEl().appendTo(box)
     # Clamp against the viewport edges so tooltips over the right-side
     # Variables pane never clip off the right or bottom of the window.
     let br = box.rectOf
     let boxW = br.width.to(float)
     let boxH = br.height.to(float)
-    let clampedLeft = max(8.0, min(r.left.to(float), innerWidth() - boxW - 12.0))
+    let clampedLeft = max(TooltipEdgePx, min(r.left.to(float), innerWidth() - boxW - TooltipEdgePx))
     let clampedTop =
-      if below + boxH <= innerHeight() - 8.0: below
-      else: max(8.0, min(r.top.to(float) - boxH, innerHeight() - boxH - 8.0))
+      if below + boxH <= innerHeight() - TooltipEdgePx: below
+      else: max(TooltipEdgePx, min(r.top.to(float) - boxH, innerHeight() - boxH - TooltipEdgePx))
     box.setStyle(cstring"left", cstring($int(clampedLeft) & "px"))
     box.setStyle(cstring"top", cstring($int(clampedTop) & "px"))
     tooltipEl = box

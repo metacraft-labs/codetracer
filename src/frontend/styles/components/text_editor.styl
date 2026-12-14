@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 // Styles named monaco override the original editor's styles
 
 // THE GUTTER IS A ROW OF LANES, AND EACH ONE HAS EXACTLY ONE OWNER.
@@ -271,7 +272,7 @@
     contain: unset !important
 
   .sticky-line-content
-    font-family "SpaceMono" !important
+    font-family FONT_CODE !important
     font-weight: 400
     color: colors-ui-text-primary-body !important
     background-color: colors-ui-surface-base-panel !important
@@ -300,6 +301,14 @@
   .monaco-editor, .margin, .monaco-editor-background
     background-color: colors-ui-surface-primary-secondary-hover !important
 
+// The menus' inset, for the sheets that import this file without
+// shared_widgets.styl, where it is defined (editor_pane.styl: the standalone
+// editor pane).  `?=` only sets it when it has no value yet, so the app's
+// sheets keep the one definition; this is the same 4px for the rest.  Without
+// it the rules below (and tracepoint.styl's, imported after this file) would
+// reach the CSS as the bare name and be dropped by the browser.
+DROPDOWN_INSET ?= 0.25rem
+
 // Right click context menu in the code editor
 #context-menu-container
   width: fit-content
@@ -308,28 +317,21 @@
   // border: 0.0625em solid grey
   position: fixed
   dropdown-surface()
-  font-family: "SpaceGrotesk"
+  // The rows stand 4px inside the frame, as in every menu (DROPDOWN_INSET,
+  // shared_widgets.styl; D-51).  They ran edge to edge, with the first and last
+  // row rounded into the corners.
+  padding: DROPDOWN_INSET
+  font-family: FONT_UI
   font-size: 0.875em
   z-index: 1000
 
 .context-menu-item-container
-  &:first-child .context-menu-item
-    border-radius: DROPDOWN_RADIUS DROPDOWN_RADIUS 0 0
-
   &:last-child .context-menu-item
     border-bottom: none
-    border-radius: 0 0 DROPDOWN_RADIUS DROPDOWN_RADIUS
-
-  // When the non-interactive hint row follows, THAT row is the last thing in
-  // the surface, so the bottom rounding belongs to it and the command above it
-  // must go square again.  Without this the menu paints a rounded row with a
-  // square strip below it.
-  &:has(+ .context-menu-hint) .context-menu-item
-    border-bottom: none
-    border-radius: 0
 
 .context-menu-item
-  // No per-item border-radius or margins — items flow flush like the main menu
+  // No per-item border-radius or margins: every row is square, the first and
+  // last too, as in the main menu (D-51).
 
 // A LABEL, NOT A COMMAND — the row naming the browser's own context-menu
 // gesture (`viewmodel/views/context_menu_hint.nim`).
@@ -357,7 +359,10 @@
   color: colors-ui-text-primary-body-subtle
   opacity: 0.72
   border-top: 0.0625rem solid colors-ui-border-tertiary
-  border-radius: 0 0 DROPDOWN_RADIUS DROPDOWN_RADIUS
+  // A footer, not a row: it runs to the menu's sides and foot through the
+  // surface's inset (DROPDOWN_INSET, D-51), 4px below the last row, so its
+  // line spans the menu.  The surface clips its corners.
+  margin: DROPDOWN_INSET (-1 * DROPDOWN_INSET) (-1 * DROPDOWN_INSET)
 
 .expansion-1
   .monaco-editor, .margin, .monaco-editor-background
@@ -508,7 +513,7 @@
 
   .flow-parallel-value-name
     // font-size: 0.8125em
-    font-family: "SpaceMono"
+    font-family: FONT_CODE
     background: colors-ui-surface-primary-secondary-hover
     // box-shadow: 0.0625em 0.0625em 0.0625em colors-ui-surface-input-default
     color: colors-ui-text-primary-body
@@ -542,7 +547,7 @@
 
   .flow-loop-value-name
     // font-size: 0.8125em
-    font-family: "SpaceMono"
+    font-family: FONT_CODE
     background: colors-ui-surface-primary-tertiary
     box-shadow: 0.0625em 0.0625em 0.0625em colors-ui-surface-input-default
     color: colors-ui-text-primary-body
@@ -562,7 +567,7 @@
     height: 1.15em
     line-height: 1.15em
     background-color: colors-ui-surface-input-default
-    font-family: "SpaceMono", monospace
+    font-family: FONT_CODE
     font-variant-numeric: tabular-nums
     border: 0.0625rem solid colors-ui-border-secondary
     border-radius: 0.1875rem
@@ -794,6 +799,8 @@
   width: fit-content
   background-color: colors-ui-surface-base-panel
   border-radius: calc(max(0rem, 0.3125em - 0.125rem))
+  // The menus' inset on every side (DROPDOWN_INSET, shared_widgets.styl; D-51).
+  padding: DROPDOWN_INSET
   display: none
 
   &:focus
@@ -810,6 +817,11 @@
 
 .context-menu-option-text
   width: 100%
+
+// How strongly a resting line number is drawn, in the editor and the unified
+// diff alike (Nikolay, 2026-12-10: "40% less opacity", so 0.6).  One value so
+// the two gutters cannot drift apart; the cursor's line is always 1.
+LINE_NUMBER_OPACITY = 0.6
 
 .gutter
   width: calc(100% - var(--ct-gutter-folding-lane))
@@ -880,8 +892,10 @@
     padding-right: 0.15em
     text-align: right
     white-space: nowrap
-    // Keep the measured resting line-number colour at full strength.
-    opacity: 1
+    // The resting numbers sit back from the code (Nikolay, 2026-12-10: 40%
+    // less than full).  The cursor's line lifts this back to 1
+    // (`.active-line-number` below).
+    opacity: LINE_NUMBER_OPACITY
     // overflow: hidden
 //font-weight: bold
 
@@ -895,7 +909,7 @@
 // and it was exactly a layout property leaking across that stretched the
 // diff's labels over its `+`/`-` markers.
 line-number-type()
-  font-family: "SpaceMono"
+  font-family: FONT_CODE
   font-weight: 300
   line-height: inherit
   font-size: 0.875rem !important
@@ -1305,7 +1319,7 @@ else
 
 .flow-parallel-value-name
   // font-size: 0.8125em
-  font-family: "SpaceMono"
+  font-family: FONT_CODE
   background: colors-ui-surface-primary-secondary-hover
   // box-shadow: 0.0625em 0.0625em 0.0625em colors-ui-surface-input-default
   color: colors-ui-text-primary-body
@@ -1328,7 +1342,7 @@ else
 
 .flow-loop-value-name
   // font-size: 0.8125em
-  font-family: "SpaceMono"
+  font-family: FONT_CODE
   background: colors-ui-surface-primary-tertiary
   box-shadow: 0.0625em 0.0625em 0.0625em colors-ui-surface-input-default
   color: colors-ui-text-primary-body
@@ -1348,7 +1362,7 @@ else
   height: 1.15em
   line-height: 1.15em
   background-color: colors-ui-surface-input-default
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   font-variant-numeric: tabular-nums
   border: 0.0625rem solid colors-ui-border-secondary
   border-radius: 0.1875rem
@@ -1449,3 +1463,15 @@ else
 
   &.gutter-glyph-hint:before
     background: colors-ui-surface-alert-error
+
+// D-55: the find bar's buttons (Match Case, Whole Word, Regular Expression,
+// Find in Selection, previous, next, close) are icon buttons inside the editor,
+// so they take the editor's icon-button look (`editor-icon-button`,
+// button.styl), the same as the Flow chip's eye and origin badge.  Their icon
+// is a glyph, so the colour goes on the text.  They had no style of their own
+// and showed the browser's light-grey button with black text in both themes
+// (Nikolay, 2026-12-11).  A toggle that is on (`aria-pressed`) keeps the hover
+// look with the action hairline.  "Replace" and "All" are word buttons, not
+// icon buttons, and are not part of this rule.
+.ct-shared-editor .ct-find-part button
+  editor-icon-button()

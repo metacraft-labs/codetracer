@@ -2154,7 +2154,10 @@ proc renderTraceDom*(self: TraceComponent): Node =
   traceMain.appendChild(traceModal)
 
   let closeButton = document.createElement(cstring"button")
-  closeButton.setAttribute(cstring"class", cstring"modal-close-button")
+  # The panel close × (D-54): the shared icon-button size plus `ct-panel-close`.
+  closeButton.setAttribute(cstring"class",
+    cstring"ct-button-image-sm-secondary ct-panel-close modal-close-button")
+  closeButton.setAttribute(cstring"title", cstring"Close")
   closeButton.addEventListener(cstring"click", proc(ev: Event) =
     document.getElementById(cstring(fmt"modal-content-{self.line}")).style.display = "none"
     document.getElementById(cstring(fmt"trace-modal-window-{self.line}")).style.display = "none"

@@ -16,6 +16,7 @@ from breakpoint_condition_dialog import showBreakpointConditionDialog
 from std/os import extractFilename
 from ./plugin_hooks import pluginMarksChanged
 from ../view_vocabulary/markdown_text import markdownText
+from ./flow_chip_fit import installChipFit
 import ./editor_chrome
 
 proc findTRNode(node: js): js =
@@ -3664,6 +3665,10 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
     if not self.flow.isNil and self.flow.shouldRecalcFlow:
       self.flow.resizeFlowSlider()
   )
+
+  # Keep every line's value chips inside the editor, so the origin button at
+  # each chip's end is never drawn past the edge (flow_chip_fit.nim).
+  installChipFit(cast[JsObject](tabInfo.monacoEditor))
 
   tabInfo.monacoEditor.onDidScrollChange(proc(e: js) =
     let leftPos = fmt"{e.scrollLeft}px".cstring

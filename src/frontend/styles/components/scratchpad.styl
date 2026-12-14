@@ -1,9 +1,10 @@
 @import "../generated/index"
+@import "font_stacks"
 // Code surface: keep a monospace face.  This used to be inherited from the
 // app-wide `body` rule, which is now Space Grotesk (the interface face), so
 // it has to be stated here — collected values are code.
 #scratchpad, [id^='scratchpadComponent-']
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
 
 
 [id^="scratchpadComponent-"]
@@ -39,8 +40,11 @@
 .scratchpad-value-view
   display: flex
   align-items: start
-  min-height: 1.5em
-  padding: 0.15em 0.35em
+  min-height: 1.5rem
+  // 8px on the left only, so the value's text starts where a card's text
+  // does (panel 8px + card 8px).  The × ends the row, in the same column as
+  // the cards' × (see "Close × placement" below).
+  padding: 0 0 0 PANEL_INSET
   color: colors-ui-text-primary-body
 
   .scratchpad-value-cell
@@ -55,23 +59,19 @@
   .toggle-value-history
     display: none
 
+  // Its look (icon, hover) is `ct-panel-close` (button.styl, D-54); only
+  // placed here: last in the row, at the row's right end.
   .scratchpad-value-close
-    background-image: ELEMENT_COMPONENT_CLOSE_ICON
-    background-size: 1rem 1rem
-    background-position: center
-    background-repeat: no-repeat
-    padding: 0
-    width: 1.5rem
-    height: 1.5rem
-    background-color: transparent
-
-    &:hover
-      opacity: 0.5
+    order: 2
+    flex: 0 0 auto
+    margin: 0 0 0 PANEL_INSET
 
   .value-expanded
     padding: 0
     flex: 1 1 auto
     min-width: 0
+    // A long value is cut at its own edge instead of running under the ×.
+    overflow: hidden
 
   .value-expanded-atom-parent
     min-width: 0
@@ -84,3 +84,163 @@
 
   .value-expanded-compound:before
     left: 0.25rem !important
+
+// ---------------------------------------------------------------------------
+// Pinned origin chains ("Pin to scratchpad" in the Value origin panel) and the
+// comparison block drawn under every two of them.  They had no styles at all:
+// no panel inset, and the remove button had no icon, so it showed as an empty
+// square.  Now (Nikolay, 2026-12-11):
+//   - every block sits PANEL_INSET in from the panel edge (D-11);
+//   - a chain is a card like the hops in the Value origin panel;
+//   - its remove button is the panel close × (`ct-panel-close`, D-54), at the
+//     card's top right;
+//   - the comparison block lines up the two chains' rows side by side.
+// The view (isonim_scratchpad_view.nim) is unchanged apart from the wording,
+// so the class names the tests read stay as they are.
+// ---------------------------------------------------------------------------
+
+// Spacing scale for the whole panel: two steps only (Nikolay, 2026-12-11).
+//   8px (PANEL_INSET): panel edge to content, between blocks (values, cards,
+//                      comparison), inside every card, heading to its table,
+//                      between the two compared chains.
+//   4px (SP_TIGHT):    between lines that belong together (value rows, a
+//                      chain's name and its hops, hop to hop, compared rows),
+//                      a row's own vertical padding, the × to its value.
+SP_TIGHT = 0.25rem
+
+[id^="scratchpadComponent-"] > .component-container
+  // One scroll for the whole panel: values, chains and comparisons follow each
+  // other.  The value list's `height: 100%` (calltrace.styl) made it fill the
+  // panel even when empty, which pushed the chains to the bottom.
+  overflow-y: auto
+  padding: PANEL_INSET
+  gap: PANEL_INSET
+
+  > .value-components-container
+    display: flex
+    flex-direction: column
+    gap: SP_TIGHT
+    flex: 0 0 auto
+    height: auto
+    margin-top: 0
+    padding: 0
+    overflow: visible
+
+  > .chain-components-container,
+  > .chain-diffs-container
+    display: flex
+    flex-direction: column
+    gap: PANEL_INSET
+    padding: 0
+
+  > .value-components-container,
+  > .chain-components-container,
+  > .chain-diffs-container
+    &:empty
+      display: none
+
+.scratchpad-chain-view
+  display: grid
+  grid-template-columns: minmax(0, 1fr) auto
+  align-items: start
+  column-gap: PANEL_INSET
+  row-gap: SP_TIGHT
+  padding: PANEL_INSET
+  border-radius: CONTROL_RADIUS
+  background-color: colors-ui-surface-primary-default
+  font-family: FONT_CODE
+  // 16px, the size of the value rows above and of code in every pane (D-58).
+  font-size: 1rem
+  // 24px lines: the first line is exactly as tall as the × beside it, so
+  // they share a centre without any nudging.
+  line-height: 1.5rem
+
+  .scratchpad-chain-close
+    grid-column: 2
+    grid-row: 1
+    // Its look is `ct-panel-close` (button.styl, D-54); only placed here.
+    // Close × placement: the drawn × is 8px wide in the middle of its 24px
+    // button, so the button stands 8px into the card's right padding.  The
+    // visible × then sits 8px from the card's edge, mirroring the text on
+    // the left, and lines up with the value rows' × above.  It stays centred
+    // on the first line of the name (both 24px tall).
+    margin: 0 (- PANEL_INSET) 0 0
+
+  .scratchpad-chain-terminator
+    grid-column: 1
+    grid-row: 1
+    min-width: 0
+
+    // The terminator-kind icon classes (ct-origin-icon-*) have no picture any
+    // more; an empty span would only add a gap.
+    > span:not(.scratchpad-chain-label)
+      display: none
+
+  .scratchpad-chain-label
+    color: colors-editor-syntax-plain
+    overflow-wrap: anywhere
+
+  .scratchpad-chain-hop-summary
+    grid-column: 1 / -1
+    display: flex
+    flex-direction: column
+    gap: SP_TIGHT
+
+    &:empty
+      display: none
+
+  .scratchpad-chain-hop
+    font-size: 0.875rem
+    line-height: 1.25rem
+    color: colors-ui-text-primary-caption
+    overflow-wrap: anywhere
+
+.scratchpad-chain-diff
+  padding: PANEL_INSET
+  border-radius: CONTROL_RADIUS
+  background-color: colors-ui-surface-primary-default
+  font-family: FONT_CODE
+  font-size: 0.75rem
+  line-height: 1rem
+
+  .scratchpad-chain-diff-heading
+    margin-bottom: PANEL_INSET
+    font-family: FONT_UI
+    font-size: 0.875rem
+    line-height: 1.25rem
+    color: colors-ui-text-primary-label
+
+  // Two columns whose rows line up: the column wrappers step aside
+  // (display: contents) so every row is a grid item; the left rows take
+  // column 1, the right rows column 2, and `dense` starts each column at the
+  // top, so row N of both chains shares one grid row and one height.
+  .scratchpad-chain-diff-table
+    display: grid
+    grid-template-columns: repeat(2, minmax(0, 1fr))
+    grid-auto-flow: row dense
+    gap: SP_TIGHT PANEL_INSET
+
+  .scratchpad-chain-diff-left,
+  .scratchpad-chain-diff-right
+    display: contents
+
+  .scratchpad-chain-diff-left > .scratchpad-chain-diff-row
+    grid-column: 1
+
+  .scratchpad-chain-diff-right > .scratchpad-chain-diff-row
+    grid-column: 2
+
+  .scratchpad-chain-diff-row
+    min-width: 0
+    padding: SP_TIGHT PANEL_INSET
+    border-radius: CONTROL_RADIUS
+    background-color: colors-ui-surface-primary-secondary
+    color: colors-ui-text-primary-body
+    overflow-wrap: anywhere
+
+    // Rows where the two chains differ: a straight warning-coloured bar on
+    // the left (square corners on that side, so the bar does not bend).
+    &.scratchpad-chain-diff-changed
+      border-top-left-radius: 0
+      border-bottom-left-radius: 0
+      box-shadow: inset 0.125rem 0 0 colors-ui-border-warning

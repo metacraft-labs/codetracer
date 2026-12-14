@@ -381,6 +381,13 @@ when defined(js):
                           listContainer: isonim_dom.Element) {.importjs: """
     (function(inp, list) {
       inp.addEventListener('input', function() {
+        // The menu is as wide as its longest row (`dropdown-fit-content()`,
+        // shared_widgets.styl).  Hold that width from the first keystroke on,
+        // or the menu would narrow and widen as the search hides rows.
+        var menu = list.parentNode;
+        if (menu && !menu.style.width) {
+          menu.style.width = menu.getBoundingClientRect().width + 'px';
+        }
         var q = inp.value.toLowerCase();
         var items = list.querySelectorAll('.agent-branch-item');
         for (var i = 0; i < items.length; i++) {

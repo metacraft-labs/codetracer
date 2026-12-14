@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 
 // Control heights — ONE scale for buttons, icon buttons and inputs, so a button
 // beside a field is the same height as the field and the size of a control says
@@ -112,6 +113,14 @@ ICON_FILE = embedurl('../../../public/resources/shared/file.svg') // type=conten
 ICON_PLUS_SM = embedurl('../../../public/resources/shared/plus_sm.svg') // icons-lg=plus-sm
 ICON_FOLDER_BLOCK = embedurl('../../../public/resources/shared/folder_block.svg') // type=folder-block
 ICON_BUG = embedurl('../../../public/resources/shared/bug.svg') // icons-lg=bug-icon
+// The Variables row's two icon buttons (Nikolay, 2026-12-11), from the
+// extended-icon-set, theme=dark: value history and "where this value came from".
+ICON_TIME_REWIND = embedurl('../../../public/resources/shared/time_rewind.svg') // type=time-rewind (extended-icon-set)
+ICON_ORIGIN = embedurl('../../../public/resources/shared/setting_menu_parallel_hamburger_square.svg') // type=setting-menu-parallel-hamburger-square (extended-icon-set)
+// Event Log marker rows: which way a value crossed a process boundary
+// (Nikolay, 2026-12-14), extended-icon-set, theme=dark.
+ICON_SEND = embedurl('../../../public/resources/shared/arrows_bend_up_right1.svg') // type=arrows-bend-up-right1 (extended-icon-set)
+ICON_RECEIVE = embedurl('../../../public/resources/shared/arrows_bend_down_left2.svg') // type=arrows-bend-down-left2 (extended-icon-set)
 // alert-icons, size=lg (20px).  Painted in the status icon tokens, which the
 // light theme re-maps, so one file serves both themes.
 ICON_ALERT_INFO = embedurl('../../../public/resources/notifications/alert_info_lg.svg')
@@ -203,9 +212,59 @@ control-button-active()
   border-color: colors-ui-border-action
   color: colors-ui-text-primary-body
 
+// D-55: every icon button INSIDE THE CODE EDITOR — the Flow chip's "Show the
+// full value" eye and "Find where this value came from" badge, the find bar's
+// buttons — looks and answers the pointer the same way (Nikolay, 2026-12-11:
+// "make the eye's hover the same as the find-value icon, as a rule for all
+// icon buttons in the editor").
+//
+//   rest      no border, no fill: the code (or the chip) is its surface, and
+//             a line can hold dozens of them.  The mark in `icon/primary/subtle`.
+//   hover     `surface/primary/default-hover` fill in CONTROL_RADIUS corners,
+//   + focus   the mark in `icon/primary/default`; keyboard focus adds
+//             `key-focus`.
+//   pressed   a toggle that is on (`aria-pressed`/`aria-expanded`) keeps the
+//             hover look and draws the action colour as a hairline inside its
+//             edge — the "active draws the action border" of every other
+//             button (`control-button-active`), without taking layout.
+//
+// `mark` is the selector of the element that paints the icon as a mask
+// (`'&::before'`, `'.ct-origin-badge-icon'`); its fill is the icon colour.
+// Without one, the icon is the button's own text (a glyph such as ↓ or Aa),
+// so the colour goes on `color`.  Size, gaps and the mark's own size stay
+// with each button.
+editor-icon-button(mark = null)
+  border: none !important
+  border-radius: CONTROL_RADIUS !important
+  background-color: transparent
+  transition: BUTTON_TRANSITION
+  if mark
+    {mark}
+      background-color: colors-ui-icon-primary-subtle
+  else
+    color: colors-ui-icon-primary-subtle
+
+  &:hover:not(:disabled),
+  &:focus-visible,
+  &[aria-pressed="true"],
+  &[aria-expanded="true"]
+    background-color: colors-ui-surface-primary-default-hover
+    if mark
+      {mark}
+        background-color: colors-ui-icon-primary-default
+    else
+      color: colors-ui-icon-primary-default
+
+  &[aria-pressed="true"],
+  &[aria-expanded="true"]
+    box-shadow: inset 0 0 0 BUTTON_BORDER_WIDTH colors-ui-border-action
+
+  &:focus-visible
+    key-focus()
+
 // -- Buttons --
 button
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   border-radius: calc(max(0rem, 0.5em - 0.125rem)) !important
   display: inline-flex
   outline: none
@@ -554,8 +613,10 @@ button
   --trace-button-icon: url('../../public/resources/shared/build_chevron_down.svg')
 
 // The value-history toggle on each State row.  Its mark is the design system's
-// `code-icons=history-value-new` (the 2×2 grid), drawn at its 12px glyph size and
-// painted with `icon/primary/default` through a mask — the same way as the
+// `time-rewind` (extended-icon-set, theme=dark; Nikolay, 2026-12-11 — it was
+// `code-icons=history-value-new`, the 2×2 grid, then briefly
+// `time-stop-watch1`), drawn at its 16px size and
+// painted in the button's text colour through a mask — the same way as the
 // origin badge beside it (below), so the two icons are one colour.  A mask on a
 // `::before`, not on the button, because the button also holds the tooltip.
 // `padding: 0` drops the browser's default 1px 6px, which left the mark only
@@ -573,14 +634,16 @@ button
     content: ''
     display: block
     flex: 0 0 auto
-    width: 0.75rem
-    height: 0.75rem
-    background-color: colors-ui-icon-primary-default
-    // A direct url, not the `ct-images-value-history-toggle` theme variable:
-    // only the dark theme defines that, and the light themes would get the
-    // bare identifier, no mask, and a solid square.  A mask uses only the
-    // file's shape, so the one file serves every theme.
-    mask-image: url("../../public/resources/shared/history_value_view_toggle_dark.svg")
+    // 16px, the size the icon is drawn at, so its 1px strokes stay 1px.
+    width: 1rem
+    height: 1rem
+    // The button's text colour, as the Event Log filter's mark (`button-icon`):
+    // quiet at rest, full on hover and while the history is open, dimmed when
+    // disabled — the button look's states (`control-button*()`, above), not a
+    // fixed icon colour (Nikolay, 2026-12-11).
+    background-color: var(--ct-icon-color, currentColor)
+    // A mask uses only the file's shape, so the one file serves every theme.
+    mask-image: ICON_TIME_REWIND
     mask-size: contain
     mask-repeat: no-repeat
     mask-position: center
@@ -614,7 +677,21 @@ button
 // The design system's Tooltip (Figma: ❖ Tooltip), Size=sm.  In the light theme it
 // is an inverse chip: `surface/on-color/secondary` is dark there (stone 900) and
 // `text/on-color/body` is its light ink (stone 100, 10.7:1).
-TOOLTIP_BORDER_WIDTH = by-mode(0.0625rem, 0)
+// Every raised box that appears on hover — this Tooltip, the cut-cell
+// tooltip, the commit and recent-trace tooltips, the Call Trace's code hover —
+// has a 0.5px `border/secondary` border just inside its edge (Nikolay,
+// 2026-12-14, D-61; the Tooltip's was 1px `border/tertiary`, which in the dark
+// theme is the panel's own colour and could not be seen).  In the light theme the Tooltip is an inverse chip with no
+// border (D-31).
+RAISED_BORDER_WIDTH = 0.03125rem
+TOOLTIP_BORDER_WIDTH = by-mode(RAISED_BORDER_WIDTH, 0)
+
+// The same border for a hover box with its own look: an outline drawn inside
+// the edge, so it adds nothing to the size and leaves the box's own shadow
+// alone.  Such a box is never focused, so the outline is not a focus ring.
+hover-raised-border()
+  outline: RAISED_BORDER_WIDTH solid colors-ui-border-secondary
+  outline-offset: (RAISED_BORDER_WIDTH * -1)
 
 tooltip-look()
   background-color: by-mode(colors-ui-surface-base-raised, colors-ui-surface-on-color-secondary)
@@ -622,8 +699,8 @@ tooltip-look()
   padding: by-mode(0.375rem 0.75rem, 0.25rem 0.5rem)
   border-radius: 0.125rem
   // Drawn inside, as Figma's border is, so it adds nothing to the size.
-  box-shadow: inset 0 0 0 TOOLTIP_BORDER_WIDTH colors-ui-border-tertiary, 0 0.5rem 1rem -0.125rem rgba(27, 33, 44, 0.12)
-  font-family: "SpaceGrotesk"
+  box-shadow: inset 0 0 0 TOOLTIP_BORDER_WIDTH colors-ui-border-secondary, 0 0.5rem 1rem -0.125rem rgba(27, 33, 44, 0.12)
+  font-family: FONT_UI
   font-size: 0.75rem
   font-weight: by-mode(300, 400)
   line-height: 1rem
@@ -680,23 +757,47 @@ tooltip-look()
   transition: opacity 0.3s ease, visibility 0.3s ease
 
 
-// The value-origin badge on each State row sits beside the value-history toggle
-// (above), so it is built as the same extra-small icon button: 20px tall, the
-// shared control outline (CONTROL_BORDER_*, 6px corners), the control gap
-// (CONTROL_GAP, 6px) from its neighbour.  With text it grows sideways into a pill; with none — the backend
-// sends an empty expression for some terminators, e.g. "recording start" — it
-// stays a 20px square instead of a pill with a hole where the text would be.
-// Sizes are `rem`, not `em`: the badge's own 12px font would otherwise shrink
-// every one of them.
+// The value-origin button: "where did this value come from?".  It sits on
+// each State row beside the value-history toggle, on each value-history row,
+// and inside each Flow value chip.
+//
+// It is ONE icon button with ONE icon everywhere: the design system's
+// `setting-menu-parallel-hamburger-square` (extended-icon-set, theme=dark)
+// (Nikolay, 2026-12-11; earlier the same day `arrows-turn-backward`, then
+// `arrows-round-left`, then `setting-zoom-area`).
+//
+//   * Before, the icon was the KIND of origin: seven hand-drawn symbols
+//     (sigma, quote marks, a door, a globe…), none from the design system
+//     (D-38).  The button looked different from row to row and could not be
+//     learnt, and the commonest symbol — a clock with a rewind arrow, for "was
+//     already there when the recording started" — read as "history" right
+//     beside the value-history button.  The kind of origin is still told
+//     where there is room for words: in the chain the button opens.  The
+//     `ct-origin-icon-*` classes are still on the button (tests and the native
+//     front end read them); no rule here paints them any more.
+//   * Before, it was written as a pill, icon + text.  It never showed as one:
+//     the general `button` rule above forces `flex: 0 0 1.75em !important` on
+//     every button in a flex row — 21px at this button's 12px font — so the
+//     text was squeezed to nothing but still counted, with its gap, when the
+//     content was centred, and the icon sat 2px left of the middle of a 21px
+//     box.  The text is hidden on purpose now; the tooltip and `aria-label`
+//     still say it ("Show where this value came from: …").
+//
+// The box is the value-history toggle's: a 20px square (CONTROL_HEIGHT_XS),
+// the icon buttons' border (BUTTON_BORDER_*), CONTROL_GAP from its neighbour.
+// The icon is 16px, the size it is drawn at, the same as the value-history
+// mark beside it.  Sizes are `rem`, not `em`: the button's own
+// 12px font would otherwise shrink every one of them.
 .ct-origin-badge
   display: inline-flex
   align-items: center
   justify-content: center
   box-sizing: border-box
+  // `!important` only to outrank the `button` rule's own `!important`.
+  flex: 0 0 CONTROL_HEIGHT_XS !important
+  width: CONTROL_HEIGHT_XS
   height: CONTROL_HEIGHT_XS
-  min-width: CONTROL_HEIGHT_XS
-  padding: 0 0.375rem
-  gap: 0.25rem
+  padding: 0
   border-radius: CONTROL_RADIUS !important
   font-family: inherit
   font-size: 0.75rem
@@ -707,66 +808,53 @@ tooltip-look()
   vertical-align: middle
   margin-left: CONTROL_GAP
 
-  // Design system colors matching secondary image button
-  background-color: colors-ui-surface-primary-default
-  border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
-  color: colors-ui-text-primary-body-subtle
+  // The button look and its states, the same as the Event Log's filter
+  // button and the value-history toggle beside it (Nikolay, 2026-12-11): rest
+  // is the quiet text colour on the panel fill, hover lifts the fill and the
+  // mark, the chain being open (`aria-expanded`, isonim_state_view.nim) draws
+  // the action border, and disabled dims the mark and the border, never the
+  // fill (D-20).
+  control-button()
 
-  &:hover
-    background-color: colors-ui-surface-primary-default-hover
-    border-color: colors-ui-border-primary-hover
+  &:hover:not(:disabled)
+    control-button-hover()
+
+  &[aria-expanded="true"]
+    control-button-active()
+
+  &:disabled
+    border-color: colors-ui-border-disabled
 
   &:focus-visible
     key-focus()
 
-  &:has(.ct-origin-badge-text:empty)
-    width: CONTROL_HEIGHT_XS
-    max-width: CONTROL_HEIGHT_XS
-    padding: 0
-
-  // The terminator icons are single-colour line art that says
-  // `stroke="currentColor"`.  A `background-image` SVG is a separate document
-  // and cannot see this page's colour, so they drew in black — invisible on
-  // the dark panel.  Used as a mask instead, the icon is only a stencil and
-  // the colour is this element's background: `icon/primary/default`, the same
-  // as the value-history mark beside it.
+  // A mask, not a picture: the icon file is only a stencil and the colour is
+  // this element's background — the button's text colour, the same as the
+  // value-history mark beside it — so one file serves both themes (D-38).
   .ct-origin-badge-icon
     display: inline-block
+    flex: 0 0 auto
     width: 1rem
     height: 1rem
-    background-color: colors-ui-icon-primary-default
+    // The button's text colour, so the mark follows its states (above).
+    background-color: var(--ct-icon-color, currentColor)
+    mask-image: ICON_ORIGIN
     mask-size: contain
     mask-repeat: no-repeat
     mask-position: center
-    flex: 0 0 auto
 
+  // Kept in the markup for tests and screen readers' sake; never drawn.
   .ct-origin-badge-text
-    font-weight: 500
-    overflow: hidden
-    text-overflow: ellipsis
-    white-space: nowrap
+    display: none
 
-    &:empty
-      display: none
-
-  // Icon-only variant: the same 20px square as an empty badge
-  &.ct-origin-badge-icon-only
-    padding: 0
-    width: CONTROL_HEIGHT_XS
-    max-width: CONTROL_HEIGHT_XS
-
-    .ct-origin-badge-text
-      display: none
-
-  // Placeholder variant
+  // Not looked up yet: pressing it asks the engine first.  Same button, same
+  // icon; only its outline is dashed and it has no fill.
   &.ct-origin-badge-placeholder
     border-style: dashed
     background-color: transparent
-    color: colors-ui-text-primary-body-subtle
-    padding: 0.2em 0.5em
 
-    .ct-origin-badge-icon
-      display: none
+    &:hover
+      background-color: colors-ui-surface-primary-default-hover
 
 // Icon masks mapping to terminator types (painted by `.ct-origin-badge-icon`)
 .ct-origin-icon-sigma .ct-origin-badge-icon
@@ -801,7 +889,10 @@ tooltip-look()
 // adds nothing to the specificity, so this rule still loses to the id-level
 // borders it lost to before (e.g. `#category-image`).  See also the toolbar's
 // transition in menu_bar.styl.
-[class*="ct-button-image-"][class*="ct-button-image-"]:not(:where(#isonim-debug-controls *)):not([class*="-primary"])
+//
+// Close buttons inside panels (`ct-panel-close`, D-54) are left out the same
+// way, through `:where()`, so they have no outline.
+[class*="ct-button-image-"][class*="ct-button-image-"]:not(:where(#isonim-debug-controls *)):not(:where(.ct-panel-close)):not([class*="-primary"])
   border: BUTTON_BORDER_WIDTH solid BUTTON_BORDER_COLOR !important
   border-radius: CONTROL_RADIUS !important
 

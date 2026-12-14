@@ -182,7 +182,7 @@
   "colors": {
     "editor.foreground": "#464646",
     "editor.background": "#f4f4f4",
-    "editor.selectionBackground": "#4f5b66",
+    "editor.selectionBackground": "#c7d2fe",
     "editor.lineHighlightBackground": "#e2e0bc",
     "editorCursor.foreground": "#c0c5ce",
     "editorWhitespace.foreground": "#65737e",
@@ -198,8 +198,8 @@
     "lineNumber": "#666055",
     "activeLineNumber": "{colors.ui.text.primary.label}",
     "executionLine": "#e2e0bc",
-    "selection": "#4f5b66",
-    "executionPointer": "{colors.ui.role.coordinator}",
+    "selection": "#c7d2fe",
+    "executionPointer": "{colors.editor.action.secondary}",
     "findMatch": "{colors.editor.surface.find-match}",
     "findMatchHighlight": "{colors.editor.surface.find-match-highlight}"
   }

@@ -1,0 +1,163 @@
+// ---------------------------------------------------------------------------
+// Event Log: the Messages section (design proposal, Nikolay, 2026-12-14).
+// views/isonim_event_log_messages_view.nim.  The boundary marker rows (§5.1)
+// as one framed part of the panel that folds away:
+//   - a box 8px in from the panel's edges, a step darker than the panel;
+//   - a header: chevron (right folded, down open, D-57), "Messages", a count;
+//     folded, the last message in one line; open, the Sent / Received
+//     filters, always shown (no hover-only controls);
+//   - a row: arrow, the word Sent / Received, the boundary tag (the shared
+//     blue tag, origin_chain_panel.styl), the value, the source location.
+// ---------------------------------------------------------------------------
+.event-log-messages
+  margin: PANEL_INSET PANEL_INSET 0
+  border: 0.0625rem solid colors-ui-border-secondary
+  border-radius: CONTROL_RADIUS
+  background-color: colors-ui-surface-base-canvas
+  font-family: FONT_UI
+  font-size: 0.875rem
+  line-height: 1.25rem
+  color: colors-ui-text-primary-body
+
+.event-log-messages-header
+  display: flex
+  align-items: center
+  gap: 0.5rem
+  min-height: 2rem
+  padding-right: 0.25rem
+
+.event-log-messages-toggle
+  // The global `button` rule fixes every button at 1.75em with !important
+  // (button.styl); this one takes the header's free width.
+  flex: 1 1 auto !important
+  min-width: 0
+  display: flex
+  align-items: center
+  gap: 0.5rem
+  height: 2rem
+  padding: 0 0.5rem
+  border: 0
+  border-radius: CONTROL_RADIUS
+  background: none
+  color: colors-ui-text-primary-label
+  font: inherit
+  text-align: left
+  cursor: pointer
+
+  &:focus-visible
+    outline: 0.09375rem solid colors-ui-border-focus
+    outline-offset: -0.125rem
+
+.event-log-messages-chevron
+  mask-icon(ICON_CHEVRON_RIGHT, 0.75rem)
+  color: colors-ui-icon-primary-default
+
+.event-log-messages[data-open="true"] .event-log-messages-chevron
+  -webkit-mask-image: ICON_CHEVRON_DOWN
+  mask-image: ICON_CHEVRON_DOWN
+
+.event-log-messages-title
+  flex: 0 0 auto
+
+.event-log-messages-count
+  flex: 0 0 auto
+  padding: 0 0.375rem
+  border-radius: 0.5rem
+  background-color: colors-ui-surface-primary-tertiary
+  font-family: FONT_CODE
+  font-size: 0.75rem
+  line-height: 1rem
+  color: colors-ui-text-primary-caption
+
+.event-log-messages-last
+  flex: 1 1 auto
+  min-width: 0
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
+  color: colors-ui-text-primary-caption
+
+.event-log-messages-filters
+  // Folded, the view sets an inline `display: none`, which wins.
+  display: flex
+  flex: 0 0 auto
+  gap: 0.25rem
+
+.event-log-messages-filter
+  flex: 0 0 auto !important
+  display: inline-flex
+  align-items: center
+  gap: 0.25rem
+  height: 1.5rem
+  padding: 0 0.5rem
+  border: 0.0625rem solid colors-ui-border-secondary
+  border-radius: CONTROL_RADIUS
+  background: none
+  color: colors-ui-text-primary-caption
+  font: inherit
+  font-size: 0.75rem
+  cursor: pointer
+
+  &[aria-pressed="true"]
+    background-color: colors-ui-surface-primary-tertiary
+    color: colors-ui-text-primary-body
+
+  &:hover
+    background-color: colors-ui-surface-primary-secondary-hover
+
+  &:focus-visible
+    outline: 0.09375rem solid colors-ui-border-focus
+    outline-offset: 0.0625rem
+
+// The arrows: the same Design System icons as the marker rows
+// (arrows-bend-up-right1 sent, arrows-bend-down-left2 received).
+.event-log-message-arrow
+  flex: 0 0 1rem
+  width: 1rem
+  height: 1rem
+  color: colors-ui-text-primary-caption
+
+.event-log-message-send .event-log-message-arrow,
+.event-log-messages-filter-send .event-log-message-arrow
+  mask-icon(ICON_SEND)
+
+.event-log-message-recv .event-log-message-arrow,
+.event-log-messages-filter-recv .event-log-message-arrow
+  mask-icon(ICON_RECEIVE)
+
+.event-log-messages-filter .event-log-message-arrow
+  width: 0.875rem
+  height: 0.875rem
+
+.event-log-messages-rows
+  border-top: 0.0625rem solid colors-ui-border-secondary
+  padding: 0.25rem 0
+
+.event-log-message
+  display: grid
+  grid-template-columns: 1rem 4.5rem auto minmax(0, 1fr) auto
+  align-items: center
+  gap: 0.5rem
+  min-height: 1.75rem
+  padding: 0 0.5rem
+
+  &:hover
+    background-color: colors-ui-surface-primary-secondary-hover
+
+.event-log-message-direction
+  font-size: 0.75rem
+  color: colors-ui-text-primary-caption
+
+.event-log-message-value
+  min-width: 0
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
+  font-family: FONT_CODE
+  font-size: 0.8125rem
+
+.event-log-message-source
+  font-family: FONT_CODE
+  font-size: 0.75rem
+  color: colors-ui-text-primary-caption
+  white-space: nowrap

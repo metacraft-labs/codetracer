@@ -1,4 +1,5 @@
 @import "../generated/index"
+@import "font_stacks"
 // Agent Harbor Changes panel (isonim_agent_harbor_changes_view.nim): one
 // session's change in four tabs -- Spec Changes, Tests, Implementation
 // Details, Code. A file of its own so its rules stay apart from
@@ -43,7 +44,7 @@ AH_STATE_DOT = 0.4375rem
   flex: 1 1 auto
 
 .ah-mono
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
 
 // ---------------------------------------------------------------------------
 // State roles, shared with the Inbox
@@ -196,8 +197,21 @@ AH_STATE_DOT = 0.4375rem
   white-space: nowrap
   overflow: hidden
 
+// The dropdown's arrow is the Design System chevron-down (D-57), not a typed
+// "▾".  The view still writes that character, because it shares its text with
+// the terminal's closed select; here it is shrunk to nothing and the chevron
+// is painted over its box as a mask in the trigger's text colour, so it
+// follows the theme, hover and disabled states.  The 16px artwork is centred
+// in an 8px box, as every fold arrow is: its chevron is 8x4.
 .ah-dropdown-arrow
-  flex-shrink: 0
+  flex: 0 0 auto
+  width: 0.5rem
+  height: 0.5rem
+  overflow: hidden
+  font-size: 0
+  background-color: currentColor
+  -webkit-mask: ICON_CHEVRON_DOWN center / 1rem no-repeat
+  mask: ICON_CHEVRON_DOWN center / 1rem no-repeat
 
 .ah-dropdown-menu-host
   position: absolute
@@ -207,6 +221,8 @@ AH_STATE_DOT = 0.4375rem
 
 .ah-dropdown-menu
   dropdown-surface-chrome()
+  // The rows stand 4px inside the frame, as in every menu (D-51).
+  padding: DROPDOWN_INSET
   margin-top: 0.25rem
   width: max-content
   min-width: 8rem
@@ -419,7 +435,7 @@ AH_STATE_DOT = 0.4375rem
   min-width: 0
   white-space: nowrap
   overflow: hidden
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
 
 .ah-card-summary
   font-size: ah-rem(type-ui-size-body-md)
@@ -515,7 +531,7 @@ AH_STATE_DOT = 0.4375rem
   // `:has()` that named `style` (the caption bar's switch, shared_widgets.styl).
   // That is a cost of the selector, not of this list; see the comment there.
   contain: inline-size
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   font-size: ah-rem(type-ui-size-caption-md)
   line-height: ah-rem(type-ui-lineheight-caption-md)
 
@@ -754,7 +770,7 @@ AH_STATE_DOT = 0.4375rem
   min-width: 0
   white-space: nowrap
   overflow: hidden
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
 
 .ah-file-diff
   display: flex

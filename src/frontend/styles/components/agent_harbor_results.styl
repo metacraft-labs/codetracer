@@ -1,4 +1,5 @@
 @import "../generated/index"
+@import "font_stacks"
 // The omnibox's result commands and search
 // (isonim_agent_harbor_results_view.nim, CTF-P2c step 2). A file of its own,
 // as agent_harbor_composer.styl is.
@@ -32,7 +33,7 @@ AH_RESULTS_PAD = 0.75rem
   --ah-box-error: colors-ui-text-error-primary
   --ah-box-action: colors-ui-border-action
   // The type roles: the face, the body and caption sizes, the line.
-  --ah-box-font: unquote('"SpaceGrotesk", sans-serif')
+  --ah-box-font: FONT_UI
   --ah-box-size: ah-rem(type-ui-size-body-md)
   --ah-box-caption-size: ah-rem(type-ui-size-caption-md)
   --ah-box-line: 1.4
@@ -185,7 +186,7 @@ AH_RESULTS_PAD = 0.75rem
 .ah-results-title.ah-results-title-code
   flex: 1 1 auto
   white-space: nowrap
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   margin-right: 0.5rem
 
 // What a row is keeps its words (a session's state, `needs input`): only

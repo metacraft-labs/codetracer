@@ -62,7 +62,15 @@ import ./editor_dom_frame
 export editor_dom_frame, editor_chrome_settings
 
 const
-  GlyphMarginPx* = 12
+  GlyphInsetPx* = 4
+    ## Clear space left of the breakpoint / tracepoint marks (as
+    ## `ui/shared_editor.nim`'s, Nikolay 2026-12-14): the lane grows by it and
+    ## the marks keep their 12px slot.
+  GlyphGapPx* = 4
+    ## Clear space right of the marks, before the current line's triangle: a
+    ## tracepoint's ring overlapped it by about 1.4px; 4px leaves at least 2px
+    ## between the ring and the triangle (3.5px from a plain dot) (Nikolay, 2026-12-14).
+  GlyphMarginPx* = GlyphInsetPx + 12 + GlyphGapPx
   LineDecorationsPx* = 6
   FoldingPx* = 16
   GutterPointerPadPx* = 10
@@ -922,6 +930,9 @@ proc glyphCell[R, N](r: R; g: EditorFrameGeometry; l: EditorFrameLine): N =
   r.setStyle(result, "left", "0px")
   r.setStyle(result, "top", $l.top & "px")
   r.setStyle(result, "width", $GlyphMarginPx & "px")
+  r.setStyle(result, "box-sizing", "border-box")
+  r.setStyle(result, "padding-left", $GlyphInsetPx & "px")
+  r.setStyle(result, "padding-right", $GlyphGapPx & "px")
   r.setStyle(result, "height", $g.lineHeight & "px")
   r.setAttribute(result, "data-line", $l.line1)
   r.setAttribute(result, "data-ct-target", "glyph")

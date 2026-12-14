@@ -1,5 +1,6 @@
 @import "widget_constants"
 @import "../generated/index"
+@import "font_stacks"
 
 /*
  * menu_item.styl — Design-system menu item component
@@ -42,7 +43,7 @@
   user-select: none
   background: colors-ui-surface-base-raised
   color: colors-ui-text-primary-body
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   // Every dropdown row's text is 14px (D-26).  rem, and the label and sublabel
   // below inherit it: they were 0.875em, which multiplied against whatever the
   // menu inherited and gave 10.5px in one menu and 12.25px in another.

@@ -1,9 +1,10 @@
 @import "../generated/index"
+@import "font_stacks"
 // Code surface: keep a monospace face.  This used to be inherited from the
 // app-wide `body` rule, which is now Space Grotesk (the interface face), so
 // it has to be stated here — origin chain shows expressions.
 #ct-origin-chain-side-panel
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
 
 // Origin Chain side panel (spec
 // GUI/Debugging-Features/Value-Origin-Tracking.md §3.2.2 "a side panel
@@ -15,60 +16,285 @@
 // top of the document — overlapping the menu bar, which both looks wrong
 // and makes its own buttons unclickable because the toolbar sits on top.
 
+// The room the layout gives up at the right while the panel is open: the
+// panel itself plus the frame beside it (below).
+ORIGIN_PANEL_WIDTH = unquote("min(24rem, 40vw)")
+
+// Open, the panel takes its own room at the right: the layout narrows by the
+// panel's width and its panes re-fit (ui/state.nim adds the body class and
+// tells GoldenLayout to re-measure).  It used to lie over the right-hand
+// panes and hide them (Nikolay, 2026-12-13).
+body.ct-origin-panel-open #root-container
+  padding-right: ORIGIN_PANEL_WIDTH
+
+// ONE LOOK FOR EVERY PANEL (D-58, Nikolay, 2026-12-13).  This panel is not a
+// GoldenLayout pane (it is fixed to the window's right edge), so nothing gave
+// it the panes' look and it had grown one of its own: a flat title bar with a
+// rule under it, a heavier title, a different ×, a line down its left side,
+// square corners, and code two sizes smaller than in any pane.  It is drawn
+// as a pane now, from the panes' own values (golden_layout.styl, "A panel
+// outside the layout"), so the two cannot drift apart.  The Processes panel
+// (process_tree.styl) is drawn the same way.
+//
+//   frame    4px of the frame colour round it, the layout's splitter colour
+//   tab      LAYOUT_TAB_TOP below the top, 24px tall, TAB_CORNER_RADIUS
+//            corners, the panel's colour, joined to the body with no rule
+//   title    `.lm_title`: 14px, 400, the tab's letter spacing, label colour
+//   ×        `.lm_close_tab`: the tab's 10px ×, 8px from the tab's end
+//   body     the panel's colour, first row PANEL_INSET below the tab's join,
+//            TAB_CORNER_RADIUS bottom corners
+//   text     code and program data 16px on a 24px line, as the rows of
+//            Variables, Calltrace and the Event Log; notes 14px
 #ct-origin-chain-side-panel
   position: fixed
-  top: 3em
+  // The layout's own top and bottom (#root-container, shared_widgets.styl),
+  // so the panel's edges line up with the panes beside it.
+  top: CAPTION_BAR_HEIGHT
   right: 0
-  bottom: 2em
-  width: 24em
-  max-width: 40vw
+  bottom: 2rem
+  width: ORIGIN_PANEL_WIDTH
   box-sizing: border-box
-  padding: 0.5em
-  overflow-y: auto
+  // The frame: the layout already ends 4px short of its own right edge, which
+  // is the 4px between the last pane and this panel; the same 4px stands
+  // between this panel and the window.  Same colour as the splitters (D-46).
+  padding: 0 PANE_FRAME 0 0
+  background-color: PANE_FRAME_COLOR
+  // The body below scrolls, not the panel: the tab stays where it is.
+  overflow: hidden
   z-index: 200
-  background-color: colors-ui-surface-base-panel
-  border-left: 0.0625rem solid colors-ui-border-secondary
-  font-size: 0.85rem
+  color: colors-ui-text-primary-body
+  // The panes' text: 16px on a 24px line.
+  font-size: 1rem
+  line-height: 1.5rem
+  text-align: left
 
+  &:focus
+    outline: none
+
+  // The tab: "Value origin" and its × (Esc closes too).  One tab as wide as
+  // the panel, as a pane with a single tab has.  28px: the 24px tab and the
+  // 4px join under it, which GoldenLayout paints as the active tab's shadow.
+  .ct-origin-panel-header
+    display: flex
+    align-items: center
+    box-sizing: border-box
+    height: 1.75rem
+    margin-top: LAYOUT_TAB_TOP
+    padding: 0 0.5rem (2rem - 1.5rem - LAYOUT_TAB_TOP)
+    border-radius: TAB_CORNER_RADIUS TAB_CORNER_RADIUS 0 0
+    background-color: colors-ui-surface-base-panel
+
+  // A pane's tab title (golden_layout.styl).
+  .ct-origin-panel-heading
+    flex: 1 1 auto
+    min-width: 0
+    margin: 0 0.5rem 0 0
+    pane-tab-title()
+
+  // `.lm_close_tab`: the tab's own × (same picture, size and colours).  It is
+  // a real button, for the keyboard, so it keeps a 24px press area; the 10px
+  // × is drawn in its middle, 7px in.  The button stands those 7px into the
+  // tab's 8px padding, which leaves the drawn × 8px from the tab's end,
+  // where a pane's is.
+  //
+  // The × is painted on `::before`, not on the button: a mask on the button
+  // itself would also cut away its keyboard focus ring.
+  .ct-origin-panel-close
+    flex: 0 0 auto !important
+    width: 1.5rem
+    height: 1.5rem
+    margin: 0 -0.4375rem 0 0
+    padding: 0
+    border: 0
+    border-radius: CONTROL_RADIUS
+    background: transparent
+
+    &::before
+      content: ""
+      display: block
+      width: 100%
+      height: 100%
+      tab-icon(LAYOUT_TAB_CLOSE_ICON_PATH, 0.625rem 0.625rem)
+
+    &:hover::before
+      background-color: TAB_ICON_COLOR_HOVER
+
+  // The body: the panel's colour down to the status bar.  The chain scrolls
+  // inside it.  It is whichever of these the view drew (isonim_origin_chain.nim).
+  > section,
+  > .ct-origin-side-empty
+    box-sizing: border-box
+    height: calc(100% - 2rem)
+    margin: 0
+    padding: PANEL_INSET
+    overflow-y: auto
+    border-radius: 0 0 TAB_CORNER_RADIUS TAB_CORNER_RADIUS
+    background-color: colors-ui-surface-base-panel
+
+  // The questions asked, newest last; the one shown is filled.
   nav
     display: flex
     flex-wrap: wrap
-    gap: 0.25em
-    margin-bottom: 0.5em
+    gap: 0.25rem
+    margin-bottom: 0.5rem
 
   ol
+    display: flex
+    flex-direction: column
+    gap: 0.5rem
     list-style: none
     margin: 0
     padding: 0
 
-  // A hop's `path:line` can be longer than the panel is wide (an absolute
-  // path, a VS Code State webview): the row wraps, so the hop's confidence,
-  // its call crossing and its operands stay in view.
-  li
+  // One hop: where the value was set (a link to that step), how sure the
+  // engine is, and the operands it read there.  The row wraps, so a long
+  // `path:line` never pushes the rest out of view.
+  // One card per hop (Nikolay, 2026-12-13), in this order:
+  //   the boundary it crossed, if any        (its own line)
+  //   file:line ........ confidence 0.7      (one line; the number at the end)
+  //   the line of code that set the value    (code face, the card's width)
+  //   its operands                           (folded)
+  // On the 4/8 scale: 8px inside the card, 4px between its lines.
+  li.ct-origin-hop
     display: flex
     flex-wrap: wrap
     align-items: center
-    gap: 0.35em
-    padding: 0.2em 0
+    gap: 0.25rem 0.5rem
+    padding: 0.5rem
+    border-radius: CONTROL_RADIUS
+    background-color: colors-ui-surface-primary-default
 
-    > button
-      min-width: 0
-      max-width: 100%
-      overflow-wrap: anywhere
-      text-align: left
-
+    > .ct-origin-cross-process-badge,
+    > .ct-origin-hop-code,
     > details
       flex-basis: 100%
 
+    > .ct-origin-cross-process-badge
+      flex: 0 0 auto
+      margin-right: 100%
+
+  // The hop's place in the source, as a link: a press moves the replay
+  // there.  The general `button` rule (button.styl) forces a 1.75em flex
+  // basis and one line on every button; a path needs the whole row and to
+  // wrap, so both are undone here.
+  .ct-origin-hop-location
+    flex: 1 1 0 !important
+    min-width: 0
+    padding: 0
+    border: 0
+    background: transparent
+    font-family: FONT_CODE
+    font-size: 1rem
+    line-height: 1.5rem
+    text-align: left
+    white-space: normal
+    overflow-wrap: anywhere
+    color: colors-ui-text-information-primary
+    cursor: pointer
+
+    &:hover:not(:disabled)
+      color: colors-ui-text-information-primary-hover
+      text-decoration: underline
+
+  // Notes beside the code (this fold-out's label, the confidence): 14px,
+  // on the code's 24px line so they sit level with it.
+  summary
+    cursor: pointer
+    font-size: 0.875rem
+    line-height: 1.5rem
+    color: colors-ui-text-primary-label-subtle
+
+    &:hover
+      color: colors-ui-text-primary-label
+
+  .ct-origin-operand
+    margin-top: 0.25rem
+    font-family: FONT_CODE
+    font-size: 1rem
+    line-height: 1.5rem
+    white-space: pre-wrap
+    overflow-wrap: anywhere
+
+  // The line of code that set the value at this hop, as the editor shows it.
+  .ct-origin-hop-code
+    min-width: 0
+    font-family: FONT_CODE
+    font-size: 1rem
+    line-height: 1.5rem
+    color: colors-ui-text-primary-body
+    white-space: pre-wrap
+    overflow-wrap: anywhere
+
+  // Where the chain ends: the expression the value came from, in the code
+  // face, in the same box as the Variables row's origin box (state.styl).
+  // Not drawn when the engine names no expression (isonim_origin_chain.nim):
+  // it was an empty grey bar.
+  li.ct-origin-terminator-row
+    padding: 0.5rem
+    border-radius: CONTROL_RADIUS
+    background-color: colors-ui-surface-primary-default
+    font-family: FONT_CODE
+    font-size: 1rem
+    line-height: 1.5rem
+    color: colors-ui-text-primary-body
+    white-space: pre-wrap
+    overflow-wrap: anywhere
+
+    // The kind-of-origin icon is painted nowhere any more (button.styl, the
+    // origin button); its class stays for the tests and the native front end.
+    > [class^="ct-origin-icon-"]
+      display: none
 
   footer
-    margin-top: 0.5em
+    display: flex
+    flex-wrap: wrap
+    gap: 0.5rem
+    margin-top: 0.5rem
 
-.ct-origin-breadcrumb-chip
-  padding: 0.1em 0.5em
-  border-radius: calc(max(0rem, 0.8em - 0.125rem))
+  // "Pin to scratchpad" and "Continue tracing" are the extra-small text
+  // button (20px, button.styl).  It takes its text size from where it stands,
+  // so here it showed the panel's 16px in a 20px frame.  The button label
+  // size instead (`label/md`, 12px), as "Show in side panel" under a
+  // Variables row (state.styl) and the Event Log's "Columns".
+  footer > button
+    margin: 0
+    font-family: FONT_UI
+    font-size: unit(type-ui-size-label-md / 16, 'rem')
+    line-height: "calc(%s - 2 * %s)" % (CONTROL_HEIGHT_XS BUTTON_BORDER_WIDTH)
+
+  // "Nothing here yet" and "no origin for this": the panes' empty-state text
+  // (empty_states.styl), 14px on a 20px line.
+  .ct-origin-side-empty,
+  .ct-origin-refusal
+    font-size: 0.875rem
+    line-height: 1.25rem
+    color: colors-ui-text-primary-caption
+
+  section > .ct-origin-refusal
+    margin: 0
+
+// A question asked (the panel's breadcrumbs): an outlined chip in the code
+// face, since it names a variable and a step; 14px in a 24px frame, the size
+// of a pane's tab.  The one shown is filled.
+#ct-origin-chain-side-panel .breadcrumb-chip
+  flex: 0 0 auto !important
+  height: CONTROL_HEIGHT_SM
+  padding: 0 0.5rem
   border: 0.0625rem solid colors-ui-border-secondary
-  background-color: colors-ui-surface-base-raised
+  border-radius: CONTROL_RADIUS !important
+  background-color: transparent
+  font-family: FONT_CODE
+  font-size: 0.875rem
+  line-height: unquote("calc(%s - 0.125rem)" % CONTROL_HEIGHT_SM)
+  color: colors-ui-text-primary-label
+
+  &:hover:not(:disabled)
+    background-color: colors-ui-surface-primary-default-hover
+
+  &[aria-current="step"]
+    background-color: colors-ui-surface-primary-default
+    border-color: colors-ui-border-primary
+    color: colors-ui-text-primary-headings
 
   // Zero-hop spans: the chain reached the recording but found nothing
   // further there (see `isPlaceholderSpan`). Shown, because the walk
@@ -78,24 +304,42 @@
     opacity: 0.45
     font-style: italic
 
+// How sure the engine is, as the spec words it ("confidence 0.7", §3.2.2;
+// the tests read that text): a quiet caption at the end of the location line,
+// its digits in one column from card to card.
 .ct-origin-hop-confidence
-  margin-left: 0.5em
-  font-size: 0.75rem
+  flex: 0 0 auto
+  font-size: 0.875rem
+  line-height: 1.5rem
   font-variant-numeric: tabular-nums
+  color: colors-ui-text-primary-caption
 
 .ct-origin-frame-transition
-  margin-left: 0.5em
-  font-size: 0.75rem
+  font-size: 0.875rem
+  line-height: 1.5rem
+  color: colors-ui-text-primary-caption
   font-style: italic
 
 .ct-origin-low-confidence
-  margin-left: 0.5em
-  font-size: 0.75rem
-  font-weight: 600
+  flex: 0 0 auto
+  font-size: 0.875rem
+  line-height: 1.5rem
+  color: colors-ui-text-warning-primary
 
-.ct-origin-cross-process-badge
-  padding: 0 0.4em
-  border-radius: calc(max(0rem, 0.3em - 0.125rem))
+// A process boundary, named: the badge on a hop that crossed one, and the
+// same name on the Event Log's marker rows (event_log.styl) — one look for
+// one thing (Nikolay, 2026-12-13).  The code face, as the name is the
+// program's own string; 20px tall, 8px either side.
+.ct-origin-cross-process-badge,
+.marker-boundary-chip
+  display: inline-flex
+  align-items: center
+  height: 1.25rem
+  padding: 0 0.5rem
+  border-radius: CONTROL_RADIUS
+  font-family: FONT_CODE
   font-size: 0.75rem
+  line-height: 1rem
+  white-space: nowrap
   background-color: colors-ui-surface-alert-information
   color: on-status-text('information')

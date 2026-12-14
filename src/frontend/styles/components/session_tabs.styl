@@ -415,7 +415,8 @@
   max-width 22.5em
   max-height 70vh
   flex-direction column
-  padding 0.25em
+  // Not `0.25em`, which follows the caption bar's text size (D-51).
+  padding DROPDOWN_INSET
   dropdown-surface()
   // After the mixin on purpose: it sets `overflow: hidden` so rows cannot spill
   // past the rounded corners, but this menu has to scroll once enough tabs

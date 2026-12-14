@@ -49,6 +49,7 @@ from ../viewmodel/editor/operations import prepareStepBytes
 import ../viewmodel/input/editor_pointer
 import ../viewmodel/keymap/[editing_keymap, context_keys, base_keymaps]
 import ../view_vocabulary/editor_dom_frame
+from ../view_vocabulary/editor_replay_classes import BranchMarkClasses
 from ../view_vocabulary/diff_regions import mergeSpans
 import ../viewmodel/viewmodels/find_vm
 import ../viewmodel/viewmodels/editor_chrome_settings
@@ -165,7 +166,15 @@ const
   mtScrollbar = 11
   mtOverlayWidget = 12
 
-  GlyphMarginPx = 12
+  GlyphInsetPx = 4
+    ## Clear space left of the breakpoint / tracepoint marks, so a mark (and a
+    ## tracepoint's ring) never touches the editor's left edge (Nikolay,
+    ## 2026-12-14). The lane grows by it; the marks keep their 12px slot.
+  GlyphGapPx = 4
+    ## Clear space right of the marks, before the current line's triangle: a
+    ## tracepoint's ring overlapped it by about 1.4px; 4px leaves at least 2px
+    ## between the ring and the triangle (3.5px from a plain dot) (Nikolay, 2026-12-14).
+  GlyphMarginPx = GlyphInsetPx + 12 + GlyphGapPx
   LineDecorationsPx = 6
   FoldingPx = 16
   GutterPointerPadPx = 10
@@ -319,6 +328,7 @@ type
     # input
     pointer*: EditorPointerState
     scrollbarDragging: bool
+    hScrollbarDragging: bool
     focused*: bool
     composing*: bool
     renderQueued: bool
@@ -838,13 +848,15 @@ proc scrollHeightPx*(ed: SharedEditor): int =
   ## Monaco's `getScrollHeight`: what the view can scroll through.
   ed.maxScrollTop + ed.textViewportHeight
 
+proc maxScrollLeft(ed: SharedEditor): int =
+  ## Monaco's horizontal range: what scrolls (`scrollWidthPx`) less the view.
+  ## The drawn lines' own width stays a floor, as before.
+  max(0, max(ed.contentWidthPx - ed.textViewportWidth + ed.charWidth.int * 2,
+             int(ed.scrollWidthPx) - ed.textViewportWidth))
+
 proc clampScroll(ed: SharedEditor) =
   ed.scrollTop = clamp(ed.scrollTop, 0, ed.maxScrollTop)
-  # Monaco's horizontal range: what scrolls (`scrollWidthPx`) less the view.
-  # The drawn lines' own width stays a floor, as before.
-  ed.scrollLeft = clamp(ed.scrollLeft, 0,
-                        max(0, max(ed.contentWidthPx - ed.textViewportWidth + ed.charWidth.int * 2,
-                                   int(ed.scrollWidthPx) - ed.textViewportWidth)))
+  ed.scrollLeft = clamp(ed.scrollLeft, 0, ed.maxScrollLeft)
 
 # ---------------------------------------------------------------------------
 # Rendering
@@ -1170,6 +1182,12 @@ proc glyphCell(ed: SharedEditor; line1, top: int; deco: LineDecorations): JsObje
   result.setStyle("left", "0px")
   result.setStyle("top", cstring($top & "px"))
   result.setStyle("width", cstring($GlyphMarginPx & "px"))
+  # The mark is centred in a 12px slot: GlyphInsetPx clear space against the
+  # editor's left edge before it, GlyphGapPx before the current-line triangle
+  # after it.
+  result.setStyle("box-sizing", "border-box")
+  result.setStyle("padding-left", cstring($GlyphInsetPx & "px"))
+  result.setStyle("padding-right", cstring($GlyphGapPx & "px"))
   result.setStyle("height", cstring($ed.lineHeight & "px"))
   result.setAttr("data-line", cstring($line1))
   result.setAttr("data-ct-target", "glyph")
@@ -1386,7 +1404,8 @@ proc render*(ed: SharedEditor) =
   let firstL0 = if lines.len > 0: lines[0] - 1 else: 0
   let lastL0 = if lines.len > 0: lines[^1] - 1 else: 0
   let decoByLine = ed.decos.decorationsByLine(ed.index, firstL0, lastL0,
-                                               ranges = ed.monacoGutter)
+                                               ranges = ed.monacoGutter,
+                                               textWide = BranchMarkClasses)
   let caretLine0 = ed.index.lineOfOffset(ed.primaryOffset)
   var hasSelection = false
   # Monaco highlights the line of every cursor, not only the primary's.
@@ -1420,6 +1439,13 @@ proc render*(ed: SharedEditor) =
   for layer in [ed.linesLayer, ed.overlays]:
     layer.setStyle("height", layerH)
     layer.setStyle("width", layerW)
+  # The row backgrounds (the current line, a whole-row mark such as the
+  # stop's grey row) are `width: 100%` of this layer, which scrolls with the
+  # text. As wide as the view, they slid left with a sideways scroll and
+  # left the view's right end bare. As Monaco's (`max(scrollWidth,
+  # contentWidth)`), the layer reaches as far as the view can scroll.
+  ed.overlays.setStyle("width", cstring($max(max(1, ed.width - ed.contentLeftPx) +
+    ed.maxScrollLeft, ed.contentWidthPx) & "px"))
   # Monaco's view zones are as wide as what scrolls (`ViewZones.render`:
   # `max(scrollWidth, contentWidth)`), so a zone's `width: 100%` content (a
   # tracepoint editor, its results table) fits the view, not the 1e6 px box.
@@ -1816,6 +1842,32 @@ proc render*(ed: SharedEditor) =
       cstring($(max(0, ed.width - ed.contentLeftPx)) & "px"))
     if not ed.fullWidthZonesLayer.isNil:
       ed.fullWidthZonesLayer.setStyle("width", cstring($max(0, ed.width) & "px"))
+  # The horizontal scrollbar (D-59): under the text, in the room
+  # `contentHeight` already keeps below the last line while a line, or the
+  # values drawn after it, reach past the right edge (`horizontalScrollbarPx`,
+  # Monaco's rule). It was never drawn, so a mouse without a sideways wheel
+  # had nothing to drag and nothing showed that a line went on.
+  let hbarPx = ed.horizontalScrollbarPx
+  let maxLeft = ed.maxScrollLeft
+  if not ed.hbar.isNil:
+    if hbarPx > 0 and maxLeft > 0 and sbVis != svNever:
+      let trackW = max(0, ed.width - ed.contentLeftPx -
+                          (if showVbar: ScrollbarPx else: 0))
+      let viewW = max(1, ed.textViewportWidth)
+      let sliderW = min(float(trackW),
+                        max(20.0, float(trackW) * float(viewW) / float(viewW + maxLeft)))
+      let sliderLeft = (float(trackW) - sliderW) * float(ed.scrollLeft) / float(maxLeft)
+      ed.hbar.setClass(cstring(if ed.hScrollbarDragging: "visible scrollbar horizontal dragging"
+                               else: "visible scrollbar horizontal"))
+      ed.hbar.setStyle("display", "block")
+      ed.hbar.setStyle("left", cstring($ed.contentLeftPx & "px"))
+      ed.hbar.setStyle("width", cstring($trackW & "px"))
+      ed.hbar.setStyle("height", cstring($hbarPx & "px"))
+      ed.hslider.setStyle("width", cstring($sliderW & "px"))
+      ed.hslider.setStyle("left", cstring($sliderLeft & "px"))
+    else:
+      ed.hbar.setClass("invisible scrollbar horizontal")
+      ed.hbar.setStyle("display", "none")
   ed.linesContent.setStyle("height", cstring($max(1, lay.contentHeight) & "px"))
   ed.scheduleTextarea()
   ed.root.setAttr("data-ct-scrollbar-visibility", cstring($sbVis))
@@ -3000,7 +3052,7 @@ proc themeRules(dark: bool): string =
   scope & ".focused .selected-text { background: var(--vscode-editor-selectionBackground, " & sel & "); }\n" &
   scope & " .cursor { background: var(--vscode-editorCursor-foreground, " & fg & "); }\n" &
   scope & " .ct-fold-toggle, " & scope & " .inline-folded { color: " & num & "; }\n" &
-  scope & " .scrollbar.vertical .slider { background: " & fg & "; }\n" &
+  scope & " .scrollbar.vertical .slider, " & scope & " .scrollbar.horizontal .slider { background: " & fg & "; }\n" &
   scope & " .ct-gutter-vcs-added { background: " & addCol & "; }\n" &
   scope & " .ct-gutter-vcs-modified { background: " & warnCol & "; }\n" &
   scope & " .ct-gutter-vcs-deleted { background: " & errCol & "; }\n" &
@@ -3099,6 +3151,20 @@ proc installSharedEditorStyles() =
 .ct-shared-editor .scrollbar.vertical .slider:active {
   right: 2px; width: 6px; opacity: 0.38; }
 .ct-shared-editor[data-ct-scrollbar-visibility="never"] .scrollbar.vertical { display: none !important; }
+.ct-shared-editor .scrollbar.horizontal { cursor: default; }
+.ct-shared-editor .scrollbar.horizontal .slider {
+  position: absolute; bottom: 3px; height: 4px; border-radius: 999px; z-index: 2;
+  opacity: 0.20;
+  transition: height 140ms ease, bottom 140ms ease, opacity 140ms ease; }
+.ct-shared-editor[data-ct-scrollbar-visibility="hover"] .scrollbar.horizontal .slider {
+  opacity: 0; }
+.ct-shared-editor:hover .scrollbar.horizontal .slider,
+.ct-shared-editor .scrollbar.horizontal:hover .slider {
+  bottom: 2px; height: 6px; opacity: 0.48; }
+.ct-shared-editor .scrollbar.horizontal.dragging .slider,
+.ct-shared-editor .scrollbar.horizontal .slider:active {
+  bottom: 2px; height: 6px; opacity: 0.68; }
+.ct-shared-editor[data-ct-scrollbar-visibility="never"] .scrollbar.horizontal { display: none !important; }
 .ct-shared-editor .ct-find-widget { background: var(--vscode-editorWidget-background, #252526);
   border: 1px solid var(--vscode-widget-border, #454545); padding: 4px; gap: 4px; }
 .ct-shared-editor .ct-find-widget .ct-find-input,
@@ -3111,7 +3177,8 @@ proc installSharedEditorStyles() =
   .ct-shared-editor .current-line { border-color: Highlight; }
   .ct-shared-editor .line-numbers { color: GrayText !important; }
   .ct-shared-editor .line-numbers.active-line-number { color: CanvasText !important; }
-  .ct-shared-editor .scrollbar.vertical .slider { background: GrayText !important; opacity: 1 !important; }
+  .ct-shared-editor .scrollbar.vertical .slider,
+  .ct-shared-editor .scrollbar.horizontal .slider { background: GrayText !important; opacity: 1 !important; }
 }
 """
   let el = createEl("style")
@@ -3347,6 +3414,19 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   ed.vbar = vbar
   ed.overviewRuler = ovr
   ed.vslider = vs
+  # The horizontal scrollbar (D-59), placed and sized by `render`.
+  let hbar = createEl("div")
+  hbar.setClass("invisible scrollbar horizontal")
+  hbar.setAttr("data-ct-target", "scrollbar")
+  hbar.styleBox([("position", "absolute"), ("bottom", "0"), ("display", "none"),
+                 ("z-index", "10")])
+  let hs = createEl("div")
+  hs.setClass("slider")
+  hs.styleBox([("position", "absolute")])
+  hbar.appendChild(hs)
+  guard.appendChild(hbar)
+  ed.hbar = hbar
+  ed.hslider = hs
   let owl = createEl("div")
   owl.setClass("overlayWidgets")
   owl.styleBox([("position", "absolute"), ("top", "0"), ("left", "0"),
@@ -3420,6 +3500,45 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
     {.emit: ["window.addEventListener('mousemove', ", onMove, ", true);"].}
     {.emit: ["window.addEventListener('mouseup', ", onUp, ", true);"].}
     let h = ed.hitAt(jsNum(ev.clientX), clientY0, ev.target)
+    ed.fire("mouseDown", ed.mouseEventOf(ev, h)))
+  # The horizontal scrollbar: drag the thumb, or press the track to bring
+  # the thumb's middle there and keep dragging — the vertical bar's rules.
+  hbar.addListener("mousedown", proc(ev: JsObject) =  # ir1-gate: gesture (horizontal scrollbar scrub)
+    if int(jsNum(ev.button)) != 0: return
+    let maxLeft0 = ed.maxScrollLeft
+    if maxLeft0 <= 0: return
+    discard ev.preventDefault()
+    discard ev.stopPropagation()
+    let barRect = rectOf(hbar)
+    let sliderRect = rectOf(hs)
+    let sliderW = jsNum(sliderRect.width)
+    let trackRange = max(1.0, jsNum(barRect.width) - sliderW)
+    let clientX0 = jsNum(ev.clientX)
+    let hitThumb = ev.target == hs or
+      (clientX0 >= jsNum(sliderRect.left) and clientX0 <= jsNum(sliderRect.right))
+    var grabOffset = clientX0 - jsNum(sliderRect.left)
+    if not hitThumb:
+      grabOffset = sliderW / 2.0
+      let relX = clamp(clientX0 - jsNum(barRect.left) - grabOffset, 0.0, trackRange)
+      ed.setScroll(ed.scrollTop, int(round(relX / trackRange * float(maxLeft0))))
+    ed.hScrollbarDragging = true
+    discard hbar.classList.add(cstring"dragging")
+    var onMove: proc(mev: JsObject)
+    var onUp: proc(uev: JsObject)
+    onMove = proc(mev: JsObject) =
+      let curBarRect = rectOf(hbar)
+      let curRange = max(1.0, jsNum(curBarRect.width) - jsNum(rectOf(hs).width))
+      let relX = clamp(jsNum(mev.clientX) - jsNum(curBarRect.left) - grabOffset,
+                       0.0, curRange)
+      ed.setScroll(ed.scrollTop, int(round(relX / curRange * float(ed.maxScrollLeft))))
+    onUp = proc(uev: JsObject) =
+      ed.hScrollbarDragging = false
+      discard hbar.classList.remove(cstring"dragging")
+      {.emit: ["window.removeEventListener('mousemove', ", onMove, ", true);"].}
+      {.emit: ["window.removeEventListener('mouseup', ", onUp, ", true);"].}
+    {.emit: ["window.addEventListener('mousemove', ", onMove, ", true);"].}
+    {.emit: ["window.addEventListener('mouseup', ", onUp, ", true);"].}
+    let h = ed.hitAt(clientX0, jsNum(ev.clientY), ev.target)
     ed.fire("mouseDown", ed.mouseEventOf(ev, h)))
   # Listeners.
   # A press inside another shared editor placed in one of this editor's

@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 // Auto-hide panes: edge strips, strip tabs, overlay, and backdrop.
 // Styling follows Visual Studio's auto-hide behavior: overlays are flush
 // with window edges, no border-radius, and side strip tabs use vertical text.
@@ -713,7 +714,7 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
 // ---------------------------------------------------------------------------
 
 .auto-hide-strip-tab
-  font-family: "SpaceGrotesk", sans-serif
+  font-family: FONT_UI
   font-size: inherit
   // font-weight: 600
   letter-spacing: -0.00875rem
@@ -1400,7 +1401,7 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
   writing-mode: vertical-lr
   text-orientation: mixed
   transform: rotate(180deg)
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.75rem
   font-weight: 600
   color: colors-ui-text-primary-label
@@ -1560,6 +1561,8 @@ CLOSE_SM_ICON_PATH = url('../../public/resources/shared/close_sm.svg')
   max-width: 22.5rem
   max-height: 60vh
   dropdown-surface()
+  // The rows stand 4px inside the frame, as in every menu (D-51).
+  padding: DROPDOWN_INSET
   // After the mixin on purpose, as the tab-overflow menu does: it sets
   // `overflow: hidden`, but a long list of pinned tabs has to scroll.
   overflow-y: auto
@@ -1572,15 +1575,10 @@ CLOSE_SM_ICON_PATH = url('../../public/resources/shared/close_sm.svg')
   // Handler button).
   flex: 0 0 auto !important
   white-space: nowrap
-  // Rows are square, as in every dropdown; only the menu's outer corners
-  // round.  The generic `button` rule rounds each row to 7px otherwise.
+  // Rows are square, as in every dropdown, the first and last too: they stand
+  // DROPDOWN_INSET inside the frame (D-51).  The generic `button` rule rounds
+  // each row to 7px otherwise.
   border-radius: 0 !important
-
-  &:first-child
-    border-radius: DROPDOWN_RADIUS DROPDOWN_RADIUS 0 0 !important
-
-  &:last-child
-    border-radius: 0 0 DROPDOWN_RADIUS DROPDOWN_RADIUS !important
 
   .ct-menu-item-label
     overflow: hidden

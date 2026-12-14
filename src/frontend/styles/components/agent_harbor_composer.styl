@@ -1,4 +1,5 @@
 @import "../generated/index"
+@import "font_stacks"
 // The omnibox as the composer for agent instructions
 // (isonim_agent_harbor_composer_view.nim, CTF-P2c). A file of its own, as
 // agent_harbor_activity.styl is, so the composer's rules stay apart from
@@ -131,7 +132,7 @@ AH_COMPOSER_MORE_LINE = 2.0625rem
   overflow: hidden
   box-sizing: border-box
   z-index: 25
-  font-family: "SpaceGrotesk", sans-serif
+  font-family: FONT_UI
   font-size: ah-rem(type-ui-size-body-md)
   color: colors-ui-text-primary-body
   text-align: left
@@ -306,6 +307,8 @@ AH_COMPOSER_MORE_LINE = 2.0625rem
 // down, so it never covers the `+` or a row.
 .ah-composer-menu
   dropdown-surface-chrome()
+  // The rows stand 4px inside the frame, as in every menu (D-51).
+  padding: DROPDOWN_INSET
   margin-top: 0.375rem
   width: max-content
   min-width: 12rem

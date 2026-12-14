@@ -1,5 +1,6 @@
 @import "widget_constants"
 @import "../generated/index"
+@import "font_stacks"
 
 .eventLogComponent-columns
   position: relative
@@ -124,7 +125,7 @@
   // fallback for the brief moment before that runs.
   top: 100%
   font-size: 0.875rem
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
 
   // The menu scrollbar, matching every dropdown that calls
   // `dropdown-surface()`.  This menu still paints its own surface — it is a
@@ -322,7 +323,7 @@ table.dataTable tbody tr:not(.active):hover
     // to 33px and centred them on a half pixel.
     min-height: 2rem
     align-items: center
-    font-family: "SpaceGrotesk"
+    font-family: FONT_UI
     font-size: 0.75rem
     line-height: 1.1
     color: colors-ui-text-primary-body
@@ -355,7 +356,7 @@ table.dataTable tbody tr:not(.active):hover
       border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
       background: field-fill(colors-ui-surface-input-secondary)
       color: colors-ui-text-primary-body !important
-      font-family: "SpaceGrotesk"
+      font-family: FONT_UI
       font-size: 1em !important
       line-height: 1
       text-align: left
@@ -417,6 +418,19 @@ table.dataTable tbody tr:not(.active):hover
     display: flex
     overflow: visible
     padding-right: 0.5em
+
+  // PLAT-70 Part B: a body OUTPUT cell is a table cell, cut with "…" when
+  // its text is wider than the column (table_overflow.styl).  The rule above
+  // out-ranked that shared one, so a long output ran past the cell and was
+  // chopped off at the panel edge with no "…" and no hover (Nikolay,
+  // 2026-12-14).  `block`, not `flex`: `text-overflow` draws no "…" on a
+  // flex box's text.  An expanded row (`.eventLog-expanded`, below) still
+  // opens the whole text.
+  .eventLog-rows .eventLog-text[data-ct-cell]
+    display: block
+    overflow: hidden
+    text-overflow: ellipsis
+    white-space: nowrap
 
   .eventLog-fullpath
     min-width: 20%
@@ -625,7 +639,7 @@ label
       .eventLog-event
         height: auto
       .eventLog-column-label
-        font-family: "SpaceGrotesk"
+        font-family: FONT_UI
         font-size: 0.6875rem
         font-weight: 500
         line-height: 1.125rem
@@ -731,7 +745,7 @@ label
       flex-basis: 20%
 
 .dt-empty
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   padding-left: 0.5em
   padding-top: 1em
 
@@ -767,9 +781,9 @@ label
   top: 2.5rem
   z-index: 20
   min-width: 12rem
-  // The dropdown row's text size (D-26), and a whole-pixel 4px inset.
+  // The dropdown row's text size (D-26), and the menus' 4px inset (D-51).
   font-size: 0.875rem
-  padding: 0.25rem
+  padding: DROPDOWN_INSET
   .eventLog-column-option
     // The title takes the room; the drag handle sits at the row's end.
     .eventLog-column-title
@@ -816,3 +830,70 @@ html:not([data-focus-mode="mouse"]) .eventLog-column-option:has(> .eventLog-colu
 
 .eventLog-column-check:focus-visible
   outline: none
+
+// ---------------------------------------------------------------------------
+// Boundary marker rows (§5.1): one line per crossing between processes, above
+// the event table.  They had no styles: the arrow, the boundary name and the
+// value ran together ("↓[account-balance]620") and sat on the panel's edge.
+// Now (Nikolay, 2026-12-13), on the panel's 4/8 scale:
+//   - the rows sit 8px in from the panel's edges (D-11), 4px apart;
+//   - arrow, boundary, value are 8px apart on one 24px line;
+//   - the boundary is the same blue tag as the crossing badge in the Value
+//     origin panel (`.marker-boundary-chip`, origin_chain_panel.styl);
+//   - a long value ends in "…" instead of running past the panel.
+// ---------------------------------------------------------------------------
+.event-log-marker-rows
+  display: flex
+  flex-direction: column
+  gap: 0.25rem
+  padding: PANEL_INSET PANEL_INSET 0
+
+  &:empty
+    display: none
+
+.marker-row
+  display: flex
+  align-items: center
+  gap: 0.5rem
+  min-width: 0
+  min-height: 1.5rem
+  font-family: FONT_UI
+  font-size: 0.875rem
+  line-height: 1.25rem
+  color: colors-ui-text-primary-body
+
+// The direction: sent / received, two Design System icons
+// (arrows-bend-up-right1 / arrows-bend-down-left2), painted as a mask in the
+// caption colour.  A fixed 16px slot, so the tags line up whichever way the
+// row points.  An unknown direction keeps its "?" glyph.
+.marker-direction-icon
+  flex: 0 0 1rem
+  text-align: center
+  color: colors-ui-text-primary-caption
+
+.marker-direction-send .marker-direction-icon
+  mask-icon(ICON_SEND)
+
+.marker-direction-recv .marker-direction-icon
+  mask-icon(ICON_RECEIVE)
+
+// The tag's look is shared (origin_chain_panel.styl); here it is a button:
+// a press jumps to the other side of the boundary.
+.marker-boundary-chip
+  flex: 0 0 auto
+  cursor: pointer
+
+  &:hover
+    background-color: colors-ui-surface-alert-information-subtle
+
+  &:focus-visible
+    outline: 0.09375rem solid colors-ui-border-focus
+    outline-offset: 0.0625rem
+
+.marker-show-value
+  flex: 1 1 auto
+  min-width: 0
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
+

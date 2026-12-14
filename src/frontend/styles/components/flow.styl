@@ -1,4 +1,5 @@
 @import "../generated/index"
+@import "font_stacks"
 
 .flow-status-widget
   height: 1.1875rem
@@ -19,7 +20,7 @@
   box-sizing: border-box
   overflow: hidden
   color: colors-ui-text-primary-body
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.8125rem
   line-height: 1.25rem
 
@@ -171,13 +172,99 @@
   min-width: 3.5ch
   max-width: 3.5ch
 
+// The show/hide icon's size.  The Flow view gives these buttons an inline
+// `background-size` of the editor's text size + 2px (`ui/flow.nim`, 16px at the
+// default 14px), which sizes the dark theme's picture.  The light theme paints the
+// icon as a mask on a `::before` (`light-icon()`, D-42), which that inline size
+// does not reach, so it needs the same size here: 1em is the button's own font
+// size (also set inline, the editor's text size), plus 0.125rem (2px).  `auto`
+// drew the files at their 24px, wider and taller than the 18px chip
+// (Nikolay, 2026-12-11).
+FLOW_TOGGLE_ICON_SIZE = unquote("calc(1em + 0.125rem)")
+
 .flow-hide-content
   background-image: FLOW_HIDE_ICON !important
-  light-icon(FLOW_HIDE_ICON, auto) // D-42
+  light-icon(FLOW_HIDE_ICON, FLOW_TOGGLE_ICON_SIZE) // D-42
 
 .flow-show-content
   background-image: FLOW_SHOW_ICON !important
-  light-icon(FLOW_SHOW_ICON, auto) // D-42
+  light-icon(FLOW_SHOW_ICON, FLOW_TOGGLE_ICON_SIZE) // D-42
+
+// The gap between a chip's icon buttons and its text: the eye to the name and
+// the value to the origin badge.  4px, tighter than CONTROL_GAP's 6px between
+// free-standing controls, because inside a chip the icon belongs to the text
+// beside it (Nikolay, 2026-12-11).
+FLOW_CHIP_ICON_GAP = 0.25rem
+
+.ct-omni-value > .ct-origin-badge
+  margin-left: FLOW_CHIP_ICON_GAP
+
+// The "Show the full value" eye: the mirror of the origin badge at the chip's
+// other end (`.ct-omni-value > .ct-origin-badge`, button.styl), so the chip's
+// two icon buttons look and behave alike (Nikolay, 2026-12-11).
+//
+//   box     a square exactly as tall as the chip (`1lh`, see the badge), no
+//           border, no fill at rest: the chip is its surface.  It used to be
+//           3.5ch wide with the icon centred, which put 7px inside the button
+//           on top of the chip's own 7px padding, before the icon.
+//   gap     FLOW_CHIP_ICON_GAP (4px) to the name, the badge's gap to the
+//           value.  There was none: the name started at the button's edge.
+//   divider none.  The button is built with the name half's class
+//           (`flow-<mode>-value-name`) and took its 1px right border and its
+//           old fill, `surface/primary/secondary-hover` — a hover colour shown
+//           at rest, a darker box round the icon in both themes.
+//   icon    16px, a mask, so its colour follows the states in both themes
+//           and the dark theme's fixed-colour picture is replaced too.
+//   states  the editor's icon button (`editor-icon-button`, D-55), shared
+//           with the badge so the two can't drift apart.
+//
+// `.code-editor` is listed to outrank the name rule's copy in
+// `text_editor.styl`; two classes outrank `.flow-show-content`'s
+// `!important` picture and `.flow-view-more-button`'s `!important` corners.
+.ct-omni-value > .flow-view-more-button,
+.code-editor .ct-omni-value > .flow-view-more-button
+  position: relative
+  display: inline-block
+  box-sizing: border-box
+  flex: 0 0 unquote("1lh") !important
+  width: unquote("1lh")
+  min-width: unquote("1lh")
+  max-width: unquote("1lh")
+  height: unquote("1lh")
+  // 4px to the name, the same as the origin badge's gap to the value at the
+  // chip's other end (`FLOW_CHIP_ICON_GAP`, above; Nikolay, 2026-12-11).
+  margin: 0 FLOW_CHIP_ICON_GAP 0 0
+  padding: 0
+  background-image: none !important
+  font: inherit
+  color: inherit
+  // The editor's icon button (D-55, button.styl), the same as the origin
+  // badge: no border or fill at rest, the quiet icon colour, the hover fill
+  // and the bright icon on hover and focus.
+  editor-icon-button('&::before')
+
+  &::before
+    content: ""
+    position: absolute
+    inset: 0
+    pointer-events: none
+    -webkit-mask-image: FLOW_SHOW_ICON
+    mask-image: FLOW_SHOW_ICON
+    -webkit-mask-size: unquote("calc(1lh - 0.125rem)")
+    mask-size: unquote("calc(1lh - 0.125rem)")
+    -webkit-mask-repeat: no-repeat
+    mask-repeat: no-repeat
+    -webkit-mask-position: center
+    mask-position: center
+
+// The `=>` between a dual chip's old and new value.  It is built with the name
+// half's class too (`flow-<mode>-value-name flow-dual-arrow`), so it took that
+// half's 1px divider on its right, drawn as a line before the new value.  No
+// line, and 2px from the arrow to the new value (Nikolay, 2026-12-11).
+.ct-omni-value > .flow-dual-arrow,
+.code-editor .ct-omni-value > .flow-dual-arrow
+  border-right: none
+  padding-right: 0.125rem
 
 .flow-error-name
   background: colors-editor-surface-primary !important
@@ -619,6 +706,8 @@
     display: flex
     align-items: center
     content: 'Values:'
+    // A label, so the UI font, whatever the content below uses.
+    font-family: FONT_UI
     font-size: 0.75em
     width: 100%
     height: 1.5em
@@ -682,6 +771,13 @@
 
   .tippy-content {
     position: relative
+    // Program data — names, values, types — in the code font, as in the
+    // editor the popup opens from and in the Variables panel (typography.md:
+    // "Space Mono only for code and program data").  It inherited the body's
+    // UI font, so the same value read in Space Grotesk here and Space Mono
+    // one line below (Nikolay, 2026-12-11).  The size already matched: the
+    // box takes the editor's font size (`font-size: inherit`).
+    font-family: FONT_CODE
     font-weight: 400
     overflow-y: auto !important
     overflow-x: auto !important
@@ -864,7 +960,7 @@
   padding: 0 0.4em
 
 .review-flow-value-box.review-inline-value
-  font-family: "SpaceMono"
+  font-family: FONT_CODE
   background: colors-ui-surface-input-default
   color: colors-ui-text-primary-body
   margin-right: 0.5em
@@ -1118,6 +1214,35 @@
   width: 6.25rem
   background: FLOW_CONDITION_NOT_TAKEN
 
+// A branch mark in the editor is drawn as the box of a value chip (D-56,
+// Nikolay, 2026-12-14): the same height, corners and room round the text as
+// the dark box under a value on the same row (`.ct-omni-value`,
+// omniscience.styl), in the mark's own green or red.  It was a square block
+// the full height of the row, cut off right at the first and last character.
+//
+// The chip's sizes hang off its own text size, which is the editor's less 2px,
+// and its height is the row's less 4px (`calculateLineHeight`, ui/flow.nim).
+// The mark sits in the editor's layers, where 1em is the editor's text, so
+// the same three values are worked out from that here:
+//   height   the row less 4px, 2px clear above and below
+//   corners  the chip's `0.25em - 2px`
+//   sides    the chip's 0.5em of room before the first character and after
+//            the last
+// The editor writes the mark's place inline as the text's own left edge and
+// width, with `height: 100%`; so the room at the sides is padding outside
+// that width, pulled back by the same amount on the left, and the height
+// needs `!important`.
+FLOW_CHIP_TEXT = "(1em - 0.125rem)"
+
+.cdr.flow-taken,
+.cdr.flow-not-taken
+  box-sizing: content-box
+  top: 0.125rem
+  height: calc(100% - 0.25rem) !important
+  margin-left: unquote("calc(%s * -0.5)" % unquote(FLOW_CHIP_TEXT))
+  padding: 0 unquote("calc(%s * 0.5)" % unquote(FLOW_CHIP_TEXT))
+  border-radius: unquote("calc(max(0rem, %s * 0.25 - 0.125rem))" % unquote(FLOW_CHIP_TEXT))
+
 .diff-added
   background: FLOW_CONDITION_TAKEN
 
@@ -1146,3 +1271,44 @@
   height: 1.125rem
   background-color: #0ff
   display: inline-block
+
+// A line's chips, fitted to the editor (ui/flow_chip_fit.nim gives the row
+// the room left before the editor's right edge, Nikolay 2026-12-13).  Inside
+// that room the chips share the squeeze: names and values shorten with "…",
+// while the origin and "show more" buttons keep their size, so each chip's
+// button stays on screen however long the line of code is.
+//
+// A chip never goes below its floor (D-59): flow_chip_fit.nim writes each
+// chip's `min-width` (its buttons, a short value whole, about three
+// characters and "…" of a name or long value) over the `min-width: 0` below,
+// so its fixed parts can't spill over the next chip; a row whose floors don't
+// fit runs past the edge and is reached with the horizontal scrollbar.
+.flow-parallel.ct-chips-fit
+  overflow: hidden
+
+  > .ct-omni-value
+    flex-shrink: 1
+    min-width: 0
+
+    > .ct-omni-name,
+    > .flow-parallel-value-box
+      min-width: 0
+      overflow: hidden
+      text-overflow: ellipsis
+      white-space: nowrap
+
+    // Long values give way first, then names; a short value (8 characters
+    // or fewer, marked by flow_chip_fit.nim) keeps its width, as "6…" for a
+    // 620 says nothing.
+    > .flow-parallel-value-box
+      flex-shrink: 4
+
+    > .ct-omni-name
+      flex-shrink: 1
+
+    > .flow-parallel-value-box.ct-chip-value-short
+      flex-shrink: 0
+
+    > .ct-origin-badge,
+    > .flow-view-more-button
+      flex-shrink: 0

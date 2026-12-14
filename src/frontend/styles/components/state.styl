@@ -1,6 +1,7 @@
 @import "../generated/index"
+@import "font_stacks"
 .state-component
-  font-family: "SpaceGrotesk" !important
+  font-family: FONT_UI !important
 
 .isonim-state
   // The panel inset (PANEL_INSET, 8px — button.styl) on both sides of every
@@ -22,6 +23,13 @@
   .value-components-container
     padding-right: 0
     overflow-x: hidden
+
+    // ...so each row keeps the 8px at its end instead: a long value cut
+    // with "…" pushed the row's history and origin buttons flush against
+    // the panel edge (Nikolay, 2026-12-14).
+    .value-expanded
+      box-sizing: border-box
+      padding-right: PANEL_INSET
 
   // Value rows do not wrap: a long value is cut instead.
   .value-view
@@ -91,7 +99,7 @@
     border: 0.0625rem solid by-mode(#3a3a3a, colors-ui-border-primary)
     border-radius: 0.1875rem
     background-color: transparent
-    font-family: "SpaceGrotesk"
+    font-family: FONT_UI
     font-size: 0.75rem
     line-height: 1rem
     white-space: nowrap
@@ -109,6 +117,70 @@
 
   .value-watch.watch-pending .value-expanded-text
     color: colors-ui-text-primary-body-subtle
+
+  // The line execution is stopped on, drawn the way the editor draws it —
+  // the yellow arrow, the line number in the gutter's type, the code in the
+  // editor's type, on the editor's current-line band — so it is plainly the
+  // same line and not a caption.  Markup: isonim_state_view.nim,
+  // `codeStateLineParts`.
+  //
+  // The band runs the full width of the panel (it covers the 8px side
+  // insets), as the editor's band runs the full width of the code area; the
+  // arrow then starts on the panel inset, under the watch field.
+  .code-state-line
+    display: flex
+    // Number and code share a baseline although their sizes differ, as in
+    // the editor; the arrow centres itself on the row.
+    align-items: baseline
+    // One editor line, 24px.  A fixed height, because sitting on the code's
+    // baseline drops the smaller number 1px, and its line box would otherwise
+    // stretch the row to 25px (only empty line-box space falls outside).
+    height: 1.5rem
+    line-height: 1.5rem
+    background-color: editor-theme-execution-line
+    // The ellipsis moves to the code (below): on a flex row it applies to
+    // the children, not to the row.
+    text-overflow: clip
+
+  // The editor's current-line arrow (text_editor.styl,
+  // `.gutter-highlight-active:before`), at the width it paints there: 7px.
+  // 10px tall (the 8×11 icon fits at 7×9.6), an even height so, centred on
+  // the 24px row, it starts on a whole pixel.
+  .code-state-arrow
+    flex: none
+    align-self: center
+    width: 0.4375rem
+    height: 0.625rem
+    margin-right: 0.375rem
+    editor-execution-pointer()
+
+  // The active line number in the editor's gutter: Space Mono Light at 14px
+  // (`line-number-type()`, text_editor.styl), in the bright label colour
+  // `.line-numbers.active-line-number` gives the current line.
+  .code-state-number
+    flex: none
+    line-number-type()
+    // The mixin's 1px nudge settles the number on Monaco's line box; here the
+    // shared baseline places it.
+    padding-top: 0 !important
+    color: colors-ui-text-primary-label
+
+  // Only the gap stands between number and code, as in the editor.  Kept in
+  // the DOM so the element's text still reads "7 | …" (the tests match it).
+  .code-state-separator
+    display: none
+
+  .code-state-source
+    flex: 1 1 auto
+    min-width: 0
+    margin-left: 0.75rem
+    font-family: FONT_CODE
+    font-size: 1rem
+    font-weight: 400
+    color: colors-ui-text-primary-body
+    overflow: hidden
+    white-space: nowrap
+    text-overflow: ellipsis
 
 .events-bottom
   height: 12.5em
@@ -262,6 +334,11 @@
   font-size: 0
   overflow: hidden
 
+// How far a value box's text sits from its left edge: the value history and
+// the "where this value came from" box under a Variables row alike (Nikolay,
+// 2026-12-11: 12px).  The spacing scale has no 12px step, so it is named here.
+INLINE_VALUE_BOX_INSET = 0.75rem
+
 // Source excerpts preserve their real line breaks and indentation. Long lines
 // scroll inside the expansion instead of wrapping or widening the State pane.
 .ct-origin-inline-chain,
@@ -280,8 +357,8 @@
 // -- Inline origin chain rows --
 .ct-origin-inline-chain
   background-color: colors-ui-surface-primary-default
-  font-family: "SpaceMono"
-  padding: 0.25em 0
+  font-family: FONT_CODE
+  padding: 0.25em 0 0.25em INLINE_VALUE_BOX_INSET
   max-height: 8em
 
 .ct-origin-inline-chain-hop,
@@ -300,12 +377,74 @@
     color: colors-ui-text-primary-body
     text-align: left
 
+  // The kind-of-origin icon is no longer painted anywhere (button.styl, the
+  // origin button: "no rule here paints them any more"), but its empty span
+  // still took the line's gap and pushed the text 8px past the box's inset.
+  // The class stays in the markup for the tests and the native front end.
+  > [class^="ct-origin-icon-"]
+    display: none
+
+// The chain's two buttons, "Show in side panel" and "Continue tracing"
+// (isonim_state_view.nim), are the extra-small text button
+// (`ct-button-text-xs-tertiary`, button.styl): 20px tall.  Inside this box
+// they inherited the CODE font (Space Mono, set above) at the panel's 16px
+// with a 24px line, so the label overflowed its 20px frame and read as a tag
+// rather than a button (Nikolay, 2026-12-11).  They take the interface font
+// at the button label size instead (`label/md`, 12px, the Event Log's
+// "Columns" button), on one line the height of the frame's inside.
+//
+// The line height does the centring, not flex: the view writes the buttons'
+// `display` inline (`inline-block` shown, `none` hidden), so a `display` here
+// would either lose or, with `!important`, unhide a hidden button.
+.ct-origin-show-in-side-panel,
+.ct-origin-continue-chain
+  font-family: FONT_UI
+  font-size: unit(type-ui-size-label-md / 16, 'rem')
+  line-height: "calc(%s - 2 * %s)" % (CONTROL_HEIGHT_XS BUTTON_BORDER_WIDTH)
+  vertical-align: top
+  margin: 0.25rem 0.375rem 0.25rem 0
+
 // -- Inline value history rows --
 .ct-history-inline-container
   background-color: colors-ui-surface-primary-default
-  font-family: "SpaceMono"
-  padding: 0.25em 0
+  font-family: FONT_CODE
+  padding: 0.25em 0 0.25em INLINE_VALUE_BOX_INSET
   max-height: 5em
+
+  // The box holds the inset; the row's own 4px from `.ct-flex`
+  // (shared_components.styl) would add to it.
+  .ct-history-inline-row
+    padding-left: 0
+
+// The numbers and values are two columns shared by every row: the number
+// column is as wide as the box's widest number, and the values start
+// INLINE_VALUE_GAP after it (Nikolay, 2026-12-11: "make the gap between number
+// and value smaller"; it was 32px, plus the empty end of a fixed 64px column).
+// The value column fills the rest of the box, and grows past it for a long
+// value, which then scrolls as before.
+//
+// Only while the box is OPEN: the view shows and hides it with an inline
+// `display: block` / `display: none` (isonim_state_view.nim), which a class
+// rule cannot beat, so the grid is applied to the open state alone and needs
+// `!important` to replace that `block`.
+INLINE_VALUE_GAP = 0.75rem
+
+.ct-history-inline-container[style*="display: block"]
+  display: grid !important
+  grid-template-columns: max-content minmax(max-content, 1fr)
+  align-content: start
+
+  .ct-history-inline-row
+    display: grid
+    grid-column: 1 / -1
+    grid-template-columns: subgrid
+    column-gap: INLINE_VALUE_GAP
+    width: auto
+    min-width: 0
+
+    .history-location
+      min-width: 0
+      margin-right: 0
 
 .ct-history-inline-row
   display: flex
@@ -314,10 +453,14 @@
   justify-content: flex-start
   gap: 1em
 
+  // The moment in the recording the variable took this value (the trace's
+  // tick count); a click on the row jumps there.  Left-aligned, so every
+  // number starts on the box's inset line.  The fixed width is the fallback
+  // for a closed box; an open one shares one column (below).
   .history-location
     color: colors-ui-text-primary-body
     min-width: 4em
-    text-align: right
+    text-align: left
 
   // `text/warning/primary`, whose Dark value is this amber; its Light value
   // reads on the light ground.

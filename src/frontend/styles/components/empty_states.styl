@@ -1,3 +1,4 @@
+@import "font_stacks"
 // Empty-state text — one treatment for every panel's "nothing here yet" message.
 //
 // Imported LAST from codetracer.styl on purpose: most of these messages already
@@ -42,7 +43,7 @@
 .vcs-no-repo-message,
 .ct-counterexample-closed,
 .ct-counterexample:has(> .ct-counterexample-closed) > .ct-counterexample-provenance
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.875rem
   // Upright, always.  A panel's own stylesheet set the Problems message in
   // italic, the only one of these that was; stating it here keeps any one

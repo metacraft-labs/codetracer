@@ -1,3 +1,4 @@
+@import "font_stacks"
 // CODE TEXT — every element that must use Space Mono (the font rule is written
 // down in components/font_family.styl).
 //
@@ -22,11 +23,14 @@
 .call-arg-name
 .call-arg-text
 .return-text
-.ct-origin-hop
+// The side panel's hop row holds labels too ("confidence 0.7", "1 operand
+// snapshot"), so only its place in the source and its operand values are code.
+.ct-origin-hop-location
+.ct-origin-operand
 .ct-origin-terminator-row
 .ct-origin-badge-text
 .ct-origin-badge-fn
-  font-family: "SpaceMono", "FiraMono", monospace
+  font-family: FONT_CODE
 
 // Event log and table cells: ticks, indexes and program output.  Header cells
 // and the empty-table message stay on the interface face.
@@ -34,7 +38,7 @@
 .rr-ticks-time
 .direct-location-rr-ticks
 .data-table td:not(.dt-empty):not(.dataTables_empty)
-  font-family: "SpaceMono", "FiraMono", monospace
+  font-family: FONT_CODE
 
 // Flow steps, low-level instructions and addresses.
 .flow-step-index
@@ -49,7 +53,7 @@
 .low-level-code-instruction-source
 .low-level-code-instruction-count
 .low-level-code-address
-  font-family: "SpaceMono", "FiraMono", monospace
+  font-family: "SpaceMono", "FiraMono", FONT_CODE_FALLBACK
 
 // Terminals: REPL, shell, build command, agent test and evidence output.
 [id^="replComponent-"] .repl-input-history
@@ -63,14 +67,14 @@
 .agent-test-run-output
 .agent-evidence-command
 .agent-evidence-output
-  font-family: "SpaceMono", "FiraMono", monospace
+  font-family: FONT_CODE
 
 // Code typed into a terminal.  `!important`, and a class-qualified selector,
 // only to beat `input { font-family: "SpaceGrotesk" !important }` (input.styl),
 // which is right for every other field.
 .shell-component .shell-input
 #repl-input
-  font-family: "SpaceMono", "FiraMono", monospace !important
+  font-family: FONT_CODE !important
 
 // Locations, URLs and graphics data.
 .request-row .request-col-url
@@ -94,4 +98,4 @@
 .video-player-loupe-readout
 .video-player-loupe-rgba
 .video-player-selected-pixel
-  font-family: "SpaceMono", "FiraMono", monospace
+  font-family: FONT_CODE

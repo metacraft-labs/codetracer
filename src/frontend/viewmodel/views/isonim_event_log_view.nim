@@ -527,6 +527,17 @@ proc renderEventRow*[R, N](r: R; vm: EventLogVM; position: int;
         attachRowLinkClicks(rowEl)
   row
 
+proc markerDirectionLabel(direction: MarkerDirection): string =
+  case direction
+  of mdSend: "Sent"
+  of mdRecv: "Received"
+  of mdUnknown: "Unknown direction"
+
+proc markerDirectionGlyph(direction: MarkerDirection): string =
+  ## Send / receive are icons drawn by CSS (event_log.styl); only an
+  ## unknown direction keeps a text glyph.
+  if direction == mdUnknown: directionDisplayIcon(direction) else: ""
+
 proc renderMarkerRow*[R, N](r: R; vm: EventLogVM;
                             item: proc(): MarkerEventRow): N =
   ## §5.1 marker row: direction icon, boundary chip (§5.3, the jump to the
@@ -539,8 +550,12 @@ proc renderMarkerRow*[R, N](r: R; vm: EventLogVM;
          `data-source-path` = item().sourcePath,
          `data-source-line` = $item().sourceLine,
          `data-step-id` = $item().stepId):
-      span(class = "marker-direction-icon"):
-        text directionDisplayIcon(item().direction)
+      # Send / receive are Design System icons painted by CSS
+      # (event_log.styl); only an unknown direction still shows a glyph.
+      span(class = "marker-direction-icon",
+           role = "img",
+           `aria-label` = markerDirectionLabel(item().direction)):
+        text markerDirectionGlyph(item().direction)
       span(class = "marker-boundary-chip",
            role = "button", tabindex = "0",
            onclick = proc() = vm.jumpToCounterpartOf(item())):

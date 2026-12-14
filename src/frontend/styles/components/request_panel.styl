@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 // HTTP Request Panel
 // Styled to match the reference design.
 // All colours use design-system tokens from generated/mapped.styl.
@@ -35,7 +36,7 @@
 // other panel field's height.
 .request-filter-search
   flex: 1
-  font-family: "SpaceGrotesk" !important
+  font-family: FONT_UI !important
   height: INPUT_HEIGHT_MD
   max-height: INPUT_HEIGHT_MD
 
@@ -148,7 +149,7 @@
   display: inline-block
   font-size: 0.9167em
   font-weight: 700
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   padding: 0.25em 0.8333em
   border-radius: calc(max(0rem, 0.3333em - 0.125rem))
   text-transform: uppercase
@@ -262,7 +263,7 @@
   overflow: hidden
 
 .request-detail-header-url
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   font-size: 1.0833em
   color: colors-ui-text-primary-body
   white-space: nowrap
@@ -312,7 +313,7 @@ button.request-detail-handler-btn
 
 .request-detail-tab
   padding: 0.5em 1em
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   color: colors-ui-text-primary-label
   border-bottom: 0.125rem solid transparent
   user-select: none
@@ -349,7 +350,7 @@ button.request-detail-handler-btn
 
 .request-detail-key
   color: colors-ui-text-information-primary
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   min-width: 10em
 
 .request-detail-value

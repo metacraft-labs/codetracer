@@ -310,6 +310,7 @@ when defined(js):
   import ../viewmodel/input/dom_pointer
 
   const ContinueChainOperation = "origin-chain.continue"
+  const CloseSidePanelOperation = "origin-chain.close"
     ## The operation the side panel's "Continue tracing" carries.
 
   # ---------------------------------------------------------------------
@@ -386,6 +387,33 @@ when defined(js):
                              breadcrumbEntryHandler(vm, index))
       nav.appendChild(crumb)
 
+  proc appendPanelHeader(parent: Node; vm: OriginChainVM) =
+    ## The panel's title row: what the panel is, and a close button (Esc does
+    ## the same, `ui/state.nim`). Without it the panel was a list with no name
+    ## that only Escape could shut (Nikolay, 2026-12-11). The close press is
+    ## routed (Input-Routing §5.1), as "Continue tracing" below is.
+    ##
+    ## The row is drawn as a pane's tab (D-58, origin_chain_panel.styl), so
+    ## its × is the tab's ×, not the `ct-panel-close` of a × inside a panel's
+    ## content (D-54): it carries no button-style class.
+    let header = document.createElement(cstring"header")
+    header.setAttribute(cstring"class", cstring"ct-origin-panel-header")
+    let heading = document.createElement(cstring"h2")
+    heading.setAttribute(cstring"class", cstring"ct-origin-panel-heading")
+    heading.textContent = cstring"Value origin"
+    header.appendChild(heading)
+    let close = document.createElement(cstring"button")
+    close.setAttribute(cstring"class", cstring"ct-origin-panel-close")
+    close.setAttribute(cstring"title", cstring"Close")
+    close.setAttribute(cstring"aria-label", cstring"Close")
+    close.setAttribute(cstring OperationAttribute, cstring CloseSidePanelOperation)
+    let closedVm = vm
+    registerElementOperation(CloseSidePanelOperation, proc(p: ElementPress): bool =
+      closedVm.closeSidePanel()
+      true)
+    header.appendChild(close)
+    parent.appendChild(header)
+
   proc renderRefusalDom(parent: Node; vm: OriginChainVM) =
     ## The side panel when its question was refused (`OriginChainVM.refusal`,
     ## a pixel's origin today): the questions' breadcrumbs, then why there is
@@ -412,6 +440,7 @@ when defined(js):
     ## (`OriginChainVM.refusal`) is drawn as its refusal instead.
     while not parent.firstChild.isNil:
       parent.removeChild(parent.firstChild)
+    appendPanelHeader(parent, vm)
     if vm.refusalText().len > 0:
       renderRefusalDom(parent, vm)
       return
@@ -498,7 +527,15 @@ when defined(js):
       else:
         li.setAttribute(cstring"class", cstring"ct-origin-hop")
       let button = document.createElement(cstring"button")
-      button.innerText = cstring(fmt"{hop.location.path}:{hop.location.line}")
+      button.setAttribute(cstring"class", cstring"ct-origin-hop-location")
+      # The file's name and line, as the editor's tabs name a file; the full
+      # path is the tooltip. The whole absolute path wrapped over three lines
+      # and broke inside the line number (Nikolay, 2026-12-11).
+      let fullPath = hop.location.path.replace('\\', '/')
+      let fileName = fullPath.rsplit('/', maxsplit = 1)[^1]
+      button.innerText = cstring(fmt"{fileName}:{hop.location.line}")
+      button.setAttribute(cstring"title",
+                          cstring(fmt"{hop.location.path}:{hop.location.line}"))
       # Spec §3.3 "Click a hop" — seek the replay to the hop's step.
       # `seekToHopInOwningProcess` also rotates the active recording
       # when the hop lives in a sibling process, so a chain that walked
@@ -527,38 +564,56 @@ when defined(js):
         low.appendChild(glyph)
         low.appendChild(document.createTextNode(cstring" low confidence"))
         li.appendChild(low)
+      # The line of code that set the value here, under its file:line, so a
+      # reader sees what happened at each hop without opening the file
+      # (Nikolay, 2026-12-13). Leading indentation is the file's, not the
+      # hop's, so it is dropped.
+      let code = hop.sourceText.strip
+      if code.len > 0:
+        let codeLine = document.createElement(cstring"code")
+        codeLine.setAttribute(cstring"class", cstring"ct-origin-hop-code")
+        codeLine.textContent = cstring(code)
+        li.appendChild(codeLine)
       li.addEventListener(cstring"click", hopRowClickHandler(vm, hopIndex))
       if hop.operandSnapshots.len > 0:
         let details = document.createElement(cstring"details")
         let summary = document.createElement(cstring"summary")
-        summary.innerText = cstring(fmt"{hop.operandSnapshots.len} operand snapshots")
+        let operandCount = hop.operandSnapshots.len
+        summary.innerText = cstring(
+          if operandCount == 1: "1 operand snapshot"
+          else: fmt"{operandCount} operand snapshots")
         details.appendChild(summary)
         for op in hop.operandSnapshots:
           let dt = document.createElement(cstring"div")
+          dt.setAttribute(cstring"class", cstring"ct-origin-operand")
           dt.innerText = cstring(op.name & " = " & op.value)
           details.appendChild(dt)
         li.appendChild(details)
       ol.appendChild(li)
 
     # Terminator row (final SVG icon + expression, no footer per
-    # spec §3.2.2).
-    let termLi = document.createElement(cstring"li")
-    termLi.setAttribute(cstring"class", cstring"ct-origin-terminator-row")
-    let icon = document.createElement(cstring"span")
-    icon.setAttribute(cstring"class",
-                      cstring(iconClassForTerminator(chain.terminator.kind)))
-    termLi.appendChild(icon)
-    let exprNode = document.createElement(cstring"span")
-    exprNode.innerText = cstring(chain.terminator.expression)
-    termLi.appendChild(exprNode)
-    ol.appendChild(termLi)
+    # spec §3.2.2). Only when the engine names an expression: with none it
+    # was an empty grey bar under the last hop (Nikolay, 2026-12-13).
+    if chain.terminator.expression.strip.len > 0:
+      let termLi = document.createElement(cstring"li")
+      termLi.setAttribute(cstring"class", cstring"ct-origin-terminator-row")
+      let icon = document.createElement(cstring"span")
+      icon.setAttribute(cstring"class",
+                        cstring(iconClassForTerminator(chain.terminator.kind)))
+      termLi.appendChild(icon)
+      let exprNode = document.createElement(cstring"span")
+      exprNode.setAttribute(cstring"class", cstring"ct-origin-terminator-expression")
+      exprNode.innerText = cstring(chain.terminator.expression)
+      termLi.appendChild(exprNode)
+      ol.appendChild(termLi)
 
     let footer = document.createElement(cstring"footer")
     if chain.canContinue:
       # "Continue tracing" (spec §5.3.1): the engine cut this chain off at
       # its limits; it goes on from where it stopped.
       let continueBtn = document.createElement(cstring"button")
-      continueBtn.setAttribute(cstring"class", cstring"ct-origin-continue-chain")
+      continueBtn.setAttribute(cstring"class",
+        cstring"ct-origin-continue-chain ct-button-text-xs-tertiary")
       let continuing = vm.isContinuing(SidePanelContinuation)
       continueBtn.innerText =
         if continuing: cstring"Continuing…" else: cstring"Continue tracing"
@@ -574,6 +629,7 @@ when defined(js):
         true)
       footer.appendChild(continueBtn)
     let pinBtn = document.createElement(cstring"button")
+    pinBtn.setAttribute(cstring"class", cstring"ct-origin-pin ct-button-text-xs-tertiary")
     pinBtn.innerText = cstring"Pin to scratchpad"
     let pinHandler = proc(_: Event) =
       vm.onPinChain(chain)

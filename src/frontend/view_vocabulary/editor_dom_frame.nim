@@ -434,11 +434,16 @@ type
 
 proc decorationsByLine*(t: DecorationTable; ix: LineIndex;
                         firstLine0, lastLine0: int;
-                        ranges = false): Table[int, LineDecorations] =
+                        ranges = false;
+                        textWide: openArray[string] = []): Table[int, LineDecorations] =
   ## The decorations touching 0-based lines `firstLine0 .. lastLine0`, by line.
   ## `ranges`: a `className` on a range that is not whole-line covers that
   ## range of each line (`rangeClasses`), as Monaco draws it; otherwise the
   ## whole line.
+  ## `textWide`: class names that cover their own range even where `ranges`
+  ## is off — the branch marks, which sit behind the condition's text and not
+  ## across the row (UI-Design-Decisions.md D-56). Every other class keeps
+  ## the whole-line drawing an editor without `ranges` has always given it.
   result = initTable[int, LineDecorations]()
   var byCore = initTable[int, int]()
   for i, e in t.entries: byCore[e.coreId] = i
@@ -457,7 +462,8 @@ proc decorationsByLine*(t: DecorationTable; ix: LineIndex;
       var ld = result.getOrDefault(line0)
       let ls = ix.lineStart(line0)
       let le = ix.lineEnd(line0)
-      if ranges and o.className.len > 0 and not o.isWholeLine and a != b:
+      if (ranges or o.className in textWide) and o.className.len > 0 and
+          not o.isWholeLine and a != b:
         let fc = max(a, ls) - ls
         let tc = min(b, le) - ls
         # Monaco draws a range that runs past a line's end to the line's end,

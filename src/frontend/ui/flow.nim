@@ -137,6 +137,12 @@ proc isNil*(v: FlowValueText): bool =
   ## No value was recorded.
   v.value.isNil
 
+proc isNothing(v: FlowValueText): bool =
+  ## A value was recorded, and it is the language's "nothing" (`nil`, `None`,
+  ## `null`): `TypeKind.None` on the wire, where the kind is its ordinal.
+  not v.value.isNil and v.value.kind == JObject and
+    v.value{"kind"}.getInt(-1) == ord(TypeKind.None)
+
 proc valueIn(values: seq[FlowValueText]; name: string): FlowValueText =
   for v in values:
     if v.expression == name:
@@ -277,6 +283,11 @@ proc makeLoopLine(self: FlowComponent, step: FlowLayoutStep, allIterations: int)
 
 const
   SLIDER_OFFSET = 6 # in px
+  # The loop slider's interface font, written as an inline style.  Keep it the
+  # same list as FONT_UI in styles/components/font_stacks.styl: the brand font,
+  # then what stands in when it cannot be shown.  It named only "SpaceGrotesk",
+  # so a build without the font files drew the slider in the browser's serif.
+  FlowUiFontFamily = "SpaceGrotesk, Geist, system-ui, Arial, sans-serif"
   FLOW_VALUE_LIMIT = 30
   FLOW_VALUE_MAX_WIDTH = fmt"{FLOW_VALUE_LIMIT}ch"
   FLOW_VALUE_LOAD_MORE_COUNT = 50
@@ -600,7 +611,9 @@ proc loopSliderStyle(self: FlowComponent, position: int): VStyle =
   style(
     (StyleAttr.width, fmt"calc({widthValue} - {SLIDER_OFFSET}ch)".cstring),
     (StyleAttr.fontSize, cstring($data.ui.fontSize)),
-    (StyleAttr.fontFamily, cstring"SpaceGrotesk"),
+    # The interface font list, as FONT_UI in styles/components/font_stacks.styl:
+    # an inline style cannot read the stylesheet's variable.
+    (StyleAttr.fontFamily, cstring(FlowUiFontFamily)),
     (StyleAttr.marginLeft, cstring("4ch")),
     (StyleAttr.height, cstring($self.lineHeight & "px")),
     (StyleAttr.lineHeight, cstring($self.lineHeight & "px"))
@@ -1961,7 +1974,15 @@ proc flowSimpleValue*(
   # ``extractOriginSummaryMap`` reads it as the JS object it arrived as.
   # Placeholder badges (the §3.2.3 default for the omniscience-flow row)
   # auto-enqueue via the lazy-fill observer.
-  if stepCount >= 0 and stepCount < self.flow.steps.len:
+  #
+  # Not on a value that is "nothing" (`nil`, `None`): the button traces the
+  # value the chip ends with (the after value, else the before value, as the
+  # click below does), and there is nothing to trace back from an empty one.
+  # On a line of not-yet-set variables it put the same icon on every chip
+  # (Nikolay, 2026-12-11).
+  let tracedValue = if afterValue.isNil: beforeValue else: afterValue
+  if stepCount >= 0 and stepCount < self.flow.steps.len and
+     not tracedValue.isNothing:
     let step = self.flow.steps[stepCount]
     let summaryEntries =
       extractOriginSummaryMap(jsObjectOf(step.originSummaries))
@@ -1983,14 +2004,27 @@ proc flowSimpleValue*(
         prefs = prefs,
         atSidePanel = false,
         iconOnly = true,
+        # One press opens the chain in the Origin Chain side panel, as the
+        # Variables row's "Show in side panel" does (`onShowOrigin`: opens the
+        # panel, pushes the breadcrumb, asks for the chain).
+        #
+        # It used to do nothing a user could see (Nikolay, 2026-12-11). Every
+        # chip's button comes as a placeholder outside eager-origin
+        # recordings (Ruby, Python), and a press on a placeholder only asked
+        # for its one-line summary (`ct/originSummary`): the answer landed in
+        # `OriginChainVM.lastResolvedSummaries`, which no surface reads, so
+        # the button never left the placeholder state and never opened
+        # anything.
+        #
+        # The chain is asked about THIS step, not the current stop: a chip
+        # shows the value at the step it belongs to, and the engine names
+        # that step by its ticks (`dap_handler.rs`, the flow summaries'
+        # `StepId(step.rr_ticks)`). Asked at the current stop, a value
+        # assigned lines earlier was traced from the wrong line.
         onClick = proc(token: string) =
-          if not originVM.isNil:
-            let chainValue =
-              if afterValue.isNil: beforeValue else: afterValue
-            self.api.emit(
-              CtOriginChain,
-              ValueWithExpression(expression: name,
-                                  value: typedValue(chainValue)))
+          if not originVM.isNil and not originVM.store.isNil:
+            originVM.onShowOrigin($name, originVM.store.debugger.val.location,
+                                  stepId = int64(step.rrTicks))
       )
 
 proc clearInline(self: FlowComponent) =
@@ -4349,7 +4383,7 @@ proc loopSliderTrackStyle(self: FlowComponent, position: int): FlowStyle =
     self.shouldRecalcFlow = true
   @[("width", fmt"calc({widthValue} - {SLIDER_OFFSET}ch)"),
     ("fontSize", $data.ui.fontSize),
-    ("fontFamily", "SpaceGrotesk"),
+    ("fontFamily", FlowUiFontFamily),
     ("marginLeft", "4ch"),
     ("height", $self.lineHeight & "px"),
     ("lineHeight", $self.lineHeight & "px")]

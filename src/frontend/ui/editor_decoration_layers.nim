@@ -38,7 +38,7 @@ const
     ## origin-chain hop markers. Recomputed from scratch every time.
   FlowDecorationLayer* = true
     ## Decorations derived from omniscience flow data: `flow-taken` /
-    ## `flow-not-taken` whole-line classes and the `line-flow-hit` /
+    ## `flow-not-taken` classes (behind the line's text, D-56) and the `line-flow-hit` /
     ## `line-flow-skip` / `line-flow-unknown` inline classes. Only meaningful
     ## when flow data is actually loaded.
 

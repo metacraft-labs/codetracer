@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 // File containing style for widgets that are shared across all other widgets
 
 // The app-wide scrollbar — every panel that scrolls.  8px at the 16px root, and
@@ -128,6 +129,57 @@ DROPDOWN_TRIGGER_GAP = 0.375rem
 // positioned trigger, for the menus that hang off their own control.
 DROPDOWN_TRIGGER_OFFSET = "calc(100% + %s)" % DROPDOWN_TRIGGER_GAP
 
+// Corner radius of a menu.
+//
+// One constant for every dropdown in the app, container and end rows alike:
+// the rounding of a menu is a property of "menu", not of the panel it happens
+// to open from.  rem for the same reason as the gap — these menus sit in
+// containers from 12px to 16px, and an em radius drew a different curve in
+// each.
+DROPDOWN_RADIUS = 0.25rem
+
+// Space between a menu's edge and its rows.
+//
+// 4px on every side, in every menu, so a row's hover never touches the menu's
+// frame and the space beside it equals the space above and below it (Nikolay,
+// 2026-12-10; docs/UI-Design-Decisions.md, D-51).  One constant because the
+// menus had drifted: the add-context and "show more lines" menus padded only
+// the top and bottom, the pickers' `0.25em` came to 3px in a 12px panel, and
+// the command results, the tab list and the right-click menu had no inset.
+// rem for the same reason as the radius.  A menu sets `padding: DROPDOWN_INSET`
+// on the element that holds its rows; rows stay square (`dropdown-surface-row()`).
+DROPDOWN_INSET = 0.25rem
+
+// A menu that is as wide as its longest row (Nikolay, 2026-12-10: "when the
+// content of the row is larger, enlarge the dropdown itself").
+//
+// Without this a menu is exactly as wide as the button it hangs from, and a row
+// longer than the button is cut with "…" while the panel beside it stands empty
+// (the Agent branch menu showed "(HEAD detached a…" under a 26px icon button).
+//
+//   * `width: max-content` is the longest row.  `calc-size()` stops it at
+//     DROPDOWN_FIT_MAX_WIDTH, past which a row is cut with "…" as before and
+//     its `title` shows the whole name.  Chromium 129+; a browser without it
+//     keeps the plain `max-content` line above it.
+//   * `max-width: stretch` is the room between the menu's own start and the far
+//     side of its containing block, so the menu never runs out of the panel
+//     that clips it.  It only means that when the caller leaves `left` and
+//     `right` at `auto` and makes the CLIPPING box (not the trigger) the
+//     containing block — see `agent-toolbar-menu()` in agent_activity.styl,
+//     the first caller.  `-webkit-fill-available` is the same thing before
+//     Chromium 138.
+//
+// The caller sets `min-width`, so the menu is never narrower than its trigger.
+// The Requests Status filter has the same rule in its own words (D-19).
+DROPDOWN_FIT_MAX_WIDTH = 24rem
+
+dropdown-fit-content()
+  width: max-content
+  // Quoted, or Stylus evaluates the inner `min()` itself.
+  width: unquote("calc-size(max-content, min(size, %s))" % DROPDOWN_FIT_MAX_WIDTH)
+  max-width: -webkit-fill-available
+  max-width: stretch
+
 // Scrollbars inside a menu.
 //
 // PANEL_SCROLLBAR_SIZE (top of this file) is 8px, which is right for a panel
@@ -175,7 +227,7 @@ segmented-tab()
   // `!important`); the tabs are 5px.
   border-radius: 0.1875rem !important
   background-color: transparent
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-weight: 400
   font-size: 0.75rem
   // 16px, so the 20px tab splits evenly around it: 2px above, 2px below.
@@ -288,22 +340,24 @@ dropdown-surface()
     animation: none
 
 // One row inside that surface.  The row's colour, height and hover come from
-// the `ct-menu-item` component; this is only the corner rounding that lets the
-// ends sit inside the container's radius.  No line between rows, on any dropdown
+// the `ct-menu-item` component; this is only its text size and side padding.
+// No line between rows, on any dropdown
 // (Nikolay, 2026-11-02; docs/UI-Design-Decisions.md, D-29).
+//
+// Every row is square, the first and last included: the surface keeps its rows
+// DROPDOWN_INSET (4px) from its frame on every side (D-51), so no row reaches a
+// corner.  This mixin used to round the end rows into the menu's corners, for
+// the menus whose rows ran edge to edge.
 dropdown-surface-row()
   // Row height comes from the `ct-menu-item` component itself (2.25rem), which
   // every dropdown row carries — see components/menu_item.styl.
   font-size: 0.875rem
   padding-left: 0.5em
   padding-right: 0.5em
-
-  &:first-child
-    border-radius: DROPDOWN_RADIUS DROPDOWN_RADIUS 0 0
+  border-radius: 0
 
   &:last-child
     border-bottom: none
-    border-radius: 0 0 DROPDOWN_RADIUS DROPDOWN_RADIUS
 
 
 // Minimum breathing room between an empty panel's message and the panel sides.
@@ -383,7 +437,7 @@ body
   // chrome — everything that is not code.  Surfaces that render code (the
   // editor, terminal, values, diffs) set a monospace face explicitly; see the
   // note at the top of each of those component stylesheets.
-  font-family: "SpaceGrotesk", sans-serif !important
+  font-family: FONT_UI !important
   -webkit-font-smoothing: antialiased
   -moz-osx-font-smoothing: grayscale
   // D-46: the frame is `surface/base/canvas` in light.
@@ -601,7 +655,7 @@ CAPTION_BAR_HEIGHT = unquote("var(--caption-bar-height)")
 
 // TODO: Fix it?
 .component-container
-  font-family: "SpaceGrotesk", sans-serif !important
+  font-family: FONT_UI !important
   font-size: inherit !important
   line-height: 1.5em !important
   font-weight: 400 !important
@@ -707,8 +761,9 @@ input:checked ~ .checkmark:after
   max-width: calc(100% - 0.5rem)
   position: absolute
   background-color: colors-ui-surface-primary-tertiary
+  hover-raised-border()
   z-index: 3
-  font-family: "SpaceMono"
+  font-family: FONT_CODE
   margin-bottom: 0
   list-style-type: none
   opacity: 0
@@ -824,7 +879,7 @@ input:checked ~ .checkmark:after
   height: inherit
   justify-content: center
   align-items: center
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   // An empty panel's message is guidance, not content: one step down from the
   // body size and dimmed, so it sits behind the panels that do have something
   // to show rather than competing with them.
@@ -887,7 +942,7 @@ input:checked ~ .checkmark:after
   // The button look (button.styl) — these pickers are where it was taken from,
   // and every other button now follows them.
   control-button()
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.75rem
   white-space: nowrap
   min-width: 7.5em
@@ -911,7 +966,8 @@ input:checked ~ .checkmark:after
   white-space: nowrap
 
 // The most a picker's list grows before it scrolls: five and a half 36px rows,
-// plus the list's 3px padding top and bottom and its border.  205px, in rem.
+// plus the list's 4px inset top and bottom (DROPDOWN_INSET) and its border.
+// 207px, in rem (205px while the inset was 3px).
 //
 // It was 12.5em, and the list's text is 12px, so 150px — exactly four rows plus
 // the padding.  The border counts inside that cap, so a list of four rows (the
@@ -919,7 +975,7 @@ input:checked ~ .checkmark:after
 // with nothing to scroll (Nikolay, 2026-11-21).  At five and a half rows a list
 // that fits never touches the cap, and one that does not shows half a row at
 // the bottom, which says "there is more".
-DROPDOWN_LIST_MAX_HEIGHT = 12.8125rem
+DROPDOWN_LIST_MAX_HEIGHT = 12.9375rem
 
 .ct-picker-dropdown
   // The look this defines is now shared — see `dropdown-surface()` above, which
@@ -930,7 +986,8 @@ DROPDOWN_LIST_MAX_HEIGHT = 12.8125rem
   left: 0
   right: 0
   z-index: 100
-  padding: 0.25em
+  // Not `0.25em`: that was 3px in the Requests panel's 12px text (D-51).
+  padding: DROPDOWN_INSET
   max-height: DROPDOWN_LIST_MAX_HEIGHT
   overflow-y: auto
 
@@ -943,3 +1000,40 @@ DROPDOWN_LIST_MAX_HEIGHT = 12.8125rem
 // visual order so it ends up on the right side of the label.
 .ct-picker--chevron-right .ct-picker-trigger
   flex-direction: row-reverse
+
+// A fold-out's arrow is the Design System chevron (D-57): right while folded,
+// down while open — the pair the State panel and the Files tree draw.  Never
+// the browser's own filled triangle, and never a typed "▶" / "▾".  This is the
+// one rule for every native fold-out (`<details>` / `<summary>`) in the app,
+// so a new one gets the chevron without a rule of its own.
+//
+// The chevron is a mask painted in the row's text colour, so it follows the
+// theme and the row's hover.  The 16px artwork is centred in an 8px box, as in
+// the State panel: its chevron is 4x8 (8x4 open), so nothing is cut off, and
+// the row's text starts 4px after it.  `display: flex` also drops the
+// browser's marker; the two lines after it say so for older engines.
+//
+// `details > summary`, not a bare `summary`: Bootstrap loads after the theme
+// and sets `summary { display: list-item }`, which won against a bare
+// `summary` here and left the row with no arrow at all.
+details > summary
+  display: flex
+  align-items: center
+  gap: 0.25rem
+  list-style: none
+
+details > summary::-webkit-details-marker
+  display: none
+
+details > summary::before
+  content: ''
+  flex: 0 0 auto
+  width: 0.5rem
+  height: 0.5rem
+  background-color: currentColor
+  -webkit-mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
+  mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
+
+details[open] > summary::before
+  -webkit-mask-image: ICON_CHEVRON_DOWN
+  mask-image: ICON_CHEVRON_DOWN

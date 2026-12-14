@@ -1,6 +1,7 @@
 @import "defaults"
 @import "generated/index"
 @import "components/checkmark"
+@import "components/font_stacks"
 
 // TODO: integrate themes with subwindow
 // or move subwindow to a div inside normal window
@@ -71,7 +72,7 @@ body
 
 .dialog-content
   color: #f3f3f3
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 1.75rem
   font-style: normal
   font-weight: 500
@@ -96,7 +97,7 @@ body
   font-weight normal
   width 9.125rem
   height: 2.125rem
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
 
 .dismiss-btn
   background-color #3a3a3a
@@ -106,7 +107,7 @@ body
   border-radius 0.25rem
   width: 5.5625rem
   height: 2.125rem
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
 
 .install-btn:hover
   background-color #7c6efc
@@ -119,7 +120,7 @@ body
   flex-direction column
   gap 0.5rem
   margin-bottom: 2rem
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
 
 // Checkboxes are the shared component (components/checkmark.styl, imported
 // at the top) — the Design System's ❖ Checkbox — not a restyled native input.
@@ -127,7 +128,7 @@ body
   display flex
   align-items center
   color: #ABABAB
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.875rem
   font-style: normal
   font-weight: 400
@@ -137,7 +138,7 @@ body
 .custom-tooltip
   display: block
   position: absolute
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   background-color: #1B1B1B
   color: #f3f3f3
   padding: 0.3125rem 0.625rem
@@ -145,6 +146,10 @@ body
   border-radius: 0.125rem
   white-space: nowrap
   box-shadow: 0 0.25rem 0.5rem rgba(0, 0, 0, 0.2)
+  // 0.5px inside the edge, as every hover box in the main window
+  // (`hover-raised-border`, button.styl — not imported here; D-61).
+  outline: 0.03125rem solid colors-ui-border-secondary
+  outline-offset: -0.03125rem
   opacity: 0
   visibility: hidden
   transition: opacity 0.3s ease, visibility 0.3s ease, top 0.3s ease
@@ -168,7 +173,7 @@ body
 .dialog-ask-again
   margin-bottom: 0 !important
   color: #ABABAB
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.875rem
   font-style: normal
   font-weight: 400
@@ -178,7 +183,7 @@ body
 
 
 .dialog-install-status
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 1.375rem
   font-style: normal
   font-weight: 400

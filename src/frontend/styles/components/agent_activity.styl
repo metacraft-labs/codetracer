@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 // Every control in the prompt toolbar — icon buttons, the branch and model
 // buttons, send — is this tall, with these corners (see "Prompt toolbar: one
 // size, one corner" at the end of this file); the menus, the message field and
@@ -51,7 +52,7 @@ AGENT_BUTTON_TEXT = 0.75rem
   min-height: 0
   min-width: 0
   display: flex
-  font-family: "SpaceGrotesk", sans-serif !important
+  font-family: FONT_UI !important
   font-size: 0.875em
   flex-direction: column
   gap: 0.5em
@@ -253,6 +254,10 @@ AGENT_BUTTON_TEXT = 0.75rem
   // their names (see the `@container` rule below).
   container-type: inline-size
   container-name: agent-toolbar
+  // The branch and model menus are placed against the toolbar, not against
+  // their own button, so they can grow up to the toolbar's far side (see
+  // `agent-toolbar-menu()` below).
+  position: relative
 
   .agent-button
     align-items: center
@@ -464,7 +469,7 @@ AGENT_BUTTON_TEXT = 0.75rem
 
 .agent-inline-code
   display: inline
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   // `editor/action/primary` is indigo-400 in both modes, 2.3:1 on the light
   // panel. In the light theme code takes the editor's number colour, its
   // violet (`by-mode`, defaults.styl).
@@ -554,7 +559,7 @@ AGENT_BUTTON_TEXT = 0.75rem
 
   .agent-code-block-lang
     display: block
-    font-family: "SpaceMono", monospace
+    font-family: FONT_CODE
     font-size: 0.75rem
     // The subtle label tier; `colors-ui-text-primary-subtle` is not a token.
     color: colors-ui-text-primary-label-subtle
@@ -562,7 +567,7 @@ AGENT_BUTTON_TEXT = 0.75rem
 
   .agent-code-block-content
     display: block
-    font-family: "SpaceMono", monospace
+    font-family: FONT_CODE
     // As `.agent-inline-code`.
     color: by-mode(colors-editor-action-primary, colors-editor-syntax-number)
     font-size: 0.875em
@@ -1216,9 +1221,8 @@ AGENT_BUTTON_TEXT = 0.75rem
 // Flex-shrinks cleanly (`0 1 auto; min-width: 0`) so the status indicator never
 // overflows the right edge of the panel at any docked width.
 .agent-tc-name
-  flex: 0 1 auto
-  min-width: 0
-  font-family: "SpaceGrotesk", sans-serif
+  flex: 1
+  font-family: FONT_UI
   font-size: 0.8125rem
   line-height: 1.25rem
   color: colors-ui-text-primary-body
@@ -1617,7 +1621,7 @@ AGENT_BUTTON_TEXT = 0.75rem
   font-size: 1.25em
   font-weight: 600
   color: colors-ui-text-primary-headings
-  font-family: "SpaceGrotesk", sans-serif
+  font-family: FONT_UI
   line-height: 1.3
 
 .agent-idle-subtitle
@@ -1644,9 +1648,11 @@ AGENT_BUTTON_TEXT = 0.75rem
   padding: 0 1rem
   white-space: nowrap
 
-// Model selector button wrapper
+// Model selector button wrapper.  Not `position: relative`: its menu is placed
+// against the toolbar (`agent-toolbar-menu()` below).  The anchor name lets the
+// menu read this button's width.
 .agent-model-wrapper
-  position: relative
+  anchor-name: --agent-model-trigger
   flex: 0 1 max-content
   min-width: 2em
   display: flex
@@ -1658,22 +1664,44 @@ AGENT_BUTTON_TEXT = 0.75rem
 // shared_widgets.styl) turned upward, because the prompt sits at the bottom of
 // the panel.  The rows, their hover, the chosen row and the keyboard come from
 // the shared row (menu_item.styl, keyboard_focus.nim; D-18, D-26, D-29, D-30).
+//
+// As wide as its longest row (Nikolay, 2026-12-10; `dropdown-fit-content()`,
+// shared_widgets.styl).  It was pinned to its button's two sides, so under the
+// 26px icon button of a narrow panel it was 160px and cut "(HEAD detached a…".
+//
+// How the width is bounded, since the panel clips whatever leaves it:
+//   * The menu's containing block is the TOOLBAR (`.agent-buttons-container` is
+//     `position: relative`; the wrappers are not).  The toolbar is as tall as
+//     its buttons, so `bottom: DROPDOWN_TRIGGER_OFFSET` still measures the 6px
+//     from the button.
+//   * `left` and `right` stay `auto`: the menu then starts where it sits in the
+//     markup, at its button's left side, and `max-width: stretch` is the room
+//     from there to the toolbar's right side.  Giving either a length moves the
+//     menu to the toolbar's side instead.
+//   * Never narrower than 10rem, nor than its button (`anchor-size()`, read
+//     from the wrapper named by the caller's `position-anchor`; a browser
+//     without anchor positioning keeps the plain 10rem line).
 agent-toolbar-menu()
   position: absolute
   bottom: DROPDOWN_TRIGGER_OFFSET
-  left: 0
-  right: 0
+  left: auto
+  right: auto
   z-index: 100
   dropdown-surface()
-  padding: 0.25rem
+  padding: DROPDOWN_INSET
+  dropdown-fit-content()
   min-width: 10rem
+  // Quoted, or Stylus evaluates `max()` itself.
+  min-width: unquote("max(10rem, anchor-size(width))")
 
 .agent-model-dropdown
   agent-toolbar-menu()
+  position-anchor: --agent-model-trigger
 
-// Branch context button in the agent toolbar
+// Branch context button in the agent toolbar.  Not `position: relative`, and
+// named as an anchor, for the same reasons as `.agent-model-wrapper` above.
 .agent-branch-wrapper
-  position: relative
+  anchor-name: --agent-branch-trigger
   flex: 0 1 max-content
   min-width: 2em
   display: flex
@@ -1733,6 +1761,7 @@ agent-toolbar-icon(img)
 // of the list, so D-29 (no line between rows) leaves them be.
 .agent-branch-dropdown
   agent-toolbar-menu()
+  position-anchor: --agent-branch-trigger
   display: flex
   flex-direction: column
   max-height: 18rem
@@ -1757,6 +1786,10 @@ agent-toolbar-icon(img)
 
   .agent-branch-search-input
     flex: 1
+    // The rows decide how wide the menu is, not the field: a text field asks
+    // for about 20 characters by itself, which would hold a menu of short
+    // names at 220px.  `flex: 1` still stretches it across the row.
+    width: 0
     border: none
     background: transparent
     outline: none
@@ -1786,27 +1819,30 @@ agent-toolbar-icon(img)
 // Flips below (downward) when there is not enough space above — the
 // .agent-add-context-dropdown--below modifier is applied via JS when the menu
 // would overflow the viewport top.
+//
+// The same menu as the model and branch menus beside it (`agent-toolbar-menu()`
+// above): the shared surface, its rows DROPDOWN_INSET from the frame on every
+// side.  It padded only the top and bottom (`0.25em 0`), so a row's hover ran
+// into the left and right edges while standing 4px clear of the top and bottom
+// ones (Nikolay, 2026-12-10; D-51).
 .agent-add-context-dropdown
   position: absolute
-  bottom: calc(100% + 0.375em)
+  bottom: DROPDOWN_TRIGGER_OFFSET
   left: 0
   z-index: 100
   dropdown-surface()
   min-width: 11rem
-  padding: 0.25em 0
+  padding: DROPDOWN_INSET
 
   // Flip downward when there is not enough space above.
   &.agent-add-context-dropdown--below
     bottom: auto
-    top: calc(100% + 0.375em)
+    top: DROPDOWN_TRIGGER_OFFSET
 
+// The row is the shared `ct-menu-item` (menu_item.styl): its height, side
+// padding, icon gap and square corners, like every other dropdown's row.
 .agent-add-context-menu-item
-  display: flex
-  align-items: center
-  gap: 0.625em
-  padding: 0.5em 0.75em
   white-space: nowrap
-  dropdown-surface-row()
 
   &.ct-menu-item--disabled
     // The row's title explains why it is disabled. Keep it hit-testable for
@@ -1927,7 +1963,7 @@ agent-toolbar-icon(img)
   right: 0
   top: DROPDOWN_TRIGGER_OFFSET
   z-index: 200
-  padding: 0.25rem
+  padding: DROPDOWN_INSET
 
 // The tick on the chosen row: the Design System checkbox's own check
 // (checkmark.styl), in the row's text colour.
@@ -1982,7 +2018,7 @@ agent-toolbar-icon(img)
   border-radius: 624.9375rem
   background: colors-ui-surface-primary-default
   color: colors-ui-text-primary-body-subtle
-  font-family: "SpaceGrotesk", sans-serif
+  font-family: FONT_UI
   font-weight: 400
   font-size: AGENT_BUTTON_TEXT
   white-space: nowrap
@@ -2002,7 +2038,7 @@ agent-toolbar-icon(img)
   padding: 0 0.75rem 0 0.5rem !important
   border-radius: CONTROL_RADIUS !important
   font-size: AGENT_BUTTON_TEXT
-  font-family: "SpaceGrotesk", sans-serif
+  font-family: FONT_UI
 
 .agent-settings-add-icon
   mask-icon(url('../../public/resources/agent/agent_add_context.svg'), 0.75rem)
@@ -2020,7 +2056,7 @@ agent-toolbar-icon(img)
   border: none !important
   color: colors-ui-text-primary-body-subtle
   font-size: 0.8125em
-  font-family: "SpaceGrotesk", sans-serif
+  font-family: FONT_UI
   padding: 0.25em 0 !important
   text-decoration: underline
   text-underline-offset: 0.2em
@@ -2032,7 +2068,7 @@ agent-toolbar-icon(img)
 // every other panel button.  It was padded to about 28px, with 6.1px corners.
 .agent-settings-done
   font-size: AGENT_BUTTON_TEXT
-  font-family: "SpaceGrotesk", sans-serif
+  font-family: FONT_UI
   padding: 0 1rem !important
   flex: 0 0 auto !important
   border-radius: CONTROL_RADIUS !important

@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 // ---------------------------------------------------------------------------
 // TEMPORARY: Version Control panel opts out of the monospace panel default.
 //
@@ -18,7 +19,7 @@
 // ---------------------------------------------------------------------------
 [id^="vCSComponent"],
 [id^="vCSComponent"] *:not(.monaco-editor):not(.monaco-editor *)
-  font-family: "SpaceGrotesk" !important
+  font-family: FONT_UI !important
 
 // VCS (Version Control System) panel styles.
 // Matches the CodeTracer dark theme and is designed for a narrow (~200px)
@@ -31,7 +32,7 @@
   overflow: hidden
   background: colors-ui-surface-base-panel
   color: colors-ui-text-primary-body
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   line-height: 1.25em
 
 .vcs-panel-body
@@ -98,7 +99,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   // below only swap colour and the control never changes size under the pointer.
   border: 0.0625rem solid transparent
   background: colors-ui-surface-primary-default
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.875rem
   color: colors-ui-text-primary-label
 
@@ -149,7 +150,8 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   right: PANEL_INSET
   z-index: 100
   dropdown-surface()
-  padding: 0.25em
+  // Not `0.25em`, which follows the panel's text size (D-51).
+  padding: DROPDOWN_INSET
   // The picker list's cap (shared_widgets.styl), not 12.5em of its small text.
   max-height: DROPDOWN_LIST_MAX_HEIGHT
   overflow-y: auto
@@ -200,7 +202,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 // A <select>: the input surface and body text in the light theme
 // (`by-mode`, defaults.styl, keeps the dark theme's colours exactly).
 .deepreview-trace-select
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.875rem
   color: by-mode(#cccccc, colors-ui-text-primary-body)
   background-color: by-mode(#3c3c3c, colors-ui-surface-input-default)
@@ -234,7 +236,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   user-select: none
 
 .vcs-changed-files-commit, .vcs-working-count
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.625em
   font-weight: 400
   text-transform: none
@@ -490,7 +492,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   text-overflow: ellipsis
 
 .vcs-commit-time-col
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.8125rem
   color: colors-ui-text-primary-body-subtle
   flex-shrink: 0
@@ -527,13 +529,13 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   display: flex
   gap: 0.75em
   background: colors-ui-surface-base-raised
-  border: 0.0625em solid colors-ui-border-secondary
+  hover-raised-border()
   border-radius: calc(max(0rem, 0.5em - 0.125rem))
   padding: 0.625em
   min-width: 16.25em
   max-width: 26.25em
   box-shadow: 0 0.25em 1.25em rgba(0, 0, 0, 0.5)
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.75em
 
 // Left column: hash on its own line, then label/value rows.
@@ -565,7 +567,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   flex-shrink: 0
   background: colors-ui-text-primary-active
   color: colors-ui-text-on-color-body
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.625em
   font-weight: 600
   display: flex
@@ -650,7 +652,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 
 // Status letter (M / A / D / …) shown right of the stats.
 .vcs-accordion-file-status
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-weight: 700
   flex-shrink: 0
   width: 1em
@@ -660,12 +662,12 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 // +N additions and -N deletions shown to the right of the filename,
 // matching the reference screenshot layout.
 .vcs-accordion-file-adds
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   color: colors-ui-text-success-primary
   flex-shrink: 0
 
 .vcs-accordion-file-dels
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   color: colors-ui-text-error-primary
   flex-shrink: 0
 
@@ -687,7 +689,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   font-size: 0.6875em
   color: colors-ui-text-primary-body
   text-align: center
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
 
 // Legacy flat commit items (kept for DeepReview / unified-diff code paths that
 // still call the old rendering procs; not used in the new graph mode).
@@ -705,7 +707,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   background: colors-ui-surface-primary-secondary-hover !important
 
 .vcs-commit-hash
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   font-size: 0.6875em
   // VS Code dark's teal; the editor's type colour, its teal, in the light
   // theme (`by-mode`, defaults.styl).
@@ -758,7 +760,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   background: colors-ui-surface-primary-secondary-hover
 
 .vcs-file-status
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.6875em
   font-weight: bold
   width: 1em
@@ -802,7 +804,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   font-size: 0.75em
 
 .vcs-file-stats
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.625em
   flex-shrink: 0
   display: flex

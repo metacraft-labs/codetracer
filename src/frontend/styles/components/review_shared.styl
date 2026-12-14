@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 // Shared layout primitives for review-oriented panes.
 // Keep selectors in the component files; only centralize repeated rules.
 
@@ -9,7 +10,7 @@ reviewPaneBase()
   height 100%
   width 100%
   overflow hidden
-  font-family "SpaceGrotesk"
+  font-family FONT_UI
 
 reviewHeaderBar()
   display flex

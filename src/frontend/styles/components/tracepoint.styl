@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 .write-file
   background-color: colors-ui-surface-base-panel
   color: colors-ui-text-primary-body
@@ -40,7 +41,7 @@
     align-items: center
     border-bottom: 0.0625rem solid colors-ui-surface-input-default
     color: colors-ui-text-primary-body
-    font-family: "SpaceGrotesk"
+    font-family: FONT_UI
     font-size: 0.8125rem
     line-height: 1.25rem
     padding: 0 0.5rem
@@ -50,7 +51,7 @@
     min-height: 0
     overflow-y: auto
     overflow-x: hidden
-    font-family: "SpaceMono", monospace
+    font-family: FONT_CODE
     font-size: 0.8125rem
     line-height: 1.25rem
 
@@ -91,7 +92,7 @@
   .trace-log-empty
     padding: 0.75rem 0.5rem
     color: colors-ui-text-primary-body
-    font-family: "SpaceGrotesk"
+    font-family: FONT_UI
     font-size: 0.8125rem
 
     &.hidden
@@ -375,18 +376,13 @@
     .value-view
       position: relative !important
 
+    // The panel close × (`ct-panel-close`, button.styl, D-54); it was a bold
+    // "X" letter.  Only placed here.
     .modal-close-button
       position: absolute
-      top: 0.1875rem
-      right: 0
-      height: 1.0625rem
-      display: flex
+      top: 0.25rem
+      right: 0.25rem
       z-index: 2
-
-    .modal-close-button::after
-      content: "X"
-      font-size: 0.9375rem
-      font-weight: bold
 
     .select-kind-button-container
       display: none
@@ -433,7 +429,8 @@
     width: fit-content !important
 
     .trace-dropdown-list-container
-      padding: 0.25rem
+      // The menus' inset (shared_widgets.styl; D-51).
+      padding: DROPDOWN_INSET
       background-color: colors-ui-surface-base-raised
       border-radius: 0.25rem
 
@@ -747,7 +744,7 @@ RESIZING_BORDER_SIZE = 0.25rem
   overflow: hidden !important
 
 .trace-overlay
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   position: relative
   // top: calc(50% - 0.5ex)
   font-size: 0.875rem
