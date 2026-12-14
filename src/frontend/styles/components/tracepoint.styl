@@ -1,6 +1,11 @@
 @import "../generated/index"
 @import "widget_constants"
 @import "font_stacks"
+
+// The panel row hover is LIST_HOVER_BG (button.styl, D-64).  The editor pane's
+// sheet compiles this file without button.styl and without the colour tokens,
+// so `?=` keeps there the token name it always printed.
+LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
 .write-file
   background-color: colors-ui-surface-base-panel
   color: colors-ui-text-primary-body
@@ -64,7 +69,9 @@
     color: colors-ui-text-primary-body
     padding: 0 0.5rem
 
-    &:hover,
+    &:hover
+      background: LIST_HOVER_BG
+
     &.selected
       background: colors-ui-surface-primary-secondary-hover
 
@@ -432,7 +439,9 @@
       // The menus' inset (shared_widgets.styl; D-51).
       padding: DROPDOWN_INSET
       background-color: colors-ui-surface-base-raised
-      border-radius: 0.25rem
+      // Every menu's frame: 0.5px `border/primary`, 6px corners (D-61).
+      border: 0.03125rem solid colors-ui-border-primary
+      border-radius: DROPDOWN_RADIUS
 
   .dropdown-list.active
     .fa
@@ -778,5 +787,5 @@ RESIZING_BORDER_SIZE = 0.25rem
 .dropdown-menu .dropdown-item:hover,
 .dropdown-menu .dropdown-item:focus
   // Light: the dropdown hover (D-30).
-  background-color: by-mode(LIST_HOVER_BG, DROPDOWN_HOVER_BG)
+  background-color: by-mode(colors-ui-surface-primary-secondary-hover, DROPDOWN_HOVER_BG)
   color: inherit

@@ -277,6 +277,58 @@
     color: colors-ui-text-primary-body !important
     background-color: colors-ui-surface-base-panel !important
 
+// The code editor's scrollbars look like every panel's (D-62).
+//
+// The editor draws its own scrollbars (shared_editor.nim's injected
+// `ct-shared-editor-styles`): a 4px pill in the text colour at 20% opacity,
+// 3px in from the edge, growing to 6px on hover.  The panels use the browser's
+// bar from shared_widgets.styl: PANEL_SCROLLBAR_SIZE (8px), square, flush
+// with the edge, `surface/primary/tertiary`, stepping to `tertiary-hover`
+// under the pointer and while dragged.  These rules give the editor's handle
+// those values.  `.monaco-editor.ct-shared-editor … > .slider` outranks the
+// injected rules (which are added to the page after this sheet), so no
+// !important is needed and the editor component's own defaults stay as they
+// are for other hosts.
+//
+// The bar itself stays as wide as the editor reserves for it (10px vertical,
+// 12px horizontal); only the handle inside changes.  The handle is now solid,
+// so the overview marks (current line, cursor, breakpoints, search hits),
+// which share the vertical bar, are lifted above it or the handle would hide
+// them.
+// The panels' thickness, for sheets that import this file without
+// shared_widgets.styl (editor_pane.styl).
+PANEL_SCROLLBAR_SIZE ?= 0.5rem
+
+.monaco-editor.ct-shared-editor .overflow-guard
+  > .scrollbar.vertical > .slider
+    right: 0
+    width: PANEL_SCROLLBAR_SIZE
+  > .scrollbar.horizontal > .slider
+    bottom: 0
+    height: PANEL_SCROLLBAR_SIZE
+  // Both orientations named: the injected theme colour,
+  // `.ct-shared-editor.vs .scrollbar.vertical .slider`, is as specific as a
+  // bare `.scrollbar` here and comes later, so it would win.
+  > .scrollbar.vertical > .slider,
+  > .scrollbar.horizontal > .slider
+    border-radius: 0
+    opacity: 1
+    transition: none
+    background: colors-ui-surface-primary-tertiary
+    &:hover,
+    &:active
+      background: colors-ui-surface-primary-tertiary-hover
+  > .scrollbar.vertical.dragging > .slider,
+  > .scrollbar.horizontal.dragging > .slider
+    background: colors-ui-surface-primary-tertiary-hover
+  > .scrollbar.vertical > .ct-overview-ruler
+    z-index: 3
+
+// The "show on hover" setting still hides the handle until the pointer is over
+// the editor.
+.monaco-editor.ct-shared-editor[data-ct-scrollbar-visibility="hover"]:not(:hover) .overflow-guard > .scrollbar > .slider
+  opacity: 0
+
 .view-zones
   .value-expanded
     position: relative
@@ -308,6 +360,8 @@
 // it the rules below (and tracepoint.styl's, imported after this file) would
 // reach the CSS as the bare name and be dropped by the browser.
 DROPDOWN_INSET ?= 0.25rem
+// The menu corners (shared_widgets.styl, D-61), for the same sheets.
+DROPDOWN_RADIUS ?= 0.375rem
 
 // Right click context menu in the code editor
 #context-menu-container
@@ -798,7 +852,10 @@ DROPDOWN_INSET ?= 0.25rem
   z-index: 10000
   width: fit-content
   background-color: colors-ui-surface-base-panel
-  border-radius: calc(max(0rem, 0.3125em - 0.125rem))
+  // Every menu's frame: 0.5px `border/primary`, 6px corners (D-61).  It had
+  // no border and a 3px curve that followed the text size.
+  border: 0.03125rem solid colors-ui-border-primary
+  border-radius: DROPDOWN_RADIUS
   // The menus' inset on every side (DROPDOWN_INSET, shared_widgets.styl; D-51).
   padding: DROPDOWN_INSET
   display: none

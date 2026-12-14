@@ -395,7 +395,7 @@ test("the marks are drawn in the restored family's manner", () => {
     .join(" ");
 
   // No colour literal reaches the output. Baking `#DDDDDD` into the asset
-  // files is why the debugger strip rendered twelve blank buttons on the white
+  // files is why the debugger strip rendered twelve blank buttons on the light
   // theme; restoring the DRAWINGS is not a reason to restore that.
   //
   // Scanned over the file's STRING LITERALS rather than its text: the header

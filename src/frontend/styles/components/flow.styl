@@ -1,6 +1,11 @@
 @import "../generated/index"
 @import "font_stacks"
 
+// The panel row hover is LIST_HOVER_BG (button.styl, D-64).  The editor pane's
+// sheet compiles this file without button.styl and without the colour tokens,
+// so `?=` keeps there the token name it always printed.
+LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
+
 .flow-status-widget
   height: 1.1875rem
   width: max-content
@@ -80,7 +85,7 @@
 
     &:hover,
     &.hovered
-      background: colors-ui-surface-primary-secondary-hover
+      background: LIST_HOVER_BG
 
   .flow-step-index
     color: colors-ui-text-primary-body
@@ -243,6 +248,13 @@ FLOW_CHIP_ICON_GAP = 0.25rem
   // and the bright icon on hover and focus.
   editor-icon-button('&::before')
 
+  // No fill on hover, in either theme (Nikolay, 2026-12-14): only the icon
+  // brightens.  Keyboard focus keeps its ring.  The origin badge keeps D-55's
+  // fill.
+  &:hover:not(:disabled),
+  &:focus-visible
+    background-color: transparent
+
   &::before
     content: ""
     position: absolute
@@ -256,6 +268,19 @@ FLOW_CHIP_ICON_GAP = 0.25rem
     mask-repeat: no-repeat
     -webkit-mask-position: center
     mask-position: center
+
+// button.styl defines it for the app; the editor pane's sheet compiles this
+// file without button.styl, so `?=` gives it the same picture there (see
+// DROPDOWN_INSET in text_editor.styl).
+ICON_CODE_HIDDEN ?= embedurl('../../../public/resources/shared/code_icons_hidden.svg') // code-icons=hidden
+
+// While the chip's "Values" popup is open, the eye shows `code-icons=hidden`,
+// and a press on it closes the popup (Nikolay, 2026-12-14).  `flow-popup-open`
+// is set on the chip from the popup's show and hide (`markPopupOpen`,
+// ui/flow.nim), whether the eye or a hover opened it.
+.ct-omni-value.flow-popup-open > .flow-view-more-button::before
+  -webkit-mask-image: ICON_CODE_HIDDEN
+  mask-image: ICON_CODE_HIDDEN
 
 // The `=>` between a dual chip's old and new value.  It is built with the name
 // half's class too (`flow-<mode>-value-name flow-dual-arrow`), so it took that
@@ -679,12 +704,25 @@ FLOW_CHIP_ICON_GAP = 0.25rem
 .flow-loop-value-single
   display: flex
 
+// The "Values" popup a value chip opens: a raised hover box, so 6px corners
+// and a 0.5px `border/primary` border inside its edge (D-61).  Its "Values:"
+// header sits INSIDE the box so the one border wraps header and values
+// together; it used to hang above the box, which left the header outside any
+// border.
+//
+// 4px inside the edge on every side, and the header and the value both start
+// at that 4px (Nikolay, 2026-12-14; first 8px, then 4px the same day).  The paddings used to come from three
+// places — tippy's own 5px/9px, a 1ch indent and an 8px right — and gave 4px
+// to the header, ~10px to the value and 17px on the right.  rem, not em: the
+// box takes the editor's font size.
+FLOW_POPUP_PADDING = 0.25rem
+FLOW_POPUP_HEADER_GAP = 0.25rem
+
 .tippy-box[data-theme~='internal_default_light']
   background-color: colors-editor-surface-primary
-  border-top-left-radius: 0
-  border-top-right-radius: 0
-  border-bottom-left-radius: calc(max(0rem, 0.375em - 0.125rem))
-  border-bottom-right-radius: calc(max(0rem, 0.375em - 0.125rem))
+  hover-raised-border()
+  padding: FLOW_POPUP_PADDING
+  box-sizing: border-box
   color: colors-ui-text-primary-body
   display: inline-flex
   flex-direction: column
@@ -693,30 +731,24 @@ FLOW_CHIP_ICON_GAP = 0.25rem
   min-width: 3.125em
   max-width: 100ch !important
   max-height: 50vh !important
-  padding-right: 0.5em
   position: relative
   // width: fit-content
   // margin-top: 16px
   z-index: 20
   // padding-left: 8px
-  top: 1.2ch
+  // No offset of its own: the popup stands 4px from the value it opened from
+  // (tippy's `offset`, FlowPopupGapPx in ui/flow.nim).
 
+  // The header, as the column's first item: above the value, at the same 4px.
   &::before
-    position: absolute
-    display: flex
-    align-items: center
+    display: block
+    flex: none
     content: 'Values:'
     // A label, so the UI font, whatever the content below uses.
     font-family: FONT_UI
-    font-size: 0.75em
-    width: 100%
-    height: 1.5em
-    top: -1.5em
-    left: 0
-    background-color: colors-editor-surface-primary
-    border-top-left-radius: calc(max(0rem, 0.375em - 0.125rem))
-    border-top-right-radius: calc(max(0rem, 0.375em - 0.125rem))
-    text-indent: 0.3125em
+    font-size: 0.75rem
+    line-height: 1rem
+    margin-bottom: FLOW_POPUP_HEADER_GAP
     font-weight: bold
 
   .value-expanded-compound::before
@@ -745,7 +777,10 @@ FLOW_CHIP_ICON_GAP = 0.25rem
     light-icon(ADD_TO_SCRATCHPAD_BUTTON_IMAGE, 1em 1em) // D-42
     background-position: center
     background-repeat: no-repeat
-    transform: translateX(-0.25em)
+    // No sideways shift: it starts at the box's 8px, under the header.  It
+    // used to be pulled 4px left, which was also its only space before the
+    // value's name; that space is now a margin.
+    margin-right: 0.25rem
     border-radius: calc(max(0rem, 6.25em - 0.125rem))
     outline: 0.0625em solid colors-ui-border-primary-hover
 
@@ -781,10 +816,13 @@ FLOW_CHIP_ICON_GAP = 0.25rem
     font-weight: 400
     overflow-y: auto !important
     overflow-x: auto !important
-    max-height: 100%
+    // The rest of the box under the header, scrolling past 50vh.
+    flex: 1 1 auto
+    min-height: 0
     white-space: nowrap
     max-width: 100%
-    padding-left: 1ch
+    // The box holds the 8px; tippy's own 5px/9px would add to it.
+    padding: 0
   }
 
 .line-flow-hit

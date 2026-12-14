@@ -105,6 +105,7 @@ ICON_STOP = embedurl('../../../public/resources/shared/build_stop.svg') // icons
 ICON_REC_AND_REPLAY = embedurl('../../../public/resources/shared/run_test_img.svg') // nav-icons=rec-and-replay
 ICON_COPY = embedurl('../../../public/resources/shared/copy.svg') // icons-lg=copy
 ICON_CLOSE_SM = embedurl('../../../public/resources/shared/close_sm.svg') // icons-lg=close-sm
+ICON_CODE_HIDDEN = embedurl('../../../public/resources/shared/code_icons_hidden.svg') // code-icons=hidden
 ICON_CHEVRON_LEFT = embedurl('../../../public/resources/shared/chevron_left.svg') // icons-lg=chevron-left
 ICON_CHEVRON_RIGHT = embedurl('../../../public/resources/shared/chevron_right.svg') // icons-lg=chevron-right
 ICON_TAB_MENU = embedurl('../../../public/resources/shared/tab_menu.svg') // icons-lg=tab-menu
@@ -450,7 +451,7 @@ button
 // The twelve marks on this bar are inline SVG (`views/debug_control_marks`),
 // not `background-image`. They used to be twelve `.svg` files with a
 // near-white fill baked in, named by `ct-images-*` variables that ONLY
-// `default_dark_theme.styl` defined. On the white theme those identifiers
+// `default_dark_theme.styl` defined. On the light theme those identifiers
 // resolved to nothing, and Stylus emits an unknown identifier as a bare
 // literal instead of failing — so the built white CSS carried
 // `background-image: ct-images-continue`, which every browser drops, and the
@@ -538,13 +539,15 @@ button
 #copy-path-image
   button-icon(ICON_COPY)
 
+// The Event Log's Filter button.  Since 2026-12-14 it is a text button,
+// "Filter", that turns into the "…" icon alone when the toolbar is narrow
+// (event_log.styl, `.eventLog-filter-button`); the icon is its own span there,
+// not this rule's `button-icon()`.
 #category-image
-  button-icon(ICON_TAB_MENU)
-
   // The button look (top of this file), like every other button — it used to
   // copy the search field it sits beside (Nikolay, 2026-10-20: the Event Log's
-  // "…" should behave as the Requests pickers do).  `ct-button-no-border` sets
-  // `border: none !important`, so the border comes back with `!important`.
+  // "…" should behave as the Requests pickers do).  Kept with `!important`
+  // from when the button also carried `ct-button-no-border`.
   // `box-sizing: border-box` is set on `button`, so the control keeps its size
   // in every state and the centred icon does not move.
   border: BUTTON_BORDER_WIDTH solid BUTTON_BORDER_COLOR !important
@@ -677,29 +680,30 @@ button
 // The design system's Tooltip (Figma: ❖ Tooltip), Size=sm.  In the light theme it
 // is an inverse chip: `surface/on-color/secondary` is dark there (stone 900) and
 // `text/on-color/body` is its light ink (stone 100, 10.7:1).
-// Every raised box that appears on hover — this Tooltip, the cut-cell
-// tooltip, the commit and recent-trace tooltips, the Call Trace's code hover —
-// has a 0.5px `border/secondary` border just inside its edge (Nikolay,
-// 2026-12-14, D-61; the Tooltip's was 1px `border/tertiary`, which in the dark
-// theme is the panel's own colour and could not be seen).  In the light theme the Tooltip is an inverse chip with no
-// border (D-31).
+// Every raised box that appears on hover — this Tooltip, the debug toolbar's
+// tooltips, the cut-cell tooltip, the commit and recent-trace tooltips, the
+// Call Trace's code and value hovers, the editor's "Values" popup, the flow
+// slider's value — has a 0.5px `border/primary` border just inside its edge
+// and 6px corners, in both themes (Nikolay, 2026-12-14, D-61).
 RAISED_BORDER_WIDTH = 0.03125rem
-TOOLTIP_BORDER_WIDTH = by-mode(RAISED_BORDER_WIDTH, 0)
+RAISED_RADIUS = 0.375rem
 
-// The same border for a hover box with its own look: an outline drawn inside
+// The border and corners of every raised hover box: an outline drawn inside
 // the edge, so it adds nothing to the size and leaves the box's own shadow
 // alone.  Such a box is never focused, so the outline is not a focus ring.
+// The outline follows the corners.
 hover-raised-border()
-  outline: RAISED_BORDER_WIDTH solid colors-ui-border-secondary
+  outline: RAISED_BORDER_WIDTH solid colors-ui-border-primary
   outline-offset: (RAISED_BORDER_WIDTH * -1)
+  border-radius: RAISED_RADIUS
 
 tooltip-look()
   background-color: by-mode(colors-ui-surface-base-raised, colors-ui-surface-on-color-secondary)
   color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-color-body)
   padding: by-mode(0.375rem 0.75rem, 0.25rem 0.5rem)
-  border-radius: 0.125rem
-  // Drawn inside, as Figma's border is, so it adds nothing to the size.
-  box-shadow: inset 0 0 0 TOOLTIP_BORDER_WIDTH colors-ui-border-secondary, 0 0.5rem 1rem -0.125rem rgba(27, 33, 44, 0.12)
+  // Drawn inside, as Figma's border is, so it adds nothing to the size (D-61).
+  hover-raised-border()
+  box-shadow: 0 0.5rem 1rem -0.125rem rgba(27, 33, 44, 0.12)
   font-family: FONT_UI
   font-size: 0.75rem
   font-weight: by-mode(300, 400)

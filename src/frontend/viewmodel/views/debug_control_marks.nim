@@ -12,11 +12,11 @@
 ##
 ## Two things were wrong with that, and the second is worse than reported.
 ## The colour was inside the asset, so it could not follow a theme; and the
-## white theme defined none of the twelve variables. Stylus passes an unknown
+## light theme defined none of the twelve variables. Stylus passes an unknown
 ## identifier through as a bare literal rather than failing, so the built
 ## white stylesheet carried `background-image: ct-images-continue` — a
 ## declaration no browser can parse and every browser drops. Measured on the
-## compiled CSS: 33 such declarations in the white theme, twelve of them this
+## compiled CSS: 33 such declarations in the light theme, twelve of them this
 ## strip's. So the most-used control strip in the product did not render
 ## faint marks on that theme. It rendered twelve blank buttons.
 ##

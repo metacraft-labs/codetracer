@@ -142,9 +142,12 @@ RECENT_TRANSACTION_ACTION_BUTTON = url('../../public/resources/welcome/transacti
 LAYOUT_MINIMIZE_ICON_PATH = url('../../public/resources/menu/minimize_16_white.svg')
 LAYOUT_MAXIMIZE_ICON_PATH = url('../../public/resources/menu/maximize_16_white.svg')
 LAYOUT_CLOSE_ICON_PATH = url('../../public/resources/menu/close_16_white.svg')
-LAYOUT_TAB_CLOSE_ICON_PATH = url('../../public/third_party/golden-layout/dist/img/lm_close_black.png')
-// Painted through `mask-image` (`tab-icon`, shared_widgets.styl), so the file
-// supplies only the shape and TAB_ICON_COLOR fills it: one file for both themes.
+// The tab's × and pin are painted through `mask-image` (`tab-icon`,
+// shared_widgets.styl), so each file supplies only the shape and TAB_ICON_COLOR
+// fills it: one file per icon for both themes.  The × used to be GoldenLayout's
+// 9×9 lm_close_black.png here: a bitmap stretched to 10px drew blurred,
+// half-covered edges, so beside the crisp SVG pin the same colour read lighter.
+LAYOUT_TAB_CLOSE_ICON_PATH = url('../../public/resources/menu/lm_close_tab_dark.svg')
 LAYOUT_TAB_PIN_ICON_PATH = url('../../public/resources/menu/lm_pin_tab_dark.svg')
 LAYOUT_TAB_NESTED_ICON = url('../../public/resources/window/layout_nested_button_dark.svg')
 ACTIVE_LAYOUT_TAB_NESTED_ICON = url('../../public/resources/window/active_layout_nested_button_dark.svg')

@@ -767,6 +767,43 @@ const FlowHoverDelayMs = 300
   ## How long the pointer rests on a value box before its hover popup opens:
   ## Monaco's `editor.hover.delay` default.
 
+const FlowPopupGapPx = 4
+  ## The space between a value's popup and the value box it opened from
+  ## (Nikolay, 2026-12-14).
+
+var eyeClosedPopup: cstring = ""
+  ## The anchor whose popup a press on its own eye has just closed, for the
+  ## rest of that press only.  While the popup shows, the eye is the "hidden"
+  ## icon and a press on it closes the popup (Nikolay, 2026-12-14).  tippy
+  ## closes it first — the eye is outside the popup, so the press is an
+  ## outside press (`onClickOutside`, document capture phase) — and the eye's
+  ## own operation runs after, on the press's bubble; this tells that
+  ## operation not to open the popup again.
+
+proc pressedOwnEye(anchor, target: JsObject): bool {.importjs:
+  "((a, t) => { const eye = t && t.closest ? t.closest('.flow-view-more-button') : null; " &
+  "return !!eye && !!a && eye.parentElement === a.parentElement; })(#, #)".}
+  ## The press is on the eye of the chip `anchor` (a value box) belongs to.
+
+proc afterThisPress(action: proc()) {.importjs: "setTimeout(#, 0)".}
+
+proc markPopupOpen(reference: JsObject; open: bool) {.importjs:
+  "((r, o) => { const c = r && r.parentElement; " &
+  "if (c && c.classList.contains('ct-omni-value')) c.classList.toggle('flow-popup-open', o); })(#, #)".}
+  ## `flow-popup-open` on the chip whose value box `reference` is, while its
+  ## popup shows: the eye draws `code-icons=hidden` then (flow.styl).  Our own
+  ## class, set from tippy's show and hide: tippy's `aria-expanded` on the box
+  ## was left "false" when a popup was reopened right after a close.
+
+proc dropPopups(self: FlowComponent) =
+  ## Remove every popup this component owns, and its chip's open mark.
+  if self.tippyElement.isNil:
+    return
+  for instance in self.tippyElement:
+    markPopupOpen(instance.reference, false)
+    instance.destroy()
+  self.tippyElement = nil
+
 proc displayTooltip(
     self: FlowComponent,
     containerId: cstring,
@@ -800,10 +837,7 @@ proc displayTooltip(
     let tippy = require("tippy.js")
     let followCursor = tippy.followCursor
 
-    if not self.tippyElement.isNil:
-      for tippy in self.tippyElement:
-        tippy.destroy()
-        self.tippyElement = nil
+    self.dropPopups()
 
     let anchor = document.getElementById(containerId)
     if anchor.isNil:
@@ -818,7 +852,19 @@ proc displayTooltip(
         appendTo: cast[JsObject](document.body),
         interactive: cast[JsObject](true),
         theme: cast[JsObject](cstring"internal_default_light"),
+        # 4px between the popup and the value it opened from (Nikolay,
+        # 2026-12-14); tippy's default is 10px.
+        offset: cast[JsObject](@[0, FlowPopupGapPx]),
       }
+      let anchorId = containerId
+      options[cstring"onClickOutside"] = toJs(proc(instance, event: JsObject) =
+        if pressedOwnEye(anchor.toJs, event.target):
+          eyeClosedPopup = anchorId
+          afterThisPress(proc() = eyeClosedPopup = cstring""))
+      options[cstring"onShow"] = toJs(proc(instance: JsObject) =
+        markPopupOpen(instance.reference, true))
+      options[cstring"onHide"] = toJs(proc(instance: JsObject) =
+        markPopupOpen(instance.reference, false))
       if showNow:
         options[cstring"trigger"] = cast[JsObject](cstring"manual")
       else:
@@ -851,6 +897,34 @@ proc customRedraw(self: ValueComponent) =
 
 proc renderModalValueDom(self: FlowComponent, containerId: cstring): Node =
   self.modalValueComponent[containerId].renderValueDom()
+
+proc popupShownFor(self: FlowComponent, containerId: cstring): bool =
+  ## The popup anchored on `containerId` is on screen.
+  if self.tooltipId != containerId or self.tippyElement.isNil:
+    return false
+  for instance in self.tippyElement:
+    if instance.state.isVisible.to(bool):
+      return true
+  false
+
+proc closeTooltip(self: FlowComponent) =
+  ## Close the open popup; its chip's eye turns back from "hidden".
+  self.dropPopups()
+  self.tooltipId = cstring""
+
+proc eyeClosesPopup(self: FlowComponent, anchorId: cstring): bool =
+  ## A press on an eye whose popup shows closes the popup (Nikolay,
+  ## 2026-12-14): true when this press did, and the eye must not open it
+  ## again. Every eye calls it first — the value chips' and the event chips'
+  ## (`<stdout>`, `<>` messages) alike.
+  if eyeClosedPopup == anchorId:
+    # tippy already closed it on this press (see `eyeClosedPopup`).
+    eyeClosedPopup = cstring""
+    return true
+  if self.popupShownFor(anchorId):
+    self.closeTooltip()
+    return true
+  false
 
 proc refreshTooltip(self: FlowComponent, containerId: cstring) =
   ## Draw the open popup's value again, after it changed in place (its
@@ -1750,6 +1824,10 @@ proc flowEventValue*(self: FlowComponent, event: FlowLayoutEvent, stepCount: int
   proc jump(input: FlowInput) =
     self.jumpToLocalStep(stepCount)
   proc viewMore(input: FlowInput) =
+    # The eye toggles here too: a press while the popup shows closes it.
+    if self.eyeClosesPopup(eventAnchorId):
+      return
+    self.tooltipId = eventAnchorId
     self.displayTooltip(eventAnchorId,
       web(renderFlowEventPopup[WR, WE](flowRenderer, fullText)), showNow = true)
 
@@ -1795,6 +1873,10 @@ proc flowSimpleValue*(
     ##
     ## This is the same renderer the chip's hover tooltip already uses, so
     ## a struct opens as an expandable tree here exactly as it does there.
+    ##
+    ## A press on the eye while its popup shows closes it instead.
+    if self.eyeClosesPopup(anchorId):
+      return
     if not self.modalValueComponent.hasKey(anchorId):
       self.ensureValueComponent(anchorId, name, value, stepCount, after)
     elif self.modalValueComponent[anchorId].heldBackLoader.isNil:
@@ -1891,6 +1973,10 @@ proc flowSimpleValue*(
     # Tooltip/modal value rendering is centralized through ValueComponent's
     # DOM entrypoint (`renderModalValueDom`).
     let id = cstring(boxId)
+    if self.popupShownFor(id):
+      # Its popup already shows — the eye's, maybe: passing over the value
+      # must not swap it for a hover popup that closes when the pointer goes.
+      return
     if not self.modalValueComponent.hasKey(id):
       self.ensureValueComponent(id, cstring(displayName), valueOf(side))
       self.openTooltip(id)
@@ -2158,9 +2244,7 @@ method clear*(self: FlowComponent) =
     prev.handoffFlow = nil
     prev.clear()
     prev = next
-  for tip in self.tippyElement:
-    tip.destroy()
-  self.tippyElement = nil
+  self.dropPopups()
   self.resetFlow()
   self.key = cstring""
   self.flow = nil

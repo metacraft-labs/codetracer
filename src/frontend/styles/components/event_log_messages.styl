@@ -2,44 +2,79 @@
 // Event Log: the Messages section (design proposal, Nikolay, 2026-12-14).
 // views/isonim_event_log_messages_view.nim.  The boundary marker rows (§5.1)
 // as one framed part of the panel that folds away:
-//   - a box 8px in from the panel's edges, a step darker than the panel;
-//   - a header: chevron (right folded, down open, D-57), "Messages", a count;
-//     folded, the last message in one line; open, the Sent / Received
-//     filters, always shown (no hover-only controls);
-//   - a row: arrow, the word Sent / Received, the boundary tag (the shared
+//   - a header, FIRST IN THE EVENT LOG'S TOOLBAR ROW: chevron (right folded,
+//     down open, D-57), "Messages", a count;
+//   - open, a framed list under the toolbar row: first the last message in
+//     one line and the sent / received filters as icon-only toggles, always
+//     shown (no hover-only controls), then the rows;
+//   - a row: arrow (sent / received, no word), the boundary tag (the shared
 //     blue tag, origin_chain_panel.styl), the value, the source location.
 // ---------------------------------------------------------------------------
+// THE HEADER IS IN THE TOOLBAR ROW (Nikolay, 2026-12-14: "the messages in
+// the same row as the search and the filters, same height as well").  It is
+// the row's first control, 26px (CONTROL_HEIGHT_MD) like the search field and
+// the buttons beside it, outlined like the field; the rows open under the row.
+.event-log-messages-header
+  display: flex
+  align-items: center
+  // Chevron, word and count: its own width, never shrunk.
+  flex: 0 0 auto
+  box-sizing: border-box
+  height: CONTROL_HEIGHT_MD
+  // The look of the buttons beside it, Filter and Columns (Nikolay,
+  // 2026-12-14: "same background as the rest"): the shared button fill,
+  // its 0.5px outline and text colour, and its hover (button.styl).
+  control-button()
+  border-radius: CONTROL_RADIUS
+  font-family: FONT_UI
+  font-size: 0.875rem
+  line-height: 1.25rem
+  overflow: hidden
+
+  &:hover
+    control-button-hover()
+
+  // Open, it is ACTIVE, as Filter and Columns are while their menu is open
+  // (Nikolay, 2026-12-14): the action outline and the full text colour
+  // (control-button-active(), button.styl); the dark fill in the dark theme
+  // comes with theirs (event_log.styl).
+  &[data-open="true"]
+    control-button-active()
+
+// The rows: a framed list under the toolbar row while open, 8px in from the
+// panel's sides (the toolbar's own inset) and 8px above the table.  The
+// toolbar's 4px bottom padding and this 4px make the 8px above it.
 .event-log-messages
-  margin: PANEL_INSET PANEL_INSET 0
+  margin: 0.25rem PANEL_INSET PANEL_INSET
   border: 0.0625rem solid colors-ui-border-secondary
   border-radius: CONTROL_RADIUS
-  background-color: colors-ui-surface-base-canvas
+  // The panel's own ground shows through (Nikolay, 2026-12-14: same as the
+  // panel; it was a step darker): the outline alone frames it.
+  background-color: transparent
   font-family: FONT_UI
   font-size: 0.875rem
   line-height: 1.25rem
   color: colors-ui-text-primary-body
 
-.event-log-messages-header
-  display: flex
-  align-items: center
-  gap: 0.5rem
-  min-height: 2rem
-  padding-right: 0.25rem
-
 .event-log-messages-toggle
   // The global `button` rule fixes every button at 1.75em with !important
-  // (button.styl); this one takes the header's free width.
-  flex: 1 1 auto !important
-  min-width: 0
+  // (button.styl); this one is as wide as what it holds.
+  flex: 0 0 auto !important
   display: flex
   align-items: center
-  gap: 0.5rem
-  height: 2rem
-  padding: 0 0.5rem
+  // Laid out like the search field beside it (Nikolay, 2026-12-14): the
+  // chevron's 16px box 7px from the outer edge, where the field's magnifier
+  // sits (the field's outline is 1px, this button's 0.5px, so 6.5px of
+  // padding), and the word 4px after it, so "Messages" starts where "Find
+  // event" does.
+  gap: 0.25rem
+  height: 100%
+  padding: 0 0.5rem 0 0.40625rem
   border: 0
   border-radius: CONTROL_RADIUS
   background: none
-  color: colors-ui-text-primary-label
+  // The header's button colours (control-button()).
+  color: inherit
   font: inherit
   text-align: left
   cursor: pointer
@@ -48,11 +83,21 @@
     outline: 0.09375rem solid colors-ui-border-focus
     outline-offset: -0.125rem
 
+// 16px, the size the Design System draws it at (a 4 x 8 mark, 1px line) and
+// the search field's magnifier's size.  At 12px it was scaled down, line too.
 .event-log-messages-chevron
-  mask-icon(ICON_CHEVRON_RIGHT, 0.75rem)
-  color: colors-ui-icon-primary-default
+  mask-icon(ICON_CHEVRON_RIGHT, 1rem)
+  // The magnifier's colours (`.ct-input-search-image`, input.styl; Nikolay,
+  // 2026-12-14): the placeholder's at rest, the text's under the pointer, on
+  // keyboard focus and while open (active, as the word beside it).
+  color: colors-ui-text-primary-label-subtle
 
-.event-log-messages[data-open="true"] .event-log-messages-chevron
+.event-log-messages-header:hover .event-log-messages-chevron,
+.event-log-messages-header[data-open="true"] .event-log-messages-chevron,
+.event-log-messages-toggle:focus-visible .event-log-messages-chevron
+  color: colors-ui-text-primary-body
+
+.event-log-messages-header[data-open="true"] .event-log-messages-chevron
   -webkit-mask-image: ICON_CHEVRON_DOWN
   mask-image: ICON_CHEVRON_DOWN
 
@@ -61,13 +106,32 @@
 
 .event-log-messages-count
   flex: 0 0 auto
+  // 8px after the word: the toggle's 4px gap and these 4px.
+  margin-left: 0.25rem
   padding: 0 0.375rem
   border-radius: 0.5rem
-  background-color: colors-ui-surface-primary-tertiary
+  background-color: by-mode(colors-ui-surface-alert-information, rgba(colors-blue-900, 0.15))
   font-family: FONT_CODE
   font-size: 0.75rem
   line-height: 1rem
-  color: colors-ui-text-primary-caption
+  color: by-mode(on-status-text('information'), colors-blue-900)
+
+// The list's first line (Nikolay, 2026-12-14: "inside the dropdown area,
+// above the first row"): the last message in words, then the sent /
+// received filters at the right.  A row's height and insets, so its text
+// starts on the rows' 8px line and the filters end on their right edge.
+.event-log-messages-bar
+  display: flex
+  align-items: center
+  gap: 0.5rem
+  // 8px above the line (PANEL_INSET).  Below it the rows follow, each with
+  // its own room; with no row to show (both filters off) the list is empty
+  // and hidden (`.event-log-marker-rows:empty`, event_log.styl), so the line
+  // keeps the same 8px under it (Nikolay, 2026-12-14).
+  padding: PANEL_INSET PANEL_INSET 0
+
+  &:has(+ .event-log-messages-rows:empty)
+    padding-bottom: PANEL_INSET
 
 .event-log-messages-last
   flex: 1 1 auto
@@ -78,32 +142,39 @@
   color: colors-ui-text-primary-caption
 
 .event-log-messages-filters
-  // Folded, the view sets an inline `display: none`, which wins.
   display: flex
   flex: 0 0 auto
   gap: 0.25rem
 
 .event-log-messages-filter
   flex: 0 0 auto !important
+  // Icon-only (Nikolay, 2026-12-14): a square holding the arrow; its
+  // word and count are in the tooltip and the accessible name.
   display: inline-flex
   align-items: center
-  gap: 0.25rem
-  height: 1.5rem
-  padding: 0 0.5rem
+  justify-content: center
+  // 20px (CONTROL_HEIGHT_XS).
+  width: 1.25rem
+  height: 1.25rem
+  padding: 0
   border: 0.0625rem solid colors-ui-border-secondary
-  border-radius: CONTROL_RADIUS
+  // 2px corners (Nikolay, 2026-12-14); !important beats the global button
+  // rule's own !important radius (button.styl).
+  border-radius: 0.125rem !important
   background: none
   color: colors-ui-text-primary-caption
   font: inherit
   font-size: 0.75rem
   cursor: pointer
 
+  // Outline only, never a fill (Nikolay, 2026-12-14).  On and off read apart
+  // by the arrow: full colour on, dimmed off (below).  Hover strengthens the
+  // outline, as a field's does.
   &[aria-pressed="true"]
-    background-color: colors-ui-surface-primary-tertiary
     color: colors-ui-text-primary-body
 
   &:hover
-    background-color: colors-ui-surface-primary-secondary-hover
+    border-color: colors-ui-border-primary-hover
 
   &:focus-visible
     outline: 0.09375rem solid colors-ui-border-focus
@@ -129,24 +200,28 @@
   width: 0.875rem
   height: 0.875rem
 
-.event-log-messages-rows
-  border-top: 0.0625rem solid colors-ui-border-secondary
+// A filter switched off: its arrow dimmed as well as the fill gone, so on and
+// off read apart at a glance (Nikolay, 2026-12-14).
+.event-log-messages-filter[aria-pressed="false"] .event-log-message-arrow
+  opacity: 0.4
+
+// The rows host also carries the old `event-log-marker-rows` name (the tests
+// read it); its 4px gap and inset are not this section's.
+.event-log-messages .event-log-messages-rows
+  gap: 0
   padding: 0.25rem 0
 
 .event-log-message
   display: grid
-  grid-template-columns: 1rem 4.5rem auto minmax(0, 1fr) auto
+  grid-template-columns: 1rem auto minmax(0, 1fr) auto
   align-items: center
   gap: 0.5rem
   min-height: 1.75rem
   padding: 0 0.5rem
 
+  // The list hover (LIST_HOVER_BG, button.styl), as every panel row.
   &:hover
-    background-color: colors-ui-surface-primary-secondary-hover
-
-.event-log-message-direction
-  font-size: 0.75rem
-  color: colors-ui-text-primary-caption
+    background-color: LIST_HOVER_BG
 
 .event-log-message-value
   min-width: 0
@@ -161,3 +236,10 @@
   font-size: 0.75rem
   color: colors-ui-text-primary-caption
   white-space: nowrap
+
+// Light theme only: the boundary tag is a press target here, so hover
+// deepens its tint (origin_chain_panel.styl: 15 %) to 25 %. The dark sheets
+// keep event_log.styl's hover and compile unchanged.
+if COLOR_MODE is defined and COLOR_MODE == "Light"
+  .event-log-messages .event-log-message-boundary:hover
+    background-color: rgba(colors-blue-900, 0.25)

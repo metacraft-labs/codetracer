@@ -512,7 +512,7 @@ const
     op("view.notifications", GlobalTable, "Show Notifications"),
     op("view.start-window", GlobalTable, "Show Start Window"),
     op("view.theme-0", GlobalTable, "Mac Classic Theme"),
-    op("view.theme-1", GlobalTable, "Default White Theme"),
+    op("view.theme-1", GlobalTable, "Default Light Theme"),
     op("view.theme-2", GlobalTable, "Default Black Theme"),
     op("view.theme-3", GlobalTable, "Default Dark Theme"),
     op("view.editor-theme-0", GlobalTable, "Editor Theme"),

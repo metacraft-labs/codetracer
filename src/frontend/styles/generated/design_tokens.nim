@@ -359,7 +359,7 @@ const
     dtEditorThemeGround: ["#282828", "#efeeec"],
     dtEditorThemeLineNumber: ["#b0b0b0", "#666055"],
     dtEditorThemeActiveLineNumber: ["#c8c8c8", "#353432"],
-    dtEditorThemeExecutionLine: ["#404040", "#e2e0bc"],
+    dtEditorThemeExecutionLine: ["#404040", "#d9d6d1"],
     dtEditorThemeExecutionPointer: ["#facc15", "#a16207"],
     dtEditorThemeSelection: ["#3730a3", "#c7d2fe"],
     dtEditorThemeFindMatch: ["#1e3a8a", "#93c5fd"],

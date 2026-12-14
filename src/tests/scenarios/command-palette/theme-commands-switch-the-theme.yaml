@@ -2,7 +2,7 @@ scenario: 1
 name: command-palette/theme-commands-switch-the-theme
 pack: codetracer
 summary: >-
-  The palette's Default White Theme command draws the window in the white
+  The palette's Default Light Theme command draws the window in the light
   theme, and Default Dark Theme brings the dark one back.
 
 stage:
@@ -15,9 +15,9 @@ steps:
   - wait: { until: editor.loaded, timeout: 60s }
   - chord: Ctrl+p
   - wait: { until: { at: omnibox, focused: true }, timeout: 10s }
-  - type: ":Default White"
-  - wait: { until: { at: 'omnibox/option[label="Default White Theme"]', kind: command }, timeout: 10s }
-  - click: 'omnibox/option[label="Default White Theme"]'
+  - type: ":Default Light"
+  - wait: { until: { at: 'omnibox/option[label="Default Light Theme"]', kind: command }, timeout: 10s }
+  - click: 'omnibox/option[label="Default Light Theme"]'
   - wait: { until: { at: window, theme: { contains: white } }, timeout: 30s }
   - chord: Ctrl+p
   - wait: { until: { at: omnibox, focused: true }, timeout: 10s }

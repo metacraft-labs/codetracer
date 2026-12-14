@@ -8,7 +8,7 @@
  * its colour into the file (`#DDDDDD`, a near-white for a dark background),
  * and `default_white_theme.styl` defined none of the variables that named
  * them. Stylus passes an unknown identifier through as a bare literal rather
- * than failing, so the white theme's built CSS carried
+ * than failing, so the light theme's built CSS carried
  * `background-image: ct-images-continue` — which no browser can parse and
  * every browser drops. The most-used control strip in the product rendered
  * twelve blank buttons on that theme, and had done for as long as the theme

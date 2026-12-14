@@ -267,30 +267,15 @@ const accountBalanceMessages = """
   ## account-balance-with-wasm): into WebAssembly and back, then the balance
   ## sent to the Node server.
 
-proc hideIn(parent: isonim_dom.Element; selector: cstring;
-            before: isonim_dom.Element): bool {.importjs: """
-  (function (p, s, c) {
-    var at = p.querySelector(s);
-    if (!at) return false;
-    at.parentNode.insertBefore(c, at);
-    at.style.display = "none";
-    return true;
-  })(#, #, #)""".}
-  ## Puts `before` in `parent` just ahead of `selector`'s element and hides
-  ## that element.
-
 proc mountEventLogMessages(container: isonim_dom.Element; fixture: string): DisposeProc =
-  ## The Messages section proposal (`isonim_event_log_messages_view`) in the
-  ## Event Log panel, in place of the plain marker rows; `folded` starts it
-  ## folded.
+  ## The Event Log panel over the account-balance messages: its Messages
+  ## section (`isonim_event_log_messages_view`) open, or folded for `folded`.
   mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
     let vm = createEventLogVM(store)
     vm.applyEventLog()
     vm.applyMarkerRowsResponse(parseJson(accountBalanceMessages))
-    let panel = renderEventLogPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)
-    let section = renderEventLogMessagesSection[WebRenderer, isonim_dom.Element](
-      WebRenderer(), vm, startOpen = fixture != "folded")
-    discard hideIn(panel, ".event-log-marker-rows", section)
+    let panel = renderEventLogPanel[WebRenderer, isonim_dom.Element](
+      WebRenderer(), vm, messagesOpen = fixture != "folded")
     discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(panel))
     return proc() = vm.dispose())
 

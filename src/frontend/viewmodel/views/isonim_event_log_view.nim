@@ -65,6 +65,8 @@ when defined(ctWasmCore):
 import ../store/types
 import ./row_links
 import ../viewmodels/event_log_vm
+# The boundary messages as a section that folds away (Nikolay, 2026-12-14).
+import ./isonim_event_log_messages_view
 when not defined(js):
   # A native renderer's table cells (`attachNativeTableOverflow` below).
   import ./table_overflow_native
@@ -82,9 +84,19 @@ export signals, computation, components
 const
   EventLogColumnsButtonClass* = "eventLog-columns-button"
   EventLogColumnsButtonText* = "Columns"
-  ## The plus after the label is the icon collection's `icons-lg=plus-sm`,
-  ## painted by CSS (`.eventLog-columns-icon`); it was a typed "+".
+  ## The plus is the icon collection's `icons-lg=plus-sm`, painted by CSS
+  ## (`.eventLog-columns-icon`); it was a typed "+".  Since 2026-12-14 it is
+  ## the button's narrow face only: with room the button reads "Columns".
   EventLogColumnsIconClass* = "eventLog-columns-icon"
+  EventLogToolbarClass* = "eventLog-toolbar"
+    ## The Find event / Filter / Columns row; its width picks the buttons'
+    ## faces (word or icon).
+  EventLogToolbarLabelClass* = "eventLog-toolbar-label"
+    ## A toolbar button's word, hidden when the toolbar is narrow.
+  EventLogFilterButtonClass* = "eventLog-filter-button"
+  EventLogFilterButtonText* = "Filter"
+  EventLogFilterIconClass* = "eventLog-filter-icon"
+    ## The filter's narrow face: the "…" (`icons-lg=tab-menu`).
   EventLogColumnsMenuClass* = "eventLog-columns-menu"
   EventLogColumnOptionClass* = "eventLog-column-option"
   EventLogColumnCheckClass* = "eventLog-column-check"
@@ -735,17 +747,21 @@ when defined(js):
         drag.column = none(EventLogColumn))
 
 proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
-                                links: RowLinks = nil): N =
+                                links: RowLinks = nil;
+                                messagesOpen = true): N =
   ## The Event Log panel. `links` is a host's link builder
   ## (Shared-DOM-Front-Ends D10): with one, each row's index cell links to
   ## what it builds from the row's address. CodeTracer's own front-ends pass
   ## none.
   ##
   ##   div.component-container.eventLog.event-log-component
-  ##     div.ct-flex                      filter button, search, columns menu
-  ##     div.eventLog-columns-menu        a row per column (show, move)
+  ##     div.ct-flex.eventLog-toolbar     Messages header, search, filter
+  ##                                      button, columns button
+  ##       div.eventLog-columns-menu      a row per column (show, move)
+  ##     section.event-log-messages       §5.1 marker rows, open only
+  ##       (isonim_event_log_messages_view; its rows keep the
+  ##       `event-log-marker-rows` / `marker-row` names the tests read)
   ##     marker banner / toast / empty    Correlation-Markers §5.4.1, §7, §5.5
-  ##     div.event-log-marker-rows        §5.1 marker rows
   ##     div.eventLog-dense-table.data-table
   ##       div.eventLog-column-header     a cell per shown column (sorts)
   ##       div.eventLog-scroll-body       the scroller
@@ -757,29 +773,45 @@ proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
   ## The filter button (`#category-image`) is the desktop's: its drop-down,
   ## a selection of event kinds by tag, is the host's (`ui/event_log.nim`),
   ## and sets `EventLogVM.selectedKinds`.
-  var searchInput, columnsMenu, markerContainer, headerStrip: N
+  let messagesFold = newMessagesFold(messagesOpen)
+  var searchInput, columnsMenu, headerStrip: N
   var scrollBody, tbodyEl, dataTable, footerInput: N
   let panel = ui(r):
     tdiv(class = "component-container eventLog event-log-component",
          tabindex = "-1"):
-      tdiv(class = "ct-flex"):
-        button(id = "category-image",
-               class = "ct-button-image-md-secondary ct-button-no-border",
-               title = "Filter", tabindex = "0"):
-          discard
+      # The toolbar: Messages, Find event, Filter, Columns (Nikolay,
+      # 2026-12-14), one 26px row.  The Messages header comes first; its rows
+      # open under the row (§5.1 marker rows, isonim_event_log_messages_view,
+      # open unless `messagesOpen` is false).  The
+      # two buttons carry both a word and an icon; the toolbar's width picks
+      # one (event_log.styl, `@container eventlog-toolbar`): "Filter" and
+      # "Columns" when there is room, the "…" and "+" icons alone when not.
+      # The Columns menu sits inside the toolbar, so it opens under its
+      # button wherever the toolbar is.
+      tdiv(class = "ct-flex " & EventLogToolbarClass):
+        renderEventLogMessagesHeader[R, N](r, vm, messagesFold)
         input(ref = searchInput,
               class = "ct-input-panel ct-input-search-image eventLog-search-field",
               `type` = "text",
               placeholder = "Find event",
               value = vm.searchQuery.val)
+        button(id = "category-image",
+               class = "ct-button-md-secondary " & EventLogFilterButtonClass,
+               title = "Filter", `aria-label` = "Filter", tabindex = "0"):
+          span(class = EventLogToolbarLabelClass):
+            text EventLogFilterButtonText
+          span(class = EventLogFilterIconClass, `aria-hidden` = "true"): discard
         button(class = columnsButtonClass(vm),
                title = "Show, hide or move the event log's columns",
+               `aria-label` = EventLogColumnsButtonText,
                onclick = proc() = vm.toggleColumnsMenu()):
-          text EventLogColumnsButtonText
-          span(class = EventLogColumnsIconClass): discard
-      tdiv(ref = columnsMenu, class = EventLogColumnsMenuClass,
-           display = displayIf(vm.columnsMenuOpen.val)):
-        discard
+          span(class = EventLogToolbarLabelClass):
+            text EventLogColumnsButtonText
+          span(class = EventLogColumnsIconClass, `aria-hidden` = "true"): discard
+        tdiv(ref = columnsMenu, class = EventLogColumnsMenuClass,
+             display = displayIf(vm.columnsMenuOpen.val)):
+          discard
+      renderEventLogMessagesRows[R, N](r, vm, messagesFold)
       tdiv(class = "event-log-marker-banner",
            display = markerBannerDisplay(vm)):
         text markerBannerText(vm)
@@ -789,8 +821,6 @@ proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
       tdiv(class = "event-log-marker-empty",
            display = markerEmptyStateDisplay(vm)):
         text markerEmptyStateText(vm)
-      tdiv(ref = markerContainer, class = "event-log-marker-rows"):
-        discard
       tdiv(ref = dataTable, class = "eventLog-dense-table data-table",
            `data-ct-fit` = fitModeOf(vm)):
         tdiv(ref = headerStrip, class = "eventLog-column-header",
@@ -845,11 +875,6 @@ proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
     proc(): seq[int] = listPositions(vm),
     proc(position: proc(): int; index: proc(): int): N =
       renderEventRow[R, N](r, vm, position(), links))
-
-  indexEach[MarkerEventRow, R, N](r, markerContainer,
-    proc(): seq[MarkerEventRow] = vm.visibleMarkerRows.val,
-    proc(item: proc(): MarkerEventRow, index: int): N =
-      renderMarkerRow[R, N](r, vm, item))
 
   # The column menu: the ViewModel's ORDER, hidden columns in their places.
   # `dragged` is the row being dragged, shared by every row's handlers; none

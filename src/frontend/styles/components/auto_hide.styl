@@ -945,10 +945,13 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
   &:hover
     background-color: colors-ui-surface-primary-default-hover
 
-// Close button — same icon and size as .lm_close_tab.
+// Close button — same icon and size as .lm_close_tab.  In the light theme it
+// is painted in the same icon colour as the unpin beside it (D-42), so the two
+// icons of one tab never differ in tone.
 .auto-hide-strip-tab-close
   background-image: LAYOUT_TAB_CLOSE_ICON_PATH
   background-size: 0.6em 0.6em
+  light-icon(LAYOUT_TAB_CLOSE_ICON_PATH, 0.6em 0.6em, colors-ui-icon-primary-subtle)
   width: 0.6em
   height: 0.6em
 

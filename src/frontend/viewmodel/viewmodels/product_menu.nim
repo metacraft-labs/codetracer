@@ -63,7 +63,7 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
       macStandardFolder(),
       folder("Themes", @[
         item("Mac Classic Theme", "aTheme0"),
-        item("Default White Theme", "aTheme1"),
+        item("Default Light Theme", "aTheme1"),
         item("Default Black Theme", "aTheme2"),
         item("Default Dark Theme", "aTheme3")]),
       folder("Window", @[
@@ -124,7 +124,7 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
       item("Reset Layout", "aResetLayout"),
       sep(folder("Theme", @[
         item("Default Dark Theme", "aTheme3"),
-        item("Default White Theme", "aTheme1")])),
+        item("Default Light Theme", "aTheme1")])),
       # Tools
       sep(item("Shell", "aShell")),
       # A toggle: the active file's soft wrap (`word_wrap_setting`), ticked

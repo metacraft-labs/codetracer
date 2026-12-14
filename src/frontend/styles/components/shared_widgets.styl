@@ -135,8 +135,9 @@ DROPDOWN_TRIGGER_OFFSET = "calc(100% + %s)" % DROPDOWN_TRIGGER_GAP
 // the rounding of a menu is a property of "menu", not of the panel it happens
 // to open from.  rem for the same reason as the gap — these menus sit in
 // containers from 12px to 16px, and an em radius drew a different curve in
-// each.
-DROPDOWN_RADIUS = 0.25rem
+// each.  6px, the same corners as every raised hover box (D-61, Nikolay
+// 2026-12-14; was 4px).
+DROPDOWN_RADIUS = 0.375rem
 
 // Space between a menu's edge and its rows.
 //
@@ -771,7 +772,6 @@ input:checked ~ .checkmark:after
   transition: opacity 0.3s ease-in-out
   white-space: normal
   pointer-events: none
-  border-radius: 0.25rem
 
   .active-line
     .excerpt-code

@@ -423,10 +423,10 @@ src/frontend/styles/components/menu_item.styl :: background: DROPDOWN_HOVER_BG
 ### D-31: One tooltip, from the design system
 
 Every tooltip looks like the Tooltip component in Figma, with no arrow. One line is `sm`:
-2px corners, 12/16 text, padding 6px and 12px in the dark theme, 4px and 8px in the light
-one. Wrapped text is `lg`: 320px wide, 6px corners, padding 6px and 8px. The dark theme
-is `colors/ui/surface/base/raised` with a 0.5px `colors/ui/border/secondary` border inside
-its edge (1px `border/tertiary` until 2026-12-14, D-61). The light theme is `colors/ui/surface/on-color/secondary` with no border and
+6px corners (D-61; 2px until 2026-12-14), 12/16 text, padding 6px and 12px in the dark theme, 4px and 8px in the light
+one. Wrapped text is `lg`: 320px wide, 6px corners, padding 6px and 8px. Both themes
+have a 0.5px `colors/ui/border/primary` border inside the edge (D-61). The dark theme
+is `colors/ui/surface/base/raised`. The light theme is `colors/ui/surface/on-color/secondary` with
 `colors/ui/text/primary/body` text, because Figma's `text/on-color/body` is unreadable
 on that fill in the light mode. Controls
 state their tooltip as a `title`, and `views/tooltips.nim` shows it in place of the
@@ -576,13 +576,13 @@ mark, and every notification's status icon and ×. They are now `icons-lg=stop`,
 `icons-lg=chevron-left` / `chevron-right`, `icons-lg=copy` and `alert-icons`
 (size=lg, in the `colors/ui/icon/{information,warning,error,success}/primary`
 tokens). The check fails if a component uses a `ct-images-*` variable that either
-theme file does not define. (2026-11-18)
+theme file does not define. (2026-11-18) The Event Log's "⋯" is the Filter button's narrow face since 2026-12-14, an icon element of its own (`mask-icon()`, event_log.styl).
 
 ```guard
 src/frontend/styles/components/button.styl :: button-icon(img, w = 1rem, h = null)
 src/frontend/styles/components/button.styl :: button-icon(ICON_STOP, 1em)
 src/frontend/styles/components/button.styl :: button-icon(ICON_REC_AND_REPLAY, 1.3125em, 1em)
-src/frontend/styles/components/button.styl :: button-icon(ICON_TAB_MENU)
+src/frontend/styles/components/event_log.styl :: mask-icon(ICON_TAB_MENU, 1rem)
 src/frontend/styles/components/button.styl :: button-icon(ICON_CLOSE_SM)
 src/frontend/styles/components/button.styl :: button-icon(ICON_CHEVRON_LEFT)
 src/frontend/styles/components/notifications.styl :: mask-icon(ICON_ALERT_INFO, 1.25rem)
@@ -979,7 +979,12 @@ they can't drift apart. A new icon button in the editor calls it too; each
 button keeps its own size and gaps. Word buttons in the editor ("Replace",
 "All") are not icon buttons and are not covered. (Nikolay, 2026-12-11)
 
+One exception: the Flow chip's eye takes no fill on hover or keyboard focus,
+in either theme; only its icon brightens, and keyboard focus keeps its ring.
+(Nikolay, 2026-12-14)
+
 ```guard
+src/frontend/styles/components/flow.styl :: // No fill on hover, in either theme
 src/frontend/styles/components/button.styl :: editor-icon-button(mark = null)
 src/frontend/styles/components/button.styl :: editor-icon-button('.ct-origin-badge-icon')
 src/frontend/styles/components/flow.styl :: editor-icon-button('&::before')
@@ -1159,28 +1164,108 @@ src/frontend/styles/components/event_log.styl :: mask-icon(ICON_SEND)
 src/frontend/styles/components/event_log.styl :: mask-icon(ICON_RECEIVE)
 ```
 
-### D-61: Every box that appears on hover has a 0.5px border
+### D-61: Every raised box and every menu has a 0.5px border and 6px corners
 
 A raised box that pops up when the pointer rests on something has a 0.5px
-`colors/ui/border/secondary` border just inside its edge, so it reads as lifted
-off the panel under it: the Tooltip (D-31, was 1px), the debug toolbar's
-tooltips, the full text of a cut table cell, the VCS commit tooltip (was 1px
-`border/secondary`), the welcome screen's recent-trace tooltip, the Call
-Trace's code hover and the subwindow's tooltip. It is drawn inside the edge,
-so no box grows. In the light theme the Tooltip stays an inverse chip with no
-border (D-31). Secondary, not the Tooltip's old `border/tertiary`: in the dark
-theme tertiary is the panel's own colour, so the edge could not be seen. Figma's
-Tooltip component should take the same border. (Nikolay, 2026-12-14)
+`colors/ui/border/primary` border just inside its edge and 6px corners, in both
+themes, so it reads as lifted off the panel under it: the Tooltip (D-31), the
+debug toolbar's tooltips, the full text of a cut table cell, the VCS commit
+tooltip, the welcome screen's recent-trace tooltip, the Call Trace's code hover
+and value hover, the editor's "Values" popup (its "Values:" header now sits
+inside the box, so the border wraps both) and the subwindow's tooltip. Any new
+box of this kind takes `hover-raised-border()` (button.styl). It is drawn inside
+the edge, so no box grows.
+
+Every dropdown menu has the same frame: 0.5px `border/primary` and 6px corners
+(`DROPDOWN_RADIUS`, was 4px). Menus on `dropdown-surface()` already had the
+border; the editor's right-click menu (`.context-menu`), the tracepoint's menu
+and the Event Log's filter menu (1px `border/tertiary` before) draw their own
+surface and now take the same border and `DROPDOWN_RADIUS`. Figma's Tooltip component should take the same border
+and corners. (Nikolay, 2026-12-14; first set as `border/secondary` with each box's
+own corners, changed the same day to `border/primary` and 6px for all.)
 
 ```guard
 src/frontend/styles/components/button.styl :: RAISED_BORDER_WIDTH = 0.03125rem
-src/frontend/styles/components/button.styl :: outline: RAISED_BORDER_WIDTH solid colors-ui-border-secondary
-src/frontend/styles/components/button.styl :: TOOLTIP_BORDER_WIDTH = by-mode(RAISED_BORDER_WIDTH, 0)
+src/frontend/styles/components/button.styl :: outline: RAISED_BORDER_WIDTH solid colors-ui-border-primary
+src/frontend/styles/components/button.styl :: RAISED_RADIUS = 0.375rem
+src/frontend/styles/components/flow.styl :: hover-raised-border()
+src/frontend/styles/components/calltrace.styl :: hover-raised-border()
+src/frontend/styles/components/shared_widgets.styl :: DROPDOWN_RADIUS = 0.375rem
+src/frontend/styles/components/text_editor.styl :: border: 0.03125rem solid colors-ui-border-primary
+src/frontend/styles/components/tracepoint.styl :: border: 0.03125rem solid colors-ui-border-primary
+src/frontend/styles/components/event_log.styl :: border: 0.03125rem solid colors-ui-border-primary
 src/frontend/styles/components/table_overflow.styl :: hover-raised-border()
 src/frontend/styles/components/vcs.styl :: hover-raised-border()
 src/frontend/styles/components/welcome_screen.styl :: hover-raised-border()
 src/frontend/styles/components/shared_widgets.styl :: hover-raised-border()
-src/frontend/styles/subwindow.styl :: outline: 0.03125rem solid colors-ui-border-secondary
+src/frontend/styles/subwindow.styl :: outline: 0.03125rem solid colors-ui-border-primary
+```
+
+### D-62: The code editor's scrollbars look like every panel's
+
+The code editor draws its own scrollbars, so the app-wide scrollbar rule never
+reached it: its handle was a 4px rounded pill in the text colour at 20%
+opacity, 3px in from the edge, growing to 6px on hover. It now matches the
+panels: 8px (`PANEL_SCROLLBAR_SIZE`), square, flush with the edge, solid
+`colors/ui/surface/primary/tertiary`, stepping to `tertiary-hover` under the
+pointer and while dragged; vertical and horizontal alike, in both themes. The
+bar keeps the room the editor reserves for it; only the handle inside changes.
+Because the handle is now solid, the overview marks in the vertical bar
+(current line, cursor, breakpoints, search hits) are drawn above it. The
+"show on hover" setting still hides it until the pointer is over the editor.
+(Nikolay, 2026-12-14.)
+
+```guard
+src/frontend/styles/components/text_editor.styl :: width: PANEL_SCROLLBAR_SIZE
+src/frontend/styles/components/text_editor.styl :: height: PANEL_SCROLLBAR_SIZE
+src/frontend/styles/components/text_editor.styl :: background: colors-ui-surface-primary-tertiary-hover
+src/frontend/styles/components/shared_widgets.styl :: PANEL_SCROLLBAR_SIZE = 0.5rem
+```
+
+### D-63: Every drop-down opens inside the window
+
+No drop-down, menu or pop-up list may run past the edge of the app's window.
+The Event Log's Filter list, hung from a button near the window's right edge,
+ran off it. One rule covers every menu: when a menu with the shared menu look
+(`dropdown-surface()`) opens, it is measured and, if it crosses an edge, moved
+back inside, 8px from the window's edge. A menu that runs off the bottom opens
+above the control that opened it when it fits there; otherwise it moves up just
+enough, and one taller than the window scrolls. The menu's own placement is not
+rewritten, only shifted, and nothing runs between openings. A menu without the
+shared look asks for the same check itself (the Filter list does). New
+drop-downs: use `dropdown-surface()`, and they follow the rule with no further
+work. (Nikolay, 2026-12-14.)
+
+```guard
+src/frontend/ui/keep_in_window.nim :: if (ev.animationName === REVEAL && ev.target instanceof Element) place(ev.target);
+src/frontend/ui/event_log.nim :: keepInWindow(container)
+src/frontend/ui_js.nim :: installKeepInWindow()
+src/frontend/styles/components/shared_widgets.styl :: animation: ct-dropdown-reveal 120ms ease-out
+```
+
+### D-64: Every panel row has the same hover, quieter than the selected row
+
+Every row of a list, table or tree in a panel takes one hover, `LIST_HOVER_BG`,
+across the whole row with square corners, and nothing else changes. It is the
+panel's own fill taken part of the way to `surface/primary/secondary-hover`: 60 %
+in dark (#2F2F2F on the #282828 panel) and 40 % in light (#E6E4E1 on #EFEEEC).
+Both come out at about 1.10:1 against the panel, so the hover is as strong in
+light as in dark. Before, rows used the full `secondary-hover` (#333333 / #D9D6D1,
+1.17 and 1.25:1: stronger in light than in dark, and in light stronger than the
+Call Trace's selected row), while the Event Log and its Messages rows used it at
+30 % (1.04:1 in dark, almost invisible). A selected row keeps its stronger fill
+(`secondary-hover` or `editor/surface/select`), so hover never looks like
+selection; rows that shared one rule for both (Points, Search, Trace Log, Pixel
+History, Frame Viewer) were split. Menus and drop-downs keep their own hover
+(D-30). Agent Harbor rows are not covered: their colours are shared with the
+terminal and native front ends (`agent_harbor_palette.nim`). Variables and
+Scratchpad rows have no hover at all, on purpose: the row itself does nothing
+when clicked, only the buttons in it do. (Nikolay, 2026-12-14.)
+
+```guard
+src/frontend/styles/components/widget_constants.styl :: LIST_HOVER_BG = mix-ink(colors-ui-surface-base-panel, colors-ui-surface-primary-secondary-hover, by-mode(60, 40))
+src/frontend/styles/components/event_log_messages.styl :: background-color: LIST_HOVER_BG
+src/frontend/styles/components/point_list.styl :: background: LIST_HOVER_BG
 ```
 
 ## Focus rules
@@ -1254,6 +1339,8 @@ no guard. Reviewers and agents apply them by hand.
   `views/tooltips.nim` shows it in the design system's Tooltip.
 - **Arrows:** a menu, dropdown or fold-out shows a Design System chevron, never
   a filled triangle or a typed "▶" / "▾" (D-57).
+- **Drop-downs:** every menu opens inside the app's window, never past its edge.
+  Give a new one the shared `dropdown-surface()` look and it does (D-63).
 
 ## Open questions
 

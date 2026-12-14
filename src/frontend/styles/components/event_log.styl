@@ -109,7 +109,9 @@
   // than twice every other dropdown, and a value that would have moved again
   // the next time the font size did.
   border-radius: DROPDOWN_RADIUS
-  border: 0.0625em solid colors-ui-border-tertiary
+  // Every menu's frame (D-61): 0.5px `border/primary`.  It was 1px
+  // `border/tertiary`, the panel's own colour in the dark theme.
+  border: 0.03125rem solid colors-ui-border-primary
   background: colors-ui-surface-base-canvas
   color: colors-ui-text-primary-body
   z-index: TRACE_LOG_EDITOR_Z_INDEX + 7
@@ -714,6 +716,16 @@ label
     &.past
       opacity: 1
 
+    // Rows after the current position ("future") at full strength: the shared
+    // table fade (data_tables.styl) read as disabled (Nikolay, 2026-12-14).
+    &.future
+      opacity: 1
+
+    // The list hover (LIST_HOVER_BG, widget_constants.styl, D-64), as every
+    // panel row.
+    &:not(.active):not(.event-selected):not(.selected):hover
+      background-color: LIST_HOVER_BG
+
     &.active, &.event-selected, &.selected
       background-color: colors-editor-surface-select
       opacity: 1
@@ -749,22 +761,123 @@ label
   padding-left: 0.5em
   padding-top: 1em
 
+// The toolbar (Nikolay, 2026-12-14): one 26px row of Messages (its header;
+// the rows open under the row), Find event, Filter, Columns.  The search
+// field takes the free width; the two
+// buttons each have two faces, and the TOOLBAR's width picks one (not the
+// window's: the panel can be narrow in a wide window):
+//
+//   room      "Filter"   "Columns"      words only, no "+" after Columns
+//   narrow    "…"        "+"            the icon alone, a 26px square
+//
+// The word stays the button's name either way (`aria-label`, the tooltip).
+// The toolbar is the Columns menu's containing block, so the menu opens under
+// its button wherever the toolbar is.
+.eventLog > .eventLog-toolbar
+  position: relative
+  container-type: inline-size
+  container-name: eventlog-toolbar
+
+// The search field shares the row with the Messages header since
+// 2026-12-14: it starts at 12rem, takes the free width and keeps at least
+// 6rem.
+.eventLog-toolbar .eventLog-search-field
+  flex: 1 1 12rem
+  width: auto
+  min-width: 6rem
+  // A short field ends its placeholder in "…" rather than cutting a word.
+  text-overflow: ellipsis
+
 // PLAT-49 part B (finding 14): the column menu — Event-Log-Pane.md's
 // "[+ Columns]", a row per column of `EventLogVM.columns`: a check to show or
-// hide it, and a move left / right.
-.eventLog-columns-button
-  margin-left: auto
+// hide it, and a move left / right.  The filter button is its twin.
+.eventLog-columns-button,
+.eventLog-filter-button
+  flex-shrink: 0
   white-space: nowrap
   display: inline-flex
   align-items: center
+  justify-content: center
   gap: 0.125rem
-  font-size: 0.75em
-  padding: 0.125em 0.5em
+  // The search field's and the Messages header's text size, 14px (Nikolay,
+  // 2026-12-14: every text in the toolbar one size).  It was 0.75em, 12px.
+  font-size: 0.875rem
+  padding: 0 0.5rem
 
-// The plus after "Columns": `icons-lg=plus-sm` (a 16px box with an 8px plus),
-// in the button's text colour.  It was a typed "+" in the label.
+// DARK THEME: the toolbar's three buttons (Messages, Filter, Columns) have no
+// fill at rest, only their outline, and take the dark button fill
+// (`surface/primary/default`, #1b1b1b, below the panel's #282828) under the
+// pointer and while their menu (Messages: its list) is open (Nikolay,
+// 2026-12-14).  The light
+// theme keeps the shared button look.
+// (`.eventLog` and `:not(:disabled)` are there to outrank the shared
+// secondary button's hover, `[class*="-button-"][class*="-secondary"]:hover:
+// not(:disabled)` in button.styl, without an !important.)
+if not (COLOR_MODE is defined and COLOR_MODE == "Light")
+  .eventLog .eventLog-toolbar .event-log-messages-header,
+  .eventLog .eventLog-toolbar .eventLog-filter-button,
+  .eventLog .eventLog-toolbar .eventLog-columns-button
+    background-color: transparent
+
+    &:hover:not(:disabled),
+    &.open,
+    &[data-open="true"]
+      background-color: colors-ui-surface-primary-default
+
+// LIGHT THEME: the active outline of those three buttons (Messages open,
+// Filter's and Columns' menu open) is 1px of brand/600 (indigo-600, #4f46e5), not
+// the shared `border/action` (brand/500, #6366f1), which reads faint on the
+// light ground (Nikolay, 2026-12-14).  `!important` because Filter's open
+// outline is itself `!important` (`#category-image.open`, button.styl).
+if COLOR_MODE is defined and COLOR_MODE == "Light"
+  .eventLog .eventLog-toolbar .event-log-messages-header[data-open="true"],
+  .eventLog .eventLog-toolbar .eventLog-columns-button.open,
+  .eventLog .eventLog-toolbar #category-image.open
+    border-color: colors-brand-600 !important
+    // 1px, not the buttons' 0.5px hairline (Nikolay, 2026-12-14): a second
+    // 0.5px drawn just inside the border, so the box and everything in it
+    // stay where they are when the button opens.  `!important`: Filter holds
+    // the focus while its menu is open, and the mouse-focus rule
+    // (`:focus:not(:focus-visible)`, box-shadow none !important) would take
+    // the line away.  The keyboard focus ring is an outline, not this.
+    box-shadow: inset 0 0 0 0.03125rem colors-brand-600 !important
+
+// The narrow faces: `icons-lg=tab-menu` (the "…") and `icons-lg=plus-sm` (a
+// 16px box with an 8px plus), in the button's text colour.  Hidden while the
+// toolbar has room for the words.
+.eventLog-filter-icon
+  mask-icon(ICON_TAB_MENU, 1rem)
+
 .eventLog-columns-icon
   mask-icon(ICON_PLUS_SM, 1rem)
+
+.eventLog-toolbar .eventLog-filter-icon,
+.eventLog-toolbar .eventLog-columns-icon
+  display: none
+
+// 27rem: below it the two words (14px since 2026-12-14) would leave Find
+// event less than 8rem, with the Messages header (~8.5rem) in the row.  (Written out: Stylus does
+// not substitute variables inside `@container`; 1.625rem is
+// CONTROL_HEIGHT_MD.)
+@container eventlog-toolbar (max-width: 27rem)
+  .eventLog-toolbar .eventLog-toolbar-label
+    display: none
+
+  .eventLog-toolbar .eventLog-filter-icon,
+  .eventLog-toolbar .eventLog-columns-icon
+    display: inline-block
+
+  .eventLog-toolbar .eventLog-filter-button,
+  .eventLog-toolbar .eventLog-columns-button
+    width: 1.625rem
+    min-width: 1.625rem
+    padding: 0
+
+// 22rem: the Messages header keeps its chevron and count; its word goes, the
+// name stays in its tooltip and accessible name.
+@container eventlog-toolbar (max-width: 22rem)
+  .eventLog-toolbar .event-log-messages-title
+    display: none
 
 // The menu is every other dropdown (Nikolay, 2026-10-20): the shared surface
 // (`dropdown-surface()`, shared_widgets.styl — the Requests pickers' menu), its
@@ -776,9 +889,10 @@ label
   dropdown-surface()
   position: absolute
   // Right edge on the button's right edge, and DROPDOWN_TRIGGER_GAP (6px)
-  // below it: the toolbar's 8px top inset + the 26px button + 6px.
+  // below it.  Placed in the toolbar (`.eventLog-toolbar`, position: relative):
+  // the 26px button + 6px from the toolbar's top.
   right: 0.5rem
-  top: 2.5rem
+  top: CONTROL_HEIGHT_MD + DROPDOWN_TRIGGER_GAP
   z-index: 20
   min-width: 12rem
   // The dropdown row's text size (D-26), and the menus' 4px inset (D-51).

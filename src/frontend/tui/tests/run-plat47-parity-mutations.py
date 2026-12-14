@@ -783,14 +783,14 @@ ARMS += [
         "GPUI's call-trace title does not count the trace"),
     # --- the light theme, measured ----------------------------------------------
     Arm("W1", WHITE,
-        '    "executionLine": "#e2e0bc",\n',
-        '    "executionLine": "#e2e0bb",\n',
+        '    "executionLine": "#d9d6d1",\n',
+        '    "executionLine": "#d9d6d0",\n',
         C_MEASURED,
         "the light execution line back to the value COMPOSED from the theme's "
         "rules, not the one the desktop renders",
         also=((TOKENS,
-               '    dtEditorThemeExecutionLine: ["#404040", "#e2e0bc"],\n',
-               '    dtEditorThemeExecutionLine: ["#404040", "#e2e0bb"],\n'),)),
+               '    dtEditorThemeExecutionLine: ["#404040", "#d9d6d1"],\n',
+               '    dtEditorThemeExecutionLine: ["#404040", "#d9d6d0"],\n'),)),
     # --- the VCS pane refreshes --------------------------------------------------
     Arm("U1", VCSVM,
         '  for f in vm.workingTreeFiles.val:\n    result.add "\\x1e" & f.status & " " & f.path\n',

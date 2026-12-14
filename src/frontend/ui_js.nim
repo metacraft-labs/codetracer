@@ -312,6 +312,8 @@ import viewmodel/session_vm
 import ui/session_viewmodels
 import ui/panel_host   # the panes it mounts render their tab's ViewModels
 import ui/pointer_stamp
+# Every drop-down stays inside the window (D-63).
+import ui/keep_in_window
 import ui/project_visualisers   # the checkout's per-type visualisers
 from viewmodel/keymap/editing_keymap import BaseKeymap, bkCua, bkEmacs, bkVim,
   bkKakoune
@@ -2418,6 +2420,7 @@ window.__ctApplyVisualReplayTabs = function() {
 proc callInitLayoutUnchecked(config: GoldenLayoutResolvedConfig) =
   initLayout(config)
   installPointerStamp()
+  installKeepInWindow()
 
 proc tryInitLayout*(data: Data) =
   ## Mount the GoldenLayout tree once both the page and the init event are in.

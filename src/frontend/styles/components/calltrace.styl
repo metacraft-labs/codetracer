@@ -314,8 +314,8 @@
     padding-top: 0.3125em
     padding-bottom: 0.3125em
     width: fit-content
-    border-radius: calc(max(0rem, 0.375em - 0.125rem))
     background-color: colors-ui-surface-input-default
+    hover-raised-border() // D-61
     position: fixed
     z-index: 3
     font-weight: 400
@@ -579,7 +579,7 @@
     padding: 0 0.75em
 
     &:hover
-      background-color: colors-ui-surface-primary-secondary-hover
+      background-color: LIST_HOVER_BG
 
   .active-step-line
     background-color: colors-ui-surface-primary-secondary-hover

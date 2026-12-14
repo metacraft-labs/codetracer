@@ -3033,7 +3033,7 @@ proc themeRules(dark: bool): string =
   let addCol = themeHex(dtColorsUiIconSuccessPrimary, dark)
   let actionCol = themeHex(dtColorsUiBorderAction, dark)
   let gutterSep = if dark: "rgba(255,255,255,0.08)" else: "rgba(0,0,0,0.09)"
-  let activeLineTint = if dark: "rgba(255,255,255,0.045)" else: "rgba(0,0,0,0.04)"
+  let activeLineTint = if dark: "rgba(255,255,255,0.07)" else: "rgba(0,0,0,0.06)"
   let execLineTint = themeHex(dtEditorThemeExecutionLine, dark)
   scope & " { background: var(--vscode-editor-background, " & ground & ");\n" &
   "  color: var(--vscode-editor-foreground, " & fg & "); }\n" &
@@ -3043,6 +3043,11 @@ proc themeRules(dark: bool): string =
   scope & " .margin .current-line-margin-both { background: " & activeLineTint & "; border: none; }\n" &
   scope & " .margin .ct-gutter-exec-row { background: linear-gradient(to right, " & execLineTint & " 0, " & execLineTint & " var(--ct-gutter-sep-left, 100%), transparent var(--ct-gutter-sep-left, 100%)); }\n" &
   scope & " .margin .ct-gutter-exec-row .current-line-margin-both { background: transparent; }\n" &
+  scope & " .view-overlays .current-line { background: " & activeLineTint & "; }\n" &
+  # The stopped line keeps its own fill: the caret tint is not laid over it,
+  # as in the gutter above, so the editor row reads the same colour as the
+  # Variables panel's copy of that line (state.styl `.code-state-line`).
+  scope & " .view-overlays .cdr.on ~ .current-line { background: transparent; }\n" &
   scope & " .line-numbers { color: var(--vscode-editorLineNumber-foreground, " & num & "); }\n" &
   scope & " .line-numbers.active-line-number {\n" &
   "  color: var(--vscode-editorLineNumber-activeForeground, " & activeNum & "); font-weight: 500; }\n" &
@@ -3100,8 +3105,7 @@ proc installSharedEditorStyles() =
   user-select: none; cursor: default; }
 .ct-shared-editor .view-line { position: absolute; width: 100%; white-space: pre; }
 .ct-shared-editor .view-overlays > div > div { pointer-events: none; }
-.ct-shared-editor .current-line { box-sizing: border-box;
-  border: 2px solid var(--vscode-editor-lineHighlightBorder, rgba(128,128,128,0.15)); }
+.ct-shared-editor .current-line { box-sizing: border-box; border: none; }
 .ct-shared-editor .bracket-match { box-sizing: border-box;
   border: 1px solid var(--vscode-editorBracketMatch-border, #888); }
 .ct-shared-editor:not(.focused) .cursor { visibility: hidden; }
@@ -3174,7 +3178,7 @@ proc installSharedEditorStyles() =
   .ct-shared-editor .view-line span { color: CanvasText !important; }
   .ct-shared-editor .selected-text, .ct-shared-editor.focused .selected-text { background: Highlight !important; }
   .ct-shared-editor .cursor { background: CanvasText !important; }
-  .ct-shared-editor .current-line { border-color: Highlight; }
+  .ct-shared-editor .current-line { background: transparent !important; border: 2px solid Highlight; }
   .ct-shared-editor .line-numbers { color: GrayText !important; }
   .ct-shared-editor .line-numbers.active-line-number { color: CanvasText !important; }
   .ct-shared-editor .scrollbar.vertical .slider,
