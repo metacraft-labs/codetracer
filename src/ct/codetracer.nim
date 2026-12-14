@@ -9,6 +9,7 @@ import
   ../ct_test/ct_test_delegate,
   codetracerconf, confutils/defs,
   review_cli,
+  extension_selection,
   trace/[record_child_argv, replay_backend_env],
   version
 
@@ -84,7 +85,20 @@ try:
   var uiSelectionValue = ""
 
   when not defined(js):
-    let args = commandLineParams()
+    # `--no-extensions` / `CODETRACER_NO_EXTENSIONS` (Extensibility-Model.md
+    # §7) is decided here, before the `--ui` prologue, the completion check
+    # and every front-end handoff.  The decision travels to the front-ends
+    # (in-process host, TUI, GPUI, Electron) as the environment variable they
+    # all already read, and the flag itself is stripped so confutils never
+    # sees an option it does not declare.
+    let rawArgs = commandLineParams()
+    let extPlan = planExtensions(rawArgs, getEnv(ExtensionsEnvVar, ""))
+    if extPlan.kind == epkUsageError:
+      stderr.writeLine(extPlan.message)
+      quit(2)
+    if not extPlan.enabled:
+      putEnv(ExtensionsEnvVar, "1")
+    let args = extPlan.ctArgs
 
     # A shell completion script's request, `ct __complete <shell> <words...>`
     # (the scripts `ct completion <shell>` prints run it on every Tab), is
