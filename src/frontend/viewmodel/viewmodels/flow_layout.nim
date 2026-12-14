@@ -1534,8 +1534,11 @@ type
     totalChars*: int
 
   FlowMultilineAnnotation* = object
-    ## One between-lines annotation placed directly underneath its source
-    ## identifier with horizontal collision avoidance.
+    ## One between-lines annotation placed on its OWN separate sub-line
+    ## (`rowIndex = 0, 1, ..., K - 1`) with its initial cell directly beneath
+    ## its source identifier (`pillX == anchorX`).
+    rowIndex*: int
+      ## 0-based sub-line index directly below the source line (1 variable per line).
     name*: string
     value*: string
     beforeText*: string
@@ -1550,12 +1553,13 @@ type
     anchorX*: float
       ## Exact horizontal pixel coordinate of `targetCol`.
     pillX*: float
-      ## Collision-resolved horizontal pixel left edge of the value pill.
+      ## Horizontal pixel left edge of the initial cell (equals `anchorX`,
+      ## directly below the variable, since each variable has its own sub-line).
     pillWidth*: float
-      ## Width budget of the value pill in pixels.
+      ## Width budget of the initial cell in pixels.
     needsConnector*: bool
-      ## True when a vertical/stepped guide connector links the pill up to
-      ## the identifier in the source line.
+      ## True when a vertical guide tick links the initial cell directly up to
+      ## the identifier in the source line above.
 
   FlowInlineInlay* = object
     ## One true token-level inline inlay embedded directly beside its
@@ -1671,6 +1675,45 @@ type
     branchState*: TimelineBranchState
     anchorXPx*: float
     columnWidthPx*: float
+
+  FlowLoopTableVarRow* = object
+    ## One variable sub-line inside an in-editor Zoomable Loop-Iteration Table.
+    ## The initial cell sits directly below `name` at `targetCol` / `anchorXPx`;
+    ## after the initial cell, the right-aligned table starts at `tableStartPx`
+    ## spanning a single column per iteration.
+    line*: int
+    loopId*: int
+    rowIndex*: int
+    name*: string
+    targetCol*: int
+    foundInSource*: bool
+    anchorXPx*: float
+    initialCellWidthPx*: float
+    perIterationValues*: seq[TimelineIterValue]
+
+  FlowLoopTableLineLayout* = object
+    ## All variable sub-lines for one evaluated source line in the loop table.
+    line*: int
+    loopId*: int
+    rows*: seq[FlowLoopTableVarRow]
+
+  FlowMultilineLoopTablePlan* = object
+    ## Complete in-editor layout combining `FlowMultiline` variable sub-lines
+    ## (one variable per line, initial cell directly below the variable) with
+    ## the shared right-aligned single-column-per-iteration zoomable table.
+    tableStartPx*: float
+    tableViewportPx*: float
+    timeline*: ZoomableLoopTimelineLayout
+    lines*: seq[FlowLoopTableLineLayout]
+
+  LoopVarHoverResult* = object
+    ## Pixel hover hit on a specific variable's sub-line in the loop table.
+    base*: TimelineHoverResult
+    variableName*: string
+    variableValue*: string
+    variableBefore*: string
+    variableAfter*: string
+    variableChanged*: bool
 
 const
   DefaultFlowInlineMaxChars* = 30
@@ -1837,12 +1880,14 @@ func computeMultilineAnnotations*(
     maxValueChars: int = DefaultFlowInlineMaxChars;
     includeName: bool = true):
     seq[FlowMultilineAnnotation] =
-  ## Place each evaluated variable/expression directly beneath its exact
-  ## character column in `sourceLine`, resolving horizontal collisions cleanly
-  ## so adjacent value pills never overlap.
+  ## Place each evaluated variable/expression on its OWN separate sub-line
+  ## (`rowIndex = 0, 1, ..., K - 1`), with its initial cell anchored directly
+  ## beneath its exact character column in `sourceLine` (`pillX == anchorX`).
+  ## Because every variable gets its own sub-line, adjacent variables never
+  ## collide horizontally and never need rightward shifting off their identifier.
+  discard minGapPx
   result = @[]
   let cw = if charWidthPx > 0.0: charWidthPx else: 8.4
-  let gap = max(0.0, minGapPx)
 
   var fallbackIdx = 0
   for item in exprValues:
@@ -1863,6 +1908,7 @@ func computeMultilineAnnotations*(
     let widthPx = max(float(textCols) * cw + pillPadPx + extraEyePx, 40.0)
     let anchor = float(col) * cw
     result.add(FlowMultilineAnnotation(
+      rowIndex: 0,
       name: item.name,
       value: formatted.displayText,
       beforeText: formatted.beforeDisplay,
@@ -1878,15 +1924,14 @@ func computeMultilineAnnotations*(
       pillWidth: widthPx,
       needsConnector: found))
 
-  # Stable sort left-to-right by target source column.
+  # Stable sort left-to-right by target source column, then assign each
+  # variable its own distinct sub-line (`rowIndex = 0, 1, ..., K - 1`).
   result.sort(proc(a, b: FlowMultilineAnnotation): int =
     cmp(a.targetCol, b.targetCol))
 
-  # Collision resolution pass: push overlapping pills rightwards with `gap`.
-  for i in 1 ..< result.len:
-    let prevRight = result[i - 1].pillX + result[i - 1].pillWidth + gap
-    if result[i].pillX < prevRight:
-      result[i].pillX = prevRight
+  for i in 0 ..< result.len:
+    result[i].rowIndex = i
+    result[i].pillX = result[i].anchorX
 
 func computeInlineInlayPlacements*(
     sourceLine: string;
@@ -2030,18 +2075,14 @@ func computeZoomableLoopTimeline*(
       inc guard
 
   # Step 1: Determine focused loop's legible base column width at zoom = 1.0.
-  let topCount = max(1, topLevelIndices.len)
-  let siblingReserve =
-    if topCount > 1: min(176.0, safeViewport * 0.22) * float(topCount - 1)
-    else: 0.0
-  let gapReserve = float(topCount - 1) * TimelineTopLevelGapPx
-  let availForFocus = max(safeMinLegible * 2.0, safeViewport - siblingReserve - gapReserve)
+  # Since each variable sits on its own separate sub-line, ONE column per
+  # iteration suffices for crisp single-value cells.
   let focusIters = max(1, loops[focusIdx].iterationCount)
-  let visibleFocusCols = float(min(focusIters, 6))
+  let visibleFocusCols = float(min(focusIters, 5))
   let baseLegiblePx = clamp(
-    availForFocus / visibleFocusCols,
-    safeMinLegible * 1.125,
-    max(safeMinLegible * 1.54, 148.0))
+    safeViewport / visibleFocusCols,
+    safeMinLegible * 1.06,
+    max(safeMinLegible * 1.45, 132.0))
   let focusedColPx = baseLegiblePx * safeZoom
 
   # Step 2: Propagate column widths UP from focused loop to ancestors.
@@ -2065,7 +2106,7 @@ func computeZoomableLoopTimeline*(
       curIdx = pIdx
       inc guard
 
-  # Step 3: Assign unfocused top-level loops a compact compressed timeline band,
+  # Step 3: Assign unfocused top-level loops a compact compressed band,
   # then propagate DOWN to any remaining nested child loops.
   let maxDepth =
     block:
@@ -2082,7 +2123,7 @@ func computeZoomableLoopTimeline*(
       if d == 0:
         # Unfocused sibling top-level loop: compressed band proportional to
         # viewport & zoom so high-iteration siblings enter `ttContinuous` (<= 4px/iter).
-        let baseBandPx = min(safeViewport * 0.18, 160.0)
+        let baseBandPx = min(safeViewport * 0.34, 152.0)
         let bandPx = max(baseBandPx * safeZoom, float(nIters) * 0.5 * safeZoom)
         colWidths[i] = bandPx / float(nIters)
         hasWidth[i] = true
@@ -2097,16 +2138,14 @@ func computeZoomableLoopTimeline*(
           colWidths[i] = focusedColPx
           hasWidth[i] = true
 
-  # Step 4: Place top-level loops sequentially along the single coherent time
-  # axis, and align every nested child directly under its parent's x span.
+  # Step 4: Every top-level loop's table starts flush at `x = 0.0` (the shared
+  # right-aligned `tableStartPx` rail inside the editor), while every nested
+  # child aligns directly under its enclosing parent's exact horizontal span.
   var trackStartX = newSeq[float](loops.len)
   var hasStartX = newSeq[bool](loops.len)
-  var cursorX = 0.0
   for idx in topLevelIndices:
-    trackStartX[idx] = cursorX
+    trackStartX[idx] = 0.0
     hasStartX[idx] = true
-    let nIters = max(1, loops[idx].iterationCount)
-    cursorX += float(nIters) * colWidths[idx] + TimelineTopLevelGapPx
 
   for d in 1 .. maxDepth:
     for i in 0 ..< loops.len:
@@ -2263,3 +2302,151 @@ func resolveTimelineHover*(
     branchState: col.branchState,
     anchorXPx: col.xPx + col.widthPx * 0.5,
     columnWidthPx: col.widthPx)
+
+func computeMultilineLoopTableLayout*(
+    sourceLines: openArray[string];
+    loops: openArray[TimelineLoopSpec];
+    focusedLoopId: int;
+    zoomScale: float = 1.0;
+    editorContentWidthPx: float = 920.0;
+    charWidthPx: float = 8.4;
+    railGapPx: float = 20.0;
+    minLegiblePx: float = 76.0;
+    minShrinkPx: float = 14.0): FlowMultilineLoopTablePlan =
+  ## Plan the in-editor Zoomable Loop-Iteration Table as a variation of
+  ## `FlowMultiline`:
+  ##
+  ## - Every evaluated variable on a loop source line gets its OWN separate
+  ##   sub-line (`rowIndex = 0, 1, ..., K - 1`).
+  ## - Its initial anchor cell sits directly below that variable's column in
+  ##   the source line above (`targetCol`, `anchorXPx`).
+  ## - Past the widest source line and widest initial cell, ONE shared
+  ##   right-aligned `tableStartPx` rail starts across the entire editor,
+  ##   spanning ONE column per iteration (`timeline.tracks`).
+  let cw = if charWidthPx > 0.0: charWidthPx else: 8.4
+  var maxCodePx = 0.0
+  for src in sourceLines:
+    let w = float(src.len) * cw
+    if w > maxCodePx:
+      maxCodePx = w
+
+  # Group each loop's recorded variables by source line.
+  var linesPlan: seq[FlowLoopTableLineLayout] = @[]
+  var maxInitialRightPx = 0.0
+
+  for lp in loops:
+    if lp.perIterationValues.len == 0:
+      continue
+    # Discover unique (line, varName) pairs across iterations of this loop.
+    var lineVars = initTable[int, seq[string]]()
+    var lineOrder: seq[int] = @[]
+    for iterVals in lp.perIterationValues:
+      for v in iterVals:
+        if v.line <= 0 or v.name.len == 0:
+          continue
+        if not lineVars.hasKey(v.line):
+          lineVars[v.line] = @[]
+          lineOrder.add(v.line)
+        if v.name notin lineVars[v.line]:
+          lineVars[v.line].add(v.name)
+    lineOrder.sort(system.cmp[int])
+
+    for ln in lineOrder:
+      let srcText =
+        if ln >= 1 and ln <= sourceLines.len: sourceLines[ln - 1]
+        else: ""
+      var rows: seq[FlowLoopTableVarRow] = @[]
+      var fallbackIdx = 0
+      for varName in lineVars[ln]:
+        let foundCol = findExpressionColumn(srcText, varName)
+        let found = foundCol >= 0
+        let col =
+          if found: foundCol
+          else:
+            let fb = fallbackExpressionColumn(srcText.len, fallbackIdx)
+            inc fallbackIdx
+            fb
+        let anchorX = float(col) * cw
+        let initCellW = max(float(varName.len) * cw + 16.0, 40.0)
+        if anchorX + initCellW > maxInitialRightPx:
+          maxInitialRightPx = anchorX + initCellW
+
+        # Gather one value per iteration for this exact variable on this line.
+        var perIter = newSeq[TimelineIterValue](lp.iterationCount)
+        for iterIdx in 0 ..< lp.iterationCount:
+          var matched = TimelineIterValue(name: varName, line: ln)
+          if iterIdx < lp.perIterationValues.len:
+            for cand in lp.perIterationValues[iterIdx]:
+              if cand.name == varName and cand.line == ln:
+                matched = cand
+                break
+          perIter[iterIdx] = matched
+
+        rows.add(FlowLoopTableVarRow(
+          line: ln,
+          loopId: lp.loopId,
+          rowIndex: 0,
+          name: varName,
+          targetCol: col,
+          foundInSource: found,
+          anchorXPx: anchorX,
+          initialCellWidthPx: initCellW,
+          perIterationValues: perIter))
+
+      rows.sort(proc(a, b: FlowLoopTableVarRow): int =
+        cmp(a.targetCol, b.targetCol))
+      for rIdx in 0 ..< rows.len:
+        rows[rIdx].rowIndex = rIdx
+
+      linesPlan.add(FlowLoopTableLineLayout(
+        line: ln,
+        loopId: lp.loopId,
+        rows: rows))
+
+  linesPlan.sort(proc(a, b: FlowLoopTableLineLayout): int =
+    cmp(a.line, b.line))
+
+  let tableStart = max(maxCodePx, maxInitialRightPx) + max(8.0, railGapPx)
+  let tableViewport = max(240.0, editorContentWidthPx - tableStart - 16.0)
+  let timeline = computeZoomableLoopTimeline(
+    loops,
+    focusedLoopId = focusedLoopId,
+    zoomScale = zoomScale,
+    viewportWidthPx = tableViewport,
+    minLegiblePx = minLegiblePx,
+    minShrinkPx = minShrinkPx)
+
+  FlowMultilineLoopTablePlan(
+    tableStartPx: tableStart,
+    tableViewportPx: tableViewport,
+    timeline: timeline,
+    lines: linesPlan)
+
+func resolveLoopVarHover*(
+    specs: openArray[TimelineLoopSpec];
+    layout: ZoomableLoopTimelineLayout;
+    loopId: int;
+    variableName: string;
+    xPx: float): LoopVarHoverResult =
+  ## Pixel hit-test on one specific variable's sub-line in the zoomable loop
+  ## table, resolving both the iteration and that exact variable's value.
+  let base = resolveTimelineHover(specs, layout, loopId, xPx)
+  result = LoopVarHoverResult(
+    base: base,
+    variableName: variableName)
+  if not base.hit:
+    return
+  for v in base.values:
+    if v.name == variableName:
+      result.variableBefore = v.beforeText
+      result.variableAfter = v.afterText
+      result.variableChanged = v.changed
+      if v.beforeText.len > 0 and v.afterText.len > 0 and v.beforeText != v.afterText:
+        result.variableValue = v.beforeText & "→" & v.afterText
+      elif v.value.len > 0:
+        result.variableValue = v.value
+      elif v.afterText.len > 0:
+        result.variableValue = v.afterText
+      else:
+        result.variableValue = v.beforeText
+      break

@@ -985,9 +985,9 @@ suite "Omniscience — Parallel Columns grid + legends + indentation":
     check afterPlan.rows[0].cells[0].displayText == "730"
     check afterPlan.rows[0].cells[0].mode == fvmAfter
 
-suite "Omniscience — Multiline between-lines annotations + collision avoidance":
+suite "Omniscience — Multiline between-lines annotations (1 variable per sub-line)":
 
-  test "anchors each annotation to its exact identifier column and prevents overlaps":
+  test "assigns each variable its own separate sub-line directly beneath its column":
     let line = "    let total = a + b + c;"
     let values = @[
       FlowExprValueInput(name: "c", beforeText: "30000", hasBefore: true),
@@ -996,35 +996,36 @@ suite "Omniscience — Multiline between-lines annotations + collision avoidance
       FlowExprValueInput(name: "a", beforeText: "10000", hasBefore: true),
       FlowExprValueInput(name: "b", beforeText: "20000", hasBefore: true),
     ]
-    let anns = computeMultilineAnnotations(line, values, charWidthPx = 8.4,
-                                           minGapPx = 8.0)
+    let anns = computeMultilineAnnotations(line, values, charWidthPx = 8.4)
     check anns.len == 4
-    # Sorted left-to-right by source column: total, a, b, c.
-    check anns[0].name == "total"
+    # Sorted left-to-right by source column: total, a, b, c — each on its OWN sub-line!
+    check anns[0].name == "total" and anns[0].rowIndex == 0
     check anns[0].targetCol == findExpressionColumn(line, "total")
     check anns[0].needsConnector
     check anns[0].value == "100→60000"
-    check anns[1].name == "a"
+    check anns[1].name == "a" and anns[1].rowIndex == 1
     check anns[1].targetCol == findExpressionColumn(line, "a")
-    check anns[2].name == "b"
+    check anns[2].name == "b" and anns[2].rowIndex == 2
     check anns[2].targetCol == findExpressionColumn(line, "b")
-    check anns[3].name == "c"
+    check anns[3].name == "c" and anns[3].rowIndex == 3
     check anns[3].targetCol == findExpressionColumn(line, "c")
 
-    # Adjacent pills (`a`, `b`, `c` are only 4 chars = 33.6px apart, narrower than
-    # their value pills!) must NEVER overlap after collision resolution.
-    for i in 1 ..< anns.len:
-      check anns[i - 1].pillX + anns[i - 1].pillWidth + 8.0 <= anns[i].pillX + 1e-6
+    # Because every variable gets its own separate sub-line, each initial cell
+    # sits directly below its exact identifier column with zero horizontal shifting!
+    for i, ann in anns:
+      check ann.rowIndex == i
+      check abs(ann.pillX - ann.anchorX) < 1e-6
+      check abs(ann.anchorX - float(ann.targetCol) * 8.4) < 1e-6
 
-  test "absent expressions fall back past line end without connector":
+  test "absent expressions fall back past line end on their own sub-line without connector":
     let line = "    sum"
     let anns = computeMultilineAnnotations(line, @[
       FlowExprValueInput(name: "sum", beforeText: "42", hasBefore: true),
       FlowExprValueInput(name: "return", afterText: "42", hasAfter: true),
     ])
     check anns.len == 2
-    check anns[0].name == "sum" and anns[0].foundInSource and anns[0].needsConnector
-    check anns[1].name == "return" and not anns[1].foundInSource and not anns[1].needsConnector
+    check anns[0].name == "sum" and anns[0].rowIndex == 0 and anns[0].foundInSource and anns[0].needsConnector
+    check anns[1].name == "return" and anns[1].rowIndex == 1 and not anns[1].foundInSource and not anns[1].needsConnector
     check anns[1].targetCol > line.len
 
 suite "Omniscience — Inline token-level inlays":
@@ -1129,11 +1130,11 @@ suite "Omniscience — Zoomable Loop-Iteration Timeline":
         perIterationBranchState: checksumBranches),
     ]
 
-  test "focusing outer loop keeps outer legible while inner and sibling compress":
+  test "focusing outer loop keeps outer legible while inner and sibling compress on shared table rail":
     let specs = realisticNestedLoopSpecs()
     let layout = computeZoomableLoopTimeline(
       specs, focusedLoopId = 1, zoomScale = 1.0,
-      viewportWidthPx = 880.0, minLegiblePx = 96.0, minShrinkPx = 16.0)
+      viewportWidthPx = 520.0, minLegiblePx = 96.0, minShrinkPx = 16.0)
     check layout.tracks.len == 3
     let outer = layout.tracks[0]
     let inner = layout.tracks[1]
@@ -1142,6 +1143,7 @@ suite "Omniscience — Zoomable Loop-Iteration Timeline":
     check outer.focused and not outer.stretched and not outer.compressed
     check outer.tier == ttValues
     check outer.columnWidthPx >= 96.0
+    check abs(outer.xPx) < 1e-6
 
     # Inner has 16 iters per outer batch -> compresses below 16px into ttContinuous
     check not inner.focused and inner.compressed
@@ -1149,17 +1151,18 @@ suite "Omniscience — Zoomable Loop-Iteration Timeline":
     check abs(inner.xPx - outer.xPx) < 1e-6
     check abs(inner.totalWidthPx - outer.totalWidthPx) < 1e-6
 
-    # Sibling 48-iter loop compresses to <= 4px/iter (ttContinuous pixel strip!)
+    # Sibling 48-iter loop starts flush at the shared right-aligned rail (xPx = 0)
+    # and compresses to <= 4px/iter (ttContinuous pixel strip!)
     check not sibling.focused and sibling.compressed
     check sibling.tier == ttContinuous
     check sibling.columnWidthPx <= 4.0
-    check sibling.xPx > outer.xPx + outer.totalWidthPx
+    check abs(sibling.xPx) < 1e-6
 
   test "focusing inner loop expands inner to legible values and stretches outer to frame it":
     let specs = realisticNestedLoopSpecs()
     let layout = computeZoomableLoopTimeline(
       specs, focusedLoopId = 2, zoomScale = 1.0,
-      viewportWidthPx = 880.0, minLegiblePx = 96.0, minShrinkPx = 16.0)
+      viewportWidthPx = 520.0, minLegiblePx = 96.0, minShrinkPx = 16.0)
     let outer = layout.tracks[0]
     let inner = layout.tracks[1]
     let sibling = layout.tracks[2]
@@ -1177,13 +1180,18 @@ suite "Omniscience — Zoomable Loop-Iteration Timeline":
     check sibling.compressed
     check sibling.tier == ttContinuous
     check sibling.columnWidthPx <= 4.0
+    check abs(sibling.xPx) < 1e-6
 
   test "smooth zoom transitions cleanly across all three tiers":
     let specs = realisticNestedLoopSpecs()
-    let zoomedIn = computeZoomableLoopTimeline(specs, focusedLoopId = 1, zoomScale = 2.2)
-    let normal = computeZoomableLoopTimeline(specs, focusedLoopId = 1, zoomScale = 1.0)
-    let zoomedMid = computeZoomableLoopTimeline(specs, focusedLoopId = 1, zoomScale = 0.4)
-    let zoomedOut = computeZoomableLoopTimeline(specs, focusedLoopId = 1, zoomScale = 0.1)
+    let zoomedIn = computeZoomableLoopTimeline(specs, focusedLoopId = 1, zoomScale = 2.6,
+                                               viewportWidthPx = 520.0, minLegiblePx = 96.0, minShrinkPx = 16.0)
+    let normal = computeZoomableLoopTimeline(specs, focusedLoopId = 1, zoomScale = 1.0,
+                                             viewportWidthPx = 520.0, minLegiblePx = 96.0, minShrinkPx = 16.0)
+    let zoomedMid = computeZoomableLoopTimeline(specs, focusedLoopId = 1, zoomScale = 0.4,
+                                                viewportWidthPx = 520.0, minLegiblePx = 96.0, minShrinkPx = 16.0)
+    let zoomedOut = computeZoomableLoopTimeline(specs, focusedLoopId = 1, zoomScale = 0.1,
+                                                viewportWidthPx = 520.0, minLegiblePx = 96.0, minShrinkPx = 16.0)
 
     # Outer crosses ttValues -> ttShrinked -> ttContinuous as user zooms out.
     check normal.tracks[0].tier == ttValues
@@ -1202,7 +1210,7 @@ suite "Omniscience — Zoomable Loop-Iteration Timeline":
   test "resolveTimelineHover resolves exact iteration and values for every pixel on a continuous strip":
     let specs = realisticNestedLoopSpecs()
     let layout = computeZoomableLoopTimeline(
-      specs, focusedLoopId = 1, zoomScale = 1.0, viewportWidthPx = 880.0)
+      specs, focusedLoopId = 1, zoomScale = 1.0, viewportWidthPx = 520.0)
     let sibling = layout.tracks[2]
     check sibling.tier == ttContinuous
     check sibling.columnWidthPx <= 4.0
@@ -1237,3 +1245,70 @@ suite "Omniscience — Zoomable Loop-Iteration Timeline":
 
     # Every single one of the 48 iterations is reachable via pixel hover!
     check seenIterations.len == 48
+
+  test "computeMultilineLoopTableLayout places 1 variable per sub-line under identifier + shared right table rail":
+    let src = @[
+      "pub fn verify() {",
+      "  for batch in 0..4 {",
+      "    let budget = budgets[batch];",
+      "    for idx in 0..16 {",
+      "      let debit = amount + fee;",
+      "    }",
+      "  }",
+      "}",
+    ]
+    var outerVals: seq[seq[TimelineIterValue]] = @[]
+    for b in 0 ..< 4:
+      outerVals.add(@[TimelineIterValue(name: "budget", value: $(1000 - b * 100), line: 3)])
+    var innerVals: seq[seq[TimelineIterValue]] = @[]
+    for k in 0 ..< 64:
+      innerVals.add(@[
+        TimelineIterValue(name: "fee", value: $(10 + k mod 5), line: 5),
+        TimelineIterValue(name: "debit", value: $(100 + k * 3), line: 5),
+        TimelineIterValue(name: "amount", value: $(90 + k * 2), line: 5),
+      ])
+    let loops = @[
+      TimelineLoopSpec(loopId: 1, parentLoopId: -1, label: "for batch in 0..4",
+                       firstLine: 2, lastLine: 7, iterationCount: 4,
+                       perIterationValues: outerVals),
+      TimelineLoopSpec(loopId: 2, parentLoopId: 1, label: "for idx in 0..16",
+                       firstLine: 4, lastLine: 6, iterationCount: 64,
+                       perIterationValues: innerVals),
+    ]
+
+    let plan = computeMultilineLoopTableLayout(
+      src, loops, focusedLoopId = 2, zoomScale = 1.0,
+      editorContentWidthPx = 960.0, charWidthPx = 8.4)
+    check plan.lines.len == 2
+    # Line 5 has 3 variables (`debit`, `amount`, `fee`) -> 3 distinct sub-lines!
+    let line5 = plan.lines[1]
+    check line5.line == 5
+    check line5.rows.len == 3
+    check line5.rows[0].name == "debit" and line5.rows[0].rowIndex == 0
+    check line5.rows[0].targetCol == findExpressionColumn(src[4], "debit")
+    check line5.rows[1].name == "amount" and line5.rows[1].rowIndex == 1
+    check line5.rows[1].targetCol == findExpressionColumn(src[4], "amount")
+    check line5.rows[2].name == "fee" and line5.rows[2].rowIndex == 2
+    check line5.rows[2].targetCol == findExpressionColumn(src[4], "fee")
+
+    # Shared right-aligned table rail sits cleanly past widest source line & initial cells.
+    for row in line5.rows:
+      check row.anchorXPx + row.initialCellWidthPx < plan.tableStartPx
+      check row.perIterationValues.len == 64
+
+    # Single column per iteration on focused inner loop + stretched outer ancestor.
+    check plan.timeline.tracks[1].focused
+    check plan.timeline.tracks[1].tier == ttValues
+    check plan.timeline.tracks[1].columns.len == 64
+    check plan.timeline.tracks[0].stretched
+    check abs(plan.timeline.tracks[0].columnWidthPx -
+              plan.timeline.tracks[1].columnWidthPx * 16.0) < 1e-6
+
+    # Variable-specific hover resolves exact value for `debit` at iteration 7.
+    let col7 = plan.timeline.tracks[1].columns[7]
+    let varHit = resolveLoopVarHover(loops, plan.timeline, 2, "debit",
+                                     col7.xPx + col7.widthPx * 0.5)
+    check varHit.base.hit
+    check varHit.base.iteration == 7
+    check varHit.variableName == "debit"
+    check varHit.variableValue == $(100 + 7 * 3)

@@ -43,149 +43,136 @@ type
 
 proc settlementDisplayScenario*(): FlowDisplayScenario =
   ## Realistic Noir settlement computation exercising:
-  ##   - Multi-variable alignment for Parallel Columns + Legends (all columns
-  ##     visible side-by-side inside a 760px panel with zero clipping)
-  ##   - Closely spaced variables (`amount + fee`, `vault - total_debit`)
-  ##     proving Multiline collision avoidance + staggered connectors
-  ##   - Mid-line token inlays + Before→After deltas (`total_debit: 470→730`)
-  ##     + 64-hex BN254 `commitment` (>30ch truncation + eye-icon full popover)
+  ##   - Multi-variable right-rail alignment for Parallel Columns + Legends
+  ##     (all 7 columns legible & unclipped even in a 736x640 panel!)
+  ##   - Multi-variable lines (`let debit = amt + fee;`, `sum += debit;`,
+  ##     `let ok = vault > sum;`) proving Multiline renders ONE variable per
+  ##     separate sub-line with its initial cell directly below the variable
+  ##   - Mid-line token inlays + Before→After deltas (`sum: 470→730`)
+  ##     + 64-hex BN254 `hash` (>30ch truncation + clickable full-value popover)
   FlowDisplayScenario(
     path: FlowModesSettlementPath,
-    title: "settle_batch",
+    title: "settle",
     subtitle: "src/settlement_engine.nr · pass 2 / 4 · vault = 1000",
     stopLine: 11,
     lines: @[
       FlowModeSourceLine(
         line: 1,
-        text: "pub fn settle_batch(vault: u64) -> bool {",
+        text: "pub fn settle(vault: u64) -> bool {",
         values: @[]),
       FlowModeSourceLine(
         line: 2,
-        text: "    let hash = commitment;",
+        text: "  let h = hash;",
         values: @[
-          FlowExprValueInput(name: "commitment", beforeText: FlowModesCommitmentFull,
+          FlowExprValueInput(name: "hash", beforeText: FlowModesCommitmentFull,
                              hasBefore: true,
                              tooltip: "BN254 Pedersen commitment (254-bit Field)"),
         ]),
       FlowModeSourceLine(
         line: 3,
-        text: "    let mut total_debit: u64 = 0;",
+        text: "  let (mut sum, fee) = (0, 10);",
         values: @[
-          FlowExprValueInput(name: "total_debit", afterText: "0", hasAfter: true),
-        ]),
-      FlowModeSourceLine(
-        line: 4,
-        text: "    let fee: u64 = 10;",
-        values: @[
+          FlowExprValueInput(name: "sum", afterText: "0", hasAfter: true),
           FlowExprValueInput(name: "fee", afterText: "10", hasAfter: true),
         ]),
       FlowModeSourceLine(
-        line: 5,
-        text: "    for i in 0..4 {",
+        line: 4,
+        text: "  for i in 0..4 {",
         values: @[
           FlowExprValueInput(name: "i", beforeText: "1", afterText: "2",
                              hasBefore: true, hasAfter: true),
         ]),
       FlowModeSourceLine(
-        line: 6,
-        text: "        let amount = notes[i].amount;",
+        line: 5,
+        text: "    let amt = notes[i];",
         values: @[
+          FlowExprValueInput(name: "amt", afterText: "250", hasAfter: true),
           FlowExprValueInput(name: "i", beforeText: "2", hasBefore: true),
-          FlowExprValueInput(name: "amount", afterText: "250", hasAfter: true),
+        ]),
+      FlowModeSourceLine(
+        line: 6,
+        text: "    let debit = amt + fee;",
+        values: @[
+          FlowExprValueInput(name: "debit", afterText: "260", hasAfter: true),
+          FlowExprValueInput(name: "amt", beforeText: "250", hasBefore: true),
+          FlowExprValueInput(name: "fee", beforeText: "10", hasBefore: true),
         ]),
       FlowModeSourceLine(
         line: 7,
-        text: "        let debit = amount + fee;",
-        values: @[
-          FlowExprValueInput(name: "amount", beforeText: "250", hasBefore: true),
-          FlowExprValueInput(name: "fee", beforeText: "10", hasBefore: true),
-          FlowExprValueInput(name: "debit", afterText: "260", hasAfter: true),
-        ]),
-      FlowModeSourceLine(
-        line: 8,
-        text: "        if debit <= 300 {",
+        text: "    if debit <= 300 {",
         values: @[
           FlowExprValueInput(name: "debit", beforeText: "260", hasBefore: true),
         ]),
       FlowModeSourceLine(
-        line: 9,
-        text: "            total_debit += debit;",
+        line: 8,
+        text: "      sum += debit;",
         values: @[
-          FlowExprValueInput(name: "total_debit", beforeText: "470", afterText: "730",
+          FlowExprValueInput(name: "sum", beforeText: "470", afterText: "730",
                              hasBefore: true, hasAfter: true),
           FlowExprValueInput(name: "debit", beforeText: "260", hasBefore: true),
         ]),
       FlowModeSourceLine(
-        line: 10,
-        text: "        } else {",
-        values: @[]),
-      FlowModeSourceLine(
-        line: 11,
-        text: "            rejected += 1;",
+        line: 9,
+        text: "    } else { rejected += 1; }",
         dimmed: true,
         values: @[]),
       FlowModeSourceLine(
-        line: 12,
-        text: "    let ok = (vault - total_debit) >= 50;",
+        line: 10,
+        text: "  }",
+        values: @[]),
+      FlowModeSourceLine(
+        line: 11,
+        text: "  let ok = vault > sum;",
         active: true,
         values: @[
-          FlowExprValueInput(name: "total_debit", beforeText: "730", hasBefore: true),
           FlowExprValueInput(name: "ok", afterText: "true", hasAfter: true),
+          FlowExprValueInput(name: "sum", beforeText: "730", hasBefore: true),
         ]),
       FlowModeSourceLine(
-        line: 13,
-        text: "    ok",
+        line: 12,
+        text: "  ok",
         values: @[
           FlowExprValueInput(name: "ok", beforeText: "true", hasBefore: true),
         ]),
       FlowModeSourceLine(
-        line: 14,
+        line: 13,
         text: "}",
         values: @[]),
     ])
 
 proc batchVerifierTimelineScenario*(focusedLoopId = 1;
                                     zoomScale = 1.0): FlowTimelineScenario =
-  ## Realistic nested + sibling loop settlement & verification trace:
+  ## Realistic nested + sibling loop settlement & verification trace built for
+  ## Monaco's in-editor Zoomable Loop-Iteration Table (Multiline variation):
   ##   - Loop 1 (Outer):   `for batch in 0..4`   (4 settlement batches)
   ##   - Loop 2 (Inner):   `for idx in 0..16`    (16 notes per batch = 64 passes)
-  ##   - Loop 3 (Sibling): `for step in 0..48`   (48-step checksum / Merkle filter)
+  ##   - Loop 3 (Sibling): `for step in 0..48`   (48-step checksum sweep)
   ##
-  ## Outer focus makes Outer legible (`ttValues`), Inner compact/continuous,
-  ## and Sibling a `~3.3px/iter` continuous pixel-hover strip.
-  ## Inner focus expands Inner to legible `ttValues` columns and stretches Outer
-  ## horizontally to frame each batch's 16 nested inner columns!
+  ## Concise lines (<= 33 chars, 16 lines total) keep ALL 4 outer batches AND
+  ## all 3 loops (Outer + Inner + Sibling 48-iter strips) 100% visible above
+  ## the fold even inside a 736x640 panel!
   let sourceLines = @[
-    "pub fn verify_settlement_epoch(batches: [[Note; 16]; 4], seed: u64) -> u64 {",
-    "    let mut epoch_debit: u64 = 0;",
-    "    let mut accepted_count: u64 = 0;",
-    "    let mut checksum: u64 = seed;",
-    "",
-    "    // Outer loop: 4 settlement batches",
-    "    for batch in 0..4 {",
-    "        let mut batch_debit: u64 = 0;",
-    "        // Inner loop: 16 notes inside each batch (64 total passes)",
-    "        for idx in 0..16 {",
-    "            let amount = batches[batch][idx].amount;",
-    "            let fee = 10 + (idx as u64) * 2;",
-    "            if amount <= 210 {",
-    "                batch_debit += amount + fee;",
-    "                accepted_count += 1;",
-    "            }",
-    "        }",
-    "        epoch_debit += batch_debit;",
+    "pub fn verify(seed: u64) -> u64 {",
+    "  let mut ep = 0;",
+    "  let mut h = seed;",
+    "  for b in 0..4 {",
+    "    let cap = caps[b];",
+    "    for i in 0..16 {",
+    "      let amt = notes[b][i];",
+    "      let deb = amt + fee;",
+    "      if deb <= 52 { s += deb; }",
     "    }",
-    "",
-    "    // Sibling loop: 48-step rolling integrity checksum sweep",
-    "    for step in 0..48 {",
-    "        let mix = (checksum * 31 + (step as u64) * 17 + epoch_debit) % 9973;",
-    "        let flagged = (mix % 11) == 0;",
-    "        checksum = if flagged { mix ^ 0x5a5 } else { mix };",
-    "    }",
-    "    checksum",
+    "    ep += s;",
+    "  }",
+    "  for step in 0..48 {",
+    "    let mix = (h * 31) ^ step;",
+    "    h = mix % 9973;",
+    "  }",
+    "  h",
     "}",
   ]
 
+  let caps = [500, 420, 380, 460]
   var innerVals: seq[seq[TimelineIterValue]] = @[]
   var innerBranches: seq[TimelineBranchState] = @[]
   var batchTotals = [0, 0, 0, 0]
@@ -194,28 +181,24 @@ proc batchVerifierTimelineScenario*(focusedLoopId = 1;
   for k in 0 ..< 64:
     let batch = k div 16
     let idx = k mod 16
-    let amount = 45 + ((batch * 53 + idx * 37) mod 215)
-    let fee = 10 + idx * 2
-    let accepted = amount <= 210
+    let amount = 12 + ((batch * 19 + idx * 13) mod 44)
+    let fee = 4 + (idx mod 4) * 2
+    let debit = amount + fee
+    let accepted = debit <= 52
     let prevBatchDebit = batchTotals[batch]
     if accepted:
-      batchTotals[batch] += amount + fee
+      batchTotals[batch] += debit
       inc batchAccepted[batch]
     let nextBatchDebit = batchTotals[batch]
     innerVals.add(@[
-      TimelineIterValue(name: "batch", value: $batch, line: 10),
-      TimelineIterValue(name: "idx", value: $idx, line: 10),
-      TimelineIterValue(name: "amount", value: $amount, line: 11),
-      TimelineIterValue(name: "fee", value: $fee, line: 12),
-      TimelineIterValue(name: "batch_debit",
+      TimelineIterValue(name: "deb", value: $debit, line: 8),
+      TimelineIterValue(name: "amt", value: $amount, line: 8),
+      TimelineIterValue(name: "fee", value: $fee, line: 8),
+      TimelineIterValue(name: "s",
                         beforeText: $prevBatchDebit,
                         afterText: $nextBatchDebit,
                         changed: accepted,
-                        line: 14),
-      TimelineIterValue(name: "accepted",
-                        value: (if accepted: "true" else: "false"),
-                        changed: not accepted,
-                        line: 13),
+                        line: 9),
     ])
     innerBranches.add(if accepted: tbsTaken else: tbsNotTaken)
 
@@ -226,14 +209,13 @@ proc batchVerifierTimelineScenario*(focusedLoopId = 1;
     let prevEpoch = runningEpoch
     runningEpoch += batchTotals[b]
     outerVals.add(@[
-      TimelineIterValue(name: "batch", value: $b, line: 7),
-      TimelineIterValue(name: "batch_debit", value: $batchTotals[b], line: 8),
-      TimelineIterValue(name: "accepted", value: $batchAccepted[b] & "/16", line: 15),
-      TimelineIterValue(name: "epoch_debit",
+      TimelineIterValue(name: "cap", value: $caps[b], line: 5),
+      TimelineIterValue(name: "ep",
                         beforeText: $prevEpoch,
                         afterText: $runningEpoch,
                         changed: true,
-                        line: 18),
+                        line: 11),
+      TimelineIterValue(name: "s", value: $batchTotals[b], line: 11),
     ])
     outerBranches.add(if batchAccepted[b] < 13: tbsWarning else: tbsTaken)
 
@@ -245,26 +227,22 @@ proc batchVerifierTimelineScenario*(focusedLoopId = 1;
     let flagged = (mix mod 11) == 0
     let nextCsum = if flagged: (mix xor 0x5a5) else: mix
     checksumVals.add(@[
-      TimelineIterValue(name: "step", value: $s, line: 22),
-      TimelineIterValue(name: "mix", value: $mix, line: 23),
-      TimelineIterValue(name: "flagged",
-                        value: (if flagged: "true" else: "false"),
-                        changed: flagged,
-                        line: 24),
-      TimelineIterValue(name: "checksum",
+      TimelineIterValue(name: "mix", value: $mix, line: 14),
+      TimelineIterValue(name: "step", value: $s, line: 14),
+      TimelineIterValue(name: "h",
                         beforeText: $csum,
                         afterText: $nextCsum,
-                        changed: true,
-                        line: 25),
+                        changed: flagged,
+                        line: 15),
     ])
     checksumBranches.add(if flagged: tbsWarning else: tbsTaken)
     csum = nextCsum
 
   FlowTimelineScenario(
     path: FlowModesBatchPath,
-    title: "verify_settlement_epoch",
+    title: "verify",
     subtitle: "4 outer batches × 16 inner notes (64 passes) + 48-step checksum sweep",
-    stopLine: 14,
+    stopLine: 9,
     sourceLines: sourceLines,
     defaultFocusedLoopId: focusedLoopId,
     defaultZoomScale: zoomScale,
@@ -272,18 +250,18 @@ proc batchVerifierTimelineScenario*(focusedLoopId = 1;
       TimelineLoopSpec(
         loopId: 1,
         parentLoopId: -1,
-        label: "for batch in 0..4",
-        firstLine: 7,
-        lastLine: 19,
+        label: "for b in 0..4",
+        firstLine: 4,
+        lastLine: 12,
         iterationCount: 4,
         perIterationValues: outerVals,
         perIterationBranchState: outerBranches),
       TimelineLoopSpec(
         loopId: 2,
         parentLoopId: 1,
-        label: "for idx in 0..16",
-        firstLine: 10,
-        lastLine: 17,
+        label: "for i in 0..16",
+        firstLine: 6,
+        lastLine: 10,
         iterationCount: 64,
         perIterationValues: innerVals,
         perIterationBranchState: innerBranches),
@@ -291,8 +269,8 @@ proc batchVerifierTimelineScenario*(focusedLoopId = 1;
         loopId: 3,
         parentLoopId: -1,
         label: "for step in 0..48",
-        firstLine: 22,
-        lastLine: 26,
+        firstLine: 13,
+        lastLine: 16,
         iterationCount: 48,
         perIterationValues: checksumVals,
         perIterationBranchState: checksumBranches),

@@ -1158,9 +1158,8 @@ func panelsSection(): CodeTracerStorySection =
         surface: "flow-display-modes",
         fixture: "parallel",
         state: "data",
-        description: "Omniscience Parallel Columns Overlay with sticky expression legend headers " &
-          "(vault_u64 | min_reserve | commitment | total_debit | fee | i | amount | debit | headroom | reserve_ok), " &
-          "indentation guides, and Before / After / Before->After value transitions"),
+        description: "Real Monaco editor with Omniscience Parallel Columns aligned to a common right rail " &
+          "via ContentWidgets and a ViewZone column-header legend row"),
       CodeTracerStory(
         exportName: "FlowModeMultiline",
         name: "Flow Mode: Multiline (Under Variables)",
@@ -1169,8 +1168,8 @@ func panelsSection(): CodeTracerStorySection =
         surface: "flow-display-modes",
         fixture: "multiline",
         state: "data",
-        description: "Omniscience Multiline between-lines visualization anchoring each variable value " &
-          "directly beneath its source identifier with crisp connectors and horizontal collision avoidance"),
+        description: "Real Monaco editor with Multiline ViewZones rendering each variable on its own separate " &
+          "sub-line with its initial cell anchored directly beneath the variable in the source line above"),
       CodeTracerStory(
         exportName: "FlowModeInline",
         name: "Flow Mode: Inline (Token-Level Inlays)",
@@ -1179,8 +1178,8 @@ func panelsSection(): CodeTracerStorySection =
         surface: "flow-display-modes",
         fixture: "inline",
         state: "data",
-        description: "Omniscience true mid-line token-level inline value inlays embedded directly beside " &
-          "each identifier, with Before->After delta pills and clickable eye-icon full-value popover for 30ch+ values"),
+        description: "Real Monaco editor with token-level after injectedText inlays embedded right beside " &
+          "each variable, supporting Before->After deltas and clickable 30ch+ full-value popover"),
       CodeTracerStory(
         exportName: "FlowLoopTimelineOuterFocus",
         name: "Flow Mode: Zoomable Loop Timeline (Outer Focused)",
@@ -1189,9 +1188,9 @@ func panelsSection(): CodeTracerStorySection =
         surface: "flow-display-modes",
         fixture: "timeline-outer",
         state: "data",
-        description: "Focus-driven Zoomable Loop-Iteration Timeline with Outer Loop (4 batches) focused " &
-          "in legible LoopValues columns, nested Inner Loop (64 passes) and Sibling Loop (48 steps) compressed " &
-          "into pixel-hover Continuous strips, with live zoom controls and click-to-focus switching"),
+        description: "Real Monaco editor with Multiline loop variable sub-lines (initial cell under each variable) " &
+          "and right-aligned 1-column-per-iteration zoomable table: Outer loop (4 batches) focused in legible " &
+          "columns, Inner (64 passes) and Sibling (48 steps) compressed to pixel-hoverable strips"),
       CodeTracerStory(
         exportName: "FlowLoopTimelineInnerFocus",
         name: "Flow Mode: Zoomable Loop Timeline (Inner Focused)",
@@ -1200,19 +1199,19 @@ func panelsSection(): CodeTracerStorySection =
         surface: "flow-display-modes",
         fixture: "timeline-inner",
         state: "data",
-        description: "Focus-driven Zoomable Loop-Iteration Timeline with Inner Loop (16 notes/batch) focused " &
-          "in legible LoopValues columns, Outer Loop stretched horizontally to frame its nested child columns, " &
-          "and Sibling 48-step checksum loop compressed to a Continuous pixel-hover strip"),
+        description: "Real Monaco editor with Multiline loop variable sub-lines and right-aligned 1-column-per-iteration " &
+          "zoomable table: Inner loop (16 notes/batch) focused in legible columns, Outer stretched across its 16 " &
+          "nested columns, and Sibling 48-step loop compressed to a pixel-hoverable strip"),
       CodeTracerStory(
         exportName: "FlowModesInteractive",
         name: "Flow Modes: Interactive Switcher",
-        frameTitle: "Flow Display Modes",
+        frameTitle: "src/settlement_engine.nr",
         kind: "panel",
         surface: "flow-display-modes",
         fixture: "interactive",
         state: "data",
-        description: "Interactive Omniscience mode switcher with live tabs (Parallel Columns | Multiline | " &
-          "Inline | Loop Timeline) and Before / After / Before->After value filter on realistic Noir settlement code"),
+        description: "Real Monaco editor with compact mode switcher toggling the same Monaco editor live between " &
+          "Parallel Columns, Multiline (1 variable/sub-line), Inline inlays, and Zoomable Loop Table"),
       panel("FrameViewer", "Frame Viewer", "frame-viewer", check = "frame-viewer"),
       panel("PixelHistory", "Pixel History", "pixel-history"),
       panel("ShaderDebug", "Shader Debugger", "shader-debug"),

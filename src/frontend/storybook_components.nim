@@ -111,7 +111,7 @@ import viewmodel/viewmodels/[diff_document, context_expansion, review_flow_overl
 import viewmodel/views/isonim_unified_diff_view
 import stories/[noir_design_stories, review_story_data, flow_display_modes_stories]
 import viewmodel/viewmodels/flow_layout
-import viewmodel/views/isonim_flow_display_modes_view
+import ui/flow_display_modes_editor
 import stories/story_fixtures
 import stories/visual_replay_story_client
 from viewmodel/viewmodels/editor_gutter_lanes import lineDecorationsWidthPx
@@ -3177,28 +3177,46 @@ proc mountNoirWorkbench(container: isonim_dom.Element; fixture: string): Dispose
     for i in countdown(disposers.high, 0): disposers[i]()
     container.innerHTML = ""
 
+proc storyFlowMonacoHooks(): FlowMonacoHooks =
+  FlowMonacoHooks(
+    whenMonacoLoaded: proc(onReady: proc()) = whenStoryMonacoLoaded(onReady),
+    whenFontsLoaded: proc(fontSize: int; family: cstring; onReady: proc()) =
+      whenStoryEditorFontsLoaded(fontSize, family, onReady),
+    storyAppTheme: proc(): string = storyAppTheme(),
+    setMonacoTheme: proc(name: cstring) = setStoryMonacoTheme(name),
+    afterNextFrame: proc(f: proc()) = afterNextFrame(f),
+    nextScope: proc(): int = nextNoirStoryScope())
+
 proc mountFlowDisplayModes(container: isonim_dom.Element; fixture: string): DisposeProc =
   ## Mounts all Omniscience / Flow display modes stories and the interactive
-  ## mode switcher through the shared `flow_layout` ViewModel engine.
-  case fixture
-  of "parallel":
-    mountFlowDisplayModesPanel(container, initialMode = fdmParallel, showModeTabs = false)
-  of "multiline":
-    mountFlowDisplayModesPanel(container, initialMode = fdmMultiline, showModeTabs = false)
-  of "inline":
-    mountFlowDisplayModesPanel(container, initialMode = fdmInline, showModeTabs = false)
-  of "timeline-outer":
-    mountFlowDisplayModesPanel(container, initialMode = fdmLoopTimeline,
-                               showModeTabs = false, timelineFocusedLoopId = 1,
-                               timelineZoomScale = 1.0)
-  of "timeline-inner":
-    mountFlowDisplayModesPanel(container, initialMode = fdmLoopTimeline,
-                               showModeTabs = false, timelineFocusedLoopId = 2,
-                               timelineZoomScale = 1.0)
-  of "interactive":
-    mountFlowDisplayModesPanel(container, initialMode = fdmParallel, showModeTabs = true)
-  else:
-    mountFlowDisplayModesPanel(container, initialMode = fdmParallel, showModeTabs = true)
+  ## mode switcher DIRECTLY INSIDE THE REAL MONACO EDITOR through the shared
+  ## `flow_layout` ViewModel engine.
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let hooks = storyFlowMonacoHooks()
+    case fixture
+    of "parallel":
+      mountFlowDisplayModesInMonaco(container, store, hooks,
+        initialMode = fdmParallel, showModeTabs = false)
+    of "multiline":
+      mountFlowDisplayModesInMonaco(container, store, hooks,
+        initialMode = fdmMultiline, showModeTabs = false)
+    of "inline":
+      mountFlowDisplayModesInMonaco(container, store, hooks,
+        initialMode = fdmInline, showModeTabs = false)
+    of "timeline-outer":
+      mountFlowDisplayModesInMonaco(container, store, hooks,
+        initialMode = fdmLoopTimeline, showModeTabs = false,
+        timelineFocusedLoopId = 1, timelineZoomScale = 1.0)
+    of "timeline-inner":
+      mountFlowDisplayModesInMonaco(container, store, hooks,
+        initialMode = fdmLoopTimeline, showModeTabs = false,
+        timelineFocusedLoopId = 2, timelineZoomScale = 1.0)
+    of "interactive":
+      mountFlowDisplayModesInMonaco(container, store, hooks,
+        initialMode = fdmParallel, showModeTabs = true)
+    else:
+      mountFlowDisplayModesInMonaco(container, store, hooks,
+        initialMode = fdmParallel, showModeTabs = true))
 
 proc mountFlowModesVariables(container: isonim_dom.Element): DisposeProc =
   mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
@@ -3247,10 +3265,18 @@ proc mountFlowModesWorkbench(container: isonim_dom.Element; fixture: string): Di
   var disposers: seq[DisposeProc] = @[]
   let menuHost = createHost(container, "div", "menu")
   isonim_dom.setAttribute(menuHost, cstring"class", cstring"menu")
-  disposers.add fillDebugCaptionBar(r, menuHost, @[
-    SessionTabRecord(label: "noir-zk-settlement"),
-    SessionTabRecord(label: "batch-verifier-64x48"),
-  ])
+  let tabs =
+    if fixture == "timeline":
+      @[
+        SessionTabRecord(label: "batch-verifier-64x48"),
+        SessionTabRecord(label: "noir-zk-settlement"),
+      ]
+    else:
+      @[
+        SessionTabRecord(label: "noir-zk-settlement"),
+        SessionTabRecord(label: "batch-verifier-64x48"),
+      ]
+  disposers.add fillDebugCaptionBar(r, menuHost, tabs)
 
   let rootContainer = createHost(container, "div", "root-container")
   let layoutRow = createHost(rootContainer, "div", "auto-hide-layout-row")
@@ -3269,27 +3295,21 @@ proc mountFlowModesWorkbench(container: isonim_dom.Element; fixture: string): Di
   let row = storyStackRow(session)
   disposers.add mountFlowModesFilesystem(stack(row, "FILES", "0 0 15%"))
   if fixture == "timeline":
-    disposers.add mountFlowDisplayModesPanel(
-      stack(row, "src/batch_verifier.nr · Zoomable Loop Timeline", "1 1 0"),
-      initialMode = fdmLoopTimeline,
-      showModeTabs = true,
-      timelineFocusedLoopId = 1,
-      timelineZoomScale = 1.0)
+    disposers.add mountFlowDisplayModes(
+      stack(row, "src/batch_verifier.nr", "1 1 0"),
+      "timeline-outer")
     let side = column(row, "0 0 24%")
     disposers.add mountFlowModesVariables(stack(side, "VARIABLES", "1 1 0"))
     disposers.add mountFlowModesCalltrace(stack(side, "CALLTRACE", "1 1 0"))
-    renderNoirStatusBar(r, rootContainer, "src/batch_verifier.nr:14 (4×16 + 48 loop timeline)")
+    renderNoirStatusBar(r, rootContainer, "src/batch_verifier.nr:11 (4×16 + 48 loop table)")
   else:
-    disposers.add mountFlowDisplayModesPanel(
-      stack(row, "src/settlement_engine.nr · Omniscience Display Modes", "1 1 0"),
-      initialMode = fdmParallel,
-      showModeTabs = true,
-      timelineFocusedLoopId = 1,
-      timelineZoomScale = 1.0)
+    disposers.add mountFlowDisplayModes(
+      stack(row, "src/settlement_engine.nr", "1 1 0"),
+      "interactive")
     let side = column(row, "0 0 24%")
     disposers.add mountFlowModesVariables(stack(side, "VARIABLES", "1 1 0"))
     disposers.add mountFlowModesCalltrace(stack(side, "CALLTRACE", "1 1 0"))
-    renderNoirStatusBar(r, rootContainer, "src/settlement_engine.nr:11 (pass 2 / 4)")
+    renderNoirStatusBar(r, rootContainer, "src/settlement_engine.nr:14 (pass 2 / 4)")
 
   return proc() =
     for i in countdown(disposers.high, 0): disposers[i]()
