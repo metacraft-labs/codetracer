@@ -943,8 +943,8 @@ proc sortBy*(vm: EventLogVM; order: EventLogOrder) =
   vm.sortAscending.val = order.ascending
 
 proc toggleColumnsMenu*(vm: EventLogVM) =
-  if vm.actionSink.forwards("eventLog", "toggleColumnsMenu", %*{}):
-    return
+  ## `columnsMenuOpen` is view-local state: not synced, so this must NOT
+  ## forward to the host — the panel owns its own menu visibility.
   vm.columnsMenuOpen.val = not vm.columnsMenuOpen.val
 
 proc showColumn*(vm: EventLogVM; col: EventLogColumn): bool =
