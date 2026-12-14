@@ -587,6 +587,29 @@ func reviewChipsThatFit*(chips: openArray[ReviewValueChip];
     used += width
     result += 1
 
+const MonacoScrollBeyondLastColumn* = 5
+  ## Monaco's own `scrollBeyondLastColumn`: how many characters the
+  ## horizontal scroll goes past the longest line
+  ## (https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor.IEditorOptions.html#scrollBeyondLastColumn).
+
+func reviewValueBandScrollColumns*(bandRightPx, maxLineWidthPx,
+                                   charWidthPx: float): int =
+  ## The `scrollBeyondLastColumn` a review diff needs so that its horizontal
+  ## scroll reaches the right end of the value band, in characters.
+  ##
+  ## The values always sit beside the code and the pane scrolls to them when
+  ## they start past its edge (Nikolay, 2026-12-14), but Monaco scrolls only as
+  ## far as its longest line plus this many characters: the band, a content
+  ## widget, adds nothing to that width. Counted from the longest ANNOTATED
+  ## line, which the band is placed after, so a longer line elsewhere in the
+  ## file can only add room, never take it away. One character more than the
+  ## band needs, so its last chip does not sit on the edge; never less than
+  ## Monaco's own default.
+  if charWidthPx <= 0.0 or bandRightPx <= maxLineWidthPx:
+    return MonacoScrollBeyondLastColumn
+  let needed = int((bandRightPx - maxLineWidthPx) / charWidthPx + 0.999) + 1
+  max(MonacoScrollBeyondLastColumn, needed)
+
 func reviewColumnWidthChars*(annotation: ReviewValueAnnotation): int =
   ## How wide one column of this line's band is, in characters.
   ##

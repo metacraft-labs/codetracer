@@ -1279,21 +1279,21 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
 
 // Per-condition inline Flow highlights: crisp green/red tint strictly over
 // the evaluated condition expression(s), never full-line background blocks.
+// No underline: every editor draws the mark as one box behind the text
+// (`.cdr.flow-cond-*` below), and an underline read as a border (Nikolay,
+// 2026-12-14).
 .flow-cond-true
   background: by-mode(rgba(34, 197, 94, 0.28), rgba(22, 163, 74, 0.22))
   border-radius: 0.1875rem
-  box-shadow: inset 0 -0.125rem 0 by-mode(rgba(74, 222, 128, 0.85), rgba(22, 163, 74, 0.7))
 
 .flow-cond-false
   background: by-mode(rgba(239, 68, 68, 0.42), rgba(220, 38, 38, 0.28))
   border-radius: 0.1875rem
-  box-shadow: inset 0 -0.125rem 0 by-mode(rgba(248, 113, 113, 0.95), rgba(220, 38, 38, 0.8))
 
 // Over green diff-addition lines inside LiveDiff, keep false conditions
 // unmistakably crimson rather than alpha-blending to olive-brown.
 .monaco-diff-editor .flow-cond-false
   background: rgba(220, 38, 38, 0.58) !important
-  box-shadow: inset 0 -0.125rem 0 rgba(252, 165, 165, 0.98) !important
 
 .flow-cond-skipped
   opacity: 0.45
@@ -1329,13 +1329,30 @@ FLOW_CHIP_TEXT = "(1em - 0.125rem)"
 FLOW_CHIP_SIDE = 0.25rem
 
 .cdr.flow-taken,
-.cdr.flow-not-taken
+.cdr.flow-not-taken,
+.cdr.flow-cond-true,
+.cdr.flow-cond-false
   box-sizing: content-box
   top: 0.125rem
   height: calc(100% - 0.25rem) !important
   margin-left: -(FLOW_CHIP_SIDE)
   padding: 0 FLOW_CHIP_SIDE
   border-radius: unquote("calc(max(0rem, %s * 0.25 - 0.125rem))" % unquote(FLOW_CHIP_TEXT))
+
+// The green / red behind an evaluated condition (`flow-cond-true` /
+// `flow-cond-false`) is the same kind of mark and takes the same box. The
+// editor draws it as one box per condition in its layers (shared_editor.nim),
+// no longer once per syntax-coloured piece of the text, and with no underline:
+// the pieces' corners and underlines read as borders between `target`, `!==`
+// and `null` (Nikolay, 2026-12-14). Same in Monaco's diff editors
+// (review_diff_editor.monacoFlowDecorations). Half the side room of a branch mark: a
+// condition usually sits right inside `(` `)`, and 4px ran over them.
+FLOW_COND_SIDE = 0.125rem
+
+.cdr.flow-cond-true,
+.cdr.flow-cond-false
+  margin-left: -(FLOW_COND_SIDE)
+  padding: 0 FLOW_COND_SIDE
 
 .diff-added
   background: FLOW_CONDITION_TAKEN

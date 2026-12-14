@@ -1354,6 +1354,31 @@ src/frontend/styles/components/event_log_messages.styl :: mask-icon(ICON_SEND_AN
 src/frontend/viewmodel/views/isonim_event_log_messages_view.nim :: onclick = proc() = shown.val = nextShown(shown.val)
 ```
 
+### D-68: The value-origin button has one icon, from the design system
+
+The button that opens where a value came from (the Variables rows, the Flow
+chips, the history entries) shows ONE icon everywhere: the design system's
+`setting-menu-parallel-hamburger-square` (extended-icon-set), `ICON_ORIGIN` in
+`button.styl`. The kind of origin (typed in the code, computed, passed in,
+already there when the recording started…) is not shown on the button; it is
+written out in the chain the button opens. (Nikolay, 2026-12-11.)
+
+Before, the icon was the kind: seven hand-drawn symbols (sigma, quote marks, a
+door, a globe, a clock with a rewind arrow, a question mark, an hourglass),
+none from the design system (D-38). The button looked different from row to
+row, and the commonest, the clock with a rewind arrow, looked like the value
+history button right beside it. Those rules came back unseen when part 11 was
+rewritten before its merge, so the check now also fails if any stylesheet
+paints a file from `resources/origin-icons/` again. The `ct-origin-icon-*`
+classes stay on the button: the tests and the native front end read them.
+(Nikolay, 2026-12-14.)
+
+```guard
+src/frontend/styles/components/button.styl :: ICON_ORIGIN = embedurl('../../../public/resources/shared/setting_menu_parallel_hamburger_square.svg')
+src/frontend/styles/components/button.styl :: mask-image: ICON_ORIGIN
+ci/test/ui-design-decisions.py :: ORIGIN_KIND_ICON = re.compile(r"origin-icons/")
+```
+
 ## Focus rules
 
 Agreed by Nikolay on 2026-11-02, from

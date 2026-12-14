@@ -50,6 +50,7 @@ import ../viewmodel/input/editor_pointer
 import ../viewmodel/keymap/[editing_keymap, context_keys, base_keymaps]
 import ../view_vocabulary/editor_dom_frame
 from ../view_vocabulary/editor_replay_classes import BranchMarkClasses
+from ../../common/flow_condition_types import isConditionMarkClass
 from ../view_vocabulary/diff_regions import mergeSpans
 import ../viewmodel/viewmodels/find_vm
 import ../viewmodel/viewmodels/editor_chrome_settings
@@ -1422,9 +1423,25 @@ proc render*(ed: SharedEditor) =
   ed.visible = lines
   let firstL0 = if lines.len > 0: lines[0] - 1 else: 0
   let lastL0 = if lines.len > 0: lines[^1] - 1 else: 0
-  let decoByLine = ed.decos.decorationsByLine(ed.index, firstL0, lastL0,
+  var decoByLine = ed.decos.decorationsByLine(ed.index, firstL0, lastL0,
                                                ranges = ed.monacoGutter,
                                                textWide = BranchMarkClasses)
+  # The green / red behind an evaluated condition (`flow-cond-true` /
+  # `flow-cond-false`) arrives as an INLINE class, and an inline class is put
+  # on every syntax-coloured piece of the line it covers: `target`, ` !==`,
+  # ` null` each got their own rounded corners and their own underline, so
+  # the mark read as a row of boxes with seams between them (Nikolay,
+  # 2026-12-14). Drawn here as ONE box per condition in the layer behind the
+  # text instead, the way the branch marks are (D-56). `flow-cond-skipped`
+  # stays inline: it fades the text itself.
+  for line0, ld in decoByLine.mpairs:
+    var kept: seq[tuple[fromCol, toCol: int; cls: string]] = @[]
+    for s in ld.inline:
+      if isConditionMarkClass(s.cls):
+        ld.rangeClasses.add s
+      else:
+        kept.add s
+    ld.inline = kept
   let caretLine0 = ed.index.lineOfOffset(ed.primaryOffset)
   var hasSelection = false
   # Monaco highlights the line of every cursor, not only the primary's.

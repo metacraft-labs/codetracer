@@ -32,6 +32,15 @@ func isConditionHighlightClass*(cls: string): bool =
     cls == FlowConditionFalseClass or
     cls == FlowConditionSkippedClass
 
+func isConditionMarkClass*(cls: string): bool =
+  ## Whether `cls` is drawn as a coloured box behind the condition's text
+  ## (true / false), not as a change to the text itself (skipped: faded).
+  ## An editor draws such a class as ONE box per range in the layer behind
+  ## the text; given as an inline class it lands on every syntax-coloured
+  ## piece of the range, and the pieces' edges read as borders between the
+  ## words (Nikolay, 2026-12-14).
+  cls == FlowConditionTrueClass or cls == FlowConditionFalseClass
+
 func conditionKindOfClass*(cls: string): ConditionHighlightKind =
   if cls == FlowConditionTrueClass: chkTrue
   elif cls == FlowConditionFalseClass: chkFalse
