@@ -25,9 +25,11 @@
 ## real `calc` recording stepped by a real replay-server.
 
 import std/[editdistance, json, os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import ../app/pane_names
 
 var CHECKS = 0
@@ -245,6 +247,6 @@ suite "PLAT-48: the GPUI window's top bar and auto-hide panels, read from its pi
     ck rec["reportedByWindow"]["docTopSlots"].len == 1
     ck rec["reportedByWindow"]["docTopSlots"][0].getStr == docked[0].getStr
 
-  test "every assertion ran":
+  whenEveryTestRan "every assertion ran":
     echo "CHECKS: " & $CHECKS
     check CHECKS == ExpectedAssertions

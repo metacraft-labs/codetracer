@@ -42,7 +42,7 @@ import ../view_vocabulary/web_binding as wbind
 import ../viewmodel/plugin_host/[protocol, key_snapshot]
 import ../../common/key_names
 import ../viewmodel/session_vm
-import ../viewmodel/sync/[transport, sync_host]
+import ../viewmodel/sync/[transport, sync_host, plugin_follow]
 import ./plugin_hooks
 import ../viewmodel/input/dom_pointer
 
@@ -89,6 +89,9 @@ type
     escapes: seq[float]
     syncHost: SyncHost
     syncChannels: Table[int, SyncChannel]
+    follows: Table[int, PluginFollow]
+      ## Whether each tab's channel is followed: only while its plugins
+      ## state names a plugin that runs or may still run (`plugin_follow`).
     dialog: Element
     lastCommands: string
     lastStatus: string
@@ -407,6 +410,8 @@ proc onState(payload: JsonNode) =
   let before = ui.states.getOrDefault(tab, nil)
   let wasRecovery = not before.isNil and before{"recoveryOpen"}.getBool(false)
   ui.states[tab] = payload
+  if ui.follows.hasKey(tab):
+    ui.follows[tab].update(payload)
   renderPanesOf(tab)
   if tab != ui.activeTab(): return
   let sig = commandsSignature(payload)
@@ -536,9 +541,17 @@ proc hostSessionForPlugins*(tab: int; session: SessionViewModel) =
   ui.syncChannels[tab] = channel
   ui.syncHost.addPrimary(id, session)
   # The open first: the main process makes the mirror, then the attachment's
-  # `activate` reaches it (one renderer's messages arrive in order).
+  # `activate` reaches it (one renderer's messages arrive in order). The
+  # channel is attached only once the tab's plugins state names a plugin
+  # that runs or may still run (`plugin_follow`): until then nothing is
+  # encoded for it.
   ipc.ipcSend(PluginsOpenChannel, toJsObject(%*{"sessionId": tab}))
-  ui.syncHost.attach(channel, follow = id)
+  let host = ui.syncHost
+  let follow = newPluginFollow(
+    proc() = host.attach(channel, follow = id),
+    proc() = host.detach(channel))
+  ui.follows[tab] = follow
+  follow.update(ui.states.getOrDefault(tab, nil))
 
 proc releaseSessionPlugins*(tab: int) =
   ## The tab closed: its plugins stop.
@@ -548,6 +561,7 @@ proc releaseSessionPlugins*(tab: int) =
       ui.syncHost.detach(ui.syncChannels[tab])
       ui.syncHost.removePrimary("desktop-" & $tab)
     ui.syncChannels.del(tab)
+    ui.follows.del(tab)
     ui.ipc.ipcSend(PluginsMessageChannel,
                    toJsObject(%*{"kind": "close", "sessionId": tab}))
   ui.states.del(tab)

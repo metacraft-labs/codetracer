@@ -86,6 +86,7 @@
 ## Every helper that calls `check` is a `template`. The `proc`s return values.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, options, os, osproc, streams, strtabs, strutils, tables,
             tempfiles, unittest]
@@ -532,11 +533,9 @@ suite "PLAT-40: the mark follows the pane's window, not the open's":
     ck again.len == 1 and mark.len == 1 and
        again[0].attr(CallIndexAttr) == mark[0].attr(CallIndexAttr)
 
-suite "PLAT-40 / PLAT35-F2: every case in this file ran":
-
-  test "the assertion count is the one this file declares":
-    checkpoint("counted " & $CHECKS & ", expected " & $ExpectedAssertions)
-    doAssert CHECKS == ExpectedAssertions,
-      "this suite's assertion count moved: counted " & $CHECKS &
-      ", declared " & $ExpectedAssertions &
-      ". A case that stopped running is not a case that passed."
+whenEveryTestRan "the assertion count is the one this file declares":
+  checkpoint("counted " & $CHECKS & ", expected " & $ExpectedAssertions)
+  doAssert CHECKS == ExpectedAssertions,
+    "this suite's assertion count moved: counted " & $CHECKS &
+    ", declared " & $ExpectedAssertions &
+    ". A case that stopped running is not a case that passed."

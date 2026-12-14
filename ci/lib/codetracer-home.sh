@@ -311,7 +311,8 @@ _ct_uss_layer=()
 # only as long as the shell that started it: `ct_user_state_sandbox_stop` ends
 # it, and if that shell dies first the kernel's parent-death signal does
 # (PR_SET_PDEATHSIG, with a parent poll as the fallback). Either way it removes
-# its directory on the way out.
+# its directory on the way out. It is not one of that shell's jobs (`disown`),
+# so a bare `wait` there does not wait for it.
 
 _ct_uss_relay_pid=""
 _ct_uss_relay_owner=""
@@ -553,6 +554,12 @@ _ct_uss_relay_start() {
 	python3 -I -S -c "${_ct_uss_relay_program}" ct-uss-runquota-relay "${_ct_uss_relay_owner}" \
 		"${endpoint}" "${_ct_uss_relay_dir}" "${dir_pin}" "${sock_mode}" </dev/null >/dev/null &
 	_ct_uss_relay_pid=$!
+	# Not one of the caller's jobs: an entry point that ends with a bare
+	# `wait` for its own background work (run-nim-test-lane.sh waits for its
+	# files' runs) would otherwise wait for the relay too, which ends only
+	# with that shell, and never get past it. `ct_user_state_sandbox_stop`
+	# ends it by its pid, which needs no job.
+	disown "${_ct_uss_relay_pid}" 2>/dev/null || :
 	for _ in $(seq 1 100); do
 		[ -S "${_ct_uss_relay_dir}/rq.sock" ] && break
 		kill -0 "${_ct_uss_relay_pid}" 2>/dev/null || break

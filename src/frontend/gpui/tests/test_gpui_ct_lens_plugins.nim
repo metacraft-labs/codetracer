@@ -31,6 +31,7 @@
 ## are widened.
 
 import std/[json, options, os, posix, strutils, times, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[owner]
 import isonim_gpui/renderer
@@ -83,7 +84,7 @@ proc newRig(): Rig =
   result.file = makeHistoryRepo(result.repo)
   putEnv("CODETRACER_COMPONENTS_ROOT", home / "components")
   putEnv("CODETRACER_USER_ROOT", home / "user-root")
-  putEnv("XDG_STATE_HOME", home / "state")
+  putEnv("CODETRACER_HOME", home / "ct-home")   # the plugin logs, and all other state
   let mock = newMockBackendService(autoRespond = true)
   result.mock = mock
   var session: SessionViewModel
@@ -244,6 +245,6 @@ suite "GPUI: the ct-lens package behind the window's plugins":
     ck "ct-lens.jump" in r.p.control(@["recovery-dialog"]).body
     r.p.close()
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     ck CHECKS == 40
     echo "CHECKS: ", CHECKS

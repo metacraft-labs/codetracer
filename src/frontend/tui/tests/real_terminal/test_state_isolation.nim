@@ -34,6 +34,7 @@
 
 import std/[monotimes, options, os, strutils, tempfiles, times, unittest,
             algorithm]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -133,5 +134,5 @@ suite "Tests never touch the user's per-user state":
     removeDir(fakeHome)
     removeFile(privateDir / TuiDocument)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     check countedAssertions == ExpectedAssertions

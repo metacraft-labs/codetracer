@@ -44,6 +44,7 @@
 ## `programResult` goes to 1. CTUI-2 measured that happening.
 
 import std/[algorithm, strutils, unittest]
+import ../../../../common/assertion_tally
 
 # `product_mode` — `ProductMode`, `sourceOriginFor`, the stale-trace verdict
 # and `slugOfPreservedRow` — comes from the CORE through the sanctioned facade,
@@ -264,7 +265,7 @@ suite "PLAT-16: keymap scoping is by PRODUCT mode, not by a fifth input mode":
     ck specAction(kaToggleProductMode) == ""
     ck navigationKeymap().bindingsOf(kaToggleProductMode).len == 1
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

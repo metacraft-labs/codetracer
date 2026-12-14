@@ -277,6 +277,11 @@ proc buildBrowserShell*(bridge: BrowserTabBridge;
     revealInFileManager: proc(path: string
                              ): PlatformFuture[PlatformOutcome[Nothing]] =
       resolvedUnsupported[Nothing]("revealing a file in a file manager"),
+    openAgentHarborTask: proc(sessionId: string
+                             ): PlatformFuture[PlatformOutcome[Nothing]] =
+      # A tab does not hand a handler scheme to the OS (`capOpenAgentHarborTask`
+      # is the Electron desktop's alone); the view shows the link instead.
+      resolvedUnsupported[Nothing]("opening Agent Harbor"),
     windowState: proc(): PlatformFuture[PlatformOutcome[WindowState]] =
       bridge.windowState(),
     minimizeWindow: proc(): PlatformFuture[PlatformOutcome[Nothing]] =

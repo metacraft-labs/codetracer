@@ -58,6 +58,7 @@
 ## removal was visible in exactly this text.
 
 import std/[os, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import viewmodels/menu_vm
 import viewmodels/product_menu
@@ -242,7 +243,5 @@ suite "every status surface has something that opens it":
     counted macHelp
     counted otherHelp
 
-suite "status-entry-point suite self-check":
-
-  test "status_entry_point_assertion_count_is_measured":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "status_entry_point_assertion_count_is_measured":
+  check countedAssertions == ExpectedAssertions

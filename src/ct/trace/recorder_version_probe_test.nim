@@ -57,17 +57,30 @@ suite "recorder --version probe":
     # The review's case: the direct child is a `/bin/sh` wrapper and the
     # process that holds the output pipe is ITS child.  Killing only the
     # direct child and then reading the pipe to EOF waits for the
-    # grandchild: here 30 s, against a 300 ms cap.  The grandchild's own
+    # grandchild: here 30 s, against a 2 s cap.  The grandchild's own
     # 30 s is the watchdog -- a probe that waits for it still returns, and
     # this case then fails by name on the elapsed time instead of wedging.
+    #
+    # `sleep` is resolved from PATH, not named as `/bin/sleep`: NixOS has
+    # no `/bin/sleep`, so the background job failed to start, `wait`
+    # returned at once and the wrapper printed "late" in 0.00 s (CI run
+    # 47040486993, a NixOS runner) -- a red that said nothing about the
+    # probe.  The cap leaves a loaded host time to fork the grandchild and
+    # write its pid before the probe fires; at 2 s it is still far below
+    # the grandchild's 30 s, so both claims below keep their force.
+    # Unresolved: a coreutils built as one multi-call binary links `sleep`
+    # to `coreutils`, which, run by that name, takes "30" for a program
+    # name and exits 1 at once -- the same 0.00 s "late" as a missing sleep.
+    let sleepExe = findExe("sleep", followSymlinks = false)
+    require sleepExe.len > 0
     let dir = scratchDir("hangs")
     let pidFile = dir / "grandchild.pid"
     let exe = writeScript(dir, "recorder",
-      "/bin/sleep 30 &\n" &
+      quoteShell(sleepExe) & " 30 &\n" &
       "echo $! > " & quoteShell(pidFile) & "\n" &
       "wait\n" &
       "echo late\n")
-    const capMs = 300
+    const capMs = 2_000
     let started = epochTime()
     let line = recorderVersionLine(exe, timeoutMs = capMs)
     let elapsed = epochTime() - started

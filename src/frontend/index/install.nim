@@ -4,7 +4,7 @@ import
   electron_vars,
   ../lib/[ jslib, electron_lib ],
   ../[ types ],
-  ../../common/[ paths, ct_logging ]
+  ../../common/[ paths, ct_logging, config_file_write ]
 
 type
   InstallResponseKind* {.pure.} = enum Ok, Problem, Dismissed
@@ -67,10 +67,9 @@ proc onDismissCtFrontend*(sender: js, dontAskAgain: bool) {.async.} =
     # `$CODETRACER_HOME/config`, else (as always) `~/.config/codetracer`.
     let dir = ctHomeAreaOr(chaConfig, getHomeDir() / ".config" / "codetracer")
     let configFile = dir / "dont_ask_again.txt"
-    fs.writeFile(
-      configFile.cstring,
-      "dont_ask_again=true".cstring,
-      proc(err: js) = discard)
+    let written = writeConfigFile(configFile, "dont_ask_again=true")
+    if not written.ok:
+      warnPrint "install: cannot remember the choice: ", written.message
   if not installResponseResolve.isNil:
     installResponseResolve(InstallResponse(kind: InstallResponseKind.Dismissed))
 

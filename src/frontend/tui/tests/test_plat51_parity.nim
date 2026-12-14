@@ -33,9 +33,11 @@
 ## one, the engine and the recording are real.
 
 import std/[os, sequtils, strutils, tables, unicode, unittest]
+import ../../../common/assertion_tally
 
 import headless_session
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import viewmodels/product_menu
 
 import ../app/runtime
@@ -58,7 +60,9 @@ import ./fixtures/fixture_provider
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 160
+const ExpectedAssertions = 161
+  ## +1: the View menu gained `Word Wrap` (soft word wrap), one more sweep
+  ## assertion.
   ## +1 on 2026-11-09: the View menu gained `Constraints` (`b2ae01483`), and
   ## the "no View entry is a Timeline" sweep asserts once per entry.
   ## +2: an unbound Alt+<char> is the character alone (the caret case).
@@ -438,7 +442,6 @@ suite "PLAT-51 terminal: menus, Shift, the omnibox":
     ck selected == 1
     s.send(rt, Esc)
 
-suite "PLAT-51 terminal parity: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

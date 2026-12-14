@@ -19,6 +19,7 @@
 ## creation, pipes, framing and decoding are production code.
 
 import std/[asyncdispatch, json, monotimes, os, strutils, times, unittest]
+import ../../../common/assertion_tally
 import ../../viewmodel/backend/stdio_backend
 import ../../viewmodel/backend/backend_service
 from ../../viewmodel/headless_session import beginOpening, advanceOpening,
@@ -332,6 +333,6 @@ suite "a move left in flight on the stdio transport":
     ck waits >= 5   # about one per 50 ms of a 1.5 s silence
     b.close()
 
-  test "every assertion ran":
+  whenEveryTestRan "every assertion ran":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

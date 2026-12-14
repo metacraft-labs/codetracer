@@ -27,9 +27,11 @@
 ## `checkPortable`.
 
 import std/[os, sets, strutils, unittest]
+import ../../../common/assertion_tally
 
 import ../../view_vocabulary/pane_views
-import ../../headless_app/layout_model
+import ct_docking_layout/layout_model
+import ../../headless_app/codetracer_panes
 import ../../../common/view_vocabulary
 import ../../../common/value_presentation
 
@@ -379,7 +381,6 @@ suite "PLAT-41 — the five panes DRAW DATA, not only reports":
       ck withNil.report.len > 0
       dispose()
 
-suite "PLAT-41 — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

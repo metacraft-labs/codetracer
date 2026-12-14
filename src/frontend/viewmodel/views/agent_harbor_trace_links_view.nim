@@ -187,7 +187,9 @@ proc filePress(ctx: AgentHarborTraceLinksContext; target: FileTarget): proc() =
   result = proc() = requests.recordFile(target)
 
 proc renderFileLink[R, N](r: R; link: LinkPart; ctx: AgentHarborTraceLinksContext): N =
-  ## A file the message names (L12's four cases).
+  ## A file the message names, in each of its four states: one existing
+  ## file (opens it), several (a menu of targets), none (missing) and a
+  ## directory (opens nothing).
   mixin clearChildren, setAttribute
   let state = fileLinkState(link.targets)
   let title = fileLinkTitle(link.targets)

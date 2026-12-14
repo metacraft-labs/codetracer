@@ -1,0 +1,41 @@
+// Values the components share without their rules: a sheet that uses one
+// imports this, not the component that used to define it (button.styl,
+// shared_widgets.styl), whose rules would come with it. Variables only: it
+// emits nothing.
+@import "../generated/index"
+
+// Control gap — ONE space between neighbouring controls: button and button,
+// field and button, in a row or stacked (Nikolay, 2026-11-03).  It is the
+// Figma design system's `space / gap/control` variable, Compact density —
+// 6px — read from the generated token so Figma stays the source of truth.
+// Not for tabs: strip tabs and sub-tabs keep their own spacing.
+CONTROL_GAP = unit(gap-control / 16, 'rem')
+
+// List hover — ONE hover for every row of a list, menu, table or tree: the row's
+// background becomes `surface/primary/secondary-hover` (#333333), across the
+// whole row, with square corners, and nothing else changes — not the text
+// colour, not a border.  It is the VCS panel's row hover (`.vcs-commit-header`,
+// vcs.styl), made the default everywhere.
+//
+// Not for the code editor, its gutters or code lines: those keep their own.
+LIST_HOVER_BG = colors-ui-surface-primary-secondary-hover
+
+// The hover on a dropdown's rows: a step quieter, so it reads apart from the
+// chosen row's fill (Nikolay, 2026-11-02; docs/UI-Design-Decisions.md, D-30).
+// It only shows on the dark surfaces dropdowns normally have (#161616, #1b1b1b):
+// a dropdown painted #242424 or lighter stays on LIST_HOVER_BG.
+// The same token in both themes.  Light was pure white (`colors/base/white`)
+// from 2026-11-18 to 2026-11-21, which did not look well on the light menus,
+// so it is back to `primary/default-hover` (Nikolay, 2026-11-21, D-30).
+DROPDOWN_HOVER_BG = colors-ui-surface-primary-default-hover
+
+TRACE_LOG_EDITOR_Z_INDEX = 50
+
+// Corner radius of a menu.
+//
+// One constant for every dropdown in the app, container and end rows alike:
+// the rounding of a menu is a property of "menu", not of the panel it happens
+// to open from.  rem for the same reason as the gap — these menus sit in
+// containers from 12px to 16px, and an em radius drew a different curve in
+// each.
+DROPDOWN_RADIUS = 0.25rem

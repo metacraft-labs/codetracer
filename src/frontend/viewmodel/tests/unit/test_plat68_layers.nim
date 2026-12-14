@@ -21,6 +21,7 @@
 ## suites, not here.
 
 import std/[algorithm, random, sequtils, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editing_core
 import ../../keymap/keymap_router
@@ -30,7 +31,8 @@ import ../../keymap/operation_catalogue
 import ../../keymap/binding_sets
 import ../../keymap/user_keymap
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 # ---------------------------------------------------------------------------
 # KL-2 beyond the editor: a base covers every catalogued operation of every
@@ -573,6 +575,6 @@ suite "the modal bases: derived layers (§5.5)":
     f.editor.mode = emInsert
     ck v.press(f, EditorPath, "j").op == "char:j"
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

@@ -37,6 +37,7 @@
 ## the pipe.
 
 import std/[json, monotimes, options, os, osproc, posix, strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -571,7 +572,7 @@ suite "a slow replay engine does not freeze the terminal":
   test "no engine outlives the cases":
     ck noSurvivingReplayServer()
 
-  test "every assertion ran":
+  whenEveryTestRan "every assertion ran":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

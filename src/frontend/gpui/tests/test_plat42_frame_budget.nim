@@ -19,6 +19,7 @@
 ## No mocks: it reads a committed measurement of the shipped binary.
 
 import std/[json, os, strutils, unittest]
+import ../../../common/assertion_tally
 
 var CHECKS = 0
 template ck(cond: untyped) =
@@ -64,7 +65,6 @@ suite "PLAT-42: the frame budget, measured and reported":
         v["keyHandler"]["p95Ms"].getFloat, " ms; load ",
         v["loadAverageStart"].getStr, " on ", v["cpus"].getInt, " cpus"
 
-suite "PLAT-42 frame budget — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

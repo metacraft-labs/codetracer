@@ -1,3 +1,5 @@
+@import "../generated/index"
+@import "widget_constants"
 // Session tab bar (M10) — rendered inside the caption/menu bar area,
 // next to the omnibox / command palette.  Visually sits in the title bar
 // like browser tabs.
@@ -96,12 +98,134 @@
     color by-mode(#ffffff, colors-ui-text-primary-body)
     opacity 1.0
 
+  // A workspace tab carrying same-workspace trace sub-tabs (`1`, `2`, …)
+  // widens to keep its workspace label readable beside the numbered pills.
+  &.has-subtabs
+    flex 0 1 auto
+    max-width 22em
+    gap 0.375em
+    padding-right 0.375em
+
 .session-tab-label
   overflow hidden
   text-overflow ellipsis
   white-space nowrap
   min-width 0
   flex 1 1 auto
+
+// Same-workspace trace sub-tabs inside a `.session-tab`, reusing the compact
+// numbered pill grammar of the recording switcher (`agent_harbor.styl`).
+.session-subtabs
+  display inline-flex
+  align-items center
+  gap 0.1875rem
+  flex-shrink 0
+  -webkit-app-region no-drag
+
+.session-subtab
+  display inline-flex
+  align-items center
+  justify-content center
+  gap 0.25rem
+  min-width 1.125rem
+  height 1.125rem
+  padding 0 0.25rem
+  border 0.0625rem solid by-mode(rgba(255, 255, 255, 0.22), colors-ui-border-primary)
+  border-radius 0.25rem
+  background transparent
+  color by-mode(#d4d4d4, colors-ui-text-primary-label)
+  font-family inherit
+  font-size 0.6875rem
+  font-weight 600
+  line-height 1
+  font-variant-numeric tabular-nums
+  box-sizing border-box
+  transition background-color 150ms ease, border-color 150ms ease, color 150ms ease
+
+  &:hover
+    background-color colors-ui-surface-primary-secondary-hover
+    color colors-ui-text-primary-body
+
+  &.is-active
+    background colors-ui-surface-action-primary !important
+    border-color colors-ui-surface-action-primary
+    color colors-ui-text-on-action-primary !important
+
+  &.is-loading
+    padding 0 0.3125rem
+    border-style dashed
+    border-color by-mode(colors-brand-400, colors-brand-600)
+    background-color by-mode(rgba(99, 102, 241, 0.14), rgba(79, 70, 229, 0.10))
+    color by-mode(#e5e7eb, colors-ui-text-primary-body)
+
+  &.is-failed
+    padding 0 0.3125rem
+    border-color colors-ui-border-error
+    color colors-ui-text-error-primary
+    background transparent !important
+
+.session-subtab-num
+  display inline-block
+  line-height 1
+
+.session-subtab-spinner
+  display inline-block
+  width 0.625rem
+  height 0.625rem
+  border-radius 50%
+  border 0.125rem solid by-mode(rgba(255, 255, 255, 0.18), rgba(79, 70, 229, 0.18))
+  border-top-color by-mode(colors-brand-300, colors-brand-700)
+  border-right-color by-mode(colors-brand-300, colors-brand-700)
+  box-sizing border-box
+  flex-shrink 0
+  animation ct-subtab-spin 750ms linear infinite
+
+  @media (prefers-reduced-motion: reduce)
+    animation none
+
+.session-subtab-mark
+  display inline-block
+  font-size 0.75rem
+  line-height 1
+  font-weight 700
+
+@keyframes ct-subtab-spin
+  from
+    transform rotate(0deg)
+  to
+    transform rotate(360deg)
+
+// Adaptive sub-tab labels (Multi-Window-Tab-Management.md §"Same-workspace
+// trace sub-tabs"): expanded pills show descriptive trace/test/macro names
+// truncated cleanly with ellipsis; compact mode collapses pills to numeric
+// ordinals (`1`, `2`, `3`, ...) while preserving full tooltips.
+.session-tab-bar[data-subtab-mode="expanded"]
+  .session-tab.has-subtabs
+    max-width calc(100% - 2.5rem)
+
+.session-tab-bar[data-subtab-mode="compact"]
+  .session-tab.has-subtabs
+    max-width 22em
+
+.session-subtab.is-expanded
+  max-width 9.5rem
+  padding 0 0.4375rem
+  justify-content flex-start
+  font-weight 500
+  font-variant-numeric normal
+
+.session-subtab-label
+  display inline-block
+  overflow hidden
+  text-overflow ellipsis
+  white-space nowrap
+  max-width 100%
+  line-height 1.15
+
+.session-subtab.is-compact
+  min-width 1.25rem
+  padding 0 0.25rem
+  justify-content center
 
 .session-tab-close
   width 0.6em
@@ -125,6 +249,16 @@
 
 .session-container.hidden
   display none
+
+// Calm background preparation for a same-workspace trace sub-tab: keeps full
+// `#ROOT` layout dimensions so GoldenLayout and debugger panels populate
+// cleanly off-stage without flashing or disturbing the visible workspace.
+.session-container.bg-preparing
+  position absolute
+  inset 0
+  visibility hidden
+  pointer-events none
+  z-index -1
 
 .session-tab-add
   display flex
@@ -309,3 +443,176 @@
   // The dropdown hover (DROPDOWN_HOVER_BG, button.styl): background only, square.
   &:hover
     background-color DROPDOWN_HOVER_BG
+
+// CTF-M3 (D88, D92): the caption bar's Agent Harbor item, after the "+": how
+// many Agent Harbor sessions wait in the session list, which it opens. Caption
+// text like the trace tabs', no drag (it is a control in the drag region).
+// An opened session's tab is an ordinary `.session-tab` (bounded at 10em, its
+// title elided), marked `.agent-harbor-session`.
+.session-tab-agent-harbor
+  display flex
+  align-items center
+  flex 0 0 auto
+  height 1.625em
+  padding 0 0.625em
+  margin-left 0.25em
+  white-space nowrap
+  user-select none
+  color colors-ui-text-primary-caption
+  border-radius unit(border-border-radius-control / 16, 'rem')
+  -webkit-app-region no-drag
+  &:hover
+    color colors-ui-text-primary-body
+    background-color colors-ui-surface-primary-secondary-hover
+
+// What an opened Agent Harbor session's tab shows, over the panes (the
+// session has no recording, so its tab takes the whole body, as in the
+// terminal and the GPUI window): its title, its facts, a muted note, and
+// beneath them the session's activity, which takes the rest of the height
+// and scrolls on its own (`agent_harbor_activity.styl`).
+.agent-harbor-session-view
+  position absolute
+  inset 0
+  z-index 5
+  display flex
+  flex-direction column
+  gap 1em
+  padding 1em 2em
+  overflow hidden
+  box-sizing border-box
+  background-color colors-ui-surface-primary-default
+  color colors-ui-text-primary-body
+  &[hidden]
+    display none
+
+.agent-harbor-session-info
+  display flex
+  flex-direction column
+  gap 1em
+  flex 0 0 auto
+
+.agent-harbor-session-activity
+  flex 1 1 auto
+  min-height 0
+  &:empty
+    display none
+
+.agent-harbor-session-title
+  font-weight 600
+  font-size 1.125em
+
+.agent-harbor-session-fact
+  display flex
+  gap 0.75em
+  align-items baseline
+
+.agent-harbor-session-label
+  flex 0 0 7.5em
+  color colors-ui-text-primary-caption
+  font-size 0.875em
+
+.agent-harbor-session-note
+  font-style italic
+  color colors-ui-text-primary-caption
+  font-size 0.875em
+
+// The inbox group (CTF-M7 4b; CTF-P1d step 8, D32): the bell with the
+// inbox's count, Previous and Next, and the auto-switch mark, right-aligned
+// in the tab strip's slot after the Agent Harbor item. The bell is the
+// interim `alert_alarm_bell1.svg` (no design-system export of the catalogue
+// entry exists yet), masked so it takes the text's ink as the "+" does.
+.session-tab-inbox-group
+  display flex
+  align-items center
+  flex 0 0 auto
+  gap 0.125em
+  margin-left auto
+  padding-right 0.25em
+  -webkit-app-region no-drag
+  button
+    display flex
+    align-items center
+    justify-content center
+    height 1.625em
+    min-width 1.625em
+    padding 0 0.375em
+    border none
+    background none
+    color colors-ui-text-primary-caption
+    border-radius unit(border-border-radius-control / 16, 'rem')
+    cursor pointer
+    &:hover:not([disabled])
+      color colors-ui-text-primary-body
+      background-color colors-ui-surface-primary-secondary-hover
+    &[disabled]
+      opacity 0.4
+      cursor default
+
+.session-tab-inbox-bell
+  gap 0.25em
+  &::before
+    content ""
+    width 0.875em
+    height 0.875em
+    background-color currentColor
+    -webkit-mask-image url('../../public/resources/shared/alert_alarm_bell1.svg')
+    mask-image url('../../public/resources/shared/alert_alarm_bell1.svg')
+    -webkit-mask-repeat no-repeat
+    mask-repeat no-repeat
+    -webkit-mask-position center
+    mask-position center
+    -webkit-mask-size contain
+    mask-size contain
+  &.muted::before
+    opacity 0.6
+
+.session-tab-inbox-badge
+  font-size 0.8125em
+  font-variant-numeric tabular-nums
+  &.warning
+    color colors-ui-text-warning-primary
+  &.info
+    color colors-ui-text-information-primary
+
+.session-tab-inbox-auto
+  font-size 0.75em
+  color colors-ui-text-primary-caption
+  padding 0 0.25em
+
+// The popover the bell opens: the header (where the reader is, and the
+// auto-switch toggle), then the web Inbox panel with no Previous / Next
+// group of its own.
+.agent-harbor-inbox-popover
+  position fixed
+  z-index 50
+  display flex
+  flex-direction column
+  max-height 70vh
+  overflow hidden
+  box-sizing border-box
+  background-color colors-ui-surface-primary-default
+  color colors-ui-text-primary-body
+  border 0.0625rem solid colors-ui-border-primary
+  border-radius unit(border-border-radius-control / 16, 'rem')
+  box-shadow 0 0.25em 1em rgba(0, 0, 0, 0.25)
+
+.agent-harbor-inbox-popover-head
+  display flex
+  align-items center
+  gap 1em
+  flex 0 0 auto
+  padding 0.25em 0.75em
+  border-bottom 0.0625rem solid colors-ui-border-secondary
+  font-size 0.875em
+  color colors-ui-text-primary-caption
+
+.agent-harbor-inbox-popover-body
+  flex 1 1 auto
+  min-height 0
+  overflow auto
+
+.agent-harbor-inbox-popover-content
+  display flex
+  flex-direction column
+  flex 1 1 auto
+  min-height 0

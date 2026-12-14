@@ -27,9 +27,10 @@
 
 import ../../../ct_test/contracts
 import ../../../ct_test/frameworks/noir_test_syntax
+import ../../../ct_test/frameworks/nim_test_syntax
 from ./no_project_folder import NoProjectFolderText
 
-export contracts, NoirSourceFile, NoirProjectMarker
+export contracts, NoirSourceFile, NoirProjectMarker, NimSourceFile
 
 const
   NoTestProviderText* =
@@ -55,13 +56,26 @@ type
     ## project-relative path with `/` separators. The host's walk; called only
     ## once the folder is known to be a crate.
 
+  NimSourcesReader* = proc(): seq[NimSourceFile]
+    ## Every readable Nim test source under the project (`tests/**/*.nim`,
+    ## top-level `test*.nim`), named by its project-relative path with `/`.
+
 proc testCatalogAnswer*(folder: string; hasMarker: bool;
-                        sources: NoirSourcesReader): TestCatalogAnswer =
-  ## The answer for `folder` (`hasMarker`: whether `<folder>/Nargo.toml`
-  ## exists).
+                        sources: NoirSourcesReader;
+                        hasNimMarker: bool = false;
+                        nimSources: NimSourcesReader = nil): TestCatalogAnswer =
+  ## The answer for `folder`: Noir (`hasMarker`: `<folder>/Nargo.toml`), then
+  ## Nim (`hasNimMarker`: `*.nimble`, `nim.cfg`, `config.nims`, or `tests/*.nim`).
   if folder.len == 0:
     return TestCatalogAnswer(absence: NoProjectFolderText)
   if not hasMarker:
+    if hasNimMarker and not nimSources.isNil:
+      try:
+        return TestCatalogAnswer(hasCatalog: true,
+                                 catalog: nimCatalogFromSources(nimSources()))
+      except CatchableError:
+        return TestCatalogAnswer(absence: DiscoveryFailedStem &
+                                          getCurrentExceptionMsg())
     return TestCatalogAnswer(absence: NoTestProviderText)
   try:
     result = TestCatalogAnswer(hasCatalog: true,

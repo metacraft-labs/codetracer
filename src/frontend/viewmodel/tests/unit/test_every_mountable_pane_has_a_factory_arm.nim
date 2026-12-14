@@ -63,6 +63,7 @@
 ##     src/frontend/viewmodel/tests/unit/test_every_mountable_pane_has_a_factory_arm.nim
 
 import std/[algorithm, os, sequtils, strutils, unittest]
+import ../../../../common/assertion_tally
 
 var countedAssertions = 0
 
@@ -381,7 +382,5 @@ suite "the factory mounts every mountable pane":
     let trace = readFile("src/frontend/ui/trace.nim")
     counted not trace.contains("tryMountIsoNimTimelinePanel")
 
-suite "factory-arm suite self-check":
-
-  test "factory_arm_assertion_count_is_measured":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "factory_arm_assertion_count_is_measured":
+  check countedAssertions == ExpectedAssertions

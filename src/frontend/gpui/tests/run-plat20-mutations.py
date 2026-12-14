@@ -67,10 +67,10 @@ HARNESS_DIR = Path(__file__).resolve().parent
 DOCK = "src/frontend/gpui/app/dock_projection.nim"
 SHELL = "src/frontend/gpui/app/shell.nim"
 LEAVES = "src/frontend/gpui/app/leaves.nim"
-EXTENT = "src/frontend/headless_app/extent_distribution.nim"
+EXTENT = "libs/ct-docking-layout/src/ct_docking_layout/extent_distribution.nim"
 UISEL = "src/ct/ui_selection.nim"
 UIDISP = "src/ct/launch/ui_dispatch.nim"
-MODEL = "src/frontend/headless_app/layout_model.nim"
+MODEL = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
 BINDING = "src/frontend/tui/app/layout/binding.nim"
 WGEOM = "src/frontend/gpui/window_geometry.nim"
 
@@ -379,12 +379,13 @@ ARMS = [
         "arriving as a constant instead of a viewport field."),
 
     Arm("G16", MODEL,
+        # Re-aimed 2026-12-07: the control line reads the command's subject by id.
         "    next.docked[at].openShare = share\n",
         "    discard share\n",
         SUITE_CROSS,
         "one command sizes the open dock in the terminal, the window and the document",
-        "    let sizing = cmd.subjectRef",
-        "    let sizing = cmd.subjectRef  # ctl",
+        "    let sizing = cmd.subjectId",
+        "    let sizing = cmd.subjectId  # ctl",
         "`cmdSetDockShare` IS APPLIED AND STORES NOTHING: the outcome is "
         "`loApplied`, so a caller logs an undo entry for a size no medium "
         "draws."),

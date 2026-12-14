@@ -802,7 +802,9 @@ when not defined(js):
       # parse.  Its absence is the retirement.
       check not conf.contains("name: \"deepreview\"")
       check conf.contains("reviewPath*")
-      check conf.contains("of review:")
+      # The command's branch, spelled qualified since 5f23a52b5 described
+      # ct's command line in clispec (`of StartUpCommand.review:`).
+      check conf.contains("of StartUpCommand.review:")
 
     test "launch_no_longer_reads_a_deepreview_option":
       let launch = readSource("src/ct/launch/launch.nim")

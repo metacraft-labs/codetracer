@@ -63,6 +63,7 @@
 ## (`Verification-Harness-Traps.md` §13.)
 
 import std/[monotimes, os, strutils, times, unittest]
+import ../../../common/assertion_tally
 
 import ../../headless_app/build_session
 import ../../host/build_runner
@@ -292,7 +293,7 @@ suite "PLAT-16 §5: the build process, and the bound that makes it cancellable":
     ck rb.session.exitCode == 127
     ck rb.session.lines.len >= 1
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

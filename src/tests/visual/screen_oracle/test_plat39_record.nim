@@ -27,6 +27,7 @@
 ## honest where the corpus exists.
 
 import std/[json, os, sequtils, sets, strutils, tables, unittest]
+import ../../../common/assertion_tally
 import ./pane_grammar   # `namesAgree`, the comparison rule the live suite uses
 
 var CHECKS = 0
@@ -194,7 +195,6 @@ suite "PLAT-39 record — DIFF-8's filed gaps, as recorded":
       ck r["gpui"][id]["height"].getInt == want["height"].getInt
       ck r["gpui"][id]["width"].getInt == r["electron"][id]["width"].getInt
 
-suite "PLAT-39 record — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

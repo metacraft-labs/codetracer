@@ -43,7 +43,7 @@ TRACE = os.environ.get("CODETRACER_PLAT42_TRACE",
 OUT = os.path.join(ROOT, "src/tests/visual/plat42-surfaces.json")
 # The FLOW scenario needs a program with a branch the run declines, which `calc`
 # deliberately has none of (its operator dispatch is a table, not an `if`).
-# `noir_space_ship`'s `shield.nr` has one: `stepIn=28` stops in the first call
+# `noir_space_ship`'s `shield.nr` has one: `stepIn=15` stops in the first call
 # of `calculate_damage`, on line 29 (the taken arm of `shield_pct == 100`), with
 # the `else` arm (lines 32-33) and the `damage > remaining_shield` arm (lines
 # 35-36) declined — found by probing step counts on 2026-09-24, not chosen for
@@ -52,6 +52,10 @@ OUT = os.path.join(ROOT, "src/tests/visual/plat42-surfaces.json")
 # steps further on, and `stepIn=33` (the count until then) reached line 7 of
 # `iterate_asteroids`, which has no declined line. Probed: 26 → line 27,
 # 27 → 28, 28 → 29, 29 → 34, each with 32/33/35/36 declined; 33 → line 7.
+# Re-probed on 2026-12-09, when `stepIn=28` had come to stop on line 14
+# (`status_report`) and the record could not be re-taken: stepIn 1..60 over
+# the same recording, and 15 is the first call's stop on line 29 with exactly
+# 32/33/35/36 declined (55 is the second call's).
 #
 # It was `stepIn=15`, "the arm on lines 11-13 not taken", until 2026-09-24. That
 # arm (the `if` on line 10, inside the loop) RUNS — `stepIn=42` stops on line 11
@@ -62,7 +66,7 @@ OUT = os.path.join(ROOT, "src/tests/visual/plat42-surfaces.json")
 FLOW_TRACE = os.environ.get("CODETRACER_PLAT42_FLOW_TRACE",
                             os.path.join(ROOT, "test-logs/tui-fixtures/noir_space_ship-f9f31b01a0d2"))
 FLOW_SCENARIOS = [
-    {"id": "noir-declined-arm", "replayOps": "stepIn=28"},
+    {"id": "noir-declined-arm", "replayOps": "stepIn=15"},
 ]
 SCEN = os.path.join(ROOT, "src/tests/visual/scenarios.json")
 

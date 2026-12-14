@@ -12,6 +12,7 @@
 ## inputs are bytes real terminals wrote.
 
 import std/[json, strutils, unittest]
+import ../../../common/assertion_tally
 
 import "../../../../tools/capture-terminal-persona/capture_terminal_persona"
 import ../app/tests/personas/personas
@@ -80,7 +81,7 @@ suite "the persona capture tool":
     ck keyOf("\x1b[?1;5R") == "cpr"
     ck keyOf("\x1b[?1;5;1R") == "cpr"
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

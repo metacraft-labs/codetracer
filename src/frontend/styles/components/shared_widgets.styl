@@ -1,3 +1,5 @@
+@import "../generated/index"
+@import "widget_constants"
 // File containing style for widgets that are shared across all other widgets
 
 // The app-wide scrollbar — every panel that scrolls.  8px at the 16px root, and
@@ -7,6 +9,9 @@
 // 7px at 14px, 12px at 24px.  A 12px panel landed on 6px, the same as a menu,
 // collapsing the distinction DROPDOWN_SCROLLBAR_SIZE exists to draw.
 PANEL_SCROLLBAR_SIZE = 0.5rem
+PANEL_SCROLLBAR_THUMB = by-mode(rgba(140, 140, 140, 0.08), rgba(29, 28, 26, 0.11))
+PANEL_SCROLLBAR_THUMB_HOVER = by-mode(rgba(180, 180, 180, 0.18), rgba(29, 28, 26, 0.22))
+PANEL_SCROLLBAR_THUMB_ACTIVE = by-mode(rgba(200, 200, 200, 0.26), rgba(29, 28, 26, 0.32))
 
 if !IS_EXTENSION
   ::-webkit-scrollbar
@@ -22,18 +27,15 @@ if !IS_EXTENSION
 
   ::-webkit-scrollbar-thumb:vertical,
   ::-webkit-scrollbar-thumb:horizontal
-    background-color: colors-ui-surface-primary-tertiary
+    background-color: PANEL_SCROLLBAR_THUMB
 
-  // Under the pointer and while dragged, the thumb steps LIGHTER — the same
-  // step a tertiary button takes on hover (`surface/primary/tertiary` #333333
-  // → `tertiary-hover` #414141, button.styl).  The dragged thumb used to be
-  // `surface/primary/secondary`, #282828: exactly the panel background
-  // (`surface/base/panel`), so the thumb vanished the moment you grabbed it.
   ::-webkit-scrollbar-thumb:vertical:hover,
-  ::-webkit-scrollbar-thumb:horizontal:hover,
+  ::-webkit-scrollbar-thumb:horizontal:hover
+    background-color: PANEL_SCROLLBAR_THUMB_HOVER
+
   ::-webkit-scrollbar-thumb:vertical:active,
   ::-webkit-scrollbar-thumb:horizontal:active
-    background-color: colors-ui-surface-primary-tertiary-hover
+    background-color: PANEL_SCROLLBAR_THUMB_ACTIVE
 
 if IS_EXTENSION
   .component-container-html
@@ -78,8 +80,6 @@ if IS_EXTENSION
 // so it overrode input.styl's `label-subtle` and every resting placeholder
 // painted in the typed-text colour (#C8C8C8 on #C8C8C8 text).  The one
 // placeholder rule is in input.styl (D-39).
-
-TRACE_LOG_EDITOR_Z_INDEX = 50
 
 // Icons inside a tab — the close and pin affordances on GoldenLayout tabs, and
 // any icon added to a tab later.  One rule so they cannot drift apart: close had
@@ -127,15 +127,6 @@ DROPDOWN_TRIGGER_GAP = 0.375rem
 // The same gap expressed as an offset from the bottom of a relatively
 // positioned trigger, for the menus that hang off their own control.
 DROPDOWN_TRIGGER_OFFSET = "calc(100% + %s)" % DROPDOWN_TRIGGER_GAP
-
-// Corner radius of a menu.
-//
-// One constant for every dropdown in the app, container and end rows alike:
-// the rounding of a menu is a property of "menu", not of the panel it happens
-// to open from.  rem for the same reason as the gap — these menus sit in
-// containers from 12px to 16px, and an em radius drew a different curve in
-// each.
-DROPDOWN_RADIUS = 0.25rem
 
 // Scrollbars inside a menu.
 //

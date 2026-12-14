@@ -11,7 +11,7 @@
 ## - Base remote URL override
 
 import std/[os, strutils, uri]
-import ../../common/ct_home
+import ../../common/[ct_home, config_file_write]
 
 const
   BearerTokenKey* = "CodeTracer-Remote-BearerToken"
@@ -118,7 +118,12 @@ proc saveConfigValue*(config: RemoteConfig, key, value: string,
   if not found:
     existingLines.add(key & "=" & value)
 
-  writeFile(config.configFilePath, existingLines.join("\n") & "\n")
+  # In place, through any symlink (`config_file_write`): `remote.config` is
+  # a configuration file the user may keep in dotfiles.
+  let written = writeConfigFile(config.configFilePath,
+                                existingLines.join("\n") & "\n")
+  if not written.ok:
+    raise newException(IOError, written.message)
 
 proc getBearerToken*(config: RemoteConfig, cliToken = ""): string =
   ## Returns the bearer token. Prefers the CLI-provided token, falls back

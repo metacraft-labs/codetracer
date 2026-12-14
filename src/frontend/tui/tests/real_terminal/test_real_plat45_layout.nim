@@ -33,10 +33,12 @@
 ## directory.
 
 import std/[json, monotimes, options, os, strutils, tempfiles, times, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../fixtures/fixture_provider
 import ./lifecycle_support
@@ -266,6 +268,6 @@ suite "PLAT-45 Tier 2: the shared default on a real terminal":
     ck readFile(dir / TuiDocument) == garbage
     removeDir(dir)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: ", countedAssertions
     check countedAssertions == ExpectedAssertions

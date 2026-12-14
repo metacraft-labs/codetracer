@@ -47,8 +47,9 @@ import std/[json, options, tables]
 
 import codetracer_embed
 
-import ./layout_model
-export layout_model
+import ct_docking_layout/layout_model
+import ./codetracer_panes
+export layout_model, codetracer_panes
 
 type
   HeadlessSessionId* = distinct int

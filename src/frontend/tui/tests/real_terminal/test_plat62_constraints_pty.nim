@@ -28,6 +28,7 @@
 ## real Electron app's answers.
 
 import std/[json, monotimes, os, strutils, tempfiles, times, unittest]
+import ../../../../common/assertion_tally
 from std/unicode import runeLen, Rune, `$`
 
 import term_assert
@@ -378,5 +379,5 @@ suite "PLAT-62: the Constraints pane on a real terminal":
     removeDir(state)
     removeDir(project)
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check countedAssertions == ExpectedAssertions

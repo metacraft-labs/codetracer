@@ -62,6 +62,7 @@
 ## `programResult` goes to 1.
 
 import std/[os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import ../app/cli
 import ../app/theme/capabilities
@@ -260,7 +261,7 @@ suite "CTUI-14: --headless honours --goto and refuses what it cannot honour":
     # above are about the combination.
     ck parseTuiCommand(["--headless", "/tmp"]).kind == tckHeadless
 
-  test "fixture accounting":
+  whenEveryTestRan "fixture accounting":
     # An all-skipped run FAILS. A suite that reported success over zero
     # examined recordings is the silent self-pass this corpus exists to
     # prevent.
@@ -271,7 +272,7 @@ suite "CTUI-14: --headless honours --goto and refuses what it cannot honour":
     check examinedFixtures == 1
     check verifiedFixtures + skippedFixtures == examinedFixtures
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     if skippedFixtures > 0:

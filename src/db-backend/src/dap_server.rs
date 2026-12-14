@@ -700,7 +700,6 @@ fn setup(
     }
 
     info!("not a CTFS materialized trace; trying replay-worker (MCR / rr / TTD .run) path");
-    eprintln!("[db-backend setup] trying rr trace path");
     if let Some(path) = resolve_replay_trace_path(trace_folder, trace_file) {
         let mut db = Db::new(&PathBuf::from(""));
         if path.extension().is_some_and(|ext| ext == std::ffi::OsStr::new("ct")) {
@@ -752,9 +751,9 @@ fn setup(
         // §P5 — user-provided variable rename list.
         handler.load_rename_list(trace_folder, rename_list_path);
         if for_launch {
-            eprintln!("[db-backend setup] calling run_to_entry");
+            log::debug!("setup: running to the launch position");
             handler.run_to_launch_position(restore_location, sender)?;
-            eprintln!("[db-backend setup] run_to_entry completed");
+            log::debug!("setup: reached the launch position");
         }
         handler.initialized = true;
         Ok(handler)
@@ -1353,8 +1352,8 @@ fn handle_origin_chain_via_session(
                             // variable. Worth saying out loud: the resulting
                             // chain still renders a boundary hop, so from the
                             // UI it looks like the feature half-worked.
-                            eprintln!(
-                                "[cross-process origin] sibling `{sibling_recording_id}` returned no hops \
+                            log::warn!(
+                                "cross-process origin: sibling `{sibling_recording_id}` returned no hops \
                              for `{display_variable}` @step {step_id} — does that binding exist there?"
                             );
                         }
@@ -1426,8 +1425,8 @@ fn handle_origin_chain_via_session(
                         // awkward to find after the fact. Only reachable
                         // for multi-recording sessions, so it does not
                         // add noise to ordinary single-trace debugging.
-                        eprintln!(
-                            "[cross-process origin] no boundary crossed. chain tail {tail}; \
+                        log::info!(
+                            "cross-process origin: no boundary crossed. chain tail {tail}; \
                              receive markers visible: [{}]",
                             recv_markers.join(", ")
                         );
@@ -2595,8 +2594,8 @@ pub struct Ctx {
     /// Set by a DAP `pause` request, which the dispatcher answers at once
     /// rather than queue behind the move it is meant to stop; read by the
     /// move running on the `stable` thread at its next cancellation point
-    /// (`Replay::set_move_cancel`), and cleared there once that move has
-    /// been answered.
+    /// (`move_cancel::requested`; an rr move signals its worker), and
+    /// cleared there once that move has been answered.
     pub move_cancel: Arc<AtomicBool>,
 }
 
@@ -2711,6 +2710,7 @@ pub fn handle_message(msg: &DapMessage, sender: Sender<DapMessage>, ctx: &mut Ct
                 // = false (the safe back-compat default).
                 supports_column_breakpoints: None,
                 supports_column_motions: None,
+                ct_build_revision: crate::dap::reported_build_revision(),
             };
             let resp = DapMessage::Response(Response {
                 base: ProtocolMessage {
@@ -3726,21 +3726,24 @@ fn next_task_request(
 fn is_cancellable_move(command: &str) -> bool {
     matches!(
         command,
-        "continue" | "reverseContinue" | "next" | "stepBack" | "stepIn" | "stepOut"
-            | "ct/reverseStepIn" | "ct/reverseStepOut"
+        "continue"
+            | "reverseContinue"
+            | "next"
+            | "stepBack"
+            | "stepIn"
+            | "stepOut"
+            | "ct/reverseStepIn"
+            | "ct/reverseStepOut"
     )
 }
 
-/// Put every handler of `session` under the move cancellation flag (or
-/// take them out from under it, `None`).
-fn set_move_cancel(session: &mut SessionHandler, cancel: Option<Arc<AtomicBool>>) {
-    for slot in 0..session.trace_count() {
-        if let Ok(slot) = TraceSlot::try_from(slot)
-            && let Some(handler) = session.handler_for_slot_mut(slot)
-        {
-            handler.replay.set_move_cancel(cancel.clone());
-        }
-    }
+/// Put the move about to run on this thread under the cancellation flag (or
+/// take it out from under it, `None`): every engine's walks read it where
+/// they run (`move_cancel::requested`) — the materialized engine's step
+/// walks, and the rr session's wait for the native worker's answer, which
+/// signals the worker to interrupt the replay.
+fn set_move_cancel(_session: &mut SessionHandler, cancel: Option<Arc<AtomicBool>>) {
+    crate::move_cancel::set(cancel);
 }
 
 /// Put every handler of `session` under `cancel`, the token of the

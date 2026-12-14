@@ -32,10 +32,11 @@
 ##
 ## Every assertion goes through `ck`, which is a TEMPLATE and not a `proc`
 ## (§13: a `check` inside a plain `proc` sets a module global and the test
-## still reports `[OK]`). The last case asserts the tally against a number
+## still reports `[OK]`). A whole-run check after the last test asserts the tally against a number
 ## written from a run.
 
 import std/[strutils, unittest]
+import assertion_tally
 
 import project_definitions
 import value_presentation
@@ -52,7 +53,7 @@ template ckEq(a, b: untyped) =
   check a == b
 
 const ExpectedAssertions = 974
-  ## Written from a run. See the final case.
+  ## Written from a run. See the whole-run check at the end of the file.
 
 # ---------------------------------------------------------------------------
 # Values, built the way an adapter builds them
@@ -1847,7 +1848,7 @@ summary = "named"
     let plain = present(wide, StatePanelBudget)
     ck shaped.expansion.spent >= plain.expansion.spent + 5000
 
-  test "every assertion in this file ran":
+  whenEveryTestRan "every assertion in this file ran":
     # Verification-Harness-Traps §4c. A branch that returned early, a loop that
     # skipped a member or a `continue` that dropped a case cannot reach this
     # line with the right count.

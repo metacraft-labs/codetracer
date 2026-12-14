@@ -19,6 +19,7 @@
 ## Everything here is pure. No socket, no platform, no facade.
 
 import std/[json, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../platform/capabilities
 import ../../platform/endpoint_protocol
@@ -276,7 +277,6 @@ suite "frameKind tolerates a shared socket — §6.1":
     ck frameKind($(%*{"no": "kind"})) == ""
     ck frameKind($(%*{"kind": 7})) == ""
 
-suite "the tally":
-  test "assertion count":
-    echo "CHECKS: " & $counted
-    check counted == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $counted
+  check counted == ExpectedAssertions

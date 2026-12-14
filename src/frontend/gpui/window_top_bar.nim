@@ -26,11 +26,15 @@
 ##
 ## Pure: integers and the models' values, no renderer.
 
-import std/[strutils, tables]
+import std/[options, strutils, tables]
 
 import codetracer_embed
 import headless_app/session_tabs
 import ./window_geometry
+from ../styles/generated/design_tokens import DesignMode
+from ./chrome import chromeOf, crTabActiveBackground, crTabStripBackground
+from ../styles/agent_harbor_palette import AhPalette, ahPalette,
+  PieInks, pieInks, PieTabPx
 
 export session_tabs, tables
 
@@ -80,8 +84,13 @@ const
     ## Its middle term: 24% of the window (`24vw`).
   OmnibarFieldInsetPx* = 4
     ## The omnibox's input row inside its slot (`#debug` → `.command-input-row`).
-  OmnibarTabGapPx* = 3
-    ## Between the omnibox's slot and the session tabs.
+  OmnibarTabGapPx* = 4
+    ## Between the omnibox's slot and the session tabs (the desktop's 4 px,
+    ## measured at 1440 px on 2026-11-29).
+  ControlRowTrailPx* = 8
+    ## After the control row's last button (Stop): the desktop's
+    ## `margin-right: 0.5em` at its 16 px em. The omnibox follows it when the
+    ## controls are wider than its share (1440 px, measured 2026-11-29).
   MenuItemPx* = 26
     ## One menu or omnibar row.
   MenuPopoverMinPx* = 240
@@ -94,6 +103,8 @@ const
   WindowButtonEdgePx* = 5
     ## Between the outermost window button and the band's end (`.window-menu`
     ## `right: 0.3125em`).
+  InboxAutoText* = "auto"
+    ## The group's auto-switch mark (`AutoSwitchIndicatorText`).
   WindowButtonTopPx* = 7
     ## A window button's top (`.window-menu` on the content row, its 24 px
     ## circles one pixel down).
@@ -111,6 +122,18 @@ type
       ## PLAT-49 part B: a session tab's close control (several sessions).
     gtTabAdd = "tab-add"
       ## PLAT-49 part B: the strip's "+" (`NewSessionTabGlyph`).
+    gtAgentHarbor = "agent-harbor"
+      ## CTF-M3: the Agent Harbor item (`GAgentHarborItem`), after the strip's
+      ## "+": how many sessions are listed; a press opens the session list.
+    gtInboxBell = "inbox-bell"
+      ## CTF-M7 4b: the inbox group's bell, the inbox's count a badge on it;
+      ## a press opens the inbox popover.
+    gtInboxPrev = "inbox-prev"
+      ## Previous (`inbox.previous`, the window's `Alt+[`).
+    gtInboxNext = "inbox-next"
+      ## Next (`inbox.next`, the window's `Alt+]`).
+    gtInboxAuto = "inbox-auto"
+      ## The mark shown while auto-switch is on.
     gtWindowButton = "window-button"
       ## PLAT-69: a window button — minimize, maximize / restore, close —
       ## in a window whose title bar the application draws. `index` is the
@@ -136,6 +159,22 @@ type
     ## Which buttons a bar draws on each side, in order, left to right. Empty
     ## on both sides where the platform draws the window's frame.
 
+  GAgentHarborItem* = object
+    ## CTF-M3: the top bar's Agent Harbor item, as the host words it. Empty
+    ## `full` draws nothing (no server). `short` is drawn when `full` has no
+    ## room: the item is the way to the session list, so it gives up words
+    ## before it gives up its place.
+    full*, short*: string
+
+  GInboxGroup* = object
+    ## CTF-M7 4b: the inbox group as GPUI's caption bar draws it (CTF-P1d
+    ## step 8, D32), from `agent_harbor_sessions_bar_words.inboxGroupStateOf`.
+    ## Not `shown` draws no group (no Agent Harbor server).
+    shown*: bool
+    badge*: string
+      ## The inbox's count, "" when nothing waits (the bell stays, muted).
+    prevEnabled*, nextEnabled*, autoOn*: bool
+
   GTopSeg* = object
     part*: GTopPart
     rect*: PxRect
@@ -148,6 +187,9 @@ type
     separators*: seq[PxRect]
       ## The `.separate-bar` before each group of buttons: drawn, never hit.
     omnibarField*: bool
+    agentHarborText*: string
+      ## CTF-M3: the Agent Harbor item's text this layout draws (its full or
+      ## short form), "" when it draws none.
 
   GPopover* = object
     ## One open menu level (or the omnibar's results), in window pixels.
@@ -173,20 +215,50 @@ const
   SessionTabAddPx* = 26
     ## The strip's "+", after its tabs (`.session-tab-add`, a small image
     ## button).
+  AgentHarborTabMaxPx* = 256
+    ## CTF-M3: the widest an Agent Harbor session's tab is drawn (16rem, the
+    ## bound CTF-P1b gave the initiative tabs), its title elided. Its title
+    ## is the session's prompt, and a tab as wide as a prompt left no room
+    ## for the Agent Harbor item, the way to the sessions still waiting.
+
+  SessionTabPieGapPx* = 5
+    ## The room between a session tab's progress pie and its label.
+  SessionTabPieMode* = dmDark
+    ## The design-system mode a session tab's pie resolves its inks in: the
+    ## window's chrome (`chrome.WindowChrome`, the tabs' grounds among it) is
+    ## the Dark theme's, so the inks are resolved in the same theme as the
+    ## ground drawn under them.
 
 func sessionTabText*(t: SessionTabView): string =
-  ## What a session tab says: the agent's indicator (working ⟳, completed ✓,
-  ## failed ✗, stopped ■) and the label — the title with the agent's
-  ## `completed/total` while it works (`SessionTabView.label`).
-  let glyph =
-    if not t.agent.present: ""
-    else:
-      case t.agent.lifecycle
-      of aslConnecting, aslRunning: "⟳ "
-      of aslCompleted: "✓ "
-      of aslError: "✗ "
-      of aslCancelled, aslDisconnected: "■ "
-  glyph & (if t.label.len > 0: t.label else: t.title)
+  ## What a session tab says: its label, the title (`SessionTabView.label`).
+  ## The agent working in the session is the tab's progress pie
+  ## (`session_tabs.pieOf`), drawn before the words, and its
+  ## `completed/total` is in the tooltip.
+  if t.label.len > 0: t.label else: t.title
+
+func sessionTabGround*(active: bool): string =
+  ## The fill a session tab is drawn on (`#rrggbb`): the active tab its own
+  ## (`crTabActiveBackground`, the tertiary surface), every other tab the
+  ## strip's (`crTabStripBackground`, the window's ground). The tab's pie
+  ## takes its inks for this fill.
+  chromeOf(if active: crTabActiveBackground else: crTabStripBackground)
+
+proc sessionTabPieInks*(t: SessionTabView): Option[PieInks] =
+  ## The inks of a session tab's progress pie: its role's ink for the fill
+  ## drawn under the tab (`sessionTabGround`), in the window's theme
+  ## (`SessionTabPieMode`), the inks the Agent Harbor pies take on any
+  ## ground (`agent_harbor_palette.pieInks`: 3.3:1 on it, and the roles 20
+  ## CIEDE2000 apart). `none` for a tab with no agent, which draws no pie.
+  let pie = pieOf(t.agent)
+  if pie.isNone:
+    return none(PieInks)
+  some(ahPalette(SessionTabPieMode).pieInks(pie.get.role,
+                                            sessionTabGround(t.active)))
+
+func sessionTabPiePx*(t: SessionTabView): int =
+  ## The width a session tab's pie takes before its label, the gap after it
+  ## included: none for a tab with no agent.
+  if pieOf(t.agent).isSome: PieTabPx + SessionTabPieGapPx else: 0
 
 func omnibarDesktopPx*(width: int): int =
   ## PLAT-50: the omnibox's width in a `width`-pixel window — the desktop's
@@ -223,17 +295,48 @@ func barGroups(): seq[seq[BarItem]] =
   result.add @[(true, ord(gtbStop))]
 
 func groupsWidthPx(groups: seq[seq[BarItem]]): int =
+  ## The control row's width: its groups, each after a separator, and the
+  ## desktop's trailing gap after the last button (`ControlRowTrailPx`).
   for g in groups:
     if g.len > 0:
       result += SeparatorLeadPx + g.len * ControlPx +
                 (g.len - 1) * ControlGapPx + ControlGapPx
   if result > 0:
-    result -= ControlGapPx
+    result += ControlRowTrailPx - ControlGapPx
+
+proc inboxGroupWidthPx*(g: GInboxGroup): int =
+  ## The pixels the inbox group takes on a row: the bell, Previous and Next
+  ## as three controls a gap apart, and while auto-switch is on a gap and
+  ## the `auto` mark; 0 when the group is not shown. The caption bar holds
+  ## this much before anything else gives way, and a story frame's fit
+  ## reserves it the same way (`sessions_bar_fit`'s `groupWidth`).
+  if not g.shown: return 0
+  ControlPx * 3 + ControlGapPx * 2 +
+    (if g.autoOn: ControlGapPx + titlePx(InboxAutoText) else: 0)
+
+proc inboxGroupSegs*(g: GInboxGroup; x, rowY: int): seq[GTopSeg] =
+  ## Where each part of the inbox group goes when the group starts at `x`
+  ## on a row whose content line is at `rowY`: the bell, Previous and Next
+  ## as controls, then the `auto` mark while auto-switch is on. Empty when
+  ## the group is not shown. The caption bar lays its group out with this,
+  ## and so does a story frame.
+  if not g.shown: return
+  var gx = x
+  for part in [gtInboxBell, gtInboxPrev, gtInboxNext]:
+    result.add GTopSeg(part: part,
+                       rect: PxRect(x: gx, y: rowY - 1, w: ControlPx, h: ControlPx))
+    gx += ControlPx + ControlGapPx
+  if g.autoOn:
+    result.add GTopSeg(part: gtInboxAuto,
+                       rect: PxRect(x: gx, y: rowY, w: titlePx(InboxAutoText),
+                                    h: BarContentPx))
 
 proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
                        tabs: seq[SessionTabView]; width: int;
                        canAddTab = false;
-                       windowButtons: GWindowButtons = (@[], @[])): GTopLayout =
+                       windowButtons: GWindowButtons = (@[], @[]);
+                       agentHarbor = GAgentHarborItem();
+                       inboxGroup = GInboxGroup()): GTopLayout =
   ## Where each part goes in a `width`-pixel window — THE DESKTOP'S CAPTION
   ## BAR, measured on the Electron front-end (2026-10-17): the menu button,
   ## the button groups each after a separator, the omnibox centred between
@@ -265,13 +368,33 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
   let rowY = band.y + BarContentTopPx
   let omnibarOpen = not omnibar.isNil and omnibar.isOpen
   var tabW: seq[int] = @[]
-  if tabs.len >= 2:
+  var holdsAgentTab = false
+  for t in tabs:
+    if t.agentSession: holdsAgentTab = true
+  # CTF-M3: an opened Agent Harbor session's tab is drawn even alone, so its
+  # title and its close control are on screen (as in the terminal).
+  if tabs.len >= 2 or holdsAgentTab:
     for t in tabs:
-      tabW.add titlePx(sessionTabText(t)) +
-               (if t.closable: SessionTabClosePx else: 0)
+      let w = titlePx(sessionTabText(t)) + sessionTabPiePx(t) +
+              (if t.closable: SessionTabClosePx else: 0)
+      tabW.add(if t.agentSession: min(w, AgentHarborTabMaxPx) else: w)
   var after = OmnibarTabGapPx
   for w in tabW: after += w + SessionTabGapPx
   if canAddTab: after += SessionTabAddPx
+  # CTF-M7 4b: the inbox group, right-aligned at the strip's end (D32). Its
+  # width is held before anything else gives way, so the tools, the
+  # controls, the Agent Harbor item and the tabs go first and the group is
+  # drawn whole; where even the menu button, the omnibox's icon and the
+  # group cannot share the row, it is not drawn at all.
+  var groupW = 0
+  if inboxGroup.shown:
+    let want = inboxGroupWidthPx(inboxGroup)
+    if x0 + MenuButtonPx + MenuPartGapPx + OmnibarIconPx + OmnibarTabGapPx +
+        SessionTabGapPx + want <= x1:
+      groupW = want
+      after += SessionTabGapPx + groupW
+  let stripEnd = if groupW > 0: x1 - groupW - SessionTabGapPx else: x1
+    ## Where the tabs, the "+" and the item must end.
   # The groups that fit, dropping tools then controls by priority.
   var groups = barGroups()
   let controlsStart = x0 + MenuButtonPx + MenuPartGapPx
@@ -309,6 +432,18 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
                                            h: ControlPx))
       x += ControlPx + ControlGapPx
   let controlsW = groupsWidthPx(kept)
+  # CTF-M3: the Agent Harbor item, after the controls kept their places and
+  # before the omnibox's field: its full text, else its short one, else none.
+  var itemW = 0
+  for text in [agentHarbor.full, agentHarbor.short]:
+    if text.len == 0: continue
+    let w = titlePx(text)
+    if controlsStart + controlsW + MenuPartGapPx + OmnibarIconPx + after +
+        SessionTabGapPx + w <= x1:
+      itemW = w
+      result.agentHarborText = text
+      break
+  if itemW > 0: after += SessionTabGapPx + itemW
   # The omnibox: its slot centred between two equal-share neighbours, never
   # over the controls, shrunk (to its icon at last) to leave the tabs room.
   let want = omnibarDesktopPx(width)
@@ -327,7 +462,7 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
                                          w: slotW - inset, h: ControlPx))
   x = slotX + slotW + OmnibarTabGapPx
   for i, w in tabW:
-    if x + w > x1:
+    if x + w > stripEnd:
       break
     let r = PxRect(x: x, y: rowY, w: w, h: BarContentPx)
     # The close control FIRST, so a press on it is not the tab's
@@ -341,10 +476,20 @@ proc gpuiTopBarLayout*(menu: MenuVM; omnibar: OmnibarVM;
     x += w + SessionTabGapPx
   # PLAT-49 part B: the "+", after the tabs (with one session, on its own):
   # the desktop's add control is there either way.
-  if canAddTab and x + SessionTabAddPx <= x1:
+  if canAddTab and x + SessionTabAddPx <= stripEnd:
     result.segs.add GTopSeg(part: gtTabAdd,
                             rect: PxRect(x: x, y: rowY,
                                          w: SessionTabAddPx, h: BarContentPx))
+    x += SessionTabAddPx + SessionTabGapPx
+  if itemW > 0:
+    if x + itemW <= stripEnd:
+      result.segs.add GTopSeg(part: gtAgentHarbor,
+                              rect: PxRect(x: x, y: rowY, w: itemW,
+                                           h: BarContentPx))
+    else:
+      result.agentHarborText = ""
+  if groupW > 0:
+    result.segs.add inboxGroupSegs(inboxGroup, x1 - groupW, rowY)
   result.segs.add rightSegs
 
 proc segOf*(lay: GTopLayout; part: GTopPart; index = 0): GTopSeg =
@@ -354,6 +499,30 @@ proc segOf*(lay: GTopLayout; part: GTopPart; index = 0): GTopSeg =
                            s.index == index):
       return s
   GTopSeg(part: part, rect: PxRect(), index: -1)
+
+proc agentHarborMenuAnchor*(lay: GTopLayout): tuple[x, y: int] =
+  ## CTF-M3: where the session list opens, its top-left corner under the
+  ## item's left edge (the program menu's popovers drop the same way).
+  let s = lay.segOf(gtAgentHarbor)
+  (s.rect.x, s.rect.y + s.rect.h)
+
+const
+  InboxPopoverPx* = 352
+    ## CTF-M7 4b: the inbox popover's width, CTF-P3's `sidebar` size of the
+    ## Inbox panel (CTF-P1d step 8 D34).
+  InboxPopoverMaxHeightPx* = 480
+    ## Its height where the window has it; the panel scrolls the rest.
+
+proc inboxPopoverRect*(lay: GTopLayout; viewportW, viewportH: int): PxRect =
+  ## Where the bell's popover opens: under the band, its right edge at the
+  ## bell's, moved left where it would leave the window, as tall as
+  ## `InboxPopoverMaxHeightPx` where the window has it. Zero with no bell.
+  let bell = lay.segOf(gtInboxBell).rect
+  if bell.w <= 0: return
+  let w = min(InboxPopoverPx, max(0, viewportW))
+  let x = clamp(bell.x + bell.w - w, 0, max(0, viewportW - w))
+  let y = lay.band.y + lay.band.h
+  PxRect(x: x, y: y, w: w, h: max(0, min(InboxPopoverMaxHeightPx, viewportH - y - 8)))
 
 proc topBarHitAt*(lay: GTopLayout; x, y: int): GTopSeg =
   ## The part under a pixel; `index = -1` and an empty rect for none.

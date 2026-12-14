@@ -263,12 +263,16 @@ ARMS = [
         "M3", WRAP,
         "  result.add DisplayRow(line: line, startByte: startByte, endByte: m.byteLen,\n"
         "                        startColumn: startColumn,\n"
-        "                        width: (if wrapColumn > 0: m.width - startColumn\n"
-        "                                else: cells))\n",
+        "                        width: (if wrapColumn > 0:\n"
+        "                                  rowIndent + m.width - startColumn\n"
+        "                                else: cells),\n"
+        "                        indent: rowIndent)\n",
         "  result.add DisplayRow(line: line, startByte: startByte, endByte: m.byteLen,\n"
         "                        startColumn: startColumn,\n"
-        "                        width: (if wrapColumn > 0: m.width - startColumn\n"
-        "                                else: cells))\n"
+        "                        width: (if wrapColumn > 0:\n"
+        "                                  rowIndent + m.width - startColumn\n"
+        "                                else: cells),\n"
+        "                        indent: rowIndent)\n"
         "  if result.len > 1:\n"
         "    var rev: seq[DisplayRow] = @[]\n"
         "    for k in countdown(result.len - 1, 0): rev.add result[k]\n"
@@ -314,8 +318,8 @@ ARMS = [
     ),
     Arm(
         "M6", WRAP,
-        "  let firstLine = max(0, c.lineStart.upperBound(loA) - 1)\n",
-        "  let firstLine = max(0, c.lineStart.upperBound(loA) - 1) + 1\n",
+        "  let firstLine = max(0, c.lineAtOffset(loA))\n",
+        "  let firstLine = max(0, c.lineAtOffset(loA)) + 1\n",
         C6_TABS,
         "INVALIDATION SKIPS THE REGION ABOVE THE EDIT. The recomputed span now "
         "starts at the edit's LAST line rather than its first, so an edit "
@@ -381,8 +385,8 @@ ARMS = [
     ),
     Arm(
         "M11", WRAP,
-        "    if col < rs[k].startColumn + rs[k].width:\n",
-        "    if col <= rs[k].startColumn + rs[k].width:\n",
+        "    if col < rs[k].startColumn + rs[k].width - rs[k].indent:\n",
+        "    if col <= rs[k].startColumn + rs[k].width - rs[k].indent:\n",
         X_BOUNDARY,
         "A POSITION AT A WRAP BOUNDARY RESOLVES TO THE END OF THE PRECEDING "
         "ROW instead of the start of the following one. Both answers name the "
@@ -401,8 +405,8 @@ ARMS = [
     # `X_WIDE`'s `c2.rowCount == 3` reads.
     Arm(
         "M12", WRAP,
-        "      if cells > 0 and cells + c.cells > wrapColumn:\n",
-        "      if (cells > 0 or result.len == 0) and cells + c.cells > wrapColumn:\n",
+        "      if cells > 0 and cells + c.cells > wrapColumn - rowIndent:\n",
+        "      if (cells > 0 or result.len == 0) and cells + c.cells > wrapColumn - rowIndent:\n",
         X_WIDE,
         "A CLUSTER WIDER THAN THE WRAP COLUMN THAT STARTS A LINE IS PUSHED "
         "ONTO AN EMPTY ROW FIRST — the loop emits a zero-width row before it. "
@@ -905,7 +909,13 @@ def main() -> int:
     if control.failed or not control.ran:
         print(f"CONTROL IS NOT GREEN: rc={control.rc} failed={control.failed}")
         return 1
-    missing = [c for c in NAMED_CASES if c not in control.passed]
+    # THE SIX LAW CHECKS ARE WHOLE-RUN CHECKS, NOT CASES. Each aggregates what
+    # the cell cases counted, so it is a `whenEveryTestRan` check
+    # (src/common/assertion_tally.nim): `[FAILED] LAW-Cn` and exit 1 when it
+    # fails, no result line when it passes. A control that exited 0 has them.
+    whole_run = {L_C1, L_C2, L_C3, L_C4, L_C5, L_C6}
+    missing = [c for c in NAMED_CASES if c not in control.passed and
+               not (c in whole_run and control.rc == 0)]
     if missing:
         print(f"CONTROL DID NOT RUN {len(missing)} NAMED CASES: {missing}")
         return 1

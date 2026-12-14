@@ -36,11 +36,13 @@ import kdom except Location
 # The panel host (Shared-DOM-Front-Ends D4): the factory below mounts the
 # converted panes into the container it creates, and disposes them with it.
 import ./panel_host
+import ./low_level_code_host
 import ../viewmodel/input/dom_pointer
 from ./session_viewmodels import tabScopedKey
 from ./pane_host_lookup import findPaneHost
 from isonim/web/dom_api import nil
-from ../headless_app/layout_model import sharedDefaultDocked, DockedPane
+from ct_docking_layout/layout_model import DockedPane
+from ../headless_app/codetracer_panes import sharedDefaultDocked, pane
 from ../headless_app/desktop_panes import PaneContent, paneOfContent
 # Extensibility-Model.md §6.1, §11: an installed plugin's contributed pane.
 from ./plugin_panes import mountPluginPane
@@ -2436,6 +2438,10 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
       markPanelTab(tab.element, state.content)
       injectPinButton(tab.element, proc() =
         pinPanel(cast[GoldenLayout](layout), genericContentItem, AutoHideEdge.Left))
+      if state.content == Content.LowLevelCode:
+        let curSession = panelSession()
+        if not curSession.isNil and not curSession.lowLevelCodeVM.isNil:
+          syncLowLevelTabChrome(tab.element, curSession.lowLevelCodeVM)
 
       let tabEl = cast[Element](tab.element)
       if not tabEl.isNil:
@@ -2491,6 +2497,14 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
   # second restore would duplicate every pinned panel in the strips.
   if not autoHideStateRestored:
     autoHideStateRestored = true
+    # Apply `autoHide:` config defaults before the saved-state restore so
+    # that `restoreAutoHideState` wins when the user has previously toggled
+    # the mode via the UI, while a fresh session picks up the config value
+    # (issue #810).
+    if not data.config.isNil and not data.config.autoHide.isNil and
+        not autoHideState.isNil:
+      autoHideState.leftMinimal  = data.config.autoHide.leftMinimal
+      autoHideState.rightMinimal = data.config.autoHide.rightMinimal
     let savedAutoHideState = requestSavedAutoHideState()
     if not savedAutoHideState.isNil and not savedAutoHideState.isUndefined:
       restoreAutoHideState(savedAutoHideState)
@@ -2688,7 +2702,7 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
       label: cstring   ## The component label used as DOM id and renderer key
 
     # PLAT-48: THE FOOTER IS THE SHARED DEFAULT'S DOCKED PANES
-    # (`layout_model.sharedDefaultDocked`), translated through the one table
+    # (`codetracer_panes.sharedDefaultDocked`), translated through the one table
     # that relates a `PaneKind` to the desktop's `Content` and component
     # label (`desktop_panes.PaneContent`). The terminal and the GPUI window
     # draw the same list as their bottom dock strip, so the three front-ends

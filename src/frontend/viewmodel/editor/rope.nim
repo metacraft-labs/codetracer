@@ -301,7 +301,18 @@ proc lineOfOffset*(r: Rope; offset: int): int =
 proc appendSlice(n: RopeNode; a, b: int; dest: var string) =
   if n.isNil or b <= 0 or a >= n.bytes or a >= b: return
   if n.height == 0:
-    dest.add n.text[max(a, 0) ..< min(b, n.text.len)]
+    let lo = max(a, 0)
+    let hi = min(b, n.text.len)
+    when defined(js):
+      dest.add n.text[lo ..< hi]
+    else:
+      # One block copy into the pre-sized result, not a slice string per
+      # leaf: building a 1,000,000-line document's text from its ~160,000
+      # leaves cost ~100 ms through the slices (PLAT-94).
+      if hi > lo:
+        let at = dest.len
+        dest.setLen(at + hi - lo)
+        copyMem(addr dest[at], unsafeAddr n.text[lo], hi - lo)
     return
   var acc = 0
   for kid in n.kids:
@@ -315,6 +326,11 @@ proc sliceBytes*(r: Rope; a, b: int): string =
   let hi = max(lo, min(b, r.root.bytes))
   result = newStringOfCap(hi - lo)
   appendSlice(r.root, lo, hi, result)
+
+proc docLenOf*(r: Rope): int = len(r)
+  ## `change_set.invert`'s view of a rope: its length…
+proc docSliceOf*(r: Rope; a, b: int): string = sliceBytes(r, a, b)
+  ## …and the bytes of a span, read without building the whole text.
 
 proc text*(r: Rope): string =
   r.sliceBytes(0, r.root.bytes)

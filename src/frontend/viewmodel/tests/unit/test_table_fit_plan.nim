@@ -20,6 +20,7 @@
 ## No mocks: pure values. Runs on the C and the JS backends.
 
 import std/unittest
+import ../../../../common/assertion_tally
 
 import ../../views/table_fit_plan
 
@@ -135,7 +136,5 @@ suite "a cut cell (§5.1), from its measured width":
     ck cellColumn("variables|a.b|value") == "value"
     ck cellColumn("malformed") == ""
 
-suite "the end":
-
-  test "the suite ran every assertion":
-    check CHECKS == ExpectedAssertions
+whenEveryTestRan "the suite ran every assertion":
+  check CHECKS == ExpectedAssertions

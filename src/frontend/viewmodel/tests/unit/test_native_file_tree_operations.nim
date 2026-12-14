@@ -28,6 +28,7 @@
 ## no filesystem (rejected from vm-unit-js and vm-unit-wasm).
 
 import std/[os, strutils, tempfiles, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[signals, computation, owner]
 import host/native_file_tree
@@ -212,7 +213,6 @@ suite "native Files operations: through the shared Files model":
     else: delEnv("XDG_DATA_HOME")
     removeDir(p)
 
-suite "native Files operations: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

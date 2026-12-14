@@ -31,7 +31,12 @@ for command in \
 	'        run: nix develop .#ci --command just verify-wasm-recordings'; do
 	grep -Fxq -- "$command" <<<"$lane" || fail "missing required command: $command"
 done
-if grep -Eq 'continue-on-error:|if:|\|\|[[:space:]]*(true|:)' <<<"$lane"; then
+# The job-level selector every codetracer.yml job carries since 4fa52c6a06b
+# (a dispatch can run named jobs only) chooses whether the job runs at all. It
+# skips no step of a run that happens, so it is not what this check forbids.
+selector="    if: \${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['wasm-recordings']) }}"
+steps="$(grep -vxF -- "$selector" <<<"$lane")"
+if grep -Eq 'continue-on-error:|if:|\|\|[[:space:]]*(true|:)' <<<"$steps"; then
 	fail 'the required fixture lane must not suppress failures or skip steps'
 fi
 grep -Eq '^      - wasm-recordings$' <<<"$(job ci-verdict)" || fail 'ci-verdict must require the fixture lane'

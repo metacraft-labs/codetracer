@@ -19,6 +19,7 @@
 ## (TermAssert + libvterm).
 
 import std/[monotimes, os, strutils, times, unittest]
+import ../../../../common/assertion_tally
 from std/unicode import runeLen
 
 import term_assert
@@ -166,5 +167,5 @@ ct record -o rec-build prog.py
     sess.close()
     removeDir(base)
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check countedAssertions == ExpectedAssertions

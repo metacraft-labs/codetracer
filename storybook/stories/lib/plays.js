@@ -81,10 +81,291 @@ const initiativesCheck = (assert) => hostCheck(".agent-harbor-initiatives", asse
 const progressCheck = (assert) => hostCheck(".agent-harbor-progress", assert);
 const initiativeTabsCheck = (assert) => hostCheck(".ah-initiative-tab-bar", assert);
 
+// What a strip's `+N` chip draws: its count, and, when a tab it hides failed
+// or waits, one pie of that tab's role with no wedge (the unknown shape: a
+// chip has no progress), named by the chip's own words; no pie when nothing
+// hidden waits or failed; and never the old status mark (a `::before` dot;
+// the chip's `::before` is the overflow control's chevron).
+const CHIP_ROLES = { "ah-att-failed": "error", "ah-att-needs-input": "warning" };
+// The pie's grounds (the palette's `PieGround`), each probed for its colour
+// through the generated sheet's band rule (`.ah-pie-band-<ground>`), and the
+// 3.3:1 ink floor (the palette's `PieInkFloor`).
+const PIE_GROUNDS = ["window", "panel", "active-tab", "selected-row", "menu", "band", "strip"];
+const PIE_INK_FLOOR = 3.3;
+const pieRgb = (css) => (css.match(/[\d.]+/g) ?? []).map(Number);
+const pieOpaque = (css) => { const c = pieRgb(css); return c.length >= 3 && (c.length < 4 || c[3] > 0); };
+// `#rrggbb` of a computed colour: `rgb()`/`rgba()`, or a custom property's
+// `#rgb`/`#rrggbb` as the sheet wrote it.
+const pieHex = (css) => css.startsWith("#")
+  ? (css.length === 4 ? "#" + [...css.slice(1)].map((d) => d + d).join("") : css).toLowerCase()
+  : "#" + pieRgb(css).slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+function pieLuminance(hex) {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+// WCAG 2.2 contrast ratio (https://www.w3.org/TR/WCAG22/#dfn-contrast-ratio).
+function pieContrast(a, b) {
+  const [x, y] = [pieLuminance(a), pieLuminance(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+const pieApart = (a, b) => Math.max(...[1, 3, 5].map((i) => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16))));
+// The opaque fill the browser paints under `el`: its own background, else
+// the nearest ancestor's, each read settled (its transition held off, as
+// `settledColor` does), so a theme switch's fade is not read as a fill.
+function pieFillUnder(el) {
+  for (let n = el; n; n = n.parentElement) {
+    const before = n.style.transition;
+    n.style.transition = "none";
+    try {
+      const c = getComputedStyle(n).backgroundColor;
+      if (pieOpaque(c)) return pieHex(c);
+    } finally {
+      n.style.transition = before;
+    }
+  }
+  return pieHex(getComputedStyle(document.body).backgroundColor);
+}
+// A probe element's computed value, under `document.body`, removed after.
+function pieProbe(className, read) {
+  const p = document.createElement("span");
+  p.className = className;
+  document.body.appendChild(p);
+  try { return read(getComputedStyle(p)); } finally { p.remove(); }
+}
+// The ink the browser paints a pie in: its unknown shape's dot, else its
+// ring (the inset box-shadow, whose computed value starts with the colour).
+function pieInkOf(pie) {
+  const dot = pie.querySelector(".ah-pie-dot");
+  if (dot) return getComputedStyle(dot).backgroundColor;
+  return (getComputedStyle(pie).boxShadow.match(/rgba?\([^)]*\)/) ?? [""])[0];
+}
+// A pie against the fill actually painted under `site` (a chip, a menu
+// item): that fill is one of the pie's grounds, the pie's full ink is that
+// ground's ink for the role (`pieInks`, as the generated sheet states it),
+// and it holds the 3.3:1 ink floor against the fill. Each failure says the
+// measured ratio.
+async function pieInkOnFill(site, pie, role, what) {
+  // Read once the theme's sheet has applied: the ink is a custom property
+  // of that sheet, and transparent until it has loaded.
+  await waitUntil(() => pieOpaque(pieInkOf(pie)), `${what}'s ink`);
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const fill = pieFillUnder(site);
+  const ink = pieHex(pieInkOf(pie));
+  const ratio = pieContrast(ink, fill);
+  const said = `${what}'s ${role} pie ${ink} on its fill ${fill}: ${ratio.toFixed(2)}:1`;
+  if (ratio < PIE_INK_FLOOR) throw new Error(`${said}, under the ${PIE_INK_FLOOR}:1 floor`);
+  const grounds = PIE_GROUNDS.filter((g) => {
+    const c = pieProbe(`ah-pie-band ah-pie-band-${g}`, (st) => st.backgroundColor);
+    return pieOpaque(c) && pieApart(pieHex(c), fill) <= 1;
+  });
+  if (grounds.length === 0) throw new Error(`${said}; ${fill} is none of the pie's grounds`);
+  const inks = grounds.map((g) =>
+    pieHex(pieProbe(`ah-pie ah-pie-on-${g} ah-pie-${role}`, (st) => st.getPropertyValue("--ah-pie-wedge").trim())));
+  if (!inks.some((i) => pieApart(i, ink) <= 1)) {
+    throw new Error(`${said}; not the ${role} ink of ${grounds.join("/")} (${inks.join(", ")})`);
+  }
+}
+// Every `+N` chip under `el`: its count, one pie of the most severe hidden
+// tab's role where it hides one that failed or waits, none otherwise, and
+// no `::before` mark. `least` is the story's floor: the chips it must draw,
+// and how many of them carry a pie, so a story whose chip or pie went away
+// does not pass by checking nothing.
+async function chipsDrawn(el, least = { chips: 0, pies: 0 }) {
+  let chips = 0;
+  let pied = 0;
+  for (const chip of el.querySelectorAll(".ah-tab-overflow-count")) {
+    chips += 1;
+    expect(chip.textContent).toMatch(/^\+\d+$/);
+    // The chip is CodeTracer's own overflow control (`.session-tab-overflow`,
+    // session_tabs.styl), whose `::before` is its chevron, painted in the
+    // chip's own colour. The old status mark was a round `::before` dot in a
+    // status ink. So a `::before` the chip draws is that chevron, never a dot.
+    const mark = getComputedStyle(chip, "::before");
+    if (mark.content !== "none") {
+      expect(mark.maskImage).toContain("build_chevron_down");
+      expect(mark.borderRadius).not.toBe("50%");
+      expect(mark.backgroundColor).toBe(getComputedStyle(chip).color);
+    }
+    const role = Object.entries(CHIP_ROLES).find(([c]) => chip.classList.contains(c))?.[1];
+    const pies = chip.querySelectorAll(":scope > .ah-chip-pie > .ah-pie");
+    if (!role) {
+      expect(chip.querySelectorAll(".ah-pie").length).toBe(0);
+      continue;
+    }
+    expect(pies.length).toBe(1);
+    pied += 1;
+    expect(pies[0].getAttribute("data-ah-pie-role")).toBe(role);
+    expect(pies[0].classList.contains("ah-pie-unknown")).toBe(true);
+    expect(pies[0].getAttribute("role")).toBe("img");
+    expect(pies[0].getAttribute("aria-label")).toBe(chip.getAttribute("title"));
+    await pieInkOnFill(chip, pies[0], role, "the +N chip");
+  }
+  expect(chips).toBeGreaterThanOrEqual(least.chips);
+  expect(pied).toBeGreaterThanOrEqual(least.pies);
+}
+
+// A dropdown item's state, by its class: a session's attention
+// (`ah-att-*`) or an initiative's state (`ah-ist-*`), and the pie role each
+// takes (the palette's `PieRole`).
+const ITEM_ROLES = {
+  "ah-att-needs-input": "warning", "ah-att-running": "success", "ah-att-queued": "info",
+  "ah-att-failed": "error", "ah-att-idle": "idle", "ah-att-ended": "ended",
+  "ah-ist-needs-input": "warning", "ah-ist-working": "success", "ah-ist-blocked": "error",
+  "ah-ist-idle": "idle", "ah-ist-ended": "ended",
+};
+// Every item of the open dropdown `menu` (a selector under `el`): one pie in
+// its pie holder, of its state's role, named by its words; no old mark
+// (`.ah-tab-mark`, `.ah-tab-progress`); no `n/m` or `%` among its words; and
+// its ink that of the fill painted under the item (the menu's, or the
+// active item's). `least` is the items the story's menu must draw.
+async function menuPiesDrawn(el, menu, least = 1) {
+  const items = el.querySelectorAll(`${menu} .ah-tab-overflow-item`);
+  expect(items.length).toBeGreaterThanOrEqual(least);
+  for (const item of items) {
+    const role = Object.entries(ITEM_ROLES).find(([c]) => item.classList.contains(c))?.[1];
+    expect(role).toBeTruthy();
+    expect(item.querySelector(".ah-tab-mark, .ah-tab-progress")).toBeNull();
+    expect(item.textContent).not.toMatch(/\d\/\d|%/);
+    const pies = item.querySelectorAll(":scope > .ah-menu-pie > .ah-pie");
+    expect(pies.length).toBe(1);
+    expect(item.querySelectorAll(".ah-pie").length).toBe(1);
+    expect(pies[0].getAttribute("data-ah-pie-role")).toBe(role);
+    expect(pies[0].getAttribute("role")).toBe("img");
+    expect(pies[0].getAttribute("aria-label")).toMatch(/\S/);
+    await pieInkOnFill(item, pies[0], role, "a menu item");
+  }
+}
+
+// Every session line under `el` (`.ah-initiative-session`: under an
+// initiative of the Initiatives panel, or in an initiative's popup): one pie
+// in its pie holder, of its session's role, named by its words; its status
+// word still drawn; no old mark; and its ink that of the fill painted under
+// the line (its row's: the panel, the band of every other row or the
+// selected row; or the popup's). `least` is the lines the story must draw.
+async function linePiesDrawn(el, least = 1) {
+  const lines = el.querySelectorAll(".ah-initiative-session");
+  expect(lines.length).toBeGreaterThanOrEqual(least);
+  for (const line of lines) {
+    const role = Object.entries(ITEM_ROLES).find(([c]) => line.classList.contains(c))?.[1];
+    expect(role).toBeTruthy();
+    expect(line.querySelector(".ah-tab-mark")).toBeNull();
+    expect(line.querySelector(".ah-initiative-session-status")?.textContent).toMatch(/\S/);
+    const pies = line.querySelectorAll(":scope > .ah-line-pie > .ah-pie");
+    expect(pies.length).toBe(1);
+    expect(line.querySelectorAll(".ah-pie").length).toBe(1);
+    expect(pies[0].getAttribute("data-ah-pie-role")).toBe(role);
+    expect(pies[0].getAttribute("role")).toBe("img");
+    expect(pies[0].getAttribute("aria-label")).toMatch(/\S/);
+    await pieInkOnFill(line, pies[0], role, "a session line");
+  }
+}
+
+// Every initiative of the Initiatives panel under `el`: its line
+// (`.ah-initiative-head`) draws one pie in its pie holder after its fold
+// control, of its state's role, named by its words (its milestones); no old
+// mark and no `n/m · p%` on the line; the row's tooltip its name, then its
+// milestones (the source's own words for them, `3 of 19 milestones · 16%`,
+// where it gave them, else the pie's words: `initiativeTooltip`); and its
+// ink that of the fill painted under the row (the panel, the band of every
+// other row, or the selected row). `least` is the rows the story must draw;
+// `el` may be one row.
+async function initiativeLinePiesDrawn(el, least = 1) {
+  const rows = el.matches(".ah-initiative-row") ? [el] : [...el.querySelectorAll(".ah-initiative-row")];
+  expect(rows.length).toBeGreaterThanOrEqual(least);
+  for (const row of rows) {
+    const role = Object.entries(ITEM_ROLES).find(([c]) => row.classList.contains(c))?.[1];
+    expect(role).toBeTruthy();
+    const head = row.querySelector(".ah-initiative-head");
+    expect(head.querySelector(".ah-tab-mark, .ah-initiative-progress-text")).toBeNull();
+    expect(head.textContent).not.toMatch(/\d\/\d|%/);
+    const pies = head.querySelectorAll(":scope > .ah-line-pie > .ah-pie");
+    expect(pies.length).toBe(1);
+    expect(head.querySelectorAll(".ah-pie").length).toBe(1);
+    expect(head.children[0].classList.contains("ah-initiative-fold")).toBe(true);
+    expect(head.children[1].classList.contains("ah-line-pie")).toBe(true);
+    expect(pies[0].getAttribute("data-ah-pie-role")).toBe(role);
+    expect(pies[0].getAttribute("role")).toBe("img");
+    const label = pies[0].getAttribute("aria-label");
+    expect(label).toMatch(/milestone|unknown/);
+    const title = row.getAttribute("title");
+    const name = head.querySelector(".ah-initiative-title").textContent;
+    expect(title.startsWith(`${name} \u00b7 `)).toBe(true);
+    const counted = label.match(/\d+ of \d+ milestones?/);
+    expect(counted ? title.includes(counted[0]) : title.endsWith(` \u00b7 ${label}`)).toBe(true);
+    await pieInkOnFill(head, pies[0], role, "an initiative's line");
+  }
+}
+
+// The session list under `el` (`.ah-session-list`): every row (the
+// collapsed rail's too) draws one pie in its pie holder, of its session's
+// role, named by its words, no old mark, in the ink of the fill painted
+// under the row (the panel, or the selected-row ground of the active row);
+// every initiative node draws one pie of its state's role, in the panel's
+// ink, no old mark and no `n/m` or `%` on its line, its tooltip ending in
+// the pie's words (its milestones); the node of no initiative draws none.
+// `least` is what the story must draw: rows, and nodes with a pie.
+async function listPiesDrawn(el, least = { rows: 1, nodes: 0 }) {
+  const rows = el.querySelectorAll(".ah-session-row");
+  expect(rows.length).toBeGreaterThanOrEqual(least.rows);
+  for (const row of rows) {
+    const role = Object.entries(ITEM_ROLES).find(([c]) => row.classList.contains(c))?.[1];
+    expect(role).toBeTruthy();
+    expect(row.querySelector(".ah-tab-mark")).toBeNull();
+    const pies = row.querySelectorAll(":scope > .ah-line-pie > .ah-pie");
+    expect(pies.length).toBe(1);
+    expect(row.querySelectorAll(".ah-pie").length).toBe(1);
+    expect(pies[0].getAttribute("data-ah-pie-role")).toBe(role);
+    expect(pies[0].getAttribute("role")).toBe("img");
+    expect(pies[0].getAttribute("aria-label")).toMatch(/\S/);
+    await pieInkOnFill(row, pies[0], role, "a session list row");
+  }
+  let pied = 0;
+  for (const node of el.querySelectorAll(".ah-session-group-header")) {
+    expect(node.querySelector(".ah-tab-mark, .ah-tab-progress")).toBeNull();
+    expect(node.textContent).not.toMatch(/\d\/\d|%/);
+    const pies = node.querySelectorAll(":scope > .ah-line-pie > .ah-pie");
+    expect(node.querySelectorAll(".ah-pie").length).toBe(pies.length);
+    if (pies.length === 0) {
+      expect(node.getAttribute("title")).not.toContain(" \u00b7 ");
+      continue;
+    }
+    expect(pies.length).toBe(1);
+    pied += 1;
+    const role = Object.entries(ITEM_ROLES).find(([c]) => node.classList.contains(c))?.[1];
+    expect(role).toBeTruthy();
+    expect(pies[0].getAttribute("data-ah-pie-role")).toBe(role);
+    const label = pies[0].getAttribute("aria-label");
+    expect(label).toMatch(/milestone|unknown/);
+    expect(node.getAttribute("title").endsWith(` \u00b7 ${label}`)).toBe(true);
+    await pieInkOnFill(node, pies[0], role, "a session list node");
+  }
+  expect(pied).toBeGreaterThanOrEqual(least.nodes);
+}
+
+// The initiative popup's header: one pie, the pie of the tab the popup
+// hangs from (its role, share and words), no old mark, in the ink of the
+// popup's fill; then its session lines (`linePiesDrawn`).
+async function popupPiesDrawn(el) {
+  const popup = await waitFor(el, ".ah-initiative-popup");
+  expect(popup.querySelector(".ah-tab-mark")).toBeNull();
+  const head = popup.querySelector(":scope > .ah-popup-head");
+  const pies = head.querySelectorAll(":scope > .ah-line-pie > .ah-pie");
+  expect(pies.length).toBe(1);
+  expect(head.querySelectorAll(".ah-pie").length).toBe(1);
+  const tabPie = popup.closest(".ah-initiative-tab").querySelector(":scope > .ah-tab-pie > .ah-pie");
+  for (const a of ["data-ah-pie-role", "data-ah-pie-p", "aria-label"]) {
+    expect(pies[0].getAttribute(a)).toBe(tabPie.getAttribute(a));
+  }
+  expect(pies[0].classList.contains("ah-pie-unknown")).toBe(tabPie.classList.contains("ah-pie-unknown"));
+  await pieInkOnFill(head, pies[0], pies[0].getAttribute("data-ah-pie-role"), "the popup's header");
+  await linePiesDrawn(popup);
+}
+
 // What every story of the initiative bar with tabs must draw: the tabs, each
 // with its progress pie (one, named by its words) and its state class, its
 // `n/m` in its tooltip rather than on the tab, and exactly one active.
-async function initiativeTabsDrawn(el) {
+async function initiativeTabsDrawn(el, chips = { chips: 0, pies: 0 }) {
   await waitFor(el, ".ah-initiative-tab");
   expect(el.querySelectorAll(".ah-initiative-tab").length).toBeGreaterThan(0);
   for (const tab of el.querySelectorAll(".ah-initiative-tab")) {
@@ -97,6 +378,7 @@ async function initiativeTabsDrawn(el) {
     expect([...tab.classList].some((c) => c.startsWith("ah-ist-"))).toBe(true);
   }
   expect(el.querySelectorAll(".ah-initiative-tab.active").length).toBe(1);
+  await chipsDrawn(el, chips);
 }
 
 // A strip's +N menu hangs from its chip: its right edge on the chip's right
@@ -510,20 +792,30 @@ const composerChecks = {
 // panel's own ground, and no shadow -- except the focused line's one inset
 // bar (`.ah-activity-focused`, `box-shadow: inset`), which is a bar, not a
 // fill.
+//
+// A message's links (CTF-P4) bring controls into a line: a trace's button
+// and what follows it (`.ah-trace-actions`), and a file link's menu of
+// targets (`.ah-file-menu-host`). Those are the design system's controls,
+// drawn with grounds of their own by design, as P3's buttons are, so they
+// are not read; nor is the focus ring of a link the keyboard is on. Every
+// part of the line around them still is.
 const TRANSPARENT = new Set(["rgba(0, 0, 0, 0)", "transparent"]);
+const LINE_CONTROLS = ".ah-trace-actions, .ah-file-menu-host";
 function cardlessProblems(panel) {
   const ground = getComputedStyle(panel).backgroundColor;
   const problems = [];
   for (const line of panel.querySelectorAll("[data-ah-line]")) {
     const id = line.getAttribute("data-ah-line");
     for (const e of [line, ...line.querySelectorAll("*")]) {
+      if (e !== line && e.closest(LINE_CONTROLS)) continue;
       const cs = getComputedStyle(e);
       for (const side of ["Top", "Right", "Bottom", "Left"]) {
         if (parseFloat(cs[`border${side}Width`]) > 0 && cs[`border${side}Style`] !== "none") {
           problems.push(`${id}: a ${side.toLowerCase()} border on ${e.className}`);
         }
       }
-      if (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) {
+      if (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0 &&
+          !e.matches(".ah-link:focus-visible")) {
         problems.push(`${id}: an outline on ${e.className}`);
       }
       if (!TRANSPARENT.has(cs.backgroundColor) && cs.backgroundColor !== ground) {
@@ -1390,6 +1682,8 @@ const centerChecks = {
     const panel = center.querySelector(".ah-cc-initiatives .agent-harbor-initiatives");
     expect(panel).toBeTruthy();
     expect(panel.querySelectorAll(".ah-initiative-row").length).toBe(4);
+    await initiativeLinePiesDrawn(panel, 4);
+    await linePiesDrawn(panel);
     // In inbox order: the two questions, the longest waiting first, then the
     // ended turn.
     expect(waitingTitles(center)).toEqual([
@@ -1633,7 +1927,9 @@ const centerChecks = {
     }
   }),
   // L7: the control center itself, under the caption tabs.
-  "layout-l7-control-center": async ({ canvasElement }) => {
+  "layout-l7-control-center": async (context) => {
+    await layoutSessionsBar(context);
+    const { canvasElement } = context;
     const center = await waitFor(canvasElement, ".ah-control-center", 30000);
     expect(center.closest(".ah-control-center-tab")).toBeTruthy();
     expect(center.querySelectorAll(".ah-cc-waiting-row").length).toBe(3);
@@ -1643,7 +1939,806 @@ const centerChecks = {
   },
 };
 
+// The sessions bar's frames (`agent-harbor-sessions-bar`): a window with an
+// empty body and the Agent Harbor sessions bar where the story's setting puts
+// it -- its line in the caption bar (`top`) or the status line (`bottom`),
+// its extra rows above the caption bar's controls or below the status line,
+// or no tabs in either bar and the docked list (`panel`). The tabs are laid
+// out by the one fit every front-end draws (`sessions_bar_fit.nim`); this
+// holds the browser's drawing to it.
+const SESSIONS_BAR_ROW_CAP = 3;
+
+// The frames whose line is tight, swept over the window's width: the chip
+// fixtures, whose `+N` chip ends the line, and `top`, whose one tab is all
+// the line beside the omnibox holds. At each width the frame is laid out
+// again for the room the window leaves it, and the chip and the active tab
+// must still end inside their strip. A fit that counts the active tab
+// narrower than it is drawn passes at some widths and not at others, so two
+// window sizes are not enough to see it.
+const SESSIONS_BAR_SWEPT = new Set(["bottom-popup", "top-popup", "top"]);
+const SESSIONS_BAR_SWEEP = { from: 1000, to: 2400, step: 10 };
+
+// What must hold of a laid-out bar at any window width, read off the frame
+// in `doc`: the chip, when tabs are behind it, ends inside the strip it ends
+// (the line, or the last row); the active tab is drawn whole inside its
+// strip; the fit counted the active tab at the width it is drawn
+// (`data-ah-sb-active-width`); and, where the line holds the active tab
+// alone, the tab gives way to it as the fit's rule says for the room the
+// line has: whole when the tab (at its own width, `data-ah-sb-active-min`)
+// and the chip fit; shrunk to the room less the chip and its gap
+// (`data-ah-sb-chip-room`) down to its floor (`data-ah-sb-active-floor`);
+// below that alone, cut to the room, with no chip, the `+N` menu opening
+// from the tab (`data-ah-sb-opens-menu`).
+// Answers one `{ kind, over, text }` per thing that does not hold: `kind`
+// names it (`chip`, `active`, `counted`, `frame`), `over` is by how many
+// pixels, and `text` says it with its numbers. `scope` is the selector of
+// the window the bar is in: a frame story's, or a layout's
+// (`[data-ah-sb-window]`).
+function sessionsBarEdgeProblems(doc, near, scope = ".ah-sb-frame") {
+  const box = (el) => el.getBoundingClientRect();
+  const line = doc.querySelector(`${scope} .ah-sb-line`);
+  const rows = doc.querySelector(`${scope} .ah-sb-rows`);
+  const frameProblem = (text) => [{ kind: "frame", over: 0, text }];
+  if (!line || !rows) return frameProblem("no bar line or rows band");
+  if (line.getAttribute("data-ah-sb-mode") === "pending") return frameProblem("the bar is not laid out");
+  const rowNodes = [...rows.querySelectorAll(":scope > .ah-sb-row")];
+  const strip = rowNodes.length > 0 ? rowNodes[rowNodes.length - 1] : line;
+  const tabs = [line, ...rowNodes].flatMap((s) => [...s.querySelectorAll(":scope > .ah-tab")]);
+  const problems = [];
+  const active = tabs.filter((t) => t.classList.contains("active"));
+  if (active.length !== 1) {
+    problems.push({ kind: "active", over: 0, text: `${active.length} active tabs drawn` });
+  } else {
+    const a = box(active[0]);
+    const s = box(active[0].parentElement);
+    const where = active[0].parentElement === line ? "line" : "row";
+    if (a.left < s.left - near || a.right > s.right + near) {
+      problems.push({
+        kind: "active", over: Math.max(s.left - a.left, a.right - s.right),
+        text: `the active tab (${a.left.toFixed(2)}..${a.right.toFixed(2)}) is not inside its ` +
+              `${where} (${s.left.toFixed(2)}..${s.right.toFixed(2)})`,
+      });
+    }
+    const counted = Number(line.getAttribute("data-ah-sb-active-width"));
+    if (!(Math.abs(counted - a.width) <= near)) {
+      problems.push({
+        kind: "counted", over: Math.abs(counted - a.width),
+        text: `the fit counted the active tab at ${counted} px on the ${where}, ` +
+              `and it is drawn ${a.width.toFixed(2)} px`,
+      });
+    }
+  }
+  const popup = Number(line.getAttribute("data-ah-sb-popup"));
+  const chip = doc.querySelector(`${scope} .ah-sb-chip`);
+  // The regime the rule gives the room the line has, where the line holds
+  // the active tab alone (the view measures the line to the whole pixel).
+  const regime = line.getAttribute("data-ah-sb-active-regime");
+  if (active.length === 1 && active[0].parentElement === line &&
+      line.querySelectorAll(":scope > .ah-tab").length === 1) {
+    const room = Math.floor(box(line).width);
+    const own = Number(line.getAttribute("data-ah-sb-active-min"));
+    const chipRoom = popup > 0 ? Number(line.getAttribute("data-ah-sb-chip-room")) : 0;
+    const floor = Number(line.getAttribute("data-ah-sb-active-floor"));
+    const [want, wantWidth] = own + chipRoom <= room ? ["drawn", own]
+      : popup > 0 && room - chipRoom >= floor ? ["shrunk", room - chipRoom]
+      : ["alone", Math.max(0, Math.min(own, room))];
+    if (regime !== want || Number(line.getAttribute("data-ah-sb-active-width")) !== wantWidth) {
+      problems.push({
+        kind: "regime", over: 0,
+        text: `the line is ${room} px: the active tab should be ${want} at ${wantWidth} px, ` +
+              `the fit has it ${regime} at ${line.getAttribute("data-ah-sb-active-width")} px`,
+      });
+    }
+  } else if (regime !== "drawn") {
+    problems.push({ kind: "regime", over: 0,
+                    text: `the active tab is ${regime} though it is not alone on the line` });
+  }
+  if (regime === "alone" && popup > 0) {
+    if (chip) problems.push({ kind: "chip", over: 0, text: `the chip is drawn beside an active tab drawn alone` });
+    if (active.length === 1 && !active[0].hasAttribute("data-ah-sb-opens-menu")) {
+      problems.push({ kind: "regime", over: 0, text: `the +${popup} menu does not open from the active tab` });
+    }
+  }
+  if (popup > 0 && chip) {
+    const c = box(chip);
+    const s = box(strip);
+    if (c.right > s.right + near) {
+      problems.push({
+        kind: "chip", over: c.right - s.right,
+        text: `the +${popup} chip ends at ${c.right.toFixed(2)}, ${(c.right - s.right).toFixed(2)} px ` +
+              `past the ${strip === line ? "line" : "last row"}'s end at ${s.right.toFixed(2)} ` +
+              `(the ${strip === line ? "line" : "row"} is ${s.width.toFixed(2)} px wide and holds ` +
+              `${strip.querySelectorAll(":scope > .ah-tab").length} tabs)`,
+      });
+    }
+  }
+  return problems;
+}
+
+// Two animation frames of `win`: a resize is handled, the bar laid out again
+// and the bars' heights followed by then.
+const framesOf = (win, n) => new Promise((resolve) => {
+  const step = (k) => (k === 0 ? resolve() : win.requestAnimationFrame(() => step(k - 1)));
+  step(n);
+});
+
+// The sweep: the story opened again in a window of its own (an iframe of
+// this page's URL, so the same story, theme and build), whose width is set
+// to each width of `SESSIONS_BAR_SWEEP` in turn at this window's height.
+// The iframe is a real viewport: the story's frame, its bars and the bar's
+// fit see that width as the window's, as they would if the window were
+// resized. The story inside it runs no check of its own
+// (`sessionsBarFrame`, below, returns at once there), and its StoryBook
+// channel messages are kept from this page's: StoryBook's preview posts its
+// channel to its parent window (`window.parent.postMessage`), so without
+// this the swept story's "rendered" would reach this page's channel, and a
+// render check waiting for this story would take it as rendered, and judge
+// it, while this play check is still sweeping. Both doors are shut: this
+// window's `postMessage`, which the swept story calls, drops StoryBook's
+// channel messages (`storybook-channel`) for the sweep's duration, and a
+// message from the swept window that arrives all the same is stopped before
+// StoryBook's listener sees it. Answers every problem found
+// (`sessionsBarEdgeProblems`), each with the width `w` it was found at.
+async function sessionsBarSweep(fixture, near) {
+  const frameEl = document.createElement("iframe");
+  frameEl.setAttribute("data-ah-sb-sweep", fixture);
+  Object.assign(frameEl.style, {
+    position: "fixed", left: "0", top: "0", border: "0", opacity: "0", pointerEvents: "none",
+    width: `${SESSIONS_BAR_SWEEP.from}px`, height: `${window.innerHeight}px`,
+  });
+  const ownMessages = (event) => {
+    if (event.source === frameEl.contentWindow) event.stopImmediatePropagation();
+  };
+  window.addEventListener("message", ownMessages, true);
+  const ownPostMessage = Object.getOwnPropertyDescriptor(window, "postMessage");
+  const post = window.postMessage;
+  window.postMessage = function (data, ...rest) {
+    const text = typeof data === "string" ? data : "";
+    if (text.includes('"storybook-channel"') || data?.key === "storybook-channel") return undefined;
+    return post.call(window, data, ...rest);
+  };
+  try {
+    await new Promise((resolve, reject) => {
+      frameEl.addEventListener("load", resolve, { once: true });
+      frameEl.addEventListener("error", () => reject(new Error("the swept story did not load")), { once: true });
+      frameEl.src = window.location.href;
+      document.body.appendChild(frameEl);
+    });
+    const win = frameEl.contentWindow;
+    const doc = win.document;
+    await waitUntil(() => {
+      const line = doc.querySelector(".ah-sb-frame .ah-sb-line");
+      return line !== null && line.getAttribute("data-ah-sb-mode") !== "pending";
+    }, `the ${fixture} frame laid out in the swept window`, 60000);
+    await doc.fonts.ready;
+    await framesOf(win, 2);
+    const problems = [];
+    const regimes = [];
+    const { from, to, step } = SESSIONS_BAR_SWEEP;
+    for (let w = from; w <= to; w += step) {
+      frameEl.style.width = `${w}px`;
+      await framesOf(win, 2);
+      if (win.innerWidth !== w) {
+        problems.push({ w, kind: "frame", over: 0, text: `the swept window is ${win.innerWidth}px wide` });
+        continue;
+      }
+      for (const p of sessionsBarEdgeProblems(doc, near)) problems.push({ w, ...p });
+      const line = doc.querySelector(".ah-sb-frame .ah-sb-line");
+      regimes.push({ w, regime: line?.getAttribute("data-ah-sb-active-regime") ?? "",
+                     width: line?.getAttribute("data-ah-sb-active-width") ?? "" });
+    }
+    // Which regime holds where, for the record (the render check's log
+    // shows a play check's console output only when it fails).
+    const spans = [];
+    for (const r of regimes) {
+      const last = spans[spans.length - 1];
+      if (last && last.regime === r.regime) last.to = r.w;
+      else spans.push({ regime: r.regime, from: r.w, to: r.w });
+    }
+    console.log(`sessions-bar sweep ${fixture}: ` +
+                spans.map((s) => `${s.regime} ${s.from}..${s.to}`).join(", "));
+    return problems;
+  } finally {
+    frameEl.remove();
+    window.removeEventListener("message", ownMessages, true);
+    if (ownPostMessage) Object.defineProperty(window, "postMessage", ownPostMessage);
+    else delete window.postMessage;
+  }
+}
+
+async function sessionsBarFrame({ canvasElement }) {
+  // The story opened by the sweep below, in its own window: the sweep reads
+  // it width by width, so it checks nothing itself.
+  if (window.frameElement?.hasAttribute("data-ah-sb-sweep")) return;
+  const frame = await waitFor(canvasElement, ".ah-sb-frame", 15000);
+  const placement = frame.getAttribute("data-ah-sb-placement");
+  const overflow = frame.getAttribute("data-ah-sb-overflow");
+  const fixture = frame.getAttribute("data-ah-sb-fixture");
+  const menu = frame.querySelector("#menu");
+  const base = frame.querySelector("#status-base");
+  const body = frame.querySelector(".ah-sb-body");
+  const box = (el) => el.getBoundingClientRect();
+  const near = 0.5;
+  if (placement === "panel") {
+    // No tabs in either bar; the sessions are the docked list on the
+    // window's left, between the bars.
+    expect(frame.querySelector(".ah-sb-line, .ah-sb-rows")).toBeNull();
+    expect(menu.querySelector(".ah-tab")).toBeNull();
+    expect(base.querySelector(".ah-tab")).toBeNull();
+    const list = await waitFor(frame, ".ah-sb-dock .ah-session-list");
+    expect(list.querySelectorAll(".ah-session-row").length).toBeGreaterThan(0);
+    expect(box(list).left).toBeLessThanOrEqual(box(body).left + near);
+    expect(box(list).right).toBeLessThan(box(body).left + box(body).width / 2);
+    expect(box(list).top).toBeGreaterThanOrEqual(box(menu).bottom - near);
+    expect(box(list).bottom).toBeLessThanOrEqual(box(base).top + near);
+    return;
+  }
+  const line = await waitFor(frame, ".ah-sb-line");
+  const rows = frame.querySelector(".ah-sb-rows");
+  await waitUntil(() => line.getAttribute("data-ah-sb-mode") !== "pending", "the bar laid out");
+  // Laid out by the fit: let the bars follow the rows' height first.
+  await tick();
+  const mode = line.getAttribute("data-ah-sb-mode");
+  const total = Number(line.getAttribute("data-ah-sb-tabs"));
+  const popup = Number(line.getAttribute("data-ah-sb-popup"));
+  // The line is in the bar the setting names: the caption bar, between the
+  // omnibox and the window buttons; or the status line, after its own words,
+  // which keep their width, and before its right-hand zone.
+  if (placement === "top") {
+    expect(line.parentElement).toBe(menu);
+    expect(box(line).left).toBeGreaterThanOrEqual(box(menu.querySelector("#debug")).right - near);
+    expect(menu.querySelector("#session-tab-bar")).toBeNull();
+  } else {
+    expect(line.parentElement).toBe(base);
+    expect(box(line).left).toBeGreaterThanOrEqual(box(base.querySelector("#file-info-status")).right - near);
+    expect(box(line).right).toBeLessThanOrEqual(box(base.querySelector(".status-right")).left + near);
+  }
+  const lineTabs = [...line.querySelectorAll(":scope > .ah-tab")];
+  const rowNodes = [...rows.querySelectorAll(":scope > .ah-sb-row")];
+  const rowTabs = rowNodes.flatMap((row) => [...row.querySelectorAll(":scope > .ah-tab")]);
+  const indexes = (tabs) => tabs.map((t) => t.getAttribute("data-ah-sb-index"));
+  // The bar never splits: when the tabs wrap they all leave the line, and
+  // no tab is drawn in both places.
+  if (rowTabs.length > 0) expect(lineTabs.length).toBe(0);
+  for (const i of indexes(lineTabs)) expect(indexes(rowTabs)).not.toContain(i);
+  // At most three rows, and wrapping only when the setting wraps.
+  expect(rowNodes.length).toBeLessThanOrEqual(SESSIONS_BAR_ROW_CAP);
+  if (overflow === "popup") expect(rowNodes.length).toBe(0);
+  // Every tab is drawn once or is behind the chip.
+  expect(new Set([...indexes(lineTabs), ...indexes(rowTabs)]).size).toBe(lineTabs.length + rowTabs.length);
+  expect(lineTabs.length + rowTabs.length + popup).toBe(total);
+  // The active tab is always drawn, never only behind the chip.
+  const active = [...lineTabs, ...rowTabs].filter((t) => t.classList.contains("active"));
+  expect(active.length).toBe(1);
+  expect(active[0].getAttribute("data-ah-sb-index")).toBe(line.getAttribute("data-ah-sb-active"));
+  // The chip, when tabs are behind it, ends the tabs it follows (on the
+  // line, or the last row) and counts them.
+  const chips = [...frame.querySelectorAll(".ah-sb-chip")];
+  const alone = line.getAttribute("data-ah-sb-active-regime") === "alone";
+  expect(chips.length).toBe(popup > 0 && !alone ? 1 : 0);
+  if (chips.length > 0) {
+    expect(chips[0].textContent).toBe(`+${popup}`);
+    const strip = rowNodes.length > 0 ? rowNodes[rowNodes.length - 1] : line;
+    expect(chips[0].parentElement).toBe(strip);
+    const tabsBefore = [...strip.querySelectorAll(":scope > .ah-tab")];
+    expect(box(chips[0]).left).toBeGreaterThanOrEqual(box(tabsBefore[tabsBefore.length - 1]).right - near);
+    // The chip is whole inside the strip it ends: the fit kept its room, so
+    // it never runs past the line's (or the row's) end into the clipped
+    // part. The tabs before it can shrink to their narrowest, the chip
+    // cannot, so a tab the fit counted narrower than it is drawn pushes the
+    // chip out.
+    const c = box(chips[0]);
+    const s = box(strip);
+    expect(
+      c.right,
+      `${fixture} ${window.innerWidth}x${window.innerHeight}: the +${popup} chip ends at ${c.right}, ` +
+        `past the ${rowNodes.length > 0 ? "last row" : "line"}'s end at ${s.right} ` +
+        `(active tab drawn ${box(active[0]).width} px)`,
+    ).toBeLessThanOrEqual(s.right + near);
+  }
+  // Each drawn tab whole, inside its strip: the fit's widths are the
+  // stylesheet's, so the browser neither wraps nor clips one.
+  for (const tab of [...lineTabs, ...rowTabs]) {
+    const t = box(tab);
+    const s = box(tab.parentElement);
+    expect(t.width).toBeGreaterThan(0);
+    expect(t.left).toBeGreaterThanOrEqual(s.left - near);
+    expect(t.right).toBeLessThanOrEqual(s.right + near);
+    expect(t.top).toBeGreaterThanOrEqual(s.top - near);
+    expect(t.bottom).toBeLessThanOrEqual(s.bottom + near);
+  }
+  // Top rows lie above the caption bar's controls (the omnibox's line);
+  // bottom rows below the status line. Both inside the window, and the body
+  // between the bars.
+  if (rowNodes.length > 0) {
+    const first = box(rowNodes[0]);
+    const last = box(rowNodes[rowNodes.length - 1]);
+    if (placement === "top") {
+      expect(last.bottom).toBeLessThanOrEqual(box(menu).top + near);
+      expect(last.bottom).toBeLessThanOrEqual(box(menu.querySelector("#debug")).top + near);
+      expect(first.top).toBeGreaterThanOrEqual(-near);
+    } else {
+      expect(first.top).toBeGreaterThanOrEqual(box(base).bottom - near);
+      expect(last.bottom).toBeLessThanOrEqual(window.innerHeight + near);
+    }
+  }
+  expect(box(body).top).toBeGreaterThanOrEqual(box(menu).bottom - near);
+  expect(box(body).bottom).toBeLessThanOrEqual(box(base).top + near);
+  // What each frame is for.
+  if (fixture.endsWith("-rows")) {
+    expect(mode).toBe("rows");
+    expect(rowNodes.length).toBe(SESSIONS_BAR_ROW_CAP);
+    expect(popup).toBeGreaterThan(0);
+  } else {
+    expect(mode).toBe("inline");
+    expect(rowNodes.length).toBe(0);
+  }
+  if (fixture.endsWith("-popup")) expect(popup).toBeGreaterThan(0);
+  if (!fixture.endsWith("-rows") && !fixture.endsWith("-popup")) {
+    expect(popup).toBe(0);
+    expect(lineTabs.length).toBe(total);
+  }
+  // For the tight frames at every width of the sweep, and for every frame at
+  // this window's size: the chip and the active tab end inside their strip,
+  // and the fit counted the active tab at the width it is drawn.
+  if (SESSIONS_BAR_SWEPT.has(fixture)) {
+    const problems = await sessionsBarSweep(fixture, near);
+    expect(problems.length, sessionsBarSweepSummary(fixture, problems)).toBe(0);
+  }
+  const here = sessionsBarEdgeProblems(document, near).map((p) => p.text);
+  expect(here.length, `${fixture} at ${window.innerWidth}x${window.innerHeight}: ${here.join("; ")}`).toBe(0);
+  // The decision the line carries whole (`data-ah-sb-fit`, which the web's
+  // layout record keeps for the check that compares the hosts' fits) is
+  // what was drawn.
+  expect(line.getAttribute("data-ah-sb-fit")).toBe(sessionsBarDrawnFit(line, rows));
+  expect(rows.getAttribute("data-ah-sb-fit")).toBe(line.getAttribute("data-ah-sb-fit"));
+}
+
+// What a laid-out bar drew, in the form its fit's decision is carried in
+// (`data-ah-sb-fit`): the mode, the tabs on the line and on each row in the
+// order drawn, how many are behind the chip, where the `+N` menu opens from
+// (the chip on the line or a row, the active tab the chip gave way to, or
+// nowhere) and the active tab's drawn width.
+function sessionsBarDrawnFit(line, rows) {
+  const indexes = (tabs) => tabs.map((t) => t.getAttribute("data-ah-sb-index"));
+  const tabsOf = (strip) => [...strip.querySelectorAll(":scope > .ah-tab")];
+  const rowNodes = [...rows.querySelectorAll(":scope > .ah-sb-row")];
+  const lineTabs = tabsOf(line);
+  const active = [...lineTabs, ...rowNodes.flatMap(tabsOf)].filter((t) => t.classList.contains("active"));
+  const chips = [line, ...rowNodes].flatMap((s) => [...s.querySelectorAll(":scope > .ah-sb-chip")]);
+  const popup = Number(line.getAttribute("data-ah-sb-popup"));
+  const rowsText = rowNodes.map((row) => indexes(tabsOf(row)).join(",")).join("|");
+  const chipAt = chips.length === 1 ? (chips[0].parentElement === line ? "line" : "row")
+    : popup > 0 && active[0]?.hasAttribute("data-ah-sb-opens-menu") ? "tab" : "none";
+  const width = active.length > 0 ? Math.round(active[0].getBoundingClientRect().width) : 0;
+  return `${line.getAttribute("data-ah-sb-mode")} inline=${indexes(lineTabs).join(",")} ` +
+         `rows=${rowsText} popup=${popup} chip=${chipAt} active=${width}`;
+}
+
+// --- The whole-window layouts' sessions bars --------------------------------
+// Every `agentic-window` layout (Layouts L1 to L14, and the top-bar variant
+// `… (top bar)` of each whose sessions are a bar) draws its sessions where
+// the `sessionsBar:` setting puts them. What each story must show is read
+// from its id here, not from the window, so a window that draws the wrong
+// setting is caught: the sessions by layout (the initiative tab bar, the
+// session tabs, CodeTracer's own tabs, or none in either bar because they
+// are a pane), the placement (the status line by default, the top bar for
+// a variant, neither for a pane) and the overflow (`popup` for the layouts
+// whose session tabs keep one line, L2, L8, L10 and L12; `rows`, the
+// default, for the rest).
+const LAYOUT_SESSIONS = {
+  1: "initiatives", 2: "sessions", 3: "initiatives", 4: "none", 5: "initiatives",
+  6: "initiatives", 7: "plain", 8: "sessions", 9: "none", 10: "sessions",
+  11: "sessions", 12: "sessions", 13: "initiatives", 14: "initiatives",
+};
+const LAYOUT_POPUP = new Set([2, 8, 10, 12]);
+// L10 shows its `+N` menu open (the other popup layouts keep it closed); L6 its initiative's progress popup and the
+// sessions-started-elsewhere menu; L11 its tabs on rows.
+const LAYOUT_OVERFLOW_OPEN = new Set([10]);
+const LAYOUT_INITIATIVE_MENUS_OPEN = new Set([6]);
+const LAYOUT_WRAPS = new Set([11]);
+// A menu may hang 1 px past what it hangs from (the window's edge included).
+const MENU_HANG = 1;
+
+// The story's id: StoryBook's play context names it, and the canvas's URL
+// does as well.
+const storyIdOf = (context) => context.id ?? new URLSearchParams(window.location.search).get("id") ?? "";
+
+// Where the window's bars must be, and what they hold, for the layout story
+// `id`; null for an id that is not a layout's.
+function layoutSessionsBarOf(id) {
+  const m = /^codetracer-layouts--l-(\d+)-[a-z0-9-]*?(-top-bar)?$/.exec(id);
+  if (!m) return null;
+  const number = Number(m[1]);
+  const kind = LAYOUT_SESSIONS[number];
+  if (!kind) return null;
+  const pane = kind === "none" || kind === "plain";
+  return {
+    number, top: !!m[2], kind, pane,
+    placement: pane ? "panel" : m[2] ? "top" : "bottom",
+    overflow: LAYOUT_POPUP.has(number) ? "popup" : "rows",
+  };
+}
+
+// The problems of a menu that is open: it is drawn, opens away from the
+// window's edge its bar is at (upward from a bar at the bottom, downward
+// from one at the top), and lies inside the window.
+function openMenuProblems(name, menu, from, placement, caption = null) {
+  if (!menu) return [`the ${name} is not drawn`];
+  const m = menu.getBoundingClientRect();
+  if (m.width === 0 || m.height === 0 || getComputedStyle(menu).display === "none") {
+    return [`the ${name} is not open`];
+  }
+  const f = from.getBoundingClientRect();
+  const out = [];
+  const where = `${m.left.toFixed(2)},${m.top.toFixed(2)}..${m.right.toFixed(2)},${m.bottom.toFixed(2)}`;
+  if (placement === "bottom" && m.bottom > f.top + MENU_HANG) {
+    out.push(`the ${name} (${where}) does not open upward: its foot is past the top of what it opens from (${f.top.toFixed(2)})`);
+  }
+  if (placement === "top" && m.top < f.bottom - MENU_HANG) {
+    out.push(`the ${name} (${where}) does not open downward: its head is above the foot of what it opens from (${f.bottom.toFixed(2)})`);
+  }
+  // From the top rows, above the caption bar, a menu hangs below the caption
+  // bar rather than over its controls.
+  if (caption && m.top < caption.getBoundingClientRect().bottom - MENU_HANG) {
+    out.push(`the ${name} (${where}) covers the caption bar's controls (its foot at ` +
+             `${caption.getBoundingClientRect().bottom.toFixed(2)})`);
+  }
+  if (m.left < -MENU_HANG || m.top < -MENU_HANG || m.right > window.innerWidth + MENU_HANG ||
+      m.bottom > window.innerHeight + MENU_HANG) {
+    out.push(`the ${name} (${where}) is not inside the ${window.innerWidth}x${window.innerHeight} window`);
+  }
+  return out;
+}
+
+// The initiative tab bar where it was placed: inside its line or row, and
+// everything it draws on its line inside it and inside the window.
+function initiativeBarProblems(bar, holder, near) {
+  const b = bar.getBoundingClientRect();
+  const h = holder.getBoundingClientRect();
+  const out = [];
+  if (b.left < h.left - near || b.right > h.right + near) {
+    out.push(`the initiative bar (${b.left.toFixed(2)}..${b.right.toFixed(2)}) is not inside its ` +
+             `${holder.classList.contains("ah-sb-row") ? "row" : "line"} (${h.left.toFixed(2)}..${h.right.toFixed(2)})`);
+  }
+  const parts = [...bar.querySelectorAll(":scope > .ah-tab, :scope > .ah-tab-overflow-count, " +
+                                          ":scope > .session-tab-add, :scope > .ah-bar-controls")];
+  if (parts.filter((p) => p.classList.contains("ah-tab")).length === 0) out.push("the initiative bar draws no tab");
+  for (const part of parts) {
+    const p = part.getBoundingClientRect();
+    if (p.width === 0) continue;
+    if (p.left < b.left - near || p.right > b.right + near || p.left < -near || p.right > window.innerWidth + near) {
+      out.push(`${part.className.split(" ").slice(-1)[0]} (${p.left.toFixed(2)}..${p.right.toFixed(2)}) ` +
+               `ends past its bar (${b.left.toFixed(2)}..${b.right.toFixed(2)})`);
+    }
+  }
+  return out;
+}
+
+async function layoutSessionsBar(context) {
+  const { canvasElement } = context;
+  const id = storyIdOf(context);
+  const want = layoutSessionsBarOf(id);
+  expect(want, `${id}: not a layout story this check knows`).toBeTruthy();
+  expect(want.pane && want.top, `${id}: a window whose sessions are a pane has no top-bar variant`).toBe(false);
+  const near = 0.5;
+  const box = (el) => el.getBoundingClientRect();
+  const win = await waitFor(canvasElement, "[data-ah-sb-window]", 30000);
+  // The window draws the setting the story is for.
+  expect(`${win.getAttribute("data-ah-sb-window")} ${win.getAttribute("data-ah-sb-placement")} ` +
+         `${win.getAttribute("data-ah-sb-overflow")}`,
+         `${id}: the window's sessions, placement and overflow`)
+    .toBe(`${want.kind} ${want.placement} ${want.overflow}`);
+  const menu = win.querySelector("#menu");
+  const status = win.querySelector("#status");
+  const base = win.querySelector("#status-base");
+  const root = win.querySelector("#root-container");
+  if (want.pane) {
+    // No Agent Harbor tab in either bar; L7 keeps CodeTracer's own two.
+    expect(win.querySelector(".ah-sb-line, .ah-sb-rows")).toBeNull();
+    expect(menu.querySelector(".ah-tab, .ah-initiative-tab-bar")).toBeNull();
+    expect(base.querySelector(".session-tab")).toBeNull();
+    if (want.kind === "plain") expect(menu.querySelectorAll("#session-tab-bar .session-tab").length).toBe(2);
+    return;
+  }
+  const line = await waitFor(win, ".ah-sb-line", 15000);
+  const rows = win.querySelector(".ah-sb-rows");
+  await waitUntil(() => line.getAttribute("data-ah-sb-mode") !== "pending", `${id}: the sessions bar laid out`, 15000);
+  await tick();
+  const mode = line.getAttribute("data-ah-sb-mode");
+  const rowNodes = () => [...rows.querySelectorAll(":scope > .ah-sb-row")];
+  // The line is in the bar the setting names, and the rows band beyond it:
+  // in the top bar between the omnibox and the window buttons, the rows
+  // band just before the caption bar; in the status line after its own
+  // words and before its right-hand zone, the rows band after the status
+  // line. The other bar draws no tab.
+  if (want.placement === "top") {
+    expect(line.parentElement, `${id}: the line is not in the caption bar`).toBe(menu);
+    expect(box(line).left).toBeGreaterThanOrEqual(box(menu.querySelector("#debug")).right - near);
+    expect(rows.nextElementSibling, `${id}: the rows band is not just before the caption bar`).toBe(menu);
+    expect(base.querySelector(".ah-tab, .ah-initiative-tab-bar")).toBeNull();
+  } else {
+    expect(line.parentElement, `${id}: the line is not in the status line`).toBe(base);
+    expect(box(line).left).toBeGreaterThanOrEqual(box(base.querySelector("#file-info-status")).right - near);
+    expect(box(line).right).toBeLessThanOrEqual(box(base.querySelector(".status-right")).left + near);
+    expect(rows.parentElement, `${id}: the rows band is not after the status line`).toBe(status.parentElement);
+    expect(menu.querySelector(".ah-tab, .ah-initiative-tab-bar")).toBeNull();
+  }
+  // The overflow the setting names: one line under `popup`; at most three
+  // rows under `rows`, and L11's tabs on them.
+  expect(rowNodes().length).toBeLessThanOrEqual(SESSIONS_BAR_ROW_CAP);
+  if (want.overflow === "popup") {
+    expect(mode, `${id}: popup keeps the bar on its line`).toBe("inline");
+    expect(rowNodes().length).toBe(0);
+  }
+  if (LAYOUT_WRAPS.has(want.number)) {
+    expect(mode, `${id}: the tabs wrap onto rows`).toBe("rows");
+    expect(rowNodes().length).toBeGreaterThan(0);
+  }
+  // Top rows above the caption bar's controls, bottom rows below the status
+  // line, both inside the window; the panels between the bars.
+  if (rowNodes().length > 0) {
+    const first = box(rowNodes()[0]);
+    const last = box(rowNodes()[rowNodes().length - 1]);
+    if (want.placement === "top") {
+      expect(last.bottom, `${id}: the top rows are not above the caption bar`).toBeLessThanOrEqual(box(menu).top + near);
+      expect(last.bottom).toBeLessThanOrEqual(box(menu.querySelector("#debug")).top + near);
+      expect(first.top).toBeGreaterThanOrEqual(-near);
+    } else {
+      expect(first.top, `${id}: the bottom rows are not below the status line`).toBeGreaterThanOrEqual(box(base).bottom - near);
+      expect(last.bottom).toBeLessThanOrEqual(window.innerHeight + near);
+    }
+  }
+  expect(box(root).top, `${id}: the panels start inside the caption bar`).toBeGreaterThanOrEqual(box(menu).bottom - near);
+  expect(box(root).bottom, `${id}: the panels end inside the status line`).toBeLessThanOrEqual(box(base).top + near);
+  // Nothing past its line.
+  if (want.kind === "sessions") {
+    expect(line.getAttribute("data-ah-sb-bar")).toBeNull();
+    const lineTabs = line.querySelectorAll(":scope > .ah-tab").length;
+    const rowTabs = rowNodes().flatMap((r) => [...r.querySelectorAll(":scope > .ah-tab")]).length;
+    if (rowTabs > 0) expect(lineTabs, `${id}: the bar splits between its line and its rows`).toBe(0);
+    const here = sessionsBarEdgeProblems(document, near, "[data-ah-sb-window]").map((p) => p.text);
+    expect(here.length, `${id} at ${window.innerWidth}x${window.innerHeight}: ${here.join("; ")}`).toBe(0);
+    expect(line.getAttribute("data-ah-sb-fit")).toBe(sessionsBarDrawnFit(line, rows));
+  } else {
+    expect(line.getAttribute("data-ah-sb-bar")).toBe("initiatives");
+    const bars = win.querySelectorAll(".ah-initiative-tab-bar");
+    expect(bars.length, `${id}: initiative bars drawn`).toBe(1);
+    const holder = bars[0].closest(".ah-sb-line, .ah-sb-row");
+    expect(holder === line ? "inline" : rowNodes().includes(holder) ? "rows" : "elsewhere",
+           `${id}: where the initiative bar is`).toBe(mode);
+    // The bar lays its own tabs out once it knows its width.
+    let problems = [];
+    try {
+      await waitUntil(() => (problems = initiativeBarProblems(bars[0], holder, near)).length === 0,
+                      "the initiative bar inside its strip", 5000);
+    } catch { /* reported below */ }
+    expect(problems.length, `${id} at ${window.innerWidth}x${window.innerHeight}: ${problems.join("; ")}`).toBe(0);
+  }
+  // The menus the story shows open, opening away from the bar's edge of the
+  // window and inside it.
+  const menuProblems = [];
+  if (LAYOUT_OVERFLOW_OPEN.has(want.number)) {
+    const overflow = win.querySelector(".ah-sb-line > .session-tab-overflow-menu, .ah-sb-row > .session-tab-overflow-menu");
+    menuProblems.push(...openMenuProblems("+N menu", overflow, overflow?.parentElement ?? line, want.placement));
+  } else if (want.kind === "sessions") {
+    // Every other session-tab layout shows its `+N` menu closed.
+    const shown = [...win.querySelectorAll(".ah-sb-line > .session-tab-overflow-menu, .ah-sb-row > .session-tab-overflow-menu")]
+      .filter((m) => getComputedStyle(m).display !== "none" && m.getBoundingClientRect().height > 0);
+    if (shown.length > 0) menuProblems.push("the +N menu is open");
+  }
+  if (LAYOUT_INITIATIVE_MENUS_OPEN.has(want.number)) {
+    const bar = win.querySelector(".ah-initiative-tab-bar");
+    const caption = want.placement === "top" && rows.contains(bar) ? menu : null;
+    menuProblems.push(...openMenuProblems("progress popup", win.querySelector(".ah-initiative-popup"), bar, want.placement, caption));
+    menuProblems.push(...openMenuProblems("sessions-started-elsewhere menu", win.querySelector(".ah-elsewhere-menu"), bar, want.placement, caption));
+  }
+  expect(menuProblems.length, `${id} at ${window.innerWidth}x${window.innerHeight}: ${menuProblems.join("; ")}`).toBe(0);
+}
+
+// One line for a failed sweep, the worst first: how many widths each kind
+// of problem was found at, the worst one's size and width, then the first
+// few problems whole. (The render check reports the start of a failed play
+// check's message, so what matters most comes first.)
+function sessionsBarSweepSummary(fixture, problems) {
+  const { from, to, step } = SESSIONS_BAR_SWEEP;
+  const kinds = ["chip", "active", "regime", "counted", "frame"];
+  const parts = [];
+  for (const kind of kinds) {
+    const of = problems.filter((p) => p.kind === kind);
+    if (of.length === 0) continue;
+    const worst = of.reduce((a, b) => (b.over > a.over ? b : a));
+    const widths = new Set(of.map((p) => p.w)).size;
+    parts.push(`${kind} at ${widths} widths (worst ${worst.over.toFixed(2)} px at ${worst.w} px)`);
+  }
+  const first = kinds.flatMap((kind) => problems.filter((p) => p.kind === kind).slice(0, 3))
+    .map((p) => `at ${p.w} px: ${p.text}`);
+  return `${fixture}, widths ${from}..${to} step ${step}: ${parts.join("; ")}. ${first.join(" | ")}`;
+}
+
+// --- The Tests panel and the trace links (CTF-P4) -----------------------
+// The Tests panel's rows are cardless (`agent_harbor_tests.styl`): a test's
+// line, its cells, an opened row's sub-rows and what they say draw no
+// border, outline, shadow or fill of their own. The marks a row may carry
+// are its state's: the selected test the selection's raised fill and one
+// inset bar on its line; an opened test one inset bar on its line and, under
+// it, its sub-rows on the recessed ground with the same bar; the keyboard's
+// line, cell or sub-row a focus ring. The controls inside a row (the open
+// control, the Run and Record icons and buttons, the chips) are the design
+// system's, drawn with grounds of their own, and are not read.
+const testsPanel = ".agent-harbor-tests";
+const P4_ROWS = ".ah-tests-row";
+const P4_ROW_PARTS = [
+  ":scope > .ah-tests-line",
+  ":scope > .ah-tests-line > .ah-tests-cells > .ah-tests-cell",
+  ":scope > .ah-tests-subs",
+  ":scope > .ah-tests-subs > .ah-tests-sub",
+  ":scope > .ah-tests-subs > .ah-tests-subs-say",
+].join(", ");
+function testsRowProblems(panel) {
+  const ground = getComputedStyle(panel).backgroundColor;
+  const problems = [];
+  for (const row of panel.querySelectorAll(P4_ROWS)) {
+    const id = row.getAttribute("data-ah-test") || row.getAttribute("data-ah-unmatched") || row.className;
+    const selected = row.classList.contains("ah-tests-row-selected");
+    const open = row.classList.contains("ah-tests-row-open");
+    const subs = row.querySelector(":scope > .ah-tests-subs");
+    const recessed = subs ? getComputedStyle(subs).backgroundColor : ground;
+    for (const e of [row, ...row.querySelectorAll(P4_ROW_PARTS)]) {
+      const cs = getComputedStyle(e);
+      const isLine = e.classList.contains("ah-tests-line") && e.parentElement === row;
+      const isSubs = e === subs;
+      const isSub = e.classList.contains("ah-tests-sub") || e.classList.contains("ah-tests-subs-say");
+      for (const side of ["Top", "Right", "Bottom", "Left"]) {
+        if (parseFloat(cs[`border${side}Width`]) > 0 && cs[`border${side}Style`] !== "none") {
+          problems.push(`${id}: a ${side.toLowerCase()} border on ${e.className}`);
+        }
+      }
+      const ring = (isLine && row.classList.contains("ah-tests-row-keyboard")) ||
+        e.classList.contains("ah-tests-cell-keyboard") || e.classList.contains("ah-tests-sub-keyboard");
+      if (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0 && !ring) {
+        problems.push(`${id}: an outline on ${e.className}`);
+      }
+      const bg = cs.backgroundColor;
+      const filled = !TRANSPARENT.has(bg) && bg !== ground && !(isSub && bg === recessed);
+      if (filled && !(isLine && selected) && !(isSubs && open)) {
+        problems.push(`${id}: the background ${bg} on ${e.className}`);
+      }
+      if (cs.boxShadow !== "none" &&
+          !((isLine && (selected || open) || isSubs && open) && oneInsetBar(cs.boxShadow))) {
+        problems.push(`${id}: the shadow ${cs.boxShadow} on ${e.className}`);
+      }
+    }
+  }
+  return problems;
+}
+
+// The check can fail: each of the five planted boxes (`PLANTED_BOXES`) on a
+// copy of a drawn test's line is reported for it, and a border on an opened
+// copy's first sub-row is reported too; a copy marked selected, one opened
+// and one under the keyboard are not. Every copy is removed at once, so the
+// story is left as it stood.
+function testsRowControl(panel, row) {
+  const copies = [];
+  const plant = (id) => {
+    const copy = row.cloneNode(true);
+    copy.classList.remove("ah-tests-row-selected", "ah-tests-row-open", "ah-tests-row-keyboard");
+    copy.querySelector(":scope > .ah-tests-line")?.classList.remove("selected");
+    copy.querySelector(":scope > .ah-tests-subs")?.remove();
+    copy.setAttribute("data-ah-test", id);
+    copies.push(copy);
+    return copy;
+  };
+  for (const [kind, style] of PLANTED_BOXES) {
+    Object.assign(plant(`planted-${kind}`).querySelector(":scope > .ah-tests-line").style, style);
+  }
+  const selected = plant("planted-selected");
+  selected.classList.add("ah-tests-row-selected");
+  selected.querySelector(":scope > .ah-tests-line").classList.add("selected");
+  plant("planted-open").classList.add("ah-tests-row-open");
+  plant("planted-keyboard").classList.add("ah-tests-row-keyboard");
+  const opened = panel.querySelector(".ah-tests-row-open");
+  let subBorder = null;
+  if (opened) {
+    subBorder = opened.cloneNode(true);
+    subBorder.setAttribute("data-ah-test", "planted-sub-border");
+    subBorder.querySelector(".ah-tests-sub").style.border = "1px solid red";
+    copies.push(subBorder);
+  }
+  row.parentElement.append(...copies);
+  try {
+    const found = testsRowProblems(panel);
+    const missed = PLANTED_BOXES.filter(([kind, , says]) =>
+      !found.some((p) => p.startsWith(`planted-${kind}:`) && says.test(p))).map(([kind]) => kind);
+    expect(missed).toEqual([]);
+    if (subBorder) expect(found.some((p) => p.startsWith("planted-sub-border:") && /border on/.test(p))).toBe(true);
+    for (const mark of ["selected", "open", "keyboard"]) {
+      expect(found.filter((p) => p.startsWith(`planted-${mark}:`))).toEqual([]);
+    }
+  } finally {
+    for (const c of copies) c.remove();
+  }
+}
+
+// A Tests story: its panel drawn in its declared state, the pane it is
+// (`data-ct-pane`), its rows cardless (with the control, wherever a test is
+// drawn), its form controls the design system's with no native input of
+// that kind at all (its Switch and Checkbox carry no input), and each
+// cell's drawn mark the one the adapter gave it. With `rows`, the story is
+// for its rows: the panel is ready and draws at least one test.
+async function testsChecks(canvasElement, { rows = false } = {}) {
+  const panel = await waitFor(canvasElement, `${testsPanel}[data-ah-state]`);
+  await tick();
+  expect(panel.getAttribute("data-ct-pane")).toBe("tests");
+  if (rows) {
+    expect(panel.getAttribute("data-ah-state")).toBe("ready");
+    expect(panel.querySelectorAll(".ah-tests-row[data-ah-test]").length).toBeGreaterThan(0);
+  }
+  expect(testsRowProblems(panel)).toEqual([]);
+  const row = panel.querySelector(".ah-tests-row[data-ah-test]");
+  if (row) testsRowControl(panel, row);
+  expect(controlProblems(panel)).toEqual([]);
+  expect(panel.querySelectorAll("select, input[type=checkbox], input[type=radio]").length).toBe(0);
+  for (const cell of panel.querySelectorAll(".ah-tests-cell[data-ah-mark]")) {
+    expect(cell.querySelector(".ah-tests-cell-mark")?.textContent).toBe(cell.getAttribute("data-ah-mark"));
+  }
+  return panel;
+}
+
+const testsControl = (panel, label) =>
+  panel.querySelector(`.ah-tests-controls [data-ah-control="${label}"]`);
+const testsSay = (panel, kind) => panel.querySelector(`.ah-tests-says [data-ah-say="${kind}"]`);
+
+// The trace links: the session's timeline, cardless with its control (the
+// links' controls aside, above); every trace link a focus stop named by its
+// target, its URL as written in its tooltip and `data-ah-url`, a short label
+// drawn in its place; every trace's actions a button with a tooltip.
+async function traceLinksChecks(canvasElement) {
+  const panel = await waitFor(canvasElement, ".agent-harbor-trace-links");
+  await waitFor(panel, ".ah-activity-lines [data-ah-line]");
+  await tick();
+  expect(panel.getAttribute("data-ct-pane")).toBe("sessionActivity");
+  expect(cardlessProblems(panel)).toEqual([]);
+  cardlessControl(panel);
+  for (const link of panel.querySelectorAll(".ah-trace-link")) traceLinkIsNamed(link);
+  for (const actions of panel.querySelectorAll(".ah-trace-actions")) {
+    const button = actions.querySelector(":scope > .ah-trace-button");
+    expect(button?.getAttribute("data-ah-control")?.length).toBeGreaterThan(0);
+    expect(button.getAttribute("title")?.length).toBeGreaterThan(0);
+  }
+  return panel;
+}
+
+// A trace link is a focus stop named by its target (`Trace <id>`,
+// `Recording <test>`), its URL as the message writes it in `data-ah-url`
+// and first in its tooltip, and a label that is not that URL.
+function traceLinkIsNamed(link) {
+  const url = link.getAttribute("data-ah-url") ?? "";
+  expect(link.getAttribute("role")).toBe("link");
+  expect(link.getAttribute("tabindex")).toBe("0");
+  expect(url.length).toBeGreaterThan(0);
+  expect(link.getAttribute("title")?.split("\n")[0]).toBe(url);
+  const kind = link.getAttribute("data-ah-link");
+  const name = link.getAttribute("aria-label") ?? "";
+  if (kind === "agent-harbor") expect(name).toMatch(/^Trace \S+$/);
+  else expect(name).toMatch(/^Recording \S+$/);
+  expect(url).toContain(name.split(" ")[1]);
+  expect(link.textContent).not.toBe(url);
+}
+
+// The state a trace's actions show: the replay's phase, the button's word.
+const traceActions = (panel) => panel.querySelector(".ah-trace-actions");
+function traceStateIs(panel, phase, { enabled = true } = {}) {
+  const actions = traceActions(panel);
+  expect(actions?.getAttribute("data-ah-replay")).toBe(phase);
+  expect(actions.querySelector(":scope > .ah-trace-button").disabled).toBe(!enabled);
+  return actions;
+}
+
 export const plays = {
+  "sessions-bar-frame": sessionsBarFrame,
+  // A whole-window layout whose only check is its sessions bar's.
+  "layout-sessions-bar": layoutSessionsBar,
   ...centerChecks,
   ...composerChecks,
   ...resultsChecks,
@@ -1763,6 +2858,7 @@ export const plays = {
     expect(el.querySelectorAll(".ah-tab-strip .session-tab.active").length).toBe(1);
     for (const tab of tabsOf(el)) expect(attentionOf(tab)).toBeTruthy();
     expect(el.querySelector(".ah-tab-strip .session-tab-add")).toBeTruthy();
+    await chipsDrawn(el);
   }),
   "agent-harbor-session-tabs-active": tabsCheck(async (el) => {
     await waitFor(el, ".session-tab-overflow-item");
@@ -1771,6 +2867,8 @@ export const plays = {
     expect(active).toBeTruthy();
     expect(el.querySelector(".ah-tab-strip.overflow-open")).toBeTruthy();
     expect(el.querySelectorAll(".session-tab-overflow-item.active").length).toBe(0);
+    await chipsDrawn(el, { chips: 1, pies: 1 });
+    await menuPiesDrawn(el, ".ah-tab-strip:not(.ah-initiative-tab-bar) > .session-tab-overflow-menu");
     await overflowMenuHangs(el, ".ah-tab-strip:not(.ah-initiative-tab-bar)");
   }),
   "agent-harbor-session-tabs-multi": tabsCheck(async (el) => {
@@ -1786,6 +2884,7 @@ export const plays = {
     const menu = el.querySelectorAll(".session-tab-overflow-item").length;
     expect(shown + menu).toBe(40);
     expect(menu).toBeGreaterThan(0);
+    await chipsDrawn(el, { chips: 1, pies: 1 });
   }),
   "agent-harbor-session-tabs-multi-overflow": tabsCheck(async (el) => {
     await waitFor(el, ".ah-tab");
@@ -1811,6 +2910,7 @@ export const plays = {
   "agent-harbor-initiative-tabs-popup": initiativeTabsCheck(async (el) => {
     await waitFor(el, ".ah-initiative-popup");
     expect(el.querySelector(".ah-initiative-popup .ah-popup-headline")?.textContent).toMatch(/milestone/);
+    await popupPiesDrawn(el);
   }),
   "agent-harbor-initiative-tabs-elsewhere": initiativeTabsCheck(async (el) => {
     await waitFor(el, ".ah-elsewhere-menu");
@@ -1831,12 +2931,14 @@ export const plays = {
     // menu is open.
     const menu = el.querySelector(".ah-elsewhere-menu");
     expect(menu.getBoundingClientRect().height).toBeGreaterThan(0);
+    await menuPiesDrawn(el, ".ah-elsewhere-menu");
     expect(getComputedStyle(el.querySelector(".ah-initiative-tab-bar")).overflow).toBe("visible");
   }),
   // The +N menu hangs from its chip, as the session strip's does.
   "agent-harbor-initiative-tabs-overflow-menu": initiativeTabsCheck(async (el) => {
     // The bar's own checks first: this play replaces the bar's for its stories.
-    await initiativeTabsDrawn(el);
+    await initiativeTabsDrawn(el, { chips: 1, pies: 0 });
+    await menuPiesDrawn(el, ".ah-initiative-tab-bar > .ah-overflow-menu");
     await overflowMenuHangs(el, ".ah-initiative-tab-bar");
     // The menu placed is the +N menu, not the sessions-elsewhere one.
     expect(el.querySelector(".ah-initiative-tab-bar > .ah-overflow-menu")).toBeTruthy();
@@ -1893,16 +2995,22 @@ export const plays = {
     // Folded nodes keep their header and drop their rows.
     const groups = [...el.querySelectorAll(".ah-session-group")];
     expect(groups.filter((g) => !g.querySelector(".ah-session-group-rows")).length).toBe(2);
+    await listPiesDrawn(el, { rows: 1, nodes: 2 });
   }),
   "agent-harbor-session-list": listCheck(async (el) => {
     await waitFor(el, ".ah-session-row");
     expect(el.querySelectorAll(".ah-session-row-active").length).toBe(1);
     for (const row of el.querySelectorAll(".ah-session-row")) expect(attentionOf(row)).toBeTruthy();
+    // A grouped list draws its initiative nodes' pies; an ungrouped one none.
+    const grouped = el.querySelector(".ah-session-group-header") !== null;
+    await listPiesDrawn(el, { rows: 2, nodes: grouped ? 1 : 0 });
   }),
   "agent-harbor-session-list-collapsed": listCheck(async (el) => {
     await waitFor(el, ".ah-session-row-rail");
     expect(el.querySelector(".ah-session-list-collapsed")).toBeTruthy();
     expect(el.querySelectorAll(".ah-session-row-title").length).toBe(0);
+    // The rail's rows: the pie alone, the active one's on the selected row.
+    await listPiesDrawn(el, { rows: 2, nodes: 0 });
   }),
   "agent-harbor-session-list-empty": listCheck(async (el) => {
     expect(el.querySelector(".ah-session-list-overlay")?.textContent).toContain("No sessions");
@@ -1917,9 +3025,10 @@ export const plays = {
   "agent-harbor-initiatives": initiativesCheck(async (el) => {
     await waitFor(el, ".ah-initiative-row");
     expect(el.querySelectorAll(".ah-initiative-row").length).toBeGreaterThan(1);
-    for (const row of el.querySelectorAll(".ah-initiative-row")) {
-      expect(row.querySelector(".ah-initiative-progress-text")?.textContent).toMatch(/^\d+\/\d+ · \d+%$/);
-    }
+    // Each initiative's line draws its pie; its milestones are the pie's
+    // words and the row's tooltip, not on the line.
+    await initiativeLinePiesDrawn(el, 2);
+    await linePiesDrawn(el);
   }),
   "agent-harbor-initiatives-selected": initiativesCheck(async (el) => {
     await waitFor(el, ".ah-initiative-row-selected");
@@ -1937,6 +3046,12 @@ export const plays = {
     } finally {
       ground.remove();
     }
+    // Its own pie and its session lines' on that ground, as every other
+    // row's on its own.
+    await initiativeLinePiesDrawn(sel);
+    await linePiesDrawn(sel);
+    await initiativeLinePiesDrawn(el);
+    await linePiesDrawn(el);
   }),
   "agent-harbor-initiatives-empty": initiativesCheck(async (el) => {
     expect(el.querySelector(".ah-fleet-overlay")?.textContent).toContain("No initiative");
@@ -2033,6 +3148,168 @@ export const plays = {
     const tag = [...panel.querySelectorAll('[data-ah-item-kind="ui-action"] .ah-activity-role-quiet')].map((e) => e.textContent);
     expect(tag).toEqual(["auto-approved"]);
   }),
+  // The Tests panel (CTF-P4): every story's rows cardless (with planted
+  // controls), its controls the design system's; a story for its rows
+  // draws at least one test.
+  "agent-harbor-tests": async ({ canvasElement }) => {
+    await testsChecks(canvasElement);
+  },
+  "agent-harbor-tests-rows": async ({ canvasElement }) => {
+    await testsChecks(canvasElement, { rows: true });
+  },
+  // A failure opened to each platform: its message, where it is (a link to
+  // the location) and its last output; the errored test's diagnostic.
+  "agent-harbor-tests-row-open": async ({ canvasElement }) => {
+    const panel = await testsChecks(canvasElement, { rows: true });
+    const open = [...panel.querySelectorAll(".ah-tests-row-open")];
+    expect(open.length).toBe(2);
+    for (const row of open) expect(row.querySelectorAll(".ah-tests-sub").length).toBeGreaterThan(0);
+    const failure = panel.querySelector(".ah-tests-row-open .ah-tests-failure");
+    expect(failure?.querySelector(".ah-tests-failure-message")?.textContent.length).toBeGreaterThan(0);
+    expect(failure.querySelector(".ah-tests-where")?.getAttribute("role")).toBe("link");
+    expect(panel.querySelector(".ah-tests-row-open .ah-tests-output-line")).toBeTruthy();
+    expect(panel.querySelector('.ah-tests-row-open .ah-tests-sub[data-ah-status="errored"] [data-ah-say="diagnostic"]'))
+      .toBeTruthy();
+  },
+  // Cancel asks first: the question in place of the controls, with
+  // Cancel run and Keep running, and no Run or Record while it asks.
+  "agent-harbor-tests-cancel-confirm": async ({ canvasElement }) => {
+    const panel = await testsChecks(canvasElement, { rows: true });
+    const question = panel.querySelector('.ah-tests-controls [data-ah-confirm="cancel"]');
+    expect(question?.textContent).toMatch(/^Cancel the run on \d+ platforms?\?$/);
+    expect(testsControl(panel, "Cancel run")?.disabled).toBe(false);
+    expect(testsControl(panel, "Keep running")?.disabled).toBe(false);
+    expect(testsControl(panel, "Run")).toBeNull();
+    expect(testsControl(panel, "Record")).toBeNull();
+  },
+  // A start the source refused says why, in the run band, in its role.
+  "agent-harbor-tests-refused": async ({ canvasElement }) => {
+    const panel = await testsChecks(canvasElement, { rows: true });
+    const refusal = testsSay(panel, "refusal");
+    expect(refusal?.textContent.length).toBeGreaterThan(0);
+    expect(refusal.className).toMatch(/ah-role-(error|warning)/);
+  },
+  // A platform with no recorder says so in the strip, and its opened
+  // sub-row's Record is disabled with that reason in its tooltip.
+  "agent-harbor-tests-record-disabled": async ({ canvasElement }) => {
+    const panel = await testsChecks(canvasElement, { rows: true });
+    const head = panel.querySelector('.ah-tests-platform[data-ah-record="no"]');
+    expect(head).toBeTruthy();
+    const platform = head.getAttribute("data-ah-platform");
+    const sub = panel.querySelector(`.ah-tests-row-open .ah-tests-sub[data-ah-platform="${platform}"]`);
+    const record = sub?.querySelector('.ah-tests-sub-actions [data-ah-control="Record"]');
+    expect(record?.disabled).toBe(true);
+    expect(record.getAttribute("title")).toMatch(/^No recorder for /);
+  },
+  // The plan's entries no catalog test matches, under their
+  // milestone, `not in the catalog`, with no Run or Record.
+  "agent-harbor-tests-not-in-catalog": async ({ canvasElement }) => {
+    const panel = await testsChecks(canvasElement, { rows: true });
+    const rows = [...panel.querySelectorAll(".ah-tests-row-unmatched")];
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row.querySelector(".ah-tests-unmatched-word")?.textContent).toBe("not in the catalog");
+      expect(row.querySelector(".ah-tests-milestone")?.textContent.length).toBeGreaterThan(0);
+      expect(row.querySelector("button, [data-ct-operation]")).toBeNull();
+    }
+  },
+  // The keyboard far down the long catalog, on one cell, and the
+  // list scrolled so that cell is in its window.
+  "agent-harbor-tests-keyboard": async ({ canvasElement }) => {
+    const panel = await testsChecks(canvasElement, { rows: true });
+    const cells = panel.querySelectorAll(".ah-tests-cell-keyboard");
+    expect(cells.length).toBe(1);
+    const list = panel.querySelector(".ah-tests-list");
+    await waitUntil(() => list.scrollTop > 0 && inRegionView(cells[0]), "the keyboard's cell scrolled into view");
+  },
+  // The Tests panel's playback: the playback bar's check, then the panel's.
+  "agent-harbor-tests-playback": async (context) => {
+    await plays["agent-harbor-playback"](context);
+    await plays["agent-harbor-tests-rows"](context);
+  },
+  // The trace links (CTF-P4): the timeline cardless, every link named by
+  // its target, every trace's button with its tooltip.
+  "agent-harbor-trace-links": async ({ canvasElement }) => {
+    const panel = await traceLinksChecks(canvasElement);
+    expect(panel.querySelectorAll("[data-ah-line]").length).toBeGreaterThan(0);
+  },
+  // Text that looks like a trace link and is not one is plain text,
+  // each with its reason, and no link is drawn.
+  "agent-harbor-trace-links-malformed": async ({ canvasElement }) => {
+    const panel = await traceLinksChecks(canvasElement);
+    expect(panel.querySelector(".ah-trace-link")).toBeNull();
+    const refused = [...panel.querySelectorAll('[data-ah-link="refused"]')];
+    expect(refused.length).toBeGreaterThan(1);
+    for (const r of refused) expect(r.getAttribute("title")).toMatch(/^Not a trace link: /);
+  },
+  // The opener's states, as each trace's actions show them.
+  "agent-harbor-trace-links-connecting": async ({ canvasElement }) => {
+    traceStateIs(await traceLinksChecks(canvasElement), "connecting", { enabled: false });
+  },
+  "agent-harbor-trace-links-replaying": async ({ canvasElement }) => {
+    traceStateIs(await traceLinksChecks(canvasElement), "replaying");
+  },
+  "agent-harbor-trace-links-unavailable": async ({ canvasElement }) => {
+    // The trace can still be loaded: its button stays pressable beside Retry.
+    const actions = traceStateIs(await traceLinksChecks(canvasElement), "unavailable");
+    expect(actions.querySelector(".ah-trace-error")?.textContent).toMatch(/^Replay unavailable: /);
+    expect(actions.querySelector(".ah-trace-retry")).toBeTruthy();
+  },
+  "agent-harbor-trace-links-gone": async ({ canvasElement }) => {
+    const actions = traceStateIs(await traceLinksChecks(canvasElement), "unavailable", { enabled: false });
+    expect(actions.querySelector(".ah-trace-error")?.textContent.length).toBeGreaterThan(0);
+    expect(actions.querySelector(".ah-trace-retry")).toBeNull();
+  },
+  "agent-harbor-trace-links-download": async ({ canvasElement }) => {
+    const actions = traceActions(await traceLinksChecks(canvasElement));
+    expect(actions.querySelector('[data-ah-download="saved"]')?.textContent).toMatch(/\.ct$/);
+    expect(actions.querySelector(".ah-trace-download")).toBeNull();
+  },
+  "agent-harbor-trace-links-download-failed": async ({ canvasElement }) => {
+    const actions = traceActions(await traceLinksChecks(canvasElement));
+    expect(actions.querySelector('[data-ah-download="failed"]')?.textContent.length).toBeGreaterThan(0);
+    expect(actions.querySelector(".ah-trace-download")).toBeTruthy();
+  },
+  // A local recording and a fleet trace in one message, labelled
+  // differently, the recording with no Download (nothing to fetch).
+  "agent-harbor-trace-links-local": async ({ canvasElement }) => {
+    const panel = await traceLinksChecks(canvasElement);
+    const local = panel.querySelector('.ah-trace-link[data-ah-link="local-recording"]');
+    const fleet = panel.querySelector('.ah-trace-link[data-ah-link="agent-harbor"]');
+    expect(local?.textContent).toMatch(/^recording /);
+    expect(fleet?.textContent).toMatch(/^trace /);
+    expect(local.closest(".ah-trace").querySelector(".ah-trace-download")).toBeNull();
+    expect(fleet.closest(".ah-trace").querySelector(".ah-trace-download")).toBeTruthy();
+  },
+  // Inside the P2b timeline: the timeline's own checks; the trace link
+  // and the file link are focus stops named by their targets; the line's
+  // text, with each trace link's URL in place of its label and without the
+  // links' controls, is the line's own text (`data-ah-text`), and what its
+  // copy action copies, when it has one (`data-ah-copy`, the copy button's
+  // `data-ah-target`), is that text too, never a label; and the keyboard is
+  // left on the trace link.
+  "agent-harbor-timeline-link": async ({ canvasElement }) => {
+    const panel = await activityChecks(canvasElement);
+    const link = panel.querySelector(".ah-trace-link");
+    expect(link).toBeTruthy();
+    traceLinkIsNamed(link);
+    const file = panel.querySelector(".ah-file-link-target");
+    expect(file?.getAttribute("role")).toBe("link");
+    expect(file.getAttribute("tabindex")).toBe("0");
+    expect(file.getAttribute("aria-label")).toBe(`File ${file.textContent}`);
+    const line = link.closest("[data-ah-line]");
+    const text = line.querySelector(":scope > .ah-activity-text").cloneNode(true);
+    for (const a of text.querySelectorAll(".ah-trace-actions")) a.remove();
+    for (const l of text.querySelectorAll(".ah-trace-link")) l.textContent = l.getAttribute("data-ah-url");
+    expect(text.textContent).toBe(line.getAttribute("data-ah-text"));
+    const lineText = line.getAttribute("data-ah-text");
+    for (const copy of [line.getAttribute("data-ah-copy"),
+      line.querySelector(":scope > .ah-activity-copy")?.getAttribute("data-ah-target")]) {
+      if (copy != null) expect(copy).toBe(lineText);
+    }
+    link.focus();
+    expect(document.activeElement).toBe(link);
+  },
   // The session activity timeline (CTF-P2b): every story of it.
   "agent-harbor-session-activity": async ({ canvasElement }) => {
     const panel = await activityChecks(canvasElement);
@@ -2204,13 +3481,20 @@ export const plays = {
     expect(await pressKey(field, "1", "Digit1")).toBe(false);
     stepperIs(panel, "3 of 5", { prev: true, next: true });
   },
+  // Previous is enabled whenever the inbox holds an item: with nothing
+  // visited it wraps to the last item.
   "agent-harbor-inbox-prev-next-first": async ({ canvasElement }) => {
     const panel = await changesInboxChecks(canvasElement, inboxPanel, { rows: true });
-    stepperIs(panel, "1 of 5", { prev: false, next: true });
+    stepperIs(panel, "1 of 5", { prev: true, next: true });
+  },
+  // Previous from the first item, with nothing visited: the last item.
+  "agent-harbor-inbox-prev-wrap": async ({ canvasElement }) => {
+    const panel = await changesInboxChecks(canvasElement, inboxPanel, { rows: true });
+    stepperIs(panel, "5 of 5", { prev: true, next: true });
   },
   "agent-harbor-inbox-prev-next-end": async ({ canvasElement }) => {
     const panel = await changesInboxChecks(canvasElement, inboxPanel, { rows: true });
-    stepperIs(panel, "5 of 5", { prev: false, next: true });
+    stepperIs(panel, "5 of 5", { prev: true, next: true });
     // Its page holds a manager's draft: `Send draft` compact, as `Submit`.
     expect(itemPageProblems(panel)).toEqual([]);
   },
@@ -2286,7 +3570,7 @@ export const plays = {
     await plays["agent-harbor-playback"](context);
     await activityChecks(context.canvasElement);
   },
-  "agent-harbor-playback": async () => {
+  "agent-harbor-playback": async (context) => {
     const bar = await waitFor(document, ".ah-playback");
     // Each button's accessible name is its word, whichever of its word and
     // its glyph the bar's width shows (`.ah-playback-glyph` under 720px).
@@ -2319,6 +3603,10 @@ export const plays = {
     expect(moment()).not.toBe("between moments");
     document.querySelector(back).click();
     await waitUntil(() => moment() === before, "the seek back to " + before);
+    // The session list's playback: its rows' and initiative nodes' pies at
+    // the moment it was left on.
+    const list = context?.canvasElement?.querySelector(".ah-session-list");
+    if (list) await listPiesDrawn(list, { rows: 1, nodes: 1 });
   },
 
   "terminal-output-populated": terminalCheck((el) => {
@@ -2477,7 +3765,9 @@ export const plays = {
     // The stand-in, the Agent Activity pane's permission prompt, is gone.
     expect(canvasElement.querySelector(".permission-prompt")).toBeNull();
   },
-  "layout-editor-before-clamp": async ({ canvasElement }) => {
+  "layout-editor-before-clamp": async (context) => {
+    await layoutSessionsBar(context);
+    const { canvasElement } = context;
     await waitFor(canvasElement, ".monaco-editor .view-line", 60000);
     const host = canvasElement.querySelector(".monaco-editor").parentElement;
     const model = host.__ctStoryMonaco?.getModel();

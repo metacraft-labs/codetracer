@@ -94,6 +94,7 @@
 ## return values and call `check` nowhere.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import corpus_row_pins
 import std/[algorithm, json, options, os, sequtils, sets, strutils, tables,
@@ -106,8 +107,9 @@ import isonim_gpui/renderer
 import isonim_gpui/bindings
 
 import headless_session
-import headless_app/layout_model
-import headless_app/window_set
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
+import ct_docking_layout/window_set
 
 import ../app/shell as gpui_shell
 import ../app/leaves
@@ -1507,7 +1509,6 @@ suite "PLAT-35: BOTH POINTS ON ONE LINE name the same marks on both front-ends":
     ck lineOfEntry(g[0]) == lineOfEntry(plainGpui[0])
     ck lineOfEntry(e[0]) == lineOfEntry(plainElectron[0])
 
-suite "PLAT-35: the assertion count":
-  test "every case ran":
-    echo "CHECKS: ", countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every case ran":
+  echo "CHECKS: ", countedAssertions
+  check countedAssertions == ExpectedAssertions

@@ -31,6 +31,7 @@
 ## here, because this record is the positive run.
 
 import std/[json, os, strutils, unittest]
+import ../../../common/assertion_tally
 
 var CHECKS = 0
 template ck(cond: untyped) =
@@ -82,7 +83,6 @@ suite "PLAT-44: a keystroke in a real window":
     ck not blank["located"].getBool
     ck blank["reason"].getStr.len > 0
 
-suite "PLAT-44 window — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

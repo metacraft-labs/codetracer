@@ -120,3 +120,19 @@ suite "one pane, one request, on every front-end":
                                 CallDepthIndentPx).measured
     check not pixelPaneViewport(400.0, 320.0, 0.0, 0.0,
                                 CallDepthIndentPx).measured
+
+suite "the first row a pixel pane shows":
+
+  test "a row with at most a pixel left above the scroll offset is not the first shown":
+    # The desktop's Event Log at the end of a 70-event log: rows 20.3125 px
+    # apart (1.5625em at a 13 px root), a body a hair over 13 rows tall, so
+    # 0.9 px of row 57 stays above row 58. The footer read 57; the screen
+    # starts at 58 (control run 46816694724, event-log/virtual-scroll).
+    const Pitch = 20.3125
+    let body = 13.0 * Pitch + 0.9
+    let atEnd = 70.0 * Pitch - body
+    check pixelPaneViewport(body, 320.0, Pitch, atEnd).firstRow == 57
+    # Two pixels of the row above still show: it is the first row shown.
+    check pixelPaneViewport(body, 320.0, Pitch, 57.0 * Pitch - 2.0).firstRow == 56
+    # A scroll offset on a row's top edge shows that row first.
+    check pixelPaneViewport(body, 320.0, Pitch, 40.0 * Pitch).firstRow == 40

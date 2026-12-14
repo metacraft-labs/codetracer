@@ -26,6 +26,7 @@
 ## tabs' layout is the pure `gpuiTopBarLayout` over `SessionTabView` values.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, options, os, osproc, sets, streams, strtabs, strutils,
             tables, tempfiles, unittest]
@@ -37,6 +38,7 @@ import headless_app/session_tabs
 import gpui/chrome
 import gpui/window_geometry
 import gpui/window_top_bar
+from styles/agent_harbor_palette import PieTabPx
 import gpui/app/dock_projection
 import gpui/app/leaves      # the call trace's row geometry and colours
 import styles/generated/design_tokens
@@ -342,9 +344,9 @@ suite "PLAT-49 part B: the GPUI window's event log columns":
       if t.attr("data-view-id") == "eventLog":
         for th in t{"children"}[0]{"children"}.getElems:
           headers.add th.textOf
-    # The kind column is the desktop's untitled icon column (its header
-    # cell is drawn, empty — `leaves.renderEventLog`).
-    ck headers == @["tick", "#", "", "output"]
+    # The kind column's header reads "kind", as the desktop's does since
+    # issue #885 (`leaves.renderEventLog`); its cells stay empty.
+    ck headers == @["tick", "#", "kind", "output"]
     var rowTexts: seq[string] = @[]
     for t in plan.nodesWith("data-view-kind"):
       if t.attr("data-view-id") == "eventLog":
@@ -365,7 +367,9 @@ suite "PLAT-49 part B: the GPUI window's event log columns":
         for th in t{"children"}[0]{"children"}.getElems:
           headers.add th.textOf
     checkpoint("headers " & $headers)
-    ck headers == @["tick", "#", "location", "", "output"]
+    # The kind column's header reads "kind" here too (`leaves.renderEventLog`,
+    # issue #885).
+    ck headers == @["tick", "#", "location", "kind", "output"]
     var rowTexts = ""
     for t in plan.nodesWith("data-view-kind"):
       if t.attr("data-view-id") == "eventLog":
@@ -554,7 +558,7 @@ suite "PLAT-49 part B: the GPUI band's session tabs":
     let tabs = @[
       SessionTabView(title: "calc", active: true, label: "calc",
                      closable: true),
-      SessionTabView(title: "agent", label: tabLabelOf("agent", agent),
+      SessionTabView(title: "agent", label: tabLabelOf("agent"),
                      closable: true, agent: agent)]
     let lay = gpuiTopBarLayout(newMenuVM(nativeFrontEndMenu("calc")),
                                newOmnibarVM(), tabs, W)
@@ -566,8 +570,14 @@ suite "PLAT-49 part B: the GPUI band's session tabs":
     ck c1.x + c1.w == t1.x + t1.w and c1.w == SessionTabClosePx
     ck lay.topBarHitAt(c1.x + 2, c1.y + 2).part == gtTabClose
     ck lay.topBarHitAt(t1.x + 4, t1.y + 4).part == gtTab
-    ck sessionTabText(tabs[1]) == "⟳ agent 2/5"
-    ck sessionTabText(tabs[0]) == "calc"
+    # The agent's tab draws its pie before its words, its title alone, and
+    # the pie widens the tab by its size and gap; a tab with no agent none.
+    ck sessionTabText(tabs[1]) == "agent" and
+       sessionTabPiePx(tabs[1]) == PieTabPx + SessionTabPieGapPx and
+       t1.w == 2 * TabPadPx + textPx("agent") + sessionTabPiePx(tabs[1]) +
+               SessionTabClosePx
+    ck sessionTabText(tabs[0]) == "calc" and sessionTabPiePx(tabs[0]) == 0 and
+       sessionTabPieInks(tabs[1]).get.ground == sessionTabGround(false)
 
 suite "PLAT-49 part B review: the GPUI band's + opens a recording in a new tab":
 
@@ -679,7 +689,6 @@ suite "PLAT-49 part B review: the GPUI band's + opens a recording in a new tab":
     ck refused.nodesWith("data-ct-welcome").len == 1
     ck refused.nodesWith("data-ct-welcome-message").len == 1
 
-suite "PLAT-49 part B GPUI: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: ", CHECKS
-    check CHECKS == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: ", CHECKS
+  check CHECKS == ExpectedAssertions

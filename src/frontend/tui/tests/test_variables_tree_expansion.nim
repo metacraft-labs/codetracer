@@ -66,6 +66,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[json, os, sequtils, sets, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import isonim/viewmodel
@@ -544,7 +545,7 @@ suite "CTUI-7: a real compound value expands, shows its fields, and is " &
       ck addressed == 0
       ck addresses == @[-1]
 
-  test "every fixture was examined, and the assertion tally proves it":
+  whenEveryTestRan "every fixture was examined, and the assertion tally proves it":
     ck examinedFixtures == 1
     ck verifiedFixtures + skippedFixtures == examinedFixtures
     ck verifiedFixtures >= 1
@@ -559,7 +560,7 @@ suite "CTUI-7: a real compound value expands, shows its fields, and is " &
     checkpoint("counted " & $countedAssertions & ", derived " & $expected)
     ck countedAssertions == expected
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

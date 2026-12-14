@@ -22,6 +22,7 @@
 ## No mocks: the binary, the real `gcc`, a real project, a real pty.
 
 import std/[monotimes, os, strutils, times, unittest]
+import ../../../../common/assertion_tally
 from std/unicode import runeLen, Rune, `$`
 
 import term_assert
@@ -220,5 +221,5 @@ suite "build tasks and the editor's marks on a real terminal":
     removeDir(state)
     removeDir(folder)
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check countedAssertions == ExpectedAssertions

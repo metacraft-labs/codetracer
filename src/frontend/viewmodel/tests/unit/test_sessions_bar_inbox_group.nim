@@ -7,13 +7,14 @@
 ## `ScriptedActionSource` holding invented items. It is the source the
 ## Agent Harbor stories run on; a test may not reach a real Agent Harbor
 ## server, and the scripted source keeps the server's own cursor rules
-## (Previous needs an item visited), which are what the group reads. The
+## (Previous wraps to the last item, so it can go whenever the inbox holds
+## one), which are what the group reads. The
 ## viewmodel, the words and the key-delivery rule are the production ones.
 
 import std/[strutils, unittest]
 import isonim/core/[owner, signals, computation]
 import nim_agents_isonim_viewmodels/agent_harbor/synthetic_inbox
-import ../../views/agent_harbor_sessions_bar_words
+import ../../viewmodels/agent_harbor_sessions_bar_words
 
 proc loaded(fixture: string): InboxVM =
   result = newInboxVM(inboxFixture(fixture), cursorName = "default", showPages = false)
@@ -36,22 +37,27 @@ suite "the sessions bar's inbox group":
       check bellTitle(vm, true).startsWith("No input required")
       disposeRoot()
 
-  test "items waiting: Previous is disabled until Next, then enabled":
+  test "items waiting: Previous and Next are enabled, and Previous with nothing visited wraps":
     createRoot proc(disposeRoot: proc()) =
       let vm = loaded("populated")
       let before = inboxGroupStateOf(vm)
       check before.bellShown
       check not before.muted
       check before.nextEnabled
-      check not before.prevEnabled
+      # Previous at the first item wraps to the last (the inbox cursor's
+      # rule), so it is enabled as soon as the inbox holds an item.
+      check before.prevEnabled
       check vm.next()
+      check vm.positionText == "1 of 5"
       let first = inboxGroupStateOf(vm)
       check first.nextEnabled
-      check not first.prevEnabled
-      check vm.next()
-      let second = inboxGroupStateOf(vm)
-      check second.prevEnabled
-      check second.nextEnabled
+      check first.prevEnabled
+      # Next onto the top visited nothing, so Previous wraps to the last.
+      check vm.prev()
+      check vm.positionText == "5 of 5"
+      let wrapped = inboxGroupStateOf(vm)
+      check wrapped.prevEnabled
+      check wrapped.nextEnabled
       disposeRoot()
 
   test "the badge is the inbox's count, inked by what waits":

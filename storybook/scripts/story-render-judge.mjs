@@ -54,6 +54,13 @@
 //                the control's own background that it reads as none (below
 //                2:1; an inert control needs only to show a mark), measured
 //                on the rendered pixels.
+//   pie-ink      A progress pie of a session list row, of an initiative
+//                row of the Initiatives panel (its own and its session
+//                lines'), or of an inactive session or initiative tab, under
+//                the pointer whose ink falls below the 3.3:1 ink floor
+//                against the fill the hovered row or tab is drawn on
+//                (`probeHoveredPies`), measured on the browser's computed
+//                colours.
 //   name-cut     A variable's name (`.value-name`, the Variables pane, the
 //                Scratchpad, a value popup) drawn cut, with no ellipsis: the
 //                name is a fixed part of the row and the value is what gives
@@ -125,6 +132,7 @@ export const MESSAGE_WORDING = {
 // existed can be told from one judged under it.
 export const JUDGE_RULES = [
   "placeholder", "empty", "error", "type-size", "missing-glyph", "icon-ink", "name-cut", "cut-edge",
+  "pie-ink",
 ];
 export const MISSING_TEXT = "No structure story registered";
 export const MISSING_CLASS = "ct-storybook-missing";
@@ -287,7 +295,12 @@ function inspectStory({ statePatterns, stateText, messageWording, missingText, m
     if (input.value.trim()) contentText += input.value.trim() + " ";
     else if (input.placeholder?.trim()) chromeText += input.placeholder.trim() + " ";
   }
-  const media = [...content.querySelectorAll("img,svg,canvas,video")].filter((m) => {
+  // An element that says it is an image (`role="img"`) is one: a progress
+  // pie draws its ring with an inset shadow and its wedge with a gradient,
+  // so it paints neither a background colour nor a border, and an unknown
+  // pie holds its dot -- a rail of pies (a collapsed session list) is
+  // nothing else.
+  const media = [...content.querySelectorAll('img,svg,canvas,video,[role="img"]')].filter((m) => {
     const box = m.getBoundingClientRect();
     return visible(m) && box.width >= 8 && box.height >= 8;
   });
@@ -719,6 +732,15 @@ export function judge(story, observed) {
       add("icon-ink", `the caption bar's ${icon.name} control paints its mark at ${icon.contrast.toFixed(2)}:1 against its background, below ${ICON_MIN_CONTRAST}:1`);
     }
   }
+  for (const h of page.hoveredPies ?? []) {
+    const what = h.site ?? "session list";
+    if (h.problem === "none-hovered") {
+      add("pie-ink", `the ${what} has ${h.rows} ${h.item ?? "row"}(s) off the active one, and none was measured under the pointer`);
+    } else {
+      add("pie-ink", `a hovered ${what} ${h.item ?? "row"}'s ${h.role} pie paints ${h.ink} at ${h.ratio.toFixed(2)}:1 on its hover fill ${h.fill}, below the ${PIE_INK_FLOOR}:1 ink floor` +
+        (h.hovered ? "" : ` (the ${h.item ?? "row"} did not take the pointer)`));
+    }
+  }
   for (const n of page.cutNames ?? []) {
     add("name-cut", `the variable name "${n.text}" is cut to ${n.shown} of its ${n.full}px with no ellipsis`);
   }
@@ -900,6 +922,147 @@ export async function inspectRenderedStory(page, story, observed) {
   });
   await measureIconInk(page, observed);
   return observed.page;
+}
+
+// The least contrast of a progress pie's ink against the fill drawn under
+// it (the palette's `PieInkFloor`, CodeTracer's design floor; a ring-only
+// pie's 3:1 is WCAG 2.2 SC 1.4.11,
+// https://www.w3.org/TR/WCAG22/#non-text-contrast).
+export const PIE_INK_FLOOR = 3.3;
+
+// The rows the hovered-pie probe moves the pointer over: a session list's
+// rows other than the active one, an Initiatives panel's initiative rows
+// other than the selected one (each keeps its own fill when hovered), and a
+// tab strip's inactive tabs, session and initiative tabs alike
+// (`.session-tab:hover` fills them; the active tab keeps its fill); and,
+// within a row, the pies it measures (a session row's own; an initiative
+// row's own on its line and its session lines'; a tab's own, its child's
+// child: an initiative tab's progress popup, which opens inside the tab
+// under the pointer, draws its pies on its own ground, so they are not the
+// tab's).
+const HOVERED_PIE_SITES = [
+  { site: "session list", rows: ".ah-session-list .ah-session-row:not(.ah-session-row-active)",
+    pies: ":scope > .ah-line-pie > .ah-pie" },
+  { site: "Initiatives panel",
+    rows: ".agent-harbor-initiatives .ah-initiative-row:not(.ah-initiative-row-selected)",
+    pies: ".ah-line-pie > .ah-pie" },
+  { site: "strip", item: "tab",
+    rows: ".ah-tab-strip .session-tab.ah-tab:not(.active)",
+    pies: ":scope > .ah-tab-pie > .ah-pie" },
+];
+
+// probeHoveredPies(page) -> problems (verdict `pie-ink`). Each row of a
+// session list other than the active one, and each initiative row of an
+// Initiatives panel other than the selected one, and each inactive tab of a
+// tab strip (each such row keeps its own fill when hovered), is hovered in
+// turn with the real mouse: the browser then fills it with the hover surface
+// (`.ah-session-row:hover`, `.ah-initiative-row:hover`,
+// `.session-tab:hover`), and each of its pies' ink (`--ah-pie-wedge`,
+// as the generated sheet sets it for a hovered row) must hold the ink floor
+// against the fill computed under the pie then: the first opaque background
+// from the pie's holder up. The contrast is WCAG 2.2's
+// (https://www.w3.org/TR/WCAG22/#dfn-contrast-ratio). A list or panel with
+// such rows of which none could be measured fails (`none-hovered`), so the
+// probe cannot pass by checking nothing. It moves the pointer, so only the
+// render check runs it, after its screenshot; it moves it away again.
+export async function probeHoveredPies(page) {
+  const problems = [];
+  for (const site of HOVERED_PIE_SITES) problems.push(...await probeHoveredSite(page, site));
+  await page.mouse.move(0, 0);
+  return problems;
+}
+
+async function probeHoveredSite(page, { site, item = "row", rows: rowSelector, pies: pieSelector }) {
+  const problems = [];
+  // Each row is named by its place among the rows and looked up live at each
+  // step, not held as a handle: hovering an initiative tab opens its popup,
+  // which draws the tab anew, so a handle taken before the hover names a
+  // detached element whose fill and inks are no longer the page's.
+  const rows = page.locator(rowSelector);
+  const count = await rows.count();
+  let measured = 0;
+  for (let i = 0; i < count; i++) {
+    const row = rows.nth(i);
+    try {
+      if (!(await row.isVisible())) continue;
+      if ((await row.locator(pieSelector).count()) === 0) continue;
+    } catch {
+      continue;
+    }
+    // A row the pointer cannot reach (covered, or clipped by its list) is
+    // not measured; the floor below still needs one that is. The pointer
+    // leaves the previous row first, so a popup it opened closes and covers
+    // no later row.
+    let found;
+    try {
+      await page.mouse.move(0, 0);
+      await row.hover({ timeout: 5000 });
+      // Let the redraw the hover causes land before the row is read again.
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      found = await row.evaluate(measureHoveredPies, pieSelector, { timeout: 5000 });
+    } catch {
+      continue;
+    }
+    if (found.length === 0) continue;
+    measured += 1;
+    for (const m of found) {
+      if (m.ratio < PIE_INK_FLOOR || !m.hovered) problems.push({ problem: "under-floor", site, item, ...m });
+    }
+  }
+  if (count > 0 && measured === 0) problems.push({ problem: "none-hovered", site, item, rows: count });
+  return problems;
+}
+
+// measureHoveredPies(el, pieSelector) -> the ink, the fill under it and
+// their contrast for each of the hovered row `el`'s pies. It runs in the page.
+async function measureHoveredPies(el, pieSelector) {
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const rgb = (v) => {
+    const s = String(v).trim();
+    let h = /^#([0-9a-f]{6})$/i.exec(s);
+    if (h) return [0, 2, 4].map((i) => parseInt(h[1].slice(i, i + 2), 16)).concat(1);
+    h = /^rgba?\(([^)]*)\)$/.exec(s);
+    if (!h) return null;
+    const parts = h[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+    return [parts[0], parts[1], parts[2], parts.length > 3 ? parts[3] : 1];
+  };
+  const lum = (c) => {
+    const lin = c.slice(0, 3).map((v) => {
+      const x = v / 255;
+      return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+  };
+  const hex = (c) => "#" + c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+  const out = [];
+  for (const pie of el.querySelectorAll(pieSelector)) {
+    // Each background read settled: a fill still fading in (a tab's
+    // `transition: background-color 150ms`) would read translucent and be
+    // passed over for the ground behind it. Cancelling the transition
+    // puts the end value in place (CSS Transitions 1 §3,
+    // https://www.w3.org/TR/css-transitions-1/#starting), as the plays'
+    // `pieFillUnder` reads it.
+    let fill = null;
+    for (let n = pie.parentElement; n && !fill; n = n.parentElement) {
+      const before = n.style.transition;
+      n.style.transition = "none";
+      try {
+        const c = rgb(getComputedStyle(n).backgroundColor);
+        if (c && c[3] >= 0.999) fill = c;
+      } finally {
+        n.style.transition = before;
+      }
+    }
+    const ink = rgb(getComputedStyle(pie).getPropertyValue("--ah-pie-wedge"));
+    if (!fill || !ink) continue;
+    const [a, b] = [lum(ink), lum(fill)];
+    out.push({
+      role: pie.getAttribute("data-ah-pie-role") ?? "",
+      ink: hex(ink), fill: hex(fill), hovered: el.matches(":hover"),
+      ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+    });
+  }
+  return out;
 }
 
 // probeCutTexts(page) -> problems, in the shape of `inspectStory`'s

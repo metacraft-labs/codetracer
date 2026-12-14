@@ -392,6 +392,14 @@ NIM_FORK=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURREN
 NIMLANGSERVER=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.nimlangserver")
 bash "${ROOT_PATH}"/appimage-scripts/bundle_nim_tracing.sh "${APP_DIR}" "${NIM_FORK}" "${NIMLANGSERVER}"
 
+# The io-mon file monitor `ct test run` captures its tests' reads with: the
+# `io-mon` CLI beside `ct-test` and its shim in lib/, with its own loader
+# wrapper. `ct-io-mon` is the Nix package's monitor, built by io-mon's own
+# recipe from the revision flake.lock pins, so both packages ship one build.
+# After glibc is bundled (it reuses that loader) and before the closure pass.
+CT_IO_MON=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.ct-io-mon")
+bash "${ROOT_PATH}"/appimage-scripts/bundle_io_mon.sh "${APP_DIR}" "${CT_IO_MON}"
+
 ls -al "${APP_DIR}"/lib
 
 # Helper: skip patchelf on statically-linked binaries (e.g. Go binaries built with CGO_ENABLED=0)
@@ -496,6 +504,11 @@ for lib in "${APP_DIR}"/lib/*.so*; do
 		libBrokenLocale.so.1 | libthread_db.so.1 | libnss_*)
 		continue
 		;;
+	# io-mon's shim is LD_PRELOADed into the programs the tests run, and must
+	# carry no RUNPATH (appimage-scripts/bundle_io_mon.sh says why).
+	librepro_monitor_shim*)
+		continue
+		;;
 	esac
 	BUNDLED_LIBS+=("${lib}")
 done
@@ -585,6 +598,17 @@ EOF
 for binary in "${PATCHELF_BINARIES[@]}"; do
 	wrap_with_bundled_loader "$binary"
 done
+
+# Shell completion: the scripts `ct completion <shell>` prints, under the
+# AppDir's usr/share (beside the icons), where a prefix keeps them:
+# usr/share/bash-completion/completions/ct, usr/share/zsh/site-functions/_ct
+# and usr/share/fish/vendor_completions.d/ct.fish. No shell reads them inside
+# the image; they are there for whatever installs it to copy out:
+# scripts/release/ct-build-packages.sh puts them where the distribution's
+# shells look. Run through AppRun, after the loader wrappers above, so the
+# program that prints them is the one the image ships, started as a user
+# starts it.
+sh "${ROOT_PATH}"/scripts/release/ct-stage-completion.sh "${APP_DIR}/usr/share" "${APP_DIR}/AppRun"
 
 # Measure the staged tree before it is sealed. This is the only moment the
 # artefact's contents are readable without unpacking a squashfs: `cleanup` on

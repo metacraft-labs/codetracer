@@ -47,6 +47,7 @@
 ## real recording (`traceFolderProblem`): it captures, it does not pretend.
 
 import std/[os, posix, strutils, monotimes, tempfiles, times, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
@@ -632,7 +633,7 @@ suite "Test-Results-Pane.md §9: the destination, the hover, a maximized pane":
     ck at >= 0
     let menuArea = rt.shellScreenOf().contextMenuArea
     discard rt.press(menuArea.row + 1 + at, menuArea.col + 3)
-    ck rt.maximize.active and rt.maximize.pane == paneTestResults
+    ck rt.shownZoom.active and rt.shownZoom.zoomedPane == paneTestResults
     # The pane is drawn over the whole body now; its ▶ is at the right edge.
     let (area, s) = rt.testsPaneScreen()
     ck area.width > Cols div 2
@@ -849,7 +850,7 @@ suite "Test-Results-Pane.md §9: the destination, the hover, a maximized pane":
     removeDir(state)
     removeDir(project)
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check countedAssertions == ExpectedAssertions
 
 removeDir(certificates)

@@ -29,6 +29,7 @@
 ## real `replay-server`, a real pty (TermAssert + libvterm), the shared runner.
 
 import std/[algorithm, monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -355,5 +356,5 @@ suite "PLAT-70 Part D on a real terminal: :grep and Ctrl+Shift+F":
     ck s.text(StatusRow).contains("opened " & scale[0][0] & ":" & $scale[0][1])
     sess.quit(state)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     check countedAssertions == ExpectedAssertions

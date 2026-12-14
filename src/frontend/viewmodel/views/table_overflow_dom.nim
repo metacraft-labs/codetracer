@@ -43,6 +43,10 @@ when defined(js):
       ## drawn at its row's budget): what is measured against the cell.
     TableCutAttribute* = "data-ct-cut"
       ## On a cell drawn cut: its column (HO-8).
+    TableRichTooltipAttribute* = "data-ct-rich-tooltip"
+      ## On a cell whose value carries a structured multi-line tooltip (e.g.
+      ## a Nim AST `NimNode` `treeRepr` preview) that shows on hover even when
+      ## its single-line summary fits its column without truncation.
     MidCutTextAttribute = "data-ct-mid-text"
       ## PLAT-71: the text this pass drew in a cell cut in its middle.
     MidCutOfAttribute = "data-ct-mid-of"
@@ -91,6 +95,7 @@ when defined(js):
       const s = getComputedStyle(el);
       const c = (window.__ctCharCanvas = window.__ctCharCanvas ||
                  document.createElement('canvas')).getContext('2d');
+      if (!c) return 8;
       c.font = s.fontStyle + ' ' + s.fontWeight + ' ' + s.fontSize + ' ' +
                s.fontFamily;
       const w = c.measureText('0000000000').width / 10;
@@ -243,6 +248,22 @@ when defined(js):
         cell.removeAttr(TableCutAttribute)
     true
 
+  proc visualOverflowOf(el: JsObject): bool {.importjs: """(function(el){
+      if (!el || el.clientWidth <= 0) return false;
+      if (el.children && el.children.length > 0) {
+        const cr = el.getBoundingClientRect();
+        let maxRight = cr.left;
+        let sawBox = false;
+        for (const ch of el.children) {
+          const r = ch.getBoundingClientRect();
+          if (r.width > 0 || r.height > 0) sawBox = true;
+          if (r.right > maxRight) maxRight = r.right;
+        }
+        if (sawBox) return maxRight > cr.right + 1.0;
+      }
+      return el.scrollWidth > el.clientWidth + 1.0;
+    })(#)""".}
+
   proc fitPass(t: TablePaneDom) =
     ## §5.1: every cell's `truncated`, from the shared fit, marked.
     for cell in t.root.queryAll(cstring("[" & TableCellAttribute & "]")):
@@ -260,18 +281,26 @@ when defined(js):
         continue
       let drawn = cell.drawnOf
       let fitted = fitCell(drawn, cell.cellsOf)
-      if fitted.truncated:
+      let isTruncated = fitted.truncated or cell.visualOverflowOf
+      let rich = cell.attr(TableRichTooltipAttribute).len > 0
+      if isTruncated or rich:
         if not t.fullValueOf.isNil and
            $cell.attr(TableFullOfAttribute) != drawn:
-          # A cut cell's whole value, from the pane (never sent with every
-          # row): asked again only when what the cell draws changed.
+          # A cut or rich-tooltip cell's whole value, from the pane (never sent
+          # with every row): asked again only when what the cell draws changed.
           let whole = t.fullValueOf(cell.parts.key)
           cell.setAttr(TableFullAttribute,
                        cstring(if whole.len > 0: whole else: drawn))
           cell.setAttr(TableFullOfAttribute, cstring(drawn))
+      if isTruncated:
         cell.setAttr(TableCutAttribute, cstring(cell.parts.column))
       elif cell.attr(TableCutAttribute).len > 0:
         cell.removeAttr(TableCutAttribute)
+
+  proc fitPassNow*(t: TablePaneDom) =
+    ## Synchronous entry point for deterministic JS-DOM tests.
+    if not t.isNil:
+      t.fitPass()
 
   proc cellOfRow(t: TablePaneDom; key, column: string): JsObject =
     for cell in t.root.queryAll(cstring("[" & TableCellAttribute & "]")):
@@ -379,6 +408,17 @@ when defined(js):
     box.setStyle(cstring"left", cstring($int(max(0.0, r.left.to(float))) & "px"))
     box.setStyle(cstring"top", cstring($int(top) & "px"))
     bodyEl().appendTo(box)
+    # Clamp against the viewport edges so tooltips over the right-side
+    # Variables pane never clip off the right or bottom of the window.
+    let br = box.rectOf
+    let boxW = br.width.to(float)
+    let boxH = br.height.to(float)
+    let clampedLeft = max(8.0, min(r.left.to(float), innerWidth() - boxW - 12.0))
+    let clampedTop =
+      if below + boxH <= innerHeight() - 8.0: below
+      else: max(8.0, min(r.top.to(float) - boxH, innerHeight() - boxH - 8.0))
+    box.setStyle(cstring"left", cstring($int(clampedLeft) & "px"))
+    box.setStyle(cstring"top", cstring($int(clampedTop) & "px"))
     tooltipEl = box
 
   proc armHover(cell: JsObject) =
@@ -396,15 +436,24 @@ when defined(js):
   proc onMove(t: TablePaneDom; ev: JsObject) =
     let cell = ev.target.closest(cstring("[" & TableCellAttribute & "]"))
     let cut = not cell.isNil and cell.attr(TableCutAttribute).len > 0
+    let rich = not cell.isNil and cell.attr(TableRichTooltipAttribute).len > 0
+    let wantTip = cut or rich
     let changed =
-      if cut:
+      if wantTip:
         let p = cell.parts
+        if rich and not t.fullValueOf.isNil:
+          let drawn = cell.drawnOf
+          if $cell.attr(TableFullOfAttribute) != drawn:
+            let whole = t.fullValueOf(p.key)
+            cell.setAttr(TableFullAttribute,
+                         cstring(if whole.len > 0: whole else: drawn))
+            cell.setAttr(TableFullOfAttribute, cstring(drawn))
         hover.pointerOver(p.pane, p.key, p.column, cell.fullOf, true,
                           int64(nowMs()))
       else:
         hover.pointerOver("", "", "", "", false, int64(nowMs()))
     if changed: hideTooltip()
-    if cut: armHover(cell)
+    if wantTip: armHover(cell)
 
   proc dismissHover*() =
     ## A key or a press (§5.3).

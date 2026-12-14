@@ -322,6 +322,11 @@ else
 	echo "warning: no ct-plugin-host at $PLUGIN_HOST_BIN; this bundle runs native plugin packages only (just build-plugin-host)" >&2
 fi
 
+# The About dialog's license notices, where the terminal looks beside its
+# bin/ (viewmodel/viewmodels/about_vm.nim, `noticesCandidates`).
+mkdir -p "$BUNDLE_DIR/share/codetracer"
+cp "$ROOT_DIR/resources/third-party-notices.json" "$BUNDLE_DIR/share/codetracer/"
+
 if [[ $PRINT_PATH_ONLY -eq 1 ]]; then
 	echo "$BUNDLE_DIR"
 	exit 0

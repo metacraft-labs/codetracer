@@ -21,6 +21,7 @@
 ## measurements are real. State in a scratch directory.
 
 import std/[json, math, monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -337,7 +338,7 @@ suite "PLAT-52: the Terminal Output pane on a real terminal — the screen":
       inc compared
     ck compared == 3
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

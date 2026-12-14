@@ -49,6 +49,7 @@
 ## would be the chain-of-agreements failure this campaign keeps finding.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../../ui/web_project_store
 import ../../platform/noir_template
@@ -65,7 +66,7 @@ template counted(condition: untyped) =
 const ExpectedAssertions = 104
   ## 89 before the truncation guard; +15 for
   ## *"a save may not empty a file that nobody emptied"*.
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 # ---------------------------------------------------------------------------
@@ -467,6 +468,6 @@ suite "EMT-D17: Run saves, and the header names what it saved":
     counted label.count("src/utils.nr") == 1
     counted label.count("saved") == 1
 
-  test "noir_edit_persistence_assertion_count_is_measured":
+  whenEveryTestRan "noir_edit_persistence_assertion_count_is_measured":
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

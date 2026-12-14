@@ -34,12 +34,48 @@ default = "replay-server"
 label = "replay-server executable"
 description = "The `replay-server` binary of src/db-backend the server starts for each recording, by absolute path or a name on the agent's PATH."
 
+# The licence a session's replays run under. A session that replays recordings
+# made by the native recorder needs a licence the replay accepts, and an agent
+# session's environment carries none of the user's: these name a licence file
+# and the data directory the replay keeps its per-user state in. Each is set
+# for one session (a task's per-session option) to a directory made for it;
+# empty (the default) leaves the replay's own defaults. An Extension's server
+# receives every `env` entry, empty when its option is unset, so each of these
+# is a CodeTracer variable that CodeTracer reads as unset when empty: setting
+# one never hides a variable other programs read (the data directory is
+# CODETRACER_DATA_HOME, not XDG_DATA_HOME, so an agent's own XDG_DATA_HOME
+# reaches the server unchanged).
+
+[[options]]
+key = "license_file"
+type = "string"
+default = ""
+label = "licence file"
+description = "The CodeTracer licence file the session's replays run under (CODETRACER_LICENSE_FILE), by absolute path; empty for the replay's default."
+
+[[options]]
+key = "data_home"
+type = "string"
+default = ""
+label = "data directory"
+description = "CodeTracer's data directory, where the session's replays keep their per-user state (CODETRACER_DATA_HOME), by absolute path; empty for the replay's default ($CODETRACER_HOME/data, else $XDG_DATA_HOME/codetracer, else ~/.local/share/codetracer)."
+
+# A development build of the replay verifies licences against this public key
+# instead of the keys built into it (a release build ignores it). For a local
+# stack whose licence signer uses a development key; empty in any other use.
+[[options]]
+key = "dev_license_verifying_key"
+type = "string"
+default = ""
+label = "development licence verifying key"
+description = "Base64 of an Ed25519 public key a development build of the replay accepts licences under (CODETRACER_DEV_LICENSE_VERIFYING_KEY_BASE64); ignored by release builds."
+
 [[mcp_servers]]
 name = "codetracer"
 type = "stdio"
 command = "${options.session_manager}"
 args = ["trace", "mcp"]
-env = { CODETRACER_REPLAY_SERVER_CMD = "${options.replay_server}" }
+env = { CODETRACER_REPLAY_SERVER_CMD = "${options.replay_server}", CODETRACER_LICENSE_FILE = "${options.license_file}", CODETRACER_DATA_HOME = "${options.data_home}", CODETRACER_DEV_LICENSE_VERIFYING_KEY_BASE64 = "${options.dev_license_verifying_key}" }
 
 [requires]
 mcp = true

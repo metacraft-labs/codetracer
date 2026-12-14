@@ -288,6 +288,25 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 9b. A variable the tree DEFINES, emitted verbatim: the bundle never imported
+#     the file that defines it. The namespace rule is blind to this (the name
+#     is defined, so it is not a typo), and it is the shape the editor pane's
+#     sheet shipped: `background-color: editor-theme-execution-line`, because
+#     editor_pane.styl imports text_editor.styl without the components that
+#     happened to import the generated tokens before it in codetracer.styl.
+# ---------------------------------------------------------------------------
+make_fixture "${work}/f9b" '.on {
+  background-color: colors-ui-surface-base-panel;
+}'
+out="$(run_guard "${work}/f9b" || true)"
+if grep -q "defined but not in scope" <<<"${out}" &&
+	grep -q "colors-ui-surface-base-panel" <<<"${out}" && grep -q "^FAIL" <<<"${out}"; then
+	report ok "a defined variable that reached the output by name is reported as out of scope"
+else
+	report fail "a defined variable that reached the output by name is reported as out of scope" "${out}"
+fi
+
+# ---------------------------------------------------------------------------
 # 10. END TO END, over the real tree. Compiles the shipped stylesheets with
 #     the real stylus and asserts the real guard is green. Read-only.
 #     Skipped rather than failed when stylus is absent, so the suite is still

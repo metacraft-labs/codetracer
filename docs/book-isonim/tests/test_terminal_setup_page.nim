@@ -20,7 +20,7 @@
 
 import std/[unittest, strutils, sequtils, os]
 import core/[content]
-import ../src/ssr
+import ../src/book_ssr
 import ../../../src/frontend/viewmodel/viewmodels/layout_settings
 import ../../../src/frontend/tui/app/theme/capabilities
 

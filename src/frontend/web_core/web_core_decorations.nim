@@ -111,11 +111,28 @@ proc decorateState(p: JsObject; core: JsObject) =
     attachStateFit(container, rows)
   p.mark()
 
+proc attachNoScrollRowClick(scrollBody: JsObject) {.importjs: """((body) => {
+  body.addEventListener('mousedown', (ev) => {
+    const t = ev.target;
+    if (!t || !t.closest) return;
+    if (t.closest('.row-expander')) return;
+    const row = t.closest('tr.eventLog-row');
+    if (!row) return;
+    const rr = row.getBoundingClientRect();
+    const br = body.getBoundingClientRect();
+    if (rr.bottom > br.top && rr.top < br.bottom) {
+      ev.preventDefault();
+      try { row.focus({ preventScroll: true }); } catch (_) {}
+    }
+  }, true);
+})(#)""".}
+
 proc decorateEventLog(p: JsObject; core: JsObject) =
   let scrollBody = p.q(cstring".eventLog-scroll-body")
   let dataTable = p.q(cstring".eventLog-dense-table")
   let search = p.q(cstring".eventLog-search-field")
   if scrollBody.isNull or dataTable.isNull: return
+  attachNoScrollRowClick(scrollBody)
   attachEventLogFit(scrollBody, dataTable, proc(cells: int; charPx: float) =
     core.callNF(cstring"eventLogMetrics", cells, charPx))
   if not search.isNull:

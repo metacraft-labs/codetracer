@@ -1,5 +1,5 @@
-## `ct --help`, `ct-describe-commands` and `ct-complete` find a command where
-## the LAUNCHER would run it: at the first components root whose selected
+## `ct --help` and `ct-describe-commands` find a command where the LAUNCHER
+## would run it: at the first components root whose selected
 ## version of some component declares it.
 ##
 ## As this repository describes the launcher (`plugin_components.nim`, "A NAME
@@ -9,7 +9,7 @@
 ## command offers nothing, and the next root is searched. `help_delegate.scanInstalledComponents` used to keep
 ## one entry per component NAME, from the first root that held the name. With
 ## `foo@2` (declaring only `cmd-v2`) in the user root and `foo@1` (declaring
-## `cmd-v1`) in a system root, help and completion left out `cmd-v1`, which the
+## `cmd-v1`) in a system root, help left out `cmd-v1`, which the
 ## launcher so described runs from the system root. Recorded as reprobuild-pm
 ## `issues/2026-11-19-ct-help-claims-a-component-name-at-a-root-whose-version-lacks-the-command.md`.
 ##
@@ -24,8 +24,8 @@
 ## WHAT IS REAL: the component trees are real directories, each component's
 ## `bin` is a real executable script that answers `ct-describe-commands`, the
 ## registry is a real file, and the subjects are the production
-## `scanInstalledComponents`, `findComponentForCommand`,
-## `fastTopLevelCommandNames`, `assembleHelp` and `renderHelpScreen`, driven
+## `scanInstalledComponents` (read through `help_delegate_test_support`),
+## `assembleHelp` and `renderHelpScreen`, driven
 ## through the launcher's own `CODETRACER_COMPONENTS_ROOT`,
 ## `CODETRACER_COMPONENTS_PATH`, `CODETRACER_CTRC_PATH` and
 ## `CODETRACER_REGISTRY_PATH` overrides. No mocks.
@@ -44,7 +44,7 @@
 ##       src/ct/launch/help_delegate_command_routing_test.nim
 
 import std/[os, strutils, unittest]
-import help_delegate
+import help_delegate, help_delegate_test_support
 
 const envVars = ["CODETRACER_COMPONENTS_ROOT", "CODETRACER_COMPONENTS_PATH",
                  "CODETRACER_CTRC_PATH", "CODETRACER_REGISTRY_PATH"]
@@ -165,7 +165,7 @@ suite "help_delegate: a command is found at the root the launcher runs it from":
       let upper = findComponentForCommand("cmd-v2")
       check upper.version == "2"
       check upper.levelLabel == "user"
-      let names = fastTopLevelCommandNames()
+      let names = declaredAnywhere()
       check "cmd-v1" in names
       check "cmd-v2" in names
       check listed("foo") == @["2 (user)", "1 (system)"]
@@ -299,10 +299,10 @@ suite "help_delegate: a command is described by the component the launcher runs 
       check "shared of bar@1" notin screen
       check describedAs(screen, "baronly") == "baronly of bar@1"
 
-  test "the merged surface (what ct-complete reads) carries the routed component's file types":
-    # `completionsForSubcommand` filters path completions by the merged
-    # command's `fileTypes`, so a lower root's component must not lend
-    # `shared` file types that `foo`, which runs it, does not declare.
+  test "the merged surface carries the routed component's file types":
+    # `ct-describe-commands` and the help screen read the merged command's
+    # `fileTypes`, so a lower root's component must not lend `shared` file
+    # types that `foo`, which runs it, does not declare.
     let r = freshRoots()
     install(r.user, "foo", "1", ["shared"], fileTypes = [("shared", ".foo")])
     install(r.system, "bar", "1", ["shared", "baronly"],
@@ -433,7 +433,7 @@ suite "help_delegate: a command is described by the component the launcher runs 
       check findComponentForCommand("record").name == "foo"
       check describedAs(renderHelpScreen(assembleHelp()), "record") ==
         "record of foo@1"
-      check "record" in fastTopLevelCommandNames()
+      check "record" in declaredAnywhere()
 
   test "a component whose capabilities name no bin runs nothing":
     # Measured on the real launcher: `foo@1` declaring `record` without a
@@ -446,35 +446,6 @@ suite "help_delegate: a command is described by the component the launcher runs 
       check findComponentForCommand("record").name == "bar"
       check describedAs(renderHelpScreen(assembleHelp()), "record") ==
         "record of bar@1"
-
-  test "ct-complete completes a command where the launcher runs it":
-    let r = freshRoots()
-    install(r.user, "foo", "1", ["shared"])
-    install(r.system, "bar", "1", ["shared", "baronly"])
-    install(r.system, helpDelegateComponentName, "1", ["record", "shared"],
-            extraCapabilities = "help-delegate\n")
-    withRoots(r):
-      let shared = completionTarget("shared")
-      check not shared.local
-      check shared.comp.name == "foo"
-      let baronly = completionTarget("baronly")
-      check not baronly.local
-      check baronly.comp.name == "bar"
-      # The help delegate runs `record`: complete it here.
-      check completionTarget("record").local
-      let unknown = completionTarget("no-such-command")
-      check not unknown.local
-      check unknown.comp.name == ""
-
-  test "ct-complete delegates a command the help delegate also declares when another component runs it":
-    let r = freshRoots()
-    install(r.user, "aaa", "1", ["record"])
-    install(r.system, helpDelegateComponentName, "1", ["record"],
-            extraCapabilities = "help-delegate\n")
-    withRoots(r):
-      let t = completionTarget("record")
-      check not t.local
-      check t.comp.name == "aaa"
 
   test "a row does not offer as available a latest version that is installed below it":
     let r = freshRoots()

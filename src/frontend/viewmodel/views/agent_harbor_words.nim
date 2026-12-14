@@ -29,7 +29,7 @@ export cut_text_rules
 import isonim/core/signals
 import nim_agents_isonim_viewmodels/agent_harbor/[session_tabs_vm, initiative_progress_vm,
                                                    fleet_vm, recording_switcher,
-                                                   initiative_tabs_vm]
+                                                   initiative_tabs_vm, initiatives_vm]
 import nim_agents_isonim_viewmodels/agent_harbor/progress_pie
 
 const
@@ -71,6 +71,16 @@ proc countsText*(counts: array[SessionAttention, int]): string =
   if counts[saFailed] > 0: parts.add $counts[saFailed] & " failed"
   parts.join(" \xC2\xB7 ")
 
+proc groupTooltip*(group: SessionTabGroup): string =
+  ## An initiative's node of the session list, as its tooltip says it: its
+  ## name, then its pie's words (`SessionTabGroup.pie`: its state, `3 of 19
+  ## milestones, 16%`, or that its progress is unknown). The node's line
+  ## draws the pie and no longer prints `n/m`, so the milestones are told
+  ## here and in the pie's accessible name. The node of the sessions launched
+  ## for no initiative draws no pie: its tooltip is its name.
+  if group.planId.len == 0: group.title
+  else: group.title & " \xC2\xB7 " & group.pie.label
+
 proc metaOf*(tab: SessionItem): string =
   ## The row's meta line after its status word: origin, agent, host.
   var parts: seq[string]
@@ -82,6 +92,19 @@ proc metaOf*(tab: SessionItem): string =
 # ---------------------------------------------------------------------------
 # Initiatives and Initiative Progress
 # ---------------------------------------------------------------------------
+
+proc initiativeTooltip*(row: InitiativeRow): string =
+  ## An initiative's line of the Initiatives panel, as its tooltip says it:
+  ## its name, then its milestones in the source's own words
+  ## (`InitiativeRow.progressLong`, `3 of 19 milestones · 16%`) where the
+  ## source gave them, else its pie's words (`InitiativeRow.pie`: its state,
+  ## `3 of 19 milestones, 16%`, or that its progress is unknown). The line
+  ## draws the pie and no longer prints `n/m · p%`, so the milestones are
+  ## told here and in the pie's accessible name, as an initiative's node of
+  ## the session list tells them (`groupTooltip`). Every host takes the
+  ## tooltip from here, so each shows the same words.
+  let words = if row.progressLong.len > 0: row.progressLong else: row.pie.label
+  row.title & " \xC2\xB7 " & words
 
 proc statusCountsText*(counts: array[MilestoneStatusClass, int]): string =
   ## `2 in progress · 1 blocked · 9 planned · 5 completed`.
@@ -288,6 +311,20 @@ proc hiddenBarTabs*(tabs: openArray[StripTab]; hidden: openArray[int]): HiddenSu
       if t.session.attention == saNeedsInput: inc waiting
       elif t.session.attention == saFailed: inc failed
   hiddenSummary(waiting, failed, hidden.len)
+
+proc popupPie*(tabs: openArray[StripTab]; popupId: string): Option[ProgressPie] =
+  ## The progress pie an initiative's popup draws in its header: the pie of
+  ## the initiative's own tab, the one the popup hangs from (`StripTab.pie`,
+  ## the initiative's state and its milestones' share), so the header says
+  ## what the tab says. `InitiativePopup` carries no pie of its own; the
+  ## popup is built for the same initiative and state as its tab
+  ## (`InitiativeTabStripVM.popupOf`). `none` when no initiative tab has the
+  ## id. GPUI and the terminal, which draw the popup apart from its tab,
+  ## take it from here; the web draws the popup inside the tab and passes
+  ## that tab's pie. No host decides the header's role or share itself.
+  for t in tabs:
+    if t.kind == stkInitiative and t.id == popupId: return some(t.pie)
+  none(ProgressPie)
 
 # ---------------------------------------------------------------------------
 # Cut text: the rules are in `cut_text_rules`, re-exported here

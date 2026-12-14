@@ -365,7 +365,8 @@ func notTakenLinesOf*(facts: openArray[FlowStyledLine]): seq[int] =
       result.add f.position
 
 proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
-                       visible: bool; visualisers: seq[Visualiser] = @[]):
+                       visible: bool; visualisers: seq[Visualiser] = @[];
+                       firstLine = 1; lastLine = high(int)):
                        Table[int, seq[EditorValue]] =
   ## **THE DESKTOP'S INLINE VALUES ARE THE FLOW'S** (`ui/flow.nim`'s parallel
   ## values), per line of `path`: every line of the current function the run
@@ -395,9 +396,15 @@ proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
   ## surface's per-type tier, as `inlineValuesOf` takes it) a step's RECORDED
   ## value is rendered again through them, at the same flow budget, so a
   ## call's `return` beside its line reads as the Variables pane reads it.
+  ##
+  ## Only lines `firstLine .. lastLine` are answered: the band the front-end
+  ## draws. Their values are presented in place first (`FlowVM.presentBand`),
+  ## and nothing outside the band is presented (Omniscience-Flow.md "A flow
+  ## value is presented when it is drawn").
   result = initTable[int, seq[EditorValue]]()
   if flow.isNil or not visible:
     return
+  discard flow.presentBand(firstLine, lastLine)
   let base = path.extractFilename
   let loops = flow.loops.val
   var iterationOf = initTable[int, int]()
@@ -428,7 +435,7 @@ proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
     if not shown(st.loop, st.iteration):
       continue
     let line = lineOf(st.location)
-    if line <= 0:
+    if line <= 0 or line < firstLine or line > lastLine:
       continue
     # A loop's header carries its control, not values (measured: nothing
     # on `for expression in EXPRESSIONS:` at the loop's last iteration).
@@ -440,12 +447,12 @@ proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
     else:
       for e in eventsOf.getOrDefault(st.step):
         result.mgetOrPut(line, @[]).add e
-    var value = if st.beforeValue.len > 0: st.beforeValue else: st.afterValue
+    var value = if st.hasBefore: st.beforeText else: st.afterText
     if value.len == 0:
       continue
     if visualisers.len > 0:
-      let recorded = if st.beforeValue.len > 0: st.beforeRecorded
-                     else: st.afterRecorded
+      let recorded = if st.hasBefore: st.beforeRecordedOf
+                     else: st.afterRecordedOf
       if not recorded.isNil:
         value = present(recorded, FlowBudget,
                         presenters = withVisualisers(visualisers)).root.text
@@ -482,6 +489,7 @@ type
 
 proc projectedRows(doc: string; firstLine: int; trailing: TrailingLinePolicy;
                    viewportTop, viewportHeight: int; requested: seq[int];
+                   policy: ColumnPolicy;
                    factsOf: proc (line: int; text: string;
                                   held: bool): RowFacts {.closure.}):
                    seq[EditorRow] =
@@ -513,6 +521,7 @@ proc projectedRows(doc: string; firstLine: int; trailing: TrailingLinePolicy;
       ds.add d
       inc nextId
   editorRowsOf(RowProjection(doc: doc, decorations: decorationSet(ds),
+                             policy: policy,
                              firstLine: base, viewportTop: viewportTop,
                              viewportHeight: viewportHeight,
                              trailing: trailing, requested: requested))
@@ -540,8 +549,10 @@ proc editorSurfaceFor*(source: SourceVM; editor: EditorVM; state: StateVM;
                        flow: FlowVM; availability: SourceAvailability;
                        budget: Budget; medium: string;
                        points: openArray[EditorPoint] = [];
-                       inspectionLine = 0): EditorSurface =
-  ## **The editor's surface for the CURRENT frame, on any medium.**
+                       inspectionLine = 0;
+                       policy = ViewColumnPolicy): EditorSurface =
+  ## **The editor's surface for the CURRENT frame, on any medium.** Its rows
+  ## are drawn at `policy` (the file's tab size, `editor_settings`).
   ##
   ## Everything is read at call time and nothing is retained, so two frames are
   ## two values and the difference between them is exactly the difference on
@@ -640,7 +651,7 @@ proc editorSurfaceFor*(source: SourceVM; editor: EditorVM; state: StateVM;
   let flowVisible = result.flowOverlayVisible
   let pts = @points
   result.rows = projectedRows(windowLines.join("\n"), reads[0].line, tlpKeep,
-                              reads[0].line, 0, requested,
+                              reads[0].line, 0, requested, policy,
     proc (line: int; text: string; held: bool): RowFacts =
       rowFactsFor(line, text, held, executionLine, inspection, pts, path,
                   values, flowVisible, flowFacts))
@@ -650,7 +661,9 @@ proc editorSurfaceFor*(source: SourceVM; editor: EditorVM; state: StateVM;
   # because a flow name is an arbitrary EXPRESSION, and `inlineTextOf` refuses
   # a name containing its separator.
   let flowValues = flowValuesByLine(flow, path, currentTickOf(flow),
-                                    flowVisible)
+                                    flowVisible,
+                                    firstLine = reads[0].line - windowLines.len,
+                                    lastLine = reads[0].line + 2 * windowLines.len)
   if flowValues.len > 0:
     for row in result.rows.mitems:
       if row.held and flowValues.hasKey(row.line):
@@ -660,7 +673,8 @@ proc editorSurfaceForView*(path: string; firstLine, lastLine: int;
                            lineText: proc(line: int): string;
                            store: ReplayDataStore; editor: EditorVM;
                            state: StateVM; flow: FlowVM; budget: Budget;
-                           medium: string; inspectionLine = 0): EditorSurface =
+                           medium: string; inspectionLine = 0;
+                           policy = ViewColumnPolicy): EditorSurface =
   ## **The surface of an editor that holds the file's text itself** — the
   ## web's Monaco (Shared-DOM-Front-Ends D7.4 (a)) — over lines `firstLine ..
   ## lastLine` of `path`, whose text `lineText` reads from that editor.
@@ -715,12 +729,16 @@ proc editorSurfaceForView*(path: string; firstLine, lastLine: int;
   let inspection = result.inspectionLine
   let flowVisible = result.flowOverlayVisible
   result.rows = projectedRows(windowLines.join("\n"), firstLine, tlpKeep,
-                              firstLine, 0, @[],
+                              firstLine, 0, @[], policy,
     proc (line: int; text: string; held: bool): RowFacts =
       rowFactsFor(line, text, held, executionLine, inspection, pts, path,
                   values, flowVisible, flowFacts))
+  # The band: the window's lines, and one window either side.
+  let bandSize = lastLine - firstLine + 1
   let flowValues = flowValuesByLine(flow, path, currentTickOf(flow),
-                                    flowVisible)
+                                    flowVisible,
+                                    firstLine = firstLine - bandSize,
+                                    lastLine = lastLine + bandSize)
   if flowValues.len > 0:
     for row in result.rows.mitems:
       if row.held and flowValues.hasKey(row.line):
@@ -854,7 +872,7 @@ proc editorSurfaceForDocument*(d: EditingDocument; medium: string;
   let path = d.path
   let pts = @points
   result.rows = projectedRows(d.text, 1, trailing, viewportTop,
-                              viewportHeight, @[],
+                              viewportHeight, @[], d.viewPolicy,
     proc (line: int; text: string; held: bool): RowFacts =
       RowFacts(pointer: pointerFor(line, executionLine, inspection),
                mark: markFor(pts, path, line), flow: efsUnknown))

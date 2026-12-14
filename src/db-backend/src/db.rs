@@ -5123,16 +5123,58 @@ impl MaterializedReplaySession {
                 }
             }
             _ => {
-                // For non-scalar operand snapshots we degrade to a
-                // string representation so the wire shape is always
-                // valid even if a recorder emits unusual record shapes.
+                // A compound operand is sent as its display text (`[1, 3]`,
+                // `(a, 1)`), the way the State pane renders it, so the wire
+                // shape stays a plain string; this used to be the Rust
+                // `Debug` text of the record (`Sequence { elements: … }`).
                 let typ = default_type_record();
                 ValueRecordWithType::String {
-                    text: format!("{value:?}"),
+                    text: operand_display_text(value, 0),
                     typ,
                 }
             }
         }
+    }
+}
+
+/// Display text for an operand snapshot's compound value: sequences in
+/// brackets, tuples and structs in parentheses, at most 8 elements per level
+/// and 3 levels deep.
+fn operand_display_text(value: &ValueRecord, depth: usize) -> String {
+    const MAX_ELEMENTS: usize = 8;
+    let list = |elements: &[ValueRecord]| -> String {
+        if depth >= 3 {
+            return "…".to_string();
+        }
+        let mut parts: Vec<String> = elements
+            .iter()
+            .take(MAX_ELEMENTS)
+            .map(|e| operand_display_text(e, depth + 1))
+            .collect();
+        if elements.len() > MAX_ELEMENTS {
+            parts.push(format!("… {} more", elements.len() - MAX_ELEMENTS));
+        }
+        parts.join(", ")
+    };
+    match value {
+        ValueRecord::Int { i, .. } => i.to_string(),
+        ValueRecord::Float { f, .. } => f.to_string(),
+        ValueRecord::Bool { b, .. } => b.to_string(),
+        ValueRecord::String { text, .. } => format!("{text:?}"),
+        ValueRecord::Char { c, .. } => format!("{c:?}"),
+        ValueRecord::Sequence { elements, .. } => format!("[{}]", list(elements)),
+        ValueRecord::Tuple { elements, .. } => format!("({})", list(elements)),
+        ValueRecord::Struct { field_values, .. } => format!("({})", list(field_values)),
+        ValueRecord::Variant {
+            discriminator,
+            contents,
+            ..
+        } => format!("{discriminator}{}", operand_display_text(contents, depth + 1)),
+        ValueRecord::Reference { dereferenced, .. } => operand_display_text(dereferenced, depth),
+        ValueRecord::Raw { r, .. } => r.clone(),
+        ValueRecord::Error { msg, .. } => format!("<error: {msg}>"),
+        ValueRecord::None { .. } => "None".to_string(),
+        other => format!("{other:?}"),
     }
 }
 
@@ -6763,5 +6805,51 @@ mod boundary_binding_name_tests {
         ] {
             assert!(!is_boundary_binding_name(name), "{name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod operand_display_text_tests {
+    use super::operand_display_text;
+    use codetracer_trace_types::{TypeId, ValueRecord};
+
+    fn int(i: i64) -> ValueRecord {
+        ValueRecord::Int { i, type_id: TypeId(0) }
+    }
+
+    #[test]
+    fn compound_operands_read_as_values_not_debug_records() {
+        let empty = ValueRecord::Sequence {
+            elements: vec![],
+            is_slice: false,
+            type_id: TypeId(1),
+        };
+        assert_eq!(operand_display_text(&empty, 0), "[]");
+        let pair = ValueRecord::Tuple {
+            elements: vec![
+                ValueRecord::String {
+                    text: "a".into(),
+                    type_id: TypeId(2),
+                },
+                int(1),
+            ],
+            type_id: TypeId(3),
+        };
+        let seq = ValueRecord::Sequence {
+            elements: vec![pair, empty],
+            is_slice: false,
+            type_id: TypeId(1),
+        };
+        assert_eq!(operand_display_text(&seq, 0), r#"[("a", 1), []]"#);
+        let long = ValueRecord::Sequence {
+            elements: (0..10).map(int).collect(),
+            is_slice: false,
+            type_id: TypeId(1),
+        };
+        assert_eq!(operand_display_text(&long, 0), "[0, 1, 2, 3, 4, 5, 6, 7, … 2 more]");
+        assert_eq!(
+            operand_display_text(&ValueRecord::None { type_id: TypeId(0) }, 0),
+            "None"
+        );
     }
 }

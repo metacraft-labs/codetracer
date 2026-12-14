@@ -35,7 +35,7 @@
 ##   confutils parses argv, because those verbs carry flags that are not ct's
 ##   own (`--repo`, `--diff-file`, `--preset`, …) and confutils rejects any
 ##   dash-prefixed token it does not recognise.  This is the same interception
-##   `ct-complete` and `ct record --` already use.
+##   `ct shell-session` and `ct record --` already use.
 ## * `src/ct/launch/launch.nim` handles the launch form, which *is* an ordinary
 ##   confutils command (`StartupCommand.review`) so it keeps ct's global
 ##   options (`--inspect`, `--remote-debugging-port`, …) that Playwright and

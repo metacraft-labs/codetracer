@@ -3,7 +3,7 @@
 
 Every case in `test_layout_interaction.nim` claims to detect something. This
 script proves it, one case at a time: it patches a single line of the SUBJECT
-(`headless_app/layout_interaction.nim`, or `headless_app/layout_model.nim`
+(`ct_docking_layout/layout_interaction.nim`, or `ct_docking_layout/layout_model.nim`
 where the property is one PLAT-4 owns and PLAT-5 depends on), and requires that
 the **named** case fails. A mutation killed only by some other case is
 MISDIRECTED and is a failure of this harness, not a pass.
@@ -66,9 +66,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
 
-SUITE = "src/frontend/viewmodel/tests/unit/test_layout_interaction.nim"
-INTER = "src/frontend/headless_app/layout_interaction.nim"
-MODEL = "src/frontend/headless_app/layout_model.nim"
+SUITE = "libs/ct-docking-layout/tests/test_layout_interaction.nim"
+INTER = "libs/ct-docking-layout/src/ct_docking_layout/layout_interaction.nim"
+MODEL = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
 BIND = "src/frontend/tui/app/layout/binding.nim"
 BIND_SUITE = "src/frontend/tui/app/tests/test_layout_binding.nim"
 
@@ -115,8 +115,8 @@ T_DIV_CONTAINERS = ("a divider between stacks, or between whole containers, "
 T_DIV_SWEEP = ("every divider of every shape: cancelled untouched, committed "
                "as proposed")
 T_NO_DIVIDER = "there is no divider in a stack, past either end, or at the root"
-T_DIV_CONTRIB = ("a region holding only contributed panes is dragged from its "
-                 "neighbour's side")
+T_DIV_CONTRIB = ("a region holding only contributed panes is dragged by its "
+                 "own pane")
 T_GUIDE = ("a divider drag between two tabbed regions draws its guide at the "
            "new edge")
 
@@ -179,12 +179,12 @@ MUTATIONS = [
         "  ## written as a mutation, so it is the one most worth having as a value.\n"
         "  if interaction.kind != ikDraggingTab:\n"
         "    return interaction\n"
-        "  draggingOf(interaction.sourceRef, interaction.origin,",
+        "  draggingOf(interaction.source, interaction.origin,",
         "  ## written as a mutation, so it is the one most worth having as a value.\n"
         "  if interaction.kind != ikDraggingTab:\n"
         "    return interaction\n"
         '  layout.tree.title = layout.tree.title & "!"\n'
-        "  draggingOf(interaction.sourceRef, interaction.origin,",
+        "  draggingOf(interaction.source, interaction.origin,",
         T_BYTES,
         "hovering writes through the tree ref it was handed",
     ),
@@ -232,7 +232,7 @@ MUTATIONS = [
     # --- the candidate list ------------------------------------------------
     Mutation(
         "P10", INTER,
-        "  apply(layout, cmd.get).kind != loRefused",
+        "  apply(layout, cmd.get, anyPaneVocabulary()).kind != loRefused",
         "  true",
         T_LEGAL,
     ),
@@ -249,8 +249,8 @@ MUTATIONS = [
     ),
     Mutation(
         "P12", INTER,
-        "    some(cmdSplitMove(target.splitOf, source, target.axis, side))",
-        "    some(cmdSplit(target.splitOf, source, target.axis, side))",
+        "    some(cmdSplitMove(target.splitTarget, source, target.axis, side))",
+        "    some(cmdSplit(target.splitTarget, source, target.axis, side))",
         # Re-aimed 2026-11-23: f594351d5 renamed DropTarget.splitTarget -> splitOf.
         T_KINDS,
         "a split that cannot move a placed pane loses two kinds outright",
@@ -280,13 +280,13 @@ MUTATIONS = [
     Mutation(
         "P16", INTER,
         "    if not parent.isNil and parent.kind == lnStack:\n"
-        "      return some(cmdMoveTab(source, target.anchorOf, target.index))\n"
-        "    some(cmdMergeIntoStack(source, target.anchorOf))",
+        "      return some(cmdMoveTab(source, target.stackAnchor, target.index))\n"
+        "    some(cmdMergeIntoStack(source, target.stackAnchor))",
         "    if layout.dockedIndex(source) >= 0:\n"
-        "      return some(cmdRestoreDocked(source, some(target.anchorOf)))\n"
+        "      return some(cmdRestoreDocked(source, some(target.stackAnchor)))\n"
         "    if not parent.isNil and parent.kind == lnStack:\n"
-        "      return some(cmdMoveTab(source, target.anchorOf, target.index))\n"
-        "    some(cmdMergeIntoStack(source, target.anchorOf))",
+        "      return some(cmdMoveTab(source, target.stackAnchor, target.index))\n"
+        "    some(cmdMergeIntoStack(source, target.stackAnchor))",
         T_DOCK_SLOT0,
         "RESPELLED 2026-09-27: restores the pre-closing ahRestore route for a "
         "docked source, which lands every slot after the anchor",
@@ -296,19 +296,19 @@ MUTATIONS = [
         # Re-aimed 2026-11-23: 17f3ccf31/f594351d5 build the target with
         # `intoStackTarget` (extension panes) instead of a DropTarget literal.
         "  # A bare pane: dropping onto its body turns it into a two-tab stack.\n"
-        "  result.add(intoStackTarget(paneRefOf(leaf), 1,",
+        "  result.add(intoStackTarget(leaf.id, 1,",
         "  if layout.dockedIndex(source) >= 0:\n"
         "    return\n"
-        "  result.add(intoStackTarget(paneRefOf(leaf), 1,",
+        "  result.add(intoStackTarget(leaf.id, 1,",
         T_DOCK_SLOT0,
         "a docked pane stops being offered a bare pane's body (the old absence)",
     ),
     Mutation(
         "P17", INTER,
-        "    some(cmdSplitMove(target.splitOf, source, target.axis, side))",
+        "    some(cmdSplitMove(target.splitTarget, source, target.axis, side))",
         "    if layout.dockedIndex(source) >= 0:\n"
         "      return none(LayoutCommand)\n"
-        "    some(cmdSplitMove(target.splitOf, source, target.axis, side))",
+        "    some(cmdSplitMove(target.splitTarget, source, target.axis, side))",
         T_DOCK_SPLIT,
         "RESPELLED 2026-09-26: the gesture used to be absent and this arm "
         "offered it; PLAT-4's closing pass made it present, so the arm now "
@@ -364,7 +364,7 @@ MUTATIONS = [
     # --- commit -------------------------------------------------------------
     Mutation(
         "P23", INTER,
-        "  if apply(layout, cmd.get).kind != loApplied:\n"
+        "  if apply(layout, cmd.get, anyPaneVocabulary()).kind != loApplied:\n"
         "    return none(LayoutCommand)\n"
         "  cmd",
         "  cmd",
@@ -419,9 +419,9 @@ MUTATIONS = [
     Mutation(
         "M1", MODEL,
         # Re-aimed 2026-11-23: 17f3ccf31 builds the leaf with `leafOf(entry.paneRefOf, ...)` (extension panes).
-        "      destination.children.insert(leafOf(entry.paneRefOf, entry.title),\n"
+        "      destination.children.insert(leafNode(entry.id, entry.title),\n"
         "                                  cmd.moveIndex)",
-        "      destination.children.insert(leafOf(entry.paneRefOf, entry.title),\n"
+        "      destination.children.insert(leafNode(entry.id, entry.title),\n"
         "                                  destination.children.len)",
         T_DOCK_SLOT0,
         "a docked pane lands last whatever slot was named",
@@ -429,8 +429,8 @@ MUTATIONS = [
     Mutation(
         "M2", MODEL,
         # Re-aimed 2026-11-23: 17f3ccf31 moved to `leafOf(entry.paneRefOf, title)`.
-        "      destination.children.insert(leafOf(entry.paneRefOf, entry.title),",
-        "      destination.children.insert(leafOf(entry.paneRefOf),",
+        "      destination.children.insert(leafNode(entry.id, entry.title),",
+        "      destination.children.insert(leafNode(entry.id),",
         T_DOCK_SLOT0,
         "the strip's title is lost on the way into the stack",
     ),
@@ -448,11 +448,11 @@ MUTATIONS = [
         "        return refusedFor(lpIndexOutOfRange, moving)\n"
         "      let entry = next.docked[dockedFrom]\n"
         "      next.docked.delete(dockedFrom)\n"
-        "      destination.children.insert(leafOf(entry.paneRefOf, entry.title),\n"
+        "      destination.children.insert(leafNode(entry.id, entry.title),\n"
         "                                  cmd.moveIndex)",
         "      let entry = next.docked[dockedFrom]\n"
         "      next.docked.delete(dockedFrom)\n"
-        "      destination.children.insert(leafOf(entry.paneRefOf, entry.title),\n"
+        "      destination.children.insert(leafNode(entry.id, entry.title),\n"
         "        max(0, min(cmd.moveIndex, destination.children.len)))",
         T_DOCK_SLOT0,
         "an index past the end is clamped instead of refused by kind",
@@ -577,20 +577,30 @@ MUTATIONS = [
     ),
     Mutation(
         "I6", INTER,
-        "  let other = parent.children[across]\n"
-        "  if builtInPaneBelow(other, 0, anchor, level):",
-        "  let other = parent.children[across]\n"
-        "  if false and builtInPaneBelow(other, 0, anchor, level):",
+        # Re-aimed 2026-12-07: with opaque pane ids every leaf anchors the
+        # divider command, so the neighbour-side fallback this arm disabled is
+        # gone. The same defect — the dragged region cannot name its divider —
+        # is now the anchor search being skipped.
+        "  if paneBelow(node, 0, anchor, level):\n"
+        "    return some(cmdSetDivider(anchor, interaction.proposed[at],",
+        "  if false and paneBelow(node, 0, anchor, level):\n"
+        "    return some(cmdSetDivider(anchor, interaction.proposed[at],",
         T_DIV_CONTRIB,
-        "a contributed-only region cannot be named from its neighbour",
+        "a region holding only contributed panes cannot name its divider",
     ),
     Mutation(
         "I7", INTER,
-        "    if node.isContributed:\n"
-        "      return false\n",
-        "",
+        # Re-aimed 2026-12-07: the leaf the anchor search finds is recorded by
+        # its id (no built-in/contributed split any more); the defect is the
+        # command naming no pane instead of the region's own.
+        "  if node.kind == lnPane:\n"
+        "    found = node.id\n"
+        "    level = depth",
+        "  if node.kind == lnPane:\n"
+        "    found = PaneId(\"\")\n"
+        "    level = depth",
         T_DIV_CONTRIB,
-        "a contributed leaf is taken as a built-in anchor",
+        "the divider command names no pane instead of the dragged region's",
     ),
     Mutation(
         "I8", INTER,

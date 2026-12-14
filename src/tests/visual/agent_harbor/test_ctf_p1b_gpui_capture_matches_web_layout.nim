@@ -113,6 +113,7 @@
 import std/[json, os, strutils, tables, unittest]
 
 import ./ctf_layout_judge
+import ../../../frontend/stories/agent_harbor_pending_views
 
 let gpuiDir = getEnv("CTF_P1B_GPUI_OUT", repoRoot / "build" / "ctf-p1b" / "gpui")
 let webRecordPath = getEnv("CTF_P1B_WEB_RECORD",
@@ -134,23 +135,83 @@ let section = agentHarborSection()
 suite "CTF-P1b: the GPUI captures lay the stories out as the web does":
   test "test_ctf_p1b_gpui_capture_matches_web_layout":
     check section.stories.len >= MinimumStories
+    check unmatchedPending(GpuiLayoutPendingViews, section).len == 0
     let web = loadWebRecord()
-    let expected = expectedCaptures(section)
     var judgements: seq[CaptureJudgement]
-    for e in expected:
-      judgements.add judgeCapture(e.id, gpuiDir, web{e.webId}, e.width, e.height)
+    var failing, stale: seq[string]
+    var pendingStories, expectedCount = 0
+    for story in section.stories:
+      # A story whose GPUI view a later step adds (`GpuiLayoutPendingViews`)
+      # is judged and reported, not failed; once every capture of it passes
+      # it is stale on the list. Every other story as ever.
+      let pending = GpuiLayoutPendingViews.isPending(story)
+      let expected = expectedCapturesOf(section, story)
+      expectedCount += expected.len
+      var passed = 0
+      for e in expected:
+        let j = judgeCapture(e.id, gpuiDir, web{e.webId}, e.width, e.height)
+        judgements.add j
+        if j.verdict == vPass: inc passed
+        elif not pending:
+          failing.add j.id & " [" & $j.verdict & "]: " & j.problems.join("; ")
+      if pending:
+        inc pendingStories
+        if passed == expected.len:
+          stale.add stalePending(storybookId(section, story),
+                                 GpuiLayoutPendingViews.pendingStep(story))
     writeReport(judgements)
-    var failing: seq[string]
-    for j in judgements:
-      if j.verdict != vPass:
-        failing.add j.id & " [" & $j.verdict & "]: " & j.problems.join("; ")
     echo "CTF-P1b layout: ", judgements.len - failing.len, " of ", judgements.len,
-         " captures within the tolerance; report in ", reportDir / "report.md"
+         " captures within the tolerance or pending; ", pendingStories,
+         " stories pending their GPUI view; report in ", reportDir / "report.md"
     for f in failing: echo "  FAIL ", f
+    for s in stale: echo "  STALE ", s
     var wanted = 0
     for story in section.stories: wanted += sizesOf(story).len * Themes.len
-    check expected.len == wanted
+    check expectedCount == wanted
     check failing.len == 0
+    check stale.len == 0
+    # The pies read off the frames, per family (CTF-P1d): the session strip's
+    # and the initiative bar's stories draw `+N` chips that hide a failed or
+    # waiting tab, and open their dropdowns; a run where those pies went away
+    # (a chip or an item drawing none) cannot pass by measuring nothing.
+    for family in ["session-tabs", "initiative-tabs"]:
+      var chips, items = 0
+      for j in judgements:
+        if j.id.startsWith(ViewPrefix & family & "-"):
+          chips += j.chipPies
+          items += j.menuPies
+      echo "  ", family, ": ", chips, " +N chip pies and ", items,
+           " dropdown item pies read off the frames"
+      check chips > 0
+      check items > 0
+    # The session lines' pies (CTF-P1d), per family: the Initiatives panel's,
+    # alone and in the control center, and the popup's lines and header in
+    # the initiative bar's popup stories.
+    # The Initiatives panel's own initiative pies, alone and in the control
+    # center.
+    for family in ["initiatives", "control-center", "initiative-tabs-popup"]:
+      var lines, headers, own = 0
+      for j in judgements:
+        if j.id.startsWith(ViewPrefix & family & "-"):
+          lines += j.linePies
+          headers += j.popupPies
+          own += j.initiativePies
+      echo "  ", family, ": ", lines, " session line pies, ", headers,
+           " popup header pies and ", own, " initiative pies read off the frames"
+      check lines > 0
+      if family == "initiative-tabs-popup": check headers > 0
+      else: check own > 0
+    # The session list's pies (CTF-P1d): its rows' (the collapsed rail's
+    # too) and its initiative nodes'.
+    var listRows, listNodes = 0
+    for j in judgements:
+      if j.id.startsWith(ViewPrefix & "session-list-"):
+        listRows += j.listRowPies
+        listNodes += j.listNodePies
+    echo "  session-list: ", listRows, " row pies and ", listNodes,
+         " initiative node pies read off the frames"
+    check listRows > 0
+    check listNodes > 0
 
 suite "CTF-P2b: a static timeline story's list cuts no line at its top edge":
   # The session activity timeline's static stories open with the list at its

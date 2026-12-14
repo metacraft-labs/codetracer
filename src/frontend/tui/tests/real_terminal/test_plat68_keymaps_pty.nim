@@ -49,6 +49,7 @@
 ## directories (`CODETRACER_TUI_LAYOUT_DIR`), files read back from disk.
 
 import std/[monotimes, os, posix, strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -528,7 +529,6 @@ suite "PLAT-68 Tier 2: switching the base":
     finally:
       again.quit()
 
-suite "PLAT-68 Tier 2 — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS == ExpectedChecks
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS == ExpectedChecks

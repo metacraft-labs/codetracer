@@ -28,6 +28,7 @@
 ## repository.
 
 import std/[json, os, unittest]
+import ../../../common/assertion_tally
 
 import gpui/window_geometry
 from gpui/list_scrubber import listTrackRect
@@ -142,6 +143,6 @@ suite "M71: the GPUI window's State, Files and VCS scrollbars, read from its pix
     # A press on the State bar moves no other pane's view.
     ck thumb("state-press", "vcs") == thumb("files-wheel", "vcs")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $CHECKS
     check CHECKS == ExpectedAssertions

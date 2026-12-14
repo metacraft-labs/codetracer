@@ -35,6 +35,7 @@
 ## reports `[OK]` with the failed comparison printed above it.
 
 import std/[json, os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import gpui/app/dock_projection
 import gpui/app/shell
@@ -503,8 +504,7 @@ suite "PLAT-20: conformance against gpui-kit's OWN committed documents":
 # "no gpui-kit placement" contract (`placementFor(leTop)`).
 const ExpectedAssertions = 96
 
-suite "PLAT-20: the assertion count":
-  test "every case in this file ran":
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every case in this file ran":
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

@@ -12,7 +12,7 @@
 ##
 ## No mocks: every value here is the shipped type, built by the shipped code.
 
-import std/[strutils, tables, unittest]
+import std/[strutils, tables, times, unittest]
 
 import ../../editing_core
 import ../../editor/[document_version, change_set]
@@ -180,6 +180,30 @@ suite "folding hides the indented block":
     check hiddenRanges(ix, Source, [2]) == @[(first: 3, last: 3)]
     check hiddenRanges(ix, Source, [0, 2]) == @[(first: 1, last: 5)]
     check hiddenRanges(ix, Source, [1]).len == 0
+
+  test "a fold question at 200,000 lines reads the lines it asks about":
+    # A frame asks `isFoldable` once per visible line and `hiddenRanges` per
+    # layout. Each answer reads a few lines; holding a COPY of the document
+    # per question made a keystroke at 200,000 lines cost ~2.5 s on the
+    # desktop. 1,000 questions over an 8 MB document cost well under a
+    # millisecond each without the copy, and a second or more with it, on
+    # either backend and at any host load this lane sees.
+    var lines = newSeqOfCap[string](200_000)
+    for i in 1 .. 200_000:
+      lines.add (if i mod 3 == 1: "def f_" else: "    let value_") & $i &
+        " = compute(" & $i & ", other)"
+    let big = lines.join("\n")
+    let ix = buildLineIndex(big, DocumentVersion(0))
+    let start = epochTime()
+    var foldable = 0
+    for k in 0 ..< 1_000:
+      if isFoldable(ix, big, 150_000 + 3 * k): inc foldable
+      check hiddenRanges(ix, big, []).len == 0
+    let ms = (epochTime() - start) * 1000.0
+    echo "    1,000 fold questions at 200,000 lines: ", ms, " ms"
+    check foldable == 1_000
+    check hiddenRanges(ix, big, [150_000]) == @[(first: 150_001, last: 150_002)]
+    check ms < 250.0
 
 suite "the vertical layout":
   test "zones push lines down and folds take them out":

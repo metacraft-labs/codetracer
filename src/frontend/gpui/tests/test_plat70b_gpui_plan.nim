@@ -26,6 +26,7 @@
 
 import std/[json, math, os, osproc, streams, strtabs, strutils, tempfiles,
             unicode, unittest]
+import ../../../common/assertion_tally
 import ./gpui_child_env
 
 import codetracer_embed
@@ -343,6 +344,6 @@ suite "PLAT-70 Part B: the GPUI window's table panes":
                        ",release:" & $(ev.x) & ":" & $gy, state)
     ck readFile(state / TableColumnsFileName).contains("event-log.#=3\n")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

@@ -278,8 +278,9 @@ ARMS = [
              '      discard data.activeSession')],
      [(SPEC, None)],
      "a recording's tab on the desktop never measures the circuit"),
-    ("D4", [(MENU, '      item("Constraints", "aConstraints"),\n      item("Start Agent Worktree Session", "aStartAgenticWorktreeSession"),',
-             '      item("Start Agent Worktree Session", "aStartAgenticWorktreeSession"),')],
+    # D4 RE-AIMED 2026-12-01: Notifications follows Constraints in the menu.
+    ("D4", [(MENU, '      item("Constraints", "aConstraints"),\n      item("Notifications", "aNotifications"),',
+             '      item("Notifications", "aNotifications"),')],
      [(SPEC, None)],
      "a desktop user cannot open the pane in Debug mode"),
     ("D5", [(DESKTOP_HOST, '    listing: cstring(measured.listing),',

@@ -997,9 +997,9 @@ run_sibling_probe_alignment_check() {
 # or `src/<mod>/...`; a bare `src` probe names no module and fails, since it
 # also passes for a checkout missing every file), find importers under src/,
 # and when there are any require the reason text to cite one of them by its
-# repo-relative path. A sibling nothing imports passes (nim-shm-queue,
-# nim-shm-gset). Then refuse the stale "nothing declares/imports them" claim
-# while any advisory sibling is lock-declared or imported: a general
+# repo-relative path. A sibling nothing imports passes (nim-shm-gset). Then
+# refuse the stale "nothing declares/imports them" claim while any advisory
+# sibling is lock-declared or imported: a general
 # negated-claim detector is not tractable over prose, and these are the exact
 # words that were wrong.
 run_advisory_sibling_importer_check() {

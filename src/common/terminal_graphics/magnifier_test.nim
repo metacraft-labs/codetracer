@@ -63,9 +63,10 @@
 ##
 ## Every assertion goes through `ck`/`ckEq`, which are TEMPLATES: a `check`
 ## inside a plain `proc` assigns a module global and the case still prints
-## `[OK]`. The last case asserts the tally against a number written from a run.
+## `[OK]`. A whole-run check after the last test asserts the tally against a number written from a run.
 
 import std/[strutils, unittest]
+import ../assertion_tally
 
 import ../terminal_graphics
 
@@ -80,7 +81,7 @@ template ckEq(a, b: untyped) =
   check a == b
 
 const ExpectedAssertions = 5095
-  ## Written from a run. See the final case.
+  ## Written from a run. See the whole-run check at the end of the file.
 
 # ---------------------------------------------------------------------------
 # The fixture, and its formula
@@ -577,11 +578,9 @@ suite "PLAT-15: the blow-up is nearest-neighbour and introduces no colour":
     ck text.contains("cells")
     ck text.contains($FixtureWidth & "x" & $FixtureHeight)
 
-suite "PLAT-15: the tally":
-
-  test "every assertion in this file ran":
-    # Verification-Harness-Traps §4c. A branch that returned early, a loop that
-    # skipped a member or a `continue` that dropped a case cannot reach this
-    # line with the right count.
-    echo "CHECKS: " & $countedAssertions
-    ckEq countedAssertions, ExpectedAssertions
+whenEveryTestRan "every assertion in this file ran":
+  # Verification-Harness-Traps §4c. A branch that returned early, a loop that
+  # skipped a member or a `continue` that dropped a case cannot reach this
+  # line with the right count.
+  echo "CHECKS: " & $countedAssertions
+  ckEq countedAssertions, ExpectedAssertions

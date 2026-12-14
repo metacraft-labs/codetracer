@@ -96,6 +96,36 @@ editor:
   wordWrap: "off"
   wordWrapColumn: 80
   wordWrapPersistence: ephemeral
+  scrollbar:
+    visibility: "auto"
+    overviewRuler:
+      enabled: true
+      lanes: 3
+      showDiagnostics: true
+      showGitChanges: true
+      showExecutionLine: true
+      showBreakpoints: true
+      showSearchMatches: true
+      showCursor: true
+  gutter:
+    showGitChanges: true
+    showFoldControls: "mouseover"
+    highlightActiveLineNumber: true
+  statusBar:
+    visible: true
+    compact: false
+    showDiagnostics: true
+    showCursorPosition: true
+    showDebugPosition: true
+    showGitBranch: true
+    showLanguage: true
+    showEncoding: true
+    showIndentation: true
+    showLineEndings: true
+    showWordWrap: true
+    showKeymapMode: true
+  lowLevel:
+    demangleNimIdentifiers: true
 
 # # you can use KEY+OTHER
 # # use PageUp, PageDown, CTRL, ALT, SHIFT
@@ -311,6 +341,15 @@ agentHarbor:
   agent: ""
   agentArgs: []
   model: ""
+
+# Auto-hide sidebar strip mode.  Set `leftMinimal: true` or
+# `rightMinimal: true` to start the corresponding sidebar collapsed to a
+# thin line instead of a full tab strip.  The user's last manual choice
+# (the «/» toggle or the collapse button) overrides these once a choice
+# has been saved.
+autoHide:
+  leftMinimal: false
+  rightMinimal: false
 
 # TODO: Use this somehow
 version: "0.1alpha"

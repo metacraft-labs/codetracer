@@ -26,6 +26,7 @@
 ## resolver are the real ones, driven in process.
 
 import std/[posix, strutils, unittest]
+import ../../../common/assertion_tally
 
 import ../app/input/keymap
 import ../app/input/modal_state
@@ -198,7 +199,7 @@ suite "CTUI-9: key-to-command dispatch stays under its 2 ms gate":
     ck dispatches == table.bindings.len * 13
     ck dispatches == 1391
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

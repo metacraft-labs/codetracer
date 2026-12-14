@@ -14,7 +14,7 @@
 ##     WebFlow) yet fully routed.
 
 import std/[unittest, strutils]
-import ../src/ssr
+import ../src/book_ssr
 
 suite "book FAQ / Support / Sign-In pages (WebFlow parity)":
   test "/faq renders the standard layout + 5-item accordion + popular cards":

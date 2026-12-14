@@ -106,7 +106,8 @@ import viewmodels/macro_expansion_vm   # §E15: the Macro Expansion pane
 import viewmodels/verification_vm   # PLAT-63: the Verification pane
 import viewmodels/visual_replay_panes_vm   # PLAT-59: the Visual Replay panes
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../../common/view_vocabulary
 import ../../common/value_presentation
@@ -598,7 +599,7 @@ proc flowPaneView*(vm: FlowVM): PaneView =
     return
   var cells: seq[seq[string]] = @[]
   for s in steps:
-    cells.add @[$s.step, s.location, s.expression, s.beforeValue, s.afterValue]
+    cells.add @[$s.step, s.location, s.expression, s.beforeText, s.afterText]
   let table = viewTable("flow",
     @["step", "location", "expression", "before", "after"], cells)
   let hovered = vm.hoveredStep.val

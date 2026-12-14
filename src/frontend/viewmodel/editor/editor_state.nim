@@ -197,14 +197,15 @@ type
     chords*: seq[string]
     startedMs*: int64
 
-  DocumentText = ref object
+  DocumentText = SharedText
     ## The document's bytes, never written after they are installed: a
     ## state holds them by reference, so a copy of the state — and every
     ## operation returns one — shares them rather than copying the document.
-    ## `doc=` installs new bytes in a new `DocumentText`, which is what keeps
-    ## the state a value. On the JS backend a copied string is a copied array,
+    ## `doc=` installs new bytes in a new handle, which is what keeps the
+    ## state a value. On the JS backend a copied string is a copied array,
     ## a document's worth of work per copy and several copies per keystroke.
-    text: string
+    ## The handle is `text_store.SharedText`, the one the derived contexts
+    ## hold too (`docText`).
 
   EditorState* = object
     ## **THE VALUE EVERY OPERATION IS PURE OVER.**
@@ -352,14 +353,10 @@ func defaultComments*(): LanguageComments =
   ## matches nothing would make `toggle-comment` a no-op everywhere.
   LanguageComments(lineToken: "#", blockOpen: "#[", blockClose: "]#")
 
-let emptyDocumentText = DocumentText(text: "")
+let emptyDocumentText = text_store.sharedText("")
 
 when defined(js):
-  func sharedText(s: string): string {.importjs: "#".}
-    ## `s` itself: a binding of a string copies it on the JS backend, and the
-    ## bytes behind `doc` are never written.
-
-  func doc*(st: EditorState): string {.importjs: "(#.docText ?? {text: []}).text".}
+  func doc*(st: EditorState): string {.importjs: "ctSharedFlat(#.docText)".}
     ## The document. The bytes the state holds, not a copy of them. An
     ## import rather than a Nim body: the JS backend copies a string into a
     ## routine's `result`, and a `let` bound to this call takes the array
@@ -369,7 +366,7 @@ when defined(js):
     ## Install `text` as the document. It is TAKEN, not copied: the caller
     ## hands over bytes nobody writes afterwards (every caller installs a
     ## freshly built document).
-    st.docText = DocumentText(text: sharedText(text))
+    st.docText = text_store.sharedText(text)
 else:
   func textOf(st: EditorState): DocumentText {.inline.} =
     {.cast(noSideEffect).}:
@@ -381,7 +378,18 @@ else:
 
   proc `doc=`*(st: var EditorState; text: sink string) =
     ## Install `text` as the document.
-    st.docText = DocumentText(text: text)
+    st.docText = text_store.sharedText(text)
+
+proc `docText=`*(st: var EditorState; text: SharedText) =
+  ## Install a handle as the document (PLAT-94: an edit's rope-backed
+  ## handle, built without the flat bytes; see `operations.editedText`).
+  st.docText = text
+
+func docText*(st: EditorState): SharedText =
+  ## The document's handle: what `operations.initOpEnv` derives from, so the
+  ## derivation shares the state's bytes and recognises them by identity.
+  {.cast(noSideEffect).}:
+    result = if st.docText.isNil: emptyDocumentText else: st.docText
 
 proc initEditorState*(doc: string; selection = default(EditorSelection);
                       comments = defaultComments();
@@ -397,7 +405,7 @@ proc initEditorState*(doc: string; selection = default(EditorSelection);
   if sel.rangeCount == 0:
     sel = caretSelection(0)
   EditorState(
-    docText: DocumentText(text: doc), selection: sel, mode: emNormal,
+    docText: text_store.sharedText(doc), selection: sel, mode: emNormal,
     registers: initTable[string, Register](),
     activeRegister: "", count: 0, pendingOperator: "",
     pending: PendingChords(chords: @[], startedMs: 0),
@@ -430,6 +438,19 @@ func `==`*(a, b: LanguageComments): bool =
 func `==`*(a, b: PendingChords): bool =
   a.chords == b.chords and a.startedMs == b.startedMs
 
+func sameDocument*(a, b: EditorState): bool =
+  ## The two documents are the same bytes. A state copied from another
+  ## shares its handle (`DocumentText`), and an operation that does not edit
+  ## returns the handle it was given, so identity answers almost every
+  ## comparison `settle` makes without reading the bytes; a byte comparison
+  ## per key cost a motion ~4 ms at 1,000,000 lines. Two handles over equal
+  ## bytes are still equal.
+  # Lengths first, from whichever form each handle holds: an edit's handle
+  # may hold only a rope (PLAT-94), and comparing its bytes would build the
+  # whole flat document just to find the lengths differ.
+  a.docText == b.docText or
+    (a.docText.textLen == b.docText.textLen and a.doc == b.doc)
+
 func `==`*(a, b: EditorState): bool =
   ## **FIELD BY FIELD, AND EVERY FIELD.** The display-dependence sweep (§2.3)
   ## compares two results of one operation at two wrap columns and asserts
@@ -440,7 +461,7 @@ func `==`*(a, b: EditorState): bool =
   ## added `pending`; the number is in prose and the FIELD LIST below is
   ## what is executed, so a field added and not compared is a field this
   ## comparison silently ignores — which is exactly what `M15` performs.)
-  a.doc == b.doc and a.selection == b.selection and a.mode == b.mode and
+  sameDocument(a, b) and a.selection == b.selection and a.mode == b.mode and
     a.registers == b.registers and a.activeRegister == b.activeRegister and
     a.count == b.count and a.pendingOperator == b.pendingOperator and
     a.pending == b.pending and
@@ -465,8 +486,8 @@ func primaryHead*(st: EditorState): int =
 proc lineOfOffset*(st: EditorState; offset: int): int =
   toTextStore(st.doc).posOf(offset).line
 
-proc recordTransaction*(st: var EditorState; t: Transaction;
-                        docBefore: string; selectionBefore: EditorSelection) =
+proc recordTransaction*[T](st: var EditorState; t: Transaction;
+                           docBefore: T; selectionBefore: EditorSelection) =
   ## Offer a transaction to the history. Called by `commitChange`, in one
   ## place, so "an edit is undoable" stays a property of the dispatcher rather
   ## than of each of the fifty operations that edit.

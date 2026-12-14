@@ -17,7 +17,8 @@
 ## what `project.nim` needed into a module both import. Everything here is a
 ## value or a pure function of integers; nothing projects, nothing draws.
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 type
   CellArea* = object

@@ -2,7 +2,7 @@
 
 import std/[algorithm, options, strutils]
 
-import isonim/core/[async_compat, computation, graph, owner, signals]
+import isonim/core/[async_compat, clock, computation, graph, owner, signals]
 import isonim/viewmodel
 
 import ../store/replay_data_store
@@ -47,6 +47,9 @@ type
     client*: VisualReplayClient
     store*: ReplayDataStore
     reactiveOwner: OwnerBase
+    clock: ClockBase
+      ## The clock fetch latencies are measured on: the real monotonic clock
+      ## in production, a `TestClock` in tests (`createFrameViewerVM`).
     frameRequestSerial: int
     drawCallsFrame: int
       ## The frame whose draw calls `drawCalls` holds; -1 for none. A frame
@@ -151,29 +154,27 @@ proc resetFetchRing*(ring: var FrameFetchRing) =
     ring.samples[i] = 0
 
 # ---------------------------------------------------------------------------
-# Cross-platform monotonic millisecond clock for fetch-latency timing.
+# Fetch-latency timing, on the clock the ViewModel was given.
 # ---------------------------------------------------------------------------
-#
-# JS uses ``performance.now()`` (monotonic, sub-millisecond resolution).
-# Native uses ``epochTime() * 1000`` from std/times — adequate for tests
-# and the desktop-Nim CLI path.  Both are exposed as plain floats so the
-# (now - start) subtraction in onSuccess closures stays trivial.
 
-when defined(js):
-  proc nowMs*(): float {.importjs: "performance.now()".}
-else:
-  import std/times
-  proc nowMs*(): float =
-    epochTime() * 1000.0
+proc nowMs*(): float {.deprecated:
+    "time is read from the clock passed to createFrameViewerVM".} =
+  ## The real monotonic clock in milliseconds (`performance.now()` on JS).
+  ## Kept for callers of the earlier export; the ViewModel itself reads
+  ## the clock it was constructed with.
+  newRealClock().now()
+
+proc nowMs(vm: FrameViewerVM): float =
+  vm.clock.now()
 
 proc recordFetchLatency(vm: FrameViewerVM; startMs: float) =
   ## Wrap the ring-buffer write + signal update so all three frame
   ## fetchers share the same accounting.  ``startMs`` is captured before
-  ## the request is issued; we subtract from ``nowMs()`` once the async
+  ## the request is issued; we subtract from ``vm.nowMs()`` once the async
   ## callback fires (success or failure path — both feed the median so a
   ## slow error response still triggers degradation rather than
   ## hiding the network problem).
-  let elapsed = int(nowMs() - startMs)
+  let elapsed = int(vm.nowMs() - startMs)
   vm.fetchRing.recordFetchSample(elapsed)
   vm.medianFetchMs.val = medianFetchMsFromRing(vm.fetchRing)
 
@@ -251,7 +252,7 @@ proc loadDrawCalls*(vm: FrameViewerVM) =
 proc loadFrameForGeid*(vm: FrameViewerVM; geid: uint64) =
   vm.reloadShown = proc() = vm.loadFrameForGeid(geid)
   let serial = vm.beginFrameLoad()
-  let startMs = nowMs()
+  let startMs = vm.nowMs()
   vm.currentGeid.val = some(geid)
   let fut = vm.client.getFrameByGeid(geid)
   async_compat.onComplete(fut,
@@ -281,7 +282,7 @@ proc loadFrameByIndex*(vm: FrameViewerVM; frame: int) =
     return
   vm.frameInFlight = true
   let serial = vm.beginFrameLoad()
-  let startMs = nowMs()
+  let startMs = vm.nowMs()
   vm.currentFrame.val = nextFrame
   vm.currentGeid.val = none(uint64)
   let fut = vm.client.getFrameByFrame(nextFrame)
@@ -317,7 +318,7 @@ proc loadFrameForDraw*(vm: FrameViewerVM; draw: int;
   let nextDraw = max(draw, 0)
   vm.reloadShown = proc() = vm.loadFrameForDraw(nextDraw)
   let serial = vm.beginFrameLoad()
-  let startMs = nowMs()
+  let startMs = vm.nowMs()
   vm.selectedDrawCall.val = some(nextDraw)
   if sourceGeid.isSome:
     vm.lastStoreGeid = sourceGeid
@@ -356,7 +357,7 @@ proc loadDrawInFrame*(vm: FrameViewerVM; draw: int; frame = -1) =
   let start = if other: -1 else: vm.frameDrawStart.val
   vm.reloadShown = proc() = vm.loadDrawInFrame(k, target)
   let serial = vm.beginFrameLoad()
-  let startMs = nowMs()
+  let startMs = vm.nowMs()
   if not other:
     vm.drawInFrame.val = k
   let fut = vm.client.getFrameInFrame(target, k, start)
@@ -481,10 +482,16 @@ proc bindReplayStore*(vm: FrameViewerVM; store: ReplayDataStore) =
     runWithOwner(vm.reactiveOwner, attachEffect)
 
 proc createFrameViewerVM*(client: VisualReplayClient;
-                          store: ReplayDataStore = nil): FrameViewerVM =
+                          store: ReplayDataStore = nil;
+                          clock: ClockBase = nil): FrameViewerVM =
+  ## `clock` times the frame fetches (`medianFetchMs`). nil is the real
+  ## monotonic clock, which production uses; a test passes a `TestClock`
+  ## and advances it to make the latencies exact.
+  let fetchClock = if clock.isNil: ClockBase(newRealClock()) else: clock
   withViewModel proc(dispose: proc()): FrameViewerVM =
     let vm = FrameViewerVM(
       client: client,
+      clock: fetchClock,
       drawCallsFrame: -1,
       reactiveOwner: getOwner(),
       visualReplayAvailable: createSignal(false),

@@ -246,7 +246,8 @@ suite "test_workspace_view_switching":
 # Full E2E verification:
 # - Send an IPC_AGENT_PROGRESS message with state=AgentWorking,
 #   milestonesCompleted=3, milestonesTotal=7
-# - Assert ".caption-progress-bar-fill" has width approximately 42.9%
+# - Assert the progress pie (".caption-progress-pie .ah-pie") draws 42.857%
+#   of the turn (`data-ah-pie-p`) and is named "working, 3 of 7 milestones, …"
 # - Assert ".caption-progress-state" contains "Working"
 # - Hover over the container to expand milestones
 # - Assert milestone list items match the provided milestone data

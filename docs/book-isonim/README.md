@@ -98,7 +98,7 @@ the one `ci/deploy/docs.sh` generates.
 | `content/index.md` | The home page (WebFlow landing: hero, cards, popular articles, video, help footer) |
 | `content/getting_started/`, `usage_guide/`, `deep_review/`, `reference/` | The four doc sections (order controlled by each page's `order:` front matter + `sectionOrder` in `src/docs_config.nim` — without a `sectionOrder` entry a new section sorts *alphabetically*, ahead of Getting Started) |
 | `src/docs_config.nim` | Site config: title, logo, header/sidebar chrome (`headerLinks`, `sidebarLinks`, `sidebarThemeToggle`, `needHelp`), section order, redirects |
-| `src/{build,dev,ssr,redirects,theme_tokens}.nim` | The consumer's build/serve entry points |
+| `src/{build,dev,book_ssr,redirects,theme_tokens}.nim` | The consumer's build/serve entry points (`book_ssr.nim` is the one-shot server-side render; it is not named `ssr.nim` because the framework's module is) |
 | `assets/style.css` | Book-owned CSS (theme + WebFlow-parity layout) |
 | `static/` | Fonts + images |
 | `tests/` | Home-landing, chrome, nav-order, redirect, publish-shape tests |

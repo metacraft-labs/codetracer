@@ -622,7 +622,7 @@ test.describe("PLAT-51: the desktop's changed-value style", () => {
 // At three window sizes. Written one file per size,
 // `plat51-dropzones-<width>x<height>.electron.json` (one file would exceed the
 // repository's 500 KB limit on added files);
-// `viewmodel/tests/unit/test_golden_layout_hit.nim` replays every sample
+// `libs/ct-docking-layout/tests/test_golden_layout_hit.nim` replays every sample
 // through the shared port and requires the SAME decision at each.
 // ---------------------------------------------------------------------------
 

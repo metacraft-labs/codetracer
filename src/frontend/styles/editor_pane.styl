@@ -1,0 +1,19 @@
+// The editor pane's rules alone, for a window whose other chrome is not the
+// desktop's: the zgui front end draws the shared editor's DOM (Monaco's
+// shape, `view_vocabulary/editor_frame_view`) and needs the desktop's editor
+// look there without the rest of `codetracer.styl`, whose `.ct-tab`,
+// `.ct-menu*` and `.ct-control` rules would restyle the zgui window's own
+// chrome. The same component sheets as `codetracer.styl` imports, in the same
+// order, so nothing is copied: a rule changes here when it changes there.
+// Removed when the zgui window's chrome becomes the desktop's (PLAT-89
+// phase 2) and it loads the whole bundle.
+@import "components/font_family"
+@import "components/text_editor"
+@import "components/tracepoint"
+@import "components/low_level_editor"
+@import "components/flow"
+@import "components/editor_test_action"
+// The flow loop slider's grab cursor, which flow.styl used to carry: the one
+// sheet that may say `cursor` (PA-1) emits only that shape here.
+pointer-editor-pane-only = true
+@import "components/pointer"

@@ -29,6 +29,7 @@
 ## written as data. Nothing is stood in for.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editing_core
 import ../../viewmodels/find_vm
@@ -326,7 +327,7 @@ suite "the session: Alt+L, Find in Selection":
     ck f.scope == @[MatchSpan(a: 29, b: 41)]
     ck f.matches == @[MatchSpan(a: 31, b: 33), MatchSpan(a: 38, b: 40)]
     discard f.accept(d)
-    ck f == FindVM()
+    ck f.isClosedSession
     var g: FindVM
     discard g.openFind(d, bkCua, "e", false, fsNone, 1, 0)
     ck not g.hasScope
@@ -366,7 +367,6 @@ suite "the rows, through the shipped router":
       ck isCatalogued(name)
       ck tableOfOperation(name) == FindTable
 
-suite "OQ-F5: the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

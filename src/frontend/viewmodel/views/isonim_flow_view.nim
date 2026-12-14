@@ -78,12 +78,12 @@ proc flowStepRowClass(vm: FlowVM; index: int): string =
     "flow-step-row"
 
 proc flowStepTransition(step: FlowStepEntry): string =
-  if step.beforeValue.len > 0 and step.afterValue.len > 0:
-    step.beforeValue & " -> " & step.afterValue
-  elif step.afterValue.len > 0:
-    step.afterValue
+  if step.hasBefore and step.hasAfter:
+    step.beforeText & " -> " & step.afterText
+  elif step.hasAfter:
+    step.afterText
   else:
-    step.beforeValue
+    step.beforeText
 
 proc onStepClick(vm: FlowVM; step: proc(): FlowStepEntry): proc() =
   ## Reads the row's step when clicked, so a reused row clicks the step it

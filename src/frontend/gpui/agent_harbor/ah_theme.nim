@@ -7,7 +7,7 @@
 ## design-system role; GPUI has no stylesheet, so each role the stylesheet
 ## names is resolved from the same generated tokens
 ## (`styles/generated/design_tokens.nim`), in either colour mode the design
-## system publishes, by `viewmodel/views/agent_harbor_palette.nim` (shared
+## system publishes, by `styles/agent_harbor_palette.nim` (shared
 ## with the terminal's views, so the two front-ends resolve each role alike;
 ## re-exported here). The window's own panes are Dark only today
 ## (`gpui/chrome.nim`); these views take the mode as a parameter so both of
@@ -31,7 +31,7 @@ import isonim/viewmodel
 import nim_agents_isonim_viewmodels/agent_harbor/[data_source, session_items]
 
 import ../../styles/generated/design_tokens
-import ../../viewmodel/views/agent_harbor_palette
+import ../../styles/agent_harbor_palette
 from ../../viewmodel/views/agent_harbor_words import CutSeparators, PathSeparator
 from ../../viewmodel/views/agent_harbor_control_center_words import breakableWords
 import ../chrome
@@ -80,9 +80,27 @@ proc styles*(r: GpuiRenderer; el: GpuiElement;
              pairs: openArray[(string, string)]) =
   for (k, v) in pairs: r.setStyle(el, k, v)
 
+const TooltipFact* = "tooltip"
+  ## The fact an element's tooltip is tagged under (`data-ah-tooltip`): the
+  ## words the web draws as its `title`, and GPUI's hover label shows
+  ## (`ah_hover_label`).
+
+var tooltipPointer*: proc(el: GpuiElement; ev: GpuiEvent)
+  ## Where a pointer move over an element with a tooltip goes: the window's
+  ## hover label (`ah_hover_label.wireAgentHarborHover` sets it; nil, as in a
+  ## view drawn with no window, ignores the move). A process hosts one story
+  ## window (`ah_story_window`, behind `gpui_launch`'s C callback), so one
+  ## hook is the window's; the views stay free of the label's state.
+
 proc tag*(r: GpuiRenderer; el: GpuiElement; name, value: string) =
-  ## A `data-ah-<name>` fact for the render plan's reader.
+  ## A `data-ah-<name>` fact for the render plan's reader. A tooltip also
+  ## listens for the pointer moving over its element: GPUI reports a move to
+  ## every element under the pointer, innermost first, and the hover label
+  ## shows the innermost tooltip (`tooltipPointer`).
   r.setAttribute(el, "data-ah-" & name, value)
+  if name == TooltipFact and value.len > 0:
+    r.addEventListener(el, "mousemove", proc(ev: GpuiEvent) =
+      if not tooltipPointer.isNil: tooltipPointer(el, ev))
 
 proc box*(r: GpuiRenderer; column = false;
           pairs: openArray[(string, string)] = []): GpuiElement =
@@ -225,6 +243,9 @@ const
     ## `LAYOUT_TAB_CLOSE_ICON_PATH` in Dark (`#919191` filled).
   TabClosePng = staticRead("../../../public/third_party/golden-layout/dist/img/lm_close_black.png")
     ## `LAYOUT_TAB_CLOSE_ICON_PATH` in Light: golden-layout's 9×9 black X.
+  ChevronDownSvg = staticRead("../../../public/resources/shared/build_chevron_down.svg")
+    ## `.session-tab-overflow::before`'s mask: the design's chevron-down
+    ## (`icons-lg=chevron-down`, a 1px `#DDDDDD` stroke in 16×16).
 
 proc iconFile(name, content: string): string =
   ## An icon as a file, since GPUI's `img` loads a picture from a path: in
@@ -275,6 +296,14 @@ proc plusIcon*(r: GpuiRenderer; p: AhPalette): GpuiElement =
   ## "+" on its disc (`.session-tab-add::before`): the 12px plus mask in the
   ## control's colour (`by-mode(#b0b0b0, text-primary-label)`) at 0.7.
   r.maskIcon(iconFile("session-tab-add.svg", PlusSvg), p.addText, 12, 12, 0.7)
+
+proc chevronIcon*(r: GpuiRenderer; colour: string; sidePx: float;
+                  opacity = 1.0): GpuiElement =
+  ## The chevron-down mask in `colour`, `sidePx` square (`mask-size:
+  ## contain`): what the `+N` chip draws before its count
+  ## (`.session-tab-overflow::before`).
+  r.maskIcon(iconFile("build-chevron-down.svg", ChevronDownSvg), colour,
+             sidePx, sidePx, opacity)
 
 proc tabCloseIcon*(r: GpuiRenderer; p: AhPalette): GpuiElement =
   ## A session tab's close control (`.session-tab-close`): the layout's close

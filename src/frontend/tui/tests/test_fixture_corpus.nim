@@ -68,6 +68,7 @@
 ## (CTUI-0's stack-compiles test) and this is not it.
 
 import std/[json, os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import headless_session
 import store/types
@@ -88,7 +89,7 @@ template ck(condition: untyped) =
   check condition
 
 # How many counted assertions each arm contributes. Written here, once, so the
-# expectation in the final case is derived rather than hand-totalled.
+# expectation in the final whole-run check is derived rather than hand-totalled.
 const
   ChecksPerNavigableFixture = 8
   ChecksPerSkippedFixture = 2
@@ -97,7 +98,7 @@ const
   ChecksWideCaseSkipped = 1
   ChecksSummaryCase = 5
 
-# Run-shape counters the final case derives its expectation from. They are
+# Run-shape counters the final whole-run check derives its expectation from. They are
 # incremented by the per-fixture loop below, which is also what makes
 # "every declared fixture was examined" checkable.
 var verifiedFixtures = 0
@@ -347,53 +348,51 @@ suite "CTUI-1: fixture-specific properties":
 # Suite 3 — the guard that makes the two suites above honest
 # ---------------------------------------------------------------------------
 
-suite "CTUI-1: corpus completeness":
+whenEveryTestRan "every declared fixture was examined and at least one was verified":
+  ## THE ALL-SKIPPED GUARD. CTUI-1: "The lane fails if EVERY case skipped. A
+  ## zero-assertion pass is the failure mode the silent self-pass audit
+  ## catalogues, and this guard is what keeps a recorder-less environment
+  ## from masquerading as green."
+  checkpoint("examined=" & $examinedFixtures &
+             " verified=" & $verifiedFixtures &
+             " skipped=" & $skippedFixtures &
+             " declared=" & $DeclaredFixtures.len)
 
-  test "every declared fixture was examined and at least one was verified":
-    ## THE ALL-SKIPPED GUARD. CTUI-1: "The lane fails if EVERY case skipped. A
-    ## zero-assertion pass is the failure mode the silent self-pass audit
-    ## catalogues, and this guard is what keeps a recorder-less environment
-    ## from masquerading as green."
-    checkpoint("examined=" & $examinedFixtures &
-               " verified=" & $verifiedFixtures &
-               " skipped=" & $skippedFixtures &
-               " declared=" & $DeclaredFixtures.len)
+  # The corpus CTUI-1 names, by name. A fixture silently dropped from
+  # `DeclaredFixtures` would otherwise leave every count below consistent and
+  # smaller, which is the partial-set shape Verification-Harness-Traps §4b is
+  # about: nothing is wrong with what was examined, there is simply less of
+  # it, and no assertion notices.
+  var declaredNames: seq[string]
+  for spec in DeclaredFixtures:
+    declaredNames.add(spec.name)
+  checkpoint("declared: " & declaredNames.join(", "))
+  ck declaredNames == @["noir_space_ship", "calc", "threads", "wide_state"]
 
-    # The corpus CTUI-1 names, by name. A fixture silently dropped from
-    # `DeclaredFixtures` would otherwise leave every count below consistent and
-    # smaller, which is the partial-set shape Verification-Harness-Traps §4b is
-    # about: nothing is wrong with what was examined, there is simply less of
-    # it, and no assertion notices.
-    var declaredNames: seq[string]
-    for spec in DeclaredFixtures:
-      declaredNames.add(spec.name)
-    checkpoint("declared: " & declaredNames.join(", "))
-    ck declaredNames == @["noir_space_ship", "calc", "threads", "wide_state"]
+  # The count control. `examinedFixtures` is incremented once per case in the
+  # loop, so this fails if a case was never generated, or was generated and
+  # returned before its first statement.
+  ck examinedFixtures == DeclaredFixtures.len
+  ck verifiedFixtures + skippedFixtures == DeclaredFixtures.len
 
-    # The count control. `examinedFixtures` is incremented once per case in the
-    # loop, so this fails if a case was never generated, or was generated and
-    # returned before its first statement.
-    ck examinedFixtures == DeclaredFixtures.len
-    ck verifiedFixtures + skippedFixtures == DeclaredFixtures.len
+  # The guard itself.
+  ck verifiedFixtures >= 1
 
-    # The guard itself.
-    ck verifiedFixtures >= 1
+  # And the assertion tally, derived from the run's shape rather than
+  # hand-totalled, so an arm that stopped asserting is caught here even when
+  # its own case still reports [OK].
+  let expected =
+    ChecksPerNavigableFixture * verifiedFixtures +
+    ChecksPerSkippedFixture * skippedFixtures +
+    ChecksThreadCase +
+    (if wideStateResolved: ChecksWideCaseResolved else: ChecksWideCaseSkipped) +
+    ChecksSummaryCase
+  # `ck` increments BEFORE it evaluates, so `countedAssertions` already
+  # includes this assertion — and `ChecksSummaryCase` is 5, which counts it.
+  ck countedAssertions == expected
 
-    # And the assertion tally, derived from the run's shape rather than
-    # hand-totalled, so an arm that stopped asserting is caught here even when
-    # its own case still reports [OK].
-    let expected =
-      ChecksPerNavigableFixture * verifiedFixtures +
-      ChecksPerSkippedFixture * skippedFixtures +
-      ChecksThreadCase +
-      (if wideStateResolved: ChecksWideCaseResolved else: ChecksWideCaseSkipped) +
-      ChecksSummaryCase
-    # `ck` increments BEFORE it evaluates, so `countedAssertions` already
-    # includes this assertion — and `ChecksSummaryCase` is 5, which counts it.
-    ck countedAssertions == expected
-
-    # Read by ci/lib/run-nim-test-lane.sh. A RUNTIME count, so it reports what
-    # the run actually asserted rather than what the source claims — the whole
-    # point of the `CHECKS:` convention (see the runner's header, and
-    # Verification-Harness-Traps §7).
-    echo "CHECKS: ", countedAssertions
+  # Read by ci/lib/run-nim-test-lane.sh. A RUNTIME count, so it reports what
+  # the run actually asserted rather than what the source claims — the whole
+  # point of the `CHECKS:` convention (see the runner's header, and
+  # Verification-Harness-Traps §7).
+  echo "CHECKS: ", countedAssertions

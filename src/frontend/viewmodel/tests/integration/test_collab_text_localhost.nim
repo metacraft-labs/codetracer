@@ -52,6 +52,7 @@
 ## a document.
 
 import std/[json, net, options, os, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editor/change_set
 import ../../editor/collab_text
@@ -347,6 +348,6 @@ suite "PLAT-33 — three peers over the real local-network transport":
     for i in 0 ..< PeerCount:
       peers[i].socket.close()
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

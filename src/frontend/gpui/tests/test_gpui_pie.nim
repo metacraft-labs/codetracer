@@ -19,6 +19,7 @@
 ## the interface face's own metrics (`textWidth`).
 
 import std/[json, sequtils, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim_gpui/[renderer, bindings]
 
@@ -169,6 +170,6 @@ suite "the story's head":
     ck pieColumnCentrePx(last) + textWidth(PieStoryColumns[last], CaptionPx) / 2.0 <=
       pieColumnCentrePx(last) + PieStoryColumnsPx[last].float / 2.0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $CHECKS
     check CHECKS == ExpectedAssertions

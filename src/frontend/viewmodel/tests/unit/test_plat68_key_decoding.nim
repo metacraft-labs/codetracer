@@ -32,6 +32,7 @@
 ## Pure functions over strings; nothing is substituted.
 
 import std/[algorithm, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../../../common/key_names
 import ../../../../common/key_event_names
@@ -245,7 +246,7 @@ suite "PLAT-68: the desktop's KeyboardEvent decoder names the same chords":
     ck canonicalKeyOfDom("é", "KeyE", false, false, false, false) == ""
     ck canonicalKeyOfDom("Shift", "ShiftLeft", false, true, false, false) == ""
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

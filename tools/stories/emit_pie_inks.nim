@@ -10,7 +10,7 @@
 ## `--check` writes nothing and exits 1 when the committed sheet is stale.
 
 import std/[os, strutils]
-import ../../src/frontend/viewmodel/views/agent_harbor_palette
+import ../../src/frontend/styles/agent_harbor_palette
 
 const SheetPath* = "src/frontend/styles/components/agent_harbor_pie_inks.styl"
 

@@ -85,13 +85,14 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]            # .../codetracer
 
 # -- subjects ---------------------------------------------------------------
-MODEL = "src/frontend/headless_app/layout_model.nim"
-WSET = "src/frontend/headless_app/window_set.nim"
+MODEL = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
+CTPANES = "src/frontend/headless_app/codetracer_panes.nim"
+WSET = "libs/ct-docking-layout/src/ct_docking_layout/window_set.nim"
 APPM = "src/frontend/headless_app/headless_app.nim"
 SHELL = "src/frontend/gpui/app/shell.nim"
 TUIAPP = "src/frontend/tui/app/tui_app.nim"
 
-ALG = "src/frontend/viewmodel/tests/unit/test_layout_algebra.nim"
+ALG = "libs/ct-docking-layout/tests/test_layout_algebra.nim"
 LMOD = "src/frontend/viewmodel/tests/unit/test_layout_model.nim"
 APP = "src/frontend/viewmodel/tests/unit/test_headless_app_entrypoint.nim"
 CROSS = "src/frontend/tui/tests/test_cross_renderer_panes.nim"
@@ -218,9 +219,11 @@ ARMS = [
         "the stack exemption dropped: a one-tab stack collapses to its tab "
         "and the tab strip a drop was aimed at disappears"),
     Arm("M6", MODEL,
-        "  if allPanes(node).len <= 1:\n    return false\n"
-        "  discard detachPane(node, kind)",
-        "  discard detachPane(node, kind)",
+        # Re-aimed 2026-12-07: the core names panes by id (`detachPane(node,
+        # id)`) and counts every leaf (`paneCount`), not built-in ones only.
+        "  if paneCount(node) <= 1:\n    return false\n"
+        "  discard detachPane(node, id)",
+        "  discard detachPane(node, id)",
         C_RULE3_MODEL,
         "the rule-3 gate deleted from the legacy mutator — the audit's "
         "finding that only the single-tab STACK witness can see this"),
@@ -232,16 +235,16 @@ ARMS = [
         "rule 4 switched off: removing a neighbour changes the container's "
         "total, so saved weights stop meaning the same fraction"),
     Arm("M8", MODEL,
-        "  result = apply(h.value, cmd)\n  if result.kind != loApplied:\n"
+        # Re-aimed 2026-12-07: the history applies under its vocabulary.
+        "  result = apply(h.value, cmd, h.vocab)\n  if result.kind != loApplied:\n"
         "    return",
-        "  result = apply(h.value, cmd)\n  if result.kind == loRefused:\n"
+        "  result = apply(h.value, cmd, h.vocab)\n  if result.kind == loRefused:\n"
         "    return",
         C_UNDO_ONLY,
         "a no-op enters the undo log: the next undo shows the same screen"),
     Arm("M9", MODEL,
-        # Re-aimed 2026-11-23: 17f3ccf31 checks `d.paneRefOf` and builds the
-        # problem through the `problem` template (contributed-pane aware).
-        "    if layout.tree.contains(d.paneRefOf):\n"
+        # Re-aimed 2026-12-07: the docked entry is checked by its id.
+        "    if layout.tree.contains(d.id):\n"
         "      result.add(problem(lpPaneBothPlacedAndDocked))",
         "    if false:\n"
         "      result.add(problem(lpPaneBothPlacedAndDocked))",
@@ -254,7 +257,10 @@ ARMS = [
         "    if false:",
         C_OWNED,
         "the owned-but-nowhere check becomes vacuous for every owned set"),
-    Arm("M11", MODEL,
+    Arm("M11", CTPANES,
+        # Re-aimed 2026-12-07: `validate(Layout, set[PaneKind])` is
+        # CodeTracer's (the core's takes a vocabulary and an id set); the
+        # unqualified call the suite refuses resolves to it.
         "proc validate*(layout: Layout; owned: set[PaneKind]): seq[LayoutProblem] =",
         "proc validate*(layout: Layout; owned: set[PaneKind] = {}): seq[LayoutProblem] =",
         C_NO_DEFAULT,
@@ -333,8 +339,9 @@ ARMS = [
         "a window's own single-child row is reported as a cross-window "
         "duplicate again"),
     Arm("W4", WSET,
-        "        kind: wpLayoutInvalid, window: none(WindowId), pane: some(p),",
-        "        kind: wpUnknownWindow, window: none(WindowId), pane: some(p),",
+        # Re-aimed 2026-12-07: the problem names the pane by id.
+        "        kind: wpLayoutInvalid, window: none(WindowId), id: some(p),",
+        "        kind: wpUnknownWindow, window: none(WindowId), id: some(p),",
         C_WIN_OWNED,
         "an owned pane found in no window is reported as an unknown window id"),
     # --- the session slot ---------------------------------------------------

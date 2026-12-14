@@ -55,10 +55,12 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[strutils, tables, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../../../../common/value_presentation
 import ../formatters/type_formatters
@@ -71,7 +73,7 @@ import ../views/variables
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 155
+const ExpectedAssertions = 156
   ## PLAT-51: 153 -> 155, the `[MOD]` badge's seven checks became the
   ## changed value's accent and the controls' column (nine).
 
@@ -229,7 +231,8 @@ suite "CTUI-7 after PLAT-2: what is still this front-end's":
     let field = pv(pvkString,
       "0x0000000000000000000000000000000000000000000000000000000000002710",
       "Field", "String")
-    ck valueCell(rowSpec(field, focused = true), 40).text == "0x2710 (10000)"
+    ck valueCell(rowSpec(field, focused = false), 40).text == "10000"
+    ck valueCell(rowSpec(field, focused = true), 40).text == "10000 (0x2710)"
     # A class with no second rendering is unchanged by focus.
     let s2 = pv(pvkString, "x", "String", "String")
     ck valueCell(rowSpec(s2, focused = true), 40).text ==
@@ -574,7 +577,7 @@ suite "CTUI-7: the shell paints the pane into the `state` rectangle":
       ck not after[area.row].contains(VariablesTitle)
     ck checkedGeometries == 2
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

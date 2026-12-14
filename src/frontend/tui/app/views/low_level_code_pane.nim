@@ -43,6 +43,7 @@ import ../layout/profile
 import ../layout/project
 import ./styled_row
 import ./scrubber_track
+from ./source_pane import TokenStyles
 
 export styled_row, scrubber_track
 
@@ -65,6 +66,9 @@ type
       ## lpInstruction: the offset column, the instruction's name, arguments
       ## and annotation as one text, its `path:line`, the fidelity badge and
       ## the executed count.
+    tokens*: seq[LowLevelTokenSpan]
+      ## Classified token runs covering `instruction` (empty falls back to
+      ## plain `LowLevelTextStyle`).
     active*: bool
       ## The debugger's line marks it.
     linked*: bool
@@ -325,8 +329,30 @@ proc paintLowLevelCode*(g: var StyledGrid; area: CellArea;
       let instrRoom = if right.len > 0 and room > rightCells + 12:
                         room - rightCells - LowLevelGapCells * 2
                       else: room
-      let instr = g.paintFitted(ry, col, instrRoom, r.instruction,
-                                LowLevelTextStyle)
+      let instr = if r.instruction.len == 0 or instrRoom <= 0: ""
+                  else: fitCell(r.instruction, instrRoom, terminalMeasure).text
+      if r.tokens.len > 0 and instr.len > 0:
+        var tcol = col
+        let limitCol = col + instrRoom
+        let truncated = instr != r.instruction
+        if truncated:
+          discard g.paintFitted(ry, col, instrRoom, r.instruction, LowLevelTextStyle)
+        else:
+          for sp in r.tokens:
+            if tcol >= limitCol or sp.text.len == 0:
+              break
+            let st = if sp.muted: LowLevelMutedStyle
+                     elif sp.cls == tcPlain: LowLevelTextStyle
+                     else: TokenStyles[sp.cls]
+            let w = cellWidthOf(sp.text)
+            if tcol + w <= limitCol:
+              g.paint(ry, tcol, sp.text, st)
+              tcol += w
+            else:
+              discard g.paintFitted(ry, tcol, limitCol - tcol, sp.text, st)
+              break
+      else:
+        discard g.paintFitted(ry, col, instrRoom, r.instruction, LowLevelTextStyle)
       text.add "  " & instr
       if right.len > 0 and instrRoom < room:
         let rcol = area.col + width - rightCells

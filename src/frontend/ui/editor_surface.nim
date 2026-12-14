@@ -55,5 +55,7 @@ proc createEditorSurface*(host: JsObject; options: JsObject; config: Config;
   if sharedEditorEnabled(config):
     let ed = sharedSurfaceIn(host, options, path, fontSize, fontFamily, darkTheme)
     ed.embeddedField = embeddedField
+    if embeddedField:
+      ed.render()
     return facadeOf(ed)
   monacoCreate(host, options)

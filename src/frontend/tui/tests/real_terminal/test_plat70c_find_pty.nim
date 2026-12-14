@@ -29,6 +29,7 @@
 ## mode project is a real directory with a real file the binary reads.
 
 import std/[algorithm, base64, monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -536,7 +537,6 @@ suite "PLAT-70 Part C on a real terminal: Vim, Kakoune and Emacs in Edit mode":
     ck symbol.splitLines[1] != ProjectText.splitLines[1]   # the match on line 2
     ck symbol.splitLines[0] == ProjectText.splitLines[0]
 
-suite "PLAT-70 Part C: the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

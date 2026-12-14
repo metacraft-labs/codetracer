@@ -48,6 +48,7 @@
 ## `ci/lib/test-lane-files.sh`'s `test_*.nim` sweep over this directory.
 
 import std/[json, options, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../platform/session_allocation
 # THE CLIENT'S PURE HALVES TOO. `ui/session_allocation_client.nim` carries
@@ -412,7 +413,6 @@ suite "the request path's own pure halves (review: these had no coverage)":
     ck not text.contains("budget")
 
 # ---------------------------------------------------------------------------
-suite "the tally":
-  test "assertion count":
-    echo "CHECKS: " & $counted
-    check counted == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $counted
+  check counted == ExpectedAssertions

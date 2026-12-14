@@ -17,18 +17,22 @@
 ##   strip on `#252526` at its top, and its body on the editor ground; the
 ##   tab in front is drawn on the ground. A group is found by its strip, and
 ##   named by the tab in front.
-## * the editor (its tab names the file it shows) draws 20 px rows: a 64 px
-##   gutter — the execution pointer's `▶` in `#ffcc00`, a mark, the line
-##   number right-aligned — then the code. The line numbers are read as a
-##   column and checked against each other, because a single OCR'd digit is
-##   not trusted on its own: the rows are consecutive, so the first visible
-##   line is the one most rows agree on.
+## * the editor (its tab names the file it shows) is the shared editor's frame
+##   (`view_vocabulary/editor_frame_view`, as the desktop draws it): lines
+##   `defaultLineHeight` tall, scrolled by the pixel; the line numbers
+##   right-aligned in the gutter, then the decorations and folding lanes, then
+##   the code. The line numbers are read as a column and checked against each
+##   other, because a single OCR'd digit is not trusted on its own: the rows
+##   are consecutive, so where line 1's row would start is the place most
+##   numbers agree on. The stopped line carries the execution band
+##   (`editor-theme/executionLine`) across the code.
 ## * the call trace is a list (`name #index(arguments) => return`, indented
 ##   by depth), the event log a table under its `tick # kind output` header,
 ##   the Variables pane a tree of `name: value` rows — the vocabulary's rows,
 ##   parsed with the screen oracle's grammar (`pane_grammar`).
-## * the editor's caret is a 2 px `#aeafad` bar the height of its row, before
-##   the column it is at (`.ct-caret`).
+## * the caret's line is the one in the current-line box (a border at the
+##   row's top and bottom). The caret itself is hidden while the editor does
+##   not have the keyboard, as the desktop's is, so its column is not read.
 ## * the session strip, under the top bar, is a band on `#181818` holding one
 ##   tab per open recording: a tab on `#2b2b2b`, the one shown on `#3f3f46`
 ##   (`app/zgui_sessions.nim`).
@@ -56,6 +60,9 @@ import ../../../../frontend/viewmodel/keymap/[context_keys, keymap_router]
 import ../../../../frontend/viewmodel/viewmodels/product_mode
 import ../../../../common/key_names
 import ../../../visual/screen_oracle/pane_grammar
+from ../../../../frontend/view_vocabulary/editor_frame_view import defaultLineHeight,
+  LineDecorationsPx, FoldingPx, GutterTextGapPx, ScrollbarPx
+from ../../../../frontend/lib/monaco_appearance import DefaultEditorFontSize
 
 proc zguiBinary*(): string =
   ## The zgui front-end: `CODETRACER_ZGUI_BIN` (what `ct replay --ui=zgui`
@@ -131,10 +138,10 @@ const
   StripGround: Rgb = (37, 37, 38)    ## `.ct-tabstrip`, `.ct-dock-strip`
   Border: Rgb = (60, 60, 60)         ## `.ct-tabs`' border
   PointerInk: Rgb = (255, 204, 0)    ## `.ct-ptr`'s `▶`
-  RowPx = 20                         ## `EditorLinePx`
-  GutterPx = 64                      ## `.ct-gutter`
-  NumberLeftPx = 28                  ## after the pointer's and the mark's 14 px each
-  CaretInk: Rgb = (174, 175, 173)    ## `.ct-caret`
+  RowPx = defaultLineHeight(DefaultEditorFontSize, mac = defined(macosx))
+    ## the shared editor's line height
+  GutterScanPx = 120                 ## the gutter's width, and then some: the numbers are read in it
+  ExecutionBand: Rgb = (64, 64, 64)  ## `editor-theme/executionLine`, dark (`.on`)
   FocusInk: Rgb = (0, 120, 212)      ## `.ct-tab-focused`'s bar
   SessionsGround: Rgb = (24, 24, 24) ## `.ct-sessions`
   SessionTabGround: Rgb = (43, 43, 43)      ## `.ct-session-tab`
@@ -333,55 +340,103 @@ proc highlighted(f: Frame; g: Group; r: TextRow): bool =
 # --- the editor ------------------------------------------------------------------------------
 
 proc readEditor(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
+  ## The editor, as the shared editor's frame draws it (`editor_frame_view`):
+  ## `RowPx` lines, scrolled to any pixel, the line numbers right-aligned in
+  ## the gutter and the code after the decorations and folding lanes.
   let file = g.activeTab
   let top = g.stripBottom + 1
-  let rowCount = max(0, (g.bodyBottom - top + 1) div RowPx)
-  # the line numbers, as one column, and the first line most rows agree on
-  let numbers = ctx.words(f, g.left + NumberLeftPx, top, GutterPx - NumberLeftPx,
-                          rowCount * RowPx)
-  var votes = initCountTable[int]()
-  for wd in numbers:
-    let i = (wd.y + wd.h div 2 - top) div RowPx
+  let height = g.bodyBottom - top + 1
+  # The line numbers, as one column: the integers right-aligned in the
+  # gutter. A row is placed by the number it carries (the frame scrolls by
+  # the pixel, so the rows need not start at the body's top): every number
+  # votes for where line 0 would be, and the place most numbers agree on wins.
+  var numbers: seq[(int, int, int)]   # (number, centre y, right edge)
+  for wd in ctx.words(f, g.left + 2, top, GutterScanPx, height):
     var n = 0
     try: n = parseInt(wd.text.strip(chars = {'|', '.', ',', ' ', ':'}))
     except ValueError: continue
-    votes.inc(n - i)
+    if n > 0: numbers.add (n, wd.y + wd.h div 2, wd.x + wd.w)
+  var rights = initCountTable[int]()
+  for (_, _, r) in numbers: rights.inc(r div 4)
+  let numbersRight = if rights.len > 0: rights.largest.key * 4 + 3 else: g.left + GutterScanPx
+  var starts: seq[int]     # where each number puts line 1's row top
+  for (n, cy, r) in numbers:
+    if abs(r - numbersRight) <= 8: starts.add cy - RowPx div 2 - (n - 1) * RowPx
+  var origin = 0           # the top of line 1's row, in frame pixels
   var first = 0
-  if votes.len > 0: first = votes.largest.key
-  # the code, read once as a block and given to the rows by height
-  let code = textRows(ctx.words(f, g.left + GutterPx, top, g.right - g.left - GutterPx,
-                                rowCount * RowPx))
+  var best = 0
+  for s in starts:
+    var agree = 0
+    for o in starts:
+      if abs(o - s) <= 3: inc agree
+    if agree > best:
+      best = agree
+      origin = s
+  if best > 0:
+    # The first line whose row starts in the body (an OCR'd number's centre
+    # is good to a pixel or two either way).
+    let above = top - 3 - origin
+    first = if above <= 0: 1 else: (above + RowPx - 1) div RowPx + 1
+  # The code, read once as a block and given to the rows by height. It
+  # starts after the number column's lanes; its left edge is the leftmost
+  # word a row starts at column 1 with, else the lanes' width past the
+  # numbers.
+  let codeFrom = numbersRight + LineDecorationsPx
+  let code = textRows(ctx.words(f, codeFrom, top, g.right - codeFrom, height))
+  var codeLeft = numbersRight + LineDecorationsPx + FoldingPx + GutterTextGapPx
+  for r in code:
+    if r.x0 >= codeFrom and r.x0 < codeLeft: codeLeft = r.x0
+  # Where a row's own ground is read: the right of the code area, clear of
+  # the scrollbar, where a line's text seldom reaches.
+  let sampleFrom = max(codeLeft + 8, g.right - ScrollbarPx - 70)
+  let sampleTo = g.right - ScrollbarPx - 8
   var current = 0
   var caret = 0
   var lines: seq[(int, int, string, int, int)]   # (number, y, text, x0, x1)
-  for i in 0 ..< rowCount:
-    let y = top + i * RowPx
-    # the caret: a column of its ink at least 16 of the row's 20 px tall,
-    # which no glyph of the 13 px code font is
-    if caret == 0 and first > 0:
-      for x in g.left + GutterPx ..< g.right - 1:
-        if not near(f.rgb(x, y + RowPx div 2), CaretInk, 6): continue
-        var tall = 0
-        for yy in y ..< min(y + RowPx, f.image.height):
-          if near(f.rgb(x, yy), CaretInk, 6): inc tall
-        if tall >= 16:
-          caret = first + i
-          break
-    var ink = 0
-    for x in g.left + 2 ..< g.left + 14:
-      for yy in y + 5 ..< y + 15:
-        if near(f.rgb(x, yy), PointerInk, 40): inc ink
-    let number = if first > 0: first + i else: 0
-    if ink >= 6 and number > 0: current = number
-    var text = ""
-    var x0, x1 = g.left + GutterPx + 2
-    for r in code:
-      let cy = (r.y0 + r.y1) div 2
-      if cy >= y and cy < y + RowPx:
-        text = r.text
-        x0 = r.x0
-        x1 = r.x1
-    if number > 0: lines.add (number, y, text, x0, x1)
+  if first > 0:
+    var n = first
+    while origin + (n - 1) * RowPx + RowPx <= g.bodyBottom + 1:
+      let y = origin + (n - 1) * RowPx
+      # The stopped line: the execution band across the code area.
+      var band, samples = 0
+      for x in sampleFrom ..< sampleTo:
+        inc samples
+        if near(f.rgb(x, y + RowPx div 2), ExecutionBand, 2): inc band
+      if samples > 0 and band * 4 >= samples: current = n
+      # The caret's line: the current-line box, a border at the row's top and
+      # bottom drawn on whatever ground the row has. While the window does not
+      # have the keyboard the caret itself is hidden, as the desktop's is.
+      # The row's ground: the colour most of its middle is drawn on (a
+      # glyph's pixel is not the ground).
+      var grounds = initCountTable[Rgb]()
+      for x in sampleFrom ..< sampleTo: grounds.inc(f.rgb(x, y + RowPx div 2))
+      let ground = if grounds.len > 0: grounds.largest.key else: Ground
+      # A border is a two-pixel line of one colour that is neither the row's
+      # ground nor what lies just outside it.
+      proc edge(x, a, outside: int): bool =
+        let c = f.rgb(x, a)
+        not near(c, ground, 2) and near(c, f.rgb(x, a + 1), 1) and
+          not near(c, f.rgb(x, outside), 2)
+      var boxed = 0
+      for x in sampleFrom ..< sampleTo:
+        for dy in -2 .. 2:
+          let a = y + dy
+          let b = a + RowPx - 2
+          if a - 1 < top or b + 2 >= f.image.height: continue
+          if edge(x, a, a - 1) and edge(x, b, b + 2) and near(f.rgb(x, a), f.rgb(x, b), 2):
+            inc boxed
+            break
+      if caret == 0 and samples > 0 and boxed * 2 >= samples: caret = n
+      var text = ""
+      var x0, x1 = codeLeft
+      for r in code:
+        let cy = (r.y0 + r.y1) div 2
+        if cy >= y and cy < y + RowPx:
+          text = r.text
+          x0 = r.x0
+          x1 = r.x1
+      lines.add (n, y, text, x0, x1)
+      inc n
   let ed = node("editor", fl(g.left), fl(top), fl(g.right - g.left), fl(g.bodyBottom - top),
                 %*{"file": file, "active": true, "current-line": current,
                    "caret-line": caret, "focused": g.focusedGroup,
@@ -395,7 +450,7 @@ proc readEditor(ctx: GuiContext; f: Frame; t: var Tree; g: Group) =
                   %*{"number": n, "text": text, "current": n == current,
                      "caret": n == caret},
                   @[("number", $n)])
-    ln.props["$codeLeft"] = %(g.left + GutterPx)
+    ln.props["$codeLeft"] = %codeLeft
     ln.props["$x0"] = %x0
     ln.props["$x1"] = %x1
     t.add(ed, ln)

@@ -20,6 +20,7 @@
 ## No mocks: the binary, the engine and the recording are the product's.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unicode,
             unittest]
@@ -225,7 +226,6 @@ suite "PLAT-70 Part C: GPUI's in-document find":
     let sel = t1.lastFind.field("selection").split('-')
     ck sel.len == 2 and sel[0] == sel[1]
 
-suite "PLAT-70 Part C: the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

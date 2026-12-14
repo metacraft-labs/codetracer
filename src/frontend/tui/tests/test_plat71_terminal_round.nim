@@ -18,6 +18,7 @@
 ## Templates, not procs, for anything that calls `check`.
 
 import std/[strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import ../host/terminal_probe
 import ../app/tests/personas/personas
@@ -202,7 +203,7 @@ suite "PLAT-71 Tier 1: the start-up round":
       ck shipped.answered
       ck shipped.cprAnswers.len == 6
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

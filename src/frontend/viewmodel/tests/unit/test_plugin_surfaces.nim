@@ -57,9 +57,11 @@
 ##     src/frontend/viewmodel/tests/unit/test_plugin_surfaces.nim
 
 import std/[json, options, os, sets, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import codetracer_embed
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import plugin_host/host
 
 import plugin_fixtures/desktop_only_plugin
@@ -886,7 +888,5 @@ suite "PLAT-9 §7: --no-extensions produces a working debugger":
 # The counted-assertion tally (Verification-Harness-Traps §4c)
 # ---------------------------------------------------------------------------
 
-suite "PLAT-9: the counted-assertion tally":
-
-  test "the tally":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the tally":
+  check countedAssertions == ExpectedAssertions

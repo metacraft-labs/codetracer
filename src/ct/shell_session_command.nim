@@ -16,7 +16,7 @@
 ## Usage: `ct shell-session [--cols N] [--rows N] [--cwd DIR] [--shell PROG]
 ## [-- ARGS...]`; without `--shell`, `CODETRACER_SHELL_COMMAND`, else `$SHELL`.
 ## Internal: dispatched ahead of the option parser (`codetracer.nim`), like
-## `ct-complete`, and not listed in `ct --help`.
+## `ct review collect`, and not listed in `ct --help`.
 
 import std/[base64, json, os, strutils]
 

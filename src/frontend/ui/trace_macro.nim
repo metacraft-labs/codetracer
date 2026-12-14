@@ -17,6 +17,7 @@ import
   ui_imports,
   ../[event_helpers, lsp_router],
   session_switch,
+  session_tabs,
   ../viewmodel/viewmodels/nim_tracing_vm
 
 export nim_tracing_vm
@@ -47,9 +48,19 @@ proc showNimTraceState(data: Data; vm: NimTracingVM) =
       data.viewsApi.errorMessage(cstring(vm.message))
   of ntpIdle: discard
 
-proc sendNimTrace*(data: Data; vm: NimTracingVM) {.async.} =
+proc failSubTab(data: Data; subSession: ReplaySession; message: string) =
+  if subSession.isNil:
+    return
+  subSession.subTabState = cstring"failed"
+  subSession.subTabError = cstring(message)
+  subSession.calmSubTabLoad = false
+  requestSessionTabsRender(data)
+
+proc sendNimTrace*(data: Data; vm: NimTracingVM; lines: seq[string] = @[]) {.async.} =
   ## Send `vm`'s started request to the Nim language server and open the
-  ## recording it names where the shared rule places it.
+  ## recording it names as a same-workspace sub-tab with calm in-place loading
+  ## (Multi-Window-Tab-Management.md §"Same-workspace trace sub-tabs and calm
+  ## in-place loading").
   let request = vm.request
   let command = lspCommandOf(request.action)
   if command.len == 0:
@@ -64,6 +75,18 @@ proc sendNimTrace*(data: Data; vm: NimTracingVM) {.async.} =
             "Nim language server is not connected. Cannot trace.")
     data.showNimTraceState(vm)
     return
+
+  # Immediately create a same-workspace trace sub-tab in `loading` state
+  # inside the current workspace session tab BEFORE awaiting the LSP call,
+  # keeping Files, VCS, Editor, and active debugger panels completely calm.
+  let useSubTab = nimTraceOpenTarget() == ntotSubTab and
+                  data.sessions.len > 0 and not data.activeSession.isNil
+  var subSession: ReplaySession = nil
+  if useSubTab:
+    let subKind = nimTraceSubTabKind(request.action)
+    let subLabel = nimTraceSubTabLabel(request.action, lines, request.line, request.path)
+    subSession = createBackgroundSubTabSession(
+      data, data.activeSession, cstring(subKind), cstring(subLabel))
 
   # The language server's executeCommand handler expects a single argument
   # object: {uri, line, character}, zero-based (`wirePositionOf`).
@@ -86,6 +109,7 @@ proc sendNimTrace*(data: Data; vm: NimTracingVM) {.async.} =
       cstring"workspace/executeCommand", params)
   except CatchableError as e:
     vm.refuse(e.msg)
+    data.failSubTab(subSession, vm.message)
     data.showNimTraceState(vm)
     return
 
@@ -94,19 +118,26 @@ proc sendNimTrace*(data: Data; vm: NimTracingVM) {.async.} =
       ""
     else: $response.getField("tracePath").toStr
   vm.succeed(tracePath)
-  data.showNimTraceState(vm)
   if vm.phase != ntpDone:
+    data.failSubTab(subSession, vm.message)
+    data.showNimTraceState(vm)
     return
   clog cstring(fmt"nim trace: received trace path: {tracePath}")
-  # Where it opens is the shared rule's (`nimTracePlacement`): a new session
-  # tab. The main process imports the bare `.ct` nimsuggest wrote (with the
-  # sources of the file the request was made in), then starts its replay.
   let placed = traceOpenRequestOf(tracePath)
-  if placed.policy == topNewTab:
-    createNewSession(data)
-  data.ipc.send(cstring"CODETRACER::load-nim-trace-file",
-                js{tracePath: cstring(placed.tracePath),
-                   sourcePath: cstring(request.path)})
+  if not subSession.isNil:
+    # Calm in-place background load into the already-created loading sub-tab:
+    # no Welcome Screen flash, no full-screen loading overlay.
+    data.ipc.send(cstring"CODETRACER::load-nim-trace-file",
+                  js{tracePath: cstring(placed.tracePath),
+                     sourcePath: cstring(request.path),
+                     tab: int(subSession.id),
+                     calmLoad: true})
+  else:
+    if placed.policy == topNewTab:
+      createNewSession(data)
+    data.ipc.send(cstring"CODETRACER::load-nim-trace-file",
+                  js{tracePath: cstring(placed.tracePath),
+                     sourcePath: cstring(request.path)})
 
 proc startNimTrace*(data: Data; action: NimTraceAction; path: cstring;
                     line, column: int; lines: seq[string]) =
@@ -119,7 +150,7 @@ proc startNimTrace*(data: Data; action: NimTraceAction; path: cstring;
                                   column: column), lines):
     data.showNimTraceState(vm)
     return
-  discard sendNimTrace(data, vm)
+  discard sendNimTrace(data, vm, lines)
 
 proc traceExpandMacro*(data: Data; filePath: cstring; line, column: int;
                        lines: seq[string]) =

@@ -72,6 +72,7 @@
 ## ARMING: `run-plat26-selection-mutations.py`.
 
 import std/[options, os, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editor/change_set
 import ../../editor/selection
@@ -90,7 +91,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 3453
-  ## Asserted by the last case against the runtime tally. Update it
+  ## Asserted against the runtime tally after the last test (`whenEveryTestRan`). Update it
   ## deliberately, in the same commit as the checks that moved it.
 
 # ---------------------------------------------------------------------------
@@ -840,17 +841,16 @@ suite "PLAT-26 — FUZZ-3: the selection is always normalised":
       fuzzMerges += o.merges
       fuzzEdits += o.edits
 
-suite "PLAT-26 — FUZZ-3's two arms, two-sided":
 
-  test "the fuzz stream really merged ranges and really edited the document":
-    # An arm nothing ever takes is an arm nobody has seen work. "The selection
-    # is always normalised" is satisfied by a stream in which nothing ever
-    # collides, and "the document is consistent" by one in which nothing ever
-    # changes.
-    echo "  FUZZ-3: " & $fuzzMerges & " merging steps, " & $fuzzEdits &
-         " editing steps"
-    counted fuzzMerges > 0
-    counted fuzzEdits > 0
+whenEveryTestRan "the fuzz stream really merged ranges and really edited the document":
+  # An arm nothing ever takes is an arm nobody has seen work. "The selection
+  # is always normalised" is satisfied by a stream in which nothing ever
+  # collides, and "the document is consistent" by one in which nothing ever
+  # changes.
+  echo "  FUZZ-3: " & $fuzzMerges & " merging steps, " & $fuzzEdits &
+       " editing steps"
+  counted fuzzMerges > 0
+  counted fuzzEdits > 0
 
 # ===========================================================================
 # THE VERIFICATION GATE
@@ -1185,7 +1185,6 @@ suite "PLAT-26 — the shrinker reaches a known minimum":
 # The tally
 # ---------------------------------------------------------------------------
 
-suite "PLAT-26 — the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

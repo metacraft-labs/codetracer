@@ -35,6 +35,7 @@
 ## stand-in rather than a recording.
 
 import std/[base64, json, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../platform/replay_engine_vfs
 
@@ -51,7 +52,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 110
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 # ---------------------------------------------------------------------------
@@ -385,7 +386,7 @@ suite "a browser-produced MemoryTrace becomes the files the engine reads":
     counted recordedParentDir("main.nr") == ""
     counted recordedParentDir("/main.nr") == ""
 
-  test "the assertion count is measured":
+  whenEveryTestRan "the assertion count is measured":
     ## Every case above runs its checks through `counted`, so this number
     ## moving without a deliberate edit means a case stopped asserting.
     check countedAssertions == ExpectedAssertions

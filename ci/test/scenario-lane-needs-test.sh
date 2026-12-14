@@ -111,7 +111,11 @@ victim="$(users_of electron "${ere[solana]}" | head -n 1)"
 sed -i 's/lang:[[:space:]]*solana/lang: "sol" "ana"/' "${work}/${lanes}/${victim}"
 flagged_any=false
 for i in 1 2 3 4 5 6 7; do
-	if bash "${work}/ci/test/scenario-lane-needs.sh" electron "${i}/7" | grep -q '^recorders=.*solana' &&
+	# Captured, not piped into `grep -q`: under pipefail a grep that exits on
+	# its first match can SIGPIPE the helper, and the failed pipeline would read
+	# as "not flagged" -- the verdict this check passes on.
+	needs_out="$(bash "${work}/ci/test/scenario-lane-needs.sh" electron "${i}/7")"
+	if grep -q '^recorders=.*solana' <<<"${needs_out}" &&
 		grep -qx "${victim}" <(python3 "${work}/ci/test/scenario-lane-shard.py" "${work}/${lanes}/electron.lane.yaml" "${i}/7" --list); then
 		flagged_any=true
 	fi

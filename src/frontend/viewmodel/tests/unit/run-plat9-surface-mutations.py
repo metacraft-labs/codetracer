@@ -89,7 +89,8 @@ DEG = "src/frontend/viewmodel/store/degraded_state.nim"
 SHOST = "src/frontend/viewmodel/plugin_host/surface_host.nim"
 HOST = "src/frontend/viewmodel/plugin_host/host.nim"
 API = "src/frontend/viewmodel/plugin_host/plugin_api.nim"
-LAYOUT = "src/frontend/headless_app/layout_model.nim"
+LAYOUT = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
+CTPANES = "src/frontend/headless_app/codetracer_panes.nim"
 EXTSEL = "src/ct/extension_selection.nim"
 MAPPINGS = "src/common/view_vocabulary/mappings.nim"
 
@@ -626,86 +627,87 @@ MUTATIONS: list[Mutation] = [
                         "    if isSeparator:\n      stopped = true",
     ),
     # -- §6.1 in the layout -------------------------------------------------
-    Mutation(
+        Mutation(
+        # Re-aimed 2026-12-07: the docking core names every pane by an opaque
+        # id (`PaneId`); CodeTracer's two namespaces are a vocabulary it passes
+        # in. The same defect, planted in the id code.
         "M29", LAYOUT,
-        "  node.contributedPane = cp",
-        "  discard cp",
+        "  node.id = i\n",
+        "  discard i\n",
         V_INVISIBLE, NIM_VM, "allContributedPanes",
-        "a collapse converts a contributed leaf into a BUILT-IN one — `pane` "
-        "carries the enum's zero value, so the extension's pane becomes the "
-        "editor. The blank-region failure in its most expensive form: the "
-        "region is not blank, it is somebody else's pane.",
-        control_name="the field is assigned through a second named binding",
-        control_find="  node.contributedPane = cp",
-        control_replace="  let contributed = cp\n"
-                        "  node.contributedPane = contributed",
+        "a collapse loses the surviving leaf's identity — the extension's pane "
+        "becomes no pane at all. The blank-region failure, reached through the "
+        "collapse rule.",
+        control_name="the id is assigned through a second named binding",
+        control_find="  node.id = i\n",
+        control_replace="  let survivor = i\n"
+                        "  node.id = survivor\n",
     ),
-    Mutation(
-        "M30", LAYOUT,
-        "    if not node.isContributed:\n      result.add(node.pane)\n"
-        "    return\n  for c in node.children:\n    result.add(allPanes(c))",
-        "    result.add(node.pane)\n"
-        "    return\n  for c in node.children:\n    result.add(allPanes(c))",
+        Mutation(
+        # Re-aimed 2026-12-07: the docking core names every pane by an opaque
+        # id (`PaneId`); CodeTracer's two namespaces are a vocabulary it passes
+        # in. The same defect, planted in the id code.
+        "M30", CTPANES,
+        "  for id in allPaneIds(node):\n    let k = paneKind(id)\n"
+        "    if k.isSome: result.add k.get",
+        "  for id in allPaneIds(node):\n    let k = paneKind(id)\n"
+        "    result.add k.get(PaneKind.low)",
         V_INVISIBLE, NIM_VM, "tree.allPanes()",
         "every contributed leaf is reported as `paneEditor`, because that is "
         "`PaneKind`'s zero value. `validate` then sees a duplicate editor, "
         "`lcRemovePane(editor)` deletes an extension's pane, and a pane the "
         "shell owns is reported as placed when it is not.",
-        control_name="the contributed test is written through a named binding",
-        control_find="    if not node.isContributed:\n"
-                     "      result.add(node.pane)\n    return",
-        control_replace="    let builtin = not node.isContributed\n"
-                        "    if builtin:\n      result.add(node.pane)\n    return",
+        control_name="the built-in test is written through a named binding",
+        control_find="  for id in allPaneIds(node):\n    let k = paneKind(id)\n"
+                     "    if k.isSome: result.add k.get",
+        control_replace="  for id in allPaneIds(node):\n    let k = paneKind(id)\n"
+                        "    let builtin = k.isSome\n"
+                        "    if builtin: result.add k.get",
     ),
-    Mutation(
+        Mutation(
+        # Re-aimed 2026-12-07: the docking core names every pane by an opaque
+        # id (`PaneId`); CodeTracer's two namespaces are a vocabulary it passes
+        # in. The same defect, planted in the id code.
         "M31", LAYOUT,
-        "    if node.isContributed:\n"
-        "      result[\"contributedPane\"] = %node.contributedPane\n"
+        "    if vocab.isClosed(node.id):\n"
+        "      result[\"pane\"] = %($node.id)\n"
         "    else:\n"
-        "      result[\"pane\"] = %($node.pane)",
-        "    if false:\n"
-        "      result[\"contributedPane\"] = %node.contributedPane\n"
+        "      result[\"contributedPane\"] = %($node.id)",
+        "    if true:\n"
+        "      result[\"pane\"] = %($node.id)\n"
         "    else:\n"
-        "      result[\"pane\"] = %($node.pane)",
+        "      result[\"contributedPane\"] = %($node.id)",
         V_HOSTILE, NIM_VM, "containsContributed",
         "the two namespaces share one JSON key again: a contributed pane is "
-        "written as `pane: \"editor\"` (the enum's zero value) and READ BACK "
-        "as the built-in editor. The structural half of the collision defence, "
-        "removed.",
+        "written under `pane` and is not read back as itself. The structural "
+        "half of the collision defence, removed.",
         control_name="the branch is written as an explicit if/else on a binding",
-        control_find="    if node.isContributed:\n"
-                     "      result[\"contributedPane\"] = %node.contributedPane\n"
-                     "    else:\n"
-                     "      result[\"pane\"] = %($node.pane)",
-        control_replace="    let contributed = node.isContributed\n"
-                        "    if contributed:\n"
-                        "      result[\"contributedPane\"] = %node.contributedPane\n"
-                        "    else:\n"
-                        "      result[\"pane\"] = %($node.pane)",
+        control_find="    if vocab.isClosed(node.id):\n"
+                     "      result[\"pane\"] = %($node.id)",
+        control_replace="    let closed = vocab.isClosed(node.id)\n"
+                        "    if closed:\n"
+                        "      result[\"pane\"] = %($node.id)",
     ),
-    Mutation(
-        # Re-aimed 2026-11-24: the same `if problem != pipOk` / raiseDecode
-        # pair now also guards a docked entry's `besideContributedPane`, so the
-        # find takes the leaf decoder's following `result.contributedPane = id`
-        # line (the occurrence this arm's description is about).
+        Mutation(
+        # Re-aimed 2026-12-07: the docking core names every pane by an opaque
+        # id (`PaneId`); CodeTracer's two namespaces are a vocabulary it passes
+        # in. The same defect, planted in the id code.
         "M32", LAYOUT,
-        "      if problem != pipOk:\n"
-        "        raiseDecode(ldeBadContributedPane, describe(problem, id))\n"
-        "      result.contributedPane = id",
-        "      if false:\n"
-        "        raiseDecode(ldeBadContributedPane, describe(problem, id))\n"
-        "      result.contributedPane = id",
+        "  let problem = vocab.openProblem(id)\n"
+        "  if problem.len > 0:\n"
+        "    raiseDecode(ldeBadContributedPane, problem)",
+        "  let problem = vocab.openProblem(id)\n"
+        "  if false:\n"
+        "    raiseDecode(ldeBadContributedPane, problem)",
         V_BADDOC, NIM_VM, "ldeBadContributedPane",
         "a malformed id in a saved layout is accepted, so a slot nothing can "
         "resolve reaches the shell — and there is no extension to name in the "
         "report, because the id cannot be attributed to one",
         control_name="the problem is compared through an explicit equality",
-        control_find="      if problem != pipOk:\n"
-                     "        raiseDecode(ldeBadContributedPane, describe(problem, id))\n"
-                     "      result.contributedPane = id",
-        control_replace="      if not (problem == pipOk):\n"
-                        "        raiseDecode(ldeBadContributedPane, describe(problem, id))\n"
-                        "      result.contributedPane = id",
+        control_find="  if problem.len > 0:\n"
+                     "    raiseDecode(ldeBadContributedPane, problem)",
+        control_replace="  if not (problem.len == 0):\n"
+                        "    raiseDecode(ldeBadContributedPane, problem)",
     ),
     Mutation(
         # Re-aimed 2026-11-24: the docked-entry decoder gained an identical
@@ -727,19 +729,21 @@ MUTATIONS: list[Mutation] = [
         control_replace='    let hasContributed = j.hasKey("contributedPane")\n'
                         "    if hasContributed and hasBuiltin:",
     ),
-    Mutation(
+        Mutation(
+        # Re-aimed 2026-12-07: the docking core names every pane by an opaque
+        # id (`PaneId`); CodeTracer's two namespaces are a vocabulary it passes
+        # in. The same defect, planted in the id code.
         "M34", LAYOUT,
-        "    if paneIdProblem(cmd.addedContributedPane) != pipOk:",
-        "    if false:",
+        "      if cmd.addedFromOutside: vocab.openProblem(cmd.addedPane).len > 0",
+        "      if cmd.addedFromOutside: false",
         V_HOSTILE, NIM_VM, "refused.kind == loRefused",
         "the COMMAND door stops validating the id. The decoder is not the only "
         "way a third party's id reaches a layout, and an id that is refused on "
         "the way in from disk and accepted on the way in from a manifest is "
         "refused nowhere that matters.",
         control_name="the problem is compared through a named binding",
-        control_find="    if paneIdProblem(cmd.addedContributedPane) != pipOk:",
-        control_replace="    let idProblem = paneIdProblem(cmd.addedContributedPane)\n"
-                        "    if idProblem != pipOk:",
+        control_find="      if cmd.addedFromOutside: vocab.openProblem(cmd.addedPane).len > 0",
+        control_replace="      if cmd.addedFromOutside: not (vocab.openProblem(cmd.addedPane).len == 0)",
     ),
     Mutation(
         "M35", SHOST,

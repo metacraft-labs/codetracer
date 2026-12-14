@@ -8,8 +8,8 @@
 ##
 ##   * `ui/project_visualisers.installProjectVisualisers` reads a real
 ##     `.codetracer/visualisers.toml` from a real temporary directory through
-##     node's `fs`, the way `ui_js.onTraceLoaded` calls it with the trace's
-##     `workdir`;
+##     the desktop renderer's file facade (node's `fs` underneath), the way
+##     `ui_js.onTraceLoaded` calls it with the trace's `workdir`;
 ##   * `ui/value.ValueComponent.renderValueDom` renders a recorded value into
 ##     jsdom's DOM through the door `presented_value` holds;
 ##   * the suite reads the value span's text and `title` back out of the DOM.
@@ -28,6 +28,19 @@ import ./legacy_loop_dom_bootstrap
 import ../types
 import ../js_assoc
 import ../ui/[value, presented_value, project_visualisers]
+import ../viewmodel/platform/platform
+import ../viewmodel/host/[desktop_electron, electron_profile]
+
+# `project_visualisers.readContained` reads through the platform's file
+# facade (10983346f). Under jsdom `newDesktopElectronPlatform` finds no
+# Electron and answers the web profile, which has no files, so every checkout
+# looked empty. The suite installs the desktop renderer's own file facade, the
+# one the shipped window runs, as certificate_indicator_watch_dom_test does.
+block:
+  let profile = electronDesktopProfile(onMacOS = false)
+  var desktop = newPlatform(profile)
+  desktop.fs = electronFileSystem(profile)
+  installPlatform(desktop)
 
 var checks = 0
 var failedChecks = 0

@@ -53,6 +53,23 @@ proc lastArgs(mock: MockBackendService; command: string): JsonNode =
     if mock.receivedCommands[i].command == command:
       return mock.receivedCommands[i].args
 
+proc asmInFlight(mock: MockBackendService): int =
+  ## How many `ct/load-asm-function` requests wait for their (held) answer.
+  privateAccess(MockBackendService)
+  for d in mock.deferred:
+    if d.command == "ct/load-asm-function":
+      inc result
+
+proc settleAsm(mock: MockBackendService; response: JsonNode) =
+  ## Answer the oldest held `ct/load-asm-function`; the session's other held
+  ## requests stay unanswered.
+  privateAccess(MockBackendService)
+  for i, d in mock.deferred:
+    if d.command == "ct/load-asm-function":
+      mock.settleDeferredAt(i, response)
+      return
+  doAssert false, "no ct/load-asm-function is waiting for an answer"
+
 proc newSession(mock: MockBackendService): (SessionViewModel, StopLoader) =
   let session = createSessionVM(mock.toBackendService())
   session.store.claimLocalsLoading()
@@ -202,6 +219,51 @@ suite "HSF-D3: the stop loader loads the low-level code while it is shown":
       check offsets.len == 1
       check offsets.len == 1 and offsets[0].textContent == "StepId(12)"
       dispose()
+
+  test "a listing on its way says it is loading, never that there is no code":
+    # An MCR replay takes a second or two to disassemble a function; for that
+    # time the pane said "No low-level code at this position" (codetracer-pm
+    # issue 2026-12-01). The answer is held back here, as a slow engine's is.
+    let mock = newMockBackendService()
+    mock.deferResponses = true
+    let (session, loader) = newSession(mock)
+    let vm = session.lowLevelCodeVM
+    vm.setShown(true)
+    session.store.move(10, "/src/main.py", "main", "4", 4)
+    drainPlatformCallbacks()
+    check mock.sent("ct/load-asm-function") == 1
+    check mock.asmInFlight == 1
+    check vm.listingPending.val
+    check vm.emptyText == LowLevelLoadingText
+    createRoot proc(dispose: proc()) =
+      let panel = renderLowLevelCodePanel[MockRenderer, MockNode](
+        MockRenderer(), vm)
+      let empty = panel.allByClass("low-level-code-empty")
+      check empty.len == 1 and empty[0].textContent == LowLevelLoadingText
+      dispose()
+    mock.settleAsm(asmAnswer(instr("push", 1, "/src/main.py", 4)))
+    drainPlatformCallbacks()
+    check loader.status[spLowLevelCode].val == plsApplied
+    check not vm.listingPending.val
+    check vm.instructions.val.len == 1
+    check vm.emptyText == ""
+    # An answer with no instruction is the one that says there is none.
+    session.store.move(20, "/src/main.py", "helper", "7", 9)
+    drainPlatformCallbacks()
+    check vm.emptyText == LowLevelLoadingText
+    mock.settleAsm(asmAnswer())
+    drainPlatformCallbacks()
+    check not vm.listingPending.val
+    check vm.emptyText == LowLevelEmptyText
+    # A refusal ends the wait too, and shows itself instead.
+    session.store.move(30, "/src/main.py", "main", "4", 5)
+    drainPlatformCallbacks()
+    check vm.listingPending.val
+    mock.settleAsm(%*{"success": false, "message": "no instructions recorded"})
+    drainPlatformCallbacks()
+    check not vm.listingPending.val
+    check vm.errorMessage.val.contains("no instructions recorded")
+    check vm.emptyText == ""
 
   test "a refusal is shown in the pane, not as an empty listing":
     let mock = newMockBackendService()

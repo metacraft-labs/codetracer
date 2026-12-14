@@ -77,7 +77,7 @@ jobs:
       # revision of each one it finds beside the project. `--reset` puts a
       # checkout a persistent runner left at another revision back on the lock.
       # `--all` skips a sibling that a flake recipe pins exactly (nim-shm-gset,
-      # nim-shm-queue, test-certificates-tools, ...), and the refresh then
+      # test-certificates-tools, ...), and the refresh then
       # refuses to write a lock without their recipes, so the build inputs are
       # named once more with `--only`, which does clone them.
       - name: Clone repro.lock's develop set at its locked revisions

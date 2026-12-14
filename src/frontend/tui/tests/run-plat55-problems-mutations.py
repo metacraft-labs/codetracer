@@ -65,7 +65,8 @@ TUI_PANE = "src/frontend/tui/app/views/problems_pane.nim"
 RUNTIME = "src/frontend/tui/app/runtime.nim"
 SHELL = "src/frontend/tui/app/views/shell.nim"
 PROFILE = "src/frontend/tui/app/layout/profile.nim"
-LAYOUT = "src/frontend/headless_app/layout_model.nim"
+LAYOUT = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
+CTPANES = "src/frontend/headless_app/codetracer_panes.nim"
 TUI_MAIN = "src/frontend/tui/main.nim"
 GPUI_LEAF = "src/frontend/gpui/problems_leaf.nim"
 GPUI_MAIN = "src/frontend/gpui/main.nim"
@@ -163,7 +164,9 @@ ARMS = [
     ("R4", [(RUNTIME, "    buf.moveCaretTo(max(1, line) - 1, max(1, col) - 1)", "    discard")],
      [(TBL, TBL_BUILD)],
      "K35: the file opens with the caret not at the diagnostic"),
-    ("L1", [(LAYOUT, "    if find(tree, d.pane).isNil:", "    if false:")],
+    (# L1 re-aimed 2026-12-07: the Edit-mode footer is CodeTracer's catalogue
+     # (codetracer_panes.nim) and finds the docked pane by id.
+     "L1", [(CTPANES, "    if find(tree, d.id).isNil:", "    if false:")],
      [(TBL, TBL_BUILD), (PTY, None), (PLAN, PLAN_ROWS)],
      "Edit mode docks no footer (the desktop's PROBLEMS is missing)"),
     ("L2", [(PROFILE, "     paneProblems,", ""),

@@ -23,6 +23,7 @@
 ## module and the theme documents exactly as Monaco is given them.
 
 import std/[json, os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import ../app/theme/roles
 import ../../lib/monaco_appearance
@@ -77,7 +78,6 @@ suite "OQ-F6: one pair of find tokens, three front-ends":
       # Nothing else of the document is changed on the way.
       ck parseJson(def)["codetracer"]["ground"].getStr.startsWith("{colors.")
 
-suite "OQ-F6: the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

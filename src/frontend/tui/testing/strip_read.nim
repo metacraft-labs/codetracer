@@ -21,7 +21,8 @@
 
 import std/[strutils, unicode]
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 proc footerTitles*(): seq[string] =
   ## The shared default's docked footer panels' titles, in strip order — what

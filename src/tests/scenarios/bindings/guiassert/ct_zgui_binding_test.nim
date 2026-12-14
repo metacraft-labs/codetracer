@@ -6,8 +6,9 @@
 ## test is pixels and OCR, and the frames are the window's.
 ##
 ## * `fixtures/zgui-calc-caret.png`: `codetracer-zgui --headless
-##   --capture-dir` on the `calc` recording, drawn by zgui's own renderer,
-##   after a press on line 3's code;
+##   --capture-dir --clicks=line:3 --width=1600 --height=1000` on the `calc`
+##   recording, drawn by zgui's own renderer through the shared editor's
+##   frame, after a press on line 3's code;
 ## * `fixtures/zgui-nim-static-block.png`: the window on GuiAssert's display
 ##   (a zgui-lane run's surface), open on a trace of a Nim `static:` block
 ##   whose event log holds one row — under a selected tick cell, where the
@@ -72,8 +73,10 @@ if ed != nil:
     if ln.props{"number"}.getInt == 29: line29 = ln
   check(caretLines == 1, "exactly one line carries the caret (read " & $caretLines & ")")
   # a line's text-start anchor is its code's first letter, where a press
-  # puts the caret: `def add(left, right):` starts at the code column
-  check(line29 != nil and line29.props{"$x0"}.getInt in 380 .. 392,
+  # puts the caret: `def add(left, right):` starts at the code column, which
+  # the frame draws at x 405 in this capture
+  check(line29 != nil and line29.props{"$x0"}.getInt in 401 .. 409 and
+        line29.props{"$codeLeft"}.getInt in 401 .. 409,
         "line 29's code starts at the code column (read " &
         (if line29 == nil: "none" else: $line29.props{"$x0"}) & ")")
 

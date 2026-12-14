@@ -55,6 +55,19 @@ if ! (cd "$repo" && "${REPRO:-repro}" build \
 fi
 cp "$repro_out/index.js" "$work/index.js"
 cp "$repro_out/ui.js" "$work/ui.js"
+# THIS CHECKOUT'S PANES TOO. The renderer's Event Log, State, Call Trace and
+# the rest of the panel host's panes are drawn by the WebAssembly ViewModel
+# core, loaded from `wasm-panes/` beside `ui.js` (`-d:ctWasmPanes`). A prefix
+# that linked the build's `wasm-panes/` showed the panes the last
+# `build-once` compiled, whatever this checkout says: the plat51 harness's
+# desktop arms on `list_scrubber_dom.nim` and `isonim_state_view.nim` (D1,
+# D3, D4) survived because the Electron gate never ran the mutated views.
+# Built as the `frontend-wasm-panes` action builds it, into the prefix.
+if ! (cd "$repo" && CT_WEB_CORE_RELEASE=1 CT_EM_CACHE_ROOT=.repro/build/emscripten-cache \
+	bash ci/lib/web-core-build.sh "$work/wasm-panes") >"$work/wasm-panes.log" 2>&1; then
+	tail -20 "$work/wasm-panes.log" >&2
+	exit 1
+fi
 
 mirror() { # mirror <src-dir> <dst-dir> <name-to-skip>...
 	local src="$1" dst="$2"
@@ -68,7 +81,7 @@ mirror() { # mirror <src-dir> <dst-dir> <name-to-skip>...
 		[ "$skip" = 1 ] || ln -sfn "$(readlink -f "$entry")" "$dst/$name"
 	done
 }
-mirror "$base" "$out" config src public index.js index.js.map ui.js bin
+mirror "$base" "$out" config src public index.js index.js.map ui.js bin wasm-panes
 # `bin/ct` is a real COPY, not a link: `ct` finds the Electron main script it
 # starts from its OWN location (`getAppDir().parentDir / "src" / "index.js"`,
 # `common/paths.nim`), and `getAppDir` resolves symlinks — a linked `ct` would
@@ -81,6 +94,7 @@ cp "$work/index.js" "$out/index.js"
 cp "$work/index.js" "$out/src/index.js"
 cp "$work/ui.js" "$out/ui.js"
 cp "$work/ui.js" "$out/public/ui.js"
+cp -r "$work/wasm-panes" "$out/wasm-panes"
 mkdir -p "$out/config"
 cp "$repo/src/config/default_config.yaml" "$out/config/default_config.yaml"
 cp "$layout" "$out/config/default_layout.json"

@@ -10,6 +10,7 @@
 ## real repository, the real git behind a gate.
 
 import std/[monotimes, os, osproc, strutils, tempfiles, times, unittest]
+import ../../../common/assertion_tally
 
 import ../../viewmodel/host/vcs_refresh_worker
 import ../../viewmodel/viewmodels/vcs_vm
@@ -110,6 +111,6 @@ suite "the VCS read runs away from its caller":
     ck not fileExists(release)
     writeFile(release, "")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     check countedAssertions == ExpectedAssertions
-    removeDir(scratch)
+  removeDir(scratch)

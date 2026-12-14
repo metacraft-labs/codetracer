@@ -209,7 +209,10 @@ suite "PLAT-47 B4: every terminal lexer tokenises as the desktop's Monaco does":
                              $cell & " '" & $r & "' desktop " & desk &
                              ", terminal " & $cls & " " & term
             utf16 += (if int(r) > 0xFFFF: 2 else: 1)
-            cell += max(1, displayWidth($r))
+            # The cells as the pane draws them: a tab to the next tab stop
+            # (4, the editing core's columns), a wide glyph two.
+            if r == Rune('\t'): cell = (cell div 4 + 1) * 4
+            else: cell += max(1, displayWidth($r))
     if mismatches.len > 0:
       checkpoint("characters coloured otherwise than the desktop's:\n  " &
                  mismatches.join("\n  "))

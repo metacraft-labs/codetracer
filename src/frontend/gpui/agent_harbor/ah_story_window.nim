@@ -9,7 +9,9 @@
 ## the same viewmodel constructors the web mount uses, so the window shows the
 ## state the web story shows, drawn by the GPUI views. A panel story is framed
 ## as the web frames it (a title tab over the panel); a view story is drawn
-## bare, at the window's width.
+## bare, at the window's width. The window shows the views' tooltips in its
+## hover label (`ah_hover_label`): the pointer resting 500 ms on an element
+## a view gave a tooltip, the words the web draws as the element's `title`.
 ##
 ## It is what the CTF-P1b capture path launches, one window per story, theme
 ## and size, on GuiAssert's headless sway (`ci/test/ctf-p1b-gpui-story-capture.sh`,
@@ -76,7 +78,6 @@ import ../../stories/codetracer_stories
 import ../../../../tools/stories/emit_storybook_stories
 import ../window_preflight
 import ../design_fonts
-import ../chrome
 import ./ah_stories
 from ../../viewmodel/views/agent_harbor_words import CutEllipsis
 
@@ -137,6 +138,8 @@ type
     stableReads: int
     written: bool
     builderCalls: int
+    hover: AhHoverLabel
+      ## The window's hover label: the views' tooltips (`ah_hover_label`).
 
 var gWindow: StoryWindow
 
@@ -320,10 +323,12 @@ proc pumpClock() =
   if not gWindow.mount.playback.isNil: drainPlatformCallbacks()
 
 proc regionTick() {.cdecl.} =
-  ## Every `TickMs`: a playing story's clock is pumped; once two consecutive
-  ## reads of the laid-out regions agree, they are the settled layout, and
-  ## are written once.
+  ## Every `TickMs`: a playing story's clock is pumped; the hover label's
+  ## clock is ticked (a tooltip shows once the pointer has rested on its
+  ## element); once two consecutive reads of the laid-out regions agree,
+  ## they are the settled layout, and are written once.
   pumpClock()
+  if not gWindow.hover.isNil: discard gWindow.hover.tick()
   if gWindow.written or gWindow.probes.len == 0: return
   let regions = readRegions(gWindow.probes, gWindow.cmd.height)
   if regions.isNil: return
@@ -337,31 +342,25 @@ proc regionTick() {.cdecl.} =
   if gWindow.stableReads >= 1:
     writeRegions(regions, cuts)
     gWindow.written = true
-    if gWindow.mount.playback.isNil: gpui_set_tick(0, nil)
 
 # ---------------------------------------------------------------------------
 # The window
 # ---------------------------------------------------------------------------
 
 proc buildStory(root: GpuiElement) {.cdecl.} =
-  ## `gpui_launch`'s root builder: the story, mounted into the window's root.
+  ## `gpui_launch`'s root builder: the story, mounted into the window's root,
+  ## with the window's hover label (`mountAgentHarborStoryWindow`, which the
+  ## tests mount through too).
   inc gWindow.builderCalls
   var r: GpuiRenderer
   let c = gWindow.cmd
   let story = gWindow.story
-  let p = ahPalette(c.mode)
-  r.setStyle(root, "display", "flex")
-  r.setStyle(root, "flex-direction", "column")
-  r.setStyle(root, "width", "100%")
-  r.setStyle(root, "height", "100%")
-  r.setStyle(root, "background-color", p.ground)
-  r.setStyle(root, "color", p.textBody)
-  r.setStyle(root, "font-family", WindowFontFamily)
   let frameTitle = if story.kind == "panel": frameTitleOf(story) else: ""
-  gWindow.mount = r.mountAgentHarborStoryGpui(story.surface, story.fixture,
-                                              c.width, c.height, c.mode, frameTitle,
-                                              moment = c.moment)
-  r.appendChild(root, gWindow.mount.root)
+  let shown = r.mountAgentHarborStoryWindow(root, story.surface, story.fixture,
+                                            c.width, c.height, c.mode, frameTitle,
+                                            moment = c.moment)
+  gWindow.mount = shown.mount
+  gWindow.hover = shown.hover
   for probe in gWindow.probes.mitems:
     probe.elements.setLen 0
     allMatches(gWindow.mount.root, probe.facts, probe.elements)
@@ -380,8 +379,9 @@ proc buildStory(root: GpuiElement) {.cdecl.} =
           r.setAttribute(el, LayoutProbeAttribute, probe.name & ":within")
   if gWindow.probes.len > 0:
     gpui_layout_bounds_reset()
-  if gWindow.probes.len > 0 or not gWindow.mount.playback.isNil:
-    gpui_set_tick(TickMs, regionTick)
+  # Always ticking: the hover label's clock runs on this tick, as the
+  # playback's and the regions' do.
+  gpui_set_tick(TickMs, regionTick)
 
 proc run(cmd: StoryCommand): int =
   let section = agentHarborSection()

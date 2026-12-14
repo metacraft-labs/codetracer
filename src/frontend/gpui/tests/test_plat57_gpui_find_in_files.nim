@@ -27,6 +27,7 @@
 ## real `replay-server`, the real shared runner.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[algorithm, json, os, osproc, sequtils, streams, strtabs, strutils,
             tempfiles, unittest]
 import ./gpui_child_env
@@ -271,5 +272,5 @@ suite "PLAT-57: Find in Files in the GPUI window":
       states.add n.attr("data-ct-search-option") & "=" & n.attr("data-ct-active")
     ck states == @["case=false", "word=false", "regex=true"]
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     check CHECKS == ExpectedAssertions

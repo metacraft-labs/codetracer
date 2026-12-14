@@ -24,6 +24,7 @@
 ## real recording. A missing prerequisite fails by name.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
@@ -236,7 +237,9 @@ suite "PLAT-69: the top bar's layout with window buttons":
     ck o.x != right.segOf(gtOmnibar).rect.x
     ck o.x != left.segOf(gtOmnibar).rect.x
     ck left.segOf(gtOmnibar).rect.x != both.segOf(gtOmnibar).rect.x
-    # At 1440 the controls would overlap a centred slot: it clears them.
+    # At 1440 the controls would overlap a centred slot: it clears them, past
+    # the control row's trailing gap (the desktop's 0.5em after Stop,
+    # `ControlRowTrailPx`; measured 2026-11-29).
     for lay in [gpuiTopBarLayout(nil, nil, tabs, W),
                 gpuiTopBarLayout(nil, nil, tabs, W,
                                  windowButtons = (@[gwbClose], @[gwbMinimize]))]:
@@ -246,7 +249,7 @@ suite "PLAT-69: the top bar's layout with window buttons":
           controlsEnd = max(controlsEnd, s.rect.x + s.rect.w)
       ck controlsEnd > 0
       ck lay.segOf(gtOmnibar).rect.x - OmnibarFieldInsetPx ==
-         controlsEnd + MenuPartGapPx
+         controlsEnd + ControlRowTrailPx + MenuPartGapPx
 
   test "a narrow window keeps its window buttons":
     let lay = gpuiTopBarLayout(nil, nil, tabs, 360, canAddTab = true,
@@ -466,6 +469,6 @@ suite "PLAT-69: the command line":
       ck r.rc != 0
       ck r.err.len > 0
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     echo "CHECKS: ", CHECKS
     check CHECKS == ExpectedAssertions

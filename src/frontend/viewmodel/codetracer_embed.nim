@@ -344,6 +344,11 @@ export counterexample_session_vm
 # already) and `std/*`.
 import viewmodels/find_vm
 export find_vm
+# Its operations as the native front-ends run them (`runFind`, the field's
+# keys, the per-frame bounded scan `findScanFrame`), shared by GPUI, zgui and
+# the terminal. Imports `find_vm` and the keymap router's types (here already).
+import viewmodels/find_dispatch
+export find_dispatch
 
 # ---------------------------------------------------------------------------
 # Visual replay (PLAT-15)
@@ -576,8 +581,8 @@ export menu_vm, product_menu, omnibar_vm, omnibar_sources, transport_icons,
 # answers nothing) and the layout settings both native products read from
 # their command lines and the omnibox (`layout_settings`, also re-exported by
 # `omnibar_sources`). Plain Nim over the ViewModels above: no renderer, no I/O.
-import viewmodels/[native_welcome, layout_settings]
-export native_welcome, layout_settings
+import viewmodels/[native_welcome, layout_settings, editor_settings]
+export native_welcome, layout_settings, editor_settings
 
 # PLAT-54: the Agent Activity pane's words and rows (`agent_activity_feed`,
 # re-exporting `agent_activity_text`) — the one projection of the desktop's
@@ -605,6 +610,11 @@ export nim_tracing_vm
 # other hosts).
 import viewmodels/word_wrap_setting
 export word_wrap_setting
+
+# The About CodeTracer dialog (About-Dialog.md): the version, the build and the
+# license notices, which every front end draws from this one model.
+import viewmodels/about_vm
+export about_vm
 
 const
   CodeTracerEmbedFacadeModule* = "codetracer_embed"

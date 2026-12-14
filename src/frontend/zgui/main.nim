@@ -45,7 +45,9 @@ import headless_session
 import viewmodels/[source_vm, debug_controls_vm, calltrace_vm]
 import viewport
 import backend/stdio_backend
-import headless_app/[headless_app, layout_model, window_set]
+import headless_app/[headless_app, codetracer_panes]
+import headless_app/[layout_gesture_ops, layout_arrange_mode]   # Layout-Gestures §5.2, §5.3
+import ct_docking_layout/[layout_model, window_set]
 import ../gpui/app/[shell, dock_projection]
 import ../gpui/host/gpui_host
 import ../gpui/replay_ops
@@ -58,10 +60,18 @@ from ../../common/window_policy import findUserConfigFile
 from ../../common/ct_home import ctConfigDir
 import ../viewmodel/keymap/[keymap_router, editing_keymap, context_keys,
                             scope_path]
+from ../viewmodel/keymap/operation_catalogue import ArrangeTable,
+  ArrangeResizeTable
 import ../../common/key_names
 import ../../common/value_presentation
 import ../../common/view_vocabulary
-import ./app/[zgui_leaves, zgui_top_bar, zgui_low_level, zgui_sessions]
+import ./app/[zgui_leaves, zgui_top_bar, zgui_low_level, zgui_sessions,
+             zgui_editor_keys, zgui_find, zgui_about]
+import viewmodels/about_vm
+import ./zgui_view_support   # `nativePressRoute`: the views' presses, routed
+from ../viewmodel/input/element_press import resolveElementPress, routerResolver
+from ../viewmodel/editing_core import applyResolved, caretLine, caretColumn
+from ../view_vocabulary/editor_frame_view import editorFrameStylesheet
 import viewmodels/[low_level_code_vm, generated_code_presenter]
 from viewmodels/nim_c_producer import NimCTargetId
 from viewmodels/source_vm import SourceLineRequest
@@ -107,6 +117,9 @@ Usage: codetracer-zgui [options] <recording-folder>
   --keymap=<base>      cua (the default), emacs, vim or kakoune, for this
                        session; otherwise the remembered preference
   --quit-after-ms=<ms> window: close after this long
+  --build-root=<dir>   the built tree whose editor stylesheets the editor
+                       pane loads (default: $CODETRACER_BUILD_ROOT, else
+                       src/build-debug-repro beside this binary's build/bin)
   --version            print the version
   --help               this text
 """
@@ -125,6 +138,7 @@ type
     factsOut: string
     quitAfterMs: int
     keymap: string
+    buildRoot: string
 
   Operation = object
     ## One thing the window did, for the frame report.
@@ -171,6 +185,8 @@ var
   gSource: GpuiSourceService
   gLeaves: ZguiLeaves
   gTopBar: ZguiTopBar
+  gAbout: ZguiAbout
+    ## Help > About CodeTracer's dialog (`zgui_about`).
   gMenu: MenuVM
   gRouter: KeymapRouter
   gOps: seq[Operation]
@@ -228,6 +244,7 @@ proc parseCommand(args: seq[string]): Command =
     elif a.startsWith("--frame-report="): result.frameReport = a.split('=', 1)[1]
     elif a.startsWith("--facts-out="): result.factsOut = a.split('=', 1)[1]
     elif a.startsWith("--keymap="): result.keymap = a.split('=', 1)[1]
+    elif a.startsWith("--build-root="): result.buildRoot = a.split('=', 1)[1]
     elif a.startsWith("--quit-after-ms="):
       result.quitAfterMs = parseInt(a.split('=', 1)[1])
     elif a.startsWith("-"): usage("unknown option '" & a & "'")
@@ -242,6 +259,8 @@ proc parseCommand(args: seq[string]): Command =
 # ---------------------------------------------------------------------------
 
 const ZguiGutterCols = 8
+const SourceWindowRowPx = 20
+  ## The row height the editor's source window is sized by (`reportViewports`).
   ## The gutter's width in code columns (pointer, mark, number, padding).
 
 proc paneWidth(paneId: string): int
@@ -312,7 +331,9 @@ proc reportViewports() =
   discard gSession.pageEventLog(
     gSession.session.store.eventLog.loadedStart.val,
     bodyRows($paneEventLog, 18, 30) - 1)
-  let rows = bodyRows($paneEditor, EditorLinePx, 40)
+  # The source window carries the replay facts the editor's frame draws over
+  # the whole file; it is sized as before, at 20 px a row.
+  let rows = bodyRows($paneEditor, SourceWindowRowPx, 40)
   if rows != gSource.visibleRows:
     gSource.visibleRows = rows
     gSource.vm.setViewport(gSource.vm.viewport.withRows(rows))
@@ -432,8 +453,8 @@ proc showLowLevelPane() =
     widenLowLevel()
   else:
     discard gShell.applyIn(gWindow, cmdAddPane(paneLowLevelCode))
-  gLeaves.rebuildArrangement(gShell.leavesFor(gWindow),
-                             gShell.projectionFor(gWindow))
+  gLeaves.rebuildArrangement(gShell.leavesFor(gWindow, shown = true),
+                             gShell.projectionFor(gWindow, shown = true))
   let vm = gSession.session.lowLevelCodeVM
   if not vm.isNil: vm.setShown(true)
 
@@ -662,6 +683,20 @@ proc canonicalKeyOfZgui*(key: string; modifiers: uint32): string =
 proc windowFacts(): SessionFacts =
   SessionFacts(product: pmDebug, replayLoaded: not gSession.isNil)
 
+proc routeNativePress(paneId, kind, carried: string; modifiers: uint32): string =
+  ## A press a native view reports (`zgui_view_support.onNativePress`),
+  ## resolved as the desktop's router resolves a press (§5.1): the pointer
+  ## rows for the gesture in the pane's scope, else the operation the
+  ## element carries.
+  var mods: KeyModifiers
+  if (modifiers and ModCtrl) != 0: mods.incl kmodCtrl
+  if (modifiers and ModAlt) != 0: mods.incl kmodAlt
+  if (modifiers and ModMeta) != 0: mods.incl kmodMeta
+  if (modifiers and ModShift) != 0: mods.incl kmodShift
+  let path = @[element(ekWindow, "window"), pane(paneId)]
+  resolveElementPress(routerResolver(gRouter, windowFacts()), path, kind,
+                      carried, mods, "Click").operation
+
 proc focusPane(kind: PaneKind) =
   ## Bring a pane to the front and give its view the keyboard.
   var op = Operation(name: "focus:" & $kind, framesBefore: int(zg_frame_count()))
@@ -674,12 +709,88 @@ proc focusPane(kind: PaneKind) =
                                                 activateTarget: kind))
   let host = gLeaves.panes.getOrDefault($kind)
   if host.isNil:
-    gLeaves.rebuildArrangement(gShell.leavesFor(gWindow),
-                               gShell.projectionFor(gWindow))
+    gLeaves.rebuildArrangement(gShell.leavesFor(gWindow, shown = true),
+                               gShell.projectionFor(gWindow, shown = true))
     refreshWindow()
   let fresh = gLeaves.panes.getOrDefault($kind)
   if not fresh.isNil and not fresh.binding.isNil:
     fresh.binding.root.focus()
+
+proc showArrangement() =
+  ## The window's arrangement redrawn from the layout as it now is: what it
+  ## draws (`shownLayout`, the zoomed region alone while zoomed).
+  gLeaves.rebuildArrangement(gShell.leavesFor(gWindow, shown = true),
+                             gShell.projectionFor(gWindow, shown = true))
+  refreshWindow()
+
+proc performGesture(operation: string; edgeFallback: bool) =
+  ## Layout-Gestures §5.2: the core's answer for `operation` with the focus
+  ## on the focused pane (`gestureFor`), applied through the shell. A command
+  ## the core would refuse is never proposed: it comes back as a note.
+  var ctx = initGestureContext(paneId(gFocusPane))
+  ctx.edgeFallback = edgeFallback
+  let layout = windowLayout()
+  let answer = gestureFor(operation, layout, ctx)
+  case answer.kind
+  of gaCommand:
+    discard gShell.applyIn(gWindow, answer.command.get)
+    showArrangement()
+  of gaZoom:
+    let off = layout.zoom.mode == answer.zoomMode
+    discard gShell.applyIn(gWindow, cmdSetZoom(paneId(gFocusPane),
+                                               if off: zmOff else: answer.zoomMode))
+    showArrangement()
+  of gaFocus:
+    let p = $answer.focus.get
+    for k in PaneKind:
+      if $k == p: focusPane(k)
+  of gaNote:
+    stderr.writeLine("codetracer-zgui: " & answer.note)
+  of gaNotGesture:
+    discard
+
+var gArrange = initArrangeMode()
+  ## Layout-Gestures §5.3: the arrange mode (`layout_arrange_mode`).
+var gArrangeSession: JsonNode
+  ## The arrangement when the resize sub-mode opened: `Escape` puts it back.
+
+proc syncArrangeLayers() =
+  ## The arrange mode's layer, and its resize sub-mode's above it, are on
+  ## the stack exactly while the mode is in that state.
+  proc want(table, label: string; open: bool) =
+    let at = gRouter.stack.indexOfLayer(table, "window")
+    if open and at < 0:
+      discard gRouter.pushLayer(table, "window", label)
+    elif not open and at >= 0:
+      discard gRouter.popLayer(gRouter.stack.layers[at].token)
+  if gArrange.state != asResizing: want(ArrangeResizeTable, "RESIZE", false)
+  if not gArrange.isOpen: want(ArrangeTable, "ARRANGE", false)
+  want(ArrangeTable, "ARRANGE", gArrange.isOpen)
+  want(ArrangeResizeTable, "RESIZE", gArrange.state == asResizing)
+
+proc arrangeEvent(ev: ArrangeEvent) =
+  ## One arrange-mode event: its layers follow the state, and the resize
+  ## session is kept or put back.
+  let wasResizing = gArrange.state == asResizing
+  let s = gArrange.step(ev, 0)
+  for e in s.effects:
+    case e
+    of efPushResize:
+      if not wasResizing:
+        gArrangeSession = gShell.saveWindowLayout(gWindow)
+    of efSquashSession:
+      gArrangeSession = nil
+    of efRevertSession:
+      if not gArrangeSession.isNil:
+        discard gShell.restoreWindowLayout(gWindow, gArrangeSession)
+        gArrangeSession = nil
+        showArrangement()
+    of efPushArrange, efPopArrange, efPopResize:
+      discard
+  syncArrangeLayers()
+
+proc isArrangeLayer(layer: string): bool =
+  layer.endsWith(":" & ArrangeTable) or layer.endsWith(":" & ArrangeResizeTable)
 
 proc lowLevelStep(operation: string): bool =
   ## A step pressed while the Low Level Code listing has the keyboard goes
@@ -731,8 +842,8 @@ proc showSession(s: ZguiSession) =
   gSession = s.session
   gSource = s.source
   gLeaves.caret = s.caret
-  gLeaves.rebuildArrangement(gShell.leavesFor(gWindow),
-                             gShell.projectionFor(gWindow))
+  gLeaves.rebuildArrangement(gShell.leavesFor(gWindow, shown = true),
+                             gShell.projectionFor(gWindow, shown = true))
   setFocusPane($paneEditor)
   if not gStrip.isNil: gStrip.setSessions(sessionTabs())
   if not gTopBar.isNil: gTopBar.setTitle(windowTitle())
@@ -838,6 +949,13 @@ proc runOperation(operation, argument: string) =
   if operation == ToggleWordWrapOperation:
     toggleWordWrap()
     return
+  if operation in LayoutGestureOperations:
+    performGesture(operation, edgeFallback = argument == "edge")
+    return
+  let (arrangeOp, ev) = operationEvent(operation)
+  if arrangeOp:
+    arrangeEvent(ev)
+    return
   let control = controlForOperation(operation)
   if control.len > 0:
     if lowLevelStep(operation): return
@@ -882,6 +1000,9 @@ proc onWindowKey(ev: ZguiEvent): uint32 =
     stderr.writeLine("codetracer-zgui: key '" & ev.key & "' mods " &
                      $ev.modifiers & " -> '" &
                      canonicalKeyOfZgui(ev.key, ev.modifiers) & "'")
+  # The About dialog is modal: every key is its while it is open.
+  if gAbout.isOpen and gAbout.aboutKey(ev.key):
+    return 3
   if not gTopBar.isNil and gTopBar.menuKey(ev.key):
     return 3
   let name = canonicalKeyOfZgui(ev.key, ev.modifiers)
@@ -889,16 +1010,41 @@ proc onWindowKey(ev: ZguiEvent): uint32 =
   # The scope the keys are read in: the window, the pane with the keyboard,
   # and in the editor the editor itself, whose table holds the editor's
   # chords (`Ctrl+K T M`, …).
-  let path = if gFocusPane == $paneEditor:
+  var path = if gFocusPane == $paneEditor:
                @[element(ekWindow, "window"), pane($paneEditor),
                  element(ekEditor, "editor", $paneEditor)]
              else: @[element(ekWindow, "window"), pane(gFocusPane)]
-  let res = gRouter.route(windowFacts(), path, nmNormal, name,
-                          int64(epochTime() * 1000))
+  # A feature layered over the editor (the in-document find) adds its layer,
+  # its scope and its navigation mode here (`zgui_editor_keys`).
+  var navMode = nmNormal
+  var facts = windowFacts()
+  let frame = editorFrame()
+  if not frame.isNil and gFocusPane == $paneEditor:
+    # The editor's own facts, from its document (`editorFactsOf`), as the
+    # desktop's and GPUI's editors give the router theirs.
+    facts.editor = editorFactsOf(frame.model.doc.state, false)
+  hookBeforeRoute(gRouter, path, navMode, facts)
+  let nowMs = int64(epochTime() * 1000)
+  let res = gRouter.route(facts, path, navMode, name, nowMs)
   if existsEnv("CODETRACER_ZGUI_TRACE_KEYS"):
     stderr.writeLine("codetracer-zgui:   -> " & $res.kind & " '" &
                      res.operation & "'")
   if res.kind == erPending: return 3
+  # Layout-Gestures §5.3: a key the arrange mode's layers do not bind ends
+  # the mode, and is the resolution it already is.
+  if gArrange.isOpen and not isArrangeLayer(res.layer):
+    arrangeEvent(aeUnboundKey)
+  if hookResolved(res, nowMs): return 3
+  if not frame.isNil and gFocusPane == $paneEditor and
+     (res.kind == erCharacter or (res.kind == erOperation and '.' notin res.operation)):
+    # The editing vocabulary (a name with no product namespace) and typed
+    # characters go to the editor's document, as on the desktop and in GPUI;
+    # the replay's document is read-only, so an edit is refused there.
+    discard frame.model.doc.applyResolved(res, nowMs)
+    gLeaves.caret = zgui_leaves.EditorCaret(line: frame.model.doc.caretLine(),
+                                column: frame.model.doc.caretColumn() + 1)
+    gLeaves.updateEditor(currentSurface())
+    return 3
   if res.kind != erOperation: return 0
   runOperation(res.operation, res.argument)
   3
@@ -917,6 +1063,10 @@ proc onAction(action: string) =
   of "aViewGeneratedCSource": viewGeneratedC()
   of "aViewDisassembly": viewDisassembly()
   of "aLowLevel1": viewLowLevelCode()
+  of AboutAction:
+    # Help > About CodeTracer (About-Dialog.md): the shared model, drawn by
+    # `zgui_about` over the window.
+    if not gAbout.isNil: gAbout.openAbout(gTopBar.el, aboutModel(afZgui))
   else: discard
 
 # ---------------------------------------------------------------------------
@@ -934,6 +1084,12 @@ proc windowTitle(): string =
 proc writeFacts(path: string)
   ## What the window shows, read back out of zgui's document; below.
 
+proc buildRootOf(cmd: Command): string
+  ## The built tree the editor pane's sheets come from; below.
+
+proc installEditorSheets(buildRoot: string)
+  ## The editor pane's sheets; below.
+
 proc titleNudge(moved: bool): proc() =
   ## A frame asked for by the title's ink (`buildWindow` says why); made
   ## outside the loop that installs it, so each timer keeps its own colour.
@@ -950,8 +1106,9 @@ proc buildWindow(root: ZguiNode) =
     controls.add TopBarControl(id: id, label: label,
       enabled: not vm.isNil and vm.transportAvailable(id))
   gTopBar = renderTopBar(r, gMenu, windowTitle(), controls, onAction)
-  gLeaves = renderLeaves(r, gShell.leavesFor(gWindow),
-                         gShell.projectionFor(gWindow), gTopBar.el)
+  gAbout = ZguiAbout(renderer: r)
+  gLeaves = renderLeaves(r, gShell.leavesFor(gWindow, shown = true),
+                         gShell.projectionFor(gWindow, shown = true), gTopBar.el)
   gLeaves.onViewKey = proc(paneId: string; binding: ZguiBinding) =
     gOps.add Operation(name: "view-key:" & paneId,
                        framesBefore: int(zg_frame_count()),
@@ -980,8 +1137,28 @@ proc buildWindow(root: ZguiNode) =
                        framesBefore: int(zg_frame_count()))
     setFocusPane($paneLowLevelCode)
     gLeaves.root.focus()
+  # The whole text of the shown file, as the source service fetched it: the
+  # editor shows the whole document, as the desktop's editor does
+  # (Viewport-Driven-Loading VDL-AREQ2); the other panes keep their windows.
+  gLeaves.fileText = proc(path: string): tuple[ok: bool; text: string] =
+    if gSource.isNil or not gSource.fileLines.hasKey(path): return (false, "")
+    var text = gSource.fileLines[path].join("\n")
+    if gSource.trailingNewline.getOrDefault(path, true): text.add "\n"
+    (true, text)
   r.setAttribute(gLeaves.root, "tabindex", "0")
   addListener(gLeaves.root, "keydown", onWindowKey)
+  # What the window lends the features layered over the editor. The editor's
+  # frame is nil until the editor draws through `zgui_editor_frame`.
+  gEditorHost = ZguiEditorHost(
+    frame: proc(): ZguiEditorFrame =
+      if gLeaves.editor.isNil or not gLeaves.editor.frameActive: nil
+      else: gLeaves.editor.frame,
+    hasFocus: proc(): bool = gFocusPane == $paneEditor,
+    redraw: proc() = gLeaves.updateEditor(currentSurface()),
+    tick: proc() =
+      discard setTimer(16, proc() = hookFrame(int64(epochTime() * 1000))))
+  # The in-document find, on the editor's key hooks (`zgui_find`).
+  installZguiFind()
   gStrip = renderSessionStrip(r, sessionTabs())
   gStrip.onSelect = proc(id: int) =
     for s in gSessions:
@@ -989,6 +1166,7 @@ proc buildWindow(root: ZguiNode) =
   if not gLeaves.body.isNil:
     r.insertBefore(gLeaves.root, gStrip.el, gLeaves.body)
   r.appendChild(root, gLeaves.root)
+  installEditorSheets(buildRootOf(gCmd))
   gLeaves.updateEditor(currentSurface())
   gLeaves.root.focus()
   if not gCmd.headless:
@@ -1012,7 +1190,73 @@ proc buildWindow(root: ZguiNode) =
 
 proc stylesheet(): string =
   ZguiVocabularyCss & ZguiLeavesCss & ZguiTopBarCss & ZguiLowLevelCss &
-    ZguiSessionsCss
+    ZguiSessionsCss & ZguiAboutCss
+
+const
+  MonacoSheet = "public/third_party/monaco-editor/min/vs/editor/editor.main.css"
+    ## Monaco's sheet, which the desktop's page loads before its editor.
+  EditorPaneSheet = "frontend/styles/editor_pane_dark_theme.css"
+    ## The desktop's editor-pane rules alone (`editor_pane.styl`), built by
+    ## the same styles pipeline as `codetracer.styl`'s, from the same sources.
+
+proc buildRootOf(cmd: Command): string =
+  if cmd.buildRoot.len > 0: cmd.buildRoot
+  elif existsEnv("CODETRACER_BUILD_ROOT"): getEnv("CODETRACER_BUILD_ROOT")
+  else: getAppDir() / ".." / ".." / "src" / "build-debug-repro"
+
+const
+  SheetReport* = "codetracer-zgui: the editor's stylesheet "
+    ## The start of every report about the editor's sheets: one missing, or
+    ## one naming an unresolved style variable. `test_zgui_real_recording`
+    ## fails on it.
+  StyleVariablePrefixes = ["editor-theme-", "colors-"]
+    ## The design system's variables (`styles/generated`): a compiled sheet
+    ## that names one by name was compiled without it in scope.
+
+proc unresolvedStyleVariable(css: string): string =
+  ## The first design-system variable a compiled sheet names in a value, or "".
+  for line in css.splitLines:
+    let colon = line.find(':')
+    if colon < 0 or not line.strip.endsWith(";"): continue
+    let value = line[colon + 1 .. ^1]
+    for prefix in StyleVariablePrefixes:
+      var at = value.find(prefix)
+      while at >= 0:
+        if at == 0 or value[at - 1] notin {'a'..'z', 'A'..'Z', '0'..'9', '-', '_', '#', '.'}:
+          var e = at
+          while e < value.len and value[e] in {'a'..'z', '0'..'9', '-'}: inc e
+          return value[at ..< e]
+        at = value.find(prefix, at + 1)
+  ""
+
+proc installEditorSheets(buildRoot: string) =
+  ## The editor pane's sheets, in the order the desktop's page has them:
+  ## Monaco's, the editor pane's component rules, then the shared editor's
+  ## own (`ui/shared_editor` installs it when the editor is first made). A
+  ## sheet's `url()`s resolve from where its tree really is, as the story
+  ## host reads them, so the design system's fonts load.
+  var readRoot = ""
+  if dirExists(buildRoot / "frontend"):
+    readRoot = expandFilename(buildRoot / "frontend").parentDir.parentDir.parentDir
+  for (name, rel) in [("monaco", MonacoSheet), ("editor-pane", EditorPaneSheet)]:
+    let path = buildRoot / rel
+    if not fileExists(path):
+      stderr.writeLine(SheetReport & rel & " is not in " & buildRoot &
+                       " (build it with `just zgui-sheets`)")
+      continue
+    let css = readFile(path)
+    let unresolved = unresolvedStyleVariable(css)
+    if unresolved.len > 0:
+      # Compiled from a source that did not resolve it (a build root older
+      # than the source's fix): the declaration is dropped, as a browser drops
+      # it, and what it draws is missing.
+      stderr.writeLine(SheetReport & rel & " in " & buildRoot &
+                       " names the unresolved style variable `" & unresolved &
+                       "` (rebuild it with `just zgui-sheets`)")
+    let dir = expandFilename(path).parentDir
+    installStylesheet(name, css, dir = dir,
+                      root = if readRoot.len > 0 and dir.startsWith(readRoot): readRoot else: "")
+  installStylesheet("shared-editor", editorFrameStylesheet())
 
 proc settleLayout() =
   ## Headless: let zgui lay the window out, then ask for the rows the panes
@@ -1059,13 +1303,18 @@ proc writeFacts(path: string) =
     panes[id] = %*{"state": getAttribute(host.el, StateAttribute),
                    "text": textContent(host.body), "facts": facts}
   var rows = newJArray()
-  if not gLeaves.editor.isNil:
-    for el in gLeaves.editor.rowEls:
-      rows.add %*{"line": getAttribute(el, EditorRowAttribute),
-                  "pointer": getAttribute(el, EditorPointerAttribute),
-                  "flow": getAttribute(el, EditorFlowAttribute),
-                  "values": getAttribute(el, EditorValuesAttribute),
-                  "text": textContent(el)}
+  let fr = editorFrame()
+  if not fr.isNil:
+    # The editor drawn through the shared frame: each drawn line's facts,
+    # from the surface's row for that line, and the text the frame drew.
+    for line1 in fr.drawnLines:
+      var row = EditorRow(line: line1)
+      for r0 in gLeaves.editor.rows:
+        if r0.line == line1: row = r0
+      var text = ""
+      for el in fr.lineElementsOf(line1): text.add textContent(el)
+      rows.add %*{"line": $line1, "pointer": $row.pointer, "flow": $row.flow,
+                  "values": structuredValues(row.values), "text": text}
   var doc = %*{"panes": panes, "editorRows": rows}
   var sessions = newJArray()
   for t in sessionTabs():
@@ -1078,24 +1327,17 @@ proc writeFacts(path: string) =
                    "active": getAttribute(el, "data-ct-active")}
     doc["sessionTabsDrawn"] = drawn
   doc["focusPane"] = %gFocusPane
+  doc["find"] = findFacts()
   var marked = newJArray()
   for id, tab in gLeaves.frontTabs:
     if "ct-tab-focused" in getAttribute(tab, "class"): marked.add %id
   doc["focusMarkedTabs"] = marked
   doc["caret"] = %*{"line": gLeaves.caret.line, "column": gLeaves.caret.column}
   var caretRows = newJArray()
-  if not gLeaves.editor.isNil:
-    for el in gLeaves.editor.rowEls:
-      var c = gRenderer.firstChild(el)
-      while not c.isNil:
-        if getAttribute(c, "class") == "ct-code":
-          var k = gRenderer.firstChild(c)
-          while not k.isNil:
-            if getAttribute(k, "class") == "ct-caret":
-              caretRows.add %*{"line": getAttribute(el, EditorRowAttribute),
-                               "column": getAttribute(k, "data-ct-caret")}
-            k = gRenderer.nextSibling(k)
-        c = gRenderer.nextSibling(c)
+  if not fr.isNil:
+    # The frame draws one caret, at the document's caret.
+    if gLeaves.caret.line > 0 and gLeaves.caret.line in fr.drawnLines:
+      caretRows.add %*{"line": $gLeaves.caret.line, "column": $gLeaves.caret.column}
   doc["caretsDrawn"] = caretRows
   if not gLeaves.lowLevel.isNil:
     let ll = gLeaves.lowLevel
@@ -1124,6 +1366,26 @@ proc writeFacts(path: string) =
                    "line": gSession.getCurrentLine()}
   if not gLeaves.editorTab.isNil:
     doc["editorTab"] = %textContent(gLeaves.editorTab)
+  if gAbout.isOpen:
+    # The About dialog as drawn: its title, its fields and the license lines
+    # in view, read back out of zgui's document.
+    var fields = newJObject()
+    var shown: seq[string]
+    for el in gAbout.lineEls: shown.add textContent(el)
+    var c = gRenderer.firstChild(gAbout.el)
+    while not c.isNil:
+      let label = getAttribute(c, "data-about-field")
+      if label.len > 0:
+        let labelEl = gRenderer.firstChild(c)
+        let value = if labelEl.isNil: noNode else: gRenderer.nextSibling(labelEl)
+        fields[label] = %(if value.isNil: "" else: textContent(value))
+      c = gRenderer.nextSibling(c)
+    let layer = gRenderer.parentNode(gAbout.el)
+    doc["about"] = %*{"title": getAttribute(gAbout.el, "aria-label"),
+                      "fields": fields, "licenseLines": gAbout.lines.len,
+                      "top": gAbout.top, "shown": shown,
+                      "inModalLayer": not layer.isNil and
+                        layer == overlayRoot(gTopBar.el, olModal)}
   if not gTopBar.popup.isNil:
     doc["openMenu"] = %getAttribute(gTopBar.popup, "data-ct-menu")
     doc["openMenuText"] = %textContent(gTopBar.popup)
@@ -1132,16 +1394,16 @@ proc writeFacts(path: string) =
       layer == overlayRoot(gTopBar.el, olPopover))
   # With a capture, the pixel 3px into the execution row's code column, read
   # off the frame the real renderer drew: the band a reader sees.
-  if gCmd.captureDir.len > 0 and not gLeaves.editor.isNil:
+  if gCmd.captureDir.len > 0 and not fr.isNil and fr.executionLine > 0:
     let c = testing.capture()
-    for el in gLeaves.editor.rowEls:
-      if getAttribute(el, EditorPointerAttribute) == "eptExecution" and c.width > 0:
-        let box = el.borderBox()
-        if box.ok:
-          let p = c.pixel(int(box.x) + 64 + 3, int(box.y + box.h / 2))
-          doc["executionRowPixel"] = %("#" & toHex(p.r, 2) & toHex(p.g, 2) &
-                                        toHex(p.b, 2)).toLowerAscii
-          doc["executionRowLine"] = %getAttribute(el, EditorRowAttribute)
+    let els = fr.lineElementsOf(fr.executionLine)
+    if els.len > 0 and c.width > 0:
+      let box = els[0].borderBox()
+      if box.ok:
+        let p = c.pixel(int(box.x) + 3, int(box.y + box.h / 2))
+        doc["executionRowPixel"] = %("#" & toHex(p.r, 2) & toHex(p.g, 2) &
+                                      toHex(p.b, 2)).toLowerAscii
+        doc["executionRowLine"] = %($fr.executionLine)
   writeFile(path, pretty(doc) & "\n")
 
 proc pressKey(key: string) =
@@ -1214,17 +1476,17 @@ proc clickOn(spec: string) =
   var at = (x: -1.0'f32, y: -1.0'f32)
   if spec.startsWith("line:"):
     # The line's code, at its first character.
-    if not gLeaves.editor.isNil:
-      for el in gLeaves.editor.rowEls:
-        if getAttribute(el, EditorRowAttribute) == spec[5 .. ^1]:
-          var c = gRenderer.firstChild(el)
-          while not c.isNil and getAttribute(c, "class") != "ct-code":
-            c = gRenderer.nextSibling(c)
-          if not c.isNil:
-            let box = c.borderBox()
-            if box.ok:
-              at = (x: box.x + 2, y: box.y + box.h / 2)
-              target = c
+    let fr = editorFrame()
+    var line1 = 0
+    try: line1 = parseInt(spec[5 .. ^1])
+    except ValueError: discard
+    if not fr.isNil:
+      let els = fr.lineElementsOf(line1)
+      if els.len > 0:
+        let box = els[0].borderBox()
+        if box.ok:
+          at = (x: box.x + 2, y: box.y + box.h / 2)
+          target = els[0]
   elif spec == "lowlevel:header":
     if not gLeaves.lowLevel.isNil: target = gLeaves.lowLevel.header
   elif spec.startsWith("session:"):
@@ -1250,6 +1512,8 @@ proc clickOn(spec: string) =
     target = findTagged(gTopBar.el, attr, value)
     if target.isNil and not gTopBar.popup.isNil:
       target = findTagged(gTopBar.popup, attr, value)
+    if target.isNil and gAbout.isOpen:
+      target = findTagged(gAbout.el, attr, value)
   if target.isNil:
     raise newException(ValueError, "--clicks: nothing to click for '" & spec & "'")
   let before = gOps.len
@@ -1321,6 +1585,9 @@ proc run(cmd: Command): int =
                              of "flag": ksFlag
                              of "stored": ksStored
                              else: ksDefault)
+  # A press a native view reports is the window's router's (§5.3).
+  nativePressRoute = routeNativePress
+  nativePressFallback = proc(operation: string) = runOperation(operation, "")
   let loadStart = try: readFile("/proc/loadavg").splitWhitespace()[0 .. 2].join(" ")
                   except CatchableError: ""
 

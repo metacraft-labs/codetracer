@@ -2,22 +2,28 @@ import
   std / [ async, jsffi, strutils, sequtils, jsconsole, sugar, json, os, strformat ],
   electron_vars, traces, files, startup, install, menu, online_sharing, window, logging, config, debugger, server_config, host_clients, base_handlers, bootstrap_cache, lsp_bridge,
   review_dataset, keybindings, table_columns, replay_open_in, word_wrap_state,
-  content_id_service, renderer_fs_watch,
+  content_id_service, renderer_fs_watch, agent_harbor_follower,
   ns9_panes,
   shell_sessions,
   hcr_launch,
   build_runner,
+  nested_tiling_main,
   verification_runner,
   file_tree_operations,
   tab_answers,
   window_routing,
   plugin_sessions,
-  ipc_subsystems/[ dap, socket, acp_ipc ],
+  ipc_subsystems/[ dap, socket, acp_ipc, ui_mcp_bridge ],
   results,
   ../lib/[ jslib, misc_lib, electron_lib ],
   ../[ types, config, trace_metadata ],
   ../../common/[ ct_logging, paths ],
   ../viewmodel/host/find_in_files
+
+# The Agent Harbor follower reads the app's configuration when it starts
+# (D92): the server and key `loadConfig` left in `data.config`, read then,
+# so a configuration loaded later is the one used.
+setAgentHarborConfigSource(proc(): Config = data.config)
 
 var Object {.importc, nodecl.}: JsObject
 
@@ -395,6 +401,11 @@ proc configureIpcMain* =
     # process, and stopped (`index/build_runner`, Build-Output-Pane.md §4.2).
     "build-start"
     "build-cancel"
+    # PLAT-98: the desktop as a nested-tiling app — the renderer's answer to
+    # a window manager's gesture, and its own chord passed outwards
+    # (`index/nested_tiling_main`).
+    "nested-decision"
+    "nested-pass"
     # The Verification pane's Run / Stop: the project's declared Verno action
     # run by the main process (`index/verification_runner`,
     # Verification-Payload-Contract-v1.md §11).
@@ -464,6 +475,7 @@ proc configureIpcMain* =
     "acp-stop"
     "acp-cancel-prompt"
     "acp-pick-files"
+    "ui-mcp-response"
 
     "save-config"
     # PLAT-68: the renderer's stepping preset (`localStorage`), merged once
@@ -539,6 +551,20 @@ proc configureIpcMain* =
     "declared-scopes"
     "fs-watch"
     "fs-unwatch"
+
+    # The session list's Agent Harbor feed, followed once for every window
+    # (D92, `index/agent_harbor_follower`).
+    "agent-harbor-subscribe"
+    "agent-harbor-load"
+    "agent-harbor-session-follow"
+    "agent-harbor-session-unfollow"
+    "agent-harbor-unsubscribe"
+    # Its inbox (CTF-M7): reads, presses and the inbox stream.
+    "agent-harbor-inbox-follow"
+    "agent-harbor-inbox-read"
+    "agent-harbor-inbox-post"
+    # The operator's actions, sent with the followed server's key (CTF-M13).
+    "agent-harbor-action"
 
     # H6 — launching a target UNDER hot code reload, which is the half of the
     # Scene-1 loop the product did not have: the session coordinator, the target

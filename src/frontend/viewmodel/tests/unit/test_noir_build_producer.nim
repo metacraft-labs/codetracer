@@ -25,6 +25,7 @@
 ## leaving every count intact.
 
 import std/[json, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 
@@ -44,7 +45,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 160
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 # ---------------------------------------------------------------------------
@@ -547,6 +548,6 @@ suite "the severity mapping is total":
     counted producer.vm.code.val == 0
     resetReplaySessionServiceForTests()
 
-  test "noir_build_producer_assertion_count_is_measured":
+  whenEveryTestRan "noir_build_producer_assertion_count_is_measured":
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

@@ -61,7 +61,8 @@
 
 import std/strutils
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 # PLAT-16. `ProductMode` from the core: a mode's default layout is a function
 # OF THE MODE (Mode-Transitions.md §4a).
@@ -251,7 +252,7 @@ proc terminalFolds*(shared: SharedLayout;
     var pick = 0
     for i, step in remaining:
       let r = regionOf(tree, step.region)
-      if not r.isNil and not drawsAny(tree, step.region, c):
+      if not r.isNil and not drawsAny(tree, builtinOf(step.region), c):
         pick = i
         break
     let step = remaining[pick]

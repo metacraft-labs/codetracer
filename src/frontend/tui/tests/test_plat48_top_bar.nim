@@ -38,6 +38,7 @@
 ## `requireCalcRecorded` — and the engine-free cases still run and count.
 
 import std/[base64, os, osproc, posix, strutils, tables, unicode, unittest]
+import ../../../common/assertion_tally
 
 import ../app/runtime
 import ../app/tui_app
@@ -53,7 +54,8 @@ import ../host/tui_session
 from backend/stdio_backend import toBackendService
 import ../../../common/terminal_graphics/[raster, path_raster]
 import headless_app/session_tabs
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import headless_app/welcome_tabs
 import codetracer_embed
 import ./fixtures/fixture_provider
@@ -1281,17 +1283,16 @@ suite "M76 (#843): the top bar's Stop control":
     s.send(rt, "n")
     ck not processAlive(pid)
 
-suite "PLAT-48 top bar: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    # `calc` is one resolution, so its session cases run together or skip
-    # together; a count between the two is a case that neither ran nor
-    # reported its skip. Skipped, each made its one skip-line assertion in
-    # place of its own.
-    checkpoint("session cases skipped: " & $skippedSessionCases)
-    check skippedSessionCases in [0, SessionCases]
-    if skippedSessionCases == 0:
-      check countedAssertions == ExpectedAssertions
-    else:
-      check countedAssertions ==
-        ExpectedAssertions - SessionCaseAssertions + SessionCases
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  # `calc` is one resolution, so its session cases run together or skip
+  # together; a count between the two is a case that neither ran nor
+  # reported its skip. Skipped, each made its one skip-line assertion in
+  # place of its own.
+  checkpoint("session cases skipped: " & $skippedSessionCases)
+  check skippedSessionCases in [0, SessionCases]
+  if skippedSessionCases == 0:
+    check countedAssertions == ExpectedAssertions
+  else:
+    check countedAssertions ==
+      ExpectedAssertions - SessionCaseAssertions + SessionCases

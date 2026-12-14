@@ -38,6 +38,7 @@
 ##   nim c -r --mm:refc src/ct/launch/plugin_components_test.nim
 
 import std/[algorithm, os, osproc, random, strutils, times, unittest]
+import ../../common/assertion_tally
 
 import ./plugin_components
 import ./grant_store
@@ -685,10 +686,8 @@ suite "PLAT-10: the grant ledger on disk":
 
 # ---------------------------------------------------------------------------
 
-suite "PLAT-10: the counted-assertion tally":
-
-  test "the tally":
-    # Verification-Harness-Traps §4c. A `setup` that failed to create a
-    # directory, or a case that returned early, cannot reach the end of this
-    # file with the right number.
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the tally":
+  # Verification-Harness-Traps §4c. A `setup` that failed to create a
+  # directory, or a case that returned early, cannot reach the end of this
+  # file with the right number.
+  check countedAssertions == ExpectedAssertions

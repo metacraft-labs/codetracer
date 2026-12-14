@@ -77,6 +77,17 @@
     "`bar-active-tab-pie` is the active tab's progress pie, which takes the place",
     "its `n/m` had: a box of whole pixels in both hosts, so it is compared in",
     "pixels (`px`): a pie a pixel off, or the wrong size, moves the title after it.",
+    "`popup-pie` is the initiative popup's header pie, which takes the place of",
+    "its state mark: compared in pixels too, and read off the GPUI frame for its",
+    "inks against the popup's fill (the layout check's `ink` verdict), as the",
+    "session lines' pies are in `session-line-first` and `session-line-last`.",
+    "`list-node-pie` is the session list's first initiative node's pie, which takes",
+    "the place of its state mark and its `n/m`: compared in pixels and read off the",
+    "GPUI frame for its inks against the node's fill, as the list rows' pies are in",
+    "`session-row-first`, `session-row-last` and `active-row`.",
+    "`initiative-pie` is the Initiatives panel's first initiative's own pie, which",
+    "takes the place of its state mark and its `n/m \u00b7 p%`: compared in pixels",
+    "and read off the GPUI frame for its inks against its row's fill.",
     "",
     "A region with `elision` is a line of text, and each side also reports whether",
     "it is cut (`cut`: its words wider than its box; the browser measures them",
@@ -149,8 +160,11 @@
     "",
     "The progress pie's story (`Pie Indicator: Every State`): its `surface`",
     "is the story's whole window (`.ah-pie-story`); `pie-first` is the first pie",
-    "drawn (the window band's needs-input row at 0 %) and `pie-band-menu` the last",
-    "band, each compared in pixels too (`px`): a pie a pixel larger, or a row a",
+    "drawn (the window band's needs-input row at 0 %), `pie-band-menu` the menu's",
+    "band, `pie-band-band` the band ground's (Dark's banded rows; in Light the",
+    "menu's band stands for it, so neither side draws it) and `pie-band-strip` the",
+    "tab strip's (Light only; in Dark the window's band stands for it), each compared in pixels",
+    "too (`px`): a pie a pixel larger, or a row a",
     "pixel taller, moves every pie below it. `pie-first` is taken only `within`",
     "the story's window, so the pies the other stories draw at their tabs, lines",
     "and rows are not compared in pixels by it: each of those is held by its own",
@@ -162,13 +176,48 @@
     "The process switcher (CTF-P2c step 5): its `surface` is the story's window",
     "(`.ah-ps-story`); `ps-tab` is the multi-process recording's session tab,",
     "compared in pixels on its height; `ps-processes` the recording switcher's",
-    "buttons inside it; `ps-ringed` the button a correlation marker rings."
+    "buttons inside it; `ps-ringed` the button a correlation marker rings.",
+    "",
+    "The sessions bar's frames (CTF-P1d): their `surface` is the story's whole",
+    "window (`.ah-sb-frame`). `sessions-bar-line-bottom` is the bar's line in the",
+    "status line, compared in pixels on its start and width: it starts where the",
+    "status line's own words end on both sides, so the room the tabs are fitted",
+    "to is the same. `sessions-bar-line-top` is the line in the top bar, beside",
+    "the omnibox. A line is a region while it holds tabs: when they are all on",
+    "the extra rows it is empty and draws nothing, on either side, and neither",
+    "side reports it. `sessions-bar-row-first` and `sessions-bar-row-last` are the first",
+    "and the last extra row, compared in pixels on their top and height. The",
+    "lines, and the rows bands (`sessions-bar-rows-top` / `-bottom`, whose tabs",
+    "are on rows while the line is empty and not drawn), also record the web's",
+    "fit (`webValue`, their `data-ah-sb-fit`:",
+    "the mode, the tabs on the line and on each row, and how many are behind",
+    "the `+N` chip, where the menu opens from and the active tab's width),",
+    "which `test_sessions_bar_fit_agrees_across_hosts.nim` holds",
+    "GPUI's and the terminal's fits to. The tabs and the chip are the session",
+    "strip's regions above (`active-tab`, `inactive-tab-first` / `-last`,",
+    "`overflow`, `strip-overflow`): the line and each row are session strips.",
+    "",
+    "The Tests panel and the trace links (CTF-P4): the Tests panel's `surface`",
+    "is its panel (`.agent-harbor-tests`); the trace links' is the timeline's",
+    "(`.agent-harbor-activity`). `tests-run-band` and `tests-platform-band` are",
+    "the control deck's two bands, each on its own ground (`fill`), the run",
+    "band compared in pixels on its height; `tests-headline` is the Test",
+    "Results headline (`elision`: cut on both sides or neither). The matrix's",
+    "regions count only inside its list (`within`): its first file group's",
+    "head, its first and last test line, and an opened row's first platform",
+    "sub-row, each `fill` (the rows sit on the panel's ground, a sub-row on",
+    "the opened row's recessed one), the head and the first line compared in",
+    "pixels on their place and height. The trace links add the first trace",
+    "link, the first trace button (in pixels on its size) and the first",
+    "test-run summary item of a timeline (`fill`: a cardless line). Each is",
+    "drawn only by CTF-P4's stories (`TimelineLink`'s among them), so no other",
+    "story's regions change."
   ],
   "schemaVersion": 1,
   "regions": [
     {
       "name": "surface",
-      "web": ".ah-tab-caption, .ah-session-list, .agent-harbor-initiatives, .agent-harbor-progress, .agent-harbor-fleet, .agent-harbor-activity, .ah-composer-story, .agent-harbor-changes, .agent-harbor-inbox, .agent-harbor-inbox-item, .ah-control-center, .ah-gaze-story, .ah-pie-story, .ah-ps-story",
+      "web": ".ah-tab-caption, .ah-session-list, .agent-harbor-initiatives, .agent-harbor-progress, .agent-harbor-fleet, .agent-harbor-activity, .ah-composer-story, .agent-harbor-changes, .agent-harbor-inbox, .agent-harbor-inbox-item, .ah-control-center, .ah-gaze-story, .ah-pie-story, .ah-ps-story, .ah-sb-frame, .agent-harbor-tests",
       "gpui": {
         "data-ah-surface": ""
       }
@@ -576,6 +625,47 @@
       "gpui": {
         "data-ah-bar-tab-pie": "true"
       },
+      "px": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "popup-pie",
+      "web": ".ah-initiative-popup > .ah-popup-head > .ah-line-pie > .ah-pie",
+      "gpui": {
+        "data-ah-popup-pie": "true"
+      },
+      "px": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "list-node-pie",
+      "web": ".ah-session-group-header > .ah-line-pie > .ah-pie",
+      "gpui": {
+        "data-ah-group-pie": "true"
+      },
+      "pick": "first",
+      "px": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "initiative-pie",
+      "web": ".ah-initiative-head > .ah-line-pie > .ah-pie",
+      "gpui": {
+        "data-ah-initiative-pie": "true"
+      },
+      "pick": "first",
       "px": [
         "x",
         "y",
@@ -1120,6 +1210,215 @@
         "y",
         "h"
       ]
+    },
+    {
+      "name": "pie-band-band",
+      "web": ".ah-pie-band-band",
+      "gpui": {
+        "data-ah-pie-ground": "band"
+      },
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "pie-band-strip",
+      "web": ".ah-pie-band-strip",
+      "gpui": {
+        "data-ah-pie-ground": "strip"
+      },
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "sessions-bar-line-bottom",
+      "web": "#status-base > .ah-sb-line:has(.session-tab)",
+      "gpui": {
+        "data-ah-sb-line": "bottom",
+        "data-ah-sb-line-drawn": "true"
+      },
+      "px": [
+        "x",
+        "w"
+      ],
+      "webValue": "data-ah-sb-fit"
+    },
+    {
+      "name": "sessions-bar-line-top",
+      "web": "#menu > .ah-sb-line:has(.session-tab)",
+      "gpui": {
+        "data-ah-sb-line": "top",
+        "data-ah-sb-line-drawn": "true"
+      },
+      "webValue": "data-ah-sb-fit"
+    },
+    {
+      "name": "sessions-bar-row-first",
+      "web": ".ah-sb-rows > .ah-sb-row",
+      "gpui": {
+        "data-ah-sb-row": ""
+      },
+      "pick": "first",
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "sessions-bar-row-last",
+      "web": ".ah-sb-rows > .ah-sb-row",
+      "gpui": {
+        "data-ah-sb-row": ""
+      },
+      "pick": "last-whole",
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "sessions-bar-rows-top",
+      "web": ".ah-sb-top > .ah-sb-rows",
+      "gpui": {
+        "data-ah-sb-band": "top-rows"
+      },
+      "webValue": "data-ah-sb-fit"
+    },
+    {
+      "name": "sessions-bar-rows-bottom",
+      "web": ".ah-sb-frame > footer > .ah-sb-rows",
+      "gpui": {
+        "data-ah-sb-band": "bottom-rows"
+      },
+      "webValue": "data-ah-sb-fit"
+    },
+    {
+      "name": "tests-run-band",
+      "web": ".agent-harbor-tests .ah-tests-run-band",
+      "gpui": {
+        "data-ah-tests-band": "run"
+      },
+      "fill": true,
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "tests-platform-band",
+      "web": ".agent-harbor-tests .ah-tests-platform-band",
+      "gpui": {
+        "data-ah-tests-band": "platforms"
+      },
+      "fill": true
+    },
+    {
+      "name": "tests-headline",
+      "web": ".agent-harbor-tests .ah-tests-headline",
+      "gpui": {
+        "data-ah-headline": ""
+      },
+      "elision": "same"
+    },
+    {
+      "name": "tests-group-head-first",
+      "web": ".ah-tests-group-head",
+      "gpui": {
+        "data-ah-tests-group-head": ""
+      },
+      "within": {
+        "web": ".agent-harbor-tests .ah-tests-list",
+        "gpui": {
+          "data-ah-tests-list": ""
+        }
+      },
+      "pick": "first",
+      "fill": true,
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "tests-line-first",
+      "web": ".ah-tests-row[data-ah-test] > .ah-tests-line",
+      "gpui": {
+        "data-ah-test-line": ""
+      },
+      "within": {
+        "web": ".agent-harbor-tests .ah-tests-list",
+        "gpui": {
+          "data-ah-tests-list": ""
+        }
+      },
+      "pick": "first",
+      "fill": true,
+      "px": [
+        "y",
+        "h"
+      ]
+    },
+    {
+      "name": "tests-line-last",
+      "web": ".ah-tests-row[data-ah-test] > .ah-tests-line",
+      "gpui": {
+        "data-ah-test-line": ""
+      },
+      "within": {
+        "web": ".agent-harbor-tests .ah-tests-list",
+        "gpui": {
+          "data-ah-tests-list": ""
+        }
+      },
+      "pick": "last-whole",
+      "fill": true
+    },
+    {
+      "name": "tests-sub-first",
+      "web": ".ah-tests-sub",
+      "gpui": {
+        "data-ah-test-sub": ""
+      },
+      "within": {
+        "web": ".agent-harbor-tests .ah-tests-list",
+        "gpui": {
+          "data-ah-tests-list": ""
+        }
+      },
+      "pick": "first",
+      "fill": true
+    },
+    {
+      "name": "trace-link-first",
+      "web": ".ah-trace-link",
+      "gpui": {
+        "data-ah-trace-link": ""
+      },
+      "pick": "first"
+    },
+    {
+      "name": "trace-button-first",
+      "web": ".ah-trace-button",
+      "gpui": {
+        "data-ah-trace-button": ""
+      },
+      "pick": "first",
+      "px": [
+        "w",
+        "h"
+      ]
+    },
+    {
+      "name": "test-run-item-first",
+      "web": ".ah-tr-item",
+      "gpui": {
+        "data-ah-test-run": ""
+      },
+      "pick": "first",
+      "fill": true
     }
   ]
 }

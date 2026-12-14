@@ -23,6 +23,7 @@
 ## imports nothing from either surface.
 
 import std/[sets, strutils]
+import ./layout_moments
 
 type
   CodeTracerStory* = object
@@ -140,6 +141,13 @@ func sessionActivityStories(): seq[CodeTracerStory] =
              "unresolvable",
              "A session the server does not hold: it says so, never an empty timeline",
              state = "error"),
+    # CTF-P4: a trace link and a file link in an agent's message, drawn by
+    # the trace-link view inside this timeline (the session activity view's
+    # link renderer); the line's text and copy are as without the links.
+    activity("TimelineLink", "Session Activity: Trace Link", "link",
+             "An agent's message with a trace link and a file link, the trace link " &
+               "focused by the keyboard; the line reads and copies as without them",
+             check = "agent-harbor-timeline-link"),
     activity("SessionActivityPlayback", "Session Activity: Playback", "playback-session-run",
              "One session's work event by event while another session's events interleave; " &
                "its first frame is before the session's first event",
@@ -272,6 +280,176 @@ func processSwitcherStories(): seq[CodeTracerStory] =
          "carries the ring"),
     ps("ProcessSwitcherLoading", "Process Switcher: Loading and Missing", "loading-and-missing",
        "The back end's trace still loading, the worker's missing from the bundle"),
+  ]
+
+func sessionsBarStories(): seq[CodeTracerStory] =
+  ## The Agent Harbor sessions bar's frames (`agent-harbor-sessions-bar`):
+  ## a whole window with an empty body, its top bar and its status line,
+  ## with the session tabs where the `sessionsBar:` setting puts them and
+  ## doing what `sessionsBarOverflow:` says when they do not fit
+  ## (`stories/agent_harbor_sessions_bar_stories.nim`). Every story runs the
+  ## play check that holds the bar's tabs to the shared fit: the rows beyond
+  ## their bar, never split from the line, no more than the cap (three in a
+  ## window, two in a terminal), and the active tab always drawn.
+  const surface = "agent-harbor-sessions-bar"
+  func frame(exportName, name, fixture, description: string): CodeTracerStory =
+    story(exportName, name, "view", surface, fixture, "sessions-bar-frame", description)
+  @[
+    frame("SessionsBarBottom", "Sessions Bar: Bottom", "bottom",
+          "The default: the session tabs in the status line, after its own words"),
+    frame("SessionsBarTop", "Sessions Bar: Top", "top",
+          "The session tabs in the top bar, between the omnibox and the window buttons"),
+    frame("SessionsBarPanel", "Sessions Bar: Panel", "panel",
+          "The sessions docked as a list on the window's left; neither bar draws a tab"),
+    frame("SessionsBarBottomRows", "Sessions Bar: Bottom Rows", "bottom-rows",
+          "Forty sessions: the most rows the bar takes, below the status line, the " &
+            "last ending in +N"),
+    frame("SessionsBarTopRows", "Sessions Bar: Top Rows", "top-rows",
+          "Forty sessions: the most rows the bar takes, above the debugger's controls, " &
+            "the last ending in +N"),
+    frame("SessionsBarBottomPopup", "Sessions Bar: Bottom Popup", "bottom-popup",
+          "Forty sessions on one line in the status line: the tabs that fit, the active " &
+            "one among them, then +N"),
+    frame("SessionsBarTopPopup", "Sessions Bar: Top Popup", "top-popup",
+          "Forty sessions on one line in the top bar: the tabs that fit, the active one " &
+            "among them, then +N"),
+  ]
+
+func testsStories(): seq[CodeTracerStory] =
+  ## The Tests panel (`agent-harbor-tests`, CTF-P4): a change's tests by
+  ## platform, the Test Results pane in its Agent Harbor mode, over the
+  ## invented test runs of the relay backpressure session and the invented
+  ## `test-run` scenario; and the trace links (`agent-harbor-trace-links`):
+  ## the same session's timeline framed as the Agent Activity panel, its
+  ## links and its test-run summary item
+  ## (`stories/agent_harbor_tests_stories.nim`). Every write a story's reader
+  ## makes goes to the scripted action source and nowhere else. Every story
+  ## runs its play check: the rows cardless (with planted controls), the form
+  ## controls the design system's, and the facts the story shows.
+  func t(exportName, name, fixture, description: string; state = "data";
+         check = "agent-harbor-tests-rows"): CodeTracerStory =
+    panel(exportName, name, "agent-harbor-tests", fixture, check, description, state)
+  func l(exportName, name, fixture, description: string;
+         check = "agent-harbor-trace-links"): CodeTracerStory =
+    panel(exportName, name, "agent-harbor-trace-links", fixture, check, description)
+  @[
+    t("Tests", "Tests", "populated",
+      "A change's twelve tests by file on three platforms, not run yet: each platform's " &
+        "Switch, its backend and whether it can record; Run and Record with its mode"),
+    t("TestsRunning", "Tests: Running", "running",
+      "A run under way: Linux and macOS running on their backends, Windows queued; " &
+        "marks fill in as tests finish; Cancel run"),
+    t("TestsRecordWaiting", "Tests: Record Waiting", "record-waiting",
+      "Run pressed and still being sent: the header's Run says Sending, and each " &
+        "platform's Record says in words that it waits behind it"),
+    t("TestsFinished", "Tests: Finished", "finished",
+      "A finished run: the counts in the headline and per platform, one failure"),
+    t("TestsSplitResult", "Tests: Split Result", "split",
+      "A test that passes on Linux and fails on Windows: one row, two marks"),
+    t("TestsReused", "Tests: Reused", "reused",
+      "Results reused from a certified run: reused chips with no duration, the backend named"),
+    t("TestsRecording", "Tests: Recording", "recording",
+      "The failing test being recorded on Linux; on macOS, where it passed, the open " &
+        "control records and opens"),
+    t("TestsRecorded", "Tests: Recorded", "recorded",
+      "A kept trace's open control in its row; a test whose recording was not kept, " &
+        "opened, says so"),
+    t("TestsRecordedShift", "Tests: Recorded, Shift Held", "recorded-shift",
+      "Shift held: the kept trace's control records again, then opens, and its tooltip says so"),
+    t("TestsRowOpen", "Tests: Row Open", "row-open",
+      "A failure opened to each platform: the message, where it is, the last output; " &
+        "an errored test with its platform's diagnostic",
+      check = "agent-harbor-tests-row-open"),
+    t("TestsCancelConfirm", "Tests: Cancel, Confirm", "cancel-confirm",
+      "Cancel run pressed: the panel asks before anything is sent, Cancel run or Keep running",
+      check = "agent-harbor-tests-cancel-confirm"),
+    t("TestsCancelling", "Tests: Cancelling", "cancelling",
+      "The cancel confirmed and not answered yet: Cancelling"),
+    t("TestsCancelled", "Tests: Cancelled", "cancelled",
+      "A cancelled run: unfinished tests cancelled, finished ones keep their results"),
+    t("TestsRefused", "Tests: Run Refused", "refused-unpushed",
+      "The run refused: the change's commit is on no remote the executors can reach",
+      check = "agent-harbor-tests-refused"),
+    t("TestsStreamLost", "Tests: Events Lost", "stream-lost",
+      "The run's event stream lost: the panel says so and keeps what it had"),
+    t("TestsPlatforms", "Tests: Platforms", "platforms",
+      "The platform strip with its legend open: every mark, chip and backend with its meaning"),
+    t("TestsRecordDisabled", "Tests: Record Disabled", "record-disabled",
+      "A platform with no recorder: its Record disabled, the reason in its tooltip",
+      check = "agent-harbor-tests-record-disabled"),
+    t("TestsUnservable", "Tests: Platform Not Served", "unservable",
+      "A platform no backend serves: Run refused on it by name",
+      check = "agent-harbor-tests-refused"),
+    t("TestsOnePlatform", "Tests: One Platform", "one-platform",
+      "A fleet that offers one platform: one column"),
+    t("TestsNoPlatform", "Tests: No Platform", "no-platform",
+      "No platform offered: the panel says what would fill it", "empty",
+      check = "agent-harbor-tests"),
+    t("TestsDiscovering", "Tests: Discovering", "discovering",
+      "A platform still discovering its tests: its strip says so"),
+    t("TestsDiscoveryFailed", "Tests: Discovery Failed", "discovery-failed",
+      "A platform whose discovery failed: its diagnostic under its name"),
+    t("TestsNotInCatalog", "Tests: Not In The Catalog", "not-in-catalog",
+      "A plan's Verification entries no catalog test matches, under their milestone, " &
+        "with no Run or Record",
+      check = "agent-harbor-tests-not-in-catalog"),
+    t("TestsFiltered", "Tests: Filtered", "filtered",
+      "The failing tests whose names hold `metric`"),
+    t("TestsLong", "Tests: Long Catalog", "long",
+      "Three hundred and twenty tests in many files; the list scrolls"),
+    t("TestsLongKeyboard", "Tests: Long Catalog, Keyboard Far Down", "long-keyboard",
+      "The keyboard on the last test's first cell, far down the list, which is " &
+        "scrolled to keep it in view",
+      check = "agent-harbor-tests-keyboard"),
+    t("TestsSelected", "Tests: Selected", "selected",
+      "One test selected, as the Changes panel opens it"),
+    t("TestsEmpty", "Tests: Empty", "empty",
+      "A change with no tests: the panel says what would fill it", "empty",
+      check = "agent-harbor-tests"),
+    t("TestsLoading", "Tests: Loading", "loading",
+      "Waiting for the platforms and the catalog", "loading", check = "agent-harbor-tests"),
+    t("TestsError", "Tests: Error", "error",
+      "The platforms could not be read, with Retry", "error", check = "agent-harbor-tests"),
+    t("TestsPlayback", "Tests: Playback", "playback-test-run",
+      "One run of the change's tests on three platforms, event by event: started, " &
+        "first results, reused, recording, recorded, cancelled",
+      check = "agent-harbor-tests-playback"),
+    l("TraceLink", "Trace Link", "one-link",
+      "An agent's message with a trace link: its short label, Load trace and Download"),
+    l("TraceLinkMany", "Trace Link: Many", "many-links",
+      "Two traces in one message, an https one on the session's server among them"),
+    l("TraceLinkMalformed", "Trace Link: Malformed", "malformed",
+      "Text that looks like trace links and is not: plain text, each with its reason",
+      check = "agent-harbor-trace-links-malformed"),
+    l("TraceLinkConnecting", "Trace Link: Connecting", "connecting",
+      "Load trace pressed: connecting to the replay",
+      check = "agent-harbor-trace-links-connecting"),
+    l("TraceLinkReplaying", "Trace Link: Replaying", "replaying",
+      "The replay running: Show trace", check = "agent-harbor-trace-links-replaying"),
+    l("TraceLinkUnavailable", "Trace Link: Replay Unavailable", "unavailable",
+      "No replay host is free: the reason and Retry",
+      check = "agent-harbor-trace-links-unavailable"),
+    l("TraceLinkGone", "Trace Link: Trace Gone", "gone",
+      "A trace that is no longer stored: the reason and no Retry",
+      check = "agent-harbor-trace-links-gone"),
+    l("TraceLinkDownload", "Trace Link: Downloaded", "download",
+      "Download pressed and answered: the saved file's name",
+      check = "agent-harbor-trace-links-download"),
+    l("TraceLinkDownloadFailed", "Trace Link: Download Failed", "download-failed",
+      "Download refused: the reason, and Download again",
+      check = "agent-harbor-trace-links-download-failed"),
+    l("TraceLinkTestRun", "Trace Link: Test Run", "summary",
+      "The session's test runs as cardless timeline items with their counts and " &
+        "Open in Test Results"),
+    l("TraceLinkTestRunOpen", "Trace Link: Test Run Open", "summary-open",
+      "The recorded run open with both tests open: the failure with its trace's " &
+        "button, and the test whose recording was not kept"),
+    l("TraceLinkFiles", "Trace Link: Files", "file-links",
+      "The files a message names: one target, several (its menu open), missing, a directory"),
+    l("TraceLinkLocalRecording", "Trace Link: Local Recording", "local-recording",
+      "A local recording and a fleet trace in one message, each with its own label; " &
+        "Open recording pressed asks the host to open it",
+      check = "agent-harbor-trace-links-local"),
   ]
 
 func agentHarborSection(): CodeTracerStorySection =
@@ -760,9 +938,11 @@ func agentHarborSection(): CodeTracerStorySection =
       panel("InboxPrevNext", "Inbox: Previous And Next", "agent-harbor-inbox", "prev-next", "agent-harbor-inbox-prev-next",
             "Mid-walk: 3 of 5, Previous enabled, the explanation strip and the item's page"),
       panel("InboxPrevNextFirst", "Inbox: Previous And Next, First", "agent-harbor-inbox", "prev-next-first", "agent-harbor-inbox-prev-next-first",
-            "Next from no item lands on the top of the order: 1 of 5, Previous disabled"),
+            "Next from no item lands on the top of the order: 1 of 5, Previous enabled (it wraps)"),
+      panel("InboxPrevWrap", "Inbox: Previous Wraps", "agent-harbor-inbox", "prev-wrap", "agent-harbor-inbox-prev-wrap",
+            "Previous from the first item, with nothing visited, wraps to the last: 5 of 5"),
       panel("InboxPrevNextEnd", "Inbox: Previous And Next, Last", "agent-harbor-inbox", "prev-next-end", "agent-harbor-inbox-prev-next-end",
-            "On the last item of the order, 5 of 5: Next stays enabled while items wait"),
+            "On the last item of the order, 5 of 5: Previous and Next stay enabled while items wait"),
       panel("InboxManagerHeld", "Inbox: Held Items", "agent-harbor-inbox", "manager-held", "agent-harbor-inbox-rows",
             "Items whose agent died, with the Manager or needing you; a kind the client does not know"),
       panel("InboxEmpty", "Inbox: Empty", "agent-harbor-inbox", "empty", "agent-harbor-inbox-empty",
@@ -824,7 +1004,8 @@ func agentHarborSection(): CodeTracerStorySection =
       panel("InboxAnswerFailed", "Inbox: Answer Failed", "agent-harbor-inbox-item", "answer-failed", "agent-harbor-inbox-item",
             "The scripted source refused the answer"),
     ] & sessionActivityStories() & suggestedActionsStories() & controlCenterStories() &
-      gazeStories() & processSwitcherStories() & @[
+      testsStories() &
+      gazeStories() & processSwitcherStories() & sessionsBarStories() & @[
       # The progress pie on its own (agent_harbor_pie_stories.nim): every
       # role at each share and with no known progress, on every ground it
       # sits on. No panel, tab or line draws it yet.
@@ -850,6 +1031,12 @@ func panelsSection(): CodeTracerStorySection =
       story("DebugControls", "Debug Controls", "view", "debug-controls"),
       story("LiveMcrDebugControls", "Live MCR Debug Controls", "view",
             "debug-controls", "live-mcr"),
+      story("DebugControlsTransportComparison",
+            "Debug Controls: Transport Marks Comparison", "view",
+            "debug-controls", "transport-comparison",
+            description = "Side-by-side review group comparing the production " &
+              "noirstudio.dev debugger control marks above the experimental " &
+              "1.1px directional transport marks"),
       story("DeepReview", "Deep Review", "layout", "deepreview", check = "deep-review",
             description = "A review with src/shield.nr selected: the VCS panel in " &
               "DeepReview mode and the file's diff tab, with the values the " &
@@ -951,7 +1138,15 @@ func agenticWindows(): seq[CodeTracerStory] =
   ## tabs (one row, several rows, a sidebar), initiatives as tabs with their
   ## recording buttons, the sessions started elsewhere, Previous/Next with
   ## auto-switch, and the initiatives and their progress, in context.
-  func window(exportName, name, moment, description: string): CodeTracerStory =
+  ##
+  ## The sessions bar is where the `sessionsBar:` setting puts it
+  ## (`layout_story_data.layoutSessionsBarOf`): in the status line, the
+  ## default; and every moment whose sessions are a bar has a second story,
+  ## `<name> (top bar)` (export `<export>TopBar`), with the bar in the top
+  ## bar. The moments whose sessions are a pane (a docked list, the
+  ## Initiatives panel) draw no tab in either bar and have no such variant.
+  func window(exportName, name, fixture, description: string): CodeTracerStory =
+    let moment = layoutMomentOf(fixture).moment
     # The moments whose editor replays a recording made before the clamp
     # (`storybook_components.mountReplayEditor`): their play checks that the
     # editor shows that revision, not the reviewed one.
@@ -963,14 +1158,17 @@ func agenticWindows(): seq[CodeTracerStory] =
     # timeline (CTF-P2c step 3), in place of the permission card that stood
     # in for it: its check holds both the editor's revision and the block.
     # L7 is the control center itself (CTF-P2c step 4): its check holds the
-    # control center's facts in the window.
+    # control center's facts in the window. Each of these checks, and the
+    # one the other moments run, first holds the window's sessions bar to
+    # its setting (`plays.js`, `layoutSessionsBar`). A moment's top-bar
+    # variant runs the same check as the moment.
     let check = if moment == "needs-input": "layout-l3-suggested-actions"
                 elif moment == "control-center": "layout-l7-control-center"
                 elif moment in replayMoments: "layout-editor-before-clamp"
-                else: ""
-    story(exportName, name, "layout", "agentic-window", moment, check = check,
+                else: "layout-sessions-bar"
+    story(exportName, name, "layout", "agentic-window", fixture, check = check,
           description = description)
-  @[
+  let atTheBottom = @[
     window("L1FailingTestAgentAtWork", "L1 Failing Test, Agent At Work",
            "debug-failing-test",
            "Debugging shield_never_negative in its recording while the agent " &
@@ -1027,6 +1225,15 @@ func agenticWindows(): seq[CodeTracerStory] =
            "negative_field_fails timed out on macOS: its remote recording opened " &
              "from the Runners tab, the failed row selected, the agent's report"),
   ]
+  # Each story above, then its top-bar variant when it has one: the same
+  # moment, the same check, the bar's line beside the omnibox and its extra
+  # rows above the controls.
+  for bottom in atTheBottom:
+    result.add bottom
+    if layoutHasTopBar(bottom.fixture):
+      result.add window(bottom.exportName & "TopBar", bottom.name & " (top bar)",
+                        layoutFixtureOf(bottom.fixture, top = true),
+                        bottom.description & "; the sessions bar in the top bar")
 
 func layoutsSection(): CodeTracerStorySection =
   func debug(exportName, name, fixture: string): CodeTracerStory =
@@ -1090,6 +1297,8 @@ const agentHarborPanelNames = [
   ("agent-harbor-changes", "Changes"),
   ("agent-harbor-inbox", "Inbox"),
   ("agent-harbor-inbox-item", "Inbox"),
+  ("agent-harbor-tests", "Test Results"),
+  ("agent-harbor-trace-links", "Agent Activity"),
 ]
   ## Each Agent Harbor panel's own name: what its golden-layout tab says in
   ## every story of it, whichever state the story shows.

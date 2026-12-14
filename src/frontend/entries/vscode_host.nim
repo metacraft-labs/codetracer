@@ -25,8 +25,12 @@
 
 when not defined(js):
   {.error: "entries/vscode_host runs in the VS Code extension host (JS).".}
+when defined(ctWeb):
+  {.error: "entries/vscode_host runs in the VS Code extension host, a Node " &
+    "context that reads files with `fs`; a web build has no extension host.".}
 
 import std/[asyncjs, json, jsffi, options, strutils, tables]
+from std/os import parentDir
 
 import isonim/core/[signals, computation, owner, async_compat]
 from isonim/core/batch import untrack
@@ -697,6 +701,19 @@ proc dispose*(host: VsCodeHost) =
 # The extension's API (CommonJS exports)
 # ---------------------------------------------------------------------------
 
+const ctBuildRevision* = block:
+  ## The codetracer revision this bundle was built from: what the replay
+  ## server names in its `initialize` response (`ctBuildRevision`, the
+  ## revision `replay-server --build-revision` prints), compared by the
+  ## extension so a replay server of another build is named rather than
+  ## silently leaving the panels empty. "unknown" outside a git checkout.
+  let rev = staticExec("git -C '" & currentSourcePath().parentDir &
+                       "' rev-parse HEAD").strip
+  if rev.len == 40 and rev.allCharsInSet(HexDigits): rev else: "unknown"
+
+proc ctHostBuildRevision(): cstring {.exportc.} =
+  cstring(ctBuildRevision)
+
 proc ctHostCreate(): VsCodeHost {.exportc.} =
   newVsCodeHost()
 
@@ -833,6 +850,7 @@ proc ctHostNimTraceFail(host: VsCodeHost; noTool: bool; detail: cstring): cstrin
 
 {.emit: """
 module.exports.ctHostCreate = ctHostCreate;
+module.exports.ctHostBuildRevision = ctHostBuildRevision;
 module.exports.ctHostOpenSession = ctHostOpenSession;
 module.exports.ctHostDeliverEvent = ctHostDeliverEvent;
 module.exports.ctHostActivate = ctHostActivate;

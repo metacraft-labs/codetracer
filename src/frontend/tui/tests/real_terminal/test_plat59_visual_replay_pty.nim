@@ -14,6 +14,7 @@
 ## product's.
 
 import std/[base64, monotimes, os, strutils, times, unittest]
+import ../../../../common/assertion_tally
 from std/unicode import runeLen, runeSubStr
 
 import term_assert
@@ -353,6 +354,6 @@ suite "PLAT-59 on a real terminal: the Visual Replay panes":
       sess.send("q")
       removeDir(state)
 
-  test "every assertion ran":
+  whenEveryTestRan "every assertion ran":
     if skip.len == 0:
       check countedAssertions == ExpectedAssertions

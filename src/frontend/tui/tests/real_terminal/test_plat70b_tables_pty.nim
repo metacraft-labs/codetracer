@@ -29,6 +29,7 @@
 ## scratch directory.
 
 import std/[base64, monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -517,6 +518,6 @@ suite "PLAT-70 Part B on a real terminal: the table panes":
       proc(s: Snapshot): bool = readFile(doc).contains("event-log.tick=14"))
     ck readFile(doc).contains("event-log.tick=14")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

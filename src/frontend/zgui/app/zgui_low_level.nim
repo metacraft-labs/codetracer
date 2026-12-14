@@ -52,14 +52,18 @@ const
 .ct-ll-source { background-color: #1e1e1e; color: #9d9d9d; }
 .ct-ll-active { background-color: #264f78; }
 .ct-ll-ptr { width: 14px; flex-shrink: 0; color: #ffcc00; }
-.ct-ll-offset { width: 136px; flex-shrink: 0; color: #9d9d9d;
-  overflow: hidden; }
+.ct-ll-offset { min-width: 5em; flex-shrink: 0; padding-right: 1em;
+  color: #9d9d9d; }
 .ct-ll-text { flex: 1 1 0; min-width: 0; white-space: pre; overflow: hidden;
   color: #d4d4d4; }
 .ct-ll-empty { color: #9d9d9d; padding: 6px; }
 """
     ## The pane's look. The header's two grounds are told apart by a reader
     ## (focused or not); so are the instruction, active and source grounds.
+    ## The offset cell fits its text, as the desktop's `minmax(5em,
+    ## max-content)` column does, with 1em after it: a native listing's
+    ## offset is a runtime address of 15 to 20 digits, which a fixed column
+    ## cut off under the mnemonic.
 
 type
   ZguiLowLevel* = ref object

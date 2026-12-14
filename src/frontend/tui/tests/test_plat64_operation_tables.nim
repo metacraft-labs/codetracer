@@ -25,7 +25,8 @@ import ../app/views/frame_viewer
 import ../app/views/visual_replay_panes
 import ../app/views/[shell, top_bar]
 import ../app/layout/binding
-import ../../headless_app/layout_model
+import ct_docking_layout/layout_model
+import ../../headless_app/codetracer_panes
 import ../../viewmodel/keymap/[keymap_router, user_keymap]
 import ../../viewmodel/viewmodels/video_player_vm
 from ../../viewmodel/viewmodels/native_welcome import NativeWelcomeIntent

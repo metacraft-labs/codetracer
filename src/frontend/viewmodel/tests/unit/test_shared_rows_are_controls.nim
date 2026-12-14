@@ -33,6 +33,7 @@
 ## view that stamped `role="button"` on everything would fail it.
 
 import std/[strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[async_compat, owner]
 import isonim/testing/mock_dom
@@ -229,7 +230,6 @@ suite "the hand is drawn only on a control":
     ck ".data-table tbody\"" notin PointerStamp
     ck ".data-table tr[role=\"\"button\"\"]\", hkControl, false" in PointerStamp
 
-suite "assertion count":
-  test "every assertion ran":
-    echo "CHECKS: ", checks
-    check checks == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: ", checks
+  check checks == ExpectedAssertions

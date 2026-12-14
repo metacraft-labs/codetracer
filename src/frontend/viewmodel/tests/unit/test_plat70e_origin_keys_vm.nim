@@ -25,6 +25,7 @@
 ## chain is the engine's wire shape (`OriginChain`), built as a value.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editing_core
 import ../../viewmodels/origin_chain_types
@@ -254,5 +255,5 @@ suite "PLAT-70 Part E: the shipped chords":
                          false) == "Menu"
     ck normalizeChord("Menu") == "Menu"
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     check countedAssertions == ExpectedAssertions

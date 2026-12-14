@@ -134,11 +134,25 @@ suite "a drawn pie":
       check n.attr("pie-fraction") == "50%"
       check n.attr("pie-label") == "failed, 25 of 50 steps, 50%"
 
-  test "Light draws all five grounds, each its own band":
-    var c = newAhCanvas(45, 56, ahPalette(dmLight))
+  test "Light draws one band per distinct ground":
+    # Since Light took Figma's Light mode the menu and the band ground (the
+    # card) are the window's colour and the selected row the active tab's;
+    # the tab strip's ground (the caption bar's canvas surface) is a colour
+    # of its own in Light. So Light has four distinct grounds; a band stands
+    # for every ground of its colour, as in Dark.
+    let p = ahPalette(dmLight)
+    var grounds: seq[string]
+    for g in PieGround:
+      if p.pieGroundColour(g) notin grounds: grounds.add p.pieGroundColour(g)
+    var c = newAhCanvas(45, 56, p)
     c.drawPieStory("every-state", 0, 0, 45, 56)
-    check c.root.all("pie-ground").filterIt(it.attr("pie").len == 0).len == 5
-    # The rows name D2's words, cut nowhere in 45 cells.
+    let bands = c.root.all("pie-ground").filterIt(it.attr("pie").len == 0)
+    check bands.len == grounds.len
+    check bands.mapIt(it.attr("pie-ground")) == @["window", "panel", "active-tab", "strip"]
+    # The window's band stands for the menu and the band ground too.
+    check cellsText(c.grid, bands[0].row, 1, 20) == "Window / Menu / Band"
+    # The rows name each state in a session's word and an initiative's
+    # (`running/working`), cut nowhere in 45 cells.
     let rows = c.root.all("pie-row")
     check cellsText(c.grid, rows[1].row, 1, 15) == "running/working"
 
@@ -146,11 +160,14 @@ suite "a drawn pie":
     var c = newAhCanvas(45, 56, ahPalette(dmDark))
     c.drawPieStory("every-state", 0, 0, 45, 56)
     let bands = c.root.all("pie-ground").filterIt(it.attr("pie").len == 0)
-    # Dark: the active tab and the selected row share a ground, one band.
-    check bands.len == 4
-    check bands.mapIt(it.attr("pie-ground")) == @["window", "panel", "active-tab", "menu"]
+    # Dark: the active tab and the selected row share a ground, one band;
+    # the band ground (#333333) has its own.
+    check bands.len == 5
+    check bands.mapIt(it.attr("pie-ground")) ==
+      @["window", "panel", "active-tab", "menu", "band"]
     check cellsText(c.grid, bands[2].row, 1, 25) == "Active tab / Selected row"
-    check c.root.all("pie").len == 4 * 6 * 6 + 3 * 6
+    check cellsText(c.grid, bands[4].row, 1, 4) == "Band"
+    check c.root.all("pie").len == 5 * 6 * 6 + 3 * 6
     # The 84 % column of the first band's first row: ◕ in the warning ink.
     let row = bands[0].all("pie-row")[0]
     let pies = row.all("pie")

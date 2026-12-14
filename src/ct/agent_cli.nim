@@ -429,7 +429,7 @@ func agentNeedsRawDispatch*(args: openArray[string]): bool =
   ##
   ## All of it, always.  Every verb of this group carries options that are not
   ## `ct`'s own, and confutils rejects any dash-prefixed token it does not
-  ## recognise — the limitation `ct-complete` and `ct record --` are already
+  ## recognise — the limitation `ct review` and `ct record --` are already
   ## intercepted for.  Unlike `ct review`, this group has no launch form that
   ## wants ct's global options, so there is nothing to leave behind.
   args.len >= 1 and args[0] == "agent"

@@ -40,7 +40,7 @@
 
 from std/unicode import runes, `$`
 import ../../viewmodel/views/agent_harbor_suggested_actions_words
-import ../../viewmodel/views/agent_harbor_activity_words
+import ../../viewmodel/viewmodels/agent_harbor_activity_words
 import ./ah_tui_canvas
 
 export agent_harbor_suggested_actions_words

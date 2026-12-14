@@ -323,14 +323,16 @@ proc diagnosticStyle*(s: BuildLineSeverity): CellStyle =
   of blsWarning: DiagnosticWarningStyle
   of blsInfo, blsNone: DiagnosticInfoStyle
 
-proc diagnosticCells*(text: string; d: EditorDiagnostic): tuple[fromCell,
-                                                                 toCell: int] =
-  ## The diagnostic's span as 1-based cell columns of its line, `[from, to)`.
+proc diagnosticCells*(text: string; d: EditorDiagnostic;
+                      policy = DefaultColumnPolicy): tuple[fromCell,
+                                                           toCell: int] =
+  ## The diagnostic's span as 1-based cell columns of its line, `[from, to)`,
+  ## in the columns the line is drawn in (tabs expanded at `policy`).
   let runes = text.toRunes
   let a = clamp(d.fromColumn, 0, runes.len)
   let b = clamp(d.toColumn, a, runes.len)
-  let before = cellWidthOf($runes[0 ..< a])
-  let upto = cellWidthOf($runes[0 ..< b])
+  let before = cellWidthOf(expandTabs($runes[0 ..< a], policy))
+  let upto = cellWidthOf(expandTabs($runes[0 ..< b], policy))
   (before + 1, max(before + 2, upto + 1))
 
 proc diagnosticHoverAt*(model: EditPaneModel; area: CellArea;
@@ -357,7 +359,7 @@ proc diagnosticHoverAt*(model: EditPaneModel; area: CellArea;
   var hit: seq[EditorDiagnostic]
   for d in model.diagnostics:
     if d.line == line:
-      let (a, b) = diagnosticCells(raw, d)
+      let (a, b) = diagnosticCells(raw, d, model.wrapPolicy)
       if cell >= a and cell < b:
         hit.add d
   (line, hoverText(hit, line))
@@ -575,10 +577,13 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
     if codeW > 0:
       let codeCol = area.col + gw
       let raw = model.lineAt(line)
+      # THE LINE AS DRAWN: tabs expanded to the tab stops the editing core
+      # measures by (`wrap.expandTabs`), so the caret, the selection cells
+      # and the spans — all stated in those columns — land on what is shown.
+      let drawnLine = expandTabs(raw, model.wrapPolicy)
       let text =
-        if wrapped: cellSlice(raw[min(pr.startByte, raw.len) ..< min(pr.endByte, raw.len)],
-                              0, codeW)
-        else: cellSlice(raw, left, left + codeW)
+        if wrapped: rowCellsText(raw, pr, model.wrapPolicy, codeW)
+        else: cellSlice(drawnLine, left, left + codeW)
       g.paint(row, codeCol, text, DefaultCellStyle)
       let shown = cellWidthOf(text)
       for span in file.spansForLine(line):
@@ -595,7 +600,7 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
                     out2.surface = s.surface
                     out2)
       if model.overflowMarkers and not wrapped:
-        paintOverflowMarkers(g, row, codeCol, cellWidthOf(raw), view)
+        paintOverflowMarkers(g, row, codeCol, cellWidthOf(drawnLine), view)
     if pr.k == 0:
       inc result.renderedLines
 
@@ -648,7 +653,7 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
           for d in model.diagnostics:
             if d.line != line or d.severity != want:
               continue
-            let (a, b) = diagnosticCells(raw, d)
+            let (a, b) = diagnosticCells(raw, d, model.wrapPolicy)
             let first = max(1, a - rowLeft)
             let last = min(bandW + 1, b - rowLeft)
             if last > first:

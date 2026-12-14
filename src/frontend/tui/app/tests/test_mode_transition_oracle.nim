@@ -45,6 +45,7 @@
 ## reports `[OK]` while `programResult` goes to 1.
 
 import std/[algorithm, os, strutils, unittest]
+import ../../../../common/assertion_tally
 
 # The one module that knows where a published specification document is
 # (`CT_SPECS_DIR`, or the workspace sibling, at the `spec/` layout).
@@ -57,7 +58,8 @@ import codetracer_embed
 
 import isonim_tui
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../edit_binding
 import ../layout/profile
@@ -342,7 +344,7 @@ suite "PLAT-16: the transition preserves what §5 says it preserves":
     ck reg.layouts[pmDebug] != intruder
     ck reg.layouts[pmEdit] != intruder
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

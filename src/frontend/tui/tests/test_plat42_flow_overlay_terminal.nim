@@ -26,6 +26,7 @@
 ## (`fixture_provider`'s rule), never a green run over nothing.
 
 import std/[json, os, strutils, unittest]
+import ../../../common/assertion_tally
 import ../../gpui/tests/plat42_gutter
 
 import ../app/runtime
@@ -225,6 +226,6 @@ suite "PLAT-42: the terminal draws the flow overlay GPUI drew":
           if st.role != FlowNotTakenStyle.role and st.role != srNone: inc recoloured
       ck recoloured > 0
 
-  test "CHECKS":
+  whenEveryTestRan "CHECKS":
     echo "CHECKS: ", CHECKS
     check CHECKS > 0

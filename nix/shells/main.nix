@@ -192,7 +192,7 @@ mkShell {
 
     ${import ../git-hooks.nix {
       inherit preCommit;
-      inherit (pkgs) lib writeShellScript;
+      inherit (pkgs) lib writeShellScript flock;
       repro = inputs'.reprobuild.packages.reprobuild;
     }}
 

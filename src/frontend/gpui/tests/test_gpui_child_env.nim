@@ -25,6 +25,7 @@
 
 import std/[os, osproc, streams, strtabs, strutils, tables, tempfiles,
             unittest]
+import ../../../common/assertion_tally
 
 import ./gpui_child_env
 
@@ -234,6 +235,6 @@ suite "gpuiChildEnv — assertion tally":
                            elif defined(macosx): "libgpui_nim_shim.dylib"
                            else: "libgpui_nim_shim.so")
 
-  test "CHECKS":
+  whenEveryTestRan "CHECKS":
     echo "CHECKS: ", CHECKS
     check CHECKS == ExpectedAssertions

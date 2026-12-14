@@ -1,0 +1,42 @@
+[
+  {
+    "text": "Breakpoint condition: x > 1",
+    "markdown": "Breakpoint&nbsp;condition\\:&nbsp;x&nbsp;\\>&nbsp;1"
+  },
+  {
+    "text": "Column breakpoint at line 12, column 5, when total >= 3",
+    "markdown": "Column&nbsp;breakpoint&nbsp;at&nbsp;line&nbsp;12,&nbsp;column&nbsp;5,&nbsp;when&nbsp;total&nbsp;\\>=&nbsp;3"
+  },
+  {
+    "text": "**bold** _em_ `code` ~strike~",
+    "markdown": "\\*\\*bold\\*\\*&nbsp;\\_em\\_&nbsp;\\`code\\`&nbsp;\\~strike\\~"
+  },
+  {
+    "text": "[click](https://example.invalid/x) ![img](https://example.invalid/i.png)",
+    "markdown": "\\[click\\]\\(https\\://example\\.invalid/x\\)&nbsp;\\!\\[img\\]\\(https\\://example\\.invalid/i\\.png\\)"
+  },
+  {
+    "text": "<img src=x onerror=alert(1)> <script>alert(2)</script> &amp; &lt;b&gt;",
+    "markdown": "\\<img&nbsp;src=x&nbsp;onerror=alert\\(1\\)\\>&nbsp;\\<script\\>alert\\(2\\)\\</script\\>&nbsp;\\&amp;&nbsp;\\&lt;b\\&gt;"
+  },
+  {
+    "text": "# heading\n- item\n> quote\n1. one\n2) two",
+    "markdown": "\\#&nbsp;heading\n\n\\-&nbsp;item\n\n\\>&nbsp;quote\n\n1\\.&nbsp;one\n\n2\\)&nbsp;two"
+  },
+  {
+    "text": "see https://example.invalid/bare and www.example.invalid and mailto:a@b.invalid",
+    "markdown": "see&nbsp;https\\://example\\.invalid/bare&nbsp;and&nbsp;www\\.example\\.invalid&nbsp;and&nbsp;mailto\\:a\\@b\\.invalid"
+  },
+  {
+    "text": "| a | b |\n|---|---|\n| 1 | 2 |",
+    "markdown": "\\|&nbsp;a&nbsp;\\|&nbsp;b&nbsp;\\|\n\n\\|\\-\\-\\-\\|\\-\\-\\-\\|\n\n\\|&nbsp;1&nbsp;\\|&nbsp;2&nbsp;\\|"
+  },
+  {
+    "text": "my-plugin: a  tab\there {x} #1 +2 !4 \\ (p)",
+    "markdown": "my\\-plugin\\:&nbsp;a&nbsp;&nbsp;tab&nbsp;here&nbsp;\\{x\\}&nbsp;\\#1&nbsp;\\+2&nbsp;\\!4&nbsp;\\\\&nbsp;\\(p\\)"
+  },
+  {
+    "text": "a < b && c.d == \"x|y\"",
+    "markdown": "a&nbsp;\\<&nbsp;b&nbsp;\\&\\&&nbsp;c\\.d&nbsp;==&nbsp;\"x\\|y\""
+  }
+]

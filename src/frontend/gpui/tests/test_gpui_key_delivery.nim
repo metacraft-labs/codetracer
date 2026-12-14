@@ -72,6 +72,7 @@
 ## synthetic store dump.
 
 import std/[algorithm, os, sequtils, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import isonim_gpui/renderer
 import isonim_gpui/bindings
@@ -82,7 +83,7 @@ import ../../view_vocabulary/fact_reader
 import ./plat38_keys
 
 const ExpectedAssertions = 472
-  ## Written from a run, and asserted against the tally in the final case.
+  ## Written from a run, and asserted against the tally after the last test.
   ## Printed as `CHECKS:` for the lane, which is preferred over the constant
   ## because a static one cannot see a case that returned early.
 
@@ -743,8 +744,6 @@ suite "PLAT-38: the vision witness — a window, and a key that changed it":
     # reading in the case above would be true for free.
     ck v.beforeVsBlank > v.blankChangedFraction
 
-suite "PLAT-38: the tally":
-
-  test "the assertion count matches the declared constant":
-    echo "CHECKS: ", countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the assertion count matches the declared constant":
+  echo "CHECKS: ", countedAssertions
+  check countedAssertions == ExpectedAssertions

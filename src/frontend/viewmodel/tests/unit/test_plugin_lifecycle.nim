@@ -61,6 +61,7 @@
 ##     src/frontend/viewmodel/tests/unit/test_plugin_lifecycle.nim
 
 import std/[monotimes, strutils, tables, times, unittest]
+import ../../../../common/assertion_tally
 
 # `codetracer_embed` carries the store, the ViewModels, the mock transport,
 # the reactive core and PLAT-7's plugin API. The two extra imports are the
@@ -904,8 +905,6 @@ suite "PLAT-7: the other wrapped primitives are owned and budgeted too":
       ck host.contextFor("acme.counted").state.effects.len == 5
       disposeRoot()
 
-suite "PLAT-7: the counted-assertion tally":
-
-  test "the tally":
-    # Written from a run. Verification-Harness-Traps §4c.
-    check countedAssertions == 168
+whenEveryTestRan "the tally":
+  # Written from a run. Verification-Harness-Traps §4c.
+  check countedAssertions == 168

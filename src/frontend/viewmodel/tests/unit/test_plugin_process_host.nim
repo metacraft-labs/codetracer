@@ -737,6 +737,34 @@ suite "§11.7.4, §11.7.5: input deadlines and the breaker":
     check r.sup.allLayers.len == 0
     r.sup.shutdown()
 
+  test "a key a plugin never answered is dropped, never replayed to the next layer":
+    # §11.7.4: "The key is dropped, never replayed": it was consumed when it
+    # was routed, and replaying it half a second later would reorder input
+    # and run it against a context that has moved. Beneath the flame layer,
+    # metrics binds the same key in the plugin pass; the `j` the layer never
+    # answered must not reach it, now or later.
+    var doc = parseJson(inputManifest())
+    doc["plugins"][0]["keybindings"].add %*{"key": "j", "command": "metrics.step",
+                                           "scope": "window"}
+    var r = newRig("swallow-input", manifest = $doc,
+                   tune = proc(s: Supervisor) = discard)
+    r.sup.inputDeadlineMs = InputDeadlineMs     # the subject: the spec's value
+    r.both()
+    check r.layerUp()
+    check r.sup.waitUntil("metrics ready", proc(): bool =
+      r.sup.enablementOf("acme-tools.metrics", "metrics.step").enabled)
+    # The premise: metrics' row for `j` is live beneath the layer.
+    check r.sup.resolveStaticKey("j", "").plugin == "acme-tools.metrics"
+    check r.press("j").plugin == "acme-tools.flame"
+    check r.sup.waitUntil("missed deadline", proc(): bool =
+      r.sup.slot("acme-tools.flame").suspect)
+    # Give a replay every chance to arrive and be answered.
+    let replayed = r.sup.waitUntil("a replayed key answered", proc(): bool =
+      r.sup.slot("acme-tools.metrics").ackSamples.len > 0, ceilingMs = 1_500)
+    check not replayed
+    check r.sup.slot("acme-tools.metrics").ackSamples.len == 0
+    r.sup.shutdown()
+
   test "a key acknowledged under the deadline is no strike, and its latency is recorded":
     var r = newRig("slow-ack", manifest = inputManifest())
     r.sup.inputDeadlineMs = 10_000   # widened: 300 ms is the subject, not the clock
@@ -1411,15 +1439,15 @@ suite "the test-only thresholds (Extensibility-Model §11.7.7)":
   # installed: the thresholds are read before any package is.
   proc openWith(value: string; dir: string): SessionPlugins =
     let prior = getEnv(TestThresholdsEnv, "")
-    let priorState = getEnv("XDG_STATE_HOME", "")
+    let priorHome = getEnv("CODETRACER_HOME", "")
     if value.len > 0: putEnv(TestThresholdsEnv, value)
     else: delEnv(TestThresholdsEnv)
-    putEnv("XDG_STATE_HOME", dir / "state")
+    putEnv("CODETRACER_HOME", dir / "ct-home")   # the plugin log
     defer:
       if prior.len > 0: putEnv(TestThresholdsEnv, prior)
       else: delEnv(TestThresholdsEnv)
-      if priorState.len > 0: putEnv("XDG_STATE_HOME", priorState)
-      else: delEnv("XDG_STATE_HOME")
+      if priorHome.len > 0: putEnv("CODETRACER_HOME", priorHome)
+      else: delEnv("CODETRACER_HOME")
     let mock = newMockBackendService(autoRespond = true)
     var session: SessionViewModel
     createRoot proc(dispose: proc()) =
@@ -1485,15 +1513,44 @@ suite "the test-only thresholds (Extensibility-Model §11.7.7)":
       p.close()
       removeDir(dir)
 
+var FIONREADValue {.importc: "FIONREAD", header: "<sys/ioctl.h>".}: culong
+proc ioctlFionread(fd: cint; req: culong; n: ptr cint): cint {.
+  importc: "ioctl", header: "<sys/ioctl.h>", varargs.}
+
+proc unreadBytes(fd: cint): int =
+  ## What is waiting in FD that nobody has read yet.
+  var n: cint
+  if ioctlFionread(fd, FIONREADValue, addr n) == 0: int(n) else: 0
+
 suite "§11.4.2: the start deadline is judged by what was read":
 
   test "a host that is late to poll after starting a plugin does not fail its start":
-    # The front-end starts the plugin and then does not poll for twice the
-    # start deadline. The host's `hello` must leave when the process starts,
-    # and the process's answer, waiting unread, must count as in time.
+    # The front-end starts the plugin and then does not poll for at least
+    # twice the start deadline. The host's `hello` must leave when the
+    # process starts, and the process's answer, waiting unread, must count as
+    # in time.
+    #
+    # "WAITING UNREAD" IS ESTABLISHED, NOT ASSUMED. This case used to sleep
+    # 2 s and take for granted that the process had answered by then. On a
+    # loaded host it had not (a process start alone can take longer), the
+    # read at 2 s found nothing, and the start was struck — correctly, by
+    # the rule this suite holds the host to, which made the case a flake
+    # rather than a finding. So the case now waits, without polling, until
+    # the answer is in the process's output pipe (FIONREAD), and only then
+    # polls, at least twice the deadline after the start.
     var r = newRig(tune = proc(s: Supervisor) = s.helloDeadlineMs = 1_000)
+    let t0 = monotonicMs()
     r.sup.activate("acme-tools.metrics")
-    os.sleep(2_000)
+    let fds = r.sup.wakeFds()
+    check fds.len >= 1
+    if fds.len >= 1:
+      # `readFds`' first descriptor is the protocol output (process_link).
+      while unreadBytes(fds[0]) == 0 and monotonicMs() - t0 < 60_000:
+        os.sleep(20)
+      checkpoint "the answer was waiting after " & $(monotonicMs() - t0) & " ms"
+      check unreadBytes(fds[0]) > 0
+    let late = 2_000 - (monotonicMs() - t0)
+    if late > 0: os.sleep(int(late))
     check r.sup.waitUntil("running", proc(): bool = r.active("acme-tools.metrics"))
     check r.sup.slot("acme-tools.metrics").strikes.len == 0
     check not r.sup.events.anyIt("no hello within" in it)
@@ -1517,9 +1574,6 @@ suite "§11.4.2: the start deadline is judged by what was read":
     check r.sup.slot("acme-tools.metrics").strikes.len >= 1
     r.sup.shutdown()
 
-var FIONREADValue {.importc: "FIONREAD", header: "<sys/ioctl.h>".}: culong
-proc ioctlFionread(fd: cint; req: culong; n: ptr cint): cint {.
-  importc: "ioctl", header: "<sys/ioctl.h>", varargs.}
 
 proc readableEmpty(fd: cint): bool =
   ## Readable with nothing to read: at end-of-file. A loop waiting on such a

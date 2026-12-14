@@ -49,6 +49,7 @@
 ## `programResult` goes to 1. CTUI-2 measured that happening in this very tree.
 
 import std/[monotimes, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui
 import term_assert
@@ -299,7 +300,7 @@ suite "CTUI-3 Tier 2: the shell's geometry on a real terminal":
       ck painted > 0
     ck checkedCases == Geometries.len
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

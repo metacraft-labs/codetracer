@@ -55,6 +55,7 @@
 ## `programResult` goes to 1.
 
 import std/[json, monotimes, os, sequtils, strutils, times, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import isonim/viewmodel
@@ -64,7 +65,8 @@ import headless_session
 import store/[replay_data_store, types]
 import viewmodels/[calltrace_vm, debug_controls_vm, source_vm]
 import sdk/source_provider
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../app/call_stack_binding
 import ../app/input/call_stack_keys
@@ -303,11 +305,19 @@ template checkSourceFollowsFrame(h: NavHarness; frame: StackFrame;
 
   # …and the text on the inspected row is the text the recorded program really
   # has at that line, read independently off disk.
-  let ground = recordedProgramLine(frame.path, frame.line).strip()
+  #
+  # The code column draws the line WITH its indentation, so of a code width of
+  # `codeWidth` an indented line shows `indent` fewer of its characters: the
+  # prefix compared is the one that fits after the indentation (a line nested
+  # eight columns deep, `shield.nr:6`, failed a comparison that ignored it).
+  let raw = recordedProgramLine(frame.path, frame.line)
+  let ground = raw.strip()
   ck ground.len > 0
+  let indent = raw.len - raw.strip(trailing = false).len
+  let fits = max(1, min(ground.len, screen.codeWidth - 6 - indent))
   let shown = rowText(screen.rows[wantRow])
   ck shown.contains($frame.line)
-  ck shown.contains(ground[0 ..< min(ground.len, screen.codeWidth - 6)])
+  ck shown.contains(ground[0 ..< fits])
 
 template checkDebuggerDidNotMove(h: NavHarness;
                                  before: tuple[file: string; line: int];
@@ -744,7 +754,7 @@ suite "CTUI-6: the call stack pane navigates without moving the debugger":
       # …and the painter's heading never shows through below it.
       ck not shellText[paneTop].contains(CallStackTitle)
 
-  test "every fixture was examined, and the assertion tally proves it":
+  whenEveryTestRan "every fixture was examined, and the assertion tally proves it":
     ck examinedFixtures == 1
     ck verifiedFixtures + skippedFixtures == examinedFixtures
     ck verifiedFixtures >= 1
@@ -759,7 +769,7 @@ suite "CTUI-6: the call stack pane navigates without moving the debugger":
     checkpoint("counted " & $countedAssertions & ", derived " & $expected)
     ck countedAssertions == expected
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

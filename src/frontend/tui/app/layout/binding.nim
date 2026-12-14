@@ -92,8 +92,10 @@
 import std/[json, math, options, strutils]
 from std/unicode import runeLen
 
-import headless_app/layout_interaction
-import headless_app/layout_model
+import ct_docking_layout/layout_interaction
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
+import headless_app/layout_gesture_ops   # the gesture verbs (Layout-Gestures §5.2)
 
 # PLAT-45: `ProductMode`, for the mode whose default `resize` and
 # `resetToProfile` return to.
@@ -108,7 +110,7 @@ import ./project
 import ./tab_strip
 import ./cells
 
-export layout_interaction, layout_model
+export layout_interaction, layout_model, codetracer_panes
 export profile, project, tab_strip
 export mouse, motions
 
@@ -301,6 +303,9 @@ type
       ## label) WOULD pick up. A press alone picks nothing up: the drag
       ## begins only when the pointer has moved `DragThresholdCells` from the
       ## press (`dragThresholdPassed`); a release before that is a click.
+    tabStripWheel*: bool
+      ## `tab-strip-wheel` (Layout-Gestures §5.5, D10): the wheel over a tab
+      ## strip steps its tabs. Off by default, as VS Code's setting is.
     liveResize*: bool
       ## PLAT-51 deliverable 11 (Layout-ViewModel §4.3a): a divider drag
       ## REFLOWS the panes at every pointer position (`presentedLayout`), the
@@ -588,8 +593,8 @@ proc geometryOf*(layout: Layout; body: CellArea;
       result.contributedPaths.add (region.id, p.get)
   if interaction.kind == ikRevealingDock:
     result.revealing = true
-    result.revealPane = interaction.pane
-    result.revealContributed = interaction.paneContributed
+    result.revealPane = builtinOf(interaction.pane)
+    result.revealContributed = contributedOf(interaction.pane)
     result.reveal = revealAreaFor(result.inner, interaction.edge)
 
 proc pathOfPane*(geom: LayoutGeometry; pane: PaneKind): Option[string] =
@@ -1844,6 +1849,19 @@ proc dividerAxisAt*(b: LayoutBinding; geom: LayoutGeometry;
   if container.isSome and container.get.kind == lnColumn: daAcrossRows
   else: daAcrossColumns
 
+proc equalizeAtDivider*(b: LayoutBinding; geom: LayoutGeometry;
+                        row, col: int): LayoutAction =
+  ## Layout-Gestures §5.5: a double-click on a divider equalizes THAT
+  ## container, one level (the core's `equalizeContainerCommand`, which the
+  ## GPUI window's double-click uses too).
+  let divider = b.dividerAt(geom, row, col)
+  if divider.isNone:
+    return action(lasNoGesture, "no divider here")
+  let c = equalizeContainerCommand(b.layout, divider.get[0])
+  if c.isNone:
+    return action(lasNoGesture, "no pane under the divider")
+  b.dispatch(c.get)
+
 proc tabUnder*(b: LayoutBinding; geom: LayoutGeometry; row, col: int): bool =
   ## Whether a press here lands on a tab of a strip.
   b.tabAtCell(geom, row, col).isSome
@@ -1967,6 +1985,8 @@ proc onMouse*(b: LayoutBinding; geom: LayoutGeometry;
   of mbWheelUp, mbWheelDown:
     if event.kind != mekPress:
       return action(lasNoGesture, "wheel release ignored")
+    if not b.tabStripWheel:
+      return action(lasNoGesture, "the wheel over a tab strip is off (tab-strip-wheel)")
     let idx = geom.regionIndexAt(event.row, event.col)
     if idx < 0:
       return action(lasNoGesture, "wheel outside the layout")
@@ -2028,7 +2048,7 @@ proc onMouse*(b: LayoutBinding; geom: LayoutGeometry;
       b.pendingPickRef = none(PaneRef)
       b.pressWasRevealing = b.interaction.kind == ikRevealingDock
       if b.pressWasRevealing:
-        b.pressRevealedPane = b.interaction.pane
+        b.pressRevealedPane = builtinOf(b.interaction.pane)
       if b.pressWasRevealing:
         # PLAT-48: A REVEALED PANE IS AN OVERLAY. A press inside it belongs to
         # it and moves nothing behind it; a press outside it — anywhere but
@@ -2196,6 +2216,19 @@ type
     lvUnpin = "unpin"
       ## PLAT-48. The desktop's UNPIN: a docked pane goes back into the
       ## layout (`lcRestoreDocked`) — the revealed one, or the one named.
+    lvSwap = "swap"
+      ## Layout-Gestures §7.2: `:swap left|right|up|down|next`.
+    lvEqualize = "equalize"
+      ## `:equalize` (one level) or `:equalize all`.
+    lvZoom = "zoom"
+      ## `:zoom` (the region) or `:zoom window`; again to leave.
+    lvToggleAxis = "toggle-axis"
+    lvToggleTabbed = "toggle-tabbed"
+    lvRotate = "rotate"
+      ## `:rotate` or `:rotate back`.
+    lvArrange = "arrange"
+      ## Opens the arrange mode — the front end's, so the runtime answers it
+      ## before the binding is asked.
     lvClosePane = "close-pane"
       ## The tab menu's CLOSE, typed: the focused pane — or the one named, a
       ## built-in pane or an extension's — leaves the layout
@@ -2206,7 +2239,8 @@ const
   LayoutVerbNames*: array[LayoutVerb, string] = [
     "move-tab", "move-pane", "merge-pane", "dock", "undock", "reveal",
     "hide", "resize", "focus", "undo-layout", "redo-layout", "reset-layout",
-    "pin", "unpin", "close-pane"]
+    "pin", "unpin", "swap", "equalize", "zoom", "toggle-axis",
+    "toggle-tabbed", "rotate", "arrange", "close-pane"]
     ## Spelled out rather than read from `$verb`, so the published names and
     ## the enum can be compared as two things in the suite instead of one
     ## thing compared with itself.
@@ -2420,6 +2454,26 @@ proc closePane(b: LayoutBinding; arg: string): LayoutAction =
     if b.focusContributed == pane.id:
       b.focusContributed = ""
 
+proc gestureVerb(b: LayoutBinding; operation: string): LayoutAction =
+  ## A gesture verb: what `layout_gesture_ops.gestureFor` answers for the
+  ## focused pane, applied through the undo log (a zoom never enters it).
+  let focused = toPaneId(b.focusRef)
+  let a = gestureFor(operation, b.layout, initGestureContext(focused))
+  case a.kind
+  of gaCommand:
+    b.dispatch(a.command.get)
+  of gaZoom:
+    let z = b.layout.zoom
+    let leave = z.mode == a.zoomMode and z.pane == focused
+    b.dispatch(cmdSetZoom(focused, if leave: zmOff else: a.zoomMode))
+  of gaFocus:
+    b.focusOn(paneRefOf(a.focus.get))
+    action(lasNoOp, "focus " & $a.focus.get)
+  of gaNote:
+    action(lasNoOp, a.note)
+  of gaNotGesture:
+    action(lasUnknownCommand, operation & " is not a layout gesture")
+
 proc runLayoutCommand*(b: LayoutBinding; geom: LayoutGeometry;
                        line: string): LayoutAction =
   ## One typed layout command. **Nothing here is silent**: an unknown word, a
@@ -2518,13 +2572,36 @@ proc runLayoutCommand*(b: LayoutBinding; geom: LayoutGeometry;
                       "'")
       pane = named
     elif b.interaction.kind == ikRevealingDock:
-      pane = builtinRef(b.interaction.pane)
+      pane = paneRefOf(b.interaction.pane)
     if b.layout.dockedIndex(pane) < 0:
       return action(lasRefused, $pane & " is not pinned to a strip")
     b.interaction = noInteraction()
     # Back beside the pane it was pinned from, while that pane is placed:
     # the docked entry remembers it (`DockedPane.beside`).
     b.dispatch(cmdRestoreDocked(pane))
+  of lvSwap:
+    if arg notin ["left", "right", "up", "down", "next"]:
+      action(lasBadArgument, ":swap needs left|right|up|down|next")
+    else: b.gestureVerb("layout.swap-" & arg)
+  of lvEqualize:
+    case arg
+    of "": b.gestureVerb("layout.equalize")
+    of "all": b.gestureVerb("layout.equalize-all")
+    else: action(lasBadArgument, "'" & arg & "' is not all")
+  of lvZoom:
+    case arg
+    of "": b.gestureVerb("layout.zoom")
+    of "window": b.gestureVerb("layout.zoom-window")
+    else: action(lasBadArgument, "'" & arg & "' is not window")
+  of lvToggleAxis: b.gestureVerb("layout.toggle-axis")
+  of lvToggleTabbed: b.gestureVerb("layout.toggle-tabbed")
+  of lvRotate:
+    case arg
+    of "": b.gestureVerb("layout.rotate")
+    of "back": b.gestureVerb("layout.rotate-back")
+    else: action(lasBadArgument, "'" & arg & "' is not back")
+  of lvArrange:
+    action(lasNoGesture, "the arrange mode is opened by the front end")
   of lvClosePane:
     b.closePane(arg)
 

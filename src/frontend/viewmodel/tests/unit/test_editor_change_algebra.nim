@@ -102,6 +102,7 @@
 ## fail.
 
 import std/[algorithm, os, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editor/change_set
 import ../../editor/text_store
@@ -149,7 +150,7 @@ const ExpectedAssertions = 882
   ## against `ExpectedSweptAssertions`, which is derived from the scan's own
   ## facts about each module. Adding a module moves both sides together;
   ## dropping a check, skipping a module or breaking out of the sweep early
-  ## still leaves the two sides apart, and the tally case says which one.
+  ## still leaves the two sides apart, and the whole-run tally says which one.
   ## The constant's history before the split is in this file's git log.
 
 # ---------------------------------------------------------------------------
@@ -1334,7 +1335,7 @@ suite "PLAT-25 — FUZZ-1: the document is never corrupt":
 
 suite "PLAT-25 — FUZZ-1's refusal arm, two-sided":
 
-  test "the store's refusals happened, and only where the bytes are ill-formed":
+  whenEveryTestRan "the store's refusals happened, and only where the bytes are ill-formed":
     # An arm nothing ever takes is an arm nobody has seen work. `FUZZ-1`'s
     # refusal half is asserted per step above; this is the other half of §7b —
     # the refusal population is non-empty, and it is confined to the class the
@@ -1438,11 +1439,10 @@ suite "PLAT-25 — the shrinker reaches a known minimum":
 # The tally
 # ---------------------------------------------------------------------------
 
-suite "PLAT-25 — the tally":
-  test "assertion count":
-    echo "CHECKS: " & $(countedAssertions + sweptAssertions)
-    check countedAssertions == ExpectedAssertions
-    # The sweep's share, against the number derived from the tree. The floor
-    # keeps the derivation honest: every module contributes at least two.
-    check sweptAssertions == ExpectedSweptAssertions
-    check ExpectedSweptAssertions >= 2 * ProductionModules.len
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $(countedAssertions + sweptAssertions)
+  check countedAssertions == ExpectedAssertions
+  # The sweep's share, against the number derived from the tree. The floor
+  # keeps the derivation honest: every module contributes at least two.
+  check sweptAssertions == ExpectedSweptAssertions
+  check ExpectedSweptAssertions >= 2 * ProductionModules.len

@@ -30,7 +30,8 @@
 #      directory, and a socket of the wrong type, owner or mode, are refused
 #      per connection;
 #   6. no relay process and no relay directory outlive the run, also when the
-#      shell that started the relay is killed with SIGKILL.
+#      shell that started the relay is killed with SIGKILL;
+#   7. a lane's bare `wait` for its own runs does not wait for the relay.
 #
 # THE FIXTURE, AND WHY IT IS NOT THE REAL ONE
 # -------------------------------------------
@@ -304,21 +305,26 @@ STAGE
 
 # A lane-shaped one: the per-run sandbox, the way run-nim-test-lane.sh drives
 # it, ending WITHOUT ct_user_state_sandbox_stop, so the relay has to end with
-# the shell on its own.
+# the shell on its own. Like the lane, it waits for its files' runs with a
+# bare `wait`, which must not wait for the relay (that ends only with this
+# shell, so the lane would never finish).
 cat >"${scratch}/lane.sh" <<LANE
 set -uo pipefail
 source "${scratch}/prelude.sh"
 if ! ct_user_state_sandbox_enable; then echo "lane: no sandbox"; exit 2; fi
 echo "lane: each file runs in a sandbox"
 ct_user_state_sandbox_prefix "\${TMPDIR}/layers"
-"\${ct_uss_cmd[@]}" bash "${scratch}/probe.sh"
+"\${ct_uss_cmd[@]}" bash "${scratch}/probe.sh" &
+wait
+echo "lane: its runs were waited for"
 ct_user_state_sandbox_findings "\${TMPDIR}/layers"
 LANE
 
-# `$1` stage|lane; sets `rc`, output in ${scratch}/out.
+# `$1` stage|lane; sets `rc` (124: it did not finish within 120 s), output in
+# ${scratch}/out.
 run_entry() {
 	rm -rf "${scratch}/tmp/probe" "${scratch}/tmp/inner-ready" "${scratch}/tmp/inner-go"
-	bash "${scratch}/$1.sh" >"${scratch}/out" 2>&1
+	timeout --kill-after=5s 120s bash "${scratch}/$1.sh" >"${scratch}/out" 2>&1
 	rc=$?
 }
 probe() { cat "${scratch}/tmp/probe/$1" 2>/dev/null; }
@@ -424,6 +430,12 @@ check_no_relay_left stage
 before="$(granted)"
 CT_USS_RQ_EXEC=1 run_entry lane
 after="$(granted)"
+if [ "${rc}" = 0 ] && grep -q "lane: its runs were waited for" "${scratch}/out"; then
+	t_pass "lane: a bare wait for its runs does not wait for the relay"
+else
+	t_fail "lane: a bare wait for its runs does not wait for the relay (rc=${rc}; 124 is the lane still waiting after 120 s)"
+	show "${scratch}/out"
+fi
 if [ "${rc}" = 0 ] && grep -q "lane: each file runs in a sandbox" "${scratch}/out" &&
 	[ "$(probe exec.rc)" = 0 ] && [ "$(probe status.rc)" = 0 ] &&
 	[ -n "${before}" ] && [ "${after}" -ge $((before + 1)) ]; then
@@ -597,4 +609,4 @@ for _ in $(seq 1 100); do
 done
 
 echo "user-state-sandbox-runquota-test: ${passes} passed, ${failures} failed"
-[ "${failures}" -eq 0 ] && [ "${passes}" -eq 21 ]
+[ "${failures}" -eq 0 ] && [ "${passes}" -eq 22 ]

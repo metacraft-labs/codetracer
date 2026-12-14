@@ -40,6 +40,7 @@
 ## arm 2 measures. No sleep anywhere.
 
 import std/[options, os, osproc, posix, strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -231,7 +232,7 @@ suite "CTUI-2: the IPC settled frame":
       refused = e.msg
     ck refused.contains("only meaningful with --test-ipc")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

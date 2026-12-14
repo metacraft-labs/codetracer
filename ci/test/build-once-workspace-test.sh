@@ -615,8 +615,9 @@ fi
 # workspace holding the probe file of every REQUIRED row and nothing else. It
 # must
 #   a. accept that workspace (the control -- otherwise b proves nothing, and it
-#      also pins that nim-shm-queue / nim-shm-gset, which `ct`'s
-#      `io_mon/depfile` closure does not reach, are NOT required);
+#      also pins that nim-shm-gset, which `ct`'s `io_mon/depfile` closure does
+#      not reach, is NOT required), without naming nim-shm-queue, which
+#      nothing here uses, even in strict mode;
 #   b. refuse it, naming the repo, once one of CT_IMPORT_SIBLINGS is removed;
 #   c. still refuse when only the repo's *_SRC variable points at a copy,
 #      because the preflight requires the checkout the relative-path resolvers
@@ -742,11 +743,31 @@ control_ws="$(make_tier_workspace control "")"
 control_out="$(run_tier_preflight "$control_ws")"
 control_rc=$?
 if [ "$control_rc" -eq 0 ]; then
-	ok "the preflight accepts a workspace holding exactly the required siblings (no nim-shm-queue / nim-shm-gset)"
+	ok "the preflight accepts a workspace holding exactly the required siblings (no nim-shm-gset)"
 else
 	fail "the preflight accepts a workspace holding exactly the required siblings" \
 		"it exited $control_rc, so the refusals below would prove nothing. First line:" \
 		"$(printf '%s' "$control_out" | head -1)"
+fi
+
+# nim-shm-queue is not even advisory: io-mon dropped it (io-mon 34306f1, which
+# the io-mon revision repro.lock pins carries) and nothing in this repository
+# imports `shm_queue`, so the preflight neither requires it nor warns that it
+# is missing -- not even in the strict mode that promotes every advisory row.
+if grep -q 'nim-shm-queue' <<<"$control_out"; then
+	fail "the preflight does not ask for nim-shm-queue" \
+		"its output names it:" \
+		"$(grep 'nim-shm-queue' <<<"$control_out" | head -3)"
+else
+	ok "the preflight does not ask for nim-shm-queue"
+fi
+strict_out="$(run_tier_preflight "$control_ws" CODETRACER_STRICT_SIBLING_CHECK=1)"
+if grep -q 'nim-shm-queue' <<<"$strict_out"; then
+	fail "the strict preflight does not require nim-shm-queue" \
+		"its output names it:" \
+		"$(grep 'nim-shm-queue' <<<"$strict_out" | head -3)"
+else
+	ok "the strict preflight does not require nim-shm-queue"
 fi
 
 for entry in "${CT_IMPORT_SIBLINGS[@]}"; do

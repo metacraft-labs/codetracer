@@ -25,6 +25,7 @@
 ## that produced `mergeFamilyOf`, and the two would agree about a misreading.
 
 import std/[json, strutils, tables]
+import ../../../../common/assertion_tally
 import unittest
 
 import ../../editor/change_set
@@ -51,7 +52,11 @@ proc withCalledWorkflows(dir, name: static string): string {.compileTime.} =
   ## `dir & name` followed by each `./.github/workflows/<file>` it calls.
   const caller = staticRead(dir & name)
   result = caller
-  for line in caller.splitLines:
+  # Bound to a `let` first: the JS-lane guard refuses a loop over a
+  # `staticRead` const (quadratic on the JS backend). This proc runs at
+  # compile time, so the binding costs nothing.
+  let source = caller
+  for line in source.splitLines:
     let t = line.strip
     const prefix = "uses: ./.github/workflows/"
     if t.startsWith(prefix) and (t.endsWith(".yml") or t.endsWith(".yaml")):
@@ -563,9 +568,9 @@ suite "PLAT-33 — the two lanes are reached by a workflow":
       counted window.contains("!cancelled()")
 
 # ===========================================================================
-suite "PLAT-33 — the tally":
+# PLAT-33 — the tally: whole-run checks, after every test
 # ===========================================================================
 
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

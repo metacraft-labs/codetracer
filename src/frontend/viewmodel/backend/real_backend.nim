@@ -29,6 +29,8 @@ when not defined(js):
   {.error: "real_backend.nim requires the JS backend (nim js)".}
 
 import std/[json, jsffi, asyncjs, tables]
+when defined(ctJsonFromJsGrowth):
+  import std/importutils
 import isonim/core/async_compat
 import backend_service
 
@@ -67,6 +69,12 @@ proc jsAsInt(o: JsObject): int {.importjs: "(#)".}
 proc jsAsBool(o: JsObject): bool {.importjs: "(#)".}
 proc jsAsCstring(o: JsObject): cstring {.importjs: "(#)".}
 
+when defined(ctJsonFromJsGrowth):
+  var jsonFromJsGrowths*: int
+    ## Under `-d:ctJsonFromJsGrowth` (a test define): how many times `jsonFromJs`
+    ## grew an object's table while filling it. A table that grows rehashes
+    ## every key it already holds, so this counts the work pre-sizing saves.
+
 proc jsonFromJs*(o: JsObject): JsonNode =
   ## A decoded DAP message as a stdlib JsonNode: the node
   ## `parseJson(JSON.stringify(o))` gives, built by walking `o`.
@@ -97,12 +105,28 @@ proc jsonFromJs*(o: JsObject): JsonNode =
     for i in 0 ..< n:
       result.elems.add jsonFromJs(jsItem(o, i))
   of 6:
-    result = newJObject()
-    for key in jsOwnKeys(o):
+    # SIZED FOR ITS KEYS. `newJObject` starts with room for two (eight slots),
+    # so every object of five or more keys grew, rehashing each key it already
+    # held, once or more: 0.31 s of `enlarge` in the 6.4 s flow load of the
+    # Pascal sudoku scenario at `be80f5893` (codetracer-pm issue
+    # 2026-11-26-pascal-sudoku-flow-of-main-makes-the-renderer-unresponsive-
+    # on-both-renderers). The key count is known
+    # before the first insert, so the table never grows.
+    let keys = jsOwnKeys(o)
+    result = JsonNode(kind: JObject,
+                      fields: initOrderedTable[string, JsonNode](keys.len))
+    when defined(ctJsonFromJsGrowth):
+      privateAccess(OrderedTable)
+      var slots = result.fields.data.len
+    for key in keys:
       let member = jsMember(o, key)
       let tag = jsKindTag(member)
       if tag != 7 and tag != 8:
         result.fields[$key] = jsonFromJs(member)
+        when defined(ctJsonFromJsGrowth):
+          if result.fields.data.len != slots:
+            inc jsonFromJsGrowths
+            slots = result.fields.data.len
   of 9:
     result = parseJson($stringifyJs(o))
   else:

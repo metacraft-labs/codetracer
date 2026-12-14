@@ -224,10 +224,12 @@ proc isHidden*(e: kdom.Element): bool =
   e.classList.contains(cstring("hidden"))
 
 proc hideDomElement*(e: kdom.Element) =
-  e.classList.add(cstring("hidden"))
+  if not e.isNil:
+    e.classList.add(cstring("hidden"))
 
 proc showDomElement*(e: kdom.Element) =
-  e.classList.remove(cstring("hidden"))
+  if not e.isNil:
+    e.classList.remove(cstring("hidden"))
 
 proc isActive*(e: kdom.Element): bool =
   e.classList.contains(cstring("active"))

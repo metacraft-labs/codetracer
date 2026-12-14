@@ -116,6 +116,7 @@ import ../viewmodel/platform/settings
 import ../viewmodel/platform/endpoint_codec
 import ../viewmodel/host/node_certificate_host
 import ./content_id_service
+import ../../common/config_file_write
 
 export endpoint_codec
 
@@ -1178,24 +1179,24 @@ proc hSettingsSet(ep: FacadeEndpoint; args: JsonNode): VerbReply =
   let key = argText(args, "key")
   let value = argText(args, "value")
   let directory = ep.scopeDirectory(scope)
-  let made = attempt(proc(): JsObject =
-    nfs.mkdirSync(cstring directory, js{recursive: true}))
-  if not made.ok: return replyFromNode("create the settings directory", directory, made)
   let path = joinPath(directory, keyFileName(key))
-  let written = attempt(proc(): JsObject =
-    nfs.writeFileSync(cstring path, cstring value, cstring"utf8"))
-  if not written.ok: return replyFromNode("write setting", key, written)
+  # A setting is a file under the user's configuration directory, which the
+  # user may keep in dotfiles: `config_file_write` keeps its links.
+  let written = writeConfigFile(path, value)
+  if not written.ok:
+    return replyErr(pkFailed, "write setting " & key & ": " & written.message)
   replyNothing()
 
 proc hSettingsDelete(ep: FacadeEndpoint; args: JsonNode): VerbReply =
   let scope = decodeSettingsScope(jrequire(args, "scope"))
   let key = argText(args, "key")
   let path = joinPath(ep.scopeDirectory(scope), keyFileName(key))
-  let a = attempt(proc(): JsObject = nfs.rmSync(cstring path, js{force: true}))
-  # `force: true` makes a delete of something absent a success, which is what
-  # `desktop_native` does: a caller deleting a setting wants it gone, and it is
-  # gone.
-  if not a.ok: return replyFromNode("delete setting", key, a)
+  # A delete of something absent is a success, which is what `desktop_native`
+  # does: a caller deleting a setting wants it gone, and it is gone. A linked
+  # setting file is emptied rather than unlinked (`removeConfigFile`).
+  let removed = removeConfigFile(path)
+  if not removed.ok:
+    return replyErr(pkFailed, "delete setting " & key & ": " & removed.message)
   replyNothing()
 
 proc hSettingsKeys(ep: FacadeEndpoint; args: JsonNode): VerbReply =

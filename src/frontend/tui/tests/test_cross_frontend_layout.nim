@@ -52,9 +52,11 @@
 ## return values and call `check` nowhere.
 
 import std/[algorithm, json, options, sets, strutils, unittest]
+import ../../../common/assertion_tally
 
-import headless_app/layout_model
-import headless_app/window_set
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
+import ct_docking_layout/window_set
 
 import ../app/layout/project
 import ../app/layout/profile
@@ -469,6 +471,5 @@ suite "PLAT-20: the dock's size is the model's, and every medium draws it":
     forged["docked"][0]["openShare"] = %500
     ck restoreLayoutDocument(forged).docked[0].openShare == MaxDockSharePercent
 
-suite "PLAT-20: the assertion count":
-  test "every case ran":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every case ran":
+  check countedAssertions == ExpectedAssertions

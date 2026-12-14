@@ -365,8 +365,9 @@ proc `folded=`*(buf: EditBuffer; lines: seq[int]) =
   if not buf.isNil:
     buf.doc.folded = lines
 
-proc followCaret*(buf: EditBuffer; rows: int) =
-  ## Scroll the pane so the caret is visible, and no further.
+proc followCaret*(buf: EditBuffer; rows: int; margin = 0) =
+  ## Scroll the pane so the caret is visible, and no further: `margin` lines
+  ## from the window's edges (`EditorSettings.scrollMargin`).
   ##
   ## The pane's own scroll rather than the widget's: see `viewportTop`. A
   ## MINIMAL scroll — the caret entering from the bottom moves the window by
@@ -376,7 +377,8 @@ proc followCaret*(buf: EditBuffer; rows: int) =
   ## The rule is `editing_core.followedViewportTop`, shared with GPUI.
   if buf.isNil:
     return
-  buf.viewportTop = followedViewportTop(buf.viewportTop, buf.caretLine, rows)
+  buf.viewportTop = followedViewportTop(buf.viewportTop, buf.caretLine, rows,
+                                       margin)
 
 # ---------------------------------------------------------------------------
 # Keys
@@ -914,6 +916,9 @@ proc editPaneModelFor*(s: EditSession; buf: EditBuffer): EditPaneModel =
   result.spansProvided = true
   result.hview = buf.hview
   result.caretViewColumn = buf.doc.caretViewColumn
+  # The document's column policy: the tab stops the pane draws the text at,
+  # which are the columns `caretViewColumn` and the selection cells use.
+  result.wrapPolicy = buf.doc.settings.policy
   # The caret's shape, as vim draws it: a block while typing would replace
   # (overwrite mode) or while keys are commands (a modal keymap's normal
   # mode), a bar while typing inserts.

@@ -266,7 +266,10 @@ ARMS = [
      "§9.4: the desktop's ⏵ title is not redrawn when the test gets a tab"),
     # M1 RE-AIMED 2026-11-13: the geometry now reads the maximize the frame
     # SHOWS (`shownMaximize`, `47a2d0393d`); same defect.
-    ("M1", [(RUNTIME, "  if not rt.shownMaximize.active or not rt.layoutBindingEnabled():\n    return rt.layoutGeometry()",
+    # M1 re-aimed 2026-12-07: the terminal's zoom is the docking core's
+    # (`shownZoom`); the same defect is a zoomed screen hit-tested against
+    # the arrangement under it.
+    ("M1", [(RUNTIME, "  if not rt.shownZoom.active or not rt.layoutBindingEnabled():\n    return rt.layoutGeometry()",
              "  if true:\n    return rt.layoutGeometry()")],
      [(TBL, TBL_MAX), (PTY, PTY_TAB)],
      "CodeTracer-TUI §4.4: a maximized pane's presses go to the arrangement under it"),
@@ -306,8 +309,8 @@ ARMS = [
              "  discard recordingId")],
      [(PLAN, PLAN_OPEN)],
      "§9.2: the GPUI window forgets which tab a test's recording is in"),
-    ("D2", [(UI_JS, "    createNewSession(data)\n    data.ipc.send cstring\"CODETRACER::load-recent-trace\",\n      js{traceId: cstring(recordingId)}",
-             "    data.openRecordingById(recordingId)")],
+    ("D2", [(UI_JS, "    if data.sessions.len > 0 and not data.activeSession.isNil:\n      let subSession = createBackgroundSubTabSession(\n        data, data.activeSession, cstring(subKind), cstring(subLabel))\n      placedSessionId = int(subSession.id)\n      data.ipc.send cstring\"CODETRACER::load-recent-trace\",\n        js{traceId: cstring(recordingId), tab: int(subSession.id), calmLoad: true}",
+             "    if data.sessions.len > 0 and not data.activeSession.isNil:\n      placedSessionId = int(data.activeSession.id)\n      data.openRecordingById(recordingId)")],
      [(DSPEC, None)],
      "§9.5: the desktop loads a test's recording into the edit session (the filed issue)"),
     ("D3", [(UI_JS, "    saveReplayOpenIn(data, topCurrentTab),", "    saveReplayOpenIn(data, topNewTab),")],

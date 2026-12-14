@@ -355,6 +355,7 @@
 ## is not evidence of anything.
 
 import std/[algorithm, os, sequtils, strutils, unittest]
+import ../../../common/assertion_tally
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling, and inside a `const` block the declaration is invisible to it.
@@ -1778,7 +1779,7 @@ const SessionRecorderVersion* = 1
     ck rooted.violations.anyIt(it.file == victim)
     removeDir(m.root)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

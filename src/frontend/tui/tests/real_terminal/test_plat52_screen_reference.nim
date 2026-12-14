@@ -25,6 +25,7 @@
 ## No mocks: the recording, the engine and the reference emulator are real.
 
 import std/[os, posix, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import nim_libvterm
@@ -174,7 +175,7 @@ suite "PLAT-52: the screen is libvterm's screen, at every write checked":
     ck worstReplay <= m.snapshotEvery
     ck worstMs < FrameBudgetMs
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

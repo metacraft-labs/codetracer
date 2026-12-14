@@ -16,6 +16,7 @@
 ## Pure values; no mocks.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import viewmodels/layout_settings
 import viewmodels/omnibar_sources
@@ -44,7 +45,8 @@ func terminalWords(which: LayoutSetting): seq[string] =
   of lsTerminalHints: @["on", "off"]
   of lsFocusHighlight, lsLiveResize, lsOverflowMarkers, lsScrollbarThickness,
      lsScrollbarFade, lsScrollbarTrack, lsScrollbarClick,
-     lsMultiClickInterval, lsWordSeparators: @[]
+     lsMultiClickInterval, lsWordSeparators, lsResizeStep, lsModifierDrag,
+     lsTabStripWheel: @[]
 
 func ownedByTerminal(which: LayoutSetting): bool =
   terminalWords(which).len > 0
@@ -159,7 +161,7 @@ suite "PLAT-71: the terminal settings":
     ck terminalLabels == listed
     ck windowLabels == 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $(CHECKS + sweptAssertions)
     check CHECKS == ExpectedAssertions
     check sweptAssertions == ExpectedSweptAssertions

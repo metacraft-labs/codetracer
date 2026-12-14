@@ -467,6 +467,8 @@ type
     dpColorsAmber800 = "colors/amber/800"
     dpColorsAmber900 = "colors/amber/900"
     dpColorsGrey400 = "colors/grey/400"
+    dpColorsIndigo400 = "colors/indigo/400"
+    dpColorsIndigo700 = "colors/indigo/700"
 
 const
   DesignPrimitiveHex*: array[DesignPrimitive, array[DesignMode, string]] = [
@@ -475,4 +477,6 @@ const
     dpColorsError800: ["#991b1b", "#991b1b"],
     dpColorsAmber800: ["#92400e", "#92400e"],
     dpColorsAmber900: ["#78350f", "#78350f"],
-    dpColorsGrey400: ["#727272", "#727272"]]
+    dpColorsGrey400: ["#727272", "#727272"],
+    dpColorsIndigo400: ["#818cf8", "#818cf8"],
+    dpColorsIndigo700: ["#4338ca", "#4338ca"]]

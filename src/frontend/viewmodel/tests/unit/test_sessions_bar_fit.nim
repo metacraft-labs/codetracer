@@ -218,7 +218,16 @@ suite "the sessions bar's fit":
     # 4 tabs (652) beside the group fit 1020, not 320.
     check fitSessionsBar(windowInput(4, roomy)).mode == sfInline
     check fitSessionsBar(windowInput(4, squeezed)).mode == sfRows
-    check fitSessionsBar(windowInput(4, squeezed, overflow = sboPopup)).chip
+    # On one line the squeezed bar keeps the first tab (the active one) and
+    # puts the rest behind `+N`: its 196 (320 less the group's 124) is
+    # narrower than the tab (160) with the chip and its gap (44), and the
+    # tab cannot shrink below the other tabs' 160 with the chip beside it,
+    # so the chip gives way and the menu opens from the tab.
+    let squeezedLine = fitSessionsBar(windowInput(4, squeezed, overflow = sboPopup))
+    check squeezedLine.inline == @[0]
+    check squeezedLine.popup == @[1, 2, 3]
+    check not squeezedLine.chip and squeezedLine.popupFromActive
+    check squeezedLine.activeRegime == sarAlone and squeezedLine.activeWidth == 160
     # Once the location has to be cut, the status line's words fill the
     # row and the bar gets nothing; a note longer than the row, or a row
     # narrower than what comes before the note, never makes it negative.
@@ -240,3 +249,109 @@ suite "the sessions bar's fit":
     check fit.inline.len == 0
     check not fit.chip
     check fit.inlineOrder == @[GroupSlot]
+
+suite "the active tab gives way to its line":
+  # The active tab drawn at its own 224 (14rem) and the others at 160, on a
+  # line with no group: forty tabs, the active one late (38), behind `+N`
+  # except the active one once the line holds one tab. The chip and its gap
+  # take 44 (40 + 4). The line holds the active tab whole with the chip
+  # from 224 + 44 = 268 up; it holds it shrunk with the chip down to the
+  # floor, 160 + 44 = 204; below 204 the chip gives way and the active tab
+  # is drawn alone, cut to the room.
+  const Active = 224
+  proc activeInput(area: int; overflow = sboPopup; rowWidth = 1440;
+                   floor = 0): SessionsBarFitInput =
+    result = windowInput(40, area, overflow, active = 38, group = 0, rowWidth = rowWidth)
+    result.tabMins[38] = Active
+    result.tabWraps[38] = Active
+    result.activeFloor = floor
+
+  proc fitsItsLine(fit: SessionsBarFit; room: int): bool =
+    ## What the line holds, at the widths the fit counted, ends inside it.
+    var used = 0
+    for k, i in fit.inline:
+      if k > 0: used += Gap
+      used += (if i == 38: fit.activeWidth else: TabMin)
+    if fit.chip: used += Gap + Chip
+    used <= room
+
+  test "the line that holds the active tab and the chip draws it whole":
+    for area in [268, 300, 600]:
+      let fit = fitSessionsBar(activeInput(area))
+      checkpoint $area
+      check fit.activeRegime == sarDrawn
+      check fit.activeWidth == Active
+      check fit.chip and not fit.popupFromActive
+      check fit.fitsItsLine(area)
+    # 268: the active tab alone with the chip; 432 (268 + 164): one more tab.
+    check fitSessionsBar(activeInput(268)).inline == @[38]
+    check fitSessionsBar(activeInput(432)).inline == @[0, 38]
+
+  test "one pixel narrower: the active tab shrinks, the chip stays":
+    let fit = fitSessionsBar(activeInput(267))
+    check fit.inline == @[38]
+    check fit.activeRegime == sarShrunk
+    check fit.activeWidth == 223
+    check fit.chip and fit.chipRow == -1 and not fit.popupFromActive
+    check fit.popup.len == 39
+    check fit.fitsItsLine(267)
+
+  test "at the floor with the chip: shrunk to the other tabs' narrowest":
+    let fit = fitSessionsBar(activeInput(204))
+    check fit.activeRegime == sarShrunk
+    check fit.activeWidth == TabMin
+    check fit.chip
+    check fit.fitsItsLine(204)
+
+  test "below the floor the chip gives way: the active tab alone, cut to the room":
+    for area in [203, 120, 56]:
+      let fit = fitSessionsBar(activeInput(area))
+      checkpoint $area
+      check fit.inline == @[38]
+      check fit.activeRegime == sarAlone
+      check fit.activeWidth == area
+      check not fit.chip and fit.chipRow == -1
+      check fit.popupFromActive
+      check fit.popup.len == 39
+      check fit.inlineOrder == @[tabSlot(38)]
+      check fit.fitsItsLine(area)
+
+  test "a floor of the host's own: the terminal's lone tab cut":
+    # With a floor of 12 (cells, the terminal's cut of a lone tab), a room of
+    # 12 + 44 keeps the chip, one less gives it way.
+    check fitSessionsBar(activeInput(56, floor = 12)).activeRegime == sarShrunk
+    check fitSessionsBar(activeInput(56, floor = 12)).activeWidth == 12
+    check fitSessionsBar(activeInput(55, floor = 12)).activeRegime == sarAlone
+    check fitSessionsBar(activeInput(55, floor = 12)).activeWidth == 55
+
+  test "no room at all: the active tab is cut to nothing, never past the line":
+    let fit = fitSessionsBar(activeInput(0))
+    check fit.activeRegime == sarAlone
+    check fit.activeWidth == 0
+    check not fit.chip
+
+  test "on rows, the last row gives way the same way":
+    # A row 120 wide holds no 200 tab: the packing puts one tab a row, so
+    # past the cap the last row holds the active tab alone, with the chip
+    # from 268 up, shrunk down to 204, alone below.
+    for (rowWidth, regime, width, chip) in [(268, sarDrawn, Active, true),
+                                            (267, sarShrunk, 223, true),
+                                            (204, sarShrunk, TabMin, true),
+                                            (203, sarAlone, 203, false)]:
+      let fit = fitSessionsBar(activeInput(100, sboRows, rowWidth = rowWidth))
+      checkpoint $rowWidth
+      check fit.mode == sfRows
+      check fit.rows.len == 3
+      check fit.rows[^1] == @[38]
+      check fit.activeRegime == regime
+      check fit.activeWidth == width
+      check fit.chip == chip
+      check fit.popupFromActive == not chip
+      check fit.chipRow == (if chip: 2 else: -1)
+
+  test "a tab that is drawn whole reports its own width":
+    let line = fitSessionsBar(activeInput(2000))
+    check line.activeRegime == sarDrawn and line.activeWidth == Active
+    let rows = fitSessionsBar(windowInput(40, 1000, active = 3))
+    check rows.mode == sfRows
+    check rows.activeRegime == sarDrawn and rows.activeWidth == TabWrap

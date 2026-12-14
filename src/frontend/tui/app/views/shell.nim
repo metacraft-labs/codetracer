@@ -39,7 +39,8 @@ import std/[options, sets, strutils, tables, unicode, wordwrap]
 
 import isonim_tui
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../layout/binding
 import ../layout/profile
@@ -82,6 +83,7 @@ import ./context_menu
 import ./scratchpad_pane
 import ./terminal_output_pane
 import ./welcome_view
+import ./agent_session_view
 import ./tooltip   # PLAT-70 Part B: a truncated cell's tooltip
 
 export header, status_bar, profile, project, source_pane, styled_row
@@ -339,6 +341,12 @@ type
     welcome*: WelcomeView
       ## PLAT-51 deliverable 8: a new tab's Welcome Screen, painted over the
       ## whole body in place of the panes when `shown`.
+    agentSession*: AgentSessionView
+      ## CTF-M3: an Agent Harbor session's tab, painted over the whole body
+      ## in place of the panes when `shown`, as a Welcome Screen is.
+    agentActivity*: proc(width, height: int): StyledGrid {.closure.}
+      ## CTF-M3: the shown session's activity, drawn below its facts (nil:
+      ## none).
     tabPlaceholder*: tuple[found: bool; stackPath: string; index: int;
                            cells: int]
       ## PLAT-51: during a drag, GoldenLayout's tab-drop placeholder
@@ -349,6 +357,10 @@ type
     contextMenu*: ContextMenuState
       ## PLAT-50: the open right-click menu (`headless_app/pane_clicks`),
       ## painted over everything at the cell it was opened at.
+    inboxPopoverArea*: CellArea
+      ## CTF-M7 4b: where the inbox popover is open (zero area: closed).
+    inboxPopoverGrid*: StyledGrid
+      ## Its drawing, the host's (CTF-P3's Inbox panel), `area`'s size.
     content*: ContentOverlay
       ## PLAT-50: an event's full content (a right-click on an event-log
       ## row), over the body.
@@ -462,6 +474,11 @@ const
     ## half of itself. 72x18 is 72 columns of picture over 36 source-pixel rows
     ## at tier 1, which is enough for a magnifier at two cells per pixel to show
     ## a 36x16-pixel neighbourhood.
+
+func bodyTaken*(model: ShellModel): bool =
+  ## The whole body is a tab's own screen, not the panes: a new tab's
+  ## Welcome Screen, or an Agent Harbor session's tab (CTF-M3).
+  model.welcome.shown or model.agentSession.shown
 
 proc paneTitle*(kind: PaneKind; fallback: string): string =
   ## What a pane calls itself. The `LayoutNode`'s own title wins — it is what a
@@ -735,29 +752,82 @@ proc paintTabRow(g: var StyledGrid; row, col: int; tabs: seq[string];
   ## drag, GoldenLayout's tab-drop PLACEHOLDER is in this strip before tab
   ## `gapAt` (`tabs.len`: after the last): `gapCells` blank cells open there
   ## and the tabs after it move right, as GoldenLayout's do.
+  ##
+  ## When all tabs exceed `width` the strip scrolls so the active tab is always
+  ## visible: `‹` appears at the left when earlier tabs are hidden, `›` at the
+  ## right when later ones are.
   let barRole = srTabBar
   let activeRole = if focused: srTabActiveFocused else: srTabActive
   let inactiveRole = srTabInactive
   g.fillSurface(row, col, width, 1, barRole)
-  if gapAt < 0 or gapCells <= 0:
-    let text = tabRow(tabs, active, width)
-    g.paint(row, col, text, CellStyle(role: barRole))
+  # Overflow: show only the tabs that fit, keeping the active one visible.
+  # Drag-and-drop (gapAt >= 0) uses the original full layout unchanged.
+  let totalW = tabStripCells(tabs, active)
+  let overflow = gapAt < 0 and totalW > width and width >= 4
+  let first = if overflow: tabStripFirst(tabs, active, width - 2) else: 0
+  if not overflow:
+    if gapAt < 0 or gapCells <= 0:
+      let text = tabRow(tabs, active, width)
+      g.paint(row, col, text, CellStyle(role: barRole))
+    else:
+      g.paint(row, col, spaces(width), CellStyle(role: barRole))
+    let shift = if gapAt >= 0 and gapCells > 0: gapCells + TabGapCells else: 0
+    for span in tabSpans(tabs, active):
+      let start = col + span.startCol + (if span.index >= gapAt and shift > 0:
+                                           shift else: 0)
+      let w = min(span.width, col + width - start)
+      if w <= 0:
+        continue
+      let tabRole = if span.index == active: activeRole else: inactiveRole
+      if shift > 0:
+        g.paint(row, start,
+                fitCells(tabLabel(tabs[span.index], span.index == active), w),
+                CellStyle(role: barRole))
+      g.fillSurface(row, start, w, 1, tabRole)
+      g.restyleRole(row, start, w, barRole, tabRole)
   else:
-    g.paint(row, col, spaces(width), CellStyle(role: barRole))
-  let shift = if gapAt >= 0 and gapCells > 0: gapCells + TabGapCells else: 0
-  for span in tabSpans(tabs, active):
-    let start = col + span.startCol + (if span.index >= gapAt and shift > 0:
-                                         shift else: 0)
-    let w = min(span.width, col + width - start)
-    if w <= 0:
-      continue
-    let tabRole = if span.index == active: activeRole else: inactiveRole
-    if shift > 0:
-      g.paint(row, start,
-              fitCells(tabLabel(tabs[span.index], span.index == active), w),
-              CellStyle(role: barRole))
-    g.fillSurface(row, start, w, 1, tabRole)
-    g.restyleRole(row, start, w, barRole, tabRole)
+    # Overflow rendering: left indicator, visible tabs, right indicator.
+    let leftW = if first > 0: 1 else: 0
+    let visSpans = tabSpansFrom(tabs, active, first, width)
+    # Build the text row for this scrolled view.
+    var line = if first > 0: g.glyphText(grOverflowLeft) else: ""
+    var cursor = leftW
+    for span in visSpans:
+      while cursor < span.startCol:
+        line.add ' '
+        inc cursor
+      line.add tabLabel(tabs[span.index], span.index == active)
+      cursor = span.startCol + span.width
+    # Right indicator when any tab is clipped on the right.
+    let allSpans = tabSpans(tabs, active)
+    let lastEnd = if allSpans.len > first:
+      allSpans[^1].startCol - allSpans[first].startCol + leftW + allSpans[^1].width
+    else: 0
+    let hasRight = lastEnd > width
+    if hasRight:
+      g.paint(row, col, fitCells(line, width - 1), CellStyle(role: barRole))
+      g.paint(row, col + width - 1, g.glyphText(grOverflowRight),
+              CellStyle(role: srChromeMuted, surface: barRole))
+    else:
+      g.paint(row, col, fitCells(line, width), CellStyle(role: barRole))
+    # Style each visible tab span.
+    for span in visSpans:
+      let start = col + span.startCol
+      if start < col or start >= col + width:
+        continue
+      let w = min(span.width, col + width - start)
+      if w <= 0:
+        continue
+      let tabRole = if span.index == active: activeRole else: inactiveRole
+      g.fillSurface(row, start, w, 1, tabRole)
+      g.restyleRole(row, start, w, barRole, tabRole)
+    # Style the overflow indicators with the muted chrome role.
+    if first > 0:
+      g.fillSurface(row, col, 1, 1, srChromeMuted)
+      g.restyleRole(row, col, 1, barRole, srChromeMuted)
+    if hasRight:
+      g.fillSurface(row, col + width - 1, 1, 1, srChromeMuted)
+      g.restyleRole(row, col + width - 1, 1, barRole, srChromeMuted)
 
 type
   PaneFrame* = object
@@ -1455,6 +1525,8 @@ proc shellScreen*(model: ShellModel; width, height: int;
   # the panes belong to a session, and this tab has none yet.
   if model.welcome.shown:
     result.welcomeLayout = paintWelcome(g, model.welcome, body)
+  elif model.agentSession.shown:
+    paintAgentSessionView(g, model.agentSession, body, model.agentActivity)
 
   # THE TRACEPOINT DIALOG IS AN OVERLAY, painted AFTER every pane and over
   # whichever ones it covers. It is deliberately not one of `projectLayout`'s
@@ -1483,12 +1555,12 @@ proc shellScreen*(model: ShellModel; width, height: int;
   # than a share of it. `decorations` is empty when nothing is docked and no
   # gesture is in flight, so this call paints nothing on a screen CTUI-3 would
   # have painted and the goldens do not move.
-  if not model.welcome.shown:
+  if not model.bodyTaken:
     paintDecorations(g, decorations)
   # PLAT-49 part B: A DOCKED PANE SHOWN OPEN, in the band the tree gave up
   # (`geometry.openDock`) — a pane of the tiled screen, painted as a placed
   # pane is, with its one-tab strip.
-  if not geometry.openDock.isEmptyArea and not model.welcome.shown:
+  if not geometry.openDock.isEmptyArea and not model.bodyTaken:
     if geometry.openDockContributed.len > 0:
       # An extension's docked pane shown open, from its plugin's pushed tree.
       paintContributedPane(g, ContributedRegion(
@@ -1504,10 +1576,10 @@ proc shellScreen*(model: ShellModel; width, height: int;
   # revealed dock as the docked pane itself, over the body. (The bottom
   # strip is on the status row since PLAT-49 part B and is painted with it,
   # below.)
-  if not model.welcome.shown:
+  if not model.bodyTaken:
     paintDockStrips(g, geometry)
   if geometry.revealing and not geometry.reveal.isEmptyArea and
-     not model.welcome.shown:
+     not model.bodyTaken:
     paintRevealedPane(g, geometry, model)
 
   # PLAT-48: the menu's dropdowns and the omnibar's results are over
@@ -1516,6 +1588,11 @@ proc shellScreen*(model: ShellModel; width, height: int;
   result.menuDropdowns = menuDropdowns(bar, barLayout, width, height)
   paintMenuDropdowns(g, result.menuDropdowns)
   paintOmnibarDropdown(g, bar, barLayout, width, height)
+  # CTF-M7 4b: the inbox popover under the bell, over the panes and the
+  # menus, under the right-click menu.
+  if model.inboxPopoverArea.width > 0 and model.inboxPopoverArea.height > 0:
+    g.blit(model.inboxPopoverGrid, model.inboxPopoverArea.row,
+           model.inboxPopoverArea.col)
   # PLAT-50: the event-content overlay over the body, and the right-click
   # menu over everything.
   result.contentArea = contentOverlayArea(model.content, body)

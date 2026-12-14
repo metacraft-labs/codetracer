@@ -38,6 +38,7 @@
 ## ## COUNTED ASSERTIONS (Verification-Harness-Traps §4c)
 
 import std/[algorithm, json, sequtils, strutils, tables, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim_gpui/renderer
 import isonim_gpui/bindings
@@ -713,8 +714,7 @@ suite "PLAT-21: the GPUI surface declares its own budget":
 # spelling as a RUNTIME assertion count.
 const ExpectedAssertions = 319
 
-suite "PLAT-21: the assertion count":
-  test "every case in this file ran":
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every case in this file ran":
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

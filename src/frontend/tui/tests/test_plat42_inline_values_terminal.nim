@@ -33,6 +33,7 @@
 ## host, and a committed record of the shipped GPUI binary.
 
 import std/[json, os, strutils, tables, unittest]
+import ../../../common/assertion_tally
 import ../../gpui/tests/plat42_gutter
 
 import codetracer_embed
@@ -242,7 +243,6 @@ suite "PLAT-28: REAL inline values, placed by the inlay model":
       # …and the text before them is where it was.
       ck deco.rowAt(0).width >= lineWidth
 
-suite "PLAT-42 PG3 — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

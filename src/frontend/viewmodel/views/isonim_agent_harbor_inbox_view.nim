@@ -356,13 +356,18 @@ proc renderEndedTurn[R, N](r: R; page: InboxItemVM; d: InboxItemDetail;
   r.appendRendered(form, a)
   r.appendRendered(host, form)
 
-proc renderApproval[R, N](r: R; page: InboxItemVM; a: ApprovalRequest): N =
-  ## One queued sudo or network approval: the command (or the domain) on a
-  ## line of its own in code style, why the agent asks under it in prose, a
-  ## password field for sudo, Approve / Approve for session / Deny.
+proc renderApproval[R, N](r: R; page: InboxItemVM; a: ApprovalRequest;
+                          ctx: AgentHarborInboxItemContext): N =
+  ## One queued approval: the command (or the domain, or the request's
+  ## summary) on a line of its own in code style, why the agent asks under
+  ## it in prose, then a password field for sudo and Approve / Approve for
+  ## session / Deny; or, for one decided only in Agent Harbor
+  ## (`approvalHandoff`), its link and, when the host can open it, `Open in
+  ## Agent Harbor`.
   mixin inputValue
   let requestId = a.requestId
   let purpose = approvalPurposeText(a)
+  let handoff = page.approvalHandoff(requestId)
   var actions, password: N
   result = ui(r):
     tdiv(class = "ah-item-approval", `data-ah-approval` = $a.scope):
@@ -371,7 +376,18 @@ proc renderApproval[R, N](r: R; page: InboxItemVM; a: ApprovalRequest): N =
       if purpose.len > 0:
         tdiv(class = "ah-item-prose ah-item-approval-purpose", `data-ah-approval-purpose` = purpose):
           text purpose
+      if handoff.len > 0:
+        tdiv(class = "ah-item-prose ah-item-approval-handoff", `data-ah-approval-handoff` = handoff):
+          text HandoffLinkPrefix & handoff
       tdiv(ref = actions, class = "ah-item-actions")
+  if handoff.len > 0:
+    # Not decided here: no decisions, only the way to Agent Harbor.
+    if ctx.onOpenInAgentHarbor != nil:
+      let open = ctx.onOpenInAgentHarbor
+      let sessionId = page.sessionId
+      r.appendRendered(actions, renderButton(r, OpenInAgentHarborLabel, true, false,
+        proc() = open(sessionId)))
+    return
   if a.scope == asSudo:
     let field = ui(r):
       input(ref = password, class = "ah-text-field ah-password-field", `type` = "password",
@@ -391,7 +407,8 @@ proc permissionPress(page: InboxItemVM; id: string): proc() =
   ## with every other iteration's: every option chose the last one).
   result = proc() = discard page.choosePermission(id)
 
-proc renderPermission[R, N](r: R; page: InboxItemVM; d: InboxItemDetail; host: N) =
+proc renderPermission[R, N](r: R; page: InboxItemVM; d: InboxItemDetail;
+                            ctx: AgentHarborInboxItemContext; host: N) =
   if d.prompt.len > 0:
     let q = ui(r):
       tdiv(class = "ah-item-prose ah-item-question"):
@@ -406,7 +423,7 @@ proc renderPermission[R, N](r: R; page: InboxItemVM; d: InboxItemDetail; host: N
                                              permissionPress(page, o.id)))
     r.appendRendered(host, a)
   for approval in d.approvals:
-    r.appendRendered(host, renderApproval[R, N](r, page, approval))
+    r.appendRendered(host, renderApproval[R, N](r, page, approval, ctx))
 
 proc renderLogin[R, N](r: R; page: InboxItemVM; d: InboxItemDetail;
                        ctx: AgentHarborInboxItemContext; host: N) =
@@ -554,7 +571,7 @@ proc renderItemPageBody[R, N](r: R; page: InboxItemVM; ctx: AgentHarborInboxItem
     case d.kind
     of ikBlockedQuestion, ikUnknown: renderQuestion[R, N](r, page, d, ctx, body)
     of ikEndedTurn: renderEndedTurn[R, N](r, page, d, ctx, body)
-    of ikPermissionGate: renderPermission[R, N](r, page, d, body)
+    of ikPermissionGate: renderPermission[R, N](r, page, d, ctx, body)
     of ikLoginRequest: renderLogin[R, N](r, page, d, ctx, body)
     of ikAsyncFeedback: renderFeedback[R, N](r, page, d, ctx, body)
     renderStatusLines[R, N](r, page, body)
@@ -690,15 +707,19 @@ proc renderDegraded[R](r: R; line: string): auto =
       text line
 
 proc renderAgentHarborInboxPanel*[R, N](r: R; vm: InboxVM;
-    ctx = AgentHarborInboxContext()): N =
+    ctx = AgentHarborInboxContext(); stepper = true): N =
   ## The Inbox panel over `vm`; with the viewmodel's pages on, the item on
-  ## screen's page under the rows.
+  ## screen's page under the rows. `stepper` off leaves out the Previous /
+  ## Next group, for a host whose own controls step the same cursor (the
+  ## sessions bar's inbox popover, CTF-P1d step 8 D34); the rows then follow
+  ## the header. On, the default, the panel is drawn exactly as it always was.
   mixin clearChildren, setAttribute
   var body: N
   let panel = ui(r):
     tdiv(class = AgentHarborInboxClass, `data-ct-pane` = InboxPanelScope, tabindex = "0"):
       tdiv(ref = body, class = "ah-fleet-body ah-inbox-body")
   let itemCtx = AgentHarborInboxItemContext(nowMs: ctx.nowMs, onOpenSignIn: ctx.onOpenSignIn,
+    onOpenInAgentHarbor: ctx.onOpenInAgentHarbor,
     onTyping: proc(typing: bool) = vm.setTyping(typing),
     onContinue: proc() = discard vm.next())
   createRenderEffect proc() =
@@ -726,7 +747,8 @@ proc renderAgentHarborInboxPanel*[R, N](r: R; vm: InboxVM;
                                          proc() = target.restart()))
       return
     of asReady: discard
-    r.appendRendered(body, renderStepper[R, N](r, vm))
+    if stepper:
+      r.appendRendered(body, renderStepper[R, N](r, vm))
     if vm.cursorError.val.len > 0:
       let e = ui(r):
         tdiv(class = "ah-inbox-degraded " & roleClass("error")):
@@ -778,13 +800,59 @@ proc renderAgentHarborInboxPanel*[R, N](r: R; vm: InboxVM;
         renderItemPageBody[R, N](r, page, pageCtx, pageBody)
   panel
 
+proc renderAgentHarborInboxPopover*[R, N](r: R; vm: InboxVM;
+    ctx = AgentHarborInboxContext()): N =
+  ## The content of the popover the inbox group's bell opens (CTF-M7 4b;
+  ## CTF-P1d step 8 D34): a header holding where the reader is (`2 of 5`)
+  ## and the auto-switch toggle, which the panel's own Previous / Next group
+  ## carried, then the Inbox panel without that group (the bar's group is
+  ## the only Previous / Next). The caller places it: the desktop under the
+  ## bell, a story frame wherever its layout puts the popover.
+  mixin clearChildren
+  var head, body: N
+  result = ui(r):
+    tdiv(class = "agent-harbor-inbox-popover-content",
+         `data-ah-surface` = "agent-harbor-inbox-popover"):
+      tdiv(ref = head, class = "agent-harbor-inbox-popover-head",
+           `data-ah-inbox-popover-header` = "inbox")
+      tdiv(ref = body, class = "agent-harbor-inbox-popover-body")
+  createRenderEffect proc() =
+    r.clearChildren(head)
+    discard vm.revision.val
+    let on = vm.autoSwitch.val
+    let position = vm.positionText
+    if position.len > 0:
+      let p = ui(r):
+        span(class = "ah-step-position", `data-ah-position` = position):
+          text position
+      r.appendRendered(head, p)
+    var toggle: N
+    let t = ui(r):
+      button(ref = toggle, class = "ah-auto-switch" & (if on: " ah-auto-switch-on" else: ""),
+             title = AutoSwitchTitle, `data-ah-auto-switch` = (if on: "on" else: "off")):
+        text autoSwitchText(on, compact = false)
+    r.appendRendered(head, t)
+    r.presses(toggle, InboxToggleAutoSwitchOperation, proc() = vm.setAutoSwitch(not on))
+  r.appendRendered(body, renderAgentHarborInboxPanel[R, N](r, vm, ctx, stepper = false))
+
 when defined(js):
-  proc mountAgentHarborInboxPanel*(container: isonim_dom.Element; vm: InboxVM;
-                                   ctx = AgentHarborInboxContext()) =
-    ## Mounts the Inbox panel; its item pages are visible while it is
-    ## mounted (their viewing heartbeat runs).
+  proc mountAgentHarborInboxPopover*(container: isonim_dom.Element; vm: InboxVM;
+                                     ctx = AgentHarborInboxContext()) =
+    ## Mounts the popover's content (`renderAgentHarborInboxPopover`); its
+    ## item pages are visible while it is mounted.
     discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
-      renderAgentHarborInboxPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm, ctx)))
+      renderAgentHarborInboxPopover[WebRenderer, isonim_dom.Element](WebRenderer(), vm, ctx)))
+    if vm.showPages: vm.setPagesVisible(true)
+
+  proc mountAgentHarborInboxPanel*(container: isonim_dom.Element; vm: InboxVM;
+                                   ctx = AgentHarborInboxContext();
+                                   stepper = true) =
+    ## Mounts the Inbox panel; its item pages are visible while it is
+    ## mounted (their viewing heartbeat runs). `stepper` as for
+    ## `renderAgentHarborInboxPanel`.
+    discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
+      renderAgentHarborInboxPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm, ctx,
+                                                                   stepper)))
     if vm.showPages: vm.setPagesVisible(true)
 
   proc mountAgentHarborInboxItemPage*(container: isonim_dom.Element; page: InboxItemVM;

@@ -48,6 +48,7 @@
 ##   nim c -r src/common/plugin_distribution_test.nim
 
 import std/[algorithm, strutils, unittest]
+import assertion_tally
 
 import ./plugin_model
 
@@ -1010,10 +1011,8 @@ suite "PLAT-10: the verification gate, over this module's own code":
 
 # ---------------------------------------------------------------------------
 
-suite "PLAT-10: the counted-assertion tally":
-
-  test "the tally":
-    # Verification-Harness-Traps §4c: a per-check assertion count is a
-    # fingerprint, and a check that asserts its own count turns a silent skip
-    # into a red run with no second run and no human noticing.
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the tally":
+  # Verification-Harness-Traps §4c: a per-check assertion count is a
+  # fingerprint, and a check that asserts its own count turns a silent skip
+  # into a red run with no second run and no human noticing.
+  check countedAssertions == ExpectedAssertions

@@ -50,11 +50,13 @@
 ## values and call `check` nowhere.
 
 import std/[json, options, os, strutils, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui
 
-import headless_app/layout_interaction
-import headless_app/layout_model
+import ct_docking_layout/layout_interaction
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../input/mouse
 import ../layout/binding
@@ -69,7 +71,10 @@ import ./plat45_old_profiles
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it. `+ 3`: PLAT-49 part B's positive controls
 # (a lone pane's header joined; a tab's insert and append halves were seen).
-const ExpectedAssertions = 2685 + 17 + 2 + 3 + 97 + 5 - 21 + 4 + 8
+const ExpectedAssertions = 2685 + 17 + 2 + 3 + 97 + 5 - 21 + 4 + 8 + 28 + 19 + 2
+  ## + 2: the strip wheel with `tab-strip-wheel` off is no gesture.
+  ## +28 + 19 on 2026-12-07: the seven gesture verbs (Layout-Gestures §7.2) —
+  ## four checks each in the name/enum sweep — and their own block.
   ## + 8: `:close-pane` — its four checks in the every-verb sweep, and the
   ## sweeps over `LayoutVerb` (names, parse, exercised) meeting one more verb.
   ## PLAT-51: -21 — the shared default lost a pane (the Timeline, a tab of
@@ -91,10 +96,12 @@ const
     ## The three sizes CTUI-3's own suites walk, so the profile each one
     ## selects is the profile this binding is exercised on.
 
-  NodeInfoFieldCount = 8
-    ## Eight since `contributedPane` (a copied string, the leaf's contributed
-    ## identity): a new field moves this count on purpose, so the walk below
-    ## is re-read whenever `NodeInfo` grows.
+  NodeInfoFieldCount = 7
+    ## Seven since the docking core names panes by an opaque id: the leaf's
+    ## `pane` and `contributedPane` became one copied `id` (CodeTracer reads
+    ## them back through `codetracer_panes`). A field added or removed moves
+    ## this count on purpose, so the walk below is re-read whenever `NodeInfo`
+    ## changes.
     ## The counted control for the reference-freedom walk below
     ## (Verification-Harness-Traps §4b): a `fieldPairs` loop that visited
     ## nothing would satisfy "no field is a reference" for free.
@@ -1520,6 +1527,32 @@ suite "PLAT-6: the terminal front-end is a BINDING to the layout model":
         lasBadArgument
       verbsRun.incl lvClosePane
 
+    # The gesture verbs (Layout-Gestures §7.2), on the binding: each one is
+    # answered (applied, or a note saying why not, never "unknown"), `:zoom`
+    # toggles the core's zoom, and a bad argument is reported as one.
+    block:
+      let b = bindingOn(compact(), lpCompact, focus = paneTerminalOutput)
+      let geom = b.geometry(bodyFor(80, 24))
+      let z = b.runLayoutCommand(geom, ":zoom")
+      ck z.status == lasApplied and b.layout.zoom.mode == zmRegion
+      ck b.runLayoutCommand(geom, ":zoom").status == lasApplied and
+         b.layout.zoom.mode == zmOff
+      ck b.runLayoutCommand(geom, ":zoom sideways").status == lasBadArgument
+      verbsRun.incl lvZoom
+      for (line, verb) in [(":swap next", lvSwap), (":equalize", lvEqualize),
+                           (":equalize all", lvEqualize),
+                           (":toggle-axis", lvToggleAxis),
+                           (":toggle-tabbed", lvToggleTabbed),
+                           (":rotate", lvRotate), (":rotate back", lvRotate)]:
+        let a = b.runLayoutCommand(geom, line)
+        checkpoint(line & " -> " & a.message)
+        ck a.status in {lasApplied, lasNoOp}
+        ckMessageIsNeverSilent(a, line)
+        verbsRun.incl verb
+      ck b.runLayoutCommand(geom, ":swap sideways").status == lasBadArgument
+      ck b.runLayoutCommand(geom, ":arrange").status == lasNoGesture
+      verbsRun.incl lvArrange
+
     checkpoint("verbs exercised: " & $verbsRun)
     for v in LayoutVerb:
       ck v in verbsRun
@@ -1582,7 +1615,9 @@ suite "PLAT-6: the terminal front-end is a BINDING to the layout model":
       ck c.layout.tree.isVisible(paneTerminalOutput)
       ck c.interaction.kind == ikNone
 
-    # THE WHEEL, on the same protocol (buttons 64 and 65).
+    # THE WHEEL, on the same protocol (buttons 64 and 65) — with
+    # `tab-strip-wheel` on (Layout-Gestures §5.5, D10); off, the default,
+    # the wheel over a strip is no gesture.
     block:
       let c = bindingOn(compact(), lpCompact)
       let g2 = c.geometry(bodyFor(80, 24))
@@ -1590,6 +1625,10 @@ suite "PLAT-6: the terminal front-end is a BINDING to the layout model":
       let (ok, ev) = decodeMouse(sgr(65, region.area.row, region.area.col, true))
       ck ok
       ck ev.button == mbWheelDown
+      let off = c.onMouse(g2, ev)
+      ck off.status == lasNoGesture
+      ck not c.layout.tree.isVisible(paneTerminalOutput)
+      c.tabStripWheel = true
       let scrolled = c.onMouse(g2, ev)
       checkpoint("wheel down on the tab strip -> " & scrolled.message)
       ck scrolled.status == lasApplied
@@ -1685,7 +1724,7 @@ suite "PLAT-6: the terminal front-end is a BINDING to the layout model":
     # closes. Asserted as a fact so the record cannot rot.
     ck compiles(compact().tree.children)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     checkpoint("CHECKS: " & $countedAssertions)
     echo "CHECKS: ", countedAssertions
     check countedAssertions == ExpectedAssertions

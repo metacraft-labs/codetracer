@@ -58,6 +58,7 @@
 ## `programResult` goes to 1.
 
 import std/[algorithm, json, os, sequtils, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import isonim/viewmodel
@@ -505,7 +506,7 @@ suite "CTUI-7: the diff marks what the step changed, in both directions":
       ck forward[quiet].values.len > 0
       ck forward[quiet].anchorTick == forward[quiet - 1].tick
 
-  test "every fixture was examined, and the assertion tally proves it":
+  whenEveryTestRan "every fixture was examined, and the assertion tally proves it":
     ck examinedFixtures == 1
     ck verifiedFixtures + skippedFixtures == examinedFixtures
     ck verifiedFixtures >= 1
@@ -519,7 +520,7 @@ suite "CTUI-7: the diff marks what the step changed, in both directions":
     checkpoint("counted " & $countedAssertions & ", derived " & $expected)
     ck countedAssertions == expected
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

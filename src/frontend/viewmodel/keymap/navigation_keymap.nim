@@ -45,6 +45,31 @@ const
     BaseRow(chords: "Ctrl+W J", operation: "layout.focus-down", table: G, navModes: N),
     BaseRow(chords: "Ctrl+W K", operation: "layout.focus-up", table: G, navModes: N),
     BaseRow(chords: "Ctrl+W L", operation: "layout.focus-right", table: G, navModes: N),
+    # Layout-Gestures §5.4 (D1): the arrange mode, unused in Vim's CTRL-W table.
+    BaseRow(chords: "Ctrl+W A", operation: "layout.arrange-mode", table: G, navModes: N),
+    # Layout-Gestures §5.4: Vim's own CTRL-W meanings for the tiling gestures
+    # (`_`, `|` and `o` are the non-destructive zoom).
+    BaseRow(chords: "Ctrl+W W", operation: "layout.focus-next-pane", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W Shift+W", operation: "layout.focus-previous-pane", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W P", operation: "layout.focus-last", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W Shift+H", operation: "layout.move-to-edge-left", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W Shift+J", operation: "layout.move-to-edge-down", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W Shift+K", operation: "layout.move-to-edge-up", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W Shift+L", operation: "layout.move-to-edge-right", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W X", operation: "layout.swap-next", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W R", operation: "layout.rotate", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W Shift+R", operation: "layout.rotate-back", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W =", operation: "layout.equalize", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W +", operation: "layout.grow-down(edge)", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W -", operation: "layout.shrink-down(edge)", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W >", operation: "layout.grow-right(edge)", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W <", operation: "layout.shrink-right(edge)", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W _", operation: "layout.zoom", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W |", operation: "layout.zoom", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W O", operation: "layout.zoom", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W S", operation: "layout.split-out-down", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W V", operation: "layout.split-out-right", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+W Shift+T", operation: "layout.move-pane-to-new-window", table: G, navModes: N),
     BaseRow(chords: "1", operation: "layout.focus-pane(call-trace)", table: G, navModes: N),
     BaseRow(chords: "2", operation: "layout.focus-pane(editor)", table: G, navModes: N),
     BaseRow(chords: "3", operation: "layout.focus-pane(variables)", table: G, navModes: N),
@@ -213,6 +238,17 @@ const
     ##   * the terminal's chrome keys of PLAT-48 — `F12` opens the program
     ##     menu, `Ctrl+O` reveals the next docked pane — which the modal
     ##     machine had beside §4.2 and keeps in NORMAL.
+    ##   * a list or tree pane's page and end keys. Filesystem-Pane.md's
+    ##     keyboard paragraph: while the Files pane has the focus, `Up` /
+    ##     `Down` (the modal bases' `j` / `k`), `PageUp` / `PageDown`, `Home` /
+    ##     `End` move the selected row. §4.2 gives the arrows and `j` / `k`
+    ##     (`editor.scroll-line-*`, which a list pane reads as its next and
+    ##     previous row) and nothing for the other four, so under these two
+    ##     bases a replay's Files tree could not be paged or sent to its ends
+    ##     from the keyboard (PLAT-111). They are the list table's own rows, as
+    ##     CUA's and Emacs's are, and as Vim's popup menu takes `<PageUp>` /
+    ##     `<PageDown>` (`:help popupmenu-keys`); `listFocus` keeps them off
+    ##     the editor, whose page keys stay the editing layer's.
     ##   * `Enter` in the read-only Debug editor opens the tracepoint editor,
     ##     as under every base (Base-Keymaps-And-Layer-Stack.md §3.2). A
     ##     modal base's read-only editor has no editor layer (§5.5), so the row
@@ -239,6 +275,14 @@ const
     BaseRow(chords: "PageDown", operation: "palette.focus-page-down", table: PaletteTable),
     BaseRow(chords: "Enter", operation: "palette.accept", table: PaletteTable),
     BaseRow(chords: "Escape", operation: "palette.close", table: PaletteTable),
+    BaseRow(chords: "PageUp", operation: "list.focus-page-up", whenText: "listFocus",
+            table: ListTable),
+    BaseRow(chords: "PageDown", operation: "list.focus-page-down", whenText: "listFocus",
+            table: ListTable),
+    BaseRow(chords: "Home", operation: "list.focus-first", whenText: "listFocus",
+            table: ListTable),
+    BaseRow(chords: "End", operation: "list.focus-last", whenText: "listFocus",
+            table: ListTable),
     BaseRow(chords: "Up", operation: "context-menu.focus-previous", table: ContextMenuTable),
     BaseRow(chords: "Down", operation: "context-menu.focus-next", table: ContextMenuTable),
     BaseRow(chords: "Enter", operation: "context-menu.accept", table: ContextMenuTable),

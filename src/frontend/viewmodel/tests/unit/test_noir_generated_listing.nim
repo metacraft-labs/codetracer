@@ -63,6 +63,7 @@
 ## claimed, and neither derives from the other.
 
 import std/[json, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import ../../viewmodels/generated_code_anchors
 import ../../viewmodels/noir_anchor_producer
@@ -82,7 +83,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 81
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 # ---------------------------------------------------------------------------
@@ -380,11 +381,9 @@ suite "NS4: the producer reads a real artefact (GCL-A1..A6)":
     counted syncFromGenerated(anchors, 5, off).outcome == soDisabled
     counted syncFromSource(anchors, UtilsPath, 7, off).outcome == soDisabled
 
-suite "NS4 suite self-check":
-
-  test "noir_generated_listing_assertion_count_is_measured":
-    # A suite that returned early — a moved fixture, a lane without the
-    # producer — would go red HERE rather than passing quietly with fewer
-    # checks. `Verification-Harness-Traps.md` §4c: assert the fingerprint,
-    # do not diff it.
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "noir_generated_listing_assertion_count_is_measured":
+  # A suite that returned early — a moved fixture, a lane without the
+  # producer — would go red HERE rather than passing quietly with fewer
+  # checks. `Verification-Harness-Traps.md` §4c: assert the fingerprint,
+  # do not diff it.
+  check countedAssertions == ExpectedAssertions

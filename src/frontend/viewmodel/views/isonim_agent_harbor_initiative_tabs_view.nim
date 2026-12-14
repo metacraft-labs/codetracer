@@ -23,7 +23,7 @@
 ##
 ## What a tab says is the viewmodel's; the view draws it.
 
-import std/strutils
+import std/[options, strutils]
 when defined(js):
   import ./isonim_activation
 
@@ -62,23 +62,18 @@ proc countsLine*(counts: array[MilestoneStatusClass, int]): string =
     if counts[status] > 0: parts.add $counts[status] & " " & $status
   parts.join(" \xC2\xB7 ")
 
-proc renderPopupSession[R](r: R; item: SessionItem): auto =
-  ui(r):
-    tdiv(class = "ah-initiative-session ah-att-" & $item.attention, title = item.tooltip):
-      span(class = "ah-tab-mark"):
-        discard
-      span(`data-ah-cut` = "line", class = "ah-initiative-session-title"):
-        text item.title
-      span(class = "ah-initiative-session-status"):
-        text item.statusLabel
-
-proc renderPopup[R](r: R; popup: InitiativePopup): auto =
-  ## The initiative's progress popup, under its tab.
+proc renderPopup[R](r: R; popup: InitiativePopup; pie: ProgressPie): auto =
+  ## The initiative's progress popup, under its tab. Its header draws `pie`,
+  ## the pie of the tab it hangs from (`StripTab.pie`: the popup carries no
+  ## pie of its own), and its session lines the Initiatives panel's
+  ## (`renderSessionLine`), every pie on the popup's own ground
+  ## (`PopupPieGround`).
   var sessions, barHost: typeof(r.createElement("div"))
+  var pieHost: typeof(r.createElement("span"))
   let node = ui(r):
     tdiv(class = "ah-initiative-popup " & stateClass(popup.state), role = "tooltip"):
       tdiv(class = "ah-popup-head"):
-        span(class = "ah-tab-mark"):
+        span(ref = pieHost, class = "ah-line-pie"):
           discard
         span(`data-ah-cut` = "line", class = "ah-popup-title"):
           text popup.title
@@ -97,9 +92,10 @@ proc renderPopup[R](r: R; popup: InitiativePopup): auto =
         tdiv(class = "ah-popup-summary"):
           text popup.executiveSummary
       tdiv(ref = sessions, class = "ah-popup-sessions")
+  r.appendRendered(pieHost, linePie(r, pie, PopupPieGround))
   r.appendRendered(barHost, renderMilestoneBar(r, popup.statusCounts, labelled = true))
   for item in popup.sessions:
-    r.appendRendered(sessions, renderPopupSession(r, item))
+    r.appendRendered(sessions, renderSessionLine(r, item, PopupPieGround))
   node
 
 proc renderInitiativeTab[R](r: R; vm: InitiativeTabStripVM; tab: StripTab): auto =
@@ -135,7 +131,7 @@ proc renderInitiativeTab[R](r: R; vm: InitiativeTabStripVM; tab: StripTab): auto
         proc(ev: isonim_dom.Event) =
           if target.popupId.val == id: target.popupId.val = "")
   if vm.popupId.val == id:
-    r.appendRendered(node, renderPopup(r, vm.popupOf(id)))
+    r.appendRendered(node, renderPopup(r, vm.popupOf(id), tab.pie))
   res
 
 proc renderSessionTab[R](r: R; vm: InitiativeTabStripVM; tab: StripTab): auto =
@@ -159,24 +155,28 @@ proc renderOverflowTab[R](r: R; vm: InitiativeTabStripVM; tab: StripTab): auto =
   let key = if tab.kind == stkInitiative: initiativeKey(tab.id) else: sessionKey(tab.id)
   let cls = if tab.kind == stkInitiative: stateClass(tab.state)
             else: "ah-att-" & $tab.session.attention
-  ui(r):
-    tdiv(class = SessionTabOverflowItemClass & " ah-tab-overflow-item " & cls,
+  # The item's pie says its state and share; an initiative's `n/m` is in the
+  # item's tooltip (`StripTab.tooltip`), no longer on the item.
+  var pieHost: typeof(r.createElement("span"))
+  let node = ui(r):
+    tdiv(class = SessionTabOverflowItemClass & " ah-tab-overflow-item " & cls &
+                 (if tab.active: " active" else: ""),
          title = tab.tooltip, onclick = proc() = discard vm.activate(key)):
-      span(class = "ah-tab-mark"):
+      span(ref = pieHost, class = "ah-menu-pie"):
         discard
       span(`data-ah-cut` = "line", class = "ah-tab-overflow-title"):
         text tab.title
-      if tab.progressText.len > 0:
-        span(class = "ah-tab-progress"):
-          text tab.progressText
+  r.appendRendered(pieHost, menuPie(r, tab.pie, tab.active))
+  node
 
 proc renderElsewhereItem[R](r: R; vm: InitiativeTabStripVM; entry: ElsewhereSession): auto =
   let id = entry.item.id
-  ui(r):
+  var pieHost: typeof(r.createElement("span"))
+  let node = ui(r):
     tdiv(class = SessionTabOverflowItemClass & " ah-tab-overflow-item ah-att-" &
                  $entry.item.attention,
          title = entry.item.tooltip, onclick = proc() = discard vm.openSession(id)):
-      span(class = "ah-tab-mark"):
+      span(ref = pieHost, class = "ah-menu-pie"):
         discard
       span(`data-ah-cut` = "line", class = "ah-tab-overflow-title"):
         text entry.item.title
@@ -192,6 +192,9 @@ proc renderElsewhereItem[R](r: R; vm: InitiativeTabStripVM; entry: ElsewhereSess
       if entry.item.originShort.len > 0:
         span(class = "ah-tab-origin", title = "started from " & entry.item.originLabel):
           text entry.item.originShort
+  # The session's pie, on the menu's ground (no item of this menu is active).
+  r.appendRendered(pieHost, menuPie(r, entry.item.pie, false))
+  node
 
 proc renderInbox[R](r: R; vm: InitiativeTabStripVM): auto =
   ## Previous / Next session and auto-switch; a compact bar drops the
@@ -310,12 +313,20 @@ proc renderAgentHarborInitiativeTabBar*[R, N](r: R; vm: InitiativeTabStripVM): N
         # The chip takes the most severe status of the tabs it hides, as
         # in the session strip (`hiddenBarTabs`).
         let hidden = hiddenBarTabs(tabs, line.overflow)
+        # Its pie, as the session strip's chip's (`chipPie`).
+        let pie = chipPie(hidden, "tab", "tabs")
+        var pieHost: N
         let chip = ui(r):
           tdiv(class = SessionTabOverflowClass & " ah-tab-overflow-count" &
                        (if hidden.severity != hsNone: " ah-att-" & $hidden.severity else: ""),
                title = chipTitle(hidden, "tab", "tabs"),
                onclick = proc() = target.overflowOpen.val = not target.overflowOpen.val):
+            if pie.isSome:
+              span(ref = pieHost, class = "ah-chip-pie"):
+                discard
             text "+" & $line.overflow.len
+        if pie.isSome:
+          r.appendRendered(pieHost, chipPieIndicator(r, pie.get, vm.overflowOpen.val))
         r.appendRendered(bar, chip)
         if vm.overflowOpen.val:
           var menu: N

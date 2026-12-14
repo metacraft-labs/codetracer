@@ -23,15 +23,18 @@
 ## and vm-unit-js). No mocks.
 
 import std/[json, options, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../viewmodels/calltrace_vm
 import ../../viewmodels/event_log_vm
 import ../../viewmodels/[omnibar_vm, omnibar_sources]
 import ../../store/types
 from ../../store/replay_data_store import callArgsOf, callReturnTextOf
-import headless_app/layout_model
-import headless_app/layout_interaction
-import headless_app/auto_hide_hover
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
+import ct_docking_layout/layout_interaction
+import ct_docking_layout/auto_hide_hover
+import headless_app/codetracer_panes
 from headless_app/session_tabs import SessionTabAgent, agentOf, tabLabelOf,
   agentTooltipText, agentProgressText, progressPercent, NewSessionTabGlyph,
   NewSessionTabTitle
@@ -368,7 +371,7 @@ suite "PLAT-49 part B: a docked pane docks OPEN on a click":
 suite "PLAT-49 part B: the desktop's auto-hide hover timing":
 
   test "a preview after the delay; leaving closes it after the grace":
-    var h = initAutoHideHover()
+    var h = initCodeTracerAutoHide()
     let label = some(paneBuildOutput)
     ck h.pointerAt(label, false, false, 1000).cue == ahcNone
     ck h.tick(1000 + HoverPreviewDelayMs - 1).cue == ahcNone
@@ -385,7 +388,7 @@ suite "PLAT-49 part B: the desktop's auto-hide hover timing":
     ck HoverPreviewDelayMs == 300 and LeaveDismissDelayMs == 300
 
   test "leaving before the delay cancels; coming back cancels a dismissal":
-    var h = initAutoHideHover()
+    var h = initCodeTracerAutoHide()
     discard h.pointerAt(some(paneBuildOutput), false, false, 0)
     discard h.pointerAt(none(PaneKind), false, false, 100)
     ck h.tick(1000).cue == ahcNone
@@ -398,7 +401,7 @@ suite "PLAT-49 part B: the desktop's auto-hide hover timing":
     ck h.tick(3000).cue == ahcNone
 
   test "a click ends the preview; an open pane's label previews nothing":
-    var h = initAutoHideHover()
+    var h = initCodeTracerAutoHide()
     discard h.pointerAt(some(paneBuildOutput), false, false, 0)
     discard h.tick(300)
     h.clicked()
@@ -406,13 +409,13 @@ suite "PLAT-49 part B: the desktop's auto-hide hover timing":
     # The pointer still on that label: no new preview until it leaves.
     discard h.pointerAt(some(paneBuildOutput), false, true, 400)
     ck h.tick(2000).cue == ahcNone
-    var o = initAutoHideHover()
+    var o = initCodeTracerAutoHide()
     discard o.pointerAt(some(paneEventLog), false, true, 0)
     ck o.tick(1000).cue == ahcNone
 
 suite "PLAT-49 part B: a session tab's agent indicator, label and tooltip":
 
-  test "an agent working in the session: its progress on the tab":
+  test "an agent working in the session: its progress in the tooltip, not the tab's words":
     let state = AgentSessionsState(activeTabId: "t1", sessions: @[
       AgentServiceSessionEntry(tabId: "t1", title: "Implement parser",
                                lifecycle: aslRunning, milestonesCompleted: 13,
@@ -422,20 +425,21 @@ suite "PLAT-49 part B: a session tab's agent indicator, label and tooltip":
     ck a.completed == 13 and a.total == 24
     ck a.progressPercent == 54
     ck agentProgressText(a) == "13/24 milestones (54%)"
-    ck tabLabelOf("calc", a) == "calc 13/24"
+    # The tab's words are its title; its pie (`pieOf`) draws the progress.
+    ck tabLabelOf("calc") == "calc"
     ck agentTooltipText("calc", a) ==
        "calc — agent working: Implement parser — 13/24 milestones (54%)"
 
   test "no agent, a finished one: the title alone, the state said":
     let none = agentOf(AgentSessionsState())
     ck not none.present
-    ck tabLabelOf("calc", none) == "calc"
+    ck tabLabelOf("calc") == "calc"
     ck agentTooltipText("calc", none) == "calc"
     let done = agentOf(AgentSessionsState(sessions: @[
       AgentServiceSessionEntry(tabId: "x", title: "Fix", lifecycle: aslCompleted,
                                milestonesCompleted: 3, milestonesTotal: 3)]))
     ck done.present and not done.running
-    ck tabLabelOf("calc", done) == "calc"
+    ck tabLabelOf("calc") == "calc"
     ck agentTooltipText("calc", done).contains("agent completed: Fix")
 
 suite "PLAT-49 part B review: a new session tab's recording, chosen in the omnibar":
@@ -479,7 +483,6 @@ suite "PLAT-49 part B review: the status bar's file info":
     ck footerFileInfoText("") == ""
     ck footerFileInfoParts("noext") == @["unknown", "UTF-8"]
 
-suite "assertion count":
-  test "assertion count":
-    echo "CHECKS: ", countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: ", countedAssertions
+  check countedAssertions == ExpectedAssertions

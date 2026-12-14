@@ -213,8 +213,10 @@ ARMS = [
              "    return BuildPaneTarget(kind: btHistoryItem, index: 0)")],
      [(TBL, None)],
      "§3.7: a press on a history entry shows the current build"),
-    ("B1", [(STATUS, '             (if m.build.len > 0: "  " & m.build else: "")',
-             '             (if false: "  " & m.build else: "")')],
+    # B1 RE-AIMED 2026-12-01: the status text gained a busy part after the
+    # build's, so the build's line now ends in `&`.
+    ("B1", [(STATUS, '    (if m.build.len > 0: "  " & m.build else: "") &',
+             '    (if false: "  " & m.build else: "") &')],
      [(TBL, TBL_STATUSLINE), (TBL, TBL_REAL), (PTY, None)],
      "§3.10: the status line has no build indicator"),
     ("R1", [(RUNTIME, "      rt.buildCommand(bpcOpen, t.index, outcome)", "      discard")],
@@ -261,7 +263,8 @@ ARMS = [
     ("D3", [(DESKTOP_VIEW, '      r.setAttribute(span, "style", css)', "      discard")],
      [(SPEC, None)],
      "§3.5: the desktop does not draw the compiler's colours"),
-    ("D4", [(DESKTOP_STATUS, "      build: statusBuildModel())", "      build: StatusBuildModel())")],
+    # D4 RE-AIMED 2026-12-01: the status model gained fields after `build`.
+    ("D4", [(DESKTOP_STATUS, "      build: statusBuildModel(),", "      build: StatusBuildModel(),")],
      [(SPEC, None)],
      "§3.10: the desktop's status bar has no build indicator"),
     ("D5", [(DESKTOP_BUILD, "    else: vm.feedOutput(buildLine, stdout)",

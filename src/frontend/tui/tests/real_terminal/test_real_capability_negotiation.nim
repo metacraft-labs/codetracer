@@ -69,6 +69,7 @@
 ## `programResult` goes to 1.
 
 import std/[monotimes, options, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import nim_libvterm
 import term_assert
@@ -639,7 +640,7 @@ suite "CTUI-11 Tier 2: what the terminal was actually told":
     ck report.contains("colors=")
     ck report.contains("borders=")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

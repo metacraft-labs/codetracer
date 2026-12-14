@@ -79,6 +79,7 @@ import ./monarch
 import ./json_tokens
 import ./lexical
 import ../theme/editor_theme
+from codetracer_embed import DefaultColumnPolicy
 
 export lexical
 
@@ -286,28 +287,34 @@ func isAsciiLine(line: string): bool =
     if ord(ch) >= 0x80: return false
   true
 
-proc cellOffsetAtByte*(line: string; byteOffset: int): int =
-  ## How many CELLS of `line` lie strictly before `byteOffset`.
+proc cellOffsetAtByte*(line: string; byteOffset: int;
+                       tabSize = DefaultColumnPolicy.tabSize): int =
+  ## How many CELLS of `line` lie strictly before `byteOffset`, as the panes
+  ## draw the line: a tab to the next multiple of `tabSize`
+  ## (`wrap.expandTabs`, the editing core's columns), a wide glyph two.
   ##
-  ## An ASCII prefix is one cell per byte, and that is the common case by a
-  ## wide margin: the rune walk below allocates a string per rune, which is
-  ## what dominated a whole-file highlight once the parse stopped being
-  ## window-sized.
+  ## An ASCII prefix with no tab is one cell per byte, and that is the common
+  ## case by a wide margin: the rune walk below allocates a string per rune,
+  ## which is what dominated a whole-file highlight once the parse stopped
+  ## being window-sized.
   if byteOffset <= 0:
     return 0
-  var ascii = true
+  var plain = true
   for i in 0 ..< min(byteOffset, line.len):
-    if ord(line[i]) >= 0x80:
-      ascii = false
+    if ord(line[i]) >= 0x80 or line[i] == '\t':
+      plain = false
       break
-  if ascii:
+  if plain:
     return min(byteOffset, line.len)
   var bytes = 0
   for r in runes(line):
     if bytes >= byteOffset:
       break
     bytes += ($r).len
-    result += max(1, displayWidth($r))
+    if r == Rune('\t') and tabSize > 0:
+      result = (result div tabSize + 1) * tabSize
+    else:
+      result += max(1, displayWidth($r))
 
 func mergeSpans(spans: seq[SyntaxSpan]): seq[SyntaxSpan] =
   ## Adjacent spans of the same class, joined; empty spans dropped.

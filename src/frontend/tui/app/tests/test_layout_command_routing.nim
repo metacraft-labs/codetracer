@@ -92,11 +92,14 @@
 ## and call `check` nowhere.
 
 import std/[algorithm, json, options, strutils, unittest]
+import ../../../../common/assertion_tally
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 # `ProductMode` (`pmEdit`) for the Edit-mode cases, through the facade the
 # modules under test use.
 import codetracer_embed
+import viewmodels/layout_settings   # `tab-strip-wheel`
 
 import ../runtime
 import ../theme/capabilities
@@ -104,7 +107,10 @@ import ../theme/capabilities
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 597
+const ExpectedAssertions = 695
+# 597 → 695: the seven gesture verbs of Layout-Gestures §7.2 (`:swap`,
+# `:equalize`, `:zoom`, `:toggle-axis`, `:toggle-tabbed`, `:rotate`,
+# `:arrange`) — fourteen checks each, as for `:close-pane` below.
 # 583 → 597: one more layout verb (`:close-pane`) — four checks in each of
 # the three geometries of the off-by-default sweep, and two in the
 # every-verb-reaches-the-binding sweep.
@@ -765,7 +771,10 @@ suite "PLAT-6: the `:` prompt reaches the layout binding, and only on request":
         break
     ck activeNow == 1
 
-    # A WHEEL on the same strip moves it on again.
+    # A WHEEL on the same strip moves it on again — with `tab-strip-wheel`
+    # on (Layout-Gestures §5.5, D10; off by default, when the wheel over a
+    # strip is no gesture).
+    discard rt.applyLayoutSetting(lsTabStripWheel, "on", remember = false)
     let scrolled = rt.handleToken(sgrReport(65, stackRow, stackCol, true), 0'i64)
     checkpoint("wheel down on the strip -> " & scrolled.detail)
     ck scrolled.repaint
@@ -988,7 +997,7 @@ suite "PLAT-6: the `:` prompt reaches the layout binding, and only on request":
     ck not rt.layoutPersistenceEnabled()
     ck rt.layoutPersistPlanOf().intent == lpiQuarantine
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     checkpoint("CHECKS: " & $countedAssertions)
     echo "CHECKS: ", countedAssertions
     check countedAssertions == ExpectedAssertions

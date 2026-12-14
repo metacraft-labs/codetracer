@@ -5,7 +5,7 @@
 ## against the source inventory so new mutable signals fail closed until their
 ## sync class is explicit.
 
-import std/[algorithm, os, strutils, tables]
+import std/[algorithm, compilesettings, os, strutils, tables]
 
 type
   ViewModelFieldKind* = enum
@@ -41,6 +41,18 @@ type
     duplicates*: seq[string]
     invalidDerivedSignals*: seq[SignalRegistryEntry]
     invalidMemoClasses*: seq[SignalRegistryEntry]
+    unresolvedModules*: seq[string]
+      ## A module a scanned ViewModel file re-exports (`import pkg/m as A` +
+      ## `export A`) that is not on the import path. Its fields cannot be
+      ## inventoried, so the registry cannot be shown to cover them: invalid.
+
+  ViewModelInventory* = object
+    fields*: seq[ViewModelField]
+    scannedFiles*: seq[string]
+      ## Every file read, codetracer's own and the re-exported modules found
+      ## through the import path, so a suite can assert a moved ViewModel was
+      ## really reached.
+    unresolvedModules*: seq[string]
 
 proc fieldPath*(owner, field: string): string =
   owner & "." & field
@@ -52,6 +64,8 @@ proc fieldPath*(entry: SignalRegistryEntry): string =
   fieldPath(entry.owner, entry.field)
 
 proc isValid*(validation: RegistryValidation): bool =
+  if validation.unresolvedModules.len > 0:
+    return false
   validation.missing.len == 0 and
     validation.stale.len == 0 and
     validation.duplicates.len == 0 and
@@ -1174,6 +1188,92 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
   entries.addDerived("DebugControlsVM",
     ["canGoBack", "canGoForward", "historyListEntries", "topbarSurface"])
 
+  # codetracer-pm issues/2026-11-20-collab-signal-registry-misses-46-viewmodel-
+  # fields-on-agents: the fields panes gained after the registry was last
+  # completed, each classified from its own doc comment and the nearest
+  # precedent in the same ViewModel (2026-12-07).
+  entries.addMany("BuildVM",
+    ["cancelled", "buildEndTime", "number", "noun", "history", "taskName"],
+    vscBackendAuthoritative,
+    "How the current build ended, when, its number and words, its task and the finished builds before it are facts of the builds, like `running` and `buildStartTime`.")
+  entries.addEntry("BuildVM", "clockMs", vscRendererLocal,
+    "The host's clock, ticked while a build runs; each front-end measures elapsed time against its own.")
+  entries.addEntry("CalltraceStore", "answeredStop", vscBackendAuthoritative,
+    "The stop the held call-trace section was answered at is a fact of the engine's answer, like `lines`.")
+  entries.addEntry("EventLogStore", "windowSearched", vscBackendAuthoritative,
+    "Whether the rows on hand are the engine's answer to a search is a fact of the window, like `windowSource`.")
+  entries.addEntry("ReplayDataStore", "stopReported", vscBackendAuthoritative,
+    "A move reported at the stop the store already holds is a debugger event, like `positionReported`.")
+  entries.addEntry("CommandPaletteVM", "keyNavigation", vscRendererLocal,
+    "Whether the arrow keys moved onto the rows is local palette interaction, like `selectedIndex`.")
+  entries.addEntry("ConstraintsVM", "sources", vscBackendAuthoritative,
+    "The project's `.nr` sources the rows are placed against are a property of the workspace, like `report`.")
+  entries.addDerived("ConstraintsVM", ["rows"])
+  entries.addEntry("EventLogVM", "tableMetrics", vscRendererLocal,
+    "The columns' viewport a pixel front-end measured, in its own font: a measurement that must never travel.")
+  entries.addEntry("FilesystemVM", "nameEdit", vscRendererLocal,
+    "An open name field is this participant's edit in progress.")
+  entries.addEntry("FilesystemVM", "noProjectFolder", vscBackendAuthoritative,
+    "Whether the session has a project folder is a fact of the session, like `loadError`.")
+  entries.addMany("FrameViewerVM",
+    ["picture", "shownDraw", "frameDrawStart", "frameDrawCount", "drawInFrame"],
+    vscBackendAuthoritative,
+    "The frame's pixels and its draw calls, as the player reported them, like `frameImageSrc` and `drawCalls`.")
+  entries.addMany("LowLevelCodeVM",
+    ["listingKind", "cSourcePath", "rawLineByRow", "bookkeepingByRow",
+     "listingPending"],
+    vscBackendAuthoritative,
+    "What the listing holds, where it came from, its per-row mapping and a request for it in flight are facts about the artefact, like `instructions`.")
+  entries.addEntry("LowLevelCodeVM", "sourceCursor", vscPresenceAwareness,
+    "The editor's cursor as its host reports it: per-participant awareness, like `EditorVM.cursorLine`.")
+  entries.addEntry("MacroExpansionVM", "message", vscRendererLocal,
+    "The words a front-end shows on its status line after a toggle.")
+  entries.addEntry("OriginChainVM", "continuing", vscBackendAuthoritative,
+    "Chains being continued now are requests in flight, like `inFlightSummary`.")
+  entries.addEntry("SearchResultsVM", "fieldRequest", vscRendererLocal,
+    "A request for this front-end's panel to open a field; `selected` is local too.")
+  entries.addMany("TestResultsVM",
+    ["currentTab", "currentTabReplaceable", "sessionTabsShown", "testTabs",
+     "openSetting", "redirectHeld"],
+    vscRendererLocal,
+    "This front-end's session tabs, the tests that have one, the host's open policy and a modifier held now are facts of the local front-end, like `runTests`.")
+  entries.addEntry("VCSVM", "documentScroll", vscRendererLocal,
+    "The file a document tab was asked to show is a view of the local repository, like `viewMode`.")
+  entries.addMany("VerificationVM", ["runnableLabel", "runUnavailableReason"],
+    vscRendererLocal,
+    "The run THIS host can start, or why not, is a fact of the local platform, like `TestResultsVM.runAbsence`.")
+  entries.addEntry("VideoPlayerVM", "scrubRevision", vscRendererLocal,
+    "Bumped by this front-end's scrub gestures, which are local like `playState`.")
+  entries.addMany("VisualReplayPanesVM", ["available", "playerError"],
+    vscBackendAuthoritative,
+    "Whether the recording carries graphics and why the player failed are facts of the recording and its player, like `FrameViewerVM.visualReplayAvailable`.")
+  entries.addEntry("WelcomeScreenVM", "loadError", vscRendererLocal,
+    "The welcome screen is local start-up UI, like `loading`.")
+  # The cursors and expansions below follow the rule in Collaborative-ViewModel-
+  # Sessions.md ("Classifying a new field"): one that decides what the session
+  # is looking at is shared, with `requiresStableId` when it is an index; a
+  # value from a user's own settings, a host capability or per-front-end
+  # chrome is local.
+  entries.addEntry("BuildVM", "shownIndex", vscRendererLocal,
+    "Which build THIS pane shows is per-front-end chrome, like `autoScroll`.")
+  entries.addEntry("ConstraintsVM", "selected", vscSharedSessionViewState,
+    "The row the pane sits on decides what the session looks at, like `ErrorsVM.selectedIndex`.",
+    requiresStableId = true,
+    stableIdNote = "An index into `rows`; needs a stable constraint-row identity.")
+  entries.addEntry("VerificationVM", "selectedKey", vscSharedSessionViewState,
+    "The finding the pane sits on decides what the session looks at; already a stable `VerificationLine.key`.")
+  entries.addEntry("TestResultsVM", "selectedTestId", vscRendererLocal,
+    "What THIS front-end's Tests: Run would start, on a runner its host installed (`runTests`).")
+  entries.addEntry("MacroExpansionVM", "expansions", vscSharedSessionViewState,
+    "Which expansions are open decides what the session looks at, like `FilesystemVM.expandedPaths` and `OriginChainVM.expandedOrigins`.")
+  entries.addMany("LowLevelCodeVM", ["formatC", "demangleNimIdentifiers"],
+    vscRendererLocal,
+    "Read from the user's own settings (`editor.lowLevel.*`): a peer has its own.")
+  entries.addEntry("LowLevelCodeVM", "selected", vscSharedSessionViewState,
+    "The listing's cursor decides what the session looks at, like `activeOffset`.",
+    requiresStableId = true,
+    stableIdNote = "An index into `instructions`; needs a stable instruction/address identity.")
+
   entries
 
 proc registryByPath*(entries: openArray[SignalRegistryEntry]):
@@ -1429,39 +1529,128 @@ proc parseFields(line: string; owner, sourceFile: string; lineNo: int):
       result.add(ViewModelField(owner: owner, field: name, kind: kind,
         typeExpr: typeExpr, sourceFile: sourceFile, line: lineNo))
 
-proc discoverViewModelFields*(sourceRoot = "src/frontend/viewmodel"):
-    seq[ViewModelField] =
+const CompileSearchPaths* = querySettingSeq(MultipleValueSetting.searchPaths)
+  ## The import path this module was compiled with — codetracer's own, set by
+  ## its `config.nims` (which puts the nim-agents-isonim-viewmodels sibling on
+  ## it). A re-exported ViewModel is found where the compiler finds it.
+
+proc reexportedModules*(file: string): seq[string] =
+  ## The modules `file` re-exports from OUTSIDE its own tree: each
+  ## `import some/module as Alias` (the `as` and the alias may be on the next
+  ## line) whose `Alias` an `export` statement names. Relative imports (`./`,
+  ## `../`) and the standard library are not followed: the first are scanned as
+  ## codetracer's own files, the second hold no ViewModel.
+  ##
+  ## This is how CTF-M1 D87 (a) moved `AgentActivityVM` and `AgentWorkspaceVM`
+  ## to nim-agents-isonim-viewmodels while codetracer kept hosting them:
+  ## `viewmodels/agent_activity_vm.nim` imports the moved module under an alias
+  ## and exports it.
+  if not fileExists(file):
+    return
+  var code = ""
+  for line in lines(file):
+    let hash = line.find('#')
+    code.add((if hash >= 0: line[0 ..< hash] else: line))
+    code.add(' ')
+  let words = code.splitWhitespace()
+  var aliases: seq[(string, string)] = @[]
+  var exported: seq[string] = @[]
+  var i = 0
+  while i < words.len:
+    if words[i] == "import" and i + 3 < words.len and words[i + 2] == "as":
+      aliases.add((words[i + 1], words[i + 3].strip(chars = {','})))
+      i += 4
+      continue
+    if words[i] == "export":
+      var j = i + 1
+      while j < words.len:
+        let w = words[j]
+        exported.add(w.strip(chars = {','}))
+        if not w.endsWith(","): break
+        inc j
+      i = j + 1
+      continue
+    inc i
+  for (module, alias) in aliases:
+    if alias in exported and not module.startsWith(".") and
+       not module.startsWith("std/") and '/' in module:
+      result.add(module)
+
+proc resolveModule*(module: string; searchPaths: openArray[string]): string =
+  ## `module`'s file on `searchPaths`, the first that has it, or "".
+  for root in searchPaths:
+    let candidate = root / module.replace('/', DirSep) & ".nim"
+    if fileExists(candidate):
+      return candidate
+  ""
+
+proc scanViewModelFile(file: string; fields: var seq[ViewModelField])
+
+proc discoverViewModelInventory*(sourceRoot = "src/frontend/viewmodel";
+                                 searchPaths: openArray[string] =
+                                   CompileSearchPaths): ViewModelInventory =
+  ## Every exported `Signal`/`Memo` field codetracer's sessions host: those in
+  ## codetracer's own ViewModel sources, and those of every module those
+  ## sources re-export from another package, found through `searchPaths`. A
+  ## re-exported module that is not on the path is reported, never skipped,
+  ## so a viewmodels pin that moves a ViewModel cannot shrink the inventory
+  ## without the suite saying so.
+  var seen: seq[string] = @[]
   for file in viewModelSourceFiles(sourceRoot):
     if not fileExists(file):
       continue
-    var owner = ""
-    var ownerIndent = 0
-    var lineNo = 0
-    for line in lines(file):
-      inc lineNo
-      let parsedOwner = parseObjectOwner(line)
-      if parsedOwner.len > 0:
-        owner = parsedOwner
-        ownerIndent = scanDecl(line).indent
+    seen.add(file.absolutePath)
+    result.scannedFiles.add(file)
+    scanViewModelFile(file, result.fields)
+  for file in viewModelSourceFiles(sourceRoot):
+    for module in reexportedModules(file):
+      let found = resolveModule(module, searchPaths)
+      if found.len == 0:
+        result.unresolvedModules.add(module & " (re-exported by " & file & ")")
         continue
-      if owner.len == 0:
+      if found.absolutePath in seen:
         continue
-      # A field belongs to the object only while the source is still INDENTED
-      # under its declaration.  Without this the scanner would go on attributing
-      # everything below the `type` section — `proc` signatures, `let` bindings —
-      # to the last object it saw, which is exactly the false-positive risk that
-      # a tolerant parser takes on and a literal-matching one avoided by
-      # accident.
-      let scan = scanDecl(line)
-      if scan.indent >= scan.codeEnd:
-        continue  # blank or comment-only: says nothing about the body's extent
-      if scan.indent <= ownerIndent:
-        owner = ""
-        continue
-      result.add(parseFields(line, owner, file, lineNo))
-  result.sort(proc(a, b: ViewModelField): int =
+      seen.add(found.absolutePath)
+      result.scannedFiles.add(found)
+      scanViewModelFile(found, result.fields)
+  result.fields.sort(proc(a, b: ViewModelField): int =
     let byPath = cmp(a.fieldPath, b.fieldPath)
     if byPath != 0: byPath else: cmp(a.sourceFile, b.sourceFile))
+
+proc discoverViewModelFields*(sourceRoot = "src/frontend/viewmodel"):
+    seq[ViewModelField] =
+  ## The fields of `discoverViewModelInventory`. Prefer that one: this drops
+  ## the unresolved modules, so it cannot tell a complete inventory from one
+  ## missing a moved ViewModel.
+  discoverViewModelInventory(sourceRoot).fields
+
+proc scanViewModelFile(file: string; fields: var seq[ViewModelField]) =
+  ## One file's exported `Signal`/`Memo` fields, appended to `fields`.
+  var owner = ""
+  var ownerIndent = 0
+  var lineNo = 0
+  for line in lines(file):
+    inc lineNo
+    let parsedOwner = parseObjectOwner(line)
+    if parsedOwner.len > 0:
+      owner = parsedOwner
+      ownerIndent = scanDecl(line).indent
+      continue
+    if owner.len == 0:
+      continue
+    # A field belongs to the object only while the source is still INDENTED
+    # under its declaration.  Without this the scanner would go on attributing
+    # everything below the `type` section — `proc` signatures, `let` bindings —
+    # to the last object it saw, which is exactly the false-positive risk that
+    # a tolerant parser takes on and a literal-matching one avoided by
+    # accident.
+    let scan = scanDecl(line)
+    if scan.indent >= scan.codeEnd:
+      continue  # blank or comment-only: says nothing about the body's extent
+    if scan.indent <= ownerIndent:
+      owner = ""
+      continue
+    fields.add(parseFields(line, owner, file, lineNo))
 
 proc validateRegistry*(inventory: openArray[ViewModelField];
                        entries: openArray[SignalRegistryEntry]):
@@ -1495,6 +1684,14 @@ proc validateRegistry*(inventory: openArray[ViewModelField];
     if not byPath.hasKey(field.fieldPath):
       result.missing.add(field)
 
+proc validateRegistry*(inventory: ViewModelInventory;
+                       entries: openArray[SignalRegistryEntry]):
+    RegistryValidation =
+  ## `validateRegistry` over a whole inventory: also invalid when a
+  ## re-exported module could not be found.
+  result = validateRegistry(inventory.fields, entries)
+  result.unresolvedModules = inventory.unresolvedModules
+
 proc formatValidation*(validation: RegistryValidation): string =
   var chunks: seq[string] = @[]
   if validation.missing.len > 0:
@@ -1519,4 +1716,7 @@ proc formatValidation*(validation: RegistryValidation): string =
     for entry in validation.invalidMemoClasses:
       values.add(entry.fieldPath)
     chunks.add("memos not marked derived/non-signal: " & values.join(", "))
+  if validation.unresolvedModules.len > 0:
+    chunks.add("re-exported modules not on the import path: " &
+               validation.unresolvedModules.join(", "))
   chunks.join("\n")

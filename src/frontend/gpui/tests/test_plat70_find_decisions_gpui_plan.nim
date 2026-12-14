@@ -20,6 +20,7 @@
 ## the product's.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unicode,
             unittest]
@@ -301,7 +302,6 @@ suite "OQ-F7: `/` in the folder window":
     ck want.len == 2
     ck got == want
 
-suite "OQ-F5 – OQ-F7 in GPUI: the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

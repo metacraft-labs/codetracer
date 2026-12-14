@@ -30,6 +30,7 @@
 ## ceiling, and a threshold that is not a case's subject is widened.
 
 import std/[json, options, os, posix, sequtils, sets, strutils, times, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[owner]
 import isonim_gpui/[bindings, renderer]
@@ -37,7 +38,8 @@ import isonim_gpui/[bindings, renderer]
 import codetracer_embed
 import backend/mock_backend
 import plugin_host/[protocol, supervisor]
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import ../app/shell
 import ../app/leaves
 import ../../view_vocabulary/[editor_surface, pane_views]
@@ -91,7 +93,7 @@ proc newHome(capture = false; flameMode = ""; flameSettings: JsonNode = nil): st
       $(%*{"plugins": {"acme-tools.flame": {"settings": settings}}}))
   putEnv("CODETRACER_COMPONENTS_ROOT", result / "components")
   putEnv("CODETRACER_USER_ROOT", result / "user-root")
-  putEnv("XDG_STATE_HOME", result / "state")
+  putEnv("CODETRACER_HOME", result / "ct-home")   # the plugin logs, and all other state
 
 proc newSession(): SessionViewModel =
   let mock = newMockBackendService(autoRespond = true)
@@ -467,11 +469,11 @@ suite "GPUI: the window's plugins (host/gpui_plugins)":
   test "Show pane places a plugin's pane as a tab beside the Variables stack":
     let tree = sharedDefaultLayout().tree
     let cmd = tree.pluginPaneCommand("acme-tools.metrics/overview", "Metrics")
-    ck cmd.kind == lcAddContributedPane
-    ck cmd.addContributedAfter == some(paneState)
+    ck cmd.kind == lcAddPane and cmd.addedFromOutside
+    ck cmd.addAfter == some(paneId(paneState))
     # With no anchor placed, it still goes somewhere.
     let bare = contributedPaneNode("acme-tools.flame/flame", "Flame", 1.0)
-    ck bare.pluginPaneCommand("acme-tools.metrics/overview", "Metrics").addContributedAfter.isNone
+    ck bare.pluginPaneCommand("acme-tools.metrics/overview", "Metrics").addAfter.isNone
 
   test "a key on a focused plugin pane goes to its view, and the plugin answers it":
     let home = newHome()
@@ -585,6 +587,6 @@ suite "GPUI: the window's plugins (host/gpui_plugins)":
     ck markers.len == 1
     ck markers.len == 1 and elementText(markers[0]) == "★"
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     ck CHECKS == 165
     echo "CHECKS: ", CHECKS

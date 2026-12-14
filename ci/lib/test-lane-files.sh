@@ -337,6 +337,7 @@ main-process
 frontend-native-units
 frontend-js
 vm-unit
+docking-layout
 vm-unit-js
 vm-unit-wasm
 plugin-tls
@@ -354,6 +355,8 @@ ct-test-incremental-e2e
 ct-test-certificates
 vm-recorder-gated
 m16-release-gate
+cs-m8d-nix-completion
+cs-m8d-package-completion
 ct-providers
 visual-replay-gate
 agentic-headless
@@ -395,6 +398,7 @@ test_lane_description() {
 	frontend-native-units) echo "src/frontend/tests suites that compile with the C backend" ;;
 	frontend-js) echo "src/frontend/tests suites that must run under node" ;;
 	vm-unit) echo "ViewModel unit suites under src/frontend/viewmodel/tests/unit" ;;
+	docking-layout) echo "the docking-layout package's own suites (libs/ct-docking-layout/tests), compiled with nothing of CodeTracer's on the path" ;;
 	vm-unit-js) echo "the same ViewModel unit suites, JS backend via node" ;;
 	vm-unit-wasm) echo "the same ViewModel unit suites, WASM backend (nim c --cpu:wasm32 via Emscripten) under node" ;;
 	plugin-tls) echo "plugins' TLS connections against a real TLS server (needs -d:ssl and openssl)" ;;
@@ -412,6 +416,8 @@ test_lane_description() {
 	ct-test-certificates) echo "ct-test test-certificate issuance, verification and conformance vectors" ;;
 	vm-recorder-gated) echo "recorder-gated column/formatted-view/statement-step suites" ;;
 	m16-release-gate) echo "M16 ct-test release gate" ;;
+	cs-m8d-nix-completion) echo "ct from its Nix package, installed into a scratch profile, completes in fresh bash, zsh and fish" ;;
+	cs-m8d-package-completion) echo "ct from its .deb and .rpm, unpacked into a scratch root, completes in fresh bash, zsh and fish" ;;
 	ct-providers) echo "cross-language ct-test provider suites" ;;
 	visual-replay-gate) echo "visual-replay regression gate (codetracer-side files)" ;;
 	agentic-headless) echo "agentic CodeTracer headless matrix" ;;
@@ -493,6 +499,19 @@ test_lane_recipe() {
 		# COMPILES `ct_test.nim` — it is the `ct-test` CLI later suites use,
 		# not a suite. The runner executes it and scores its usage text.
 		echo "test-m16-release-gate"
+		;;
+	cs-m8d-nix-completion)
+		# ci/test/e2e-cs-m8d-nix-installed-tool-completes.sh installs ct's Nix
+		# package into a scratch profile and runs the suite against it
+		# (CT_NIX_PROFILE). Without the profile there is nothing to complete.
+		echo "test-nix-installed-ct-completes"
+		;;
+	cs-m8d-package-completion)
+		# ci/test/cs-m8d-packages-carry-completion-files.sh builds (or is
+		# given) the AppImage, .deb and .rpm, unpacks each into a scratch root
+		# and runs the suite once per package (CT_PACKAGE_ROOT,
+		# CT_PACKAGE_ZSH_DIR, CT_PACKAGE_BIN).
+		echo "test-packages-carry-completion-files"
 		;;
 	ct-providers)
 		# `ci/test/ct-providers.sh` builds the native/js/ruby recorder siblings
@@ -811,6 +830,15 @@ test_lane_extra_flags() {
 		# the incremental/ subtree, because `ct-test` ships it as a standalone
 		# process seam).
 		echo "--path:src"
+		;;
+	docking-layout)
+		# `--skipParentCfg`: the repository's config.nims puts CodeTracer's
+		# source roots on every compile; the package's suites must compile
+		# without them, so only `libs/ct-docking-layout/tests/config.nims`
+		# (the package root and the tests directory) is read. A package
+		# module that reached into CodeTracer would not compile here, and
+		# `ci/test/docking-layout-standalone.sh` proves that by planting one.
+		echo "--skipParentCfg"
 		;;
 	vm-unit | vm-unit-js | vm-unit-wasm | vm-collab-units | vm-collab-integration | vm-native | vm-js | vm-gui-headless | vm-recorder-gated | host-instantiations)
 		# The ViewModel suites import their subjects by bare module name.
@@ -1259,11 +1287,20 @@ test_lane_files() {
 		# keeping its nodes across a redraw that changes nothing, so a press
 		# on "+" whose release comes after a redraw still clicks it.
 		echo src/frontend/tests/session_tab_strip_redraw_test.nim
+		# `calm_subtab_layout_test.nim` holds a same-workspace recording
+		# sub-tab to opening with its recording's layout, the debugger's
+		# panels and no Constraints pane, not the workspace's arrangement.
+		echo src/frontend/tests/calm_subtab_layout_test.nim
 		# `debug_toolbar_follows_active_tab_test.nim` holds the window's one
 		# debugger toolbar to driving the tab on screen: its step, Run to
 		# Entry and history jump reach the active tab's views mediator, not
 		# the one that was active when the toolbar's routes were built.
 		echo src/frontend/tests/debug_toolbar_follows_active_tab_test.nim
+		# `launch_welcome_caption_model_test.nim` holds the welcome screen a
+		# launch opens on to a complete caption-bar model (issue #884): the
+		# menu component and the program menu, so the menu shell shows the
+		# navigation menu and, on Linux and Windows, the window buttons.
+		echo src/frontend/tests/launch_welcome_caption_model_test.nim
 		# `menu_chord_lookups_dom_test.nim` holds one menu build (every
 		# `data.redraw()` makes one) to asking the key router for each item's
 		# chord once, not once per item per sibling.
@@ -1275,6 +1312,13 @@ test_lane_files() {
 		# DapApi: a core request reaches the wire, its answer reaches that
 		# request, and a move event moves a session attached over it.
 		echo src/frontend/tests/wasm_pane_transport_test.nim
+		# `noir_m2_dom_test.nim` holds the Noir M2 fixes to the DOM they draw
+		# (Field formatting and its hex `title`, the event log's trace rows,
+		# the flow's chips). It is `nim js -d:ctRenderer` under jsdom; laned
+		# in `frontend-native-units` by the directory's default, it failed to
+		# compile there (jsffi on the C backend) and so ran nowhere
+		# (codetracer-pm issues/2026-12-05-noir-m2-dom-test-is-in-a-c-lane-and-never-runs.md).
+		echo src/frontend/tests/noir_m2_dom_test.nim
 		# `value_provenance_dom_test.nim` holds the desktop to READING a
 		# checkout's `.codetracer/visualisers.toml` when a trace opens and to
 		# naming the visualiser that drew a value in the value span's `title`
@@ -1313,6 +1357,18 @@ test_lane_files() {
 		# `shared_rows_keyboard_dom_test.nim`: Enter and Space on a shared
 		# view's `role="button"` row are its click, in a real DOM.
 		echo src/frontend/tests/shared_rows_keyboard_dom_test.nim
+		# `fdr1_core_ui_dom_test.nim`: JS-DOM regressions for FDR-1 shared
+		# core UI fixes (VARIABLES/FILES loading, origin badge tooltip,
+		# Low Level Code tooltips, Call Trace flex pixel overflow).
+		echo src/frontend/tests/fdr1_core_ui_dom_test.nim
+		# `flow_redraw_and_location_dom_test.nim`: JS-DOM regressions for
+		# FlowComponent.redrawFlow preserving liveness/flow, adoptWindows
+		# rejecting mismatched updateLocationName, disconnected trace viewZone
+		# refresh guard, and nil-safe hide/showDomElement.
+		echo src/frontend/tests/flow_redraw_and_location_dom_test.nim
+		# `flow_present_on_draw_dom_test.nim`: the desktop editor presents a flow
+		# value when it draws it (a line's step, a loop's pass), once, and no other.
+		echo src/frontend/tests/flow_present_on_draw_dom_test.nim
 		# `row_links_dom_test.nim`: with a host's link builder (Shared-DOM-
 		# Front-Ends D10), a plain click on a shared row's link is the row's
 		# click and does not navigate; a modified click is the browser's.
@@ -1524,6 +1580,31 @@ test_lane_files() {
 		# the events. Needs `git` on PATH; writes only under one `mkdtemp`
 		# directory, which it removes.
 		echo src/frontend/tests/renderer_fs_watch_test.nim
+		# `agent_harbor_follower_test.nim` drives the main process's Agent
+		# Harbor follower (`index/agent_harbor_follower.nim`, manager decision
+		# D92) with two registered windows against a private, real `ah
+		# server` started from node (nim-agent-harbor's
+		# `testing/real_server_node`): the server it chooses, one connection
+		# for every window, each window's listing answered to it alone, a
+		# closed window dropped and the follower stopped with the last one, a
+		# refused key reported as the listing's error; the inbox (CTF-M7) on
+		# the same follower, its stream's state to both windows and a read's
+		# or a press's answer to the asking window alone. Needs `ah` (or
+		# `AH_SERVER_BIN`) and `git` on PATH, and fails without a server
+		# binary; writes only under one `mkdtemp` directory and the server's
+		# own `/tmp/ahk*` directory, both removed.
+		echo src/frontend/tests/agent_harbor_follower_test.nim
+		# `agent_harbor_window_feed_test.nim` joins a window's feed
+		# (`viewmodel/host/agent_harbor_window_feed.nim`) to the main
+		# process's follower through a loopback in place of Electron's IPC,
+		# against a private, real `ah server`, with the session strip over
+		# the feed's source: the strip lists the server's sessions and a new
+		# one from its frame, a refused key is the strip's error with the
+		# words "Agent Harbor must be configured for this client", the
+		# window's Inbox reads through the main process and settles on the
+		# server's answer (CTF-M7), and with no server the feed says why.
+		# Needs what the suite above needs.
+		echo src/frontend/tests/agent_harbor_window_feed_test.nim
 		# `electron_vcs_refresh_async_test.nim` drives the same facade's
 		# `status` and `log` — the two reads the VCS pane's auto-refresh makes
 		# every 5 s and on focus — over real repositories (clean, modified,
@@ -1563,6 +1644,7 @@ test_lane_files() {
 		# through the main process's handler (`index/word_wrap_state`) into
 		# a real state directory, and reads it back as the next start does.
 		echo src/frontend/tests/word_wrap_state_test.nim
+		echo src/frontend/tests/config_file_write_node_test.nim
 		#
 		# `index_serves_deployment_cache_classes_test.nim` asks the running
 		# server for two files and compares the `Cache-Control` it sends with
@@ -1754,13 +1836,21 @@ test_lane_files() {
 		# clients to one ACP session each (`index/served_client` contexts).
 		# `acp_git_visible_changes_test.nim` holds the same module's git change
 		# detection to the files whose content changed, with no index write.
+		# `caption_pie_test.nim` holds the web caption indicator's progress pie
+		# (`ui/caption_bar_progress.captionPieOf`) to its role and words for
+		# every agent state; JS-only because the caption is a web-only module.
 		# `component_ids_across_sessions_test.nim` (#835) imports `utils.nim`,
 		# whose `generateId` reads every tab's `componentMapping` through the same
 		# JS-only `Data`; it holds editor and diff ids unique across the window.
+		# `about_dialog_test.nim` holds the desktop's About CodeTracer dialog
+		# (`ui/about_dialog`) to the shared About model; JS-only because the
+		# desktop compiles the notices into its bundle and its `ui/` is JS.
 		printf '%s\n' \
+			src/frontend/tests/about_dialog_test.nim \
 			src/frontend/tests/acp_git_visible_changes_test.nim \
 			src/frontend/tests/acp_notification_test.nim \
 			src/frontend/tests/acp_sessions_per_client_test.nim \
+			src/frontend/tests/caption_pie_test.nim \
 			src/frontend/tests/component_ids_across_sessions_test.nim \
 			src/frontend/tests/component_registry_binding_test.nim \
 			src/frontend/tests/dap_refusal_surfaces_test.nim \
@@ -1916,7 +2006,9 @@ test_lane_files() {
 				'/test_view_census\.nim$' \
 				'/test_vcs_working_tree\.nim$' \
 				'/test_vcs_content_id\.nim$' \
-				'/test_native_file_tree_operations\.nim$' |
+				'/test_agent_ui_mcp_config_native\.nim$' \
+				'/test_native_file_tree_operations\.nim$' \
+				'/test_agent_harbor_task_link_native\.nim$' |
 			_tlf_reject "${_TLF_VM_UNIT_JS_NOT_SHIPPED[@]}"
 		# The second rejection is a different kind of reason from the first:
 		# those suites compile here, but their subject ships in no `nim js`
@@ -2197,8 +2289,21 @@ test_lane_files() {
 				'/test_platform_desktop_native\.nim$' \
 				'/test_project_action_runner\.nim$' \
 				'/test_native_file_tree_operations\.nim$' \
+				'/test_agent_ui_mcp_config_native\.nim$' \
 				'/test_plugin_process_host\.nim$' \
-				'/test_ct_lens_plugins\.nim$'
+				'/test_ct_lens_plugins\.nim$' \
+				'/test_agent_harbor_task_link_native\.nim$'
+		# FOURTEEN entries since the native host's UI-control MCP descriptor:
+		# `test_agent_ui_mcp_config_native` drives `host/native_agent_host`, whose
+		# live worker runs on a `Thread`, which this lane's `--threads:off` build
+		# has not got ("undeclared identifier: 'Thread'", CI job 146147931322).
+		# The portable cases stay in `test_agent_ui_mcp_config`, which runs here.
+		# THIRTEEN entries since the Agent Harbor task link: its native
+		# desktop case drives `host/desktop_native`, whose content-id host
+		# spawns processes through `runquota_process`. Under Emscripten that
+		# module's `pidfd_open` is `syscall(434, …)` with no declaration, so the
+		# suite did not compile (CI job 144073951894). The portable cases stay in
+		# `test_agent_harbor_task_link`, which runs here.
 		# TWELVE entries since the `ct-lens` plugin package: its suite, like
 		# the supervisor's, forks and execs real plugin processes.
 		# ELEVEN entries since Extensibility-Model.md §11: the plugin
@@ -2501,6 +2606,16 @@ test_lane_files() {
 			_tlf_keep_matching_file '^[[:space:]]*import[[:space:]]+((\.\./)*recorder_gate|(\.\./)*headless_session)([[:space:],]|$)'
 		;;
 
+	cs-m8d-nix-completion)
+		# One suite, run by its script against a profile it makes first.
+		echo src/tests/cli/e2e_cs_m8d_nix_installed_tool_completes.nim
+		;;
+
+	cs-m8d-package-completion)
+		# One suite, run by its script once per package root it unpacks.
+		echo src/tests/cli/e2e_cs_m8d_package_root_completes.nim
+		;;
+
 	m16-release-gate)
 		# ENUMERATED ON PURPOSE, and this is the one place that is defensible:
 		# ci/test/m16-release-gate.sh runs these in a fixed order, wraps
@@ -2539,6 +2654,7 @@ test_lane_files() {
 			src/ct_test/ruby_providers_test.nim \
 			src/ct_test/cs_m14_ct_test_collects_through_entry_test.nim \
 			src/ct_test/ct_test_collects_own_unittest_test.nim \
+			src/ct_test/ct_test_runs_each_own_test_alone_test.nim \
 			src/ct_test/contracts_test.nim \
 			src/ct_test/discovery_test.nim \
 			src/ct_test/run_orchestration_test.nim \
@@ -2591,6 +2707,12 @@ test_lane_files() {
 
 	book-isonim)
 		_tlf_find docs/book-isonim/tests 'test_*.nim'
+		;;
+
+	docking-layout)
+		# The package's suites, against a sample product of their own
+		# (`tests/sample_panes.nim`), never CodeTracer's catalogue.
+		_tlf_find libs/ct-docking-layout/tests 'test_*.nim'
 		;;
 
 	tui)

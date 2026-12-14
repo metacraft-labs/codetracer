@@ -53,6 +53,8 @@
 import std/strutils
 
 import ./decoration
+from ./selection import ColumnPolicy
+from ./wrap import expandTabs
 
 import ../../../common/view_vocabulary/editor_rows
 
@@ -62,6 +64,12 @@ type
   RowProjection* = object
     ## Everything a row needs that is not a decoration.
     doc*: string
+    policy*: ColumnPolicy
+      ## The columns the rows are DRAWN in: each row's `text` is its line with
+      ## the tabs expanded at `policy` (`wrap.expandTabs`), so a front end
+      ## that counts the text's cells counts the editing core's columns — the
+      ## caret's, the selection cells', the wrap rows'. The zero value
+      ## (`tabSize` 0) leaves the text as the document holds it.
     decorations*: DecorationSet
     viewportTop*: int
       ## 1-based, the same base `EditorRow.line` is in and the same base
@@ -323,7 +331,7 @@ proc editorRowsOf*(p: RowProjection): seq[EditorRow] =
                 (line >= p.heldFrom and line <= p.heldTo)) and
                line notin p.requested
     var row = EditorRow(line: line, held: held,
-                        text: if held: ls[idx] else: "",
+                        text: if held: expandTabs(ls[idx], p.policy) else: "",
                         pointer: eptNone, mark: emNone, flow: efsUnknown,
                         values: @[])
     let lo = starts[idx]

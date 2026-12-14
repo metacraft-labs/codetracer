@@ -355,7 +355,8 @@ proc applyDeepReviewEvidence*(vm: AgenticSessionVM;
     vm.deepReview.setTraceContexts(@[
       DeepReviewTraceContextEntry(id: 1,
         label: if session.evidence.testName.len > 0:
-          session.evidence.testName else: "recorded test")
+          session.evidence.testName else: "recorded test",
+        recordingId: session.evidence.traceId)
     ])
     vm.deepReview.setSelectedTraceContextId(1)
     vm.deepReview.setFiles(reviewFiles)
@@ -405,7 +406,8 @@ proc agenticReviewDataset*(vm: AgenticSessionVM): ReviewDataset =
   # review that names its run rather than crashing on the read.
   if not vm.deepReview.isNil:
     for ctx in vm.deepReview.traceContexts.val:
-      result.traceContexts.add(VCSTraceContextRow(id: ctx.id, label: ctx.label))
+      result.traceContexts.add(VCSTraceContextRow(id: ctx.id, label: ctx.label,
+        recordingId: ctx.recordingId))
   if result.traceContexts.len == 0 and result.files.len > 0:
     # A review always has at least the run that produced it; naming it after
     # the recorded test is what `applyDeepReviewEvidence` does, and the

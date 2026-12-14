@@ -73,16 +73,30 @@
 
     # The wasm recorder (`wazero`), including the Stylus replay host
     # (`wazero run -stylus`). Its package links the CTFS trace writer, so the
-    # binary in the dev shells records.
+    # binary in the dev shells records. The trace writer follows this repo's
+    # `codetracer-trace-format-nim`, as the python, ruby, js and shell recorders
+    # do. Its own lock pinned a trace-format whose flake overrides an input
+    # three deep, and the dev-env's Nix 2.28.5 cannot read that once develop
+    # mode substitutes the wasm-recorder checkout
+    # (ci/test/dev-env-sibling-overrides-lock-test.sh).
     wazero = {
       url = "github:metacraft-labs/codetracer-wasm-recorder/agents";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.codetracer-trace-format-nim.follows = "codetracer-trace-format-nim";
       flake = true;
     };
 
     nix-blockchain-development = {
       url = "github:metacraft-labs/nix-blockchain-development";
       inputs.nixpkgs.follows = "nixpkgs";
+      # Its nixos-modules (devops-modules before e03e550) carries a reprobuild
+      # input of its own, so this lock holds a second reprobuild node for it.
+      # Nothing here builds that one. Do not follow the root `reprobuild` into
+      # it: `inputs.nixos-modules.inputs.reprobuild.follows` is two inputs
+      # deep, and the dev-env's Nix 2.28.5 cannot read it once develop mode
+      # substitutes this checkout. A nested `repro exec` then fails with
+      # "cannot find flake 'flake:nixos-modules'"
+      # (ci/test/dev-env-sibling-overrides-lock-test.sh).
       flake = true;
     };
 
@@ -457,28 +471,25 @@
       flake = false;
     };
 
-    # Non-flake inputs: the two shared-memory libraries io-mon's interpose shim
-    # and CLI are built on (io-mon `config.nims`, `scripts/build_shim.sh`).
-    # Pinned at the revisions repro.lock pins (the push gate requires the two
-    # locks to agree), which are what this project's siblings build against,
-    # for the monitor the Nix package ships (`ct-io-mon` in
-    # nix/packages/default.nix: `ct test run`'s read-set capture). Move them
+    # Non-flake input: the shared-memory set io-mon's interpose shim and CLI
+    # are built on (io-mon `config.nims`, `scripts/build_shim.sh`). io-mon no
+    # longer uses nim-shm-queue (io-mon 34306f1), so that library is not an
+    # input. Pinned at the revision repro.lock pins (the push gate requires
+    # the two locks to agree), which is what this project's siblings build
+    # against, for the monitor the Nix package ships (`ct-io-mon` in
+    # nix/packages/default.nix: `ct test run`'s read-set capture). Move it
     # with `repro lock update`.
     #
-    # Both are ALSO reprobuild dependencies, and the push gate compiles the
-    # pinned reprobuild against THESE pins in develop mode, so neither may be
+    # It is ALSO a reprobuild dependency, and the push gate compiles the
+    # pinned reprobuild against THIS pin in develop mode, so it may not be
     # behind the revision the pinned reprobuild's own flake.lock locks
-    # (`nim-shm-queue-src` / `nim-shm-gset-src`). Moving reprobuild means
-    # checking them too: reprobuild 2f7cb5db52 calls `insertShardIndex`, which
-    # nim-shm-gset first has at fc0c74478d, and the bump that left this input
-    # at 0b2896a blocked every push. scripts/test-reprobuild-dependency-pins.sh
+    # (`nim-shm-gset-src`). Moving reprobuild means checking it too:
+    # reprobuild 2f7cb5db52 calls `insertShardIndex`, which nim-shm-gset first
+    # has at fc0c74478d, and the bump that left this input at 0b2896a blocked
+    # every push. scripts/test-reprobuild-dependency-pins.sh
     # (`just test-reprobuild-dependency-pins`) enforces it.
-    nim-shm-queue = {
-      url = "github:metacraft-labs/nim-shm-queue/0d6049997d77421b6e4748f819657cf6042e9508";
-      flake = false;
-    };
     nim-shm-gset = {
-      url = "github:metacraft-labs/nim-shm-gset/803a4faa23f985ad9697437603436f2f784072be";
+      url = "github:metacraft-labs/nim-shm-gset/d0bef92147533b0767246dc37f0340c358c91e0d";
       flake = false;
     };
 
@@ -488,16 +499,18 @@
     # 8b8faa8; io-mon `config.nims` resolves the library through
     # `CLI_SPEC_SRC`), so `ct-io-mon` in nix/packages/default.nix hands this to
     # io-mon's build. `ct`'s own command line is built against the
-    # `libs/nim-cli-spec` submodule (config.nims), not this input. Pinned, like
-    # the two libraries above, at the revision repro.lock pins (the push gate
-    # requires the two locks to agree). It may not be behind the clispec the
+    # `libs/nim-cli-spec` submodule (config.nims), not this input; the two are
+    # kept at the same revision (4b25b3f, which `libs/nim-confutils` 7ac80e9
+    # requires), so io-mon and ct print help and errors with the same clispec.
+    # Pinned, like the two libraries above, at the revision repro.lock pins
+    # (the push gate requires the two locks to agree). It may not be behind the clispec the
     # locked `io-mon` builds against (its own flake.nix pins
     # `nim-cli-spec-src`: 5380e20c at io-mon 1c1aa678), nor behind the one
     # the pinned reprobuild locks (dc7c08aa at reprobuild 0dfd6a0f;
     # scripts/test-reprobuild-dependency-pins.sh checks that). Move it with
     # `repro lock update nim-cli-spec`, which moves this URL and both locks.
     nim-cli-spec = {
-      url = "github:metacraft-labs/nim-cli-spec/dc7c08aac8cac11470cdf5e7fbcec88f9e8eb93c";
+      url = "github:metacraft-labs/nim-cli-spec/4b25b3fda304a567be036dfadbe4ef42b0c93924";
       flake = false;
     };
 
@@ -575,7 +588,7 @@
     # 2026-09-30) and have never been promoted to `dev`, whose tip has not
     # moved since 2026-09-29.
     reprobuild-packages = {
-      url = "github:metacraft-labs/reprobuild-packages/7559a1c9648c45117381d6ab38829dfa6177d701";
+      url = "github:metacraft-labs/reprobuild-packages/2b0f2d99b2ec4b17f232cadf2df88bf86596c63a";
       flake = false;
     };
 

@@ -19,7 +19,7 @@ from std/unicode import runes, Rune, `$`
 import isonim/core/signals
 import nim_agents_isonim_viewmodels/agent_harbor/[initiatives_vm, initiative_progress_vm]
 from ../../viewmodel/views/agent_harbor_words import
-  statusCountsText, milestoneMetaParts, InitiativeSessionLinesShown,
+  statusCountsText, milestoneMetaParts, initiativeTooltip, InitiativeSessionLinesShown,
   InitiativesLoadingText, InitiativesEmptyText, ProgressEmptyText
 
 import ./ah_tui_canvas
@@ -230,17 +230,15 @@ proc drawCurrent*(c: var AhCanvas; parent: AhNode; row, col, width: int; text: s
   discard c.text(n, row, col + w + 1, max(1, width - w - 1), text, c.p.textBody)
 
 proc drawSessionLine*(c: var AhCanvas; parent: AhNode; item: SessionItem;
-                      row, col, width: int; onGround = false) =
-  ## One of an initiative's sessions: its mark, title and status word.
-  ## `onGround`: the mark takes its role's ink readable on the ground under
-  ## it (`markOn`), else only on the plain panel ground (`markOnPanel`), as
-  ## `drawMilestoneBar`'s.
+                      row, col, width: int) =
+  ## One of an initiative's sessions (the Initiatives panel and the popup
+  ## alike): its progress pie (`SessionItem.pie`), title and status word.
+  ## The pie takes the inks of the cell it is drawn on: the row's ground
+  ## (the panel, the band or the selected row) or the popup's dropped one.
   let n = c.node(parent, row, col, width, 1, [("session", item.id),
                                               ("attention", $item.attention),
                                               ("tooltip", item.tooltip)])
-  let ground = c.bgAt(row, col)
-  let m = c.p.markOf(item.attention)
-  discard c.mark(n, row, col, if onGround: c.p.markOn(m, ground) else: c.p.markOnPanel(m, ground))
+  discard c.pie(n, row, col, item.pie, c.bgAt(row, col))
   let sw = widthOf(item.statusLabel)
   # Two cells before the right-aligned status word, as a menu item keeps
   # before its origin (`StatusWordGap`).
@@ -259,7 +257,11 @@ proc drawSessionLine*(c: var AhCanvas; parent: AhNode; item: SessionItem;
 
 proc drawInitiativeRow(c: var AhCanvas; parent: AhNode; vm: InitiativesVM;
                        row: InitiativeRow; index, top, col, width, legendSlot: int): int =
-  ## One initiative and, unless folded, its sessions. Returns its rows.
+  ## One initiative and, unless folded, its sessions. Returns its rows. Its
+  ## line is the fold control, its progress pie (`InitiativeRow.pie`, in
+  ## the inks of the cell it is drawn on: the row's ground) and its title,
+  ## which takes the rest of the line; its milestones are the pie's words
+  ## (its `pie-label` fact, and the row's `tooltip`), not on the line.
   let id = row.id
   let wide = width * CellPx >= WidePanelPx
   let infoW = if wide: min(WideInfoMaxCells, (width - 2 - 4) div 2) else: width - 2
@@ -294,20 +296,18 @@ proc drawInitiativeRow(c: var AhCanvas; parent: AhNode; vm: InitiativesVM;
     c.area("initiative", top, col, width, height, ground)
   let n = c.node(parent, top, col, width, height,
                  [("initiative", id), ("state", $row.state), ("selected", $selected),
-                  ("folded", $row.folded)])
+                  ("folded", $row.folded), ("tooltip", initiativeTooltip(row))])
   c.target(top, col, width, height, proc() = vm.select(id))
   if selected:
     for r in top ..< top + height: discard c.put(r, col, BarGlyph, c.p.actionRingInk)
   discard c.put(top, col + 1, if row.folded: FoldedGlyph else: UnfoldedGlyph, c.p.textLabel)
   discard c.node(n, top, col + 1, 1, 1, [("fold", id)])
   c.target(top, col + 1, 1, 1, proc() = vm.toggleFolded(id))
-  # The state mark readable on the plain panel (`markOnPanel`).
-  discard c.mark(n, top, col + 3, c.p.markOnPanel(c.p.markOf(row.state), c.bgAt(top, col + 3)))
-  let pw = widthOf(row.progressText)
-  discard c.text(n, top, col + 5, max(1, infoW - 5 - pw - 1), row.title, c.p.textBody,
+  let pie = c.pie(n, top, col + 3, row.pie, c.bgAt(top, col + 3))
+  pie.tag("initiative-pie", "true")
+  # The title to the end of the info column, the room `n/m · p%` had.
+  discard c.text(n, top, col + 5, max(1, infoW - 4), row.title, c.p.textBody,
                  bold = true, fact = "title")
-  discard c.text(n, top, col + 1 + infoW - pw, pw, row.progressText, c.p.textLabel,
-                 fact = "progress")
   var r = top + 1
   r += c.drawMilestoneBar(n, r, col + 4, infoW - 3, row.statusCounts, labelled = false,
                           legendSlot = legendSlot, panelMarks = true)

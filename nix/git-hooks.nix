@@ -2,6 +2,7 @@
 {
   lib,
   writeShellScript,
+  flock,
   preCommit,
   repro,
 }:
@@ -129,8 +130,62 @@ let
         unset ct_native_hooks ct_hook_type ct_shim ct_pinned_args ct_shim_text ct_line
       fi
   '';
+  # Two shells entering checkouts of one repository at once (a CI runner that
+  # starts several `nix develop` steps together, or a second terminal) used to
+  # interleave the setup below over the hooks directory every checkout shares:
+  # the installer's uninstall and reinstall, the dispatcher reclaim and
+  # `repro hooks ensure` each rewrite it in several steps and assume they are
+  # alone, and one shell failed with "could not install its configured Git
+  # checks". So the setup runs under an exclusive lock on a file in the
+  # repository's common Git directory, which linked worktrees share. A shell
+  # that waited still runs the whole setup, which is idempotent, so it checks
+  # and repairs what the other shell installed rather than trusting it.
+  #
+  # The setup runs as its own process because of who holds the lock. A lock
+  # taken on a descriptor of the calling shell would be inherited by everything
+  # the setup starts, and any long-lived descendant (a daemon) would keep the
+  # repository locked after the shell had finished. `flock -o` holds the lock
+  # in flock's own process and closes it in the child. This flock is the
+  # portable implementation, so Linux and macOS take the same lock.
+  # ci/test/nix-git-hooks-concurrent-entry-test.sh holds this.
+  serialisedEntry =
+    setup:
+    let
+      setupScript = writeShellScript "codetracer-setup-git-hooks" ''
+        # The options the shellHook runs with, and the regression fixture
+        # (ci/test/nix-git-hooks-fixture.nix) with it: no errexit.
+        set -uo pipefail
+        ${setup}
+      '';
+    in
+    ''
+      if [ -n "$ROOT_PATH" ]; then
+        ct_hooks_status=0
+        if ! ct_hooks_lock="$(git -C "$ROOT_PATH" rev-parse --path-format=absolute --git-common-dir)/codetracer-git-hooks.lock" ||
+          ! : >>"$ct_hooks_lock"; then
+          echo "ERROR: CodeTracer could not install its configured Git checks: cannot create their lock in the Git directory of $ROOT_PATH" >&2
+          ct_hooks_status=1
+        else
+          # Exit 75 means only that another shell holds the lock: say why this
+          # one waits, then wait.
+          ROOT_PATH="$ROOT_PATH" ${lib.getExe flock} -o -n -E 75 "$ct_hooks_lock" bash ${setupScript} || ct_hooks_status=$?
+          if [ "$ct_hooks_status" -eq 75 ]; then
+            echo "Waiting for another dev shell to finish installing this repository's Git checks ($ct_hooks_lock)..." >&2
+            ct_hooks_status=0
+            ROOT_PATH="$ROOT_PATH" ${lib.getExe flock} -o "$ct_hooks_lock" bash ${setupScript} || ct_hooks_status=$?
+          fi
+        fi
+        unset ct_hooks_lock
+        # A failed setup has already said what failed.
+        if [ "$ct_hooks_status" -ne 0 ]; then
+          unset ct_hooks_status
+          return 1 2>/dev/null || exit 1
+        fi
+        unset ct_hooks_status
+      fi
+    '';
 in
-''
+serialisedEntry ''
   # Install pre-commit hooks automatically -- but NOT from a linked worktree
   # that would be reinstalling on another checkout's behalf.
   #

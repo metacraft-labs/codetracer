@@ -225,8 +225,10 @@ ARMS = [
               "    revealed = false")],
      [(TBL, None), (PTY, None)],
      "N.2: a recording that serves requests does not bring the pane up"),
-    ("T13", [(TUI_MAIN, "      let requestsChanged = session.pumpRequests(rt, nowMs())",
-              "      let requestsChanged = false")],
+    # T13 RE-AIMED 2026-12-01: the poll now waits out a move in flight
+    # (`not session.moving and …`); the call is its own line.
+    ("T13", [(TUI_MAIN, "                            session.pumpRequests(rt, nowMs())",
+              "                            false")],
      [(PTY, None)],
      "N.2: the shipped terminal never polls (no reveal, no tail)"),
     ("T14", [(PROFILE, "     paneRequests,", "     "),

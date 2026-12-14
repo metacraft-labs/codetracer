@@ -29,6 +29,7 @@
 ## real recording in `tui/tests/real_terminal/test_plat52_screen_reference.nim`.
 
 import std/[json, math, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import store/types
 import viewmodels/terminal_output_model
@@ -403,7 +404,7 @@ suite "PLAT-52: the scrollbar scrubber model (Scrollbar-Scrubbers.md §5)":
     ck scrubberModel(10, 0, 50).thumbLength == 1.0
     ck scrubberModel(100, 0, 10, totalKnown = false).thumbLength == 1.0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

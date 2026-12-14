@@ -46,6 +46,7 @@
 ## `std/unittest`'s `check` inside a `proc` reports `[OK]` on failure.
 
 import std/[json, options, sequtils, strutils, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui
 
@@ -636,7 +637,7 @@ suite "PLAT-71 Tier 1: the terminal's capability profile":
     ck globMatch("kitty*", "kitty") and globMatch("tmux>*", "tmux>kitty")
     ck not globMatch("foot", "footx")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

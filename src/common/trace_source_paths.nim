@@ -1,4 +1,4 @@
-import std/strutils
+import std/[algorithm, sets, strutils]
 
 proc normalizeSourcePath(path: string): string =
   path.replace('\\', '/')
@@ -298,13 +298,18 @@ proc sourceFolderRootsOf*(tracePaths: openArray[string]): seq[string] =
   ## a root (a bare file name at the top is its own root). Absolute paths are
   ## skipped: they name the recording host's disk, not the trace's store.
   ## First occurrence wins, so the order is the recording's.
+  ##
+  ## Linear in the number of paths (a set, not a scan of `result`): the
+  ## paths come from a recording's metadata, which is untrusted, and the
+  ## native front-ends derive the roots while a recording opens (#892).
+  var seen = initHashSet[string]()
   for raw in tracePaths:
     let path = normalizeSourcePath(raw)
     if path.len == 0 or isAbsoluteTraceSourcePath(path):
       continue
     let slash = path.rfind('/')
     let root = if slash <= 0: path else: path[0 ..< slash]
-    if root notin result:
+    if not seen.containsOrIncl(root):
       result.add root
 
 # ---------------------------------------------------------------------------
@@ -376,13 +381,31 @@ proc outermostSourceRoots*(roots: openArray[string]): seq[string] =
   ## The roots no OTHER root contains, in order: a package folder inside
   ## its parent's root (``shared/pkg`` beside ``shared``) is listed within
   ## the parent, not again as a root of its own.
-  for r in roots:
-    var inside = false
-    for o in roots:
-      if o != r and r.startsWith(o & "/"):
-        inside = true
-        break
-    if not inside and r notin result:
+  ##
+  ## A root ``r`` lies inside ``o`` when ``r`` starts with ``o & "/"``.
+  ## Sorted with ``/`` as the LOWEST character, every root that lies inside
+  ## ``o`` comes right after ``o``, before any root that does not, so one
+  ## pass over the sorted roots finds them: O(n log n) comparisons where
+  ## comparing every pair was O(n²) — and the roots come from a recording's
+  ## untrusted metadata (#892: 100,000 folders did not answer in 60 s).
+  proc slashFirst(path: string): string =
+    path.replace('/', '\0')
+  proc liesUnder(r, o: string): bool =
+    r.len > o.len and r[o.len] == '/' and r.startsWith(o)
+  var keyed = newSeq[(string, int)](roots.len)
+  for i, r in roots:
+    keyed[i] = (slashFirst(r), i)
+  keyed.sort(proc(a, b: (string, int)): int = cmp(a[0], b[0]))
+  var inside = newSeq[bool](roots.len)
+  var cover = -1
+  for (_, i) in keyed:
+    if cover >= 0 and roots[i].liesUnder(roots[cover]):
+      inside[i] = true
+    else:
+      cover = i
+  var kept = initHashSet[string]()
+  for i, r in roots:
+    if not inside[i] and not kept.containsOrIncl(r):
       result.add r
 
 proc sourcesOutsideWorkdir(input: ImportedTraceTreeInputs): seq[string] =
@@ -409,6 +432,61 @@ proc sourcesOutsideWorkdir(input: ImportedTraceTreeInputs): seq[string] =
   if inside and outside:
     result = outermostSourceRoots(sourceFolderRootsOf(resolved))
 
+proc isMirroredOsRootName*(name: string): bool =
+  ## Top-level directory names that appear directly under `<trace>/files/` when
+  ## a recorder mirrors root-stripped absolute Unix paths (`files/tmp/...`,
+  ## `files/home/...`). Rooted literally as relative paths (`tmp/`), clicking
+  ## a file joins `<workdir>/tmp/<workdir>/...` and doubles the path.
+  name in ["tmp", "home", "Users", "var", "opt", "usr", "root", "srv",
+           "mnt", "media", "nix", "etc", "private", "workspace", "workspaces"]
+
+proc normalizeMirroredPayloadFilename*(
+    relativePath: string;
+    roots: openArray[string];
+    workdir: string = ""): string =
+  ## Restore the leading `/` on a fallback `<trace>/files/` relative path
+  ## (`tmp/proj/src/a.nim` -> `/tmp/proj/src/a.nim`) whenever it mirrors an
+  ## absolute root or standard Unix OS root directory, preventing doubled
+  ## `<workdir>/tmp/<workdir>/...` paths when `paths.json` is absent.
+  let normalized = normalizeSourcePath(relativePath)
+  if normalized.len == 0 or isAbsoluteTraceSourcePath(normalized):
+    return normalized
+  for root in roots:
+    let nr = normalizeForCompare(root)
+    if nr.len > 0 and nr[0] == '/':
+      let stripped = stripTraceSourceRoot(nr)
+      if stripped.len > 0 and (normalized == stripped or normalized.startsWith(stripped & "/")):
+        return "/" & normalized
+  if workdir.len > 0:
+    let nw = normalizeForCompare(workdir)
+    if nw.len > 0 and nw[0] == '/':
+      let stripped = stripTraceSourceRoot(nw)
+      if stripped.len > 0 and (normalized == stripped or normalized.startsWith(stripped & "/")):
+        return "/" & normalized
+  let slash = normalized.find('/')
+  if slash > 0 and isMirroredOsRootName(normalized[0 ..< slash]):
+    for root in roots:
+      if root.len > 0 and root[0] == '/':
+        return "/" & normalized
+    if workdir.len > 0 and workdir[0] == '/':
+      return "/" & normalized
+  normalized
+
+proc absoluteSourceFolderRootsOf*(tracePaths: openArray[string]): seq[string] =
+  ## Outermost parent directories of absolute paths in `paths.json` (e.g.
+  ## `/tmp/proj/src/a.nim` -> `/tmp/proj/src`), preserving leading `/`.
+  var parents: seq[string] = @[]
+  for raw in tracePaths:
+    let path = normalizeSourcePath(raw)
+    if path.len == 0 or not isAbsoluteTraceSourcePath(path):
+      continue
+    let slash = path.rfind('/')
+    if slash > 0:
+      let parent = path[0 ..< slash]
+      if parent notin parents:
+        parents.add parent
+  outermostSourceRoots(parents)
+
 proc importedTraceTreeRoots*(
     input: ImportedTraceTreeInputs;
     payloadHasEntries: proc(root: string): bool): seq[string] =
@@ -429,16 +507,19 @@ proc importedTraceTreeRoots*(
   ##    absolute layout, ``files/home/dev/project/...``) and it lies in a
   ##    recorded source folder;
   ## 2. the recorded source folders, when the payload mirrors all of them;
-  ## 3. the folders of the ``paths.json`` entries (`sourceFolderRootsOf`)
+  ## 3. the folders of the ``paths.json`` entries (`sourceFolderRootsOf`, or
+  ##    `absoluteSourceFolderRootsOf` when `paths.json` holds absolute paths)
   ##    that hold files in the payload — a root the payload lacks (nargo
   ##    lists ``std/lib.nr`` but does not copy it) is dropped, not looked
   ##    up on the live disk;
   ## 4. without a usable ``paths.json``, the payload's own top-level
-  ##    folders that hold files;
-  ## 5. only when the payload holds nothing at all, the live folders: the
-  ##    ``paths.json`` roots resolved against the workdir, the recorded
-  ##    source folders, or ``liveFallback`` — the loader reads those with
-  ##    the live-filesystem limits (`index/files.loadFile`).
+  ##    folders that hold files — EXCEPT bare OS root mirrors (`tmp`, `home`,
+  ##    ...) when live recorded folders or workdir are known, so local MCR
+  ##    recordings never root the Files tree at `tmp/` and double paths;
+  ## 5. only when the payload holds nothing at all (or only OS root mirrors),
+  ##    the live folders: the ``paths.json`` roots resolved against the
+  ##    workdir, the recorded source folders, or ``liveFallback`` — the loader
+  ##    reads those with the live-filesystem limits (`index/files.loadFile`).
   var sourceFolders = input.recordedSourceFolders
 
   # 0. A recording whose sources reach OUTSIDE its workdir (a runner in
@@ -480,14 +561,33 @@ proc importedTraceTreeRoots*(
   if result.len > 0:
     return
 
+  if input.tracePathsRead:
+    let absFolders = absoluteSourceFolderRootsOf(input.tracePaths)
+    for folder in absFolders:
+      if payloadHasEntries(folder):
+        result.addUniqueRoot folder
+    if result.len > 0:
+      return
+
+  var topLevelPresent: seq[string] = @[]
+  var allTopLevelOsMirrors = true
   for name in input.payloadTopLevel:
     if payloadHasEntries(name):
-      result.addUniqueRoot name
-  if result.len > 0:
-    return
+      topLevelPresent.addUniqueRoot name
+      if not isMirroredOsRootName(name):
+        allTopLevelOsMirrors = false
+  if topLevelPresent.len > 0:
+    let hasLiveRoots = sourceFolders.len > 0 or input.liveFallback.len > 0 or
+      input.workdir.len > 0
+    if not (allTopLevelOsMirrors and hasLiveRoots):
+      return topLevelPresent
 
   if folders.len > 0:
     sourceFolders = resolveAgainstWorkdir(input.workdir, folders)
+  if sourceFolders.len == 0 and input.workdir.len > 0:
+    sourceFolders = @[input.workdir]
   if sourceFolders.len == 0:
     sourceFolders = input.liveFallback
+  if sourceFolders.len == 0:
+    return topLevelPresent
   sourceFolders

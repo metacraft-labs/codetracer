@@ -53,6 +53,7 @@
 
 import std/[algorithm, os, osproc, streams, strtabs, strutils, times,
             unittest]
+import ../../common/assertion_tally
 
 import ./plugin_components
 import ../../common/plugin_model
@@ -638,7 +639,5 @@ suite "a WASM plugin package: one archive for every platform":
       countedAssertions += 3
     removeDir(tmp)
 
-suite "PLAT-10: the counted-assertion tally":
-
-  test "the tally":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the tally":
+  check countedAssertions == ExpectedAssertions

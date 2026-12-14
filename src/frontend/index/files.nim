@@ -883,7 +883,19 @@ proc loadFilenames*(paths: seq[cstring], traceFolder: cstring, selfContained: bo
         res.add($path)
       if res.len == 0:
         let filesRoot = nodePath.join(traceFolder, cstring"files")
-        await collectDirectoryFilenamesRelative(filesRoot, filesRoot, res)
+        var rawRel: seq[string] = @[]
+        await collectDirectoryFilenamesRelative(filesRoot, filesRoot, rawRel)
+        var rootStrings: seq[string] = @[]
+        for p in paths:
+          rootStrings.add($p)
+        for rel in rawRel:
+          var resolved = normalizeMirroredPayloadFilename(rel, rootStrings)
+          if resolved == rel and not isAbsoluteTraceSourcePath(resolved):
+            let slash = resolved.find('/')
+            if slash > 0 and isMirroredOsRootName(resolved[0 ..< slash]) and
+               cast[bool](fs.existsSync(cstring("/" & resolved))):
+              resolved = "/" & resolved
+          res.add(resolved)
     else:
       # leave res empty
       discard

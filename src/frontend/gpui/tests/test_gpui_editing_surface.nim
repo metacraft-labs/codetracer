@@ -62,6 +62,7 @@
 ## written at the end of it. Every number was written LAST, from a run.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import process_meter   # residentKb, loadAverage1: Linux AND macOS
 import std/[algorithm, monotimes, os, osproc, strutils, times, unittest]
@@ -1133,8 +1134,7 @@ suite "PLAT-28: the rows ARE a projection, asserted against a direct build":
       ck s.rows.len == (if height == 0: 5 else: 3)
     expectCount(4)
 
-suite "PLAT-22: the assertion count":
-  test "every case in this file ran":
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every case in this file ran":
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

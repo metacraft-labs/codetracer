@@ -47,6 +47,7 @@
 ##   nim c -r src/common/project_definitions_test.nim
 
 import std/[sets, strutils, unittest]
+import assertion_tally
 
 import ./project_definitions
 import ./toml_subset
@@ -1867,10 +1868,8 @@ suite "PLAT-11: the loader has no way to reach a machine":
 
 # ---------------------------------------------------------------------------
 
-suite "PLAT-11: the counted-assertion tally":
-
-  test "the tally":
-    # Verification-Harness-Traps §4c: a per-check assertion count is a
-    # fingerprint, and a check that asserts its own count turns a silent skip
-    # into a red run with no second run and no human noticing.
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the tally":
+  # Verification-Harness-Traps §4c: a per-check assertion count is a
+  # fingerprint, and a check that asserts its own count turns a silent skip
+  # into a red run with no second run and no human noticing.
+  check countedAssertions == ExpectedAssertions

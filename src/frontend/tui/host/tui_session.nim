@@ -767,8 +767,10 @@ proc onScreenValues(s: TuiSession): seq[PValue] =
   if not flow.isNil:
     for st in flow.steps.val:
       if result.len >= MaxComputedSummaries: break
-      if not st.beforeRecorded.isNil: result.add st.beforeRecorded
-      if not st.afterRecorded.isNil: result.add st.afterRecorded
+      let before = st.beforeRecordedOf
+      if not before.isNil: result.add before
+      let after = st.afterRecordedOf
+      if not after.isNil: result.add after
 
 proc visualisersOnScreen(s: TuiSession): seq[Visualiser] =
   ## The checkout's visualiser tier for the values on screen now, and the
@@ -1355,10 +1357,18 @@ proc lowLevelModelOf*(vm: LowLevelCodeVM;
         linked: d.linked)
     of lrkInstruction:
       var instruction = d.name
-      if d.args.len > 0: instruction.add " " & d.args
-      if d.other.len > 0: instruction.add " " & d.other
+      var tokens = d.nameTokens
+      if d.args.len > 0:
+        instruction.add " " & d.args
+        tokens.add LowLevelTokenSpan(text: " ", cls: tcPlain)
+        tokens.add d.argsTokens
+      if d.other.len > 0:
+        instruction.add " " & d.other
+        tokens.add LowLevelTokenSpan(text: " ", cls: tcPlain)
+        tokens.add d.otherTokens
       result.rows.add LowLevelPaneRow(kind: lpInstruction, index: d.index,
-        offset: d.offsetText, instruction: instruction, crossRef: d.crossRef,
+        offset: d.offsetText, instruction: instruction, tokens: tokens,
+        crossRef: d.crossRef,
         fidelity: d.fidelityText, count: d.countText, active: d.active,
         linked: d.linked, executing: d.executing, selected: d.selected)
       if d.executing: result.executionRow = at
@@ -1964,9 +1974,14 @@ proc buildSourceModel(s: TuiSession; rt: TuiRuntime; tick: uint64) =
     else: notTakenLinesOf(flowVM.styledLines.val)
   # THE FLOW'S VALUES ON EVERY LINE IT REACHED — the one rule GPUI's editor
   # draws too (`editor_surface.flowValuesByLine`), with the overlay.
+  # Only the band the pane draws, and one screen either side, is presented
+  # (Omniscience-Flow.md "A flow value is presented when it is drawn").
+  let screen = max(1, s.source.viewportHeight.val)
+  let top = max(1, s.source.viewportTop.val)
   let flowValues = flowValuesByLine(
     flowVM, s.source.path.val, int(tick),
-    not editorVM.isNil and editorVM.showFlowOverlay.val, vis)
+    not editorVM.isNil and editorVM.showFlowOverlay.val, vis,
+    firstLine = top - screen, lastLine = top + 2 * screen)
   rt.app.source = sourcePaneModelFor(
     s.source, s.session.session.store.degraded.sourceAvailability.val,
     points = s.points,

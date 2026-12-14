@@ -23,8 +23,10 @@
 ##     `--no-<switch>`, positionals (missing, extra), subcommand words in
 ##     other spellings, the environment variables the loader reads
 ##     (`<app path>_<OPTION NAME>`, upper-cased, `-` -> `_`: confutils'
-##     default `envVarsPrefix` is `getAppFilename()`), and the completion
-##     protocol it answers when `COMP_LINE` is set.  Each case records the
+##     default `envVarsPrefix` is `getAppFilename()`), and that `COMP_LINE`,
+##     the completion protocol confutils' loader answered, is no longer read
+##     (ct's completion is clispec's `__complete`, pinned by
+##     `cs_m8d_ct_completion_test.nim`).  Each case records the
 ##     exit code, stdout and stderr, and, when the parse succeeds, the
 ##     resolved `CodetracerConf` field by field and the `replayInteractive`
 ##     global that `customValidateConfig` sets.
@@ -46,7 +48,7 @@
 ##     and `version` words, other spellings, other terminal widths; see HELP
 ##     below for how a help screen is compared), the
 ##     version, and the help-delegate commands that print the command surface
-##     (`ct-describe-commands`, `ct-help`, `ct-complete`, `ct-completions`).
+##     (`ct-describe-commands`, `ct-help`).
 ##   * `binary_dispatch.txt`, through the binary: the hand-written dispatch
 ##     that runs before the loader (`--ui`, `--deepreview`, `review`, `agent`,
 ##     `test`, `record ... --`), and EVERY parse-probe case that did not reach
@@ -56,11 +58,8 @@
 ##
 ## Cases whose parse SUCCEEDS are never run through the binary: `ct` would go
 ## on to open a window, record, upload, start a server or replay.  Neither is
-## a case with `COMP_LINE` set (the loader prints the candidates and RETURNS;
-## the probe pins what it returns, while `ct` itself stops there with exit 0
-## -- `record_child_argv_test.nim` pins that through the binary), nor one that the
-## hand-written dispatch before the loader could rewrite into a line that
-## parses (`--`, `--ui`, `--headless`, the intercepted first words).  The
+## a case that the hand-written dispatch before the loader could rewrite into
+## a line that parses (`--`, `--ui`, `--headless`, the intercepted first words).  The
 ## explicit binary cases go through the probe first as well, and one that the
 ## probe says `ct` would run is recorded as `NOT RUN` instead of being run
 ## (`remote --help` and `electron --help`, where `{.restOfArgs.}` takes
@@ -89,7 +88,7 @@
 ## that differs from the rendering stays text and fails the comparison.
 ## Colour on a terminal is checked by `cs_m10_help_colour_test.nim`.  The
 ## version text, the help-delegate surface
-## (`ct-help`, `ct-describe-commands`, `ct-complete`, `ct-completions`) and
+## (`ct-help`, `ct-describe-commands`) and
 ## the help texts of the commands ct dispatches itself (`review`, `agent`)
 ## are not clispec's help and stay text.
 ##
@@ -381,20 +380,10 @@ proc rootCases(): seq[Case] =
   c.add "env <APP>_cwd (lower case: not read)", @["list"], @[("<APP>_cwd", "/lower")]
   c.add "env CT_CWD (another prefix: not read)", @["list"], @[("CT_CWD", "/ct")]
   c.add "env CODETRACER_CWD (another prefix: not read)", @["list"], @[("CODETRACER_CWD", "/c")]
-  # the completion protocol (COMP_LINE / COMP_POINT)
-  for (line, point) in [("ct ", -1), ("ct rec", -1), ("ct record --", -1),
-                        ("ct record -", -1), ("ct print -", -1),
-                        ("ct upload --omniscient-db ", -1),
-                        ("ct upload --omniscient-db=", -1),
-                        ("ct trace ", -1), ("ct ci ", -1), ("ct ci exec --", -1),
-                        ("ct --e", -1), ("ct arb ", -1), ("ct record ", -1),
-                        ("ct list", 3), ("ct ", 99), ("ct x", -5)]:
-    let p = if point == -1: $line.len else: $point
-    c.add "COMP_LINE " & lit(line) & " COMP_POINT " & p, @[],
-      @[("COMP_LINE", line), ("COMP_POINT", p)]
-  c.add "COMP_LINE with a bad COMP_POINT", @[], @[("COMP_LINE", "ct "), ("COMP_POINT", "x")]
-  c.add "COMP_LINE without COMP_POINT", @[], @[("COMP_LINE", "ct li")]
-  c.add "COMP_LINE with argv", @["list", "--format", "json"], @[("COMP_LINE", "ct li"), ("COMP_POINT", "5")]
+  # `COMP_LINE` / `COMP_POINT`, confutils' completion protocol, are retired:
+  # the loader parses the argv as if they were not set.
+  c.add "COMP_LINE (retired: not read)", @[], @[("COMP_LINE", "ct rec"), ("COMP_POINT", "6")]
+  c.add "COMP_LINE with argv (retired: not read)", @["list", "--format", "json"], @[("COMP_LINE", "ct li"), ("COMP_POINT", "5")]
   c
 
 proc installCases(): seq[Case] =
@@ -824,15 +813,18 @@ proc gfxReplayCases(): seq[Case] =
   c
 
 proc helpDelegateCases(): seq[Case] =
-  ## The four help-delegate commands as the LOADER parses them.  `ct` itself
-  ## intercepts `ct-complete` and `ct-completions` before the loader (they
-  ## are pinned through the binary in `binary_help.txt`).
+  ## The two help-delegate commands as the LOADER parses them, and the two
+  ## retired completion words (`ct-complete`, `ct-completions`), which are no
+  ## longer commands: their refusals are re-run through the binary in
+  ## `binary_dispatch.txt`.
   var c: seq[Case]
-  for cmd in ["ct-describe-commands", "ct-help", "ct-complete", "ct-completions"]:
+  for cmd in ["ct-describe-commands", "ct-help"]:
     c.add cmd & " bare", @[cmd]
     c.add cmd & " a word", @[cmd, "w"]
     c.add cmd & " two words", @[cmd, "w", "v"]
     c.add cmd & " an option", @[cmd, "--x"]
+  c.add "ct-complete (retired)", @["ct-complete", "record", ""]
+  c.add "ct-completions (retired)", @["ct-completions", "bash"]
   c.add "help bare", @["help"]
   c.add "help record", @["help", "record"]
   c.add "HELP", @["HELP"]
@@ -953,19 +945,6 @@ proc binaryHelpCases(): seq[Case] =
   # the help-delegate surface
   c.add "ct-describe-commands", @["ct-describe-commands"]
   c.add "ct-help", @["ct-help"]
-  for shell in ["bash", "zsh", "fish", "powershell", "", "bogus"]:
-    c.add "ct-completions " & lit(shell), @["ct-completions", shell]
-  c.add "ct-completions (no shell)", @["ct-completions"]
-  for words in [@[""], @["rec"], @["record", ""], @["record", "--"], @["record", "-"],
-                @["record", "--l"], @["upload", "--omniscient-db", ""],
-                @["upload", "--omniscient-db="], @["trace", ""], @["ci", ""],
-                @["ci", "exec", "--"], @["arb", ""], @["print", "-"], @["--"],
-                @["--c"], @["install", "--"], @["review", ""], @["agent", ""],
-                @["test", ""], @[]]:
-    var shown: seq[string]
-    for w in words: shown.add lit(w)
-    c.add "ct-complete " & (if shown.len == 0: "(no words)" else: shown.join(" ")),
-      @["ct-complete"] & words
   c
 
 proc binaryDispatchCases(): seq[Case] =
@@ -1222,12 +1201,13 @@ proc caseHeader(i: int; cs: Case): string =
 
 proc interceptedBeforeTheLoader(cs: Case): bool =
   ## Whether `codetracer.nim`'s dispatch before the loader could act on this
-  ## line (rewrite it, or run it itself), or the loader would return without
-  ## parsing it (`COMP_LINE`).  Conservative: any line that MIGHT be.
+  ## line (rewrite it, or run it itself).  Conservative: any line that MIGHT
+  ## be.  (`__complete` is answered before all of it; its lines are
+  ## `cs_m8d_ct_completion_test.nim`'s.)
   for (k, _) in cs.env:
-    if k in ["COMP_LINE", "COMP_POINT", "CODETRACER_UI"]: return true
+    if k in ["CODETRACER_UI"]: return true
   if cs.argv.len > 0 and cs.argv[0] in ["test", "review", "agent",
-      "ct-complete", "ct-completions", "shell-session"]:
+      "shell-session", "__complete"]:
     return true
   for a in cs.argv:
     if a == "--" or a.startsWith("--ui") or a == "--headless" or

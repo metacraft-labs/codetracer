@@ -11,34 +11,6 @@
 type
   DeepReviewData* = ref object
     ## Top-level container for a complete DeepReview export.
-    ##
-    ## MISSING DATA — test results.  This type carries no test-name, pass/fail
-    ## or duration field anywhere, and neither does the exporter that produces
-    ## it (``codetracer-native-backend/src/deepreview/json_export.rs``,
-    ## ``DeepReviewData``).  A review launched from ``ct review`` over an
-    ## exported dataset therefore knows nothing about test runs.
-    ##
-    ## No surface reports that today: AA-1 deleted the Agent Activity roll-up
-    ## whose Tests card used to say "not available for this dataset".  The
-    ## *rule* it encoded outlives it and binds whatever renders test results
-    ## next (AA-2): absent data is stated, never rendered as a zero — a "0/0,
-    ## all passing" row asserts that a suite ran and was green, which is a
-    ## fabricated fact rather than a missing one.
-    ##
-    ## Closing the gap needs, in ``codetracer-native-backend``:
-    ##   * a ``TestResultData { testName, passed, durationMs, traceContextId }``
-    ##     record — the same four fields
-    ##     ``Agentic-Coding-Integration.md`` §5.1's
-    ##     ``DeepReviewUpdate::TestCompleted`` already streams during a live
-    ##     agent session, so a dataset-backed review and a session-backed one
-    ##     describe test runs identically;
-    ##   * a ``testResults: Vec<TestResultData>`` field on the exported
-    ##     ``DeepReviewData``, written by ``ct-native-replay deepreview collect``
-    ##     from the runs it recorded;
-    ##   * the mirrored ``testResults*: seq[DeepReviewTestResult]`` here.
-    ## Adjacent to M42b (``Pxor-Bugs.milestones.org``) — same repo, same
-    ## neighbourhood — but a separate change: M42b is about loading the
-    ## recordings, this is about carrying a fact the recordings already know.
     commitSha*: langstring
     baseCommitSha*: langstring
     collectionTimeMs*: int
@@ -50,6 +22,16 @@ type
       ## Available trace contexts for the review session. Each
       ## context maps to a different recording run. The first entry
       ## is selected by default.
+    testResults*: seq[DeepReviewTestResult]
+      ## Test results from the recorded runs.  Empty when the collector did
+      ## not populate them (the materialized collector does not yet wire in
+      ## the ct-test result store; ``codetracer-native-backend``'s
+      ## ``deepreview collect`` writes them once it carries the
+      ## ``TestResultData`` chunk kind).
+      ##
+      ## Rendering rule (AA-2): absent data is stated, never rendered as a
+      ## zero — a "0/0, all passing" row asserts that a suite ran and was
+      ## green, which is a fabricated fact rather than a missing one.
     files*: seq[DeepReviewFileData]
     callTrace*: DeepReviewCallTrace
     session*: DeepReviewSessionRef
@@ -304,3 +286,23 @@ type
     id*: int
     label*: langstring
     recordingId*: langstring
+
+  DeepReviewTestResult* = ref object
+    ## A single test result from a recorded run.
+    ##
+    ## Mirrors ``TestResultData`` in
+    ## ``src/db-backend/src/deepreview/json.rs`` (materialized collector)
+    ## and the native backend's planned ``TestResultData``, field for field.
+    ## The four fields also match ``DeepReviewUpdate::TestCompleted`` from
+    ## ``Agentic-Coding-Integration.md`` §5.1, so a live-session reader and a
+    ## dataset-backed reader describe test runs identically.
+    testName*: langstring
+      ## Name of the test, as the test runner reported it.
+    passed*: bool
+      ## Whether the test passed.
+    durationMs*: int
+      ## Duration in milliseconds.
+    traceContextId*: int
+      ## Index into ``DeepReviewData.traceContexts`` for the recording that
+      ## ran this test.  0 when absent (the first context).
+

@@ -17,8 +17,8 @@ steps:
   - click: 'pane-tab[label="CALLTRACE"]'
   - wait: { until: call-trace.loaded, timeout: 60s }
   - wait: { until: { at: 'call-trace/call[name="iterate_asteroids"]', present: true }, timeout: 60s }
-  - wait: { until: { at: 'call-trace/call[name="calculate_damage", arguments="(initial_shield=0x2710, remaining_shield=0x2710, mass=0x64)"]', present: true }, timeout: 60s }
-  - click: { at: 'call-trace/call[name="calculate_damage", arguments="(initial_shield=0x2710, remaining_shield=0x2710, mass=0x64)"]', anchor: name }
+  - wait: { until: { at: 'call-trace/call[name="calculate_damage", arguments="(initial_shield=10000, remaining_shield=10000, mass=100)"]', present: true }, timeout: 60s }
+  - click: { at: 'call-trace/call[name="calculate_damage", arguments="(initial_shield=10000, remaining_shield=10000, mass=100)"]', anchor: name }
     settle: false
   - wait: { until: { at: 'editor[file="shield.nr"]', current-line: 22 }, timeout: 60s }
   - wait: { until: replay-idle, timeout: 60s }

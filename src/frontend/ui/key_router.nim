@@ -79,6 +79,15 @@ import ../viewmodel/views/table_overflow_dom
 # Extensibility-Model.md §11.7: installed plugins' keys (`ui/plugin_panes`),
 # decided in this listener from what they pushed.
 import ./plugin_hooks
+import ./layout_gestures_gl   # Layout-Gestures §7.1: the gestures on GoldenLayout
+import ./layout_structure_gl   # …and the structural ones, by re-parenting
+import ./nested_tiling_desktop   # PLAT-98: a window manager's gestures
+from ../headless_app/desktop_structure import directionalFocusOf, edgeOfStructural
+from ct_docking_layout/nested_tiling_wire import NtOp, NtDirection
+from ct_docking_layout/layout_gestures import Direction, dirLeft, dirRight, dirUp, dirDown
+import ./layout_preference   # the resize step (Layout-Gestures §5.5)
+import ../viewmodel/keymap/wincmd   # the Vim base's `:wincmd {key}`
+import ../headless_app/layout_arrange_mode
 import ./word_wrap
 
 type
@@ -288,12 +297,51 @@ proc desktopFacts(): SessionFacts =
     let sel = monaco.toJs.getSelection()
     if not sel.isNil:
       editor.hasSelection = not sel.isEmpty().to(bool)
+  let finding = focusedSharedEditor()
   SessionFacts(product: (if editMode: pmEdit else: pmDebug),
                replayLoaded: not data.isNil and not data.trace.isNil,
                editor: editor,
+               findWidgetVisible: not finding.isNil and finding.find.open,
                paletteVisible: not data.isNil and not data.ui.isNil and
                                not data.ui.commandPalette.isNil and
                                data.ui.commandPalette.active)
+
+var deskArrange = initArrangeMode()
+  ## The arrange mode (Layout-Gestures §5.3), the same state machine the
+  ## terminal runs; its layers follow it (`syncArrangeLayers`).
+
+proc syncArrangeLayers() =
+  ## The arrange mode's layer, and its resize sub-mode's above it, are on the
+  ## stack exactly while the mode is in that state.
+  proc want(table, label: string; open: bool) =
+    let at = deskRouter.stack.indexOfLayer(table, "window")
+    if open and at < 0:
+      discard deskRouter.pushLayer(table, "window", label)
+    elif not open and at >= 0:
+      discard deskRouter.popLayer(deskRouter.stack.layers[at].token)
+  if deskArrange.state != asResizing: want(ArrangeResizeTable, "RESIZE", false)
+  if not deskArrange.isOpen: want(ArrangeTable, "ARRANGE", false)
+  want(ArrangeTable, "ARRANGE", deskArrange.isOpen)
+  want(ArrangeResizeTable, "RESIZE", deskArrange.state == asResizing)
+
+proc arrangeEvent(ev: ArrangeEvent) =
+  ## One arrange-mode event. On GoldenLayout the resize session is the
+  ## sizes at its start (`layout_gestures_gl`): kept on `Enter`, put back on
+  ## `Escape`.
+  let wasResizing = deskArrange.state == asResizing
+  let s = deskArrange.step(ev, 0)
+  for e in s.effects:
+    case e
+    of efSquashSession: resizeSessionKeep()
+    of efRevertSession: resizeSessionRevert()
+    of efPushResize:
+      if not wasResizing and not data.isNil and not data.ui.isNil:
+        resizeSessionBegin(data.ui.layout)
+    of efPushArrange, efPopArrange, efPopResize: discard
+  syncArrangeLayers()
+
+proc isArrangeLayer(layer: string): bool =
+  layer.endsWith(":" & ArrangeTable) or layer.endsWith(":" & ArrangeResizeTable)
 
 proc syncPaletteLayer() =
   ## The palette's table is pushed exactly while the palette is open.
@@ -303,6 +351,24 @@ proc syncPaletteLayer() =
     discard deskRouter.pushLayer(PaletteTable, "window", "PALETTE")
   elif not open and at >= 0:
     discard deskRouter.popLayer(deskRouter.stack.layers[at].token)
+
+proc syncFindLayer() =
+  ## The find widget's table (CUA-Keymap.md §3.5) is pushed exactly while
+  ## the focused shared editor's find session is open, owned by that editor
+  ## element, as the terminal and GPUI push theirs: `Alt+C` / `Alt+W` /
+  ## `Alt+R` / `Alt+L` / `Alt+P`, `Ctrl+Shift+1`, `Ctrl+Alt+Enter`,
+  ## `Alt+Enter` reach the session rather than the menus.
+  let ed = focusedSharedEditor()
+  var owner = ""
+  if not ed.isNil and ed.find.open:
+    for e in desktopScopePath():
+      if e.kind == ekEditor: owner = e.id
+  for i in countdown(deskRouter.stack.layers.high, 0):
+    let l = deskRouter.stack.layers[i]
+    if l.table == FindTable and l.owner != owner:
+      discard deskRouter.popLayer(l.token)
+  if owner.len > 0 and deskRouter.stack.indexOfLayer(FindTable, owner) < 0:
+    discard deskRouter.pushLayer(FindTable, owner, "FIND")
 
 proc syncMenuLayer() =
   ## The program menu's rows (`overlay_rows`) are a pushed layer, on the stack
@@ -737,6 +803,22 @@ proc openContextMenuOfFocus(): bool =
   discard target.dispatchEvent(ev)
   true
 
+proc nestedOfOperation(operation: string): (NtOp, NtDirection) =
+  ## A directional structural gesture as the protocol's op and direction.
+  let dash = operation.rfind('-')
+  let dir = case operation[dash + 1 .. ^1]
+    of "left": NtDirection.ntdLeft
+    of "right": NtDirection.ntdRight
+    of "up": NtDirection.ntdUp
+    of "down": NtDirection.ntdDown
+    else: NtDirection.ntdNone
+  let op =
+    if operation.startsWith("layout.move-"): NtOp.ntoMove
+    elif operation.startsWith("layout.swap-"): NtOp.ntoSwap
+    elif operation.startsWith("layout.grow-"): NtOp.ntoResize
+    else: NtOp.ntoShrink
+  (op, dir)
+
 proc runDesktopOperation(res: EditingResolution): NativeKind =
   ## **THE DESKTOP'S DISPATCH** of a resolved operation.
   let op = if res.argument.len > 0: res.operation & "(" & res.argument & ")"
@@ -750,6 +832,11 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
   # element under the focus would move its highlight, choose or close it.
   if contextMenuIsOpen() and contextMenuOperation(res.operation):
     return nkHandled
+  # Up / Down in an open find widget's field walk its remembered queries.
+  if res.operation in ["input.history-previous", "input.history-next"]:
+    let ed = focusedSharedEditor()
+    if not ed.isNil and ed.findCommand(res.operation):
+      return nkHandled
   # The DOM element's own operations stay its own.
   if res.isNativeBaseOperation:
     return nkLeaveToElement
@@ -814,6 +901,78 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
     return nkHandled
   of "layout.toggle-side-panels":
     if not toggleSidePanelsHook.isNil: toggleSidePanelsHook(data)
+    return nkHandled
+  of "layout.arrange-mode", "layout.arrange-resize",
+     "layout.arrange-resize-keep", "layout.arrange-resize-cancel",
+     "layout.arrange-leave":
+    let (_, ev) = operationEvent(res.operation)
+    arrangeEvent(ev)
+    return nkHandled
+  of "layout.zoom", "layout.zoom-window", "layout.next-tab",
+     "layout.previous-tab", "layout.equalize", "layout.equalize-all",
+     "layout.grow-left", "layout.grow-right", "layout.grow-up",
+     "layout.grow-down", "layout.shrink-left", "layout.shrink-right",
+     "layout.shrink-up", "layout.shrink-down":
+    # Layout-Gestures §7.1: applied to GoldenLayout through its API.
+    if data.isNil or data.ui.isNil:
+      return nkLeaveToElement
+    let op = if res.argument.len > 0: res.operation & "(" & res.argument & ")"
+             else: res.operation
+    let note = $glGesture(data.ui.layout, op.cstring,
+                          desktopLayoutSettings().resizeStepPercent)
+    # Nested-Tiling-Protocol §6.2: a resize step at the layout's outer edge
+    # goes on in a connected window manager (`pass`).
+    if note == "there is no divider on that side" and nestedConnected and
+       (res.operation.startsWith("layout.grow-") or
+        res.operation.startsWith("layout.shrink-")):
+      let (nop, ndir) = nestedOfOperation(res.operation)
+      nestedPass(data.ipc, nop, ndir)
+      return nkHandled
+    if note.len > 0 and note != "unavailable":
+      showInertNote(note)
+    return nkHandled
+  of "layout.move-left", "layout.move-right", "layout.move-up",
+     "layout.move-down", "layout.move-to-edge-left",
+     "layout.move-to-edge-right", "layout.move-to-edge-up",
+     "layout.move-to-edge-down", "layout.swap-left", "layout.swap-right",
+     "layout.swap-up", "layout.swap-down", "layout.swap-next",
+     "layout.split-out-right", "layout.split-out-down", "layout.toggle-axis",
+     "layout.toggle-tabbed", "layout.rotate", "layout.rotate-back",
+     "layout.reverse":
+    # Layout-Gestures §7.1: the core decides, the live components are
+    # re-parented to its answer (`ui/layout_structure_gl`).
+    if data.isNil or data.ui.isNil:
+      return nkLeaveToElement
+    let gl = cast[JsObject](data.ui.layout)
+    # Nested-Tiling-Protocol §6.2: at the layout's edge, a window manager
+    # that is connected goes on with it (`pass`).
+    if nestedConnected and edgeOfStructural($glDescribe(gl, false), res.operation):
+      let (op, dir) = nestedOfOperation(res.operation)
+      nestedPass(data.ipc, op, dir)
+      return nkHandled
+    let note = glStructuralGesture(gl, res.operation)
+    if note.len > 0 and note != "unavailable":
+      showInertNote(note)
+    return nkHandled
+  of "layout.focus-left", "layout.focus-right", "layout.focus-up",
+     "layout.focus-down":
+    # Layout-Gestures N2 on the desktop: the core's neighbour over the live
+    # tree; at the edge, a connected window manager goes on (`pass`).
+    if data.isNil or data.ui.isNil:
+      return nkLeaveToElement
+    let side = res.operation["layout.focus-".len .. ^1]
+    let (dir, wire) = case side
+      of "left": (dirLeft, NtDirection.ntdLeft)
+      of "right": (dirRight, NtDirection.ntdRight)
+      of "up": (dirUp, NtDirection.ntdUp)
+      else: (dirDown, NtDirection.ntdDown)
+    let step = directionalFocusOf($glDescribe(cast[JsObject](data.ui.layout), false), dir)
+    if step.key >= 0:
+      glFocusComponent(step.key)
+    elif step.atEdge and nestedConnected:
+      nestedPass(data.ipc, NtOp.ntoFocus, wire)
+    elif step.atEdge:
+      showInertNote("no pane " & side & " of the focused one")
     return nkHandled
   of "debugger.smart-jump", "debugger.run-to-cursor",
      "debugger.source-call-jump":
@@ -945,6 +1104,8 @@ proc routeKey(name: string; ev: JsObject) =
   syncContextMenuLayer()
   syncMenuLayer()
   syncVideoPickerLayer()
+  syncFindLayer()
+  syncArrangeLayers()
   # EXTENSIBILITY-MODEL §11.7: THE PLUGINS, DECIDED IN THIS TURN from what
   # they pushed (`plugin_panes.decideKey`). Every `Esc` is observed for the
   # recovery chord; host modal layers — the palette, the program menu, a
@@ -999,6 +1160,11 @@ proc routeKey(name: string; ev: JsObject) =
       stop(ev)
       return
   let res = deskRouter.route(facts, path, nmNormal, name, int64(now()))
+  # Layout-Gestures §5.3: a key the arrange mode's layers do not bind ends
+  # the mode, and is the resolution it already is.
+  if deskArrange.isOpen and res.kind != erPending and
+     not isArrangeLayer(res.layer):
+    arrangeEvent(aeUnboundKey)
   var handled = false
   case res.kind
   of erPending:
@@ -1112,6 +1278,10 @@ proc onKeyUp(ev: JsObject) =
 
 proc onPointerDown(ev: JsObject) =
   deskAltTap.interrupted()       # Alt+click is not Alt tapped
+  # Layout-Gestures §5.3: a click ends the arrange mode (a resize session's
+  # sizes stay).
+  if deskArrange.isOpen:
+    arrangeEvent(aeLeave)
 
 proc onWindowBlur(ev: JsObject) =
   deskAltTap.reset()             # a release may never be reported
@@ -1291,11 +1461,30 @@ proc installKeyRouter*() =
   {.emit: ["window.__CODETRACER_TEST__ = window.__CODETRACER_TEST__ || {};",
            "window.__CODETRACER_TEST__.chordForAction = ", testChordForAction, ";",
            "window.__CODETRACER_TEST__.chordForOperation = ", testChordForOperation, ";"].}
+  wincmdRoute = proc(line: string): string =
+    # Layout-Gestures §5.4: Vim's own spelling of its `Ctrl+W` commands,
+    # where the browser keeps `Ctrl+W` for itself. The Vim base's only.
+    if deskRouter.base != bkVim:
+      return "`:wincmd` is the Vim base's"
+    let answer = wincmdOperation(line)
+    if not answer.ok:
+      return answer.message
+    let res = EditingResolution(kind: erOperation, operation: answer.operation,
+                                argument: answer.argument)
+    if runDesktopOperation(res) == nkHandled: ""
+    else: "`:" & line.strip & "` has nothing to act on here"
+  installZoomFollowsFocus(proc(): JsObject =
+    if data.isNil or data.ui.isNil: nil else: cast[JsObject](data.ui.layout))
+  installSplitterDoubleClick(proc(): JsObject =
+    if data.isNil or data.ui.isNil: nil else: cast[JsObject](data.ui.layout))
   {.emit: ["window.addEventListener('keydown', ", onKeyDown, ", true);",
            "window.addEventListener('keyup', ", onKeyUp, ", true);",
            "window.addEventListener('mousedown', ", onPointerDown, ", true);",
            "window.addEventListener('blur', ", onWindowBlur, ");"].}
   if not data.isNil and not data.ipc.isNil:
+    # PLAT-98: answer a window manager's nested-tiling gestures.
+    installNestedTilingDesktop(cast[JsObject](data.ipc), proc(): JsObject =
+      if data.isNil or data.ui.isNil: nil else: cast[JsObject](data.ui.layout))
     data.ipc.on(KeybindingsMessage, proc(event: JsObject; payload: JsObject) =
       var notes: seq[string] = @[]
       let raw = payload[cstring"notes"]

@@ -60,6 +60,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui
 import term_assert
@@ -422,7 +423,7 @@ suite "CTUI-7 Tier 2: the variables pane on a real terminal":
       ck canonFromDir(res.tier2Dir).dialect == "tier2-libvterm"
     ck checkedCases == 2
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

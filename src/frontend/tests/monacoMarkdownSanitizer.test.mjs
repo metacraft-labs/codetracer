@@ -225,6 +225,55 @@ for (const [name, value] of Object.entries(HOSTILE)) {
 assertEqual(checkedReaches, HOSTILE_COUNT,
   'every hostile value was also rendered with supportHtml (no silent skip)');
 
+describe('R. A hover CodeTracer builds shows its text as written');
+
+// Every hover CodeTracer builds carries text a user or a plugin wrote: a
+// breakpoint's condition, a plugin marker's words. Without `supportHtml` the
+// HTML in it is inert (arm A), but markdown is not — `**x**` would render bold,
+// `[x](https://…)` a link, `![](https://…)` an image fetched from the network,
+// a bare `https://…` an autolink. So that text goes through
+// `view_vocabulary/markdown_text.markdownText`, and these are its cases (the
+// same file `viewmodel/tests/unit/test_markdown_text.nim` holds the proc to):
+// rendered by Monaco, each draws no element and says exactly its text.
+const MARKDOWN_TEXT_CASES = JSON.parse(fs.readFileSync(
+  path.join(REPO, 'src/frontend/tests/markdown_text_cases.json'), 'utf8'));
+const ACTIVE = 'a,img,strong,em,code,del,h1,h2,h3,h4,h5,h6,ul,ol,li,blockquote,table,pre,hr,input,svg,script,iframe';
+let escapedCases = 0;
+let rawActive = 0;
+for (const { text, markdown } of MARKDOWN_TEXT_CASES) {
+  const shown = render({ value: markdown });
+  escapedCases++;
+  assertEqual(shown.element.querySelectorAll(ACTIVE).length, 0,
+    `${JSON.stringify(text)}: escaped, it draws no element`);
+  // A tab keeps its width as a space; a line break is a paragraph break.
+  assertEqual(shown.element.textContent.replace(/\u00a0/g, ' '),
+    text.replace(/\n/g, '').replace(/\t/g, ' '),
+    `${JSON.stringify(text)}: escaped, it says exactly its text`);
+  // The arm: the same text unescaped is NOT inert, or this proves nothing.
+  if (render({ value: text }).element.querySelectorAll(ACTIVE).length > 0) rawActive++;
+}
+assertEqual(escapedCases, 10, 'every case was rendered (no silent skip)');
+assertEqual(rawActive, 5,
+  'the arm: unescaped, the five cases written with markdown syntax or a URL do draw elements');
+
+// The escape set covers Monaco's own `escapeMarkdownSyntaxTokens` (what its
+// `MarkdownString.appendText` escapes), read from the Monaco this tree ships.
+const htmlContent = fs.readFileSync(
+  path.join(REPO, 'node_modules/monaco-editor/esm/vs/base/common/htmlContent.js'), 'utf8');
+const monacoClass = /function escapeMarkdownSyntaxTokens\(text\)\s*\{[^}]*?text\.replace\(\/\[((?:\\.|[^\]])+)\]\/g/.exec(htmlContent);
+assert(monacoClass !== null, "the scan finds Monaco's escapeMarkdownSyntaxTokens");
+const markdownTextNim = path.join(REPO, 'src/frontend/view_vocabulary/markdown_text.nim');
+const nimEscapes = fs.existsSync(markdownTextNim)
+  ? /const MarkdownTextEscapes\* = "((?:\\.|[^"])*)"/.exec(fs.readFileSync(markdownTextNim, 'utf8'))
+  : null;
+assert(nimEscapes !== null, 'the scan finds markdownText\'s escape set');
+if (monacoClass && nimEscapes) {
+  const ours = nimEscapes[1].replace(/\\(.)/g, '$1');
+  const theirs = monacoClass[1].replace(/\\(.)/g, '$1');
+  assertEqual([...theirs].filter((c) => !ours.includes(c)).join(''), '',
+    'markdownText escapes every character Monaco\'s appendText escapes');
+}
+
 describe('S. Source scan — nothing in CodeTracer sets that flag');
 
 const SCAN_EXTENSIONS = new Set(['.nim', '.js', '.mjs', '.ts']);
@@ -301,14 +350,26 @@ function filesMatching(pattern) {
 // The paired POSITIVE: the scan must find the one markdown string this
 // product does build.  If this list is ever empty the negatives below are
 // meaningless, whatever caused it.
-assertEqual(filesMatching(/hoverMessage\s*:/).join(','), 'src/frontend/ui/editor.nim',
-  'the scan finds the single IMarkdownString CodeTracer builds');
+assertEqual(filesMatching(/[hH]overMessage\s*:/).sort().join(','),
+  'src/frontend/ui/editor.nim,src/frontend/ui/trace.nim',
+  'the scan finds the files that build CodeTracer\'s IMarkdownStrings');
 
-const editorNim = sources.get('src/frontend/ui/editor.nim');
-assert(/hoverMessage:\s*js\{value:\s*hoverText\}/.test(editorNim),
-  'that tooltip renders a local `hoverText`, not a caller-supplied string');
-assert(/let hoverText = cstring\("Column breakpoint at line " & \$line &\s*\n?\s*", column " & \$b\.column\)/.test(editorNim),
-  'and `hoverText` is a constant sentence around two integers — no trace content');
+// EVERY hover is its text through `markdownText` (arm R): the value is
+// `cstring(markdownText(…))`, or a local `hoverText` built that way.
+const hoverSites = [];
+for (const [rel, text] of sources) {
+  for (const m of text.matchAll(/(?:glyphMarginHoverMessage|hoverMessage)\s*:\s*js\{value:\s*([^\n]*)/g)) {
+    hoverSites.push([rel, m[1]]);
+  }
+}
+assertEqual(hoverSites.length, 3,
+  'the scan finds the three hovers: a column breakpoint\'s, a conditional breakpoint\'s, a plugin marker\'s');
+for (const [rel, value] of hoverSites) {
+  const viaLocal = /^hoverText\}/.test(value) &&
+    /let hoverText = cstring\(markdownText\(/.test(sources.get(rel));
+  assert(/^cstring\(markdownText\(/.test(value) || viaLocal,
+    `${rel}: the hover \`${value.trim()}\` is its text through markdownText`);
+}
 
 // The other channel into that renderer, and the only one carrying content
 // derived from the recorded program's own source: an LSP server's hover,
@@ -332,8 +393,6 @@ assertEqual(filesMatching(/(^|[^.\w])isTrusted\s*:/m).join(','), '',
   'no CodeTracer source sets isTrusted on a markdown string');
 assertEqual(filesMatching(/\bMarkdownString\b/).join(','), '',
   'no CodeTracer source constructs a MarkdownString directly');
-assertEqual(filesMatching(/glyphMarginHoverMessage/).join(','), '',
-  'no CodeTracer source builds a glyph-margin markdown tooltip');
 
 // ---------------------------------------------------------------------------
 

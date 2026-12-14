@@ -8,10 +8,16 @@ import std/[ options, os, osproc, strutils, strformat, sequtils, json ],
   trace/storage_and_import,
   trace/ctfs_sources,
   trace/recorder_dispatch,
+  trace/recorder_output,
   trace/nim_sources,
   trace/recorder_version_probe,
   trace/record_assessment,
   trace/shell
+
+var recordedTargetExitCode = 0
+  ## Non-zero exit code of the recorded program when `ct-mcr record` still
+  ## produced a valid, non-empty `trace.ct`. Propagated only AFTER `importTrace`
+  ## and `recordingId:` emission so failing tests/assertions stay replayable.
 
 
 template importRecorderOutput(recorderName: string, recorder: RecorderArtifact,
@@ -252,8 +258,9 @@ proc recordNim(
     quit(1)
   copyMacroSourcemaps(nimcacheDir, traceFolder)
   # The Nim sources the generated C was made from, which the DWARF does not
-  # name (`trace/nim_sources`).
-  discard bundleNimSources(traceFolder)
+  # name (`trace/nim_sources`). Record them in `paths.json` as well so local
+  # MCR recordings never fall back to a root-stripped `files/` walk.
+  addToTracePaths(traceFolder, bundleNimSources(traceFolder))
 
   # MCR ``record -o <out.ct>`` produces a single CTFS container.  We point it
   # at ``<traceFolder>/trace.ct`` so importTrace's findCtFileInFolder picks
@@ -273,8 +280,14 @@ proc recordNim(
   let recordPid = process.processId
   let exitCode = waitForExit(process)
   if exitCode != 0:
-    echo fmt"error: ct-mcr record exited with {exitCode} for {binaryPath}"
-    quit(1)
+    let traceExists = fileExists(traceOut)
+    let traceSize = if traceExists: getFileSize(traceOut) else: 0'i64
+    if shouldPreserveNonZeroMcrTrace(exitCode, traceExists, traceSize):
+      echo fmt"note: ct-mcr recorded program exited with {exitCode} for {binaryPath}; importing captured trace"
+      recordedTargetExitCode = exitCode
+    else:
+      echo fmt"error: ct-mcr record exited with {exitCode} for {binaryPath}"
+      quit(1)
   result = importRecorderOutput("Nim",
       RecorderArtifact(kind: raRecorder, label: "ct-mcr",
                        envVar: "CODETRACER_CT_MCR_CMD",
@@ -441,7 +454,13 @@ proc recordDb(
     # are how a successful `ct record --server` ends.  Treating them as
     # failures would make the flag unusable.
     const SignalStopCodes = [130, 143]
-    if not (server and exitCode in SignalStopCodes):
+    let mcrTraceOut = traceFolder / "trace.ct"
+    let mcrTraceExists = sel.approach == raMcr and fileExists(mcrTraceOut)
+    let mcrTraceSize = if mcrTraceExists: getFileSize(mcrTraceOut) else: 0'i64
+    if shouldPreserveNonZeroMcrTrace(exitCode, mcrTraceExists, mcrTraceSize):
+      echo fmt"note: ct-mcr recorded program exited with {exitCode} for {lang}; importing captured trace"
+      recordedTargetExitCode = exitCode
+    elif not (server and exitCode in SignalStopCodes):
       echo fmt"error: recorder exited with {exitCode} for {lang}"
       quit(1)
 
@@ -1050,6 +1069,8 @@ proc main*(): Trace =
     # never receives the ``recordingId:`` marker.  Flush explicitly so
     # the marker is durably on the pipe before we return/exit.
     flushFile(stdout)
+    if recordedTargetExitCode != 0:
+      quit(recordedTargetExitCode)
     return trace
   except CatchableError as e:
     if shouldSendEvents and sendAdditionalEvents:

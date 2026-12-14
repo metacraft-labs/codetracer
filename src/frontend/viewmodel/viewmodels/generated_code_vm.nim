@@ -151,6 +151,14 @@ type
     rows*: seq[GeneratedRow]
     anchors*: seq[MappingAnchor]
     support*: ArtefactSupport
+    rawLineByRow*: seq[int]
+      ## Per 0-based row in `rows`, the 1-based line in the unformatted
+      ## generated source file (`*.nim.c`); empty for opcode-based targets.
+    bookkeepingByRow*: seq[bool]
+      ## Parallel to `rawLineByRow`: true when the row is trace/line
+      ## bookkeeping (`#line`, `nimln_`, `nimlf_`, `nimfr_`, `popFrame`).
+    formattedC*: bool
+      ## Whether deterministic C auto-formatting was applied to `rows`.
     listingAbsence*: string
       ## Non-empty when the build SUCCEEDED and the producer has anchors and
       ## totals but no rows (§8's fourth state). Totals with no rows is a

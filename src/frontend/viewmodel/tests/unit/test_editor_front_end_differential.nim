@@ -78,6 +78,7 @@
 ## nothing and returns a value the case asserts on.
 
 import std/[os, sets, strutils, tables]
+import ../../../../common/assertion_tally
 import unittest
 
 import ../../editing_core
@@ -91,7 +92,8 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 458
+const ExpectedAssertions = 460
+  ## 458 -> 460: the twenty-fifth scanned keymap module (`wincmd`).
   ## 452 -> 454: the twenty-second scanned keymap module
   ## (`menu_accelerators`).
   ## 450 -> 452: the twenty-first scanned keymap module (`alt_tap`).
@@ -99,7 +101,7 @@ const ExpectedAssertions = 458
   ## two assertions each.)
   ## (+9 on 2026-10-11, PLAT-68: four more keymap modules scanned, and the
   ## scope rule's `context` and base-dependent text entry asserted.)
-  ## Asserted by the last case against the runtime tally. Written LAST, from a
+  ## Asserted against the runtime tally after the last test (`whenEveryTestRan`). Written LAST, from a
   ## run. §10.1's *"a static one cannot see a case that returned early"* is why
   ## `CHECKS:` is printed as well.
 
@@ -261,9 +263,12 @@ const ScannedKeymapModules = [
   "keymap_importers.nim", "keymap_router.nim", "layer_stack.nim",
   "navigation_keymap.nim", "operation_catalogue.nim", "scope_path.nim",
   "overlay_rows.nim", "pointer_rows.nim",
-  "user_keymap.nim", "alt_tap.nim", "menu_accelerators.nim"]
+  "user_keymap.nim", "alt_tap.nim", "menu_accelerators.nim", "wincmd.nim"]
 
-const ScannedKeymapModuleCount = 24
+const ScannedKeymapModuleCount = 25
+  ## **TWENTY-FIVE SINCE 2026-12-08** (the twenty-fifth is `wincmd`, the Vim
+  ## base's `:wincmd {key}` read off its own `Ctrl+W` rows, Layout-Gestures
+  ## §5.4): the plat34 re-grade's control went red by name on it.
   ## **TWENTY-TWO SINCE 2026-10-25** (the twenty-second is
   ## `menu_accelerators`, the macOS menu's chords from the router).
   ## **TWENTY-ONE SINCE 2026-10-12** (the twenty-first is `alt_tap`, the
@@ -799,7 +804,7 @@ suite "PLAT-34: DIFF-1 — one editing core, two front-ends":
         else:
           counted concern in reportedConcerns(s)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

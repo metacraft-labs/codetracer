@@ -117,7 +117,8 @@ else
 		fi
 		grep -qxF "clone https://example.invalid/org/$name cfg=$GH_HELPER" "$trace" ||
 			problems+=("$name was not cloned over https with gh as the credential helper: $(grep "/$name " "$trace" || echo '<no clone>')")
-		grep -qF "fetch $wa/$name.provisioning." "$trace" && ! grep -F "fetch $wa/$name.provisioning." "$trace" | grep -qF "cfg=$GH_HELPER" &&
+		fetches="$(grep -F "fetch $wa/$name.provisioning." "$trace" || true)"
+		[ -n "$fetches" ] && ! grep -qF "cfg=$GH_HELPER" <<<"$fetches" &&
 			problems+=("$name's follow-up fetch did not use gh's credentials")
 		got="$(awk '{print $3}' "$wa/$name/.git/HEAD_REV" 2>/dev/null)"
 		[ "$got" = "$want" ] || problems+=("$name checked out at '${got:-<nothing>}', flake.lock locks $want")
@@ -140,9 +141,9 @@ expect=()
 for name in "${PRIVATE[@]}"; do
 	src="$wb/src-$name"
 	git init -q "$src"
-	git -C "$src" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m "one $name"
+	git -C "$src" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m "one $name"
 	rev="$(git -C "$src" rev-parse HEAD)"
-	git -C "$src" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m "two $name"
+	git -C "$src" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m "two $name"
 	git clone -q --bare "$src" "$wb/remotes/$name"
 	jq --arg n "$name" --arg r "$rev" '.nodes[.nodes[.root].inputs[$n]].locked.rev = $r' "$lock" >"$lock.new" && mv "$lock.new" "$lock"
 	expect+=("$name=$rev")

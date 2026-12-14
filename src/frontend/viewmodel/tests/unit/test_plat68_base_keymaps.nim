@@ -35,11 +35,15 @@
 ## function the front-ends call.
 
 import std/[strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editing_core
 import ../../keymap/[overlay_rows, pointer_rows]
 
-const ExpectedAssertions = 1238
+const ExpectedAssertions = 1257
+  ## +2 on 2026-12-07, measured: the arrange mode's entry rows, CUA's
+  ## `Ctrl+K A` and Emacs's `Ctrl+X W A` — one `when` assertion per shipped row;
+  ## +17: Layout-Gestures §5.4's eight CUA and nine Emacs rows.
   ## +1 on 2026-11-29, measured: CUA's editor `Insert` row
   ## (`input.toggle-overwrite` while the editor is writable) — one `when`
   ## assertion per shipped row.
@@ -446,7 +450,7 @@ suite "PLAT-68: one keystroke sequence, four bases, four documents":
       for j in i + 1 ..< docs.len:
         ck docs[i] != docs[j]
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

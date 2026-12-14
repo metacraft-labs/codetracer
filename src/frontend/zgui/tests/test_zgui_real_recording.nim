@@ -26,6 +26,7 @@
 ## is the web binding's non-JS backend (see `test_zgui_vocabulary_binding`).
 
 import std/[json, os, osproc, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import isonim/testing/mock_dom
@@ -42,10 +43,11 @@ import ../../../common/value_presentation
 import ../../styles/generated/design_tokens
 import ../../tui/tests/fixtures/fixture_provider
 import ../app/zgui_leaves
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 var countedAssertions = 0
-const ExpectedAssertions = 63
+const ExpectedAssertions = 64
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -184,6 +186,12 @@ suite "codetracer-zgui opens a real recording and steps through it":
     ck differ.len == 0
     ck annotated >= 3
 
+  test "the window drew with the editor's stylesheets, compiled":
+    # The band below is the editor-pane sheet's `.on` rule. A build root
+    # without that sheet, or with one compiled before its variables were in
+    # scope, draws no band, and the app says which (`installEditorSheets`).
+    ck "codetracer-zgui: the editor's stylesheet" notin run.output
+
   test "the drawn frame carries the execution band on that row":
     let doc = parseFile(facts)
     ck doc{"executionRowLine"}.getStr == $surface.executionLine
@@ -314,7 +322,6 @@ suite "cleanup":
     removeDir(work)
     ck not dirExists(work)
 
-suite "assertion count":
-  test "every case in this file ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every case in this file ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

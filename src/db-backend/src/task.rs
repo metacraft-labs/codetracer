@@ -2696,6 +2696,10 @@ pub struct CalltraceLoadArgs {
     pub auto_collapsing: bool,
     pub optimize_collapse: bool,
     pub render_call_line_index: usize,
+    /// Answer with the whole call tree even where the recording keeps
+    /// none (a native recording, whose rows are otherwise its stack): the
+    /// agent query path sets it, the call-trace pane does not.
+    pub whole_tree: bool,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]

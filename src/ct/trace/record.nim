@@ -200,7 +200,8 @@ proc recordInternal(exe: string, args: seq[string], withDiff: string, storeTrace
   # ``ct`` exits — see the matching note in ``db_backend_record.nim``.
   flushFile(stdout)
 
-  if exCode == 0:
+  let traceId = recordingIdFromLines(lines)
+  if shouldAcceptRecordedTrace(exCode, traceId):
     # M-REC-6: stdout marker renamed from ``traceId:`` to
     # ``recordingId:`` to stop overloading "trace_id" with our local
     # recording identity.  The payload is still a UUIDv7 string.  Both
@@ -217,7 +218,11 @@ proc recordInternal(exe: string, args: seq[string], withDiff: string, storeTrace
     # every captured line (last occurrence wins) rather than assuming
     # ``lines[^1]`` — the old ``lines[^1]`` form also crashed outright when
     # the recorder produced no output at all.
-    let traceId = recordingIdFromLines(lines)
+    #
+    # When a recorded program fails an assertion or unit test (`exCode != 0`)
+    # yet the recorder still produced and imported a complete trace,
+    # `recordingId:` is emitted before propagating the target's exit status;
+    # accepting the recording here preserves failing test traces for replay.
     if traceId.len > 0:
       result = trace_index.find(traceId, test=false)
 

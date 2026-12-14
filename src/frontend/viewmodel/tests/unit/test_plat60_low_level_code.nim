@@ -26,6 +26,7 @@
 ## `src/db-backend/tests/native_calltrace_jump_test.rs`.
 
 import std/[json, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[signals, computation]
 import isonim/testing/mock_dom
@@ -314,7 +315,6 @@ suite "PLAT-60: the desktop's view gives each mark a class":
     ck empty.len == 1
     ck empty[0].textContent == LowLevelEmptyText
 
-suite "PLAT-60 suite self-check":
-  test "plat60_assertion_count_is_measured":
-    checkpoint("assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "plat60_assertion_count_is_measured":
+  checkpoint("assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

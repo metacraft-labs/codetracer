@@ -42,8 +42,9 @@
 
 import std/[json, math, options, strutils]
 
-import headless_app/layout_model
-import headless_app/layout_interaction
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
+import ct_docking_layout/layout_interaction
 import ./chrome
 import ./design_font_metrics
 import ./app/pane_names
@@ -52,7 +53,7 @@ import ./app/pane_names
 # it lives in the viewmodel layer and is re-exported here for the window.
 import ../viewmodel/viewmodels/footer_row_fit
 
-export layout_model, layout_interaction, footer_row_fit
+export layout_model, layout_interaction, footer_row_fit, codetracer_panes
 
 const
   TabStripPx* = 32

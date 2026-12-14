@@ -262,6 +262,7 @@ const changesInboxExports = [
   "InboxFleet",
   "InboxPrevNext",
   "InboxPrevNextFirst",
+  "InboxPrevWrap",
   "InboxPrevNextEnd",
   "InboxManagerHeld",
   "InboxEmpty",
@@ -322,12 +323,67 @@ const sessionActivityExports = [
   "SessionActivityLoading",
   "SessionActivityError",
   "SessionActivityUnresolvable",
+  // CTF-P4: a message with a trace link and a file link in the timeline.
+  "TimelineLink",
 ];
 const sessionActivityPlaybackExports = ["SessionActivityPlayback", "SessionActivityPlaybackExpanded"];
 for (const name of [...sessionActivityExports, ...sessionActivityPlaybackExports]) {
   agentHarborViews[`agent-harbor-${kebab(name)}`] = `codetracer-agent-harbor--${kebab(name)}`;
 }
 const playbackViews = new Set(sessionActivityPlaybackExports.map((name) => `agent-harbor-${kebab(name)}`));
+// The Tests panel and the trace links (CTF-P4): one family for both
+// surfaces, `agent-harbor-tests` (every Tests-panel and trace-link view),
+// each story at its first frame (`TestsPlayback` at its moments with
+// `--moments`, as one of the `agent-harbor-playback` family).
+const testsExports = [
+  "Tests",
+  "TestsRunning",
+  "TestsRecordWaiting",
+  "TestsFinished",
+  "TestsSplitResult",
+  "TestsReused",
+  "TestsRecording",
+  "TestsRecorded",
+  "TestsRecordedShift",
+  "TestsRowOpen",
+  "TestsCancelConfirm",
+  "TestsCancelling",
+  "TestsCancelled",
+  "TestsRefused",
+  "TestsStreamLost",
+  "TestsPlatforms",
+  "TestsRecordDisabled",
+  "TestsUnservable",
+  "TestsOnePlatform",
+  "TestsNoPlatform",
+  "TestsDiscovering",
+  "TestsDiscoveryFailed",
+  "TestsNotInCatalog",
+  "TestsFiltered",
+  "TestsLong",
+  "TestsLongKeyboard",
+  "TestsSelected",
+  "TestsEmpty",
+  "TestsLoading",
+  "TestsError",
+  "TestsPlayback",
+  "TraceLink",
+  "TraceLinkMany",
+  "TraceLinkMalformed",
+  "TraceLinkConnecting",
+  "TraceLinkReplaying",
+  "TraceLinkUnavailable",
+  "TraceLinkGone",
+  "TraceLinkDownload",
+  "TraceLinkDownloadFailed",
+  "TraceLinkTestRun",
+  "TraceLinkTestRunOpen",
+  "TraceLinkFiles",
+  "TraceLinkLocalRecording",
+];
+for (const name of testsExports) {
+  agentHarborViews[`agent-harbor-${kebab(name)}`] = `codetracer-agent-harbor--${kebab(name)}`;
+}
 // The suggested UI actions (CTF-P2c step 3): the drained-field session's
 // timeline with the block at its end, in the family
 // `agent-harbor-suggested-actions`. Captured at `panel` too, as the
@@ -387,6 +443,19 @@ for (const name of gazeExports) {
   views[view] = { storyId: agentHarborViews[view], brief: agentHarborBrief,
                   sizes: ["sidebar", "laptop"], themes: agentHarborThemes };
 }
+// The sessions bar's frames (CTF-P1d): each a whole window with an empty
+// body and the session tabs where its setting puts them, in the family
+// `agent-harbor-sessions-bar`, at a laptop's and a wide window's size (a
+// window is not drawn at a panel's or a sidebar's).
+const sessionsBarExports = ["SessionsBarBottom", "SessionsBarTop", "SessionsBarPanel",
+                            "SessionsBarBottomRows", "SessionsBarTopRows",
+                            "SessionsBarBottomPopup", "SessionsBarTopPopup"];
+for (const name of sessionsBarExports) {
+  const view = `agent-harbor-${kebab(name)}`;
+  agentHarborViews[view] = `codetracer-agent-harbor--${kebab(name)}`;
+  views[view] = { storyId: agentHarborViews[view], brief: agentHarborBrief,
+                  sizes: ["laptop", "wide"], themes: agentHarborThemes };
+}
 // The agentic surfaces in whole windows (the `agentic-window` layouts of
 // the Layouts section): a window is reviewed at a laptop's and a desktop
 // monitor's size, in both themes. One view per story, named after its id
@@ -424,11 +493,15 @@ const viewFamilies = {
   "agent-harbor-control-center": controlCenterExports.map((name) => `agent-harbor-${kebab(name)}`),
   "agent-harbor-status-gaze": gazeExports.map((name) => `agent-harbor-${kebab(name)}`),
   "agent-harbor-process-switcher": processSwitcherExports.map((name) => `agent-harbor-${kebab(name)}`),
+  "agent-harbor-sessions-bar": sessionsBarExports.map((name) => `agent-harbor-${kebab(name)}`),
   "agent-harbor-pie": pieExports.map((name) => `agent-harbor-${kebab(name)}`),
   // CTF-P3: the Changes panel's stories, and the Inbox's (the panel and an
   // item's page; `--moments` with `agent-harbor-playback` for its playback).
   "agent-harbor-changes": changesInboxExports.filter((name) => name.startsWith("Changes")).map((name) => `agent-harbor-${kebab(name)}`),
   "agent-harbor-inbox": changesInboxExports.filter((name) => name.startsWith("Inbox")).map((name) => `agent-harbor-${kebab(name)}`),
+  // CTF-P4: the Tests panel's stories and the trace links' (one family for
+  // both surfaces; `--moments` with `agent-harbor-playback` for its playback).
+  "agent-harbor-tests": testsExports.map((name) => `agent-harbor-${kebab(name)}`),
   "agent-harbor-layouts": agentHarborLayoutViews,
 };
 
@@ -853,7 +926,10 @@ async function main() {
         // nothing but its background). A picked region also records its `index` among the
         // visible matches, so the layout test can tell that both sides picked
         // the same row and not two different rows that happen to sit near the
-        // bottom of their windows.
+        // bottom of their windows. A region that names a `webValue` attribute
+        // also records that attribute's value on the element measured
+        // (`value`): a decision the view drew, such as the sessions bar's fit
+        // (`data-ah-sb-fit`), for a check outside the browser to read.
         if (regionsDeclaration) {
           const regions = await page.evaluate((declared) => {
             const out = {};
@@ -888,6 +964,7 @@ async function main() {
                 const { element, rect } = visible[chosen];
                 out[region.name] = { x: rect.x, y: rect.y, w: rect.width, h: rect.height };
                 if (region.pick) out[region.name].index = chosen;
+                if (region.webValue) out[region.name].value = element.getAttribute(region.webValue) ?? "";
                 // An `elision` region also records whether its line of text is
                 // cut: wider than the element's content box. The text's own
                 // width comes from a Range over it, which measures the laid
@@ -923,7 +1000,7 @@ async function main() {
               }
             }
             return out;
-          }, regionsDeclaration.regions.map(({ name, web, fill, pick, elision, within }) => ({ name, web, fill: Boolean(fill), pick, elision, within: within?.web })));
+          }, regionsDeclaration.regions.map(({ name, web, fill, pick, elision, within, webValue }) => ({ name, web, fill: Boolean(fill), pick, elision, within: within?.web, webValue })));
           writeFileSync(
             join(outDir, `${captureId}.regions.json`),
             `${JSON.stringify({ renderer: "web", story: view.storyId, ...(moment ? { moment } : {}), theme, viewport, regions }, null, 2)}\n`,

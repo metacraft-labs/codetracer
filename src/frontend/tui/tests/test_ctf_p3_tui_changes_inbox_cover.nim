@@ -42,6 +42,7 @@
 ## `check` is a template; the procs return what they found.
 
 import std/[strutils, unittest]
+import ../../../common/assertion_tally
 import isonim/core/clock
 
 import ../agent_harbor/ah_tui_stories
@@ -502,6 +503,5 @@ suite "CTF-P3: Send draft is a compact button, as Submit is":
       ck checkChangesInbox(m).join(" ").contains("the button 'Send draft' is")
       discard size
 
-suite "CTF-P3: assertion count":
-  test "every assertion ran":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  check countedAssertions == ExpectedAssertions

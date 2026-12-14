@@ -19,6 +19,7 @@
 ## real process environment, saved and restored around every case.
 
 import std/[os, unittest]
+import ../../../common/assertion_tally
 
 import ../../host/native_host
 import ../../../common/replay_server_path
@@ -79,6 +80,5 @@ suite "native_host.findReplayServer uses the build's output root":
     # the product and the shared helper must name the same binary.
     ck findReplayServer() == locateReplayServer()
 
-suite "assertion tally":
-  test "every assertion ran":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  check countedAssertions == ExpectedAssertions

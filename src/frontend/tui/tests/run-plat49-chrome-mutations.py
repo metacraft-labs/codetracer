@@ -126,10 +126,10 @@ PANEVIEWS = "src/frontend/view_vocabulary/pane_views.nim"
 CALLVM = "src/frontend/viewmodel/viewmodels/calltrace_vm.nim"
 EVLOGVM = "src/frontend/viewmodel/viewmodels/event_log_vm.nim"
 STORE = "src/frontend/viewmodel/store/replay_data_store.nim"
-INTERACT = "src/frontend/headless_app/layout_interaction.nim"
-GLHIT = "src/frontend/headless_app/golden_layout_hit.nim"
-LAYMODEL = "src/frontend/headless_app/layout_model.nim"
-HOVER = "src/frontend/headless_app/auto_hide_hover.nim"
+INTERACT = "libs/ct-docking-layout/src/ct_docking_layout/layout_interaction.nim"
+GLHIT = "libs/ct-docking-layout/src/ct_docking_layout/golden_layout_hit.nim"
+LAYMODEL = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
+HOVER = "libs/ct-docking-layout/src/ct_docking_layout/auto_hide_hover.nim"
 SESSTABS = "src/frontend/headless_app/session_tabs.nim"
 CALLVIEW = "src/frontend/tui/app/views/call_trace.nim"
 EVLOGVIEW = "src/frontend/tui/app/views/event_log.nim"
@@ -811,9 +811,11 @@ ARMS = [
         "  let shown = model.columns.order\n  for k, col in shown:\n",
         S2_LOGHEAD,
         "the terminal's rows draw every column, hidden ones included"),
+    # EL6 RE-AIMED 2026-12-01: the columns are saved right after they are
+    # set, before they are described.
     Arm("EL6", RUNTIME,
-        "  rt.app.eventLog.columns = c\n  describeColumns(c)\n",
-        "  describeColumns(c)\n",
+        "  rt.app.eventLog.columns = c\n  if not rt.saveEventLogLayout.isNil:\n",
+        "  if not rt.saveEventLogLayout.isNil:\n",
         P2_LOG,
         "`:column-show` reports a change it never makes"),
     # EL7 RE-AIMED 2026-10-17: the GPUI event log is drawn natively by
@@ -934,13 +936,16 @@ ARMS = [
         "        let want = if opening: i == at or next.docked[i].open\n",
         V2_OPEN,
         "opening a docked pane leaves another one open"),
+    # FT7/FT8 RE-AIMED: the delays are the caller's (`initAutoHideHover`'s
+    # parameters, CodeTracer's values in `codetracer_panes`), so the timer
+    # lines read the machine's own field; the defect is unchanged.
     Arm("FT7", HOVER,
-        "      h.pendingAt = nowMs + HoverPreviewDelayMs\n",
+        "      h.pendingAt = nowMs + h.previewDelayMs\n",
         "      h.pendingAt = nowMs\n",
         V2_HOVER,
         "the preview opens the moment the pointer arrives"),
     Arm("FT8", HOVER,
-        "      h.leaveAt = nowMs + LeaveDismissDelayMs\n",
+        "      h.leaveAt = nowMs + h.leaveDelayMs\n",
         "      h.leaveAt = nowMs\n",
         V2_HOVER,
         "the preview closes the moment the pointer leaves"),
@@ -1183,8 +1188,10 @@ ARMS = [
         "GPUI's tab click switches the strip, not the window"),
     # NT8 RE-AIMED 2026-10-17: the caption bar's row ends at `x1` (the
     # measured desktop bar); the "+" is laid out against it.
+    # RE-AIMED again 2026-12-05: the tabs' room now ends at `stripEnd`, before
+    # the inbox group the bar keeps at its end; the defect is unchanged.
     Arm("NT8", WINTOP,
-        "  if canAddTab and x + SessionTabAddPx <= x1:\n",
+        "  if canAddTab and x + SessionTabAddPx <= stripEnd:\n",
         "  if false:\n",
         G3_ADD,
         "GPUI's band has no \"+\""),

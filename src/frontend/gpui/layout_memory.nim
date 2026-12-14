@@ -41,7 +41,8 @@
 
 import std/[json, os, strutils]
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import ../viewmodel/host/native_state
 import ../viewmodel/viewmodels/product_mode
 
@@ -107,6 +108,10 @@ proc restoreGpuiLayout*(mode = pmDebug): GpuiLayoutRestore =
     text = readFile(path)
   except CatchableError as e:
     return unreadable(mode, path, "UnreadableFile", e.msg.splitLines()[0])
+  if text.len == 0 and isLinked(path):
+    # `resetGpuiLayout` of a linked document: none, as a missing file is.
+    return GpuiLayoutRestore(status: grsNoDocument,
+                             layout: sharedDefaultValue(mode), path: path)
   if text.strip().len == 0:
     return unreadable(mode, path, "EmptyDocument", "the file is empty")
   var doc: JsonNode = nil
@@ -137,13 +142,9 @@ proc saveGpuiLayoutDocument*(doc: JsonNode; mode = pmDebug): string =
 proc resetGpuiLayout*(mode = pmDebug): string =
   ## Delete THIS product's file for `mode` and nothing else. "" on success
   ## (including when there was nothing to delete), else a one-line message.
-  let path = gpuiLayoutDocumentPath(mode)
-  try:
-    if fileExists(path):
-      removeFile(path)
-    ""
-  except CatchableError as e:
-    path & ": " & e.msg
+  ## A document the user LINKED (dotfiles) is emptied, not unlinked
+  ## (`config_file_write.removeConfigFile`), and reads back as none.
+  removeConfigFile(gpuiLayoutDocumentPath(mode)).failureText
 
 proc paneNamed(name: string): PaneKind =
   for k in PaneKind:

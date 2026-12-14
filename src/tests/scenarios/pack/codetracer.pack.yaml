@@ -1124,9 +1124,11 @@ roles:
     properties: { label: text, path: text, files: lines }
     children: { panel-button: many }
 
-  # The caption bar's progress of an agent's task (`3/5` milestones).
+  # The caption bar's progress of an agent's task: its words, and `pie`, the
+  # progress pie's accessible name, which carries the milestones
+  # (`working, 3 of 5 milestones, 60%`; "" while the agent is idle).
   caption-progress:
-    properties: { text: text }
+    properties: { text: text, pie: text }
     affordances: [click]
 
   # The edit-mode toolbar's Build and Run.

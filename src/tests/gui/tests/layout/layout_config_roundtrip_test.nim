@@ -582,8 +582,10 @@ else:
       check body.contains("sanitizeLayoutConfig(")
       check body.contains("repairLayoutConfig(")
       # The load path must rewrite the file after a repair, otherwise the
-      # same broken config is re-repaired on every single launch.
-      check body.contains("fsWriteFileWithErr")
+      # same broken config is re-repaired on every single launch. The
+      # rewrite goes through `common/config_file_write`, which keeps a layout
+      # the user links from dotfiles linked.
+      check body.contains("writeConfigFile(filename, $stringifyJson(repair.config))")
 
     test "the Filesystem requirement is auto-hide aware":
       ## Pinning FILES removes the component from the GoldenLayout tree.

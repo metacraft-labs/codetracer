@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# NOT-A-CI-GATE: a maintenance tool that re-grades a harness and records one
+# subject's digest (it pays a ledger line); it checks nothing in CI. The drift
+# gate, ci/test/mutation-control-drift.sh, is what CI runs over the ledger.
 """mutation-regrade-subject.py — pay ONE ledger line: re-grade the arms a
 subject owes, and record that subject's digest alone.
 
@@ -99,6 +102,11 @@ def main(argv: list) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("harness")
     ap.add_argument("--subject", action="append", default=[])
+    ap.add_argument("--new-subject", action="store_true",
+                    help="admit a subject the control does not digest yet (an arm "
+                         "re-aimed into a new file), provided the harness's own "
+                         "--record-control-hashes digests it; its first digest is "
+                         "recorded after a green grade")
     a = ap.parse_args(argv)
     subjects = [s.strip() for raw in a.subject for s in raw.split(",") if s.strip()]
     if not subjects:
@@ -111,7 +119,7 @@ def main(argv: list) -> int:
     listed = {ln.split(None, 1)[1] for ln in saved.splitlines()
               if ln and not ln.startswith("#") and len(ln.split(None, 1)) == 2}
     unknown = [s for s in subjects if s not in listed]
-    if unknown:
+    if unknown and not a.new_subject:
         print(f"mutation-regrade-subject: {unknown} not digested by {control_rel}")
         return 2
     before = {s: digest(s) for s in subjects}
@@ -122,6 +130,15 @@ def main(argv: list) -> int:
         if rec.returncode != 0:
             print("mutation-regrade-subject: --record-control-hashes refused")
             return rec.returncode
+        if unknown:
+            # A new subject is admitted only when the harness itself digests it.
+            recorded = {ln.split(None, 1)[1] for ln in control.read_text().splitlines()
+                        if ln and not ln.startswith("#") and len(ln.split(None, 1)) == 2}
+            strays = [s for s in unknown if s not in recorded]
+            if strays:
+                print(f"mutation-regrade-subject: {strays} are not subjects of "
+                      f"{a.harness}: its --record-control-hashes does not digest them")
+                return 2
         grade = [sys.executable, str(harness)]
         for s in subjects:
             grade += ["--subject", s]
@@ -138,6 +155,10 @@ def main(argv: list) -> int:
               "nothing is recorded")
         return 3
     text, missing = rewrite_control(saved, before)
+    # A new subject's first digest, after the others (--new-subject only).
+    for s in missing:
+        if s in unknown:
+            text += f"{before[s]}  {s}\n"
     control.write_text(text)
     paid = pay_ledger(control_rel, subjects)
     print(f"mutation-regrade-subject: recorded {len(before)} subject(s) in "

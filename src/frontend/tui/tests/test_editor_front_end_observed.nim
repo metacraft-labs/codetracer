@@ -76,6 +76,7 @@
 ## The only synthetic thing is the document's text, which is the subject.
 
 import std/[compilesettings, os, osproc, strutils, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
@@ -96,7 +97,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 75
-  ## Asserted by the last case against the runtime tally. Written LAST, from a
+  ## Asserted against the runtime tally after the last test (`whenEveryTestRan`). Written LAST, from a
   ## run.
 
 const
@@ -429,7 +430,7 @@ suite "PLAT-34: DIFF-1 half 2 — one model change, two observed outputs":
       removeFile(outBin)
       removeDir(outBin & "-cache")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

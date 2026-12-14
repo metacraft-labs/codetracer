@@ -83,8 +83,13 @@ func readOnlyTransitionAppliesEditability*(flagChanged: bool): bool =
 
 func panelAction*(flagChanged: bool; readOnly: bool;
                   rearrangePanels: bool; modeIsEdit: bool): AuxiliaryPanelAction =
-  ## Unchanged behaviour, restated. See the module header for why it is not
-  ## being fixed here.
+  ## What the transition does to the debugger's auxiliary panels.
+  ##
+  ## Toggling readOnly off (`Ctrl+E`) switches cleanly to the Editor layout by
+  ## closing the debugger's auxiliary panels (`VARIABLES`, `CALLTRACE`,
+  ## `EVENT LOG`, `WATCH`, etc. via `apaCloseDebugPanels`); toggling readOnly
+  ## back on (or re-recording via `Ctrl+R`) reopens them
+  ## (`apaReopenDebugPanels`).
   if not rearrangePanels:
     # The caller has already installed the entering mode's whole layout.
     apaLeaveAlone
@@ -104,3 +109,15 @@ func planReadOnlyTransition*(flagChanged: bool; readOnly: bool;
     applyEditability: readOnlyTransitionAppliesEditability(flagChanged),
     applyShortcutContextKeys: readOnlyTransitionAppliesEditability(flagChanged),
     panels: panelAction(flagChanged, readOnly, rearrangePanels, modeIsEdit))
+
+func planToggleReadOnly*(flagChanged: bool;
+                         readOnly: bool): ReadOnlyTransitionPlan =
+  ## Decision for manual `Ctrl+E` (`aToggleReadOnly`): toggle editor
+  ## editability and shortcut context keys, and switch workspace panels between
+  ## Editor layout (`apaCloseDebugPanels` when leaving read-only) and Debug
+  ## layout (`apaReopenDebugPanels` when returning to read-only).
+  planReadOnlyTransition(
+    flagChanged = flagChanged,
+    readOnly = readOnly,
+    rearrangePanels = true,
+    modeIsEdit = false)

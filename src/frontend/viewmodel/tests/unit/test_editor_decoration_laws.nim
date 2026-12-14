@@ -62,6 +62,7 @@
 ## ARMING: `run-plat28-decoration-mutations.py`.
 
 import std/[options, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editor/anchor
 import ../../editor/change_set
@@ -85,7 +86,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 1282
+const ExpectedAssertions = 1286
   ## +2 on 2026-10-24: PLAT-70 Part C's `find_match.nim` joined the editor
   ## directory, so the §35 scan covers one more module.
   ## **AND AGAIN ON 2026-09-20: PLAT-33 ADDED `collab_text.nim`, THE SEVENTH
@@ -104,7 +105,7 @@ const ExpectedAssertions = 1282
   ## AND THIS SUITE SAID SO BEFORE THAT MILESTONE'S OWN SUITES EXISTED.**
   ## §35's enumeration firing for the sixth time, from a milestone that had
   ## been green for a day. The repair is a list entry and this number.
-  ## Asserted by the last case against the runtime tally. Written LAST, from a
+  ## Asserted against the runtime tally after the last test (`whenEveryTestRan`). Written LAST, from a
   ## run, and updated deliberately in the same commit as the checks that moved
   ## it.
   ##
@@ -1068,7 +1069,7 @@ const
   WrapSource = staticRead("../../editor/wrap.nim")
   GeneratorSource = staticRead("../generators/decoration_generator.nim")
 
-const ScannedModules = ["word_classifier.nim", "anchor.nim", "change_set.nim", "collab_text.nim",
+const ScannedModules = ["brackets.nim", "folding.nim", "word_classifier.nim", "anchor.nim", "change_set.nim", "collab_text.nim",
                     "decoration.nim",
                         "document_version.nim", "editor_state.nim",
                         "find_match.nim", "history.nim",
@@ -1175,6 +1176,10 @@ suite "PLAT-28 — the suite's own non-vacuity":
       counted LawKiller[l].len >= 15
       ids.add LawName[l]
     counted deduplicate(ids).len == LawCount
+
+  # Every law ran: the laws' own tests fill `lawChecks`, so this holds
+  # only of a run of every test.
+  whenEveryTestRan "every law ran":
     # EVERY LAW RAN. A law declared and never exercised is the shape that makes
     # a five-row table mean three.
     for l in LawId:
@@ -1224,7 +1229,7 @@ suite "PLAT-28 — the suite's own non-vacuity":
     # the two-sided comparison above: without it, a directory walk that matched
     # nothing and a list that had been emptied would agree with each other
     # perfectly (§4). Forcing this edit is the whole job it does.
-    counted ScannedModules.len == 21
+    counted ScannedModules.len == 23
     counted NewModules.len == 5
 
   test "NO CLAMP REPAIRS AN ANCHOR — every unreachable path RAISES":
@@ -1403,7 +1408,6 @@ suite "PLAT-28 — the suite's own non-vacuity":
     counted other.sites == 1
     counted other.docIndex == 0
 
-suite "PLAT-28 — the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

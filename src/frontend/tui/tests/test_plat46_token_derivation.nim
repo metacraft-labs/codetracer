@@ -39,6 +39,7 @@
 ## compile FAILS by name.
 
 import std/[json, os, osproc, strutils, unittest]
+import ../../../common/assertion_tally
 
 import ../app/theme/colour_math
 
@@ -261,6 +262,6 @@ suite "PLAT-46 deliverable 6: every rung is derived from the token":
     checkpoint("keyword rungs that moved: " & $moved & " of 8")
     ck moved == 8
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

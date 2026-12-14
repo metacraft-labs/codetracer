@@ -70,7 +70,7 @@ proc renderFlowValueName*[R, N](r: R; name: string): N =
 
 proc renderFlowValueBox*[R, N](r: R; id, className, valueText: string;
                               iteration: int; style: FlowStyle = @[];
-                              maxWidth = ""): N =
+                              maxWidth = ""; tooltip = ""): N =
   ## The value half of a chip: `span.<className>#<id>[iteration]`.
   ##
   ## `maxWidth` is applied only when non-empty — how the debugger caps a value
@@ -83,6 +83,8 @@ proc renderFlowValueBox*[R, N](r: R; id, className, valueText: string;
   applyFlowStyle[R, N](r, result, style)
   if maxWidth.len > 0:
     r.setStyle(result, "maxWidth", maxWidth)
+  if tooltip.len > 0:
+    r.setAttribute(result, "title", tooltip)
 
 proc renderFlowValueEmpty*[R, N](r: R; style: FlowStyle = @[];
                                 valueText = "no value"): N =

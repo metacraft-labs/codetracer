@@ -20,6 +20,7 @@
 ## No mocks: the binary, the engine and the recording are the product's.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[json, math, os, osproc, streams, strtabs, strutils, tempfiles,
             unicode, unittest]
 import ./gpui_child_env
@@ -318,7 +319,7 @@ suite "PLAT-70 Part A: the GPUI window's Terminal Output scrolls sideways":
     let left = windowPlan(Tab & ",term:blank,key:right,key:right,key:left")
     ck left.terminalLeft == 6
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

@@ -33,9 +33,11 @@
 ## file format `test_plat70h_scrollbar_model` round-trips.
 
 import std/[os, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../app/runtime
 import ../app/tui_app
@@ -617,6 +619,5 @@ suite "PLAT-70 Part H: every bar answers the pointer (a real recording)":
     checkpoint("bars answered: " & answered.join(" "))
     ck answered.len >= 2
 
-suite "PLAT-70 Part H: assertion count":
-  test "every assertion ran":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  check countedAssertions == ExpectedAssertions

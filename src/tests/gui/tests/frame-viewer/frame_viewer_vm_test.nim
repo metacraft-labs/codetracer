@@ -2,7 +2,7 @@
 
 import std/[json, options, strutils, unittest]
 
-import isonim/core/[owner, signals]
+import isonim/core/[clock, owner, signals]
 import isonim/viewmodel
 import backend/mock_backend
 import store/replay_data_store
@@ -22,6 +22,14 @@ type
     pixelHistoryRequests: seq[PixelHistoryPixel]
     shaderDebugRequests: seq[VisualReplayShaderDebugRequest]
     failFrames: bool
+    clock: TestClock
+      ## When set, every frame request advances it by `frameCostMs` before
+      ## answering: the request "takes" that long on fake time.
+    frameCostMs: float
+
+proc spendFrameCost(fake: FakeVisualReplayClient) =
+  if not fake.clock.isNil:
+    fake.clock.advance(fake.frameCostMs)
 
 proc makeFakeClient(): FakeVisualReplayClient =
   result = FakeVisualReplayClient()
@@ -32,6 +40,7 @@ proc makeFakeClient(): FakeVisualReplayClient =
       newCompletedFuture(VisualReplayInfo(frameCount: 4, width: 320, height: 200)),
     getFrameByGeidProc: proc(geid: uint64): VisualReplayFuture[VisualReplayFrame] =
       fake.geidRequests.add(geid)
+      fake.spendFrameCost()
       if fake.failFrames:
         return newFailedFuture[VisualReplayFrame]("player failed")
       newCompletedFuture(VisualReplayFrame(
@@ -43,6 +52,7 @@ proc makeFakeClient(): FakeVisualReplayClient =
       )),
     getFrameByFrameProc: proc(frame: int): VisualReplayFuture[VisualReplayFrame] =
       fake.frameRequests.add(frame)
+      fake.spendFrameCost()
       if fake.failFrames:
         return newFailedFuture[VisualReplayFrame]("frame failed")
       newCompletedFuture(VisualReplayFrame(
@@ -54,6 +64,7 @@ proc makeFakeClient(): FakeVisualReplayClient =
       )),
     getFrameByDrawProc: proc(draw: int): VisualReplayFuture[VisualReplayFrame] =
       fake.drawRequests.add(draw)
+      fake.spendFrameCost()
       if fake.failFrames:
         return newFailedFuture[VisualReplayFrame]("draw failed")
       newCompletedFuture(VisualReplayFrame(
@@ -636,4 +647,46 @@ suite "FrameViewerVM loads only what the pane shows":
     drain()
     drain()
     check vm.currentFrame.val == 3
+    vm.dispose()
+
+suite "FrameViewerVM fetch latency":
+
+  test "a frame fetch is timed on the clock the ViewModel is given":
+    # Fake time: each request advances the clock by the cost the test sets,
+    # so the median is exact. Time that passes between loads, when no
+    # request is out, must not count.
+    let clock = newTestClock(1_000.0)
+    let fake = makeFakeClient()
+    fake.clock = clock
+    let vm = createFrameViewerVM(fake.client, clock = clock)
+    check vm.medianFetchMs.val == -1
+
+    fake.frameCostMs = 40
+    vm.loadFrameForGeid(42'u64)
+    drain()
+    drain()
+    check vm.medianFetchMs.val == 40
+
+    clock.advance(500)
+    fake.frameCostMs = 10
+    vm.loadFrameByIndex(1)
+    drain()
+    drain()
+    check vm.medianFetchMs.val == 25
+
+    clock.advance(500)
+    fake.frameCostMs = 30
+    vm.loadFrameForDraw(3)
+    drain()
+    drain()
+    check vm.medianFetchMs.val == 30
+
+    # A failed answer is timed too: a slow error still counts.
+    fake.failFrames = true
+    fake.frameCostMs = 100
+    vm.loadFrameForGeid(43'u64)
+    drain()
+    drain()
+    check vm.error.val == "player failed"
+    check vm.medianFetchMs.val == 35
     vm.dispose()

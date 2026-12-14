@@ -43,6 +43,19 @@
 # ci/test/wtype-keys-guard-test.sh refuses a lane that calls `wtype` directly.
 set -euo pipefail
 
+# macOS: no compositor seat and no virtual keyboard to hot-plug, so nothing to
+# prime or hold. The same arguments are posted as real OS key events to the
+# window's process by GuiAssert's signed input bundle (`ci/test/macos_keys.nim`,
+# built by `gpui_keys_darwin_prereqs` in ci/lib/gpui-window-capture.sh, which
+# also names the target).
+if [ "$(uname -s)" = "Darwin" ]; then
+	if [ "${1:-}" = --hold ]; then
+		exec sleep "$((${2:?usage: wtype-keys.sh --hold <milliseconds>} / 1000))"
+	fi
+	exec "${GPUI_MACOS_KEYS:?the macOS key poster is not built: run gpui_keys_darwin_prereqs}" \
+		-s "${WTYPE_LEAD_MS:-500}" "$@"
+fi
+
 if [ "${1:-}" = --hold ]; then
 	ms="${2:?usage: wtype-keys.sh --hold <milliseconds>}"
 	exec wtype -s "${ms}"

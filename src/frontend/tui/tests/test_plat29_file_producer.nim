@@ -29,6 +29,7 @@
 ## thread.
 
 import std/[os, posix, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import ../app/edit_binding
@@ -192,7 +193,6 @@ suite "PLAT-29: the real file worker":
     w.stop()                                      # joins after the write
     ck readFile(root / Path) == "written by the worker\n"
 
-suite "PLAT-29 file producer — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

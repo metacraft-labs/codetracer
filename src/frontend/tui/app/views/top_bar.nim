@@ -48,7 +48,7 @@
 ## No brackets around the active tab or the open menu, no rules through the
 ## row: a part is a run of cells on its role's surface.
 
-import std/[strutils, unicode]
+import std/[options, strutils, unicode]
 
 import isonim_tui
 
@@ -57,8 +57,11 @@ import headless_app/session_tabs
 
 import ../layout/cells
 import ../layout/project
+import ../theme/roles
 import ./header
 import ./styled_row
+from ./pie_glyph import pieText
+from ../../../styles/agent_harbor_palette import ahPalette, pieInks
 
 export session_tabs
 
@@ -76,6 +79,35 @@ type
     tpTabMore = "tab-more"
     tpTabAdd = "tab-add"
       ## PLAT-49 part B: the strip's "+" (`NewSessionTabGlyph`).
+    tpAgentHarbor = "agent-harbor"
+      ## CTF-M3: `[N Agent Harbor sessions]`, which opens the session list.
+    tpInboxBell = "inbox-bell"
+      ## CTF-M7 4b: the inbox group's bell and the inbox's count; it opens
+      ## the inbox popover.
+    tpInboxPrev = "inbox-prev"
+      ## Previous (`inbox.previous`, the window's `Alt+[`).
+    tpInboxNext = "inbox-next"
+      ## Next (`inbox.next`, the window's `Alt+]`).
+    tpInboxAuto = "inbox-auto"
+      ## The mark shown while auto-switch is on.
+
+  TopBarInboxGroup* = object
+    ## CTF-M7 4b: the inbox group as the terminal's top bar draws it (CTF-P1d
+    ## step 8, D32), read from the inbox viewmodel through
+    ## `agent_harbor_sessions_bar_words.inboxGroupStateOf` by the host.
+    shown*: bool
+      ## An Agent Harbor source is followed; false draws no group.
+    bell*: string
+      ## The bell's glyph for this terminal's tier (`BellGlyph`, `!` on the
+      ## basic and ASCII tiers).
+    badge*: string
+      ## The inbox's count, "" when nothing waits (the bell stays, muted).
+    prevEnabled*, nextEnabled*: bool
+    autoOn*: bool
+    bellTitle*, prevTitle*, nextTitle*: string
+      ## The tooltips (D32, D35): the bell's names how much waits, where the
+      ## reader is (`2 of 5`) and the keys; Previous's and Next's name their
+      ## key, or say the terminal cannot send it.
 
   TopBarSegment* = object
     part*: TopBarPart
@@ -144,12 +176,30 @@ type
       ## The pointer is on the "+": its tooltip (`NewSessionTabTitle`).
     tabs*: seq[SessionTabView]
     tabScroll*: int
+    agentHarborItem*: string
+      ## CTF-M3: the Agent Harbor item's text, drawn after the strip's "+";
+      ## "" draws nothing.
+    agentHarborItemShort*: string
+      ## Its short form, drawn when the full text has no room; the item is
+      ## the way to the session list, so it gives up words, not its place.
+    inboxGroup*: TopBarInboxGroup
+      ## CTF-M7 4b: the inbox group, right-aligned at the end of the strip's
+      ## area; its width is taken before the tabs are fitted, so it is drawn
+      ## whole or not at all.
+    hoveredInbox*: int
+      ## The group's part under the pointer: 0 none, 1 the bell, 2 Previous,
+      ## 3 Next; its tooltip is drawn under it.
     caretDrawn*: bool
       ## PLAT-49: the terminal is not known to honour DECSCUSR
       ## (`isonim_tui.caretSupportFor`), so the open omnibar's caret is
       ## DRAWN into its cell (`isonim_tui.drawCaret`'s rule: reverse for the
       ## overwrite block, underline for the insert bar) instead of being the
       ## terminal's own cursor.
+    mode*: DesignMode
+      ## The design-system mode the screen's roles resolve in
+      ## (`TerminalCapabilities.mode`, set by the shell). A session tab's
+      ## progress pie resolves its ink against its tab's ground in this mode
+      ## (`sessionTabPieInk`), so the ink and the ground are one theme's.
 
   TopBarLayout* = object
     width*: int
@@ -158,6 +208,9 @@ type
     effectiveIcons*: IconsMode
     shownControls*: seq[int]
     tabFirst*: int
+    agentHarborText*: string
+      ## CTF-M3: the Agent Harbor item's text this layout draws (its full or
+      ## short form), "" when it has none.
 
   DropdownRow* = object
     ## One row of a dropdown: an item (its index in the level's folder), or a
@@ -176,7 +229,8 @@ type
 
   TopBarHitKind* = enum
     thNone, thMenuButton, thControl, thOmnibar, thTab, thTabMore, thTabClose,
-    thTabAdd, thStop, thEditCommand
+    thTabAdd, thStop, thEditCommand, thAgentHarbor, thInboxBell, thInboxPrev,
+    thInboxNext
 
   TopBarHit* = object
     kind*: TopBarHitKind
@@ -186,6 +240,9 @@ const
   MenuButtonGlyph* = canonical(grMenuButton)
   OmnibarGlyph = canonical(grOmnibar)
   FolderMarker = canonical(grOverflowRight)
+  AutoSwitchMarkText* = "auto"
+    ## The inbox group's auto-switch mark: the words module's
+    ## `AutoSwitchIndicatorText`, which a test holds equal.
   OmnibarOpenMinCells* = 16
   OmnibarFieldMinCells* = 14
   OmnibarResultRows* = 10
@@ -241,34 +298,63 @@ const
 const
   NewSessionTabCells* = 3
     ## The "+" with a cell each side.
+  MinCutTabCells* = 12
+    ## CTF-M3: the narrowest a cut tab is drawn (a few cells of its label and
+    ## its close control).
   SessionTabGapCells* = 1
     ## PLAT-49 part B (finding 7): one cell of the bar between two session
     ## tabs, so each is a separate item on its own ground (the desktop's
     ## `.session-tab` `margin-right 0.25em`).
 
 func agentGlyph*(a: SessionTabAgent; glyphs = DefaultGlyphs): string =
-  ## The agent indicator a tab draws before its label (DeepReview
-  ## Agentic-Coding-Integration.md §3.3's icon per state): working ⟳,
-  ## completed ✓, failed ✗, cancelled ■; nothing without an agent.
-  if not a.present: ""
-  else:
-    case a.lifecycle
-    of aslConnecting, aslRunning: glyphs.glyph(grStatusRunning)
-    of aslCompleted: glyphs.glyph(grStatusOk)
-    of aslError: glyphs.glyph(grStatusError)
-    of aslCancelled, aslDisconnected: glyphs.glyph(grStatusStopped)
+  ## The agent indicator a tab draws before its label: its progress pie
+  ## (`session_tabs.pieOf`, drawn by the terminal's pie rule
+  ## `pie_glyph.pieText`), the agent's state by its ink and its milestones by
+  ## the glyph's wedge: one cell in every glyph tier. In the screen-reader
+  ## mode (`glyphs.quiet`) it is the pie's words instead, several cells.
+  ## Nothing without an agent.
+  let pie = pieOf(a)
+  if pie.isNone: "" else: pieText(pie.get, glyphs)
+
+func sessionTabRole*(active: bool): SemanticRole =
+  ## The role a session tab's cells are drawn on: the active tab the
+  ## strips' selected tab (`srTabActive`), every other one a subtle step
+  ## off the bar (`srSessionTab`).
+  if active: srTabActive else: srSessionTab
+
+func sessionTabGround*(active: bool; mode: DesignMode): string =
+  ## The colour of a session tab's ground (`#rrggbb`) in `mode`: its role's
+  ## background token (`sessionTabRole`).
+  tokenHex(spec(sessionTabRole(active)).bg, mode)
+
+proc sessionTabPieInk*(t: SessionTabView; mode: DesignMode): string =
+  ## The ink of a session tab's pie glyph: its role's ink for the tab's own
+  ## ground in `mode` (`agent_harbor_palette.pieInks`: 3.3:1 on it, the
+  ## roles 20 CIEDE2000 apart), the inks every Agent Harbor pie takes on its
+  ## ground. "" for a tab with no agent, which draws no pie. It inks the
+  ## glyph only: the pie's words in the screen-reader mode are text, and
+  ## keep the tab's text ink (`paintTopBar`).
+  let pie = pieOf(t.agent)
+  if pie.isNone: ""
+  else: ahPalette(mode).pieInks(pie.get.role,
+                                sessionTabGround(t.active, mode)).wedge
 
 func tabText*(t: SessionTabView; glyphs = DefaultGlyphs): string =
-  ## A session tab's cells: ` [agent ]label [× ]`. Every glyph in it is one
-  ## cell in every column of the glyph table, so its width is the same on
-  ## every profile.
+  ## A session tab's cells: ` [pie ]label [× ]`. The pie is one cell in every
+  ## glyph tier, so its width is the same on every profile that draws
+  ## glyphs; in the screen-reader mode it is the pie's words (`agentGlyph`),
+  ## and the tab is that much wider. The label is the title
+  ## (`SessionTabView.label`), its agent's milestones in the tooltip.
   let glyph = agentGlyph(t.agent, glyphs)
   result = " " & (if glyph.len > 0: glyph & " " else: "") &
            (if t.label.len > 0: t.label else: t.title) & " "
   if t.closable:
     result.add glyphs.glyph(grTabClose) & " "
 
-proc tabCells*(t: SessionTabView): int = textCells(tabText(t))
+proc tabCells*(t: SessionTabView; glyphs = DefaultGlyphs): int =
+  ## A session tab's width in cells, in the glyph profile it is drawn in: in
+  ## the screen-reader mode the agent's pie is its words, several cells.
+  textCells(tabText(t, glyphs))
 
 proc effectiveIconsOf*(m: TopBarModel): IconsMode =
   ## The icons the bar actually draws. PLAT-71 (Terminal-Adaptation §6.1):
@@ -371,6 +457,84 @@ func omnibarDesktopCells*(width: int): int =
   clamp(int(float(width) * OmnibarDesktopShare + 0.5),
         OmnibarDesktopFloorCells, OmnibarDesktopCeilingCells)
 
+proc inboxGroupCells*(ig: TopBarInboxGroup): int =
+  ## The cells the inbox group takes on a row: the bell with its count, a
+  ## gap, Previous, a gap, Next, and while auto-switch is on a gap and the
+  ## `auto` mark; 0 when the group is not shown. The top bar holds this
+  ## much before any tab is fitted, and a story frame's fit reserves it the
+  ## same way (`sessions_bar_fit`'s `groupWidth`).
+  if not ig.shown: return 0
+  let bellW = textCells(ig.bell & ig.badge)
+  let autoW = if ig.autoOn: textCells(AutoSwitchMarkText) else: 0
+  bellW + 1 + 1 + 1 + 1 + (if autoW > 0: autoW + 1 else: 0)
+
+proc inboxGroupSegments*(ig: TopBarInboxGroup; col: int): seq[TopBarSegment] =
+  ## Where each part of the inbox group goes when the group starts at
+  ## `col`: the bell, Previous, Next, and the `auto` mark while auto-switch
+  ## is on, each one cell apart. Empty when the group is not shown.
+  if not ig.shown: return
+  var at = col
+  let bellW = textCells(ig.bell & ig.badge)
+  result.add TopBarSegment(part: tpInboxBell, col: at, width: bellW)
+  at += bellW + 1
+  result.add TopBarSegment(part: tpInboxPrev, col: at, width: 1)
+  at += 2
+  result.add TopBarSegment(part: tpInboxNext, col: at, width: 1)
+  at += 2
+  if ig.autoOn:
+    result.add TopBarSegment(part: tpInboxAuto, col: at,
+                             width: textCells(AutoSwitchMarkText))
+
+type
+  InboxGroupColours* = object
+    ## The roles the inbox group is painted in: the ground its parts sit on
+    ## and each part's ink. A frame that places the group on another row (the
+    ## status line, a story frame) hands its own; the top bar's are
+    ## `TopBarInboxColours`.
+    surface*: SemanticRole   ## the parts' ground
+    waiting*: SemanticRole   ## the bell with a count
+    quiet*: SemanticRole     ## the bell with nothing waiting; a step with nowhere to go
+    enabled*: SemanticRole   ## a step that can step
+    mark*: SemanticRole      ## the `auto` mark
+
+const TopBarInboxColours* = InboxGroupColours(surface: srSurfaceTopBar,
+  waiting: srChromeInfo, quiet: srChromeMuted, enabled: srChromeText,
+  mark: srChromeInfo)
+  ## The top bar's colours for its group.
+
+proc paintInboxPart(g: var StyledGrid; row: int; s: TopBarSegment;
+                    ig: TopBarInboxGroup; colours = TopBarInboxColours) =
+  ## One part of the inbox group, in `colours`.
+  case s.part
+  of tpInboxBell:
+    # The bell muted, with no count, when nothing waits (D32, default 1).
+    g.paint(row, s.col, fitCells(ig.bell & ig.badge, s.width),
+            CellStyle(role: (if ig.badge.len > 0: colours.waiting else: colours.quiet),
+                      surface: colours.surface))
+  of tpInboxPrev, tpInboxNext:
+    let enabled = if s.part == tpInboxPrev: ig.prevEnabled else: ig.nextEnabled
+    g.paint(row, s.col, (if s.part == tpInboxPrev: g.glyphText(grOverflowLeft)
+                         else: g.glyphText(grOverflowRight)),
+            CellStyle(role: (if enabled: colours.enabled else: colours.quiet),
+                      surface: colours.surface))
+  of tpInboxAuto:
+    g.paint(row, s.col, fitCells(AutoSwitchMarkText, s.width),
+            CellStyle(role: colours.mark, surface: colours.surface))
+  else: discard
+
+proc drawInboxGroup*(g: var StyledGrid; row, col: int;
+                     ig: TopBarInboxGroup;
+                     colours = TopBarInboxColours): int =
+  ## Paints the inbox group at (`row`, `col`), exactly as the top bar draws
+  ## it, and answers the cells it took (`inboxGroupCells`). Only the parts
+  ## are painted: the row's ground is the frame's, as the shell fills the
+  ## top bar's. `colours` are the top bar's unless the frame hands its own
+  ## row's. A story frame places the group with this; the top bar uses the
+  ## same painter for its own segments.
+  for s in inboxGroupSegments(ig, col):
+    g.paintInboxPart(row, s, ig, colours)
+  inboxGroupCells(ig)
+
 proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   ## Which cells each part of the row gets. See the module header for the
   ## priority order.
@@ -400,16 +564,14 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
     result.omnibarField = omniW > 0
   elif take(4):
     omniW = 3
-  # 2. The header at its narrowest detail, leaving room for three controls.
-  let firstThree = controlsWidth(result.effectiveIcons,
-                                 controlsSubset(result.effectiveIcons, 1000)[0 ..< 3])
-  var headerText = headerFields(m.header, hdTickOnly).join(" | ")
-  var headerBudget = avail - used - firstThree - 2
-  var headerW = 0
-  if headerBudget >= 10:
-    headerW = min(textCells(headerText), headerBudget)
-    discard take(headerW + 1)
-  # 3. The controls — in Edit mode, its buttons instead, each whole or not
+  # 1b. CTF-M7 4b: the inbox group, whole or not at all, before the controls
+  # and the tabs take the row (D32: the tabs give way first).
+  let ig = m.inboxGroup
+  var groupW = 0
+  if ig.shown:
+    let want = inboxGroupCells(ig)
+    if take(want + 1): groupW = want
+  # 2. The controls — in Edit mode, its buttons instead, each whole or not
   # at all, in order. Outside Edit mode, omitted while the Welcome screen
   # is shown (issue #833).
   let controlBudget = avail - used - 1
@@ -439,7 +601,14 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   if not m.hideControls and controlsW > 0 and
      take(stopCells(result.effectiveIcons) + 1):
     stopW = stopCells(result.effectiveIcons)
-  # 3. The omnibar field.
+  # 3. The omnibar field. CTF-M3: while an Agent Harbor session's tab is the
+  # active one, the cut tab's room (`MinCutTabCells`) is kept from it, so the
+  # tab whose body is shown stays on screen.
+  var keptForTab = 0
+  for t in m.tabs:
+    if t.active and t.agentSession:
+      keptForTab = MinCutTabCells + SessionTabGapCells + 1
+  used += keptForTab
   if not omnibarOpen and omniW > 0:
     let room = avail - used
     if room >= OmnibarFieldMinCells - omniW:
@@ -448,14 +617,20 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
         used += grown - omniW
         omniW = grown
         result.omnibarField = true
+  used -= keptForTab
   # 4. The session tabs, only when there are several.
   var tabSegs: seq[TopBarSegment] = @[]
   var tabsW = 0
-  if m.tabs.len >= 2:
+  var holdsAgentTab = false
+  for t in m.tabs:
+    if t.agentSession: holdsAgentTab = true
+  # CTF-M3: an opened Agent Harbor session's tab is drawn even alone, so its
+  # title and its close control are on screen.
+  if m.tabs.len >= 2 or holdsAgentTab:
     var widths: seq[int] = @[]
     var active = 0
     for i, t in m.tabs:
-      widths.add tabCells(t) + SessionTabGapCells
+      widths.add tabCells(t, m.glyphs) + SessionTabGapCells
       if t.active: active = i
     let room = avail - used - 1
     var total = 0
@@ -480,6 +655,15 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
                                   index: i)
         tabsW += widths[i]
       tabSegs.add TopBarSegment(part: tpTabMore, width: 1, index: 1)
+    elif room >= MinCutTabCells + SessionTabGapCells:
+      # CTF-M3: no room for the whole active tab, nor for scrolling to it:
+      # the active tab alone, its label cut to the room, its close control
+      # kept, rather than no tab at all (a session's tab whose body is shown
+      # must say whose it is and be closable).
+      result.tabFirst = active
+      tabSegs.add TopBarSegment(part: tpTab, width: room - SessionTabGapCells,
+                                index: active)
+      tabsW = room
     if tabsW > 0:
       discard take(tabsW + 1)
   # 4b. The strip's "+", after its tabs (with none shown, on its own): the
@@ -487,6 +671,17 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   var addW = 0
   if m.canAddTab and take(NewSessionTabCells + 1):
     addW = NewSessionTabCells
+  # 4c. CTF-M3: the Agent Harbor item, after the "+", when there is room for
+  # all of it (a clipped count would misstate it).
+  var ahW = 0
+  var ahText = ""
+  for text in [m.agentHarborItem, m.agentHarborItemShort]:
+    let cells = textCells(text)
+    if cells > 0 and take(cells + 1):
+      ahW = cells
+      ahText = text
+      break
+  result.agentHarborText = ahText
   # Place, left to right: menu, controls; the omnibar CENTRED; the session
   # tabs and their "+" right after it.
   #
@@ -531,6 +726,10 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
       after += tabsW + 1
     if addW > 0:
       after += addW + 1
+    if ahW > 0:
+      after += ahW + 1
+    if groupW > 0:
+      after += groupW + 1
     let rightLimit = width - 1
     let latest = rightLimit - after - omniW
     let centred = (width - omniW) div 2
@@ -548,6 +747,14 @@ proc topBarLayout*(m: TopBarModel; width: int): TopBarLayout =
   if addW > 0:
     result.segments.add TopBarSegment(part: tpTabAdd, col: col, width: addW)
     col += addW + 1
+  if ahW > 0:
+    result.segments.add TopBarSegment(part: tpAgentHarbor, col: col, width: ahW)
+    col += ahW + 1
+  if groupW > 0:
+    # Right-aligned: it ends one cell before the row's end.
+    let at = max(col, width - 1 - groupW)
+    result.segments.add inboxGroupSegments(ig, at)
+    col = at + groupW + 1
 
 proc segmentOf*(lay: TopBarLayout; part: TopBarPart; index = 0): TopBarSegment =
   for s in lay.segments:
@@ -746,22 +953,31 @@ proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
       # PLAT-49 part B (finding 7): EACH SESSION TAB ON ITS OWN GROUND, a
       # cell of the bar between it and the next (`SessionTabGapCells`): the
       # active one the strips' selected tab (`srTabActive`), every other one
-      # a subtle step off the bar (`srSessionTab`). The agent's indicator
-      # before the label, its progress after it (`SessionTabView.label`),
-      # and the close control at the end while there are several sessions.
+      # a subtle step off the bar (`srSessionTab`). The agent's progress pie
+      # before the label, in its role's ink for the tab's own ground
+      # (`sessionTabPieInk`), its milestones in the tooltip; the close
+      # control at the end while there are several sessions.
       let t = m.tabs[s.index]
-      let role = if t.active: srTabActive else: srSessionTab
+      let role = sessionTabRole(t.active)
       g.fillSurface(0, s.col, s.width, 1, role)
-      g.paint(0, s.col, fitCells(tabText(t, g.glyphs), s.width),
+      # CTF-M3: a tab cut to a narrow bar (`MinCutTabCells`) cuts its label,
+      # not its close control: the label in the cells before ` × `.
+      var text = tabText(t, g.glyphs)
+      if t.closable and textCells(text) > s.width:
+        var bare = t
+        bare.closable = false
+        text = fitCells(tabText(bare, g.glyphs), s.width - 2) &
+               g.glyphs.glyph(grTabClose) & " "
+      g.paint(0, s.col, fitCells(text, s.width),
               CellStyle(role: role, bold: t.active))
-      if t.agent.present:
-        let glyph = agentGlyph(t.agent, g.glyphs)
+      let glyph = agentGlyph(t.agent, g.glyphs)
+      # The glyph takes the pie's ink; in the screen-reader mode the pie is
+      # words, which keep the tab's text ink painted above (text holds 4.5:1,
+      # the pie's ink only 3.3:1).
+      if glyph.len > 0 and not g.glyphs.quiet:
         g.paint(0, s.col + 1, glyph,
-                CellStyle(role: (case t.agent.lifecycle
-                                 of aslError: srChromeError
-                                 of aslCompleted: srChromeSuccess
-                                 else: srChromeInfo),
-                          surface: role, bold: t.agent.running))
+                CellStyle(fg: sessionTabPieInk(t, m.mode), surface: role,
+                          bold: t.agent.running))
       if t.closable and s.width >= 3:
         g.paint(0, s.col + s.width - 2, g.glyphText(grTabClose),
                 CellStyle(role: srChromeMuted, surface: role))
@@ -778,6 +994,11 @@ proc paintTopBar*(g: var StyledGrid; m: TopBarModel; lay: TopBarLayout) =
               CellStyle(role: (if m.hoveredTabAdd: srTabActive
                                else: srChromeText),
                         bold: m.hoveredTabAdd))
+    of tpAgentHarbor:
+      g.paint(0, s.col, fitCells(lay.agentHarborText, s.width),
+              CellStyle(role: srChromeInfo, surface: srSurfaceTopBar))
+    of tpInboxBell, tpInboxPrev, tpInboxNext, tpInboxAuto:
+      g.paintInboxPart(0, s, m.inboxGroup)
 
 proc tooltipText*(m: TopBarModel): string =
   ## The tooltip under the pointer: a control's, else a session tab's
@@ -785,6 +1006,11 @@ proc tooltipText*(m: TopBarModel): string =
   ## progress while one works in that session).
   if (m.hoveredControl >= 0 or m.hoveredStop) and m.hoverTooltip.len > 0:
     m.hoverTooltip
+  elif m.hoveredInbox in 1 .. 3 and m.inboxGroup.shown:
+    case m.hoveredInbox
+    of 1: m.inboxGroup.bellTitle
+    of 2: m.inboxGroup.prevTitle
+    else: m.inboxGroup.nextTitle
   elif m.hoveredTab >= 0 and m.hoveredTab < m.tabs.len:
     m.tabs[m.hoveredTab].tooltip
   elif m.hoveredTabAdd and m.canAddTab:
@@ -803,6 +1029,8 @@ proc controlTooltipArea*(m: TopBarModel; lay: TopBarLayout;
             lay.segmentOf(tpStop)
           elif m.hoveredControl >= 0 and m.hoverTooltip.len > 0:
             lay.segmentOf(tpControl, m.hoveredControl)
+          elif m.hoveredInbox in 1 .. 3:
+            lay.segmentOf([tpInboxBell, tpInboxPrev, tpInboxNext][m.hoveredInbox - 1])
           elif m.hoveredTab >= 0: lay.segmentOf(tpTab, m.hoveredTab)
           else: lay.segmentOf(tpTabAdd)
   if s.col < 0:
@@ -1088,6 +1316,11 @@ proc topBarHitAt*(lay: TopBarLayout; col: int;
         return TopBarHit(kind: thTab, index: s.index)
       of tpTabMore: return TopBarHit(kind: thTabMore, index: s.index)
       of tpTabAdd: return TopBarHit(kind: thTabAdd)
+      of tpAgentHarbor: return TopBarHit(kind: thAgentHarbor)
+      of tpInboxBell: return TopBarHit(kind: thInboxBell)
+      of tpInboxPrev: return TopBarHit(kind: thInboxPrev)
+      of tpInboxNext: return TopBarHit(kind: thInboxNext)
+      of tpInboxAuto: return TopBarHit(kind: thNone)
   TopBarHit(kind: thNone)
 
 proc rowText*(m: TopBarModel; width: int): string =

@@ -31,6 +31,7 @@ import isonim/core/[owner, signals]
 import ../store/[replay_data_store, types]
 import nim_agents
 import ../agent_service
+import ../agent_ui_mcp_config
 import ../viewmodels/[agent_activity_vm, agent_activity_feed, review_entry,
                       review_session, trace_open, vcs_vm]
 import ./agent_session_files
@@ -92,6 +93,10 @@ type
     agentCommand*: string
     agentArgs*: seq[string]
     cwd*: string
+    uiMcpConfig*: UiMcpServerConfig
+      ## Optional CodeTracer UI-control stdio MCP server config shared with
+      ## desktop `acp_ipc.nim` via `viewmodel/agent_ui_mcp_config.nim`.
+      ## Zero-initialized by default (no MCP server injected unless configured).
     worker: AgentLiveWorker
     tabId: string
     pendingPrompts: seq[string]
@@ -198,6 +203,31 @@ proc newNativeAgentHost*(store: ReplayDataStore): NativeAgentHost =
 
 proc feedRows*(h: NativeAgentHost): seq[AgentFeedRow] =
   if h.isNil: @[] else: h.vm.agentFeed()
+
+proc configureUiMcp*(h: NativeAgentHost;
+                     bridgeUrl, authToken, scriptPath: string;
+                     nodeCommand: string = "node";
+                     sessionId: string = "") =
+  ## Optionally attach a CodeTracer UI-control loopback MCP bridge to this
+  ## native host using the exact same ACP stdio server descriptor as the
+  ## desktop main process (`viewmodel/agent_ui_mcp_config.buildUiMcpServerEntry`).
+  if h.isNil:
+    return
+  h.uiMcpConfig = UiMcpServerConfig(
+    serverName: CodetracerUiMcpServerName,
+    nodeCommand: nodeCommand,
+    scriptPath: scriptPath,
+    bridgeUrl: bridgeUrl,
+    authToken: authToken,
+    sessionId: sessionId,
+  )
+
+proc uiMcpServersJson*(h: NativeAgentHost): JsonNode =
+  ## Return the official ACP `mcpServers` JSON array for `session/new` /
+  ## `session/load` (`[]` when UI MCP is not configured on this host).
+  if h.isNil:
+    return newJArray()
+  buildUiMcpServersArray(h.uiMcpConfig)
 
 # ---------------------------------------------------------------------------
 # A recorded session (RV-6)
@@ -339,8 +369,13 @@ proc sendPrompt*(h: NativeAgentHost; text: string): string =
     state.sessions.add session
     state.activeTabId = session.tabId
     h.store.agentSessions.val = state
-    h.worker.command(%*{"t": "start", "command": h.agentCommand,
-                        "args": h.agentArgs, "cwd": h.cwd})
+    var startCmd = %*{"t": "start", "command": h.agentCommand,
+                      "args": h.agentArgs, "cwd": h.cwd}
+    if h.uiMcpConfig.isConfigured():
+      # Forward the shared ACP stdio mcpServers descriptor to the worker
+      # (ready for nim-acp structured mcpServers support).
+      startCmd["mcpServers"] = h.uiMcpServersJson()
+    h.worker.command(startCmd)
   h.pendingPrompts.add contextPromptText(prompt, h.vm.contextPaths.val)
   h.vm.clearContextPaths()
   # The user's turn shows at once, where it was sent — the desktop's

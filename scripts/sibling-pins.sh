@@ -121,8 +121,8 @@
 #                                           input the workflows name by commit
 #                                           (WORKFLOW_PINNED_SIBLINGS below)
 #
-# `--all` is the refresh source for hand-written `<name>=<sha>` entries in the
-# workflows' `siblings:` blocks. It is deliberately NOT accepted by
+# `--all` is the refresh source for the hand-written `<name>=<sha>` entries
+# the workflows' `siblings:` blocks still carry for private siblings. It is deliberately NOT accepted by
 # `--github-output` or `--verify`: those two feed and check the deploy lane's
 # clone set, which is the build siblings only, and widening them would make
 # that lane clone (and require) repositories its bundle does not read.
@@ -158,17 +158,17 @@ SIBLINGS=(
 # are not build inputs of the browser-replay bundle, so the deploy lane neither
 # clones nor verifies them. They are resolved only under `--all`.
 #
-# Together with SIBLINGS this is exactly the set
-# ci/test/sibling-provisioning-test.sh checks (its FLAKE_PINNED_SIBLINGS): the
-# workflows carry hand-copied `<name>=<sha>` entries for each of these
-# (codetracer.yml, launcher-recorder-e2e.yml, mcr-dap-flow.yml, ...), and every
-# one must equal flake.lock's locked.rev for that input. Before they were
-# listed, nothing in this repo printed the lines those entries should carry, so
-# refreshing them meant reading flake.lock by hand. Keep the two lists equal.
+# Only PRIVATE flake inputs belong here. A sibling the public repro.lock pins is
+# named bare in a workflow, so clone-siblings takes the lock's revision and
+# there is no copy to refresh (ci/test/sibling-provisioning-test.sh fails on an
+# explicit revision for one). The private ones cannot be in that lock, so the
+# workflows carry hand-copied `<name>=<sha>` entries for them, each of which
+# must equal flake.lock's locked.rev. These, with codetracer-native-recorder
+# from SIBLINGS, are exactly that suite's FLAKE_PINNED_SIBLINGS; keep the two
+# lists in step.
 WORKFLOW_PINNED_SIBLINGS=(
 	codetracer-native-backend
 	codetracer-visual-replay
-	io-mon
 )
 
 # The set the current mode resolves. Every check below quantifies over this,

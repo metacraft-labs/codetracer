@@ -19,3 +19,5 @@ applicable:
   - ../tour/calc-debugging-session.yaml
   - ../tour/nim-altitude-rr.yaml
   - ../tour/nim-altitude-mcr.yaml
+  # Nim code the compiler runs: a macro traced from the caret, stepped in its own session
+  - ../tour/nim-compile-time-debugging.yaml

@@ -21,6 +21,7 @@
 ## routes act on the layout and the runtime's own models.
 
 import std/[options, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import ../app/runtime
 import ../app/cli
@@ -32,7 +33,8 @@ import ../app/theme/capabilities
 import ../app/theme/roles
 import ../app/theme/cell_style
 import ../app/views/point_list
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -107,7 +109,7 @@ suite "PLAT-50: a tab's right-click menu in the terminal":
     rt.press(closeRow, area.col + 3)
     ck not rt.app.contextMenu.open
     ck not rt.shellScreenOf().rows[1].contains(" VCS ")
-    ck not rt.maximize.active
+    ck not rt.shownZoom.active
 
   test "Pin to Top reaches the fourth dock edge through the runtime":
     let rt = newRuntime(200, 50)
@@ -253,7 +255,6 @@ suite "PLAT-50: the edges degrade, and --dividers is parsed":
     ck bad.message.contains("unknown dividers 'loud'")
     ck dividerLineRole(dcSubtle) == srBorderPane
 
-suite "PLAT-50 shell: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

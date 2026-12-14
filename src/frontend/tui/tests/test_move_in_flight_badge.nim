@@ -27,6 +27,7 @@
 ## does what the host does (set the busy state).
 
 import std/[strutils, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import backend/stdio_backend   # `DapReadBound`
@@ -162,7 +163,6 @@ suite "the move-in-flight busy state":
       ck not other.awaitsMove
       ck calls.len == 0
 
-suite "the move-in-flight busy state — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

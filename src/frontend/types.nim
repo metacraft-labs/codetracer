@@ -1734,7 +1734,9 @@ type
     newRecord*: NewTraceRecord
     newDownload*: NewDownloadRecord
     loading*: bool
-    loadingTrace*: Trace
+      ## Copy of the welcome ViewModel's ``loading`` after each load event,
+      ## for scripted observers. The ViewModel owns the overlay; nothing in
+      ## the renderer decides from this field.
     loadError*: cstring
     recentTracesScroll*: int
     recentFoldersScroll*: int
@@ -2079,7 +2081,8 @@ type
   RestartKind* = enum
     NoRestart,
     RestartNewTrace,
-    RestartSubsystem
+    RestartSubsystem,
+    RestartRerecord
 
   # Multi-replay-window architecture (M0): a distinct integer identifying a
   # replay session so that callers cannot accidentally mix up plain ints with
@@ -2158,6 +2161,20 @@ type
     # the tab is next shown (`ui/tab_answer_routing.deliverTabAnswer`,
     # `switchSession`). Dropped with the tab when it closes.
     pendingTabAnswers*: seq[PendingTabAnswer]
+    # Same-workspace trace sub-tab metadata (Multi-Window-Tab-Management.md
+    # §"Same-workspace trace sub-tabs and calm in-place loading").
+    # `parentSessionId < 0` marks a top-level workspace tab; `>= 0` attaches
+    # this session as a numbered sub-tab of that workspace root session.
+    parentSessionId*: int
+    subTabKind*: cstring
+    subTabLabel*: cstring
+    subTabState*: cstring
+    subTabError*: cstring
+    calmSubTabLoad*: bool
+    calmSubTabReadyScheduled*: bool
+    onCalmSubTabMove*: proc(target: ReplaySession)
+    pendingCalmReplaySelection*: JsObject
+    pendingCalmMoveState*: MoveState
 
   Data* = ref object
     redraw*:                proc: void
@@ -2185,6 +2202,11 @@ type
     lastRestartKind*:       RestartKind
     workspaceFolder*:       cstring  # The folder opened in edit mode (persists across mode switches)
     pendingReRecord*:       JsObject
+
+    # True while `deliverTabAnswer` / `onTraceLoaded` temporarily binds
+    # `activeSessionIndex` to a background-loading same-workspace sub-tab
+    # so global window chrome (title, toolbar, welcome overlay) stays calm.
+    backgroundPreparingSession*: bool
 
     # DeepReview data: populated when DeepReview mode is active.
     # Stored at the Data level because a review has no panel of its own —
@@ -2370,6 +2392,9 @@ type
       ## whatever the user typed, so they are read defensively
       ## (`index/window.windowLaunchOf`) and validated by
       ## `common/window_policy`, never trusted as typed here.
+    autoHide*:                AutoHideConfig
+      ## Default sidebar strip mode. nil in a config written before this
+      ## entry existed; read through layout.nim's `applyAutoHideConfigDefaults`.
 
   AgentHarborConfig* = ref object
     ## `agentHarbor:` (see `common/config.nim`), as js-yaml read it; nil in a
@@ -2379,6 +2404,15 @@ type
     agent*:     cstring
     agentArgs*: seq[cstring]
     model*:     cstring
+
+  AutoHideConfig* = ref object
+    ## `autoHide:` (see `common/config.nim`), as js-yaml read it. nil when
+    ## the config file was written before this entry existed. Read through
+    ## `autoHideConfigLeftMinimal` / `autoHideConfigRightMinimal`.
+    leftMinimal*: bool
+      ## Start the left sidebar collapsed to a thin line.
+    rightMinimal*: bool
+      ## Start the right sidebar collapsed to a thin line.
 
   VcsConfig* = ref object
     fileClickOpensFullFile*: bool
@@ -2487,7 +2521,7 @@ proc newReplaySession*(id: ReplaySessionId): ReplaySession =
   ## Create a new, minimally-initialized ReplaySession.
   ## The caller is responsible for populating the heavyweight fields
   ## (dapApi, services, etc.) after construction.
-  ReplaySession(id: id, replayId: -1)
+  ReplaySession(id: id, replayId: -1, parentSessionId: -1)
 
 proc allocateSessionId*(data: Data): int =
   ## The id of a new tab of this window: its `ReplaySession.id` and its
@@ -2556,6 +2590,23 @@ when defined(ctRenderer):
     let x = Transport()
     newMediatorWithSubscribers(name, isRemote=true, singleSubscriber=false, transport=x)
 
+  proc inheritSessionServiceCallbacks*(target, source: Services) =
+    ## Copy module-level service callbacks (installed on `sessions[0]` when
+    ## `services/*_service.nim` load) onto a newly created or switched session's
+    ## services whenever its own callback slots are nil.
+    if target.isNil or source.isNil:
+      return
+    if not target.debugger.isNil and not source.debugger.isNil and
+       target.debugger.onCompleteMove.isNil:
+      target.debugger.onCompleteMove = source.debugger.onCompleteMove
+    if not target.editor.isNil and not source.editor.isNil:
+      if target.editor.onCompleteMove.isNil:
+        target.editor.onCompleteMove = source.editor.onCompleteMove
+      if target.editor.onOpenedTab.isNil:
+        target.editor.onOpenedTab = source.editor.onOpenedTab
+      if target.editor.onExpansionResponse.isNil:
+        target.editor.onExpansionResponse = source.editor.onExpansionResponse
+
   proc wireSessionServiceMoves*(data: Data; session: ReplaySession;
                                 source: Services = nil) =
     ## Make `session`'s own legacy services follow `session`'s moves: its
@@ -2570,25 +2621,21 @@ when defined(ctRenderer):
     ## `services/*_service.nim` on the first session's services when those
     ## modules load; a tab opened later gets copies of them from `source` (the
     ## services of a session that has them, `session_switch.createNewSession`
-    ## passes the tab it was opened from). They act on `self` — the service
-    ## object they are called on — so a copy updates this tab's services.
-    ## Before this, a later tab's debugger service never took a move, and the
-    ## status bar refresh in `ui_js.onTraceLoaded` copied its empty location
-    ## over the tab's real one.
+    ## passes the tab it was opened from) with fallback to `sessions[0]`. They
+    ## act on `self` — the service object they are called on — so a copy updates
+    ## this tab's services.
     ##
     ## A move is routed to the `DapApi` of the session it was tagged for
     ## (`event_helpers.deliverDapEvent`), so this handler runs for `session`'s
     ## moves whichever tab is on screen.
     if session.isNil or session.dapApi.isNil:
       return
-    if not source.isNil and not session.services.isNil:
-      let target = session.services
-      if not target.debugger.isNil and not source.debugger.isNil and
-         target.debugger.onCompleteMove.isNil:
-        target.debugger.onCompleteMove = source.debugger.onCompleteMove
-      if not target.editor.isNil and not source.editor.isNil and
-         target.editor.onCompleteMove.isNil:
-        target.editor.onCompleteMove = source.editor.onCompleteMove
+    if not session.services.isNil:
+      if not source.isNil:
+        inheritSessionServiceCallbacks(session.services, source)
+      if data.sessions.len > 0 and not data.sessions[0].isNil and
+         data.sessions[0] != session:
+        inheritSessionServiceCallbacks(session.services, data.sessions[0].services)
     let sessionDapApi = session.dapApi
     sessionDapApi.on(CtCompleteMove, proc(kind: CtEventKind, value: MoveState) =
       # Guard against -1 sentinel: activeSessionIndex is -1 when no session
@@ -2607,8 +2654,13 @@ when defined(ctRenderer):
           discard debugger.onCompleteMove(debugger, value)
         let editor = owner.services.editor
         if owner == data.sessions[data.activeSessionIndex] and
+            not data.backgroundPreparingSession and
             not editor.isNil and not editor.onCompleteMove.isNil:
-          discard editor.onCompleteMove(editor, value))
+          discard editor.onCompleteMove(editor, value)
+        elif owner.calmSubTabLoad:
+          # Remember the initial stop so the editor opens/scrolls cleanly the
+          # moment this background-prepared sub-tab becomes active.
+          owner.pendingCalmMoveState = value)
 
   var data* = Data(
     lastAgentPrompt: "",

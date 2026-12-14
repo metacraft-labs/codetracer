@@ -38,6 +38,7 @@
 ## (§26).
 
 import std/[random, strutils, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import ../../editor/text_store
 import ../../editor/seq_line_store
@@ -82,7 +83,7 @@ const ExpectedAssertions = 11181
   ## Moves with the corpus: `CorpusMid` is `viewmodels/source_vm.nim`, which
   ## PLAT-47 extended (`topCentringIfOutside`), and PLAT-47 added the
   ## end-of-document round trip (one per store).
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 # ---------------------------------------------------------------------------
@@ -860,11 +861,10 @@ suite "PLAT-24 text store — the interface is a list somebody can count":
 # The tally, asserted against the declared constant
 # ---------------------------------------------------------------------------
 
-suite "PLAT-24 text store — the tally":
-  test "assertion count":
-    ## `CHECKS:` is what `ci/lib/run-nim-test-lane.sh` reads; the constant is
-    ## what it falls back to when a suite dies before printing anything. This
-    ## case is the one that makes either of them mean something: without it a
-    ## case that returned early before asserting anything is invisible.
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  ## `CHECKS:` is what `ci/lib/run-nim-test-lane.sh` reads; the constant is
+  ## what it falls back to when a suite dies before printing anything. This
+  ## case is the one that makes either of them mean something: without it a
+  ## case that returned early before asserting anything is invisible.
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

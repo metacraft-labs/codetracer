@@ -119,15 +119,20 @@ fi
 {
 	echo "check-platform-lock-pins.sh: the two committed solve files pin"
 	echo "  different source revisions. A revision is a source fact, not a"
-	echo "  platform fact, so one of these files is wrong -- and nothing in the"
-	echo "  workspace maintains the native one for you."
+	echo "  platform fact, so one of these files is wrong."
 	echo ""
 	printf '%s\n' "$drift"
 	echo ""
 	echo "  $(basename "$canonical_lock") is the one the commit hook and the"
 	echo "  pre-push gate keep current, so it is normally the right side."
-	echo "  To copy repro.lock's revisions into the native file, on any host:"
-	echo "    bash scripts/sync-platform-lock-pins.sh"
+	# reprobuild abbaafb24 (the dev shell's repro) moves every committed solve
+	# file with repro.lock, in `repro lock update` and the commit-time re-pin,
+	# so a drift is a native lock written by an older repro or by hand.
+	echo "  To move the native file to repro.lock's revisions, on any host:"
+	LC_ALL=C comm -23 <(lock_deps "$canonical_lock") <(lock_deps "$native_lock") |
+		while read -r dep rev; do
+			echo "    repro lock update dep:$dep --to $rev"
+		done
 	echo "  To re-solve the native file as a whole (packages too), on an arm64 darwin host:"
 	# One line, so it can be copied as it stands -- and a trailing backslash
 	# inside a quoted echo is what shellcheck SC1003 reads as a mis-escaped

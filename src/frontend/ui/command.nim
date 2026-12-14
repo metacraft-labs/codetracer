@@ -41,6 +41,9 @@ import ../viewmodel/views/field_keys
 import ./session_viewmodels
 from ./event_log import runColumnWidthCommand
 from ../viewmodel/viewmodels/omnibar_sources import ColumnWidthVerb
+from ../viewmodel/keymap/wincmd import isWincmdLine
+from ./layout_gestures_gl import wincmdRoute
+from ../event_helpers import showNotification
 from ../viewmodel/viewmodels/omnibar_vm import OmnibarEntry, OmnibarMode,
   omBuildTask, classifyOmnibarQuery, rankOmnibar
 from ../viewmodel/viewmodels/build_tasks import BuildTaskQuery,
@@ -266,6 +269,15 @@ proc runQuery(self: CommandPaletteComponent) =
   of CommandQuery:
     # PLAT-70 Part B (Horizontal-Overflow.md §5.2): `:column-width <column>
     # <cells>` sets an Event Log column's width.
+    # Layout-Gestures §5.4: the Vim base's `:wincmd {key}`.
+    if isWincmdLine(($value).substr(1)) and not wincmdRoute.isNil:
+      let why = wincmdRoute(($value).substr(1))
+      self.close()
+      self.resetCommandPalette()
+      if why.len > 0:
+        data.viewsApi.showNotification(newNotification(
+          NotificationKind.NotificationInfo, why))
+      return
     if ($value).substr(1).strip.startsWith(ColumnWidthVerb):
       let why = runColumnWidthCommand(($value).substr(1))
       if why.len > 0: cwarn "palette: " & why

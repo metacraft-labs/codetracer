@@ -17,7 +17,10 @@
 ##      extension alone does not say what a lock file is written in.
 ##   3. A Markdown file and an INI file are lexed by the desktop's own Monaco
 ##      tokenizers for them (headings, emphasis, code, links; sections, keys,
-##      values), through the same `highlightWindow` the source pane calls.
+##      values), through the same `highlightWindow` the source pane calls —
+##      and a fenced code block in the language its fence names, as the
+##      desktop's Markdown tokenizer hands it over (Monaco's `nextEmbedded`),
+##      including in a window that opens inside the block.
 ##
 ## The grammar and language are compared through `$` rather than by enum
 ## value, so this file compiles against a highlighter that predates them and
@@ -82,6 +85,32 @@ checksum = "5f0e2c6ed6606019b4e29e69dbaba95b11854410e5347d525002456dbbb786b6"
 Some *emphasis*, some **strong** text and `inline code`.
 
 - a [link](https://example.com)
+"""
+
+  FencedMd = """# Fenced code
+
+```rust
+fn main() { let s = "hi"; }
+```
+
+```python
+def f():
+    return 42
+```
+
+```json
+{"k": [1, true]}
+```
+
+```klingon
+qaStaH nuq
+```
+
+```
+no language here
+```
+
+## after the blocks
 """
 
   SetupCfg = """; a comment
@@ -224,6 +253,53 @@ suite "TOML, Markdown and INI files are highlighted":
     ck h.runIs(lines, 5, "[", tcString)
     ck h.runIs(lines, 5, "](https://example.com)", tcString)
     ck $lexerForPath("NOTES.markdown") == "lxMarkdown"
+
+  test "a fenced code block is lexed in the language its fence names":
+    # The desktop's Markdown tokenizer hands the block to the named
+    # language's tokenizer (Monaco's `nextEmbedded`) and takes over again at
+    # the closing fence.
+    let path = "/work/rust_sample/README.md"
+    let lines = linesOf(FencedMd)
+    let h = highlightWindow(path, 1, lines)
+    ck h.mode == hmLexical
+    # The fences themselves are the Markdown tokenizer's strings.
+    ck h.runIs(lines, 3, "```rust", tcString)
+    ck h.runIs(lines, 5, "```", tcString)
+    # Rust inside: a keyword, a string, punctuation, a plain identifier.
+    ck h.runIs(lines, 4, "fn", tcKeyword)
+    ck h.runIs(lines, 4, "let", tcKeyword)
+    ck h.runIs(lines, 4, "\"hi\"", tcString)
+    ck h.runIs(lines, 4, "main", tcIdentifier)
+    # Python, on two lines: the state runs on from line to line inside it.
+    ck h.runIs(lines, 8, "def", tcKeyword)
+    ck h.runIs(lines, 9, "return", tcKeyword)
+    ck h.runIs(lines, 9, "42", tcNumber)
+    # JSON, through the JSON scanner.
+    ck h.runIs(lines, 13, "\"k\"", tcString)
+    ck h.runIs(lines, 13, "1", tcNumber)
+    ck h.runIs(lines, 13, "true", tcKeyword)
+    # A language nobody has a tokenizer for: drawn plain, as Monaco draws a
+    # block in a language it has no tokenizer for.
+    ck h.spansForLine(17).len == 0
+    # No language at all: Markdown's own code-block scope.
+    ck h.runIs(lines, 21, "no language here", tcVariable)
+    # And Markdown again after the last fence.
+    ck h.runIs(lines, 24, "## after the blocks", tcKeyword)
+
+  test "a window that opens inside a fenced block colours it as the block's language":
+    let path = "/work/rust_sample/README.md"
+    let lines = linesOf(FencedMd)
+    # The window starts on line 9, inside the Python block, with the state
+    # the file's earlier lines leave (what a source provider hands it).
+    let contexts = lexerContexts(path, lines, 9, 10)
+    ck contexts.len == 2
+    let h = highlightWindow(path, 9, lines[8 .. 9], contexts[0])
+    ck h.runIs(lines, 9, "return", tcKeyword)
+    ck h.spansForLine(9).len > 0
+    # Without that state the same line is read as Markdown: an indented
+    # code line.
+    let cold = highlightWindow(path, 9, lines[8 .. 9])
+    ck cold.runIs(lines, 9, "    return 42", tcString)
 
   test "an INI file is lexed by the desktop's INI tokenizer":
     let lines = linesOf(SetupCfg)

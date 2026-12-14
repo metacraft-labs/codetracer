@@ -62,10 +62,10 @@ proc filledBorder(mode: DesignMode): string = hexOf(dtColorsUiBorderAction, mode
 proc filledFill(mode: DesignMode): string = hexOf(dtColorsUiSurfaceInputSecondary, mode)
 
 suite "CTF-P2c: the GPUI input rule":
-  test "the design system's values: Dark #282828, Light #dbd6cc, the action border":
+  test "the design system's values: Dark #282828, Light #efeeec, the action border":
     # The values the web draws; a token that moves shows here.
     check filledFill(dmDark) == "#282828"
-    check filledFill(dmLight) == "#dbd6cc"
+    check filledFill(dmLight) == "#efeeec"
     check filledBorder(dmDark) == "#6366f1"
     check filledBorder(dmLight) == "#6366f1"
 

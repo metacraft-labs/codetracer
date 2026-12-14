@@ -35,6 +35,7 @@
 ## product's.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import ../../tui/tests/fixtures/visual_fixture
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles,
@@ -357,6 +358,6 @@ suite "PLAT-59: the Visual Replay panes in the GPUI window":
       ck windowPlan(paused).first("data-ct-visual-play-state").attr(
         "data-ct-visual-play-state") == "paused"
 
-  test "every assertion ran":
+  whenEveryTestRan "every assertion ran":
     if skip.len == 0:
       check countedAssertions == ExpectedAssertions

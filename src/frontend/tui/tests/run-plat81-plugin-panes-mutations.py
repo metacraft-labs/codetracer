@@ -39,10 +39,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from plat71_mutation_engine import Harness  # noqa: E402
 
 PROJECT = "src/frontend/tui/app/layout/project.nim"
-MODEL = "src/frontend/headless_app/layout_model.nim"
+MODEL = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
 PANES = "src/frontend/host/plugin_panes.nim"
 SHELL = "src/frontend/tui/app/views/shell.nim"
-INTERACTION = "src/frontend/headless_app/layout_interaction.nim"
+INTERACTION = "libs/ct-docking-layout/src/ct_docking_layout/layout_interaction.nim"
 RUNTIME = "src/frontend/tui/app/runtime.nim"
 
 LAYOUT = "src/frontend/tui/app/tests/test_contributed_pane_layout.nim"
@@ -73,16 +73,19 @@ ARMS = [
              "        # AN EXTENSION'S PANE GETS ITS OWN REGION TYPE, IN ITS OWN LIST — see")],
      [(LAYOUT, REGION)],
      "a contributed region is projected as a built-in pane (paneEditor)"),
-    ("P2", [(MODEL, "      result.contributedPane = id",
-             "      discard id")],
+    # P2-P4, P7, P8 re-aimed 2026-12-07: the docking core names every pane by
+    # an opaque id, so there is no second field to drop or zero value to
+    # compare; each arm plants the same defect in the id code.
+    ("P2", [(MODEL, "      result.id = openId(vocab, j[\"contributedPane\"].getStr)",
+             "      discard openId(vocab, j[\"contributedPane\"].getStr)")],
      [(ALGEBRA, UNKNOWN)],
      "an unknown contributed leaf decodes to nothing (the id dropped)"),
-    ("P3", [(MODEL, "      contributedPane: contributedId,",
-             "      contributedPane: \"\",")],
+    ("P3", [(MODEL, "      contributedId = some(openId(vocab, entry[\"contributedPane\"].getStr))",
+             "      discard openId(vocab, entry[\"contributedPane\"].getStr)")],
      [(ALGEBRA, DOCKED)],
      "a docked contributed pane decodes to nothing (the id dropped)"),
-    ("P4", [(MODEL, "    return node.matches(r)",
-             "    return node.pane == r.builtin")],
+    ("P4", [(MODEL, "    return node.id == id",
+             "    return node.id == id or '/' in $node.id")],
      [(ALGEBRA, TRAP)],
      "activate compares the zero value and selects an extension's tab"),
     ("P5", [(PANES, "  pp.plugins.sup.viewEvent(id, eventFor(n, t))",
@@ -93,12 +96,12 @@ ARMS = [
              "      discard screen")],
      [(LAYOUT, DECO)],
      "a plugin's decoration is not drawn on the source pane"),
-    ("P7", [(INTERACTION, "              sourceContributed: idPart(source), origin: origin, hover: hover)",
-             "              sourceContributed: \"\", origin: origin, hover: hover)")],
+    ("P7", [(INTERACTION, "  Interaction(kind: ikDraggingTab, source: source, origin: origin,",
+             "  Interaction(kind: ikDraggingTab, source: PaneId(\"editor\"), origin: origin,")],
      [(LAYOUT, DRAG)],
      "a dragged plugin pane is carried as its zero value (the editor)"),
-    ("P8", [(INTERACTION, "    let anchor = paneRefOf(parent.children[0])",
-             "    let anchor = builtinRef(parent.children[0].pane)")],
+    ("P8", [(INTERACTION, "    let anchor = parent.children[0].id",
+             "    let anchor = PaneId(\"editor\")")],
      [(LAYOUT, ANCHOR)],
      "a drop into a stack whose first tab is a plugin pane names the editor"),
     ("P9", [(SHELL, "    if geometry.openDockContributed.len > 0:",

@@ -35,7 +35,7 @@
 
 import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
 import ../../viewmodel/views/agent_harbor_suggested_actions_words
-import ../../viewmodel/views/agent_harbor_activity_words
+import ../../viewmodel/viewmodels/agent_harbor_activity_words
 import ../../viewmodel/input/element_press
 import ../chrome
 import ./ah_theme

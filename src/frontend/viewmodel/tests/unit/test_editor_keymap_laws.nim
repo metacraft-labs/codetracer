@@ -61,6 +61,7 @@
 ##      the body it is about.
 
 import std/[algorithm, sequtils, sets, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import ../../keymap/vim_keymap
 import ../../keymap/kakoune_keymap
@@ -1135,7 +1136,7 @@ suite "PLAT-31: the trie is the structure resolution walks":
     for key in LinewiseAroundOperatorKeys:
       ck key notin LinewiseInnerOperatorKeys
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

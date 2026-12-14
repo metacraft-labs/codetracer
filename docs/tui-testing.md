@@ -321,10 +321,24 @@ somewhere in this repository — see
    failure into a pass.**
 3. **Count your assertions at runtime.** Every suite here carries
    `const ExpectedAssertions = <n>` on one line (the lane runner reads exactly
-   that spelling), a counted `ck` template, and a final case that echoes
-   `CHECKS: <n>` and asserts the total. A case that returned early or a loop
-   that skipped a member reddens the file on the spot instead of being noticed
-   by someone differencing two runs. **Write the number last, from a run.**
+   that spelling), a counted `ck` template, and, after its last test, a
+   whole-run check that echoes `CHECKS: <n>` and asserts the total:
+
+   ```nim
+   whenEveryTestRan "assertion count":
+     echo "CHECKS: " & $countedAssertions
+     check countedAssertions == ExpectedAssertions
+   ```
+
+   A case that returned early or a loop that skipped a member reddens the file
+   on the spot instead of being noticed by someone differencing two runs.
+   **Write the number last, from a run.** The tally is never a `test` of its
+   own: `ct test` runs each test alone, in its own process, and a tally test
+   run alone counts nothing. `whenEveryTestRan`
+   (`src/common/assertion_tally.nim`) runs the check only in a run of every
+   test, and reports a failure as `[FAILED] <name>` with exit code 1. No test
+   may read what another test counted;
+   `src/ct_test/ct_test_runs_each_own_test_alone_test.nim` scans for it.
 4. **Every negative assertion needs a positive twin through the same code
    path.** `assert not contains` is satisfied by an empty haystack. If a scan's
    size is knowable, assert the SIZE, not that it is non-empty: "at least one"

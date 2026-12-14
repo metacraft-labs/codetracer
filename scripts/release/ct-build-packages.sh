@@ -28,6 +28,26 @@
 #     other write bits are cleared. Contents and names are unchanged.
 #   * Desktop integration. The tree's codetracer.desktop and hicolor icons are
 #     also installed under /usr/share, where desktop environments look.
+#   * Shell completion. The tree's Bash, Zsh and Fish scripts (what the
+#     AppImage's own `ct completion <shell>` printed when it was built,
+#     staged by ct-stage-completion.sh under the AppDir's usr/share) are
+#     also installed where the distribution's shells read them without setup:
+#
+#       Bash        /usr/share/bash-completion/completions/ct  (both)
+#       Zsh, .deb   /usr/share/zsh/vendor-completions/_ct
+#       Zsh, .rpm   /usr/share/zsh/site-functions/_ct
+#       Fish        /usr/share/fish/vendor_completions.d/ct.fish  (both)
+#
+#     Debian's zsh reads other packages' functions from vendor-completions
+#     (its README.Debian:
+#     https://salsa.debian.org/debian/zsh/-/raw/debian/debian/README.Debian);
+#     the rpm distributions' from site-functions, the value of
+#     %{zsh_completions_dir} (Fedora's packaging guidelines, "Shell
+#     completions":
+#     https://docs.fedoraproject.org/en-US/packaging-guidelines/ShellCompletions/).
+#     The rpm spec names them literally, as it names every path (build_rpm
+#     says why). An AppImage without the three files is refused: a package
+#     built from it would install without completion.
 #
 # ## Dependencies
 #
@@ -83,7 +103,7 @@ while [ $# -gt 0 ]; do
 		shift 2
 		;;
 	-h | --help)
-		sed -n '2,40p' "$0"
+		sed -n '2,58p' "$0"
 		exit 0
 		;;
 	*) die "unknown argument: $1" ;;
@@ -121,12 +141,22 @@ sh "$HERE_DIR/appimage-extract.sh" "$appimage" "$stage/appdir"
 payload="$stage/appdir"
 [ -x "$payload/bin/ct" ] || die 'the AppImage tree has no executable bin/ct; refusing to package it'
 [ -f "$payload/codetracer.desktop" ] || die 'the AppImage tree has no codetracer.desktop'
+# The completion scripts inside the AppImage, staged by build_appimage.sh.
+completion_bash="$payload/usr/share/bash-completion/completions/ct"
+completion_zsh="$payload/usr/share/zsh/site-functions/_ct"
+completion_fish="$payload/usr/share/fish/vendor_completions.d/ct.fish"
+for f in "$completion_bash" "$completion_zsh" "$completion_fish"; do
+	[ -s "$f" ] || die "the AppImage tree has no ${f#"$payload"/} (ct's shell completion); refusing to package it"
+done
 nfiles="$(find "$payload" -type f | wc -l | tr -d ' ')"
 log "payload: $nfiles files"
 
-# The installed filesystem tree, shared by both ecosystems.
+# The installed filesystem tree, shared by both ecosystems. The second
+# argument is the directory, under /usr/share/zsh, that the ecosystem's zsh
+# reads other packages' completion functions from.
 stage_tree() {
 	_t="$1"
+	_zsh_dir="$2"
 	mkdir -p "$_t/usr/bin" "$_t/usr/lib" "$_t/usr/share/applications"
 	cp -a "$payload" "$_t/usr/lib/codetracer"
 	chmod -R u+rwX,go+rX,go-w "$_t/usr/lib/codetracer"
@@ -140,6 +170,9 @@ stage_tree() {
 		cp -R "$payload/usr/share/icons/hicolor" "$_t/usr/share/icons/hicolor"
 		chmod -R u+rwX,go+rX,go-w "$_t/usr/share/icons/hicolor"
 	fi
+	install -D -m 0644 "$completion_bash" "$_t/usr/share/bash-completion/completions/ct"
+	install -D -m 0644 "$completion_zsh" "$_t/usr/share/zsh/$_zsh_dir/_ct"
+	install -D -m 0644 "$completion_fish" "$_t/usr/share/fish/vendor_completions.d/ct.fish"
 }
 
 want() { [ "$ecosystem" = all ] || [ "$ecosystem" = "$1" ]; }
@@ -147,7 +180,7 @@ want() { [ "$ecosystem" = all ] || [ "$ecosystem" = "$1" ]; }
 build_deb() {
 	command -v dpkg-deb >/dev/null 2>&1 || die 'dpkg-deb not found'
 	_root="$stage/deb"
-	stage_tree "$_root"
+	stage_tree "$_root" vendor-completions
 	mkdir -p "$_root/DEBIAN"
 	_kb="$(du -sk "$_root/usr" | awk '{print $1}')"
 	cat >"$_root/DEBIAN/control" <<CONTROL
@@ -179,7 +212,7 @@ build_rpm() {
 	_top="$stage/rpmbuild"
 	mkdir -p "$_top/SPECS" "$_top/SOURCES" "$_top/BUILD" "$_top/RPMS" "$_top/SRPMS"
 	_tree="$stage/rpmtree"
-	stage_tree "$_tree"
+	stage_tree "$_tree" site-functions
 	(cd "$_tree" && tar -cf "$_top/SOURCES/tree.tar" usr) || die 'could not archive the rpm tree'
 	# Literal paths, not %{_bindir}: an rpmbuild from Nix defines those as its
 	# own store path. __os_install_post is disabled because the brp scripts
@@ -232,6 +265,9 @@ tar -xf %{SOURCE0} -C %{buildroot}
 /usr/lib/codetracer
 /usr/share/applications/codetracer.desktop
 /usr/share/icons/hicolor/*/apps/codetracer.png
+/usr/share/bash-completion/completions/ct
+/usr/share/zsh/site-functions/_ct
+/usr/share/fish/vendor_completions.d/ct.fish
 
 %changelog
 * $(LC_ALL=C date -u '+%a %b %d %Y') $maintainer - $version-$release_num

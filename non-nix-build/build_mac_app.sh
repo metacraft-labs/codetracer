@@ -46,3 +46,12 @@ cp "$DIST_DIR"/../Resources/CodeTracer.icns "$ELECTRON_APP/Contents/Resources/"
 # in the auto-generated about menu, if the correct executable isn't listed here. If it was left as "bin/ct" a big disabled icon would
 # be overlayed on top of the app icon
 sed -i "" "s/\<string\>bin\/ct/\<string\>Electron/g" "$ELECTRON_APP/Contents/Info.plist"
+
+# Shell completion: the scripts the bundle's own `ct completion <shell>`
+# prints, under the prefix's share/ (Contents/MacOS is CODETRACER_PREFIX):
+# share/bash-completion/completions/ct, share/zsh/site-functions/_ct and
+# share/fish/vendor_completions.d/ct.fish. A drag-installed .app has no
+# install step, so no shell reads them there; they are in the bundle for
+# whatever installs it to copy out, as in the AppImage. Last, after every
+# edit to the binaries, so the `ct` that prints them is the one that ships.
+sh "$ROOT_DIR"/scripts/release/ct-stage-completion.sh "$DIST_DIR/share" "$DIST_DIR/bin/ct"

@@ -438,7 +438,7 @@ test.describe("Agentic worktree GUI E2E", () => {
     artifacts.writeJson("start-snapshot", startSnapshot);
     assertWorktreeStart(startSnapshot);
     await expect(caption.container()).toBeVisible();
-    await expect(caption.milestoneCount()).toContainText(/\d+\/\d+/);
+    await expect(caption.pie()).toHaveAttribute("aria-label", /\d+ of \d+ milestones?, \d+%/);
     await artifacts.screenshot(ctPage, "01-progress", testInfo);
 
     const agentSnapshot = await waitForAgentWorkspace(bridge);

@@ -82,6 +82,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[os, strutils, tables, unittest]
+import ../../../common/assertion_tally
 from std/unicode import runeSubStr, runeLen, toRunes, `$`
 
 import isonim/core/[signals, computation]
@@ -704,7 +705,7 @@ suite "CTUI-5: the source pane stays a window on a 12 000-line file":
            " scroll stops (cap " & $RssGrowthCapKb & " KB)"
       ck growth < RssGrowthCapKb
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     ck examinedFixtures == 1
     ck verifiedFixtures + skippedFixtures == examinedFixtures
     ck verifiedFixtures >= 1

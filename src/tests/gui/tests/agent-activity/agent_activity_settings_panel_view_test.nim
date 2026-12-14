@@ -281,9 +281,11 @@ suite "#861 the settings panel survives its own dropdowns":
       let chip = findByClass(panel, "agent-settings-agent-chip")
       check chip != nil
       check chip.textContent == "Claude·Sonnet ×1"
-      vm.setSelectedModel("Codex GPT5")
+      vm.setSelectedModel("Codex 6.2")
       check sameNode(mountedPanel(host), panel)
-      check chip.textContent == "Codex GPT5 ×1"
+      check chip.textContent == "Codex 6.2 ×1"
+      check "Codex 6.2" in AvailableAgentModels
+      check AvailableAgentModels.len >= 3
 
       # The target branch defaults to the checked-out branch, and its list
       # offers the repository's branches.

@@ -17,6 +17,7 @@
 ## from the repo root, with isonim-gpui's shim on `LD_LIBRARY_PATH`.
 
 import std/[hashes, strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim_gpui/renderer
 from isonim_gpui/bindings import gpui_reset_tree
@@ -185,6 +186,5 @@ suite "GPUI: a kept row's listener reads the row as it is now":
     ck press(row) > 0
     ck clicks.len == 1
 
-suite "GPUI: element reuse, the count":
-  test "every assertion ran":
-    ck CHECKS == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  ck CHECKS == ExpectedAssertions

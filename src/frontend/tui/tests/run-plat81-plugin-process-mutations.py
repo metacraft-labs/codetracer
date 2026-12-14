@@ -85,6 +85,7 @@ STALE = "*::an answer computed at the old position is never shown"
 HANG = "*::a handler that loops forever is attributed by the watchdog"
 REFUSE = "*::a native package whose plugin does not declare `process` is refused"
 SWALLOW = "*::a plugin that swallows keys loses the keyboard: dropped, transparent, then open"
+DROPPED = "*::a key a plugin never answered is dropped, never replayed to the next layer"
 MODAL = "*::no plugin layer is consulted while a host modal is open"
 RESERVED = "*::a plugin binding the palette key or the recovery chord is refused, by name"
 CHORD = "*::three Escapes pop a layer that binds Escape, and open the recovery dialog"
@@ -266,6 +267,16 @@ ARMS = [
               "        discard rt")],
      [(PTY, P_VIS)],
      "a computed visualiser's answers arrive and the values on screen are not drawn again"),
+    # PLAT-82's "replaying a dropped key to the next layer": at the missed
+    # deadline, the dropped key is invoked on another plugin's static row for it.
+    ("M50", [(SUP, "  var done: seq[string]\n  for id, p in sup.pending:",
+              "  var done: seq[string]\n  var replays: seq[(string, string)]\n  for id, p in sup.pending:"),
+             (SUP, "      # §11.7.4: the key is dropped, never replayed.\n      p.expired = true",
+              "      # §11.7.4: the key is dropped, never replayed.\n      p.expired = true\n      replays.add (p.plugin, p.key)"),
+             (SUP, "  for id in done:",
+              "  for (pl, k) in replays:\n    for o in sup.slots.values:\n      if o.id != pl:\n        for b in o.spec.bindings:\n          if b.key == k:\n            discard sup.invoke(o.id, b.op, %*{\"key\": k}, key = k)\n  for id in done:")],
+     [(HOST, DROPPED)],
+     "§11.7.4: a dropped key is replayed to the next layer"),
 ]
 
 

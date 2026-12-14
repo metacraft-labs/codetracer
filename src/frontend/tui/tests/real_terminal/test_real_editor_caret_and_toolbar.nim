@@ -35,6 +35,7 @@
 ## directory on disk.
 
 import std/[monotimes, options, os, posix, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -328,7 +329,7 @@ suite "Edit mode's toolbar, on a real terminal":
       sess.quit()
       sess.close()
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

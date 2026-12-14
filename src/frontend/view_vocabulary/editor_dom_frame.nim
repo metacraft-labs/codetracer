@@ -38,7 +38,8 @@ import std/[algorithm, strutils, tables]
 
 import ../viewmodel/editing_core
 import ../viewmodel/editor/[change_set, decoration, range_set,
-                            document_version]
+                            document_version, brackets, folding, text_store]
+from ../viewmodel/editor/selection import ColumnPolicy, DefaultColumnPolicy
 import ../tui/app/syntax/lexical
 import ../tui/app/syntax/token_class
 
@@ -53,9 +54,17 @@ type
     ## Where each line of one version of the text starts. `starts[i]` is the
     ## byte offset of 0-based line `i`; there is always at least one line.
     starts*: seq[int]
+      ## Empty when `hasStore`.
     textLen*: int
     version*: DocumentVersion
     built*: bool
+    when true:
+      store: TextStore
+        ## PLAT-94 deliverable 4: on the native backends a view's index over
+        ## the core's document handle IS the handle's rope (`storeOf`), so a
+        ## keystroke moves it in O(1) and every question is O(log n),
+        ## instead of shifting every later line start by the edit.
+      hasStore: bool
 
 proc buildLineIndex*(text: string; version: DocumentVersion): LineIndex =
   result.starts = newSeqOfCap[int](max(16, text.len div 32))
@@ -67,8 +76,28 @@ proc buildLineIndex*(text: string; version: DocumentVersion): LineIndex =
   result.version = version
   result.built = true
 
-proc updatedLineIndex*(old: LineIndex; cs: ChangeSet; text: string;
-                       version: DocumentVersion): LineIndex =
+# The document a view reads: its flat text, or (PLAT-94) the core's handle,
+# which reads a span or a byte from whichever form it holds — a native
+# front end's frame must not build a rope-only document's flat text.
+template viewLen(s: string): int = s.len
+template viewByte(s: string; i: int): char = s[i]
+template viewSlice(s: string; a, b: int): string = s[a ..< b]
+template viewLen(s: SharedText): int = s.textLen
+template viewByte(s: SharedText; i: int): char = s.byteOf(i)
+template viewSlice(s: SharedText; a, b: int): string = s.sliceText(a, b)
+
+proc buildLineIndex*(text: SharedText; version: DocumentVersion): LineIndex =
+  ## A view's index over the core's document handle: natively the handle's
+  ## rope, shared (PLAT-94 deliverable 4); on JavaScript the flat index.
+  LineIndex(textLen: text.textLen, version: version, built: true,
+            store: storeOf(text), hasStore: true)
+
+proc updatedLineIndex*[T](old: LineIndex; cs: ChangeSet; text: T;
+                          version: DocumentVersion): LineIndex =
+  when T is SharedText:
+    # The handle's rope already holds the edit: the new index is that rope,
+    # O(1), whatever the edit did to the lines below it.
+    return buildLineIndex(text, version)
   ## `old` moved through `cs` onto `text`: the line starts before the first
   ## change are kept, those after the last one shift by the length change, and
   ## only the changed span of the new text is scanned for newlines — so a
@@ -79,7 +108,7 @@ proc updatedLineIndex*(old: LineIndex; cs: ChangeSet; text: string;
   if rs.len == 0:
     result = old
     result.version = version
-    result.textLen = text.len
+    result.textLen = viewLen(text)
     return
   var loA = rs[0].fromA
   var hiA = rs[0].toA
@@ -90,41 +119,60 @@ proc updatedLineIndex*(old: LineIndex; cs: ChangeSet; text: string;
     hiA = max(hiA, r.toA)
     loB = min(loB, r.fromB)
     hiB = max(hiB, r.toB)
-  let delta = text.len - old.textLen
+  let delta = viewLen(text) - old.textLen
   result.starts = newSeqOfCap[int](old.starts.len + 8)
   var i = 0
   while i < old.starts.len and old.starts[i] <= loA:
     result.starts.add old.starts[i]
     inc i
-  for p in loB ..< min(hiB, text.len):
-    if text[p] == '\n':
+  for p in loB ..< min(hiB, viewLen(text)):
+    if viewByte(text, p) == '\n':
       result.starts.add p + 1
   while i < old.starts.len and old.starts[i] <= hiA:
     inc i
   while i < old.starts.len:
     result.starts.add old.starts[i] + delta
     inc i
-  result.textLen = text.len
+  result.textLen = viewLen(text)
   result.version = version
   result.built = true
 
-func lineCount*(ix: LineIndex): int = ix.starts.len
+template storeBacked(ix: LineIndex): bool = ix.hasStore
+
+func lineCount*(ix: LineIndex): int =
+  if ix.hasStore: return ix.store.lineCount
+  ix.starts.len
+
+func storeLineStart(ix: LineIndex; line0: int): int =
+  {.cast(noSideEffect).}:
+    result = ix.store.offsetOf(textPos(line0, 0))
 
 func lineStart*(ix: LineIndex; line0: int): int =
   ## The offset of 0-based `line0`, clamped to the document.
   if line0 <= 0: 0
-  elif line0 >= ix.starts.len: ix.textLen
+  elif line0 >= ix.lineCount: ix.textLen
+  elif ix.storeBacked: ix.storeLineStart(line0)
   else: ix.starts[line0]
 
 func lineEnd*(ix: LineIndex; line0: int): int =
   ## The offset just past 0-based `line0`'s last character (its newline
   ## excluded).
   if line0 < 0: return 0
-  if line0 + 1 < ix.starts.len: ix.starts[line0 + 1] - 1
+  if line0 + 1 < ix.lineCount:
+    (if ix.storeBacked: ix.storeLineStart(line0 + 1) else: ix.starts[line0 + 1]) - 1
   else: ix.textLen
 
+proc allStarts*(ix: LineIndex): seq[int] =
+  ## Every line's start: the list a flat index holds, built from the store
+  ## for one that has none (for a suite comparing two indexes).
+  if not ix.storeBacked: return ix.starts
+  for l in 0 ..< ix.lineCount: result.add ix.lineStart(l)
+
 func lineOfOffset*(ix: LineIndex; offset: int): int =
-  ## The 0-based line holding `offset` (binary search).
+  ## The 0-based line holding `offset` (binary search, or the store's).
+  if ix.hasStore:
+    {.cast(noSideEffect).}:
+      return ix.store.posOf(clamp(offset, 0, ix.textLen)).line
   if ix.starts.len == 0: return 0
   let off = clamp(offset, 0, ix.textLen)
   var lo = 0
@@ -135,11 +183,11 @@ func lineOfOffset*(ix: LineIndex; offset: int): int =
     else: hi = mid - 1
   lo
 
-proc lineText*(ix: LineIndex; text: string; line0: int): string =
-  if line0 < 0 or line0 >= ix.starts.len: return ""
+proc lineText*[T](ix: LineIndex; text: T; line0: int): string =
+  if line0 < 0 or line0 >= ix.lineCount: return ""
   let a = ix.lineStart(line0)
   let b = ix.lineEnd(line0)
-  if b <= a: "" else: text[a ..< b]
+  if b <= a: "" else: viewSlice(text, a, b)
 
 # ---------------------------------------------------------------------------
 # Columns: the core's bytes and Monaco's UTF-16 units
@@ -389,57 +437,117 @@ proc decorationsByLine*(t: DecorationTable; ix: LineIndex;
 # Folding
 # ---------------------------------------------------------------------------
 
-func indentWidth(s: string): int =
-  ## Leading whitespace in columns (a tab is four), -1 for a blank line.
-  for c in s:
-    if c == ' ': inc result
-    elif c == '\t': result += 4
-    else: return
-  -1
-
-proc foldEnd*(ix: LineIndex; text: string; head0: int): int =
-  ## The last 0-based line the fold at `head0` hides — the block below it
-  ## indented deeper (blank lines inside it included, trailing blank lines
-  ## left visible, as Monaco's indentation folding does) — or `head0` when
-  ## nothing is below it.
-  let own = indentWidth(ix.lineText(text, head0))
-  if own < 0: return head0
-  result = head0
-  var i = head0 + 1
-  while i < ix.lineCount:
-    let w = indentWidth(ix.lineText(text, i))
-    if w >= 0:
-      if w <= own: break
-      result = i
-    inc i
-
-proc isFoldable*(ix: LineIndex; text: string; line0: int): bool =
-  ## Monaco's indentation folding: a non-blank line whose next non-blank
-  ## line is indented deeper.
-  let own = indentWidth(ix.lineText(text, line0))
-  if own < 0: return false
-  var i = line0 + 1
-  while i < ix.lineCount:
-    let w = indentWidth(ix.lineText(text, i))
-    if w >= 0: return w > own
-    inc i
-  false
-
-proc hiddenRanges*(ix: LineIndex; text: string;
-                   folded: openArray[int]): seq[tuple[first, last: int]] =
-  ## The 0-based line ranges hidden by `folded` heads, merged and sorted. A
-  ## head inside another fold's hidden range stays hidden with it.
-  var rs: seq[tuple[first, last: int]] = @[]
-  for h in folded:
-    if h < 0 or h >= ix.lineCount: continue
-    let e = foldEnd(ix, text, h)
-    if e > h: rs.add (h + 1, e)
-  rs.sort(proc (a, b: tuple[first, last: int]): int = cmp(a.first, b.first))
-  for r in rs:
-    if result.len > 0 and r.first <= result[^1].last + 1:
-      result[^1].last = max(result[^1].last, r.last)
+type
+  IndexedIndents = object
+    ## The desktop's line index as a source of indents for `editor/folding`'s
+    ## rule, measured lazily: a frame asks about the visible lines of what may
+    ## be a large document.
+    ##
+    ## It REFERS to the index and the text; it never holds a copy. Building
+    ## one per question is what a frame does (a fold chevron per visible line,
+    ## the hidden ranges per layout), and a copy made each time cost a
+    ## keystroke at 200,000 lines ~2.5 s on the desktop (codetracer-pm
+    ## issues/2026-12-07-a-keystroke-in-a-200000-line-file-costs-2-5-s-in-the-desktop-editor.md).
+    ## On C the fields are pointers to the caller's arguments, which outlive
+    ## every use (a value is only ever passed down, never stored). On
+    ## JavaScript a `ptr string` does not survive the backend, and a string
+    ## and a seq are arrays the engine already shares by reference, so the
+    ## value is built as a plain object literal that the backend does not
+    ## copy into (see `indentsOf`).
+    when defined(js):
+      ix: LineIndex
+      text: string
     else:
-      result.add r
+      ix: ptr LineIndex
+      text: ptr string
+    policy: ColumnPolicy
+
+template indexOf(s: IndexedIndents): untyped =
+  when defined(js): s.ix else: s.ix[]
+
+template textOf(s: IndexedIndents): untyped =
+  when defined(js): s.text else: s.text[]
+
+func lineCount(s: IndexedIndents): int = s.indexOf.lineCount
+
+proc indentOf(s: IndexedIndents; line: int): int =
+  if line < 0 or line >= s.indexOf.lineCount: -1
+  else: indentColumns(s.indexOf.lineText(s.textOf, line), s.policy)
+
+when defined(js):
+  # An object literal over the caller's arrays: the backend copies a string
+  # or a seq stored into an object it constructs, and that copy is the one
+  # this exists to avoid.
+  proc indentsOf(ix: LineIndex; text: string;
+                 policy: ColumnPolicy): IndexedIndents {.
+    importjs: "({ix: #, text: #, policy: #})".}
+else:
+  # A template, so the pointers are to the CALLER's arguments: a routine's
+  # own parameters may be copies on its stack, gone when it returns.
+  template indentsOf(ix: LineIndex; text: string;
+                     policy: ColumnPolicy): IndexedIndents =
+    IndexedIndents(ix: unsafeAddr ix, text: unsafeAddr text, policy: policy)
+
+proc foldEnd*(ix: LineIndex; text: string; head0: int;
+              policy = DefaultColumnPolicy): int =
+  ## The last 0-based line the fold at `head0` hides (`folding.scopeEnd`),
+  ## or `head0` when nothing is below it.
+  indentsOf(ix, text, policy).scopeEnd(head0)
+
+proc isFoldable*(ix: LineIndex; text: string; line0: int;
+                 policy = DefaultColumnPolicy): bool =
+  ## Monaco's indentation folding (`folding.opensScope`).
+  indentsOf(ix, text, policy).opensScope(line0)
+
+proc hiddenRanges*(ix: LineIndex; text: string; folded: openArray[int];
+                   policy = DefaultColumnPolicy): seq[tuple[first, last: int]] =
+  ## The 0-based line ranges hidden by `folded` heads, merged and sorted.
+  if folded.len == 0: return @[]
+  hiddenRanges(indentsOf(ix, text, policy), folded)
+
+type
+  SharedIndents = object
+    ## The same source of indents over the core's document handle (a ref:
+    ## nothing to copy), reading a line from whichever form it holds.
+    when defined(js):
+      ix: LineIndex
+    else:
+      ix: ptr LineIndex
+    text: SharedText
+    policy: ColumnPolicy
+
+template sharedIndexOf(s: SharedIndents): untyped =
+  when defined(js): s.ix else: s.ix[]
+
+func lineCount(s: SharedIndents): int = s.sharedIndexOf.lineCount
+
+proc indentOf(s: SharedIndents; line: int): int =
+  if line < 0 or line >= s.sharedIndexOf.lineCount: -1
+  else: indentColumns(s.sharedIndexOf.lineText(s.text, line), s.policy)
+
+when defined(js):
+  # As `indentsOf`: an object literal, so the index's arrays are shared,
+  # not copied into the value.
+  proc sharedIndentsOf(ix: LineIndex; text: SharedText;
+                       policy: ColumnPolicy): SharedIndents {.
+    importjs: "({ix: #, text: #, policy: #})".}
+else:
+  template sharedIndentsOf(ix: LineIndex; text: SharedText;
+                           policy: ColumnPolicy): SharedIndents =
+    SharedIndents(ix: unsafeAddr ix, text: text, policy: policy)
+
+proc foldEnd*(ix: LineIndex; text: SharedText; head0: int;
+              policy = DefaultColumnPolicy): int =
+  sharedIndentsOf(ix, text, policy).scopeEnd(head0)
+
+proc isFoldable*(ix: LineIndex; text: SharedText; line0: int;
+                 policy = DefaultColumnPolicy): bool =
+  sharedIndentsOf(ix, text, policy).opensScope(line0)
+
+proc hiddenRanges*(ix: LineIndex; text: SharedText; folded: openArray[int];
+                   policy = DefaultColumnPolicy): seq[tuple[first, last: int]] =
+  if folded.len == 0: return @[]
+  hiddenRanges(sharedIndentsOf(ix, text, policy), folded)
 
 func isHidden*(hidden: openArray[tuple[first, last: int]]; line0: int): bool =
   for r in hidden:
@@ -718,55 +826,14 @@ func textOfSpans*(spans: openArray[FrameSpan]): string =
 # Brackets
 # ---------------------------------------------------------------------------
 
-const
-  OpenBrackets = {'(', '[', '{'}
-  CloseBrackets = {')', ']', '}'}
-
-func partnerOf(c: char): char =
-  case c
-  of '(': ')'
-  of '[': ']'
-  of '{': '}'
-  of ')': '('
-  of ']': '['
-  of '}': '{'
-  else: '\0'
-
 proc matchingBracket*(text: string; offset: int;
                       limit = 200_000): tuple[found: bool; a, b: int] =
-  ## Monaco's bracket matching at the caret: the bracket just before or at
-  ## `offset` and its partner, as document offsets. Strings and comments are
-  ## not skipped (Monaco's `bracketPairColorization` off, its default matcher
-  ## counts brackets in tokens of the same kind; the desktop's grammars put
-  ## brackets in code, so the plain count is what a reader sees). `limit`
-  ## bounds the scan.
-  var at = -1
-  if offset < text.len and text[offset] in OpenBrackets + CloseBrackets:
-    at = offset
-  elif offset > 0 and offset - 1 < text.len and
-       text[offset - 1] in OpenBrackets + CloseBrackets:
-    at = offset - 1
-  if at < 0: return (false, 0, 0)
-  let c = text[at]
-  let p = partnerOf(c)
-  var depth = 0
-  if c in OpenBrackets:
-    var i = at
-    while i < text.len and i - at <= limit:
-      if text[i] == c: inc depth
-      elif text[i] == p:
-        dec depth
-        if depth == 0: return (true, at, i)
-      inc i
-  else:
-    var i = at
-    while i >= 0 and at - i <= limit:
-      if text[i] == c: inc depth
-      elif text[i] == p:
-        dec depth
-        if depth == 0: return (true, i, at)
-      dec i
-  (false, 0, 0)
+  ## Monaco's bracket matching at the caret: the bracket at `offset`, else the
+  ## one just before it, and its partner, as document offsets. The editing
+  ## core's `brackets.bracketPairAt`, which the `matching-bracket` motion
+  ## shares its scan with.
+  let p = bracketPairAt(text, offset, CodeBracketPairs, limit)
+  (p.found, p.a, p.b)
 
 # ---------------------------------------------------------------------------
 # Word at a position (Monaco's `getWordAtPosition`)
@@ -845,4 +912,3 @@ proc lineDiff*(a, b: seq[string]): seq[DiffHunk] =
       if cur.oldFrom < 0: cur = DiffHunk(oldFrom: i, newFrom: j)
       inc i
   flush(cur, result, i, j)
-

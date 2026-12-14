@@ -30,6 +30,7 @@
 ## fails fails them.
 
 import std/[json, os, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals]
 
@@ -256,10 +257,7 @@ suite "the Low Level Code pane over a native (rr) recording":
       ck s.session.getCurrentLine() == 18
       ck s.session.session.lowLevelCodeVM.shown.val
 
-suite "native Low Level Code suite self-check":
-  test "native_low_level_code_assertion_count_is_measured":
-    if skipped:
-      skip()
-    else:
-      checkpoint("assertions: " & $countedAssertions)
-      check countedAssertions == ExpectedAssertions
+whenEveryTestRan "native_low_level_code_assertion_count_is_measured":
+  if not skipped:
+    checkpoint("assertions: " & $countedAssertions)
+    check countedAssertions == ExpectedAssertions

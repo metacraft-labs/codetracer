@@ -69,6 +69,7 @@ export viewport
 export row_address
 import ./table_overflow
 import ./table_fit
+import ./nim_display
 from ../keymap/operation_catalogue import parseColumnResize
 
 const
@@ -1037,16 +1038,6 @@ proc setSelectedKinds*(vm: EventLogVM; kinds: seq[bool]) =
     vm.selectedKinds.val = normalized
     vm.setViewport(vm.shownViewport.val.scrolledTo(0)))
 
-func eventLogText*(r: EventLogRow): string =
-  ## The event's text as an Event Log shows it: a write is prefixed with the
-  ## stream it went to — `stdout: 2 + 3 = 5` — and every other event is its
-  ## content, without its line terminator (a cell holding the `\n` of a
-  ## `print` draws a blank line under every event in a medium that honours
-  ## it).
-  let content = r.value.strip(leading = false, chars = {'\n', '\r'})
-  if r.kind == "stdout": "stdout: " & content
-  else: content
-
 const EventLogKindSource =
   staticRead("../../../common/common_types/codetracer_features/events.nim")
 
@@ -1065,8 +1056,28 @@ proc declaredEventLogKinds(src: string): seq[string] {.compileTime.} =
       break
     result.add t.split({',', ' '})[0]
 
-const EventLogKindNames* = declaredEventLogKinds(EventLogKindSource)
-  ## `EventLogKind`'s names by ordinal (`kindId`).
+const
+  EventLogKindNames* = declaredEventLogKinds(EventLogKindSource)
+    ## `EventLogKind`'s names by ordinal (`kindId`).
+  TraceLogEventKindId* = EventLogKindNames.find("TraceLogEvent")
+    ## Ordinal of `EventLogKind.TraceLogEvent`, used to prefix tracepoint rows.
+
+func eventLogText*(r: EventLogRow): string =
+  ## The event's text as an Event Log shows it: a write is prefixed with the
+  ## stream it went to — `stdout: 2 + 3 = 5` — a tracepoint hit is prefixed with
+  ## `trace: `, and every other event is its content, without its line
+  ## terminator (a cell holding the `\n` of a `print` draws a blank line under
+  ## every event in a medium that honours it). ANSI SGR color sequences (e.g.
+  ## `std/unittest` `\x1b[1m\x1b[32m`) are stripped so terminal output renders
+  ## cleanly across all surfaces.
+  let content = stripAnsiSgr(r.value).strip(leading = false, chars = {'\n', '\r'})
+  if r.kind == "stdout":
+    "stdout: " & content
+  elif r.kindId == TraceLogEventKindId or r.kind == "trace":
+    if content.startsWith("trace: "): content
+    else: "trace: " & content
+  else:
+    content
 
 func eventLogKindName*(r: EventLogRow): string =
   ## The row's kind as one word: its semantic kind when the producer gave one
@@ -1826,6 +1837,39 @@ proc createEventLogVM*(store: ReplayDataStore): EventLogVM =
           vmRef.applyMarkerRowsResponse(response),
         proc(message: string) =
           discard)
+
+    # IMMEDIATE IN-WINDOW CURRENT-ROW SYNC: when the debugger moves (e.g.
+    # clicking an event row or stepping), update `currentIndex` synchronously
+    # from the held window when the window already spans the current tick so
+    # `.event-selected` moves immediately on the same frame as `.past`/`.active`/
+    # `.future` instead of lagging behind on the previous row during the async
+    # `ct/event-load` round-trip. Also drop any stale click selection when the
+    # debugger moves away from the previously clicked row.
+    var prevSyncTicks = store.debugger.val.rrTicks
+    createEffect proc() =
+      let now = store.debugger.val.rrTicks
+      if now == prevSyncTicks:
+        return
+      prevSyncTicks = now
+      untrack proc() =
+        let rows = store.eventLog.rows.val
+        let start = store.eventLog.loadedStart.val
+        if rows.len > 0 and sortColumn.val == 0 and sortAscending.val:
+          var bestIdx = -1
+          for i, r in rows:
+            if not r.noPosition and r.rrTicks <= now:
+              bestIdx = i
+          let firstOk = not rows[0].noPosition and rows[0].rrTicks <= now
+          let lastAfter = rows[^1].noPosition or rows[^1].rrTicks > now
+          if bestIdx >= 0 and (rows[bestIdx].rrTicks == now or (firstOk and lastAfter)):
+            store.eventLog.currentIndex.val = start + bestIdx
+          elif start == 0 and not firstOk and not rows[0].noPosition:
+            store.eventLog.currentIndex.val = -1
+        let sel = selectedRow.val
+        if sel.isSome:
+          let idx = sel.get
+          if idx < 0 or idx >= rows.len or rows[idx].rrTicks != now:
+            selectedRow.val = none(int)
 
     # A LIVE SESSION'S STOPS ARE EVENTS OF ITS LOG: each stop the debugger
     # makes in a live recording is a `debugger-stop` row, visible at once

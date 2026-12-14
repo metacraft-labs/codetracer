@@ -17,6 +17,7 @@
 ## have had to copy it, which is how surfaces come to disagree. So it is
 ## here, and each surface only routes its gesture to `showGeneratedCode`.
 import std/strutils
+from isonim/core/signals import val
 
 import ../store/types
 import ./generated_code_vm
@@ -63,7 +64,8 @@ proc rowsOf*(listing: GeneratedListing): seq[LowLevelInstruction] =
 
 proc present*(gvm: GeneratedCodeVM; pane: LowLevelCodeVM;
               t: GeneratedCodeTarget; listing: GeneratedListing;
-              failure, path: string; line: int) =
+              failure, path: string; line: int;
+              cPath = "") =
   ## Show `listing` — or, when it could not be built, `failure` — in the Low
   ## Level Code pane, anchored to `path:line`, and move the operation's state
   ## (`GeneratedCodeVM`) with it. §8: a build that fails still opens the
@@ -76,15 +78,22 @@ proc present*(gvm: GeneratedCodeVM; pane: LowLevelCodeVM;
       gvm.openListing(listing, line)
   if pane.isNil:
     return
+  let kind = if listing.producer == NimCProducer or t.id == NimCTargetId:
+               llkGeneratedC
+             else:
+               llkGeneratedOpcodes
   if failure.len > 0:
     discard pane.showGeneratedListing(@[], @[], listing.support, path, line,
-                                      failure)
+                                      failure, kind)
   else:
     discard pane.showGeneratedListing(rowsOf(listing), listing.anchors,
                                       listing.support, path, line,
-                                      listing.listingAbsence)
-    # `showGeneratedListing` labels rows as Noir's opcodes (`StepId(n)`);
-    # another producer's rows are plain numbers.
+                                      listing.listingAbsence, kind)
+    if kind == llkGeneratedC:
+      pane.setGeneratedCMapping(cPath, listing.rawLineByRow,
+                                listing.bookkeepingByRow)
+    # `showGeneratedListing` labels rows as Noir's opcodes (`StepId(n)`) only
+    # for circuit opcode listings; another producer's rows are plain numbers.
     if listing.producer != "noir-acir-compile":
       pane.setNoirProject(false)
 
@@ -119,7 +128,10 @@ proc fetchAll(paths: seq[string]; fetch: RecordedFetch; at: int;
 
 proc nimCListingOf*(stop: StopLocation; path: string;
                     recordedFiles: openArray[string]; fetch: RecordedFetch;
-                    done: proc(listing: GeneratedListing; failure: string)) =
+                    done: proc(listing: GeneratedListing; failure: string;
+                               cPath: string);
+                    autoFormat = true;
+                    demangleNim = true) =
   ## §13.4: the generated C of Nim source `path`, from the recording. The
   ## stop's own C file when the debugger is in `path` (the engine names it,
   ## `StopLocation.cPath`); otherwise the recording's generated C file whose
@@ -128,16 +140,17 @@ proc nimCListingOf*(stop: StopLocation; path: string;
   proc finish(c: GeneratedC) =
     if c.path.len == 0:
       done(GeneratedListing(), "no generated C file of this recording " &
-        "maps back to " & path)
+        "maps back to " & path, "")
       return
-    let listing = nimCListing(c.text, path, c.map)
+    let listing = nimCListing(c.text, path, c.map, autoFormat = autoFormat,
+                              demangleNim = demangleNim)
     if listing.anchors.len == 0:
       done(listing, c.path & " carries neither #line directives nor a " &
         "source map (a .c.map beside it), so its " &
         "C cannot be mapped back: compile with --lineDir:on, or with " &
-        "CodeTracer's Nim and --sourcemap:on")
+        "CodeTracer's Nim and --sourcemap:on", c.path)
     else:
-      done(listing, "")
+      done(listing, "", c.path)
   var generated: seq[string] = @[]
   for f in recordedFiles:
     if isGeneratedNimC(f):
@@ -146,7 +159,7 @@ proc nimCListingOf*(stop: StopLocation; path: string;
     if generated.len == 0:
       done(GeneratedListing(), "this recording carries no generated C " &
         "(a native recording of a Nim program bundles its nimcache's " &
-        "`*.nim.c` files)")
+        "`*.nim.c` files)", "")
       return
     fetchAll(generated, fetch, 0, @[], proc(got: seq[GeneratedC]) =
       let chosen = nimCFileFor(path, got)
@@ -161,6 +174,14 @@ proc nimCListingOf*(stop: StopLocation; path: string;
       else: search())
   else:
     search()
+
+proc nimCListingOf*(stop: StopLocation; path: string;
+                    recordedFiles: openArray[string]; fetch: RecordedFetch;
+                    done: proc(listing: GeneratedListing; failure: string)) =
+  ## Two-argument callback overload kept for callers that do not need `cPath`.
+  nimCListingOf(stop, path, recordedFiles, fetch,
+    proc(listing: GeneratedListing; failure, _: string) =
+      done(listing, failure))
 
 proc showGeneratedCode*(gvm: GeneratedCodeVM; pane: LowLevelCodeVM;
                         targetId, path: string; line: int;
@@ -177,11 +198,18 @@ proc showGeneratedCode*(gvm: GeneratedCodeVM; pane: LowLevelCodeVM;
     return "`" & targetId & "` is not a generated-code target"
   case t.id
   of NimCTargetId:
+    let autoFormat = if pane.isNil: true else: pane.formatC.val
+    let demangleNim = if pane.isNil: true else: pane.demangleNimIdentifiers.val
     nimCListingOf(stop, path, recordedFiles, fetch,
-      proc(listing: GeneratedListing; failure: string) =
-        present(gvm, pane, t, listing, failure, path, line)
+      proc(listing: GeneratedListing; failure, cPath: string) =
+        present(gvm, pane, t, listing, failure, path, line, cPath)
+        if failure.len == 0 and not pane.isNil and
+           stop.cPath.len > 0 and stop.cLine > 0 and stop.path == path:
+          discard pane.markStopCLine(stop.cLine)
         if not shown.isNil:
-          shown(failure))
+          shown(failure),
+      autoFormat = autoFormat,
+      demangleNim = demangleNim)
     ""
   else:
     "the " & t.displayName & " target is produced by its host"

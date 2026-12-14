@@ -85,6 +85,7 @@
 ##     && node /tmp/t.js
 
 import std/unittest
+import ../../../../common/assertion_tally
 
 import nim_everywhere/async_compat
 import nim_everywhere/time
@@ -96,14 +97,14 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 23
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
   ##
   ## This number is the whole reason `vm-unit-wasm` can be compared to
   ## `vm-unit` as an EQUALITY rather than as "both green": ci/lib/
   ## run-nim-test-lane.sh reads it, and ci/test/vm-unit-wasm-parity.sh
   ## compares it across backends. A `when` that elided a case on one target
-  ## would move the tally and redden the last case on that target — which is
+  ## would move the tally and redden the whole-run tally on that target — which is
   ## the point, and is why the `when not defined(js)` blocks below count on
   ## BOTH sides of the branch.
 
@@ -320,8 +321,6 @@ suite "async_compat — timers, where the platform has them":
       counted fired
     ctx.uninstall()
 
-suite "async_compat assertion count":
-
-  test "async_compat_wasm_arm_assertion_count_is_measured":
-    checkpoint("counted assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "async_compat_wasm_arm_assertion_count_is_measured":
+  checkpoint("counted assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

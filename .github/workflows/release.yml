@@ -47,6 +47,7 @@ on:
       - ".github/workflows/release.yml"
       - "scripts/release/**"
       - "appimage-scripts/**"
+      - "ci/test/cs-m8d-packages-carry-completion-files.sh"
   workflow_dispatch:
 
 # One release per ref at a time, never cancelled once started: a cancelled
@@ -229,6 +230,23 @@ jobs:
           cd "${GITHUB_WORKSPACE}"
           nix shell nixpkgs#dpkg nixpkgs#rpm nixpkgs#cpio nixpkgs#squashfsTools nixpkgs#findutils nixpkgs#coreutils -c \
             sh scripts/release/ct-verify-packages.sh --version "${VERSION}" \
+              --appimage "CodeTracer-${VERSION}-amd64.AppImage" \
+              --deb "codetracer_${VERSION}-1_amd64.deb" \
+              --rpm "codetracer-${VERSION}-1.x86_64.rpm" < /dev/null
+
+      # ct's shell completion: the AppImage, the .deb and the .rpm each carry
+      # the scripts the packaged `ct completion <shell>` prints, where that
+      # platform's shells read them, and real bash, zsh and fish complete
+      # `ct` from the unpacked .deb and .rpm. The dev shell has the shells,
+      # bash-completion and nim; rpm and squashfs-tools come from nixpkgs.
+      - name: Check the packages carry ct's shell completion
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          cd "${GITHUB_WORKSPACE}"
+          nix develop .#devShells.x86_64-linux.default --command \
+            nix shell nixpkgs#rpm nixpkgs#squashfsTools -c \
+            bash ci/test/cs-m8d-packages-carry-completion-files.sh \
               --appimage "CodeTracer-${VERSION}-amd64.AppImage" \
               --deb "codetracer_${VERSION}-1_amd64.deb" \
               --rpm "codetracer-${VERSION}-1.x86_64.rpm" < /dev/null

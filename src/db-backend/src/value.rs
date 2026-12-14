@@ -77,6 +77,144 @@ impl Type {
     }
 }
 
+const BN254_PRIME_HEX: &str = "30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001";
+const BN254_PROXIMITY_MAX_HEX: &str = "000000000000000000000000000000000000000000000000000000e8d4a51000";
+const BN254_HEX_DIGITS: usize = 64;
+const U64_MAX_HEX_DIGITS: usize = 16;
+
+pub fn is_field_type_name(type_name: &str) -> bool {
+    type_name == "Field" || type_name.ends_with("::Field")
+}
+
+fn unquoted_text(s: &str) -> &str {
+    if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
+        &s[1..s.len() - 1]
+    } else {
+        s
+    }
+}
+
+pub fn is_hex_literal_text(s: &str) -> bool {
+    let body = unquoted_text(s);
+    if body.len() < 3 {
+        return false;
+    }
+    let bytes = body.as_bytes();
+    if bytes[0] != b'0' || (bytes[1] != b'x' && bytes[1] != b'X') {
+        return false;
+    }
+    bytes[2..].iter().all(|b| b.is_ascii_hexdigit())
+}
+
+fn hex_nibble_value(b: u8) -> u8 {
+    match b {
+        b'0'..=b'9' => b - b'0',
+        b'a'..=b'f' => b - b'a' + 10,
+        b'A'..=b'F' => b - b'A' + 10,
+        _ => 0,
+    }
+}
+
+fn nibble_to_hex_char(n: u8) -> char {
+    if n < 10 {
+        (b'0' + n) as char
+    } else {
+        (b'a' + (n - 10)) as char
+    }
+}
+
+fn hex_digits_to_decimal(digits: &str) -> String {
+    let mut dec: Vec<u8> = vec![0];
+    for b in digits.bytes() {
+        let mut carry = hex_nibble_value(b) as u16;
+        for d in dec.iter_mut() {
+            let sum = (*d as u16) * 16 + carry;
+            *d = (sum % 10) as u8;
+            carry = sum / 10;
+        }
+        while carry > 0 {
+            dec.push((carry % 10) as u8);
+            carry /= 10;
+        }
+    }
+    while dec.len() > 1 && dec.last() == Some(&0) {
+        dec.pop();
+    }
+    dec.iter().rev().map(|&d| (b'0' + d) as char).collect()
+}
+
+fn normalise_field_hex_parts(hex: &str) -> Option<(String, Option<String>)> {
+    let body = unquoted_text(hex);
+    if !is_hex_literal_text(body) {
+        return None;
+    }
+    let lower = body[2..].to_ascii_lowercase();
+    let trimmed = lower.trim_start_matches('0');
+    let stripped = if trimmed.is_empty() {
+        "0".to_string()
+    } else {
+        trimmed.to_string()
+    };
+    let padded64 = if stripped.len() <= BN254_HEX_DIGITS {
+        Some(format!("{:0>width$}", stripped, width = BN254_HEX_DIGITS))
+    } else {
+        None
+    };
+    Some((stripped, padded64))
+}
+
+fn bn254_prime_proximity(padded64: &str) -> Option<String> {
+    if padded64.len() != BN254_HEX_DIGITS || padded64 >= BN254_PRIME_HEX {
+        return None;
+    }
+    let p_bytes = BN254_PRIME_HEX.as_bytes();
+    let v_bytes = padded64.as_bytes();
+    let mut diff = [0u8; BN254_HEX_DIGITS];
+    let mut borrow: i16 = 0;
+    for i in (0..BN254_HEX_DIGITS).rev() {
+        let p_nib = hex_nibble_value(p_bytes[i]) as i16;
+        let v_nib = hex_nibble_value(v_bytes[i]) as i16 + borrow;
+        if p_nib >= v_nib {
+            diff[i] = nibble_to_hex_char((p_nib - v_nib) as u8) as u8;
+            borrow = 0;
+        } else {
+            diff[i] = nibble_to_hex_char((p_nib + 16 - v_nib) as u8) as u8;
+            borrow = 1;
+        }
+    }
+    if borrow != 0 {
+        return None;
+    }
+    let diff_str = std::str::from_utf8(&diff).ok()?;
+    if diff_str > BN254_PROXIMITY_MAX_HEX {
+        return None;
+    }
+    let delta_hex = diff_str.trim_start_matches('0');
+    if delta_hex.is_empty() {
+        return None;
+    }
+    Some(hex_digits_to_decimal(delta_hex))
+}
+
+/// Format a Noir `Field` hex witness identically to `common/value_presentation/presenter.nim`:
+/// - `0 < p - v <= 10^12`: `p - <delta> (0x<first4>…<last4>)`
+/// - `<= 64-bit unsigned`: decimal (`10000`, `30`, `0`)
+/// - Mid-range 256-bit elements: normalised hex (`0x…`)
+pub fn format_noir_field(hex: &str) -> String {
+    let Some((stripped, padded64)) = normalise_field_hex_parts(hex) else {
+        return unquoted_text(hex).to_string();
+    };
+    if let Some(ref full) = padded64
+        && let Some(delta_dec) = bn254_prime_proximity(full)
+    {
+        return format!("p - {} (0x{}…{})", delta_dec, &full[..4], &full[60..64]);
+    }
+    if stripped.len() <= U64_MAX_HEX_DIGITS {
+        return hex_digits_to_decimal(&stripped);
+    }
+    format!("0x{}", stripped)
+}
+
 impl Value {
     fn list_repr(&self) -> String {
         let mut res: String = Default::default();
@@ -94,7 +232,11 @@ impl Value {
             TypeKind::Int => self.i.to_string(),
             TypeKind::Float => self.f.to_string(),
             TypeKind::String => {
-                format!("\"{}\"", self.text)
+                if is_field_type_name(&self.typ.lang_type) && is_hex_literal_text(&self.text) {
+                    format_noir_field(&self.text)
+                } else {
+                    format!("\"{}\"", self.text)
+                }
             }
             TypeKind::CString => {
                 format!("\"{}\"", self.c_text)
@@ -376,5 +518,83 @@ fn get_field_names(typ: &TypeRecord) -> Vec<String> {
     match &typ.specific_info {
         TypeSpecificInfo::Struct { fields } => fields.iter().map(|field| field.name.clone()).collect(),
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn field_value(hex: &str) -> Value {
+        let mut v = Value::new(TypeKind::String, Type::new(TypeKind::String, "Field"));
+        v.text = hex.to_string();
+        v
+    }
+
+    #[test]
+    fn noir_field_formats_normal_values_as_unquoted_decimal() {
+        assert_eq!(
+            field_value("0x0000000000000000000000000000000000000000000000000000000000000000").text_repr(),
+            "0"
+        );
+        assert_eq!(
+            field_value("0x0000000000000000000000000000000000000000000000000000000000002710").text_repr(),
+            "10000"
+        );
+        assert_eq!(
+            field_value("0x000000000000000000000000000000000000000000000000000000000000001e").text_repr(),
+            "30"
+        );
+        assert_eq!(
+            field_value("0x00000000000000000000000000000000000000000000000000000000000003e8").text_repr(),
+            "1000"
+        );
+        assert_eq!(
+            field_value("0x00000000000000000000000000000000000000000000000000000000000001c2").text_repr(),
+            "450"
+        );
+        // Full u64 max (exceeds JS 2^53 safe integer)
+        assert_eq!(
+            field_value("0x000000000000000000000000000000000000000000000000ffffffffffffffff").text_repr(),
+            "18446744073709551615"
+        );
+    }
+
+    #[test]
+    fn noir_field_formats_bn254_prime_proximity_compactly() {
+        // p - 1
+        assert_eq!(
+            field_value("0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000").text_repr(),
+            "p - 1 (0x3064…0000)"
+        );
+        // p - 250
+        assert_eq!(
+            field_value("0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593efffff07").text_repr(),
+            "p - 250 (0x3064…ff07)"
+        );
+        // p - 10^12 (exact upper boundary: 0xf0000001 - 0xe8d4a51000)
+        assert_eq!(
+            field_value("0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f4ab1b5af001").text_repr(),
+            "p - 1000000000000 (0x3064…f001)"
+        );
+        // p - (10^12 + 1) falls back to normalised hex
+        assert_eq!(
+            field_value("0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f4ab1b5af000").text_repr(),
+            "0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f4ab1b5af000"
+        );
+    }
+
+    #[test]
+    fn non_field_strings_keep_quotes() {
+        let mut s = Value::new(TypeKind::String, Type::new(TypeKind::String, "String"));
+        s.text = "hello".to_string();
+        assert_eq!(s.text_repr(), "\"hello\"");
+
+        let mut addr = Value::new(TypeKind::String, Type::new(TypeKind::String, "AztecAddress"));
+        addr.text = "0x0000000000000000000000000000000000000000000000000000000000002710".to_string();
+        assert_eq!(
+            addr.text_repr(),
+            "\"0x0000000000000000000000000000000000000000000000000000000000002710\""
+        );
     }
 }

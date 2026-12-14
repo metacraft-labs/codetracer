@@ -15,6 +15,7 @@
 ## configuration. No mocks.
 
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 import ./gpui_child_env
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
@@ -184,6 +185,5 @@ suite "soft word wrap in the GPUI window":
     ck run.windowPlan("key:z:alt").rowsOf(2) == 1
     ck run.windowPlan().rowsOf(2) == 1
 
-suite "assertion count":
-  test "the declared count was reached":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the declared count was reached":
+  check countedAssertions == ExpectedAssertions

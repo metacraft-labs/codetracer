@@ -5,8 +5,8 @@
   "recordingCount": 2,
   "sessionTitle": "DeepReview: parser cleanup",
   "traceContexts": [
-    {"id": 0, "label": "latest passing run"},
-    {"id": 1, "label": "previous run"}
+    {"id": 0, "label": "latest passing run", "recordingId": ""},
+    {"id": 1, "label": "previous run", "recordingId": ""}
   ],
   "files": [
     {

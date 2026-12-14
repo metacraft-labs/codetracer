@@ -12,9 +12,10 @@
 ##
 ## ## WHY A LISTING IS BOUNDED AND SORTED
 ##
-## `listProjectFiles` walks the project once, skips the directories a source
-## tree is mostly made of by weight (`.git`, `node_modules`, build output),
-## sorts the result and STOPS at `MaxProjectFiles`. A file tree that walked an
+## `listProjectFiles` (`host/project_listing.nim`) walks the project once,
+## skips the directories a source tree is mostly made of by weight (`.git`,
+## `node_modules`, build output), sorts the result and STOPS at
+## `MaxProjectFiles`. A file tree that walked an
 ## unbounded tree on startup would make `ct edit --ui=tui` on a monorepo look
 ## like a hang, and the alternate screen would already be claimed when it did —
 ## which is exactly the failure mode CTUI-14 recorded for the DAP handshake and
@@ -24,29 +25,15 @@
 ## a file tree that is missing files without saying so is a file tree a user
 ## will conclude does not contain them.
 
-import std/[algorithm, os, strutils]
+import std/[os, strutils]
 
 import ./native_host
+import ./project_listing   # `listProjectFiles`, shared with the replay file tree
 
 export TuiHostError
+export project_listing
 
 const
-  MaxProjectFiles* = 2000
-    ## The listing's ceiling. Large enough that no ordinary project reaches it,
-    ## small enough that a stray checkout of a monorepo does not stall the
-    ## first frame.
-
-  SkippedDirectories* = [
-    ".git", ".hg", ".svn", ".jj",
-    "node_modules", "target", "build", "dist", "__pycache__",
-    ".direnv", ".venv", "nimcache", ".nimcache"]
-    ## Directories whose contents are not a user's source.
-    ##
-    ## A DENY LIST AND NOT AN ALLOW LIST, deliberately: an allow list of
-    ## extensions would hide the file a user came to edit the moment their
-    ## project uses a suffix nobody thought of, and "my file is not in the
-    ## tree" is a worse failure than "the tree has a build directory in it".
-
   MaxEditFileBytes* = 8 * 1024 * 1024
     ## The largest file this editor opens.
     ##
@@ -102,60 +89,6 @@ proc editProjectProblem*(path: string): string =
   if not dirExists(path):
     return "no such folder"
   result = ""
-
-type
-  ProjectListing* = object
-    ## What `listProjectFiles` found.
-    files*: seq[string]
-      ## Project-relative paths, sorted, at most `MaxProjectFiles` of them.
-    truncated*: bool
-      ## Whether the walk hit the cap. Reported so the file tree can say so;
-      ## see the module header.
-    scanned*: int
-      ## How many files the walk saw before the cap, INCLUDING the ones it
-      ## kept. A non-vacuity floor for a test: a listing of zero over a
-      ## directory that has files is a defect, and `scanned` is what tells the
-      ## two apart.
-
-proc listProjectFiles*(root: string): ProjectListing =
-  ## Every source file under `root`, project-relative and sorted.
-  result = ProjectListing(files: @[], truncated: false, scanned: 0)
-  if not dirExists(root):
-    return
-  var stack = @[root]
-  while stack.len > 0:
-    let dir = stack.pop()
-    var entries: seq[(PathComponent, string)] = @[]
-    try:
-      for kind, entry in walkDir(dir):
-        entries.add (kind, entry)
-    except OSError:
-      # An unreadable directory is skipped rather than fatal: a project with
-      # one root-owned subdirectory in it is still a project, and refusing the
-      # whole listing would make the editor unopenable for a reason the user
-      # did not ask about.
-      continue
-    for (kind, entry) in entries:
-      let name = extractFilename(entry)
-      case kind
-      of pcDir, pcLinkToDir:
-        if name.startsWith(".") and name notin [".config", ".github"]:
-          continue
-        if name in SkippedDirectories:
-          continue
-        stack.add entry
-      of pcFile, pcLinkToFile:
-        inc result.scanned
-        if result.files.len >= MaxProjectFiles:
-          result.truncated = true
-          continue
-        var rel = entry
-        if rel.startsWith(root):
-          rel = rel[root.len .. ^1]
-          while rel.len > 0 and (rel[0] == '/' or rel[0] == '\\'):
-            rel = rel[1 .. ^1]
-        result.files.add rel
-  result.files.sort()
 
 proc readProjectFile*(root, relative: string): string =
   ## The bytes of one file, refusing anything outside `root` or too large.

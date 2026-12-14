@@ -63,10 +63,31 @@ cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 #                                                runner — the desktop's
 #                                                `index/build_runner` over IPC,
 #                                                the web's `data.update(build)`.
+#                                                9: +1 RECORDED 2026-12-01
+#                                                (landed `f1788c93b`, "a second
+#                                                window shows its session…"):
+#                                                registering `panel_transfer`'s
+#                                                init-session and window-list
+#                                                handlers, which only a second
+#                                                window can send.
 #   frontend/platform_host.nim                2  the host-module switch and the
 #                                                bootstrap that matches it
-#   frontend/ui/layout.nim                    2  the `panel_transfer` import and
-#                                                its one call site
+#   frontend/ui/layout.nim                    3  the `panel_transfer` import and
+#                                                its call sites: the panel
+#                                                attach handler, and +1 RECORDED
+#                                                2026-12-01 (landed `b36dc812f`,
+#                                                "reach a second window again…"):
+#                                                a pane tab's Send to Window
+#                                                menu entries. Both call into
+#                                                `panel_transfer`, whose
+#                                                {.error.} is §7.5's trade.
+#   frontend/ui/session_tabs.nim              0  NOT RECORDED: `b36dc812f` and
+#                                                `234a6bcc6` added three branches
+#                                                for a session tab's Open in New
+#                                                Window; converted 2026-12-01 to
+#                                                `can(capMultiWindow)`, since
+#                                                that menu only sends an IPC and
+#                                                needs no web-excluded module.
 #   frontend/ui/shortcuts.nim                 0  CONVERTED 2026-10-01: the ctrl+b
 #                                                re-record binding asks
 #                                                `can(capProcessArbitraryPrograms)`
@@ -96,14 +117,28 @@ cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 #                                                as `webexcluded`. A refusal,
 #                                                not a fork: nothing compiles
 #                                                differently on either side.
+#   frontend/vscode.nim                       1  {.error.}: the VS Code
+#   frontend/entries/vscode_host.nim          1  extension's Node side, and the
+#   frontend/headless_app/generate_default_layout.nim
+#                                             1  build step that writes the
+#                                                default layouts. RECORDED
+#                                                2026-12-01, the same kind as
+#                                                process_link: refusals that let
+#                                                renderer-host-reach-budget.sh
+#                                                count their Node requires as
+#                                                `webexcluded`; none of them was
+#                                                ever in a web build.
 expected="frontend/lib/electron_lib.nim 1
 frontend/platform_host.nim 2
 frontend/subwindow.nim 1
 frontend/ui/agentic_worktree_test_hooks.nim 1
-frontend/ui/layout.nim 2
+frontend/entries/vscode_host.nim 1
+frontend/headless_app/generate_default_layout.nim 1
+frontend/ui/layout.nim 3
 frontend/ui/panel_transfer.nim 1
-frontend/ui_js.nim 8
-frontend/viewmodel/plugin_host/process_link.nim 1"
+frontend/ui_js.nim 9
+frontend/viewmodel/plugin_host/process_link.nim 1
+frontend/vscode.nim 1"
 
 actual="$(
 	grep -rn 'defined(ctWeb)' src/ |

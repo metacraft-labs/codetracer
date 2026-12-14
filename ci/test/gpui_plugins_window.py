@@ -53,7 +53,7 @@ typed into it. Six windows; the sixth installs the `ct-lens` package
                     watches it (the command then says why it is off);
                     Shift+F7's mode is named on the footer, a digit jumps
                     through the calltrace (the history pane follows to
-                    another function) and closes it; opened again, three
+                    another function at once) and closes it; opened again, three
                     Escapes take the keyboard back and RECOVER INPUT names
                     it.
 
@@ -198,15 +198,24 @@ class Pointer:
             self.proc.wait(timeout=20)
 
 
-def ocr_word_at(png, word):
-    """The centre of the first word `word` in a frame (tesseract's word
-    boxes, in the output's pixels), or None."""
+def ocr_words_at(png, words):
+    """The centre of the first word of the phrase `words` (consecutive words
+    on one line) in a frame, by tesseract's word boxes in the output's
+    pixels, or None. A phrase rather than one word: `main` alone is also the
+    call trace's `main #2` and the editor tab's `main.py` (measured
+    2026-11-25: the press landed on the call trace)."""
     r = subprocess.run(["tesseract", png, "-", "--psm", "11", "tsv"],
                        capture_output=True, text=True)
+    rows = []
     for row in r.stdout.splitlines()[1:]:
         f = row.split("\t")
-        if len(f) >= 12 and f[11].strip() == word:
-            x, y, w, h = (int(v) for v in f[6:10])
+        if len(f) >= 12 and f[11].strip():
+            rows.append(((f[2], f[3], f[4]), int(f[5]), f[11].strip(),
+                         tuple(int(v) for v in f[6:10])))
+    for i in range(len(rows) - len(words) + 1):
+        run = rows[i:i + len(words)]
+        if all(run[k][0] == run[0][0] and run[k][2] == words[k] for k in range(len(words))):
+            x, y, w, h = run[0][3]
             return x + w // 2, y + h // 2
     return None
 
@@ -220,7 +229,7 @@ def plugin_pids(home, exe=PLUGIN_EXE):
 
 class Window:
     def __init__(self, name, home, extra=(), state=None, exe=PLUGIN_EXE,
-                 quit_after_ms=QUIT_AFTER_MS):
+                 quit_after_ms=QUIT_AFTER_MS, wayland_debug=False):
         self.name = name
         self.home = home
         self.exe = exe
@@ -245,6 +254,10 @@ class Window:
             "CODETRACER_TUI_LAYOUT_DIR": state or os.path.join(home, "layout"),
         })
         env.pop("CODETRACER_NO_EXTENSIONS", None)
+        if wayland_debug:
+            # The client's Wayland protocol log in the window's run.log: which
+            # `wl_pointer` and `wl_keyboard` events reached the window at all.
+            env["WAYLAND_DEBUG"] = "client"
         # The windowed shim's X/Wayland libraries (the dev shell's list, as the
         # other window lanes pass it).
         env["LD_LIBRARY_PATH"] = os.environ.get("CODETRACER_GPUI_RUNTIME_LIB_PATH", "") + \
@@ -325,17 +338,26 @@ class Window:
             txt = r.stdout
         return txt
 
-    def grab_showing(self, name, needle, timeout=30):
-        """`grab` until the frame's OCR shows `needle`, or `timeout` seconds.
-        A frame `grim` takes can be older than the window's state on a loaded
-        host (the compositor still holds the frame drawn before the change),
-        so one grab that misses says nothing yet; the last grab is returned
-        either way and the suite asserts on it."""
+    def grab_showing(self, name, needle, timeout=30, grabs=3):
+        """`grab` until the frame's OCR shows `needle`: at least `grabs`
+        frames and `timeout` seconds. A frame `grim` takes right after a
+        change can still be the one drawn before it, so one grab that misses
+        says nothing yet. The count matters as much as the time: at load
+        about 150 one grab and its OCR take about a minute, so a 30 s ceiling
+        alone was ONE grab, taken just after the omnibar's line was entered
+        (measured 2026-11-24: that frame still showed the omnibar). The
+        window does draw the change by itself: with no further input, the
+        first frame grabbed after the line, a minute later, showed the
+        omnibar gone and the docked pane (`redraw-probe`, 25 frames over 20
+        minutes, every one current). The last grab is returned either way
+        and the suite asserts on it."""
         end = time.time() + timeout
         txt = self.grab(name)
-        while needle not in txt and time.time() < end:
+        taken = 1
+        while needle not in txt and (taken < grabs or time.time() < end):
             time.sleep(2)
             txt = self.grab(name)
+            taken += 1
         return txt
 
     def finish(self):
@@ -557,7 +579,7 @@ def run_swallowed_key():
 
 def run_pane_key_and_decoration():
     home = new_home("panekey")
-    w = Window("pane-key-and-decoration", home)
+    w = Window("pane-key-and-decoration", home, wayland_debug=True)
     r = {"mapped": w.mapped()}
     w.wait(r"^plugins awaiting consent acme-tools\.", 60)
     time.sleep(1)
@@ -596,7 +618,7 @@ def run_pane_key_and_decoration():
     end = time.time() + 30
     while at is None and time.time() < end:
         w.grab("flame-before-click")
-        at = ocr_word_at(os.path.join(w.dir, "flame-before-click.png"), "main")
+        at = ocr_words_at(os.path.join(w.dir, "flame-before-click.png"), ["main", "60%"])
         if at is None:
             time.sleep(2)
     r["clickAt"] = list(at) if at else None
@@ -718,9 +740,9 @@ def run_ct_lens():
     r["modeClosedFooter"] = closed
     _, jumped = w.wait(r"^plugin pane ct-lens\.jump/calls drew: .*jumped to ", 60, m)
     r["jumpedPane"] = jumped
-    # Whether the window shows the relayed jump at once (the history pane
-    # follows the stop), and what the next step starts from: a step after
-    # the jump starts inside the call it jumped to.
+    # The window draws the relayed jump at once (the history pane follows the
+    # stop with no step), and the next step starts inside the call it jumped
+    # to.
     r["historyAtOnce"] = w.wait(r"^plugin pane ct-lens\.history/history drew: .*History of " +
                                 re.escape(r["picked"] or "\0") + r" ", 20, m)[1]
     m = w.mark()

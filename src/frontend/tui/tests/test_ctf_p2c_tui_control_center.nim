@@ -24,12 +24,13 @@
 ##   word on one ground is one ink in both places; the web's rules resolve
 ##   to the same inks on the grounds the web draws them on.
 ## * **The Initiatives panel's status marks hold 3:1 on the plain panel**
-##   (WCAG 2.2 SC 1.4.11): its initiatives' and sessions' dots, its
-##   milestone legend's marks and its bar's segments take `markOnPanel` on
-##   the panel ground and keep their icon inks on the band and the selected
-##   row; a planned mark and segment are grey/400 in Light on every ground;
-##   the web's plain-row rules and the popup header's rules resolve to the
-##   same inks.
+##   (WCAG 2.2 SC 1.4.11): its milestone legend's marks and its bar's
+##   segments take `markOnPanel` on the panel ground and keep their icon
+##   inks on the band and the selected row; a planned mark and segment are
+##   grey/400 in Light on every ground; the web's plain-row rules and the
+##   popup header's rules resolve to the same inks. Its initiatives' lines
+##   and its sessions' lines draw their progress pies (CTF-P1d), each in the
+##   ink `pieInks` resolves for its cell's ground, 3.3:1 or more there.
 ## * **The gaze mark**: off draws nothing; tracking and paused draw the eye
 ##   (struck when paused) and the words at the status line's end; the pause
 ##   key (`Ctrl+Alt+Y`, ESC then ^Y as a terminal sends it) and a click
@@ -463,9 +464,12 @@ suite "CTF-P2c: the terminal control center":
               check st.fg == p.statusTextInk(prError, st.bg)
               check contrastOf(st.fg, st.bg) >= StatusTextFloor
               if mode == dmLight:
-                # The same red as `Could not launch` (red/700), not the role.
-                check st.fg == tokenHexOf(dtColorsUiTextErrorPrimaryHover, dmLight)
-                check contrastOf(p.textError, st.bg) < StatusTextFloor   # the control
+                # The same red as `Could not launch`: red/700, Light's own
+                # error role, which holds 4.5:1 here since the design
+                # system's Light pass (59049b9af, cc6a6359c; 5.58:1). It
+                # used to fall under it and take red/800 instead.
+                check st.fg == p.textError
+                check st.fg == "#b91c1c"   # red/700
           m.dispose()
     check titles >= 12
 
@@ -488,7 +492,11 @@ suite "CTF-P2c: the terminal control center":
             check st.fg == p.actionRingInk
             check st.bg == p.activeRow
             check contrastOf(st.fg, st.bg) >= 3.0
-            check contrastOf(p.borderAction, st.bg) < 3.0   # the control
+            # The control: the action border falls under 3:1 there in
+            # Dark. Light's selected row is lighter since the design
+            # system's Light pass (59049b9af, cc6a6359c): 3.08:1, over it.
+            if mode == dmDark:
+              check contrastOf(p.borderAction, st.bg) < 3.0
         m.dispose()
     check bars >= 4
     check actionRingInk(ahPalette(dmLight)) == "#4338ca"   # brand/700
@@ -545,7 +553,7 @@ suite "CTF-P2c: the terminal control center":
         check contrastOf(st.fg, st.bg) >= StatusTextFloor
       m.dispose()
 
-  test "the Initiatives panel's session status words hold 4.5:1 on every ground; their dots take markOnPanel":
+  test "the Initiatives panel's session status words hold 4.5:1 on every ground; their pies take pieInks":
     # The status word is a session line's only word for its state, beside a
     # dot of the same hue, so it is text (WCAG 2.2 SC 1.4.3): 4.5:1 against
     # the ground it is drawn on, the selected initiative's (#c8c2b5 in
@@ -568,19 +576,25 @@ suite "CTF-P2c: the terminal control center":
               let where = $mode & " " & surface & " " & $cols & "x" & $rows & " " &
                           s.attr("session")
               let attention = parseEnum[SessionAttention](s.attr("attention"))
-              let mark = s.first("mark")
+              let pie = s.first("pie")
               let word = s.first("status")
-              if mark.isNil or word.isNil:
-                problems.add where & ": no mark or no status word"
+              if pie.isNil or word.isNil:
+                problems.add where & ": no pie or no status word"
                 continue
+              if not s.first("mark").isNil:
+                problems.add where & ": the line still draws a status mark"
               # A line laid out past the screen's last row is not drawn.
-              if word.row >= m.rows or mark.row >= m.rows: continue
-              # The dot is its icon colour, readable on the plain panel
-              # (`markOnPanel`; the marks test below).
-              let dot = m.canvas.grid.styleAt(mark.row, mark.col)
-              let dotInk = p.markOnPanel(p.markOf(attention), dot.bg).colour
-              if dot.fg != dotInk:
-                problems.add where & ": the dot is " & dot.fg & ", not " & dotInk
+              if word.row >= m.rows or pie.row >= m.rows: continue
+              # The pie (CTF-P1d) is its role's ink for its cell's ground
+              # (`pieInks`), 3.3:1 or more there.
+              let cell = m.canvas.grid.styleAt(pie.row, pie.col)
+              let pieInk = p.pieInks(parseEnum[PieRole](pie.attr("pie")), cell.bg).wedge
+              if cell.fg != pieInk:
+                problems.add where & ": the pie is " & cell.fg & ", not " & pieInk
+              if contrastOf(cell.fg, cell.bg) < PieInkFloor:
+                problems.add where & ": the pie is " &
+                             formatFloat(contrastOf(cell.fg, cell.bg), ffDecimal, 2) &
+                             ":1 on " & cell.bg
               let st = m.canvas.grid.styleAt(word.row, word.col)
               if st.fg.len == 0 or st.bg.len == 0:
                 problems.add where & ": the status word's cell has no colours"
@@ -614,14 +628,16 @@ suite "CTF-P2c: the terminal control center":
     # icon ink (the selected row's gap is tracked on its own); the planned
     # mark is grey/400 on every ground. The bar's planned remainder is the
     # bar's own ground, not a mark: it stays the light border role, so a bar
-    # does not read as full.
+    # does not read as full. An initiative's line and a session line draw
+    # their pies, not a mark (CTF-P1d; the cover test holds the pies' inks,
+    # the status words test above the session words').
     let grey400 = DesignPrimitiveHex[dpColorsGrey400][dmLight]
     check grey400 == "#727272"
     check ahPalette(dmLight).plannedMark == grey400
     check ahPalette(dmLight).markOf(mscPlanned).colour == grey400
     check ahPalette(dmDark).plannedMark == tokenHexOf(dtColorsUiIconPrimarySubtle, dmDark)
     check ahPalette(dmLight).trackPlanned == tokenHexOf(dtColorsUiBorderPrimary, dmLight)
-    check ahPalette(dmLight).trackPlanned == "#aca494"
+    check ahPalette(dmLight).trackPlanned == "#a8a49c"   # since cc6a6359c
     check ahPalette(dmDark).trackPlanned == tokenHexOf(dtColorsUiIconPrimarySubtle, dmDark)
     var problems: seq[string]
     var onPanel: seq[string]   # "<kind> <status>", checked on the panel in Light
@@ -655,17 +671,13 @@ suite "CTF-P2c: the terminal control center":
             if panel.attr("surface") != "agent-harbor-initiatives": continue
             for row in panel.all("initiative"):
               let where = at & " " & row.attr("initiative")
-              let mark = row.first("mark")
-              if not mark.isNil and mark.row < m.rows:
-                m.checkCell(mark.row, mark.col,
-                            p.markOf(parseEnum[InitiativeState](row.attr("state"))),
-                            "initiative", row.attr("state"), where, problems, onPanel, offPanel)
+              for mk in row.all("mark"):
+                if mk.row == row.row:
+                  problems.add "initiative " & where & " still draws a status mark on its line"
               for s in row.all("session"):
-                let mk = s.first("mark")
-                if mk.isNil or mk.row >= m.rows: continue
-                m.checkCell(mk.row, mk.col,
-                            p.markOf(parseEnum[SessionAttention](s.attr("attention"))),
-                            "session", s.attr("attention"), where, problems, onPanel, offPanel)
+                if s.all("mark").len > 0:
+                  problems.add "session " & s.attr("session") & " " & where &
+                               " still draws a status mark"
               for bar in row.all("milestone-bar"):
                 # The segments, cell by cell; the legend's marks follow in the
                 # bar's order, one per status present.
@@ -700,8 +712,7 @@ suite "CTF-P2c: the terminal control center":
     # A check that ran on no mark proves nothing: the fixtures put the roles
     # Light changes on the plain panel, leave marks off it in their icon
     # inks, and draw a planned segment and the legends.
-    for key in ["session running", "session needs-input", "segment completed",
-                "legend completed", "initiative working"]:
+    for key in ["segment completed", "legend completed"]:
       if key notin onPanel: echo "  never on the panel: ", key
       check key in onPanel
     check offPanel > 0
@@ -807,10 +818,10 @@ suite "CTF-P2c: the terminal control center":
               echo "  ", $mode, " ", selector, " on ", ground, " is ", hex, ", not ", wanted
             check hex == wanted
             if hex.len > 0 and hex == wanted: inc resolvedRules
-    # In each mode: needs input and running, the line's rule on 3 grounds,
-    # the waiting row's on 1 and 3 hover rules on 1; failed, the line's rule
-    # on 4 grounds and the waiting row's on 2.
-    check resolvedRules == 2 * 2 * (3 + 1 + 3) + 2 * (4 + 2)
+    # In each mode and for each state, the line's rule on 4 grounds and the
+    # waiting row's on 2: since the design system's Light pass (59049b9af,
+    # cc6a6359c) no state needs a hover rule in either mode.
+    check resolvedRules == 2 * 3 * (4 + 2)
 
   test "the web's plain-panel mark rules, planned rule and popup header resolve to the palette":
     # The web does not read the palette. The Initiatives panel's marks on a
@@ -847,12 +858,8 @@ suite "CTF-P2c: the terminal control center":
           pending.add l.strip.strip(leading = false, chars = {','})
         inc i
     proc wantedOf(p: AhPalette; selector: string): MarkStyle =
-      ## The mark a plain-row selector draws, by the class it names.
-      for att in SessionAttention:
-        if selector == ".ah-att-" & $att & " .ah-tab-mark": return p.markOf(att)
-      for st in InitiativeState:
-        if selector == "&.ah-ist-" & $st & " > .ah-initiative-info > .ah-initiative-head > .ah-tab-mark":
-          return p.markOf(st)
+      ## The mark a plain-row selector draws, by the class it names: a
+      ## milestone's (the legend's mark or the bar's segment).
       for ms in MilestoneStatusClass:
         let cls = case ms
                   of mscInProgress: "in-progress"
@@ -880,10 +887,11 @@ suite "CTF-P2c: the terminal control center":
         check contrastOf(hex, p.panel) >= StatusMarkFloor
         inc checked
     # Every status class the panel draws a mark for has its rule, in both
-    # modes: the session dots (needs input, running, queued, failed), the
-    # initiative dots (needs input, working, blocked), the legend's and the
-    # bar's (completed, in progress, partial, blocked, other).
-    check rules.len == 4 + 3 + 2 * 5
+    # modes: the legend's and the bar's (completed, in progress, partial,
+    # blocked, other). The initiatives' lines and the session lines draw pies
+    # (CTF-P1d), whose inks the generated pie-ink sheet carries: no plain-row
+    # rule names an initiative's or a session's mark.
+    check rules.len == 2 * 5
     check checked == 2 * rules.len
     # Planned: the last rule that paints it, the segment (the bar's
     # remainder, `trackPlanned`) and the mark (`plannedMark`) apart.

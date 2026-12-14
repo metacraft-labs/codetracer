@@ -31,6 +31,7 @@
 ## accepts anything.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../viewmodels/generated_code_anchors
 
@@ -54,7 +55,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 176
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 # ---------------------------------------------------------------------------
@@ -538,7 +539,7 @@ suite "generated code listing anchors (NS4)":
     counted validate(@[], richArtefact()).len == 0
     counted validate(@[], barrenArtefact()).len == 0
 
-  test "generated_code_anchors_assertion_count_is_measured":
+  whenEveryTestRan "generated_code_anchors_assertion_count_is_measured":
     # The count is asserted so that deleting or short-circuiting a check
     # above cannot pass silently: it has to move this number in the same
     # commit. This case's own two checks are not counted, which is why the

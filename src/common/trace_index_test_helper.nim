@@ -14,7 +14,8 @@
 ## ``short-prefix-too-short``, ``short-prefix-not-found``,
 ## ``recent-folder-trailing-separators``, ``lang-name-roundtrip``,
 ## ``migrate-legacy-db``, ``retired-lang-rows``, ``observed-axes-round-trip``,
-## ``profile`` (the isolation pin: where this process resolves its index).
+## ``profile`` (the isolation pin: where this process resolves its index),
+## ``delete-recording``, ``delete-interrupted``, ``sweep-deleted``.
 
 import std/[algorithm, options, os, strutils, strformat]
 
@@ -765,6 +766,89 @@ proc scenarioProfile() =
   echo "TRACE-INDEX ", DB_PATHS[0]
   echo "PASS"
 
+proc recordWithFolder(program: string): string =
+  ## A recording as ``ct record`` leaves it: an index row and its own folder
+  ## with a file in it.
+  result = trace_index.newID(test = false)
+  let folder = ownedRecordingFolder(result)
+  createDir(folder)
+  writeFile(folder / "trace.ct", "recording " & result)
+  discard trace_index.recordTrace(
+    result, program = program, args = @[], compileCommand = "", env = "",
+    workdir = "/tmp", lang = LangNoir, sourceFolders = "",
+    lowLevelFolder = "", outputFolder = folder, test = false,
+    imported = false, shellID = -1, rrPid = 1, exitCode = 0,
+    calltrace = true, calltraceMode = CalltraceMode.FullRecord)
+
+proc scenarioDeleteRecording() =
+  ## Deleting a recording removes its index row and its folder, and leaves
+  ## every other recording -- row and folder -- as it was.
+  let doomed = recordWithFolder("/tmp/doomed")
+  let kept = recordWithFolder("/tmp/kept")
+  registerRecordingForPid(4242, doomed, test = false)
+  if not deleteRecording(doomed, test = false):
+    fail("deleteRecording returned false for an indexed recording")
+  if not trace_index.find(doomed, test = false).isNil:
+    fail("the deleted recording is still in the index")
+  if dirExists(ownedRecordingFolder(doomed)):
+    fail("the deleted recording's folder is still there")
+  if not findByRecordProcessId(4242, test = false).isNil:
+    fail("the deleted recording's recorder pid still resolves")
+  block:
+    var db = open(traceIndexDbPath(), "", "", "")
+    defer: db.close()
+    let pidRows = db.getValue(
+      sql"SELECT count(*) FROM record_pid_recording_map WHERE recording_id = ?",
+      doomed)
+    if pidRows != "0":
+      fail("the deleted recording left " & pidRows & " recorder-pid rows")
+  if trace_index.find(kept, test = false).isNil:
+    fail("deleting one recording dropped another's row")
+  if not fileExists(ownedRecordingFolder(kept) / "trace.ct"):
+    fail("deleting one recording removed another's folder")
+  if deleteRecording(doomed, test = false):
+    fail("deleting an already-deleted recording returned true")
+  echo "PASS"
+
+proc scenarioDeleteInterrupted() =
+  ## A deletion that has committed the index change and not yet removed the
+  ## folder; the parent kills this process here. Also leaves a folder with no
+  ## row and no marker, as a recording still being written has.
+  let doomed = recordWithFolder("/tmp/doomed")
+  let kept = recordWithFolder("/tmp/kept")
+  let inProgress = trace_index.newID(test = false)
+  createDir(ownedRecordingFolder(inProgress))
+  if not markRecordingDeleting(doomed):
+    fail("could not mark the recording's folder")
+  if not unindexRecording(doomed, test = false):
+    fail("unindexRecording returned false for an indexed recording")
+  echo "IDS ", doomed, " ", kept, " ", inProgress
+  echo "COMMITTED"
+  flushFile(stdout)
+  sleep(600_000)
+
+proc scenarioSweepDeleted() =
+  ## After the interrupted deletion: the orphan is removed, the indexed
+  ## recording and the unmarked folder are kept.
+  let ids = getEnv("CT_TEST_RECORDING_IDS").splitWhitespace()
+  if ids.len != 3:
+    fail("CT_TEST_RECORDING_IDS must name three recordings")
+  let (doomed, kept, inProgress) = (ids[0], ids[1], ids[2])
+  if not dirExists(ownedRecordingFolder(doomed)):
+    fail("the interrupted deletion left no orphan folder to sweep")
+  if not trace_index.find(doomed, test = false).isNil:
+    fail("the interrupted deletion's row is still in the index")
+  let removed = sweepDeletedRecordingFolders(test = false)
+  if removed != 1:
+    fail("the sweep removed " & $removed & " folders, expected 1")
+  if dirExists(ownedRecordingFolder(doomed)):
+    fail("the orphan folder survived the sweep")
+  if not fileExists(ownedRecordingFolder(kept) / "trace.ct"):
+    fail("the sweep removed an indexed recording's folder")
+  if not dirExists(ownedRecordingFolder(inProgress)):
+    fail("the sweep removed an unmarked folder (a recording being written)")
+  echo "PASS"
+
 when isMainModule:
   if paramCount() < 1:
     fail("usage: trace_index_test_helper <scenario>")
@@ -789,5 +873,8 @@ when isMainModule:
   of "retired-lang-rows": scenarioRetiredLangRows()
   of "observed-axes-round-trip": scenarioObservedAxesRoundTrip()
   of "profile": scenarioProfile()
+  of "delete-recording": scenarioDeleteRecording()
+  of "delete-interrupted": scenarioDeleteInterrupted()
+  of "sweep-deleted": scenarioSweepDeleted()
   else:
     fail("unknown scenario: " & paramStr(1))

@@ -26,6 +26,7 @@
 ## base, over a real multi-line document with a grapheme cluster in it.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui
 
@@ -209,7 +210,7 @@ suite "PLAT-68: the fourteen retired behaviours, through the CUA base":
     ck applyEditKey(nilBuf, "Left", 0).outcome == ekIgnored
     ck applyEditKey(nilBuf, "x", 0).outcome == ekIgnored
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

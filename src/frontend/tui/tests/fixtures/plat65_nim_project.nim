@@ -151,8 +151,9 @@ proc recordEvaluation*(nims, folder: string) =
     if saved.len > 0: putEnv(StateVar, saved) else: delEnv(StateVar)
     removeDir(state)
 
-proc writeNimProject*(tag: string): NimProject =
-  ## The project in a fresh temporary folder, its starting recording made.
+proc writeNimProject*(tag: string; start = "start"): NimProject =
+  ## The project in a fresh temporary folder, its starting recording made,
+  ## in a folder named `start` (the first session tab's title).
   let base = getTempDir() / ("plat65-" & tag & "-" & $getCurrentProcessId() &
                              "-" & $epochTime().int)
   removeDir(base)
@@ -163,7 +164,7 @@ proc writeNimProject*(tag: string): NimProject =
   writeFile(result.state / "ct-home" / ".codetracer-test-home", "")
   writeFile(result.root / "tracing.nim", TracingNim)
   writeFile(result.root / "build.nims", BuildNims)
-  result.recording = base / "start"
+  result.recording = base / start
   recordEvaluation(result.root / "build.nims", result.recording)
 
 proc removeProject*(p: NimProject) =

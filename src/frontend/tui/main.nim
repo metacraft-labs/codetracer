@@ -54,7 +54,7 @@
 ## constructed without a `TerminalCapabilities`, and the paint is a method on
 ## the driver.
 
-import std/[os, strutils, tables, times]
+import std/[options, os, strutils, tables, times]
 
 from isonim_tui import caretSupportFor, caretBytes, TextCaret, CaretSupport,
   caretShapes, caretDrawn, ckBar, ckBlock
@@ -70,6 +70,7 @@ import ./host/edit_toolbar_host   # Edit mode's toolbar (the desktop's model)
 # every build of the product.
 import ./app/edit_binding   # PLAT-43: `EditSession.selectModel`
 import ./app/runtime
+import ./app/input/move_keys   # the key that stops a move in flight
 import ./app/clipboard_read
 import ./app/tui_app
 import ./app/capability_note
@@ -110,6 +111,7 @@ import ./host/build_output_source   # PLAT-56
 import ./host/word_wrap_host        # soft word wrap: the default and the remembered toggles
 import ../host/plugin_processes      # Extensibility-Model.md §11: plugins
 import ./host/plugin_service
+import ./host/agent_harbor_source   # CTF-M3: the Agent Harbor fleet
 import ../viewmodel/plugin_host/supervisor as plugin_supervisor
 import ../../common/value_presentation/presenter as value_presenter
 from ../viewmodel/host/native_requests_host import wireRequests   # PLAT-58
@@ -133,6 +135,8 @@ import ./host/frame_image   # PLAT-59: the Video Player's frame at tier 0
 import ./app/theme/palette
 import ../viewmodel/host/keymap_preference
 import ../viewmodel/host/keybindings_file
+import ../viewmodel/host/nested_tiling_socket   # PLAT-98: a window manager's gestures
+import ct_docking_layout/layout_gestures        # `Direction`, for `pass`
 import ../viewmodel/keymap/keymap_router
 
 const ShippedDesktopConfig = staticRead("../../config/default_config.yaml")
@@ -159,6 +163,9 @@ const
 const SearchPollMs = 10
   ## PLAT-57: how long the loop may block while a Find in Files search
   ## streams, so its batches reach the pane as they arrive.
+const FindScanFrameMs = 16
+  ## A frame at 60 Hz: the in-document find's bounded scan carries on at this
+  ## pace while it runs (`runtime.tickFind`).
 
 proc idleWaitMs(rt: TuiRuntime): int =
   ## How long the loop may block: `IdlePollMs`, or less when the auto-hide
@@ -176,6 +183,10 @@ proc idleWaitMs(rt: TuiRuntime): int =
   # frame on its way).
   if rt.visualBusy:
     return VisualTickMs
+  # The in-document find's bounded scan of a large document, a frame at a
+  # time (Find-And-Incremental-Search §3.11).
+  if rt.findScanning:
+    return FindScanFrameMs
   # PLAT-70 Part B: a truncated cell's tooltip is due too (500 ms of rest).
   var due = rt.autoHideDueMs()
   let hover = rt.cellHoverDueMs()
@@ -862,6 +873,11 @@ proc interactive(command: TuiCommand): int =
     let listing = listProjectFiles(rt.app.projectRoot)
     EditListResult(files: listing.files, truncated: listing.truncated))
   wireTopBar(rt)
+  # CTF-M3: the Agent Harbor sessions the top bar lists and opens as tabs,
+  # when a server is found (nothing of it is drawn otherwise).
+  let agentHarbor = newAgentHarborSource(chooseConfiguredServer(getCurrentDir()))
+  defer: agentHarbor.close()
+  rt.wireAgentHarbor(agentHarbor)
   let keybindings = wireKeybindings(rt)
   # PLAT-29: the Edit pane's parse runs on this worker, never on the render
   # path; stopped when the loop that owns it returns.
@@ -1130,8 +1146,13 @@ proc interactive(command: TuiCommand): int =
   # `hello` or acknowledgement is read when it arrives, not on the next turn.
   # …and so does the engine's answer to a move in flight
   # (`TuiSession.moveWakeFds`): the loop draws the stop the moment it lands.
+  # Nested-Tiling-Protocol §6: a window manager's socket, when one is
+  # advertised; its frames wake the wait too.
+  let nested = startNestedTiling(rt)
+  defer:
+    if not nested.isNil: nested.close()
   driver.extraWakeFds = proc(): seq[cint] =
-    plugins.sup.wakeFds() & session.moveWakeFds()
+    plugins.sup.wakeFds() & session.moveWakeFds() & nestedWakeFds(nested)
   defer: driver.extraWakeFds = nil
   rt.plugins = plugins.service()
   var pluginMoves = new(seq[PluginMove])
@@ -1851,7 +1872,8 @@ proc interactive(command: TuiCommand): int =
       # the pointer rested on a label, a dismissal due after it left.
       let hoverChanged = rt.tickAutoHide(nowMs()) or
                          rt.tickCellHover(nowMs()) or
-                         rt.tickPendingPrefix(nowMs())
+                         rt.tickPendingPrefix(nowMs()) or
+                         rt.tickFind()
       # PLAT-70 Part H: the scrollbars' fades and a held paging press (a
       # page of the editor is a source scroll the session makes).
       let bars = rt.tickScrollbars(nowMs())
@@ -1865,6 +1887,9 @@ proc interactive(command: TuiCommand): int =
       # Extensibility-Model.md §11: the plugin processes — what they pushed,
       # their liveness, their deadlines and breakers. Never blocks.
       var pluginsChanged = plugins.pump()
+      if rt.pumpNestedTiling(nested, nowMs()): pluginsChanged = true
+      # CTF-M3: what the Agent Harbor source read, the item, the tabs.
+      let harborChanged = rt.tickAgentHarbor(agentHarbor)
       # EVERY ACTION A PLUGIN RELAYED, run on the terminal's own route
       # (`plugin_service.pluginMoveOf`): a step as its command line, a jump
       # as the pane's own jump, a watch as `:watch` — so the loop pumps a move
@@ -1909,7 +1934,7 @@ proc interactive(command: TuiCommand): int =
          hoverChanged or frameOwed or recorded or keysChanged or searched or
          barsChanged or testsChanged or agentChanged or problemsChanged or
          requestsChanged or verified or constraintsChanged or shellChanged or visualChanged or
-         definitionsChanged or pluginsChanged:
+         definitionsChanged or pluginsChanged or harborChanged:
         paint(driver, rt)
         frameOwed = false
     of dekResize:
@@ -1997,7 +2022,10 @@ proc interactive(command: TuiCommand): int =
       if session.moving:
         # A KEY TYPED WHILE A MOVE IS IN FLIGHT (see `heldKeys` above).
         let name = keyName(ev.token, driver.eraseByte)
-        if name == "Ctrl+c":
+        # The key that stops a move is a keymap row (`debugger.cancel-move`,
+        # `Ctrl+C` under every base), resolved with the move's table pushed
+        # over the rest (`input/move_keys`), so a user's keybindings move it.
+        if moveKeyOperation(rt, name) == CancelMoveOperation:
           if heldKeys.len == 0 and cancelArmed:
             # The second, with nothing left to drop: the user wants out, and
             # the move is not waited for (the session's teardown ends the
@@ -2012,7 +2040,7 @@ proc interactive(command: TuiCommand): int =
                " key(s) typed during the move; " else: "") &
             (if stopping: "stopping the move where it has got to"
              else: "the move in flight still lands") &
-            " — Ctrl+c again to quit"
+            " — " & name & " again to quit"
           heldKeys.setLen(0)
           cancelArmed = true
           paint(driver, rt)
@@ -2275,6 +2303,11 @@ proc editInteractive(command: TuiCommand): int =
     let fresh = listProjectFiles(rt.app.projectRoot)
     EditListResult(files: fresh.files, truncated: fresh.truncated))
   wireTopBar(rt)
+  # CTF-M3: the Agent Harbor sessions the top bar lists and opens as tabs,
+  # when a server is found (nothing of it is drawn otherwise).
+  let agentHarbor = newAgentHarborSource(chooseConfiguredServer(getCurrentDir()))
+  defer: agentHarbor.close()
+  rt.wireAgentHarbor(agentHarbor)
   let keybindings = wireKeybindings(rt)
   # THE LAYOUT IS THE USER'S IN EDIT MODE TOO — AND IT IS NOT REMEMBERED.
   #
@@ -2396,6 +2429,13 @@ proc editInteractive(command: TuiCommand): int =
 
   paint(driver, rt)
 
+  # Nested-Tiling-Protocol §6: a window manager's socket, as in replay.
+  let nested = startNestedTiling(rt)
+  defer:
+    if not nested.isNil: nested.close()
+  driver.extraWakeFds = proc(): seq[cint] = nestedWakeFds(nested)
+  defer: driver.extraWakeFds = nil
+
   var loop = true
   while loop:
     let ev = driver.nextEvent(idleWaitMs(rt))
@@ -2403,6 +2443,8 @@ proc editInteractive(command: TuiCommand): int =
     of dekEof:
       loop = false
     of dekIdle:
+      if rt.pumpNestedTiling(nested, nowMs()):
+        paint(driver, rt)
       discard rt.clipboardReadDue(driver)
       if not rt.clipboardRead.open:
         negotiation.closeReplyWindow(driver)
@@ -2422,12 +2464,16 @@ proc editInteractive(command: TuiCommand): int =
       let constraintsChanged = constraints.tick(rt)
       let hoverChanged = rt.tickAutoHide(nowMs()) or
                          rt.tickCellHover(nowMs()) or
-                         rt.tickPendingPrefix(nowMs())
+                         rt.tickPendingPrefix(nowMs()) or
+                         rt.tickFind()
       let barsChanged = rt.tickScrollbars(nowMs()).repaint
       let keysChanged = rt.pollKeybindings(keybindings)
+      # CTF-M3: what the Agent Harbor source read, the item, the tabs.
+      let harborChanged = rt.tickAgentHarbor(agentHarbor)
       if drainHighlights(rt, highlights, files) or built or vcsChanged or
          hoverChanged or keysChanged or barsChanged or testsChanged or
-         problemsChanged or searched or verified or constraintsChanged:
+         problemsChanged or searched or verified or constraintsChanged or
+         harborChanged:
         paint(driver, rt)
     of dekResize:
       size = ev.size

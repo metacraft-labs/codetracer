@@ -34,10 +34,12 @@
 ## may not import. Every claim about a file is read back from the disk.
 
 import std/[algorithm, options, os, strutils, tempfiles, unicode, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import headless_app/file_tree_menu
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import host/native_file_tree
 
 import ../app/edit_binding
@@ -434,7 +436,6 @@ suite "M102 (#877): a file opened from Files is shown in the editor":
     ck not rt.regionOf(paneVcs)[0]
     removeDir(root)
 
-suite "K19 in the terminal: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

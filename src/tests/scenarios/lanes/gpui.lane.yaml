@@ -21,6 +21,8 @@ applicable:
   - ../tour/calc-debugging-session.yaml
   - ../gpui/keys-debug-function-keys.yaml
   - ../gpui/editor-wheel-scrolls-rows.yaml
+  # a click after the pointer rests still places the caret (the window lost such presses)
+  - ../editor/click-after-the-pointer-rests.yaml
   # --- the GPUI flavour's ports (passed fast and realistic) ---
   - ../gpui/call-trace-stop-path-parent-component.yaml
   - ../gpui/call-trace-stop-path-missing-source.yaml

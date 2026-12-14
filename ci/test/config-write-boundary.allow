@@ -1,0 +1,40 @@
+# config-write-boundary.allow — raw writes in files that NAME a configuration
+# or state location but do not write a configuration file. One line each:
+#   <file><TAB><the trimmed source line, exactly><TAB><why it is not configuration>
+# The gate fails in both directions: a raw write with no line here (or
+# marker) is a violation, and a line here that matches no write is stale.
+# Matching is by the source TEXT, not the line number, so unrelated edits
+# above a write do not invalidate it.
+
+src/ct_test/run_store.nim	writeFile(store.dbPath, $(%*{	ct-test's run database and per-run output logs: CodeTracer-owned runtime state, never a user-managed file
+src/ct_test/run_store.nim	writeFile(record.outputLogPath,	ct-test's run database and per-run output logs: CodeTracer-owned runtime state, never a user-managed file
+src/ct_test/run_store.nim	removeFile(path)	ct-test's run database and per-run output logs: CodeTracer-owned runtime state, never a user-managed file
+src/frontend/gpui/main.nim	writeFile(geometryTmp, $(%*{"area": rect(gGeom.area),	a probe or geometry report at a path the caller passes on the command line (test and capture tooling), not configuration
+src/frontend/gpui/main.nim	moveFile(geometryTmp, geometryOut)	a probe or geometry report at a path the caller passes on the command line (test and capture tooling), not configuration
+src/frontend/gpui/main.nim	writeFile(path, pretty(doc))	a probe or geometry report at a path the caller passes on the command line (test and capture tooling), not configuration
+src/frontend/gpui/main.nim	writeFile(path, doc.pretty & "\n")	a probe or geometry report at a path the caller passes on the command line (test and capture tooling), not configuration
+src/frontend/gpui/main.nim	writeFile(churnPath, churn.pretty & "\n")	a probe or geometry report at a path the caller passes on the command line (test and capture tooling), not configuration
+src/frontend/gpui/main.nim	writeFile(cmd.dockOut, pretty(shell.projectionFor(windowId).state) & "\n")	a probe or geometry report at a path the caller passes on the command line (test and capture tooling), not configuration
+src/frontend/gpui/main.nim	writeFile(cmd.dockOut, pretty(projection.state) & "\n")	a probe or geometry report at a path the caller passes on the command line (test and capture tooling), not configuration
+src/frontend/gpui/main.nim	writeFile(cmd.planOut, leafPlanJson(r, drawn))	a probe or geometry report at a path the caller passes on the command line (test and capture tooling), not configuration
+src/frontend/index/facade_endpoint.nim	nfs.writeFileSync(cstring path, cstring content, cstring"utf8"))	the platform facade's generic file-system verbs: the user's own project files, written as asked
+src/frontend/index/facade_endpoint.nim	nfs.writeFileSync(cstring path, bufferFrom(bytes)))	the platform facade's generic file-system verbs: the user's own project files, written as asked
+src/frontend/index/facade_endpoint.nim	nfs.appendFileSync(cstring path, cstring content, cstring"utf8"))	the platform facade's generic file-system verbs: the user's own project files, written as asked
+src/frontend/index/facade_endpoint.nim	nfs.rmSync(cstring path, js{recursive: recursive, force: false}))	the platform facade's generic file-system verbs: the user's own project files, written as asked
+src/frontend/index/facade_endpoint.nim	nfs.copyFileSync(cstring source, cstring destination))	the platform facade's generic file-system verbs: the user's own project files, written as asked
+src/frontend/index/facade_endpoint.nim	nfs.renameSync(cstring source, cstring destination))	the platform facade's generic file-system verbs: the user's own project files, written as asked
+src/frontend/index/traces.nim	"(function(p){ try { require('fs').unlinkSync(p); } catch (e) {} })(#)".}	a test run's events file, this process's own scratch read once
+src/frontend/viewmodel/host/desktop_electron.nim	{.importjs: "require('fs').writeFileSync(#, #, 'utf8')".}	the platform facade's generic file-system bindings: the user's own project files, written as asked
+src/frontend/viewmodel/host/desktop_electron.nim	{.importjs: "require('fs').appendFileSync(#, #, 'utf8')".}	the platform facade's generic file-system bindings: the user's own project files, written as asked
+src/frontend/viewmodel/host/desktop_electron.nim	{.importjs: "require('fs').rmSync(#, { recursive: #, force: true })".}	the platform facade's generic file-system bindings: the user's own project files, written as asked
+src/frontend/viewmodel/host/desktop_electron.nim	{.importjs: "require('fs').renameSync(#, #)".}	the platform facade's generic file-system bindings: the user's own project files, written as asked
+src/frontend/viewmodel/host/desktop_native.nim	writeFile(path, content)	the platform facade's generic file-system verbs: the user's own project files, written as asked
+src/frontend/viewmodel/host/desktop_native.nim	writeFile(path, text)	the platform facade's generic file-system verbs: the user's own project files, written as asked
+src/frontend/viewmodel/host/desktop_native.nim	writeFile(path, existing & content)	the platform facade's generic file-system verbs: the user's own project files, written as asked
+src/frontend/viewmodel/host/desktop_native.nim	removeFile(path)	the platform facade's generic file-system verbs: the user's own project files, written as asked
+src/frontend/viewmodel/host/desktop_native.nim	else: copyFile(source, destination)	the platform facade's generic file-system verbs: the user's own project files, written as asked
+src/frontend/viewmodel/host/desktop_native.nim	else: moveFile(source, destination)	the platform facade's generic file-system verbs: the user's own project files, written as asked
+src/frontend/viewmodel/host/native_nim_tracer.nim	moveFile(produced, target)	moves a freshly produced recording into its trace folder: a recording, not configuration
+src/frontend/viewmodel/host/native_test_host.nim	try: removeFile(path)	removes a test run's scratch output file: CodeTracer-owned runtime state
+src/frontend/zgui/main.nim	writeFile(path, doc.pretty & "\n")	a probe report at a path the caller passes on the command line (test and capture tooling), not configuration
+src/frontend/zgui/main.nim	writeFile(path, pretty(doc) & "\n")	a probe report at a path the caller passes on the command line (test and capture tooling), not configuration

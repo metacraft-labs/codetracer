@@ -131,6 +131,78 @@ proc noirSourcesUnder(projectRoot: string): seq[NoirSourceFile] =
     result.add NoirSourceFile(path: $entry.path.to(cstring),
                               content: $entry.content.to(cstring))
 
+proc nodeHasNimProject(projectRoot: cstring): bool {.importjs: """
+  (function (root) {
+    try {
+      const fs = require('fs');
+      const path = require('path');
+      if (!root || !fs.existsSync(root)) return false;
+      const entries = fs.readdirSync(root, { withFileTypes: true });
+      for (const e of entries) {
+        if (!e.isDirectory() && (
+            e.name.endsWith('.nimble') ||
+            e.name === 'nim.cfg' ||
+            e.name === 'config.nims')) {
+          return true;
+        }
+      }
+      const testsDir = path.join(root, 'tests');
+      if (fs.existsSync(testsDir)) {
+        const tEntries = fs.readdirSync(testsDir);
+        if (tEntries.some((n) => n.endsWith('.nim'))) return true;
+      }
+      return entries.some((e) => !e.isDirectory() && e.name.endsWith('.nim') &&
+        (e.name.startsWith('test') || e.name.endsWith('_test.nim')));
+    } catch (e) {
+      return false;
+    }
+  })(#)""".}
+
+proc nodeNimTestSources(projectRoot: cstring): seq[JsObject] {.importjs: """
+  (function (root) {
+    const out = [];
+    try {
+      const fs = require('fs');
+      const path = require('path');
+      const skip = new Set(['.git', 'node_modules', 'build', 'dist', 'nimcache', '.nimcache', 'target']);
+      const walk = (dir, inTestsDir) => {
+        let entries = [];
+        try { entries = fs.readdirSync(dir, { withFileTypes: true }); }
+        catch (e) { return; }
+        entries.sort((a, b) => a.name.localeCompare(b.name));
+        for (const entry of entries) {
+          if (entry.name.startsWith('.') || skip.has(entry.name)) continue;
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            if (inTestsDir || entry.name === 'tests' || entry.name === 'test') {
+              walk(full, true);
+            }
+            continue;
+          }
+          if (!entry.name.endsWith('.nim')) continue;
+          const isCandidate = inTestsDir ||
+            entry.name.startsWith('test_') ||
+            entry.name.startsWith('t_') ||
+            entry.name.endsWith('_test.nim') ||
+            entry.name === 'test.nim';
+          if (!isCandidate) continue;
+          let content = '';
+          try { content = fs.readFileSync(full, 'utf8'); }
+          catch (e) { continue; }
+          const rel = path.relative(root, full).split(path.sep).join('/');
+          out.push({ path: rel, content: content });
+        }
+      };
+      walk(root, false);
+    } catch (e) {}
+    return out;
+  })(#)""".}
+
+proc nimSourcesUnder(projectRoot: string): seq[NimSourceFile] =
+  for entry in nodeNimTestSources(cstring(projectRoot)):
+    result.add NimSourceFile(path: $entry.path.to(cstring),
+                             content: $entry.content.to(cstring))
+
 proc nodeReadText(path: cstring): cstring {.importjs: """
   (function (p) {
     try { return require('fs').readFileSync(p, 'utf8'); }
@@ -216,7 +288,9 @@ proc onNs9Panes*(sender: js, response: jsobject(folder=cstring)) =
     # says whether the marker exists and reads the sources, with node's `fs`.
     let answer = testCatalogAnswer(folder,
       folder.len > 0 and fileExistsIn(folder, NoirProjectMarker),
-      proc(): seq[NoirSourceFile] = noirSourcesUnder(folder))
+      proc(): seq[NoirSourceFile] = noirSourcesUnder(folder),
+      hasNimMarker = folder.len > 0 and nodeHasNimProject(cstring(folder)),
+      nimSources = proc(): seq[NimSourceFile] = nimSourcesUnder(folder))
     var catalogJson = ""
     let catalogAbsence = answer.absence
     if answer.hasCatalog:

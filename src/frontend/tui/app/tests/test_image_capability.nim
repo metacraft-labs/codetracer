@@ -57,6 +57,7 @@
 ## `programResult` goes to 1.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../../../common/terminal_graphics
 import ../cli
@@ -917,9 +918,7 @@ suite "PLAT-14 §3: the refusal reaches the wire":
     ck okText.contains("tmux-passthrough=wrapped")
     ck not okText.contains("refused-tier0")
 
-suite "PLAT-14: the tally":
-
-  test "every assertion in this file ran":
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted assertions: " & $countedAssertions)
-    ck countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion in this file ran":
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted assertions: " & $countedAssertions)
+  ck countedAssertions == ExpectedAssertions

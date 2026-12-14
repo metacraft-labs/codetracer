@@ -42,6 +42,7 @@
 ## is observing the ViewModel's output, not replacing a collaborator.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[owner, signals]
 
@@ -296,7 +297,5 @@ suite "PLAT-55: the row's columns":
     ck tiny.mode == fmScroll
     ck tiny.widths[1] == ProblemPathFloor and tiny.widths[3] == ProblemMessageFloor
 
-suite "PLAT-55: the count":
-
-  test "the assertion count is the one declared":
-    check asserted == ExpectedAssertions
+whenEveryTestRan "the assertion count is the one declared":
+  check asserted == ExpectedAssertions

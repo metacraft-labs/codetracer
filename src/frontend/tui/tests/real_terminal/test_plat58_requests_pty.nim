@@ -22,6 +22,7 @@
 ## real pty (TermAssert + libvterm).
 
 import std/[monotimes, os, strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import results
 import term_assert
@@ -67,9 +68,9 @@ proc waitScreen(sess: var TuiTestSession; ok: proc(s: seq[string]): bool;
     what & " never appeared; screen:\n" & result.join("\n"))
 
 proc tickOf(line: string): int =
-  ## The debugger's tick in a status row's location (`…:<line>#<ticks>`,
-  ## `screen_tick`).
-  locationTick(line)
+  ## The debugger's tick a status row says: its location's
+  ## (`…:<line>#<ticks>`), else a note's (`screen_tick.statusTick`).
+  statusTick(line)
 
 proc press(sess: var TuiTestSession; row, col: int; button = 0) =
   sess.send("\x1b[<" & $button & ";" & $(col + 1) & ";" & $(row + 1) & "M")
@@ -213,5 +214,5 @@ suite "PLAT-58 on a real terminal: the Requests pane":
     removeDir(folder)
     removeDir(state)
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check countedAssertions == ExpectedAssertions

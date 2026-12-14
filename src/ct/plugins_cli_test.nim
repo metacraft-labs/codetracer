@@ -32,13 +32,14 @@ const Package = """{
 
 proc layout(): tuple[root, components, user, state: string] =
   let root = createTempDir("ct-plugins-status-", "")
-  result = (root, root / "components", root / "user", root / "state")
+  # The session plugin logs are CodeTracer state, under CODETRACER_HOME.
+  result = (root, root / "components", root / "user", root / "home" / "state")
   createDir(result.components / "acme-tools@1.0.0" / "bin")
   writeFile(result.components / "acme-tools@1.0.0" / "plugin.json", Package)
   writeFile(result.components / "acme-tools@1.0.0" / "bin" / "acme-tools-plugins", "")
   createDir(result.user)
   putEnv("CODETRACER_COMPONENTS_ROOT", result.components)
-  putEnv("XDG_STATE_HOME", result.state)
+  putEnv("CODETRACER_HOME", root / "home")
 
 suite "ct plugins status":
 
@@ -76,8 +77,8 @@ suite "ct plugins status":
 
   test "the last session's faults, from its plugin log":
     let l = layout()
-    let old = l.state / "codetracer" / "plugin-logs" / "tui-1-1"
-    let last = l.state / "codetracer" / "plugin-logs" / "tui-2-2"
+    let old = l.state / "plugin-logs" / "tui-1-1"
+    let last = l.state / "plugin-logs" / "tui-2-2"
     createDir(old)
     createDir(last)
     writeFile(old / "plugins.log", "[1] fault: an older session's fault\n")

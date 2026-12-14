@@ -22,7 +22,7 @@ when not defined(js):
 
 import ../viewmodel/views/agent_harbor_suggested_actions_words
 import ../viewmodel/input/[dom_pointer, dom_pane_presses]
-from ../viewmodel/views/agent_harbor_activity_words import PressTargetAttribute
+from ../viewmodel/viewmodels/agent_harbor_activity_words import PressTargetAttribute
 
 var shownBlock: proc(): SuggestedActionsVM
   ## The block on the page when a press comes (nil: none).

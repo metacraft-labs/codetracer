@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # PLAT-42 — THE FOUR SURFACES, ON SCREEN: each pinned stop opened in a REAL
-# `codetracer-gpui` window on a headless sway and framed with `grim`.
+# `codetracer-gpui` window on a headless sway and framed with `grim` (on
+# macOS: on the window server, framed through the window's own surface; see
+# `ci/lib/gpui-window-capture.sh`).
 #
 # Frames, written to build/plat42-window/<id>.ppm:
 #   * the six pinned calc scenarios (src/tests/visual/scenarios.json), with
@@ -30,6 +32,9 @@ BIN="${CODETRACER_PLAT42_BIN:-${root}/build/bin/codetracer-gpui}"
 CALC="${CODETRACER_PLAT42_TRACE:-${root}/test-logs/tui-fixtures/calc-2f0db4f45192}"
 NOIR="${CODETRACER_PLAT42_FLOW_TRACE:-${root}/test-logs/tui-fixtures/noir_space_ship-f9f31b01a0d2}"
 SCENARIOS="${root}/src/tests/visual/scenarios.json"
+# The grab (`gpui_grab_frame`, `gpui_grab_blank`) and the macOS prerequisites.
+# shellcheck source=/dev/null
+. "${root}/ci/lib/gpui-window-capture.sh"
 # THE WIDEST WINDOW THE HEADLESS OUTPUT HOLDS (1920x1080), and measured
 # rather than chosen: the inline value is drawn in the space the code leaves
 # on its row, as the terminal draws it, and at 1440x900 the editor pane — a
@@ -73,7 +78,7 @@ one() {
 	while [ "${waited}" -lt "${SETTLE_MAX_S}" ] && kill -0 "${app}" 2>/dev/null; do
 		sleep "${POLL_S}"
 		waited=$((waited + POLL_S))
-		grim -t ppm "${cur}" >>"${OUT}/${id}.grim.log" 2>&1 || continue
+		gpui_grab_frame "${cur}" "${OUT}/${id}.grim.log" "${id}" || continue
 		if [ -f "${prev}" ] && cmp -s "${prev}" "${cur}"; then
 			same=$((same + 1))
 		else
@@ -89,11 +94,13 @@ sys.exit(0 if max(raster[::97]) > 40 else 1)
 PY
 			settled=true
 			mv "${cur}" "${OUT}/${id}.ppm"
+			gpui_grab_keep "${cur}" "${OUT}/${id}.ppm"
 			break
 		fi
 		mv "${cur}" "${prev}"
 	done
 	rm -f "${prev}" "${cur}"
+	gpui_grab_discard "${cur}"
 	kill "${app}" 2>/dev/null
 	wait "${app}" 2>/dev/null
 	local rc=$?
@@ -108,8 +115,9 @@ inside() {
 	mkdir -p "${OUT}"
 	# THE BLANK CONTROL: the compositor's output before any window exists.
 	# The reader must find none of the four surfaces on it — a reader that
-	# "found" a pointer or a value here would be reading the compositor.
-	grim -t ppm "${OUT}/blank.ppm" >"${OUT}/blank.grim.log" 2>&1
+	# "found" a pointer or a value here would be reading the compositor. On
+	# macOS it is the capture path's refusal of an absent owner instead.
+	gpui_grab_blank "${OUT}/blank.ppm" "${OUT}/blank.grim.log" || return 1
 	printf '{"id":"blank","trace":"","ops":"","extra":"","rc":0,"settled":true,"settledAfterS":0}\n' \
 		>>"${OUT}/manifest.jsonl"
 	while IFS=$'\t' read -r id ops; do
@@ -143,14 +151,26 @@ fi
 [ -x "${BIN}" ] || fail "${BIN} is not built"
 [ -d "${CALC}" ] || fail "the calc recording is not at ${CALC}"
 [ -d "${NOIR}" ] || fail "the noir_space_ship recording is not at ${NOIR}"
-for tool in sway wayland-info grim python3; do
-	command -v "${tool}" >/dev/null 2>&1 || fail "'${tool}' is not on PATH"
-done
+DARWIN=0
+[ "$(uname -s)" = "Darwin" ] && DARWIN=1
+if [ "${DARWIN}" = "0" ]; then
+	for tool in sway wayland-info grim python3; do
+		command -v "${tool}" >/dev/null 2>&1 || fail "'${tool}' is not on PATH"
+	done
+fi
 [ "${CODETRACER_WINDOW_BIN_PINS_SHIM:-0}" = "1" ] ||
 	fail "this lane needs a binary built with -d:gpuiShimPath=<windowed shim>
       (CODETRACER_WINDOW_BIN_PINS_SHIM=1); it does not swap the shared shim."
-bash "${ISONIM_GPUI}/scripts/wayland-run-test.sh" -- \
+if [ "${DARWIN}" = "1" ]; then
+	# No compositor: the window opens on the window server of the session
+	# this runs in, which must be a live, unlocked GUI session.
+	gpui_capture_darwin_prereqs "${root}" || fail "the macOS capture prerequisites (above)"
 	bash "${root}/ci/test/plat42-surfaces-window.sh" --inside
-rc=$?
+	rc=$?
+else
+	bash "${ISONIM_GPUI}/scripts/wayland-run-test.sh" -- \
+		bash "${root}/ci/test/plat42-surfaces-window.sh" --inside
+	rc=$?
+fi
 echo "plat42-surfaces-window: rc=${rc}"
 exit "${rc}"

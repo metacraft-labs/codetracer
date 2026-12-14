@@ -39,6 +39,7 @@
 ##   nim c -r src/common/project_trust_test.nim
 
 import std/[monotimes, strutils, times, unittest]
+import assertion_tally
 
 import ./project_executables
 import ./project_wasm_fixtures
@@ -1378,10 +1379,8 @@ suite "PLAT-13: the guards between a granted module and a Defect in the HOST":
 
 # ---------------------------------------------------------------------------
 
-suite "PLAT-13: the counted-assertion tally":
-
-  test "the tally":
-    # Verification-Harness-Traps §4c: a per-check assertion count is a
-    # fingerprint, and a check that asserts its own count turns a silent skip
-    # into a red run with no second run and no human noticing.
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the tally":
+  # Verification-Harness-Traps §4c: a per-check assertion count is a
+  # fingerprint, and a check that asserts its own count turns a silent skip
+  # into a red run with no second run and no human noticing.
+  check countedAssertions == ExpectedAssertions

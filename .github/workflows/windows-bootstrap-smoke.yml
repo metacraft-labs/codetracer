@@ -146,6 +146,17 @@ jobs:
         run: |
           pwsh -File ci/test/windows-store-relocation.ps1
 
+      - name: Validate the zstd binding env.ps1 exports
+        shell: pwsh
+        # Asserts that Resolve-ZstdBinding (ensure-zstd.ps1) names
+        # CT_ZSTD_INCLUDE_DIR / CT_ZSTD_LIBRARY_FILE correctly for both
+        # Ensure-Zstd layouts (the release zip's static\ archive, an adopted
+        # C:\zstd's lib\), refuses an incomplete install, binds nothing when
+        # zstd is absent, and that env.ps1 exports both. Hermetic: temp
+        # directories only, nothing downloaded or installed.
+        run: |
+          pwsh -File ci/test/zstd-binding.ps1
+
       - name: Validate bootstrap download and native-command bounds
         shell: pwsh
         # Asserts that a stalled toolchain download fails fast with a real

@@ -16,6 +16,7 @@
 ## git behind a gate.
 
 import std/[monotimes, options, os, osproc, strutils, tempfiles, times, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -110,5 +111,5 @@ suite "the VCS pane's git never holds the terminal's input":
     sess.close()
     removeDir(scratch)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     check countedAssertions == ExpectedAssertions

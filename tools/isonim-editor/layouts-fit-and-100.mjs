@@ -6,8 +6,11 @@
 // `just test-isonim-editor-layouts-fit-and-100`) against an instance it
 // started (scripts/isonim-editor-codetracer.sh).
 //
-// The stories are the "Layouts" group's L1 to L14, read from stories.json
-// (ids `codetracer-layouts--l-<n>-...`), which `just storybook-stories` writes
+// The stories are the "Layouts" group's L1 to L14 with the sessions bar at
+// its default placement, the status line, and the top-bar variant of each
+// whose sessions are a bar (L1, L2, L3, L5, L6, L8, L10, L11, L12, L13 and
+// L14, ids ending `-top-bar`): 25 stories, read from stories.json (ids
+// `codetracer-layouts--l-<n>-...`), which `just storybook-stories` writes
 // from the same declaration the editor instance shows. The instance lists the
 // Layouts group under Pages (its stories are whole windows), so each is a
 // page story (`kind=page`), opened in the editor's page preview, the surface
@@ -15,8 +18,8 @@
 // `viewport=wide`, `zoom=fit`), in a 1920x1080
 // browser window, once in each CodeTracer theme (`ctTheme=dark` and
 // `ctTheme=light`). Every number below is measured in the live page; nothing is
-// judged from a screenshot. The screenshots, `l-<n>-<fit|100>-<theme>.png` in
-// --out, are written for a reader only.
+// judged from a screenshot. The screenshots, `l-<n>[-top]-<fit|100>-<theme>.png`
+// in --out, are written for a reader only.
 //
 // How the IsoNim Editor sizes and zooms a page preview, which this test holds it to:
 //   - The frame is the screen type's fixed size, 1920x1080 for Wide, and the
@@ -50,6 +53,14 @@
 //                elements and some text. Without this the checks below would
 //                be about an empty frame.
 //   theme        The frame's document is in the theme the URL asked for.
+//   bar          The layout draws its sessions where its story says: the
+//                window (`[data-ah-sb-window]`) carries the placement --
+//                `panel` for L4, L7 and L9, whose sessions are a pane;
+//                `top` for a top-bar variant; `bottom`, the default, for
+//                the rest -- and the overflow, `popup` for L2, L8, L10
+//                and L12 and `rows` for the rest; and the bar's line is in the bar it names
+//                (the caption bar `#menu` or the status line
+//                `#status-base`), the other bar drawing no Agent Harbor tab.
 //   fit.level    The editor is in Fit mode (the URL says zoom=fit), and the
 //                frame's scale, read from its on-screen box (box / 1920 and
 //                box / 1080), equals min(1, area client width / 1920, area
@@ -130,14 +141,32 @@ function check(name, ok, detail = "") {
   return !!ok;
 }
 
-// L1 .. L14, in order, from the generated story list.
+// The layouts whose sessions are a pane (no top-bar variant), and the one
+// whose sessions bar keeps one line (`popup`).
+const PANE_LAYOUTS = new Set([4, 7, 9]);
+const POPUP_LAYOUTS = new Set([2, 8, 10, 12]);
+// The layouts the story list must declare: L1 .. L14, each followed by its
+// top-bar variant when its sessions are a bar.
+const EXPECTED_LAYOUTS = [...Array(14)].flatMap((_, i) =>
+  PANE_LAYOUTS.has(i + 1) ? [`${i + 1}`] : [`${i + 1}`, `${i + 1} top`]);
+
+// L1 .. L14, each followed by its top-bar variant, from the generated story
+// list. `top` marks a variant (its id ends `-top-bar`); `tag` names its
+// screenshots.
 function layoutStories() {
   const layouts = stories
-    .map((s) => ({ s, m: /^codetracer-layouts--l-(\d+)-/.exec(s.id) }))
+    .map((s) => ({ s, m: /^codetracer-layouts--l-(\d+)-.*?(-top-bar)?$/.exec(s.id) }))
     .filter(({ m }) => m)
-    .map(({ s, m }) => ({ ...s, number: Number(m[1]) }))
-    .sort((a, b) => a.number - b.number);
+    .map(({ s, m }) => ({ ...s, number: Number(m[1]), top: !!m[2],
+                          tag: `${m[1]}${m[2] ? "-top" : ""}` }))
+    .sort((a, b) => a.number - b.number || Number(a.top) - Number(b.top));
   return layouts;
+}
+
+// Where the layout's sessions must be, by its story.
+function expectedBar(story) {
+  const placement = PANE_LAYOUTS.has(story.number) ? "panel" : story.top ? "top" : "bottom";
+  return { placement, overflow: POPUP_LAYOUTS.has(story.number) ? "popup" : "rows" };
 }
 
 function storyUrl(story, zoom, theme) {
@@ -194,6 +223,18 @@ async function measure(page) {
       clientWidth: el.clientWidth, clientHeight: el.clientHeight,
       overflowX: win.getComputedStyle(el).overflowX, overflowY: win.getComputedStyle(el).overflowY });
     const root = doc.body.querySelector(":scope > .ct-storybook-surface");
+    // Where the layout drew its sessions bar.
+    const barWindow = doc.querySelector("[data-ah-sb-window]");
+    const line = barWindow && barWindow.querySelector(".ah-sb-line");
+    out.bar = barWindow ? {
+      kind: barWindow.getAttribute("data-ah-sb-window"),
+      placement: barWindow.getAttribute("data-ah-sb-placement"),
+      overflow: barWindow.getAttribute("data-ah-sb-overflow"),
+      line: !line ? "none" : line.parentElement?.id === "menu" ? "menu"
+        : line.parentElement?.id === "status-base" ? "status" : "elsewhere",
+      menuTabs: barWindow.querySelectorAll("#menu .ah-tab, #menu .ah-initiative-tab-bar").length,
+      statusTabs: barWindow.querySelectorAll("#status-base .ah-tab, #status-base .ah-initiative-tab-bar").length,
+    } : null;
     out.doc = {
       theme: doc.documentElement.getAttribute("data-codetracer-theme"),
       viewport, bodyChildren: doc.body.children.length,
@@ -296,7 +337,7 @@ async function screenshot(page, path) {
 async function runLayout(page, story, theme) {
   const label = `${story.name} [${theme}]`;
   const summary = { layout: label, id: story.id, theme };
-  const shot = (zoom) => join(outDir, `l-${story.number}-${zoom}-${theme}.png`);
+  const shot = (zoom) => join(outDir, `l-${story.tag}-${zoom}-${theme}.png`);
 
   await page.goto(storyUrl(story, "fit", theme), { waitUntil: "domcontentloaded" });
   await page.locator('[data-preview-zoom-cluster="true"]').waitFor({ state: "attached", timeout: 60000 });
@@ -316,6 +357,19 @@ async function runLayout(page, story, theme) {
       : `no layout in the preview frame's document (<body> has ${d ? d.bodyChildren : "no document"} element children)`);
 
   check(`${label}: theme`, d && d.theme === theme, `frame document theme ${d ? d.theme : "none"}`);
+
+  // bar
+  const want = expectedBar(story);
+  const bar = fit.bar;
+  const wantLine = want.placement === "top" ? "menu" : want.placement === "bottom" ? "status" : "none";
+  summary.bar = check(`${label}: bar`,
+    bar && bar.placement === want.placement && bar.overflow === want.overflow && bar.line === wantLine &&
+      (want.placement === "top" ? bar.statusTabs === 0 : bar.menuTabs === 0) &&
+      (want.placement !== "panel" || bar.statusTabs === 0),
+    bar ? `sessions ${bar.kind}, placement ${bar.placement} (want ${want.placement}), overflow ${bar.overflow} ` +
+      `(want ${want.overflow}), line in ${bar.line} (want ${wantLine}), Agent Harbor tabs in the caption bar ` +
+      `${bar.menuTabs}, in the status line ${bar.statusTabs}`
+      : "the layout's window carries no sessions bar setting ([data-ah-sb-window])");
 
   // fit.level
   const area = fit.host.client;
@@ -402,10 +456,10 @@ async function runLayout(page, story, theme) {
 async function main() {
   mkdirSync(outDir, { recursive: true });
   const layouts = layoutStories();
-  const numbers = layouts.map((l) => l.number);
-  check("stories.json declares the layouts L1 to L14",
-    JSON.stringify(numbers) === JSON.stringify([...Array(14)].map((_, i) => i + 1)),
-    `found ${numbers.join(", ")}`);
+  const declared = layouts.map((l) => `${l.number}${l.top ? " top" : ""}`);
+  check("stories.json declares the layouts L1 to L14 and the top-bar variants of L1, L2, L3, L5, L6, L8, L10, L11, L12, L13 and L14",
+    JSON.stringify(declared) === JSON.stringify(EXPECTED_LAYOUTS),
+    `found ${layouts.length}: ${declared.join(", ")}`);
 
   const browser = await chromium.launch({ headless: true, ignoreDefaultArgs: ["--hide-scrollbars"] });
   const context = await browser.newContext({ viewport: WINDOW });
@@ -421,7 +475,7 @@ async function main() {
           summaries.push(await runLayout(page, story, theme));
         } catch (error) {
           check(`${story.name} [${theme}]: completed`, false, error.stack ?? String(error));
-          await page.screenshot({ path: join(outDir, `l-${story.number}-failure-${theme}.png`) }).catch(() => {});
+          await page.screenshot({ path: join(outDir, `l-${story.tag}-failure-${theme}.png`) }).catch(() => {});
         }
       }
     }

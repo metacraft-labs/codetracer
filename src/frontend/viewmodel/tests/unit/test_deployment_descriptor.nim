@@ -24,6 +24,7 @@
 ## the throw would escape into the renderer.
 
 import std/[json, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../platform/deployment_descriptor
 
@@ -147,7 +148,6 @@ suite "malformed input raises on BOTH backends":
     ck fromString.session.runtime.kind == prkStatic
     ck fromString.session.traceId == ""
 
-suite "the tally":
-  test "assertion count":
-    echo "CHECKS: " & $counted
-    check counted == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $counted
+  check counted == ExpectedAssertions

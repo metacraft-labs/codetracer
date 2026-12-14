@@ -65,7 +65,7 @@ JUSTFILE="${REPO_ROOT}/justfile"
 # exactly as it did before. The number went UP because the suite gained three
 # contracts; it is raised here, in the same diff, rather than the reconciliation
 # being relaxed — that check caught this edit and is the reason it is correct.
-TOTAL_CONTRACTS=16
+TOTAL_CONTRACTS=18
 
 pass_count=0
 
@@ -189,6 +189,16 @@ for i in 1 2 3; do echo "  [OK] case ${i}"; done
 echo "CHECKS: 7"
 EOF
 
+# Every case skipped, exit 0: the run STARTED and reported each case. Before
+# the assertion tallies stopped being cases, such a file still printed one
+# `[OK]` (its tally), so this shape was never classified on its own.
+cat >"${tmp_dir}/all-skipped.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "[Suite] Fixture-gated cases"
+echo "  MISSING-PREREQ SKIP: no recording of calc"
+for i in 1 2; do echo "  [SKIPPED] fixture case ${i}"; done
+EOF
+
 chmod +x "${tmp_dir}"/*.sh
 
 # run_fixture NAME — sets the globals a lane would compute, exactly the way the
@@ -214,7 +224,7 @@ run_fixture() {
 			grep -oE '[0-9]+' | awk '{s += $1} END {print s + 0}')
 	fi
 	fixture_verdict="$(classify_test_run "${fixture_rc}" "${fixture_oks}" \
-		"${fixture_fails}" "${fixture_checks}")"
+		"${fixture_fails}" "${fixture_checks}" "${fixture_skips}")"
 	fixture_headline="$(test_run_headline "${fixture_verdict}" "${fixture_rc}" \
 		"${fixture_oks}" "${fixture_fails}" "${fixture_skips}")"
 }
@@ -424,6 +434,27 @@ else
 		"A four-argument call must keep the old wording, both because that is" \
 		"the compatibility contract for existing callers and because if it did" \
 		"not, the contract above would pass without the fifth argument working."
+fi
+
+# --- 17-18. a run that skipped every case started, and is not 'no-results' -
+
+run_fixture all-skipped.sh
+if [ "${fixture_verdict}" = "ok" ] && [ "${fixture_skips}" -eq 2 ]; then
+	ok "a run whose every case skipped is classified 'ok', its skips reported"
+else
+	fail "a run whose every case skipped is classified 'ok'" \
+		"Got '${fixture_verdict}' with ${fixture_skips} skips." \
+		"'no-results' means the binary did not compile or start; this one did."
+fi
+# The mutation: without the skip count (the four-argument call every older
+# caller makes) the same run reads as 'no-results', so the contract above is
+# held by the fifth argument and not by something else.
+if [ "$(classify_test_run "${fixture_rc}" "${fixture_oks}" "${fixture_fails}" \
+	"${fixture_checks}")" = "no-results" ]; then
+	ok "without the skip count the all-skipped run is 'no-results' (red-before)"
+else
+	fail "without the skip count the all-skipped run is 'no-results'" \
+		"A four-argument call must keep the old reading."
 fi
 
 # --- 10. every lane actually goes through this classifier -----------------

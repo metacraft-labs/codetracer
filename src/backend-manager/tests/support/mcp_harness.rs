@@ -520,7 +520,14 @@ impl Mcp {
             .expect("flush the MCP server's stdin");
         loop {
             let mut buf = String::new();
-            let n = timeout(Duration::from_secs(90), self.stdout.read_line(&mut buf))
+            // A Failure Path on a native (rr) recording walks value origins
+            // through the replay; each hop is a reverse execution, capped at
+            // ~30 s (the rr per-hop wall-clock cap). Measured 2026-12-03 at a
+            // load of 80-110 on 24 cores: Nim 31.7 s and 28.5 s per call, C
+            // 24.4 s and 20.0 s, Rust 2.5-5.5 s, and one Nim call that ran
+            // past 90 s under a load spike. 240 s keeps such a call from
+            // failing the test; a flaky 90 s limit is worse than a slow pass.
+            let n = timeout(Duration::from_secs(240), self.stdout.read_line(&mut buf))
                 .await
                 .expect("the MCP server answered in time")
                 .expect("read from the MCP server");

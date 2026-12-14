@@ -37,10 +37,12 @@
 ## that checks anything is therefore a template.
 
 import std/[os, strutils, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import codetracer_embed
 
 import ../layout/profile
@@ -516,7 +518,7 @@ suite "CTUI-3: breakpoint profiles and pane geometry":
     ck written == Geometries.len * GoldenFiles.len
     ck checkedRows == 24 + 40 + 60
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

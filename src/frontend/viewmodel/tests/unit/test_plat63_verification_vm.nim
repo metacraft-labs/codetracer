@@ -36,6 +36,7 @@
 ## anything the product does. Pure — vm-unit and vm-unit-js.
 
 import std/[json, options, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[signals, computation, owner]
 import isonim/testing/mock_dom
@@ -46,7 +47,8 @@ import ../../viewmodels/verification_payload
 import ../../viewmodels/verification_vm
 import ../../viewmodels/counterexample_session_vm
 import ../../views/isonim_verification_view
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import headless_app/desktop_panes
 import ../../../../common/types
 
@@ -376,7 +378,6 @@ suite "PLAT-63: the pane in the persisted vocabulary":
     # In no default: View › Verification opens it.
     ck not sharedDefaultLayout().tree.contains(paneVerification)
 
-suite "PLAT-63 verification: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

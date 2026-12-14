@@ -1,4 +1,4 @@
-## `ct --help`, `ct-describe-commands` and `ct-complete` take each installed
+## `ct --help` and `ct-describe-commands` take each installed
 ## component at the version the LAUNCHER would run, not at whichever
 ## `<name>@<version>` directory the listing happens to return first.
 ##
@@ -16,7 +16,8 @@
 ## exists, because tmpfs lists newest first and so makes the old behaviour pick
 ## the OLDER version in one of the two creation orders), `active/foo` is a real
 ## symlink, the `.ctrc` is a real file, and the subject is the production
-## `scanInstalledComponents` / `findComponentForCommand`, driven through the
+## `scanInstalledComponents` (and `help_delegate_test_support`'s reading of
+## it, `findComponentForCommand`), driven through the
 ## launcher's own `CODETRACER_COMPONENTS_ROOT`, `CODETRACER_COMPONENTS_PATH`
 ## and `CODETRACER_CTRC_PATH` overrides. No mocks.
 ##
@@ -29,7 +30,7 @@
 ##       src/ct/launch/help_delegate_version_choice_test.nim
 
 import std/[os, unittest]
-import help_delegate
+import help_delegate, help_delegate_test_support
 
 const envVars = ["CODETRACER_COMPONENTS_ROOT", "CODETRACER_COMPONENTS_PATH",
                  "CODETRACER_CTRC_PATH"]

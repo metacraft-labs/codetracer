@@ -37,6 +37,7 @@
 ## No mocks: the shipped painter, the shipped surface builder, the real shim.
 
 import std/[json, math, sets, strutils, unittest]
+import ../../../common/assertion_tally
 from std/unicode import runeLen
 
 import codetracer_embed
@@ -240,7 +241,10 @@ suite "PLAT-42: LAW-E2 — inline values reflow, on both media":
           ck valuePlan["styles"]{"white_space"}.getStr == ""
         chipLefts.add annStyles{"left"}.getStr
 
-  test "the corpus's values are not all at one x (the OVERLAY twin)":
+  # A whole-run check, not a case: it reads the `left` every per-document
+  # case above recorded, so it holds only of a run of every case (`ct test`
+  # runs each case alone, and each of those cases asserts its own `left`).
+  whenEveryTestRan "the corpus's values are not all at one x (the OVERLAY twin)":
     # A renderer that drew every value at a fixed x passes no per-document
     # case above; over eighteen first lines of different lengths it would
     # also leave one distinct `left` here.
@@ -317,7 +321,6 @@ suite "PLAT-42: the execution row's band and the one-line rows, read from the Ru
       ck w == ("nowrap", "hidden")
     ck banded == @[($surface.rows[2].line, ExecutionRowBand)]
 
-suite "PLAT-42 laws — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

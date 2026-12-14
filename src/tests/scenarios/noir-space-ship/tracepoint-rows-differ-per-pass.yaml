@@ -27,5 +27,5 @@ steps:
   - chord: Ctrl+Enter
     settle: false
   - wait: { until: { at: 'trace-results[line="14"]', count: { ge: 2 } }, timeout: 120s }
-  - expect: { at: 'trace-results[line="14"]/trace-row[n="1"]', values: { matches: "damage=\"0x0*64\"" } }
-  - expect: { at: 'trace-results[line="14"]/trace-row[n="2"]', values: { matches: "damage=\"0x0*7d0\"" } }
+  - expect: { at: 'trace-results[line="14"]/trace-row[n="1"]', values: { matches: "damage=100\\b" } }
+  - expect: { at: 'trace-results[line="14"]/trace-row[n="2"]', values: { matches: "damage=2000\\b" } }

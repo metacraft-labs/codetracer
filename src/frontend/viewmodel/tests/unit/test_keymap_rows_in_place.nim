@@ -16,6 +16,7 @@
 ## mark draw from.
 
 import std/unittest
+import ../../../../common/assertion_tally
 
 import ../../keymap/[base_keymaps, editing_keymap, keymap_router, scope_path]
 import ../../editing_core
@@ -76,6 +77,5 @@ suite "a keymap's rows, read in place":
     check bound >= 0
     ck keymapTableCopies == before
 
-suite "assertion count":
-  test "every assertion ran":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  check countedAssertions == ExpectedAssertions

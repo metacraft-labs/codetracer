@@ -57,12 +57,14 @@
 ## ViewModels over a real recording and a real engine.
 
 import std/[json, options, os, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/signals
 import codetracer_embed
 import headless_session
-import headless_app/layout_interaction
-import headless_app/auto_hide_hover
+import ct_docking_layout/layout_interaction
+import ct_docking_layout/auto_hide_hover
+import headless_app/codetracer_panes
 import headless_app/session_tabs
 import headless_app/footer_info
 
@@ -348,7 +350,6 @@ suite "PLAT-49 part B review: the desktop's footer order, ground bands, cell, co
       ck header("headerRestored") == titles(defaultEventLogColumns())
       ck not m["openAfterSecondClick"].getBool
 
-suite "PLAT-49 part B desktop reference: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

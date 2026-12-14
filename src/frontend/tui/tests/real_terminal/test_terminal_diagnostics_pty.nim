@@ -34,6 +34,7 @@
 ## Templates, not procs, for anything that calls `check`.
 
 import std/[json, os, posix, strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -190,7 +191,7 @@ suite "what the terminal front-end reports, on a real pty":
       discard sess.waitExit(initDuration(seconds = 20))
       sess.close()
 
-  test "the count":
+  whenEveryTestRan "the count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions
 

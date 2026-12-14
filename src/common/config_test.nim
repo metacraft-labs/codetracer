@@ -42,12 +42,26 @@ proc withTraceSharing(body: string): string =
     lines.add line
   lines.join("\n")
 
+proc traceSharingSection(text: string): string =
+  ## The `traceSharing:` block of a config, alone: its header and the indented
+  ## lines under it. Other sections may carry keys of the same name
+  ## (`agentHarbor` has its own `baseUrl`).
+  var inside = false
+  for line in text.splitLines():
+    if line.startsWith("traceSharing:"):
+      inside = true
+    elif inside and line.len > 0 and not line.startsWith(" "):
+      break
+    if inside:
+      result.add line & "\n"
+
 suite "config schema — traceSharing":
 
   test "the shipped default carries no sharing-service URLs":
-    check "traceSharing:" in shippedDefault
+    let section = traceSharingSection(shippedDefault)
+    check "traceSharing:" in section
     for key in ["baseUrl", "downloadApi", "deleteApi", "getUploadUrlApi"]:
-      check key notin shippedDefault
+      check key notin section
 
   test "the shipped default loads":
     let config = parseConfig(shippedDefault)

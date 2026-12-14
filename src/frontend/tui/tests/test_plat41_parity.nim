@@ -43,6 +43,7 @@
 ## binaries; the capture records are measurements of the shipped front-ends.
 
 import std/[json, os, sequtils, sets, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import headless_session
@@ -50,10 +51,12 @@ import store/replay_data_store
 import backend/stdio_backend   # `toBackendService` over the live transport
 import viewmodels/[debug_controls_vm, filesystem_vm, flow_vm, timeline_vm,
                    search_results_vm, scratchpad_vm, shell_vm]
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import headless_app/headless_app
 import ../../view_vocabulary/pane_views
 import ../../../common/value_presentation
+import ../../../tests/visual/screen_oracle/blank_control
 import ../../host/native_host
 import ../../../tests/visual/screen_oracle/pane_grammar
 import ./fixtures/fixture_provider
@@ -178,9 +181,14 @@ suite "PLAT-41 2 — PLAT-39's reader over each new pane":
       ck (reading == "read") == gpuiDrawsData(p)
 
   test "the controls say no":
-    for pane, r in rec["gpui"]["blank"]:
-      if pane in ["width", "height", "located"]: continue
-      ck r["kind"].getStr == "unreadable"
+    # On macOS the blank control is the capture path's refusal of an absent
+    # owner, recorded in the frame's place (`blank_control.nim`).
+    if isRefusalEntry(rec["gpui"]["blank"]):
+      ck refusalEntryHolds(rec["gpui"]["blank"])
+    else:
+      for pane, r in rec["gpui"]["blank"]:
+        if pane in ["width", "height", "located"]: continue
+        ck r["kind"].getStr == "unreadable"
     var located = initHashSet[string]()
     for p in rec["gpui"]["default"]["located"]: located.incl p.getStr
     for p in NewPanes:
@@ -353,7 +361,6 @@ suite "PLAT-41 5 — the reader's constants are the product's own":
     for (id, label) in TransportActions:
       ck ("[\"" & id & "\", \"" & label & "\"]") in spec
 
-suite "PLAT-41 parity — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

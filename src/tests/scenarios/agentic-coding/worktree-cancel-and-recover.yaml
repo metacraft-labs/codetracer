@@ -28,4 +28,5 @@ steps:
   - click: { at: agent-activity/agent-prompt }
   - type: "Make featureValue return 42"
   - click: { at: 'agent-activity/panel-button[label="Send"]' }
-  - wait: { until: { at: caption-progress, text: { matches: "\\d+/\\d+" } }, timeout: 180s }
+  # The caption's progress pie: its accessible name carries the milestones.
+  - wait: { until: { at: caption-progress, pie: { matches: "\\d+ of \\d+ milestones?, \\d+%" } }, timeout: 180s }

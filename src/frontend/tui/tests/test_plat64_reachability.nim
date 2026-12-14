@@ -19,7 +19,7 @@ import ../../viewmodel/keymap/[base_keymaps, client_actions, editing_keymap,
                                operation_catalogue]
 import ../../viewmodel/viewmodels/product_menu
 import ../../viewmodel/viewmodels/transport_icons
-from ../../viewmodel/views/agent_harbor_activity_words import ActivityPressOperations
+from ../../viewmodel/viewmodels/agent_harbor_activity_words import ActivityPressOperations
 
 const
   OnlyByName = [
@@ -38,11 +38,14 @@ const
     "app.suspend", "build.compile", "build.run-program-in-current-tab",
     "build.run-static",
     "flow.loop-level-at-position", "flow.zoom-loop-in", "flow.zoom-loop-out",
-    "help.about", "help.check-key-delivery", "help.suggest-feature",
+    "help.check-key-delivery", "help.suggest-feature",
     "help.user-manual", "layout.load", "layout.new-event-log",
     "layout.new-full-calltrace", "layout.new-horizontal-group",
     "layout.new-state", "layout.new-terminal", "layout.new-vertical-group",
     "layout.save", "layout.switch-debug-wide", "layout.switch-edit-normal",
+    # The tiling gestures with no default chord in any base (Layout-Gestures
+    # §5.3–§5.4): reached through the palette and users' rows.
+    "layout.equalize-all", "layout.reverse",
     "palette.fixed-search", "preferences.options", "search.replace-in-files",
     # the desktop palette's developer setting and keymap choices
     "preferences.toggle-shared-editor", "preferences.keymap-cua",

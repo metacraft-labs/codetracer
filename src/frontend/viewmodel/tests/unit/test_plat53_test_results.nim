@@ -33,6 +33,7 @@
 ## `test_plat53_test_results_host.nim`.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[owner, signals]
 
@@ -47,7 +48,7 @@ template ck(condition: untyped) =
   inc asserted
   check condition
 
-const ExpectedAssertions = 60
+const ExpectedAssertions = 69
 
 const MainNr = """
 fn main(x: Field, y: pub Field) {
@@ -149,6 +150,34 @@ suite "PLAT-53: the catalog rule, shared by every host":
     ck crate.catalog.items[0].file == "src/main.nr"
     ck crate.catalog.items[0].range.startLine == 5   # the `#[test]` line
 
+  test "Bug #2: Nim std/unittest workspace discovers suites and tests via testCatalogAnswer":
+    const NimTestSrc = """
+import std/unittest
+
+suite "netpulse codec runtime & C FFI":
+  test "single packet pack/unpack roundtrip":
+    check true
+  test "batch telemetry burst & CRC32C (64 frames)":
+    check 1 == 1
+"""
+    var noirReads = 0
+    let noirReader = proc(): seq[NoirSourceFile] =
+      inc noirReads
+      @[]
+    let nimReader = proc(): seq[NimSourceFile] =
+      @[NimSourceFile(path: "tests/test_codec_runtime.nim", content: NimTestSrc)]
+    let ans = testCatalogAnswer("/tmp/netpulse", hasMarker = false, noirReader,
+                                hasNimMarker = true, nimSources = nimReader)
+    ck noirReads == 0
+    ck ans.hasCatalog
+    ck ans.absence == ""
+    ck ans.catalog.provider.language == "nim"
+    ck ans.catalog.items.len == 2
+    ck ans.catalog.items[0].name == "single packet pack/unpack roundtrip"
+    ck ans.catalog.items[0].selector == "netpulse codec runtime & C FFI::single packet pack/unpack roundtrip"
+    ck ans.catalog.items[0].file == "tests/test_codec_runtime.nim"
+    ck ans.catalog.items[1].name == "batch telemetry burst & CRC32C (64 frames)"
+
 suite "PLAT-53: the native list":
   test "each test, its message lines, the failure block, the absence":
     let rows = @[rowOf("test_passes", trsPassed),
@@ -206,5 +235,5 @@ suite "PLAT-53: the columns":
     ck f.widths[3] == 6
     ck f.widths[1] == 0 and f.widths[2] == 0
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check asserted == ExpectedAssertions

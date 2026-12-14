@@ -25,6 +25,16 @@
 ##    the first tabs that fit, then the `+N` chip, then the group. The chip
 ##    is never to the right of the group: it belongs to the tabs. The active
 ##    tab is always drawn (`tab_layout.singleLineLayout`'s rule).
+## 6. **The active tab gives way to its line.** Each tab is counted at the
+##    width it is drawn. Where the line (or, under `rows`, the last row)
+##    holds only the active tab and is narrower than that tab with the chip
+##    and the gap, the active tab shrinks to the room less the chip and the
+##    gap, its title cut, never below the narrowest a cut tab is allowed
+##    (`activeFloor`). Below that floor the chip gives way: the active tab is
+##    drawn alone, cut to the room, and the `+N` menu opens from the tab
+##    itself (`popupFromActive`). So no tab and no chip ever ends past its
+##    line. The width the active tab is drawn at is the fit's answer
+##    (`activeWidth`), so every front-end draws it at the same width.
 ##
 ## Pure and signal-free, like `tab_layout`; widths are in the caller's unit
 ## (pixels on the web and in GPUI, cells in a terminal).
@@ -52,6 +62,17 @@ type
       ## The tabs that are drawn are on the bar's line.
     sfRows = "rows"
       ## The tabs are on extra rows; the bar's line holds the group only.
+
+  SessionsBarActiveRegime* = enum
+    ## How the active tab is drawn (rule 6).
+    sarDrawn = "drawn"
+      ## At its own width: the room holds it (and the chip, when there is one).
+    sarShrunk = "shrunk"
+      ## Narrower, the room less the chip and the gap: the room holds the
+      ## chip and the active tab at no less than its floor.
+    sarAlone = "alone"
+      ## Alone and cut to the room: the chip gave way (or there is none and
+      ## the room is below the tab's floor), the `+N` menu opens from it.
 
   SessionsBarSlotKind* = enum
     sskTab = "tab"
@@ -88,6 +109,10 @@ type
       ## The most extra rows (`rowCapOf`).
     rowsAllowed*: bool
       ## Whether the extra rows may be used at all (`rowsAllowedOf`).
+    activeFloor*: int
+      ## The narrowest the active tab may be cut to while the chip stays
+      ## beside it (rule 6); 0 for the narrowest of the other tabs' line
+      ## widths, the minimum every other tab is cut to.
 
   SessionsBarFit* = object
     mode*: SessionsBarFitMode
@@ -107,6 +132,13 @@ type
     inlineOrder*: seq[SessionsBarSlot]
       ## What the bar's line holds, in drawing order: tabs, then the chip,
       ## then the group.
+    activeWidth*: int
+      ## The width the active tab is drawn at: its own (`tabMins` on the
+      ## line, `tabWraps` on a row), or less where it gives way to its line
+      ## (rule 6). 0 when no tab is active.
+    activeRegime*: SessionsBarActiveRegime
+    popupFromActive*: bool
+      ## The chip gave way: the tabs in `popup` open from the active tab.
 
 proc rowCapOf*(terminal: bool): int =
   ## The most extra rows the bar wraps onto in a window or a terminal.
@@ -137,6 +169,39 @@ proc lineWidth(widths: openArray[int]; tabs: openArray[int]; gap: int): int =
 proc widthAt(widths: seq[int]; i: int): int =
   if i in 0 ..< widths.len: max(0, widths[i]) else: 0
 
+proc activeFloorOf(input: SessionsBarFitInput; n, active: int): int =
+  ## Rule 6's floor: the input's, or the narrowest other tab's line width
+  ## (the minimum a cut tab is allowed), or the active tab's own when it is
+  ## the only one.
+  if input.activeFloor > 0: return input.activeFloor
+  result = -1
+  for i in 0 ..< n:
+    if i != active and (result < 0 or widthAt(input.tabMins, i) < result):
+      result = widthAt(input.tabMins, i)
+  if result < 0: result = widthAt(input.tabMins, active)
+
+proc giveWay(input: SessionsBarFitInput; n, active, room, drawn: int;
+             fit: var SessionsBarFit) =
+  ## Rule 6, for a strip (`room` wide) that holds only the active tab
+  ## (`drawn` wide at its own width), with the chip after it when
+  ## `fit.chip`: the tab shrinks to what the chip leaves, never below its
+  ## floor; below the floor the chip gives way and the tab is cut to the
+  ## room.
+  let chipRoom = if fit.chip: input.chipWidth + input.gap else: 0
+  let available = room - chipRoom
+  if drawn <= available: return
+  let floor = activeFloorOf(input, n, active)
+  if fit.chip and available >= floor:
+    fit.activeWidth = available
+    fit.activeRegime = sarShrunk
+  else:
+    fit.activeWidth = max(0, min(drawn, room))
+    fit.activeRegime = sarAlone
+    if fit.chip:
+      fit.chip = false
+      fit.chipRow = -1
+      fit.popupFromActive = true
+
 proc slotsOf(fit: SessionsBarFit): seq[SessionsBarSlot] =
   ## The bar's line in drawing order: the tabs drawn there, then the chip
   ## when it is on the line, then the group.
@@ -158,6 +223,9 @@ proc fitRows(input: SessionsBarFitInput; n, active: int;
   fit.mode = sfRows
   if packed.len <= cap:
     fit.rows = packed
+    for row in fit.rows:
+      if active >= 0 and row == @[active]:
+        giveWay(input, n, active, input.rowWidth, wraps[active], fit)
     return
   # Past the cap: the rows before the last are kept as packed; the last row
   # is packed again with the chip's room kept at its end, and the tabs that
@@ -192,6 +260,8 @@ proc fitRows(input: SessionsBarFitInput; n, active: int;
   fit.rows.add last
   fit.chip = fit.popup.len > 0
   fit.chipRow = if fit.chip: fit.rows.len - 1 else: -1
+  if active >= 0 and last == @[active]:
+    giveWay(input, n, active, input.rowWidth, wraps[active], fit)
 
 proc fitPopup(input: SessionsBarFitInput; n, active, room: int;
               fit: var SessionsBarFit) =
@@ -224,6 +294,8 @@ proc fitPopup(input: SessionsBarFitInput; n, active, room: int;
   fit.popup = sorted
   fit.chip = sorted.len > 0
   fit.chipRow = -1
+  if input.activeIndex == active and visible == @[active]:
+    giveWay(input, n, active, room, mins[active], fit)
 
 proc fitSessionsBar*(input: SessionsBarFitInput): SessionsBarFit =
   ## Where each tab is drawn (the module's rules 2 to 5; rule 1 is the
@@ -245,4 +317,9 @@ proc fitSessionsBar*(input: SessionsBarFitInput): SessionsBarFit =
     fitRows(input, n, active, result)
   else:
     fitPopup(input, n, max(0, active), room, result)
+  # The active tab's width: its own on the line or a row, unless rule 6
+  # gave it another.
+  if active >= 0 and result.activeRegime == sarDrawn:
+    result.activeWidth = if result.mode == sfRows: widthAt(input.tabWraps, active)
+                         else: widthAt(input.tabMins, active)
   result.inlineOrder = slotsOf(result)

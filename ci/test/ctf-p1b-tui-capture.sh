@@ -2,7 +2,10 @@
 # ctf-p1b-tui-capture.sh [--moments] — CTF-P1b's terminal captures of the
 # Agent Harbor stories: every story of the section, dark and light, at the
 # laptop (180x56 cells, the brief's 1440x900 at 8x16 px a cell) and sidebar
-# (45x56, 360x900) sizes, each as a real terminal shows it.
+# (45x56, 360x900) sizes -- the sessions bar's frames, which draw a whole
+# window, at the laptop and wide (240x67, 1920x1080) sizes instead -- each as
+# a real terminal shows it. The sizes are the story host's
+# (`ah_tui_stories.sizesOf`).
 #
 #   1. The coverage suite `src/frontend/tui/tests/real_terminal/
 #      test_ctf_p1b_tui_views_cover_web_states.nim` (lane `tui-real-terminal`)

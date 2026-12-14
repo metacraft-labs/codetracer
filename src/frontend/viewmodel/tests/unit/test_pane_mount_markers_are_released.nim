@@ -76,6 +76,7 @@
 ##     src/frontend/viewmodel/tests/unit/test_pane_mount_markers_are_released.nim
 
 import std/[algorithm, os, sequtils, strutils, unittest]
+import ../../../../common/assertion_tally
 
 var countedAssertions = 0
 
@@ -185,7 +186,5 @@ suite "no pane keeps a mount marker":
       counted fileExists(UiDir / (pane & ".nim"))
       counted pane notin panes
 
-suite "mount-marker suite self-check":
-
-  test "pane_mount_marker_assertion_count_is_measured":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "pane_mount_marker_assertion_count_is_measured":
+  check countedAssertions == ExpectedAssertions

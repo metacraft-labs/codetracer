@@ -88,7 +88,11 @@ import ../index/facade_endpoint
 import ../index/content_id_service
 import ../index/content_id_worker
 
-const ExpectedAssertions = 1031
+# +2 on 2026-12-03: `capOpenAgentHarborTask` (b6cc0b052, "open an Agent Harbor
+# session in Agent Harbor") is one more capability the tabbed profile lacks, and
+# "the composed profile still explains every absence" checks each absence twice
+# (a degradation is declared, and it is not the placeholder).
+const ExpectedAssertions = 1033
 var counted = 0
 var failedChecks = 0
 

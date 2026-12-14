@@ -23,6 +23,7 @@
 ## user keymap is a real file the binary reads.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
@@ -494,6 +495,5 @@ suite "PLAT-68 GPUI: the program menu from the keyboard (CUA-Keymap.md §3.8)":
     ck t.lines("operation ") == @["operation menu.open"]
     ck plan.values("data-ct-menu-item").len > 0
 
-suite "PLAT-68 GPUI: assertion count":
-  test "the declared count was reached":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the declared count was reached":
+  check countedAssertions == ExpectedAssertions

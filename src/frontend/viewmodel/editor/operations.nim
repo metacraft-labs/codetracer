@@ -103,9 +103,12 @@ import ./editor_state
 import ./selection
 import ./selection_ops
 import ./text_store
+import ./rope
 import ./transaction
 import ./word_classifier
 import ./wrap
+import ./brackets
+import ./folding
 
 export editor_state, selection, selection_ops, word_classifier, wrap
 
@@ -224,7 +227,7 @@ type
   DerivedDocument = object
     ## What `initOpEnv` derives from a document and its settings alone —
     ## shared, never mutated once built (see `lastDerived`).
-    doc: string
+    text: SharedText
     settings: WrapSettings
     ctx: OpCtx
     display: DisplayCtx
@@ -449,40 +452,6 @@ proc paragraphBackward(env: OpEnv; pos: int): int =
     dec line
   if line <= 0: 0 else: env.lineStartOf(line - 1)
 
-const
-  OpenBrackets = "([{<"
-  CloseBrackets = ")]}>"
-
-func partnerOf(c: char): char =
-  let i = OpenBrackets.find(c)
-  if i >= 0: return CloseBrackets[i]
-  let j = CloseBrackets.find(c)
-  if j >= 0: return OpenBrackets[j]
-  '\0'
-
-proc matchForward(doc: string; start: int; open, close: char): int =
-  ## The offset of the `close` matching the `open` at `start`, or -1.
-  var depth = 0
-  var i = start
-  while i < doc.len:
-    if doc[i] == open: inc depth
-    elif doc[i] == close:
-      dec depth
-      if depth == 0: return i
-    inc i
-  -1
-
-proc matchBackward(doc: string; start: int; open, close: char): int =
-  var depth = 0
-  var i = start
-  while i >= 0:
-    if doc[i] == close: inc depth
-    elif doc[i] == open:
-      dec depth
-      if depth == 0: return i
-    dec i
-  -1
-
 proc enclosingPair(doc: string; pos: int; open, close: char): (int, int) =
   ## The innermost `open … close` pair containing `pos`, or `(-1, -1)`.
   ##
@@ -578,7 +547,19 @@ proc findFrom(doc, pattern: string; start: int; forward: bool;
 # THE ENVIRONMENT
 # ===========================================================================
 
+const DerivedMemoEntries = 4
+  ## How many documents' derivations the memo keeps (PLAT-94 deliverable 3):
+  ## a front end switching between a few open files finds each one's
+  ## derivation by its handle instead of re-deriving the whole file.
+
+var derivedMemo: seq[ref DerivedDocument]
+  ## The memo's entries, most recently used first. Each is keyed by its
+  ## document HANDLE and its wrap settings.
+
 var lastDerived: ref DerivedDocument
+  ## The memo's front entry: the derivation the last operation used.
+  ##
+  ## (Until PLAT-94 this was the whole memo:)
   ## A SINGLE-ENTRY MEMO of the last document's derived contexts.
   ##
   ## PLAT-42's frame budget measured it (2026-09-23): 80 `Down`s through a
@@ -609,7 +590,7 @@ type
   CommitHint = ref object
     ## The last edit `commitChange` made: the document it read, the one it
     ## installed, and the change set between them.
-    before, after: string
+    before, after: SharedText
     cs: ChangeSet
 
 var lastCommit: CommitHint
@@ -638,34 +619,46 @@ var derivationSpanBytes* = 0
   ## holds a keystroke's derivation to — the span of the edit, not the
   ## length of the document.
 
-proc fullDerivation(doc: string; settings: WrapSettings): ref DerivedDocument =
+proc fullDerivation(text: SharedText; settings: WrapSettings):
+                   ref DerivedDocument =
   ## Everything, from the text. The line index is computed ONCE and shared by
   ## both contexts — `initOpCtx` and `initDisplayCtx` each computed it,
   ## identically.
-  derivationSpanBytes = doc.len
-  let store = toTextStore(doc)
+  derivationSpanBytes = text.textLen
+  # PLAT-94 deliverable 3: the line index is the handle's own rope (built
+  # once, and the rope every later edit of this document moves), and an
+  # unwrapped view's line metrics are measured as its lines are shown.
+  let store = storeOf(text)
+  let cache = initWrapCacheLazy(text, settings)
   (ref DerivedDocument)(
-    doc: shared(doc), settings: settings,
-    ctx: OpCtx(doc: shared(doc), store: shared(store),
+    text: text, settings: settings,
+    ctx: OpCtx(text: text, store: shared(store),
                policy: settings.policy, inserted: "X"),
-    display: DisplayCtx(doc: shared(doc), store: shared(store),
-                        cache: initWrapCache(doc, settings),
+    display: DisplayCtx(text: text, store: shared(store),
+                        cache: shared(cache),
                         settings: settings))
 
 func isContinuationByte(c: char): bool {.inline.} =
   (ord(c) and 0xC0) == 0x80
 
-proc onCodePoints(a, b: string; p, q: int): tuple[prefix, suffix: int] =
+template srcLen(s: string): int = s.len
+template srcByte(s: string; i: int): char = s[i]
+when true:
+  template srcLen(r: Rope): int = rope.len(r)
+  template srcByte(r: Rope; i: int): char = char(rope.byteAt(r, i))
+
+proc onCodePoints[T](a, b: T; p, q: int): tuple[prefix, suffix: int] =
   ## A common prefix `p` and suffix `q` of `a` and `b`, shortened until both
   ## end on code point starts: `é` → `è` share their first byte, and the line
-  ## index's replace refuses an offset inside a code point.
+  ## index's replace refuses an offset inside a code point. `a` and `b` are
+  ## strings, or (PLAT-94) ropes: it reads only the bytes at the two edges.
   var p = p
   var q = q
-  while p > 0 and ((p < a.len and isContinuationByte(a[p])) or
-                   (p < b.len and isContinuationByte(b[p]))):
+  while p > 0 and ((p < srcLen(a) and isContinuationByte(srcByte(a, p))) or
+                   (p < srcLen(b) and isContinuationByte(srcByte(b, p)))):
     dec p
-  while q > 0 and (isContinuationByte(a[a.len - q]) or
-                   isContinuationByte(b[b.len - q])):
+  while q > 0 and (isContinuationByte(srcByte(a, srcLen(a) - q)) or
+                   isContinuationByte(srcByte(b, srcLen(b) - q))):
     dec q
   (p, q)
 
@@ -677,12 +670,24 @@ proc editBetween(a, b: string): tuple[prefix, suffix: int] =
   ## onto code point starts (`onCodePoints`).
   let m = min(a.len, b.len)
   var p = 0
-  while p < m and a[p] == b[p]: inc p
   var q = 0
+  when not defined(js):
+    # Whole blocks first, with `equalMem` (memcmp): the byte loops below then
+    # finish inside the first block that differs. A keystroke's two
+    # documents share everything but the edit, so the scan is all but the
+    # whole document; at 1,000,000 lines it was a tenth of the keystroke.
+    const Block = 4096
+    while p + Block <= m and equalMem(unsafeAddr a[p], unsafeAddr b[p], Block):
+      p += Block
+    while q + Block <= m - p and
+          equalMem(unsafeAddr a[a.len - q - Block],
+                   unsafeAddr b[b.len - q - Block], Block):
+      q += Block
+  while p < m and a[p] == b[p]: inc p
   while q < m - p and a[a.len - 1 - q] == b[b.len - 1 - q]: inc q
   onCodePoints(a, b, p, q)
 
-proc incrementalDerivation(prev: ref DerivedDocument; doc: string;
+proc incrementalDerivation(prev: ref DerivedDocument; text: SharedText;
                            hint: CommitHint = nil): ref DerivedDocument =
   ## `prev`'s document moved onto `doc` by the edit between them, touching
   ## only what the edit touched: the line index is the previous one with the
@@ -693,10 +698,60 @@ proc incrementalDerivation(prev: ref DerivedDocument; doc: string;
   ## answered from the bytes around a position (`selection_ops`). Nothing
   ## here is proportional to the document but the scan for the edit itself.
   ## `test_op_env_memo.nim` holds the whole of this to `fullDerivation`.
-  let old = shared(prev.doc)
+  when true:
+    # PLAT-94: an edit's handle may hold only a rope. With the commit's hint
+    # the derivation needs the bytes at the edit's edges and its touched
+    # lines, all read from the ropes; the flat text is never built.
+    if not hint.isNil and not text.hasFlatText:
+      let oldR = prev.text.ropeOf
+      let newR = text.ropeOf
+      let oldLen = rope.len(oldR)
+      let newLen = rope.len(newR)
+      var p = oldLen
+      var hi = 0
+      for r in hint.cs.changedRanges():
+        p = min(p, r.fromA)
+        hi = max(hi, r.toA)
+      if p > hi: (p, hi) = (oldLen, oldLen)
+      var q = 0
+      (p, q) = onCodePoints(oldR, newR, p, oldLen - hi)
+      let inserted = rope.sliceBytes(newR, p, newLen - q)
+      derivationSpanBytes = (oldLen - q - p) + inserted.len
+      let cs = changeSet(oldLen, p, oldLen - q, inserted)
+      var refused = false
+      let cache =
+        try:
+          updateWrapCache(prev.display.cache, oldLen, cs, newR)
+        except WrapError:
+          refused = true
+          WrapCache()
+      if refused:
+        return fullDerivation(text, prev.settings)
+      var store = prev.ctx.store
+      try:
+        store.replaceRange(store.posOf(p), store.posOf(oldLen - q), inserted)
+      except ValueError:
+        store = toTextStore(text.text)
+      return (ref DerivedDocument)(
+        text: text, settings: prev.settings,
+        ctx: OpCtx(text: text, store: store,
+                   policy: prev.settings.policy, inserted: "X"),
+        display: DisplayCtx(text: text, store: store,
+                            cache: cache, settings: prev.settings))
+  # Names for the two documents, not bindings: a `let` of a string copies it
+  # on either backend, and these are the whole document twice over — two
+  # copies a keystroke, ~40% of typing at 1,000,000 lines.
+  template old: string = prev.text.text
+  template doc: string = text.text
   var (p, q) = (0, 0)
   if hint.isNil:
     (p, q) = editBetween(old, doc)
+    when true:
+      # PLAT-94 deliverable 3: a document that shares little with the memo's
+      # (another file of the same settings) is derived whole, which measures
+      # its lines lazily; splicing it in measured every line of the span.
+      if doc.len - q - p > doc.len div 2:
+        return fullDerivation(text, prev.settings)
   else:
     p = old.len
     var hi = 0
@@ -719,7 +774,7 @@ proc incrementalDerivation(prev: ref DerivedDocument; doc: string;
       refused = true
       WrapCache())
   if refused:
-    return fullDerivation(doc, prev.settings)
+    return fullDerivation(text, prev.settings)
   var store = prev.ctx.store
   try:
     store.replaceRange(store.posOf(p), store.posOf(old.len - q), inserted)
@@ -728,27 +783,97 @@ proc incrementalDerivation(prev: ref DerivedDocument; doc: string;
     # document that is not valid UTF-8 has: index it whole.
     store = toTextStore(doc)
   (ref DerivedDocument)(
-    doc: shared(doc), settings: prev.settings,
-    ctx: OpCtx(doc: shared(doc), store: shared(store),
+    text: text, settings: prev.settings,
+    ctx: OpCtx(text: text, store: shared(store),
                policy: prev.settings.policy, inserted: "X"),
-    display: DisplayCtx(doc: shared(doc), store: shared(store),
+    display: DisplayCtx(text: text, store: shared(store),
                         cache: shared(cache), settings: prev.settings))
 
-when defined(js):
-  func sameArray(a, b: string): bool {.importjs: "(# === #)".}
-else:
-  func sameArray(a, b: string): bool = false
+proc memoFront(d: ref DerivedDocument; replacing: ref DerivedDocument = nil) =
+  ## `d` becomes the memo's front entry; `replacing` (an entry `d` was moved
+  ## from) leaves it, and the least recently used entry falls off the end.
+  var kept = @[d]
+  for e in derivedMemo:
+    if e != d and e != replacing and kept.len < DerivedMemoEntries:
+      kept.add e
+  derivedMemo = kept
+  lastDerived = d
 
-proc derivedFor(doc: string; settings: WrapSettings): ref DerivedDocument =
+proc derivedFor(text: SharedText; settings: WrapSettings): ref DerivedDocument =
+  ## The memo, asked by HANDLE. The same handle is the same document (a
+  ## handle is never written), and any of the memo's entries answers for it;
+  ## the handle the last commit installed moves the entry of the handle it
+  ## replaced by that commit's change set; anything else is compared with
+  ## the front entry by content and, when it differs, spliced from the edit
+  ## between the two — or derived whole when the front entry is of other
+  ## settings.
+  for e in derivedMemo:
+    if e.text == text and e.settings == settings:
+      memoFront(e)
+      return e
+  if not lastCommit.isNil and text == lastCommit.after:
+    for e in derivedMemo:
+      if e.text == lastCommit.before and e.settings == settings:
+        let moved = incrementalDerivation(e, text, lastCommit)
+        memoFront(moved, replacing = e)
+        return moved
   if lastDerived.isNil or lastDerived.settings != settings:
-    lastDerived = fullDerivation(doc, settings)
-  elif not sameArray(lastDerived.doc, doc):
-    if not lastCommit.isNil and sameArray(lastDerived.doc, lastCommit.before) and
-       sameArray(doc, lastCommit.after):
-      lastDerived = incrementalDerivation(lastDerived, doc, lastCommit)
-    elif lastDerived.doc != doc:
-      lastDerived = incrementalDerivation(lastDerived, doc)
+    memoFront(fullDerivation(text, settings))
+  elif lastDerived.text.textLen != text.textLen or
+       lastDerived.text.text != text.text:
+    memoFront(incrementalDerivation(lastDerived, text), replacing = lastDerived)
   lastDerived
+
+proc memoEntryOf(text: SharedText): ref DerivedDocument =
+  ## The memo's derivation of `text`, or nil. Right after an edit the memo
+  ## holds the previous handle and the commit hint names this one: that
+  ## entry is moved across the one edit (O(edit)) rather than leaving the
+  ## caller to scan the whole text — a front end reads the caret after every
+  ## keystroke, and the scan cost 6 ms a read at 100,000 lines.
+  for e in derivedMemo:
+    if e.text == text: return e
+  if not lastCommit.isNil and text == lastCommit.after:
+    for e in derivedMemo:
+      if e.text == lastCommit.before:
+        let moved = incrementalDerivation(e, text, hint = lastCommit)
+        memoFront(moved, replacing = e)
+        return moved
+  nil
+
+proc derivedPosOf*(text: SharedText; offset: int; pos: var TextPos): bool =
+  ## The line and byte column of `offset` from the derived line index, when
+  ## the core's memo holds `text`'s derivation (it does right after any
+  ## operation on that document): O(log n) instead of a scan from the
+  ## document's start. False when the memo is of another document; the
+  ## caller then answers from the text.
+  let e = memoEntryOf(text)
+  if e.isNil: return false
+  pos = e.ctx.store.posOf(offset)
+  true
+
+proc derivedLineStart*(text: SharedText; line: int; offset: var int): bool =
+  ## The byte offset where 0-based `line` starts, from the derived line
+  ## index (O(log n)); false when the memo holds no derivation of `text`.
+  let e = memoEntryOf(text)
+  if e.isNil: return false
+  offset = e.ctx.store.offsetOf(textPos(line, 0))
+  true
+
+proc derivedLineCount*(text: SharedText; n: var int): bool =
+  ## The document's line count from the derived line index; false when the
+  ## memo holds no derivation of `text`.
+  let e = memoEntryOf(text)
+  if e.isNil: return false
+  n = e.ctx.store.lineCount
+  true
+
+proc initOpEnv*(text: SharedText; settings: WrapSettings; viewportRows = 20;
+                nowMs: int64 = 0): OpEnv =
+  ## `initOpEnv` over a document handle: the state's own
+  ## (`EditorState.docText`), so the derivation shares its bytes.
+  OpEnv(derived: derivedFor(text, settings),
+        settings: settings, viewportRows: max(1, viewportRows),
+        nowMs: nowMs)
 
 proc initOpEnv*(doc: string; settings: WrapSettings; viewportRows = 20;
                 nowMs: int64 = 0): OpEnv =
@@ -758,7 +883,7 @@ proc initOpEnv*(doc: string; settings: WrapSettings; viewportRows = 20;
   ## whether it reads the wrap column, and a timing signal is a side channel a
   ## suite can accidentally assert through. Both come from `lastDerived`,
   ## which is what keeps a motion from re-deriving an unchanged document.
-  OpEnv(derived: derivedFor(doc, settings),
+  OpEnv(derived: derivedFor(sharedText(doc), settings),
         settings: settings, viewportRows: max(1, viewportRows),
         nowMs: nowMs)
 
@@ -960,18 +1085,16 @@ proc mLineNumber(env: OpEnv; st: EditorState; r: SelectionRange;
 
 proc mMatchingBracket(env: OpEnv; st: EditorState; r: SelectionRange;
                       args: OpArgs): MotionLanding =
+  ## Vim's `%`: the first bracket at or after the caret on its line, and its
+  ## partner (`brackets.nim`, the scan the matching-bracket highlight uses).
   let doc = env.ctx.doc
-  var i = r.head
-  while i < doc.len and doc[i] notin {'(', ')', '[', ']', '{', '}', '<', '>'}:
-    if doc[i] == '\n': break
-    inc i
-  if i >= doc.len or doc[i] notin {'(', ')', '[', ']', '{', '}', '<', '>'}:
+  let i = firstBracketOnLineFrom(doc, r.head, MotionBracketPairs)
+  if i < 0:
     return refusedLanding(r, rrNoMatch)
-  let c = doc[i]
-  let p = partnerOf(c)
-  let j = if c in {'(', '[', '{', '<'}: matchForward(doc, i, c, p)
-          else: matchBackward(doc, i, p, c)
-  if j < 0: refusedLanding(r, rrNoMatch) else: landing(j)
+  let pair = pairFrom(doc, i, MotionBracketPairs)
+  if not pair.found: refusedLanding(r, rrNoMatch)
+  elif pair.a == i: landing(pair.b)
+  else: landing(pair.a)
 
 proc mSyntaxLeft(env: OpEnv; st: EditorState; r: SelectionRange;
                  args: OpArgs): MotionLanding =
@@ -1203,6 +1326,42 @@ proc withSelection(st: EditorState; ranges: seq[SelectionRange];
   result = st
   result.selection = editorSelection(ranges, primary)
 
+when true:
+  const EditedTextMaxBytes = 64 * 1024
+    ## The largest change (deleted plus inserted bytes) applied to the rope
+    ## instead of building the flat document.
+
+  func changedBytes(cs: ChangeSet): int =
+    for r in cs.changedRanges(individual = true):
+      result += (r.toA - r.fromA) + r.inserted.len
+
+  proc changesText(cs: ChangeSet; base: SharedText): bool =
+    ## Whether applying `cs` to `base` gives different bytes: a change set
+    ## that replaces a span with the same bytes is a no-op, as the flat
+    ## path's comparison found. Reads only the replaced spans.
+    if cs.newLength != cs.length: return true
+    for r in cs.changedRanges(individual = true):
+      if r.toA - r.fromA != r.inserted.len: return true
+      if rope.sliceBytes(base.ropeOf, r.fromA, r.toA) != r.inserted:
+        return true
+    false
+
+  proc editedText(base: SharedText; cs: ChangeSet): SharedText =
+    ## `cs` applied to `base`'s rope: a new handle with the rope only. The
+    ## base is not written (a rope is a value whose untouched nodes are
+    ## shared), so every holder of the old handle keeps its document.
+    var r = base.ropeOf
+    var shift = 0
+    for ch in cs.changedRanges(individual = true):
+      rope.replaceBytes(r, ch.fromA + shift, ch.toA + shift, ch.inserted)
+      shift += ch.inserted.len - (ch.toA - ch.fromA)
+    if base.hasFlatText:
+      let b = base
+      let edit = cs
+      sharedRope(r, proc (): string = edit.apply(b.text))
+    else:
+      sharedRope(r)
+
 proc commitChange*(st: EditorState; cs: ChangeSet;
                    newSelection = none(EditorSelection);
                    userEvent = ueInput; nowMs: int64 = 0): EditorState =
@@ -1275,9 +1434,34 @@ proc commitChange*(st: EditorState; cs: ChangeSet;
     if newSelection.isSome:
       result.selection = newSelection.get
     return
+  when true:
+    # PLAT-94: an edit of a document already held as a rope is applied to
+    # the rope, O(log n) per changed range, and the new handle has no flat
+    # bytes until something reads the whole text. A large change (a paste,
+    # a whole-file replace) still builds the flat document, which is no
+    # dearer than the change itself.
+    if cs.changedBytes <= EditedTextMaxBytes:
+      if not cs.changesText(st.docText):
+        if newSelection.isSome:
+          result.selection = newSelection.get
+        return
+      let after = editedText(st.docText, cs)
+      let selBefore = st.selection
+      let selAfter = if newSelection.isSome: newSelection.get
+                     else: mapSelection(selBefore, cs)
+      result.recordTransaction(
+        transaction(cs, some(selAfter), @[],
+                    @[Annotation(kind: anUserEvent, userEvent: userEvent),
+                      Annotation(kind: anTime, timeMs: nowMs)]),
+        st.docText.ropeOf, selBefore)
+      result.mapPositionTables(st, cs)
+      result.docText = after
+      lastCommit = CommitHint(before: st.docText, after: after, cs: cs)
+      if newSelection.isSome:
+        result.selection = newSelection.get
+      return
   let newDoc = cs.apply(st.doc)
-  if newDoc != st.doc:
-    lastCommit = CommitHint(before: shared(st.doc), after: shared(newDoc), cs: cs)
+  if newDoc.len != st.doc.len or newDoc != st.doc:
     let selBefore = st.selection
     let selAfter = if newSelection.isSome: newSelection.get
                    else: mapSelection(selBefore, cs)
@@ -1288,6 +1472,7 @@ proc commitChange*(st: EditorState; cs: ChangeSet;
       st.doc, selBefore)
     result.mapPositionTables(st, cs)
     result.doc = newDoc
+    lastCommit = CommitHint(before: st.docText, after: result.docText, cs: cs)
   if newSelection.isSome:
     result.selection = newSelection.get
 
@@ -1306,7 +1491,8 @@ proc editByRange(st: EditorState; env: OpEnv;
   ## KIND"*. It is a parameter of this helper rather than a lookup on the
   ## operation's name, because the name is not available here and a second
   ## table mapping names to kinds would be a second place for the two to drift.
-  applyTransaction(st, env, changeByRange(st.doc, st.selection, f), userEvent)
+  applyTransaction(st, env, changeByRange(st.docText.textLen, st.selection, f),
+                   userEvent)
 
 func noEdit(r: SelectionRange): RangeOutcome =
   RangeOutcome(edits: @[], effects: @[], range: r)
@@ -1950,12 +2136,25 @@ proc applyHistoryStep(st: EditorState; step: HistoryStep): EditorState =
   ## selections it stores are anchored to their events, so nothing needs
   ## clearing and `undo-selection` after an `undo` reports real history.
   result = st
-  let before = st.doc
-  result.doc = step.tr.changes.apply(before)
+  var onRope = false
+  when true:
+    # PLAT-94: an undo is an edit like any other; a small one moves the
+    # rope and leaves the flat text unbuilt, and the commit hint lets the
+    # derivation follow it as it follows a keystroke.
+    if step.tr.changes.changedBytes <= EditedTextMaxBytes:
+      let after = editedText(st.docText, step.tr.changes)
+      result.docText = after
+      result.history = recordStep(step, st.docText.ropeOf)
+      lastCommit = CommitHint(before: st.docText, after: after,
+                              cs: step.tr.changes)
+      onRope = true
+  if not onRope:
+    let before = st.doc
+    result.doc = step.tr.changes.apply(before)
+    result.history = recordStep(step, before)
   result.selection =
     if step.tr.selection.isSome: step.tr.selection.get
     else: mapSelection(st.selection, step.tr.changes)
-  result.history = recordStep(step, before)
   # The marks, the jump list and every line table move with the document,
   # through the SAME call `commitChange` makes (PLAT-31's §36a repair, which an
   # undo must not be a second route around). This was an inline copy of the
@@ -1965,22 +2164,22 @@ proc applyHistoryStep(st: EditorState; step: HistoryStep): EditorState =
   result.mapPositionTables(st, step.tr.changes)
 
 proc cUndo(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
-  let step = popUndo(st.history, st.doc, st.selection)
+  let step = popUndo(st.history, st.docText.textLen, st.selection)
   if step.isNone: return refused(st, rrEmptyHistory)
   settle(st, applyHistoryStep(st, step.get))
 
 proc cRedo(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
-  let step = popRedo(st.history, st.doc, st.selection)
+  let step = popRedo(st.history, st.docText.textLen, st.selection)
   if step.isNone: return refused(st, rrEmptyHistory)
   settle(st, applyHistoryStep(st, step.get))
 
 proc cUndoSelection(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
-  let step = popUndoSelection(st.history, st.doc, st.selection)
+  let step = popUndoSelection(st.history, st.docText.textLen, st.selection)
   if step.isNone: return refused(st, rrEmptyHistory)
   settle(st, applyHistoryStep(st, step.get))
 
 proc cRedoSelection(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
-  let step = popRedoSelection(st.history, st.doc, st.selection)
+  let step = popRedoSelection(st.history, st.docText.textLen, st.selection)
   if step.isNone: return refused(st, rrEmptyHistory)
   settle(st, applyHistoryStep(st, step.get))
 
@@ -2145,17 +2344,16 @@ proc cUnfold(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
 proc cToggleFold(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   settle(st, foldOp(env, st, none(bool)))
 
+proc indentScopesOf(env: OpEnv): IndentScopes =
+  var lines = newSeq[string](env.ctx.store.lineCount)
+  for i in 0 ..< lines.len: lines[i] = env.lineTextOf(i)
+  indentScopesOf(lines, env.settings.policy)
+
 proc foldableLines(env: OpEnv): seq[int] =
-  ## A line is foldable when the next line is indented further — which is the
-  ## same indentation-only rule `indent-block` uses, so folding and the
-  ## indent object cannot disagree about where a block is.
-  result = @[]
-  for line in 0 ..< env.ctx.store.lineCount - 1:
-    let a = env.lineTextOf(line)
-    let b = env.lineTextOf(line + 1)
-    if not isBlankLine(a) and not isBlankLine(b) and
-       indentWidthOf(b) > indentWidthOf(a):
-      result.add line
+  ## The lines that open an indentation scope (`folding.nim`): the rule every
+  ## front end draws its fold controls from, so `fold-all` folds exactly the
+  ## lines that show a chevron.
+  foldableLines(indentScopesOf(env))
 
 proc cFoldAll(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   var after = st
@@ -2628,17 +2826,12 @@ proc cToggleBlockComment(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
 proc foldBlockLines(env: OpEnv; st: EditorState): seq[int] =
   ## The foldable lines of the caret's indentation block: the caret's own
   ## foldable line and every foldable line nested under it.
-  let foldable = foldableLines(env)
+  let scopes = indentScopesOf(env)
   let line = env.lineOf(st.selection.mainRange.head)
-  if line notin foldable: return @[]
-  let base = indentWidthOf(env.lineTextOf(line))
+  if not scopes.opensScope(line): return @[]
   result = @[line]
-  var l = line + 1
-  while l < env.ctx.store.lineCount:
-    let t = env.lineTextOf(l)
-    if not isBlankLine(t) and indentWidthOf(t) <= base: break
-    if l in foldable: result.add l
-    inc l
+  for l in line + 1 .. scopes.scopeEnd(line):
+    if scopes.opensScope(l): result.add l
 
 proc cFoldRecursively(env: OpEnv; st: EditorState; args: OpArgs): OpResult =
   var after = st
@@ -3204,7 +3397,7 @@ proc applyOperationAt*(st: EditorState; index: int; args: OpArgs;
     return refused(st, rrRecursionLimit)
   let op = OperationTable[index]
   let d = VocabularyTable[op.decl]
-  let env = initOpEnv(st.doc, settings, viewportRows, nowMs)
+  let env = initOpEnv(st.docText, settings, viewportRows, nowMs)
 
   var res = case op.category
     of ocMotion:
@@ -3244,7 +3437,7 @@ proc applyOperationAt*(st: EditorState; index: int; args: OpArgs;
     res.state.recorded = res.state.recorded & @[op.name]
   # …and so is the last change, which `repeat-last-change` repeats. Only a
   # DOCUMENT change counts: Vim's `.` repeats an edit, not a motion.
-  if depth == 0 and res.outcome == ooActed and res.state.doc != st.doc and
+  if depth == 0 and res.outcome == ooActed and not sameDocument(res.state, st) and
      d.name notin ["undo", "redo", "repeat-last-change"]:
     res.state.lastChange = @[op.name]
   res

@@ -1,3 +1,6 @@
+// println!/eprintln! bypass the logger: use the log macros. Output meant for
+// the user carries an allow that says so (clippy.toml).
+#![deny(clippy::print_stdout, clippy::print_stderr)]
 #![allow(clippy::uninlined_format_args)]
 #![allow(clippy::expect_used)]
 #![allow(dead_code)]
@@ -115,10 +118,10 @@ pub mod event_db;
 pub mod expr_loader;
 pub mod flow_preloader;
 pub mod flow_supersession;
-pub mod move_cancel;
 pub mod in_memory_trace_reader;
 pub mod lang;
 pub mod macro_sourcemap;
+pub mod move_cancel;
 // Mixed-Trace implicit-language-switch: the span-driven active-altitude
 // resolver (spec `Planned-Features/Mixed-Trace-Implicit-Switch.md`, P1/P3).
 pub mod mixed_altitude;

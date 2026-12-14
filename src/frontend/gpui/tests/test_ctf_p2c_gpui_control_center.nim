@@ -386,16 +386,24 @@ suite "CTF-P2c: the GPUI control center":
           let bar = bars[0]{"styles"}{"bg"}.getStr.toLowerAscii
           check bar == p.actionRingInk
           check contrastRatio(bar, p.activeRow) >= 3.0
-          check contrastRatio(p.borderAction, p.activeRow) < 3.0   # the control
+          # The control: the action border (brand/500) is what the ring step
+          # replaces. It falls under 3:1 on Dark's selected row (2.47:1); on
+          # Light's, since the Light theme of 2026-11-19, it holds 3.08:1,
+          # and the ring step still reads stronger than it.
+          if mode == dmDark:
+            check contrastRatio(p.borderAction, p.activeRow) < 3.0
+          check contrastRatio(bar, p.activeRow) > contrastRatio(p.borderAction, p.activeRow)
       s.dispose()
 
   test "the Initiatives panel's status marks hold 3:1 on the plain panel, by markOnPanel":
     # In Light the success and warning icon inks are 2.55 and 2.76:1 on the
     # panel (#e6e2db), a milestone's other mark 2.42:1 and planned (the
     # border role) 1.92:1, under WCAG 2.2 SC 1.4.11's 3:1. A row on the
-    # plain panel draws its state dot, its sessions' dots, its legend's marks
-    # and its bar's segments by `markOnPanel`; the band and the selected row
-    # keep the icon inks; planned is grey/400 in Light on every ground.
+    # plain panel draws its legend's marks and its bar's segments by
+    # `markOnPanel`; the band and the selected row keep the icon inks;
+    # planned is grey/400 in Light on every ground. Its own line and its
+    # sessions' lines draw their progress pies (CTF-P1d), never a mark: the
+    # cover test holds each pie's inks to the fill under its row.
     proc markFact(m: MarkStyle): string =
       if m.ring: "ring:" & m.colour else: m.colour
     var problems: seq[string]
@@ -426,22 +434,10 @@ suite "CTF-P2c: the GPUI control center":
         if a.hasKey("data-ah-mark"):
           let got = a{"data-ah-mark"}.getStr.toLowerAscii
           if ctx == "legend": legend.add got
+          elif ctx.startsWith("session:"):
+            problems.add where & " a session line still draws a status mark " & got
           else:
-            let (kind, want) =
-              if ctx.startsWith("session:"):
-                let att = parseEnum[SessionAttention](ctx["session:".len .. ^1])
-                ("session " & $att, p.markOnPanel(p.markOf(att), ground))
-              else:
-                ("initiative", p.markOnPanel(p.markOf(
-                   parseEnum[InitiativeState](where.split(' ')[^1])), ground))
-            inc checked
-            if got != markFact(want):
-              problems.add where & " " & kind & " mark is " & got & ", not " & markFact(want)
-            if ground == p.panel:
-              if contrastRatio(want.colour, ground) < StatusMarkFloor:
-                problems.add where & " " & kind & " mark under 3:1 on the panel"
-              if p.mode == dmLight: onPanel.add kind.split(' ')[0] & " " &
-                (if ctx.startsWith("session:"): ctx["session:".len .. ^1] else: where.split(' ')[^1])
+            problems.add where & " the initiative's line still draws a status mark " & got
       for c in n{"children"}.getElems:
         walk(c, p, ground, ctx, where, segments, legend, problems, onPanel, checked)
     proc rows(n: JsonNode; into: var seq[JsonNode]) =
@@ -484,7 +480,7 @@ suite "CTF-P2c: the GPUI control center":
           m.dispose()
     for problem in problems: echo "  ", problem
     check problems.len == 0
-    for key in ["session running", "session needs-input", "segment completed"]:
+    for key in ["segment completed"]:
       if key notin onPanel: echo "  never on the panel: ", key
       check key in onPanel
     check checked > 0
@@ -495,7 +491,7 @@ suite "CTF-P2c: the GPUI control center":
     check ahPalette(dmLight).plannedMark == DesignPrimitiveHex[dpColorsGrey400][dmLight]
     check ahPalette(dmLight).plannedMark == "#727272"
     check ahPalette(dmLight).trackPlanned == DesignTokenHex[dtColorsUiBorderPrimary][dmLight]
-    check ahPalette(dmLight).trackPlanned == "#aca494"
+    check ahPalette(dmLight).trackPlanned == "#a8a49c"
 
   test "the initiative popup's header word is its session lines' ink, 4.5:1 on the popup":
     # The header drew the raw roles (`stateWordColour`): Light's needs input
@@ -556,9 +552,12 @@ suite "CTF-P2c: the GPUI control center":
     # `needs input` everywhere GPUI draws it (the popup, the panel's rows,
     # its band, the selected row): amber/800 where it holds 4.5:1, amber/900
     # where it does not. Orange/800 (#9a3412) was 7.8 CIEDE2000 from failed.
+    # Every Light ground holds amber/800 since the Light theme of 2026-11-19
+    # (the selected row, #d9d6d1, at 4.89:1); amber/900 is the step for a
+    # ground that does not, as the rule above checks.
     let l = ahPalette(dmLight)
     for (ground, ink) in [(l.ground, "#92400e"), (l.panel, "#92400e"), (l.menu, "#92400e"),
-                          (l.activeRow, "#78350f")]:
+                          (l.activeRow, "#92400e")]:
       check l.initiativeSessionWordColour(saNeedsInput, ground) == ink
       check contrastRatio(ink, ground) >= StatusTextFloor
 
@@ -803,15 +802,14 @@ suite "CTF-P2c: the GPUI gaze mark has the web's size":
     check problems.len == 0
 
 const
-  WebStatusRightInsetPx = 8
+  WebStatusRightInsetPx = 18
     ## The web's mark is the first item of the status bar's right-hand zone
-    ## (`.status-right`, which the story prepends it to), and nothing follows
-    ## it there in the story: so it ends at that zone's `padding-right:
-    ## 0.5rem` (`#status #status-base .status-right`,
-    ## src/frontend/styles/components/status_bar.styl). That rule spells the
-    ## 0.5rem itself; it is the same 8px as `PANEL_INSET`
-    ## (src/frontend/styles/components/button.styl), which GPUI's `EdgePx`
-    ## takes.
+    ## (`.status-right`, which the story prepends it to). The zone's location
+    ## readout (`#location-status`) follows it, empty in the story but drawn,
+    ## so the mark ends at the zone's `gap: 0.5rem` plus its `padding-right:
+    ## 0.625rem` (`#status #status-base .status-right`,
+    ## src/frontend/styles/components/status_bar.styl): 8 + 10. GPUI's
+    ## `EdgePx` takes the same two.
   EdgeTolerancePx = 1.0
     ## Whole pixels: the layout judge's 2% of the window lets a 4px move
     ## through, and this does not.
@@ -821,9 +819,9 @@ proc side(n: JsonNode; style: string): float =
   if n{"styles"}{style}.isNil: 0.0 else: pxOf(n{"styles"}{style}.getStr)
 
 suite "CTF-P2c: the GPUI gaze mark ends where the web's does":
-  test "its right edge is 8px from the window's, at the sidebar and the laptop":
+  test "its right edge is 18px from the window's, at the sidebar and the laptop":
     # The web's number is also the committed capture's: the `gaze-mark`
-    # region ends at 352 of 360 and 1432 of 1440.
+    # region ends at 342 of 360 and 1422 of 1440.
     let record = loadWebRecord(repoRoot / "src" / "tests" / "visual" /
                                "agent-harbor-web-regions.json")
     var compared = 0

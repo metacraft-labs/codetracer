@@ -1,10 +1,11 @@
 import
   std / [ async, jsffi, json, strutils, strformat, os, tables ],
   electron_vars, server_config, base_handlers, config, lsp_bridge,
-  visual_replay_player, window_routing,
+  visual_replay_player, window_routing, agent_harbor_follower,
+  nested_tiling_main,
   ../lib/[ jslib, electron_lib ],
   ../[ types, config as frontend_config ],
-  ../../common/[ paths, ct_logging, window_policy ]
+  ../../common/[ paths, ct_logging, window_policy, config_file_write ]
 
 var
   backendManagerProcess*: NodeSubProcess = nil
@@ -156,6 +157,10 @@ proc createMainWindow*(config: Config = nil): js =
 
     win.on("close", proc(e: js) = onWindowClose(win, e))
 
+    # PLAT-98: a window manager's nested-tiling socket, when one is
+    # advertised, once the renderer can answer it.
+    win.webContents.on("did-finish-load", proc() = startNestedTilingMain(win))
+
     when defined(ctmacos):
       # macOS hides the traffic-light buttons in native fullscreen, so the
       # caption bar must stop reserving space for them (and drop the divider
@@ -265,10 +270,11 @@ proc onSaveConfig*(sender: js, response: jsobject(name=cstring, layout=cstring, 
     else:
       sanitizeDefaultLayoutJson(response.layout)
 
-  # Save layout to file (directory should already exist from app startup)
-  let errWrite = await fsWriteFileWithErr(cstring(layoutFilePath), layoutToSave)
-  if not errWrite.isNil:
-    errorPrint "save layout config error: ", errWrite
+  # Through `common/config_file_write`: a layout the user keeps in dotfiles
+  # (a symlink or hardlink) stays linked, and a crash leaves it whole.
+  let written = writeConfigFile(layoutFilePath, $layoutToSave)
+  if not written.ok:
+    errorPrint "save layout config error: ", written.message
   else:
     infoPrint fmt"Layout saved to {layoutFilePath} (editMode={response.isEditMode})"
 
@@ -308,9 +314,9 @@ proc onSaveAutoHideState*(sender: js,
     return
   let statePath = frontend_config.userLayoutDir / "auto_hide_state.json"
   let payload = if response.state.isNil: cstring"{}" else: response.state
-  let errWrite = await fsWriteFileWithErr(cstring(statePath), payload)
-  if not errWrite.isNil:
-    errorPrint "save auto-hide state error: ", errWrite
+  let written = writeConfigFile(statePath, $payload)
+  if not written.ok:
+    errorPrint "save auto-hide state error: ", written.message
   else:
     debugPrint "index: auto-hide state saved to ", statePath
 
@@ -337,10 +343,16 @@ proc onResetLayout*(sender: js, response: js) {.async.} =
   ## An absent file is the ordinary case (a user who never rearranged), not an
   ## error: the unlink's answer is logged, never fatal.
   for name in DesktopLayoutFiles:
+    # `removeConfigFile` deletes a plain file but EMPTIES a linked one, so
+    # a layout stowed from dotfiles is reset without losing its link; the
+    # loaders below read an empty layout file exactly as a missing one.
     let path = frontend_config.userLayoutDir / name
-    let err = await fsUnlinkWithErr(cstring(path))
-    if err.isNil:
-      infoPrint "reset-layout: removed ", path
+    let removed = removeConfigFile(path)
+    if removed.outcome in {cwoRemoved, cwoEmptied}:
+      infoPrint "reset-layout: ", (if removed.outcome == cwoEmptied: "emptied "
+                                   else: "removed "), path
+    elif not removed.ok:
+      warnPrint "reset-layout: ", removed.message
   let edit = not response.isNil and not response.isUndefined and
     cast[bool](response[cstring"edit"])
   let layout =
@@ -429,6 +441,9 @@ proc registerDesktopWindow*(win: JsObject): AppWindow =
     let w = registerAppWindow(win.id.to(int), contents.id.to(int), win, send)
     win.on(cstring"closed", proc() =
       infoPrint "index: window ", $w.id, " closed"
+      # The window no longer follows Agent Harbor; the app's follower stops
+      # with the last one (D92, `index/agent_harbor_follower`).
+      agentHarborWindowClosed(w.id)
       for replay in closeAppWindow(w):
         infoPrint "index: no window shows replay ", $replay, " any more: stopping it"
         if not replayOrphaned.isNil:

@@ -20,9 +20,36 @@ ah extensions options codetracer --scope org \
 every session of that Agent Harbor home. `remove` without `--purge` takes it
 out of that set again, so only a task that names it gets it.
 
-The two options name the binaries the agent's session starts; their defaults
-are the bare names `session-manager` and `replay-server`, found on the agent's
-`PATH`. Agent Harbor keeps one installed copy per Extension name and resolves
+The first two options name the binaries the agent's session starts; their
+defaults are the bare names `session-manager` and `replay-server`, found on the
+agent's `PATH`.
+
+Three more options carry the licence a session's replays run under, which an
+agent's environment does not carry: `license_file` (the licence file, as
+`CODETRACER_LICENSE_FILE`), `data_home` (CodeTracer's data directory, where the
+replay keeps its per-user state, as `CODETRACER_DATA_HOME`) and
+`dev_license_verifying_key` (the base64 public key a development build of the
+replay verifies licences against, as
+`CODETRACER_DEV_LICENSE_VERIFYING_KEY_BASE64`; release builds ignore it). Each
+is empty by default, which leaves the replay's own defaults. The first two are
+meant to be set per task, to a directory made for that task:
+
+```json
+"extensions": {"with": [{"name": "codetracer",
+  "options": {"license_file": "/run/task/licence/licence.ctl",
+              "data_home": "/run/task/licence/codetracer"}}]}
+```
+
+Agent Harbor gives the server every `env` entry of the manifest, with an
+option that is not set interpolated as the empty string, so each of these three
+is a CodeTracer variable that CodeTracer reads as unset when it is empty: the
+replay then uses its own defaults (the default licence path; the data directory
+`$CODETRACER_HOME/data`, else `$XDG_DATA_HOME/codetracer`, else
+`~/.local/share/codetracer`). None of them is a variable other programs read, so
+the agent's own `XDG_DATA_HOME` reaches the server and everything it starts
+unchanged.
+
+Agent Harbor keeps one installed copy per Extension name and resolves
 a session's request to it by name, so a session relaunched later runs
 whatever copy is installed then: install once per environment, from the build
 that environment runs.

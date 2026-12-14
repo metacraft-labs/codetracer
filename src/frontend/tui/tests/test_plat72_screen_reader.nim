@@ -26,10 +26,12 @@
 ## Templates, not procs, for anything that calls `check`.
 
 import std/[json, options, os, sequtils, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim_tui
 import codetracer_embed
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../app/runtime
 import ../app/tui_app
@@ -342,6 +344,6 @@ suite "the screen-reader mode, Tier 1 (§9.4)":
       ck visited[0] != visited[1]
       s.close()
 
-  test "the count":
+  whenEveryTestRan "the count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

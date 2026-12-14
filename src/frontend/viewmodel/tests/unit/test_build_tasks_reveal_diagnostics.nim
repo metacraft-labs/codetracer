@@ -50,6 +50,7 @@
 ## runs, on the host filesystem the lane exposes with `-sNODERAWFS`.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[owner, signals, computation]
 
@@ -576,7 +577,6 @@ suite "the editor's marks":
 when not defined(js):
   removeDir(projectDir)
 
-suite "the count":
-  test "every assertion ran":
-    checkpoint("asserted: " & $asserted)
-    check asserted == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  checkpoint("asserted: " & $asserted)
+  check asserted == ExpectedAssertions

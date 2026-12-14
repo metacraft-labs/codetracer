@@ -38,6 +38,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 # `product_mode` — `ProductMode`, `sourceOriginFor`, the stale-trace verdict
 # and `slugOfPreservedRow` — comes from the CORE through the sanctioned facade,
@@ -372,7 +373,7 @@ suite "PLAT-16 §5: `:build`, `:run` and `:cancel` on the prompt":
     # recording predates", and through the shipped binary in
     # `tests/real_terminal/test_real_edit_mode.nim`.
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

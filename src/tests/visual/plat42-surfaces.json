@@ -5,12 +5,12 @@
     "Regenerate with `just plat42-surfaces-record`. Asserted by",
     "src/frontend/gpui/tests/test_plat42_surfaces.nim, which reads no binary."
   ],
-  "takenAt": "2026-11-08T08:56:04Z",
+  "takenAt": "2026-12-09T18:11:33Z",
   "host": "gpu-server-001",
   "scenarios": {
     "entry-shell": {
       "replayOps": "",
-      "planSha256": "9d49734751b707ab90fbb75f329beba40b55ea147036ef43eef87ced52bec189",
+      "planSha256": "9671adb65814125a865fcd436898ca6853dcd42f58fec84e39dc7c5a209c83cf",
       "rowCount": 45,
       "rows": [
         {
@@ -512,7 +512,7 @@
     },
     "stepped-editor": {
       "replayOps": "stepIn=5",
-      "planSha256": "a8ee3427a7e0d787720c0985f82b932d171114594a5f2e22b876025053a84805",
+      "planSha256": "1e1994b604b63ebe595969659bfdf26889133f5c2ecb9a04a483e8550a9b07e6",
       "rowCount": 45,
       "rows": [
         {
@@ -860,55 +860,55 @@
           "row": 53,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "OPERATIONS=@[(\"+\", <function add at 0x7d\u2026",
+          "values": "OPERATIONS=@[(\"+\", <function add at 0x75\u2026",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "53OPERATIONS = {OPERATIONS@[(\"+\", <function add at 0x7d\u2026",
+          "text": "53OPERATIONS = {OPERATIONS@[(\"+\", <function add at 0x75\u2026",
           "code": "OPERATIONS = {"
         },
         {
           "row": 54,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "add=<function add at 0x7d632d1aea\u2026",
+          "values": "add=<function add at 0x75a60285ec\u2026",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "54    \"+\": add,add<function add at 0x7d632d1aea\u2026",
+          "text": "54    \"+\": add,add<function add at 0x75a60285ec\u2026",
           "code": "    \"+\": add,"
         },
         {
           "row": 55,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "sub=<function sub at 0x7d632d1acd\u2026",
+          "values": "sub=<function sub at 0x75a60285ce\u2026",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "55    \"-\": sub,sub<function sub at 0x7d632d1acd\u2026",
+          "text": "55    \"-\": sub,sub<function sub at 0x75a60285ce\u2026",
           "code": "    \"-\": sub,"
         },
         {
           "row": 56,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "mul=<function mul at 0x7d632d1ace\u2026",
+          "values": "mul=<function mul at 0x75a60285cf\u2026",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "56    \"*\": mul,mul<function mul at 0x7d632d1ace\u2026",
+          "text": "56    \"*\": mul,mul<function mul at 0x75a60285cf\u2026",
           "code": "    \"*\": mul,"
         },
         {
           "row": 57,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "div=<function div at 0x7d632d1acc\u2026",
+          "values": "div=<function div at 0x75a60285cd\u2026",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "57    \"/\": div,div<function div at 0x7d632d1acc\u2026",
+          "text": "57    \"/\": div,div<function div at 0x75a60285cd\u2026",
           "code": "    \"/\": div,"
         },
         {
@@ -1014,7 +1014,7 @@
     },
     "advanced-state": {
       "replayOps": "stepIn=5,next=3",
-      "planSha256": "eb0c631181d03a1d8dbde554d8f831c9c6fc71808e94de59650b7c749cf5ce45",
+      "planSha256": "8e373d6b6bc86990bb45510475f5110bea4e5b0eeb3f02809dff872663d8a3f9",
       "rowCount": 45,
       "rows": [
         {
@@ -1230,55 +1230,55 @@
           "row": 53,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "OPERATIONS=@[(\"+\", <function add at 0x7d\u2026",
+          "values": "OPERATIONS=@[(\"+\", <function add at 0x75\u2026",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "53OPERATIONS = {OPERATIONS@[(\"+\", <function add at 0x7d\u2026",
+          "text": "53OPERATIONS = {OPERATIONS@[(\"+\", <function add at 0x75\u2026",
           "code": "OPERATIONS = {"
         },
         {
           "row": 54,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "add=<function add at 0x7d632d1aea\u2026",
+          "values": "add=<function add at 0x75a60285ec\u2026",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "54    \"+\": add,add<function add at 0x7d632d1aea\u2026",
+          "text": "54    \"+\": add,add<function add at 0x75a60285ec\u2026",
           "code": "    \"+\": add,"
         },
         {
           "row": 55,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "sub=<function sub at 0x7d632d1acd\u2026",
+          "values": "sub=<function sub at 0x75a60285ce\u2026",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "55    \"-\": sub,sub<function sub at 0x7d632d1acd\u2026",
+          "text": "55    \"-\": sub,sub<function sub at 0x75a60285ce\u2026",
           "code": "    \"-\": sub,"
         },
         {
           "row": 56,
           "pointer": "eptExecution",
           "mark": "emNone",
-          "values": "mul=<function mul at 0x7d632d1ace\u2026",
+          "values": "mul=<function mul at 0x75a60285cf\u2026",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "#404040",
-          "text": "56    \"*\": mul,mul<function mul at 0x7d632d1ace\u2026",
+          "text": "56    \"*\": mul,mul<function mul at 0x75a60285cf\u2026",
           "code": "    \"*\": mul,"
         },
         {
           "row": 57,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "div=<function div at 0x7d632d1acc\u2026",
+          "values": "div=<function div at 0x75a60285cd\u2026",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "57    \"/\": div,div<function div at 0x7d632d1acc\u2026",
+          "text": "57    \"/\": div,div<function div at 0x75a60285cd\u2026",
           "code": "    \"/\": div,"
         },
         {
@@ -1516,7 +1516,7 @@
     },
     "returned-calltrace": {
       "replayOps": "stepIn=21,stepOut=1",
-      "planSha256": "4f5169da834d8214f3a15d8fa3a836ba56bb9a43ea7209016649069489f5560e",
+      "planSha256": "9714f8bb4e4a23de843af28727ffe3212b24e3fe6dc3a41555ee168da1b02c46",
       "rowCount": 45,
       "rows": [
         {
@@ -1820,11 +1820,11 @@
           "row": 99,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "return=nil",
+          "values": "",
           "flow": "efsUnknown",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "99def main():returnnil",
+          "text": "99def main():",
           "code": "def main():"
         },
         {
@@ -1963,22 +1963,22 @@
           "row": 112,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "<stdout>=checksum = 73\n|results=@[5, 7, 42, 17, 2]",
+          "values": "<stdout>=checksum = 73|results=@[5, 7, 42, 17, \u2026]",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "112    print(\"checksum = %d\" % sum(results))<stdout>checksum = 73\nresults@[5, 7,",
+          "text": "112    print(\"checksum = %d\" % sum(results))<stdout>checksum = 73results@[5, 7, ",
           "code": "    print(\"checksum = %d\" % sum(results))"
         },
         {
           "row": 113,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "results=@[5, 7, 42, 17, 2]|return=nil",
+          "values": "results=@[5, 7, 42, 17, \u2026]",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "113    return resultsresults@[5, 7, 42, 17, 2]returnnil",
+          "text": "113    return resultsresults@[5, 7, 42, 17, \u2026]",
           "code": "    return results"
         },
         {
@@ -2018,7 +2018,7 @@
     },
     "continued-event-log": {
       "replayOps": "continueForward=1",
-      "planSha256": "1d3bb934096045f80a8382e3721314e35a0a74df38d4e982a63c814e6823deb2",
+      "planSha256": "4387777fecf785dacfe8c9d0c69a457ab094ac8cfabcfcebe7c103fd24b82724",
       "rowCount": 45,
       "rows": [
         {
@@ -2322,11 +2322,11 @@
           "row": 99,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "return=nil",
+          "values": "",
           "flow": "efsUnknown",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "99def main():returnnil",
+          "text": "99def main():",
           "code": "def main():"
         },
         {
@@ -2465,22 +2465,22 @@
           "row": 112,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "<stdout>=checksum = 73\n|results=@[5, 7, 42, 17, 2]",
+          "values": "<stdout>=checksum = 73|results=@[5, 7, 42, 17, \u2026]",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "112    print(\"checksum = %d\" % sum(results))<stdout>checksum = 73\nresults@[5, 7,",
+          "text": "112    print(\"checksum = %d\" % sum(results))<stdout>checksum = 73results@[5, 7, ",
           "code": "    print(\"checksum = %d\" % sum(results))"
         },
         {
           "row": 113,
           "pointer": "eptExecution",
           "mark": "emNone",
-          "values": "results=@[5, 7, 42, 17, 2]|return=nil",
+          "values": "results=@[5, 7, 42, 17, \u2026]",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "#404040",
-          "text": "113    return resultsresults@[5, 7, 42, 17, 2]returnnil",
+          "text": "113    return resultsresults@[5, 7, 42, 17, \u2026]",
           "code": "    return results"
         },
         {
@@ -2520,7 +2520,7 @@
     },
     "breakpoint-editor": {
       "replayOps": "stepIn=5,setBreakpoint@1",
-      "planSha256": "edd3e7771193871a5d2dffcdb7ff80baa11d608fb4fba09e6cc4aaa9c6b2b05a",
+      "planSha256": "51a7b0599efc219379dcc149e4782f4f446e505aafc3634f27ee0cd70bdd9b01",
       "rowCount": 45,
       "rows": [
         {
@@ -2868,55 +2868,55 @@
           "row": 53,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "OPERATIONS=@[(\"+\", <function add at 0x7d\u2026",
+          "values": "OPERATIONS=@[(\"+\", <function add at 0x75\u2026",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "53OPERATIONS = {OPERATIONS@[(\"+\", <function add at 0x7d\u2026",
+          "text": "53OPERATIONS = {OPERATIONS@[(\"+\", <function add at 0x75\u2026",
           "code": "OPERATIONS = {"
         },
         {
           "row": 54,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "add=<function add at 0x7d632d1aea\u2026",
+          "values": "add=<function add at 0x75a60285ec\u2026",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "54    \"+\": add,add<function add at 0x7d632d1aea\u2026",
+          "text": "54    \"+\": add,add<function add at 0x75a60285ec\u2026",
           "code": "    \"+\": add,"
         },
         {
           "row": 55,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "sub=<function sub at 0x7d632d1acd\u2026",
+          "values": "sub=<function sub at 0x75a60285ce\u2026",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "55    \"-\": sub,sub<function sub at 0x7d632d1acd\u2026",
+          "text": "55    \"-\": sub,sub<function sub at 0x75a60285ce\u2026",
           "code": "    \"-\": sub,"
         },
         {
           "row": 56,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "mul=<function mul at 0x7d632d1ace\u2026",
+          "values": "mul=<function mul at 0x75a60285cf\u2026",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "56    \"*\": mul,mul<function mul at 0x7d632d1ace\u2026",
+          "text": "56    \"*\": mul,mul<function mul at 0x75a60285cf\u2026",
           "code": "    \"*\": mul,"
         },
         {
           "row": 57,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "div=<function div at 0x7d632d1acc\u2026",
+          "values": "div=<function div at 0x75a60285cd\u2026",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "57    \"/\": div,div<function div at 0x7d632d1acc\u2026",
+          "text": "57    \"/\": div,div<function div at 0x75a60285cd\u2026",
           "code": "    \"/\": div,"
         },
         {
@@ -3024,8 +3024,8 @@
   "flowTrace": "noir_space_ship-f9f31b01a0d2",
   "flowScenarios": {
     "noir-declined-arm": {
-      "replayOps": "stepIn=28",
-      "planSha256": "307830c2d65407688c7cf4977784f08b3a8d4950b72023fd668a6ec19f5ada64",
+      "replayOps": "stepIn=15",
+      "planSha256": "e3bf8e8e05c9c1d07b7aedafb37ef090d42caba74860aa97ab231c4a2085b21e",
       "rowCount": 45,
       "rows": [
         {
@@ -3263,7 +3263,7 @@
           "row": 22,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "initial_shield=0x2710|remaining_shield=0x2710|mass=0x64|return=nil",
+          "values": "initial_shield=10000|remaining_shield=10000|mass=100",
           "flow": "efsUnknown",
           "codeOpacity": "",
           "rowBackground": "",
@@ -3307,7 +3307,7 @@
           "row": 26,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "shield_pct=0x64|initial_shield=0x2710|remaining_shield=0x2710",
+          "values": "shield_pct=100|initial_shield=10000|remaining_shield=10000",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
@@ -3318,33 +3318,33 @@
           "row": 27,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "damage=0x0",
+          "values": "damage=0",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "27    let mut damage = 0;damage0x0",
+          "text": "27    let mut damage = 0;damage0",
           "code": "    let mut damage = 0;"
         },
         {
           "row": 28,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "shield_pct=0x64",
+          "values": "shield_pct=100",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "28    if(shield_pct == 100){shield_pct0x64",
+          "text": "28    if(shield_pct == 100){shield_pct100",
           "code": "    if(shield_pct == 100){"
         },
         {
           "row": 29,
           "pointer": "eptExecution",
           "mark": "emNone",
-          "values": "damage=0x0|mass=0x64",
+          "values": "damage=0|mass=100",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "#404040",
-          "text": "29        damage = mass * 1;damage0x0mass0x64",
+          "text": "29        damage = mass * 1;damage0mass100",
           "code": "        damage = mass * 1;"
         },
         {
@@ -3395,11 +3395,11 @@
           "row": 34,
           "pointer": "eptNone",
           "mark": "emNone",
-          "values": "damage=0x64|remaining_shield=0x2710|return=nil",
+          "values": "damage=100|remaining_shield=10000",
           "flow": "efsTaken",
           "codeOpacity": "",
           "rowBackground": "",
-          "text": "34    if(damage as u32 > remaining_shield as u32){damage0x64remaining_shield0x27",
+          "text": "34    if(damage as u32 > remaining_shield as u32){damage100remaining_shield10000",
           "code": "    if(damage as u32 > remaining_shield as u32){"
         },
         {

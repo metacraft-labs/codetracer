@@ -44,6 +44,7 @@
 ## `programResult` goes to 1.
 
 import std/[os, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 # The one module that knows where a published specification document is
 # (`CT_SPECS_DIR`, or the workspace sibling, at the `spec/` layout).
 import ../../../test_support/spec_documents
@@ -1162,7 +1163,7 @@ suite "CTUI-11 Tier 1: capability resolution":
     ck probeWanted(xterm, initCapabilityFlags(forceTrueColor = true))
     ck not probeWanted(initTerminalEnv(term = "dumb"), initCapabilityFlags())
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

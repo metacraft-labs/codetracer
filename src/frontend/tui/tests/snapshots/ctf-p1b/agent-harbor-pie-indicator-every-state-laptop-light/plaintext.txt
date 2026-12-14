@@ -1,6 +1,6 @@
                 0% 16% 50% 84%  100%  unknown
                                                                                                                                                                                     
- Window
+ Window / Menu / Band
  needs input     ○  ◔   ◑   ◕     ●      ◌
  running/working ○  ◔   ◑   ◕     ●      ◌
  queued          ○  ◔   ◑   ◕     ●      ◌
@@ -16,7 +16,7 @@
  idle            ○  ◔   ◑   ◕     ●      ◌
  ended/done      ○  ◔   ◑   ◕     ●      ◌
                                                                                                                                                                                     
- Active tab
+ Active tab / Selected row
  needs input     ○  ◔   ◑   ◕     ●      ◌
  running/working ○  ◔   ◑   ◕     ●      ◌
  queued          ○  ◔   ◑   ◕     ●      ◌
@@ -24,15 +24,7 @@
  idle            ○  ◔   ◑   ◕     ●      ◌
  ended/done      ○  ◔   ◑   ◕     ●      ◌
                                                                                                                                                                                     
- Selected row
- needs input     ○  ◔   ◑   ◕     ●      ◌
- running/working ○  ◔   ◑   ◕     ●      ◌
- queued          ○  ◔   ◑   ◕     ●      ◌
- failed/blocked  ○  ◔   ◑   ◕     ●      ◌
- idle            ○  ◔   ◑   ◕     ●      ◌
- ended/done      ○  ◔   ◑   ◕     ●      ◌
-                                                                                                                                                                                    
- Menu
+ Strip
  needs input     ○  ◔   ◑   ◕     ●      ◌
  running/working ○  ◔   ◑   ◕     ●      ◌
  queued          ○  ◔   ◑   ◕     ●      ◌
@@ -47,6 +39,14 @@
                                                                                                                                                                                     
  reader: running, 8 of 50 steps, 16%
  reader: running, progress unknown
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
+                                                                                                                                                                                    
                                                                                                                                                                                     
                                                                                                                                                                                     
                                                                                                                                                                                     

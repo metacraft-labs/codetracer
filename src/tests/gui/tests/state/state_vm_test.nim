@@ -24,8 +24,10 @@ import isonim/viewmodel
 import backend/backend_service
 import backend/mock_backend
 import store/types
+import store/locals_answer
 import store/replay_data_store
 import viewmodels/state_vm
+import views/state_view
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -712,4 +714,93 @@ suite "StateVM DB-trace state panel population":
       check vm.codeStateLine.val == "12 | let y = 4;"
       check vm.currentVariables.val.len == 2
 
+      dispose()
+
+suite "StateVM Nim AST (NimNode) tree & treeRepr tooltip":
+
+  test "localsAnswerOf decodes NimNode Variant tree for recursive expansion and rich tooltip":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createStateVM(store)
+      drain()
+
+      # Wire-exact `ct/load-locals` JSON shape produced by replay-server for
+      # `defOpcodes`'s `result` (`StmtList -> ConstSection -> ConstDef -> Postfix/Empty/UInt8Lit`)
+      # and `names` (`ArgList -> Ident "opReset"`).
+      let nimType = %*{"langType": "NimNode", "cType": "NimNode", "kind": 0,
+                       "labels": [], "memberTypes": []}
+      proc jLeaf(tag: string; payload: JsonNode): JsonNode =
+        %*{"kind": 28, "activeVariant": tag, "activeVariantValue": payload, "typ": nimType}
+      proc jBranch(tag: string; elems: seq[JsonNode]): JsonNode =
+        var arr = newJArray()
+        for e in elems: arr.add(e)
+        %*{"kind": 28, "activeVariant": tag,
+           "activeVariantValue": %*{"kind": 0, "elements": arr, "elementsTotal": elems.len, "typ": nimType},
+           "typ": nimType}
+
+      let identStar = jLeaf("Ident", %*{"kind": 9, "text": "*", "typ": nimType})
+      let identOp = jLeaf("Ident", %*{"kind": 9, "text": "opReset", "typ": nimType})
+      let emptyNode = jLeaf("Empty", %*{"kind": 30, "typ": nimType})
+      let lit17 = jLeaf("UInt8Lit", %*{"kind": 7, "i": "17", "typ": nimType})
+      let resultNode = jBranch("StmtList", @[
+        jBranch("ConstSection", @[
+          jBranch("ConstDef", @[
+            jBranch("Postfix", @[identStar, identOp]),
+            emptyNode,
+            lit17,
+          ])
+        ])
+      ])
+      let namesNode = jBranch("ArgList", @[identOp])
+
+      let payload = %*{
+        "locals": [
+          {"expression": "names", "value": namesNode},
+          {"expression": "result", "value": resultNode},
+        ]
+      }
+      let ans = localsAnswerOf(payload)
+      check ans.ok
+      store.updateLocals(ans.rows)
+
+      # Collapsed state: 2 top-level rows, both expandable with rich tooltips.
+      let collapsed = getStateViewState(vm)
+      check collapsed.variables.len == 2
+      check collapsed.variables[0].name == "names"
+      check collapsed.variables[0].value == "ArgList (1 child)"
+      check collapsed.variables[0].hasChildren
+      check collapsed.variables[0].hasRichTooltip
+      check collapsed.variables[1].name == "result"
+      check collapsed.variables[1].value == "StmtList (1 child)"
+      check collapsed.variables[1].hasChildren
+      check collapsed.variables[1].hasRichTooltip
+
+      # Recursively expand `result` -> `[0]` -> `[0]` -> `[0]`.
+      vm.toggleExpand("result")
+      vm.toggleExpand("result.[0]")
+      vm.toggleExpand("result.[0].[0]")
+      vm.toggleExpand("result.[0].[0].[0]")
+      let expanded = getStateViewState(vm)
+      var labels: seq[string] = @[]
+      for row in expanded.variables:
+        labels.add($row.depth & ":" & row.name & "=" & row.value)
+      check "1:[0]=ConstSection (1 child)" in labels
+      check "2:[0]=ConstDef (3 children)" in labels
+      check "3:[0]=Postfix (2 children)" in labels
+      check "4:[0]=Ident \"*\"" in labels
+      check "4:[1]=Ident \"opReset\"" in labels
+      check "3:[1]=Empty" in labels
+      check "3:[2]=UInt8Lit 17" in labels
+
+      # Full value (tooltip text) is multi-line `treeRepr`.
+      let tip = fullValueOf(vm, "result")
+      check tip ==
+        "StmtList\n" &
+        "  ConstSection\n" &
+        "    ConstDef\n" &
+        "      Postfix\n" &
+        "        Ident \"*\"\n" &
+        "        Ident \"opReset\"\n" &
+        "      Empty\n" &
+        "      UInt8Lit 17"
       dispose()

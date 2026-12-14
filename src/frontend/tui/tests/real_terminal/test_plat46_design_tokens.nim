@@ -53,6 +53,7 @@
 ## `[OK]` on failure.
 
 import std/[exitprocs, monotimes, os, osproc, strutils, tables, tempfiles, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import nim_libvterm
 import term_assert
@@ -869,6 +870,6 @@ suite "PLAT-46 Tier 2: the terminal painted from the design system":
     ck readWide(sess).editorBg == hexT(dtEditorThemeGround, dmLight)
     finish(sess)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

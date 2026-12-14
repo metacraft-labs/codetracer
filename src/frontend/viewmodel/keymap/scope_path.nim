@@ -164,10 +164,15 @@ const
     ## number keys and presses in (the recording switcher's buttons inside
     ## the session tab, `agent_harbor_process_switcher_words`). A prototype
     ## drawn in story hosts and no pane of the layout, as the composer.
+  SessionComposerScope* = "sessionComposer"
+    ## The scope a press on an Agent Harbor session tab's composer is routed
+    ## in (the follow-up field, Send and Stop at the foot of the tab,
+    ## `agent_harbor_session_composer_words`, CTF-M13): no pane of the
+    ## layout, but its buttons carry their operations.
   NonPaneScopes* = [TopBarScope, BreakpointConditionScope, StoryPlaybackScope,
                     SessionActivityScope, ComposerScope, ResultsScope,
                     ControlCenterScope, ChangesPanelScope, InboxPanelScope,
-                    ProcessSwitcherScope]
+                    ProcessSwitcherScope, SessionComposerScope]
     ## The scopes a press names in `paneKind` that are not panes.
 
 func element*(kind: ElementKind; id: string; paneKind = ""): ScopeElement =

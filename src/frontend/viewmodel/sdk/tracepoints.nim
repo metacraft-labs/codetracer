@@ -160,3 +160,15 @@ proc removeDeclaredTracepoint*(store: ReplayDataStore; path: string;
   if at.isNone:
     return false
   store.deleteTracepoint(at.get.path, at.get.line)
+
+proc deleteDeclaredTracepoint*(store: ReplayDataStore; path: string;
+                               line: int;
+                               swept: openArray[TracepointSweepHit] = []):
+                               bool =
+  ## What the desktop's Delete does to the tracepoint at `path:line`
+  ## (codetracer#886): remove its row and the hits its sweeps left
+  ## (`removeDeclaredTracepoint`), whether or not it was run. Delete is the
+  ## only way to drop a run tracepoint's results; hiding its editor (the
+  ## editor's "Hide", `ui/trace.toggleTrace`) is not a store operation and
+  ## keeps them. False when the store held no such tracepoint.
+  store.removeDeclaredTracepoint(path, line, swept)

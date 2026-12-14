@@ -63,7 +63,7 @@ import isonim_gpui/renderer
 import nim_agents_isonim_viewmodels/agent_harbor/[changes_vm, inbox_vm, inbox_item_vm]
 import ../../viewmodel/views/agent_harbor_changes_inbox_words
 import ../../viewmodel/views/agent_harbor_changes_code
-import ../../viewmodel/views/agent_harbor_palette
+import ../../styles/agent_harbor_palette
 
 const
   ChangesCompactTabsMaxPx = 30 * 16

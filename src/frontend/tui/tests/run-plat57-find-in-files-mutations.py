@@ -395,11 +395,13 @@ ARMS = [
         "    element(ekInput, SearchQueryInput)\n",
         U_FIELD, "the palette on `:grep` is not Find in Files' field"),
     # --- the terminal ------------------------------------------------------------
+    # T1 RE-AIMED 2026-12-01: an extension's revealed pane is answered first
+    # (f594351d5); the reveal's test is the same.
     Arm("T1", RUNTIME,
         "  if geometry.revealing and geometry.reveal.contains(row, col):\n"
-        "    return (true, PaneRegion(pane: geometry.revealPane, area: geometry.reveal,\n",
+        "    if geometry.revealContributed.len > 0:\n",
         "  if false:\n"
-        "    return (true, PaneRegion(pane: geometry.revealPane, area: geometry.reveal,\n",
+        "    if geometry.revealContributed.len > 0:\n",
         P_ALL, "a press on the revealed pane lands on the pane under it"),
     Arm("T2", RUNTIME,
         "      rt.app.omnibar.close()\n      rt.runFindInFiles(needle, outcome)\n",

@@ -11,7 +11,7 @@
 ## still reachable at its own `/getting_started/introduction` route.
 
 import std/[unittest, strutils]
-import ../src/ssr
+import ../src/book_ssr
 import ../src/dev   # newDocsDevServer + handleRoute: the served stylesheet
 
 suite "book home renders the WebFlow-parity landing (hero + cards)":

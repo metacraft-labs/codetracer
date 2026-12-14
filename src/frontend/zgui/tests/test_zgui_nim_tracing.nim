@@ -25,6 +25,7 @@
 ## `MISSING-PREREQ SKIP:` with which, and skips.
 
 import std/[json, os, osproc, streams, strtabs, strutils, unittest]
+import ../../../common/assertion_tally
 
 import ../../viewmodel/host/native_nim_tracer
 import ../../tui/tests/fixtures/plat65_nim_project
@@ -169,8 +170,8 @@ suite "codetracer-zgui traces Nim's compile-time code into a new session":
       ck doc{"nimTrace", "phase"}.getStr != "ntpDone"
       ck "nim trace:" in said
 
-  test "every assertion ran":
-    removeDir(base)
+  removeDir(base)
+  whenEveryTestRan "every assertion ran":
     if not skipped and missing.len == 0:
       echo "CHECKS: " & $countedAssertions
       check countedAssertions == ExpectedAssertions

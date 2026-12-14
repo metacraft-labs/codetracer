@@ -104,6 +104,7 @@
 ## already uses to read a published table.
 
 import std/[os, strutils, unittest]
+import ../../../../common/assertion_tally
 # The one module that knows where a published specification document is
 # (`CT_SPECS_DIR`, or the workspace sibling, at the `spec/` layout).
 import ../../../test_support/spec_documents
@@ -256,21 +257,29 @@ var specBlock: CapBuffer
 
 suite "CTUI-12 Tier 1: the shipped capability file, through the launcher's parser":
 
+  # LOADED HERE, at the suite's top, and asserted by the first case. `ct test`
+  # runs each case alone, in its own process, so a case must not depend on an
+  # earlier case having loaded `shipped`. A missing or oversized file is left
+  # unloaded here and fails the first case by name.
+  let shippedPath = repoRoot() / ShippedCaps
+  if fileExists(shippedPath):
+    shippedText = readFile(shippedPath)
+    if shippedText.len <= CAP_BUFFER_BYTES:
+      shipped = loadBuffer(shippedText)
+
   test "the shipped file exists and fits the launcher's parse buffer":
     # FIRST AND SEPARATELY. `launcher.readCapFile` REFUSES a file larger than
     # CAP_BUFFER_BYTES and drops the whole component — it does not truncate —
     # so a file that grew past 4096 bytes would make every routing assertion
     # below meaningless while `ct tui` reported the ordinary "no component
     # handles 'tui'". CAP_BUFFER_BYTES is imported, never spelled.
-    let path = repoRoot() / ShippedCaps
+    let path = shippedPath
     checkpoint("shipped capability file: " & path)
     ck fileExists(path)
-    shippedText = readFile(path)
     checkpoint("size: " & $shippedText.len & " of " & $CAP_BUFFER_BYTES &
                " bytes (headroom " & $(CAP_BUFFER_BYTES - shippedText.len) & ")")
     ck shippedText.len > 0
     ck shippedText.len <= CAP_BUFFER_BYTES
-    shipped = loadBuffer(shippedText)
     ck shipped.len == shippedText.len
 
   test "`bin` names the binary, as a BARE name the launcher can join":
@@ -432,20 +441,29 @@ suite "CTUI-12 Tier 1: the shipped capability file, through the launcher's parse
 
 suite "CTUI-12 Tier 1: what §6.1's own block does when the launcher parses it":
 
+  # LOADED HERE and asserted by the first case, for the reason the suite above
+  # gives. A missing specification is left unloaded here; the first case's
+  # `specPath()` then raises with the path it wanted.
+  try:
+    specText = readFile(specPath())
+    let loadedBlock = specCapabilityBlock(specText)
+    if loadedBlock.len <= CAP_BUFFER_BYTES:
+      specBlock = loadBuffer(loadedBlock)
+  except IOError:
+    discard
+
   test "the published block is readable and is a capability file at all":
     # THE POSITIVE CONTROL for every assertion in this suite: if the block
     # could not be located or the parser found nothing in it, `mkNone`
     # everywhere below would be free.
     let path = specPath()
     checkpoint("specification: " & path)
-    specText = readFile(path)
     ck specText.len > 0
     let block61 = specCapabilityBlock(specText)
     checkpoint("§6.1 block (" & $block61.len & " bytes):\n" & block61)
     ck block61.len > 0
     ck block61.contains("match-magic")
     ck block61.contains("priority")
-    specBlock = loadBuffer(block61)
     # The parser DOES read it — it finds a `bin` line. That is the control.
     ck binName(specBlock).len > 0
 
@@ -514,7 +532,7 @@ suite "CTUI-12 Tier 1: what §6.1's own block does when the launcher parses it":
     ck not cls.declared
     ck not cls.known
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

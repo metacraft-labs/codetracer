@@ -19,7 +19,7 @@
 ##
 ## ## COUNTED ASSERTIONS (Verification-Harness-Traps §4c)
 ##
-## Every assertion goes through `ck`, and the last case asserts the tally
+## Every assertion goes through `ck`, and a whole-run check after the last test asserts the tally
 ## against a number written from a run. A branch that returned early, a loop
 ## that skipped an entry, or a `continue` that dropped a case cannot reach the
 ## end of this file with the right count.
@@ -36,6 +36,7 @@
 ## `value-presentation-boundary-test.sh` uses for its `nim check` arm.
 
 import std/[algorithm, os, strutils, unittest]
+import assertion_tally
 
 import view_vocabulary
 import view_vocabulary/markdown_blocks
@@ -49,7 +50,7 @@ template ck(condition: untyped) =
 const
   ExpectedAssertionsWithGpui = 801
   ExpectedAssertionsWithoutGpui = 730
-    ## Both written from a run. See the final case.
+    ## Both written from a run. See the whole-run check at the end of the file.
     ##
     ## **RE-TAKEN ON 2026-09-26** (762 -> 790, 691 -> 719): the new
     ## `markdown_blocks` suite, the terminal and web mapping cases rewritten
@@ -828,22 +829,20 @@ suite "PLAT-3: the web's Markdown renderer (markdown_blocks)":
     ck ol("> q\n> r") == @["quote{", "p q r", "}"]
     ck ol("***") == @["hr"]
 
-suite "PLAT-3: assertion tally":
-
-  test "every assertion above ran":
-    let expected =
-      if gpuiArmRan: ExpectedAssertionsWithGpui
-      else: ExpectedAssertionsWithoutGpui
-    # DECLARE THE TALLY TO THE LANE. `run-nim-test-lane.sh` reads `CHECKS: <n>`
-    # and otherwise falls back to a `const ExpectedAssertions = <n>` it can
-    # grep — this file has neither name, because its expected count is
-    # two-armed, so without this line the lane counts the file as declaring
-    # nothing and its own report says the case count is then the only
-    # evidence. `CHECKS:` is also the better of the two: it is the RUNTIME
-    # count, so it reports the arm that actually ran.
-    echo "CHECKS: " & $countedAssertions
-    checkpoint "gpui arm ran: " & $gpuiArmRan
-    if countedAssertions != expected:
-      checkpoint "assertion count is " & $countedAssertions &
-        ", expected " & $expected
-    check countedAssertions == expected
+whenEveryTestRan "every assertion above ran":
+  let expected =
+    if gpuiArmRan: ExpectedAssertionsWithGpui
+    else: ExpectedAssertionsWithoutGpui
+  # DECLARE THE TALLY TO THE LANE. `run-nim-test-lane.sh` reads `CHECKS: <n>`
+  # and otherwise falls back to a `const ExpectedAssertions = <n>` it can
+  # grep — this file has neither name, because its expected count is
+  # two-armed, so without this line the lane counts the file as declaring
+  # nothing and its own report says the case count is then the only
+  # evidence. `CHECKS:` is also the better of the two: it is the RUNTIME
+  # count, so it reports the arm that actually ran.
+  echo "CHECKS: " & $countedAssertions
+  checkpoint "gpui arm ran: " & $gpuiArmRan
+  if countedAssertions != expected:
+    checkpoint "assertion count is " & $countedAssertions &
+      ", expected " & $expected
+  check countedAssertions == expected

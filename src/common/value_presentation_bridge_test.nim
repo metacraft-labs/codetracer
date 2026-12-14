@@ -38,6 +38,7 @@
 ## `tui` lane because it needs a trace and a server this lane does not build.
 
 import std/[json, strutils, unittest]
+import assertion_tally
 
 import types
 import lang
@@ -332,9 +333,7 @@ suite "PLAT-2: the language is an argument here too":
     ck before == after
     ck after == "@[1000]"
 
-suite "PLAT-2: the suite measured itself":
-
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

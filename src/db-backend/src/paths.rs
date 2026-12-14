@@ -56,7 +56,131 @@ pub fn run_dir_for(tmp_path: &Path, run_id: &str) -> Result<PathBuf, Box<dyn Err
     let base = socket_runtime_base_dir(tmp_path)?;
     let run_dir = base.join(format!("run-{run_id}"));
     std::fs::create_dir_all(&run_dir)?;
+    claim_run_dir(&run_dir);
     Ok(run_dir)
+}
+
+/// The file in a run directory whose lock says the directory is in use.
+/// Every process that creates or uses a
+/// run directory holds a SHARED `flock` on it for as long as it lives
+/// ([`claim_run_dir`]); the stale-directory sweep removes a directory only
+/// after taking it EXCLUSIVELY, which succeeds only once every owner has
+/// exited (the kernel drops a process's locks when it dies, however it
+/// dies). Liveness never comes from the directory's mtime: a long session
+/// leaves its directory old and untouched while it is still in use.
+pub const RUN_DIR_OWNER_LOCK: &str = ".owner.lock";
+
+/// Hold this process's shared owner lock on `run_dir` for the rest of its
+/// life (see [`RUN_DIR_OWNER_LOCK`]). Idempotent; best-effort, like the
+/// sweep: a lock that cannot be taken leaves the directory without one, and
+/// a directory without one is never removed by the sweep.
+pub fn claim_run_dir(run_dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::collections::HashMap;
+        static HELD: LazyLock<Mutex<HashMap<PathBuf, std::fs::File>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+        let mut held = match HELD.lock() {
+            Ok(held) => held,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if held.contains_key(run_dir) {
+            return;
+        }
+        match take_owner_lock(run_dir) {
+            Ok(file) => {
+                held.insert(run_dir.to_path_buf(), file);
+            }
+            Err(e) => log::debug!("claim_run_dir: no owner lock on {}: {e}", run_dir.display()),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = run_dir;
+    }
+}
+
+/// `flock(fd, op)`, retried on `EINTR`.
+#[cfg(unix)]
+fn flock_fd(file: &std::fs::File, op: libc::c_int) -> std::io::Result<()> {
+    use std::os::unix::io::AsRawFd;
+    loop {
+        // SAFETY: `flock` takes a valid open descriptor and an operation;
+        // it neither reads nor writes memory.
+        let rc = unsafe { libc::flock(file.as_raw_fd(), op) };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        if err.kind() != std::io::ErrorKind::Interrupted {
+            return Err(err);
+        }
+    }
+}
+
+/// Whether `file` is still the directory entry `path` names (a sweep may
+/// have removed the directory between our open and our lock).
+#[cfg(unix)]
+fn same_file(file: &std::fs::File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (file.metadata(), std::fs::metadata(path)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+/// A shared lock on `run_dir`'s owner lock file, creating the file so that
+/// it is never visible unlocked: a new file is locked under a private name
+/// and then linked into place, so a sweep that sees it finds it held.
+#[cfg(unix)]
+fn take_owner_lock(run_dir: &Path) -> std::io::Result<std::fs::File> {
+    let target = run_dir.join(RUN_DIR_OWNER_LOCK);
+    for _ in 0..8 {
+        // A sweep may have removed the directory, of a dead owner with the
+        // same run id, between our caller creating it and this lock: make it
+        // again, now ours.
+        std::fs::create_dir_all(run_dir)?;
+        if let Ok(file) = std::fs::OpenOptions::new().read(true).open(&target) {
+            flock_fd(&file, libc::LOCK_SH)?;
+            if same_file(&file, &target) {
+                return Ok(file);
+            }
+            continue;
+        }
+        let private = run_dir.join(format!("{RUN_DIR_OWNER_LOCK}.{}", std::process::id()));
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&private)?;
+        flock_fd(&file, libc::LOCK_SH)?;
+        let linked = std::fs::hard_link(&private, &target);
+        let _ = std::fs::remove_file(&private);
+        match linked {
+            Ok(()) => return Ok(file),
+            // Another owner linked its file first: share that one.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("the owner lock kept changing"))
+}
+
+/// The sweep's question for a run directory that has an owner lock file:
+/// `Some(true)` when no process holds it (and the caller may remove the
+/// directory while `held` keeps it exclusively), `Some(false)` when an owner
+/// holds it, `None` when the directory has no owner lock file at all.
+#[cfg(unix)]
+fn owner_lock_released(run_dir: &Path, held: &mut Option<std::fs::File>) -> Option<bool> {
+    let target = run_dir.join(RUN_DIR_OWNER_LOCK);
+    let file = std::fs::OpenOptions::new().read(true).open(&target).ok()?;
+    match flock_fd(&file, libc::LOCK_EX | libc::LOCK_NB) {
+        Ok(()) => {
+            *held = Some(file);
+            Some(true)
+        }
+        Err(_) => Some(false),
+    }
 }
 
 /// Best-effort cleanup of stale `run-<pid>/` directories under the
@@ -69,11 +193,15 @@ pub fn run_dir_for(tmp_path: &Path, run_id: &str) -> Result<PathBuf, Box<dyn Err
 /// recording-opens fail with `ENOSPC`.  See GUI-Test-Stabilization
 /// M12.
 ///
-/// Strategy: list `run-*` entries; if the suffix parses as a `u32`
-/// PID and that PID is no longer alive (POSIX `kill(pid, 0)` returns
-/// `ESRCH`), delete the directory.  Anything else — non-PID suffix
-/// (e.g. UUIDv7 worker dirs), live PID, parse failure, or our own
-/// PID — is left untouched.
+/// Strategy: list `run-*` entries. A directory with an owner lock file
+/// ([`RUN_DIR_OWNER_LOCK`]) is removed only when the sweep can lock
+/// it exclusively, i.e. when no live process holds it: this covers the
+/// UUIDv7-named worker directories as well as the PID-named ones, and never
+/// looks at mtime. A directory without one (made before owner locks) is
+/// judged as before: if its suffix parses as a `u32` PID and that PID is no
+/// longer alive (POSIX `kill(pid, 0)` returns `ESRCH`), it is deleted.
+/// Anything else — a lock-less non-PID suffix, a live PID, a parse failure,
+/// or our own PID — is left untouched.
 ///
 /// Entirely best-effort: every error is logged at debug level and
 /// swallowed so a flaky filesystem can never abort spawner startup.
@@ -183,8 +311,27 @@ fn gc_stale_run_dirs_in(base: &Path, current_pid: u32, probe: &dyn PidLivenessPr
             Some(s) => s,
             None => continue,
         };
-        // Only reclaim PID-derived dirs.  UUIDv7 worker dirs do not
-        // parse as u32 and are intentionally left alone.
+        // A directory with an owner lock file is judged by the lock
+        // alone, whatever its name: removed only when no owner holds it.
+        #[cfg(unix)]
+        {
+            let path = entry.path();
+            let mut held = None;
+            match owner_lock_released(&path, &mut held) {
+                Some(true) => {
+                    match std::fs::remove_dir_all(&path) {
+                        Ok(()) => removed += 1,
+                        Err(e) => log::debug!("gc_stale_run_dirs: failed to remove {}: {e}", path.display()),
+                    }
+                    drop(held);
+                    continue;
+                }
+                Some(false) => continue,
+                None => {}
+            }
+        }
+        // Without an owner lock, only PID-derived dirs are reclaimed: a
+        // lock-less UUIDv7 dir cannot be judged and is left alone.
         let pid = match suffix.parse::<u32>() {
             Ok(p) => p,
             Err(_) => continue,
@@ -308,6 +455,7 @@ pub fn recreator_socket_path_in(
 ) -> Result<PathBuf, Box<dyn Error>> {
     let run_dir = base.join(format!("run-{run_id}"));
     std::fs::create_dir_all(&run_dir)?;
+    claim_run_dir(&run_dir);
     Ok(run_dir.join(recreator_socket_file_name(from, worker_name, worker_index_for_kind)))
 }
 
@@ -322,6 +470,7 @@ pub fn log_path_in(
 ) -> Result<PathBuf, Box<dyn Error>> {
     let run_dir = base.join(format!("run-{run_id}"));
     std::fs::create_dir_all(&run_dir)?;
+    claim_run_dir(&run_dir);
     Ok(run_dir.join(format!("{name}-{worker_kind}-{worker_index_for_kind}.log")))
 }
 
@@ -604,6 +753,8 @@ mod tests {
         CODETRACER_RUN_ID_ENV, PidLivenessProbe, gc_stale_run_dirs_in, reserve_run_id_for_recording,
         reserve_worker_index, resolve_run_id_for_worker, run_dir_for,
     };
+    #[cfg(unix)]
+    use super::{RUN_DIR_OWNER_LOCK, claim_run_dir, owner_lock_released, take_owner_lock};
     use std::collections::HashSet;
     use std::fs;
     use std::path::Path;
@@ -805,6 +956,180 @@ mod tests {
         let removed = gc_stale_run_dirs_in(base, 77, &probe);
         assert_eq!(removed, 0);
         assert!(base.join("run-77").is_dir());
+    }
+
+    /// An old time on a directory, as a long session leaves it.
+    #[cfg(unix)]
+    fn age(dir: &Path) {
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(30 * 24 * 3600);
+        fs::File::open(dir)
+            .expect("open dir")
+            .set_modified(old)
+            .expect("set mtime");
+    }
+
+    /// An owner's shared lock, as a separate process holds it (a
+    /// `flock` belongs to an open file description, so a second one in this
+    /// process conflicts exactly as another process's would).
+    #[cfg(unix)]
+    fn hold_owner_lock(dir: &Path) -> fs::File {
+        take_owner_lock(dir).expect("owner lock")
+    }
+
+    /// A run directory is judged by its owner lock, whatever its
+    /// name and however old it is — a live owner's UUIDv7 directory stays even
+    /// when its mtime is a month old, and one whose owner exited is removed,
+    /// UUIDv7 or PID-named. Keying liveness on mtime would delete the first.
+    #[cfg(unix)]
+    #[test]
+    fn gc_judges_run_dirs_by_their_owner_lock_not_their_age() {
+        let temp = tempfile::tempdir().expect("create temp base");
+        let base = temp.path();
+        let live = "run-01949fcc-7d92-7e9c-aaaa-000000000001";
+        let dead = "run-01949fcc-7d92-7e9c-aaaa-000000000002";
+        let dead_pid = "run-4243";
+        for name in [live, dead, dead_pid] {
+            seed_run_dir(base, name);
+        }
+        let held = hold_owner_lock(&base.join(live));
+        drop(hold_owner_lock(&base.join(dead))); // its owner exited
+        drop(hold_owner_lock(&base.join(dead_pid)));
+        for name in [live, dead, dead_pid] {
+            age(&base.join(name));
+        }
+        // The PID-named one's PID is "alive" to the probe: the lock decides.
+        let probe = FakeProbe {
+            alive: [4243u32].iter().copied().collect(),
+        };
+        let removed = gc_stale_run_dirs_in(base, 12345, &probe);
+        assert_eq!(removed, 2);
+        assert!(base.join(live).is_dir(), "a live owner's old directory is kept");
+        assert!(base.join(live).join("replay-server.log").is_file());
+        assert!(!base.join(dead).exists());
+        assert!(!base.join(dead_pid).exists());
+        drop(held);
+        // Its owner gone, the next sweep removes it too.
+        assert_eq!(gc_stale_run_dirs_in(base, 12345, &probe), 1);
+        assert!(!base.join(live).exists());
+    }
+
+    /// This process's own claimed directory is never swept, and a
+    /// second claim of a directory another owner holds shares its lock.
+    #[cfg(unix)]
+    #[test]
+    fn gc_keeps_a_directory_this_process_claimed() {
+        let temp = tempfile::tempdir().expect("create temp base");
+        let base = temp.path();
+        let name = "run-01949fcc-7d92-7e9c-aaaa-000000000003";
+        seed_run_dir(base, name);
+        claim_run_dir(&base.join(name));
+        let other = hold_owner_lock(&base.join(name)); // a second owner
+        let probe = FakeProbe { alive: HashSet::new() };
+        assert_eq!(gc_stale_run_dirs_in(base, 12345, &probe), 0);
+        assert!(base.join(name).is_dir());
+        drop(other);
+        assert_eq!(
+            gc_stale_run_dirs_in(base, 12345, &probe),
+            0,
+            "this process still holds it"
+        );
+        assert!(base.join(name).join(RUN_DIR_OWNER_LOCK).is_file());
+    }
+
+    /// A claim never leaves a visible unlocked owner file, and a
+    /// directory swept between its creation and its claim is made again.
+    #[cfg(unix)]
+    #[test]
+    fn a_claim_survives_a_sweep_of_its_directory() {
+        let temp = tempfile::tempdir().expect("create temp base");
+        let dir = temp.path().join("run-01949fcc-7d92-7e9c-aaaa-000000000004");
+        fs::create_dir_all(&dir).expect("dir");
+        fs::remove_dir_all(&dir).expect("swept");
+        let lock = take_owner_lock(&dir).expect("claim");
+        assert!(dir.join(RUN_DIR_OWNER_LOCK).is_file());
+        let names: Vec<String> = fs::read_dir(&dir)
+            .expect("list")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            vec![RUN_DIR_OWNER_LOCK.to_string()],
+            "no private lock file is left behind"
+        );
+        let mut probe_held = None;
+        assert_eq!(owner_lock_released(&dir, &mut probe_held), Some(false));
+        drop(lock);
+        assert_eq!(owner_lock_released(&dir, &mut probe_held), Some(true));
+    }
+
+    /// A real owner process holding the directory's owner lock shared, the
+    /// way a replay server's `claim_run_dir` does, until it is killed. One
+    /// process holds it: the shell opens the file, `flock(1)` locks that open
+    /// file, and the shell becomes `sleep` with the file still open. Returns
+    /// once the lock is held.
+    #[cfg(unix)]
+    fn spawn_owner(dir: &Path) -> std::process::Child {
+        use std::io::BufRead as _;
+        let lock = dir.join(RUN_DIR_OWNER_LOCK);
+        fs::write(&lock, b"").expect("create owner lock file");
+        let mut child = std::process::Command::new("sh")
+            .args([
+                "-c",
+                "exec 9<\"$1\" && flock -s 9 && echo locked && exec sleep 600",
+                "owner",
+            ])
+            .arg(&lock)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn flock");
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.take().expect("stdout"))
+            .read_line(&mut line)
+            .expect("read flock");
+        assert_eq!(line.trim(), "locked");
+        child
+    }
+
+    /// Run directories whose owner processes have died are removed, however
+    /// they died, while one whose owner process is alive is kept even with a
+    /// month-old mtime: the kernel drops a dead process's locks.
+    #[cfg(unix)]
+    #[test]
+    fn run_dir_gc_keeps_live_sessions() {
+        if std::process::Command::new("flock").arg("--version").output().is_err() {
+            crate::test_prerequisite::skip_or_fail_missing_prerequisite(
+                "run_dir_gc_keeps_live_sessions",
+                "`flock` (util-linux) is not on PATH",
+                "run inside the codetracer dev shell, which provides it",
+            );
+            return;
+        }
+        let temp = tempfile::tempdir().expect("create temp base");
+        let base = temp.path();
+        let live = "run-01949fcc-7d92-7e9c-aaaa-000000000005";
+        let killed = "run-01949fcc-7d92-7e9c-aaaa-000000000006";
+        for name in [live, killed] {
+            seed_run_dir(base, name);
+        }
+        let mut live_owner = spawn_owner(&base.join(live));
+        let mut killed_owner = spawn_owner(&base.join(killed));
+        killed_owner.kill().expect("kill owner");
+        killed_owner.wait().expect("reap owner");
+        for name in [live, killed] {
+            age(&base.join(name));
+        }
+        let probe = FakeProbe { alive: HashSet::new() };
+        assert_eq!(gc_stale_run_dirs_in(base, 12345, &probe), 1);
+        assert!(
+            base.join(live).join("replay-server.log").is_file(),
+            "a live session is kept"
+        );
+        assert!(!base.join(killed).exists(), "a killed owner's directory is removed");
+        live_owner.kill().expect("kill owner");
+        live_owner.wait().expect("reap owner");
+        assert_eq!(gc_stale_run_dirs_in(base, 12345, &probe), 1);
+        assert!(!base.join(live).exists());
     }
 
     /// Missing base dir is a no-op (clean machine, never started yet).

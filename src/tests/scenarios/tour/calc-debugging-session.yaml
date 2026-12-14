@@ -56,7 +56,14 @@ steps:
     narration: { text: "The event log lists everything the program printed. Clicking a line jumps to the moment it was printed.", voice: narrator }
     caption: { text: "Jump to the line that printed 6 * 7 = 42" }
     steps:
+      # `checksum` is the last of the six output rows, so whether it is drawn
+      # depends on the Event Log's height: wheel a notch at a time until it
+      # is (no notch when it already is), then back until the first row is
+      # drawn again, because the click below names its row by its place
+      # among the drawn rows.
+      - wheel: { at: event-log, direction: down, until: { at: event-log, assert: 'has-output("checksum")' } }
       - wait: { until: { at: event-log, assert: 'has-output("checksum")' }, timeout: 30s }
+      - wheel: { at: event-log, direction: up, until: { at: event-log, assert: 'has-output("2 + 3 = 5")' } }
       # the third line of output; its text is drawn with its channel on some
       # front-ends (`stdout: 6 * 7 = 42`), so the row is named by its place
       - click: { at: 'event-log/event[#3]', pace: thoughtful }
@@ -143,11 +150,18 @@ steps:
     narration: { text: "Here mul has its two arguments, six and seven, and the call trace shows how we got here.", voice: narrator }
     caption: { text: "mul() has its arguments; the call trace shows the path to it" }
     steps:
+      # `left` is the 14th of the 18 variables here, so whether it is drawn
+      # depends on the State pane's height: wheel a notch at a time until it
+      # is (no notch when it already is).
+      - wheel: { at: variables, direction: down, until: { at: variables, assert: 'value-of("left", "6")' } }
       # the GPUI binding reads a number's digits by the code face's outlines
       # (codetracer-pm spec/Testing/GPUI-Binding-Code-Face-Digits.md), so the
       # value is checked on every front-end
       - wait: { until: { at: variables, assert: 'value-of("left", "6")' }, timeout: 60s }
         dwell: 1500ms
+      # `mul` is about the 13th of 20 calls, drawn or not by the Call Trace's
+      # height: wheel until it is.
+      - wheel: { at: call-trace, direction: down, until: { at: call-trace, assert: 'has-call("mul")' } }
       - wait: { until: { at: call-trace, assert: 'has-call("mul")' }, timeout: 30s }
         dwell: 1500ms
 
@@ -164,6 +178,9 @@ steps:
     narration: { text: "The call trace is also a way to travel. One click takes us back to the start of main.", voice: narrator }
     caption: { text: "Back to the start of main() from the call trace" }
     steps:
+      # the wheel to `mul` above may have scrolled `main` (near the top) out of
+      # the Call Trace: back until it is drawn
+      - wheel: { at: call-trace, direction: up, until: { at: call-trace, assert: 'has-call("main")' } }
       - click: { at: 'call-trace/call[name="main"]', anchor: name, pace: thoughtful }
         settle: false
       - wait: { until: { at: 'editor[file="main.py"]', assert: "stopped-at(99)" }, timeout: 60s }

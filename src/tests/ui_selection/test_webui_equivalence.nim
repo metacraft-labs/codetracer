@@ -36,6 +36,7 @@
 
 import std/[httpclient, os, osproc, streams, strtabs, strutils, times,
             unittest]
+import ../../common/assertion_tally
 
 import ../../frontend/tui/tests/fixtures/fixture_provider
 
@@ -297,9 +298,7 @@ suite "PLAT-1 §7.2: `ct host` and `ct replay --ui=webui` serve the same thing":
         inc served
     ck served == 3
 
-suite "assertion count":
-
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    checkpoint("counted assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  checkpoint("counted assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

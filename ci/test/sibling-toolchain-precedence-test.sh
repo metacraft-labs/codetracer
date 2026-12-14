@@ -93,6 +93,7 @@ BIN="$WORK/stub-bin" # tools every environment sees
 ENVS="$WORK/env-bin" # ENVS/<repo>: what `repro exec <repo>` puts first
 mkdir -p "$WS/codetracer/scripts" "$BIN" "$ENVS"
 cp "$SRC_ROOT/scripts/build-siblings.sh" "$WS/codetracer/scripts/"
+cp "$SRC_ROOT/scripts/runquota-bridge.sh" "$WS/codetracer/scripts/"
 
 # --- stubs -----------------------------------------------------------------
 cat >"$BIN/repro" <<'STUB'
@@ -140,6 +141,16 @@ for d in "${path_dirs[@]}"; do
 done
 export PATH="$BIN:$clean_path"
 export PRECEDENCE_ENVS="$ENVS"
+# The subject is which `nim` PATH resolves in the sibling's environment. Under a
+# RunQuota lease build-siblings puts its width-passing `nim` shim first on PATH
+# (it forwards to the same next `nim`, so the toolchain is unchanged, but
+# `command -v nim` would name the shim), and whether a lease is granted depends
+# on the host having a daemon. RQ= keeps the bridge out of this test, and a
+# lease the caller already holds (RUNQUOTA_RUN_WIDTH, e.g. from running this
+# test under `runquota run`) would size the build the same way, so it is
+# dropped too.
+export RQ=
+unset RUNQUOTA_RUN_WIDTH RUNQUOTA_JOBSERVER_FIFO RUNQUOTA_JOBSERVER_TREE RUNQUOTA_PARENT_LEASE MAKEFLAGS CARGO_MAKEFLAGS
 command -v nim >/dev/null && die "a nim is still on the ambient PATH: $(command -v nim)"
 
 seed_repo() { # <repo>

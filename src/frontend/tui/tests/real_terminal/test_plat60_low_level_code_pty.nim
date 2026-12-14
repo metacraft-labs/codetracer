@@ -19,6 +19,7 @@
 ## `replay-server`, a real pty (TermAssert + libvterm).
 
 import std/[monotimes, os, strutils, times, unittest]
+import ../../../../common/assertion_tally
 from std/unicode import runeLen, runeSubStr
 
 import term_assert
@@ -179,7 +180,6 @@ suite "PLAT-60 on a real terminal: the Low Level Code pane":
     sess.close()
     removeDir(state)
 
-suite "PLAT-60 PTY suite self-check":
-  test "plat60_pty_assertion_count_is_measured":
-    checkpoint("assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "plat60_pty_assertion_count_is_measured":
+  checkpoint("assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

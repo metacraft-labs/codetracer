@@ -449,6 +449,13 @@ proc main() {.async.} =
   ck not notMacro{"ok"}.getBool and notMacro{"message"}.getStr.len > 0,
     "a file that is not Nim offers no trace"
 
+  # ---- the bundle names the codetracer revision it was built from, the one
+  # ---- a replay server of the same checkout reports (`ctBuildRevision`)
+  const checkoutHead = staticExec("git -C '" & currentSourcePath().parentDir &
+                                  "' rev-parse HEAD").strip
+  ck ctBuildRevision == checkoutHead or (checkoutHead.len != 40 and ctBuildRevision == "unknown"),
+    "the host's build revision is the checkout's HEAD: " & ctBuildRevision
+
   # ---- a debug session that ends is no longer hosted
   host.closeSession("s1")
   ck host.sessionView("s1").isNil, "the ended session is gone"

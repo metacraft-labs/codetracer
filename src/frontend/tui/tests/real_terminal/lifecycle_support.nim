@@ -514,11 +514,7 @@ proc requireReplayServer*(): string =
   ## `issues/2026-11-25-tui-terminal-suites-hide-a-missing-replay-server-behind-exit-2.md`).
   result = replayServerPath()
   if result.len == 0:
-    let ct = getEnv("CT_BIN", "")
-    if ct.len > 0:
-      let beside = ct.parentDir / "replay-server".addFileExt(ExeExt)
-      if fileExists(beside):
-        result = beside
+    result = replayServerBeside(getEnv("CT_BIN", ""))
   if result.len == 0:
     raise newException(IOError, "prerequisite missing: " & ReplayServerRemedy)
   putEnv("REPLAY_SERVER_BIN", result)

@@ -85,6 +85,7 @@ trap 'rm -rf "$TMP"' EXIT
 WS="$TMP/ws"
 mkdir -p "$WS/codetracer/scripts" "$WS/codetracer-ruby-recorder" "$TMP/bin"
 cp "$BUILD_SIBLINGS_SRC" "$WS/codetracer/scripts/build-siblings.sh"
+cp "$ROOT_DIR/scripts/runquota-bridge.sh" "$WS/codetracer/scripts/runquota-bridge.sh"
 
 cat >"$TMP/bin/repro" <<'EOF'
 #!/usr/bin/env bash

@@ -40,6 +40,9 @@
 when not defined(js):
   {.error: "generate_default_layout is a node program: compile it with " &
     "`nim js -d:nodejs` (the per-mode derivation is the desktop's JavaScript)".}
+when defined(ctWeb):
+  {.error: "generate_default_layout is a build-time node program that reads " &
+    "and writes the layout files with `fs`; it is never part of a web build".}
 
 import std/[json, jsffi, strutils]
 

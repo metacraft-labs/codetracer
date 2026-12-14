@@ -81,6 +81,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[algorithm, os, strutils, unittest]
+import ../../../../common/assertion_tally
 
 # The one module that knows where a published specification document is
 # (`CT_SPECS_DIR`, or the workspace sibling, at the `spec/` layout).
@@ -162,7 +163,10 @@ const
     ("onCancelLoad", "origin_binding.nim"),
   ]
 
-  ExpectedAppModules = 134
+  ExpectedAppModules = 137
+    ## 2026-12-02: 134 → 137. `views/wrap_rows.nim` (soft word wrap's rows),
+    ## `syntax/asm_tokens.nim` (599f77f10) and
+    ## `tests/test_config_formats_highlighting.nim` landed without re-counting.
     ## 2026-11-23: 135 → 134. `app/build_session.nim` moved to
     ## `src/frontend/headless_app/` (the native host modules the terminal and
     ## the GPUI window share), and `tests/test_contributed_pane_layout.nim`
@@ -1279,7 +1283,7 @@ suite "CTUI-10: §4.3's command surface is the published one":
     ck search.promptText(40) == "/shield" & repeatGlyph(" ", 33)
     ck search.cursorColumn() == 7
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

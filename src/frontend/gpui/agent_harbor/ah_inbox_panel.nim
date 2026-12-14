@@ -336,6 +336,17 @@ proc drawApproval(r: GpuiRenderer; c: PageCtx; a: ApprovalRequest): GpuiElement 
     r.appendChild(result, r.prose(c, purpose, fact = "approval-purpose"))
   let page = c.page
   let requestId = a.requestId
+  let handoff = page.approvalHandoff(requestId)
+  if handoff.len > 0:
+    # Decided only in Agent Harbor: its link and, when the host can open it,
+    # `Open in Agent Harbor`, in place of the decisions.
+    r.appendChild(result, r.prose(c, HandoffLinkPrefix & handoff, fact = "approval-handoff"))
+    if c.ctx.onOpenInAgentHarbor != nil:
+      let open = c.ctx.onOpenInAgentHarbor
+      let sessionId = page.sessionId
+      r.appendChild(result, r.actions(c, @[(OpenInAgentHarborLabel, true, false,
+                                            proc() = open(sessionId))]))
+    return
   var items: seq[FlowItem]
   if a.scope == asSudo:
     # The password field: what is typed is the viewmodel's to hold and is
@@ -562,7 +573,17 @@ proc bannerPx(c: PageCtx; text: string): int =
 
 proc approvalPx(c: PageCtx; a: ApprovalRequest): int =
   ## `drawApproval`: its hairline, 6px above and below, the code line (2px
-  ## above and below), the purpose and the decisions, 6px apart.
+  ## above and below), the purpose and the decisions, 6px apart; for one
+  ## decided in Agent Harbor, its link and `Open in Agent Harbor` in place
+  ## of the decisions.
+  let handoff = c.page.approvalHandoff(a.requestId)
+  if handoff.len > 0:
+    let open = if c.ctx.onOpenInAgentHarbor != nil:
+                 actionsPx(@[OpenInAgentHarborLabel], c.avail) else: 0
+    return 1 + 12 + gapped(@[4 + BodyLinePx * textRows(approvalSubject(a), BodyPx, c.avail - 12),
+                              BodyLinePx * textRows(approvalPurposeText(a), BodyPx, c.avail),
+                              BodyLinePx * textRows(HandoffLinkPrefix & handoff, BodyPx, c.avail),
+                              open], 6)
   let lead = if a.scope == asSudo: PasswordPx else: 0
   1 + 12 + gapped(@[4 + BodyLinePx * textRows(approvalSubject(a), BodyPx, c.avail - 12),
                      BodyLinePx * textRows(approvalPurposeText(a), BodyPx, c.avail),
@@ -987,7 +1008,7 @@ proc sectionHeaderPx(source, counts: string; widthPx: int): int =
 
 proc drawInboxPanelParts(r: GpuiRenderer; host: GpuiElement; vm: InboxVM; p: AhPalette;
                          widthPx: int; ctx: AgentHarborInboxContext; heightPx: int;
-                         scroll: P3Scroll) =
+                         scroll: P3Scroll; stepper = true) =
   ## The Inbox panel over `vm`, `widthPx` wide; with the viewmodel's pages
   ## on, the item on screen's page under (or beside) the rows, or, while
   ## items wait and none is on screen, the hint in the page's place.
@@ -997,6 +1018,9 @@ proc drawInboxPanelParts(r: GpuiRenderer; host: GpuiElement; vm: InboxVM; p: AhP
   ## `InboxPageRegionKey`); the item on screen is brought to its region's
   ## top when it changes and is out of view, so its page under the rows
   ## shows with it. Without a height they are clipped at the panel's foot.
+  ## `stepper` off leaves out the Previous / Next band, for a host whose own
+  ## controls step the same cursor (the caption bar's inbox popover, CTF-P1d
+  ## step 8 D34); on, the default, the panel is drawn exactly as before.
   scroll.beginDraw()
   r.clearChildren(host)
   r.styles(host, [("display", "flex"), ("flex-direction", "column"),
@@ -1022,8 +1046,10 @@ proc drawInboxPanelParts(r: GpuiRenderer; host: GpuiElement; vm: InboxVM; p: AhP
                                            InboxRetryOperation, proc() = target.restart()))
     return
   of asReady: discard
-  r.appendChild(host, r.drawStepper(p, ink, vm, widthPx))
-  var used = sectionHeaderPx(ctx.scope, counts, widthPx) + StepperPx
+  if stepper:
+    r.appendChild(host, r.drawStepper(p, ink, vm, widthPx))
+  var used = sectionHeaderPx(ctx.scope, counts, widthPx) +
+             (if stepper: StepperPx else: 0)
   let notes = if vm.cursorError.val.len > 0: @[(vm.cursorError.val, "error")] else: @[]
   var lines = notes
   for line in vm.degradedText: lines.add (line, "warning")
@@ -1084,6 +1110,7 @@ proc drawInboxPanelParts(r: GpuiRenderer; host: GpuiElement; vm: InboxVM; p: AhP
       let found = vm.currentItem
       if found.found: found.item.session.label else: ""
     var pageCtx = AgentHarborInboxItemContext(nowMs: ctx.nowMs, onOpenSignIn: ctx.onOpenSignIn,
+      onOpenInAgentHarbor: ctx.onOpenInAgentHarbor,
       onTyping: proc(typing: bool) = vm.setTyping(typing),
       onContinue: proc() = discard vm.next())
     pageCtx.sessionLabel = label
@@ -1130,11 +1157,13 @@ proc drawInboxPanelParts(r: GpuiRenderer; host: GpuiElement; vm: InboxVM; p: AhP
 
 proc drawInboxPanel*(r: GpuiRenderer; host: GpuiElement; vm: InboxVM; p: AhPalette;
                      widthPx: int; ctx = AgentHarborInboxContext(); heightPx = 0;
-                     scroll: P3Scroll = nil; press: PanelPress = nil) =
+                     scroll: P3Scroll = nil; press: PanelPress = nil;
+                     stepper = true) =
   ## `drawInboxPanelParts`, its presses through `press` (the base keymap's
-  ## `inboxPresses` when nil).
+  ## `inboxPresses` when nil); `stepper` off leaves out the Previous / Next
+  ## band (see `drawInboxPanelParts`).
   drawingWith(if press.isNil: inboxPresses(vm, nil) else: press):
-    drawInboxPanelParts(r, host, vm, p, widthPx, ctx, heightPx, scroll)
+    drawInboxPanelParts(r, host, vm, p, widthPx, ctx, heightPx, scroll, stepper)
 
 proc mountInboxPanel*(r: GpuiRenderer; host: GpuiElement; vm: InboxVM; p: AhPalette;
                       widthPx: int; ctx = AgentHarborInboxContext(); heightPx = 0;

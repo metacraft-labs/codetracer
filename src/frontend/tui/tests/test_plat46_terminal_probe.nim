@@ -15,6 +15,7 @@
 ## substituted.
 
 import std/[strutils, unittest]
+import ../../../common/assertion_tally
 
 import ../host/terminal_driver
 import ../host/terminal_probe
@@ -172,6 +173,6 @@ suite "PLAT-46: the start-up query round":
     ck not noteReply(key, "q")
     ck not key.attempted
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

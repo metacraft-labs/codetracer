@@ -148,7 +148,19 @@ budget_for() {
 	# `ctAwaitSync`, since both callers are synchronous.
 	src/frontend/ui_js.nim) echo "2 facade" ;;
 	src/frontend/ui/agentic_worktree_test_hooks.nim) echo "3 webexcluded" ;;
-	src/frontend/ui/panel_transfer.nim) echo "7 webexcluded" ;;
+	# 7 -> 8: f1788c93b ("a second window shows its session and keeps
+	# working") added one more IPC send. The module is multi-window IPC, which
+	# a web build cannot have (capMultiWindow), so the reach is legitimate.
+	src/frontend/ui/panel_transfer.nim) echo "8 webexcluded" ;;
+	# Node programs, not renderer code: the VS Code extension's side
+	# (vscode.nim, under `ctInExtension`, reading the trace store: abd8b41aa)
+	# and the extension host's session owner (entries/vscode_host.nim, reading
+	# a stop's source: 438766406), and the build step that writes the default
+	# layouts (headless_app/generate_default_layout.nim: ebdd2bc64). Each
+	# refuses a web build by name.
+	src/frontend/vscode.nim) echo "3 webexcluded" ;;
+	src/frontend/entries/vscode_host.nim) echo "2 webexcluded" ;;
+	src/frontend/headless_app/generate_default_layout.nim) echo "2 webexcluded" ;;
 	# Not renderer code at all: it sits under viewmodel/ beside the plugin
 	# protocol, but the renderer imports only plugin_host/protocol and
 	# key_snapshot. Its JavaScript arm starts plugin processes from the

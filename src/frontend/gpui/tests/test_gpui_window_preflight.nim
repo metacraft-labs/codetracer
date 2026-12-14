@@ -31,6 +31,7 @@
 ## exactly, which mutating the test's own environment could not do safely.
 
 import std/[options, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import ../window_preflight
 import isonim_gpui/display_session
@@ -119,7 +120,6 @@ suite "window_preflight: the windowed shim":
     # (`test_gpui_shell_split.nim`).
     ck ExitNoWindow == 3
 
-suite "window_preflight: the tally":
-  test "every assertion above ran":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "every assertion above ran":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

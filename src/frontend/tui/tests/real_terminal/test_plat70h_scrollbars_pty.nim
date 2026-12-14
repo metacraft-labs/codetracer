@@ -24,6 +24,7 @@
 ## scratch directory.
 
 import std/[monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -329,6 +330,5 @@ suite "PLAT-70 Part H: the editor's scrollbar on a real terminal":
     checkpoint("tui-preferences: " & prefs.replace("\n", " | "))
     ck prefs.contains("scrollbar-thickness=thick")
 
-suite "PLAT-70 Part H: assertion count":
-  test "every assertion ran":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  check countedAssertions == ExpectedAssertions

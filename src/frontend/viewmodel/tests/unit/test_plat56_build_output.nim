@@ -40,6 +40,7 @@
 ## a collaborator.
 
 import std/[strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/[owner, signals, computation]
 import isonim/testing/mock_dom
@@ -413,7 +414,6 @@ suite "the first next error after a failed build":
       ck opened[^1] == "10:12"
       dispose()
 
-suite "the count":
-  test "every assertion ran":
-    checkpoint("asserted: " & $asserted)
-    check asserted == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  checkpoint("asserted: " & $asserted)
+  check asserted == ExpectedAssertions

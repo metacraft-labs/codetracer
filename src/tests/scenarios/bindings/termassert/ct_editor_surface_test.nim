@@ -7,7 +7,7 @@
 ## No mocks: the readers are pure functions of a screen and a layout; the
 ## screens are the editors' own, typed in as cells.
 
-import std/[json, sequtils, strutils, unittest]
+import std/[json, os, osproc, sequtils, strutils, unittest]
 from std/unicode import runes, runeLen, `$`
 import demo_video_script/surface
 import ./ct_tui_screen
@@ -273,3 +273,40 @@ suite "the editor configurations the binding writes":
     check lispBalance(EmacsInit) == 0
     check lispBalance(EmacsSurface) == 0
     check lispBalance("(a))") == -1
+
+  test "Neovim's window query names a recorded source by its recorded file":
+    # A source that is not on this disk is a `nofile` buffer that
+    # codetracer.nvim fills from the recording, named
+    # `codetracer-source://<session>/<file>` and holding its file in
+    # `b:codetracer_recorded`. The query reported only a normal buffer's name
+    # as its file, so `editor[file="nim_flow_test.nim"]` named nothing on a
+    # host without the recorded path (E9's native Nim recording), with the
+    # source and its stop on the screen. Run in a real headless Neovim.
+    let nvim = block:
+      let given = getEnv("CT_SCENARIO_NVIM")
+      if given.len > 0: given else: findExe("nvim")
+    doAssert nvim.len > 0, "nvim is needed (CT_SCENARIO_NVIM or on PATH)"
+    let dir = getTempDir() / "ct-nvim-surface-" & $getCurrentProcessId()
+    createDir(dir)
+    defer: removeDir(dir)
+    writeFile(dir / "surface.lua", NvimSurface)
+    let recorded = "/nonexistent-recording-path/nim_flow_test.nim"
+    let run = """
+local surface = dofile(SURFACE)
+local buf = vim.api.nvim_create_buf(true, false)
+vim.api.nvim_buf_set_name(buf, "codetracer-source://1" .. RECORDED)
+vim.bo[buf].buftype = "nofile"
+vim.b[buf].codetracer_recorded = { session = 1, file = RECORDED }
+vim.api.nvim_win_set_buf(0, buf)
+io.stdout:write(surface.surface())
+""".replace("SURFACE", escapeJson(dir / "surface.lua")).replace("RECORDED", escapeJson(recorded))
+    writeFile(dir / "run.lua", run)
+    let (output, code) = execCmdEx(quoteShellCommand(@[nvim, "--clean", "--headless", "-n",
+      "-c", "luafile " & dir / "run.lua", "-c", "qa!"]))
+    checkpoint output
+    check code == 0
+    let start = output.find('{')
+    check start >= 0
+    let windows = parseJson(output[start .. output.rfind('}')])["windows"]
+    check windows.len == 1
+    check windows[0]["file"].getStr == recorded

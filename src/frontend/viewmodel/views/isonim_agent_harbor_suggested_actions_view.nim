@@ -31,7 +31,7 @@ import isonim/dsl/ui
 from ../input/element_press import OperationAttribute
 
 import ./agent_harbor_suggested_actions_words
-from ./agent_harbor_activity_words import PressTargetAttribute
+from ../viewmodels/agent_harbor_activity_words import PressTargetAttribute
 
 export agent_harbor_suggested_actions_words
 

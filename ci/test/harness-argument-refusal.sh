@@ -54,6 +54,17 @@ bash ci/test/harness-interrupt-restore-test.sh || {
 	exit 1
 }
 
+# The same for a mutant-schemata build (`ci/lib/mutant_schemata.py`), which
+# writes every arm's switch into the subjects for one long compile.
+bash ci/test/mutant-schemata-interrupt-test.sh || {
+	echo "FAIL: a mutant-schemata build killed mid-compile can leave the tree planted" >&2
+	exit 1
+}
+python3 ci/lib/mutant_schemata.py || {
+	echo "FAIL: ci/lib/mutant_schemata.py does not switch what it must" >&2
+	exit 1
+}
+
 # Attribution is the other mutation-harness contract: compiler-generated
 # counters must not change which assertion killed an arm.
 python3 ci/test/plat3-vocabulary-because-test.py || {

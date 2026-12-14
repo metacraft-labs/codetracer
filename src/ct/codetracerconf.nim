@@ -2,8 +2,8 @@ import
   std/[options, os, parseopt, strutils, tables],
   confutils/defs,
   confutils/clispec_config,
-  confutils/shell_completion,
   cli/logging,
+  cli/ct_completion,
   globals
 
 # TODO check if the values with special characters
@@ -149,13 +149,12 @@ type
     # subcommands to assemble and surface help.
     `ct-describe-commands`,
     `ct-help`,
-    `ct-complete`,
 
-    # M8 (CodeTracer Launcher campaign): shell completion script
-    # generator. Emits the per-shell completion script that the user
-    # sources or installs into their shell. The generated script calls
-    # back into ``codetracer ct-complete`` at runtime (see spec §2.7).
-    `ct-completions`,
+    # ``ct completion <shell>``: clispec's thin completion script for the
+    # shell, which calls back into ``ct __complete`` (answered by clispec's
+    # engine over ct's description; see ``ctAnswerCompletionRequest``).
+    # The launcher passes both words to this component unchanged.
+    completion,
 
 type
   # the following TODOs are for changes in confutils
@@ -658,14 +657,10 @@ type
       ctDescribeCommandsArgs*: seq[string]
     of StartUpCommand.`ct-help`:
       ctHelpArgs*: seq[string]
-    of StartUpCommand.`ct-complete`:
-      ctCompleteArgs*: seq[string]
 
-    # M8: ``ct-completions <shell>`` emits the per-shell completion
-    # script. The script content is hardcoded per-shell in
-    # ``src/ct/launch/help_delegate.nim`` and printed to stdout.
-    of StartUpCommand.`ct-completions`:
-      ctCompletionsShell*: string
+    # ``completion <shell>``: one of ``CtCompletionShells``.
+    of StartUpCommand.completion:
+      completionShell*: string
 
 
 # ─── ct's command line as a clispec description (CS-M10) ────────────────────
@@ -713,13 +708,6 @@ proc parseCliValue*(text: string; value: var OmniscientDbMode) {.
   raise (ref CliValueError)(msg: msg, expected: msg)
 
 include cli/ct_cli_description
-
-type
-  CtCompOption = tuple[name, abbr: string, isBool: bool, values: seq[string]]
-  CtCompCommand = tuple[path, subs: seq[string], opts: seq[CtCompOption]]
-    ## A command as confutils' `COMP_LINE` protocol saw it: its fields in
-    ## declaration order (arguments and the subcommand discriminator
-    ## included), and its subcommands (the discriminator's values).
 
 proc toCodetracerConf*(c: CtCli): CodetracerConf =
   ## The one place that knows the shape clispec generates: a plain
@@ -987,12 +975,9 @@ proc toCodetracerConf*(c: CtCli): CodetracerConf =
     result = CodetracerConf(cmd: StartUpCommand.`ct-describe-commands`)
   of CtCliCommand.`ctHelp`:
     result = CodetracerConf(cmd: StartUpCommand.`ct-help`)
-  of CtCliCommand.`ctComplete`:
-    result = CodetracerConf(cmd: StartUpCommand.`ct-complete`)
-    result.ctCompleteArgs = c.`ctComplete`.ctCompleteArgs
-  of CtCliCommand.`ctCompletions`:
-    result = CodetracerConf(cmd: StartUpCommand.`ct-completions`)
-    result.ctCompletionsShell = c.`ctCompletions`.ctCompletionsShell
+  of CtCliCommand.`completion`:
+    result = CodetracerConf(cmd: StartUpCommand.completion)
+    result.completionShell = c.`completion`.completionShell
   result.cwd = c.cwd
   result.envFiles = c.envFiles
   result.env0Files = c.env0Files
@@ -1003,292 +988,6 @@ proc toCodetracerConf*(c: CtCli): CodetracerConf =
   result.remoteDebuggingPipe = c.remoteDebuggingPipe
   result.newTab = c.newTab
   result.newWindow = c.newWindow
-
-const CtCompletionTree: seq[CtCompCommand] = @[
-  (path: @[], subs: @["noCommand", "replay", "run", "remote", "install", "upload", "download", "login", "set-default-org", "get-default-org", "activate", "check-license", "build", "record", "record-test", "console", "host", "import", "arb", "ci", "index-diff", "edit", "review", "list", "print", "help", "electron", "trace-metadata", "start_backend", "trace", "gfx-replay", "doctor", "plugins", "ct-describe-commands", "ct-help", "ct-complete", "ct-completions"], opts: @[
-    (name: "cwd", abbr: "", isBool: false, values: @[]),
-    (name: "env-file", abbr: "", isBool: false, values: @[]),
-    (name: "env0-file", abbr: "", isBool: false, values: @[]),
-    (name: "tmp-env-file", abbr: "", isBool: false, values: @[]),
-    (name: "tmp-env0-file", abbr: "", isBool: false, values: @[]),
-    (name: "inspect", abbr: "", isBool: false, values: @[]),
-    (name: "remote-debugging-port", abbr: "", isBool: false, values: @[]),
-    (name: "remote-debugging-pipe", abbr: "", isBool: true, values: @[]),
-    (name: "new-tab", abbr: "", isBool: true, values: @[]),
-    (name: "new-window", abbr: "", isBool: true, values: @[]),
-    (name: "cmd", abbr: "", isBool: false, values: @["noCommand", "replay", "run", "remote", "install", "upload", "download", "login", "set-default-org", "get-default-org", "activate", "check-license", "build", "record", "record-test", "console", "host", "import", "arb", "ci", "index-diff", "edit", "review", "list", "print", "help", "electron", "trace-metadata", "start_backend", "trace", "gfx-replay", "doctor", "plugins", "ct-describe-commands", "ct-help", "ct-complete", "ct-completions"]),
-  ]),
-  (path: @["noCommand"], subs: @[], opts: @[
-  ]),
-  (path: @["replay"], subs: @[], opts: @[
-    (name: "id", abbr: "", isBool: false, values: @[]),
-    (name: "trace-folder", abbr: "t", isBool: false, values: @[]),
-    (name: "lastTraceMatchingPattern", abbr: "", isBool: false, values: @[]),
-    (name: "interactive", abbr: "i", isBool: false, values: @[]),
-    (name: "thread-sync-order", abbr: "", isBool: false, values: @[]),
-    (name: "os-simulation", abbr: "", isBool: false, values: @[]),
-    (name: "follow-request-spans", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["run"], subs: @[], opts: @[
-    (name: "runTracePathOrId", abbr: "", isBool: false, values: @[]),
-    (name: "runArgs", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["remote"], subs: @[], opts: @[
-    (name: "remoteArgs", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["install"], subs: @[], opts: @[
-    (name: "path", abbr: "p", isBool: true, values: @[]),
-    (name: "desktop", abbr: "d", isBool: true, values: @[]),
-    (name: "bpf", abbr: "", isBool: true, values: @[]),
-    (name: "agent-harbor", abbr: "", isBool: true, values: @[]),
-    (name: "json", abbr: "", isBool: true, values: @[]),
-  ]),
-  (path: @["upload"], subs: @[], opts: @[
-    (name: "id", abbr: "", isBool: false, values: @[]),
-    (name: "trace-folder", abbr: "t", isBool: false, values: @[]),
-    (name: "uploadLastTraceMatchingPattern", abbr: "", isBool: false, values: @[]),
-    (name: "interactive", abbr: "i", isBool: false, values: @[]),
-    (name: "org", abbr: "", isBool: false, values: @[]),
-    (name: "token", abbr: "", isBool: false, values: @[]),
-    (name: "base-url", abbr: "", isBool: false, values: @[]),
-    (name: "no-portable", abbr: "", isBool: true, values: @[]),
-    (name: "no-split-upload", abbr: "", isBool: true, values: @[]),
-    (name: "omniscient-db", abbr: "", isBool: false, values: @["off", "on", "lazy", "pre-prepared"]),
-    (name: "artifact", abbr: "", isBool: false, values: @[]),
-    (name: "kind", abbr: "", isBool: false, values: @[]),
-    (name: "encrypt", abbr: "", isBool: true, values: @[]),
-    (name: "password-file", abbr: "", isBool: false, values: @[]),
-    (name: "password-stdin", abbr: "", isBool: true, values: @[]),
-    (name: "visibility", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["download"], subs: @[], opts: @[
-    (name: "traceDownloadUrl", abbr: "", isBool: false, values: @[]),
-    (name: "token", abbr: "", isBool: false, values: @[]),
-    (name: "base-url", abbr: "", isBool: false, values: @[]),
-    (name: "password-file", abbr: "", isBool: false, values: @[]),
-    (name: "password-stdin", abbr: "", isBool: true, values: @[]),
-  ]),
-  (path: @["login"], subs: @[], opts: @[
-    (name: "default-org", abbr: "", isBool: false, values: @[]),
-    (name: "base-url", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["set-default-org"], subs: @[], opts: @[
-    (name: "setDefaultOrgName", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["get-default-org"], subs: @[], opts: @[
-  ]),
-  (path: @["activate"], subs: @[], opts: @[
-    (name: "token", abbr: "", isBool: false, values: @[]),
-    (name: "base-url", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["check-license"], subs: @[], opts: @[
-    (name: "token", abbr: "", isBool: false, values: @[]),
-    (name: "base-url", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["build"], subs: @[], opts: @[
-    (name: "buildProgramPath", abbr: "", isBool: false, values: @[]),
-    (name: "buildOutputPath", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["record"], subs: @[], opts: @[
-    (name: "lang", abbr: "", isBool: false, values: @[]),
-    (name: "output-folder", abbr: "o", isBool: false, values: @[]),
-    (name: "backend", abbr: "", isBool: false, values: @[]),
-    (name: "export", abbr: "e", isBool: false, values: @[]),
-    (name: "stylus-trace", abbr: "t", isBool: false, values: @[]),
-    (name: "address", abbr: "a", isBool: false, values: @[]),
-    (name: "socket", abbr: "", isBool: false, values: @[]),
-    (name: "with-diff", abbr: "", isBool: false, values: @[]),
-    (name: "store-trace-folder-for-pid", abbr: "", isBool: false, values: @[]),
-    (name: "upload", abbr: "", isBool: true, values: @[]),
-    (name: "use-interpose", abbr: "", isBool: true, values: @[]),
-    (name: "server", abbr: "", isBool: true, values: @[]),
-    (name: "portable", abbr: "", isBool: true, values: @[]),
-    (name: "recordProgram", abbr: "", isBool: false, values: @[]),
-    (name: "recordArgs", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["record-test"], subs: @[], opts: @[
-    (name: "recordTestTestName", abbr: "", isBool: false, values: @[]),
-    (name: "recordTestPath", abbr: "", isBool: false, values: @[]),
-    (name: "recordTestLine", abbr: "", isBool: false, values: @[]),
-    (name: "recordTestColumn", abbr: "", isBool: false, values: @[]),
-    (name: "with-diff", abbr: "", isBool: false, values: @[]),
-    (name: "store-trace-folder-for-pid", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["console"], subs: @[], opts: @[
-    (name: "id", abbr: "", isBool: false, values: @[]),
-    (name: "trace-folder", abbr: "t", isBool: false, values: @[]),
-    (name: "consoleLastTraceMatchingPattern", abbr: "", isBool: false, values: @[]),
-    (name: "interactive", abbr: "i", isBool: false, values: @[]),
-  ]),
-  (path: @["host"], subs: @[], opts: @[
-    (name: "port", abbr: "", isBool: false, values: @[]),
-    (name: "bind", abbr: "", isBool: false, values: @[]),
-    (name: "backend-socket-port", abbr: "", isBool: false, values: @[]),
-    (name: "frontend-socket", abbr: "", isBool: false, values: @[]),
-    (name: "frontend-socket-parameters", abbr: "", isBool: false, values: @[]),
-    (name: "idle-timeout", abbr: "", isBool: false, values: @[]),
-    (name: "trace-path", abbr: "", isBool: false, values: @[]),
-    (name: "manifest", abbr: "", isBool: false, values: @[]),
-    (name: "storage-base-url", abbr: "", isBool: false, values: @[]),
-    (name: "storage-tenant-id", abbr: "", isBool: false, values: @[]),
-    (name: "storage-token", abbr: "", isBool: false, values: @[]),
-    (name: "storage-protocol", abbr: "", isBool: false, values: @[]),
-    (name: "hostTraceArg", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["import"], subs: @[], opts: @[
-    (name: "importTraceZipPath", abbr: "", isBool: false, values: @[]),
-    (name: "importOutputPath", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["arb"], subs: @["noCommand", "explorer", "record", "replay", "deploy", "listRecentTx"], opts: @[
-    (name: "arbitrum-rpc-url", abbr: "", isBool: false, values: @[]),
-    (name: "arbCommand", abbr: "", isBool: false, values: @["noCommand", "explorer", "record", "replay", "deploy", "listRecentTx"]),
-  ]),
-  (path: @["arb", "noCommand"], subs: @[], opts: @[
-  ]),
-  (path: @["arb", "explorer"], subs: @[], opts: @[
-  ]),
-  (path: @["arb", "record"], subs: @[], opts: @[
-    (name: "arbRecordTransaction", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["arb", "replay"], subs: @[], opts: @[
-    (name: "arbReplayTransaction", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["arb", "deploy"], subs: @[], opts: @[
-  ]),
-  (path: @["arb", "listRecentTx"], subs: @[], opts: @[
-  ]),
-  (path: @["ci"], subs: @["noCommand", "start", "attach", "exec", "finish", "run", "log", "status", "cancel"], opts: @[
-    (name: "token", abbr: "", isBool: false, values: @[]),
-    (name: "base-url", abbr: "", isBool: false, values: @[]),
-    (name: "ciCommand", abbr: "", isBool: false, values: @["noCommand", "start", "attach", "exec", "finish", "run", "log", "status", "cancel"]),
-  ]),
-  (path: @["ci", "noCommand"], subs: @[], opts: @[
-  ]),
-  (path: @["ci", "start"], subs: @[], opts: @[
-    (name: "repo", abbr: "", isBool: false, values: @[]),
-    (name: "commit", abbr: "", isBool: false, values: @[]),
-    (name: "branch", abbr: "", isBool: false, values: @[]),
-    (name: "base-commit", abbr: "", isBool: false, values: @[]),
-    (name: "label", abbr: "", isBool: false, values: @[]),
-    (name: "monitor-processes", abbr: "", isBool: true, values: @[]),
-  ]),
-  (path: @["ci", "attach"], subs: @[], opts: @[
-    (name: "ciAttachRunId", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["ci", "exec"], subs: @[], opts: @[
-    (name: "monitor-processes", abbr: "", isBool: true, values: @[]),
-    (name: "record", abbr: "", isBool: true, values: @[]),
-    (name: "ciExecProgram", abbr: "", isBool: false, values: @[]),
-    (name: "ciExecArgs", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["ci", "finish"], subs: @[], opts: @[
-    (name: "status", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["ci", "run"], subs: @[], opts: @[
-    (name: "repo", abbr: "", isBool: false, values: @[]),
-    (name: "commit", abbr: "", isBool: false, values: @[]),
-    (name: "branch", abbr: "", isBool: false, values: @[]),
-    (name: "base-commit", abbr: "", isBool: false, values: @[]),
-    (name: "label", abbr: "", isBool: false, values: @[]),
-    (name: "monitor-processes", abbr: "", isBool: true, values: @[]),
-    (name: "record", abbr: "", isBool: true, values: @[]),
-    (name: "ciRunProgram", abbr: "", isBool: false, values: @[]),
-    (name: "ciRunArgs", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["ci", "log"], subs: @[], opts: @[
-    (name: "ciLogMessage", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["ci", "status"], subs: @[], opts: @[
-  ]),
-  (path: @["ci", "cancel"], subs: @[], opts: @[
-  ]),
-  (path: @["index-diff"], subs: @[], opts: @[
-    (name: "indexDiffTracePath", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["edit"], subs: @[], opts: @[
-    (name: "editPath", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["review"], subs: @[], opts: @[
-    (name: "reviewPath", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["list"], subs: @[], opts: @[
-    (name: "format", abbr: "", isBool: false, values: @[]),
-    (name: "target", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["print"], subs: @[], opts: @[
-    (name: "printPath", abbr: "", isBool: false, values: @[]),
-    (name: "filter", abbr: "f", isBool: false, values: @[]),
-    (name: "function", abbr: "", isBool: false, values: @[]),
-    (name: "limit", abbr: "n", isBool: false, values: @[]),
-    (name: "format", abbr: "", isBool: false, values: @[]),
-    (name: "verify", abbr: "", isBool: true, values: @[]),
-    (name: "follow", abbr: "F", isBool: true, values: @[]),
-  ]),
-  (path: @["help"], subs: @[], opts: @[
-  ]),
-  (path: @["electron"], subs: @[], opts: @[
-    (name: "electronAppArgs", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["trace-metadata"], subs: @[], opts: @[
-    (name: "id", abbr: "", isBool: false, values: @[]),
-    (name: "path", abbr: "", isBool: false, values: @[]),
-    (name: "record-pid", abbr: "r", isBool: false, values: @[]),
-    (name: "program", abbr: "", isBool: false, values: @[]),
-    (name: "recent", abbr: "", isBool: true, values: @[]),
-    (name: "recent-folders", abbr: "", isBool: true, values: @[]),
-    (name: "add-recent-folder", abbr: "", isBool: false, values: @[]),
-    (name: "limit", abbr: "", isBool: false, values: @[]),
-    (name: "import-ct", abbr: "", isBool: false, values: @[]),
-    (name: "import-source", abbr: "", isBool: false, values: @[]),
-    (name: "test", abbr: "", isBool: true, values: @[]),
-  ]),
-  (path: @["start_backend"], subs: @[], opts: @[
-    (name: "backendKind", abbr: "", isBool: false, values: @[]),
-    (name: "stdio", abbr: "", isBool: true, values: @[]),
-    (name: "socket-path", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["trace"], subs: @["noCommand", "extract-gfx", "export", "omniscient-prep"], opts: @[
-    (name: "traceCommand", abbr: "", isBool: false, values: @["noCommand", "extract-gfx", "export", "omniscient-prep"]),
-  ]),
-  (path: @["trace", "noCommand"], subs: @[], opts: @[
-  ]),
-  (path: @["trace", "extract-gfx"], subs: @[], opts: @[
-    (name: "output-dir", abbr: "o", isBool: false, values: @[]),
-    (name: "traceExtractGfxPath", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["trace", "export"], subs: @[], opts: @[
-    (name: "portable", abbr: "", isBool: true, values: @[]),
-    (name: "output", abbr: "o", isBool: false, values: @[]),
-    (name: "traceExportPath", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["trace", "omniscient-prep"], subs: @[], opts: @[
-    (name: "mode", abbr: "", isBool: false, values: @[]),
-    (name: "traceOmniscientPrepPath", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["gfx-replay"], subs: @[], opts: @[
-    (name: "gfx-stream", abbr: "", isBool: false, values: @[]),
-    (name: "http", abbr: "", isBool: true, values: @[]),
-    (name: "port", abbr: "", isBool: false, values: @[]),
-    (name: "backend", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["doctor"], subs: @[], opts: @[
-    (name: "doctorLanguage", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["plugins"], subs: @[], opts: @[
-    (name: "pluginsAction", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["ct-describe-commands"], subs: @[], opts: @[
-  ]),
-  (path: @["ct-help"], subs: @[], opts: @[
-  ]),
-  (path: @["ct-complete"], subs: @[], opts: @[
-    (name: "ctCompleteArgs", abbr: "", isBool: false, values: @[]),
-  ]),
-  (path: @["ct-completions"], subs: @[], opts: @[
-    (name: "ctCompletionsShell", abbr: "", isBool: false, values: @[]),
-  ]),
-]
-
 
 const
   CtProgram = "ct"
@@ -1419,87 +1118,25 @@ func ctErrorText(e: ref CliUsageError): string =
   of cekConflictingSources:
     e.msg & CtReset
 
-func ctStartsWithIgnoreStyle(s, prefix: string): bool =
-  ## confutils' `startsWithIgnoreStyle`.
-  var i = 0
-  var j = 0
-  while true:
-    while i < s.len and s[i] == '_': inc i
-    while j < prefix.len and prefix[j] == '_': inc j
-    if j == prefix.len: return true
-    elif i == s.len: return false
-    elif toLowerAscii(s[i]) != toLowerAscii(prefix[j]): return false
-    inc i
-    inc j
-
-proc ctCompletionReply(): bool =
-  ## confutils' bash `complete -C` protocol (`COMP_LINE`/`COMP_POINT`), as
-  ## its loader answered it: print the candidates, one per line, and let
-  ## the caller go on with a default configuration.  False when no
-  ## completion was asked for.
-  let completion = splitCompletionLine()
-  if completion.len == 0: return false
-  proc find(path: seq[string]): int =
-    for i, c in CtCompletionTree:
-      if c.path == path: return i
-    -1
-  var stack = @[0]
-  for tok in completion[1 .. ^1]:
-    if not tok.startsWith('-'):
-      let top = CtCompletionTree[stack[^1]]
-      for s in top.subs:
-        if cmpIgnoreStyle(s, tok) == 0:
-          stack.add find(top.path & s)
-          break
-  proc say(line: string) =
-    try: stdout.writeLine(line)
-    except IOError: discard
-  proc showMatching(c: CtCompCommand; prefix: string; names, abbrs: bool) =
-    var matching: seq[CtCompOption]
-    if prefix.len > 0:
-      for o in c.opts:
-        if names and o.name.len > 0 and ctStartsWithIgnoreStyle(o.name, prefix):
-          matching.add o
-        if abbrs and o.abbr.len > 0 and ctStartsWithIgnoreStyle(o.abbr, prefix):
-          matching.add o
-    else:
-      matching = c.opts
-    for o in matching:
-      let trailing = if o.isBool: "" else: "="
-      if names and o.name.len > 0: say("--" & o.name & trailing)
-      if abbrs and o.abbr.len > 0: say("-" & o.abbr & trailing)
-  let cur = completion[^1]
-  let prev = if completion.len > 2: completion[^2] else: ""
-  let prevPrev = if completion.len > 3: completion[^3] else: ""
-  if cur.startsWith('-'):
-    let isFullName = cur.startsWith("--")
-    var word = cur
-    word.removePrefix('-')
-    for i in countdown(stack.len - 1, 0):
-      let (names, abbrs) =
-        if isFullName: (true, false)
-        elif cur.len > 1: (false, true)
-        else: (true, true)
-      showMatching(CtCompletionTree[stack[i]], word, names, abbrs)
-  elif prev.startsWith('-') or (prev == "=" and prevPrev.startsWith('-')):
-    var word = if prev.len == 1: prevPrev else: prev
-    word.removePrefix('-')
-    block found:
-      for i in countdown(stack.len - 1, 0):
-        for o in CtCompletionTree[stack[i]].opts:
-          if cmpIgnoreStyle(o.name, word) == 0 or cmpIgnoreStyle(o.abbr, word) == 0:
-            for v in o.values:
-              if ctStartsWithIgnoreStyle(v, cur): say(v)
-            break found
-  elif CtCompletionTree[stack[^1]].subs.len > 0:
-    for s in CtCompletionTree[stack[^1]].subs:
-      if ctStartsWithIgnoreStyle(s, cur): say(s)
-  else:
-    for i in countdown(stack.len - 1, 0):
-      showMatching(CtCompletionTree[stack[i]], "", true, true)
-  try: stdout.flushFile()
-  except IOError: discard
-  true
+func ctConfutilsSwitch(g: CliGrammar; key, word: string;
+                       active: bool): bool =
+  ## Whether the option `key` (a long name, or a letter) takes no value in
+  ## confutils' split (`ctConfutilsRest`): a switch the root declares, or,
+  ## once the command's `word` has been read, one that command declares.
+  ## Names compare as confutils compared them (`cmpIgnoreStyle`).  Only the
+  ## root's `--remote-debugging-pipe`, `--new-tab` and `--new-window` are
+  ## such switches today: `run`, `remote` and `electron` declare none.
+  for p in g.params:
+    if not p.isSwitch:
+      continue
+    let owner = p.declaredBy
+    if owner != 0 and not (active and g.commands[owner].parent == 0 and
+                           g.commands[owner].name == word):
+      continue
+    if (p.longName.len > 0 and cmpIgnoreStyle(p.longName, key) == 0) or
+        (p.short != '\0' and cmpIgnoreStyle($p.short, key) == 0):
+      return true
+  false
 
 proc ctConfutilsRest(cmdLine: openArray[string]; word: string;
                      fieldCount: int): tuple[found: bool, rest,
@@ -1510,6 +1147,7 @@ proc ctConfutilsRest(cmdLine: openArray[string]; word: string;
   ## It counted tokens, so a flag before the command's positional shifts
   ## it (`ct run --new-tab prog a` gives no positional at all).  Read from
   ## `cmdLine` here, where confutils read the process's own arguments.
+  let g = CtCli.cliGrammar
   var index = 0
   var active = false
   var pending = false
@@ -1520,13 +1158,7 @@ proc ctConfutilsRest(cmdLine: openArray[string]; word: string;
     inc index
     case kind
     of cmdLongOption, cmdShortOption:
-      var isBool = false
-      for c in CtCompletionTree:
-        if c.path.len == 0 or (active and c.path == @[word]):
-          for o in c.opts:
-            if cmpIgnoreStyle(o.name, key) == 0 or cmpIgnoreStyle(o.abbr, key) == 0:
-              isBool = o.isBool
-      pending = val.len == 0 and not isBool
+      pending = val.len == 0 and not ctConfutilsSwitch(g, key, word, active)
     of cmdArgument:
       if pending:
         pending = false
@@ -1656,8 +1288,45 @@ func ctCliOptions*(version: string): CliOptions =
   ## The options ct parses its command line with (`version` is the text
   ## `--version` prints).  Exported for the CS-M10 surface test, which asks
   ## the description in-process which help a line requests.
-  CliOptions(program: CtProgram, versionText: version, usageExitCode: 1,
-             disableCompletionEntry: true)
+  ##
+  ## clispec's completion entry is on: `ct __complete <shell> <words...>`,
+  ## the request every script `ct completion <shell>` prints makes, is
+  ## answered by clispec's engine from this description (see
+  ## `ctAnswerCompletionRequest`, which `codetracer.nim` calls before any of
+  ## its own dispatch).
+  CliOptions(program: CtProgram, versionText: version, usageExitCode: 1)
+
+proc ctAnswerCompletionRequest*(argv: openArray[string]): bool {.
+    raises: [].} =
+  ## Answers a shell completion script's request, `ct __complete <shell>
+  ## <words...>` (`argv` without the program name; clispec's protocol, see
+  ## its `clispec/completion` module): writes clispec's answer for ct's
+  ## description to stdout and returns true.  False, with nothing written,
+  ## when `argv` is not such a request.
+  ##
+  ## The answer is the one `CtCli.load` gives through `CliCompletionRequest`
+  ## before it reads anything else, so the request reads no environment
+  ## variable, no configuration and no other word of the line.  The caller
+  ## exits 0 after a true return and must run nothing else: the request
+  ## asks only what could come next, never for a command to run.  An
+  ## unknown shell or a malformed request gets an empty answer, as
+  ## clispec's engine gives it.
+  let options = ctCliOptions("")
+  if not cliIsCompletionRequest(argv, options):
+    return false
+  try:
+    discard CtCli.load(argv, CliSources(), options)
+  except CliCompletionRequest as e:
+    try:
+      stdout.write e.text
+      stdout.flushFile()
+    except IOError:
+      discard
+  except CatchableError:
+    # `load` answers a completion request before anything else and raises
+    # nothing but the request then; anything else is still no command run.
+    discard
+  true
 
 func ctHelpGrammar(): CliGrammar =
   ## The grammar ct's help screens are rendered from: the description's,
@@ -1724,13 +1393,22 @@ proc load*(T: typedesc[CodetracerConf]; cmdLine = commandLineParams();
   ## confutils' words and ends it with 1 (`quitOnFailure`), or raises
   ## `ConfigurationError`.
   let options = ctCliOptions(version)
-  if ctCompletionReply():
-    return CodetracerConf(cmd: StartUpCommand.noCommand)
   var restError = ""
   let sources = ctEnvSources()
   try:
     result = toCodetracerConf(CtCli.load(cmdLine, sources, options))
     restError = ctApplyConfutilsRest(result, cmdLine)
+  except CliCompletionRequest as e:
+    # `ct __complete ...` reaching the loader (`codetracer.nim` answers it
+    # first, through `ctAnswerCompletionRequest`; this keeps the loader's
+    # own answer the same for any other caller): the answer as clispec
+    # wrote it, and nothing else runs.
+    try:
+      stdout.write e.text
+      stdout.flushFile()
+    except IOError:
+      discard
+    quit QuitSuccess
   except CliVersionRequest as e:
     try:
       stdout.write e.text & "\n" & CtReset

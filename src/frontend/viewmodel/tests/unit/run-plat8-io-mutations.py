@@ -242,6 +242,7 @@ G_FFI_WORDS = ("the same WORDS outside a pragma are clean — the finding is a "
 G_FFI_MULTILINE = ("a pragma split ACROSS LINES is read too — the scan "
                    "accumulates the span, it does not match a line")
 A_EFFECT = "under admission the file is not read and the shell is not reached"
+A_OS_EFFECT = "under admission the std/os probe copies nothing"
 A_FFI_EFFECT = "under admission the FFI probe does not reach system(3) either"
 A_COVERAGE = "the probe covers every admitted module, and nothing else"
 A_NO_DANGEROUS = "no admitted module hands out a dangerous name"
@@ -1196,17 +1197,28 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "A7", GATE,
-        '\t\t[ "${allowed}" = "$1" ] && return 0',
-        '\t\t[ "${allowed}" != "$1" ] && return 0',
-        A_EFFECT, NIM_ADMISSION,
-        "THE SAME MUTATION, GRADED ON THE EFFECT. The case above proves the "
-        "gate stopped saying no; this one COMPILES AND RUNS the probe and "
-        "measures that `/etc/hostname` was read and `/bin/sh` was reached — "
-        "against sentinel files, not against anything either instrument "
-        "printed.",
-        control_name="the membership test is written as an if-statement",
-        control_find='\t\t[ "${allowed}" = "$1" ] && return 0',
-        control_replace='\t\tif [ "${allowed}" = "$1" ]; then return 0; fi',
+        '\t\t\tallowlist_findings="${allowlist_findings}${f}:${hit}"$\'\\n\'',
+        '\t\t\t:',
+        A_OS_EFFECT, NIM_ADMISSION,
+        "THE ALLOW-LIST CHECK DROPS WHAT IT FINDS, graded on the EFFECT. Check "
+        "19 still walks every plugin's closure and still asks `unadmitted_stdlib_in` "
+        "about each module, but keeps none of the answers, so it reports clean; "
+        "its control (check 20, the predicate over the SDK's own `plugin_io.nim`) "
+        "still sees nine modules and passes. The `std/os` probe is then "
+        "ADMITTED and its sentinel appears: a file read and written with no "
+        "grant.\n\n"
+        "        IT WAS THE SAME EDIT AS A1, graded on the posix probe, AND IT "
+        "COULD NOT REACH THE EFFECT (codetracer-pm 3e0bbde8, re-grade at "
+        "9c6adc3b15). Inverting `stdlib_admitted` breaks the predicate itself, "
+        "so check 20 fails and the gate refuses every tree; and the posix "
+        "probe is refused by the name gate (`open`) as well. Neither is a "
+        "sandbox effect: the probe's sentinels are seen inside the lane "
+        "sandbox, as the REAL cases show. An effect arm has to open the gate "
+        "for its probe and leave the gate's own controls passing, on a probe "
+        "only that rule refuses.",
+        control_name="the finding is appended with +=",
+        control_find='\t\t\tallowlist_findings="${allowlist_findings}${f}:${hit}"$\'\\n\'',
+        control_replace='\t\t\tallowlist_findings+="${f}:${hit}"$\'\\n\'',
     ),
     Mutation(
         "A2", GATE,
@@ -1292,27 +1304,27 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "A8", GATE,
-        '\tnames_in "$1" "$(denied_ffi_pragmas)" pragma-only',
-        "\treturn 0",
+        '\t\t\tffi_findings="${ffi_findings}${f}:${hit}"$\'\\n\'',
+        '\t\t\t:',
         A_FFI_EFFECT, NIM_ADMISSION,
-        "THE FFI SCAN STOPS SCANNING, graded on the EFFECT: the probe whose "
-        "entire content is `import codetracer_plugin` and one "
-        "`{.importc: \"system\".}` declaration is then ADMITTED, and its "
+        "THE FFI CHECK DROPS WHAT IT FINDS, graded on the EFFECT: check 21 "
+        "still scans every plugin module's pragma spans but keeps no finding, "
+        "so the probe whose entire content is `import codetracer_plugin` and "
+        "one `{.importc: \"system\".}` declaration is ADMITTED, and its "
         "sentinel appears \u2014 which is `system(3)` with no grant, no declared "
-        "executable and no disclosure.\n\n"
-        "        FIRST WRITTEN AS A MISSPELLING IN THE TABLE (`importc` -> "
-        "`importcXX`) AND THAT ARM COULD NOT BE KILLED, which is worth "
-        "recording rather than quietly replacing: the probe's pragma is "
-        "`{.importc: \"system\", header: \"<stdlib.h>\".}`, so `header` alone "
-        "still refuses it and the effect never changes. A denied list with "
-        "two entries covering one construct absorbs the loss of either \u2014 "
-        "which is the list being ROBUST, and is exactly why an arm aimed at "
-        "one entry proves nothing about the rule.",
-        control_name="the pragma set is passed through a named binding",
-        control_find='\tnames_in "$1" "$(denied_ffi_pragmas)" pragma-only',
-        control_replace='\tlocal pragmas\n'
-                        '\tpragmas="$(denied_ffi_pragmas)"\n'
-                        '\tnames_in "$1" "${pragmas}" pragma-only',
+        "executable and no disclosure. The scan's own control (check 22, three "
+        "pragmas in `plugin_io.nim`) still passes.\n\n"
+        "        IT USED TO SILENCE THE SCAN ITSELF (`names_in ... pragma-only` "
+        "-> `return 0`), AND THAT COULD NOT REACH THE EFFECT: check 22 reads the "
+        "same scan, found 0 pragmas where it expects 3, and the gate refused "
+        "every tree (codetracer-pm 3e0bbde8). Earlier still it was a "
+        "misspelling in the table (`importc` -> `importcXX`), which `header` "
+        "absorbs: a denied list with two entries covering one construct is "
+        "robust to the loss of either, so an arm aimed at one entry proves "
+        "nothing about the rule.",
+        control_name="the finding is appended with +=",
+        control_find='\t\t\tffi_findings="${ffi_findings}${f}:${hit}"$\'\\n\'',
+        control_replace='\t\t\tffi_findings+="${f}:${hit}"$\'\\n\'',
     ),
 
     # -- the DERIVED `system` surface (2026-09-09) -------------------------

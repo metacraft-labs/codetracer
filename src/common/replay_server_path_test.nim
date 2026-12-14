@@ -19,6 +19,7 @@
 ## because thirty private copies of the list are how the order diverged.
 
 import std/[os, strutils, unittest]
+import assertion_tally
 
 import replay_server_path
 
@@ -276,6 +277,5 @@ suite "the search order is spelled once":
     ck scanned > 100
     ck offenders.len == 0
 
-suite "assertion tally":
-  test "every assertion ran":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  check countedAssertions == ExpectedAssertions

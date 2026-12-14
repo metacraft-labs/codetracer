@@ -33,6 +33,7 @@
 ## `tui-native` lane.
 
 import std/[os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import ./fixtures/plat65_nim_project
 import ../../../common/replay_server_path
@@ -106,6 +107,5 @@ suite "plat65_nim_project.missingPrereq finds replay-server as the product does"
     checkpoint "missingPrereq() = " & missing
     ck not reportsReplayServer(missing)
 
-suite "assertion tally":
-  test "every assertion ran":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  check countedAssertions == ExpectedAssertions

@@ -55,6 +55,7 @@
 ## agreements on their own cannot show that a disagreement would be caught.
 
 import std/[sequtils, sets, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import ../corpus/vimrc_corpus
 import ../../keymap/vim_import
@@ -439,7 +440,7 @@ suite "PLAT-36: DIFF-5 and the imported keymap resolved against":
       for row in corpus: n += row.imp.keymap.bindings.len
       n)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

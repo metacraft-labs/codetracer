@@ -41,6 +41,7 @@
 ## refusal passes for the trivial reason that nothing is ever accepted.
 
 import std/[json, strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/async_compat
 import isonim/core/[signals, computation]
@@ -68,7 +69,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 160
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 # ---------------------------------------------------------------------------
@@ -588,10 +589,8 @@ suite "NS4: producer and panel end to end":
     counted vm.fidelityAtRow(0) == mfUnmapped
     vm.dispose()
 
-suite "NS4 suite self-check":
-
-  test "the assertion count is the expected one":
-    # The count is MEASURED, so deleting or short-circuiting a check above
-    # moves it and this fails. A suite that reports its own total without
-    # asserting it is reporting a number nobody re-derives.
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the assertion count is the expected one":
+  # The count is MEASURED, so deleting or short-circuiting a check above
+  # moves it and this fails. A suite that reports its own total without
+  # asserting it is reporting a number nobody re-derives.
+  check countedAssertions == ExpectedAssertions

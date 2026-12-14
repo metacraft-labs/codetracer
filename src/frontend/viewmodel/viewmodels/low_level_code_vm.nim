@@ -80,11 +80,12 @@ import ../backend/backend_service
 import ../store/[replay_data_store, types]
 from ../store/stop_timeline import stopIdentityOf
 import ./generated_code_anchors
+import ./low_level_syntax
 from ./source_vm import SourceLineRequest
 from ../sdk/source_provider import SourceProvider, SourceFetch,
   newDapSourceProvider, fetch, hasText
 
-export generated_code_anchors
+export generated_code_anchors, low_level_syntax
 
 type
   SourceLineRef* = object
@@ -112,6 +113,11 @@ type
       ## The text of each group's source line, by `sourceKey(path, line)`.
     shown*: Signal[bool]
       ## Whether a front-end shows the pane: the stop loader asks only then.
+    listingPending*: Signal[bool]
+      ## A request for the listing is on its way (`beginListingLoad`) and has
+      ## not been answered. The empty listing then says it is loading
+      ## (`emptyText`), not that there is no low-level code: an MCR replay
+      ## takes a noticeable time to disassemble a function.
     generatedAtStop*: Signal[string]
       ## The stop (`stopIdentityOf`) at which a generated-code listing was
       ## painted (`showGeneratedListing`), "" when the pane shows the
@@ -142,6 +148,28 @@ type
       ## suspension be VISIBLE — a pane that silently shows no mapping is
       ## indistinguishable from one whose producer is broken.
     syncSettings*: Signal[SyncSettings]
+    listingKind*: Signal[LowLevelListingKind]
+      ## Whether `instructions` currently holds disassembly, generated C, or
+      ## compiler circuit/IR opcodes.
+    formatC*: Signal[bool]
+      ## Whether generated C (`nim.c`) is auto-formatted (defaults to `true`).
+    demangleNimIdentifiers*: Signal[bool]
+      ## Whether display-only Nim C-identifier demangling runs during C
+      ## formatting (`editor.lowLevel.demangleNimIdentifiers`, defaults to `true`).
+    cSourcePath*: Signal[string]
+      ## Path of the generated `.nim.c` file currently shown, "" otherwise.
+    rawLineByRow*: Signal[seq[int]]
+      ## Per 0-based row in `instructions`, the 1-based line in the unformatted
+      ## `.nim.c` file (empty when not showing generated C).
+    bookkeepingByRow*: Signal[seq[bool]]
+      ## Parallel to `rawLineByRow`: true on `#line` and `nimln_`/`nimlf_`/
+      ## `nimfr_`/`popFrame` bookkeeping rows.
+    formattedCLineMapPath*: string
+      ## `.nim.c` path for which `formattedCLineByRawLine` was built; kept
+      ## across Generated C -> Disassembly switches so asm group headers
+      ## match formatted Generated C line numbers 1-to-1.
+    formattedCLineByRawLine*: Table[int, int]
+      ## 1-based raw `.nim.c` DWARF line -> 1-based formatted Generated C line.
 
     # -- Derived state --
     isEmpty*: Memo[bool]
@@ -163,15 +191,25 @@ proc sourceKey*(path: string; line: int): string =
   ## The key of one source line in `sourceText`.
   path & "\x1f" & $line
 
+func baseFileNameSimple(path: string): string =
+  let slash = max(path.rfind('/'), path.rfind('\\'))
+  if slash >= 0: path[slash + 1 .. ^1] else: path
+
 func sameSourcePath*(a, b: string): bool =
   ## Whether two spellings name one recorded file: equal, or one the other's
-  ## tail at a path separator. The engine writes an instruction's source as
-  ## the trace's path table holds it — relative to the recording's working
-  ## directory for a Noir recording (`src/main.nr`) — while a move reports
-  ## the same file by its full path, and so does the editor. Compared
-  ## verbatim, the debugger's line marked no row of a Noir listing.
+  ## tail at a path separator, or two Nim-generated `.nim.c` paths sharing the
+  ## same nimcache basename (`@pcodec_runtime.nim.c`) across relocated caches.
+  ## The engine writes an instruction's source as the trace's path table holds
+  ## it — relative to the recording's working directory for a Noir recording
+  ## (`src/main.nr`) — while a move reports the same file by its full path, and
+  ## so does the editor. Compared verbatim, the debugger's line marked no row
+  ## of a Noir or relocated Nim C listing.
   if a.len == 0 or b.len == 0: return false
   if a == b: return true
+  let baseA = baseFileNameSimple(a)
+  let baseB = baseFileNameSimple(b)
+  if baseA.endsWith(".nim.c") and baseA == baseB:
+    return true
   let (short, long) = if a.len < b.len: (a, b) else: (b, a)
   not short.startsWith("/") and long.endsWith(short) and
     long[long.len - short.len - 1] == '/'
@@ -222,8 +260,14 @@ proc displayName*(instr: LowLevelInstruction): string =
 
 proc setInstructions*(vm: LowLevelCodeVM; instructions: seq[LowLevelInstruction]) =
   ## Replace the row list wholesale, in the order given: the engine answers
-  ## in offset order, and the groups follow it.
+  ## in offset order, and the groups follow it. A painted listing answers a
+  ## pending load.
+  vm.listingKind.val = llkDisassembly
+  vm.cSourcePath.val = ""
+  vm.rawLineByRow.val = @[]
+  vm.bookkeepingByRow.val = @[]
   vm.instructions.val = instructions
+  vm.listingPending.val = false
 
 proc setActiveOffset*(vm: LowLevelCodeVM; offset: int64) =
   ## Refresh the active-row reference.  ``offset < 0`` means "no row
@@ -241,7 +285,10 @@ proc setAddress*(vm: LowLevelCodeVM; address: int64) =
 proc setErrorMessage*(vm: LowLevelCodeVM; message: string) =
   ## Set / clear the backend-reported load error message.  Empty
   ## string clears the error overlay so the regular listing is shown.
+  ## An error answers a pending load.
   vm.errorMessage.val = message
+  if message.len > 0:
+    vm.listingPending.val = false
 
 proc setNoirProject*(vm: LowLevelCodeVM; noir: bool) =
   ## Toggle the Noir offset-display branch (``StepId(...)`` instead of
@@ -278,8 +325,112 @@ proc clearInstructions*(vm: LowLevelCodeVM) =
   vm.anchorDefects.val = @[]
   vm.sourceText.val = initTable[string, string]()
   vm.generatedAtStop.val = ""
+  vm.listingKind.val = llkDisassembly
+  vm.cSourcePath.val = ""
+  vm.rawLineByRow.val = @[]
+  vm.bookkeepingByRow.val = @[]
   # The listing's cursor named a row of the listing being replaced.
   vm.selected.val = NoSelectedInstruction
+
+proc setFormatC*(vm: LowLevelCodeVM; enabled: bool) =
+  ## Enable or disable automatic C formatting for generated C listings.
+  if vm.formatC.val != enabled:
+    vm.formatC.val = enabled
+
+proc setDemangleNimIdentifiers*(vm: LowLevelCodeVM; enabled: bool) =
+  ## Enable or disable display-only Nim C-identifier demangling during
+  ## generated C formatting.
+  if vm.demangleNimIdentifiers.val != enabled:
+    vm.demangleNimIdentifiers.val = enabled
+
+proc setGeneratedCMapping*(vm: LowLevelCodeVM; cPath: string;
+                           rawLineByRow: seq[int];
+                           bookkeepingByRow: seq[bool] = @[]) =
+  ## Record the bidirectional row <-> 1-based raw `.nim.c` line mapping for
+  ## the currently displayed generated C listing.
+  vm.cSourcePath.val = cPath
+  vm.rawLineByRow.val = rawLineByRow
+  vm.bookkeepingByRow.val = bookkeepingByRow
+  if cPath.len > 0 and rawLineByRow.len > 0:
+    var firstAny = initTable[int, int]()
+    var firstNonBk = initTable[int, int]()
+    var firstSubstantive = initTable[int, int]()
+    let rows = vm.instructions.val
+    for i, rl in rawLineByRow:
+      if rl <= 0:
+        continue
+      if rl notin firstAny:
+        firstAny[rl] = i + 1
+      let isBk = i < bookkeepingByRow.len and bookkeepingByRow[i]
+      if not isBk:
+        if rl notin firstNonBk:
+          firstNonBk[rl] = i + 1
+        if rl notin firstSubstantive and i < rows.len:
+          let t = rows[i].name.strip()
+          if t.len > 0 and t notin ["{", "}", "};"]:
+            firstSubstantive[rl] = i + 1
+    var mapped = initTable[int, int]()
+    for rl, anyLine in firstAny:
+      if rl in firstSubstantive:
+        mapped[rl] = firstSubstantive[rl]
+      elif rl in firstNonBk:
+        mapped[rl] = firstNonBk[rl]
+      else:
+        mapped[rl] = anyLine
+    vm.formattedCLineMapPath = cPath
+    vm.formattedCLineByRawLine = mapped
+
+proc formattedRowForCLine*(vm: LowLevelCodeVM; rawCLine1: int): int =
+  ## Primary 0-based row in `vm.instructions` compiled from 1-based raw C line
+  ## `rawCLine1` (`StopLocation.cLine` or DWARF assembly `highLevelLine`), or `-1`.
+  if rawCLine1 <= 0:
+    return -1
+  let rawByRow = vm.rawLineByRow.val
+  let bkByRow = vm.bookkeepingByRow.val
+  let rows = vm.instructions.val
+  if rawByRow.len == 0:
+    for i, r in rows:
+      if r.offset == int64(rawCLine1):
+        return i
+    return -1
+  var firstAny = -1
+  var firstNonBk = -1
+  for i, rl in rawByRow:
+    if rl != rawCLine1:
+      continue
+    if firstAny < 0:
+      firstAny = i
+    let isBk = i < bkByRow.len and bkByRow[i]
+    if not isBk:
+      if firstNonBk < 0:
+        firstNonBk = i
+      if i < rows.len:
+        let t = rows[i].name.strip()
+        if t.len > 0 and t notin ["{", "}", "};"]:
+          return i
+  if firstNonBk >= 0:
+    return firstNonBk
+  firstAny
+
+proc rawCLineOfRow*(vm: LowLevelCodeVM; rowIndex: int): int =
+  ## 1-based raw `.nim.c` line that 0-based `rowIndex` came from, or `0`.
+  let rawByRow = vm.rawLineByRow.val
+  if rowIndex < 0 or rowIndex >= rawByRow.len:
+    0
+  else:
+    rawByRow[rowIndex]
+
+proc markStopCLine*(vm: LowLevelCodeVM; rawCLine1: int): bool {.discardable.} =
+  ## Anchor `activeOffset` to the primary formatted row corresponding to
+  ## 1-based raw C line `rawCLine1` (`StopLocation.cLine`).
+  if vm.isNil or rawCLine1 <= 0:
+    return false
+  let fRow = vm.formattedRowForCLine(rawCLine1)
+  let rows = vm.instructions.val
+  if fRow >= 0 and fRow < rows.len:
+    vm.setActiveOffset(rows[fRow].offset)
+    return true
+  false
 
 func instructionOf*(node: JsonNode): LowLevelInstruction =
   ## One `Instruction` of the engine's answer (`src/db-backend/src/task.rs`).
@@ -302,6 +453,13 @@ func instructionListOf*(body: JsonNode): LowLevelInstructionList =
   result.error = body{"error"}.getStr("")
   for n in body{"instructions"}.getElems:
     result.instructions.add instructionOf(n)
+
+proc beginListingLoad*(vm: LowLevelCodeVM) =
+  ## A listing's request is about to go out: the rows go, and until the
+  ## answer (`applyAsmAnswer`) or an error (`setErrorMessage`) the pane says
+  ## the listing is loading.
+  vm.clearInstructions()
+  vm.listingPending.val = true
 
 proc loadSourceText*(vm: LowLevelCodeVM) =
   ## Fetch the text of every source line the listing's groups name: one
@@ -345,8 +503,9 @@ proc applyAsmAnswer*(vm: LowLevelCodeVM; body: JsonNode;
   ## source text.
   let list = instructionListOf(body)
   vm.clearInstructions()
-  vm.instructions.val = list.instructions
+  vm.listingPending.val = false
   vm.address.val = list.address
+  vm.instructions.val = list.instructions
   vm.errorMessage.val = list.error
   vm.noirProject.val = fn.path.endsWith(".nr")
   vm.setActiveLine(fn.path, fn.line)
@@ -364,7 +523,7 @@ proc loadAsmFor*(vm: LowLevelCodeVM; path: string; functionName: string;
   ## Ask for the listing of one function and show it — for a host that names
   ## the function itself. The session's stop loader does this per stop for
   ## the function the debugger is in.
-  vm.clearInstructions()
+  vm.beginListingLoad()
   let fn = AsmFunctionLocation(path: path, name: functionName, key: key,
                                line: line, forceReload: forceReload)
   let theVm = vm
@@ -502,7 +661,8 @@ proc showGeneratedListing*(vm: LowLevelCodeVM;
                            anchors: seq[MappingAnchor];
                            support: ArtefactSupport;
                            sourcePath: string; sourceLine: int;
-                           notice: string): bool {.discardable.} =
+                           notice: string;
+                           listingKind: LowLevelListingKind = llkGeneratedOpcodes): bool {.discardable.} =
   ## Paint a generated-code listing into this pane, anchored to a cursor
   ## (`Generated-Code-Listing.md` §7; the pane stands in for the spec's
   ## editor tab, which is recorded there as a divergence).
@@ -513,8 +673,9 @@ proc showGeneratedListing*(vm: LowLevelCodeVM;
   ## compiler's own output, and §5's rule is that it says so rather than
   ## disappearing.
   vm.setInstructions(rows)
+  vm.listingKind.val = listingKind
   vm.setErrorMessage(notice)
-  vm.setNoirProject(true)
+  vm.setNoirProject(listingKind == llkGeneratedOpcodes)
   vm.setActiveLine("", 0)
   vm.sourceText.val = initTable[string, string]()
   if not vm.store.isNil:
@@ -550,6 +711,10 @@ const
   LowLevelEmptyText* = "No low-level code at this position."
     ## What the listing says when the engine answered no instruction and no
     ## error: a blank region would read as a pane that never loaded.
+  LowLevelLoadingText* = "Loading..."
+    ## What the listing says while its request is on its way
+    ## (`listingPending`): the desktop's own loading text, the one the Files
+    ## pane shows for a folder still loading (`ui/filesystem.nim`).
   NoSourceLineReason* = "no source line recorded for this instruction"
     ## Why an instruction cannot go to (or show) its source line.
   SteppingByInstructionText* = "steps by instruction"
@@ -591,6 +756,8 @@ type
     selected*: bool
       ## The listing's own cursor is on it.
     offsetText*, name*, args*, other*, crossRef*: string
+    listingKind*: LowLevelListingKind
+    nameTokens*, argsTokens*, otherTokens*: seq[LowLevelTokenSpan]
     fidelity*: MappingFidelity
     fidelityText*, countText*: string
 
@@ -685,9 +852,11 @@ proc steppingText*(vm: LowLevelCodeVM): string =
 
 proc emptyText*(vm: LowLevelCodeVM): string =
   ## The listing's words when it holds no instruction and the header shows no
-  ## error: "" otherwise.
+  ## error: "" otherwise. While the listing's request is on its way it says
+  ## so (`LowLevelLoadingText`) rather than that there is no code.
   if vm.instructions.val.len == 0 and vm.errorMessage.val.len == 0:
-    LowLevelEmptyText
+    if vm.listingPending.val: LowLevelLoadingText
+    else: LowLevelEmptyText
   else: ""
 
 proc executionIndexIn*(instructions: seq[LowLevelInstruction]; ticks: uint64;
@@ -731,7 +900,8 @@ proc executionIndex*(vm: LowLevelCodeVM): int =
   let ticks = if vm.store.isNil: 0'u64 else: vm.store.debugger.val.rrTicks
   let pc = if vm.store.isNil: -1'i64 else: vm.store.stop.val.frameOffset
   executionIndexIn(vm.instructions.val, ticks,
-                   ownCode = vm.generatedAtStop.val.len == 0,
+                   ownCode = vm.generatedAtStop.val.len == 0 and
+                             vm.listingKind.val == llkDisassembly,
                    vm.activeLine.val, vm.activePath.val,
                    vm.activeOffset.val, nativeCode = vm.address.val > 0,
                    programCounter = pc)
@@ -785,9 +955,12 @@ proc crossRefSource*(vm: LowLevelCodeVM): SourceLineRef =
     return
   vm.sourceLineOf(vm.selected.val)
 
-proc instructionText*(instr: LowLevelInstruction; noir: bool): string =
+proc instructionText*(instr: LowLevelInstruction; noir: bool;
+                      listingKind: LowLevelListingKind = llkDisassembly): string =
   ## A row as one line of text — what Copy Instruction copies.
-  result = formatOffset(instr, noir) & "  " & displayName(instr)
+  let shownName = if listingKind == llkGeneratedC: instr.name
+                  else: displayName(instr)
+  result = formatOffset(instr, noir) & "  " & shownName
   if instr.args.len > 0: result.add " " & instr.args
   if instr.other.len > 0: result.add " " & instr.other
 
@@ -800,6 +973,7 @@ proc displayRows*(vm: LowLevelCodeVM): seq[LowLevelRowView] =
   let activePath = vm.activePath.val
   let activeOffset = vm.activeOffset.val
   let noir = vm.noirProject.val
+  let kind = vm.listingKind.val
   let anchors = vm.anchors.val
   let sources = vm.sourceText.val
   let selected = vm.selected.val
@@ -810,6 +984,7 @@ proc displayRows*(vm: LowLevelCodeVM): seq[LowLevelRowView] =
   var lineSeen = initTable[string, int]()
   var groupPath = ""
   var groupLine = 0
+  var cLexContext = ""
   for i, instr in instructions:
     let hasSource = instr.hasSourceLine
     if hasSource and (instr.highLevelPath != groupPath or
@@ -819,6 +994,12 @@ proc displayRows*(vm: LowLevelCodeVM): seq[LowLevelRowView] =
       let lineKey = sourceKey(groupPath, groupLine)
       let ordinal = lineSeen.getOrDefault(lineKey, 0)
       lineSeen[lineKey] = ordinal + 1
+      var displayLine = groupLine
+      if kind == llkDisassembly and vm.formattedCLineMapPath.len > 0 and
+         sameSourcePath(groupPath, vm.formattedCLineMapPath):
+        let mapped = vm.formattedCLineByRawLine.getOrDefault(groupLine, 0)
+        if mapped > 0:
+          displayLine = mapped
       result.add LowLevelRowView(
         kind: lrkSource,
         key: "src:" & lineKey & "#" & $ordinal,
@@ -826,7 +1007,7 @@ proc displayRows*(vm: LowLevelCodeVM): seq[LowLevelRowView] =
                 (activePath.len == 0 or sameSourcePath(groupPath, activePath)),
         linked: sameSourceLine(groupPath, groupLine, crossRef),
         path: groupPath,
-        line: groupLine,
+        line: displayLine,
         text: sources.getOrDefault(lineKey, ""),
         index: -1)
     elif not hasSource:
@@ -841,6 +1022,25 @@ proc displayRows*(vm: LowLevelCodeVM): seq[LowLevelRowView] =
     let at = anchorIndexAtRow(anchors, i)
     if at != NoAnchor:
       count = anchors[at].count
+    # Blank lines inside a generated-source listing (`nim.c`) stay empty `""`;
+    # only disassembly rows without recorded instructions render `<no instructions>`.
+    let shownName = if kind == llkGeneratedC: instr.name else: displayName(instr)
+    var nameTokens, argsTokens, otherTokens: seq[LowLevelTokenSpan]
+    case kind
+    of llkGeneratedC:
+      nameTokens = tokenizeGeneratedCLine(shownName, cLexContext)
+      argsTokens = @[]
+      if instr.other.len > 0:
+        otherTokens = @[LowLevelTokenSpan(text: instr.other, cls: tcComment, muted: true)]
+    of llkGeneratedOpcodes:
+      nameTokens = tokenizeCircuitLine(shownName)
+      argsTokens = tokenizeCircuitLine(instr.args)
+      if instr.other.len > 0:
+        otherTokens = @[LowLevelTokenSpan(text: instr.other, cls: tcComment, muted: true)]
+    of llkDisassembly:
+      nameTokens = tokenizeAsmMnemonic(shownName)
+      argsTokens = tokenizeAsmOperands(instr.args)
+      otherTokens = tokenizeAsmAnnotation(instr.other)
     result.add LowLevelRowView(
       kind: lrkInstruction,
       key: "op:" & $instr.offset & "#" & $ordinal,
@@ -850,9 +1050,13 @@ proc displayRows*(vm: LowLevelCodeVM): seq[LowLevelRowView] =
       executing: i == executing,
       selected: i == selected,
       offsetText: formatOffset(instr, noir),
-      name: displayName(instr),
+      name: shownName,
       args: instr.args,
       other: instr.other,
+      listingKind: kind,
+      nameTokens: nameTokens,
+      argsTokens: argsTokens,
+      otherTokens: otherTokens,
       crossRef: sourceCrossRef(instr),
       fidelity: fidelity,
       fidelityText: label(fidelity),
@@ -873,6 +1077,118 @@ proc setSourceCursor*(vm: LowLevelCodeVM; path: string; line: int) =
   let at = SourceLineRef(path: path, line: max(0, line))
   if vm.sourceCursor.val != at:
     vm.sourceCursor.val = at
+
+func baseFilenameOf(path: string): string =
+  var p = path.strip()
+  while p.len > 1 and (p[^1] == '/' or p[^1] == '\\'):
+    p.setLen(p.len - 1)
+  let cut = max(p.rfind('/'), p.rfind('\\'))
+  if cut >= 0: p[cut + 1 .. ^1] else: p
+
+func lowLevelModuleName*(path: string): string =
+  ## Derive a clean module name for a disassembly tab title from a source or
+  ## nimcache path (e.g. `/proj/src/framecodec.nim` -> `framecodec`,
+  ## `/nimcache/@m..@ssrc@sframecodec.nim.c` -> `framecodec`).
+  var name = baseFilenameOf(path)
+  if name.len == 0:
+    return ""
+  if name.endsWith(".nim.c"):
+    name = name[0 ..< name.len - ".nim.c".len]
+    let atS = name.rfind("@s")
+    if atS >= 0 and atS + 2 < name.len:
+      name = name[atS + 2 .. ^1]
+    elif name.startsWith("@m"):
+      name = name[2 .. ^1]
+    return name
+  let dot = name.rfind('.')
+  if dot > 0:
+    return name[0 ..< dot]
+  name
+
+proc generatedCFilename*(vm: LowLevelCodeVM): string =
+  ## Filename for a Generated C tab title (`@mframecodec.nim.c` or
+  ## `framecodec.nim.c`), falling back to the active source name or default
+  ## title while compiling.
+  if vm.isNil:
+    return LowLevelCodeTitle
+  let cName = baseFilenameOf(vm.cSourcePath.val)
+  if cName.len > 0:
+    return cName
+  let srcName = baseFilenameOf(vm.activePath.val)
+  if srcName.len > 0:
+    if srcName.endsWith(".c"): return srcName
+    return srcName & ".c"
+  LowLevelCodeTitle
+
+proc lowLevelTabTitle*(vm: LowLevelCodeVM): string =
+  ## GoldenLayout tab title for the Low Level Code pane (`CT-UI-AREQ7`):
+  ## - Generated C: the generated C filename (`@mframecodec.nim.c` / `foo.nim.c`)
+  ## - Disassembly: the module currently being listed (`framecodec (asm)`)
+  ## - Circuit/IR opcodes: the active module (`main (IR)`) or default title.
+  if vm.isNil:
+    return LowLevelCodeTitle
+  case vm.listingKind.val
+  of llkGeneratedC:
+    return vm.generatedCFilename()
+  of llkDisassembly:
+    var candidate = vm.activePath.val
+    if candidate.len == 0:
+      for instr in vm.instructions.val:
+        if instr.highLevelPath.len > 0:
+          candidate = instr.highLevelPath
+          break
+    if candidate.len == 0 and not vm.store.isNil:
+      candidate = vm.store.stop.val.path
+    let modName = lowLevelModuleName(candidate)
+    if modName.len > 0:
+      return modName & " (asm)"
+    LowLevelCodeTitle
+  of llkGeneratedOpcodes:
+    let modName = lowLevelModuleName(vm.activePath.val)
+    if modName.len > 0:
+      return modName & " (IR)"
+    LowLevelCodeTitle
+
+proc generatedCEditorText*(vm: LowLevelCodeVM): string =
+  ## Join the auto-formatted, optionally demangled Generated C rows into a
+  ## single document string for `SharedEditor` (1-based editor line == row + 1).
+  if vm.isNil:
+    return ""
+  let rows = vm.instructions.val
+  if rows.len == 0:
+    return ""
+  var lines = newSeqOfCap[string](rows.len)
+  for r in rows:
+    lines.add r.name
+  lines.join("\n")
+
+proc generatedCActiveLine*(vm: LowLevelCodeVM): int =
+  ## 1-based line number in the Generated C `SharedEditor` corresponding to
+  ## the active execution row (`executionIndex` / `activeOffset`), or `0`.
+  if vm.isNil or vm.listingKind.val != llkGeneratedC:
+    return 0
+  let rows = vm.instructions.val
+  if rows.len == 0:
+    return 0
+  let execIdx = vm.executionIndex()
+  if execIdx >= 0 and execIdx < rows.len:
+    return execIdx + 1
+  let activeOffset = vm.activeOffset.val
+  if activeOffset >= 0:
+    for i, r in rows:
+      if r.offset == activeOffset:
+        return i + 1
+  0
+
+proc generatedCLinkedLines*(vm: LowLevelCodeVM): seq[int] =
+  ## 1-based line numbers in the Generated C `SharedEditor` cross-referenced
+  ## with the high-level editor cursor when source syncing is enabled.
+  if vm.isNil or vm.listingKind.val != llkGeneratedC:
+    return @[]
+  let rows = vm.instructions.val
+  for idx in vm.linkedIndices():
+    if idx >= 0 and idx < rows.len:
+      result.add(idx + 1)
 
 proc selectInstruction*(vm: LowLevelCodeVM; index: int) =
   ## Put the listing's cursor on instruction `index` (clamped); -1 clears it.
@@ -976,7 +1292,8 @@ proc runRowMenu*(vm: LowLevelCodeVM; index: int;
                       " came from " & source.path & ":" & $source.line
                   else: NoSourceLineReason
   of llmCopyInstruction:
-    result.copied = instructionText(instr, vm.noirProject.val)
+    result.copied = instructionText(instr, vm.noirProject.val,
+                                    vm.listingKind.val)
     result.note = "copied " & result.copied
   of llmCopySourceLocation:
     if source.line > 0:
@@ -1024,10 +1341,17 @@ proc createLowLevelCodeVM*(store: ReplayDataStore): LowLevelCodeVM =
     let activePath = createSignal("")
     let sourceText = createSignal(initTable[string, string]())
     let shown = createSignal(false)
+    let listingPending = createSignal(false)
     let generatedAtStop = createSignal("")
     let anchors = createSignal(newSeq[MappingAnchor]())
     let anchorDefects = createSignal(newSeq[AnchorDefect]())
     let syncSettings = createSignal(DefaultSyncSettings)
+    let listingKind = createSignal(llkDisassembly)
+    let formatC = createSignal(true)
+    let demangleNimIdentifiers = createSignal(true)
+    let cSourcePath = createSignal("")
+    let rawLineByRow = createSignal(newSeq[int]())
+    let bookkeepingByRow = createSignal(newSeq[bool]())
     let sourceCursor = createSignal(SourceLineRef())
     let selected = createSignal(NoSelectedInstruction)
 
@@ -1054,10 +1378,17 @@ proc createLowLevelCodeVM*(store: ReplayDataStore): LowLevelCodeVM =
       activePath: activePath,
       sourceText: sourceText,
       shown: shown,
+      listingPending: listingPending,
       generatedAtStop: generatedAtStop,
       anchors: anchors,
       anchorDefects: anchorDefects,
       syncSettings: syncSettings,
+      listingKind: listingKind,
+      formatC: formatC,
+      demangleNimIdentifiers: demangleNimIdentifiers,
+      cSourcePath: cSourcePath,
+      rawLineByRow: rawLineByRow,
+      bookkeepingByRow: bookkeepingByRow,
       sourceCursor: sourceCursor,
       selected: selected,
       isEmpty: isEmpty,

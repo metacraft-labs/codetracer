@@ -29,7 +29,7 @@ import
   ../config as frontend_config,
   ../viewmodel/host/keybindings_location,
   ../viewmodel/keymap/keymap_importers,
-  ../../common / ct_logging
+  ../../common / [config_file_write, ct_logging]
 
 const
   KeybindingsMessage* = "CODETRACER::keybindings"
@@ -52,13 +52,10 @@ proc readIfExists(path: string): tuple[ok: bool, text: string] =
     (false, "")
 
 proc writeText(path, text: string): string =
-  ## "" or why the file could not be written.
-  try:
-    fs.mkdirSync(cstring(path.parentDir), js{recursive: true})
-    fs.writeFileSync(cstring(path), cstring(text))
-    ""
-  except CatchableError as e:
-    e.msg
+  ## "" or why the file could not be written. Through
+  ## `common/config_file_write`: `keybindings.json` is a file users keep in
+  ## their dotfiles, and a symlink or hardlink to it must survive the write.
+  writeConfigFile(path, text).failureText
 
 proc importOldConfigsOnce(path: string): seq[string] =
   ## The first-run import (`keybindings_file.importOldConfigsOnce`'s rule):
@@ -128,7 +125,10 @@ proc onKeybindingsImport*(sender: js, response: js) {.async.} =
   let replace = not response[cstring"replace"].isUndefined and
                 cast[bool](response[cstring"replace"])
   let path = keybindingsPath()
-  let current = readIfExists(path)
+  let current = readConfigFile(path)
+  if not current.ok:
+    warnPrint "keybindings: cannot read ", path, ": ", current.message
+    return
   let next =
     if replace:
       # The shortcuts dialog's choice: THE stepping preset becomes this one.
@@ -138,7 +138,8 @@ proc onKeybindingsImport*(sender: js, response: js) {.async.} =
       let imp = importStepPreset(preset)
       if imp.rows.len == 0: return
       withImported(current.text, imp)
-  let failure = writeText(path, next)
+  # The stamp of the read: a hand edit saved meanwhile is not overwritten.
+  let failure = writeConfigFile(path, next, current.stamp).failureText
   if failure.len > 0:
     warnPrint "keybindings: the stepping preset could not be written: ", failure
   else:

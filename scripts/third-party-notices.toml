@@ -1,0 +1,575 @@
+# What CodeTracer ships that has no lock file, for scripts/third-party-notices.py.
+#
+# Rust crates and npm packages are read from their lock files and need nothing
+# here. This file declares the rest — the Nim runtime, the Nim libraries under
+# libs/ and beside this repository, the files vendored under src/public/, the
+# fonts — and classifies every git submodule, every repro.lock repository and
+# every vendored file, because the check fails on any it does not name.
+#
+# A component:
+#   name, version     what the About dialog names. version = "submodule" is the
+#                     submodule's recorded commit, so moving the submodule
+#                     changes the component and the check asks for the notices
+#                     to be generated again.
+#   path              what it covers (a submodule path, a vendored file or
+#                     directory). Used by the coverage check.
+#   license           its SPDX expression.
+#   license_files     its license files, relative to this repository.
+#   notice            the copyright lines, where its license files carry none
+#                     (taken from the sources' own headers; each says where).
+#   license_text      the license's text, where the tree has no copy of it.
+
+[siblings]
+# The repositories repro.lock pins beside this one.
+# Metacraft Labs' own: shipped or not, they owe no third-party notice.
+first_party = [
+  "codetracer-beam-recorder",
+  "codetracer-cairo-recorder",
+  "codetracer-cardano-recorder",
+  "codetracer-circom-recorder",
+  "codetracer-evm-recorder",
+  "codetracer-flow-recorder",
+  "codetracer-fuel-recorder",
+  "codetracer-image-diff",
+  "codetracer-js-recorder",
+  "codetracer-leo-recorder",
+  "codetracer-miden-recorder",
+  "codetracer-move-recorder",
+  "codetracer-php-recorder",
+  "codetracer-polkavm-recorder",
+  "codetracer-python-recorder",
+  "codetracer-ruby-recorder",
+  "codetracer-solana-recorder",
+  "codetracer-ton-recorder",
+  "codetracer-trace-format",
+  "codetracer-trace-format-nim",
+  "codetracer-wasm-instrumenter",
+  "codetracer-wasm-recorder",
+  "codetracer-example-recordings",
+  "codetracer-flame-demo",
+  "codetracer-pm",
+  "codetracer.el",
+  "codetracer.nvim",
+  "io-mon",
+  "isonim",
+  "isonim-cocoa",
+  "isonim-freya",
+  "isonim-gpui",
+  "isonim-render-serve",
+  "isonim-tui",
+  "nim-acp",
+  "nim-agent-harbor",
+  "nim-agents",
+  "nim-agents-isonim-viewmodels",
+  "nim-cli-spec",
+  "nim-entrypoints",
+  "nim-everywhere",
+  "nim-libvterm",
+  "nim-pty",
+  "nim-shm-gset",
+  "nim-shm-lease",
+  "nim-shm-queue",
+  "nim-stackable-hooks",
+  "nim-termctl",
+  "reprobuild",
+  "reprobuild-packages",
+  "reprobuild-test-adapters",
+  "runquota",
+  "test-certificates-spec",
+  "test-certificates-tools",
+  "DemoVideoScript",
+  "DemoVideoScript-GuiAssert",
+  "DemoVideoScript-Playwright",
+  "DemoVideoScript-TermAssert",
+  "GuiAssert",
+  "TermAssert",
+  "TermAssertClient",
+]
+# Third-party trees that no CodeTracer program carries (test and build inputs).
+not_shipped = [
+  "noir", # the Noir toolchain the Noir scenarios record with; a separate program
+]
+# Third-party libraries compiled into CodeTracer's Nim programs.
+[siblings.third_party]
+nim-stew = "MIT OR Apache-2.0"
+nim-results = "MIT OR Apache-2.0"
+nim-faststreams = "MIT OR Apache-2.0"
+
+[not_shipped]
+# Submodules and vendored files no shipped program contains.
+paths = [
+  "examples/recordings",              # example recordings, fetched on demand
+  "libs/quicktest",                   # a test framework
+  "libs/nim-unittest2",               # a test framework
+  "libs/vscode-debugadapter-node",    # read for its protocol schema; nothing of it is compiled in
+  "src/public/third_party/README.md",
+]
+first_party_paths = [
+  "libs/codetracer-design-system", # its fonts are declared below
+  "libs/tree-sitter-masm",         # Metacraft Labs' own grammars
+  "libs/tree-sitter-cadence",
+]
+
+# --- The Nim runtime and the native libraries --------------------------------
+
+[[component]]
+name = "Nim"
+version = "2.3.1"
+ecosystem = "nim"
+path = "<the Nim compiler's standard library>"
+license = "MIT"
+notice = "Copyright (C) 2006-2026 Andreas Rumpf. All rights reserved."
+# Nim's copying.txt (https://github.com/nim-lang/Nim/blob/devel/copying.txt).
+
+[[component]]
+name = "tree-sitter"
+version = "0.25.10"
+ecosystem = "vendored"
+path = "<the tree-sitter runtime the terminal front end links>"
+license = "MIT"
+notice = "Copyright (c) 2018 Max Brunsfeld"
+# tree-sitter's LICENSE (https://github.com/tree-sitter/tree-sitter/blob/master/LICENSE).
+
+[[component]]
+name = "Electron"
+version = "the desktop's"
+ecosystem = "vendored"
+path = "<the Electron runtime the desktop runs in>"
+license = "MIT"
+notice = """Copyright (c) Electron contributors
+Copyright (c) 2013-2020 GitHub Inc.
+
+The notices of Chromium and of the other software Electron includes are in the
+LICENSES.chromium.html file of the Electron distribution."""
+
+# --- Nim libraries (git submodules under libs/) -------------------------------
+
+[[component]]
+name = "NimYAML"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/NimYAML"
+license = "MIT"
+license_files = ["libs/NimYAML/copying.txt"]
+
+[[component]]
+name = "asynctools"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/asynctools"
+license = "MIT"
+license_files = ["libs/asynctools/LICENSE"]
+
+[[component]]
+name = "nim-chronicles"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/nim-chronicles"
+license = "MIT OR Apache-2.0"
+license_files = [
+  "libs/nim-chronicles/LICENSE-MIT",
+  "libs/nim-chronicles/LICENSE-APACHEv2",
+]
+notice = "Copyright (c) Status Research & Development GmbH"
+# The headers of nim-chronicles' sources.
+
+[[component]]
+name = "nim-prompt"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/nim-prompt"
+license = "BSD-2-Clause"
+license_files = ["libs/nim-prompt/LICENSE"]
+
+[[component]]
+name = "nim-serialization"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/nim-serialization"
+license = "MIT OR Apache-2.0"
+notice = "Copyright (c) Status Research & Development GmbH"
+# The headers of nim-serialization's sources; its README states the dual license.
+
+[[component]]
+name = "nim-faststreams"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/nim-faststreams"
+license = "MIT OR Apache-2.0"
+license_files = [
+  "libs/nim-faststreams/LICENSE-MIT",
+  "libs/nim-faststreams/LICENSE-APACHEv2",
+]
+notice = "Copyright (c) Status Research & Development GmbH"
+
+[[component]]
+name = "nim-stew"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/nim-stew"
+license = "MIT OR Apache-2.0"
+notice = "Copyright (c) 2018-2022 Status Research & Development GmbH"
+# stew/byteutils.nim's header; its README states the dual license.
+
+[[component]]
+name = "nim-json-serialization"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/nim-json-serialization"
+license = "MIT OR Apache-2.0"
+license_files = [
+  "libs/nim-json-serialization/LICENSE-MIT",
+  "libs/nim-json-serialization/LICENSE-APACHEv2",
+]
+notice = "Copyright (c) Status Research & Development GmbH"
+
+[[component]]
+name = "nim-chronos"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/chronos"
+license = "MIT OR Apache-2.0"
+license_files = ["libs/chronos/LICENSE-MIT", "libs/chronos/LICENSE-APACHEv2"]
+notice = "Copyright (c) Status Research & Development GmbH"
+
+[[component]]
+name = "nim-unicodedb"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/nim-unicodedb"
+license = "MIT"
+license_files = ["libs/nim-unicodedb/LICENSE"]
+
+[[component]]
+name = "parsetoml"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/parsetoml"
+license = "MIT"
+license_files = ["libs/parsetoml/LICENSE"]
+
+[[component]]
+name = "nim-results"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/nim-result"
+license = "MIT OR Apache-2.0"
+license_files = [
+  "libs/nim-result/LICENSE-MIT",
+  "libs/nim-result/LICENSE-APACHEv2",
+]
+
+[[component]]
+name = "nimcrypto"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/nimcrypto"
+license = "MIT"
+license_files = ["libs/nimcrypto/LICENSE"]
+
+[[component]]
+name = "zip"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/zip"
+license = "MIT"
+license_files = ["libs/zip/LICENSE"]
+
+[[component]]
+name = "jsony"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/jsony"
+license = "MIT"
+license_files = ["libs/jsony/LICENSE"]
+
+[[component]]
+name = "nim-uuid4"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/nim-uuid4"
+license = "MIT"
+license_files = ["libs/nim-uuid4/LICENSE.md"]
+
+[[component]]
+name = "nim-confutils"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/nim-confutils"
+license = "MIT OR Apache-2.0"
+license_files = [
+  "libs/nim-confutils/LICENSE-MIT",
+  "libs/nim-confutils/LICENSE-APACHEv2",
+]
+notice = "Copyright (c) Status Research & Development GmbH"
+
+[[component]]
+name = "nim-regex"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/nim-regex"
+license = "MIT"
+license_files = ["libs/nim-regex/LICENSE"]
+
+[[component]]
+name = "nim-toml-serialization"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/nim-toml-serialization"
+license = "MIT OR Apache-2.0"
+license_files = [
+  "libs/nim-toml-serialization/LICENSE-MIT",
+  "libs/nim-toml-serialization/LICENSE-APACHEv2",
+]
+notice = "Copyright (c) Status Research & Development GmbH"
+
+[[component]]
+name = "nim-cli-spec"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/nim-cli-spec"
+license = "Apache-2.0"
+license_files = ["libs/nim-cli-spec/LICENSE"]
+first_party = true
+
+[[component]]
+name = "poly"
+version = "submodule"
+ecosystem = "nim"
+path = "libs/poly"
+license = "MIT"
+license_files = ["libs/poly/LICENSE"]
+
+# --- Tree-sitter grammars compiled into the terminal front end ----------------
+
+[[component]]
+name = "tree-sitter-nim"
+version = "submodule"
+ecosystem = "vendored"
+path = "libs/tree-sitter-nim"
+license = "MIT"
+license_files = ["libs/tree-sitter-nim/LICENSE"]
+
+[[component]]
+name = "tree-sitter-cairo"
+version = "submodule"
+ecosystem = "vendored"
+path = "libs/tree-sitter-cairo"
+license = "MIT"
+license_files = ["libs/tree-sitter-cairo/LICENSE"]
+
+[[component]]
+name = "tree-sitter-aiken"
+version = "submodule"
+ecosystem = "vendored"
+path = "libs/tree-sitter-aiken"
+license = "Apache-2.0"
+license_files = ["libs/tree-sitter-aiken/LICENSE"]
+
+[[component]]
+name = "tree-sitter-move-on-aptos"
+version = "submodule"
+ecosystem = "vendored"
+path = "libs/tree-sitter-move-on-aptos"
+license = "Apache-2.0"
+license_files = ["libs/tree-sitter-move-on-aptos/LICENSE"]
+
+[[component]]
+name = "tree-sitter-sway"
+version = "submodule"
+ecosystem = "vendored"
+path = "libs/tree-sitter-sway"
+license = "Apache-2.0"
+license_files = ["libs/tree-sitter-sway/LICENSE"]
+
+[[component]]
+name = "tree-sitter-circom"
+version = "submodule"
+ecosystem = "vendored"
+path = "libs/tree-sitter-circom"
+license = "ISC"
+license_files = ["libs/tree-sitter-circom/LICENSE"]
+
+[[component]]
+name = "tree-sitter-leo"
+version = "submodule"
+ecosystem = "vendored"
+path = "libs/tree-sitter-leo"
+license = "MIT"
+license_files = ["libs/tree-sitter-leo/LICENSE"]
+
+[[component]]
+name = "tree-sitter-tolk"
+version = "submodule"
+ecosystem = "vendored"
+path = "libs/tree-sitter-tolk"
+license = "MIT"
+license_files = ["libs/tree-sitter-tolk/LICENSE"]
+
+[[component]]
+name = "tree-sitter-toml"
+version = "submodule"
+ecosystem = "vendored"
+path = "libs/tree-sitter-toml"
+license = "MIT"
+license_files = ["libs/tree-sitter-toml/LICENSE"]
+
+# --- Fonts --------------------------------------------------------------------
+
+[[component]]
+name = "Space Grotesk"
+version = "design system"
+ecosystem = "font"
+path = "libs/codetracer-design-system/SpaceGrotesk_Complete"
+license = "OFL-1.1"
+license_files = [
+  "libs/codetracer-design-system/SpaceGrotesk_Complete/License/OFL.txt",
+]
+
+[[component]]
+name = "Space Mono"
+version = "design system"
+ecosystem = "font"
+path = "libs/codetracer-design-system/SpaceGrotesk_Complete/Fonts/Space_Mono"
+license = "OFL-1.1"
+license_files = [
+  "libs/codetracer-design-system/SpaceGrotesk_Complete/Fonts/Space_Mono/OFL.txt",
+]
+
+[[component]]
+name = "Fira Mono"
+version = "design system"
+ecosystem = "font"
+path = "libs/codetracer-design-system/Fira_Mono"
+license = "OFL-1.1"
+license_files = ["libs/codetracer-design-system/Fira_Mono/OFL.txt"]
+
+[[component]]
+name = "Devicon"
+version = "vendored"
+ecosystem = "font"
+path = "src/public/resources/fonts/devicon.svg"
+license = "MIT"
+license_files = ["src/public/resources/fonts/DEVICON_LICENSE"]
+covers = [
+  "src/public/resources/fonts/devicon.ttf",
+  "src/public/resources/fonts/devicon.woff",
+  "src/public/resources/fonts/DEVICON_LICENSE",
+  "src/public/third_party/devicon-base.css",
+  "src/public/third_party/devicon.min.css",
+]
+
+[[component]]
+name = "Font Awesome"
+version = "4.7.0"
+ecosystem = "font"
+path = "src/public/resources/fonts/fontawesome-webfont.woff"
+license = "OFL-1.1 AND MIT"
+license_files = ["src/public/resources/fonts/FONTAWESOME_LICENSE"]
+covers = [
+  "src/public/resources/fonts/FONTAWESOME_LICENSE",
+  "src/public/third_party/font-awesome.min.css",
+]
+notice = "Font Awesome 4.7.0 by @davegandy - http://fontawesome.io (Font: SIL OFL 1.1, CSS: MIT License)"
+# font-awesome.min.css's header.
+
+# --- Files vendored under src/public/third_party ------------------------------
+
+[[component]]
+name = "Bootstrap"
+version = "4.3.1"
+ecosystem = "vendored"
+path = "src/public/third_party/bootstrap-4.3.1-dist"
+license = "MIT"
+notice = """Copyright 2011-2019 The Bootstrap Authors
+Copyright 2011-2019 Twitter, Inc."""
+# bootstrap.css's header.
+
+[[component]]
+name = "Socket.IO client"
+version = "2.2.0"
+ecosystem = "vendored"
+path = "src/public/third_party/io.js"
+license = "MIT"
+notice = "(c) 2014-2018 Guillermo Rauch"
+# io.js's header.
+
+[[component]]
+name = "Socket.IO client"
+version = "4.5.3"
+ecosystem = "vendored"
+path = "src/public/third_party/socket.io.js"
+license = "MIT"
+notice = "(c) 2014-2022 Guillermo Rauch"
+# socket.io.js's header.
+
+[[component]]
+name = "jsTree"
+version = "vendored"
+ecosystem = "vendored"
+path = "src/public/third_party/jstree.js"
+license = "MIT"
+notice = "Copyright (c) 2014 Ivan Bozhanov (http://vakata.com)"
+# jstree.js's header.
+covers = [
+  "src/public/third_party/jstree.min.js",
+  "src/public/third_party/jstree_default.css",
+]
+
+[[component]]
+name = "noUiSlider"
+version = "14.1.1"
+ecosystem = "vendored"
+path = "src/public/third_party/nouislider.js"
+license = "MIT"
+notice = "Copyright (c) 2019 Léon Gersen"
+# noUiSlider's LICENSE.md (https://github.com/leongersen/noUiSlider).
+covers = [
+  "src/public/third_party/nouislider.css",
+  "src/public/third_party/nouislider.min.css",
+  "src/public/third_party/nouislider.min.js",
+]
+
+[[component]]
+name = "wNumb"
+version = "1.2.0"
+ecosystem = "vendored"
+path = "src/public/third_party/wnumb-1.2.0"
+license = "MIT"
+license_files = ["src/public/third_party/wnumb-1.2.0/LICENSE.MD"]
+
+[[component]]
+name = "monaco-themes"
+version = "vendored"
+ecosystem = "vendored"
+path = "src/public/third_party/monaco-themes"
+license = "MIT"
+license_files = ["src/public/third_party/monaco-themes/LICENSE"]
+
+[[component]]
+name = "Tippy.js"
+version = "vendored"
+ecosystem = "vendored"
+path = "src/public/third_party/tippy.js"
+license = "MIT"
+notice = "Copyright (c) 2017-present atomiks"
+# Tippy.js's LICENSE (https://github.com/atomiks/tippyjs/blob/master/LICENSE).
+
+[[component]]
+name = "vex"
+version = "vendored"
+ecosystem = "vendored"
+path = "src/public/third_party/vex.css"
+license = "MIT"
+notice = "Copyright (c) 2013 HubSpot, Inc."
+# vex's LICENSE (https://github.com/HubSpot/vex/blob/master/LICENSE).
+covers = ["src/public/third_party/vex-theme-os.css"]
+
+[[component]]
+name = "Golden Layout"
+version = "vendored"
+ecosystem = "vendored"
+path = "src/public/third_party/tempL"
+license = "MIT"
+notice = "Copyright (c) 2016 deepstream.io"
+# Golden Layout's LICENSE (https://github.com/golden-layout/golden-layout/blob/v1.5.9/LICENSE).

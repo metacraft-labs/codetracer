@@ -31,6 +31,7 @@
 ## Every temporary directory is removed at the end of the suite, explicitly.
 
 import std/[os, osproc, streams, strtabs, strutils, tempfiles, unittest]
+import ../../../../common/assertion_tally
 
 import ../../platform/platform
 import ../../host/native_vcs
@@ -591,8 +592,7 @@ suite "the host resolves the local certificate store's roots":
       if "SID" in problem: named = true
     ck named
 
-suite "the tally":
-  test "every assertion ran, and the suite cleans up after itself":
-    removeDir(suiteDir)
-    ck not dirExists(suiteDir)
-    ck CHECKS >= 80
+removeDir(suiteDir)
+whenEveryTestRan "every assertion ran, and the suite cleans up after itself":
+  ck not dirExists(suiteDir)
+  ck CHECKS >= 80

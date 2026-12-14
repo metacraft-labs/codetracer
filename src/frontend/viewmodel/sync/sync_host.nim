@@ -189,7 +189,14 @@ proc addPrimary*(host: SyncHost; id: string; session: SessionViewModel) =
       for a in h.attached:
         if a.following == id:
           a.channel.send(msg),
-    host.schedule)
+    host.schedule,
+    # The batch goes only to mirrors following `id`: with none, it is not
+    # even encoded (`SyncPublisher.flush`).
+    proc(): bool =
+      for a in h.attached:
+        if a.following == id:
+          return true
+      false)
   host.sessions[id] = HostedSession(session: session, publisher: publisher)
   for a in host.attached:
     if a.pinned == id:

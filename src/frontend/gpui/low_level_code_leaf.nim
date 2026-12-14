@@ -295,8 +295,31 @@ proc drawLowLevelCode*(r: GpuiRenderer; pane: GpuiElement; vm: LowLevelCodeVM;
       let rightPx = pxOf(right)
       let instrPx = max(0, lay.list.w - LowLevelPointerPx - lay.offsetPx -
                            rightPx - 4 * LowLevelGapPx)
-      r.appendChild(el, textRun(r, cut(l.instructionText, instrPx),
-                                LowLevelTextColour, instrPx))
+      let fullText = l.instructionText
+      let fittedText = cut(fullText, instrPx)
+      var combinedTokens = l.nameTokens
+      if l.args.len > 0:
+        combinedTokens.add LowLevelTokenSpan(text: " ", cls: tcPlain)
+        combinedTokens.add l.argsTokens
+      if l.other.len > 0:
+        combinedTokens.add LowLevelTokenSpan(text: " ", cls: tcPlain)
+        combinedTokens.add l.otherTokens
+      if combinedTokens.len > 0 and fittedText == fullText and fullText.len > 0:
+        let box = r.createElement("span")
+        for (k, v) in [("display", "flex"), ("white-space", "pre"),
+                       ("flex-shrink", "0"), ("overflow", "hidden"),
+                       ("width", $instrPx & "px")]:
+          r.setStyle(box, k, v)
+        for sp in combinedTokens:
+          if sp.text.len == 0:
+            continue
+          let colHex = if sp.muted: LowLevelCaptionColour
+                       elif sp.cls == tcPlain: LowLevelTextColour
+                       else: DesignTokenHex[tokenClassToken(sp.cls)][dmDark]
+          r.appendChild(box, textRun(r, sp.text, colHex))
+        r.appendChild(el, box)
+      else:
+        r.appendChild(el, textRun(r, fittedText, LowLevelTextColour, instrPx))
       if right.len > 0:
         r.appendChild(el, textRun(r, right, LowLevelCaptionColour))
     r.appendChild(pane, el)

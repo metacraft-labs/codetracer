@@ -9,7 +9,7 @@
 ## the header no longer carries the standalone toggle glyph.
 
 import std/[unittest, strutils]
-import ../src/ssr
+import ../src/book_ssr
 
 proc headerRegion(html: string): string =
   ## The `<header id="docs-region-header" ...>...</header>` slice, so a test can

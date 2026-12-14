@@ -48,6 +48,7 @@
 ##   nim c -r src/common/plugin_capabilities_test.nim
 
 import std/[strutils, unittest]
+import assertion_tally
 
 import ./plugin_model
 
@@ -748,11 +749,9 @@ suite "PLAT-8: the resolved address is judged, not the string":
                                  "symbols.example.com", "93.184.216.34",
                                  443).permitted
 
-suite "PLAT-8: the counted-assertion tally":
-
-  test "the tally":
-    # Verification-Harness-Traps §4c. Written from a run; a suite that stops
-    # asserting is a suite whose count moves. 193 before the 2026-09-09
-    # verification repairs; 267 with F1's and F4's arms and their controls;
-    # 275 with the 2026-09-12 segment-vs-substring case for `pathIsUnder`.
-    check countedAssertions == 275
+whenEveryTestRan "the tally":
+  # Verification-Harness-Traps §4c. Written from a run; a suite that stops
+  # asserting is a suite whose count moves. 193 before the 2026-09-09
+  # verification repairs; 267 with F1's and F4's arms and their controls;
+  # 275 with the 2026-09-12 segment-vs-substring case for `pathIsUnder`.
+  check countedAssertions == 275

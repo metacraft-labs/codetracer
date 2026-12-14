@@ -4,7 +4,7 @@
 Every case in PLAT-6's four suites claims to detect something. This script
 proves it, one case at a time: it patches a single line of the SUBJECT
 (`app/layout/binding.nim`, `app/layout/tab_strip.nim`, `app/input/mouse.nim`,
-`app/runtime.nim`, or `headless_app/layout_model.nim` where the property is one
+`app/runtime.nim`, or `ct_docking_layout/layout_model.nim` where the property is one
 PLAT-4 owns and this binding depends on) and requires that the **named** case
 fails. A mutation killed only by some other case is MISDIRECTED and is a
 failure of this harness, not a pass.
@@ -101,7 +101,7 @@ which is trap §4a exactly. M58 and M59 are the two `except` arms of
 `persistLayoutForSession`, previously declared unreachable in three headers and
 reached here on an ordinary `createTempDir()`.
 
-`test_layout_binding.nim`'s last case asserts a RUNTIME ASSERTION COUNT, so an
+`test_layout_binding.nim`'s whole-run check asserts a RUNTIME ASSERTION COUNT, so an
 arm that changes how many `ck`s run reddens that case as well as its own. That
 is expected and is reported as `(+N more)`; what is not tolerated is an arm
 whose named case stays green.
@@ -142,9 +142,9 @@ DOC = "src/frontend/tui/app/layout/persistence.nim"
 MOUSE = "src/frontend/tui/app/input/mouse.nim"
 RUNTIME = "src/frontend/tui/app/runtime.nim"
 STORE = "src/frontend/tui/host/layout_store.nim"
-INTER = "src/frontend/headless_app/layout_interaction.nim"
-GLHIT = "src/frontend/headless_app/golden_layout_hit.nim"
-MODEL = "src/frontend/headless_app/layout_model.nim"
+INTER = "libs/ct-docking-layout/src/ct_docking_layout/layout_interaction.nim"
+GLHIT = "libs/ct-docking-layout/src/ct_docking_layout/golden_layout_hit.nim"
+MODEL = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
 SHELL = "src/frontend/tui/app/views/shell.nim"
 
 # THE HARNESS'S OWN INSTRUMENTS, held to the same restoration check as the
@@ -1598,6 +1598,10 @@ DECLARED_SURVIVORS = [
 
 RESULT_LINE = re.compile(r"^\s*\[(OK|FAILED)\]\s+(.*?)\s*$")
 
+# The named checks that are whole-run tallies rather than cases: they run after
+# every case, only in a run of the whole suite, and report only a failure.
+WHOLE_RUN_CHECKS = {C_COUNT, X_CELLS}
+
 
 @dataclass
 class RunResult:
@@ -1711,7 +1715,13 @@ def main() -> int:
                   f"failed={control.failed}")
             return 1
         named = SUITE_CASES[suite]
-        missing = [c for c in named if c not in control.passed]
+        # A WHOLE-RUN CHECK IS NOT A CASE. The tallies (`C_COUNT`, `X_CELLS`)
+        # are `whenEveryTestRan` checks (src/common/assertion_tally.nim): they
+        # print `[FAILED] <name>` and exit 1 when they fail and print no result
+        # line when they pass, so a control that exited 0 with no `[FAILED]`
+        # line for one is that check passing.
+        missing = [c for c in named if c not in control.passed and
+                   not (c in WHOLE_RUN_CHECKS and control.rc == 0)]
         if missing:
             print(f"CONTROL DID NOT RUN {len(missing)} NAMED CASES in "
                   f"{suite}: {missing}")

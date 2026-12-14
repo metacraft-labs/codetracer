@@ -1,0 +1,5 @@
+# The crate roots deny clippy::print_stdout and clippy::print_stderr: logging
+# goes through the log macros, and output meant for the user carries
+# `#[allow(clippy::print_stdout, clippy::print_stderr)] // CLI output, not logging`.
+# Unit tests may print.
+allow-print-in-tests = true

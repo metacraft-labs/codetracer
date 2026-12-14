@@ -44,6 +44,11 @@ type
       ## A signed number of cells, after an optional column name:
       ## `table.resize-column(output,+4)`, or `table.resize-column(-2)` for
       ## the focused column (Horizontal-Overflow.md §5.2).
+    oaEdgeFallback = "edge fallback"
+      ## Optional: `edge` makes a resize step at the outer edge, where the
+      ## pane has no divider on that side, act on the opposite divider
+      ## (`layout.grow-down(edge)`, Vim's `CTRL-W +` on its last window;
+      ## Layout-Gestures §5.3).
     oaTarget = "pane-target"
       ## The element the operation acts on: the row under the pointer, the
       ## row a context menu was opened on, or the focused row from a key
@@ -85,8 +90,18 @@ const
   ContentViewTable* = "content-view"
   TerminalInfoTable* = "terminal-info"
   LayoutGestureTable* = "layout-gesture"
+  ArrangeTable* = "layout-arrange"
+    ## Pushed while the arrange mode is open (Layout-Gestures §5.3): its single
+    ## keys are the layout gestures; a key it does not bind ends the mode.
+  ArrangeResizeTable* = "layout-arrange-resize"
+    ## Pushed above `ArrangeTable` in the mode's `r` sub-mode.
     ## Pushed while a layout gesture (a drag, a held divider, a revealed dock) is
     ## live: its `Escape` beats every base's, as the terminal's always did.
+  MoveInFlightTable* = "move-in-flight"
+    ## Asked while a debugger move (a step, a continue) is still running in
+    ## the terminal, whose keys are held until it lands: the one key it acts
+    ## on then, `debugger.cancel-move` (`Ctrl+C` under every base, as the
+    ## terminal's interrupt key always was), beats every base's.
   VideoPlayerTable* = PaneTablePrefix & "videoPlayer"
     ## The Video Player's own keys while it has the focus.
   VideoPickerTable* = "video-picker"
@@ -312,7 +327,65 @@ const
     op("layout.toggle-bottom-panel", GlobalTable, "Toggle Bottom Panel"),
     op("layout.toggle-shell-pane", GlobalTable, "Toggle Shell"),
     op("layout.cancel-drag", GlobalTable, "Cancel Drag"),
+    op("debugger.cancel-move", GlobalTable, "Cancel the Move in Flight"),
     op("layout.reveal-next-docked", GlobalTable, "Reveal Next Docked Pane"),
+    # The tiling gestures over the docking-layout core (Layout-Gestures
+    # §5.2): named here so the palette and a user's row reach them; each
+    # front end's default chords arrive with its bindings.
+    op("layout.focus-last", GlobalTable, "Focus Previous Focused Pane"),
+    op("layout.next-tab", GlobalTable, "Next Tab"),
+    op("layout.previous-tab", GlobalTable, "Previous Tab"),
+    op("layout.move-left", GlobalTable, "Move Pane Left"),
+    op("layout.move-right", GlobalTable, "Move Pane Right"),
+    op("layout.move-up", GlobalTable, "Move Pane Up"),
+    op("layout.move-down", GlobalTable, "Move Pane Down"),
+    op("layout.move-to-edge-left", GlobalTable, "Move Pane to Left Edge"),
+    op("layout.move-to-edge-right", GlobalTable, "Move Pane to Right Edge"),
+    op("layout.move-to-edge-up", GlobalTable, "Move Pane to Top Edge"),
+    op("layout.move-to-edge-down", GlobalTable, "Move Pane to Bottom Edge"),
+    op("layout.swap-left", GlobalTable, "Swap Pane Left"),
+    op("layout.swap-right", GlobalTable, "Swap Pane Right"),
+    op("layout.swap-up", GlobalTable, "Swap Pane Up"),
+    op("layout.swap-down", GlobalTable, "Swap Pane Down"),
+    op("layout.swap-next", GlobalTable, "Swap with Next Pane"),
+    op("layout.grow-left", GlobalTable, "Grow Pane Left",
+       oaEdgeFallback),
+    op("layout.grow-right", GlobalTable, "Grow Pane Right",
+       oaEdgeFallback),
+    op("layout.grow-up", GlobalTable, "Grow Pane Up",
+       oaEdgeFallback),
+    op("layout.grow-down", GlobalTable, "Grow Pane Down",
+       oaEdgeFallback),
+    op("layout.shrink-left", GlobalTable, "Shrink Pane Left",
+       oaEdgeFallback),
+    op("layout.shrink-right", GlobalTable, "Shrink Pane Right",
+       oaEdgeFallback),
+    op("layout.shrink-up", GlobalTable, "Shrink Pane Up",
+       oaEdgeFallback),
+    op("layout.shrink-down", GlobalTable, "Shrink Pane Down",
+       oaEdgeFallback),
+    op("layout.split-out-right", GlobalTable, "Split Tab Out Right"),
+    op("layout.split-out-down", GlobalTable, "Split Tab Out Down"),
+    op("layout.toggle-axis", GlobalTable, "Toggle Split Direction"),
+    op("layout.toggle-tabbed", GlobalTable, "Toggle Tabbed / Split"),
+    op("layout.zoom", GlobalTable, "Zoom Region"),
+    op("layout.zoom-window", GlobalTable, "Zoom Region to Window"),
+    op("layout.equalize", GlobalTable, "Equalize Sizes"),
+    op("layout.equalize-all", GlobalTable, "Equalize All Sizes"),
+    op("layout.rotate", GlobalTable, "Rotate Panes"),
+    op("layout.rotate-back", GlobalTable, "Rotate Panes Back"),
+    op("layout.reverse", GlobalTable, "Reverse Panes"),
+    op("layout.dock-toggle", GlobalTable, "Dock / Restore Pane"),
+    op("layout.move-pane-to-new-window", GlobalTable, "Move Pane to New Window"),
+    op("layout.arrange-mode", GlobalTable, "Arrange Mode"),
+    # The arrange mode's own keys, catalogued so a user can rebind them; their
+    # labels were approved on 2026-12-07 (Layout-Gestures §5.3).
+    op("layout.arrange-leave", ArrangeTable, "Leave Arrange Mode"),
+    op("layout.arrange-resize", ArrangeTable, "Resize Panes"),
+    op("layout.arrange-resize-keep", ArrangeResizeTable, "Keep Resize"),
+    op("layout.arrange-resize-cancel", ArrangeResizeTable, "Cancel Resize"),
+    op("layout.undo", GlobalTable, "Undo Layout Change"),
+    op("layout.redo", GlobalTable, "Redo Layout Change"),
     op("menu.open", GlobalTable, "Open Menu"),
     op("menu.toggle", GlobalTable, "Toggle Menu"),
     op("menu.open-folder", GlobalTable, "Open Menu Folder", oaMenuFolder),
@@ -515,6 +588,10 @@ const
     op("session-tabs.activate", GlobalTable, "Activate Session Tab", oaTarget),
     op("session-tabs.close-tab", GlobalTable, "Close This Session Tab",
        oaTarget),
+    # A same-workspace session tab's trace sub-tab (the desktop's caption
+    # bar): show that trace, or dismiss a failed one.
+    op("session-tabs.activate-sub-tab", GlobalTable, "Activate Trace Sub-Tab",
+       oaTarget),
     op("layout.toggle-docked-pane", GlobalTable,
        "Show or Hide This Docked Pane", oaTarget),
     op("editor.add-column-breakpoint", EditorTable, "Add Column Breakpoint",
@@ -586,6 +663,10 @@ const
        "Attach: Recording"),
     op("agent-activity.start-worktree-session", GlobalTable,
        "Start Agentic Worktree Session"),
+    op("agent-harbor.sessions", GlobalTable, "Agent Harbor: Sessions"),
+    op("agent-harbor.inbox", GlobalTable, "Agent Harbor: Inbox"),
+    op("agent-harbor.open-session", GlobalTable, "Agent Harbor: Open Session",
+       oaTarget),
     op("requests.go-to-handler", PaneTablePrefix & "requests", "Go to Handler",
        oaTarget),
     op("requests.copy-url", PaneTablePrefix & "requests", "Copy URL", oaTarget),
@@ -645,6 +726,9 @@ const
     op("session-activity.toggle", SessionActivityTable, "Activity: Open or Close",
        oaTarget),
     op("session-activity.copy", SessionActivityTable, "Activity: Copy", oaTarget),
+    # The composer under an opened Agent Harbor session's activity (CTF-M13):
+    # its field takes the focus (`agent_harbor_session_composer_words`).
+    op("session-composer.focus", SessionActivityTable, "Activity: Write an Instruction"),
     op("session-activity.jump-to-latest", SessionActivityTable,
        "Activity: Jump to Latest"),
     op("session-activity.retry", SessionActivityTable, "Activity: Retry"),
@@ -812,6 +896,8 @@ func argumentProblem*(name, arg: string): string =
     let parsed = parseColumnResize(arg)
     if parsed.ok: ""
     else: "'" & name & "' takes [column,]cells, a signed number of cells"
+  of oaEdgeFallback:
+    if arg notin ["", "edge"]: "'" & name & "' takes edge or nothing" else: ""
   of oaTarget:
     if arg.len > 0: "'" & name & "' acts on an element, not on '" & arg & "'"
     else: ""

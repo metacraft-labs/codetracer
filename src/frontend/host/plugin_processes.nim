@@ -36,7 +36,7 @@ when defined(js):
 else:
   import std/os
 
-import ../../common/plugin_model
+import ../../common/[ct_home, plugin_model]
 import ../../common/plugin_host_path
 import ../../ct/launch/[grant_store, plugin_components]
 import ../viewmodel/session_vm
@@ -143,8 +143,7 @@ proc openSessionPlugins*(session: SessionViewModel; sessionId: string;
   p.launcherRoot = launcherRoot
   p.settingsPath = pluginSettingsPath(launcherRoot)
   p.settings = readSettings(p.settingsPath)
-  let stateHome = getEnv("XDG_STATE_HOME", getHomeDir() / ".local" / "state")
-  p.sup.logDir = stateHome / "codetracer" / "plugin-logs" /
+  p.sup.logDir = ctStateDir() / "plugin-logs" /
     (sessionId & "-" & $getCurrentProcessId())
   # The one place any front-end reads the test-only thresholds (§11.7.7), so
   # a suite relaxes a deadline the same way in the desktop, the terminal and

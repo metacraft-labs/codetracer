@@ -7,6 +7,8 @@ when not defined(windows):
   import ./repro_support/shell_tools
 when defined(linux):
   import ./repro_support/linux_shell_tools
+when defined(macosx):
+  import ./repro_support/darwin_shell_tools
 
 when defined(windows):
   import "../reprobuild-packages/packages/contributions/tree-sitter-generation/repro"
@@ -257,6 +259,7 @@ const
     projectRootPath / "libs/nim-result",
     projectRootPath / "libs/nim-confutils",
     projectRootPath / "libs/nim-cli-spec/src",
+    projectRootPath / "libs/ct-docking-layout/src",
     projectRootPath / "libs/nimcrypto",
     projectRootPath / "libs/zip",
     projectRootPath / "libs/jsony/src",
@@ -280,7 +283,12 @@ const
     "default_dark_theme_electron",
     "default_dark_theme_extension",
     "loader",
-    "subwindow"
+    "subwindow",
+    # The editor pane's rules alone (`editor_pane.styl`), for the zgui window,
+    # whose own chrome would be restyled by the whole bundle. Removed when the
+    # zgui window's chrome becomes the desktop's.
+    "editor_pane_dark_theme",
+    "editor_pane_white_theme"
   ]
 
 when defined(windows):
@@ -635,8 +643,8 @@ package codeTracer:
     # sibling" steps in codetracer.yml).
     "runquota >=0"
     # io-mon's capture half, put on the Nim path by config.nims and cloned by
-    # the codetracer.yml jobs that compile it.
-    "nim-shm-queue >=0"
+    # the codetracer.yml jobs that compile it. io-mon no longer uses
+    # nim-shm-queue (io-mon 34306f1), so nothing here declares it.
     "nim-shm-gset >=0"
     # The db-backend and backend-manager Cargo path dependencies
     # (src/db-backend/Cargo.toml, src/backend-manager/Cargo.toml,
@@ -701,6 +709,10 @@ package codeTracer:
       # binaries and `dsymutil` is not among them. It comes from
       # `nixpkgs#llvm` (reprobuild `repro_dsl_stdlib/packages/dsymutil.nim`).
       "dsymutil >=0"
+      # cctools' `lipo`: clang runs it by bare name to merge the arm64 and
+      # arm64e slices of io-mon's shim in `ct-io-mon` (see
+      # repro_support/darwin_shell_tools.nim).
+      "lipo"
 
     # POSIX-only / Nix-only tools — guarded off the Windows branch.
     when not defined(windows):
@@ -1404,6 +1416,16 @@ package codeTracer:
       output = buildDebugPath("src/content_id_worker.js"))
     target("frontend-src-content-id-worker-js", frontendSrcContentIdWorkerJs)
 
+    let frontendUiMcpServerMjs = fs.copyFile(
+      source = "src/frontend/index/codetracer_ui_mcp_server.mjs",
+      output = buildDebugPath("codetracer_ui_mcp_server.mjs"))
+    target("frontend-ui-mcp-server-mjs", frontendUiMcpServerMjs)
+
+    let frontendSrcUiMcpServerMjs = fs.copyFile(
+      source = buildDebugPath("codetracer_ui_mcp_server.mjs"),
+      output = buildDebugPath("src/codetracer_ui_mcp_server.mjs"))
+    target("frontend-src-ui-mcp-server-mjs", frontendSrcUiMcpServerMjs)
+
     let frontendSubwindowJs = ctNimJs(
       definesValue = CommonNimDefines & RendererDefines,
       outputPath = buildDebugPath("subwindow.js"),
@@ -1527,6 +1549,8 @@ package codeTracer:
       frontendServerIndexJs,
       frontendContentIdWorkerJs,
       frontendSrcContentIdWorkerJs,
+      frontendUiMcpServerMjs,
+      frontendSrcUiMcpServerMjs,
       frontendSubwindowJs,
       frontendSrcSubwindowJs,
       frontendIndexHtml,
@@ -1878,6 +1902,88 @@ package codeTracer:
       codetracerActions.add(ctTest)
       auxiliaryActionIds.add(ctTest.id)
 
+    # The io-mon file monitor `ct test run` captures the files its tests read
+    # with: the `io-mon` CLI and its interpose shim, built into this build
+    # tree's `bin/` and `lib/`, where `ct-test` and io-mon look for them
+    # (scripts/build-io-mon.sh names both lookups). It joins
+    # `codetracerActions`, so `macos-app` and `windows-app`, which copy this
+    # whole tree, put both in the `.app` and the installer beside `ct-test`,
+    # and a development `ct test run` finds them too. Without them a packaged
+    # `ct test run` cannot tell which files its tests read: it issues every
+    # certificate with `read_set = not-captured` and `untracked = true`, and can
+    # never withhold one for an untracked file a test read.
+    #
+    # scripts/build-io-mon.sh builds them by io-mon's own recipe from the
+    # io-mon checkout beside this one, which is the revision `repro.lock` pins
+    # (the lanes provision siblings from it). The Nix package and the AppImage
+    # build the same pair with the same recipe (`ct-io-mon`,
+    # nix/packages/default.nix).
+    #
+    # Left out when io-mon or a library it builds on is not checked out beside
+    # this repository, so a checkout without them still builds `ct`.
+    # `macos-app` and `windows-app` then refuse to stage a bundle without the
+    # monitor, naming what is missing, rather than ship one whose
+    # `ct test run` silently captures nothing.
+    var ioMonMissingSiblings: seq[string]
+    for sibling in ["io-mon", "nim-stackable-hooks", "nim-shm-gset"]:
+      if siblingPath(workspaceRootPath, sibling).len == 0:
+        ioMonMissingSiblings.add(sibling)
+    # What `macos-app` and `windows-app` say when the tree has no monitor:
+    # the siblings this checkout lacks, by name, or (when none is missing) the
+    # action that builds it.
+    let ioMonRefusalReason =
+      if ioMonMissingSiblings.len > 0:
+        "not checked out beside this repository: " &
+          ioMonMissingSiblings.join(", ") &
+          "; the ct-io-mon action builds the monitor from them"
+      else:
+        "the ct-io-mon action did not build it"
+    block ctIoMonMonitor:
+      if ioMonMissingSiblings.len > 0:
+        break ctIoMonMonitor
+      const
+        ioMonShimFile =
+          when defined(windows): "librepro_monitor_shim.dll"
+          elif defined(macosx): "librepro_monitor_shim.dylib"
+          else: "librepro_monitor_shim.so"
+        ioMonBackendCompiler = (when defined(macosx): "clang" else: "gcc")
+      # The shim's C backend and its compiler and linker executables bound to
+      # the declared tool, as io-mon's own repro.nim binds them.
+      const ioMonShimArgs = "--cc:" & ioMonBackendCompiler &
+        " --" & ioMonBackendCompiler & ".exe:" & ioMonBackendCompiler &
+        " --" & ioMonBackendCompiler & ".linkerexe:" & ioMonBackendCompiler
+      let ioMonBuild = ctShell(
+        "ct-io-mon",
+        "bash scripts/build-io-mon.sh " & buildDebugRoot() &
+          " build/io-mon-nimcache",
+        extraInputsValue = @["scripts/build-io-mon.sh"],
+        extraOutputsValue = @[
+          buildDebugPath("bin/io-mon" & ExeSuffix),
+          buildDebugPath("lib/" & ioMonShimFile)
+        ],
+        extraEnvValue = @[("IO_MON_SHIM_ARGS", ioMonShimArgs)])
+      # The tools io-mon's own repro.nim declares for these two builds: the
+      # scripts run bash, Nim and its C backend inside the action's isolated
+      # PATH. Each name must also be a package this recipe defines: a
+      # reference to a name no package defines resolves to nothing, and the
+      # action runs without it.
+      appendRegisteredActionToolIdentityRefs(ioMonBuild.id,
+        ["bash", "nim", ioMonBackendCompiler, "mkdir"])
+      when defined(windows):
+        appendRegisteredActionToolIdentityRefs(ioMonBuild.id, ["install-file"])
+      else:
+        appendRegisteredActionToolIdentityRefs(ioMonBuild.id,
+          ["dirname", "uname"])
+      when defined(linux):
+        appendRegisteredActionToolIdentityRefs(ioMonBuild.id,
+          ["mv", "rmdir", "sed", "readelf"])
+      when defined(macosx):
+        # The shim is built for arm64 and arm64e; clang merges the two
+        # slices with `lipo` (repro_support/darwin_shell_tools.nim).
+        appendRegisteredActionToolIdentityRefs(ioMonBuild.id, ["lipo"])
+      target("ct-io-mon", ioMonBuild)
+      codetracerActions.add(ioMonBuild)
+
     if fileExists("src/plugin-host/engine/Cargo.toml"):
       # The WebAssembly plugin host (Extensibility-Model.md §11.9): its engine
       # layer, wasmi only, as a static library, then `ct-plugin-host` linked
@@ -1942,6 +2048,17 @@ package codeTracer:
           "rm -rf \"$APP_ROOT\"\n" &
           "mkdir -p \"$MACOS\" \"$RESOURCES\"\n" &
           "cp -a " & buildDebugPath(".") & "/. \"$MACOS\"/\n" &
+          # The io-mon monitor `ct test run` captures its tests' reads with
+          # (`ct-io-mon` above): `bin/io-mon` beside `ct-test`, the shim in
+          # `lib/`. A bundle without it would install cleanly and never
+          # capture a read, so it is refused here, before it is staged.
+          "if [ ! -x \"$MACOS/bin/io-mon\" ] || " &
+            "[ ! -f \"$MACOS/lib/librepro_monitor_shim.dylib\" ]; then\n" &
+          "  echo 'macos-app: the build tree has no io-mon monitor " &
+            "(bin/io-mon, lib/librepro_monitor_shim.dylib): " &
+            ioMonRefusalReason & ".' >&2\n" &
+          "  exit 1\n" &
+          "fi\n" &
           "mkdir -p \"$MACOS/bin\" \"$MACOS/src\"\n" &
           "cp resources/electron \"$MACOS/bin/electron\"\n" &
           "cp src/helpers.js \"$MACOS/src/helpers.js\"\n" &
@@ -2047,7 +2164,12 @@ package codeTracer:
           "  otool -L \"$1\" 2>/dev/null | awk '/^[[:space:]]*\\/(nix\\/store|tmp)\\// { print $1 }'\n" &
           "}\n" &
           ": >\"$FRAMEWORKS/.deps.queue\"\n" &
-          "find \"$MACOS/bin\" -type f -print | while IFS= read -r binary; do\n" &
+          # `lib/` as well as `bin/`: io-mon's shim lives there (its own
+          # discovery reads `<bin>/../lib`), and it is a Mach-O like the
+          # programs beside it, so its load commands are rewritten and it is
+          # re-signed with them. `lib/` is the same depth below `Contents`
+          # as `bin/`, so the same `../../Frameworks` prefix reaches it.
+          "find \"$MACOS/bin\" \"$MACOS/lib\" -type f -print | while IFS= read -r binary; do\n" &
           "  [ -x \"$binary\" ] || continue\n" &
           "  bundle_deps_for \"$binary\" | while IFS= read -r dep; do copy_bundle_dep \"$dep\"; done\n" &
           "done\n" &
@@ -2092,7 +2214,7 @@ package codeTracer:
           # the exec bit, and if a dylib ever lands there @executable_path would
           # silently mean some other program's directory. @loader_path is the
           # file's own directory in every case.
-          "find \"$MACOS/bin\" -type f -print | while IFS= read -r binary; do\n" &
+          "find \"$MACOS/bin\" \"$MACOS/lib\" -type f -print | while IFS= read -r binary; do\n" &
           "  [ -x \"$binary\" ] || continue\n" &
           # Copied from the Nix store, which is 0555/0444, and install_name_tool
           # writes in place -- the same read-only trap that stopped patchelf in
@@ -2119,10 +2241,21 @@ package codeTracer:
           "find \"$FRAMEWORKS\" -type f -print | while IFS= read -r dylib; do\n" &
           "  codesign -s - --force \"$dylib\" 2>/dev/null || true\n" &
           "done\n" &
-          "find \"$MACOS/bin\" -type f -print | while IFS= read -r binary; do\n" &
+          "find \"$MACOS/bin\" \"$MACOS/lib\" -type f -print | while IFS= read -r binary; do\n" &
           "  [ -x \"$binary\" ] || continue\n" &
           "  codesign -s - --force \"$binary\" 2>/dev/null || true\n" &
           "done\n" &
+          # Shell completion: the scripts the bundle's own `ct completion
+          # <shell>` prints, under the prefix's share/ (`Contents/MacOS` is
+          # CODETRACER_PREFIX): share/bash-completion/completions/ct,
+          # share/zsh/site-functions/_ct and
+          # share/fish/vendor_completions.d/ct.fish, as the AppImage carries
+          # them under its usr/share. A drag-installed .app has no install
+          # step, so no shell reads them there; they are in the bundle for
+          # whatever installs it to copy out. After the re-signing above:
+          # an arm64 binary whose signature an edit invalidated is killed,
+          # and the `ct` that prints them must be the one that ships.
+          "sh scripts/release/ct-stage-completion.sh \"$MACOS/share\" \"$MACOS/bin/ct\"\n" &
           # LAST, because it has to see the finished tree.
           #
           # Six of the .app's eight symlinks come from `src/public/third_party/`
@@ -2143,6 +2276,7 @@ package codeTracer:
             "src/helpers.js",
             "node_modules",
             "scripts/build-once.sh",
+            "scripts/release/ct-stage-completion.sh",
             # The stager and everything it reads: it computes the production
             # closure from the workspace manifest + lockfile through the same
             # module `ci/test/electron-supply-chain.sh` checks the artefact
@@ -2242,6 +2376,13 @@ package codeTracer:
           "fs.mkdirSync(path.join(APP_ROOT,'bin'),{recursive:true});" &
           "fs.mkdirSync(path.join(APP_ROOT,'src'),{recursive:true});" &
           "fs.cpSync(" & escape(buildDebugRootPath) & ",APP_ROOT,{recursive:true});" &
+          # The io-mon monitor `ct test run` captures its tests' reads with
+          # (`ct-io-mon` above), refused here when absent, as `macos-app` does.
+          "for(const p of ['bin/io-mon.exe','lib/librepro_monitor_shim.dll']){" &
+            "if(!fs.existsSync(path.join(APP_ROOT,p)))" &
+              "throw new Error('windows-app: the build tree has no io-mon " &
+                "monitor ('+p+'): " & ioMonRefusalReason & ".');" &
+          "}" &
           "fs.copyFileSync('src/helpers.js',path.join(APP_ROOT,'src/helpers.js'));" &
           "fs.copyFileSync('src/helpers.js',path.join(APP_ROOT,'helpers.js'));" &
           # node_modules is NOT copied here any more. `dereference:false` had
@@ -2262,6 +2403,31 @@ package codeTracer:
           "fs.copyFileSync('resources/CodeTracer.ico',path.join(APP_ROOT,'CodeTracer.ico'));" &
           "const ctExe=path.join(APP_ROOT,'bin','ct.exe');" &
           "if(fs.existsSync(ctExe)){" &
+            # PowerShell completion: the script the staged `ct.exe` prints
+            # for `ct completion powershell`, at
+            # `share\ct\completions\ct.ps1` under the install root (the
+            # installer's `File /r` puts it at
+            # `$INSTDIR\share\ct\completions\ct.ps1`), the place a Windows
+            # installer keeps a program's PowerShell completion. Run with the
+            # environment `ct.bat` gives it (CODETRACER_PREFIX, and `bin\`
+            # first on PATH for its DLLs), before the rename below, so the
+            # program that prints it is the one that ships. This action only
+            # runs on a Windows build host (`when defined(windows)`), so the
+            # binary always runs here. A script that does not call
+            # `__complete` fails the action rather than shipping. Bash, Zsh
+            # and Fish files are not staged: no shell on Windows reads a
+            # directory an installer writes.
+            "const ctEnv=Object.assign({},process.env);" &
+            "const ctPathKey=Object.keys(ctEnv).find(k=>k.toUpperCase()==='PATH')||'PATH';" &
+            "ctEnv[ctPathKey]=path.resolve(APP_ROOT,'bin')+path.delimiter+(ctEnv[ctPathKey]||'');" &
+            "ctEnv.CODETRACER_PREFIX=path.resolve(APP_ROOT);" &
+            "const ctPs1=require('node:child_process').execFileSync(ctExe," &
+              "['completion','powershell'],{env:ctEnv,encoding:'utf8'});" &
+            "if(!ctPs1.includes('__complete'))" &
+              "throw new Error('windows-app: ct completion powershell printed " &
+                "no script that calls ct __complete');" &
+            "fs.mkdirSync(path.join(APP_ROOT,'share','ct','completions'),{recursive:true});" &
+            "fs.writeFileSync(path.join(APP_ROOT,'share','ct','completions','ct.ps1'),ctPs1);" &
             "fs.renameSync(ctExe,path.join(APP_ROOT,'bin','ct_unwrapped.exe'));" &
             "fs.writeFileSync(path.join(APP_ROOT,'bin','ct.bat')," &
               escape(ctBatContents) & ");" &
@@ -2684,6 +2850,9 @@ package codeTracer:
       ".github/workflows/mcr-dap-flow.yml",
       ".github/workflows/release.yml",
       ".github/workflows/request-panel-sidecar-retirement.yml",
+      ".github/workflows/scenario-lanes.yml",
+      ".github/workflows/test-ui-tests.yml",
+      ".github/workflows/windows-headless-test.yml",
       ".github/workflows/windows-msys2-provision-check.yml",
       ".github/actions/dump-git-fetch-env/action.yml",
       ".github/actions/provision-repro-lock-siblings/action.yml",

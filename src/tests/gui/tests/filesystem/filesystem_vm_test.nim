@@ -1225,6 +1225,37 @@ suite "the roots of an imported trace's file tree (#785)":
       payloadWith(["/" & mr & "/app", mr & "/app", mr & "/shared"]))
     check roots == @[mr & "/app", mr & "/shared"]
 
+  test "Bug #3: local MCR trace without paths.json does not root Files at tmp/ or double workdir":
+    const proj = "/tmp/ct-scenario-123/netpulse"
+    let roots = importedTraceTreeRoots(
+      ImportedTraceTreeInputs(
+        recordedSourceFolders: @[],
+        workdir: proj,
+        tracePathsRead: false,
+        payloadTopLevel: @["tmp"],
+        liveFallback: @[proj]),
+      payloadWith(["tmp"]))
+    check roots == @[proj]
+
+    # When fallback directory walk strips leading `/`, normalizeMirroredPayloadFilename
+    # restores the leading `/` so clicking never doubles `<workdir>/tmp/<workdir>/...`.
+    let rel = "tmp/ct-scenario-123/netpulse/src/codec_runtime.nim"
+    check normalizeMirroredPayloadFilename(rel, @[proj]) == "/" & rel
+    check normalizeMirroredPayloadFilename("src/main.nr", @[proj]) == "src/main.nr"
+
+  test "Bug #3: absolute paths.json entries derive mirrored absolute roots without rooting at tmp/":
+    const proj = "/tmp/ct-scenario-123/netpulse"
+    let roots = importedTraceTreeRoots(
+      ImportedTraceTreeInputs(
+        recordedSourceFolders: @[],
+        workdir: "/tmp/ct-home/data/rec-1",
+        tracePathsRead: true,
+        tracePaths: @[proj & "/src/codec_runtime.nim", proj & "/tests/test_codec_runtime.nim"],
+        payloadTopLevel: @["tmp"],
+        liveFallback: @[proj]),
+      payloadWith([proj & "/src", proj & "/tests", "tmp"]))
+    check roots == @[proj & "/src", proj & "/tests"]
+
 # ---------------------------------------------------------------------------
 # Files context menu (codetracer-pm `spec/GUI/Core-Panes/Filesystem-Pane.md`
 # § "Context menu"; issue 2026-10-21-isonim-files-pane-has-no-context-menu)

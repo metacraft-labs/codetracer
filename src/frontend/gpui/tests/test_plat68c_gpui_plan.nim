@@ -30,6 +30,7 @@
 ## user keymap is a real file the binary reads.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
@@ -311,6 +312,5 @@ suite "PLAT-68 GPUI: the shortcut reference (Base-Keymaps §5.4, §5.6)":
     ck shown.len == 1 and shown[0].startsWith("Keyboard shortcuts — CUA at ")
     ck plan.nodesWith("data-ct-content-line").len > 0
 
-suite "PLAT-68 GPUI: assertion count":
-  test "the declared count was reached":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the declared count was reached":
+  check countedAssertions == ExpectedAssertions

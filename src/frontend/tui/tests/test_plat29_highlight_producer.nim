@@ -27,6 +27,7 @@
 ## fabricated. The real thread is exercised by `test_plat29_highlight_worker`.
 
 import std/[strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 import ../app/edit_binding
@@ -241,7 +242,6 @@ suite "PLAT-29: the caret is found by a scan, and the scan is the store's answer
     ck compared > 1000
     ck mismatches == 0
 
-suite "PLAT-29 highlight producer — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

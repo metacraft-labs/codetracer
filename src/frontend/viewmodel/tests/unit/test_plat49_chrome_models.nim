@@ -18,6 +18,7 @@
 ## and vm-unit-js). No mocks.
 
 import std/[sets, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../viewmodels/[menu_vm, product_menu, omnibar_vm, transport_icons]
 from ../../viewmodels/debug_controls_vm import tooltipText, transportLabel,
@@ -174,7 +175,6 @@ suite "PLAT-49: the menu walks the desktop's cascade":
     vm.escape()
     ck not vm.isOpen
 
-suite "PLAT-49 models: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

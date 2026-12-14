@@ -26,6 +26,7 @@
 ## makes.
 
 import std/[base64, json, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../backend/replay_engine_boot
 import ../../platform/replay_engine_vfs
@@ -37,7 +38,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 65
-  ## Asserted by the last case. Update it deliberately, in the same commit as
+  ## Asserted after the last test (`whenEveryTestRan`). Update it deliberately, in the same commit as
   ## the checks that moved it.
 
 # ---------------------------------------------------------------------------
@@ -199,5 +200,5 @@ suite "the replay engine's bootstrap handshake":
     counted bMessages.len == 0
     counted "no source text" in b.failure
 
-  test "the assertion count is measured":
+  whenEveryTestRan "the assertion count is measured":
     check countedAssertions == ExpectedAssertions

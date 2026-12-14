@@ -44,11 +44,13 @@
 ## painters are the product's.
 
 import std/[json, options, os, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim/core/[signals]
 
 import headless_session
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 import codetracer_embed
 
 import ../app/runtime
@@ -590,6 +592,6 @@ suite "PLAT-59: the Visual Replay panes on the terminal":
 
     s.close()
 
-  test "every assertion ran":
+  whenEveryTestRan "every assertion ran":
     if skip.len == 0:
       check countedAssertions == ExpectedAssertions

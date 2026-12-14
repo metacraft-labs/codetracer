@@ -43,6 +43,7 @@
 ## milestone after it asserts against real recordings.
 
 import std/[os, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim_tui
 import codetracer_embed
@@ -219,7 +220,7 @@ suite "CTUI-0: the terminal renderer and the ViewModel graph in one process":
     ck (bin.len == 0 or fileExists(bin))
     ck replayServerRemedy().contains("cargo build")
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

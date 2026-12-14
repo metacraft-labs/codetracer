@@ -61,6 +61,7 @@
 ## ## Templates, not procs, for anything that calls `check`
 
 import std/[options, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui
 import term_assert
@@ -604,7 +605,7 @@ suite "CTUI-6 Tier 2: the call stack pane on a real terminal":
     # …and the URL a terminal will see is the one the pane computed.
     ck linked.contains(osc8Open(links[0].url))
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

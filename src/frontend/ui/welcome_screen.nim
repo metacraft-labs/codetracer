@@ -18,7 +18,8 @@ from ../viewmodel/viewmodels/welcome_screen_vm import
   WelcomeScreenVM, NewRecordFormState, createWelcomeScreenVM, setRecentTraces,
   setRecentFolders, setStartOptions, setStartOptionsNote, setMode,
   updateNewRecord, setLoadError,
-  syncLoadingState, setRecordBackendAvailability, recordBackendWireName,
+  WelcomeLoadEvent, applyLoadEvent, loadStarted, loadRefused, loadEnded,
+  setRecordBackendAvailability, recordBackendWireName,
   recordBackendChoiceFromWireName,
   # Issue #734: both arms' start-option strips come from these two builders
   # now. See the comment on `welcomeStartOptions` below.
@@ -32,6 +33,7 @@ from ../viewmodel/viewmodels/welcome_screen_vm import
 # by hand. Both strips now come from `desktopWelcomeStartOptions` /
 # `webWelcomeStartOptions`, which derive the key from the name themselves.
 from ../viewmodel/viewmodels/welcome_screen_vm import NO_LOADING_RECORDING
+from isonim/core/signals import val   # reads the VM's loading signal
 when defined(js):
   from isonim/web/dom_api as isonim_dom import nil
   from ../viewmodel/views/isonim_welcome_screen_view import
@@ -253,9 +255,6 @@ proc syncLegacyWelcomeScreenIntoVM*(self: WelcomeScreenComponent) =
   # test) cannot leak the web note onto a desktop screen.
   welcomeScreenVMInstance.setStartOptionsNote("")
   welcomeScreenVMInstance.setMode(self.currentWelcomeMode())
-  welcomeScreenVMInstance.syncLoadingState(
-    self.loading,
-    (if self.loadingTrace.isNil: NO_LOADING_RECORDING else: safeStr(self.loadingTrace.recordingId)))
   # The mount's VM is shared, but its source component belongs to one tab.
   # Always overwrite feedback, including the empty value on another tab.
   welcomeScreenVMInstance.setLoadError(safeStr(self.loadError))
@@ -289,6 +288,37 @@ proc requestWelcomeScreenRender*(self: WelcomeScreenComponent) =
   self.syncLegacyWelcomeScreenIntoVM()
   mountWelcomeScreen()
 
+proc applyWelcomeLoadEvent(self: WelcomeScreenComponent;
+                           ev: WelcomeLoadEvent): bool {.discardable.} =
+  ## Hand one load event to the ViewModel, which owns the loading overlay and
+  ## decides what the event means. `self.loading` is only a copy of the
+  ## outcome for scripted observers (the GUI suite reads and seeds it); no
+  ## code here decides anything from it.
+  ensureWelcomeScreenVm()
+  result = welcomeScreenVMInstance.applyLoadEvent(ev)
+  self.loading = welcomeScreenVMInstance.loading.val
+
+proc announceWelcomeLoad*(self: WelcomeScreenComponent; trace: Trace) =
+  ## The main process started loading `trace` for this window (a push, not a
+  ## click here): show the overlay for it.
+  let recordingId =
+    if trace.isNil: NO_LOADING_RECORDING else: safeStr(trace.recordingId)
+  self.applyWelcomeLoadEvent(loadStarted(recordingId))
+  self.requestWelcomeScreenRender()
+
+proc refuseWelcomeLoad*(self: WelcomeScreenComponent; message: cstring;
+                        preserveLoading: bool) =
+  ## The main process refused or failed a load. The host reports which
+  ## welcome view it shows; the ViewModel decides whether the refusal
+  ## concerns the welcome surface and what happens to the overlay. Only then
+  ## is the message kept as this tab's feedback and the surface redrawn.
+  let surfaceShown =
+    self.welcomeScreen or self.newRecordScreen or self.openOnlineTrace
+  if self.applyWelcomeLoadEvent(
+      loadRefused(safeStr(message), preserveLoading, surfaceShown)):
+    self.loadError = message
+    self.requestWelcomeScreenRender()
+
 proc showNewRecordView*(self: WelcomeScreenComponent) =
   self.welcomeScreen = false
   self.newRecordScreen = true
@@ -309,8 +339,7 @@ proc showWelcomeView*(self: WelcomeScreenComponent) =
   self.openOnlineTrace = false
   self.newRecord = nil
   self.newDownload = nil
-  self.loading = false
-  self.loadingTrace = nil
+  self.applyWelcomeLoadEvent(loadEnded())
   self.syncLegacyWelcomeScreenIntoVM()
 
 proc loadRecentTraceFromWelcome*(self: WelcomeScreenComponent; recordingId: cstring) =
@@ -318,18 +347,13 @@ proc loadRecentTraceFromWelcome*(self: WelcomeScreenComponent; recordingId: cstr
   ## payload field name ``traceId`` is preserved here as the wire format
   ## is owned by M-REC-5.
   self.loadError = cstring""
-  self.loading = true
-  self.loadingTrace = nil
-  for trace in self.data.recentTraces:
-    if trace.recordingId == recordingId:
-      self.loadingTrace = trace
-      break
+  self.applyWelcomeLoadEvent(loadStarted(safeStr(recordingId)))
   self.syncLegacyWelcomeScreenIntoVM()
   self.data.ipc.send "CODETRACER::load-recent-trace", js{ traceId: recordingId }
 
 proc loadRecentFolderFromWelcome*(self: WelcomeScreenComponent; folderPath: string) =
   self.loadError = cstring""
-  self.loading = true
+  self.applyWelcomeLoadEvent(loadStarted())
   self.syncLegacyWelcomeScreenIntoVM()
   self.data.ipc.send "CODETRACER::load-recent-folder",
     js{ folderPath: cstring(folderPath) }
@@ -365,14 +389,14 @@ proc triggerWelcomeStartOption*(self: WelcomeScreenComponent; key: string) =
     if self.showTraceSharing:
       self.showOnlineTraceView()
   of "codetracer-shell":
-    self.loading = true
+    self.applyWelcomeLoadEvent(loadStarted())
     self.syncLegacyWelcomeScreenIntoVM()
     self.data.ipc.send "CODETRACER::load-codetracer-shell"
   else:
     discard
 
 proc resetView*(self: WelcomeScreenComponent) =
-  self.loading = false
+  self.applyWelcomeLoadEvent(loadEnded())
   self.welcomeScreen = false
   self.newRecordScreen = false
   self.openOnlineTrace = false
@@ -732,7 +756,19 @@ when defined(js):
       isonim_dom.setAttribute(container, cstring"style", cstring"display: none")
       isonim_dom.removeAttribute(container, WelcomeShownAttribute)
     isoNimWelcomeScreenMounted = false
+    let shownFor = welcomeScreenMountedComponentRef
     welcomeScreenMountedComponentRef = nil
+    # The one ViewModel serves every tab's welcome surface, so the overlay
+    # goes with the surface: a tab switched to next must not inherit it, and
+    # a refusal that reaches that tab must not find it and redraw the welcome
+    # screen over a replay.
+    if welcomeScreenVMInstance != nil:
+      welcomeScreenVMInstance.applyLoadEvent(loadEnded())
+      # Keep the observers' copy on the components that showed the overlay
+      # equal to the ViewModel.
+      for component in [shownFor, welcomeScreenComponentRef]:
+        if not component.isNil:
+          component.loading = welcomeScreenVMInstance.loading.val
 
 when not defined(js):
   proc mountWelcomeScreen*() = discard

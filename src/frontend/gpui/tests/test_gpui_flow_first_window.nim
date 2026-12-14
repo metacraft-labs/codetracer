@@ -26,6 +26,7 @@
 ##   * the loop ended on the sentinel, not on the backstop.
 
 import std/[json, os, unittest]
+import ../../../common/assertion_tally
 
 var CHECKS = 0
 template ck(cond: untyped) =
@@ -67,5 +68,5 @@ suite "GPUI: the window opens before the first stop's flow":
     ck rowsAt.len >= 3 and rowsAt[2] > 0
     ck rowsAt.len >= 3 and rowsAt[2] > rowsAt[1]
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     ck CHECKS == ExpectedAssertions

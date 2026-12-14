@@ -813,6 +813,47 @@ async fn fetch_recording_into_dir_limited(
         }
     }
 
+    // 3. The recording's file objects: the whole files a split recording's
+    //    replay maps (its program and libraries), which its slices name by
+    //    content hash only. Each is written at its relative path beside
+    //    `trace.ct`, `cas/files/<first 2 hex>/<32 hex>`, where the replay
+    //    looks for it before the replay host's own copy, so a slice opened
+    //    here replays where the recorded program is not readable. They count
+    //    toward the same size budget.
+    for (object_key, relative_path) in list_manifest_file_objects(recording_manifest) {
+        let range_path = format!(
+            "/api/v1/observability/gateway/ranges/{}/{}",
+            url_encode_component(trace_id),
+            object_key
+                .split('/')
+                .map(url_encode_component)
+                .collect::<Vec<_>>()
+                .join("/"),
+        );
+        let dest_file = dest_dir.join(&relative_path);
+        if let Some(parent) = dest_file.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|e| format!("create {}: {e}", parent.display()))?;
+        }
+        let mut stream = open_http_connection(gateway).await?;
+        let bytes = http_get_streaming(
+            &mut stream,
+            gateway,
+            &range_path,
+            credentials,
+            Some("bytes=0-"),
+            &dest_file,
+            &mut budget,
+        )
+        .await?;
+        if bytes == 0 {
+            return Err(format!(
+                "gateway range fetch for file object {relative_path} returned 0 bytes"
+            ));
+        }
+    }
+
     Ok(object_keys)
 }
 
@@ -928,6 +969,43 @@ fn list_manifest_object_keys(manifest: &serde_json::Value) -> Vec<String> {
         }
     }
     keys
+}
+
+/// Whether `relative_path` is a file object's path, and nothing a writer could
+/// resolve elsewhere: exactly `cas/files/<first 2 hex digits>/<32 lower-case
+/// hex digits>`, the directory being the digest's first two digits.
+fn is_file_object_relative_path(relative_path: &str) -> bool {
+    let parts: Vec<&str> = relative_path.split('/').collect();
+    let [cas, files, dir, digest] = parts.as_slice() else {
+        return false;
+    };
+    *cas == "cas"
+        && *files == "files"
+        && digest.len() == 32
+        && digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && *dir == &digest[..2]
+}
+
+/// The recording's file objects a manifest names (`fileObjects`), each as its
+/// object key and the relative path it is written to beside the trace. An
+/// entry without a key, or whose path is not a file object's, is left out.
+fn list_manifest_file_objects(manifest: &serde_json::Value) -> Vec<(String, String)> {
+    let mut objects = Vec::new();
+    if let Some(entries) = manifest.get("fileObjects").and_then(|v| v.as_array()) {
+        for entry in entries {
+            let key = entry.get("objectKey").and_then(|v| v.as_str());
+            let path = entry.get("relativePath").and_then(|v| v.as_str());
+            if let (Some(key), Some(path)) = (key, path)
+                && !key.is_empty()
+                && is_file_object_relative_path(path)
+            {
+                objects.push((key.to_string(), path.to_string()));
+            }
+        }
+    }
+    objects
 }
 
 /// The artifact kind of a materialised trace's payload in a codetracer-ci
@@ -2428,6 +2506,8 @@ mod tests {
     struct MockGateway {
         trace_id: String,
         object_keys: Vec<String>,
+        /// `(objectKey, relativePath)` of the manifest's `fileObjects`.
+        file_objects: Vec<(String, String)>,
         payloads: std::collections::HashMap<String, Vec<u8>>,
         expected_token: Option<String>,
     }
@@ -2438,11 +2518,29 @@ mod tests {
         payloads: std::collections::HashMap<String, Vec<u8>>,
         expected_token: Option<String>,
     ) -> std::net::SocketAddr {
+        spawn_mock_gateway_with_file_objects(
+            trace_id,
+            object_keys,
+            vec![],
+            payloads,
+            expected_token,
+        )
+        .await
+    }
+
+    async fn spawn_mock_gateway_with_file_objects(
+        trace_id: &str,
+        object_keys: Vec<String>,
+        file_objects: Vec<(String, String)>,
+        payloads: std::collections::HashMap<String, Vec<u8>>,
+        expected_token: Option<String>,
+    ) -> std::net::SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let state = std::sync::Arc::new(MockGateway {
             trace_id: trace_id.to_string(),
             object_keys,
+            file_objects,
             payloads,
             expected_token,
         });
@@ -2506,6 +2604,7 @@ mod tests {
                 "recordingId": "rec-1",
                 "recordingManifest": {
                     "mcrSlices": state.object_keys.iter().map(|k| json!({"sliceKey": k})).collect::<Vec<_>>(),
+                    "fileObjects": state.file_objects.iter().map(|(k, p)| json!({"objectKey": k, "relativePath": p})).collect::<Vec<_>>(),
                 },
             });
             let body = serde_json::to_vec(&manifest).unwrap();
@@ -2629,6 +2728,77 @@ mod tests {
         assert_eq!(secondary, payload_b);
 
         let _ = tokio::fs::remove_dir_all(&dest).await;
+    }
+
+    /// A split recording's file objects are written beside `trace.ct` at
+    /// their relative paths (`cas/files/<2 hex>/<32 hex>`), where the replay
+    /// looks for them; an entry whose path is not a file object's is not
+    /// fetched or written anywhere.
+    #[tokio::test]
+    async fn fetch_recording_into_dir_writes_file_objects_beside_the_trace() {
+        let trace_id = "file-objects-trace";
+        let digest = "b4453a2642aa01c472233bd68b73735a";
+        let slice = b"slice bytes".to_vec();
+        let program = (0u8..=255).cycle().take(70_000).collect::<Vec<u8>>();
+        let mut payloads = std::collections::HashMap::new();
+        payloads.insert("t/s/slices/slice_0000.ct".to_string(), slice.clone());
+        let program_key = format!("t/s/slices/cas/files/b4/{digest}");
+        payloads.insert(program_key.clone(), program.clone());
+        payloads.insert("t/s/slices/escape.bin".to_string(), b"x".to_vec());
+
+        let addr = spawn_mock_gateway_with_file_objects(
+            trace_id,
+            vec!["t/s/slices/slice_0000.ct".to_string()],
+            vec![
+                (program_key, format!("cas/files/b4/{digest}")),
+                (
+                    "t/s/slices/escape.bin".to_string(),
+                    "../escape.bin".to_string(),
+                ),
+            ],
+            payloads,
+            None,
+        )
+        .await;
+
+        let dest = std::env::temp_dir().join(format!("ct-fetch-objects-{}", std::process::id()));
+        let _ = tokio::fs::remove_dir_all(&dest).await;
+        tokio::fs::create_dir_all(&dest).await.unwrap();
+        let base = origin(&format!("http://{addr}"));
+        fetch_recording_into_dir(&base, trace_id, &no_credentials(), &dest)
+            .await
+            .unwrap();
+
+        assert_eq!(std::fs::read(dest.join("trace.ct")).unwrap(), slice);
+        assert_eq!(
+            std::fs::read(dest.join("cas/files/b4").join(digest)).unwrap(),
+            program
+        );
+        assert!(!dest.parent().unwrap().join("escape.bin").exists());
+        assert!(!dest.join("escape.bin").exists());
+        let _ = tokio::fs::remove_dir_all(&dest).await;
+    }
+
+    #[test]
+    fn file_object_relative_paths_are_exactly_cas_files_two_hex_then_the_digest() {
+        let digest = "b4453a2642aa01c472233bd68b73735a";
+        assert!(is_file_object_relative_path(&format!(
+            "cas/files/b4/{digest}"
+        )));
+        assert!(!is_file_object_relative_path(&format!(
+            "cas/files/b5/{digest}"
+        )));
+        assert!(!is_file_object_relative_path(&format!(
+            "cas/files/../{digest}"
+        )));
+        assert!(!is_file_object_relative_path(&format!(
+            "x/cas/files/b4/{digest}"
+        )));
+        assert!(!is_file_object_relative_path(&format!(
+            "cas/files/B4/{}",
+            digest.to_uppercase()
+        )));
+        assert!(!is_file_object_relative_path("cas/files/b4/b4453a"));
     }
 
     #[tokio::test]

@@ -100,6 +100,7 @@
 ## Every helper that calls `check` is a `template`. The `proc`s return values.
 
 import std/[json, math, os, strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim_gpui/renderer
 import isonim_gpui/bindings
@@ -522,6 +523,6 @@ suite "PLAT-35 tier 3 — PLAT35-F3: the editor's horizontal scrollbar":
            scroll.codeCols, " cols), thumb ", scroll.thumbPx,
            " px, maxLeftCols ", scroll.maxLeftCols
 
-  test "every case ran":
+  whenEveryTestRan "every case ran":
     echo "PLAT35-F3 scrollbar checks: ", CHECKS
     check CHECKS == ExpectedAssertions

@@ -38,6 +38,7 @@
 ## the real Electron app's answers.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ./gpui_child_env
 
@@ -460,5 +461,5 @@ suite "PLAT-53: the Test Results pane in the GPUI window":
     ck not tr.contains(" as tab ")
     removeDir(project)
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check CHECKS == ExpectedAssertions

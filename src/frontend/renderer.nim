@@ -2430,7 +2430,7 @@ proc reRecordCurrent*(data: Data, projectOnly: bool) =
   ## Save edits and restart the recorder for the current file or project
   ##   base args on current trace for now, but we might start a different target
   ##   TODO: maybe rethink this more?
-  data.lastRestartKind = RestartNewTrace
+  data.lastRestartKind = RestartRerecord
   if data.trace.isNil:
     data.viewsApi.warnMessage(cstring"No trace is loaded; nothing to re-record.")
     return
@@ -2549,6 +2549,8 @@ proc showRecordNewTraceDialog*(data: Data) =
 
 proc recordWithConfigIndex*(data: Data, configIndex: int) =
   ## Record with a specific launch configuration by index
+  if not data.ui.layout.isNil:
+    data.lastRestartKind = RestartRerecord
   data.ipc.send("CODETRACER::record-with-launch-config", js{configIndex: configIndex})
 
 proc recordFromLaunchConfig*(data: Data, actionData: JsObject = nil) =
@@ -2565,6 +2567,8 @@ proc recordFromLaunchConfig*(data: Data, actionData: JsObject = nil) =
   # No specific config selected
   if data.ui.launchConfigs.len == 0:
     # No configs loaded yet, request them from the backend
+    if not data.ui.layout.isNil:
+      data.lastRestartKind = RestartRerecord
     data.ipc.send("CODETRACER::record-from-launch", js{})
   elif data.ui.launchConfigs.len == 1:
     # Only one config, record with it directly

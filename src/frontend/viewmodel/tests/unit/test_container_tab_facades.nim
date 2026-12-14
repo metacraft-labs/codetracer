@@ -45,6 +45,7 @@
 ## Runs in `vm-unit` (C) and `vm-unit-js` (node).
 
 import std/[json, unittest]
+import ../../../../common/assertion_tally
 
 import ../../platform/platform
 import ../../platform/browser_facades
@@ -54,7 +55,7 @@ import ../../host/container_platform
 # now describe the SAME facades, and nothing else makes them say so together.
 import ../../platform/web_platform
 
-const ExpectedAssertions = 151
+const ExpectedAssertions = 152
 var counted = 0
 template ck(cond: untyped) =
   inc counted
@@ -550,7 +551,6 @@ suite "the tab's table agrees with the WEB instantiation, not only with itself":
     for c in tab:
       ck c in webInstantiationCapabilities
 
-suite "the tally":
-  test "assertion count":
-    echo "CHECKS: " & $counted
-    check counted == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $counted
+  check counted == ExpectedAssertions

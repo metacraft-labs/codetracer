@@ -42,6 +42,7 @@
 ## Every assertion helper here is a `template`.
 
 import std/[sets, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/core/signals
 import isonim/viewmodel
@@ -367,7 +368,5 @@ suite "PLAT-11: point collections write PointListVM.points":
 
 # ---------------------------------------------------------------------------
 
-suite "PLAT-11 (vm): the counted-assertion tally":
-
-  test "the tally":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the tally":
+  check countedAssertions == ExpectedAssertions

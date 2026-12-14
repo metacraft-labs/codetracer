@@ -13,6 +13,7 @@
 import std/[json, options, strutils, tables]
 
 import isonim/rxcore
+import isonim/core/async_compat
 import isonim/viewmodel
 
 import ../viewmodel/backend/mock_backend
@@ -48,9 +49,13 @@ proc storyProgramSource*(path: string): string =
 
 
 proc storyCalltraceLines*(): seq[CallLine] =
+  ## The call trace rows of the story program, as the store holds them once
+  ## the stand-in backend's section answer is decoded
+  ## (`storyCalltraceSection`). They carry no column: a section's call
+  ## location has none for a row.
   result = @[
     CallLine(index: 0, name: "main", depth: 0, rrTicks: 2'u64,
-             location: Location(file: "src/main.nr", line: 12, column: 1),
+             location: Location(file: "src/main.nr", line: 12),
              hasChildren: true, isExpanded: true, callKey: "main:0"),
   ]
   var idx = 1'i64
@@ -59,34 +64,34 @@ proc storyCalltraceLines*(): seq[CallLine] =
                              rrBase: uint64) =
     result.add(CallLine(index: idx, name: "calculate_damage",
       depth: 2, rrTicks: rrBase,
-      location: Location(file: "src/shield.nr", line: 22, column: 1,
+      location: Location(file: "src/shield.nr", line: 22,
                          callstackDepth: 2),
       hasChildren: true, isExpanded: true,
       callKey: prefix & "-damage:" & $iteration))
     inc idx
     result.add(CallLine(index: idx, name: "calculate_remaining_shield_pct",
       depth: 3, rrTicks: rrBase + 6,
-      location: Location(file: "src/shield.nr", line: 48, column: 1,
+      location: Location(file: "src/shield.nr", line: 48,
                          callstackDepth: 3),
       hasChildren: false, isExpanded: false,
       callKey: prefix & "-remaining:" & $iteration))
     inc idx
     result.add(CallLine(index: idx, name: "calculate_shield_regeneration",
       depth: 2, rrTicks: rrBase + 20,
-      location: Location(file: "src/shield.nr", line: 40, column: 1,
+      location: Location(file: "src/shield.nr", line: 40,
                          callstackDepth: 2),
       hasChildren: false, isExpanded: false,
       callKey: prefix & "-regen:" & $iteration))
     inc idx
     result.add(CallLine(index: idx, name: "status_report",
       depth: 2, rrTicks: rrBase + 62,
-      location: Location(file: "src/shield.nr", line: 53, column: 1,
+      location: Location(file: "src/shield.nr", line: 53,
                          callstackDepth: 2),
       hasChildren: true, isExpanded: true,
       callKey: prefix & "-status:" & $iteration))
     inc idx
     result.add(CallLine(index: idx, name: "calculate_remaining_shield_pct",
-      location: Location(file: "src/shield.nr", line: 48, column: 1,
+      location: Location(file: "src/shield.nr", line: 48,
                          callstackDepth: 3),
       depth: 3, rrTicks: rrBase + 68,
       hasChildren: false, isExpanded: false,
@@ -95,7 +100,7 @@ proc storyCalltraceLines*(): seq[CallLine] =
 
   result.add(CallLine(index: idx, name: "iterate_asteroids",
     depth: 1, rrTicks: 46'u64,
-    location: Location(file: "src/shield.nr", line: 1, column: 1, callstackDepth: 1),
+    location: Location(file: "src/shield.nr", line: 1, callstackDepth: 1),
     hasChildren: true, isExpanded: true,
     callKey: "iterate:positive"))
   inc idx
@@ -104,7 +109,7 @@ proc storyCalltraceLines*(): seq[CallLine] =
 
   result.add(CallLine(index: idx, name: "iterate_asteroids",
     depth: 1, rrTicks: 590'u64,
-    location: Location(file: "src/shield.nr", line: 1, column: 1, callstackDepth: 1),
+    location: Location(file: "src/shield.nr", line: 1, callstackDepth: 1),
     hasChildren: true, isExpanded: true,
     callKey: "iterate:negative"))
   inc idx
@@ -194,6 +199,69 @@ proc storyCalltraceArgs*(): Table[string, seq[CallArg]] =
                  negativeMasses[iteration], 1000, negativeStatus[iteration],
                  negativePct[iteration])
 
+const
+  StoryCalltraceRows* = 48
+    ## The rows the call trace story's pane shows (`applyCalltrace`).
+  StoryCalltraceTotal* = 80'u64
+    ## The calls in the story's whole trace; the section holds the first.
+
+proc callLineEntry(lines: openArray[CallLine]; at: int): JsonNode =
+  ## `lines[at]` as one `callLines[]` entry of a `ct/load-calltrace-section`
+  ## answer: the fields the store's section decoder
+  ## (`replay_data_store.callLineWireOf` / `callLineOf`) turns back into this
+  ## row. The call's child count is the number of its direct children in
+  ## `lines`; a collapsed call has hidden children.
+  let line = lines[at]
+  var children = 0
+  for next in at + 1 ..< lines.len:
+    if lines[next].depth <= line.depth: break
+    if lines[next].depth == line.depth + 1: inc children
+  # A row the section cannot express would decode as a different row, and
+  # the story would show something its fixture does not say.
+  if line.hasChildren != (children > 0) or
+      (line.isExpanded and not line.hasChildren) or
+      line.displayName.len > 0 or line.location.column != 0 or
+      line.codeGeneration != line.location.sourceGeneration:
+    raise newException(ValueError,
+      "a call trace section cannot carry the story row " & $line.index)
+  let loc = line.location
+  %*{"depth": line.depth,
+     "content": {
+       "kind": 0, "count": children,
+       "hiddenChildren": line.hasChildren and not line.isExpanded,
+       "call": {
+         "rawName": line.name, "key": line.callKey,
+         "location": {
+           "path": loc.file, "line": loc.line,
+           "highLevelPath": loc.file, "highLevelLine": loc.line,
+           "highLevelFunctionName": line.name, "rrTicks": line.rrTicks.int64,
+           "callstackDepth": loc.callstackDepth,
+           "sourceGeneration": loc.sourceGeneration,
+           "sourceDigest": loc.sourceDigest,
+           "replayPosition": loc.replayPosition}}}}
+
+proc storyCalltraceSection*(): JsonNode =
+  ## The stand-in backend's answer to the story's `ct/load-calltrace-section`
+  ## request: `storyCalltraceLines` with `storyCalltraceArgs`, the first rows
+  ## of a trace of `StoryCalltraceTotal` calls. The store decodes it with
+  ## its own section decoder, as it decodes an engine's answer.
+  let lines = storyCalltraceLines()
+  var entries = newJArray()
+  for i in 0 ..< lines.len:
+    if lines[i].index != i.int64:
+      raise newException(ValueError,
+        "the story's call trace rows must be numbered from 0")
+    entries.add callLineEntry(lines, i)
+  var args = newJObject()
+  for key, list in storyCalltraceArgs():
+    var encoded = newJArray()
+    for arg in list:
+      encoded.add %*{"name": arg.name, "text": arg.text}
+    args[key] = encoded
+  %*{"success": true,
+     "body": {"callLines": entries, "args": args, "startCallLineIndex": 0,
+              "totalCallsCount": StoryCalltraceTotal.int64}}
+
 var lastStoryMock*: MockBackendService
   ## The backend behind the most recently mounted story.
   ##
@@ -251,9 +319,23 @@ proc makeStore*(): ReplayDataStore =
     ),
   ]
   result.locals.globals.val = @[]
-  result.calltrace.lines.val = storyCalltraceLines()
-  result.calltrace.args.val = storyCalltraceArgs()
-  result.calltrace.totalCallsCount.val = 80'u64
+  # THE CALL TRACE IS ASKED OF THE STAND-IN BACKEND, as a front-end asks the
+  # engine: the store requests the section the call trace story's pane shows,
+  # at the stop above, and decodes the canned answer with its own section
+  # decoder. Every story stands on this store (the timeline reads the same
+  # rows), so it is asked here, not by the call trace story alone. The query
+  # is the pane's (`CalltraceVM.requestWindow`: its depth, no filter), so the
+  # pane finds the rows held and does not ask again.
+  mock.expect("ct/load-calltrace-section", storyCalltraceSection())
+  let window = listWindow(Viewport(rows: StoryCalltraceRows))
+  let stop = result.debugger.val
+  result.requestCalltraceSection(
+    window.start.int64, window.count, DEFAULT_VIEWPORT_DEPTH,
+    rrTicks = stop.rrTicks, file = stop.location.file,
+    line = stop.location.line)
+  drainPlatformCallbacks()
+  # No answer carries whether the trace is complete; only a collaborative
+  # session's snapshot sets this, so the story states it directly.
   result.calltrace.finished.val = true
 
 
@@ -514,6 +596,10 @@ proc storyEventLine*(index: int; text: string): int =
     13
 
 proc storyEventRows*(): seq[EventLogRow] =
+  ## The event log rows of the story program, as the store holds them once
+  ## the stand-in backend's `ct/event-load` answer is decoded
+  ## (`storyEventLoad`): the program's prints, each a recorded write to
+  ## stdout, numbered from 0.
   result = @[]
   for index, text in noirTerminalTranscript:
     let rrTicks =
@@ -521,29 +607,101 @@ proc storyEventRows*(): seq[EventLogRow] =
       else: uint64(40 + index * 6)
     result.add EventLogRow(
       eventId: rrTicks,
-      kind: "",
+      eventIndex: index,
+      kind: "stdout",
+      stdout: true,
       line: storyEventLine(index, text),
-      value: "stdout: " & text)
+      value: text)
+
+proc eventLoadEntry(row: EventLogRow): JsonNode =
+  ## `row` as one `events[]` entry of a `ct/event-load` answer: the fields
+  ## the store's decoder (`replay_data_store.eventLogRowFromJson`) turns back
+  ## into this row.
+  # A row the answer cannot express would decode as a different row, and the
+  # story would show something its fixture does not say.
+  let label = eventKindLabel(row.kindId, row.stdout, "")
+  if row.eventId == 0'u64 or row.noPosition or
+      (row.kind != label and row.kind in ["stdout", "event", ""]):
+    raise newException(ValueError,
+      "an event load answer cannot carry the story row " & $row.eventIndex)
+  result = %*{
+    "kind": row.kindId, "stdout": row.stdout, "content": row.value,
+    "highLevelPath": row.file, "highLevelLine": row.line,
+    "directLocationRRTicks": row.rrTicks.int64,
+    "rrEventId": row.eventId.int64, "eventIndex": row.eventIndex,
+    "maxRRTicks": row.maxRRTicks.int64,
+    "sourceGeneration": row.sourceGeneration,
+    "sourceDigest": row.sourceDigest}
+  if row.kind != label:
+    result["semanticKind"] = %row.kind
+
+proc storyEventLoad*(): JsonNode =
+  ## The stand-in backend's answer to the event log story's `ct/event-load`
+  ## request: every row of `storyEventRows`, the whole log. The store decodes
+  ## it with its own decoder (`applyEventLogResponse`), as it decodes an
+  ## engine's answer.
+  let rows = storyEventRows()
+  var events = newJArray()
+  for row in rows:
+    events.add eventLoadEntry(row)
+  %*{"success": true, "body": {"events": events, "total": rows.len}}
+
+proc storyEventLoadArgs*(vm: EventLogVM): JsonNode =
+  ## The story's `ct/event-load` request: the whole log from its first row,
+  ## in the order the pane shows (`EventLogVM.order`), with no search, in the
+  ## shape the pane's own window request has.
+  let order = vm.order
+  %*{"start": 0, "count": storyEventRows().len,
+     "sortAscending": order.ascending, "sortKey": $order.column}
 
 proc applyEventLog*(vm: EventLogVM) =
-  vm.eventRows.val = storyEventRows()
-  vm.totalEventCount.val = vm.eventRows.val.len
+  ## The event log story's rows, ASKED OF THE STAND-IN BACKEND: the story
+  ## requests the log and the store decodes the canned answer with its own
+  ## decoder, so the pane shows what the store makes of an engine's answer.
+  ## The pane asks for its rows only once a host measures it, which no story
+  ## host does, so the story asks for the whole log itself. Needs the store
+  ## `makeStore` built (its backend is `lastStoryMock`).
+  let store = vm.store
+  lastStoryMock.expect("ct/event-load", storyEventLoad())
+  let future = store.backend.send("ct/event-load", storyEventLoadArgs(vm))
+  onComplete(future,
+    proc(response: JsonNode) =
+      store.applyEventLogResponse(response, 0),
+    proc(message: string) =
+      discard)
+  drainPlatformCallbacks()
   vm.selectRow(some(0))
 
 proc applyCalltrace*(vm: CalltraceVM) =
-  vm.setViewport(Viewport(rows: 48))
+  ## The pane shows the section the story store already holds
+  ## (`makeStore`), so it asks nothing and is not loading.
+  vm.setViewport(Viewport(rows: StoryCalltraceRows))
   vm.selectEntry(some(0'i64))
   vm.setSearchQuery("")
   vm.setBackendSearchResults(@[])
-  vm.store.calltrace.loadingState.val = lsIdle
+
+proc settleStoryLocals() =
+  ## Applies the stand-in backend's answer to the locals request the State
+  ## pane's ViewModel sent when it was created (`ct/load-locals`, answered
+  ## by the auto-responder), as the app applies the engine's: the store marks
+  ## the locals loaded at the stop the request was for. The store does not
+  ## decode the variables of that answer, so the rows themselves are the ones
+  ## `makeStore` wrote; the answer does not replace them.
+  drainPlatformCallbacks()
 
 proc applyState*(vm: StateVM) =
+  ## The State pane story, loaded. Call it on the pane's ViewModel over the
+  ## store `makeStore` built.
   vm.selectPath("remaining_shield")
+  settleStoryLocals()
 
 proc applyEmptyState*(store: ReplayDataStore) =
+  ## The State pane story at a stop with no variables, loaded. Call it after
+  ## the pane's ViewModel is created over the store `makeStore` built.
   store.locals.codeStateLine.val = ""
   store.locals.locals.val = @[]
   store.locals.globals.val = @[]
+  settleStoryLocals()
 
 proc applyFilesystem*(vm: FilesystemVM) =
   vm.setRoot(storyFilesystem())

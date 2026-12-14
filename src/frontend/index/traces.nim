@@ -559,7 +559,8 @@ proc startVisualReplayForTrace(trace: Trace): Future[VisualReplayPlayerResult] {
       url: "",
       error: "Visual replay player is only available in the main process.")
 
-proc loadTrace*(main: js, trace: Trace, config: Config, helpers: Helpers): Future[void] {.async.} =
+proc loadTrace*(main: js, trace: Trace, config: Config, helpers: Helpers;
+                calmLoad = false): Future[void] {.async.} =
   ## Send the renderer what it needs to show `trace`, and record its save on
   ## the index process's own state (`config.data`). It used to take a
   ## `var ServerData` and work on a local copy of it, which on the JS backend
@@ -568,9 +569,11 @@ proc loadTrace*(main: js, trace: Trace, config: Config, helpers: Helpers): Futur
   # The tab this load answers, taken now: the sends below run after awaits,
   # and every one of them is for this load's tab (`tab_answers`).
   let tab = loadTab
-  # set title
+  # set title (skipped for calm background sub-tab loads so the visible
+  # workspace's title stays steady until the sub-tab activates)
   when not defined(server):
-    main.setTitle(trace.program)
+    if not calmLoad:
+      main.setTitle(trace.program)
 
   let traceFilesPath = cstring($trace.outputFolder / "files")
   discard sendFilenames(main, trace.sourceFolders, trace.outputFolder, trace.imported, tab)
@@ -926,7 +929,7 @@ proc prepareForLiveTrace*(trace: Trace,
 
   await sendInitAndLoadTrace(trace)
 
-proc loadExistingRecord*(recordingId: cstring) {.async.} =
+proc loadExistingRecord*(recordingId: cstring; calmLoad = false) {.async.} =
   ## M-REC-3: UUIDv7 recording-id (cstring in JS/Electron context).
   infoPrint "[info]: load existing record with ID: ", $recordingId
   if prefetchedTrace.isNil or prefetchedTrace.recordingId != recordingId:
@@ -953,7 +956,7 @@ proc loadExistingRecord*(recordingId: cstring) {.async.} =
 
   if not data.trace.isNil:
     infoPrint "index: loading trace in mainWindow"
-    await loadTrace(mainWindow, data.trace, data.config, data.helpers)
+    await loadTrace(mainWindow, data.trace, data.config, data.helpers, calmLoad = calmLoad)
 
   # (alexander: i think this is not really used anymore: as it's expected to really work only
   #    for ct shell, but that's not currently maintained a lot)
@@ -1132,13 +1135,17 @@ proc replayTx(txHash: cstring, pid: int): Future[(cstring, cstring)] {.async.} =
     output = JSON.stringify(outputResult.error)
   return (output, cstring"")
 
+proc jsIsTruthyField(obj: JsObject; key: cstring): bool {.
+  importjs: "((o, k) => o != null && Boolean(o[k]))(#, #)".}
+
 proc onLoadRecentTrace*(sender: js, response: jsobject(traceId=cstring)) {.async.} =
   ## IPC field name ``traceId`` preserved (M-REC-5 wire format).  The
   ## payload value is our local recording id.
   # Every message of the load this starts answers the tab that asked.
   startLoadFor(response.toJs)
+  let calmLoad = jsIsTruthyField(response.toJs, cstring"calmLoad")
   if await prepareForLoadingTrace(response.traceId, nodeProcess.pid.to(int)):
-    await loadExistingRecord(response.traceId)
+    await loadExistingRecord(response.traceId, calmLoad = calmLoad)
 
 proc onOpenTraceInTab*(sender: js, response: jsobject(traceId=cstring)) {.async.} =
   ## Open a trace as a new tab in the current window, rather than
@@ -1227,16 +1234,18 @@ proc onOpenLocalTrace*(sender: js, response: js) {.async.} =
     else:
       errorPrint "There is no record at given path."
 
-proc loadFoundTrace(trace: Trace) {.async.} =
+proc loadFoundTrace(trace: Trace; calmLoad = false) {.async.} =
   ## Opens a trace the trace store has registered: the window's session takes
-  ## it and its replay starts.
-  mainWindow.webContents.send "CODETRACER::loading-trace",
-    forLoadTab(js{trace: trace})
+  ## it and its replay starts. For a calm same-workspace sub-tab load, skip
+  ## the full-screen `loading-trace` overlay notice so the workspace stays calm.
+  if not calmLoad:
+    mainWindow.webContents.send "CODETRACER::loading-trace",
+      forLoadTab(js{trace: trace})
   prefetchedTrace = trace
   data.trace = trace
   data.pluginClient.trace = trace
   if await prepareForLoadingTrace(trace.recordingId, nodeProcess.pid.to(int)):
-    await loadExistingRecord(trace.recordingId)
+    await loadExistingRecord(trace.recordingId, calmLoad = calmLoad)
 
 proc jsIsNullish(value: cstring): bool {.importjs: "(# == null)".}
   ## True for both `null` and `undefined`: a field the sender left out.
@@ -1252,6 +1261,7 @@ proc onLoadNimTraceFile*(sender: js,
   ## for.
   # Every message of the load this starts answers the tab that asked.
   startLoadFor(response.toJs)
+  let calmLoad = jsIsTruthyField(response.toJs, cstring"calmLoad")
   let tracePath = response.tracePath
   if tracePath.len == 0:
     errorPrint "onLoadNimTraceFile: empty trace path"
@@ -1266,7 +1276,7 @@ proc onLoadNimTraceFile*(sender: js,
   if trace.isNil:
     trace = await electron_vars.app.importNimTraceFile(tracePath, sourcePath)
   if not trace.isNil:
-    await loadFoundTrace(trace)
+    await loadFoundTrace(trace, calmLoad = calmLoad)
   else:
     errorPrint "onLoadNimTraceFile: could not import the Nim trace at ", tracePath
     mainWindow.webContents.send "CODETRACER::trace-load-error",

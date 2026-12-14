@@ -40,12 +40,15 @@
 ## No mocks: the real views over the committed synthetic fixture set.
 
 import std/[os, strutils, unittest]
+import ../../../common/assertion_tally
 from std/unicode import runes, Rune, `$`
 
 import ../agent_harbor/ah_tui_stories
+import ../../stories/agent_harbor_pending_views
 import ../../styles/generated/design_tokens
 
-const ExpectedAssertions = 17
+const ExpectedAssertions = 18
+  ## 17, then 1 for the pending views (CTF-P4 step 3c).
 
 const Modes = [dmDark, dmLight]
 
@@ -181,9 +184,17 @@ suite "CTF-P1b: no box borders between the terminal's Agent Harbor areas":
   test "test_ctf_p1b_tui_no_box_borders_between_areas":
     ck section.stories.len >= 59
     var failures: seq[string]
-    var checked = 0
+    var checked, skipped = 0
     for story in section.stories:
       let id = storybookId(section, story)
+      if TuiPendingViews.isPending(story):
+        # Its terminal view comes with a later step (`TuiPendingViews`,
+        # which the terminal cover test holds to it): skipped, said, and
+        # every story after it still checked.
+        echo "  skipped ", id, ": its terminal view is pending until ",
+          TuiPendingViews.pendingStep(story)
+        inc skipped
+        continue
       for (sizeName, cols, rows) in sizesOf(story.surface):
         for mode in Modes:
           let problems = storyProblems(story, cols, rows, mode)
@@ -196,9 +207,11 @@ suite "CTF-P1b: no box borders between the terminal's Agent Harbor areas":
         "):\n  " & failures.join("\n  ")
     ck failures.len == 0
     var wanted = 0
-    for story in section.stories: wanted += sizesOf(story.surface).len * Modes.len
+    for story in section.stories:
+      if not TuiPendingViews.isPending(story): wanted += sizesOf(story.surface).len * Modes.len
     ck checked == wanted
-    echo "  checked ", checked, " story renderings"
+    ck skipped < section.stories.len
+    echo "  checked ", checked, " story renderings; ", skipped, " stories pending"
 
   test "the committed snapshots hold no box-drawing glyph":
     let dir = currentSourcePath().parentDir / "snapshots" / "ctf-p1b"
@@ -210,9 +223,15 @@ suite "CTF-P1b: no box borders between the terminal's Agent Harbor areas":
       if not fileExists(plain): continue
       inc found
       if isBoxDrawing(readFile(plain)): bordered.add path.extractFilename
-    # Every story, size and mode has one (the coverage suite records them).
+    # Every story, size and mode has one (the coverage suite records them),
+    # but for the stories whose terminal view is pending (`TuiPendingViews`)
+    # and those it draws in an interim form: an interim drawing is not the
+    # story's view, so the coverage suite neither records its snapshot nor
+    # lets one be committed; the step that draws the view takes it.
     var wanted = 0
-    for story in section.stories: wanted += sizesOf(story.surface).len * Modes.len
+    for story in section.stories:
+      if not TuiPendingViews.isPending(story) and not TuiPendingViews.isInterim(story):
+        wanted += sizesOf(story.surface).len * Modes.len
     ck found == wanted
     if bordered.len > 0: echo "  bordered snapshots: " & bordered.join(", ")
     ck bordered.len == 0
@@ -271,7 +290,7 @@ suite "CTF-P1c: an ended mark and word keep their contrast on every surface":
   # active tab icon-subtle measured 1.42:1, and the caption-coloured
   # `completed` 2.59:1 on Light's raised row. The palette all three hosts
   # resolve (`agent_harbor_palette`, and `agent_harbor.styl` for the web)
-  # must keep an ended session's and an ended initiative's mark at 3:1 (WCAG
+  # must keep an ended session's mark at 3:1 (WCAG
   # 1.4.11, https://www.w3.org/TR/WCAG21/#non-text-contrast) and an ended
   # session's status word at 4.5:1 (WCAG 1.4.3,
   # https://www.w3.org/TR/WCAG21/#contrast-minimum) on every surface a mark
@@ -287,8 +306,9 @@ suite "CTF-P1c: an ended mark and word keep their contrast on every surface":
                       ("a group header", t.group[0]), ("a group header", t.group[1]),
                       ("a menu", p.menu)]
       for (name, ground) in surfaces:
-        for (what, ink) in [("session", p.markOf(saEnded).colour),
-                            ("initiative", p.markOf(isEnded).colour)]:
+        # An initiative has no mark of its own: its state is its progress
+        # pie, whose ended ink this grey is (`roleInk(prEnded)`).
+        for (what, ink) in [("session", p.markOf(saEnded).colour)]:
           let ratio = contrastOf(ink, ground)
           if ratio < 3.0:
             problems.add $mode & ": an ended " & what & "'s mark " & ink & " on " & name &
@@ -302,7 +322,7 @@ suite "CTF-P1c: an ended mark and word keep their contrast on every surface":
     ck problems.len == 0
 
   test "the web's ended rules resolve to the colours held above":
-    # The web does not read the palette: its marks and words come from
+    # The web does not read the palette: its status words come from
     # `agent_harbor.styl`. Each ended rule's colour, a design token or
     # `by-mode(<dark token>, <light token>)`, must resolve in each mode to
     # the palette's ended colour the case above holds to its contrast, so the
@@ -332,11 +352,10 @@ suite "CTF-P1c: an ended mark and word keep their contrast on every surface":
 
     var problems: seq[string]
     var resolved = 0
+    # The sessions' and initiatives' lines draw the progress pie (CTF-P1d),
+    # whose inks the pie's own unit test holds (`test_agent_harbor_pie`): the
+    # stylesheet has no ended mark rule left, only the ended word's.
     for (selector, property, word) in [
-        (".ah-tab-mark", "background", false),
-        (".ah-ist-ended > .ah-tab-mark,", "background", false),
-        # The fleet's rows draw the progress pie (CTF-P1d), whose inks the
-        # pie's own unit test holds (`test_agent_harbor_pie`): no ended mark.
         (".ah-att-ended .ah-session-row-status", "color", true)]:
       let value = declaration(selector, property)
       var names = @[value, value]
@@ -357,8 +376,7 @@ suite "CTF-P1c: an ended mark and word keep their contrast on every surface":
             " (" & names[k] & "), the palette's ended colour is " & want
         else: inc resolved
     for problem in problems: echo "  ", problem
-    ck problems.len == 0 and resolved == 6
+    ck problems.len == 0 and resolved == 2
 
-suite "CTF-P1b: assertion count":
-  test "every assertion ran":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  check countedAssertions == ExpectedAssertions

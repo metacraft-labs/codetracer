@@ -61,7 +61,7 @@ src/frontend/viewmodel/views/isonim_request_panel_view.nim click 9
 src/frontend/viewmodel/views/isonim_scratchpad_view.nim click 3
 src/frontend/viewmodel/views/isonim_search_results_view.nim click 4
 src/frontend/viewmodel/views/isonim_search_view.nim click 5
-src/frontend/viewmodel/views/isonim_session_tabs_view.nim click 6
+src/frontend/viewmodel/views/isonim_session_tabs_view.nim click 1
 src/frontend/viewmodel/views/isonim_shader_debug_view.nim click 4
 src/frontend/viewmodel/views/isonim_shell_view.nim click 1
 src/frontend/viewmodel/views/isonim_state_view.nim click 7

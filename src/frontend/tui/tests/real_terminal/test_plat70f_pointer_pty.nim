@@ -19,6 +19,7 @@
 ## a real tmux answering `display -p` is `test_plat71_terminal_pty.nim`'s TA-14.
 
 import std/[monotimes, os, posix, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -497,6 +498,5 @@ suite "tmux (PA-7)":
     ck bytes.replace("\x1b\x1b]22;", "").count(Osc) == 0
     sess.close(state)
 
-suite "the count":
-  test "assertion count":
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  check countedAssertions == ExpectedAssertions

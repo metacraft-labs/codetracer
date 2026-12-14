@@ -77,13 +77,10 @@ type
     grHistoryEntry = "history entry"
     grOmnibar = "omnibar"
     grStatusOk = "status ok"
-    grStatusError = "status error"
-    grStatusStopped = "status stopped"
     grPaletteFunction = "palette function"
     grPaletteFile = "palette file"
     grOpenMarker = "open file marker"
     grMenuButton = "menu button"
-    grStatusRunning = "status running"
     grTabClose = "tab close"
     grCallExpanded = "call trace expanded"
     grCallCollapsed = "call trace collapsed"
@@ -173,13 +170,10 @@ const
     grHistoryEntry:        ["↳",      "-",    "-",   "↳"],
     grOmnibar:             ["⌕",      "/",    "/",   "⌕"],
     grStatusOk:            ["✓",      "+",    "+",   "✓"],
-    grStatusError:         ["✗",      "x",    "x",   "✗"],
-    grStatusStopped:       ["■",      "■",    "#",   "#"],
     grPaletteFunction:     ["ƒ",      "ƒ",    "f",   "ƒ"],
     grPaletteFile:         ["▤",      "□",    "#",   "#"],
     grOpenMarker:          ["•",      "•",    "*",   "*"],
     grMenuButton:          ["≡",      "≡",    "=",   "="],
-    grStatusRunning:       ["⟳",      "*",    "*",   "⟳"],
     grTabClose:            ["×",      "×",    "x",   "x"],
     grCallExpanded:        ["▾",      "▼",    "v",   "▾"],
     grCallCollapsed:       ["▸",      "►",    ">",   "▸"],

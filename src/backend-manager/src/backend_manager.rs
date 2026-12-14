@@ -5438,6 +5438,9 @@ impl BackendManager {
                 "height": count,
                 "rawIgnorePatterns": "",
                 "autoCollapsing": false,
+                // A native recording keeps no call tree; ask for the whole
+                // one anyway (the call-trace pane gets its stack instead).
+                "wholeTree": true,
                 "optimizeCollapse": false,
                 "renderCallLineIndex": 0,
             },

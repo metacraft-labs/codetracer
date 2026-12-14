@@ -25,6 +25,7 @@
 ## and the shipped answer.
 
 import std/[unittest, strutils]
+import ../../common/assertion_tally
 
 import ../ui/native_key_operations
 import ../viewmodel/keymap/[keymap_router, base_rows, cua_keymap,
@@ -114,6 +115,6 @@ suite "Ctrl+Enter on a desktop list":
     counted desktopAnswerOf("list.activate", inPane("calltrace"),
                             mac = false).len == 0
 
-  test "desktop_list_operations_assertion_count_is_measured":
+  whenEveryTestRan "desktop_list_operations_assertion_count_is_measured":
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

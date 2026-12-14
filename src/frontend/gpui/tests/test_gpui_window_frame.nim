@@ -67,6 +67,7 @@
 ## return values and call `check` nowhere.
 
 import std/[algorithm, json, os, sequtils, sets, strutils, tables, unittest]
+import ../../../common/assertion_tally
 
 import ./plat37_vision
 import ../chrome
@@ -110,7 +111,31 @@ import ../replay_ops
 # file under `src/frontend/gpui/` (`element_reuse.nim`) and did not move this
 # pin, 1 x 9 assertions in the registry scan. 1047 → 1056 for CTF-P2c step 5's
 # process switcher (`agent_harbor/ah_process_switcher.nim`), 1 x 9.
-const ExpectedAssertions = 1056
+# RE-COUNTED 2026-11-28: 1056 → 1065 measured (`CHECKS: 1065`, `scanned 63
+# source files`) for CTF-P1d step 8's sessions bar frame
+# (`agent_harbor/ah_sessions_bar_frame.nim`), 1 x 9 assertions in the
+# registry scan.
+# RE-COUNTED 2026-12-01: 1056 → 1074, by the same route -- CTF-M3 slice 3b's
+# GPUI window added two non-test files (`agent_harbor/ah_agent_session_tab.nim`,
+# `host/agent_harbor_window.nim`), 2 x 9 assertions in the registry scan.
+# RE-COUNTED 2026-12-04, at the merge of agents ef03225213: 1074 (agents,
+# above and below) + 18 (CTF-M3 slice 3b's two files) = 1092.
+# RE-COUNTED 2026-12-05, at the merge of agents b05d76d20 into the CTF-M7
+# inbox work: 1092 → 1119 measured (`CHECKS: 1119`), 3 x 9 for CTF-M7 4b's
+# `abs_box.nim`, `agent_harbor/ah_inbox_group.nim` and
+# `agent_harbor/ah_inbox_popover.nim`.
+# RE-COUNTED 2026-12-08: 1119 → 1137 measured (`CHECKS: 1137`, `scanned 71
+# source files`) at codetracer `23ba4399a`, 2 x 9 for CTF-M13's GPUI session
+# composer (`agent_harbor/ah_session_composer.nim`,
+# `host/agent_harbor_session_composers.nim`).
+const ExpectedAssertions = 1137
+  ## 2026-12-03 (the merge of the sessions bar frame and the Agent Harbor
+  ## views' tooltips): 1065 -> 1074. Each side added one scanned source file
+  ## (`agent_harbor/ah_sessions_bar_frame.nim`, `agent_harbor/ah_hover_label.nim`);
+  ## the merged tree scans both, at 1 + 8 = 9 per file.
+  ## 2026-11-28 (the Agent Harbor views' tooltips): 1056 -> 1065. One more
+  ## scanned source file, `agent_harbor/ah_hover_label.nim`, at 1 + 8 = 9 per
+  ## file.
   ## 2026-11-21 (the merge of CTF-P2c step 4 and the progress pie): 1002 ->
   ## 1029. Step 4 added two scanned source files (1020) and the pie one
   ## (1011); the merged tree scans all three, at 1 + 8 = 9 per file.
@@ -1636,7 +1661,6 @@ suite "PLAT-37: the front-end reaches the window through gpui_launch":
     ck nimIdentKey("destroy") notin identifierKeys("  gpui_destroy_element(n)")
     ck nimIdentKey("destroy") in identifierKeys("  win.destroy()")
 
-suite "PLAT-37: the assertion count":
-  test "every case ran":
-    echo "CHECKS: ", countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every case ran":
+  echo "CHECKS: ", countedAssertions
+  check countedAssertions == ExpectedAssertions

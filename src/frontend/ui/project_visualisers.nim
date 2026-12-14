@@ -23,7 +23,8 @@
 ## size is taken from a `stat` before the read, against the loader's own
 ## `MaxDefinitionBytes`.
 
-import std/jsffi
+from ../platform_host import ctPlatform, ctAwaitSync
+from ../viewmodel/platform/fs import fekMissing, fekFile
 
 import ../../common/project_definitions
 import ../../common/value_presentation
@@ -37,34 +38,40 @@ type
     refusal*: string
       ## Why the file was not read although it exists.
 
-proc nodeReadContained(root, rel: cstring; maxBytes: int): JsObject {.importjs:
-  """(function(root, rel, maxBytes) {
-  if (typeof require !== 'function') return {present: false, text: '', refusal: ''};
-  const fs = require('fs'), path = require('path');
-  let realRoot;
-  try { realRoot = fs.realpathSync(root); }
-  catch (e) { return {present: false, text: '', refusal: ''}; }
-  const expected = path.join(realRoot, rel);
-  if (!fs.existsSync(path.join(root, rel))) return {present: false, text: '', refusal: ''};
-  let real;
-  try { real = fs.realpathSync(path.join(root, rel)); }
-  catch (e) { return {present: true, text: '', refusal: 'it does not resolve'}; }
-  if (real !== expected)
-    return {present: true, text: '', refusal: 'it resolves to ' + real + ', outside the checkout'};
-  const st = fs.lstatSync(real);
-  if (!st.isFile()) return {present: true, text: '', refusal: 'it is not a file'};
-  if (st.size > maxBytes)
-    return {present: true, text: '', refusal: st.size + ' bytes; the bound is ' + maxBytes};
-  try { return {present: true, text: fs.readFileSync(real, 'utf8'), refusal: ''}; }
-  catch (e) { return {present: true, text: '', refusal: String(e && e.message)}; }
-})(#, #, #)""".}
-
 proc readContained*(root, rel: string): ContainedRead =
   ## `<root>/<rel>`, read only when it is exactly where it says it is.
-  let r = nodeReadContained(cstring(root), cstring(rel), MaxDefinitionBytes)
-  ContainedRead(present: r["present"].to(bool),
-                text: $r["text"].to(cstring),
-                refusal: $r["refusal"].to(cstring))
+  ##
+  ## Through the platform's file facade, not Node's `fs`
+  ## (ci/test/renderer-host-reach-budget.sh): a platform that cannot resolve
+  ## or read files answers "not present", as the browser did before. The rule
+  ## is the one the Node version had: the file must exist, resolve to the
+  ## same place under the checkout's real root (no link out of the checkout),
+  ## be a regular file and fit `MaxDefinitionBytes`.
+  let fs = ctPlatform().fs
+  let realRoot = ctAwaitSync(fs.realPath(root))
+  if not realRoot.ok:
+    return ContainedRead(present: false)
+  let path = root & "/" & rel
+  let entry = ctAwaitSync(fs.stat(path))
+  if not entry.ok or entry.value.kind == fekMissing:
+    return ContainedRead(present: false)
+  let real = ctAwaitSync(fs.realPath(path))
+  if not real.ok:
+    return ContainedRead(present: true, refusal: "it does not resolve")
+  let expected = realRoot.value & "/" & rel
+  if real.value != expected:
+    return ContainedRead(present: true,
+      refusal: "it resolves to " & real.value & ", outside the checkout")
+  let st = ctAwaitSync(fs.stat(real.value))
+  if not st.ok or st.value.kind != fekFile:
+    return ContainedRead(present: true, refusal: "it is not a file")
+  if st.value.size > MaxDefinitionBytes:
+    return ContainedRead(present: true, refusal: $st.value.size &
+      " bytes; the bound is " & $MaxDefinitionBytes)
+  let text = ctAwaitSync(fs.readText(real.value))
+  if not text.ok:
+    return ContainedRead(present: true, refusal: text.error.message)
+  ContainedRead(present: true, text: text.value)
 
 proc visualisersFromText*(text: string): tuple[visualisers: seq[Visualiser],
                                                 problems: seq[string]] =

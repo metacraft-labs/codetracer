@@ -31,15 +31,16 @@
 ## editor suites through the browser's.
 
 import std/[strutils, tables, unittest]
+import ../../../../common/assertion_tally
 
 import isonim/testing/mock_dom
 
 import ../../editor/document_version
-import ../../../view_vocabulary/editor_frame_view
+import ../../../view_vocabulary/editor_frame_model
 import ../../../lib/monaco_appearance
 
 var countedAssertions = 0
-const ExpectedAssertions = 55
+const ExpectedAssertions = 94
 
 template ck(condition: untyped) =
   inc countedAssertions
@@ -113,9 +114,12 @@ suite "a frame's first write":
     ck layers.linesContent.children[2] == layers.linesLayer
     let nodes = renderEditorFrame[MockRenderer, MockNode](r, layers, frame)
     let g = frame.geometry
+    ck g.gutterGapPx == GutterTextGapPx
     ck layers.margin.styles["width"] == $g.gutterPx & "px"
-    ck layers.scrollable.styles["left"] == $g.gutterPx & "px"
-    ck layers.scrollable.styles["width"] == $(800 - g.gutterPx) & "px"
+    ck layers.gutterSeparator.styles["left"] == $(g.gutterPx - g.foldPx) & "px"
+    ck g.gutterPx <= 70
+    ck layers.scrollable.styles["left"] == $g.contentLeftPx & "px"
+    ck layers.scrollable.styles["width"] == $(800 - g.contentLeftPx) & "px"
     ck layers.linesLayer.styles["height"] == $(7 * 20) & "px"
     # Every line of the file (no height: every line is drawn), each a
     # `.view-line` whose spans hold exactly its text.
@@ -142,7 +146,7 @@ suite "a frame's first write":
     ck fnSpan.styles["color"] == tokenColour(tcKeyword, true)
     ck fnSpan.attributes["data-col"] == "0"
     # The value chip: injected content after the line's text.
-    let chips = byClass(nodes.lineElements[1], "ct-value-chip")
+    let chips = byClass(nodes.lineElements[1][0], "ct-value-chip")
     ck chips.len == 1
     ck chips[0].attributes["data-kind"] == "skInjected" and chips[0].textContent == "x = 1"
     ck chips[0].attributes["data-col"] == $"    let x = 1;".len
@@ -155,7 +159,7 @@ suite "a frame's first write":
     ck row2.children[2].cls == "line-numbers active-line-number"
     ck row2.children[2].textContent == "2"
     ck nodes.gutterRows[0].children[0].cls == "line-numbers"
-    let ov2 = nodes.overlayRows[1]
+    let ov2 = nodes.overlayRows[1][0]
     ck ov2.children.len == 2
     ck ov2.children[0].cls == "cdr on on-2" and ov2.children[1].cls == "current-line"
     # The fold control where a block starts.
@@ -178,11 +182,11 @@ suite "a frame's first write":
     ck layers.marginOverlays.children.len == 6
     ck layers.glyphLayer.children.len == 6
     ck layers.overlays.children.len == 6
-    let ifLine = nodes.lineElements[2]
+    let ifLine = nodes.lineElements[2][0]
     ck byClass(ifLine, "inline-folded").len == 1
     ck byClass(nodes.gutterRows[2], "codicon-folding-collapsed").len == 1
-    ck nodes.lineElements[3].attributes["data-line"] == "5"
-    ck nodes.lineElements[3].styles["top"] == "60px"
+    ck nodes.lineElements[3][0].attributes["data-line"] == "5"
+    ck nodes.lineElements[3][0].styles["top"] == "60px"
 
   test "the second write's pieces: a rectangle, the carets, a zone":
     let r = MockRenderer()
@@ -210,5 +214,135 @@ suite "a frame's first write":
     ck zone.styles["top"] == "60px" and zone.styles["height"] == "30px" and
        zone.styles["width"] == "640px" and zone.styles["display"] == "block"
 
-  test "the suite ran every assertion":
+  test "scrollable clips before vbar when content overflows, and vbar stacks above scrollable":
+    let r = MockRenderer()
+    let decos = initDecorationTable(DocumentVersion(0))
+    let layers = buildEditorSkeleton[MockRenderer, MockNode](r, EditorSkeletonSpec(
+      lineHeight: 20, fontSize: 14))
+    ck layers.scrollable.styles["z-index"] == "1"
+    ck layers.vbar.styles["z-index"] == "10"
+    ck ScrollbarPx == 10 and GutterTextGapPx == 10
+    ck not layers.vslider.styles.hasKey("width")
+    let clipped = frameOf(Source, decos, 0, height = 60)
+    discard renderEditorFrame[MockRenderer, MockNode](r, layers, clipped)
+    ck layers.scrollable.styles["width"] ==
+       $(800 - clipped.geometry.contentLeftPx - ScrollbarPx) & "px"
+    let fits = frameOf(Source, decos, 0, height = 200)
+    discard renderEditorFrame[MockRenderer, MockNode](r, layers, fits)
+    ck layers.scrollable.styles["width"] ==
+       $(800 - fits.geometry.contentLeftPx) & "px"
+
+  test "fallback fold chevron is a crisp inline SVG, margin-scrolled tracks scrollLeft, and assembly highlights":
+    let r = MockRenderer()
+    let decos = initDecorationTable(DocumentVersion(0))
+    let layers = buildEditorSkeleton[MockRenderer, MockNode](r, EditorSkeletonSpec(
+      languageId: "assembly", path: "main.s", darkTheme: true, fontSize: 14, lineHeight: 20))
+    let foldedFrame = editorFrameOfText(Source, decos, TextFrameInputs(
+      path: "src/main.rs", languageId: "rust", lineHeight: 20, charWidth: 10.0,
+      width: 800, height: 200, scrollLeft: 24, lineNumbersMinChars: -1,
+      caretOffsets: @[0], highlightCurrentLine: true, folded: @[2],
+      darkTheme: true, foldGlyphText: true))
+    let nodes = renderEditorFrame[MockRenderer, MockNode](r, layers, foldedFrame)
+    ck "margin-scrolled" in layers.margin.cls.splitWhitespace
+    let expandedFold = byClass(nodes.gutterRows[0], "ct-fold-toggle")[0]
+    ck expandedFold.textContent == ""
+    ck expandedFold.children.len == 1 and expandedFold.children[0].tag == "svg"
+    ck expandedFold.children[0].children[0].attributes["d"] == FoldChevronExpandedPath
+    let collapsedFold = byClass(nodes.gutterRows[2], "ct-fold-toggle")[0]
+    ck collapsedFold.children.len == 1 and
+       collapsedFold.children[0].children[0].attributes["d"] == FoldChevronCollapsedPath
+    let asmText = "main:\n  push %rbp\n  je .L2\n  mov $0x2a, %eax ; answer\n"
+    let asmFrame = editorFrameOfText(asmText, decos, TextFrameInputs(
+      path: "main.s", languageId: "assembly", lineHeight: 20, charWidth: 8.0,
+      width: 800, height: 200, scrollLeft: 0, lineNumbersMinChars: -1,
+      caretOffsets: @[0], darkTheme: true))
+    let asmNodes = renderEditorFrame[MockRenderer, MockNode](r, layers, asmFrame)
+    ck "margin-scrolled" notin layers.margin.cls.splitWhitespace
+    ck "mtk-tcTag" in asmNodes.spanElements[0][0].cls
+    ck "mtk-tcType" in asmNodes.spanElements[1][1].cls
+    ck "mtk-tcKeyword" in asmNodes.spanElements[2][1].cls
+    ck byClass(asmNodes.lineElements[3][0], "mtk-tcNumber").len == 1 and
+       byClass(asmNodes.lineElements[3][0], "mtk-tcVariable").len == 1
+
+  test "overview ruler ticks, VCS gutter bars, and chrome config attributes":
+    let r = MockRenderer()
+    var decos = initDecorationTable(DocumentVersion(0))
+    let line2 = Source.find("    let")
+    let line3 = Source.find("    if")
+    discard decos.deltaDecorations([], [
+      DecoRequest(fromOffset: line2, toOffset: line2,
+        options: DecoOptions(isWholeLine: true, className: "line-diff-added")),
+      DecoRequest(fromOffset: line3, toOffset: line3,
+        options: DecoOptions(isWholeLine: true, className: "line-diff-modified"))])
+    let layers = buildEditorSkeleton[MockRenderer, MockNode](r, EditorSkeletonSpec(
+      languageId: "rust", path: "src/main.rs", darkTheme: true, fontSize: 14,
+      lineHeight: 20))
+    var chrome = DefaultEditorChromeSettings
+    chrome.gutter.showFoldControls = fcmAlways
+    let frame = editorFrameOfText(Source, decos, TextFrameInputs(
+      path: "src/main.rs", languageId: "rust", lineHeight: 20, charWidth: 10.0,
+      width: 800, height: 120, lineNumbersMinChars: -1, caretOffsets: @[line2],
+      highlightCurrentLine: true, darkTheme: true, chrome: chrome,
+      overviewMarkers: @[
+        OverviewMarker(line1: 1, kind: omGitAdded),
+        OverviewMarker(line1: 2, kind: omBreakpoint),
+        OverviewMarker(line1: 3, kind: omError, tooltip: "Line 3: bad token"),
+        OverviewMarker(line1: 5, kind: omExecutionLine)]))
+    let nodes = renderEditorFrame[MockRenderer, MockNode](r, layers, frame)
+    ck layers.root.attributes["data-ct-scrollbar-visibility"] == "auto"
+    ck layers.root.attributes["data-ct-overview-ruler"] == "true"
+    ck layers.root.attributes["data-ct-overview-lanes"] == "3"
+    ck layers.root.attributes["data-ct-fold-controls"] == "always"
+    ck layers.root.attributes["data-ct-gutter-git-changes"] == "true"
+    ck layers.root.attributes["data-ct-gutter-active-line-number"] == "true"
+    ck byClass(nodes.gutterRows[1], "ct-gutter-vcs-added").len == 1
+    ck byClass(nodes.gutterRows[2], "ct-gutter-vcs-modified").len == 1
+    let ticks = byClass(layers.overviewRuler, "ct-overview-tick")
+    ck ticks.len == 4
+    ck byClass(layers.overviewRuler, "ct-overview-tick-git-added")[0].attributes["data-lane"] == "0"
+    ck byClass(layers.overviewRuler, "ct-overview-tick-breakpoint")[0].attributes["data-lane"] == "1"
+    ck byClass(layers.overviewRuler, "ct-overview-tick-error")[0].attributes["data-lane"] == "2"
+    # Turning off scrollbar (`never`) gives scrollable full width and hides ticks when ruler disabled.
+    chrome.scrollbar.visibility = svNever
+    chrome.scrollbar.overviewRuler.enabled = false
+    let hiddenFrame = editorFrameOfText(Source, decos, TextFrameInputs(
+      path: "src/main.rs", languageId: "rust", lineHeight: 20, charWidth: 10.0,
+      width: 800, height: 60, lineNumbersMinChars: -1, caretOffsets: @[0],
+      darkTheme: true, chrome: chrome,
+      overviewMarkers: @[OverviewMarker(line1: 3, kind: omError)]))
+    discard renderEditorFrame[MockRenderer, MockNode](r, layers, hiddenFrame)
+    ck layers.scrollable.styles["width"] == $(800 - hiddenFrame.geometry.contentLeftPx) & "px"
+    ck byClass(layers.overviewRuler, "ct-overview-tick").len == 0
+
+  test "a later frame rewrites only the lines that changed":
+    # The zgui window draws each step's frame over the last (`updateEditorFrame`):
+    # a line drawn the same way keeps its elements; the execution line moving
+    # from line 2 to line 3 rewrites those two lines and no other.
+    let r = MockRenderer()
+    let layers = buildEditorSkeleton[MockRenderer, MockNode](r, EditorSkeletonSpec(
+      languageId: "rust", path: "src/main.rs", darkTheme: true, fontSize: 14,
+      lineHeight: 20))
+    let line2 = Source.find("    let")
+    let line3 = Source.find("    if")
+    var decosA = initDecorationTable(DocumentVersion(0))
+    discard decosA.deltaDecorations([], [DecoRequest(fromOffset: line2, toOffset: line2,
+      options: DecoOptions(isWholeLine: true, className: "on on-2"))])
+    var decosB = initDecorationTable(DocumentVersion(0))
+    discard decosB.deltaDecorations([], [DecoRequest(fromOffset: line3, toOffset: line3,
+      options: DecoOptions(isWholeLine: true, className: "on on-3"))])
+    let a = frameOf(Source, decosA, 0)
+    let b = frameOf(Source, decosB, 0)
+    let first = renderEditorFrame[MockRenderer, MockNode](r, layers, a)
+    let linesBefore = layers.linesLayer.children.len
+    let u = updateEditorFrame[MockRenderer, MockNode](r, layers, a, first, b)
+    ck u.written == 2
+    ck layers.linesLayer.children.len == linesBefore
+    ck u.nodes.lineElements[0][0] == first.lineElements[0][0]   # line 1 kept
+    ck u.nodes.lineElements[1][0] != first.lineElements[1][0]   # line 2 rewritten
+    ck u.nodes.lineElements[3][0] == first.lineElements[3][0]   # line 4 kept
+    # The same frame again writes nothing.
+    let again = updateEditorFrame[MockRenderer, MockNode](r, layers, b, u.nodes, b)
+    ck again.written == 0
+
+  whenEveryTestRan "the suite ran every assertion":
     check countedAssertions == ExpectedAssertions

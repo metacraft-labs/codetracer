@@ -959,9 +959,14 @@ proc deferredUpdateGLSize*() =
   ## post-transition size.
   if autoHideLayout.isNil:
     return
+  # `autoHideLayout` in the emit already names the variable's CURRENT value
+  # (the JS backend boxes a global, and the backtick expands to the box's
+  # element), read when the frame runs. Indexing it again (`[0]`) read a
+  # property of the layout, and threw `Cannot read properties of null` once
+  # the layout was reset between the request and the frame.
   {.emit: """
     requestAnimationFrame(function() {
-      if (`autoHideLayout`[0]) `autoHideLayout`[0].updateSize();
+      if (`autoHideLayout`) `autoHideLayout`.updateSize();
     });
   """.}
   discard windowSetTimeout(proc() = updateGLSize(), 200)

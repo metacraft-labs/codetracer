@@ -81,6 +81,7 @@
 ## that the libcrypto half did not run here.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../platform/outcome
 import ../../identity/jwt
@@ -122,7 +123,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-# Asserted by the last case, and printed as `CHECKS: <n>` so the lane reads the
+# Asserted after the last test (`whenEveryTestRan`), and printed as `CHECKS: <n>` so the lane reads the
 # RUNTIME count rather than this literal. Deliberately the SAME on the C and
 # wasm32 backends — every case below asserts the same number of times in both
 # arms — because PLAT-17's parity gate compares the two.
@@ -249,19 +250,17 @@ when not defined(js):
       counted v.isOk
       counted not v.value
 
-suite "the RS256 seam's assertion fingerprint":
-
-  test "assertion count":
-    ## The fingerprint, and the reason this file cannot go vacuous again. A
-    ## count that moves without a matching change to the cases above means a
-    ## case stopped asserting — the silent skip a pass/fail tally cannot show.
-    ##
-    ## `CHECKS: <n>` is printed unconditionally and FIRST, so the lane reads
-    ## the real runtime number even on a run where the comparison below fails.
-    ## `ci/lib/run-nim-test-lane.sh` and `ci/test/vm-unit-wasm-parity.sh` both
-    ## prefer it over the static `ExpectedAssertions` literal, and
-    ## `classify_test_run` treats `CHECKS: 0` as a failure.
-    echo "CHECKS: ", countedAssertions
-    checkpoint("counted " & $countedAssertions & ", declared " &
-               $ExpectedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  ## The fingerprint, and the reason this file cannot go vacuous again. A
+  ## count that moves without a matching change to the cases above means a
+  ## case stopped asserting — the silent skip a pass/fail tally cannot show.
+  ##
+  ## `CHECKS: <n>` is printed unconditionally and FIRST, so the lane reads
+  ## the real runtime number even on a run where the comparison below fails.
+  ## `ci/lib/run-nim-test-lane.sh` and `ci/test/vm-unit-wasm-parity.sh` both
+  ## prefer it over the static `ExpectedAssertions` literal, and
+  ## `classify_test_run` treats `CHECKS: 0` as a failure.
+  echo "CHECKS: ", countedAssertions
+  checkpoint("counted " & $countedAssertions & ", declared " &
+             $ExpectedAssertions)
+  check countedAssertions == ExpectedAssertions

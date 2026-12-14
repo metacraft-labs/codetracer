@@ -24,6 +24,7 @@
 
 import std/[base64, monotimes, os, osproc, strutils, tempfiles, times, unicode,
             unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -202,8 +203,9 @@ proc fgHex(c: Cell): string =
   if c.fg.kind == ckRgb: hexOf((c.fg.r.int, c.fg.g.int, c.fg.b.int)) else: ""
 
 proc tickOf(line: string): int =
-  ## The status row's location tick (`…:<line>#<ticks>`, `screen_tick`).
-  locationTick(line)
+  ## The status row's tick: its location's (`…:<line>#<ticks>`), else the
+  ## move's note's (`screen_tick.statusTick`).
+  statusTick(line)
 
 proc waitTick(sess: var TuiTestSession; changedFrom: int;
               timeoutMs = 20000): int =
@@ -888,7 +890,6 @@ suite "PLAT-50 on a real terminal: the VCS pane (K34, K53)":
     discard sess.waitFor("   A notes.txt", present = false)
     sess.quit()
 
-suite "PLAT-50 real terminal clicks: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

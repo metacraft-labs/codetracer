@@ -452,6 +452,11 @@ lint_step "trace-format-nim builds see nim-results, not stew's legacy results" \
 lint_step "a stalled build-once is bounded, dumped and retried without the daemon" \
 	bash ci/test/bounded-build-once-test.sh
 
+# build-once takes CLI_SPEC_SRC from the checkout it builds, so a worktree
+# never compiles io-mon's CLI against another checkout's clispec.
+lint_step "build-once takes CLI_SPEC_SRC from the checkout it builds" \
+	bash ci/test/build-once-cli-spec-src-test.sh
+
 # The jobs' background helpers (memory sampler, token refresher) end with the
 # job that started them, on a persistent runner too.
 lint_step "the CI's background helpers end with their job" \
@@ -852,6 +857,17 @@ lint_step "contract suite: macOS reprobuild drivers stop the repro daemon" \
 lint_step "contract suite: recorder probes track the built artefact" \
 	bash ci/test/detect-siblings-recorder-artifacts-test.sh
 
+# `scenario-lane-provision.sh rr` appends only tool directories to
+# $GITHUB_PATH, not the backend dev shell's hook output (a stand-in `nix`).
+lint_step "contract suite: the rr provisioning writes only tool directories to PATH" \
+	bash ci/test/scenario-lane-provision-rr-test.sh
+
+# The check that a Windows portable recording's START boundary is accepted by
+# the ct-mcr this commit builds, held to its verdicts with a stand-in ct-mcr
+# (ci/test/portable-start-boundary-check.sh). No recorder, no recording.
+lint_step "contract suite: a refused portable START boundary fails by name" \
+	bash ci/test/portable-start-boundary-check-test.sh
+
 # The same detector decides which `nargo` the dev shell runs. A noir sibling's
 # build, from whatever that checkout was on when last built, must not shadow
 # the flake's pinned nargo unless asked for by name: when it did, one machine's
@@ -881,6 +897,14 @@ lint_step "contract suite: lane not-provided lists name real tests and the lane 
 # overrides would, in a scratch HOME. Pure bash, a `nim` stub.
 lint_step "contract suite: a test lane's user-state guard names the file that touched real state" \
 	bash ci/test/lane-user-state-guard-test.sh
+
+# A Nim test lane ends when its files do: the runner waits for its file
+# subshells only, not for the user-state sandbox's RunQuota relay, which
+# exits only with the runner's shell. A bare `wait` there hung every lane
+# once a host had an endpoint to relay. The suite runs the real runner with a
+# relay-shaped job in its shell and a `nim` stub; python3 for the stand-in.
+lint_step "contract suite: a test lane does not wait for its own RunQuota relay" \
+	bash ci/test/lane-runner-relay-wait-test.sh
 
 # No committed lock file names a path on the machine that wrote it (a
 # /home/ checkout or a /tmp/ worktree instead of a sibling's remote): one
@@ -973,5 +997,15 @@ lint_step "contract suite: Playwright recipe arguments stay intact" \
 # and no spec may sit where no Playwright config collects it. Pure bash + git.
 lint_step "contract suite: AGENTS.md names the Playwright suite the recipes run" \
 	bash ci/test/agents-md-playwright-dir-test.sh
+
+# The About dialog's license notices (codetracer-pm GUI/About-Dialog.md §4):
+# every component CodeTracer ships — each lock file's packages, each declared
+# Nim library, vendored file and font — has a disclosure entry in
+# resources/third-party-notices.json, or the check names it; and the check's
+# own red/green shows it does. Pure python3 + git over the committed tree.
+lint_step "the third-party notices cover every shipped component" \
+	python3 scripts/third-party-notices.py check
+lint_step "contract suite: the third-party notices check fails by name" \
+	bash ci/test/third-party-notices-check-test.sh
 
 lint_summary

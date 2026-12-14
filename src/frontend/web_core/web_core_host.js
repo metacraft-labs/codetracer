@@ -81,7 +81,10 @@
    *
    *   core       the `nim js` build's `ctwJsCore`, or an Emscripten module
    *   mount      the element the panes are drawn into
-   *   transport  {send(text), onMessage(cb)}
+   *   transport  {send(text), onMessage(cb)}, and optionally
+   *              subscribe(names): the event names the core reads, on every
+   *              declaration, so the transport can drop the rest before it
+   *              builds their text (Uniform-WASM-Core.md §11)
    */
   function startWebCore({ core: raw, mount, transport, pumpMs, rowPx, paneRoot, requestTimeoutMs, onAction, pageMeasures }) {
     // Where the panes are looked up: the mount, or the whole document for a
@@ -141,8 +144,18 @@
     const act = (json) => { if (onAction) onAction(json); };
     // On the Module when it is one (one core per tab keeps its own), and on
     // the page for the `nim js` build, which has no Module.
-    if (raw && raw.cwrap) { raw.ctwHostPost = post; raw.ctwHostAction = act; }
-    else { root.ctwHostPost = post; root.ctwHostAction = act; }
+    // The event names the core reads, as it last declared them. Until it
+    // declares, none: an event of a kind the core has not named is not
+    // delivered. Responses always are.
+    let declared = new Set();
+    const subscribe = (json) => {
+      let names = [];
+      try { names = JSON.parse(json); } catch (e) {}
+      declared = new Set(Array.isArray(names) ? names : []);
+      if (typeof transport.subscribe === 'function') transport.subscribe([...declared]);
+    };
+    if (raw && raw.cwrap) { raw.ctwHostPost = post; raw.ctwHostAction = act; raw.ctwHostSubscribe = subscribe; }
+    else { root.ctwHostPost = post; root.ctwHostAction = act; root.ctwHostSubscribe = subscribe; }
     const expireStale = () => {
       const now = Date.now();
       for (const [seq, at] of waiting) {
@@ -163,7 +176,11 @@
     });
     call(core.boot)();
     transport.onMessage((text) => {
-      try { const m = JSON.parse(text); if (m.type === 'response') waiting.delete(m.request_seq); } catch (e) {}
+      try {
+        const m = JSON.parse(text);
+        if (m.type === 'response') waiting.delete(m.request_seq);
+        else if (m.type === 'event' && !declared.has(m.event)) return;
+      } catch (e) {}
       call(core.deliver)(text);
     });
     // The panes' viewports, measured here: the core cannot read layout. A

@@ -42,6 +42,7 @@
 ## `SearchResultsVM`.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../host/find_in_files
 import ../../viewmodels/search_results_vm
@@ -644,5 +645,5 @@ suite "§5.3: walking the results is a key of every base that has one":
     ck not searchOptionOf("search.next-result").ok
     vm.dispose()
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     check countedAssertions == ExpectedAssertions

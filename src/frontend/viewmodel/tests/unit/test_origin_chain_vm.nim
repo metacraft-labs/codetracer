@@ -1068,6 +1068,10 @@ suite "M4 — wire-shape originSummary extraction for value-rendering surfaces":
     # the §3.2.3 V1 defaults).
     check "ct-origin-badge-icon-only" in badgeClassFor(
       summaries[0], iconOnly = true)
+    # Inline Flow chips skip unresolved placeholder origin badges so no empty
+    # dashed-border rectangle renders beside inline variable values.
+    check shouldRenderInlineFlowOriginBadge(summaries[0])
+    check not shouldRenderInlineFlowOriginBadge(summaries[1])
 
   test "flow overlay per-step origin_summaries map parses correctly":
     ## Mirrors the JsObject path ``ui/flow.nim::flowSimpleValue`` walks

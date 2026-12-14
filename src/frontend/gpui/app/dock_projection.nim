@@ -71,11 +71,12 @@
 
 import std/[json, strutils]
 
-import headless_app/layout_model
-import headless_app/window_set
-import headless_app/extent_distribution
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
+import ct_docking_layout/window_set
+import ct_docking_layout/extent_distribution
 
-export layout_model, window_set
+export layout_model, window_set, codetracer_panes
 
 type
   DockPlacement* = enum

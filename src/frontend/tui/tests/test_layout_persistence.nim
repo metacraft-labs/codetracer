@@ -71,8 +71,10 @@
 ## `template`; the ones that are `proc`s return values and call `check` nowhere.
 
 import std/[algorithm, json, os, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
-import headless_app/layout_model
+import ct_docking_layout/layout_model
+import headless_app/codetracer_panes
 
 import ../app/runtime
 import ../app/theme/capabilities
@@ -720,7 +722,7 @@ suite "PLAT-6: a terminal's arrangement is saved, restored, and never guessed":
     finally:
       box.dispose()
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     checkpoint("CHECKS: " & $countedAssertions)
     echo "CHECKS: ", countedAssertions
     # ONE BRANCH, AND IT IS NOT A RELAXATION. The expected number is still

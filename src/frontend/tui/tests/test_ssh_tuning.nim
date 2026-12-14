@@ -34,6 +34,7 @@
 ## `programResult` goes to 1.
 
 import std/[strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import isonim_tui
 
@@ -489,7 +490,7 @@ suite "CTUI-14 Tier 1: SSH emission tuning":
     ck emitter.describe().contains("diffing=true")
     ck emitter.describe().contains("joinGap=" & $DefaultJoinGap)
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

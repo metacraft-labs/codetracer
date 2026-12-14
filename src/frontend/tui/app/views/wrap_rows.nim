@@ -30,11 +30,11 @@
 ## slice of its line.
 
 from codetracer_embed import WordWrapMode, wrapColumnsFor, wrapRowsOf,
-  rowOfByte, DisplayRow, ColumnPolicy, DefaultColumnPolicy
+  rowOfByte, DisplayRow, ColumnPolicy, DefaultColumnPolicy, expandTabs
 import ./styled_row
 
 export WordWrapMode, wrapColumnsFor, wrapRowsOf, rowOfByte, DisplayRow,
-  ColumnPolicy, DefaultColumnPolicy
+  ColumnPolicy, DefaultColumnPolicy, expandTabs
 
 type
   PaneRow* = object
@@ -68,11 +68,21 @@ proc rowsOfLine*(line: int; held: bool; text: string; columns: int;
     return @[PaneRow(line: line, k: 0, rows: 1)]
   let display = wrapRowsOf(text, columns, policy)
   for k, d in display:
-    let vs = cellWidthOf(text[0 ..< d.startByte])
-    let ve = vs + cellWidthOf(text[d.startByte ..< d.endByte])
+    # The row's columns as `wrapRowsOf` measured them, at `policy` — the
+    # columns the row's text is drawn in (`rowCellsText`), tabs included.
+    let vs = d.startColumn
+    let ve = vs + d.width - d.indent
     result.add PaneRow(line: line, k: k, rows: display.len,
                        startByte: d.startByte, endByte: d.endByte,
                        viewStart: vs, viewEnd: ve)
+
+proc rowCellsText*(text: string; r: PaneRow; policy: ColumnPolicy;
+                   cols: int): string =
+  ## What a wrapping pane draws for row `r` of the line `text`: its bytes with
+  ## the tabs expanded at the line's own tab stops, at most `cols` cells.
+  let a = min(r.startByte, text.len)
+  let b = min(r.endByte, text.len)
+  cellSlice(expandTabs(text[a ..< b], policy, r.viewStart), 0, cols)
 
 func holds*(r: PaneRow; viewCol: int): bool =
   ## Whether the caret at 0-based view column `viewCol` of the line is drawn

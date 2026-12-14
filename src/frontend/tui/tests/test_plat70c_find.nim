@@ -19,6 +19,7 @@
 ## data; the gate reads the shipped sources.
 
 import std/[os, strutils, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
@@ -269,7 +270,6 @@ suite "PLAT-70 Part C: the painters draw the session's marks":
       if m.current: inc current
     ck current == 1
 
-suite "PLAT-70 Part C: the tally":
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

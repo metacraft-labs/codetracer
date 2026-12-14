@@ -17,13 +17,14 @@
 ## state suffixes are the web switcher's (`agent_harbor_words.stateSuffix`).
 
 
-import std/[math, strutils]
+import std/[math, options, strutils]
 
 import ../../../common/pointer_shape
 import isonim/core/[signals, computation]
 import nim_agents_isonim_viewmodels/agent_harbor/initiative_tabs_vm
+from nim_agents_isonim_viewmodels/agent_harbor/tab_layout import nil
 from ../../viewmodel/views/agent_harbor_words import stateSuffix, HiddenSeverity,
-  hiddenRecordings, hiddenBarTabs, chipTitle
+  hiddenRecordings, hiddenBarTabs, chipTitle, popupPie
 
 import ./ah_theme
 import ./ah_pie
@@ -45,7 +46,9 @@ const
   RecordingButtonGapPx* = 2
   PopupWidthPx = 384          ## `.ah-initiative-popup`: 24rem, at most 80vw
   ElsewhereMenuPx = 608       ## `.ah-elsewhere-menu`: 38rem, at most 100vw - 1rem
-  BarGapPx = 4
+  BarRowGapPx = 4             ## a stacked bar's row gap (`.ah-bar-stacked`,
+                              ## `row-gap: 0.25rem`): what an empty second line
+                              ## keeps. Between two tabs is `TabGapPx` (below).
   BarChipGapPx = 8            ## the bar's `+N` chip: 6px margin, "+" 2px more
   AddMarginPx = 2             ## "+" (`.ah-initiative-tab-bar .session-tab-add`):
                               ## margin-left 0.125rem, after a tab as after the chip
@@ -194,8 +197,8 @@ proc barTabPlaces*(vm: InitiativeTabStripVM; tabs: seq[StripTab]; visible: seq[i
     bases.add initiativeTabContent(vm, tabs[i])
     lo.add tabMinPx(vm, tabs[i])
     hi.add initiativeTabWidth(vm, tabs[i], widthPx - 8)
-  let exact = fitExactWidths(bases, lo, hi, budgetPx, float(BarGapPx))
-  for k, place in snapRow(exact, BarGapPx):
+  let exact = fitExactWidths(bases, lo, hi, budgetPx, float(tab_layout.TabGapPx))
+  for k, place in snapRow(exact, tab_layout.TabGapPx):
     result.add (x: place.x, w: place.w, lostPx: exact[k] - float(place.w))
 
 const RingMarginPx* = 4
@@ -208,8 +211,8 @@ proc ringInk*(p: AhPalette): string =
   ## the ring is the only mark of its state, so it holds 3:1 (WCAG 2.2
   ## SC 1.4.11) against the active tab's fill it sits on as well as its halo.
   ## The action border (brand/500) does not: 2.5:1 on Dark's fill, 2.8:1 on
-  ## Light's halo. The palette has neither step; each is the other mode's
-  ## `surface/action/primary-hover` (`actionRingInk`).
+  ## Light's halo. The palette has neither step as a role; `actionRingInk`
+  ## names them as the brand layer's indigo/400 and indigo/700.
   p.actionRingInk
 
 proc recordingRing(r: GpuiRenderer; p: AhPalette): GpuiElement =
@@ -401,9 +404,12 @@ proc drawBarTab(r: GpuiRenderer; p: AhPalette; vm: InitiativeTabStripVM;
   elif tab.session.originShort.len > 0:
     r.appendChild(result, r.text(tab.session.originShort, CaptionPx, p.textCaption, shrink = false))
 
-proc drawPopup(r: GpuiRenderer; p: AhPalette; popup: InitiativePopup; widthPx: int;
-               left, top: int): GpuiElement =
-  ## The initiative's progress popup, dropped from its tab.
+proc drawPopup(r: GpuiRenderer; p: AhPalette; popup: InitiativePopup;
+               pie: Option[ProgressPie]; widthPx: int; left, top: int): GpuiElement =
+  ## The initiative's progress popup, dropped from its tab. Its header draws
+  ## `pie`, the pie of that tab (`popupPie`: the popup carries none of its
+  ## own), and its session lines draw theirs, every pie on the popup's own
+  ## ground (`PopupPieGround`, the window's surface).
   result = r.box(column = true, pairs = [
     ("position", "absolute"), ("left", $left & "px"), ("top", $top & "px"),
     ("width", $widthPx & "px"), ("background", p.ground), ("gap", "6px"),
@@ -415,7 +421,10 @@ proc drawPopup(r: GpuiRenderer; p: AhPalette; popup: InitiativePopup; widthPx: i
   # the face's normal line heights (21px and 18px), the state in the label
   # role unless it names a status (`.ah-popup-state-*`).
   let head = r.box(pairs = [("gap", "8px"), ("items", "center"), ("height", "21px")])
-  r.appendChild(head, r.mark(p.markOf(popup.state)))
+  if pie.isSome:
+    let headPie = r.drawPie(p, pie.get, p.pieGroundColour(PopupPieGround), PieLinePx)
+    r.tag(headPie, "popup-pie", "true")
+    r.appendChild(head, headPie)
   let title = r.text(popup.title, BodyPx, p.textBody, bold = true,
                      pairs = [("flex-grow", "1"), ("line-height", "21px")])
   r.tag(title, "title", popup.title)
@@ -451,8 +460,9 @@ proc drawPopup(r: GpuiRenderer; p: AhPalette; popup: InitiativePopup; widthPx: i
   # `.ah-popup-sessions`: under a hairline, 6px down, the lines 1px apart.
   let sessions = r.box(column = true, pairs = [("padding-top", "6px"), ("gap", "1px")])
   r.styles(sessions, [("border-top-width", "1px"), ("border-color", p.borderSecondary)])
-  # On the popup's own ground (`drawPopup`).
-  for item in popup.sessions: r.appendChild(sessions, r.drawSessionLine(p, item, p.ground))
+  # On the popup's own ground (`PopupPieGround`).
+  for item in popup.sessions:
+    r.appendChild(sessions, r.drawSessionLine(p, item, p.pieGroundColour(PopupPieGround)))
   r.appendChild(result, sessions)
 
 proc autoLabel(vm: InitiativeTabStripVM): string =
@@ -586,12 +596,13 @@ const
 proc drawElsewhereItem(r: GpuiRenderer; p: AhPalette; entry: ElsewhereSession;
                        stacked: bool; onClick: proc()): GpuiElement =
   ## One row of the sessions-started-elsewhere menu, laid out as the web lays
-  ## it out (`.ah-elsewhere-menu .ah-tab-overflow-item`, a grid): the mark,
+  ## it out (`.ah-elsewhere-menu .ah-tab-overflow-item`, a grid): the pie,
   ## the title, then the initiative, the state and the front-end of origin
   ## in columns of their own, so every row's initiative and state start at
   ## one x. The initiative is in the label role (a session of no initiative
   ## says so in the caption role); the state and the origin are in the
-  ## caption role -- the menu does not colour the state, the mark carries it.
+  ## caption role -- the menu does not colour the state, the pie carries it
+  ## (on the menu's ground, `menuItemPieGround`: no item here is active).
   ## On a stacked bar each row takes two lines: the title and its origin,
   ## then the initiative and the state under the title, both right ends
   ## aligned.
@@ -601,6 +612,8 @@ proc drawElsewhereItem(r: GpuiRenderer; p: AhPalette; entry: ElsewhereSession;
   let status = r.text(entry.item.statusLabel, CaptionPx, p.textCaption, shrink = false)
   let title = r.text(entry.item.title, MenuItemTextPx, p.textBody,
                      pairs = [("flex-grow", "1"), ("flex-basis", "0px"), ("min-width", "0px")])
+  let pie = r.drawPie(p, entry.item.pie, p.pieGroundColour(menuItemPieGround(false)),
+                      PieTabPx)
   var origin: GpuiElement = nil
   if entry.item.originShort.len > 0:
     origin = r.text(entry.item.originShort, CaptionPx, p.textCaption, shrink = false)
@@ -611,7 +624,7 @@ proc drawElsewhereItem(r: GpuiRenderer; p: AhPalette; entry: ElsewhereSession;
   if not stacked:
     r.styles(result, [("height", $MenuItemPx & "px"), ("items", "center"),
                       ("gap", $ElsewhereColumnGapPx & "px")])
-    r.appendChild(result, r.mark(p.markOf(entry.item.attention)))
+    r.appendChild(result, pie)
     r.appendChild(result, title)
     r.styles(initiative, [("width", $ElsewhereInitiativePx & "px"),
                           ("min-width", $ElsewhereInitiativePx & "px"), ("flex-shrink", "0")])
@@ -626,7 +639,7 @@ proc drawElsewhereItem(r: GpuiRenderer; p: AhPalette; entry: ElsewhereSession;
     if origin != nil: r.appendChild(originCell, origin)
     r.appendChild(result, originCell)
   else:
-    # Two grid lines, 2px apart, between 4px insets; the mark sits on the
+    # Two grid lines, 2px apart, between 4px insets; the pie sits on the
     # title's line, the initiative under the title, and the third column
     # (as wide as its widest cell) holds the origin over the state, both at
     # its right end.
@@ -640,11 +653,11 @@ proc drawElsewhereItem(r: GpuiRenderer; p: AhPalette; entry: ElsewhereSession;
                               ("flex-shrink", "0"), ("justify", "end")])
       if cell != nil: r.appendChild(result, cell)
     let first = r.box(pairs = [("items", "center"), ("gap", $ElsewhereColumnGapPx & "px")])
-    r.appendChild(first, r.mark(p.markOf(entry.item.attention)))
+    r.appendChild(first, pie)
     r.appendChild(first, title)
     r.appendChild(first, third(origin))
     let second = r.box(pairs = [("items", "center"), ("gap", $ElsewhereColumnGapPx & "px"),
-                                ("padding-left", $(MarkPx + ElsewhereColumnGapPx) & "px")])
+                                ("padding-left", $(PieTabPx + ElsewhereColumnGapPx) & "px")])
     r.styles(initiative, [("flex-grow", "1"), ("flex-basis", "0px"), ("min-width", "0px")])
     r.appendChild(second, initiative)
     r.appendChild(second, third(status))
@@ -681,7 +694,8 @@ proc drawElsewhere(r: GpuiRenderer; p: AhPalette; vm: InitiativeTabStripVM): Gpu
 proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
                            vm: InitiativeTabStripVM; p: AhPalette; widthPx: int) =
   r.clearChildren(host)
-  r.styles(host, [("position", "relative"), ("background", p.ground),
+  r.styles(host, [("position", "relative"),
+                  ("background", p.pieGroundColour(GpuiStripPieGround)),
                   ("width", $widthPx & "px"), ("display", "flex"),
                   ("flex-direction", "column"), ("padding-top", $StripTopPx & "px")])
   r.tag(host, "surface", "agent-harbor-initiative-tabs")
@@ -694,8 +708,11 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
   r.tag(host, "stacked", $vm.stacked)
   # The tabs start at the bar's left edge, as `.session-tab-bar` does; the
   # bar ends 8px short of the window.
+  # Between two tabs, and after the last before the chip or "+", the
+  # session tab's own margin (`.session-tab` `margin-right: CONTROL_GAP`,
+  # 6px): the gap the shared tab fit counts (`tab_layout.TabGapPx`).
   let line = r.box(pairs = [("height", $StripLinePx & "px"), ("items", "center"),
-                            ("gap", $BarGapPx & "px"), ("padding-right", "8px")])
+                            ("gap", $tab_layout.TabGapPx & "px"), ("padding-right", "8px")])
   let controls = r.box(pairs = [("gap", $ControlsGapPx & "px"), ("items", "center"),
                                 ("flex-shrink", "0")])
   r.tag(controls, "controls", "bar controls")
@@ -743,7 +760,7 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
     # or failed (`hidden`): counted as always marked it was 12px wider than
     # drawn, and the tabs shrank that much more than the web's.
     let hidden = hiddenBarTabs(tabs, overflow)
-    var controlsPx = float(26 + AddMarginPx + BarGapPx)
+    var controlsPx = float(26 + AddMarginPx + tab_layout.TabGapPx)
     if overflow.len > 0:
       controlsPx += overflowChipExactWidth(hidden) + float(BarChipGapPx - AddMarginPx)
     if not vm.stacked:
@@ -760,14 +777,14 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
       if tabs[i].kind == stkInitiative and vm.popupId.val == tabs[i].id:
         popupLeft = places[k].x
       r.appendChild(line, r.drawBarTab(p, vm, tabs[i], places[k].w, places[k].lostPx))
-      x = places[k].x + places[k].w + BarGapPx
+      x = places[k].x + places[k].w + tab_layout.TabGapPx
     if overflow.len > 0:
       let target = vm
       # 8px from "+"; filled only while its menu is open.
       let chip = r.drawOverflowChip(p, hidden, proc() =
         target.overflowOpen.val = not target.overflowOpen.val, open = vm.overflowOpen.val)
       # The chip's margin and the gap, with "+"'s own margin after them.
-      r.setStyle(chip, "margin-right", $(BarChipGapPx - BarGapPx - AddMarginPx) & "px")
+      r.setStyle(chip, "margin-right", $(BarChipGapPx - tab_layout.TabGapPx - AddMarginPx) & "px")
       r.tag(chip, "bar-overflow", $overflow.len)
       r.appendChild(line, chip)
       chipRight = x + overflowChipWidth(hidden)
@@ -798,7 +815,7 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
     # web's empty `.ah-bar-controls` is 0px high after the bar's 4px row
     # gap: the line is that gap alone, not 30px of empty bar.
     let empty = vm.state.val in {asIdle, asLoading}
-    let second = r.box(pairs = [("height", $(if empty: BarGapPx else: StripLinePx) & "px"),
+    let second = r.box(pairs = [("height", $(if empty: BarRowGapPx else: StripLinePx) & "px"),
                                 ("items", "center"), ("padding-right", "8px")])
     # And the caption keeps 6px under the bar (`.ah-tab-caption`'s
     # `padding-bottom: 0.375rem`); a 30px line already holds its tab or
@@ -811,7 +828,7 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
     # The controls at the bar's end (`margin-left: auto`): right after "+"
     # when the tabs fill the bar.
     r.appendChild(line, r.box(pairs = [("flex-grow", "1")]))
-    r.setStyle(controls, "margin-left", "-" & $(2 * BarGapPx) & "px")
+    r.setStyle(controls, "margin-left", "-" & $(2 * tab_layout.TabGapPx) & "px")
     r.appendChild(line, controls)
     r.appendChild(host, line)
   # A menu or the popup hangs 6px below the line it drops from.
@@ -820,14 +837,13 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
   if ready and popupLeft >= 0:
     let popupW = min(PopupWidthPx, widthPx * 4 div 5)
     let left = min(popupLeft, max(0, widthPx - popupW))
-    r.appendChild(host, drawPopup(r, p, vm.popupOf(vm.popupId.val), popupW, left,
+    r.appendChild(host, drawPopup(r, p, vm.popupOf(vm.popupId.val),
+                                  popupPie(tabs, vm.popupId.val), popupW, left,
                                   tabBottom + MenuGapPx))
   if ready and overflow.len > 0 and vm.overflowOpen.val:
     var widest = 0
     for i in overflow:
-      widest = max(widest, menuItemWidth(tabs[i].title,
-                                         if tabs[i].progressText.len > 0: @[tabs[i].progressText]
-                                         else: @[], tabular = true))
+      widest = max(widest, menuItemWidth(tabs[i].title, @[]))
     let menuW = clamp(widest, MenuMinPx, max(MenuMinPx, widthPx - 12))
     # Hung from the `+N` chip, as the session strip's.
     let menu = r.drawMenu(p, tabBottom + MenuGapPx,
@@ -836,12 +852,13 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
     for i in overflow:
       let tab = tabs[i]
       let key = if tab.kind == stkInitiative: initiativeKey(tab.id) else: sessionKey(tab.id)
-      let m = if tab.kind == stkInitiative: p.markOf(tab.state)
-              else: p.markOf(tab.session.attention)
       let target = vm
-      r.appendChild(menu, r.drawMenuItem(p, m, tab.title, key, tab.active,
-        (if tab.progressText.len > 0: @[(tab.progressText, p.textCaption)] else: @[]),
-        proc() = discard target.activate(key), tabular = true))
+      # The item's pie says its state and share; an initiative's `n/m` is in
+      # its tooltip (`StripTab.tooltip`), as on the bar's tabs.
+      let item = r.drawMenuItem(p, tab.pie, tab.title, key, tab.active,
+                                onClick = proc() = discard target.activate(key))
+      r.tag(item, "tooltip", tab.tooltip)
+      r.appendChild(menu, item)
     r.appendChild(host, menu)
   if ready and vm.elsewhereCount > 0 and vm.elsewhereOpen.val:
     let elsewhereW = if vm.stacked: widthPx - 16 else: min(ElsewhereMenuPx, widthPx - 16)

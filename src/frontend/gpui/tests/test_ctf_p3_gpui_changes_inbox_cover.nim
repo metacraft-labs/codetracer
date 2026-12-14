@@ -41,6 +41,7 @@
 ## `check` is a template; the procs return what they found.
 
 import std/[strutils, unittest]
+import ../../../common/assertion_tally
 
 import isonim_gpui/renderer
 from isonim_gpui/bindings import gpui_reset_tree
@@ -207,12 +208,20 @@ suite "CTF-P3: the comparison can fail (positive controls)":
     vm.dispose()
 
   test "an inbox step drawn in the wrong ink is reported":
-    let (view, vm) = drawnInbox("prev-next-first", 752, dmLight)
-    ck inboxProblems(view, vm, "prev-next-first", 752, dmLight).len == 0
+    # The emptied inbox draws both steps disabled. (At the first item of a
+    # held inbox Previous is enabled: it wraps to the last item.)
+    let (view, vm) = drawnInbox("emptied", 752, dmLight)
+    ck inboxProblems(view, vm, "emptied", 752, dmLight).len == 0
     let p = ahPalette(dmLight)
+    var repainted = 0
     for e in view.all("inbox-step"):
-      if e.fact("enabled") == "false": r.setAttribute(e, "data-ah-ink", p.textBody)
-    ck inboxProblems(view, vm, "prev-next-first", 752, dmLight).join("; ").contains(
+      if e.fact("enabled") == "false":
+        r.setAttribute(e, "data-ah-ink", p.textBody)
+        inc repainted
+    # A control that repainted nothing would test nothing. (`check`, not
+    # `ck`: a guard on the control, not one of the counted comparisons.)
+    check repainted > 0
+    ck inboxProblems(view, vm, "emptied", 752, dmLight).join("; ").contains(
       "is drawn in " & p.textBody & ", not " & p.textDisabled)
     vm.dispose()
 
@@ -480,6 +489,5 @@ suite "CTF-P3: the presses (the panels' changes.* and inbox.* press operations) 
     ck vm.openCards == opened
     ck vm.activeTab.val != shown
 
-suite "CTF-P3: assertion count":
-  test "every assertion ran":
-    check countedAssertions == 39 + 12 + 9 + 5 + 4 + 6 + 6 + 2 + 3 * 3 + 9 + 2 + 4
+whenEveryTestRan "every assertion ran":
+  check countedAssertions == 39 + 12 + 9 + 5 + 4 + 6 + 6 + 2 + 3 * 3 + 9 + 2 + 4

@@ -25,6 +25,7 @@
 ## No mocks: pure values. Runs on the C and the JS backends.
 
 import std/[random, unittest]
+import ../../../../common/assertion_tally
 
 import ../../viewmodels/table_fit
 import ../../viewmodels/event_log_vm
@@ -225,6 +226,6 @@ suite "PLAT-70 Part I: the Event Log's declaration (§5.5.3)":
       if f.name == $elcLocation:
         ck f.minUnits == EventLogLocationMinCells and f.flex == 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $CHECKS
     check CHECKS == ExpectedAssertions

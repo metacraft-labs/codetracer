@@ -33,6 +33,7 @@
 ## Electron app's answers.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import results
 import ./gpui_child_env
@@ -262,6 +263,6 @@ suite "PLAT-58: the Requests pane in the GPUI window":
     ck "requests: the handler of /api/users" in trace
     ck plan.selectedCall == "1"
 
-  test "the assertion count":
-    removeDir(folder)
+  removeDir(folder)
+  whenEveryTestRan "the assertion count":
     check CHECKS == ExpectedAssertions

@@ -128,6 +128,27 @@ type
       ## for consent. "" renders NO ELEMENT, so a renderer with no plugins
       ## emits the DOM it emitted before.
     pluginsTitle*: string
+    hideStatusBar*: bool
+      ## `editor.statusBar.visible == false`: hides `#status-base` while
+      ## keeping floating notifications visible.
+    compactStatusBar*: bool
+      ## `editor.statusBar.compact == true`: renders compact 28px bar height.
+    modeLabel*: string
+      ## Optional product/keymap mode pill (from `status_bar_vm`).
+    diagnosticsLabel*: string
+      ## Optional file diagnostic counts (`E:2 W:1`).
+    diagnosticsSeverity*: string
+      ## `"error"` | `"warning"` | `""`.
+    diagnosticsTitle*: string
+    indentationLabel*: string
+      ## Optional indentation fact (`Spaces: 4` / `Tabs: 4`).
+    lineEndingsLabel*: string
+      ## Optional line-ending fact (`LF` / `CRLF`).
+    wordWrapLabel*: string
+      ## Optional `"Wrap"` indicator when soft wrap is active.
+    hideLanguage*: bool
+    hideEncoding*: bool
+    hideCursorPosition*: bool
 
   StatusShellModel* = object
     activeNotifications*: seq[StatusNotificationRecord]
@@ -292,6 +313,16 @@ proc statusStructureSignature*(model: StatusShellModel): string =
   # The plugins' item: rebuilt when its words change, which is rare (a
   # plugin's status item, a layer pushed or popped), never on a step.
   result.add("|pl:" & model.base.plugins & "\x1e" & model.base.pluginsTitle)
+  result.add("|hs:" & (if model.base.hideStatusBar: "1" else: "0"))
+  result.add("|cs:" & (if model.base.compactStatusBar: "1" else: "0"))
+  result.add("|ml:" & (if model.base.modeLabel.len > 0: "1" else: "0"))
+  result.add("|dl:" & (if model.base.diagnosticsLabel.len > 0: "1" else: "0"))
+  result.add("|il:" & (if model.base.indentationLabel.len > 0: "1" else: "0"))
+  result.add("|el:" & (if model.base.lineEndingsLabel.len > 0: "1" else: "0"))
+  result.add("|wl:" & (if model.base.wordWrapLabel.len > 0: "1" else: "0"))
+  result.add("|hl:" & (if model.base.hideLanguage: "1" else: "0"))
+  result.add("|he:" & (if model.base.hideEncoding: "1" else: "0"))
+  result.add("|hc:" & (if model.base.hideCursorPosition: "1" else: "0"))
   result.add("|ce:" & (if model.base.certificate.label.len > 0: "1" else: "0"))
   result.add("|cd:" & (if model.base.certificate.disclosed: "1" else: "0"))
   if model.base.certificate.disclosed:
@@ -319,8 +350,14 @@ proc renderStatusShell*[R, N](
   ## The status bar shell, for every renderer. `model` is a value: the host
   ## redraws on a structural change and patches values in place otherwise
   ## (`renderStatusInto`), so the loops below run once per render.
+  let rootClass =
+    if model.base.hideStatusBar: StatusRootClass & " ct-status-hidden"
+    else: StatusRootClass
+  let baseClass =
+    if model.base.compactStatusBar: "ct-status-compact"
+    else: ""
   ui(r):
-    tdiv(id = "status", class = StatusRootClass):
+    tdiv(id = "status", class = rootClass):
       tdiv(
           id = "active-notifications",
           onmouseenter = proc() = callbacks.invokePause(),
@@ -376,21 +413,43 @@ proc renderStatusShell*[R, N](
                                            currentActionIndex)):
                   text action.label
 
-      tdiv(id = StatusBaseId):
+      tdiv(id = StatusBaseId, class = baseClass):
         tdiv(id = CollapsedIconZoneHostId, class = CollapsedIconZoneClass):
           discard
         tdiv(id = "file-info-status"):
-          span(class = "file-info-status-language status-inline"):
-            text model.base.language
-          tdiv(class = "separate-bar"):
-            discard
-          span(class = "file-info-status-encoding status-inline"):
-            text model.base.encoding
-          span(class = "editor-cursor-position status-inline"):
-            text (if model.base.editorCursorLine > 0:
-                    "Ln " & $model.base.editorCursorLine & ", Col " &
-                    $model.base.editorCursorCol
-                  else: "")
+          if model.base.modeLabel.len > 0:
+            span(class = "status-mode-pill status-inline",
+                 title = "Active mode: " & model.base.modeLabel):
+              text model.base.modeLabel
+          if not model.base.hideLanguage:
+            span(class = "file-info-status-language status-inline"):
+              text model.base.language
+          if not model.base.hideLanguage and not model.base.hideEncoding:
+            tdiv(class = "separate-bar"):
+              discard
+          if not model.base.hideEncoding:
+            span(class = "file-info-status-encoding status-inline"):
+              text model.base.encoding
+          if model.base.indentationLabel.len > 0:
+            span(class = "status-indentation status-buffer-fact status-inline"):
+              text model.base.indentationLabel
+          if model.base.lineEndingsLabel.len > 0:
+            span(class = "status-line-endings status-buffer-fact status-inline"):
+              text model.base.lineEndingsLabel
+          if model.base.wordWrapLabel.len > 0:
+            span(class = "status-word-wrap status-buffer-fact status-inline"):
+              text model.base.wordWrapLabel
+          if model.base.diagnosticsLabel.len > 0:
+            span(class = "status-diagnostics status-inline status-diagnostics-" &
+                         model.base.diagnosticsSeverity,
+                 title = model.base.diagnosticsTitle):
+              text model.base.diagnosticsLabel
+          if not model.base.hideCursorPosition:
+            span(class = "editor-cursor-position status-inline"):
+              text (if model.base.editorCursorLine > 0:
+                      "Ln " & $model.base.editorCursorLine & ", Col " &
+                      $model.base.editorCursorCol
+                    else: "")
           span(id = "operation-status"):
             if model.base.stableBusy:
               span(id = "stable-status", class = model.base.processClass):
@@ -694,6 +753,23 @@ when defined(js):
       else:
         ""
     container.patchText(cstring".editor-cursor-position", lnCol)
+    if model.base.modeLabel.len > 0:
+      container.patchText(cstring".status-mode-pill", model.base.modeLabel)
+      container.patchAttribute(cstring".status-mode-pill", cstring"title",
+        "Active mode: " & model.base.modeLabel)
+    if model.base.diagnosticsLabel.len > 0:
+      container.patchText(cstring".status-diagnostics", model.base.diagnosticsLabel)
+      container.patchAttribute(cstring".status-diagnostics", cstring"class",
+        "status-diagnostics status-inline status-diagnostics-" &
+        model.base.diagnosticsSeverity)
+      container.patchAttribute(cstring".status-diagnostics", cstring"title",
+        model.base.diagnosticsTitle)
+    if model.base.indentationLabel.len > 0:
+      container.patchText(cstring".status-indentation", model.base.indentationLabel)
+    if model.base.lineEndingsLabel.len > 0:
+      container.patchText(cstring".status-line-endings", model.base.lineEndingsLabel)
+    if model.base.wordWrapLabel.len > 0:
+      container.patchText(cstring".status-word-wrap", model.base.wordWrapLabel)
 
   const
     ## Attribute stamped on the host so a later render can tell whether the

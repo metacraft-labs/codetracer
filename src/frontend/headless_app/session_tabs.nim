@@ -41,14 +41,46 @@ type
     completed*, total*: int
       ## Milestones done, and in all (0 when the agent declared none).
 
+  SessionSubTabKind* = enum
+    sstkMain = "main"
+    sstkMacro = "macro"
+    sstkStaticBlock = "static-block"
+    sstkConstant = "constant"
+    sstkTest = "test"
+    sstkTrace = "trace"
+
+  SessionSubTabState* = enum
+    sstsReady = "ready"
+    sstsLoading = "loading"
+    sstsFailed = "failed"
+
+  SessionSubTabDisplayMode* = enum
+    ## Adaptive sub-tab display mode: descriptive labels when the strip has
+    ## horizontal room, compact 1-based numbers with tooltips when tight.
+    sstdmExpanded = "expanded"
+    sstdmCompact = "compact"
+
+  SessionSubTabView* = object
+    ## One numbered trace sub-tab inside a same-workspace session tab
+    ## (Multi-Window-Tab-Management.md §"Same-workspace trace sub-tabs and
+    ## calm in-place loading").
+    id*: string
+    number*: int
+    label*: string
+    tooltip*: string
+    kind*: SessionSubTabKind
+    state*: SessionSubTabState
+    sessionId*: HeadlessSessionId
+    active*: bool
+
   SessionTabView* = object
     id*: HeadlessSessionId
     title*: string
     active*: bool
     label*: string
-      ## What the tab shows: the title, and — while an agent works in the
-      ## session — its `completed/total` (`agentic_session_vm
-      ## .captionForSession`'s spelling).
+      ## What the tab shows in words: its title (`tabLabelOf`). The agent's
+      ## state and its milestones are the tab's progress pie (`pieOf`), and
+      ## `completed/total` is in the tooltip.
     tooltip*: string
       ## What hovering the tab says: the session's full title, and with an
       ## agent in it the task, its state and its progress
@@ -57,6 +89,13 @@ type
       ## Draw a close control: the desktop's `.session-tab-close`, present
       ## only while there are several tabs (`multiSession`).
     agent*: SessionTabAgent
+    agentSession*: bool
+      ## CTF-M3: an opened Agent Harbor session's tab (`welcome_tabs`
+      ## `wtkAgentSession`), not a replay. Always closable: closing it only
+      ## sends the session back to the session list.
+    subTabs*: seq[SessionSubTabView]
+      ## Same-workspace trace sub-tabs (`1`, `2`, …) attached to this workspace
+      ## tab. Empty when the workspace has only a single trace.
 
 const
   SessionTabCloseGlyph* = "×"
@@ -125,9 +164,10 @@ func pieOf*(a: SessionTabAgent): Option[ProgressPie] =
   ## declared no milestones has unknown progress (the pie's ring and dot,
   ## never 0 %). The accessible name is built once here, from the state word
   ## the tooltip uses (`agentStateText`): `working, 13 of 24 milestones,
-  ## 54%`. A tab with no agent draws no pie: `none`. The web caption, GPUI's
-  ## top bar and the terminal's top bar all draw this pie, so none of them
-  ## decides the role or the words itself.
+  ## 54%`. A tab with no agent draws no pie: `none`. GPUI's top bar and the
+  ## terminal's top bar both draw this pie, so neither decides the role or
+  ## the words itself. (The web's caption indicator draws its progress
+  ## state's pie instead, `caption_bar_progress.captionPieOf`.)
   if not a.present:
     return none(ProgressPie)
   some(progressPie(pieRoleOf(a.lifecycle), agentStateText(a.lifecycle),
@@ -156,12 +196,12 @@ proc agentOf*(state: AgentSessionsState): SessionTabAgent =
                   completed: e.milestonesCompleted,
                   total: e.milestonesTotal)
 
-func tabLabelOf*(title: string; a: SessionTabAgent): string =
-  ## The tab's text: the title, with the agent's `completed/total` while it
-  ## works (`captionForSession`'s spelling).
-  result = title
-  if a.running and a.total > 0:
-    result.add " " & $a.completed & "/" & $a.total
+func tabLabelOf*(title: string): string =
+  ## The tab's text: its title alone. The agent working in the session is
+  ## drawn as the tab's progress pie (`pieOf`), so nothing of it is printed
+  ## on the tab: its `completed/total` is in the tooltip
+  ## (`agentTooltipText`) and in the pie's accessible name.
+  title
 
 proc tabsOf*(app: HeadlessApp): seq[SessionTabView] =
   ## Every session, in strip order, with its title, whether it is active, and
@@ -179,7 +219,7 @@ proc tabsOf*(app: HeadlessApp): seq[SessionTabView] =
       agent = agentOf(s.session.store.agentSessions.val)
     result.add SessionTabView(id: id, title: title,
                               active: id == app.activeSessionId(),
-                              label: tabLabelOf(title, agent),
+                              label: tabLabelOf(title),
                               tooltip: agentTooltipText(title, agent),
                               closable: ids.len > 1,
                               agent: agent)

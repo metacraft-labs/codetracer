@@ -729,7 +729,7 @@ proc atomValueTextAndClass(value: Value): (string, string, string) =
   ## principle disagree.
   let presentation = statePanelValue(value)
   (presentation.root.text, presentationClassName(presentation.root.class),
-   valueProvenance(presentation))
+   valueTooltip(value, presentation))
 
 proc collapsedValueTextAndClass(value: Value): (string, string, string) =
   ## The collapsed rendering of a compound value. Identical to the atom case
@@ -750,7 +750,15 @@ proc newElement(tag: cstring, className: cstring): Node =
   if className.len > 0:
     result.setAttribute(cstring"class", className)
 
+proc isNimAstValue(value: Value): bool =
+  not value.isNil and value.kind == Variant and value.activeVariant.len > 0 and
+    $value.typ.langType in ["NimNode", "PNimrodNode", "ref NimNodeObj", "NimNodeObj"]
+
 proc compoundOrPointsToCompound(value: Value): bool =
+  if isNimAstValue(value):
+    return not value.activeVariantValue.isNil and
+      value.activeVariantValue.kind == Seq and
+      value.activeVariantValue.elements.len > 0
   return value.kind notin ATOM_KINDS and
     (value.kind != Pointer or
     (not value.refValue.isNil and value.refValue.kind notin ATOM_KINDS))
@@ -806,8 +814,13 @@ proc renderDirectAtomValueDom(
   # carries the degradation sentence too when a §5.2 declaration was not
   # honoured — so the value a reader is looking at and the explanation of it
   # are the same element.
-  if provenance.len > 0:
-    textSpan.setAttribute(cstring"title", cstring(provenance))
+  let fieldTip = valueHoverTooltip(value)
+  let titleText =
+    if fieldTip.len > 0 and provenance.len > 0: fieldTip & "\n" & provenance
+    elif fieldTip.len > 0: fieldTip
+    else: provenance
+  if titleText.len > 0:
+    textSpan.setAttribute(cstring"title", cstring(titleText))
   textSpan.appendText(cstring(valueText))
   result.appendChild(textSpan)
 
@@ -992,12 +1005,20 @@ proc expandedChildrenAndDelimiters(
       children.add((cstring("[" & $i & "]"), element))
 
   of Variant:
-    if not value.activeVariantValue.isNil:
-      for label, fieldValue in unionChildren(value):
-        children.add((label, fieldValue))
+    if isNimAstValue(value):
+      if not value.activeVariantValue.isNil and
+         value.activeVariantValue.kind == Seq:
+        for i, element in value.activeVariantValue.elements:
+          children.add((cstring("[" & $i & "]"), element))
+      left = $value.activeVariant & "("
+      right = ")"
+    else:
+      if not value.activeVariantValue.isNil:
+        for label, fieldValue in unionChildren(value):
+          children.add((label, fieldValue))
 
-    left = $value.typ.langType & TOKEN_TEXTS[lang][InstanceOpen]
-    right = TOKEN_TEXTS[lang][InstanceClose]
+      left = $value.typ.langType & TOKEN_TEXTS[lang][InstanceOpen]
+      right = TOKEN_TEXTS[lang][InstanceClose]
 
   of TableKind:
     for items in value.items:

@@ -141,3 +141,34 @@ suite "answers that arrive out of order":
       check store.eventLog.rows.val.len == 6
       check store.eventLog.currentIndex.val == 2
       dispose()
+
+suite "immediate past/current/future sync on debugger move":
+
+  test "jumping to an in-window event updates currentIndex immediately and clears stale selection":
+    createRoot proc(dispose: proc()) =
+      let mock = newMockBackendService()
+      mock.deferResponses = true
+      let store = createReplayDataStore(mock.toBackendService())
+      let vm = createEventLogVM(store)
+      vm.followStop()
+      store.updateDebuggerPosition(100'u64, "/src/main.py", 1)
+      vm.setViewport(Viewport(rows: 10, firstRow: 0))
+      drainPlatformCallbacks()
+      # Window has ticks 100..105; initial stop is at tick 100 (row 0).
+      mock.settleDeferredAt(0, windowOf(6, 0))
+      check store.eventLog.currentIndex.val == 0
+
+      # Click row 2 (tick 102) and debugger completes the move to tick 102.
+      # Even BEFORE the follow-up ct/event-load response settles, currentIndex
+      # must advance synchronously to row 2 (leaving rows 0..2 <= 102 and 3..5 > 102).
+      vm.selectRow(some(2))
+      store.updateDebuggerPosition(102'u64, "/src/main.py", 5)
+      check store.eventLog.currentIndex.val == 2
+      check vm.selectedRow.val == some(2)
+
+      # Stepping further to tick 104 advances currentIndex to row 4 and clears
+      # the stale click selection from row 2.
+      store.updateDebuggerPosition(104'u64, "/src/main.py", 8)
+      check store.eventLog.currentIndex.val == 4
+      check vm.selectedRow.val.isNone
+      dispose()

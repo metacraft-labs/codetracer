@@ -492,8 +492,8 @@ ARMS = [
     # =======================================================================
     Arm(
         "S1", CORE,
-        "    if d.imported.isNil:\n      editing_keymap.applyKey(",
-        "    if true:\n      editing_keymap.applyKey(",
+        "  let km = if d.imported.isNil: keymapOf(d.model).keymap\n",
+        "  let km = if true: keymapOf(d.model).keymap\n",
         S_SINGLE,
         "**THE IMPORT IS INSTALLED AND NEVER CONSULTED.** Every key resolves "
         "through the shipped model's keymap, so `:source` reports its count, "

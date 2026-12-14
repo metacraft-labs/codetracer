@@ -22,7 +22,8 @@ import std/[algorithm, hashes, json, os, osproc, streams, strtabs, strutils, tim
 import ../../../frontend/tui/tests/fixtures/fixture_provider
 import ../../../frontend/tui/tests/fixtures/plat65_nim_project
 import ../../../frontend/viewmodel/host/native_nim_tracer
-import ../../../frontend/headless_app/layout_model
+import ct_docking_layout/layout_model
+import ../../../frontend/headless_app/codetracer_panes
 import ../../../frontend/tui/tests/fixtures/[plat53_noir_project, plat55_noir_build,
                                             plat62_noir_circuit, plat63_verno_projects]
 import ../../../frontend/viewmodel/tests/unit/build_fixtures/plat56_c_build

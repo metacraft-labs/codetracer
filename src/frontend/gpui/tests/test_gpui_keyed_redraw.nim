@@ -32,6 +32,7 @@
 ## from the repo root, `build/bin/codetracer-gpui` built (`just build-gpui`).
 
 import ../../tui/tests/fixtures/fixture_provider
+import ../../../common/assertion_tally
 import std/[algorithm, exitprocs, json, os, osproc, streams, strtabs, strutils,
             tempfiles, unittest]
 import ./gpui_child_env
@@ -232,5 +233,5 @@ suite "GPUI: a step writes what it moved":
     ck margin.startsWith("-")
     ck margin == firstRowMargin(windowRun(EndOps, fullRedraw = true).plan)
 
-  test "every assertion ran":
+  whenEveryTestRan "every assertion ran":
     ck CHECKS == ExpectedAssertions

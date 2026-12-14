@@ -18,7 +18,8 @@
 ##   whatever the run band has to say: a start the source refused (`Not
 ##   started: …`), a lost event stream (`Lost the run's events;
 ##   reconnecting…`), a Record waiting behind a Run being sent (`Waiting
-##   for the Run on this platform, which is being sent`, study D31), the
+##   for the Run on this platform, which is being sent`: a waiting control
+##   says why in words), the
 ##   platforms the header's Record skips and why;
 ## - the platform strip, on a ground of its own: per offered platform its
 ##   design-system Switch (in view and in the next run), its label, its
@@ -307,8 +308,8 @@ proc renderRunBand[R, N](r: R; vm: TestRunsVM): N =
     r.appendRendered(says, renderLine(r, lost & (if reason.len > 0: " (" & reason & ")" else: ""),
                                       "warning", "stream-lost"))
   if not vm.confirming.val and vm.recordAllAbsence == RecordWaitsForRunText:
-    # The header's Record waits behind the header's Run being sent (D31):
-    # said in words under the controls, as the sub-rows say it.
+    # The header's Record waits behind the header's Run being sent: said
+    # in words under the controls, as the sub-rows say it.
     r.appendRendered(says, renderLine(r, RecordWaitsForRunText, "quiet", "record-waiting"))
   let skips = vm.recordSkipsText
   if skips.len > 0:
@@ -523,8 +524,8 @@ proc renderSubRow[R, N](r: R; vm: TestRunsVM; row: TestRowView; cell: TestCellVi
     proc() = discard target.record(RunScope(kind: scCell, testId: testId, platform: platform)))
   r.appendRendered(actions, recordButton)
   if cellSaysRecordWaiting(row, cell):
-    # Record waits behind the Run on this platform that is being sent
-    # (study D31): said beside the control, never a silently inert button;
+    # Record waits behind the Run on this platform that is being sent:
+    # said beside the control, never a silently inert button;
     # said once for the row instead when every platform waits.
     let waiting = ui(r):
       span(class = "ah-tests-waiting-word ah-role-quiet", `data-ah-waiting` = "record"):
@@ -628,8 +629,8 @@ proc renderRow[R, N](r: R; vm: TestRunsVM; row: TestRowView): N =
       tdiv(ref = subs, class = "ah-tests-subs")
     let waiting = rowRecordWaitingText(row)
     if waiting.len > 0:
-      # Every platform's Record waits behind its Run (D31): said once for
-      # the row, above its sub-rows, which then do not repeat it.
+      # Every platform's Record waits behind its Run: said once for the
+      # row, above its sub-rows, which then do not repeat it.
       let w = ui(r):
         tdiv(class = "ah-tests-subs-say ah-role-quiet", `data-ah-waiting` = "record-row"):
           text waiting

@@ -23,6 +23,7 @@
 ## No mocks: `currentCallOf` is a pure function of its arguments.
 
 import std/[options, unittest]
+import ../../../../common/assertion_tally
 
 import ../../viewmodels/calltrace_vm
 import ../../store/types
@@ -179,8 +180,7 @@ suite "#845: a loaded SECTION answers only what it can show":
     ck currentCallInSectionOf(fullTrace()[0 .. 9], Stop, @[],
                               reachesTraceEnd = false).isNone
 
-suite "#845: every case in this file ran":
-  test "the assertion count is the one this file declares":
-    checkpoint("counted " & $countedAssertions & ", expected " &
-               $ExpectedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "the assertion count is the one this file declares":
+  checkpoint("counted " & $countedAssertions & ", expected " &
+             $ExpectedAssertions)
+  check countedAssertions == ExpectedAssertions

@@ -44,6 +44,7 @@
 ## cargo.
 
 import std/[strutils, unicode, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 
@@ -299,7 +300,7 @@ suite "Edit mode's toolbar":
       ck started[0][1] == Project
       ck started[0][2] == "Build"
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

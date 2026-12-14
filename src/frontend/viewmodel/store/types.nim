@@ -13,6 +13,7 @@
 ## `std/unicode` and on nothing in this repository. It is here because
 ## `Variable.presented` carries a `PValue` — see that field.
 
+import ../json_ints
 import ../../../common/value_presentation
 export value_presentation
 
@@ -270,6 +271,7 @@ type
     ## Karax calltrace argument renderer used.
     name*: string
     text*: string
+    tooltip*: string
 
   Variable* = object
     ## A local / global variable entry (recursive for compound types).
@@ -280,6 +282,9 @@ type
       ## string because a great deal of this layer compares rows by their
       ## rendering — diff highlighting, inline annotations — and because a row
       ## that has been paged out of the store still has to say what it said.
+    tooltip*: string
+      ## Optional hover tooltip text (e.g. full 64-digit BN254 hex for Noir
+      ## `Field` witnesses). Empty when no companion tooltip applies.
     presented*: PValue
       ## PLAT-2: THE VALUE ITSELF, normalised.
       ##
@@ -805,7 +810,8 @@ type
     path*: string
     line*: int
     functionName*: string
-    rrTicks*: int
+    rrTicks*: Tick
+      ## Whole past 2^31 on every backend (`json_ints.Tick`).
 
   StepLine* = object
     ## One row in the Step List panel.
@@ -1472,6 +1478,9 @@ type
   DeepReviewTraceContextEntry* = object
     id*: int
     label*: string
+    recordingId*: string
+      ## Mirrors ``DeepReviewTraceContext.recordingId``.  ``""`` when the
+      ## source did not carry an id (native exporter or synthesised fallback).
 
   DeepReviewFileEntry* = object
     path*: string
@@ -1634,7 +1643,7 @@ proc `==`*(a, b: AgentSessionsState): bool {.noSideEffect.} =
   true
 
 proc `==`*(a, b: DeepReviewTraceContextEntry): bool {.noSideEffect.} =
-  a.id == b.id and a.label == b.label
+  a.id == b.id and a.label == b.label and a.recordingId == b.recordingId
 
 proc `==`*(a, b: DeepReviewFileEntry): bool {.noSideEffect.} =
   a.path == b.path and

@@ -10,6 +10,7 @@
 ## Pure: the model's rows and the shipped layout function. No mocks.
 
 import std/unittest
+import ../../../common/assertion_tally
 
 import ../app/layout/cells
 import ../app/views/welcome_view
@@ -53,6 +54,5 @@ suite "terminal Welcome Screen: a recent panel scrolls to its focused row":
     ck lay.rowAreas[15].row == lay.tracesPanel.row + room
     ck lay.welcomeRowAt(lay.rowAreas[15].row, lay.rowAreas[15].col) == 15
 
-suite "assertion count":
-  test "every assertion ran":
-    check countedAssertions == 4
+whenEveryTestRan "every assertion ran":
+  check countedAssertions == 4

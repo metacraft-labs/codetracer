@@ -85,6 +85,32 @@ type
     line*: int
     column*: int
 
+  SharedText* = ref object
+    ## A document's bytes, by reference, NEVER WRITTEN after they are
+    ## installed. The editor state, the derived contexts and the commit hint
+    ## all hold the same one, so a keystroke copies the document once (the
+    ## edit's `apply`) instead of once per holder, and "is this the document
+    ## the last edit produced?" is a pointer comparison instead of a scan.
+    ##
+    ## PLAT-94: on the native backends a handle holds its document in either
+    ## form or both — a flat string and a rope (`editor/rope.nim`) — and
+    ## builds the missing one on first use (`text`, `ropeOf`). A handle made
+    ## from an edit of a rope-backed handle (`editedText`) has only the rope,
+    ## so the edit costs O(log n), and the flat bytes are built only if
+    ## something reads the whole text; `flatMaterialisations` counts that.
+    ## On JavaScript the flat string is the only form (the desktop's core
+    ## moves to wasm, PLAT-95), so the field keeps its name there: the
+    ## importjs patterns that read `#.text.text` depend on it.
+    flat: string
+    hasFlat: bool
+    tree: rope.Rope
+    hasTree: bool
+    flatFromBase: proc (): string {.closure.}
+        ## Set on an edit's handle whose base had flat bytes: builds this
+        ## handle's flat bytes as the edit applied to the base's (one block
+        ## copy, as fast as the edit used to be), instead of from the rope.
+        ## Cleared once used, so a handle keeps at most one base alive.
+
   TextStore* = object
     ## The editor ViewModel's document storage. A value: assignment copies,
     ## and the rope's nodes are shared structurally until one side writes.
@@ -99,9 +125,111 @@ func `<`*(a, b: TextPos): bool =
 func `<=`*(a, b: TextPos): bool =
   not (b < a)
 
+var flatMaterialisations* = 0
+  ## How many times a handle built its flat string from its rope: a whole-
+  ## document copy. PLAT-94's keystroke budget is zero of them per key.
+
+when defined(js):
+  # On JavaScript a string is an array the backend copies into anything it
+  # constructs or returns, so the handle is built as a literal over the
+  # caller's array and the flat text is read through `ctSharedFlat`, which
+  # builds it once (from the edit's base or the rope) and returns the array
+  # itself. The literal carries an empty rope; `ropeOf` builds the real one.
+  func sharedText*(text: sink string): SharedText {.importjs:
+    "({flat: #, hasFlat: true, tree: {root: null}, hasTree: false, flatFromBase: null})".}
+
+  proc materialiseShared(s: SharedText) {.exportc: "ctMaterialiseShared".} =
+    var built: string
+    if s.flatFromBase != nil:
+      built = s.flatFromBase()
+      s.flatFromBase = nil
+    else:
+      built = rope.text(s.tree)
+    {.emit: "`s`.flat = `built`; `s`.hasFlat = true;".}
+    inc flatMaterialisations
+
+  {.emit: """
+function ctSharedFlat(s) {
+  if (s === null || s === undefined) return [];
+  if (!s.hasFlat) ctMaterialiseShared(s);
+  return s.flat;
+}
+""".}
+
+  func text*(s: SharedText): string {.importjs: "ctSharedFlat(#)".}
+    ## The whole document as one string: the handle's own array, built from
+    ## the rope the first time a rope-only handle is asked.
+else:
+  func sharedText*(text: sink string): SharedText =
+    ## A new handle over `text`, which is taken, not copied.
+    SharedText(flat: text, hasFlat: true)
+
+when not defined(js):
+  func text*(s: SharedText): lent string =
+    ## The whole document as one string. Built from the rope the first time
+    ## a rope-only handle is asked (a whole-document copy, counted); every
+    ## later read is the same bytes.
+    if not s.hasFlat:
+      {.cast(noSideEffect).}:
+        if s.flatFromBase != nil:
+          s.flat = s.flatFromBase()
+          s.flatFromBase = nil
+        else:
+          s.flat = rope.text(s.tree)
+        s.hasFlat = true
+        inc flatMaterialisations
+        when defined(probeMat): writeStackTrace()
+    s.flat
+
+when true:
+  func ropeOf*(s: SharedText): rope.Rope =
+    ## The document as a rope, built from the flat string on first use (once
+    ## per document opened; an edit hands its rope on, see `editedText`).
+    if not s.hasTree:
+      {.cast(noSideEffect).}:
+        s.tree = rope.initRope(s.flat)
+        s.hasTree = true
+    s.tree
+
+  func hasFlatText*(s: SharedText): bool = s.hasFlat
+    ## Whether `text` is free: the flat bytes exist.
+
+  func textLen*(s: SharedText): int =
+    ## The document's byte length, from whichever form the handle holds.
+    if s.hasFlat: s.flat.len else: rope.len(s.tree)
+
+  proc sliceText*(s: SharedText; a, b: int): string =
+    ## Bytes `a ..< b` of the document, from whichever form the handle holds:
+    ## a caret's line read from a rope-only handle without building the flat
+    ## text (PLAT-94).
+    if s.hasFlat: s.flat[a ..< b] else: rope.sliceBytes(s.tree, a, b)
+
+  proc byteOf*(s: SharedText; i: int): char =
+    ## The byte at `i`, from whichever form the handle holds.
+    if s.hasFlat: s.flat[i] else: char(rope.byteAt(s.tree, i))
+
+  func hasRopeText*(s: SharedText): bool = s.hasTree
+    ## Whether the rope exists (an edit can then be applied to it).
+
+  func sharedRope*(r: sink rope.Rope): SharedText =
+    ## A new handle over a rope, without the flat bytes.
+    SharedText(tree: r, hasTree: true)
+
+  func sharedRope*(r: sink rope.Rope;
+                   flatFromBase: proc (): string {.closure.}): SharedText =
+    ## The same, with a cheaper way to build the flat bytes if they are read.
+    SharedText(tree: r, hasTree: true, flatFromBase: flatFromBase)
+
 proc toTextStore*(text: string): TextStore =
   ## Construction. Not one of the seven.
   TextStore(doc: rope.initRope(text))
+
+when true:
+  proc storeOf*(s: SharedText): TextStore =
+    ## Construction over a document handle's rope (PLAT-94): the store shares
+    ## the rope's nodes, so it costs nothing once the rope exists, and a
+    ## view's line index answers in O(log n) from it. Not one of the seven.
+    TextStore(doc: s.ropeOf)
 
 # ===========================================================================
 # PRIMITIVES — the seven. Nothing else exported above the DERIVED marker.

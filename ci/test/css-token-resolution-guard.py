@@ -261,20 +261,25 @@ def declarations(text: str) -> Iterable[Tuple[int, str, str]]:
 
 def scan(
     stylesheet: str, text: str, names: Set[str], namespaces: Set[str]
-) -> Tuple[List[Finding], List[Finding], int]:
+) -> Tuple[List[Finding], List[Finding], List[Finding], int]:
     token_findings: List[Finding] = []
     legacy_findings: List[Finding] = []
+    unscoped_findings: List[Finding] = []
     count = 0
     for lineno, prop, value in declarations(text):
         count += 1
         for ident in IDENT_RE.findall(value):
             if ident in names:
+                # Defined somewhere in the tree, and still in the output by
+                # name: Stylus substitutes every variable in scope, so this
+                # bundle never imported the file that defines it.
+                unscoped_findings.append(Finding(stylesheet, lineno, prop, ident))
                 continue
             if ident.count("-") >= 2 and "-".join(ident.split("-")[:2]) in namespaces:
                 token_findings.append(Finding(stylesheet, lineno, prop, ident))
         for ident in LEGACY_RE.findall(value):
             legacy_findings.append(Finding(stylesheet, lineno, prop, ident))
-    return token_findings, legacy_findings, count
+    return token_findings, legacy_findings, unscoped_findings, count
 
 
 def main() -> int:
@@ -331,6 +336,7 @@ def main() -> int:
 
     all_token: List[Finding] = []
     all_legacy: List[Finding] = []
+    all_unscoped: List[Finding] = []
     decl_counts: Dict[str, int] = {}
     legacy_counts: Dict[str, int] = {}
 
@@ -345,11 +351,13 @@ def main() -> int:
             continue
         with open(path, encoding="utf-8") as handle:
             text = handle.read()
-        token_findings, legacy_findings, count = scan(output, text, names, namespaces)
+        token_findings, legacy_findings, unscoped_findings, count = scan(
+            output, text, names, namespaces)
         decl_counts[output] = count
         legacy_counts[output] = len(legacy_findings)
         all_token.extend(token_findings)
         all_legacy.extend(legacy_findings)
+        all_unscoped.extend(unscoped_findings)
 
         # ---- instrument check: an empty stylesheet is not a pass -----------
         if count == 0 and output not in PALETTE_ONLY:
@@ -378,6 +386,27 @@ def main() -> int:
             "identifier(s). Stylus emitted each verbatim; the browser drops "
             "the declaration and the element inherits whatever is behind "
             "it.\n" + "\n".join(lines) + "\n  distinct: " + ", ".join(distinct)
+        )
+
+    # ---- scope arm: enforcing --------------------------------------------
+    # A name the tree defines, emitted verbatim: the bundle reads a variable
+    # whose file it never imports, and was relying on another component having
+    # imported it first. editor_pane.styl imports a subset of codetracer.styl's
+    # components, and text_editor.styl's execution band compiled to
+    # `background-color: editor-theme-execution-line` there for that reason.
+    if all_unscoped:
+        lines = [
+            f"  {f.stylesheet}:{f.line}  {f.prop}: {f.identifier}" for f in all_unscoped
+        ]
+        distinct = sorted({f.identifier for f in all_unscoped})
+        failures.append(
+            f"{len(all_unscoped)} declaration(s) name a style variable that is "
+            f"defined but not in scope, across {len(distinct)} distinct "
+            "identifier(s). Stylus emitted each verbatim because no file the "
+            "bundle imports before the use defines it. Import what defines it "
+            "in the component that uses it (`@import \"../generated/index\"`, "
+            "`@import \"widget_constants\"`), not in the entry point.\n"
+            + "\n".join(lines) + "\n  distinct: " + ", ".join(distinct)
         )
 
     # ---- token arm: the count is one number, not one per theme ------------

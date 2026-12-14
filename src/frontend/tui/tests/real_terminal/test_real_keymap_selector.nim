@@ -40,6 +40,7 @@
 ## real state directory (`CODETRACER_TUI_LAYOUT_DIR`, PLAT-6's hook).
 
 import std/[monotimes, os, sequtils, strutils, times, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 
@@ -435,7 +436,6 @@ suite "PLAT-36 Tier 2: a `:source`d mapping, typed on a real pty":
       ck onDisk == expected
       ck onDisk != original
 
-suite "PLAT-43 Tier 2 — assertion tally":
-  test "CHECKS":
-    echo "CHECKS: ", CHECKS
-    check CHECKS > 0
+whenEveryTestRan "CHECKS":
+  echo "CHECKS: ", CHECKS
+  check CHECKS > 0

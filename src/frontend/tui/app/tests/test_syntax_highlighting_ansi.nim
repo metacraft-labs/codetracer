@@ -60,6 +60,7 @@
 ## campaign.
 
 import std/[strutils, unittest]
+import ../../../../common/assertion_tally
 
 import isonim_tui
 
@@ -418,7 +419,7 @@ suite "CTUI-5: syntax highlighting and its ANSI styles":
     ck cache.parseCount == 3
     ck cache.lookupCount == 23
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     checkpoint("counted assertions: " & $countedAssertions)
     check countedAssertions == ExpectedAssertions

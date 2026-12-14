@@ -25,6 +25,7 @@
 ## No mocks: the binary, the engine and the recording are the product's.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import ../../tui/tests/fixtures/fixture_provider
 import ../../../common/replay_server_path
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
@@ -281,7 +282,6 @@ suite "PLAT-60: the Low Level Code pane in the GPUI window":
     ck off.nodesWith("data-ct-low-level-notice").len == 1
     ck off.nodesWith(EditorCrossRefAttribute).len == 0
 
-suite "PLAT-60 GPUI suite self-check":
-  test "plat60_gpui_assertion_count_is_measured":
-    checkpoint("assertions: " & $countedAssertions)
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "plat60_gpui_assertion_count_is_measured":
+  checkpoint("assertions: " & $countedAssertions)
+  check countedAssertions == ExpectedAssertions

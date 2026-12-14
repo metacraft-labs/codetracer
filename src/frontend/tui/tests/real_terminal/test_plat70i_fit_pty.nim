@@ -19,6 +19,7 @@
 ## scratch directory.
 
 import std/[monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -242,6 +243,6 @@ suite "PLAT-70 Part I on a real terminal: fit or scroll":
         whole = true
     ck whole
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $countedAssertions
     check countedAssertions == ExpectedAssertions

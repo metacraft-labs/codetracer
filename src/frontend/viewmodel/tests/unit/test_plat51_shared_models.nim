@@ -18,6 +18,7 @@
 ## No mocks: pure functions of values. Runs on the C and the JS backends.
 
 import std/[tables, unittest]
+import ../../../../common/assertion_tally
 
 import viewmodels/scrollbar_scrubber
 import viewmodels/value_changes
@@ -124,7 +125,6 @@ suite "PLAT-51: what a stop changed, as every front-end marks it":
     ck d.modifiedPaths() == @["b"]
     ck not t.diffAt(3).currentKnown
 
-suite "PLAT-51 shared models: assertion count":
-  test "every assertion ran":
-    echo "CHECKS: " & $CHECKS
-    check CHECKS == ExpectedAssertions
+whenEveryTestRan "every assertion ran":
+  echo "CHECKS: " & $CHECKS
+  check CHECKS == ExpectedAssertions

@@ -70,6 +70,10 @@ jobs:
         # The runner (NixOS) has no python3 of its own.
         run: nix shell nixpkgs#python3 --command python3 ci/test/scenario-inventory.py
 
+      - name: Every scenario is in a lane, or says where else it runs
+        if: ${{ !cancelled() }}
+        run: nix shell nixpkgs#python3 --command python3 ci/test/scenario-lane-coverage.py
+
       # The two checks report independently: an unclassified test must not
       # hide a scenario that no longer lints.
       - name: DemoVideoScript at the test lock's pin, beside the checkout

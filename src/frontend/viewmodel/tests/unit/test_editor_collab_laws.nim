@@ -50,7 +50,7 @@
 ##    every exception the runner caught and a case asserts the total is zero.
 ##
 ## 5. **§10.3 — no mutation arm may quote a count**, which is why
-##    `ExpectedAssertions` is read by the tally case alone and no needle in
+##    `ExpectedAssertions` is read by the whole-run tally alone and no needle in
 ##    `run-plat33-collab-mutations.py` goes near a digit that appears in it.
 ##
 ## 6. **§29 — `unittest.check` inside a plain `proc` sets a GLOBAL** and the
@@ -58,6 +58,7 @@
 ##    that is a `proc` asserts nothing.
 
 import std/[json, os, sets, strutils, tables]
+import ../../../../common/assertion_tally
 import unittest
 
 import ../../editor/change_set
@@ -81,7 +82,7 @@ template counted(condition: untyped) =
   check condition
 
 const ExpectedAssertions = 1105
-  ## Asserted by the last case against the runtime tally. Written LAST, from a
+  ## Asserted against the runtime tally after the last test (`whenEveryTestRan`). Written LAST, from a
   ## run, and moved deliberately in the same commit as the checks that move it.
   ## §10.1's *"a static one cannot see a case that returned early"* is why
   ## `CHECKS:` is printed as well.
@@ -826,7 +827,7 @@ suite "PLAT-33 — the offline bound, §12.3":
       counted divergenceMessage(over).len > 0
       counted divergenceMessage(over).contains($level)
 
-  test "the curve is monotone across the committed levels":
+  whenEveryTestRan "the curve is monotone across the committed levels":
     # The claim the three levels are FOR, stated once rather than implied by
     # three cells. The first curve was one trial per level and was not
     # monotone; this is what says the repair took.
@@ -941,14 +942,14 @@ suite "PLAT-33 — FUZZ-9: peers converge under every generated schedule":
       counted duplicates > 0
 
 # ===========================================================================
-suite "PLAT-33 — the tally":
+# PLAT-33 — the tally: whole-run checks, after every test
 # ===========================================================================
 
-  test "every law ran":
-    for l in LawId:
-      checkpoint(LawName[l] & " realised " & $lawChecks[l] & " checks")
-      counted lawChecks[l] > 0
+whenEveryTestRan "every law ran":
+  for l in LawId:
+    checkpoint(LawName[l] & " realised " & $lawChecks[l] & " checks")
+    counted lawChecks[l] > 0
 
-  test "assertion count":
-    echo "CHECKS: " & $countedAssertions
-    check countedAssertions == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $countedAssertions
+  check countedAssertions == ExpectedAssertions

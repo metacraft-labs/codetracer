@@ -36,6 +36,34 @@ when defined(js):
   from certificate_indicator import
     certificateIndicator, ensureCertificateIndicator, selectCertificateIndicator
   from git_cli import gitWorkingDirectory
+  from ./editor_chrome import statusBarSettingsOfConfig
+  from ./word_wrap import activeWraps
+  from ./mode_layouts import isEditingMode
+  from ../viewmodel/viewmodels/status_bar_vm import
+    StatusBarInputs, StatusSegmentKind, StatusSeverity, projectStatusBar,
+    formatModeLabel, formatDiagnosticsLabel, formatIndentationLabel
+
+  proc activeEditorMarkerCounts(monacoEd: JsObject): tuple[errors, warnings: int] =
+    ## Count active Error (severity 8) and Warning (severity 4) diagnostics on
+    ## the currently focused editor's model via Monaco's marker API.
+    if monacoEd.isNil: return (0, 0)
+    var errs = 0
+    var warns = 0
+    {.emit: ["""(function(ed){
+      try {
+        const me = globalThis.monaco && globalThis.monaco.editor;
+        if (!me || typeof me.getModelMarkers !== 'function') return;
+        const m = ed && typeof ed.getModel === 'function' ? ed.getModel() : null;
+        if (!m || !m.uri) return;
+        const list = me.getModelMarkers({ resource: m.uri }) || [];
+        for (const item of list) {
+          const sev = Number(item && item.severity || 0);
+          if (sev >= 8) """, errs, """++;
+          else if (sev >= 4) """, warns, """++;
+        }
+      } catch (_) {}
+    })(""", monacoEd, ");"].}
+    (errs, warns)
 
 const NOTIFICATION_LIMIT = 3
 
@@ -279,6 +307,57 @@ when defined(js):
     let (pluginsText, pluginsTitle) =
       if pluginStatusText.isNil: ("", "") else: pluginStatusText()
 
+    let sbCfg = statusBarSettingsOfConfig(if self.data.isNil: nil else: self.data.config)
+    let editingActive =
+      not self.data.isNil and not self.data.ui.isNil and
+      (isEditingMode(self.data.ui.mode) or not self.data.ui.readOnly)
+    let productModeLabel =
+      if editingActive: "EDIT"
+      else: "DEBUG"
+    let readOnlyFlag =
+      not self.data.isNil and not self.data.ui.isNil and self.data.ui.readOnly and not editingActive
+    let wrapActive = not self.data.isNil and activeWraps(self.data)
+    let (diagErrors, diagWarnings) =
+      if not editor.isNil and not editor.monacoEditor.isNil:
+        activeEditorMarkerCounts(editor.monacoEditor.toJs)
+      else:
+        (0, 0)
+    let proj = projectStatusBar(StatusBarInputs(
+      productMode: if not editor.isNil: productModeLabel else: "",
+      readOnly: readOnlyFlag and not editor.isNil,
+      errorCount: diagErrors,
+      warningCount: diagWarnings,
+      wordWrapActive: wrapActive,
+      insertSpaces: true,
+      tabSize: if not editor.isNil: 4 else: 0,
+      encoding: encoding,
+      lineEndings: if not editor.isNil: "LF" else: "",
+      language: lang,
+      cursorLine: self.editorCursorLine,
+      cursorCol: self.editorCursorCol
+    ), sbCfg)
+    var modeLabel = ""
+    var diagLabel = ""
+    var diagSeverity = ""
+    var diagTitle = ""
+    var indentLabel = ""
+    var eolLabel = ""
+    var wrapLabel = ""
+    for seg in proj.left:
+      case seg.kind
+      of ssMode: modeLabel = seg.text
+      of ssDiagnostics:
+        diagLabel = seg.text
+        diagSeverity = $seg.severity
+        diagTitle = seg.title
+      else: discard
+    for seg in proj.right:
+      case seg.kind
+      of ssIndentation: indentLabel = seg.text
+      of ssLineEndings: eolLabel = seg.text
+      of ssWordWrap: wrapLabel = seg.text
+      else: discard
+
     StatusBaseModel(
       language: lang,
       encoding: encoding,
@@ -315,7 +394,19 @@ when defined(js):
       certificate: statusCertificateModel(certificateIndicator()),
       build: statusBuildModel(),
       plugins: pluginsText,
-      pluginsTitle: pluginsTitle)
+      pluginsTitle: pluginsTitle,
+      hideStatusBar: not sbCfg.visible,
+      compactStatusBar: sbCfg.compact,
+      modeLabel: modeLabel,
+      diagnosticsLabel: diagLabel,
+      diagnosticsSeverity: diagSeverity,
+      diagnosticsTitle: diagTitle,
+      indentationLabel: indentLabel,
+      lineEndingsLabel: eolLabel,
+      wordWrapLabel: wrapLabel,
+      hideLanguage: not sbCfg.showLanguage,
+      hideEncoding: not sbCfg.showEncoding,
+      hideCursorPosition: not sbCfg.showCursorPosition)
 
   proc statusShellModel(self: StatusComponent): StatusShellModel =
     var activeNotifications: seq[StatusNotificationRecord] = @[]

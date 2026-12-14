@@ -18,6 +18,7 @@
 ## `wide_lines` recording replayed by a real replay-server.
 
 import std/[json, os, unittest]
+import ../../../common/assertion_tally
 
 import codetracer_embed
 from gpui/app/leaves import EditorScrollbarMinThumbPx
@@ -124,6 +125,6 @@ suite "PLAT-70 Part A: the GPUI window's horizontal scroll, read from its pixels
     ck said["term-hwheel"]["left"].getInt > 0
     ck said["term-hwheel"]["line"].getStr.len > 0
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     echo "CHECKS: " & $CHECKS
     check CHECKS == ExpectedAssertions

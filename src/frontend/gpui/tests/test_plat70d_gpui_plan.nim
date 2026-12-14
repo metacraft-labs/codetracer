@@ -22,6 +22,7 @@
 ## real `replay-server`, the real shared runner.
 
 import replay_prerequisite
+import ../../../common/assertion_tally
 import std/[algorithm, json, os, osproc, sequtils, streams, strtabs, strutils,
             tempfiles, unittest]
 import ./gpui_child_env
@@ -194,5 +195,5 @@ suite "PLAT-70 Part D: :grep and Ctrl+Shift+F in the GPUI window":
     ck gestures.contains("find in files field 'FACTOR'")
     ck omnibarSelection(plan) == @["FACTOR"]
 
-  test "assertion count":
+  whenEveryTestRan "assertion count":
     check CHECKS == ExpectedAssertions

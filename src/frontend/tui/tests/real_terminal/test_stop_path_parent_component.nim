@@ -23,6 +23,7 @@
 ## Python recorder, a real `replay-server`, a real pty (TermAssert + libvterm).
 
 import std/[monotimes, os, strutils, times, unicode, unittest]
+import ../../../../common/assertion_tally
 
 import term_assert
 import nim_libvterm
@@ -269,5 +270,5 @@ suite "a stop path with a `..` component, in a real terminal":
     sess.quit()
     removeDir(copy)
 
-  test "the assertion count matches the declared constant":
+  whenEveryTestRan "the assertion count matches the declared constant":
     check countedAssertions == ExpectedAssertions

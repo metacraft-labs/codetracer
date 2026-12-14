@@ -16,6 +16,7 @@
 ## at all would pass the progress case for the wrong reason.
 
 import std/[json, monotimes, os, times, unittest]
+import ../../../common/assertion_tally
 
 import ../../viewmodel/backend/stdio_backend
 
@@ -123,5 +124,5 @@ suite "GPUI: a flow that reports progress keeps the per-message clock":
     ck stalled
     ck took < FlowMs
 
-  test "every assertion ran":
+  whenEveryTestRan "every assertion ran":
     check CHECKS == ExpectedAssertions

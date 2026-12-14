@@ -48,13 +48,20 @@ fn trace_static_block(tool: &Path, dir: &Path) -> PathBuf {
         .arg(format!("--nimcache:{}", dir.join("cache").display()))
         .arg(&source)
         .current_dir(dir)
+        // ct-home-sweep: not codetracer state -- nimsuggest's own cache, kept
+        // out of the developer's home.
         .env("XDG_CACHE_HOME", dir.join("xdg-cache"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .expect("start nimsuggest");
-    writeln!(child.stdin.take().unwrap(), "tracestatic {}:2:2\nquit", source.display()).unwrap();
+    writeln!(
+        child.stdin.take().unwrap(),
+        "tracestatic {}:2:2\nquit",
+        source.display()
+    )
+    .unwrap();
     let output = child.wait_with_output().expect("nimsuggest output");
     let text = String::from_utf8_lossy(&output.stdout);
     let answer = text

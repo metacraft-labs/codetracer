@@ -588,8 +588,9 @@ ARMS = [
         id="D1",
         path=DEV_SH,
         # Re-aimed 2026-11-28: the gate moved to CPU time and its limit to
-        # 8.0x (`plat18-dev-loop.sh`, "THE GATE IS ON CPU TIME").
-        find='\tlimit="${CT_P18_DEV_MAX:-8.0}"\n',
+        # 8.0x (`plat18-dev-loop.sh`, "THE GATE IS ON CPU TIME"). Re-aimed
+        # 2026-12-03: the gate divides by native's CPU, limit 2.2x.
+        find='\tlimit="${CT_P18_DEV_MAX:-2.2}"\n',
         replace='\tlimit="${CT_P18_DEV_MAX:-0.1}"\n',
         grader=G_DEV,
         killer="(contract 2 — the developer-loop regression gate)",
@@ -601,8 +602,8 @@ ARMS = [
             "`plat18-dev-loop: all contracts hold` would be true of a loop "
             "that had become ten times slower",
         control_name="the regression limit is written with a trailing zero",
-        control_find='\tlimit="${CT_P18_DEV_MAX:-8.0}"\n',
-        control_replace='\tlimit="${CT_P18_DEV_MAX:-8.00}"\n',
+        control_find='\tlimit="${CT_P18_DEV_MAX:-2.2}"\n',
+        control_replace='\tlimit="${CT_P18_DEV_MAX:-2.20}"\n',
     ),
 
     # -------------------------------------------------------------------
@@ -903,6 +904,14 @@ ARMS = [
 # RE-COLLECTED 2026-10-23 for the table panes' cells: each state value now
 # carries its table-cell key (`data-ct-cell`, `isonim_state_view`), so the
 # wire sizes M1 - M7 quote moved by those bytes alone.
+# RE-COLLECTED 2026-12-03 at codetracer 684c858a98c + the train batch (L109,
+# L112-L115), the PLAT-18 re-grade isonim_state_view.nim owed: the wire
+# sizes moved again (e.g. frameBytesFor disagreements 188 -> 184, M4's
+# 6603 -> 6581). Re-collected arms: M1, M2, M3, M4, M6, M7, D1; pasted verbatim.
+# RE-COLLECTED 2026-12-04 at codetracer agents adb87e5e96 (after
+# L114 landed), the PLAT-18 re-grade isonim_state_view.nim owed: the wire
+# sizes moved again (e.g. frameBytesFor disagreements 188 -> 184, M4's
+# 6603 -> 6581). Re-collected arms: M1, M2, M3, M4, M5, M6, M7; pasted verbatim.
 # RE-COLLECTED 2026-10-26 at codetracer 3a7cb34368 with isonim at its pin
 # bc0a4edd: the variables pane changed again (one list of variables and
 # watches, keyboard-clickable rows), and an unmutated probe run measured
@@ -930,18 +939,18 @@ BECAUSE: dict = {
     # SIZE of the disagreement, so the clauses are ` && `-joined and the
     # numbers are kept. See `derived_because` for why that is the opposite of
     # §17a's usual rule here and why it is right.
-    'M1': 'decode returned 368 byte(s) of 0 && decode returned 4001 byte(s) of 0 && decode returned 6603 byte(s) of 0 && decode returned 667203 byte(s) of 0 && wire/meter disagree on EXPAND: meter 668785 byte(s), wire 1335988 && wire/meter disagree on MOUNT: meter 3072 byte(s), wire 9681',
-    'M2': 'frame size disagreed with frameBytesFor 188 time(s) && frame size disagreed with frameBytesFor 23 time(s) && frame size disagreed with frameBytesFor 29 time(s) && frame size disagreed with frameBytesFor 41428 time(s)',
+    'M1': 'decode returned 393 byte(s) of 0 && decode returned 4026 byte(s) of 0 && decode returned 6475 byte(s) of 0 && decode returned 675628 byte(s) of 0 && wire/meter disagree on EXPAND: meter 662811 byte(s), wire 1338439 && wire/meter disagree on MOUNT: meter 2803 byte(s), wire 9284',
+    'M2': 'frame size disagreed with frameBytesFor 177 time(s) && frame size disagreed with frameBytesFor 25 time(s) && frame size disagreed with frameBytesFor 31 time(s) && frame size disagreed with frameBytesFor 41430 time(s)',
     # M3 is M2's set PLUS the cross-check's, and that is what separates them:
     # M2 breaks the size predicate alone, M3 stops measuring the bytes at all.
-    'M3': 'frame size disagreed with frameBytesFor 188 time(s) && frame size disagreed with frameBytesFor 23 time(s) && frame size disagreed with frameBytesFor 29 time(s) && frame size disagreed with frameBytesFor 41428 time(s) && wire/meter disagree on EXPAND: meter 668785 byte(s), wire 1335988 && wire/meter disagree on MOUNT: meter 3072 byte(s), wire 9681',
-    'M4': 'decode returned 0 byte(s) of 368 && decode returned 0 byte(s) of 4001 && decode returned 0 byte(s) of 6603 && decode returned 0 byte(s) of 667203',
-    'M5': 'structural figures not stable across samples (24/651 vs 24/652)',
+    'M3': 'frame size disagreed with frameBytesFor 177 time(s) && frame size disagreed with frameBytesFor 25 time(s) && frame size disagreed with frameBytesFor 31 time(s) && frame size disagreed with frameBytesFor 41430 time(s) && wire/meter disagree on EXPAND: meter 662811 byte(s), wire 1338439 && wire/meter disagree on MOUNT: meter 2803 byte(s), wire 9284',
+    'M4': 'decode returned 0 byte(s) of 393 && decode returned 0 byte(s) of 4026 && decode returned 0 byte(s) of 6475 && decode returned 0 byte(s) of 675628',
+    'M5': 'structural figures not stable across samples (26/702 vs 26/703)',
     # M6 and M7 print the same SENTENCE and different totals: on the EXPAND
     # each undercharges four bytes per operation, so 45,604 bytes is 11,401
     # element creations and 60,008 is 15,002 appends (2026-10-26 figures).
-    'M6': 'wire/meter disagree on EXPAND: meter 1335988 byte(s), wire 1283184 && wire/meter disagree on MOUNT: meter 9681 byte(s), wire 9437',
-    'M7': 'wire/meter disagree on EXPAND: meter 1335988 byte(s), wire 1263980 && wire/meter disagree on MOUNT: meter 9681 byte(s), wire 9353',
+    'M6': 'wire/meter disagree on EXPAND: meter 1338439 byte(s), wire 1288035 && wire/meter disagree on MOUNT: meter 9284 byte(s), wire 9068',
+    'M7': 'wire/meter disagree on EXPAND: meter 1338439 byte(s), wire 1271231 && wire/meter disagree on MOUNT: meter 9284 byte(s), wire 9004',
     # M8 counts three elements per row; M9 wires no rows at all.
     'M8': 'COLLAPSE drew 6 row(s), expected 2 && EXPAND drew 1806 row(s), expected 602 && MOUNT drew 6 row(s), expected 2 && STEP drew 1806 row(s), expected 602',
     'M9': 'COLLAPSE drew 0 row(s), expected 2 && EXPAND drew 0 row(s), expected 602 && MOUNT drew 0 row(s), expected 2 && STEP drew 0 row(s), expected 602',
@@ -993,7 +1002,7 @@ BECAUSE: dict = {
     'E5': 'FAIL: chromium/js: the log reads "keydown ctrl+V\\npaste ls -la\\nkeydown ctrl+shift+ArrowDown\\nwheel down\\ninner"',
 
     # --- the developer loop: also a ratio, so also normalised --------------
-    'D1': "FAIL: one edit-compile-run costs N.Nx the nim js loop's CPU under wasm, above the N.Nx regression limit (cpu js N ms, wasm N ms; wall js N ms, wasm N ms)",
+    'D1': "FAIL: one edit-compile-run costs N.Nx native's CPU under wasm, above the N.Nx regression limit (cpu native N ms, wasm N ms, js N ms; wasm/js N.Nx; wall native N ms, wasm N ms)",
 }
 
 

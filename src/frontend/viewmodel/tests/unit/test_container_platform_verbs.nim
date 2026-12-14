@@ -33,6 +33,7 @@
 ## Runs in `vm-unit` (C) and `vm-unit-js` (node).
 
 import std/[json, strutils, unittest]
+import ../../../../common/assertion_tally
 
 import ../../platform/platform
 import ../../platform/endpoint_codec
@@ -1087,6 +1088,12 @@ suite "what the client reports, and what it refuses to invent":
     ## rather than silent, and it is the reason `awaitOutcome` carries it.
     withEndpoint:
       nextPayload = encodeText("sync")
+      when not defined(js):
+        # The event loop must exist before the call, as it does after any
+        # earlier case's drain: until `std/asyncdispatch` has a dispatcher,
+        # `callSoon` runs a callback inline, and the future below would be
+        # finished on return. One drain creates it, so this case stands alone.
+        drainPlatformCallbacks()
       let future = remote.fs.readText("/w/a.nr")
       when defined(js):
         # The claim itself: nim-everywhere MARKS a synchronously resolved
@@ -1125,7 +1132,6 @@ suite "what the client reports, and what it refuses to invent":
       ck welcomed.profile.displayName == "kiosk"
       ck welcomed.can(capFilesystemRead)
 
-suite "the tally":
-  test "assertion count":
-    echo "CHECKS: " & $counted
-    check counted == ExpectedAssertions
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $counted
+  check counted == ExpectedAssertions

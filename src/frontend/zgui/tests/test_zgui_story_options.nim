@@ -7,6 +7,7 @@
 ## arm's 1100x760 and could not be compared (codetracer run 45804661393).
 
 import std/[strutils, unittest]
+import ../../../common/assertion_tally
 import ../story_options
 
 var countedAssertions = 0
@@ -44,5 +45,5 @@ suite "codetracer-zgui-story's options":
     expect ValueError: discard parseOptions(@["--story=panel/x"])
     ck true
 
-  test "every assertion ran":
+  whenEveryTestRan "every assertion ran":
     check countedAssertions == ExpectedAssertions

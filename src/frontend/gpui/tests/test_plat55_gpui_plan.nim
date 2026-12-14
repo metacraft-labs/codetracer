@@ -29,6 +29,7 @@
 ## Electron app's answers.
 
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
+import ../../../common/assertion_tally
 
 import ../../tui/tests/fixtures/plat55_noir_build
 import ./gpui_child_env
@@ -234,5 +235,5 @@ suite "PLAT-55: the Problems pane in the GPUI window":
     ck kplan.selectedOf() == @["1"]
     removeDir(project)
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check CHECKS == ExpectedAssertions

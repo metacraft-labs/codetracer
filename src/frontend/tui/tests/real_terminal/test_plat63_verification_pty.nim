@@ -31,6 +31,7 @@
 ## are the product's.
 
 import std/[monotimes, os, strutils, times, unittest]
+import ../../../../common/assertion_tally
 from std/unicode import runeLen, Rune, `$`
 
 import term_assert
@@ -229,5 +230,5 @@ suite "PLAT-63: the Verification pane on a real terminal":
     ck vc >= 0
     sess.finish(state, run)
 
-  test "the assertion count":
+  whenEveryTestRan "the assertion count":
     check countedAssertions == ExpectedAssertions

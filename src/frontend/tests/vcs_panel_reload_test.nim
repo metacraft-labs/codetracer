@@ -575,17 +575,29 @@ proc runCases() {.async.} =
     let slowBin = workspace & "/slow-bin"
     setEnv(cstring"PATH", cstring(slowBin & ":" & savedPath))
     applied = @[]
-    requestPanelReload(reload, tgt, fl, apply)
+    # Counted by what the panel did, not by a wall clock: an apply made while a
+    # newer request was already queued behind it (`followUp`) is exactly the
+    # superseded reload that starvation would have discarded. The stream runs
+    # until two such applies happened, or 60 s. A loaded host makes each reload
+    # slower and the stream longer; it cannot make the property false. (It did
+    # make the old fixed 1.5 s window false: under load one reload took longer
+    # than the window and the case counted 0 or 1 applies, with nothing wrong.)
+    var appliedWithNewerQueued = 0
+    let streamApply = proc(reads: VcsReloadReads) =
+      if reload.followUp: inc appliedWithNewerQueued
+      apply(reads)
+    requestPanelReload(reload, tgt, fl, streamApply)
     let stream = setInterval(proc() =
-      requestPanelReload(reload, tgt, fl, apply), 50)
-    await pause(1500)
-    let appliedDuringStream = applied.len
+      requestPanelReload(reload, tgt, fl, streamApply), 50)
+    for _ in 0 ..< 1200:
+      if appliedWithNewerQueued >= 2: break
+      await pause(50)
     clearInterval(stream)
     await settle()
     setEnv(cstring"PATH", cstring(savedPath))
-    ck appliedDuringStream >= 2,
+    ck appliedWithNewerQueued >= 2,
        "requests arriving faster than a reload answers do not starve the panel (" &
-       $appliedDuringStream & " applies while they arrived)"
+       $appliedWithNewerQueued & " applies made with a newer request queued)"
 
   setEnv(cstring"PATH", cstring(countingBin & ":" & savedPath))
   block:
