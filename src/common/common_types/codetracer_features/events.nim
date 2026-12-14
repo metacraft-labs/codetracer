@@ -1,3 +1,9 @@
+when not declared(langstring):
+  when defined(js):
+    type langstring = cstring
+  else:
+    type langstring = string
+
 type
   # The kinds of `trace-events.md` §"EventLogKind (u8 enum)", by ordinal: MUST
   # list the same kinds in the same order as `codetracer_trace_types`'s
@@ -97,6 +103,15 @@ type
     ## from ``traceId`` (now reserved for OTel W3C TraceContext) to
     ## ``eventSlot``.  See the Recording-Identifier-Migration spec.
     eventSlot*: int
+
+  EventTag* = enum
+    ## The filter-tag groups in the Event Log filter dropdown.
+    EventStd, EventReads, EventWrites, EventNetwork, EventTrace,
+    EventFiles, EventErrorEvents, EventEvm, EventProcess
+
+  EventDropDownBox* = enum
+    ## The tabs and presets in the Event Log filter dropdown.
+    Filter, OnlyTrace, OnlyRecordedEvent, EnableDisable
 
   ProgramEvent* = object
     kind*: EventLogKind

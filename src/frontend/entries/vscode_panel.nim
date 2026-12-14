@@ -48,6 +48,8 @@ import std/dom as dom
 from ../ui/isonim_origin_chain import OriginChainPanel, newOriginChainPanel,
                                      renderPanelDom
 import ../viewmodel/input/dom_pane_presses
+import std/dom as stdlib_dom
+from ../viewmodel/views/event_log_filter_dropdown_setup import setupFilterDropdown
 
 const PanelKinds* = ["state", "calltrace", "eventLog", "terminalOutput",
                      "scratchpad", "traceLog", "flow", "pointList",
@@ -198,6 +200,8 @@ proc mountVsCodePanel*(kind: string; root: dom_api.Element): MirrorSession =
       # lives as long as the panel, so the observer is never stopped.
       if kind == "state":
         mountOriginSidePanel(mirror.session.originChainVM)
+      if kind == "eventLog" and not mirror.session.eventLogVM.isNil:
+        setupFilterDropdown(cast[stdlib_dom.Element](panel), mirror.session.eventLogVM)
       if kind == "lowLevelCode":
         followMarkedRow(mirror.session.lowLevelCodeVM)
       let pane = measuredPaneOf(kind)

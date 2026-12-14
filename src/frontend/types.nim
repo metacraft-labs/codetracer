@@ -103,10 +103,6 @@ type
     actions*: JsAssoc[int, proc()]
     dom*: dom.Node
 
-  EventTag* = enum EventStd, EventReads, EventWrites, EventNetwork, EventTrace, EventFiles, EventErrorEvents, EventEvm, EventProcess
-
-  EventDropDownBox* = enum Filter, OnlyTrace, OnlyRecordedEvent, EnableDisable
-
   ExpireTraceState* = enum ThreeDaysLeft, Expired, NotExpiringSoon, NoExpireState
 
   # works great yes
