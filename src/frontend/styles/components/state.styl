@@ -339,6 +339,12 @@
 // 2026-12-11: 12px).  The spacing scale has no 12px step, so it is named here.
 INLINE_VALUE_BOX_INSET = 0.75rem
 
+// Both boxes carry a 1px accent line down their left edge, so an open box
+// reads as belonging to the row above it (Nikolay, 2026-12-14).  The line is
+// the accent border `colors/ui/border/action`, the colour of the app's other
+// edge rails.  It sits inside the 12px inset, so the text does not move.
+INLINE_VALUE_BOX_RAIL = 0.0625rem
+
 // Source excerpts preserve their real line breaks and indentation. Long lines
 // scroll inside the expansion instead of wrapping or widening the State pane.
 .ct-origin-inline-chain,
@@ -346,6 +352,7 @@ INLINE_VALUE_BOX_INSET = 0.75rem
   min-width: 0
   max-width: 100%
   overflow: auto
+  border-left: INLINE_VALUE_BOX_RAIL solid colors-ui-border-action
 
 .ct-origin-inline-chain-hop,
 .ct-origin-inline-chain-terminator,
@@ -358,7 +365,7 @@ INLINE_VALUE_BOX_INSET = 0.75rem
 .ct-origin-inline-chain
   background-color: colors-ui-surface-primary-default
   font-family: FONT_CODE
-  padding: 0.25em 0 0.25em INLINE_VALUE_BOX_INSET
+  padding: 0.25em 0 0.25em (INLINE_VALUE_BOX_INSET - INLINE_VALUE_BOX_RAIL)
   max-height: 8em
 
 .ct-origin-inline-chain-hop,
@@ -408,7 +415,7 @@ INLINE_VALUE_BOX_INSET = 0.75rem
 .ct-history-inline-container
   background-color: colors-ui-surface-primary-default
   font-family: FONT_CODE
-  padding: 0.25em 0 0.25em INLINE_VALUE_BOX_INSET
+  padding: 0.25em 0 0.25em (INLINE_VALUE_BOX_INSET - INLINE_VALUE_BOX_RAIL)
   max-height: 5em
 
   // The box holds the inset; the row's own 4px from `.ct-flex`

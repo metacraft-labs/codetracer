@@ -92,12 +92,10 @@ if IS_EXTENSION
 // with the colour supplied by `background-color` — so the state lives in CSS,
 // on tokens, rather than in the asset.
 TAB_ICON_COLOR = colors-ui-icon-primary-subtle
-// OFF-TOKEN: the design system has `icon/primary/subtle` but no
-// `icon/primary/subtle-hover`.  #C8C8C8 exists in the palette (colors-grey-150)
-// and is mapped for text roles only — binding a text role to an icon would be
-// the drift DESIGN_SYSTEM.md warns about.  Raised 2026-08-21; replace with the
-// role once it exists.
-TAB_ICON_COLOR_HOVER = #C8C8C8
+// Hover adds contrast in both themes (D-65): lighter on dark (#C8C8C8, the value
+// this used to hard-code), DARKER on light (stone/900).  The fixed #C8C8C8 made
+// light-theme icons fade to pale grey under the pointer (Nikolay, 2026-12-14).
+TAB_ICON_COLOR_HOVER = colors-ui-icon-primary-subtle-hover
 
 tab-icon(icon, size)
   background-image: none !important

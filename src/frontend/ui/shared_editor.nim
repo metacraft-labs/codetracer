@@ -1151,6 +1151,25 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
   # Text, not markup: a `lineNumbers` function is the host's, and returns any
   # string (the renderer HTML-sink census, htmlSinks.test.mjs).
   num.setText(ed.numberLabel(line1))
+  # The execution pointer: the yellow triangle on the stopped line, left of
+  # its number. It used to arrive inside the `lineNumbers` HTML
+  # (`monaco_appearance.editorGutterLineMarkup`'s `gutter-highlight-active`
+  # slot); since the label is written as text (b763bed08) and its tags are
+  # stripped (36e05ab7d), that slot never reached the page and the triangle
+  # was gone (Nikolay, 2026-12-14). Built as an element instead, filling the
+  # number cell as the old `.gutter` did, so `text_editor.styl`'s
+  # `.gutter-highlight-active:before` places and paints it unchanged.
+  if isExecLine:
+    let arrow = createEl("div")
+    arrow.setClass("gutter-highlight-active")
+    arrow.setStyle("position", "absolute")
+    arrow.setStyle("left", "0px")
+    arrow.setStyle("top", "0px")
+    arrow.setStyle("width", "100%")
+    arrow.setStyle("height", "100%")
+    arrow.setStyle("pointer-events", "none")
+    arrow.setAttr("data-ct-target", "execution-pointer")
+    num.appendChild(arrow)
   row.appendChild(num)
   if foldable and ed.foldPx > 0:
     let fold = createEl("div")

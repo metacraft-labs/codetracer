@@ -41,10 +41,11 @@
   display: flex
   align-items: start
   min-height: 1.5rem
-  // 8px on the left only, so the value's text starts where a card's text
-  // does (panel 8px + card 8px).  The × ends the row, in the same column as
-  // the cards' × (see "Close × placement" below).
-  padding: 0 0 0 PANEL_INSET
+  // 8px each side, like a card's padding: the value's text starts where a
+  // card's text does (panel 8px + card 8px), and the × button ends 8px in
+  // from the edge, in the same column as the cards' × (see "Close ×
+  // placement" below).
+  padding: 0 PANEL_INSET
   color: colors-ui-text-primary-body
 
   .scratchpad-value-cell
@@ -66,21 +67,43 @@
     flex: 0 0 auto
     margin: 0 0 0 PANEL_INSET
 
+  // One line, cut to the panel's width and ended with "…" (Nikolay,
+  // 2026-12-14: a long value used to run on under the panel's edge with no
+  // sign that it went on).  The name keeps its width; the value takes what
+  // is left and shrinks.  Its parts are made inline so the "…" can be drawn
+  // on the box that holds them.  The full text is the row's tooltip
+  // (`rowTooltip`, isonim_scratchpad_view.nim).
   .value-expanded
     padding: 0
     flex: 1 1 auto
     min-width: 0
-    // A long value is cut at its own edge instead of running under the ×.
     overflow: hidden
 
+  // Capped at the row's width: another rule sizes it to its content, so on
+  // its own it grew as wide as the whole value and the "…" never showed.
   .value-expanded-atom-parent
-    min-width: 0
-
-  .value-view
-    min-width: 0
     display: flex
-    align-items: center
-    flex-wrap: wrap
+    min-width: 0
+    max-width: 100%
+
+  .value-name-container
+    flex: 0 0 auto
+
+  .value-expanded-atom-parent > div:last-child
+    flex: 1 1 auto
+    min-width: 0
+    overflow: hidden
+    white-space: nowrap
+    text-overflow: ellipsis
+
+    .value-view,
+    .value-expanded-atom,
+    .value-error,
+    .value-expanded-text,
+    .value-type
+      display: inline
+      position: static
+      width: auto
 
   .value-expanded-compound:before
     left: 0.25rem !important
@@ -159,12 +182,12 @@ SP_TIGHT = 0.25rem
     grid-column: 2
     grid-row: 1
     // Its look is `ct-panel-close` (button.styl, D-54); only placed here.
-    // Close × placement: the drawn × is 8px wide in the middle of its 24px
-    // button, so the button stands 8px into the card's right padding.  The
-    // visible × then sits 8px from the card's edge, mirroring the text on
-    // the left, and lines up with the value rows' × above.  It stays centred
-    // on the first line of the name (both 24px tall).
-    margin: 0 (- PANEL_INSET) 0 0
+    // Close × placement: the whole button sits inside the card's 8px right
+    // padding, so its hover box never touches the card's edge (Nikolay,
+    // 2026-12-14; it used to stand 8px into the padding, flush with the
+    // edge).  It lines up with the value rows' × above, which end 8px in
+    // too, and stays centred on the first line of the name (both 24px tall).
+    margin: 0
 
   .scratchpad-chain-terminator
     grid-column: 1

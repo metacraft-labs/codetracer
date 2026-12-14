@@ -101,6 +101,10 @@ import viewmodel/views/[
   isonim_vcs_view,
   isonim_welcome_screen_view,
 ]
+# The design system's Tooltip (D-31) in the story's own window, as the app
+# installs it from `ui_js.nim`: without it a story's `title` showed the
+# browser's tooltip in StoryBook and in IsoNim's preview.
+import viewmodel/views/tooltips
 import viewmodel/app/isonim_app_shell
 import lib/[monaco_appearance, monaco_lib]
 import ui/[shared_editor, shared_editor_facade]

@@ -110,8 +110,10 @@ VCS_BRANCH_PICKER_INSET = 0.25em
     color: colors-ui-text-primary-body
 
   // Open/active state: blue border (like lm_controls active dropdown)
+  // Already a 1px border, so only its colour: the buttons' active colour
+  // (`BUTTON_ACTIVE_COLOR`, button.styl — brand/600 in the light theme).
   &.vcs-branch-current-open
-    border-color: colors-ui-border-action
+    border-color: BUTTON_ACTIVE_COLOR
     color: colors-ui-text-primary-body
 
 .vcs-branch-chevron
@@ -560,16 +562,18 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   white-space: nowrap
   margin-bottom: 0.625em
 
-// Author-initial avatar.
+// Author-initial avatar.  10px initials in a 20px circle (Nikolay,
+// 2026-12-14).  In rem: in em it took 0.625 of the tooltip's own 0.75em, so
+// the initials came out at about 7.5px in a 15px circle.
 .vcs-tip-dot
-  width: 2em
-  height: 2em
+  width: 1.25rem
+  height: 1.25rem
   border-radius: 50%
   flex-shrink: 0
   background: colors-ui-text-primary-active
   color: colors-ui-text-on-color-body
   font-family: FONT_UI
-  font-size: 0.625em
+  font-size: 0.625rem
   font-weight: 600
   display: flex
   align-items: center

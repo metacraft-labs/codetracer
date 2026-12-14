@@ -438,9 +438,17 @@ which its tests read, painted the same way. The code editor shows its own hovers
 tracepoint's box inside it uses this tooltip, including its run button. (2026-11-02,
 tracepoint box 2026-11-03)
 
+A title's own line breaks stay. The stories show the same Tooltip, in StoryBook and in
+IsoNim's preview, which showed the browser's own until then. The VCS commit card and
+the welcome screen's recent-trace card open beside their row when the window has room
+there, otherwise under it (over it near the bottom), always inside the window: in a
+wide panel both opened off-screen. (2026-12-14)
+
 ```guard
 src/frontend/viewmodel/views/tooltips.nim :: globalThis.__ctTooltips = true
 src/frontend/ui_js.nim :: import viewmodel/views/tooltips
+src/frontend/storybook_components.nim :: import viewmodel/views/tooltips
+src/frontend/styles/components/tooltip.styl :: white-space: pre-line
 src/frontend/styles/codetracer.styl :: @import "components/tooltip"
 src/frontend/styles/components/tooltip.styl :: .ct-tooltip--lg
 src/frontend/styles/components/button.styl :: background-color: by-mode(colors-ui-surface-base-raised, colors-ui-surface-on-color-secondary)
@@ -971,8 +979,8 @@ previous, next, close) — all behave like the origin badge:
 - **Hover and keyboard focus:** a `surface/primary/default-hover` fill with
   `CONTROL_RADIUS` (4px) corners, the icon in `icon/primary/default`; keyboard
   focus adds `key-focus`.
-- **On** (a toggle that is pressed or open): the hover look, plus the action
-  colour as a hairline inside the edge.
+- **On** (a toggle that is pressed or open): the hover look, plus the active
+  line inside the edge: a hairline in dark, 1px of brand/600 in light (D-66).
 
 They all take this from one mixin, `editor-icon-button()` in `button.styl`, so
 they can't drift apart. A new icon button in the editor calls it too; each
@@ -1003,11 +1011,16 @@ feature's own and is unchanged. (Nikolay, 2026-12-13)
 
 The mark has the shape of a value chip, the dark box under a value on the same
 row (`.ct-omni-value`): the same height (the row less 4px, so 2px clear above
-and below), the same rounded corners, and the same room at the sides (half the
-chip's text size, 7px at the usual 16px editor text) before the first character
-and after the last. It was a square block the full height of the row, cut off
-right at the text. The three values are worked out from the chip's own, so the
-two stay alike at any editor text size. (Nikolay, 2026-12-14)
+and below), the same rounded corners, and the same room at the sides before the
+first character and after the last. It was a square block the full height of
+the row, cut off right at the text. The height and corners are worked out from
+the chip's own, so the two stay alike at any editor text size. (Nikolay,
+2026-12-14)
+
+The room at the sides is 4px for both, at any editor text size: the chip's was
+half its text size (7px at the usual 16px editor text) until Nikolay asked for
+4px on the chip, and the mark follows it so the two stay alike.
+(Nikolay, 2026-12-14)
 
 ```guard
 src/frontend/view_vocabulary/editor_replay_classes.nim :: are NOT whole-line
@@ -1018,7 +1031,9 @@ src/frontend/styles/components/flow.styl :: FLOW_CHIP_TEXT = "(1em - 0.125rem)"
 src/frontend/styles/components/flow.styl :: height: calc(100% - 0.25rem) !important
 src/frontend/styles/components/flow.styl :: border-radius: unquote("calc(max(0rem, %s * 0.25 - 0.125rem))" % unquote(FLOW_CHIP_TEXT))
 src/frontend/styles/components/omniscience.styl :: border-radius: calc(max(0rem, 0.25em - 0.125rem))
-src/frontend/styles/components/omniscience.styl :: padding: 0.25em 0.5em
+src/frontend/styles/components/omniscience.styl :: padding: 0.25em 0.25rem
+src/frontend/styles/components/flow.styl :: FLOW_CHIP_SIDE = 0.25rem
+src/frontend/styles/components/flow.styl :: padding: 0 FLOW_CHIP_SIDE
 src/frontend/ui/flow.nim :: self.lineHeight = option.lineHeight - 4
 src/frontend/ui/flow.nim :: self.fontSize = option.fontSize - 2
 ```
@@ -1260,12 +1275,83 @@ History, Frame Viewer) were split. Menus and drop-downs keep their own hover
 (D-30). Agent Harbor rows are not covered: their colours are shared with the
 terminal and native front ends (`agent_harbor_palette.nim`). Variables and
 Scratchpad rows have no hover at all, on purpose: the row itself does nothing
-when clicked, only the buttons in it do. (Nikolay, 2026-12-14.)
+when clicked, only the buttons in it do. (Nikolay, 2026-12-14.) The Event Log's
+Messages rows joined them the same day, when the Messages list was made to look
+like a Variables value box: no row hover, only the boundary button in a row has
+one. (Nikolay, 2026-12-14.)
 
 ```guard
 src/frontend/styles/components/widget_constants.styl :: LIST_HOVER_BG = mix-ink(colors-ui-surface-base-panel, colors-ui-surface-primary-secondary-hover, by-mode(60, 40))
-src/frontend/styles/components/event_log_messages.styl :: background-color: LIST_HOVER_BG
+src/frontend/styles/components/event_log_messages.styl :: // NO ROW HOVER (Nikolay, 2026-12-14): the list is a Variables value box,
 src/frontend/styles/components/point_list.styl :: background: LIST_HOVER_BG
+```
+
+### D-65: Hovering an icon button adds contrast: darker in light, lighter in dark
+
+An icon button under the pointer moves AWAY from its background, never toward it.
+In light the icon gets darker; in dark it gets lighter. Tab icons (pin and ×), the
+side strip's buttons and the Value origin panel's × share `TAB_ICON_COLOR_HOVER`,
+which is now the design system's `icon/primary/subtle-hover`: stone/900 #353432
+in light, #C8C8C8 in dark (unchanged). Before, it was a fixed #C8C8C8 in both
+themes, so in light the pin and × faded from #6A6864 to a pale grey when hovered.
+The window buttons and the status bar's copy-path icon faded to 50 % on hover,
+which also made them paler in light. In light they now take
+`icon/primary/default-hover`; dark keeps the fade for now. Do not dim an icon on
+hover in the light theme. (Nikolay, 2026-12-14.)
+
+```guard
+src/frontend/styles/components/shared_widgets.styl :: TAB_ICON_COLOR_HOVER = colors-ui-icon-primary-subtle-hover
+src/frontend/styles/components/menu_bar.styl :: background-color: colors-ui-icon-primary-default-hover
+src/frontend/styles/components/status_bar.styl :: background-color: colors-ui-icon-primary-default-hover
+```
+
+### D-66: Every button that is on or open has the same active line
+
+A button that is switched on, open (its menu or box showing) or pressed shows
+it with one line, the same in every panel: the Event Log toolbar's look.
+
+- **Light:** 1px of `brand/600` (indigo-600, #4f46e5). Buttons with a 0.5px
+  border get a second 0.5px drawn just inside it, so nothing in the button moves
+  when it turns on. Buttons whose border is already 1px (the VCS branch button,
+  the editor's "Running…" test button) only change colour. Icon buttons in the
+  code editor have no border, so the whole 1px is drawn inside the edge (D-55).
+- **Dark:** the 0.5px border in `border/action` (brand/500, #6366f1), as before.
+
+Before, most buttons used the 0.5px `border/action` line in light too, which
+reads faint on the light ground; only the Event Log's three toolbar buttons had
+the 1px brand/600 line. The colour is `BUTTON_ACTIVE_COLOR` and the line is
+`button-active-line()`, both in `button.styl`; every button's active state calls
+them, and a new button does too. The Event Log Messages panel's send / receive
+filter chips are not covered: on and off show through the arrow, never the
+outline. Text fields' focus border, tab underlines and drag lines are not
+buttons and are not covered either. (Nikolay, 2026-12-14.)
+
+```guard
+src/frontend/styles/components/button.styl :: BUTTON_ACTIVE_COLOR = by-mode(colors-ui-border-action, colors-brand-600)
+src/frontend/styles/components/button.styl :: button-active-line(important = false)
+src/frontend/styles/components/button.styl :: box-shadow: inset 0 0 0 BUTTON_BORDER_WIDTH BUTTON_ACTIVE_COLOR !important
+src/frontend/styles/components/button.styl :: box-shadow: inset 0 0 0 by-mode(BUTTON_BORDER_WIDTH, 2 * BUTTON_BORDER_WIDTH) BUTTON_ACTIVE_COLOR !important
+src/frontend/styles/components/button.styl :: button-active-line(true)
+src/frontend/styles/components/event_log.styl :: button-active-line(true)
+src/frontend/styles/components/vcs.styl :: border-color: BUTTON_ACTIVE_COLOR
+src/frontend/styles/components/editor_test_action.styl :: border-color: BUTTON_ACTIVE_COLOR
+```
+
+### D-67: The Messages list has one direction filter, at the left
+
+The Event Log's Messages list starts with one icon button, before the "Last:"
+line, not two sent / received toggles at the right. Its icon says what the
+list shows: both (`type=arrows-reload1, theme=dark`), sent only
+(`type=arrows-bend-up-right1`) or received only (`type=arrows-bend-down-left2`),
+all from the extended-icon-set. A click moves to the next state: both, sent,
+received, both. Every state is "on", so the icon is always full colour. The
+icon sits over the rows' arrows and the "Last:" text starts where the rows'
+tags do. The counts are in the tooltip. (Nikolay, 2026-12-14)
+
+```guard
+src/frontend/styles/components/button.styl :: ICON_SEND_AND_RECEIVE = embedurl('../../../public/resources/shared/arrows_reload1.svg')
+src/frontend/styles/components/event_log_messages.styl :: mask-icon(ICON_SEND_AND_RECEIVE)
+src/frontend/viewmodel/views/isonim_event_log_messages_view.nim :: onclick = proc() = shown.val = nextShown(shown.val)
 ```
 
 ## Focus rules

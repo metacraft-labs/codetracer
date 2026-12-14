@@ -622,12 +622,15 @@ ICON_CODE_HIDDEN ?= embedurl('../../../public/resources/shared/code_icons_hidden
 // clipped to one line; this is where the whole of a long stdout line is
 // readable. It wraps and scrolls rather than growing without bound — a popup
 // that can be taller than the window is the same overdraw in a new place.
+//
+// It no longer scrolls on its own: it sits in the code popup's scrolling area
+// (`.tippy-content`, below), whose scrollbars run along the popup's frame.
+// Its own scrollbar sat inside that area's padding, away from the frame
+// (Nikolay, 2026-12-14).  The popup box stops it at 50vh.
 .flow-event-value-popup
   white-space: pre-wrap
   overflow-wrap: anywhere
   max-width: 60ch
-  max-height: 40vh
-  overflow: auto
 
 
 // TODO
@@ -715,13 +718,36 @@ ICON_CODE_HIDDEN ?= embedurl('../../../public/resources/shared/code_icons_hidden
 // places — tippy's own 5px/9px, a 1ch indent and an 8px right — and gave 4px
 // to the header, ~10px to the value and 17px on the right.  rem, not em: the
 // box takes the editor's font size.
+//
+// The left side is 8px (Nikolay, 2026-12-14, later the same day): the header
+// and the "+" both start 8px in.  Top, right and bottom stay 4px.
 FLOW_POPUP_PADDING = 0.25rem
+FLOW_POPUP_PADDING_LEFT = 0.5rem
+// The bottom: 8px between the last value and the sideways scrollbar under a
+// value too long for the box, and nothing under the scrollbar (Nikolay,
+// 2026-12-14).  The 8px is the scrolling area's own bottom padding, which
+// the browser keeps above its scrollbar; the box adds none below it.  With
+// no scrollbar, that same 8px is the space under the last value.
+FLOW_POPUP_SCROLL_GAP = 0.5rem
 FLOW_POPUP_HEADER_GAP = 0.25rem
+//
+// Scrollbars touch the frame (Nikolay, 2026-12-14: "the scroll of all
+// tooltips … not affected by any padding … touch the end of the panel
+// frame").  So the box itself has NO padding: the header carries its own,
+// and the scrolling area (`.tippy-content`) carries the rest INSIDE it.  A
+// scrollbar is drawn at the edge of the box that scrolls, outside that box's
+// padding, so it now runs along the frame: the sideways one the full width
+// of the bottom edge, the up-and-down one the full height of the right edge
+// under the header.  The box clips to its rounded corners (`overflow:
+// hidden`) so a scrollbar's ends follow the corners instead of poking past
+// them.  The frame (a 0.5px line drawn inside the edge, D-61) lies over the
+// scrollbar's outer edge.
 
 .tippy-box[data-theme~='internal_default_light']
   background-color: colors-editor-surface-primary
   hover-raised-border()
-  padding: FLOW_POPUP_PADDING
+  padding: 0
+  overflow: hidden
   box-sizing: border-box
   color: colors-ui-text-primary-body
   display: inline-flex
@@ -744,9 +770,13 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
     display: block
     flex: none
     content: 'Values:'
-    // A label, so the UI font, whatever the content below uses.
+    padding: FLOW_POPUP_PADDING FLOW_POPUP_PADDING 0 FLOW_POPUP_PADDING_LEFT
+    // A label, so the UI font, whatever the content below uses.  Capitals,
+    // 10px, +0.5px letter spacing (Nikolay, 2026-12-14; it was 12px as typed).
     font-family: FONT_UI
-    font-size: 0.75rem
+    font-size: 0.625rem
+    text-transform: uppercase
+    letter-spacing: 0.03125rem
     line-height: 1rem
     margin-bottom: FLOW_POPUP_HEADER_GAP
     font-weight: bold
@@ -760,6 +790,15 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
   .value-expand-button
     display: none
 
+  // The type after a value ("String") at 12px, smaller than the 16px name and
+  // value, so it reads as a note on the value rather than part of it
+  // (Nikolay, 2026-12-14).  It stays on the value's 24px line.
+  .value-type
+    font-size: 0.75rem
+    // Still 8px after the value: its gap (state.styl) is in em, so the
+    // smaller text would have shrunk it to 6px.
+    margin-left: 0.5rem
+
   .value-expanded-name
     padding-left: 0 !important
 
@@ -769,23 +808,33 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
     // light theme takes the tooltip's own body text (`by-mode`, defaults.styl).
     color: by-mode(colors-ui-surface-primary-secondary-hover, colors-ui-text-primary-body)
 
+  // 20px at the editor's 16px (Nikolay, 2026-12-14; it was 16px).  In em, so
+  // it follows the editor's font size as the text beside it does; the "+"
+  // grows with the circle, so the two keep their proportions.
   .add-to-scratchpad-button
-    width: 1em
-    height: 1em
+    width: 1.25em
+    height: 1.25em
+    flex: none
     background-image: ADD_TO_SCRATCHPAD_BUTTON_IMAGE
-    background-size: 1em 1em
-    light-icon(ADD_TO_SCRATCHPAD_BUTTON_IMAGE, 1em 1em) // D-42
+    background-size: 1.25em 1.25em
+    light-icon(ADD_TO_SCRATCHPAD_BUTTON_IMAGE, 1.25em 1.25em) // D-42
     background-position: center
     background-repeat: no-repeat
     // No sideways shift: it starts at the box's 8px, under the header.  It
     // used to be pulled 4px left, which was also its only space before the
-    // value's name; that space is now a margin.
-    margin-right: 0.25rem
+    // value's name; that space is now a margin: 8px (Nikolay, 2026-12-14;
+    // it was 4px).
+    margin-right: 0.5rem
     border-radius: calc(max(0rem, 6.25em - 0.125rem))
-    outline: 0.0625em solid colors-ui-border-primary-hover
+    // The ring is drawn just INSIDE the button's edge (an inset shadow), not
+    // as an outline, which is drawn outside it.  The button sits at the very
+    // left of `.tippy-content`, which scrolls (`overflow: auto`, below) and
+    // so crops anything outside its box: the outline's left side was cut off
+    // (Nikolay, 2026-12-14).  Same width and colour as the outline was.
+    box-shadow: inset 0 0 0 0.0625em colors-ui-border-primary-hover
 
     &:hover
-      outline: 0.125em solid colors-ui-border-primary-hover
+      box-shadow: inset 0 0 0 0.125em colors-ui-border-primary-hover
 
     &:active
       opacity: 0.5
@@ -821,8 +870,13 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
     min-height: 0
     white-space: nowrap
     max-width: 100%
-    // The box holds the 8px; tippy's own 5px/9px would add to it.
-    padding: 0
+    // Its padding counts inside that 100%, or it would push past the frame.
+    box-sizing: border-box
+    // All the padding under the header lives here, inside the scrolling
+    // area, so the scrollbars sit on the frame (see the top of this block).
+    // The bottom is the gap above the sideways scrollbar
+    // (FLOW_POPUP_SCROLL_GAP).  tippy's own 5px/9px are replaced.
+    padding: 0 FLOW_POPUP_PADDING FLOW_POPUP_SCROLL_GAP FLOW_POPUP_PADDING_LEFT
   }
 
 .line-flow-hit
@@ -1074,7 +1128,7 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
   // `ui/unified_diff.applyFlowValueBands` sizes a row-below band at exactly one
   // code row, so the annotations keep the code's vertical rhythm instead of
   // adding half a row each. The debugger's chip is taller than a line of text —
-  // `.ct-omni-value` carries `padding: 0.25em 0.5em` and the name half another
+  // `.ct-omni-value` carries `padding: 0.25em 0.25rem` and the name half another
   // 3px below it — so inside this band the vertical padding is spent and the
   // line box does the spacing instead. The horizontal padding, which is what
   // makes a chip read as a pill, is untouched.
@@ -1264,21 +1318,23 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
 // the same three values are worked out from that here:
 //   height   the row less 4px, 2px clear above and below
 //   corners  the chip's `0.25em - 2px`
-//   sides    the chip's 0.5em of room before the first character and after
-//            the last
+//   sides    the chip's 4px of room before the first character and after
+//            the last (FLOW_CHIP_SIDE; omniscience.styl gives the chip the
+//            same 0.25rem)
 // The editor writes the mark's place inline as the text's own left edge and
 // width, with `height: 100%`; so the room at the sides is padding outside
 // that width, pulled back by the same amount on the left, and the height
 // needs `!important`.
 FLOW_CHIP_TEXT = "(1em - 0.125rem)"
+FLOW_CHIP_SIDE = 0.25rem
 
 .cdr.flow-taken,
 .cdr.flow-not-taken
   box-sizing: content-box
   top: 0.125rem
   height: calc(100% - 0.25rem) !important
-  margin-left: unquote("calc(%s * -0.5)" % unquote(FLOW_CHIP_TEXT))
-  padding: 0 unquote("calc(%s * 0.5)" % unquote(FLOW_CHIP_TEXT))
+  margin-left: -(FLOW_CHIP_SIDE)
+  padding: 0 FLOW_CHIP_SIDE
   border-radius: unquote("calc(max(0rem, %s * 0.25 - 0.125rem))" % unquote(FLOW_CHIP_TEXT))
 
 .diff-added

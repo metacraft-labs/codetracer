@@ -4,7 +4,9 @@
 .ct-omni-value
     font-family: FONT_CODE
     border-radius: calc(max(0rem, 0.25em - 0.125rem))
-    padding: 0.25em 0.5em
+    // 4px each side (Nikolay, 2026-12-14; was 0.5em = 7px at the chip's 14px).
+    // rem, so it stays 4px whatever the chip's font size.
+    padding: 0.25em 0.25rem
     background: colors-editor-surface-primary
     display: flex
     align-items: center

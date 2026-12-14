@@ -375,9 +375,6 @@ when defined(js):
       if (!tip) return;
       if (window.__vcsTooltipTimer) { clearTimeout(window.__vcsTooltipTimer); window.__vcsTooltipTimer = null; }
       if (window.__vcsTooltipHideTimer) { clearTimeout(window.__vcsTooltipHideTimer); window.__vcsTooltipHideTimer = null; }
-      var rect = el.getBoundingClientRect();
-      tip.style.top  = rect.top + 'px';
-      tip.style.left = (rect.right + 8) + 'px';
       var dot = tip.querySelector('.vcs-tip-dot');
       if (dot) {
         var parts = a.trim().split(/\s+/);
@@ -393,6 +390,25 @@ when defined(js):
       if (cm) cm.textContent = fh;
       var au = tip.querySelector('.vcs-tip-author');
       if (au) au.textContent = a;
+      // Beside the row when the window has room there (the side panel in the
+      // app), otherwise under it, or over it near the bottom, always inside
+      // the window: a row as wide as the window put it off-screen (D-63).
+      var EDGE = 8, GAP = 4;
+      var rect = el.getBoundingClientRect();
+      tip.style.left = '0px';
+      tip.style.top = '0px';
+      var w = tip.offsetWidth, ht = tip.offsetHeight;
+      var left, top;
+      if (rect.right + 8 + w <= innerWidth - EDGE) {
+        left = rect.right + 8;
+        top = Math.min(rect.top, innerHeight - ht - EDGE);
+      } else {
+        left = Math.min(rect.left + 24, innerWidth - w - EDGE);
+        top = rect.bottom + GAP + ht <= innerHeight - EDGE || rect.top - GAP - ht < EDGE
+          ? rect.bottom + GAP : rect.top - GAP - ht;
+      }
+      tip.style.left = Math.max(EDGE, left) + 'px';
+      tip.style.top = Math.max(EDGE, top) + 'px';
       window.__vcsTooltipTimer = setTimeout(function() {
         tip.style.opacity = '1';
         tip.style.visibility = 'visible';

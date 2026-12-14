@@ -271,8 +271,13 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
       opacity: 1
       font-size: inherit !important
 
+    // D-65: hover adds contrast.  On light, fading to 50 % made the mark
+    // paler, so it darkens instead; dark keeps its fade.
     &:hover
-      opacity: 0.5;
+      if COLOR_MODE is defined and COLOR_MODE == "Light"
+        background-color: colors-ui-icon-primary-default-hover
+      else
+        opacity: 0.5
 
 #menu
   /* based on design : psd file and krita color selector */

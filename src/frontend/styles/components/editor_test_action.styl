@@ -1,5 +1,10 @@
 @import "../generated/index"
 @import "font_stacks"
+
+// The buttons' active colour (button.styl).  The editor pane's own sheet
+// (editor_pane.styl) is built without button.styl, so `?=` gives it the
+// token it always printed there.
+BUTTON_ACTIVE_COLOR ?= colors-ui-border-action
 // The editor's Run-test control.
 //
 // ## Why this file exists at all
@@ -88,7 +93,8 @@
 // message went nowhere on the web build animated for the life of the tab.
 .editor-test-action.active-test-button
   opacity: 1
-  border-color: colors-ui-border-action
+  // Already a 1px border, so only its colour: the buttons' active colour.
+  border-color: BUTTON_ACTIVE_COLOR
   color: colors-ui-text-primary-body
   background-color: colors-ui-surface-base-card
 
@@ -101,4 +107,4 @@
 
   &:hover
     background-color: colors-ui-surface-base-card
-    border-color: colors-ui-border-action
+    border-color: BUTTON_ACTIVE_COLOR

@@ -805,24 +805,9 @@ label
   padding: 0 0.5rem
 
 // DARK THEME: the toolbar's three buttons (Messages, Filter, Columns) have no
-// fill at rest, only their outline, and take the dark button fill
-// (`surface/primary/default`, #1b1b1b, below the panel's #282828) under the
-// pointer and while their menu (Messages: its list) is open (Nikolay,
-// 2026-12-14).  The light
-// theme keeps the shared button look.
-// (`.eventLog` and `:not(:disabled)` are there to outrank the shared
-// secondary button's hover, `[class*="-button-"][class*="-secondary"]:hover:
-// not(:disabled)` in button.styl, without an !important.)
-if not (COLOR_MODE is defined and COLOR_MODE == "Light")
-  .eventLog .eventLog-toolbar .event-log-messages-header,
-  .eventLog .eventLog-toolbar .eventLog-filter-button,
-  .eventLog .eventLog-toolbar .eventLog-columns-button
-    background-color: transparent
-
-    &:hover:not(:disabled),
-    &.open,
-    &[data-open="true"]
-      background-color: colors-ui-surface-primary-default
+// fill at rest and the dark button fill under the pointer and while open.
+// That is the shared button look now (`control-button`, button.styl), so it
+// has no rule of its own here.
 
 // LIGHT THEME: the active outline of those three buttons (Messages open,
 // Filter's and Columns' menu open) is 1px of brand/600 (indigo-600, #4f46e5), not
@@ -833,14 +818,11 @@ if COLOR_MODE is defined and COLOR_MODE == "Light"
   .eventLog .eventLog-toolbar .event-log-messages-header[data-open="true"],
   .eventLog .eventLog-toolbar .eventLog-columns-button.open,
   .eventLog .eventLog-toolbar #category-image.open
-    border-color: colors-brand-600 !important
-    // 1px, not the buttons' 0.5px hairline (Nikolay, 2026-12-14): a second
-    // 0.5px drawn just inside the border, so the box and everything in it
-    // stay where they are when the button opens.  `!important`: Filter holds
-    // the focus while its menu is open, and the mouse-focus rule
-    // (`:focus:not(:focus-visible)`, box-shadow none !important) would take
-    // the line away.  The keyboard focus ring is an outline, not this.
-    box-shadow: inset 0 0 0 0.03125rem colors-brand-600 !important
+    // 1px, not the buttons' 0.5px hairline (Nikolay, 2026-12-14).  This
+    // look is now every button's active line (`button-active-line`,
+    // button.styl); the Messages header (`data-open`) is not one of the
+    // shared button states, so it is named here.
+    button-active-line(true)
 
 // The narrow faces: `icons-lg=tab-menu` (the "…") and `icons-lg=plus-sm` (a
 // 16px box with an 8px plus), in the button's text colour.  Hidden while the

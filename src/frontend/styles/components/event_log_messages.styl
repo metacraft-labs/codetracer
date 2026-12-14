@@ -44,13 +44,21 @@
 // The rows: a framed list under the toolbar row while open, 8px in from the
 // panel's sides (the toolbar's own inset) and 8px above the table.  The
 // toolbar's 4px bottom padding and this 4px make the 8px above it.
+//
+// THE LIST LOOKS LIKE A VARIABLES VALUE BOX (Nikolay, 2026-12-14: "to look
+// like the VARIABLES results"; `.ct-history-inline-container` /
+// `.ct-origin-inline-chain`, state.styl): the box fill
+// `colors/ui/surface/primary/default`, square corners, no outline, and the
+// 1px accent line `colors/ui/border/action` down its left edge only.  The
+// line takes the place of the old 1px outline's left side, so nothing inside
+// moves.  The value is the code text, in the Variables' code colour
+// (`colors/ui/text/warning/primary`); the source location stays caption.
 .event-log-messages
   margin: 0.25rem PANEL_INSET PANEL_INSET
-  border: 0.0625rem solid colors-ui-border-secondary
-  border-radius: CONTROL_RADIUS
-  // The panel's own ground shows through (Nikolay, 2026-12-14: same as the
-  // panel; it was a step darker): the outline alone frames it.
-  background-color: transparent
+  border: 0
+  border-left: 0.0625rem solid colors-ui-border-action
+  border-radius: 0
+  background-color: colors-ui-surface-primary-default
   font-family: FONT_UI
   font-size: 0.875rem
   line-height: 1.25rem
@@ -117,13 +125,14 @@
   color: by-mode(on-status-text('information'), colors-blue-900)
 
 // The list's first line (Nikolay, 2026-12-14: "inside the dropdown area,
-// above the first row"): the last message in words, then the sent /
-// received filters at the right.  A row's height and insets, so its text
-// starts on the rows' 8px line and the filters end on their right edge.
+// above the first row"): the one direction filter at the LEFT, then the
+// last message in words.  The button's icon sits over the rows' arrows
+// (2px pulled left: a 20px square round a 16px column) and the words start
+// where the rows' boundary tags do (20 - 2 + 6 = 24 = 16 + 8).
 .event-log-messages-bar
   display: flex
   align-items: center
-  gap: 0.5rem
+  gap: 0.375rem
   // 8px above the line (PANEL_INSET).  Below it the rows follow, each with
   // its own room; with no row to show (both filters off) the list is empty
   // and hidden (`.event-log-marker-rows:empty`, event_log.styl), so the line
@@ -141,37 +150,33 @@
   white-space: nowrap
   color: colors-ui-text-primary-caption
 
-.event-log-messages-filters
-  display: flex
-  flex: 0 0 auto
-  gap: 0.25rem
-
 .event-log-messages-filter
   flex: 0 0 auto !important
+  // 24px tall on the line's 20px: 2px out above and below, so the line and
+  // the rows under it keep their places; 4px out to the left, so the icon's
+  // centre stays on the rows' arrows (8px inset + 8px).
+  margin: -0.125rem 0 -0.125rem -0.25rem
   // Icon-only (Nikolay, 2026-12-14): a square holding the arrow; its
-  // word and count are in the tooltip and the accessible name.
+  // words and counts are in the tooltip and the accessible name.
   display: inline-flex
   align-items: center
   justify-content: center
-  // 20px (CONTROL_HEIGHT_XS).
-  width: 1.25rem
-  height: 1.25rem
+  // 24px (CONTROL_HEIGHT_SM; Nikolay, 2026-12-14; it was 20px).
+  width: CONTROL_HEIGHT_SM
+  height: CONTROL_HEIGHT_SM
   padding: 0
   border: 0.0625rem solid colors-ui-border-secondary
-  // 2px corners (Nikolay, 2026-12-14); !important beats the global button
-  // rule's own !important radius (button.styl).
-  border-radius: 0.125rem !important
+  // A circle (Nikolay, 2026-12-14; it had 2px corners).  !important
+  // beats the global button rule's own !important radius (button.styl).
+  border-radius: 50% !important
   background: none
-  color: colors-ui-text-primary-caption
+  // One button, three states; every state is "on", so the icon is always
+  // full colour.  Outline only, never a fill (Nikolay, 2026-12-14); hover
+  // strengthens the outline, as a field's does.
+  color: colors-ui-text-primary-body
   font: inherit
   font-size: 0.75rem
   cursor: pointer
-
-  // Outline only, never a fill (Nikolay, 2026-12-14).  On and off read apart
-  // by the arrow: full colour on, dimmed off (below).  Hover strengthens the
-  // outline, as a field's does.
-  &[aria-pressed="true"]
-    color: colors-ui-text-primary-body
 
   &:hover
     border-color: colors-ui-border-primary-hover
@@ -181,7 +186,8 @@
     outline-offset: 0.0625rem
 
 // The arrows: the same Design System icons as the marker rows
-// (arrows-bend-up-right1 sent, arrows-bend-down-left2 received).
+// (arrows-bend-up-right1 sent, arrows-bend-down-left2 received); the
+// filter's "both" state shows arrows-reload1.
 .event-log-message-arrow
   flex: 0 0 1rem
   width: 1rem
@@ -196,14 +202,13 @@
 .event-log-messages-filter-recv .event-log-message-arrow
   mask-icon(ICON_RECEIVE)
 
+.event-log-messages-filter-both .event-log-message-arrow
+  mask-icon(ICON_SEND_AND_RECEIVE)
+
 .event-log-messages-filter .event-log-message-arrow
   width: 0.875rem
   height: 0.875rem
-
-// A filter switched off: its arrow dimmed as well as the fill gone, so on and
-// off read apart at a glance (Nikolay, 2026-12-14).
-.event-log-messages-filter[aria-pressed="false"] .event-log-message-arrow
-  opacity: 0.4
+  color: inherit
 
 // The rows host also carries the old `event-log-marker-rows` name (the tests
 // read it); its 4px gap and inset are not this section's.
@@ -219,9 +224,9 @@
   min-height: 1.75rem
   padding: 0 0.5rem
 
-  // The list hover (LIST_HOVER_BG, button.styl), as every panel row.
-  &:hover
-    background-color: LIST_HOVER_BG
+  // NO ROW HOVER (Nikolay, 2026-12-14): the list is a Variables value box,
+  // and those rows have none (D-64).  The row itself does nothing on a press;
+  // its boundary button has its own hover.
 
 .event-log-message-value
   min-width: 0
@@ -230,6 +235,7 @@
   white-space: nowrap
   font-family: FONT_CODE
   font-size: 0.8125rem
+  color: colors-ui-text-warning-primary
 
 .event-log-message-source
   font-family: FONT_CODE
@@ -237,9 +243,28 @@
   color: colors-ui-text-primary-caption
   white-space: nowrap
 
-// Light theme only: the boundary tag is a press target here, so hover
-// deepens its tint (origin_chain_panel.styl: 15 %) to 25 %. The dark sheets
-// keep event_log.styl's hover and compile unchanged.
-if COLOR_MODE is defined and COLOR_MODE == "Light"
-  .event-log-messages .event-log-message-boundary:hover
-    background-color: rgba(colors-blue-900, 0.25)
+// THE BOUNDARY IS A BUTTON HERE, AND LOOKS LIKE ONE (Nikolay, 2026-12-14:
+// "same style as the 'Show in side panel' button from the Variables panel").
+// It was the blue tag shared with the Value origin panel's crossing badge
+// (origin_chain_panel.styl), which stays a tag there.  Here a press jumps to
+// the other side of the message, so it takes the Variables box's button
+// (`ct-button-text-xs-tertiary` + `.ct-origin-show-in-side-panel`, button.styl
+// and state.styl): the shared button fill, 0.5px outline, subtle text and
+// hover (control-button()), the 20px extra-small height with 0.5em sides, the
+// button corners, and the interface font at the button label size.
+.event-log-messages .event-log-message-boundary
+  control-button()
+  box-sizing: border-box
+  height: CONTROL_HEIGHT_XS
+  padding: 0 0.5em
+  border-radius: calc(max(0rem, 0.5em - 0.125rem))
+  font-family: FONT_UI
+  font-size: unit(type-ui-size-label-md / 16, 'rem')
+  line-height: "calc(%s - 2 * %s)" % (CONTROL_HEIGHT_XS BUTTON_BORDER_WIDTH)
+
+  &:hover
+    control-button-hover()
+
+  &:focus-visible
+    key-focus()
+    color: colors-ui-text-primary-body

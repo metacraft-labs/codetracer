@@ -122,6 +122,7 @@ ICON_ORIGIN = embedurl('../../../public/resources/shared/setting_menu_parallel_h
 // (Nikolay, 2026-12-14), extended-icon-set, theme=dark.
 ICON_SEND = embedurl('../../../public/resources/shared/arrows_bend_up_right1.svg') // type=arrows-bend-up-right1 (extended-icon-set)
 ICON_RECEIVE = embedurl('../../../public/resources/shared/arrows_bend_down_left2.svg') // type=arrows-bend-down-left2 (extended-icon-set)
+ICON_SEND_AND_RECEIVE = embedurl('../../../public/resources/shared/arrows_reload1.svg') // type=arrows-reload1 (extended-icon-set)
 // alert-icons, size=lg (20px).  Painted in the status icon tokens, which the
 // light theme re-maps, so one file serves both themes.
 ICON_ALERT_INFO = embedurl('../../../public/resources/notifications/alert_info_lg.svg')
@@ -189,29 +190,62 @@ mask-icon(img, size = 1rem)
 // truth is the Requests panel's Method / Status pickers (`.ct-picker-trigger`,
 // shared_widgets.styl), which now take their look from here too:
 //
-//   rest    0.5px `border/primary`, `surface/primary/default`, subtle text
-//   hover   the fill lightens to `…/default-hover`, the text to `body`
+//   rest    0.5px `border/primary`, subtle text.  Dark theme: no fill, the
+//           panel shows through.  Light theme: `surface/primary/default`.
+//   hover   the text turns `body`.  Dark theme: the dark button fill,
+//           `surface/primary/default` (#1b1b1b, below the panel's #282828).
+//           Light theme: the fill lightens to `…/default-hover`.
 //   active  the border turns `border/action`, the text `body` — an open
-//           menu's trigger, a toggle that is on, the selected filter
+//           menu's trigger, a toggle that is on, the selected filter.  Dark
+//           theme: the hover's dark fill as well.
+//
+// The dark theme's "no fill at rest, dark fill under the pointer and while
+// open" was the Event Log toolbar's (Messages, Filter, Columns); it is every
+// button's now (Nikolay, 2026-12-14: "no fills in any buttons in the panels,
+// dark fill on hover… follow the example of the Event Log buttons").
 //
 // Size is NOT part of it: each button keeps its height, padding and corners.
 // Primary buttons keep their action fill; segmented tabs keep the tab look.
 BUTTON_BORDER_WIDTH = 0.03125rem
 BUTTON_BORDER_COLOR = colors-ui-border-primary
+BUTTON_IS_LIGHT = COLOR_MODE is defined and COLOR_MODE == "Light"
 
 control-button()
   border: BUTTON_BORDER_WIDTH solid BUTTON_BORDER_COLOR
-  background-color: colors-ui-surface-primary-default
+  background-color: by-mode(transparent, colors-ui-surface-primary-default)
   color: colors-ui-text-primary-body-subtle
   transition: BUTTON_TRANSITION
 
 control-button-hover()
-  background-color: colors-ui-surface-primary-default-hover
+  background-color: by-mode(colors-ui-surface-primary-default, colors-ui-surface-primary-default-hover)
   color: colors-ui-text-primary-body
 
+// The ACTIVE LINE of a button — on, open, pressed — in every button, icon
+// buttons included.  Dark: the 0.5px border in `border/action` (brand/500).
+// Light: 1px of brand/600 (indigo-600, #4f46e5), because brand/500 at 0.5px
+// reads faint on the light ground — the Event Log toolbar's look, now every
+// button's (Nikolay, 2026-12-14).  The second 0.5px is drawn just inside the
+// border, so the box and everything in it stay where they are when the button
+// turns on.  `!important` on it: a button clicked open keeps the focus, and the
+// mouse-focus rule (`*:focus:not(:focus-visible)`, shared_widgets.styl) takes
+// every box-shadow away.  The keyboard focus ring is an outline, not this.
+// `important` also marks the border colour, for the buttons whose resting
+// border is itself `!important`.
+BUTTON_ACTIVE_COLOR = by-mode(colors-ui-border-action, colors-brand-600)
+
+button-active-line(important = false)
+  if important
+    border-color: BUTTON_ACTIVE_COLOR !important
+  else
+    border-color: BUTTON_ACTIVE_COLOR
+  if BUTTON_IS_LIGHT
+    box-shadow: inset 0 0 0 BUTTON_BORDER_WIDTH BUTTON_ACTIVE_COLOR !important
+
 control-button-active()
-  border-color: colors-ui-border-action
+  button-active-line()
   color: colors-ui-text-primary-body
+  if not BUTTON_IS_LIGHT
+    background-color: colors-ui-surface-primary-default
 
 // D-55: every icon button INSIDE THE CODE EDITOR — the Flow chip's "Show the
 // full value" eye and "Find where this value came from" badge, the find bar's
@@ -256,9 +290,11 @@ editor-icon-button(mark = null)
     else
       color: colors-ui-icon-primary-default
 
+  // No border here, so the whole active line is drawn inside the edge: the
+  // dark hairline, or the light theme's 1px (`button-active-line`).
   &[aria-pressed="true"],
   &[aria-expanded="true"]
-    box-shadow: inset 0 0 0 BUTTON_BORDER_WIDTH colors-ui-border-action
+    box-shadow: inset 0 0 0 by-mode(BUTTON_BORDER_WIDTH, 2 * BUTTON_BORDER_WIDTH) BUTTON_ACTIVE_COLOR !important
 
   &:focus-visible
     key-focus()
@@ -553,11 +589,33 @@ button
   border: BUTTON_BORDER_WIDTH solid BUTTON_BORDER_COLOR !important
 
   &.open
-    border-color: colors-ui-border-action !important
+    button-active-line(true)
 
 #close-element
   // The same × as the strip tabs and the tab list (D-01).
   button-icon(ICON_CLOSE_SM)
+
+// D-54: a close button INSIDE a panel — the × that removes a Scratchpad value
+// or pinned chain, closes the report panel or a tracepoint's results — is the
+// bare × icon: no outline, no fill until hover (Nikolay, 2026-12-11).  Give
+// the button the `ct-panel-close` class beside its size class
+// (`ct-button-image-sm-secondary`); that class is left out of the icon-button
+// outline further down.  The × on a panel's tab is tab chrome, not panel
+// content, and keeps its own look.  Its hover is every button's hover fill
+// (`control-button-hover`: the dark fill in the dark theme, Nikolay,
+// 2026-12-14).  This rule went missing when part 11 was merged, and the ×
+// took the outlined, filled secondary look; it is back as it was written.
+panel-close-button()
+  button-icon(ICON_CLOSE_SM)
+  border: 0 !important
+  background-color: transparent !important
+  color: colors-ui-icon-primary-default
+
+  &:hover:not(:disabled)
+    background-color: by-mode(colors-ui-surface-primary-default, colors-ui-surface-primary-default-hover) !important
+
+.ct-panel-close
+  panel-close-button()
 
 #backward-loop
   button-icon(ICON_CHEVRON_LEFT)
@@ -876,6 +934,33 @@ tooltip-look()
 .ct-origin-icon-hourglass .ct-origin-badge-icon
   mask-image: url("../../public/resources/origin-icons/hourglass.svg")
 
+// Inside a Flow value chip the button is part of the chip, not a control
+// beside it.  The chip is one editor line tall (18px by default, and it grows
+// with the editor's font), which a 20px bordered button overflowed by a pixel
+// above and below — and, not looked up yet, it was an EMPTY dashed box.
+//
+// So here it has no border and no fill of its own (the chip is its surface),
+// it is exactly as tall as the chip, and its icon is the quiet colour of the
+// chip's name until the pointer or the keyboard reaches it: a Flow line can
+// hold dozens of these.
+//
+// `1lh` is the element's own line height, and the chip sets its line height to
+// its height (`ui/flow.nim`), so inheriting the line height makes `1lh` the
+// chip's height at any editor font size.  Quoted, or Stylus rejects the unit.
+.ct-omni-value > .ct-origin-badge
+  line-height: inherit
+  flex: 0 0 unquote("1lh") !important
+  width: unquote("1lh")
+  height: unquote("1lh")
+  // The editor's icon button (D-55): no border or fill at rest, the quiet
+  // icon colour, the hover fill and the bright icon on hover and focus.
+  editor-icon-button('.ct-origin-badge-icon')
+
+  // 2px smaller than the chip: 16px, the icon's own size, in the default chip.
+  .ct-origin-badge-icon
+    width: unquote("calc(1lh - 0.125rem)")
+    height: unquote("calc(1lh - 0.125rem)")
+
 // Every icon button carries the button look's border (BUTTON_BORDER_*, top of
 // this file) and 6px corners, and answers hover and active as every other
 // button does — the fill and the text change, not the border (Nikolay,
@@ -903,4 +988,4 @@ tooltip-look()
   &.open
   &.active
   &[aria-expanded="true"]
-    border-color: colors-ui-border-action !important
+    button-active-line(true)
