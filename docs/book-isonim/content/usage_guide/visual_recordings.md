@@ -20,23 +20,23 @@ When you open a compatible visual trace in CodeTracer, the GUI performs the extr
 Use `ct record` with the interpose recording path. The `--use-interpose` flag routes through the MCR backend and captures graphics API calls:
 
 ```sh
-ct record --use-interpose -o /tmp/demo.ct -- /path/to/program --args
+ct record --use-interpose -o /tmp/demo-trace -- /path/to/program --args
 ```
 
 For OpenGL tests in headless or CI environments, software rendering can make the result more reproducible:
 
 ```sh
-LIBGL_ALWAYS_SOFTWARE=1 ct record --use-interpose -o /tmp/demo.ct -- /path/to/program
+LIBGL_ALWAYS_SOFTWARE=1 ct record --use-interpose -o /tmp/demo-trace -- /path/to/program
 ```
 
-The output is a CTFS `.ct` file. It contains the native execution trace and the captured graphics events needed for visual replay. Keep this file as the artifact to share, import, or open later.
+`-o` names an output folder, not a file. The recording is written into that folder as a CTFS `.ct` file (shown below as `<name>.ct`; list the folder to see the exact name). It contains the native execution trace and the captured graphics events needed for visual replay. Keep this file as the artifact to share, import, or open later.
 
 ## Opening the trace in CodeTracer
 
 Open the `.ct` file from the startup screen with **Open local trace**, or launch CodeTracer directly with a trace path:
 
 ```sh
-ct host --trace-path=/tmp/demo.ct
+ct host --trace-path=/tmp/demo-trace/<name>.ct
 ```
 
 For normal replay workflows, use the same GUI entry points you use for other traces. CodeTracer detects compatible MCR `.ct` files and marks the session as visual replay capable.
@@ -74,7 +74,7 @@ Click any screenshot to open the generated full-size image.
 The GUI normally manages this pipeline, but the lower-level commands are useful for diagnostics:
 
 ```sh
-ct trace extract-gfx -o /tmp/demo-gfx /tmp/demo.ct
+ct trace extract-gfx -o /tmp/demo-gfx /tmp/demo-trace/<name>.ct
 ct gfx-replay --gfx-stream /tmp/demo-gfx --http --port 9000
 ```
 
