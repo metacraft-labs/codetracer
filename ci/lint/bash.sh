@@ -95,6 +95,9 @@ lint_step "tools this stage invokes are present" \
 shellcheck_in_parallel() {
 	printf '%s\0' "$@" | xargs -0 -P "$(nproc)" -n 4 shellcheck
 }
+lint_step "workflows: no 'secrets: inherit' (SEC-787)" \
+	bash ci/test/no-secrets-inherit.sh
+
 lint_step "shellcheck: CI scripts" \
 	shellcheck_in_parallel ci/**/*.sh
 

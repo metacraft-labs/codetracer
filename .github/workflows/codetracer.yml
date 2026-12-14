@@ -77,7 +77,6 @@ jobs:
       contents: read
       id-token: write
     uses: ./.github/workflows/windows-bootstrap-smoke.yml
-    secrets: inherit
 
   origin-dap-windows:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['origin-dap-windows']) }}
@@ -87,7 +86,9 @@ jobs:
       contents: read
       id-token: write
     uses: ./.github/workflows/origin-dap-windows.yml
-    secrets: inherit
+    secrets:
+      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
   origin-dap-windows-toolchain:
     needs: select
@@ -97,7 +98,6 @@ jobs:
       contents: read
       id-token: write
     uses: ./.github/workflows/origin-dap-windows-toolchain.yml
-    secrets: inherit
 
   origin-dap-windows-nightly:
     # The job is in .github/workflows/origin-dap-windows-nightly.yml.
@@ -107,7 +107,9 @@ jobs:
       contents: read
       id-token: write
     uses: ./.github/workflows/origin-dap-windows-nightly.yml
-    secrets: inherit
+    secrets:
+      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
   windows-named-pipe-tests:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['windows-named-pipe-tests']) }}
@@ -117,7 +119,6 @@ jobs:
       contents: read
       id-token: write
     uses: ./.github/workflows/windows-named-pipe-tests.yml
-    secrets: inherit
 
   windows-rust-components:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['windows-rust-components']) }}
@@ -127,7 +128,9 @@ jobs:
       contents: read
       id-token: write
     uses: ./.github/workflows/windows-rust-components.yml
-    secrets: inherit
+    secrets:
+      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
   windows-headless-test:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['windows-headless-test']) }}
@@ -139,7 +142,9 @@ jobs:
       contents: read
       id-token: write
     uses: ./.github/workflows/windows-headless-test.yml
-    secrets: inherit
+    secrets:
+      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
   lint-bash:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['lint-bash']) }}
@@ -1211,7 +1216,10 @@ jobs:
       contents: read
       id-token: write
     uses: ./.github/workflows/viewmodel-tests.yml
-    secrets: inherit
+    secrets:
+      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
   viewmodel-tests-wasm:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['viewmodel-tests-wasm']) }}
@@ -1221,7 +1229,10 @@ jobs:
       contents: read
       id-token: write
     uses: ./.github/workflows/viewmodel-tests-wasm.yml
-    secrets: inherit
+    secrets:
+      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
 
   viewmodel-tests-wasm-parity:
@@ -1232,7 +1243,10 @@ jobs:
       contents: read
       id-token: write
     uses: ./.github/workflows/viewmodel-tests-wasm-parity.yml
-    secrets: inherit
+    secrets:
+      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
   ct-build:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['ct-build']) }}
@@ -1240,7 +1254,10 @@ jobs:
     # The job is in ct-build.yml: build-once and the windowed shim, once per
     # run, for the TUI and GPUI shards.
     uses: ./.github/workflows/ct-build.yml
-    secrets: inherit
+    secrets:
+      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
   visual-replay-tools:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['visual-replay-tools']) }}
@@ -1251,7 +1268,10 @@ jobs:
     # run without it (`needs.ct-build.result` below): a missing artifact makes
     # them build the tools themselves, as before.
     uses: ./.github/workflows/visual-replay-tools.yml
-    secrets: inherit
+    secrets:
+      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
   tui-tests:
     # The job is in tui-tests.yml; it takes ct from ct-build. The shards that
@@ -1266,7 +1286,10 @@ jobs:
       id-token: write
       actions: read
     uses: ./.github/workflows/tui-tests.yml
-    secrets: inherit
+    secrets:
+      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
     with:
       exclude: ${{ inputs.jobs && needs.select.outputs.tui-exclude || '[]' }}
 
@@ -1281,7 +1304,10 @@ jobs:
       id-token: write
       actions: read
     uses: ./.github/workflows/scenario-lanes.yml
-    secrets: inherit
+    secrets:
+      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
     with:
       legs: ${{ inputs.jobs && needs.select.outputs.scenario-legs || '' }}
 
@@ -1431,7 +1457,10 @@ jobs:
       id-token: write
       actions: read
     uses: ./.github/workflows/screen-oracle.yml
-    secrets: inherit
+    secrets:
+      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
   gpui-window-captures:
     # The job is in gpui-window-captures.yml; it takes ct from ct-build. The shards that
@@ -1446,7 +1475,10 @@ jobs:
       id-token: write
       actions: read
     uses: ./.github/workflows/gpui-window-captures.yml
-    secrets: inherit
+    secrets:
+      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
     with:
       exclude: ${{ inputs.jobs && needs.select.outputs.gpui-exclude || '[]' }}
 
@@ -3227,7 +3259,10 @@ jobs:
       contents: read
       id-token: write
     uses: ./.github/workflows/test-ui-tests.yml
-    secrets: inherit
+    secrets:
+      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
   test-ui-tests-rr:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['test-ui-tests-rr']) }}
@@ -3237,7 +3272,10 @@ jobs:
       contents: read
       id-token: write
     uses: ./.github/workflows/test-ui-tests-rr.yml
-    secrets: inherit
+    secrets:
+      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
   visual-replay-regression-gate:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['visual-replay-regression-gate']) }}

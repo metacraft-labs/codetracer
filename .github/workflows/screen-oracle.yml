@@ -9,6 +9,13 @@ name: Screen oracle
 # because the ViewModel job already runs past its bound before its last steps.
 on:
   workflow_call:
+    secrets:
+      ATTIC_TOKEN:
+        required: false
+      CI_TOKEN_PROVIDER_APP_ID:
+        required: false
+      CI_TOKEN_PROVIDER_PRIVATE_KEY:
+        required: false
 
 permissions:
   contents: read

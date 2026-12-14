@@ -1,6 +1,13 @@
 name: Build the visual replay tools for the shards
 on:
   workflow_call:
+    secrets:
+      ATTIC_TOKEN:
+        required: false
+      CI_TOKEN_PROVIDER_APP_ID:
+        required: false
+      CI_TOKEN_PROVIDER_PRIVATE_KEY:
+        required: false
 
 # ct-native-replay (with its test licence's verifying key), ct_gfx_player and
 # ct-mcr, built ONCE per run, in parallel with ct-build, for the shards whose

@@ -3,6 +3,13 @@ name: scenario-lanes
 # concurrency group, the job's `needs:` (ct-build) and ci-verdict's view of it.
 on:
   workflow_call:
+    secrets:
+      ATTIC_TOKEN:
+        required: false
+      CI_TOKEN_PROVIDER_APP_ID:
+        required: false
+      CI_TOKEN_PROVIDER_PRIVATE_KEY:
+        required: false
     inputs:
       legs:
         # A filtered dispatch (codetracer.yml's `jobs` input, ci/ci-job-select.sh):

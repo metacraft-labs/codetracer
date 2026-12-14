@@ -4,6 +4,13 @@ name: TUI tests
 # reached GitHub's 512,000-byte limit (ci/test/workflow-file-size-test.sh).
 on:
   workflow_call:
+    secrets:
+      ATTIC_TOKEN:
+        required: false
+      CI_TOKEN_PROVIDER_APP_ID:
+        required: false
+      CI_TOKEN_PROVIDER_PRIVATE_KEY:
+        required: false
     inputs:
       exclude:
         # A filtered dispatch (codetracer.yml's `jobs` input,
