@@ -1138,6 +1138,69 @@ func panelsSection(): CodeTracerStorySection =
         description: "Focused Flow editor comparing single if, compound && mixed (green + red), " &
           "&& short-circuit (red + skipped), || short-circuit (green + skipped), || mixed, " &
           "else if with Noir &, uncolored plain else with dimmed body, and standalone boolean expression"),
+      CodeTracerStory(
+        exportName: "FlowModeParallelColumns",
+        name: "Flow Mode: Parallel Columns + Legends",
+        frameTitle: "src/settlement_engine.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "parallel",
+        state: "data",
+        description: "Omniscience Parallel Columns Overlay with sticky expression legend headers " &
+          "(vault_u64 | min_reserve | commitment | total_debit | fee | i | amount | debit | headroom | reserve_ok), " &
+          "indentation guides, and Before / After / Before->After value transitions"),
+      CodeTracerStory(
+        exportName: "FlowModeMultiline",
+        name: "Flow Mode: Multiline (Under Variables)",
+        frameTitle: "src/settlement_engine.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "multiline",
+        state: "data",
+        description: "Omniscience Multiline between-lines visualization anchoring each variable value " &
+          "directly beneath its source identifier with crisp connectors and horizontal collision avoidance"),
+      CodeTracerStory(
+        exportName: "FlowModeInline",
+        name: "Flow Mode: Inline (Token-Level Inlays)",
+        frameTitle: "src/settlement_engine.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "inline",
+        state: "data",
+        description: "Omniscience true mid-line token-level inline value inlays embedded directly beside " &
+          "each identifier, with Before->After delta pills and clickable eye-icon full-value popover for 30ch+ values"),
+      CodeTracerStory(
+        exportName: "FlowLoopTimelineOuterFocus",
+        name: "Flow Mode: Zoomable Loop Timeline (Outer Focused)",
+        frameTitle: "src/batch_verifier.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "timeline-outer",
+        state: "data",
+        description: "Focus-driven Zoomable Loop-Iteration Timeline with Outer Loop (4 batches) focused " &
+          "in legible LoopValues columns, nested Inner Loop (64 passes) and Sibling Loop (48 steps) compressed " &
+          "into pixel-hover Continuous strips, with live zoom controls and click-to-focus switching"),
+      CodeTracerStory(
+        exportName: "FlowLoopTimelineInnerFocus",
+        name: "Flow Mode: Zoomable Loop Timeline (Inner Focused)",
+        frameTitle: "src/batch_verifier.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "timeline-inner",
+        state: "data",
+        description: "Focus-driven Zoomable Loop-Iteration Timeline with Inner Loop (16 notes/batch) focused " &
+          "in legible LoopValues columns, Outer Loop stretched horizontally to frame its nested child columns, " &
+          "and Sibling 48-step checksum loop compressed to a Continuous pixel-hover strip"),
+      CodeTracerStory(
+        exportName: "FlowModesInteractive",
+        name: "Flow Modes: Interactive Switcher",
+        frameTitle: "Flow Display Modes",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "interactive",
+        state: "data",
+        description: "Interactive Omniscience mode switcher with live tabs (Parallel Columns | Multiline | " &
+          "Inline | Loop Timeline) and Before / After / Before->After value filter on realistic Noir settlement code"),
       panel("FrameViewer", "Frame Viewer", "frame-viewer", check = "frame-viewer"),
       panel("PixelHistory", "Pixel History", "pixel-history"),
       panel("ShaderDebug", "Shader Debugger", "shader-debug"),
@@ -1375,6 +1438,16 @@ func layoutsSection(): CodeTracerStorySection =
             "noir-workbench", "agent-activity-expanded",
             description = "Full-screen CodeTracer workbench showing expanded Agent Activity " &
               "MCP tool cards (Value Origin and Tracepoint drawers open) beside LiveDiff Call 2 / 2"),
+      story("FlowDisplayModesWorkbench", "Flow Display Modes Workbench", "layout",
+            "flow-modes-workbench", "modes",
+            description = "Full-screen 1920x1080 CodeTracer debugging workbench with FILES, interactive " &
+              "Omniscience editor (Parallel Columns | Multiline | Inline | Loop Timeline + Before/After " &
+              "selector), VARIABLES, CALLTRACE, caption bar, and status bar"),
+      story("FlowZoomableLoopTimelineWorkbench", "Flow Zoomable Loop Timeline (Full Screen)", "layout",
+            "flow-modes-workbench", "timeline",
+            description = "Full-screen 1920x1080 CodeTracer debugging workbench focused on the nested " &
+              "4x16 + 48-step Zoomable Loop-Iteration Timeline with live loop focus pills, zoom bar, " &
+              "Continuous pixel-hover inspection popover, FILES, VARIABLES, and CALLTRACE"),
       story("StandaloneAppShell", "Standalone App Shell", "layout",
             "standalone-app-shell"),
       panel("Welcome", "Welcome", "welcome-screen"),

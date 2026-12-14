@@ -109,7 +109,9 @@ from ../common/types as ct import nil
 import ui/[agent_diff_review, flow_value_change_tracker, review_diff_editor, review_flow_selection]
 import viewmodel/viewmodels/[diff_document, context_expansion, review_flow_overlay]
 import viewmodel/views/isonim_unified_diff_view
-import stories/[noir_design_stories, review_story_data]
+import stories/[noir_design_stories, review_story_data, flow_display_modes_stories]
+import viewmodel/viewmodels/flow_layout
+import viewmodel/views/isonim_flow_display_modes_view
 import stories/story_fixtures
 import stories/visual_replay_story_client
 from viewmodel/viewmodels/editor_gutter_lanes import lineDecorationsWidthPx
@@ -3139,6 +3141,124 @@ proc mountNoirWorkbench(container: isonim_dom.Element; fixture: string): Dispose
     for i in countdown(disposers.high, 0): disposers[i]()
     container.innerHTML = ""
 
+proc mountFlowDisplayModes(container: isonim_dom.Element; fixture: string): DisposeProc =
+  ## Mounts all Omniscience / Flow display modes stories and the interactive
+  ## mode switcher through the shared `flow_layout` ViewModel engine.
+  case fixture
+  of "parallel":
+    mountFlowDisplayModesPanel(container, initialMode = fdmParallel, showModeTabs = false)
+  of "multiline":
+    mountFlowDisplayModesPanel(container, initialMode = fdmMultiline, showModeTabs = false)
+  of "inline":
+    mountFlowDisplayModesPanel(container, initialMode = fdmInline, showModeTabs = false)
+  of "timeline-outer":
+    mountFlowDisplayModesPanel(container, initialMode = fdmLoopTimeline,
+                               showModeTabs = false, timelineFocusedLoopId = 1,
+                               timelineZoomScale = 1.0)
+  of "timeline-inner":
+    mountFlowDisplayModesPanel(container, initialMode = fdmLoopTimeline,
+                               showModeTabs = false, timelineFocusedLoopId = 2,
+                               timelineZoomScale = 1.0)
+  of "interactive":
+    mountFlowDisplayModesPanel(container, initialMode = fdmParallel, showModeTabs = true)
+  else:
+    mountFlowDisplayModesPanel(container, initialMode = fdmParallel, showModeTabs = true)
+
+proc mountFlowModesVariables(container: isonim_dom.Element): DisposeProc =
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    store.debugger.val = DebuggerState(
+      location: Location(file: FlowModesSettlementPath, line: 11, column: 5, callstackDepth: 2),
+      rrTicks: 112'u64, status: dsIdle, threadId: 1'u32)
+    store.locals.codeStateLine.val = "11 | let headroom = vault_u64 - total_debit - min_reserve;"
+    store.locals.locals.val = flowModesLocals()
+    store.locals.globals.val = @[]
+    let vm = createStateVM(store)
+    vm.selectPath("total_debit")
+    drainPlatformCallbacks()
+    mountIsoNimStatePanel(container, vm)
+    return proc() = vm.dispose())
+
+proc mountFlowModesCalltrace(container: isonim_dom.Element): DisposeProc =
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let lines = flowModesCalltraceLines()
+    store.calltrace.lines.val = lines
+    store.calltrace.args.val = flowModesCalltraceArgs()
+    store.calltrace.totalCallsCount.val = uint64(lines.len)
+    store.calltrace.finished.val = true
+    let vm = createCalltraceVM(store)
+    vm.setViewport(Viewport(rows: 24))
+    vm.selectEntry(some(2'i64))
+    discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
+      renderCalltracePanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)))
+    return proc() = vm.dispose())
+
+proc mountFlowModesFilesystem(container: isonim_dom.Element): DisposeProc =
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let vm = createFilesystemVM(store)
+    vm.setRoot(flowModesFilesystem())
+    vm.expandPath("/workspace/zk_settlement")
+    vm.expandPath("/workspace/zk_settlement/src")
+    vm.setDiffEntries(@[])
+    discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
+      renderFilesystemPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)))
+    return proc() = vm.dispose())
+
+proc mountFlowModesWorkbench(container: isonim_dom.Element; fixture: string): DisposeProc =
+  ## Full-screen 1920x1080 CodeTracer workbenches demonstrating all Flow
+  ## display modes (`modes`) and the full-screen Zoomable Loop-Iteration
+  ## Timeline (`timeline`).
+  let r = WebRenderer()
+  var disposers: seq[DisposeProc] = @[]
+  let menuHost = createHost(container, "div", "menu")
+  isonim_dom.setAttribute(menuHost, cstring"class", cstring"menu")
+  disposers.add fillDebugCaptionBar(r, menuHost, @[
+    SessionTabRecord(label: "noir-zk-settlement"),
+    SessionTabRecord(label: "batch-verifier-64x48"),
+  ])
+
+  let rootContainer = createHost(container, "div", "root-container")
+  let layoutRow = createHost(rootContainer, "div", "auto-hide-layout-row")
+  discard createHost(layoutRow, "div", "auto-hide-strip-left")
+  let root = createHost(layoutRow, "div", "ROOT")
+  let session = createHost(root, "div", "session-container-0")
+  isonim_dom.setAttribute(session, cstring"class", cstring"session-container")
+  discard createHost(session, "section", "main")
+  discard createHost(layoutRow, "div", "auto-hide-strip-right")
+  isonim_dom.setAttribute(root, cstring"style", cstring(
+    "display: flex; flex: 1 1 auto; width: 100%; height: 100%; " &
+    "min-width: 0; min-height: 0"))
+  isonim_dom.setAttribute(session, cstring"style", cstring(
+    "flex: 1 1 auto; width: 100%; height: 100%; min-width: 0; min-height: 0"))
+
+  let row = storyStackRow(session)
+  disposers.add mountFlowModesFilesystem(stack(row, "FILES", "0 0 15%"))
+  if fixture == "timeline":
+    disposers.add mountFlowDisplayModesPanel(
+      stack(row, "src/batch_verifier.nr · Zoomable Loop Timeline", "1 1 0"),
+      initialMode = fdmLoopTimeline,
+      showModeTabs = true,
+      timelineFocusedLoopId = 1,
+      timelineZoomScale = 1.0)
+    let side = column(row, "0 0 24%")
+    disposers.add mountFlowModesVariables(stack(side, "VARIABLES", "1 1 0"))
+    disposers.add mountFlowModesCalltrace(stack(side, "CALLTRACE", "1 1 0"))
+    renderNoirStatusBar(r, rootContainer, "src/batch_verifier.nr:14 (4×16 + 48 loop timeline)")
+  else:
+    disposers.add mountFlowDisplayModesPanel(
+      stack(row, "src/settlement_engine.nr · Omniscience Display Modes", "1 1 0"),
+      initialMode = fdmParallel,
+      showModeTabs = true,
+      timelineFocusedLoopId = 1,
+      timelineZoomScale = 1.0)
+    let side = column(row, "0 0 24%")
+    disposers.add mountFlowModesVariables(stack(side, "VARIABLES", "1 1 0"))
+    disposers.add mountFlowModesCalltrace(stack(side, "CALLTRACE", "1 1 0"))
+    renderNoirStatusBar(r, rootContainer, "src/settlement_engine.nr:11 (pass 2 / 4)")
+
+  return proc() =
+    for i in countdown(disposers.high, 0): disposers[i]()
+    container.innerHTML = ""
+
 proc mountLayout(container: isonim_dom.Element; name, fixture: string): DisposeProc =
   if name == "agentic-window":
     # A whole window, caption bar and status bar included.
@@ -3146,6 +3266,9 @@ proc mountLayout(container: isonim_dom.Element; name, fixture: string): DisposeP
   if name == "noir-workbench":
     # Full-screen Noir design-iteration workbenches.
     return mountNoirWorkbench(container, fixture)
+  if name == "flow-modes-workbench":
+    # Full-screen Omniscience / Flow display modes & zoomable loop timeline workbenches.
+    return mountFlowModesWorkbench(container, fixture)
   if name == "deepreview":
     # The VCS panel and the diff tab side by side, as a review opens them.
     return mountDeepReview(container, fixture)
@@ -3269,6 +3392,7 @@ proc mountCodeTracerStory*(container: isonim_dom.Element;
     of "event-log-messages": mountEventLogMessages(container, f)
     of "filesystem": mountFilesystem(container, f)
     of "flow": mountFlow(container, f)
+    of "flow-display-modes": mountFlowDisplayModes(container, f)
     of "flow-if-expressions": mountNoirFlowIfExpressions(container, f)
     of "livediff-noir": mountNoirLiveDiff(container, f)
     of "frame-viewer": mountFrameViewer(container, f)

@@ -77,7 +77,7 @@
 ## the backend has no business making, because they depend on source text and
 ## on what the surface is going to draw.
 
-import std/[algorithm, json, strutils, tables]
+import std/[algorithm, json, math, strutils, tables]
 
 import ../../ui/flow_loop_math
 import ../json_ints
@@ -1456,3 +1456,810 @@ func computeFlowLayout*(window: FlowLayoutWindow;
         layout.labels.add(label)
 
     result.lines.add(layout)
+
+# ---------------------------------------------------------------------------
+# 9. Display modes & Zoomable Loop-Iteration Timeline
+#    (Parallel Columns + Legends, Multiline Under-Variables, Token-Level
+#     Inline Inlays, and Focus-Driven Zoomable Loop Timeline)
+# ---------------------------------------------------------------------------
+
+type
+  FlowDisplayMode* = enum
+    ## The four Omniscience inline variable visualization modes.
+    fdmParallel
+    fdmMultiline
+    fdmInline
+    fdmLoopTimeline
+
+  FlowValueDisplayFilter* = enum
+    ## Which side(s) of a recorded step value the user asked to display.
+    fvdfBefore
+    fvdfAfter
+    fvdfBeforeAndAfter
+
+  FlowExprValueInput* = object
+    ## One recorded variable/expression value on a source line.
+    name*: string
+    beforeText*: string
+    afterText*: string
+    hasBefore*: bool
+    hasAfter*: bool
+    tooltip*: string
+
+  FlowFormattedValue* = object
+    ## Formatted value payload after applying `FlowValueDisplayFilter` and
+    ## truncation (`maxValueChars`).
+    displayText*: string
+    beforeDisplay*: string
+    afterDisplay*: string
+    fullText*: string
+    mode*: FlowValueMode
+    changed*: bool
+    truncated*: bool
+
+  FlowParallelLineInput* = object
+    ## Input line for `computeParallelColumnGrid`.
+    line*: int
+    sourceText*: string
+    values*: seq[FlowExprValueInput]
+
+  FlowParallelLegendCol* = object
+    ## One header column in the Parallel Columns legend strip.
+    name*: string
+    charWidth*: int
+    sharePercent*: float
+
+  FlowParallelCell* = object
+    ## One grid cell aligned under its `FlowParallelLegendCol`.
+    present*: bool
+    name*: string
+    displayText*: string
+    beforeText*: string
+    afterText*: string
+    fullText*: string
+    mode*: FlowValueMode
+    changed*: bool
+    truncated*: bool
+
+  FlowParallelRowLayout* = object
+    ## One source line's row in the Parallel Columns overlay.
+    line*: int
+    indentLevel*: int
+    cells*: seq[FlowParallelCell]
+
+  FlowParallelGridPlan* = object
+    ## Complete aligned Parallel Columns table (legend + rows).
+    legend*: seq[FlowParallelLegendCol]
+    rows*: seq[FlowParallelRowLayout]
+    totalChars*: int
+
+  FlowMultilineAnnotation* = object
+    ## One between-lines annotation placed directly underneath its source
+    ## identifier with horizontal collision avoidance.
+    name*: string
+    value*: string
+    beforeText*: string
+    afterText*: string
+    fullValue*: string
+    mode*: FlowValueMode
+    changed*: bool
+    truncated*: bool
+    targetCol*: int
+      ## 0-based character offset in `sourceLine` (or fallback column).
+    foundInSource*: bool
+    anchorX*: float
+      ## Exact horizontal pixel coordinate of `targetCol`.
+    pillX*: float
+      ## Collision-resolved horizontal pixel left edge of the value pill.
+    pillWidth*: float
+      ## Width budget of the value pill in pixels.
+    needsConnector*: bool
+      ## True when a vertical/stepped guide connector links the pill up to
+      ## the identifier in the source line.
+
+  FlowInlineInlay* = object
+    ## One true token-level inline inlay embedded directly beside its
+    ## identifier inside the source line.
+    name*: string
+    displayText*: string
+    beforeText*: string
+    afterText*: string
+    fullText*: string
+    mode*: FlowValueMode
+    changed*: bool
+    truncated*: bool
+    tokenStartCol*: int
+      ## 0-based start offset of the identifier in `sourceLine`.
+    insertCol*: int
+      ## 0-based insertion offset right after the identifier token.
+    anchorColumn*: int
+      ## 1-based Monaco-compatible column (`inlineLabelAnchorColumn`).
+    foundInSource*: bool
+
+  TimelineTier* = enum
+    ## Automatic visual density tier for a loop's iteration columns.
+    ttValues       ## Full legible variable values (`widthPx >= minLegiblePx`).
+    ttShrinked     ## Compact tick columns (`minShrinkPx <= widthPx < minLegiblePx`).
+    ttContinuous   ## Gapless pixel-density strip (`widthPx < minShrinkPx`), values on hover.
+
+  TimelineBranchState* = enum
+    ## Per-iteration branch / outcome classification for subtle strip coloring.
+    tbsNeutral
+    tbsTaken
+    tbsNotTaken
+    tbsWarning
+
+  TimelineIterValue* = object
+    ## One variable recorded during a specific loop iteration.
+    name*: string
+    value*: string
+    beforeText*: string
+    afterText*: string
+    changed*: bool
+    line*: int
+
+  TimelineLoopSpec* = object
+    ## Hierarchical description of one loop (outer, nested child, or sibling)
+    ## in a Zoomable Loop-Iteration Timeline.
+    loopId*: int
+    parentLoopId*: int
+      ## `-1` for top-level loops; otherwise the enclosing parent's `loopId`.
+    label*: string
+    firstLine*: int
+    lastLine*: int
+    iterationCount*: int
+    perIterationValues*: seq[seq[TimelineIterValue]]
+    perIterationBranchState*: seq[TimelineBranchState]
+    perIterationSummary*: seq[string]
+
+  TimelineColumnLayout* = object
+    ## Computed horizontal geometry and density tier for one iteration column.
+    loopId*: int
+    iteration*: int
+    parentIteration*: int
+    xPx*: float
+    widthPx*: float
+    tier*: TimelineTier
+    valueSummary*: string
+    changed*: bool
+    branchState*: TimelineBranchState
+    intensity*: float
+      ## Normalized `[0.0, 1.0]` visual weight for pixel-density strip shading.
+
+  TimelineLoopTrack* = object
+    ## All computed columns and state for one loop on the shared timeline.
+    loopId*: int
+    parentLoopId*: int
+    depth*: int
+    label*: string
+    firstLine*: int
+    lastLine*: int
+    focused*: bool
+    stretched*: bool
+      ## True when this loop is an ancestor stretched to frame a focused child.
+    compressed*: bool
+      ## True when this loop is compressed relative to the focused loop.
+    tier*: TimelineTier
+    iterationCount*: int
+    columnWidthPx*: float
+    xPx*: float
+    totalWidthPx*: float
+    columns*: seq[TimelineColumnLayout]
+
+  ZoomableLoopTimelineLayout* = object
+    ## Coherent multi-loop horizontal timeline layout.
+    focusedLoopId*: int
+    zoomScale*: float
+    viewportWidthPx*: float
+    totalWidthPx*: float
+    minLegiblePx*: float
+    minShrinkPx*: float
+    tracks*: seq[TimelineLoopTrack]
+
+  TimelineHoverResult* = object
+    ## Deterministic pixel hit-test result for a loop timeline track.
+    hit*: bool
+    loopId*: int
+    loopLabel*: string
+    iteration*: int
+    parentIteration*: int
+    line*: int
+    tier*: TimelineTier
+    values*: seq[TimelineIterValue]
+    valueSummary*: string
+    changed*: bool
+    branchState*: TimelineBranchState
+    anchorXPx*: float
+    columnWidthPx*: float
+
+const
+  DefaultFlowInlineMaxChars* = 30
+  TimelineMinZoom* = 0.08
+  TimelineMaxZoom* = 8.0
+  TimelineTopLevelGapPx* = 16.0
+
+func truncateFlowValue*(text: string;
+                        maxChars: int = DefaultFlowInlineMaxChars):
+    tuple[display: string, truncated: bool] =
+  ## Truncate a long rendered value to `maxChars` characters, signalling when
+  ## a full-value eye-icon popover should be offered.
+  if maxChars > 0 and text.len > maxChars:
+    let keep = max(1, maxChars - 1)
+    (display: text[0 ..< keep] & "…", truncated: true)
+  else:
+    (display: text, truncated: false)
+
+func formatFlowExprValue*(item: FlowExprValueInput;
+                          filter: FlowValueDisplayFilter = fvdfBeforeAndAfter;
+                          maxChars: int = DefaultFlowInlineMaxChars):
+    FlowFormattedValue =
+  ## Format one recorded expression value according to the user's Before /
+  ## After / Before→After filter and `maxChars` truncation cap.
+  let changed = item.hasBefore and item.hasAfter and
+    item.beforeText != item.afterText
+  case filter
+  of fvdfBefore:
+    let raw = if item.hasBefore: item.beforeText else: item.afterText
+    let (disp, trunc) = truncateFlowValue(raw, maxChars)
+    FlowFormattedValue(
+      displayText: disp,
+      beforeDisplay: disp,
+      afterDisplay: "",
+      fullText: raw,
+      mode: fvmBefore,
+      changed: changed,
+      truncated: trunc)
+  of fvdfAfter:
+    let raw = if item.hasAfter: item.afterText else: item.beforeText
+    let (disp, trunc) = truncateFlowValue(raw, maxChars)
+    FlowFormattedValue(
+      displayText: disp,
+      beforeDisplay: "",
+      afterDisplay: disp,
+      fullText: raw,
+      mode: fvmAfter,
+      changed: changed,
+      truncated: trunc)
+  of fvdfBeforeAndAfter:
+    let resolved = resolveFlowValueModeForText(
+      item.beforeText, item.afterText, item.hasBefore, item.hasAfter)
+    case resolved
+    of fvmBefore:
+      let (disp, trunc) = truncateFlowValue(item.beforeText, maxChars)
+      FlowFormattedValue(
+        displayText: disp,
+        beforeDisplay: disp,
+        afterDisplay: "",
+        fullText: item.beforeText,
+        mode: fvmBefore,
+        changed: false,
+        truncated: trunc)
+    of fvmAfter:
+      let (disp, trunc) = truncateFlowValue(item.afterText, maxChars)
+      FlowFormattedValue(
+        displayText: "→" & disp,
+        beforeDisplay: "",
+        afterDisplay: disp,
+        fullText: item.afterText,
+        mode: fvmAfter,
+        changed: false,
+        truncated: trunc)
+    of fvmBeforeAndAfter:
+      let (bDisp, bTrunc) = truncateFlowValue(item.beforeText, maxChars)
+      let (aDisp, aTrunc) = truncateFlowValue(item.afterText, maxChars)
+      let full = item.beforeText & " → " & item.afterText
+      FlowFormattedValue(
+        displayText: bDisp & "→" & aDisp,
+        beforeDisplay: bDisp,
+        afterDisplay: aDisp,
+        fullText: full,
+        mode: fvmBeforeAndAfter,
+        changed: true,
+        truncated: bTrunc or aTrunc)
+
+func computeParallelColumnGrid*(
+    lines: openArray[FlowParallelLineInput];
+    tabSize: int = 4;
+    filter: FlowValueDisplayFilter = fvdfBeforeAndAfter;
+    maxValueChars: int = DefaultFlowInlineMaxChars): FlowParallelGridPlan =
+  ## Build a strictly aligned Parallel Columns Overlay grid with column-header
+  ## legends and per-line indentation tracking.
+  result = FlowParallelGridPlan(legend: @[], rows: @[], totalChars: 0)
+  let effectiveTab = if tabSize > 0: tabSize else: 4
+
+  var colNames: seq[string] = @[]
+  var colWidths: seq[int] = @[]
+
+  for ln in lines:
+    for v in ln.values:
+      if v.name.len == 0:
+        continue
+      let formatted = formatFlowExprValue(v, filter, maxValueChars)
+      var idx = -1
+      for i, existing in colNames:
+        if existing == v.name:
+          idx = i
+          break
+      let needed = max(MinExpressionChars,
+                       min(max(v.name.len, formatted.displayText.len), 24))
+      if idx < 0:
+        colNames.add(v.name)
+        colWidths.add(needed)
+      elif needed > colWidths[idx]:
+        colWidths[idx] = needed
+
+  var total = 0
+  for w in colWidths:
+    total += w
+  result.totalChars = total
+
+  for i in 0 ..< colNames.len:
+    let share = if total > 0: float(colWidths[i]) * 100.0 / float(total) else: 0.0
+    result.legend.add(FlowParallelLegendCol(
+      name: colNames[i],
+      charWidth: colWidths[i],
+      sharePercent: share))
+
+  for ln in lines:
+    var row = FlowParallelRowLayout(
+      line: ln.line,
+      indentLevel: sourceIndentLevel(ln.sourceText, effectiveTab),
+      cells: newSeq[FlowParallelCell](colNames.len))
+    for i, colName in colNames:
+      row.cells[i] = FlowParallelCell(present: false, name: colName)
+    for v in ln.values:
+      var colIdx = -1
+      for i, colName in colNames:
+        if colName == v.name:
+          colIdx = i
+          break
+      if colIdx >= 0:
+        let formatted = formatFlowExprValue(v, filter, maxValueChars)
+        row.cells[colIdx] = FlowParallelCell(
+          present: true,
+          name: v.name,
+          displayText: formatted.displayText,
+          beforeText: formatted.beforeDisplay,
+          afterText: formatted.afterDisplay,
+          fullText: formatted.fullText,
+          mode: formatted.mode,
+          changed: formatted.changed,
+          truncated: formatted.truncated)
+    result.rows.add(row)
+
+func computeMultilineAnnotations*(
+    sourceLine: string;
+    exprValues: openArray[FlowExprValueInput];
+    charWidthPx: float = 8.4;
+    filter: FlowValueDisplayFilter = fvdfBeforeAndAfter;
+    minGapPx: float = 8.0;
+    pillPadPx: float = 16.0;
+    maxValueChars: int = DefaultFlowInlineMaxChars;
+    includeName: bool = true):
+    seq[FlowMultilineAnnotation] =
+  ## Place each evaluated variable/expression directly beneath its exact
+  ## character column in `sourceLine`, resolving horizontal collisions cleanly
+  ## so adjacent value pills never overlap.
+  result = @[]
+  let cw = if charWidthPx > 0.0: charWidthPx else: 8.4
+  let gap = max(0.0, minGapPx)
+
+  var fallbackIdx = 0
+  for item in exprValues:
+    if item.name.len == 0:
+      continue
+    let foundCol = findExpressionColumn(sourceLine, item.name)
+    let found = foundCol >= 0
+    let col =
+      if found: foundCol
+      else:
+        let fb = fallbackExpressionColumn(sourceLine.len, fallbackIdx)
+        inc fallbackIdx
+        fb
+    let formatted = formatFlowExprValue(item, filter, maxValueChars)
+    let extraEyePx = if formatted.truncated: 18.0 else: 0.0
+    let nameOverhead = if includeName: item.name.len + 2 else: 0
+    let textCols = max(MinValueChars, nameOverhead + formatted.displayText.len)
+    let widthPx = max(float(textCols) * cw + pillPadPx + extraEyePx, 40.0)
+    let anchor = float(col) * cw
+    result.add(FlowMultilineAnnotation(
+      name: item.name,
+      value: formatted.displayText,
+      beforeText: formatted.beforeDisplay,
+      afterText: formatted.afterDisplay,
+      fullValue: formatted.fullText,
+      mode: formatted.mode,
+      changed: formatted.changed,
+      truncated: formatted.truncated,
+      targetCol: col,
+      foundInSource: found,
+      anchorX: anchor,
+      pillX: anchor,
+      pillWidth: widthPx,
+      needsConnector: found))
+
+  # Stable sort left-to-right by target source column.
+  result.sort(proc(a, b: FlowMultilineAnnotation): int =
+    cmp(a.targetCol, b.targetCol))
+
+  # Collision resolution pass: push overlapping pills rightwards with `gap`.
+  for i in 1 ..< result.len:
+    let prevRight = result[i - 1].pillX + result[i - 1].pillWidth + gap
+    if result[i].pillX < prevRight:
+      result[i].pillX = prevRight
+
+func computeInlineInlayPlacements*(
+    sourceLine: string;
+    exprValues: openArray[FlowExprValueInput];
+    filter: FlowValueDisplayFilter = fvdfBeforeAndAfter;
+    maxValueChars: int = DefaultFlowInlineMaxChars): seq[FlowInlineInlay] =
+  ## Compute exact token-end column insertion points right beside each
+  ## identifier/expression within `sourceLine`, ordered left-to-right so a
+  ## renderer can interleave code tokens and inline value pills in one pass.
+  result = @[]
+  for item in exprValues:
+    if item.name.len == 0:
+      continue
+    let foundCol = findExpressionColumn(sourceLine, item.name)
+    let found = foundCol >= 0
+    let startCol = if found: foundCol else: sourceLine.len
+    let insertCol = if found: foundCol + item.name.len else: sourceLine.len
+    let anchorCol =
+      if found: inlineLabelAnchorColumn(foundCol, item.name.len)
+      else: sourceLine.len + 1
+    let formatted = formatFlowExprValue(item, filter, maxValueChars)
+    result.add(FlowInlineInlay(
+      name: item.name,
+      displayText: formatted.displayText,
+      beforeText: formatted.beforeDisplay,
+      afterText: formatted.afterDisplay,
+      fullText: formatted.fullText,
+      mode: formatted.mode,
+      changed: formatted.changed,
+      truncated: formatted.truncated,
+      tokenStartCol: startCol,
+      insertCol: insertCol,
+      anchorColumn: anchorCol,
+      foundInSource: found))
+
+  result.sort(proc(a, b: FlowInlineInlay): int =
+    cmp(a.insertCol, b.insertCol))
+
+func classifyTimelineTier*(widthPx, minLegiblePx, minShrinkPx: float):
+    TimelineTier =
+  ## Map a loop iteration column's width in pixels onto one of the three
+  ## density tiers (`ttValues` <-> `ttShrinked` <-> `ttContinuous`).
+  if widthPx >= minLegiblePx:
+    ttValues
+  elif widthPx >= minShrinkPx:
+    ttShrinked
+  else:
+    ttContinuous
+
+func summarizeIterValues(values: openArray[TimelineIterValue]):
+    tuple[summary: string, changed: bool] =
+  var parts: seq[string] = @[]
+  var anyChanged = false
+  for v in values:
+    if v.changed:
+      anyChanged = true
+    if v.beforeText.len > 0 and v.afterText.len > 0 and v.beforeText != v.afterText:
+      parts.add(v.name & "=" & v.beforeText & "→" & v.afterText)
+    elif v.value.len > 0:
+      parts.add(v.name & "=" & v.value)
+    elif v.afterText.len > 0:
+      parts.add(v.name & "=" & v.afterText)
+    elif v.beforeText.len > 0:
+      parts.add(v.name & "=" & v.beforeText)
+  (summary: parts.join(", "), changed: anyChanged)
+
+func computeZoomableLoopTimeline*(
+    loops: openArray[TimelineLoopSpec];
+    focusedLoopId: int;
+    zoomScale: float = 1.0;
+    viewportWidthPx: float = 880.0;
+    minLegiblePx: float = 96.0;
+    minShrinkPx: float = 16.0): ZoomableLoopTimelineLayout =
+  ## Compute a single coherent horizontal time scale across nested and
+  ## sequential loops:
+  ##
+  ## - The focused loop's iterations size at legible `ttValues` width at
+  ##   `zoomScale = 1.0`.
+  ## - Ancestor/outer loops stretch horizontally to frame the exact combined
+  ##   span of their nested child iterations.
+  ## - Descendant/inner loops and unfocused sibling loops compress
+  ##   proportionally into `ttShrinked` or gapless `ttContinuous` pixel strips.
+  ## - Changing `zoomScale` stretches/compresses ALL loops smoothly across the
+  ##   three tiers.
+  let safeZoom = clamp(zoomScale, TimelineMinZoom, TimelineMaxZoom)
+  let safeViewport = max(160.0, viewportWidthPx)
+  let safeMinShrink = max(2.0, minShrinkPx)
+  let safeMinLegible = max(safeMinShrink + 8.0, minLegiblePx)
+
+  result = ZoomableLoopTimelineLayout(
+    focusedLoopId: focusedLoopId,
+    zoomScale: safeZoom,
+    viewportWidthPx: safeViewport,
+    totalWidthPx: 0.0,
+    minLegiblePx: safeMinLegible,
+    minShrinkPx: safeMinShrink,
+    tracks: @[])
+
+  if loops.len == 0:
+    return
+
+  func findLoopIdx(items: openArray[TimelineLoopSpec]; id: int): int =
+    for i, lp in items:
+      if lp.loopId == id:
+        return i
+    -1
+
+  var focusIdx = findLoopIdx(loops, focusedLoopId)
+  if focusIdx < 0:
+    focusIdx = 0
+  let effectiveFocusId = loops[focusIdx].loopId
+  result.focusedLoopId = effectiveFocusId
+
+  # Compute nesting depth for every loop (bounded to avoid cycles on malformed input).
+  var depths = newSeq[int](loops.len)
+  var topLevelIndices: seq[int] = @[]
+  for i in 0 ..< loops.len:
+    var d = 0
+    var cur = loops[i].parentLoopId
+    while cur >= 0 and d < loops.len:
+      let p = findLoopIdx(loops, cur)
+      if p < 0:
+        break
+      inc d
+      cur = loops[p].parentLoopId
+    depths[i] = d
+    if d == 0:
+      topLevelIndices.add(i)
+
+  # Ancestors of the focused loop (stretched to frame their focused descendant).
+  var isAncestor = newSeq[bool](loops.len)
+  block:
+    var cur = loops[focusIdx].parentLoopId
+    var guard = 0
+    while cur >= 0 and guard < loops.len:
+      let p = findLoopIdx(loops, cur)
+      if p < 0:
+        break
+      isAncestor[p] = true
+      cur = loops[p].parentLoopId
+      inc guard
+
+  # Step 1: Determine focused loop's legible base column width at zoom = 1.0.
+  let topCount = max(1, topLevelIndices.len)
+  let siblingReserve =
+    if topCount > 1: min(176.0, safeViewport * 0.22) * float(topCount - 1)
+    else: 0.0
+  let gapReserve = float(topCount - 1) * TimelineTopLevelGapPx
+  let availForFocus = max(safeMinLegible * 2.0, safeViewport - siblingReserve - gapReserve)
+  let focusIters = max(1, loops[focusIdx].iterationCount)
+  let visibleFocusCols = float(min(focusIters, 6))
+  let baseLegiblePx = clamp(
+    availForFocus / visibleFocusCols,
+    safeMinLegible * 1.125,
+    max(safeMinLegible * 1.54, 148.0))
+  let focusedColPx = baseLegiblePx * safeZoom
+
+  # Step 2: Propagate column widths UP from focused loop to ancestors.
+  var colWidths = newSeq[float](loops.len)
+  var hasWidth = newSeq[bool](loops.len)
+  colWidths[focusIdx] = focusedColPx
+  hasWidth[focusIdx] = true
+
+  block:
+    var curIdx = focusIdx
+    var guard = 0
+    while loops[curIdx].parentLoopId >= 0 and guard < loops.len:
+      let pIdx = findLoopIdx(loops, loops[curIdx].parentLoopId)
+      if pIdx < 0:
+        break
+      let childCount = max(1, loops[curIdx].iterationCount)
+      let parentCount = max(1, loops[pIdx].iterationCount)
+      let perParent = max(1.0, float(childCount) / float(parentCount))
+      colWidths[pIdx] = colWidths[curIdx] * perParent
+      hasWidth[pIdx] = true
+      curIdx = pIdx
+      inc guard
+
+  # Step 3: Assign unfocused top-level loops a compact compressed timeline band,
+  # then propagate DOWN to any remaining nested child loops.
+  let maxDepth =
+    block:
+      var m = 0
+      for d in depths:
+        if d > m: m = d
+      m
+
+  for d in 0 .. maxDepth:
+    for i in 0 ..< loops.len:
+      if depths[i] != d or hasWidth[i]:
+        continue
+      let nIters = max(1, loops[i].iterationCount)
+      if d == 0:
+        # Unfocused sibling top-level loop: compressed band proportional to
+        # viewport & zoom so high-iteration siblings enter `ttContinuous` (<= 4px/iter).
+        let baseBandPx = min(safeViewport * 0.18, 160.0)
+        let bandPx = max(baseBandPx * safeZoom, float(nIters) * 0.5 * safeZoom)
+        colWidths[i] = bandPx / float(nIters)
+        hasWidth[i] = true
+      else:
+        let pIdx = findLoopIdx(loops, loops[i].parentLoopId)
+        if pIdx >= 0 and hasWidth[pIdx]:
+          let parentCount = max(1, loops[pIdx].iterationCount)
+          let perParent = max(1.0, float(nIters) / float(parentCount))
+          colWidths[i] = colWidths[pIdx] / perParent
+          hasWidth[i] = true
+        else:
+          colWidths[i] = focusedColPx
+          hasWidth[i] = true
+
+  # Step 4: Place top-level loops sequentially along the single coherent time
+  # axis, and align every nested child directly under its parent's x span.
+  var trackStartX = newSeq[float](loops.len)
+  var hasStartX = newSeq[bool](loops.len)
+  var cursorX = 0.0
+  for idx in topLevelIndices:
+    trackStartX[idx] = cursorX
+    hasStartX[idx] = true
+    let nIters = max(1, loops[idx].iterationCount)
+    cursorX += float(nIters) * colWidths[idx] + TimelineTopLevelGapPx
+
+  for d in 1 .. maxDepth:
+    for i in 0 ..< loops.len:
+      if depths[i] != d or hasStartX[i]:
+        continue
+      let pIdx = findLoopIdx(loops, loops[i].parentLoopId)
+      trackStartX[i] = if pIdx >= 0 and hasStartX[pIdx]: trackStartX[pIdx] else: 0.0
+      hasStartX[i] = true
+
+  # Step 5: Emit tracks and per-iteration column layouts.
+  var maxRight = 0.0
+  for i, lp in loops:
+    let nIters = max(0, lp.iterationCount)
+    let cw = colWidths[i]
+    let tier = classifyTimelineTier(cw, safeMinLegible, safeMinShrink)
+    let startX = trackStartX[i]
+    let totalW = float(nIters) * cw
+    if startX + totalW > maxRight:
+      maxRight = startX + totalW
+
+    let pIdx = if lp.parentLoopId >= 0: findLoopIdx(loops, lp.parentLoopId) else: -1
+    let parentCount = if pIdx >= 0: max(1, loops[pIdx].iterationCount) else: 1
+    let perParent =
+      if pIdx >= 0 and nIters > 0: max(1.0, float(nIters) / float(parentCount))
+      else: 1.0
+
+    var cols: seq[TimelineColumnLayout] = @[]
+    for iter in 0 ..< nIters:
+      var summary = ""
+      var changed = false
+      if iter < lp.perIterationValues.len:
+        let s = summarizeIterValues(lp.perIterationValues[iter])
+        summary = s.summary
+        changed = s.changed
+      if iter < lp.perIterationSummary.len and lp.perIterationSummary[iter].len > 0:
+        summary = lp.perIterationSummary[iter]
+      let brState =
+        if iter < lp.perIterationBranchState.len: lp.perIterationBranchState[iter]
+        else: tbsNeutral
+      let parentIter =
+        if pIdx >= 0: min(parentCount - 1, int(floor(float(iter) / perParent)))
+        else: -1
+      # Subtle deterministic density intensity for continuous pixel-strip tinting.
+      let baseIntensity =
+        case brState
+        of tbsWarning: 0.95
+        of tbsNotTaken: 0.28
+        of tbsTaken: 0.72
+        of tbsNeutral: 0.48
+      let intensity = clamp(
+        baseIntensity + (if changed: 0.16 else: 0.0) +
+          0.08 * float(iter mod 3) / 2.0,
+        0.15, 1.0)
+      cols.add(TimelineColumnLayout(
+        loopId: lp.loopId,
+        iteration: iter,
+        parentIteration: parentIter,
+        xPx: startX + float(iter) * cw,
+        widthPx: cw,
+        tier: tier,
+        valueSummary: summary,
+        changed: changed,
+        branchState: brState,
+        intensity: intensity))
+
+    let focused = (i == focusIdx)
+    let stretched = isAncestor[i]
+    let compressed = (not focused) and (not stretched)
+    result.tracks.add(TimelineLoopTrack(
+      loopId: lp.loopId,
+      parentLoopId: lp.parentLoopId,
+      depth: depths[i],
+      label: lp.label,
+      firstLine: lp.firstLine,
+      lastLine: lp.lastLine,
+      focused: focused,
+      stretched: stretched,
+      compressed: compressed,
+      tier: tier,
+      iterationCount: nIters,
+      columnWidthPx: cw,
+      xPx: startX,
+      totalWidthPx: totalW,
+      columns: cols))
+
+  result.totalWidthPx = maxRight
+
+func resolveTimelineHover*(
+    specs: openArray[TimelineLoopSpec];
+    layout: ZoomableLoopTimelineLayout;
+    loopId: int;
+    xPx: float): TimelineHoverResult =
+  ## Deterministic O(log N) pixel hit-testing on a loop's timeline track.
+  ## Works at every tier including 1-3px `ttContinuous` strips so moving the
+  ## pointer across individual pixels resolves the exact iteration and values.
+  result = TimelineHoverResult(
+    hit: false, loopId: -1, iteration: -1, parentIteration: -1, line: 0)
+
+  var trackIdx = -1
+  for i, tr in layout.tracks:
+    if tr.loopId == loopId:
+      trackIdx = i
+      break
+  if trackIdx < 0:
+    return
+
+  let track = layout.tracks[trackIdx]
+  if track.columns.len == 0:
+    return
+  let trackEnd = track.xPx + track.totalWidthPx
+  if xPx < track.xPx or xPx > trackEnd:
+    return
+
+  # Binary search over sorted contiguous columns.
+  var lo = 0
+  var hi = track.columns.high
+  var hitIdx = track.columns.high
+  while lo <= hi:
+    let mid = (lo + hi) div 2
+    let col = track.columns[mid]
+    if xPx < col.xPx:
+      hi = mid - 1
+    elif xPx >= col.xPx + col.widthPx:
+      lo = mid + 1
+    else:
+      hitIdx = mid
+      break
+
+  if hitIdx < 0 or hitIdx >= track.columns.len:
+    hitIdx = clamp(lo, 0, track.columns.high)
+
+  let col = track.columns[hitIdx]
+  var values: seq[TimelineIterValue] = @[]
+  var lineNum = track.firstLine
+  for sp in specs:
+    if sp.loopId == loopId:
+      if col.iteration >= 0 and col.iteration < sp.perIterationValues.len:
+        values = sp.perIterationValues[col.iteration]
+        if values.len > 0 and values[0].line > 0:
+          lineNum = values[0].line
+      break
+
+  result = TimelineHoverResult(
+    hit: true,
+    loopId: track.loopId,
+    loopLabel: track.label,
+    iteration: col.iteration,
+    parentIteration: col.parentIteration,
+    line: lineNum,
+    tier: col.tier,
+    values: values,
+    valueSummary: col.valueSummary,
+    changed: col.changed,
+    branchState: col.branchState,
+    anchorXPx: col.xPx + col.widthPx * 0.5,
+    columnWidthPx: col.widthPx)

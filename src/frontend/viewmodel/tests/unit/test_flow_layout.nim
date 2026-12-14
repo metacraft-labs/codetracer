@@ -908,3 +908,332 @@ suite "activeLoopBodyLineVisibility hides stale loop-iteration chips on skipped 
     check iter0.activeStepCounts == @[0, 1, 2]
     check 12 in iter0.visibleLines and 14 in iter0.visibleLines
     check iter0.hiddenLines == @[16]
+
+# ---------------------------------------------------------------------------
+# 8. Display modes: Parallel Columns, Multiline, Inline, Zoomable Loop Timeline
+# ---------------------------------------------------------------------------
+
+suite "Omniscience — Parallel Columns grid + legends + indentation":
+
+  test "aligns distinct expressions into legend columns with indentation levels":
+    let lines = @[
+      FlowParallelLineInput(
+        line: 10,
+        sourceText: "    for i in 0..4 {",
+        values: @[
+          FlowExprValueInput(name: "i", beforeText: "1", afterText: "2",
+                             hasBefore: true, hasAfter: true),
+        ]),
+      FlowParallelLineInput(
+        line: 11,
+        sourceText: "        let debit = amount + fee;",
+        values: @[
+          FlowExprValueInput(name: "amount", beforeText: "250", hasBefore: true),
+          FlowExprValueInput(name: "fee", beforeText: "10", hasBefore: true),
+          FlowExprValueInput(name: "debit", afterText: "260", hasAfter: true),
+        ]),
+      FlowParallelLineInput(
+        line: 12,
+        sourceText: "        total = total + debit;",
+        values: @[
+          FlowExprValueInput(name: "debit", beforeText: "260", hasBefore: true),
+          FlowExprValueInput(name: "total", beforeText: "470", afterText: "730",
+                             hasBefore: true, hasAfter: true),
+        ]),
+    ]
+
+    let plan = computeParallelColumnGrid(lines, tabSize = 4, filter = fvdfBeforeAndAfter)
+    check plan.legend.len == 5
+    check plan.legend[0].name == "i"
+    check plan.legend[1].name == "amount"
+    check plan.legend[2].name == "fee"
+    check plan.legend[3].name == "debit"
+    check plan.legend[4].name == "total"
+
+    var shareSum = 0.0
+    for col in plan.legend:
+      check col.charWidth >= MinExpressionChars
+      shareSum += col.sharePercent
+    check abs(shareSum - 100.0) < 1e-6
+
+    check plan.rows.len == 3
+    check plan.rows[0].indentLevel == 1
+    check plan.rows[1].indentLevel == 2
+    check plan.rows[2].indentLevel == 2
+    check plan.rows[0].cells[0].present
+    check plan.rows[0].cells[0].displayText == "1→2"
+    check not plan.rows[0].cells[1].present
+    check plan.rows[2].cells[4].present
+    check plan.rows[2].cells[4].displayText == "470→730"
+    check plan.rows[2].cells[4].changed
+
+  test "respects Before and After value filters":
+    let lines = @[
+      FlowParallelLineInput(
+        line: 12,
+        sourceText: "        total += debit;",
+        values: @[
+          FlowExprValueInput(name: "total", beforeText: "470", afterText: "730",
+                             hasBefore: true, hasAfter: true),
+        ]),
+    ]
+    let beforePlan = computeParallelColumnGrid(lines, filter = fvdfBefore)
+    check beforePlan.rows[0].cells[0].displayText == "470"
+    check beforePlan.rows[0].cells[0].mode == fvmBefore
+
+    let afterPlan = computeParallelColumnGrid(lines, filter = fvdfAfter)
+    check afterPlan.rows[0].cells[0].displayText == "730"
+    check afterPlan.rows[0].cells[0].mode == fvmAfter
+
+suite "Omniscience — Multiline between-lines annotations + collision avoidance":
+
+  test "anchors each annotation to its exact identifier column and prevents overlaps":
+    let line = "    let total = a + b + c;"
+    let values = @[
+      FlowExprValueInput(name: "c", beforeText: "30000", hasBefore: true),
+      FlowExprValueInput(name: "total", beforeText: "100", afterText: "60000",
+                         hasBefore: true, hasAfter: true),
+      FlowExprValueInput(name: "a", beforeText: "10000", hasBefore: true),
+      FlowExprValueInput(name: "b", beforeText: "20000", hasBefore: true),
+    ]
+    let anns = computeMultilineAnnotations(line, values, charWidthPx = 8.4,
+                                           minGapPx = 8.0)
+    check anns.len == 4
+    # Sorted left-to-right by source column: total, a, b, c.
+    check anns[0].name == "total"
+    check anns[0].targetCol == findExpressionColumn(line, "total")
+    check anns[0].needsConnector
+    check anns[0].value == "100→60000"
+    check anns[1].name == "a"
+    check anns[1].targetCol == findExpressionColumn(line, "a")
+    check anns[2].name == "b"
+    check anns[2].targetCol == findExpressionColumn(line, "b")
+    check anns[3].name == "c"
+    check anns[3].targetCol == findExpressionColumn(line, "c")
+
+    # Adjacent pills (`a`, `b`, `c` are only 4 chars = 33.6px apart, narrower than
+    # their value pills!) must NEVER overlap after collision resolution.
+    for i in 1 ..< anns.len:
+      check anns[i - 1].pillX + anns[i - 1].pillWidth + 8.0 <= anns[i].pillX + 1e-6
+
+  test "absent expressions fall back past line end without connector":
+    let line = "    sum"
+    let anns = computeMultilineAnnotations(line, @[
+      FlowExprValueInput(name: "sum", beforeText: "42", hasBefore: true),
+      FlowExprValueInput(name: "return", afterText: "42", hasAfter: true),
+    ])
+    check anns.len == 2
+    check anns[0].name == "sum" and anns[0].foundInSource and anns[0].needsConnector
+    check anns[1].name == "return" and not anns[1].foundInSource and not anns[1].needsConnector
+    check anns[1].targetCol > line.len
+
+suite "Omniscience — Inline token-level inlays":
+
+  test "places inlays at exact token-end columns with Before/After formatting and 30ch truncation":
+    let line = "    total_debit = total_debit + note.amount + hash_hex;"
+    let longHex = "0x9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+    let values = @[
+      FlowExprValueInput(name: "hash_hex", beforeText: longHex, hasBefore: true),
+      FlowExprValueInput(name: "total_debit", beforeText: "470", afterText: "730",
+                         hasBefore: true, hasAfter: true),
+      FlowExprValueInput(name: "note.amount", beforeText: "250", hasBefore: true),
+    ]
+
+    let inlays = computeInlineInlayPlacements(line, values, filter = fvdfBeforeAndAfter,
+                                              maxValueChars = 30)
+    check inlays.len == 3
+    check inlays[0].name == "total_debit"
+    check inlays[0].tokenStartCol == 4
+    check inlays[0].insertCol == 4 + "total_debit".len
+    check inlays[0].anchorColumn == inlineLabelAnchorColumn(4, "total_debit".len)
+    check inlays[0].displayText == "470→730"
+    check inlays[0].changed
+    check not inlays[0].truncated
+
+    check inlays[1].name == "note.amount"
+    check inlays[1].insertCol == findExpressionColumn(line, "note.amount") + "note.amount".len
+    check inlays[1].displayText == "250"
+
+    check inlays[2].name == "hash_hex"
+    check inlays[2].truncated
+    check inlays[2].fullText == longHex
+    check inlays[2].displayText.len < longHex.len
+
+    let beforeInlays = computeInlineInlayPlacements(line, values, filter = fvdfBefore)
+    check beforeInlays[0].displayText == "470"
+    let afterInlays = computeInlineInlayPlacements(line, values, filter = fvdfAfter)
+    check afterInlays[0].displayText == "730"
+
+suite "Omniscience — Zoomable Loop-Iteration Timeline":
+
+  proc realisticNestedLoopSpecs(): seq[TimelineLoopSpec] =
+    ## Realistic 3-loop program:
+    ##   Loop 1 (Outer): 4 settlement batches
+    ##   Loop 2 (Inner, nested in Loop 1): 16 notes per batch (64 total passes)
+    ##   Loop 3 (Sibling, top-level): 48-step checksum/filter sweep
+    var outerVals: seq[seq[TimelineIterValue]] = @[]
+    var outerBranches: seq[TimelineBranchState] = @[]
+    for b in 0 ..< 4:
+      outerVals.add(@[
+        TimelineIterValue(name: "batch", value: $b, line: 12),
+        TimelineIterValue(name: "batch_debit",
+                          beforeText: $(b * 620), afterText: $((b + 1) * 620),
+                          changed: true, line: 24),
+      ])
+      outerBranches.add(if b == 2: tbsWarning else: tbsTaken)
+
+    var innerVals: seq[seq[TimelineIterValue]] = @[]
+    var innerBranches: seq[TimelineBranchState] = @[]
+    for k in 0 ..< 64:
+      let batch = k div 16
+      let idx = k mod 16
+      let amt = 30 + ((k * 17) mod 240)
+      let ok = amt <= 220
+      innerVals.add(@[
+        TimelineIterValue(name: "batch", value: $batch, line: 15),
+        TimelineIterValue(name: "idx", value: $idx, line: 15),
+        TimelineIterValue(name: "amount", value: $amt, line: 16),
+        TimelineIterValue(name: "accepted", value: (if ok: "true" else: "false"),
+                          changed: not ok, line: 18),
+      ])
+      innerBranches.add(if ok: tbsTaken else: tbsNotTaken)
+
+    var checksumVals: seq[seq[TimelineIterValue]] = @[]
+    var checksumBranches: seq[TimelineBranchState] = @[]
+    var acc = 17
+    for s in 0 ..< 48:
+      let nextAcc = (acc * 31 + s * 7 + 13) mod 9973
+      checksumVals.add(@[
+        TimelineIterValue(name: "step", value: $s, line: 29),
+        TimelineIterValue(name: "acc", beforeText: $acc, afterText: $nextAcc,
+                          changed: true, line: 30),
+      ])
+      checksumBranches.add(if (s mod 9) == 0: tbsWarning else: tbsTaken)
+      acc = nextAcc
+
+    @[
+      TimelineLoopSpec(
+        loopId: 1, parentLoopId: -1, label: "for batch in 0..4",
+        firstLine: 12, lastLine: 25, iterationCount: 4,
+        perIterationValues: outerVals,
+        perIterationBranchState: outerBranches),
+      TimelineLoopSpec(
+        loopId: 2, parentLoopId: 1, label: "for idx in 0..16",
+        firstLine: 15, lastLine: 22, iterationCount: 64,
+        perIterationValues: innerVals,
+        perIterationBranchState: innerBranches),
+      TimelineLoopSpec(
+        loopId: 3, parentLoopId: -1, label: "for step in 0..48",
+        firstLine: 29, lastLine: 34, iterationCount: 48,
+        perIterationValues: checksumVals,
+        perIterationBranchState: checksumBranches),
+    ]
+
+  test "focusing outer loop keeps outer legible while inner and sibling compress":
+    let specs = realisticNestedLoopSpecs()
+    let layout = computeZoomableLoopTimeline(
+      specs, focusedLoopId = 1, zoomScale = 1.0,
+      viewportWidthPx = 880.0, minLegiblePx = 96.0, minShrinkPx = 16.0)
+    check layout.tracks.len == 3
+    let outer = layout.tracks[0]
+    let inner = layout.tracks[1]
+    let sibling = layout.tracks[2]
+
+    check outer.focused and not outer.stretched and not outer.compressed
+    check outer.tier == ttValues
+    check outer.columnWidthPx >= 96.0
+
+    # Inner has 16 iters per outer batch -> compresses below 16px into ttContinuous
+    check not inner.focused and inner.compressed
+    check inner.tier in {ttShrinked, ttContinuous}
+    check abs(inner.xPx - outer.xPx) < 1e-6
+    check abs(inner.totalWidthPx - outer.totalWidthPx) < 1e-6
+
+    # Sibling 48-iter loop compresses to <= 4px/iter (ttContinuous pixel strip!)
+    check not sibling.focused and sibling.compressed
+    check sibling.tier == ttContinuous
+    check sibling.columnWidthPx <= 4.0
+    check sibling.xPx > outer.xPx + outer.totalWidthPx
+
+  test "focusing inner loop expands inner to legible values and stretches outer to frame it":
+    let specs = realisticNestedLoopSpecs()
+    let layout = computeZoomableLoopTimeline(
+      specs, focusedLoopId = 2, zoomScale = 1.0,
+      viewportWidthPx = 880.0, minLegiblePx = 96.0, minShrinkPx = 16.0)
+    let outer = layout.tracks[0]
+    let inner = layout.tracks[1]
+    let sibling = layout.tracks[2]
+
+    check inner.focused
+    check inner.tier == ttValues
+    check inner.columnWidthPx >= 96.0
+
+    check not outer.focused and outer.stretched
+    check outer.tier == ttValues
+    check abs(outer.columnWidthPx - inner.columnWidthPx * 16.0) < 1e-6
+    check abs(outer.xPx - inner.xPx) < 1e-6
+    check abs(outer.totalWidthPx - inner.totalWidthPx) < 1e-6
+
+    check sibling.compressed
+    check sibling.tier == ttContinuous
+    check sibling.columnWidthPx <= 4.0
+
+  test "smooth zoom transitions cleanly across all three tiers":
+    let specs = realisticNestedLoopSpecs()
+    let zoomedIn = computeZoomableLoopTimeline(specs, focusedLoopId = 1, zoomScale = 2.2)
+    let normal = computeZoomableLoopTimeline(specs, focusedLoopId = 1, zoomScale = 1.0)
+    let zoomedMid = computeZoomableLoopTimeline(specs, focusedLoopId = 1, zoomScale = 0.4)
+    let zoomedOut = computeZoomableLoopTimeline(specs, focusedLoopId = 1, zoomScale = 0.1)
+
+    # Outer crosses ttValues -> ttShrinked -> ttContinuous as user zooms out.
+    check normal.tracks[0].tier == ttValues
+    check zoomedMid.tracks[0].tier == ttShrinked
+    check zoomedOut.tracks[0].tier == ttContinuous
+
+    # Inner crosses ttContinuous -> ttShrinked as user zooms in on outer.
+    check normal.tracks[1].tier == ttContinuous
+    check zoomedIn.tracks[1].tier == ttShrinked
+
+    # Monotonic width scaling with zoomScale.
+    check zoomedOut.tracks[0].columnWidthPx < zoomedMid.tracks[0].columnWidthPx
+    check zoomedMid.tracks[0].columnWidthPx < normal.tracks[0].columnWidthPx
+    check normal.tracks[0].columnWidthPx < zoomedIn.tracks[0].columnWidthPx
+
+  test "resolveTimelineHover resolves exact iteration and values for every pixel on a continuous strip":
+    let specs = realisticNestedLoopSpecs()
+    let layout = computeZoomableLoopTimeline(
+      specs, focusedLoopId = 1, zoomScale = 1.0, viewportWidthPx = 880.0)
+    let sibling = layout.tracks[2]
+    check sibling.tier == ttContinuous
+    check sibling.columnWidthPx <= 4.0
+
+    # Outside bounds -> no hit.
+    check not resolveTimelineHover(specs, layout, 3, sibling.xPx - 2.0).hit
+    check not resolveTimelineHover(specs, layout, 3, sibling.xPx + sibling.totalWidthPx + 2.0).hit
+
+    # Sweep every single integer pixel across the compressed 48-iter strip.
+    var seenIterations: seq[int] = @[]
+    var prevIter = -1
+    let startPx = int(sibling.xPx)
+    let endPx = int(sibling.xPx + sibling.totalWidthPx)
+    for px in startPx ..< endPx:
+      let sampleX = float(px) + 0.5
+      if sampleX < sibling.xPx or sampleX >= sibling.xPx + sibling.totalWidthPx:
+        continue
+      let hit = resolveTimelineHover(specs, layout, 3, sampleX)
+      check hit.hit
+      check hit.loopId == 3
+      check hit.tier == ttContinuous
+      check hit.iteration >= prevIter
+      prevIter = hit.iteration
+      let hitCol = sibling.columns[hit.iteration]
+      check sampleX >= hitCol.xPx - 1e-9
+      check sampleX <= hitCol.xPx + hitCol.widthPx + 1e-9
+      check hit.values.len == 2
+      check hit.values[0].name == "step"
+      check hit.values[0].value == $hit.iteration
+      if hit.iteration notin seenIterations:
+        seenIterations.add(hit.iteration)
+
+    # Every single one of the 48 iterations is reachable via pixel hover!
+    check seenIterations.len == 48
