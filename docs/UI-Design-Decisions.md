@@ -923,7 +923,9 @@ The brand fonts must also be inside every package. The Linux package carried
 no font file and its stylesheets pointed at a developer's folder, so the whole
 interface was drawn in a serif there. The package now copies the font files
 the stylesheets name into `frontend/styles/design-system-fonts/` and fails to
-build if one is missing. (Nikolay, 2026-12-10)
+build if one is missing. One shared script does this for every package
+(`scripts/package-design-system-fonts.py`: the nix packages, the AppImage, the
+macOS and Windows apps). (Nikolay, 2026-12-10)
 
 ```guard
 src/frontend/styles/components/font_stacks.styl :: FONT_UI_FALLBACK = "Geist", system-ui, Arial, sans-serif
@@ -932,7 +934,7 @@ src/frontend/styles/components/font_stacks.styl :: FONT_CODE_FALLBACK = "Geist M
 src/frontend/styles/components/font_stacks.styl :: FONT_CODE = "SpaceMono", FONT_CODE_FALLBACK
 src/frontend/styles/components/menu_item.styl :: font-family: FONT_UI
 src/frontend/ui/flow.nim :: FlowUiFontFamily = "SpaceGrotesk, Geist, system-ui, Arial, sans-serif"
-nix/packages/default.nix :: fontTarget=design-system-fonts
+nix/packages/default.nix :: python3 scripts/package-design-system-fonts.py src/frontend/styles
 nix/packages/default.nix :: cp -r src/frontend/styles/design-system-fonts $out/styles/
 ```
 
