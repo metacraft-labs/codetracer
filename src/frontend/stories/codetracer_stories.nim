@@ -1095,6 +1095,18 @@ func panelsSection(): CodeTracerStorySection =
         description: "Production LiveDiff on Noir settlement.nr at check_solvency call 2 / 2 " &
           "(vault_u64=1000, total_debit=1250): coral-red failing guard, dimmed if body, bright " &
           "else { false }, changed inline chip flash, and interactive call switcher"),
+      CodeTracerStory(
+        exportName: "LiveDiffNoirValuesBelowLines",
+        name: "LiveDiff: Noir Values Below Lines (Video Repro)",
+        frameTitle: "LiveDiff",
+        kind: "panel",
+        surface: "livediff-noir",
+        fixture: "video-values-below",
+        state: "data",
+        description: "Exact Noir v6 video reproduction of production LiveDiff when " &
+          "reviewValueBandFitsBeside is false: separate-line Monaco ViewZone value bands " &
+          "below lines 4, 5, 6, 8, 9, 10, 11 with zebra striping, duplicated gutter line " &
+          "numbers, repeated values, and interactive Call 1 / 2 <-> Call 2 / 2 vertical jump"),
       panel("Editor", "Editor", "editor", check = "editor-gutter"),
       panel("Errors", "Errors", "errors"),
       panel("EventLog", "Event Log", "event-log"),
@@ -1430,6 +1442,12 @@ func layoutsSection(): CodeTracerStorySection =
             description = "Full-screen CodeTracer workbench matching the Noir video review " &
               "moment: interactive LiveDiff (Call 1 / 2 <-> Call 2 / 2 on settlement.nr) " &
               "beside Agent Activity with expanded MCP tool cards and Accept Changes"),
+      story("NoirLiveDiffVideoRepro", "Noir LiveDiff: Video Layout (Values Below Lines)", "layout",
+            "noir-workbench", "livediff-video-repro",
+            description = "Full-screen 1920x1080 CodeTracer workbench faithfully reproducing " &
+              "the Noir v6 video LiveDiff screen: src/main.nr / src/settlement.nr / active " &
+              "LiveDiff tabs with separate-line ViewZone value bands below code lines " &
+              "alongside Agent Activity (top) and Variables / Scratchpad (bottom)"),
       story("NoirAgentActivityCollapsed", "Noir Agent Activity: Collapsed", "layout",
             "noir-workbench", "agent-activity-collapsed",
             description = "Full-screen CodeTracer workbench showing calm collapsed post-turn " &

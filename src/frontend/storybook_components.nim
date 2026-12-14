@@ -720,13 +720,10 @@ proc storyReviewDataset(shield: ct.DeepReviewFileData): ReviewDataset =
     ],
     functionsTraced: 6)
 
-proc storyPanelStack(parent: isonim_dom.Element; title, flex: string;
-                     active = true): isonim_dom.Element =
-  ## One GoldenLayout stack holding one tab, as the app draws a panel
-  ## (`storybook/stories/lib/surfaces.js` `createGoldenPanelHost`: the
-  ## GoldenLayout elements, the tab's pin and close, an empty control bar),
-  ## sized by `flex` in a row or column of stacks. Answers the element the
-  ## panel mounts into.
+proc storyMultiTabPanelStack(parent: isonim_dom.Element; titles: openArray[string];
+                             activeIndex: int; flex: string): isonim_dom.Element =
+  ## One GoldenLayout stack holding multiple tabs with `activeIndex` active,
+  ## sized by `flex` in a row or column of stacks.
   proc el(parent: isonim_dom.Element; tag, class: string): isonim_dom.Element =
     result = isonim_dom.createElement(isonim_dom.document, cstring(tag))
     isonim_dom.setAttribute(result, cstring"class", cstring(class))
@@ -737,17 +734,27 @@ proc storyPanelStack(parent: isonim_dom.Element; title, flex: string;
   let stack = el(layout, "div", "lm_item lm_stack")
   let header = el(stack, "div", "lm_header")
   let tabs = el(header, "section", "lm_tabs")
-  let tab = el(tabs, "div", if active: "lm_tab lm_active" else: "lm_tab")
-  isonim_dom.setAttribute(tab, cstring"title", cstring(title))
-  let tabTitle = el(tab, "span", "lm_title")
-  discard isonim_dom.appendChild(isonim_dom.Node(tabTitle),
-    isonim_dom.createTextNode(isonim_dom.document, cstring(title)))
-  isonim_dom.setAttribute(el(tab, "div", "lm_pin_tab"), cstring"title", cstring"Pin to the sidebar")
-  isonim_dom.setAttribute(el(tab, "div", "lm_close_tab"), cstring"title", cstring"Close panel")
+  for idx, title in titles:
+    let tab = el(tabs, "div", if idx == activeIndex: "lm_tab lm_active" else: "lm_tab")
+    isonim_dom.setAttribute(tab, cstring"title", cstring(title))
+    let tabTitle = el(tab, "span", "lm_title")
+    discard isonim_dom.appendChild(isonim_dom.Node(tabTitle),
+      isonim_dom.createTextNode(isonim_dom.document, cstring(title)))
+    isonim_dom.setAttribute(el(tab, "div", "lm_pin_tab"), cstring"title", cstring"Pin to the sidebar")
+    isonim_dom.setAttribute(el(tab, "div", "lm_close_tab"), cstring"title", cstring"Close panel")
   discard el(header, "div", "lm_controls")
   let items = el(stack, "div", "lm_items")
   let content = el(items, "div", "lm_item lm_content")
   result = el(content, "div", "ct-storybook-panel-content")
+
+proc storyPanelStack(parent: isonim_dom.Element; title, flex: string;
+                     active = true): isonim_dom.Element =
+  ## One GoldenLayout stack holding one tab, as the app draws a panel
+  ## (`storybook/stories/lib/surfaces.js` `createGoldenPanelHost`: the
+  ## GoldenLayout elements, the tab's pin and close, an empty control bar),
+  ## sized by `flex` in a row or column of stacks. Answers the element the
+  ## panel mounts into.
+  storyMultiTabPanelStack(parent, [title], if active: 0 else: -1, flex)
 
 proc storyStackRow(parent: isonim_dom.Element; column = false): isonim_dom.Element =
   ## A row (or a column) of panel stacks filling `parent`.
@@ -2731,7 +2738,9 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
   ## over Noir `src/settlement.nr` with live `‹ check_solvency: call 1 / 2 ›` <->
   ## `‹ check_solvency: call 2 / 2 ›` switching, per-condition highlights, untaken
   ## arm dimming, and changed-chip value flash.
-  let dataset = noirLiveDiffDataset()
+  let dataset =
+    if fixture == "video-values-below": noirVideoLiveDiffDataset()
+    else: noirLiveDiffDataset()
   let scope = nextNoirStoryScope()
   let hostId = "unifiedDiffEditor-noir-" & $scope
   let initialOrdinal = if fixture == "call-2": 1 else: 0
@@ -2863,6 +2872,15 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
           heightInPx: zoneHeight,
           domNode: domNode,
         }))
+
+    var hiddenRefreshQueued = false
+    editor.udOnDidChangeHiddenAreas(diffEditor, proc() =
+      if disposed or hiddenRefreshQueued: return
+      hiddenRefreshQueued = true
+      afterNextFrame(proc() =
+        hiddenRefreshQueued = false
+        if not disposed:
+          repaintLiveDiff(flashChanges = false)))
 
     if initialOrdinal == 1:
       # Prime tracker with Call 1 values first so Call 2 flashes ONLY changed `total_debit`.
@@ -3119,6 +3137,24 @@ proc mountNoirWorkbench(container: isonim_dom.Element; fixture: string): Dispose
       stack(row, "Agent Activity", "0 0 34%"), "expanded-pending",
       openDrawers = false, accepted = false)
     renderNoirStatusBar(r, rootContainer, "src/settlement.nr:15 (call 1 / 2)")
+  of "livediff-video-repro":
+    # Exact Noir v6 video screen layout: left-center multi-tab stack (`src/main.nr` /
+    # `src/settlement.nr` / active `LiveDiff`) sized so `placeReviewValueBands` genuinely
+    # evaluates `reviewValueBandFitsBeside == false` on both Call 1 and Call 2 and renders
+    # separate-line ViewZone bands below lines 4, 5, 6, 8, 9, 10, 11 alongside the right
+    # sidebar (`CALLTRACE` / active `AGENT ACTIVITY` on top, `VARIABLES` / `SCRATCHPAD` below).
+    let liveDiffHost = storyMultiTabPanelStack(
+      row, ["src/main.nr", "src/settlement.nr", "LiveDiff"], 2, "1 1 0")
+    disposers.add mountNoirLiveDiff(liveDiffHost, "video-values-below")
+    let side = column(row, "0 0 45%")
+    let agentHost = storyMultiTabPanelStack(
+      side, ["CALLTRACE", "AGENT ACTIVITY"], 1, "1.65 1 0")
+    disposers.add mountNoirAgentActivity(
+      agentHost, "expanded-pending", openDrawers = false, accepted = false)
+    let varsHost = storyMultiTabPanelStack(
+      side, ["VARIABLES", "SCRATCHPAD"], 0, "1 1 0")
+    disposers.add mountNoirVariables(varsHost)
+    renderNoirStatusBar(r, rootContainer, "src/settlement.nr:10 (call 1 / 2)")
   of "agent-activity-collapsed":
     let left = column(row, "0 0 22%")
     disposers.add mountNoirVariables(stack(left, "VARIABLES", "1 1 0"))

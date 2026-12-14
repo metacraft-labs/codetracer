@@ -82,6 +82,90 @@ pub fn settle_batch(vault_balance: Field, notes: [Note; 4], min_reserve: u64) ->
 }
 """
 
+  NoirVideoSettlementOriginal* = """pub struct Note { pub amount: u64, pub is_active: bool }
+global RELAY_FEE: u64 = 10;
+pub fn check_solvency(remaining_vault: Field, min_reserve: u64) -> bool {
+    (remaining_vault as u64) >= min_reserve
+}
+pub fn settle_batch(
+    vault_balance: Field,
+    notes: [Note; 4],
+    min_reserve: u64,
+) -> (Field, bool) {
+    let mut remaining_vault = vault_balance;
+    let mut total_debit: u64 = 0;
+    let mut final_balance = vault_balance;
+    let mut settled = false;
+    for i in 0..4 {
+        let note = notes[i];
+        let mut debit: u64 = 0;
+        if note.is_active {
+            debit = note.amount;
+        }
+        debit += RELAY_FEE;
+        remaining_vault -= debit as Field;
+        total_debit += debit;
+    }
+    let is_solvent =
+        check_solvency(remaining_vault, min_reserve);
+    if is_solvent {
+        final_balance = remaining_vault;
+        settled = true;
+    } else {
+        final_balance = vault_balance;
+        settled = false;
+    }
+    (final_balance, settled)
+}
+"""
+
+  NoirVideoSettlementModified* = """pub struct Note { pub amount: u64, pub is_active: bool }
+global RELAY_FEE: u64 = 10;
+pub fn check_solvency(
+    vault_balance: Field,
+    total_debit: u64,
+    min_reserve: u64,
+) -> bool {
+    vault_balance.assert_max_bit_size::<64>();
+    let vault_u64 = vault_balance as u64;
+    if vault_u64 >= total_debit {
+        (vault_u64 - total_debit) >= min_reserve
+    } else {
+        false
+    }
+}
+pub fn settle_batch(
+    vault_balance: Field,
+    notes: [Note; 4],
+    min_reserve: u64,
+) -> (Field, bool) {
+    let mut remaining_vault = vault_balance;
+    let mut total_debit: u64 = 0;
+    let mut final_balance = vault_balance;
+    let mut settled = false;
+    for i in 0..4 {
+        let note = notes[i];
+        let mut debit: u64 = 0;
+        if note.is_active {
+            debit = note.amount;
+        }
+        debit += RELAY_FEE;
+        remaining_vault -= debit as Field;
+        total_debit += debit;
+    }
+    let is_solvent =
+        check_solvency(vault_balance, total_debit, min_reserve);
+    if is_solvent {
+        final_balance = remaining_vault;
+        settled = true;
+    } else {
+        final_balance = vault_balance;
+        settled = false;
+    }
+    (final_balance, settled)
+}
+"""
+
   NoirFlowIfSettlementSource* = """pub struct Note { pub amount: u64, pub is_active: bool }
 global RELAY_FEE: u64 = 10;
 
@@ -507,6 +591,222 @@ proc noirLiveDiffDataset*(): NoirLiveDiffDataset =
     NoirSettlementPath, NoirSettlementModified, coll, drDiff)
 
   var sourceLines = NoirSettlementModified.splitLines()
+  if sourceLines.len > 0 and sourceLines[^1].len == 0:
+    sourceLines.setLen(sourceLines.len - 1)
+  let row = VCSDiffFileRow(
+    fileIndex: 0, status: "M", path: NoirSettlementPath,
+    additions: computed.linesAdded, deletions: computed.linesRemoved,
+    hunks: vcsHunks, sourceLines: sourceLines)
+
+  NoirLiveDiffDataset(file: drFile, row: row, branchesByKey: branchesByKey)
+
+proc buildVideoCheckSolvencyCallWindows(source: string): seq[FlowLayoutWindow] =
+  ## Exact Noir v6 video `check_solvency` trace windows:
+  ##   * Call 1 / 2 (`total_debit = 730`): all 7 lines annotated
+  ##     (params lines 4, 5, 6 + body lines 8, 9, 10, 11 with 3-chip line 11
+  ##     `<vault_u64> 1000 <total_debit> 730 <min_reserve> 50`).
+  ##   * Call 2 / 2 (`total_debit = 1250`): 6 lines annotated (lines 4, 5, 6, 8,
+  ##     9, 10), line 11 untaken (no band), line 13 `false` taken.
+  let fnStart = lineNumberContaining(source, "pub fn check_solvency(")
+  let vaultParamLn = lineNumberContaining(source, "vault_balance: Field,", fnStart)
+  let debitParamLn = lineNumberContaining(source, "total_debit: u64,", fnStart)
+  let reserveParamLn = lineNumberContaining(source, "min_reserve: u64,", fnStart)
+  let assertLn = lineNumberContaining(source, "vault_balance.assert_max_bit_size", fnStart)
+  let castLn = lineNumberContaining(source, "let vault_u64 = vault_balance as u64;", fnStart)
+  let ifLn = lineNumberContaining(source, "if vault_u64 >= total_debit {", fnStart)
+  let thenLn = lineNumberContaining(source, "(vault_u64 - total_debit) >= min_reserve", fnStart)
+  let elseBodyLn = lineNumberContaining(source, "        false", fnStart)
+  let fnEnd = elseBodyLn + 2
+
+  let call1 = FlowLayoutWindow(
+    path: NoirSettlementPath,
+    functionName: "check_solvency",
+    rrTicks: 40,
+    location: FlowWindowSpan(functionFirst: fnStart, functionLast: fnEnd),
+    relevantStepCount: @[vaultParamLn, debitParamLn, reserveParamLn,
+                         assertLn, castLn, ifLn, thenLn],
+    steps: @[
+      FlowLayoutStep(stepCount: 0, line: vaultParamLn, rrTicks: 40,
+        exprOrder: @["vault_balance"],
+        afterValues: @[FlowValueText(expression: "vault_balance", text: "1000", value: %1000)]),
+      FlowLayoutStep(stepCount: 1, line: debitParamLn, rrTicks: 41,
+        exprOrder: @["total_debit"],
+        afterValues: @[FlowValueText(expression: "total_debit", text: "730", value: %730)]),
+      FlowLayoutStep(stepCount: 2, line: reserveParamLn, rrTicks: 42,
+        exprOrder: @["min_reserve"],
+        afterValues: @[FlowValueText(expression: "min_reserve", text: "50", value: %50)]),
+      FlowLayoutStep(stepCount: 3, line: assertLn, rrTicks: 43,
+        exprOrder: @["vault_balance"],
+        afterValues: @[FlowValueText(expression: "vault_balance", text: "1000", value: %1000)]),
+      FlowLayoutStep(stepCount: 4, line: castLn, rrTicks: 44,
+        exprOrder: @["vault_u64", "vault_balance"],
+        afterValues: @[
+          FlowValueText(expression: "vault_u64", text: "1000", value: %1000),
+          FlowValueText(expression: "vault_balance", text: "1000", value: %1000),
+        ]),
+      FlowLayoutStep(stepCount: 5, line: ifLn, rrTicks: 45,
+        exprOrder: @["vault_u64", "total_debit"],
+        afterValues: @[
+          FlowValueText(expression: "vault_u64", text: "1000", value: %1000),
+          FlowValueText(expression: "total_debit", text: "730", value: %730),
+        ]),
+      FlowLayoutStep(stepCount: 6, line: thenLn, rrTicks: 46,
+        exprOrder: @["vault_u64", "total_debit", "min_reserve"],
+        afterValues: @[
+          FlowValueText(expression: "vault_u64", text: "1000", value: %1000),
+          FlowValueText(expression: "total_debit", text: "730", value: %730),
+          FlowValueText(expression: "min_reserve", text: "50", value: %50),
+        ]),
+    ],
+  )
+
+  let call2 = FlowLayoutWindow(
+    path: NoirSettlementPath,
+    functionName: "check_solvency",
+    rrTicks: 110,
+    location: FlowWindowSpan(functionFirst: fnStart, functionLast: fnEnd),
+    relevantStepCount: @[vaultParamLn, debitParamLn, reserveParamLn,
+                         assertLn, castLn, ifLn, elseBodyLn],
+    steps: @[
+      FlowLayoutStep(stepCount: 0, line: vaultParamLn, rrTicks: 110,
+        exprOrder: @["vault_balance"],
+        afterValues: @[FlowValueText(expression: "vault_balance", text: "1000", value: %1000)]),
+      FlowLayoutStep(stepCount: 1, line: debitParamLn, rrTicks: 111,
+        exprOrder: @["total_debit"],
+        afterValues: @[FlowValueText(expression: "total_debit", text: "1250", value: %1250)]),
+      FlowLayoutStep(stepCount: 2, line: reserveParamLn, rrTicks: 112,
+        exprOrder: @["min_reserve"],
+        afterValues: @[FlowValueText(expression: "min_reserve", text: "50", value: %50)]),
+      FlowLayoutStep(stepCount: 3, line: assertLn, rrTicks: 113,
+        exprOrder: @["vault_balance"],
+        afterValues: @[FlowValueText(expression: "vault_balance", text: "1000", value: %1000)]),
+      FlowLayoutStep(stepCount: 4, line: castLn, rrTicks: 114,
+        exprOrder: @["vault_u64", "vault_balance"],
+        afterValues: @[
+          FlowValueText(expression: "vault_u64", text: "1000", value: %1000),
+          FlowValueText(expression: "vault_balance", text: "1000", value: %1000),
+        ]),
+      FlowLayoutStep(stepCount: 5, line: ifLn, rrTicks: 115,
+        exprOrder: @["vault_u64", "total_debit"],
+        afterValues: @[
+          FlowValueText(expression: "vault_u64", text: "1000", value: %1000),
+          FlowValueText(expression: "total_debit", text: "1250", value: %1250),
+        ]),
+      FlowLayoutStep(stepCount: 6, line: elseBodyLn, rrTicks: 116),
+    ],
+  )
+
+  @[call1, call2]
+
+proc buildVideoSettleBatchCallWindows(source: string): seq[FlowLayoutWindow] =
+  ## Two `settle_batch` invocations matching `< settle_batch: call 1 / 2 >` in
+  ## the Noir v6 video: line 17 (`vault_balance: Field,`) carries `<vault_balance> 1000`
+  ## and hunk 2 line 36 (`check_solvency(...)`) carries the call arguments.
+  let fnStart = lineNumberContaining(source, "pub fn settle_batch(")
+  let vaultParamLn = lineNumberContaining(source, "vault_balance: Field,", fnStart)
+  let callLn = lineNumberContaining(source, "check_solvency(vault_balance, total_debit, min_reserve);", fnStart)
+  let ifSolventLn = lineNumberContaining(source, "if is_solvent {", fnStart)
+  let settledTrueLn = lineNumberContaining(source, "settled = true;", fnStart)
+  let settledFalseLn = lineNumberContaining(source, "settled = false;", fnStart)
+  let fnEnd = settledFalseLn + 3
+
+  let call1 = FlowLayoutWindow(
+    path: NoirSettlementPath,
+    functionName: "settle_batch",
+    rrTicks: 20,
+    location: FlowWindowSpan(functionFirst: fnStart, functionLast: fnEnd),
+    relevantStepCount: @[vaultParamLn, callLn, ifSolventLn, settledTrueLn],
+    steps: @[
+      FlowLayoutStep(stepCount: 0, line: vaultParamLn, rrTicks: 20,
+        exprOrder: @["vault_balance"],
+        afterValues: @[FlowValueText(expression: "vault_balance", text: "1000", value: %1000)]),
+      FlowLayoutStep(stepCount: 1, line: callLn, rrTicks: 39,
+        exprOrder: @["vault_balance", "total_debit", "min_reserve"],
+        afterValues: @[
+          FlowValueText(expression: "vault_balance", text: "1000", value: %1000),
+          FlowValueText(expression: "total_debit", text: "730", value: %730),
+          FlowValueText(expression: "min_reserve", text: "50", value: %50),
+        ]),
+      FlowLayoutStep(stepCount: 2, line: ifSolventLn, rrTicks: 48,
+        exprOrder: @["is_solvent"],
+        afterValues: @[FlowValueText(expression: "is_solvent", text: "true", value: %true)]),
+      FlowLayoutStep(stepCount: 3, line: settledTrueLn, rrTicks: 49,
+        exprOrder: @["settled"],
+        afterValues: @[FlowValueText(expression: "settled", text: "true", value: %true)]),
+    ],
+  )
+
+  let call2 = FlowLayoutWindow(
+    path: NoirSettlementPath,
+    functionName: "settle_batch",
+    rrTicks: 90,
+    location: FlowWindowSpan(functionFirst: fnStart, functionLast: fnEnd),
+    relevantStepCount: @[vaultParamLn, callLn, ifSolventLn, settledFalseLn],
+    steps: @[
+      FlowLayoutStep(stepCount: 0, line: vaultParamLn, rrTicks: 90,
+        exprOrder: @["vault_balance"],
+        afterValues: @[FlowValueText(expression: "vault_balance", text: "1000", value: %1000)]),
+      FlowLayoutStep(stepCount: 1, line: callLn, rrTicks: 109,
+        exprOrder: @["vault_balance", "total_debit", "min_reserve"],
+        afterValues: @[
+          FlowValueText(expression: "vault_balance", text: "1000", value: %1000),
+          FlowValueText(expression: "total_debit", text: "1250", value: %1250),
+          FlowValueText(expression: "min_reserve", text: "50", value: %50),
+        ]),
+      FlowLayoutStep(stepCount: 2, line: ifSolventLn, rrTicks: 118,
+        exprOrder: @["is_solvent"],
+        afterValues: @[FlowValueText(expression: "is_solvent", text: "false", value: %false)]),
+      FlowLayoutStep(stepCount: 3, line: settledFalseLn, rrTicks: 119,
+        exprOrder: @["settled"],
+        afterValues: @[FlowValueText(expression: "settled", text: "false", value: %false)]),
+    ],
+  )
+
+  @[call1, call2]
+
+proc noirVideoLiveDiffDataset*(): NoirLiveDiffDataset =
+  ## Exact Noir v6 video LiveDiff dataset (`M src/settlement.nr +13 -3`,
+  ## `@@ -1,7 +1,17 @@`) with all 7 annotated lines in `check_solvency`
+  ## (`4, 5, 6, 8, 9, 10, 11` on Call 1; `4, 5, 6, 8, 9, 10` on Call 2) and
+  ## both `< check_solvency: call 1 / 2 >` and `< settle_batch: call 1 / 2 >`
+  ## invocation selectors.
+  let computed = computeDiffHunks(NoirVideoSettlementOriginal,
+                                  NoirVideoSettlementModified,
+                                  contextLines = 3)
+  var drHunks: seq[ct.DeepReviewHunk] = @[]
+  var vcsHunks: seq[VCSHunkRow] = @[]
+  for h in computed.hunks:
+    var drLines: seq[ct.DeepReviewHunkLine] = @[]
+    var vcsLines: seq[VCSDiffLineRow] = @[]
+    for ln in h.lines:
+      let prefix = case ln.kind
+        of dekContext: " "
+        of dekRemoved: "-"
+        of dekAdded: "+"
+      drLines.add ct.DeepReviewHunkLine(
+        `type`: $ln.kind, content: prefix & ln.content,
+        oldLine: ln.oldLine, newLine: ln.newLine)
+      vcsLines.add VCSDiffLineRow(
+        lineType: $ln.kind, content: ln.content,
+        oldLine: ln.oldLine, newLine: ln.newLine)
+    drHunks.add ct.DeepReviewHunk(
+      oldStart: h.oldStart, oldCount: h.oldCount,
+      newStart: h.newStart, newCount: h.newCount, lines: drLines)
+    vcsHunks.add VCSHunkRow(
+      oldStart: h.oldStart, oldCount: h.oldCount,
+      newStart: h.newStart, newCount: h.newCount, lines: vcsLines)
+
+  let windows = buildVideoCheckSolvencyCallWindows(NoirVideoSettlementModified) &
+    buildVideoSettleBatchCallWindows(NoirVideoSettlementModified)
+  let coll = adaptFlowWindowsToDeepReview(
+    windows, NoirVideoSettlementOriginal, NoirVideoSettlementModified)
+  let drDiff = ct.DeepReviewFileDiff(
+    status: "M", linesAdded: computed.linesAdded,
+    linesRemoved: computed.linesRemoved, hunks: drHunks)
+  let (drFile, branchesByKey) = collectionToDeepReviewFile(
+    NoirSettlementPath, NoirVideoSettlementModified, coll, drDiff)
+
+  var sourceLines = NoirVideoSettlementModified.splitLines()
   if sourceLines.len > 0 and sourceLines[^1].len == 0:
     sourceLines.setLen(sourceLines.len - 1)
   let row = VCSDiffFileRow(
