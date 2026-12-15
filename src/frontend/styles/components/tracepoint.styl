@@ -259,9 +259,16 @@ LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
         background-color: colors-ui-border-primary
         border-radius: 0.25rem
 
+      // Hover and drag share one lighter colour, as every scrollbar does.
       &::-webkit-scrollbar-thumb:hover,
       &::-webkit-scrollbar-thumb:horizontal:hover,
-      &::-webkit-scrollbar-thumb:vertical:hover
+      &::-webkit-scrollbar-thumb:vertical:hover,
+      &::-webkit-scrollbar-thumb:active,
+      &::-webkit-scrollbar-thumb:horizontal:active,
+      &::-webkit-scrollbar-thumb:vertical:active,
+      &.ct-scrolling::-webkit-scrollbar-thumb,
+      &.ct-scrolling::-webkit-scrollbar-thumb:horizontal,
+      &.ct-scrolling::-webkit-scrollbar-thumb:vertical
         background-color: colors-ui-text-primary-label
 
     .trace-table

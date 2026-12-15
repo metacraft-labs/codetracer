@@ -704,6 +704,11 @@ proc newSharedDiffEditor*(host: JsObject; options: JsObject; fontSize: int;
   stripCss.textContent = cstring(DiffEditorCss)
   discard c.appendChild(stripCss)
   oldHost.addListener("wheel", proc(ev: JsObject) =
+    # Not when the diff hands the wheel to the page around it
+    # (`scrollbar.handleMouseWheel: false`, as `handlesMouseWheel`); the
+    # strip only ever scrolls up and down.
+    if not d.modified.handlesMouseWheel:
+      return
     discard ev.preventDefault()
     d.modified.setScroll(d.modified.scrollTop + int(jsNum(ev["deltaY"])),
                          d.modified.scrollLeft))

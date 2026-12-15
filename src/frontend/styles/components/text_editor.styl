@@ -325,6 +325,13 @@ PANEL_SCROLLBAR_SIZE ?= 0.5rem
   > .scrollbar.vertical.dragging > .slider,
   > .scrollbar.horizontal.dragging > .slider
     background: colors-ui-surface-primary-tertiary-hover
+
+// Lit too while the wheel or trackpad scrolls it (`ct-scrolling`, set by
+// ui_js.nim's scroll listener), as every scrollbar is.
+.monaco-editor.ct-shared-editor.ct-scrolling .overflow-guard
+  > .scrollbar.vertical > .slider,
+  > .scrollbar.horizontal > .slider
+    background: colors-ui-surface-primary-tertiary-hover
   > .scrollbar.vertical > .ct-overview-ruler
     z-index: 3
 

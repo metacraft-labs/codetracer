@@ -2547,6 +2547,63 @@ proc onReady(event: dom.Event) =
       }, true);
     """.}
 
+    # A scrollbar shows its hover colour while its pane is scrolled by the
+    # wheel, trackpad or keyboard, not only while its thumb is dragged
+    # (Nikolay, 2026-12-15).  Chromium has no state for that, so the pane that
+    # scrolled gets `ct-scrolling` until HOLD_MS after its last step; the
+    # stylesheets light the thumb under that class.  A scroll counts as the
+    # user's when it comes within INPUT_MS of a wheel turn or a key press, or
+    # continues one already lit (smooth and momentum scrolling); the app's own
+    # scrolls (following the current step) leave the bar alone.  The code
+    # editor draws its scrolling and fires no DOM `scroll`, so a wheel it takes
+    # lights it directly.  A list pane's scrubber track is a separate element
+    # (`list_scrubber_dom`): it is listed in the pane's `ctScrollMirrors` and
+    # lit along with it.  One passive listener each, a class flip only when
+    # the state changes, and one timer per scrolling pane.
+    {.emit: """
+      (function () {
+        var HOLD_MS = 600, INPUT_MS = 250, lastInput = -1e9;
+        function setLit(el, on) {
+          el.classList.toggle('ct-scrolling', on);
+          var mirrors = el.ctScrollMirrors;
+          if (mirrors) for (var i = 0; i < mirrors.length; i++)
+            mirrors[i].classList.toggle('ct-scrolling', on);
+        }
+        function mark(el) {
+          el.ctScrollAt = performance.now();
+          if (el.ctScrollTimer) return;
+          setLit(el, true);
+          var tick = function () {
+            var left = HOLD_MS - (performance.now() - el.ctScrollAt);
+            if (left > 0) { el.ctScrollTimer = setTimeout(tick, left); return; }
+            el.ctScrollTimer = 0;
+            setLit(el, false);
+          };
+          el.ctScrollTimer = setTimeout(tick, HOLD_MS);
+        }
+        document.addEventListener('wheel', function () {
+          lastInput = performance.now();
+        }, { capture: true, passive: true });
+        // After the editor's own handler: only an editor that took the wheel
+        // (and so cancelled it) lights; one that passed it on to the page
+        // around it, as a section of a diff document does, does not.
+        document.addEventListener('wheel', function (e) {
+          if (!e.defaultPrevented) return;
+          var t = e.target;
+          var ed = t && t.closest ? t.closest('.ct-shared-editor') : null;
+          if (ed) mark(ed);
+        }, { passive: true });
+        document.addEventListener('keydown', function () {
+          lastInput = performance.now();
+        }, { capture: true, passive: true });
+        document.addEventListener('scroll', function (e) {
+          var el = e.target === document ? document.scrollingElement : e.target;
+          if (!el || !el.classList) return;
+          if (el.ctScrollTimer || performance.now() - lastInput < INPUT_MS) mark(el);
+        }, { capture: true, passive: true });
+      })();
+    """.}
+
     # jqueryFind("body").toJs.on(cstring"click", onGlobalClick)
 
     discard windowsetInterval(proc =

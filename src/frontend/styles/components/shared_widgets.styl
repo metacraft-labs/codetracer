@@ -12,7 +12,9 @@
 PANEL_SCROLLBAR_SIZE = 0.5rem
 PANEL_SCROLLBAR_THUMB = by-mode(rgba(140, 140, 140, 0.08), rgba(29, 28, 26, 0.11))
 PANEL_SCROLLBAR_THUMB_HOVER = by-mode(rgba(180, 180, 180, 0.18), rgba(29, 28, 26, 0.22))
-PANEL_SCROLLBAR_THUMB_ACTIVE = by-mode(rgba(200, 200, 200, 0.26), rgba(29, 28, 26, 0.32))
+// While dragged the thumb keeps its hover colour (Nikolay, 2026-12-15): one
+// lighter step for both, so grabbing the bar does not jump to a third tone.
+PANEL_SCROLLBAR_THUMB_ACTIVE = PANEL_SCROLLBAR_THUMB_HOVER
 
 if !IS_EXTENSION
   ::-webkit-scrollbar
@@ -30,8 +32,12 @@ if !IS_EXTENSION
   ::-webkit-scrollbar-thumb:horizontal
     background-color: PANEL_SCROLLBAR_THUMB
 
+  // Also while the pane is scrolled by the wheel, trackpad or keyboard
+  // (`ct-scrolling`, set by ui_js.nim's scroll listener).
   ::-webkit-scrollbar-thumb:vertical:hover,
-  ::-webkit-scrollbar-thumb:horizontal:hover
+  ::-webkit-scrollbar-thumb:horizontal:hover,
+  .ct-scrolling::-webkit-scrollbar-thumb:vertical,
+  .ct-scrolling::-webkit-scrollbar-thumb:horizontal
     background-color: PANEL_SCROLLBAR_THUMB_HOVER
 
   ::-webkit-scrollbar-thumb:vertical:active,

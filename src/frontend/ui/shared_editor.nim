@@ -2619,6 +2619,15 @@ proc wheelPixels(lines: float): int =
   let px = WheelScrollSensitivity * lines
   -(if px < 0: int(floor(px)) else: int(ceil(px)))
 
+proc handlesMouseWheel*(ed: SharedEditor): bool =
+  ## Monaco's `scrollbar.handleMouseWheel` (default on).  Off, an up-and-down
+  ## wheel is not the editor's: it passes through to the page around it, as a
+  ## section of a whole-commit diff document asks
+  ## (`ui/unified_diff.fitSectionEditor`), so the document scrolls with the
+  ## pointer over code, not only over the gaps (Nikolay, 2026-12-15).  A
+  ## sideways one still scrolls a long line, which the page cannot.
+  ed.optionOr("scrollbar", "handleMouseWheel", toJs(true)).to(bool)
+
 proc onWheel(ed: SharedEditor; ev: JsObject) =
   # As Monaco scrolls for a wheel (`ScrollableElement._onMouseWheel`): its
   # normalised delta, the predominant axis only, Shift turning a vertical
@@ -2643,6 +2652,8 @@ proc onWheel(ed: SharedEditor; ev: JsObject) =
   if ev.shiftKey.to(bool) and lx == 0:
     lx = ly
     ly = 0
+  if lx == 0 and not ed.handlesMouseWheel:
+    return
   let dy = float(wheelPixels(ly))
   let dx = float(wheelPixels(lx))
   ed.setScroll(ed.scrollTop + int(dy), ed.scrollLeft + int(dx))
