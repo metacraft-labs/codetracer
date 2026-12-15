@@ -2656,8 +2656,11 @@ proc onWheel(ed: SharedEditor; ev: JsObject) =
   # cannot move that way. A whole-commit diff document sets both on each
   # section's editor (unified_diff.fitSectionEditor), so the wheel scrolls the
   # document; swallowing it here froze the Unified Diff panel under the mouse.
-  if not ed.optionOr("scrollbar", "handleMouseWheel", toJs(true)).to(bool):
-    return
+  # Only the UP-AND-DOWN wheel goes to the page (`handlesMouseWheel`, below,
+  # once the axis is known): the page cannot scroll a long line, so a
+  # sideways wheel stays the editor's. An early return for every wheel used
+  # to sit here as well, and it ran first, so a diff section's long lines
+  # could not be scrolled sideways at all (2026-12-15).
   let alwaysConsume =
     ed.optionOr("scrollbar", "alwaysConsumeMouseWheel", toJs(true)).to(bool)
   let top0 = ed.scrollTop
