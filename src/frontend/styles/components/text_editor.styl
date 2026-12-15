@@ -883,7 +883,11 @@ DROPDOWN_RADIUS ?= 0.375rem
 // How strongly a resting line number is drawn, in the editor and the unified
 // diff alike (Nikolay, 2026-12-10: "40% less opacity", so 0.6).  One value so
 // the two gutters cannot drift apart; the cursor's line is always 1.
-LINE_NUMBER_OPACITY = 0.6
+//
+// Light is 0.8 (Nikolay, 2026-12-15): at 0.6 the light number (#666055 on the
+// #efeeec ground) came out at 2.45:1, well under the dark theme's 3.4:1; 0.8
+// gives 3.6:1, so the numbers sit back by about the same amount in both modes.
+LINE_NUMBER_OPACITY = by-mode(0.6, 0.8)
 
 .gutter
   width: calc(100% - var(--ct-gutter-folding-lane))
@@ -1070,6 +1074,24 @@ line-number-type()
 
 .line-numbers:not(.active-line-number):not(.unified-diff-editor *)
   color: editor-theme-line-number !important
+
+// The shared editor's resting numbers, dimmed like the unified diff's
+// (Nikolay, 2026-12-15: "same style as the numbers in the diff").
+//
+// The 2026-12-10 dimming sat on `.gutter-line`, but the shared editor writes
+// its number straight into `.line-numbers` — there is no `.gutter-line` — so
+// its numbers had gone back to full strength while the diff's stayed at
+// LINE_NUMBER_OPACITY.  Same token, same strength, so the two read alike.
+//
+// Dimmed through the COLOUR, not `opacity`: the execution-pointer triangle
+// (`.gutter-highlight-active`) lives inside this same cell, and `opacity` would
+// fade it too on the execution line whenever the cursor is elsewhere.  For a
+// one-colour number the result is the same pixels as the diff's `opacity`.
+// The unified diff is left out — it dims with `opacity` already
+// (components/unified_diff.styl), and both would stack.
+.ct-shared-editor .line-numbers:not(.active-line-number):not(.unified-diff-editor *)
+  // Stylus's alpha(colour, value) sets the colour's alpha: the token, dimmed.
+  color: alpha(editor-theme-line-number, LINE_NUMBER_OPACITY) !important
 
 .on
   background-color: editor-theme-execution-line

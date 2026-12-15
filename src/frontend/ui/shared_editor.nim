@@ -2625,6 +2625,18 @@ proc onWheel(ed: SharedEditor; ev: JsObject) =
   # wheel sideways, `SCROLL_WHEEL_SENSITIVITY` pixels a line. The raw pixel
   # delta moved this editor twice as far as Monaco a notch, so a scenario's
   # wheel steps measured on one editor overshot on the other.
+  #
+  # Monaco's `scrollbar.handleMouseWheel: false` leaves the wheel to the page,
+  # and `alwaysConsumeMouseWheel: false` lets it through whenever the editor
+  # cannot move that way. A whole-commit diff document sets both on each
+  # section's editor (unified_diff.fitSectionEditor), so the wheel scrolls the
+  # document; swallowing it here froze the Unified Diff panel under the mouse.
+  if not ed.optionOr("scrollbar", "handleMouseWheel", toJs(true)).to(bool):
+    return
+  let alwaysConsume =
+    ed.optionOr("scrollbar", "alwaysConsumeMouseWheel", toJs(true)).to(bool)
+  let top0 = ed.scrollTop
+  let left0 = ed.scrollLeft
   var ly = monacoWheelLines(ev, horizontal = false)
   var lx = monacoWheelLines(ev, horizontal = true)
   if abs(ly) >= abs(lx): lx = 0 else: ly = 0
@@ -2639,7 +2651,8 @@ proc onWheel(ed: SharedEditor; ev: JsObject) =
   e["deltaY"] = dy
   e["deltaX"] = dx
   ed.fire("mouseWheel", e)
-  discard ev.preventDefault()
+  if alwaysConsume or ed.scrollTop != top0 or ed.scrollLeft != left0:
+    discard ev.preventDefault()
 
 # ---------------------------------------------------------------------------
 # Find and replace
