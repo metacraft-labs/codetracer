@@ -110,6 +110,8 @@ proc statusClass*(status: string): string =
   of "A", "added": "vcs-status-added"
   of "D", "deleted": "vcs-status-deleted"
   of "M", "modified": "vcs-status-modified"
+  of "R", "renamed": "vcs-status-renamed"
+  of "C", "copied": "vcs-status-copied"
   else: "vcs-status-other"
 
 proc statusLabel*(status: string): string = vcsStatusLabel(status)
@@ -149,6 +151,10 @@ proc abbreviateRelTime*(t: string): string =
   if sp < 0:
     return s   # "yesterday", "today", etc. — return as-is
   let numStr = s[0 ..< sp]
+  if numStr.len == 0 or not numStr.allCharsInSet({'0'..'9'}):
+    # No count in front: git's "in the future" (a commit dated after the
+    # clock) — shown as git wrote it, not glued into "inthe future".
+    return s
   let unit   = s[sp + 1 .. ^1]
   let abbr =
     if unit.startsWith("second"):   "s"
@@ -854,8 +860,10 @@ proc renderCommitRow[R](r: R; vm: VCSVM; callbacks: VCSCallbacks;
            class = (if isSelected: "vcs-commit-toggle vcs-commit-toggle-open"
                     else: "vcs-commit-toggle"),
            title = (if isSelected: "Collapse" else: "Expand"),
-           `aria-expanded` = (if isSelected: "true" else: "false")):
-        text (if isSelected: "▾" else: "▸")
+           `aria-expanded` = (if isSelected: "true" else: "false"))
+        # No text: the stylesheet paints the Design System chevron (D-57,
+        # vcs.styl `.vcs-commit-toggle`), right while folded, down while open.
+        # It was a typed "▸" / "▾" triangle.
       span(class = "vcs-commit-msg"):
         text commit.message
       span(class = "vcs-commit-time-col"):

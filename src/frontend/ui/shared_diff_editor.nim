@@ -295,11 +295,18 @@ proc bandNode(d: SharedDiffEditor; index: int):
   first.setStyle("align-items", "center")
   first.setStyle("flex-shrink", "0")
   first.setStyle("width", cstring($d.modified.gutterPx & "px"))
+  # The band's one control: the design-system icon alone, BEFORE the count,
+  # the two centred in the band (`.ct-diff-unfold`, unified_diff.styl;
+  # Nikolay, 2026-12-15). No word: its name is the label below, for the
+  # tooltip and for screen readers. The gutter-wide `first` stays, hidden.
   let unfold = createEl("a")
+  unfold.setAttr("class", "ct-diff-unfold")
   unfold.setAttr("title", "Show Unchanged Region")
+  unfold.setAttr("aria-label", "Show Unchanged Region")
   unfold.setAttr("role", "button")
   let icon = createEl("span")
-  icon.setAttr("class", "codicon codicon-unfold")
+  icon.setAttr("class", "ct-diff-unfold-icon")
+  icon.setAttr("aria-hidden", "true")
   discard unfold.appendChild(icon)
   let regionIndex = index
   # The band's presses are routed (Input-Routing-And-Keymaps.md §5.1): each
@@ -309,7 +316,6 @@ proc bandNode(d: SharedDiffEditor; index: int):
   proc unfoldRegion(p: PressInfo) =
     d.regionAction(regionIndex, proc(r: var UnchangedRegion) = r.showAll())
   bindElementOperation(unfold, "diff.show-unchanged-region", unfoldRegion)
-  discard first.appendChild(unfold)
   let others = createEl("div")
   others.setStyle("display", "flex")
   others.setStyle("justify-content", "center")
@@ -322,6 +328,7 @@ proc bandNode(d: SharedDiffEditor; index: int):
                        gesture = "DoubleClick")
   discard others.appendChild(label)
   discard center.appendChild(first)
+  discard center.appendChild(unfold)
   discard center.appendChild(others)
   let bottom = createEl("div")
   bottom.setAttr("class", "bottom")

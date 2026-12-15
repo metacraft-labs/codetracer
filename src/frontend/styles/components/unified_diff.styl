@@ -297,8 +297,12 @@
   overflow hidden
   text-overflow ellipsis
 
+// The status letter in the VCS panel's colour (Nikolay, 2026-12-15): the
+// view adds `vcs-accordion-status-*` (components/vcs.styl), the design-system
+// status tokens in both themes — M warning, A success, D error, R violet,
+// C active. Full strength and bold, as in the panel; it was a 75% grey.
 .unified-diff-file-header-status
-  opacity 0.75
+  font-weight 700
 
 .unified-diff-file-header-path
   font-weight 400
@@ -316,7 +320,15 @@
 
 .unified-diff-file-header-stats
   margin-left auto
-  opacity 0.75
+
+// "+8 -3": added lines green, removed red — the design system's status text
+// tokens, as the VCS panel's `vcs-accordion-file-adds` / `-dels` (Nikolay,
+// 2026-12-15). They were one 75% grey string.
+.unified-diff-file-header-adds
+  color colors-ui-text-success-primary
+
+.unified-diff-file-header-dels
+  color colors-ui-text-error-primary
 
 // --- Context expansion (DR-R5, UD-2) -------------------------------------
 //
@@ -425,17 +437,21 @@
   // there costs the band the one thing it turned out to need — being legible as
   // a single control (see `.diff-hidden-lines .center`).
   //
-  // `height: 3px` and no borders, so the whole widget — two handles plus the
-  // 16px band between them — is exactly one 22px code row. Monaco stacks
+  // `height: 2px` and no borders, so the whole widget — two handles plus the
+  // 18px band between them — is exactly one 22px code row (Nikolay,
+  // 2026-12-15; it was 3px + 16px, measured as 3 + 14 + 3 = 20px because
+  // Monaco's `translate` offsets on the handles were still applied: they are
+  // cancelled below, so the three stack top to bottom). Monaco stacks
   // `.top`, `.center` and `.bottom` inside a ZERO-height box, so anything
   // taller than the row is drawn across the lines either side of the fold
   // whatever offset it is given; the campaign has traded that overlap from the
   // line above to the line below and back again. Fitting the row is what
   // removes it rather than moving it.
   position relative
-  height 0.1875rem !important
+  height 0.125rem !important
   border-top 0 !important
   border-bottom 0 !important
+  transform none !important
   // Palette grey, not accent blue.
   //
   // Blue rules bracketing a tinted strip are the vocabulary of a SPLITTER, and
@@ -454,18 +470,21 @@
   background-clip padding-box
   transition background-color 0.1s ease-out, box-shadow 0.1s ease-out
 
+  // Under the pointer, focused or dragged, the rule is the brand accent
+  // (`surface/action/primary`: indigo-500 dark, -600 light; Nikolay,
+  // 2026-12-15). At rest it stays grey, so the folds do not all shout.
   &:hover
-    background-color rgba(190, 190, 190, 0.95) !important
+    background-color colors-ui-surface-action-primary !important
 
   // Keyboard reachability (§4.2's controls must not be mouse-only).  The
   // handle is a few pixels high, so an outline on it alone is nearly
   // invisible; the focus state rings the whole rule.
   &:focus-visible
-    background-color rgba(190, 190, 190, 0.95) !important
+    background-color colors-ui-surface-action-primary !important
 
 .monaco-editor .diff-hidden-lines .top.dragging,
 .monaco-editor .diff-hidden-lines .bottom.dragging
-  background-color rgba(86, 156, 214, 0.8) !important
+  background-color colors-ui-surface-action-primary !important
 
 // The band between the two handles carries Monaco's "N hidden lines" text and
 // its unfold link.  It is themed from `--vscode-diffEditor-unchangedRegion*`,
@@ -516,16 +535,27 @@
   background-color rgba(colors-ui-divider-primary, 0.92)
   color by-mode(rgba(232, 232, 232, 0.98), colors-ui-text-primary-body)
   transition background-color 0.1s ease-out
-  // 16px + the two 3px handles is one 22px code row, so the band occupies a
-  // row of its own instead of being drawn across the rows either side of it.
-  // Monaco's own compact variant of this widget uses an 11px/11px text row for
-  // the same reason, so this is its idiom rather than a shrink.
-  height 1rem
-  line-height 1rem
+  // 18px + the two 2px handles is one 22px code row (Nikolay, 2026-12-15), so
+  // the band occupies a row of its own instead of being drawn across the rows
+  // either side of it; the shared diff reserves exactly that
+  // (`BandHeightPx`, view_vocabulary/diff_regions.nim). `!important` because
+  // Monaco's own sheet gives `.center` 24px at the same specificity — that is
+  // what this row measured, under a `height 1rem` that never applied.
+  height 1.125rem !important
+  line-height 1.125rem
   font-size 0.6875rem
   // The rules the band needs are the two handles; a second pair inset here read
   // as a broken line where the two met.
   box-shadow none
+  // Icon, then the count, centred in the band (Nikolay, 2026-12-15) — not
+  // lined up with the code past the line numbers. Monaco's first cell is a
+  // spacer as wide as the line-number gutter (its unfold link moves out of it
+  // to `.ct-diff-unfold`, below; the shared editor draws it empty), so it
+  // goes. `!important`: both editors write that cell's `display` inline.
+  justify-content center
+
+  > div:first-child
+    display none !important
 
   // Monaco puts a symbol BREADCRUMB in this band — the enclosing function of
   // the hidden run, as a chain of clickable items. In a 600px review pane it is
@@ -553,89 +583,57 @@
   .codicon
     color by-mode(rgba(210, 210, 210, 1), colors-ui-icon-primary-default) !important
 
-  // The band says what pressing it does.
+  // The band's one control: the design-system icon alone, just before the
+  // count (Nikolay, 2026-12-15); its name is in the tooltip and the
+  // `aria-label`. It is the band's unfold link
+  // (`a.ct-diff-unfold`, `diff.show-unchanged-region`): a single press
+  // reveals the whole hidden run. It replaces two things that did not work:
+  // a stylesheet-drawn "expand" pill (`::after`), which looked like a button
+  // and did nothing when pressed, and Monaco's `$(unfold)` codicon, which
+  // drew nothing at all because the codicon font is not loaded here.
   //
-  // Everything else about the fold had been tried across four milestones — a
-  // hairline rule, a grabber pill, grip texture, a lift so it wins the hit
-  // test, an accent-coloured icon — and reviewers kept answering the same
-  // question the same way: "nothing here reads as a button"; "reads as a
-  // passive status strip; nothing about it says 'click me'"; "the text — the
-  // only thing that says what would happen — has no affordance at all". Nine
-  // of ten fresh readers across the campaign have located the COUNT TEXT as
-  // the thing they would aim at, and it was the one element with no chrome.
-  //
-  // So the chrome goes on the text, and it carries a verb. `⇕` because the
-  // control does both things — a press expands by ten lines, a drag follows
-  // the gesture — and an up/down glyph is the one that says both. Monaco owns
-  // the "N hidden lines" string, so the label is appended rather than
-  // replacing it; the count stays where a reader already found it.
-  &::after
-    // The VERB is what made this read as a control — a reviewer shown it cold
-    // called it "the only convincingly pressable thing: it has a border, a
-    // background, and a verb". The `⇕` that came with it did the opposite: two
-    // later reviewers read the double-headed arrow as a resize grip and the
-    // whole band as a splitter. The verb stays; the glyph goes.
-    content "expand"
-    // Sized in PIXELS against the band's own 16px row rather than in `em`
-    // against an inherited font: an em-sized pill with a border came out taller
-    // than the band and hung over its top edge onto the divider below, which a
-    // reviewer reported as "the expand pill overhangs the band's top border and
-    // both overlay the `@@` divider, partly occluding it".
-    display inline-block
-    margin-left 0.5rem
-    padding 0 0.25rem
-    // ALIGNED WITH THE BAND'S OWN TEXT, and `vertical-align` is not how.
-    //
-    // Monaco's `.center` is `display: flex`, so this pseudo-element is a FLEX
-    // ITEM: `vertical-align` has no effect on it at all, and the earlier
-    // `vertical-align: middle` was doing nothing while looking like it was.
-    // What actually placed the pill was `align-items`, which is `normal` —
-    // stretch — so with no height the pill grew to the flex line's full 24px,
-    // and with a height it fell back to the start of the line. Measured off a
-    // capture of the shipped build: the band's text ran y 55..63 and the
-    // pill's y 48..60, which three reviewers reported in three ways — "the
-    // `expand` label sits ~6px above the band's text baseline", "it sits ~4px
-    // above the label's baseline", "a pale grey capsule that breaks the
-    // band's top rule, sitting half outside it".
-    //
-    // `align-self: center` is the property that governs here, and it lands on
-    // the baseline as a consequence rather than by tuning: Monaco centres the
-    // "N hidden lines" label in the same 24px line (measured 121.9..137.9 in
-    // 117.9..141.9), so two centred boxes with the same text centre share a
-    // baseline. Measured after: both baselines at 132.9.
-    //
-    // `height` and `line-height` are the same number so the pill's box IS its
-    // line box — a box taller than its text is what let the alignment drift
-    // unnoticed in the first place. 12px plus two 1px borders is 14px in a
-    // 16px band, so the pill keeps a pixel of band above and below it and its
-    // border stays its own rather than merging into the band's rules.
+  // No border and no fill at rest — it is drawn in the text colour, like the
+  // count — and the panels' dark hover fill under the pointer (the button
+  // look's hover, button.styl). Always visible: no hover-only controls. A
+  // 16px square in the 18px band, 4px from the count.
+  .ct-diff-unfold
+    display inline-flex
+    align-items center
+    justify-content center
     align-self center
-    height 0.75rem
-    line-height 0.75rem
-    // The pill's outline and its hover: white at 30% / 55%, about
-    // `border/primary` / `-hover` on the dark band; those tokens in the
-    // light theme (`by-mode`, defaults.styl).
-    border 0.0625rem solid by-mode(rgba(255, 255, 255, 0.30), colors-ui-border-primary)
-    // A fill, for the same reason. An outline-only pill on a band that already
-    // has two rules is one more line among lines; a filled one is an object on
-    // top of them.
-    background-color by-mode(rgba(255, 255, 255, 0.10), colors-ui-surface-primary-secondary-hover) // D-40
-    border-radius 0
-    font-size 0.625rem
-    // Neutral, for the reason on `.ct-diff-line-hunk-header` above: this is
-    // chrome on a grey band, and a blue outline made two reviewers inventory it
-    // as something from a different product.
-    color by-mode(rgba(226, 226, 226, 1), colors-ui-text-primary-body)
+    flex-shrink 0
+    width 1rem
+    height 1rem
+    margin-right 0.25rem
+    padding 0
+    border-radius 0.1875rem
+    color inherit
+    text-decoration none
+    cursor pointer
+
+    // Light: one step past the hovered band (stone-150, below), so the
+    // control still shows under the pointer — `secondary-hover`, stone-200.
+    &:hover
+      background-color by-mode(colors-ui-surface-primary-default, colors-ui-surface-primary-secondary-hover)
+
+    &:focus-visible
+      outline 0.0625rem solid colors-ui-border-focus
+      outline-offset 0
+
+  // The icon, painted in the text colour (icons.md).
+  .ct-diff-unfold-icon
+    mask-icon(ICON_ARROWS_VERTICAL_EXPAND, 0.875rem)
 
   // A step further from the editor surface than the band: lighter in the
-  // dark theme, `border/primary` (darker) in the light one.
+  // dark theme, darker in the light one. Light is ONE step: the band shows
+  // the panel (stone-100) at rest — the `--vscode-diffEditor-unchangedRegion*`
+  // variable the fallback above loses to is empty in light — so its hover is
+  // the app's own light hover fill, `surface/primary/default-hover` (stone-150,
+  // #e4e2df). It was `border/primary` (stone-450, #a8a49c), a jump Nikolay
+  // found too aggressive (2026-12-15).
   &:hover
-    background-color by-mode(rgba(74, 74, 74, 0.98), rgba(colors-ui-border-primary, 0.98))
+    background-color by-mode(rgba(74, 74, 74, 0.98), colors-ui-surface-primary-default-hover)
     color by-mode(rgba(246, 246, 246, 1), colors-ui-text-primary-body)
-
-    &::after
-      background-color by-mode(rgba(255, 255, 255, 0.14), colors-ui-surface-primary-tertiary) // D-40
-      border-color by-mode(rgba(255, 255, 255, 0.55), colors-ui-border-primary-hover)
 
 // --- The boundary's context menu (UD-2) ----------------------------------
 //

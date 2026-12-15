@@ -37,7 +37,7 @@ type
     vcsAdded*: string            ## `.vcs-status-added`, `.vcs-stat-added`
     vcsDeleted*: string          ## `.vcs-status-deleted`, `.vcs-stat-deleted`
     vcsModified*: string         ## `.vcs-status-modified`
-    vcsOther*: string            ## `.vcs-status-other` (a rename's `R` among them)
+    vcsOther*: string            ## `.vcs-status-other` (an unknown status letter)
 
 proc changesInboxInks*(mode: DesignMode): ChangesInboxInks =
   template t(token: DesignToken): string = DesignTokenHex[token][mode]
@@ -49,14 +49,13 @@ proc changesInboxInks*(mode: DesignMode): ChangesInboxInks =
     disabledSurface: t(dtColorsUiSurfacePrimaryDisabled),
     borderDisabled: t(dtColorsUiBorderDisabled),
     actionHover: t(dtColorsUiSurfaceActionPrimaryHover),
-    # vcs.styl's own literals for Dark, where it states one (`by-mode` with a
-    # hex: "The status letters were written for the dark ground"); the light
-    # theme takes each status's text role. Deleted and other are literals in
-    # both modes.
-    vcsAdded: (if mode == dmDark: "#4ec9b0" else: t(dtColorsUiTextSuccessPrimary)),
-    vcsDeleted: "#f44747",
-    vcsModified: (if mode == dmDark: "#e5c07b" else: t(dtColorsUiTextWarningPrimary)),
-    vcsOther: "#888888")
+    # vcs.styl's `.vcs-status-*`: each status's text token in both modes
+    # since 2026-12-15 (Nikolay; dark used to keep #4ec9b0 / #f44747 /
+    # #e5c07b / #888888).
+    vcsAdded: t(dtColorsUiTextSuccessPrimary),
+    vcsDeleted: t(dtColorsUiTextErrorPrimary),
+    vcsModified: t(dtColorsUiTextWarningPrimary),
+    vcsOther: t(dtColorsUiTextPrimaryBody))
 
 proc roleInk*(p: AhPalette; ink: ChangesInboxInks; role: string): string =
   ## A role's word colour (`.ah-role-<role>`'s `color`): the role's text

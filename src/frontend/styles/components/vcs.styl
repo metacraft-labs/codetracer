@@ -239,9 +239,13 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   flex-shrink: 0
   user-select: none
 
+// The count "(15)" and the commit id sit inside the header, so `em` here is
+// the header's own 11px: 1em keeps them the header's size (0.625em made them
+// ~7px, the header's size shrunk twice). Regular weight, no capitals, so they
+// still read as secondary to the title.
 .vcs-changed-files-commit, .vcs-working-count
   font-family: FONT_UI
-  font-size: 0.625em
+  font-size: 1em
   font-weight: 400
   text-transform: none
   letter-spacing: 0
@@ -504,12 +508,22 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 // The commit's expand control (VCS-Panel.md, "Commit History"): the header
 // opens the commit's whole-commit diff, and this toggles the commit's file
 // list without opening anything.
+// A commit's expand control is the Design System chevron (D-57), as in the
+// Files tree: right while folded, down while open, painted as a mask in the
+// row's subtle text colour so it follows the theme. It was a typed "▸" / "▾"
+// triangle (Nikolay, 2026-12-15).
 .vcs-commit-toggle
   flex-shrink: 0
-  width: 1em
-  text-align: center
-  color: colors-ui-text-primary-body-subtle
+  width: 1rem
+  height: 1rem
+  background-color: colors-ui-text-primary-body-subtle
+  -webkit-mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
+  mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
   opacity: 0.7
+
+  &.vcs-commit-toggle-open
+    -webkit-mask-image: ICON_CHEVRON_DOWN
+    mask-image: ICON_CHEVRON_DOWN
 
   &:hover
     opacity: 1
@@ -772,23 +786,32 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   text-align: center
   flex-shrink: 0
 
-// The status letters were written for the dark ground (1.6-1.9:1 on the
-// light one); the light theme takes the text token of each status
-// (`by-mode`, defaults.styl).
+// The Working Tree's status letters: the design-system status tokens in BOTH
+// themes, the same as the commit file list (`.vcs-accordion-status-*`, above)
+// and the diff's file header (Nikolay, 2026-12-15). Dark used to keep the
+// literals the letters were first written with (#4ec9b0, #f44747, #e5c07b,
+// #888), and R/C fell to `other`'s grey: `statusClass` (isonim_vcs_view)
+// now names them.
 .vcs-status-added
-  color: by-mode(#4ec9b0, colors-ui-text-success-primary)
+  color: colors-ui-text-success-primary
 
 .vcs-status-deleted
-  color: by-mode(#f44747, colors-ui-text-error-primary)
+  color: colors-ui-text-error-primary
 
 .vcs-status-modified
-  color: by-mode(#e5c07b, colors-ui-text-warning-primary)
+  color: colors-ui-text-warning-primary
+
+.vcs-status-renamed
+  color: colors-ui-chart-series-2
+
+.vcs-status-copied
+  color: colors-ui-text-primary-active
 
 .vcs-status-other
-  color: by-mode(#888, colors-ui-text-primary-caption-subtle)
+  color: colors-ui-text-primary-body
 
 .vcs-status-untracked
-  color: by-mode(#4ec9b0, colors-ui-text-success-primary)
+  color: colors-ui-text-success-primary
 
 // PLAT-47: the working tree's changed files, above the commit history.
 .vcs-working-tree
@@ -798,8 +821,14 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   max-height: 40%
   min-height: 0
 
+// The working tree's files sit on a darker fill than the commit history,
+// which keeps the panel colour. Halfway from the panel to the canvas
+// (#222222 dark / #eae8e6 light): the full canvas read too dark, and no
+// token sits between the two in both themes. The section header keeps its
+// own panel fill.
 .vcs-working-list
   flex: 0 1 auto
+  background: mix-ink(colors-ui-surface-base-panel, colors-ui-surface-base-canvas, 50)
 
 .vcs-file-name
   flex: 1
@@ -888,28 +917,19 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   display: flex
   gap: 0.375em
 
-// The hunk toolbar's main action is a primary button (the shared action
-// fill, button.styl — it was a hard-coded #0e639c); the subtle one is the
-// button look, like every other secondary button.
+// The hunk toolbar's buttons are the panels' extra-small text button
+// (`ct-button-text-xs-tertiary` in the markup, button.styl: 20px, the 0.5px
+// border, no fill at rest, the dark fill on hover), the same button as the
+// State pane's "Show in side panel" (Nikolay, 2026-12-15). They were indigo
+// action fills, with "Clear" alone in the panel look. Only the label is set
+// here, as "Show in side panel" sets it (state.styl): the interface font at
+// the button label size (`label/md`, 12px), centred by its line height.
 .hunk-toolbar-button
-  padding: 0.125em 0.625em
-  border: BUTTON_BORDER_WIDTH solid transparent
-  border-radius: CONTROL_RADIUS
-  background: colors-ui-surface-action-primary
-  color: colors-ui-text-on-action-primary
-  transition: BUTTON_TRANSITION
-  font-size: 0.6875em
+  font-family: FONT_UI
+  font-size: unit(type-ui-size-label-md / 16, 'rem')
+  line-height: "calc(%s - 2 * %s)" % (CONTROL_HEIGHT_XS BUTTON_BORDER_WIDTH)
   white-space: nowrap
   user-select: none
-
-  &:hover
-    background: colors-ui-surface-action-primary-hover
-
-.hunk-toolbar-button-subtle
-  control-button()
-
-  &:hover
-    control-button-hover()
 
 // File hover diff button styling
 .vcs-file-diff-btn

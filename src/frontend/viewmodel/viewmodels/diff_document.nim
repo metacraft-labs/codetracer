@@ -16,7 +16,8 @@
 ##   "Uses the standard CodeTracer Monaco editor / Added lines: green
 ##    background with `+` gutter marker / Removed lines: red background with
 ##    `-` gutter marker / Context lines: normal background / Hunk headers
-##    (`@@ -N,M +N,M @@`) shown as section dividers"
+##    (`@@ -N,M +N,M @@`) shown as section dividers" — shown in words,
+##    "Lines 42–45" (see ``hunkHeaderText``)
 ##   — GUI/Core-Panes/VCS-Panel.md, "Unified Diff View (Editor Integration)"
 ##
 ##   "The diff rendering code does NOT check which mode is active — it simply
@@ -38,7 +39,7 @@ import ../viewmodels/vcs_vm
 type
   DiffLineKind* = enum
     ## What one line of the assembled document is.
-    dlkHunkHeader   ## "@@ -N,M +N,M @@" — the section divider
+    dlkHunkHeader   ## "Lines 42–45" — the section divider (``hunkHeaderText``)
     dlkAdded        ## a line present only in the new revision
     dlkRemoved      ## a line present only in the old revision
     dlkContext      ## a line present in both
@@ -421,13 +422,29 @@ proc diffLanguageForFiles*(files: openArray[VCSDiffFileRow]): string
   if result.len == 0:
     result = DiffPlainLanguage
 
+func lineRangeText(start, count: int): string =
+  ## "Line 42" for one line, "Lines 42–45" for several (en dash, inclusive).
+  if count <= 1: "Line " & $start
+  else: "Lines " & $start & "\u2013" & $(start + count - 1)
+
 proc hunkHeaderText*(hunk: VCSHunkRow): string {.noSideEffect.} =
-  ## The `@@` section divider.  Identical to the string the pre-DR-R4 DOM
-  ## renderer produced and to the one ``buildPatchFromSelectedHunks`` emits,
-  ## because a reviewer comparing the tab with a copied patch must see the same
-  ## header.
-  "@@ -" & $hunk.oldStart & "," & $hunk.oldCount &
-    " +" & $hunk.newStart & "," & $hunk.newCount & " @@"
+  ## The section divider, in words: the lines of the NEW file the section
+  ## covers ("Lines 42–45"), not git's `@@ -42,3 +42,4 @@`, which people
+  ## cannot read at a glance (UI design improvements, part 13).
+  ##
+  ## Only the display changes: a copied patch keeps git's `@@` header, which
+  ## ``buildPatchFromSelectedHunks`` writes itself, because `git apply`
+  ## needs it.
+  ##
+  ## The divider is the same line on both sides of the diff (``bothSides``),
+  ## so it names one file's numbers: the new file's. A section that only
+  ## removes lines has no new lines, so it names the old file's instead.
+  ## Unified diff header format:
+  ## https://www.gnu.org/software/diffutils/manual/html_node/Detailed-Unified.html
+  if hunk.newCount > 0:
+    lineRangeText(hunk.newStart, hunk.newCount)
+  else:
+    lineRangeText(hunk.oldStart, hunk.oldCount) & " removed"
 
 proc fileStatsText*(additions, deletions: int): string {.noSideEffect.} =
   if additions == 0 and deletions == 0: ""
