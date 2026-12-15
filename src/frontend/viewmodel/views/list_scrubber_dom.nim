@@ -86,6 +86,10 @@ when defined(js):
   proc setAttrJs(el: JsObject; name, value: cstring)
     {.importjs: "#.setAttribute(#, #)".}
   proc addClassJs(el: JsObject; cls: cstring) {.importjs: "#.classList.add(#)".}
+  proc addScrollMirror(container, track: JsObject) {.importjs:
+    "(function(c,t){(c.ctScrollMirrors = c.ctScrollMirrors || []).push(t);})(#, #)".}
+    ## The track lights with its pane while the pane is scrolled by the
+    ## wheel or keyboard (`ct-scrolling`, ui_js.nim's scroll listener).
   proc scrollTopOf(el: JsObject): float {.importjs: "(#.scrollTop || 0)".}
   proc setScrollTop(el: JsObject; v: float) {.importjs: "#.scrollTop = #".}
   proc clientHeightOf(el: JsObject): float {.importjs: "(#.clientHeight || 0)".}
@@ -272,6 +276,7 @@ when defined(js):
     s.track.appendChildJs(s.thumb)
     s.track.appendChildJs(s.mark)
     host.appendChildJs(s.track)
+    container.addScrollMirror(s.track)
     var grab = 0.0
     var onMove: proc(ev: JsObject)
     var onUp: proc(ev: JsObject)
@@ -477,6 +482,7 @@ when defined(js):
     s.track.setAttrJs("data-ct-hscrubber", cstring(paneId))
     s.track.appendChildJs(s.thumb)
     host.appendChildJs(s.track)
+    container.addScrollMirror(s.track)
     var onMove: proc(ev: JsObject)
     var onUp: proc(ev: JsObject)
     onMove = proc(ev: JsObject) =

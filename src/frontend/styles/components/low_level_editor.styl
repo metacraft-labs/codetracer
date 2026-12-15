@@ -230,9 +230,8 @@
   font-family: FONT_UI
   font-size: 0.8125rem
   line-height: 1.25rem
-  scrollbar-width: thin
-  scrollbar-color: unquote("color-mix(in srgb, %s 55%, transparent)" % colors-ui-border-primary) transparent
-
+  // No `scrollbar-width` / `scrollbar-color`: once either is set Chromium
+  // ignores the `::-webkit-scrollbar` rules below, hover and drag included.
   &::-webkit-scrollbar
     width: 0.5rem
     height: 0.5rem
@@ -248,11 +247,11 @@
     border: 0.125rem solid transparent
     background-clip: content-box
 
-  &:hover::-webkit-scrollbar-thumb
+  // Hover and drag share one lighter colour, as every scrollbar does.
+  &:hover::-webkit-scrollbar-thumb,
+  &::-webkit-scrollbar-thumb:active,
+  &.ct-scrolling::-webkit-scrollbar-thumb
     background-color: unquote("color-mix(in srgb, %s 88%, transparent)" % colors-ui-border-primary-hover)
-
-  &::-webkit-scrollbar-thumb:active
-    background-color: colors-ui-border-primary-hover
 
 // Full-bleed SharedEditor host for Generated C (`CT-UI-AREQ7`).
 .low-level-code-editor-host
