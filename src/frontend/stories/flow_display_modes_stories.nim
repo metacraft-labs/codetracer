@@ -191,6 +191,7 @@ proc batchVerifierTimelineScenario*(focusedLoopId = 1;
       inc batchAccepted[batch]
     let nextBatchDebit = batchTotals[batch]
     innerVals.add(@[
+      TimelineIterValue(name: "i", value: $idx, line: 6),
       TimelineIterValue(name: "deb", value: $debit, line: 8),
       TimelineIterValue(name: "amt", value: $amount, line: 8),
       TimelineIterValue(name: "fee", value: $fee, line: 8),
@@ -209,6 +210,7 @@ proc batchVerifierTimelineScenario*(focusedLoopId = 1;
     let prevEpoch = runningEpoch
     runningEpoch += batchTotals[b]
     outerVals.add(@[
+      TimelineIterValue(name: "b", value: $b, line: 4),
       TimelineIterValue(name: "cap", value: $caps[b], line: 5),
       TimelineIterValue(name: "ep",
                         beforeText: $prevEpoch,
@@ -227,6 +229,7 @@ proc batchVerifierTimelineScenario*(focusedLoopId = 1;
     let flagged = (mix mod 11) == 0
     let nextCsum = if flagged: (mix xor 0x5a5) else: mix
     checksumVals.add(@[
+      TimelineIterValue(name: "step", value: $s, line: 13),
       TimelineIterValue(name: "mix", value: $mix, line: 14),
       TimelineIterValue(name: "step", value: $s, line: 14),
       TimelineIterValue(name: "h",

@@ -42,6 +42,7 @@ import ../viewmodel/editor/[change_set, decoration, range_set,
 from ../viewmodel/editor/selection import ColumnPolicy, DefaultColumnPolicy
 import ../tui/app/syntax/lexical
 import ../tui/app/syntax/token_class
+from ../../common/flow_condition_types import isConditionMarkClass
 
 export lexical.TokenRun, lexical.LexerId, token_class.TokenClass
 
@@ -462,7 +463,7 @@ proc decorationsByLine*(t: DecorationTable; ix: LineIndex;
       var ld = result.getOrDefault(line0)
       let ls = ix.lineStart(line0)
       let le = ix.lineEnd(line0)
-      if (ranges or o.className in textWide) and o.className.len > 0 and
+      if (ranges or o.className in textWide or isConditionMarkClass(o.className)) and o.className.len > 0 and
           not o.isWholeLine and a != b:
         let fc = max(a, ls) - ls
         let tc = min(b, le) - ls

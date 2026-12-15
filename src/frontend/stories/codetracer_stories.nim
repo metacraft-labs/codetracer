@@ -1126,92 +1126,169 @@ func panelsSection(): CodeTracerStorySection =
         description: "Proposal: the Messages section folded to one line " &
           "that names the last message"),
       panel("Filesystem", "Filesystem", "filesystem"),
-      panel("Flow", "Flow", "flow"),
       CodeTracerStory(
-        exportName: "FlowIfExpressions",
-        name: "Flow: If Expressions",
+        exportName: "OmniscienceMonaco",
+        name: "Omniscience (Monaco)",
+        frameTitle: "src/settlement_engine.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "default-monaco",
+        state: "data",
+        description: "Production Omniscience inside Monaco: shipped inline .ct-omni-value chips " &
+          "beside executed lines with interactive noUiSlider loop control"),
+      CodeTracerStory(
+        exportName: "OmniscienceSharedEditor",
+        name: "Omniscience (SharedEditor)",
+        frameTitle: "src/settlement_engine.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "default-shared",
+        state: "data",
+        description: "Production Omniscience inside CodeTracer's in-house SharedEditor: shipped " &
+          "inline .ct-omni-value chips beside executed lines with interactive noUiSlider loop control"),
+      CodeTracerStory(
+        exportName: "OmniscienceIfExpressionsMonaco",
+        name: "Omniscience: If Expressions (Monaco)",
         frameTitle: "src/settlement.nr",
         kind: "panel",
         surface: "flow-if-expressions",
-        fixture: "settlement",
+        fixture: "settlement-monaco",
         state: "data",
-        description: "Production Flow editor on Noir settlement.nr showing per-condition inline " &
-          "highlights (.flow-cond-true / .flow-cond-false / .flow-cond-skipped), dimmed else " &
-          "body, Noir & compound guard, standalone boolean expression, inline Flow chips, and " &
-          "interactive call and loop pass steppers"),
+        description: "Production Omniscience in Monaco on Noir settlement.nr showing clean " &
+          "per-condition green/red highlights (no bottom border), dimmed else body, same-line " &
+          "shipped .ct-omni-value chips, and shipped loop slider"),
       CodeTracerStory(
-        exportName: "FlowIfExpressionsCompound",
-        name: "Flow: If Expressions (Compound & Short-Circuit)",
+        exportName: "OmniscienceIfExpressionsSharedEditor",
+        name: "Omniscience: If Expressions (SharedEditor)",
+        frameTitle: "src/settlement.nr",
+        kind: "panel",
+        surface: "flow-if-expressions",
+        fixture: "settlement-shared",
+        state: "data",
+        description: "Production Omniscience in SharedEditor on Noir settlement.nr showing clean " &
+          "per-condition green/red highlights, dimmed else body, same-line shipped .ct-omni-value " &
+          "chips, and shipped loop slider"),
+      CodeTracerStory(
+        exportName: "OmniscienceIfExpressionsCompoundMonaco",
+        name: "Omniscience: If Expressions — Compound (Monaco)",
         frameTitle: "src/guards.nr",
         kind: "panel",
         surface: "flow-if-expressions",
-        fixture: "compound",
+        fixture: "compound-monaco",
         state: "data",
-        description: "Focused Flow editor comparing single if, compound && mixed (green + red), " &
-          "&& short-circuit (red + skipped), || short-circuit (green + skipped), || mixed, " &
-          "else if with Noir &, uncolored plain else with dimmed body, and standalone boolean expression"),
+        description: "Production Omniscience in Monaco comparing single if, compound && mixed " &
+          "(green + red), && short-circuit, || short-circuit, else if, and dimmed plain else"),
       CodeTracerStory(
-        exportName: "FlowModeParallelColumns",
-        name: "Flow Mode: Parallel Columns + Legends",
+        exportName: "OmniscienceIfExpressionsCompoundSharedEditor",
+        name: "Omniscience: If Expressions — Compound (SharedEditor)",
+        frameTitle: "src/guards.nr",
+        kind: "panel",
+        surface: "flow-if-expressions",
+        fixture: "compound-shared",
+        state: "data",
+        description: "Production Omniscience in SharedEditor comparing single if, compound && mixed, " &
+          "short-circuiting, else if, and dimmed plain else"),
+      CodeTracerStory(
+        exportName: "OmniscienceMultilineMonaco",
+        name: "Omniscience: Multiline (Monaco)",
         frameTitle: "src/settlement_engine.nr",
         kind: "panel",
         surface: "flow-display-modes",
-        fixture: "parallel",
+        fixture: "multiline-monaco",
         state: "data",
-        description: "Real Monaco editor with Omniscience Parallel Columns aligned to a common right rail " &
-          "via ContentWidgets and a ViewZone column-header legend row"),
+        description: "Production Omniscience Multiline in Monaco: 1 variable per sub-line, " &
+          "shipped .ct-omni-value chips, untruncated 64-hex hash, T-cap dashed connectors from " &
+          "middle of first letter, and unbroken ViewZone indentation guides"),
       CodeTracerStory(
-        exportName: "FlowModeMultiline",
-        name: "Flow Mode: Multiline (Under Variables)",
+        exportName: "OmniscienceMultilineSharedEditor",
+        name: "Omniscience: Multiline (SharedEditor)",
         frameTitle: "src/settlement_engine.nr",
         kind: "panel",
         surface: "flow-display-modes",
-        fixture: "multiline",
+        fixture: "multiline-shared",
         state: "data",
-        description: "Real Monaco editor with Multiline ViewZones rendering each variable on its own separate " &
-          "sub-line with its initial cell anchored directly beneath the variable in the source line above"),
+        description: "Production Omniscience Multiline in SharedEditor: 1 variable per sub-line, " &
+          "shipped .ct-omni-value chips, untruncated 64-hex hash, T-cap dashed connectors, and " &
+          "unbroken ViewZone indentation guides"),
       CodeTracerStory(
-        exportName: "FlowModeInline",
-        name: "Flow Mode: Inline (Token-Level Inlays)",
+        exportName: "OmniscienceInlineMonaco",
+        name: "Omniscience: Inline (Monaco)",
         frameTitle: "src/settlement_engine.nr",
         kind: "panel",
         surface: "flow-display-modes",
-        fixture: "inline",
+        fixture: "inline-monaco",
         state: "data",
-        description: "Real Monaco editor with token-level after injectedText inlays embedded right beside " &
-          "each variable, supporting Before->After deltas and clickable 30ch+ full-value popover"),
+        description: "Production Omniscience Inline token-level inlays in Monaco styled identically " &
+          "to shipped .ct-omni-value chips with Before=>After deltas and clickable full-value popover"),
       CodeTracerStory(
-        exportName: "FlowLoopTimelineOuterFocus",
-        name: "Flow Mode: Zoomable Loop Timeline (Outer Focused)",
+        exportName: "OmniscienceInlineSharedEditor",
+        name: "Omniscience: Inline (SharedEditor)",
+        frameTitle: "src/settlement_engine.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "inline-shared",
+        state: "data",
+        description: "Production Omniscience Inline token-level inlays in SharedEditor styled identically " &
+          "to shipped .ct-omni-value chips with Before=>After deltas and clickable full-value popover"),
+      CodeTracerStory(
+        exportName: "OmniscienceLoopTimelineOuterMonaco",
+        name: "Omniscience: Zoomable Loop Timeline — Outer Fit (Monaco)",
         frameTitle: "src/batch_verifier.nr",
         kind: "panel",
         surface: "flow-display-modes",
-        fixture: "timeline-outer",
+        fixture: "timeline-outer-monaco",
         state: "data",
-        description: "Real Monaco editor with Multiline loop variable sub-lines (initial cell under each variable) " &
-          "and right-aligned 1-column-per-iteration zoomable table: Outer loop (4 batches) focused in legible " &
-          "columns, Inner (64 passes) and Sibling (48 steps) compressed to pixel-hoverable strips"),
+        description: "Production Omniscience Zoomable Loop Timeline in Monaco: shipped noUiSlider " &
+          "loop headers with always-visible Fit and hover-only zoom %, loop variable values directly " &
+          "on for lines, Outer loop fitted in legible columns, Inner & Sibling pixel-budgeted strips"),
       CodeTracerStory(
-        exportName: "FlowLoopTimelineInnerFocus",
-        name: "Flow Mode: Zoomable Loop Timeline (Inner Focused)",
+        exportName: "OmniscienceLoopTimelineOuterSharedEditor",
+        name: "Omniscience: Zoomable Loop Timeline — Outer Fit (SharedEditor)",
         frameTitle: "src/batch_verifier.nr",
         kind: "panel",
         surface: "flow-display-modes",
-        fixture: "timeline-inner",
+        fixture: "timeline-outer-shared",
         state: "data",
-        description: "Real Monaco editor with Multiline loop variable sub-lines and right-aligned 1-column-per-iteration " &
-          "zoomable table: Inner loop (16 notes/batch) focused in legible columns, Outer stretched across its 16 " &
-          "nested columns, and Sibling 48-step loop compressed to a pixel-hoverable strip"),
+        description: "Production Omniscience Zoomable Loop Timeline in SharedEditor with Outer loop fitted"),
       CodeTracerStory(
-        exportName: "FlowModesInteractive",
-        name: "Flow Modes: Interactive Switcher",
+        exportName: "OmniscienceLoopTimelineInnerMonaco",
+        name: "Omniscience: Zoomable Loop Timeline — Inner Fit (Monaco)",
+        frameTitle: "src/batch_verifier.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "timeline-inner-monaco",
+        state: "data",
+        description: "Production Omniscience Zoomable Loop Timeline in Monaco: Inner 64-pass loop fitted " &
+          "in legible columns (slider-driven scrolling, no bottom scrollbar), Outer stretched, Sibling compressed"),
+      CodeTracerStory(
+        exportName: "OmniscienceLoopTimelineInnerSharedEditor",
+        name: "Omniscience: Zoomable Loop Timeline — Inner Fit (SharedEditor)",
+        frameTitle: "src/batch_verifier.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "timeline-inner-shared",
+        state: "data",
+        description: "Production Omniscience Zoomable Loop Timeline in SharedEditor with Inner loop fitted"),
+      CodeTracerStory(
+        exportName: "OmniscienceModesInteractiveMonaco",
+        name: "Omniscience: Mode Switcher (Monaco)",
         frameTitle: "src/settlement_engine.nr",
         kind: "panel",
         surface: "flow-display-modes",
-        fixture: "interactive",
+        fixture: "interactive-monaco",
         state: "data",
-        description: "Real Monaco editor with compact mode switcher toggling the same Monaco editor live between " &
-          "Parallel Columns, Multiline (1 variable/sub-line), Inline inlays, and Zoomable Loop Table"),
+        description: "Production Monaco editor toggling live between Default Omniscience, Multiline, " &
+          "Inline inlays, and Zoomable Loop Timeline"),
+      CodeTracerStory(
+        exportName: "OmniscienceModesInteractiveSharedEditor",
+        name: "Omniscience: Mode Switcher (SharedEditor)",
+        frameTitle: "src/settlement_engine.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "interactive-shared",
+        state: "data",
+        description: "Production SharedEditor toggling live between Default Omniscience, Multiline, " &
+          "Inline inlays, and Zoomable Loop Timeline"),
       panel("FrameViewer", "Frame Viewer", "frame-viewer", check = "frame-viewer"),
       panel("PixelHistory", "Pixel History", "pixel-history"),
       panel("ShaderDebug", "Shader Debugger", "shader-debug"),
@@ -1431,11 +1508,11 @@ func layoutsSection(): CodeTracerStorySection =
       debug("NoirTraceLogOpen", "Noir Trace Log Open", "trace-log-open"),
       debug("NoirDebugControlsHeader", "Noir Debug Controls Header",
             "debug-controls-header"),
-      story("NoirFlowIfExpressions", "Noir Flow: If Expressions", "layout",
+      story("NoirOmniscienceIfExpressions", "Noir Omniscience: If Expressions", "layout",
             "noir-workbench", "flow-if-expressions",
             description = "Full-screen CodeTracer workbench focused on settlement.nr with " &
-              "Flow per-condition if-expression highlights, dimmed else body, loop pass " &
-              "stepper, inline value chips, Variables, and Calltrace panels"),
+              "Omniscience per-condition if-expression highlights, dimmed else body, shipped " &
+              "noUiSlider loop control, inline value chips, Variables, and Calltrace panels"),
       story("NoirLiveDiffReview", "Noir LiveDiff: Multi-Invocation Review", "layout",
             "noir-workbench", "livediff-review",
             description = "Full-screen CodeTracer workbench matching the Noir video review " &
@@ -1450,21 +1527,21 @@ func layoutsSection(): CodeTracerStorySection =
       story("NoirAgentActivityCollapsed", "Noir Agent Activity: Collapsed", "layout",
             "noir-workbench", "agent-activity-collapsed",
             description = "Full-screen CodeTracer workbench showing calm collapsed post-turn " &
-              "Agent Activity cards beside the green patched settlement.nr Flow editor"),
+              "Agent Activity cards beside the green patched settlement.nr Omniscience editor"),
       story("NoirAgentActivityExpanded", "Noir Agent Activity: Expanded", "layout",
             "noir-workbench", "agent-activity-expanded",
             description = "Full-screen CodeTracer workbench showing expanded Agent Activity " &
               "MCP tool cards (Value Origin and Tracepoint drawers open) beside LiveDiff Call 2 / 2"),
-      story("FlowDisplayModesWorkbench", "Flow Display Modes Workbench", "layout",
+      story("OmniscienceDisplayModesWorkbench", "Omniscience Display Modes Workbench", "layout",
             "flow-modes-workbench", "modes",
             description = "Full-screen 1920x1080 CodeTracer debugging workbench with FILES, interactive " &
-              "Omniscience editor (Parallel Columns | Multiline | Inline | Loop Timeline + Before/After " &
+              "Omniscience editor (Default | Multiline | Inline | Loop Timeline + Before/After " &
               "selector), VARIABLES, CALLTRACE, caption bar, and status bar"),
-      story("FlowZoomableLoopTimelineWorkbench", "Flow Zoomable Loop Timeline (Full Screen)", "layout",
+      story("OmniscienceZoomableLoopTimelineWorkbench", "Omniscience Zoomable Loop Timeline (Full Screen)", "layout",
             "flow-modes-workbench", "timeline",
             description = "Full-screen 1920x1080 CodeTracer debugging workbench focused on the nested " &
-              "4x16 + 48-step Zoomable Loop-Iteration Timeline with live loop focus pills, zoom bar, " &
-              "Continuous pixel-hover inspection popover, FILES, VARIABLES, and CALLTRACE"),
+              "4x16 + 48-step Zoomable Loop-Iteration Timeline with shipped noUiSlider headers, " &
+              "always-visible Fit, hover-only zoom %, pixel-budgeted strips, FILES, VARIABLES, and CALLTRACE"),
       story("StandaloneAppShell", "Standalone App Shell", "layout",
             "standalone-app-shell"),
       panel("Welcome", "Welcome", "welcome-screen"),

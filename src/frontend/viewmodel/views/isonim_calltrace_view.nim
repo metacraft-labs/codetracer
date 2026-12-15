@@ -287,8 +287,10 @@ proc attachNativeCallGuides[R, N](r: R; linesContainer: N; vm: CalltraceVM) =
 
 when defined(js):
   proc createSvgElement(tag: cstring): isonim_dom.Element {.importjs: "document.createElementNS('http://www.w3.org/2000/svg', #)".}
-  proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
-  proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+  when not declared(isonim_dom.preventDefault):
+    proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
+  when not declared(isonim_dom.stopPropagation):
+    proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
   proc eventClientX(ev: isonim_dom.Event): int {.importcpp: "(#.clientX || 0)".}
   proc eventClientY(ev: isonim_dom.Event): int {.importcpp: "(#.clientY || 0)".}
   proc inputValue(node: isonim_dom.Node): cstring {.importjs: "(#.value || '')".}

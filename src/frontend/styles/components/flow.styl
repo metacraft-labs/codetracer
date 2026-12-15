@@ -903,42 +903,55 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
 // borrow the flow panel's iteration slider palette so a reader fluent in one
 // recognises the others.
 .review-flow-selector
-  display: flex
-  // Bottom-aligned inside a zone that is deliberately taller than the control
-  // — see `unified_diff.rebuildInvocationZones` for what the clearance is for.
-  align-items: flex-end
+  display: inline-flex
+  align-items: center
   height: 100%
   box-sizing: border-box
-  gap: 0.375rem
-  padding: 0 0.5rem 0.125rem
-  font-size: 0.85em
+  gap: 0.25rem
+  padding: 0 0.5rem
+  font-family: FONT_CODE
+  font-size: 0.78rem
   color: colors-ui-text-primary-body
-  opacity: 0.85
-  // Monaco paints `.view-lines` over the `.view-zones` container, so a zone's
-  // own controls are unreachable without being lifted out of that stack — the
-  // buttons are visible but every click lands on the text layer.
   position: relative
   z-index: 12
   pointer-events: auto
 
   .review-flow-label
+    display: inline-flex
+    align-items: center
+    height: 1.35em
+    line-height: 1.25em
+    padding: 0 0.45em
+    border-radius: 0.25rem
+    border: 0.0625rem solid colors-ui-border-secondary
+    background: colors-ui-surface-primary-default
+    color: colors-ui-text-primary-body
     white-space: nowrap
+    font-variant-numeric: tabular-nums
+    box-sizing: border-box
 
   .review-flow-step
+    display: inline-flex
+    align-items: center
+    justify-content: center
+    height: 1.3em
+    width: 1.3em
+    padding: 0
     background: transparent
-    border: 0.0625rem solid colors-ui-border-secondary
-    border-radius: 0.0625rem
-    color: inherit
+    border: 0
+    border-radius: 0.1875rem
+    color: colors-ui-text-primary-body
     font: inherit
     line-height: 1
-    padding: 0 0.3125rem
+    cursor: pointer
 
     &:hover
-      background: colors-ui-surface-input-default
+      background: colors-ui-surface-primary-secondary-hover
 
-    // Its text takes the disabled colour from `button:disabled` (D-20).
     &[disabled]
-      border-color: colors-ui-border-disabled
+      opacity: 0.38
+      cursor: default
+      background: transparent
 
 // The invocation selector is as wide as its counter and two buttons. Monaco
 // gives every view zone `width: 100%` of the zones' layer, which is the
@@ -1486,6 +1499,10 @@ FLOW_COND_SIDE = 0.125rem
     margin-top: 0.125rem
     height: calc(100% - 0.25rem) !important
 
+alpha-tint(tok, pct)
+  unquote("color-mix(in srgb, %s %s, transparent)" % (tok pct))
+
+
 .ct-flow-editor-switcher
   display: flex
   align-items: center
@@ -1528,8 +1545,8 @@ FLOW_COND_SIDE = 0.125rem
     background: colors-ui-surface-primary-secondary-hover
 
   &.active
-    background: by-mode(rgba(59, 130, 246, 0.24), rgba(37, 99, 235, 0.14))
-    color: by-mode(#dbeafe, #1d4ed8)
+    background: by-mode(alpha-tint(colors-blue-500, 24%), alpha-tint(colors-blue-600, 14%))
+    color: by-mode(colors-blue-100, colors-blue-700)
     font-weight: 600
 
 .ct-flow-monaco-wrap
@@ -1547,169 +1564,107 @@ FLOW_COND_SIDE = 0.125rem
     min-width: 0
     min-height: 0
 
-// Shared native chip appearance inside Monaco ViewZones & ContentWidgets,
-// aligned with canonical borderless matte `.ct-omni-value` (`omniscience.styl`).
+// Shared native chip appearance inside Monaco & SharedEditor ViewZones & ContentWidgets,
+// inheriting the canonical `.ct-omni-value` surface (`omniscience.styl`) with zero duplication.
 .ct-flow-ed-chip
   display: inline-flex
   align-items: center
-  height: 1.5rem
-  line-height: 1.375rem
-  padding: 0 0.5rem
+  height: 1.4375rem
+  line-height: 1.3125rem
+  padding: 0.125rem 0.45rem
   margin-right: 0
-  gap: 0.375rem
-  border-radius: 0.1875rem
+  gap: 0.25rem
+  border-radius: calc(max(0rem, 0.25em - 0.125rem))
   font-family: FONT_CODE
-  font-size: 0.75rem
+  font-size: 0.78rem
   font-variant-numeric: tabular-nums
   box-sizing: border-box
   white-space: nowrap
-  background: by-mode(rgba(255, 255, 255, 0.065), rgba(15, 23, 42, 0.06))
+  background: colors-editor-surface-primary
   border: 0
   color: colors-ui-text-primary-body
   box-shadow: none
   pointer-events: auto
 
   &.ct-flow-chip-changed
-    background: by-mode(rgba(245, 158, 11, 0.15), rgba(217, 119, 6, 0.11))
-    box-shadow: none
+    box-shadow: inset 0 0 0 0.0625rem by-mode(alpha-tint(colors-indigo-300, 35%), alpha-tint(colors-indigo-600, 30%))
 
-.ct-flow-ed-chip-name
-  background: transparent !important
-  color: colors-ui-text-primary-body-subtle
-  padding: 0 0.375rem 0 0 !important
-  border-right: 0.0625rem solid by-mode(rgba(148, 163, 184, 0.20), rgba(100, 116, 139, 0.22))
-  font-weight: 500
+  .ct-omni-name
+    color: colors-ui-icon-primary-subtle
+    margin-right: 0.45em
+    font-weight: 500
 
-.ct-flow-ed-chip-val
-  display: inline-flex
-  align-items: center
-  gap: 0.125rem
-  color: colors-ui-text-primary-body
-  font-weight: 600
-  max-width: 30ch
-  overflow: hidden
-  text-overflow: ellipsis
-  white-space: nowrap
+  .flow-parallel-value-box
+    color: colors-ui-text-primary-body
+    font-weight: 600
+    background: transparent !important
 
-.ct-flow-val-before
-  color: colors-ui-text-primary-body-subtle
-  font-weight: 400
+  .flow-dual-arrow
+    color: colors-ui-text-primary-body-subtle
+    background: transparent !important
+    padding: 0 0.28em
+    border-right: 0 !important
 
-.ct-flow-val-arrow
-  color: by-mode(#60a5fa, #2563eb)
-  font-weight: 600
+// Lift Monaco's `.view-zones` and `.contentWidgets` layers above `.view-lines`
+// inside Omniscience editors so loop sliders, Fit buttons, hover-only zoom %,
+// and BOTH ViewZone & inline-row pixel-hover tooltips are 100% interactive!
+.ct-flow-editor-surface .monaco-editor .view-zones
+  z-index: 12 !important
 
-.ct-flow-val-after
-  color: by-mode(#fde68a, #92400e)
-  font-weight: 700
+.ct-flow-editor-surface .monaco-editor .view-zones > div
+  pointer-events: none
 
-.ct-flow-eye-btn
-  flex: 0 0 auto !important
-  display: inline-flex
-  align-items: center
-  justify-content: center
-  height: 1.125rem
-  width: 1.25rem
-  padding: 0
-  margin-left: 0.125rem
-  border: 0
-  border-radius: 0.1875rem
-  background: transparent
-  color: by-mode(#93c5fd, #2563eb)
-  line-height: 1
-  cursor: pointer
+.ct-flow-editor-surface .monaco-editor .view-zones .flow-view-zone
   pointer-events: auto
 
-  &:hover
-    background: colors-ui-surface-primary-secondary-hover
-
-.ct-flow-eye-svg
-  display: block
-  flex: 0 0 auto
-
-// ---------------------------------------------------------------------------
-// Mode 1: Parallel Columns + Legends inside Monaco
-// ---------------------------------------------------------------------------
-
-.ct-flow-parallel-legend-zone
-  position: relative
-  width: 100%
-  height: 100%
-  box-sizing: border-box
-  background: transparent
+.ct-flow-editor-surface .monaco-editor .contentWidgets
+  z-index: 14 !important
   pointer-events: none
 
-.ct-flow-parallel-legend-row
+// Continuous unbroken indentation guide inside inserted ViewZones
+// (mirrors Monaco's `.core-guide.core-guide-indent.vertical` from `text_editor.styl`).
+.ct-omni-indent-guide
   position: absolute
-  top: 0.125rem
-  bottom: 0.125rem
-  display: flex
-  align-items: center
-  background: by-mode(rgba(255, 255, 255, 0.03), rgba(15, 23, 42, 0.035))
-  border-top: 0.0625rem solid colors-ui-border-secondary
-  border-bottom: 0.0625rem solid colors-ui-border-secondary
-  border-right: 0.0625rem solid colors-ui-border-secondary
-  border-radius: 0.1875rem 0.1875rem 0 0
+  top: 0
+  bottom: 0
+  width: 0.5rem
+  font-size: 1rem
+  pointer-events: none
+  z-index: 0
+  transform: translateX(0.18em)
+  box-shadow: 0.0625em 0 0 0 colors-ui-border-primary inset
 
-.ct-flow-parallel-legend-cell
-  flex: 0 0 auto
-  height: 100%
-  display: flex
-  align-items: center
-  padding: 0 0.375rem
-  box-sizing: border-box
-  font-family: FONT_CODE
-  font-size: 0.70rem
-  font-weight: 600
-  color: colors-ui-text-primary-body-subtle
-  border-left: 0.0625rem solid colors-ui-border-secondary
-  overflow: hidden
-  text-overflow: ellipsis
-  white-space: nowrap
-
-.ct-flow-parallel-widget-host
+// Default Omniscience (shipped right-of-line chips inside Monaco / SharedEditor)
+.ct-omni-default-widget-host
   pointer-events: none
 
-.ct-flow-parallel-row
-  display: flex
+.ct-omni-default-row
+  display: inline-flex
   align-items: center
+  gap: 0.375rem
   height: 1.5rem
-  border-right: 0.0625rem solid by-mode(rgba(148, 163, 184, 0.12), rgba(100, 116, 139, 0.14))
   pointer-events: none
 
-.ct-flow-parallel-cell
-  flex: 0 0 auto
-  height: 1.5rem
-  display: flex
-  align-items: center
-  padding: 0 0.1875rem
-  box-sizing: border-box
-  border-left: 0.0625rem solid by-mode(rgba(148, 163, 184, 0.14), rgba(100, 116, 139, 0.16))
-  overflow: visible
-
-  .ct-flow-ed-chip
-    max-width: 100%
+  .ct-omni-value
     height: 1.25rem
-    line-height: 1.125rem
-    padding: 0 0.25rem
-    gap: 0.125rem
-    font-size: 0.68rem
-    box-shadow: none
-    overflow: hidden
+    line-height: 1.15rem
+    padding: 0 0.45rem
+    margin-right: 0
+    font-size: 0.78rem
+    pointer-events: auto
 
-  .ct-flow-ed-chip-val
-    gap: 0.0625rem
+.ct-omni-if-surface .ct-omni-default-row
+  height: 1.125rem
+  gap: 0.25rem
 
-  .ct-flow-eye-btn
-    width: 0.9375rem
-    height: 1rem
-    margin-left: 0.0625rem
+  .ct-omni-value
+    height: 1.0625rem
+    line-height: 1rem
+    padding: 0 0.35rem
+    font-size: 0.72rem
 
-// ---------------------------------------------------------------------------
-// Mode 2: Multiline (1 Variable Per Separate Sub-Line, Rightmost-on-Top ->
-//         Leftmost-on-Bottom, with Unobstructed Vertical Connector Stems)
-// ---------------------------------------------------------------------------
-
+// Mode: Multiline (1 Variable Per Separate Sub-Line, Rightmost-on-Top ->
+// Leftmost-on-Bottom, SVG T-cap Wider-Spaced Dashed Connectors)
 .ct-flow-ml-zone
   position: relative
   width: 100%
@@ -1734,74 +1689,78 @@ FLOW_COND_SIDE = 0.125rem
   align-items: center
   pointer-events: auto
 
-// Full-height crisp vertical stem connecting the source variable directly down
-// into the top edge of its visualization box (zero crossings!).
-.ct-flow-ml-connector
+.ct-flow-ml-cell
+  height: 1.375rem
+  line-height: 1.25rem
+  margin-right: 0
+  padding: 0.0625rem 0.35rem 0.0625rem 0.25rem
+  font-size: 0.70rem
+
+  .flow-parallel-value-box
+    max-width: 80ch
+
+// Shared SVG connector (T-cap directly under middle of first letter +
+// slightly dimmer wider-spaced dashed stroke) used identically in Multiline
+// and Zoomable Loop Timeline.
+.ct-omni-connector-svg
   position: absolute
-  width: 0.0625rem
-  background: by-mode(rgba(148, 163, 184, 0.42), rgba(100, 116, 139, 0.42))
+  top: 0
+  left: 0
+  overflow: visible
   pointer-events: none
   z-index: 1
 
-  &:before
-    content: ""
-    position: absolute
-    top: -0.0625rem
-    left: -0.09375rem
-    width: 0.25rem
-    height: 0.25rem
-    border-radius: 50%
-    background: by-mode(rgba(148, 163, 184, 0.68), rgba(100, 116, 139, 0.65))
+.ct-omni-connector-path
+  fill: none
+  stroke: by-mode(alpha-tint(colors-slate-400, 34%), alpha-tint(colors-slate-500, 36%))
+  stroke-width: 1
+  stroke-dasharray: 2.5 4.5
+  stroke-linecap: round
 
-  &.is-changed
-    background: by-mode(rgba(245, 158, 11, 0.56), rgba(180, 83, 9, 0.52))
+.ct-omni-connector-cap
+  fill: none
+  stroke: by-mode(alpha-tint(colors-slate-400, 46%), alpha-tint(colors-slate-500, 48%))
+  stroke-width: 1.1
+  stroke-linecap: round
 
-    &:before
-      background: by-mode(rgba(251, 191, 36, 0.85), rgba(180, 83, 9, 0.80))
-
-// ---------------------------------------------------------------------------
-// Mode 3: Inline Token-Level `after` `injectedText` Inlays inside Monaco
-// Styled to match canonical borderless matte `.ct-omni-value` (`omniscience.styl`)
-// so source code remains primary and Line 7 green highlights stay harmonious.
-// ---------------------------------------------------------------------------
-
+// Mode: Inline Token-Level `after` `injectedText` Inlays
+// Styled identically to the shipped `.ct-omni-value` pill (`omniscience.styl`).
 .ct-flow-inline-inlay
   font-family: FONT_CODE
-  font-size: 0.80em
+  font-size: 0.84em
   font-weight: 600
   font-variant-numeric: tabular-nums
-  line-height: 1.1
-  vertical-align: 0.02em
-  margin: 0 0.0625rem 0 0.1875rem
-  padding: 0.0625rem 0.25rem
-  border-radius: 0.1875rem
+  line-height: 1.15
+  vertical-align: 0.01em
+  margin: 0 0.0625rem 0 0.2rem
+  padding: 0.0625rem 0.35rem
+  border-radius: calc(max(0rem, 0.25em - 0.125rem))
   border: 0
-  background: by-mode(rgba(255, 255, 255, 0.075), rgba(15, 23, 42, 0.065))
-  color: by-mode(#d8dee9, #1e293b) !important
+  background: colors-editor-surface-primary
+  color: colors-ui-text-primary-body !important
 
 .ct-flow-inline-write
-  background: by-mode(rgba(59, 130, 246, 0.11), rgba(37, 99, 235, 0.08))
+  background: colors-editor-surface-primary
 
 .ct-flow-inline-changed
-  background: by-mode(rgba(245, 158, 11, 0.15), rgba(217, 119, 6, 0.11))
+  background: colors-editor-surface-primary
 
-// Multi-part joined borderless matte segments with unified 2px arrow rhythm.
 .ct-flow-inline-seg-l
   margin-right: 0 !important
-  padding-right: 0.0625rem !important
+  padding-right: 0.125rem !important
   border-top-right-radius: 0 !important
   border-bottom-right-radius: 0 !important
 
 .ct-flow-inline-seg-m
   margin-left: 0 !important
   margin-right: 0 !important
-  padding-left: 0.0625rem !important
-  padding-right: 0.0625rem !important
+  padding-left: 0.1rem !important
+  padding-right: 0.1rem !important
   border-radius: 0 !important
 
 .ct-flow-inline-seg-r
   margin-left: 0 !important
-  padding-left: 0.0625rem !important
+  padding-left: 0.125rem !important
   border-top-left-radius: 0 !important
   border-bottom-left-radius: 0 !important
 
@@ -1810,12 +1769,12 @@ FLOW_COND_SIDE = 0.125rem
   font-weight: 400 !important
 
 .ct-flow-inline-seg-arrow
-  color: by-mode(#60a5fa, #2563eb) !important
-  font-weight: 600 !important
+  color: colors-ui-text-primary-body-subtle !important
+  font-weight: 500 !important
 
 .ct-flow-inline-seg-after
-  color: by-mode(#fde68a, #92400e) !important
-  font-weight: 700 !important
+  color: colors-ui-text-primary-body !important
+  font-weight: 600 !important
 
 .ct-flow-inline-tight-r
   margin-right: 0.0625rem !important
@@ -1834,7 +1793,7 @@ FLOW_COND_SIDE = 0.125rem
     height: 0.75rem
     margin-left: 0.25rem
     vertical-align: -0.125rem
-    background-color: by-mode(#93c5fd, #2563eb)
+    background-color: colors-ui-icon-primary-subtle
     -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E")
     mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E")
     -webkit-mask-repeat: no-repeat
@@ -1842,22 +1801,26 @@ FLOW_COND_SIDE = 0.125rem
     -webkit-mask-size: contain
     mask-size: contain
 
-// ---------------------------------------------------------------------------
-// Mode 4: In-Editor Zoomable Loop-Iteration Table (Multiline Variation)
-// ---------------------------------------------------------------------------
-
+// Mode: Zoomable Loop-Iteration Timeline (Shipped `noUiSlider` Header +
+// Loop Variable Directly Below on `for` Line + Demand-Driven Columns)
 .ct-flow-loop-hdr-zone
   position: relative
   width: 100%
   height: 100%
   box-sizing: border-box
-  background: by-mode(rgba(255, 255, 255, 0.024), rgba(15, 23, 42, 0.03))
-  border-top: 0.0625rem solid colors-ui-border-secondary
-  border-bottom: 0.0625rem solid colors-ui-border-secondary
+  background: transparent
   pointer-events: auto
+  z-index: 6
 
-  &.is-focused
-    background: by-mode(rgba(59, 130, 246, 0.08), rgba(37, 99, 235, 0.06))
+  &:hover
+    .ct-flow-loop-zoom-hover
+      opacity: 1
+      pointer-events: auto
+
+  &.is-zoom-active
+    .ct-flow-loop-zoom-hover
+      opacity: 1
+      pointer-events: auto
 
 .ct-flow-loop-hdr-controls
   position: absolute
@@ -1868,141 +1831,106 @@ FLOW_COND_SIDE = 0.125rem
   gap: 0.3125rem
   overflow: visible
   white-space: nowrap
+  z-index: 4
 
-.ct-flow-loop-focus-dot
-  flex: 0 0 auto !important
-  display: inline-flex
-  align-items: center
-  justify-content: center
-  width: 1.25rem
-  height: 1.25rem
-  padding: 0
-  border-radius: 0.25rem
-  border: 0.0625rem solid colors-ui-border-secondary
-  background: colors-ui-surface-base-panel
-  color: colors-ui-text-primary-body-subtle
-  font-size: 0.65rem
-  line-height: 1
-  cursor: pointer
+  .flow-multiline-value-container
+    position: relative !important
+    display: inline-flex !important
+    align-items: center
+    gap: 0.0625rem
+    font-family: FONT_CODE
+    font-size: 0.78rem
 
-  &:hover
+  .ct-omniscience-loop
+    display: inline-flex
+    padding: 0 0.4em
+    margin: 0 0.15em
+    gap: 0.2em
+    height: 1.45em !important
+    line-height: 1.35em !important
+    justify-content: center
+    align-items: center
+    border-radius: 0.25rem
+    border: 0.0625rem solid colors-ui-border-secondary
+    background: colors-ui-surface-primary-default
     color: colors-ui-text-primary-body
-    border-color: colors-ui-border-primary
-    background: colors-ui-surface-primary-secondary-hover
+    white-space: nowrap
+    box-sizing: border-box
 
-  &.is-focused
-    border-color: by-mode(rgba(96, 165, 250, 0.55), #2563eb)
-    background: by-mode(rgba(59, 130, 246, 0.22), rgba(37, 99, 235, 0.12))
-    color: by-mode(#93c5fd, #1d4ed8)
+  .flow-loop-textarea
+    height: 1.15em
+    line-height: 1.15em
+    background-color: colors-ui-surface-input-default
+    font-family: FONT_CODE
+    font-variant-numeric: tabular-nums
+    border: 0.0625rem solid colors-ui-border-secondary
+    border-radius: 0.1875rem
+    padding: 0 0.2em
+    overflow: hidden
+    resize: none
+    color: colors-ui-text-primary-body
+    outline: none
+    text-align: center !important
+    box-sizing: border-box
 
-// Proposal #1: Native CodeTracer Loop Iteration Slider on the header line
-.ct-flow-loop-slider-group
-  display: inline-flex
-  align-items: center
-  gap: 0.1875rem
+    &:focus
+      border-color: colors-ui-border-action
 
-.ct-flow-loop-slider-group > button.ct-flow-slider-step-btn
+// Always-visible `Fit` button (= focus operation: fits this loop's columns to ideal width!)
+.ct-flow-loop-hdr-controls > button.ct-flow-zoom-fit-btn
   flex: 0 0 auto !important
   display: inline-flex
   align-items: center
   justify-content: center
-  width: 1rem
-  height: 1.125rem
-  padding: 0
-  border: 0 !important
-  border-radius: 0.1875rem
-  background: transparent !important
+  height: 1.35rem
+  padding: 0 0.4375rem
+  border: 0.0625rem solid colors-ui-border-secondary !important
+  border-radius: 0.25rem
+  background: colors-ui-surface-primary-default !important
   box-shadow: none !important
   color: colors-ui-text-primary-body-subtle !important
   font-family: FONT_UI
-  font-size: 0.8125rem
-  line-height: 1
+  font-size: 0.6875rem
+  font-weight: 600
   cursor: pointer
+  line-height: 1
 
   &:hover
     color: colors-ui-text-primary-body !important
+    border-color: colors-ui-border-primary !important
     background: colors-ui-surface-primary-secondary-hover !important
 
-.ct-flow-loop-slider-track
-  position: relative
-  width: 3.25rem
-  height: 1.125rem
-  display: flex
-  align-items: center
-  cursor: ew-resize
-  user-select: none
+  &.is-focused-fit
+    border-color: by-mode(alpha-tint(colors-blue-400, 55%), colors-blue-600) !important
+    background: by-mode(alpha-tint(colors-blue-500, 20%), alpha-tint(colors-blue-600, 12%)) !important
+    color: by-mode(colors-blue-100, colors-blue-700) !important
 
-  &:before
-    content: ""
-    position: absolute
-    left: 0
-    right: 0
-    top: 50%
-    height: 0.125rem
-    transform: translateY(-50%)
-    border-radius: 62.4375rem
-    background: colors-ui-surface-primary-tertiary
-
-.ct-flow-loop-slider-fill
-  position: absolute
-  left: 0
-  top: 50%
-  height: 0.125rem
-  transform: translateY(-50%)
-  border-radius: 62.4375rem
-  background: by-mode(#60a5fa, #2563eb)
-  pointer-events: none
-
-.ct-flow-loop-slider-thumb
-  position: absolute
-  top: 50%
-  width: 0.3125rem
-  height: 0.75rem
-  transform: translate(-50%, -50%)
-  border-radius: 62.4375rem
-  background: by-mode(#93c5fd, #2563eb)
-  box-shadow: 0 0 0 0.0625rem by-mode(#181b22, #ffffff)
-  pointer-events: none
-
-.ct-flow-slider-readout
-  font-family: FONT_CODE
-  font-size: 0.6875rem
-  font-weight: 500
-  font-variant-numeric: tabular-nums
-  color: colors-ui-text-primary-body-subtle
-  min-width: 1.75rem
-  text-align: left
-
-.ct-flow-hdr-sep
-  display: inline-block
-  width: 0.0625rem
-  height: 0.875rem
-  background: colors-ui-border-secondary
-  margin: 0 0.125rem
-
-// Proposal #2: Inline Zoom Control on the same slider line
-.ct-flow-loop-zoom-control
+// Hover-only zoom percentage control (`< 100% >`, click to type / drag exponentially)
+.ct-flow-loop-zoom-hover
   display: inline-flex
   align-items: center
   gap: 0.0625rem
-  height: 1.375rem
+  height: 1.35rem
   border-radius: 0.25rem
   border: 0.0625rem solid colors-ui-border-secondary
-  background: colors-ui-surface-base-panel
+  background: colors-ui-surface-primary-default
   padding: 0 0.125rem
   box-sizing: border-box
+  opacity: 0
+  pointer-events: none
+  transition: opacity 120ms ease
 
   &.is-at-fit
-    border-color: by-mode(rgba(96, 165, 250, 0.45), rgba(37, 99, 235, 0.40))
+    border-color: by-mode(alpha-tint(colors-blue-400, 45%), alpha-tint(colors-blue-600, 40%))
 
-.ct-flow-loop-zoom-control > button.ct-flow-zoom-btn
+.ct-flow-loop-zoom-hover > button.ct-flow-zoom-btn
   flex: 0 0 auto !important
   display: inline-flex
   align-items: center
   justify-content: center
-  height: 1.125rem
-  min-width: 1rem
-  padding: 0 0.1875rem
+  height: 1.1rem
+  min-width: 0.95rem
+  padding: 0 0.15rem
   border: 0 !important
   border-radius: 0.1875rem
   background: transparent !important
@@ -2018,14 +1946,14 @@ FLOW_COND_SIDE = 0.125rem
     color: colors-ui-text-primary-body !important
     background: colors-ui-surface-primary-secondary-hover !important
 
-.ct-flow-loop-zoom-control > button.ct-flow-zoom-scrub-val
+.ct-flow-loop-zoom-hover > button.ct-flow-zoom-scrub-val
   flex: 0 0 auto !important
   display: inline-flex
   align-items: center
   justify-content: center
-  height: 1.125rem
-  min-width: 2.375rem
-  padding: 0 0.25rem
+  height: 1.1rem
+  min-width: 2.3rem
+  padding: 0 0.2rem
   border: 0 !important
   border-radius: 0.1875rem
   background: transparent !important
@@ -2043,13 +1971,13 @@ FLOW_COND_SIDE = 0.125rem
     background: colors-ui-surface-primary-secondary-hover !important
 
   &.is-at-fit
-    color: by-mode(#93c5fd, #1d4ed8) !important
+    color: by-mode(colors-blue-300, colors-blue-700) !important
 
 .ct-flow-zoom-input
   width: 2.5rem
-  height: 1.125rem
-  padding: 0 0.25rem
-  border: 0.0625rem solid by-mode(#60a5fa, #2563eb)
+  height: 1.1rem
+  padding: 0 0.2rem
+  border: 0.0625rem solid by-mode(colors-blue-400, colors-blue-600)
   border-radius: 0.1875rem
   background: colors-editor-surface-primary
   color: colors-ui-text-primary-body
@@ -2061,39 +1989,60 @@ FLOW_COND_SIDE = 0.125rem
   outline: none
   box-sizing: border-box
 
-.ct-flow-loop-zoom-control > button.ct-flow-zoom-fit-btn
-  flex: 0 0 auto !important
-  display: inline-flex
+// Right side of loop header ViewZone: hosts the REAL shipped `noUiSlider`!
+.ct-flow-loop-hdr-slider-host
+  position: absolute
+  top: 0
+  bottom: 0
+  display: flex
   align-items: center
-  justify-content: center
-  height: 1.125rem
-  padding: 0 0.3125rem
-  margin-left: 0.0625rem
-  border: 0 !important
-  border-left: 0.0625rem solid colors-ui-border-secondary !important
-  border-radius: 0 0.1875rem 0.1875rem 0
-  background: transparent !important
-  box-shadow: none !important
-  color: colors-ui-text-primary-body-subtle !important
-  font-family: FONT_UI
-  font-size: 0.65rem
-  font-weight: 600
-  cursor: pointer
-  line-height: 1
+  padding: 0
+  box-sizing: border-box
+  pointer-events: auto
+  z-index: 5
 
-  &:hover
-    color: colors-ui-text-primary-body !important
-    background: colors-ui-surface-primary-secondary-hover !important
+  .flow-loop-slider-container
+    position: relative !important
+    width: 100% !important
+    height: 1.25rem
+    display: flex
+    align-items: center
+    margin: 0
 
-  &.is-at-fit
-    background: by-mode(rgba(59, 130, 246, 0.22), rgba(37, 99, 235, 0.14)) !important
-    color: by-mode(#dbeafe, #1d4ed8) !important
+  .flow-loop-slider
+    position: relative !important
+    width: 100% !important
+    height: 0.1875rem !important
+    margin: 0 !important
+    border: 0 !important
+    box-shadow: none !important
+    background: colors-ui-border-primary !important
+
+    .noUi-base,
+    .noUi-connects
+      width: 100% !important
+      height: 0.1875rem !important
+      border-radius: 62.4375rem
+
+    .noUi-connect
+      background: colors-editor-action-primary !important
+
+    .noUi-handle
+      width: 0.55em !important
+      right: -0.275em !important
+      height: 1.0em !important
+      top: -0.42em !important
+      border: 0 !important
+      border-radius: 0.1875rem !important
+      background: colors-editor-action-tertiary !important
+      box-shadow: 0 0 0 0.0625rem by-mode(alpha-tint(black, 55%), alpha-tint(colors-slate-900, 25%)) !important
+      cursor: ew-resize
 
 .ct-flow-loop-table-scroll
   position: absolute
   top: 0
   bottom: 0
-  overflow-x: auto
+  overflow-x: hidden
   overflow-y: hidden
   box-sizing: border-box
   border-left: 0.0625rem solid colors-ui-border-primary
@@ -2104,10 +2053,13 @@ FLOW_COND_SIDE = 0.125rem
     display: none
 
   &.is-overflowing
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 1.125rem), transparent 100%)
-    mask-image: linear-gradient(to right, #000 calc(100% - 1.125rem), transparent 100%)
+    -webkit-mask-image: linear-gradient(to right, black 0%, black calc(100% - 2.5rem), alpha-tint(black, 28%) calc(100% - 1rem), transparent 100%)
+    mask-image: linear-gradient(to right, black 0%, black calc(100% - 2.5rem), alpha-tint(black, 28%) calc(100% - 1rem), transparent 100%)
 
-.ct-flow-loop-hdr-track,
+  &.is-overflowing.is-scrolled-left
+    -webkit-mask-image: linear-gradient(to right, transparent 0%, alpha-tint(black, 35%) 0.5rem, black 1.375rem, black calc(100% - 2.5rem), alpha-tint(black, 28%) calc(100% - 1rem), transparent 100%)
+    mask-image: linear-gradient(to right, transparent 0%, alpha-tint(black, 35%) 0.5rem, black 1.375rem, black calc(100% - 2.5rem), alpha-tint(black, 28%) calc(100% - 1rem), transparent 100%)
+
 .ct-flow-loop-cells-track
   position: relative
   display: flex
@@ -2115,96 +2067,6 @@ FLOW_COND_SIDE = 0.125rem
   height: 100%
   box-sizing: border-box
 
-.ct-flow-loop-hdr-cell
-  flex: 0 0 auto
-  height: 100%
-  display: flex
-  align-items: center
-  justify-content: center
-  padding: 0 0.5rem
-  box-sizing: border-box
-  font-family: FONT_CODE
-  font-size: 0.70rem
-  font-weight: 600
-  font-variant-numeric: tabular-nums
-  color: colors-ui-text-primary-body
-  border-right: 0.0625rem solid colors-ui-border-secondary
-  overflow: hidden
-  white-space: nowrap
-  cursor: pointer
-
-  &:hover
-    background: by-mode(rgba(255, 255, 255, 0.05), rgba(15, 23, 42, 0.04))
-
-  &.is-stretched-cell
-    justify-content: flex-start
-    background: by-mode(rgba(59, 130, 246, 0.06), rgba(37, 99, 235, 0.04))
-
-  // Proposal #5: Current iteration column header highlight
-  &.is-active-iter
-    background: by-mode(rgba(59, 130, 246, 0.22), rgba(37, 99, 235, 0.14))
-    color: by-mode(#eff6ff, #1d4ed8)
-    box-shadow: inset 0 0.125rem 0 by-mode(#60a5fa, #2563eb), inset 0.0625rem 0 0 by-mode(rgba(96, 165, 250, 0.55), rgba(37, 99, 235, 0.45)), inset -0.0625rem 0 0 by-mode(rgba(96, 165, 250, 0.55), rgba(37, 99, 235, 0.45))
-
-  // De-emphasize stretched unfocused parent header so the focused child commands focus.
-  &.is-stretched-cell.is-active-iter
-    background: by-mode(rgba(59, 130, 246, 0.10), rgba(37, 99, 235, 0.07))
-    color: colors-ui-text-primary-body
-    box-shadow: inset 0.0625rem 0 0 by-mode(rgba(96, 165, 250, 0.28), rgba(37, 99, 235, 0.24)), inset -0.0625rem 0 0 by-mode(rgba(96, 165, 250, 0.28), rgba(37, 99, 235, 0.24))
-
-.ct-flow-loop-hdr-cell-label
-  position: sticky
-  left: 0.5rem
-
-.ct-flow-loop-hdr-tick
-  flex: 0 0 auto
-  height: 100%
-  display: flex
-  align-items: center
-  justify-content: center
-  font-family: FONT_CODE
-  font-size: 0.625rem
-  color: colors-ui-text-primary-body-subtle
-  border-right: 0.0625rem solid colors-ui-border-secondary
-  box-sizing: border-box
-  cursor: pointer
-
-  &.is-active-iter
-    background: by-mode(rgba(59, 130, 246, 0.25), rgba(37, 99, 235, 0.16))
-    color: by-mode(#eff6ff, #1d4ed8)
-    font-weight: 700
-
-.ct-flow-loop-hdr-continuous
-  position: relative
-  display: flex
-  align-items: center
-  height: 100%
-  cursor: pointer
-
-.ct-flow-loop-hdr-cont-seg
-  flex: 0 0 auto
-  height: 100%
-  display: inline-flex
-  align-items: center
-  justify-content: center
-  font-family: FONT_CODE
-  font-size: 0.65rem
-  color: colors-ui-text-primary-body-subtle
-  border-right: 0.0625rem solid colors-ui-border-secondary
-  box-sizing: border-box
-  overflow: hidden
-  white-space: nowrap
-
-// Keep `"16 iters"` / `"48 iters"` cleanly above the active-iteration needle!
-.ct-flow-loop-hdr-cont-label
-  position: relative
-  z-index: 8
-  padding: 0 0.25rem
-  border-radius: 0.125rem
-  background: by-mode(rgba(26, 29, 36, 0.88), rgba(235, 238, 242, 0.90))
-
-// Proposal #3: Right-aligned variable labels immediately before columns +
-// L-shaped dotted connectors (down from variable -> right to label, zero crossings!)
 .ct-flow-loop-label-wrap
   position: absolute
   top: 0
@@ -2215,26 +2077,6 @@ FLOW_COND_SIDE = 0.125rem
   pointer-events: auto
   z-index: 3
 
-.ct-flow-loop-elbow
-  position: absolute
-  border-left: 0.0625rem dotted by-mode(rgba(148, 163, 184, 0.58), rgba(100, 116, 139, 0.58))
-  border-bottom: 0.0625rem dotted by-mode(rgba(148, 163, 184, 0.58), rgba(100, 116, 139, 0.58))
-  border-bottom-left-radius: 0.3125rem
-  box-sizing: border-box
-  pointer-events: none
-  z-index: 1
-
-  &:before
-    content: ""
-    position: absolute
-    top: -0.0625rem
-    left: -0.15625rem
-    width: 0.25rem
-    height: 0.25rem
-    border-radius: 50%
-    background: by-mode(rgba(148, 163, 184, 0.72), rgba(100, 116, 139, 0.68))
-
-// Proposal #4: Single-variable lines render columns inline on the same code line
 .ct-flow-loop-inline-widget-host
   pointer-events: none
 
@@ -2247,7 +2089,7 @@ FLOW_COND_SIDE = 0.125rem
   position: absolute
   top: 0.75rem
   height: 0
-  border-top: 0.0625rem dotted by-mode(rgba(148, 163, 184, 0.45), rgba(100, 116, 139, 0.45))
+  border-top: 0.0625rem dashed by-mode(alpha-tint(colors-slate-400, 34%), alpha-tint(colors-slate-500, 36%))
   pointer-events: none
 
 .ct-flow-loop-var-subline
@@ -2258,7 +2100,7 @@ FLOW_COND_SIDE = 0.125rem
   line-height: 1.1875rem
   padding: 0 0.4375rem
   gap: 0
-  background: by-mode(rgba(255, 255, 255, 0.065), rgba(15, 23, 42, 0.06))
+  background: colors-editor-surface-primary
   border: 0
   box-shadow: none
 
@@ -2266,7 +2108,7 @@ FLOW_COND_SIDE = 0.125rem
   padding: 0
   border: 0
   background: transparent
-  color: colors-ui-text-primary-body-subtle
+  color: colors-ui-icon-primary-subtle
   font-size: 0.72rem
   font-weight: 500
   white-space: nowrap
@@ -2277,14 +2119,14 @@ FLOW_COND_SIDE = 0.125rem
   display: flex
   align-items: center
   justify-content: center
-  padding: 0 0.375rem
+  padding: 0 0.25rem
   box-sizing: border-box
   font-family: FONT_CODE
-  font-size: 0.72rem
+  font-size: 0.68rem
   font-weight: 600
   font-variant-numeric: tabular-nums
   color: colors-ui-text-primary-body
-  background: by-mode(rgba(255, 255, 255, 0.03), rgba(15, 23, 42, 0.025))
+  background: colors-editor-surface-primary
   border-right: 0.0625rem solid colors-ui-border-secondary
   border-bottom: 0.0625rem solid colors-ui-border-secondary
   overflow: hidden
@@ -2292,10 +2134,10 @@ FLOW_COND_SIDE = 0.125rem
   cursor: pointer
 
   &:hover
-    background: by-mode(rgba(255, 255, 255, 0.06), rgba(15, 23, 42, 0.045))
+    background: colors-ui-surface-primary-secondary-hover
 
   &.is-changed
-    background: by-mode(rgba(245, 158, 11, 0.11), rgba(217, 119, 6, 0.09))
+    background: by-mode(alpha-tint(colors-indigo-400, 14%), alpha-tint(colors-indigo-600, 10%))
 
   &.is-not-taken
     color: colors-ui-text-primary-body-subtle
@@ -2303,20 +2145,18 @@ FLOW_COND_SIDE = 0.125rem
 
   &.is-stretched-cell
     justify-content: flex-start
-    background: by-mode(rgba(59, 130, 246, 0.06), rgba(37, 99, 235, 0.045))
+    background: by-mode(alpha-tint(colors-blue-500, 6%), alpha-tint(colors-blue-600, 5%))
 
-  // Proposal #5: Current iteration column styling across every row!
   &.is-active-iter
-    background: by-mode(rgba(59, 130, 246, 0.16), rgba(37, 99, 235, 0.11))
-    box-shadow: inset 0.0625rem 0 0 by-mode(rgba(96, 165, 250, 0.55), rgba(37, 99, 235, 0.45)), inset -0.0625rem 0 0 by-mode(rgba(96, 165, 250, 0.55), rgba(37, 99, 235, 0.45))
+    background: by-mode(alpha-tint(colors-blue-500, 18%), alpha-tint(colors-blue-600, 12%))
+    box-shadow: inset 0.0625rem 0 0 by-mode(alpha-tint(colors-blue-400, 55%), alpha-tint(colors-blue-600, 45%)), inset -0.0625rem 0 0 by-mode(alpha-tint(colors-blue-400, 55%), alpha-tint(colors-blue-600, 45%))
 
     &.is-changed
-      background: by-mode(rgba(59, 130, 246, 0.20), rgba(37, 99, 235, 0.14))
+      background: by-mode(alpha-tint(colors-blue-500, 22%), alpha-tint(colors-blue-600, 15%))
 
-  // De-emphasize stretched unfocused parent active band when nested child is focused.
   &.is-stretched-cell.is-active-iter
-    background: by-mode(rgba(59, 130, 246, 0.08), rgba(37, 99, 235, 0.055))
-    box-shadow: inset 0.0625rem 0 0 by-mode(rgba(96, 165, 250, 0.26), rgba(37, 99, 235, 0.22)), inset -0.0625rem 0 0 by-mode(rgba(96, 165, 250, 0.26), rgba(37, 99, 235, 0.22))
+    background: by-mode(alpha-tint(colors-blue-500, 8%), alpha-tint(colors-blue-600, 6%))
+    box-shadow: inset 0.0625rem 0 0 by-mode(alpha-tint(colors-blue-400, 26%), alpha-tint(colors-blue-600, 22%)), inset -0.0625rem 0 0 by-mode(alpha-tint(colors-blue-400, 26%), alpha-tint(colors-blue-600, 22%))
 
 .ct-flow-loop-val-text
   position: sticky
@@ -2328,25 +2168,37 @@ FLOW_COND_SIDE = 0.125rem
   text-overflow: ellipsis
   white-space: nowrap
 
+.ct-flow-val-before
+  color: colors-ui-text-primary-body-subtle
+  font-weight: 400
+
+.ct-flow-val-arrow
+  color: colors-ui-text-primary-body-subtle
+  font-weight: 500
+
+.ct-flow-val-after
+  color: colors-ui-text-primary-body
+  font-weight: 600
+
 .ct-flow-loop-shrink-cell
   flex: 0 0 auto
   height: 0.9375rem
   box-sizing: border-box
   border-right: 0.0625rem solid colors-ui-border-secondary
-  background: by-mode(rgba(45, 212, 191, 0.48), rgba(13, 148, 136, 0.44))
+  background: by-mode(alpha-tint(colors-cyan-400, 48%), alpha-tint(colors-cyan-600, 44%))
   cursor: pointer
 
   &.is-changed
-    background: by-mode(rgba(96, 165, 250, 0.72), rgba(37, 99, 235, 0.64))
+    background: by-mode(alpha-tint(colors-blue-400, 72%), alpha-tint(colors-blue-600, 64%))
 
   &.is-not-taken
-    background: by-mode(rgba(148, 163, 184, 0.24), rgba(100, 116, 139, 0.24))
+    background: by-mode(alpha-tint(colors-slate-400, 24%), alpha-tint(colors-slate-500, 24%))
 
   &.is-warning
-    background: by-mode(rgba(245, 158, 11, 0.72), rgba(217, 119, 6, 0.68))
+    background: by-mode(alpha-tint(colors-amber-500, 72%), alpha-tint(colors-amber-600, 68%))
 
   &.is-active-iter
-    box-shadow: inset 0 0 0 0.0625rem by-mode(#eff6ff, #1d4ed8)
+    box-shadow: inset 0 0 0 0.0625rem by-mode(colors-blue-50, colors-blue-700)
 
 .ct-flow-loop-cont-strip
   position: relative
@@ -2358,16 +2210,14 @@ FLOW_COND_SIDE = 0.125rem
   cursor: crosshair
   overflow: hidden
 
-// Proposal #5: Dual-contrast current-iteration marker needle on compressed strips
-// (pops cleanly over BOTH teal Line 8 and blue Line 9 strips in dark & light themes!)
 .ct-flow-loop-active-marker
   position: absolute
   top: 0
   bottom: 0
   width: 0.125rem
   transform: translateX(-50%)
-  background: by-mode(#f8fafc, #0f172a)
-  box-shadow: 0 0 0 0.0625rem by-mode(#2563eb, #ffffff), 0 0 0.25rem by-mode(rgba(96, 165, 250, 0.90), rgba(37, 99, 235, 0.75))
+  background: by-mode(colors-slate-50, colors-slate-900)
+  box-shadow: 0 0 0 0.0625rem by-mode(colors-blue-600, white), 0 0 0.25rem by-mode(alpha-tint(colors-blue-400, 90%), alpha-tint(colors-blue-600, 75%))
   pointer-events: none
   z-index: 6
 
@@ -2376,7 +2226,7 @@ FLOW_COND_SIDE = 0.125rem
   top: 0
   bottom: 0
   width: 0.0625rem
-  background: by-mode(rgba(255, 255, 255, 0.42), rgba(15, 23, 42, 0.38))
+  background: by-mode(alpha-tint(white, 42%), alpha-tint(colors-slate-900, 38%))
   pointer-events: none
 
 .ct-flow-loop-hover-cursor
@@ -2384,57 +2234,10 @@ FLOW_COND_SIDE = 0.125rem
   top: 0
   bottom: 0
   width: 0.125rem
-  background: by-mode(#f8fafc, colors-editor-action-primary)
-  box-shadow: 0 0 0.25rem by-mode(rgba(59, 130, 246, 0.85), rgba(37, 99, 235, 0.75))
+  background: by-mode(colors-slate-50, colors-editor-action-primary)
+  box-shadow: 0 0 0.25rem by-mode(alpha-tint(colors-blue-500, 85%), alpha-tint(colors-blue-600, 75%))
   pointer-events: none
   z-index: 15
-
-.ct-flow-loop-hscroll-bar
-  position: relative
-  flex: 0 0 1.25rem
-  width: 100%
-  height: 1.25rem
-  background: colors-ui-surface-base-panel
-  border-top: 0.0625rem solid colors-ui-border-secondary
-  box-sizing: border-box
-  overflow: hidden
-
-  &[hidden]
-    display: none
-
-.ct-flow-loop-hscroll-track
-  position: absolute
-  top: 0.25rem
-  bottom: 0.1875rem
-  border-left: 0
-  border-right: 0
-  overflow-x: scroll
-  overflow-y: hidden
-  color-scheme: by-mode(dark, light)
-  scrollbar-width: thin
-  scrollbar-color: by-mode(#4b5563 #181b22, #94a3b8 #d4d1cc)
-
-  &::-webkit-scrollbar
-    display: block
-    height: 0.5625rem
-    background: colors-ui-surface-primary-tertiary
-
-  &::-webkit-scrollbar-track
-    background: colors-ui-surface-primary-tertiary
-    border-radius: 0.25rem
-
-  &::-webkit-scrollbar-thumb
-    background: colors-ui-border-primary
-    border-radius: 0.25rem
-    border: 0
-
-  &::-webkit-scrollbar-button
-    display: none
-    width: 0
-    height: 0
-
-.ct-flow-loop-hscroll-spacer
-  height: 0.0625rem
 
 // ---------------------------------------------------------------------------
 // Floating Full-Value Popover & Loop Pixel-Hover Tooltip (Inside Editor)
@@ -2451,7 +2254,7 @@ FLOW_COND_SIDE = 0.125rem
   background: colors-ui-surface-base-panel
   color: colors-ui-text-primary-body
   border: 0.0625rem solid colors-ui-border-primary
-  box-shadow: 0 0.5rem 1.5rem by-mode(rgba(0, 0, 0, 0.55), rgba(15, 23, 42, 0.18))
+  box-shadow: 0 0.5rem 1.5rem by-mode(alpha-tint(black, 55%), alpha-tint(colors-slate-900, 18%))
   box-sizing: border-box
   font-size: 0.75rem
 
@@ -2514,7 +2317,7 @@ FLOW_COND_SIDE = 0.125rem
   font-family: FONT_CODE
   font-size: 0.72rem
   font-weight: 700
-  color: by-mode(#93c5fd, #1d4ed8)
+  color: by-mode(colors-blue-300, colors-blue-700)
   margin-bottom: 0.25rem
 
 .ct-flow-tooltip-primary
@@ -2524,8 +2327,8 @@ FLOW_COND_SIDE = 0.125rem
   padding: 0.1875rem 0.375rem
   margin-bottom: 0.3125rem
   border-radius: 0.1875rem
-  background: by-mode(rgba(245, 158, 11, 0.16), rgba(217, 119, 6, 0.12))
-  color: by-mode(#fde68a, #92400e)
+  background: by-mode(alpha-tint(colors-amber-500, 16%), alpha-tint(colors-amber-600, 12%))
+  color: by-mode(colors-amber-200, colors-amber-800)
 
 .ct-flow-tooltip-rows
   display: flex

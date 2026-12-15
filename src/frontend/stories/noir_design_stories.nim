@@ -168,8 +168,8 @@ pub fn settle_batch(
 
   NoirFlowIfSettlementSource* = """pub struct Note { pub amount: u64, pub is_active: bool }
 global RELAY_FEE: u64 = 10;
-
-pub fn check_solvency(vault_balance: Field, total_debit: u64, min_reserve: u64) -> bool {
+pub fn check_solvency(vault_balance: Field,
+    total_debit: u64, min_reserve: u64) -> bool {
     vault_balance.assert_max_bit_size::<64>();
     let vault_u64 = vault_balance as u64;
     if vault_u64 >= total_debit {
@@ -178,8 +178,8 @@ pub fn check_solvency(vault_balance: Field, total_debit: u64, min_reserve: u64) 
         false
     }
 }
-
-pub fn classify_note(note: Note, debit: u64, fee_override: u64, max_fee: u64) -> u64 {
+pub fn classify_note(note: Note, debit: u64,
+    fee_override: u64, max_fee: u64) -> u64 {
     let mut applied: u64 = 0;
     if fee_override > max_fee {
         applied = max_fee;
@@ -190,8 +190,8 @@ pub fn classify_note(note: Note, debit: u64, fee_override: u64, max_fee: u64) ->
     }
     applied
 }
-
-pub fn settle_batch(vault_balance: Field, notes: [Note; 4], min_reserve: u64) -> bool {
+pub fn settle_batch(vault_balance: Field,
+    notes: [Note; 4], min_reserve: u64) -> bool {
     let mut total_debit: u64 = 0;
     for i in 0..4 {
         let note = notes[i];
@@ -204,8 +204,12 @@ pub fn settle_batch(vault_balance: Field, notes: [Note; 4], min_reserve: u64) ->
 }
 """
 
-  NoirFlowIfCompoundSource* = """fn evaluate_guards(vault_u64: u64, total_debit: u64, min_reserve: u64, note: Note, debit: u64, mut tier: u64,
-    has_balance: bool, within_limit: bool, is_verified: bool, is_admin: bool, is_paused: bool) -> bool {
+  NoirFlowIfCompoundSource* = """fn evaluate_guards(
+    vault_u64: u64, total_debit: u64, min_reserve: u64,
+    note: Note, debit: u64, mut tier: u64,
+    has_balance: bool, within_limit: bool,
+    is_verified: bool, is_admin: bool, is_paused: bool,
+) -> bool {
     if vault_u64 >= total_debit {
         tier += 1;
     } else {

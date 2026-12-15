@@ -80,8 +80,10 @@ const REPL_DISABLED_MESSAGE* = "The Repl Component is disabled with the current 
 # ---------------------------------------------------------------------------
 
 when defined(js):
-  proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
-  proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+  when not declared(isonim_dom.preventDefault):
+    proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
+  when not declared(isonim_dom.stopPropagation):
+    proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
   proc inputValue(node: isonim_dom.Node): cstring {.importjs: "(#.value || '')".}
   proc setInputValue(node: isonim_dom.Node; value: cstring) {.importjs: "#.value = #".}
 

@@ -1350,3 +1350,25 @@ suite "Omniscience — Zoomable Loop-Iteration Timeline":
     check pMult.ok and abs(pMult.zoom - 2.25) < 1e-9
     let pBad = parseZoomInput("abc", fitOuter)
     check not pBad.ok
+
+  test "continuationIndentLevels preserves unbroken indent guides across ViewZones":
+    check continuationIndentLevels("  for b in 0..4 {", "    let cap = 500;", tabSize = 2) == 2
+    check continuationIndentLevels("    let deb = amt + fee;", "    if deb <= 52 {", tabSize = 2) == 2
+    check continuationIndentLevels("    ep += s;", "  }", tabSize = 2) == 2
+    check continuationIndentLevels("  }", "}", tabSize = 2) == 1
+    check continuationIndentLevels("", "", tabSize = 2) == 0
+
+  test "computeScrollLeftForIteration scrolls off-screen iteration cleanly into view":
+    let specs = realisticNestedLoopSpecs()
+    let layout = computeZoomableLoopTimeline(
+      specs, focusedLoopId = 2, zoomScale = 1.0,
+      viewportWidthPx = 300.0, minLegiblePx = 76.0, minShrinkPx = 14.0)
+    let inner = layout.tracks[1]
+    # Iteration 0 is already visible at scrollLeft = 0
+    check abs(computeScrollLeftForIteration(inner, 0, 300.0, 0.0, layout.totalWidthPx)) < 1e-6
+    # Iteration 8 (~608px) scrolls cleanly into view so its column sits inside [sl, sl + 300]
+    let sl8 = computeScrollLeftForIteration(inner, 8, 300.0, 0.0, layout.totalWidthPx)
+    let col8 = inner.columns[8]
+    check sl8 > 0.0
+    check col8.xPx >= sl8
+    check col8.xPx + col8.widthPx <= sl8 + 300.0

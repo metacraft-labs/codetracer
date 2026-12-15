@@ -107,7 +107,8 @@ import viewmodel/views/[
 import viewmodel/views/tooltips
 import viewmodel/app/isonim_app_shell
 import lib/[monaco_appearance, monaco_lib]
-import ui/[shared_editor, shared_editor_facade]
+import ui/[editor_surface, flow_loop_slider, shared_editor, shared_editor_facade]
+import viewmodel/views/isonim_flow_inline_view
 from view_vocabulary/editor_dom_frame import DecoRequest
 from ../common/types as ct import nil
 import ui/[agent_diff_review, flow_value_change_tracker, review_diff_editor, review_flow_selection]
@@ -2576,34 +2577,103 @@ proc noirPlanDecorationsFor(file: ct.DeepReviewFileData; doc: DiffDocument;
     let iters = reviewLoopIterationsOf(plan)
     result.add(planLiveDiffFlowDecorations(doc, 0, plan, iters, branches))
 
+proc buildIfLoopControlDom(
+    afterLn, stepCount, curIt, maxIt: int;
+    scenePath, fnKey: string; lpIdx: int;
+    onUpdate: proc(flash: bool)): dom.Node =
+  ## Closure-safe helper so Nim JS `for`-loop hoisting never shares state
+  ## across loop headers.
+  let p = scenePath
+  let fk = fnKey
+  let li = lpIdx
+  let ci = curIt
+  let mi = maxIt
+  let cb = onUpdate
+  cast[dom.Node](renderFlowLoopControl[WebRenderer, isonim_dom.Element](
+    WebRenderer(),
+    FlowLoopControl(
+      position: afterLn + 1,
+      stepCount: stepCount,
+      live: true,
+      iteration: ci,
+      allIterations: mi,
+      canBack: ci > 0,
+      canForward: ci < mi),
+    @[],
+    FlowLoopControlHandlers(
+      onBack: proc(inp: FlowInput) =
+        inp.prevent = true; inp.stop = true
+        setReviewLoopIteration(p, fk, li, max(0, ci - 1))
+        cb(true),
+      onForward: proc(inp: FlowInput) =
+        inp.prevent = true; inp.stop = true
+        setReviewLoopIteration(p, fk, li, min(mi, ci + 1))
+        cb(true),
+      onCommit: proc(it: int; viaBlur: bool) =
+        setReviewLoopIteration(p, fk, li, clamp(it, 0, mi))
+        cb(true))))
+
+proc attachIfLoopSlider(
+    sliderTrackNode: dom.Node; maxIt, curIt: int;
+    scenePath, fnKey: string; lpIdx: int;
+    onUpdate: proc(flash: bool)) =
+  let p = scenePath
+  let fk = fnKey
+  let li = lpIdx
+  let mi = maxIt
+  let cb = onUpdate
+  discard ensureFlowLoopSliderWhenLaidOut(sliderTrackNode, mi, curIt, proc(it: int) =
+    setReviewLoopIteration(p, fk, li, clamp(it, 0, mi))
+    cb(true))
+
 proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string): DisposeProc =
-  ## Production Flow editor view rendering per-condition inline highlights
+  ## Production Omniscience editor view rendering per-condition inline highlights
   ## (`.flow-cond-true`, `.flow-cond-false`, `.flow-cond-skipped`, `.line-flow-skip`)
-  ## and inline Flow value chips over Noir code, with live invocation/loop stepping.
-  let scene = noirFlowIfScene(fixture)
+  ## and shipped inline `.ct-omni-value` chips on the SAME line beside the code
+  ## (never separate lines and never LiveDiff's invocation selector row), over
+  ## EITHER Monaco (`*-monaco`) OR `SharedEditor` (`*-shared`).
+  let isShared = fixture.endsWith("-shared")
+  let baseFixture =
+    if isShared: fixture[0 ..< fixture.len - "-shared".len]
+    elif fixture.endsWith("-monaco"): fixture[0 ..< fixture.len - "-monaco".len]
+    else: fixture
+  let scene = noirFlowIfScene(baseFixture)
   let scope = nextNoirStoryScope()
+  const IfEditorFontSize = 14
+  const IfEditorLineHeight = 18
   mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
     let vm = createEditorVM(store)
     vm.setCursor(scene.stopLine, 5)
-    let host = mountIsoNimEditor(container, vm, scope, scene.path, false, 0)
-    isonim_dom.setAttribute(host, cstring"data-story-pending", cstring"monaco")
+    let surfaceWrap = dom.document.createElement(cstring"div")
+    surfaceWrap.setAttribute(cstring"class",
+      cstring"ct-flow-editor-surface ct-omni-if-surface")
+    surfaceWrap.setAttribute(cstring"style", cstring"width:100%;height:100%")
+    discard isonim_dom.appendChild(isonim_dom.Node(container), cast[isonim_dom.Node](surfaceWrap))
+    let host = mountIsoNimEditor(cast[isonim_dom.Element](surfaceWrap), vm, scope, scene.path, false, 0)
+    isonim_dom.setAttribute(host, cstring"data-story-pending",
+      cstring(if isShared: "shared-editor" else: "monaco"))
+    isonim_dom.setAttribute(host, cstring"data-editor-backend",
+      cstring(if isShared: "shared-editor" else: "monaco"))
     var disposed = false
     var editor: MonacoEditor = nil
+    var sharedEd: SharedEditor = nil
     var model: js = nil
     var flowCollection: js = nil
     var widgets: seq[js] = @[]
-    var valueZoneIds: seq[int] = @[]
     var selectorZoneIds: seq[int] = @[]
-    var tracker = initFlowValueChangeTracker("noir-flow-" & $scope)
+    var activeSliders: seq[dom.Node] = @[]
+    var tracker = initFlowValueChangeTracker("noir-omni-" & $scope)
+    let sourceLines = scene.source.splitLines()
 
     proc clearBands() =
       if editor.isNil: return
       for w in widgets: editor.udRemoveContentWidget(w)
       widgets = @[]
-      for z in valueZoneIds: editor.udRemoveViewZone(z)
-      valueZoneIds = @[]
 
     proc clearSelectors() =
+      for sNode in activeSliders:
+        destroyFlowLoopSlider(sNode)
+      activeSliders = @[]
       if editor.isNil: return
       for z in selectorZoneIds: editor.udRemoveViewZone(z)
       selectorZoneIds = @[]
@@ -2611,7 +2681,18 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string):
     proc repaintFlow(flashChanges: bool) =
       if disposed or editor.isNil: return
       let decs = noirPlanDecorationsFor(scene.file, scene.doc, scene.branchesByKey)
-      let jsDecs = monacoFlowDecorations(decs).toJs
+      var monacoDecs = monacoFlowDecorations(decs)
+      monacoDecs.add(js{
+        range: js{
+          startLineNumber: scene.stopLine, startColumn: 1,
+          endLineNumber: scene.stopLine, endColumn: 1,
+        },
+        options: js{
+          isWholeLine: true,
+          className: cstring(executionLineClass(scene.stopLine)),
+        },
+      })
+      let jsDecs = monacoDecs.toJs
       if flowCollection.isNil:
         flowCollection = editor.udCreateDecorationsCollection(jsDecs)
       else:
@@ -2625,93 +2706,205 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string):
         else:
           discard collectLiveDiffChangedChips(tracker, scene.path, anns)
           initHashSet[tuple[sourceLine: int, name: string]]()
-      placeReviewValueBands(editor, scene.doc, anns, scope, DefaultEditorFontSize,
-        ReviewValueBandSink(
-          bandLeft: proc(px: int) = discard,
-          widget: proc(w: js) = widgets.add(w),
-          zone: proc(z: int) = valueZoneIds.add(z)),
-        changedChips = changed)
+
+      let contentW = max(520, int(editor.udContentWidth()))
+      let cw = editor.reviewCharWidthPx(IfEditorFontSize)
+      # Compute a gentle soft rail from normal body lines so one wide line
+      # never pushes every other line's chips off the right edge!
+      var softMaxPx = 0
+      let softLimitPx = int(float(contentW) * 0.56)
+      for a in anns:
+        if a.modelLine > 0:
+          let px = int(editor.udMaxLineOffset(@[a.modelLine]))
+          if px <= softLimitPx and px > softMaxPx:
+            softMaxPx = px
+      let softRailPx = min(max(220, softMaxPx + 14), softLimitPx)
+
+      for ann in anns:
+        if ann.modelLine <= 0 or ann.values.len == 0: continue
+        let lineEndPx = int(editor.udMaxLineOffset(@[ann.modelLine]))
+        var estChipsW = 0
+        for ch in ann.values:
+          estChipsW += int(float(ch.name.len + ch.text.len + 2) * (cw * 0.86)) + 24
+        let availRight = contentW - 18
+        var rowLeftPx = max(lineEndPx + 12, softRailPx)
+        if rowLeftPx + estChipsW > availRight:
+          rowLeftPx = max(lineEndPx + 10, availRight - estChipsW)
+        # Skip chips only if even right after code they literally cannot fit
+        if rowLeftPx >= availRight - 36: continue
+
+        let hostDiv = dom.document.createElement(cstring"div")
+        hostDiv.setAttribute(cstring"class", cstring"ct-omni-default-widget-host")
+        let rowDiv = dom.document.createElement(cstring"div")
+        rowDiv.setAttribute(cstring"class", cstring"ct-omni-default-row")
+        let maxRowW = max(60, availRight - rowLeftPx)
+        rowDiv.setAttribute(cstring"style",
+          cstring("margin-left:" & $rowLeftPx & "px;max-width:" & $maxRowW & "px"))
+
+        for cIdx, ch in ann.values:
+          let isChanged = (ann.sourceLine, ch.name) in changed
+          let arrowPos = ch.text.find(" => ")
+          let isMutation = arrowPos >= 0
+          let (chipMode, bTxt, aTxt) =
+            if isMutation:
+              (fvmBeforeAndAfter, ch.text[0 ..< arrowPos], ch.text[arrowPos + 4 .. ^1])
+            else:
+              (fvmBefore, ch.text, "")
+          let boxes = planFlowValueChip(
+            flowMode = "parallel",
+            mode = chipMode,
+            index = cIdx,
+            stepCount = scope * 1000 + ann.modelLine,
+            name = ch.name,
+            beforeText = bTxt,
+            afterText = aTxt)
+          let chipNode = renderFlowVariableChip[WebRenderer, isonim_dom.Element](
+            WebRenderer(),
+            flowMode = "parallel",
+            name = ch.name,
+            boxes = boxes,
+            iteration = 0,
+            showName = true,
+            viewMore = ch.truncated,
+            style = @[],
+            handlers = FlowChipHandlers())
+          let chipEl = cast[dom.Element](chipNode)
+          var cls = "ct-omni-value ct-flow-ed-chip"
+          if isMutation: cls &= " ct-flow-chip-changed"
+          if isChanged: cls &= " ct-omni-value-changed"
+          chipEl.setAttribute(cstring"class", cstring(cls))
+          rowDiv.appendChild(chipEl)
+
+        hostDiv.appendChild(rowDiv)
+        let wid = udContentWidget(
+          cstring("ct-omni-if-" & $scope & "-" & $ann.modelLine),
+          hostDiv, ann.modelLine)
+        editor.udAddContentWidget(wid)
+        widgets.add(wid)
 
       clearSelectors()
-      let zoneHeight = DefaultEditorFontSize + 10
-      for invZone in reviewInvocationZonesOf(scene.file, 0, scene.doc):
-        let afterLn = invZone.afterLineNumber
-        let domNode = noirInvocationZoneDom(scope, invZone,
-          proc(fnKey: string; delta: int) =
-            let curZones = reviewInvocationZonesOf(scene.file, 0, scene.doc)
-            for cz in curZones:
-              if cz.functionKey == fnKey:
-                setReviewInvocationOrdinal(scene.path, fnKey, cz.nextOrdinal(delta))
-                repaintFlow(flashChanges = true)
-                break)
-        selectorZoneIds.add(editor.udAddViewZone(js{
-          afterLineNumber: afterLn,
-          heightInPx: zoneHeight,
-          domNode: domNode,
-        }))
+      let zoneHeight = 26
       for lpZone in reviewLoopZonesOf(scene.file, 0, scene.doc):
         let afterLn = lpZone.afterLineNumber
-        let domNode = noirLoopZoneDom(scope, lpZone,
-          proc(fnKey: string; lpIdx, delta: int) =
-            let curZones = reviewLoopZonesOf(scene.file, 0, scene.doc)
-            for cz in curZones:
-              if cz.functionKey == fnKey and cz.loopIndex == lpIdx:
-                setReviewLoopIteration(scene.path, fnKey, lpIdx, cz.nextIteration(delta))
-                repaintFlow(flashChanges = true)
-                break)
+        let fnKey = lpZone.functionKey
+        let lpIdx = lpZone.loopIndex
+        let maxIt = max(0, lpZone.total - 1)
+        let curIt = clamp(lpZone.iteration, 0, maxIt)
+        let zoneEl = dom.document.createElement(cstring"div")
+        zoneEl.setAttribute(cstring"class", cstring"flow-view-zone ct-flow-loop-hdr-zone")
+        appendIndentGuidesToZone(editor, zoneEl, afterLn, sourceLines,
+                                 tabSize = 4, fontSize = IfEditorFontSize)
+
+        let ctrlWrap = dom.document.createElement(cstring"div")
+        ctrlWrap.setAttribute(cstring"class", cstring"ct-flow-loop-hdr-controls")
+        ctrlWrap.setAttribute(cstring"style", cstring"left:14px")
+        ctrlWrap.appendChild(buildIfLoopControlDom(
+          afterLn, scope * 100 + lpIdx, curIt, maxIt, scene.path, fnKey, lpIdx, repaintFlow))
+        zoneEl.appendChild(ctrlWrap)
+
+        let sliderLeft = 248
+        let sliderW = min(220, max(120, contentW - sliderLeft - 24))
+        let sliderHost = dom.document.createElement(cstring"div")
+        sliderHost.setAttribute(cstring"class", cstring"ct-flow-loop-hdr-slider-host")
+        sliderHost.setAttribute(cstring"style",
+          cstring("left:" & $sliderLeft & "px;width:" & $sliderW & "px"))
+        let sliderContainer = flowLoopSliderContainerDom(
+          cstring("ct-omni-if-slider-" & $scope & "-" & $lpIdx), "review-loop-slider")
+        let sliderTrackNode = sliderContainer.firstChild
+        sliderHost.appendChild(sliderContainer)
+        zoneEl.appendChild(sliderHost)
+
         selectorZoneIds.add(editor.udAddViewZone(js{
           afterLineNumber: afterLn,
           heightInPx: zoneHeight,
-          domNode: domNode,
+          domNode: zoneEl,
         }))
+        activeSliders.add(sliderTrackNode)
+        attachIfLoopSlider(sliderTrackNode, maxIt, curIt, scene.path, fnKey, lpIdx, repaintFlow)
 
-    whenStoryMonacoLoaded(proc() = whenStoryEditorFontsLoaded(
-        DefaultEditorFontSize, cstring(CodeFontFamily), proc() =
+      if not sharedEd.isNil:
+        sharedEd.render()
+
+    proc bootIfEditor() =
       if disposed: return
-      try:
-        defineCodeTracerMonacoThemes()
-      except:
-        console.error(cstring("Noir Flow story could not define Monaco themes: " &
-                              getCurrentExceptionMsg()))
       clearReviewFlowSelections()
-      if fixture != "compound":
-        # Open `settle_batch` on pass 1 (i=1: mixed `note.is_active` true + `debit <= 250` false).
+      if baseFixture != "compound":
         setReviewLoopIteration(scene.path, "settle_batch", 1, 1)
       let theme = monacoThemeFor(storyAppTheme())
       let language = editorLanguageForPath(scene.path, "rust")
-      setStoryMonacoTheme(cstring(theme))
-      model = udCreateModel(cstring(scene.source), cstring(language))
       let stopLn = scene.stopLine
-      let options = js{
-        model: model,
-        readOnly: true,
-        domReadOnly: true,
-        theme: cstring(theme),
-        automaticLayout: true,
-        folding: false,
-        fontSize: DefaultEditorFontSize,
-        fontFamily: cstring(CodeFontFamily),
-        fontLigatures: true,
-        minimap: js{ enabled: false },
-        renderLineHighlight: cstring"none",
-        glyphMargin: false,
-        scrollBeyondLastLine: false,
-        smoothScrolling: false,
-        renderOverviewRuler: false,
-        contextmenu: false,
-        padding: js{ top: 6, bottom: 8 },
-        lineNumbersMinChars: 5,
-        lineDecorationsWidth: lineDecorationsWidthPx(DefaultEditorFontSize),
-        lineNumbers: (proc(line: int): cstring =
-          editorGutterLineHtml(cstring($line), executionLine = line == stopLn)),
-      }
-      editor = noirCreateMonacoEditor(host, options)
+      if isShared:
+        let isDark = theme != CodeTracerWhiteTheme
+        let options = js{
+          value: cstring(scene.source),
+          language: cstring(language),
+          readOnly: true,
+          theme: cstring(theme),
+          tabSize: 4,
+          fontSize: IfEditorFontSize,
+          lineHeight: IfEditorLineHeight,
+          fontFamily: cstring(CodeFontFamily),
+          renderLineHighlight: cstring"none",
+          folding: false,
+          glyphMargin: false,
+          guides: js{ indentation: true },
+          lineNumbersMinChars: 5,
+          lineDecorationsWidth: lineDecorationsWidthPx(IfEditorFontSize),
+          lineNumbers: (proc(line: int): cstring =
+            editorGutterLineHtml(cstring($line), executionLine = line == stopLn)),
+        }
+        sharedEd = sharedSurfaceIn(
+          cast[JsObject](host), options, scene.path,
+          IfEditorFontSize, CodeFontFamily, isDark)
+        let stopOff = sharedEd.lineStartOffset(max(0, stopLn - 1))
+        sharedEd.setSelectionOffsets(stopOff, stopOff)
+        editor = cast[MonacoEditor](facadeOf(sharedEd))
+        sharedEd.render()
+      else:
+        try:
+          defineCodeTracerMonacoThemes()
+        except:
+          console.error(cstring("Noir Omniscience story could not define Monaco themes: " &
+                                getCurrentExceptionMsg()))
+        setStoryMonacoTheme(cstring(theme))
+        model = udCreateModel(cstring(scene.source), cstring(language))
+        let options = js{
+          model: model,
+          readOnly: true,
+          domReadOnly: true,
+          theme: cstring(theme),
+          automaticLayout: true,
+          folding: false,
+          fontSize: IfEditorFontSize,
+          lineHeight: IfEditorLineHeight,
+          fontFamily: cstring(CodeFontFamily),
+          fontLigatures: true,
+          minimap: js{ enabled: false },
+          renderLineHighlight: cstring"none",
+          glyphMargin: false,
+          scrollBeyondLastLine: false,
+          smoothScrolling: false,
+          renderOverviewRuler: false,
+          contextmenu: false,
+          padding: js{ top: 4, bottom: 6 },
+          lineNumbersMinChars: 5,
+          lineDecorationsWidth: lineDecorationsWidthPx(IfEditorFontSize),
+          lineNumbers: (proc(line: int): cstring =
+            editorGutterLineHtml(cstring($line), executionLine = line == stopLn)),
+        }
+        editor = noirCreateMonacoEditor(host, options)
       storySetTimeout(proc() =
         if disposed: return
         repaintFlow(flashChanges = false)
         afterNextFrame(proc() =
           if not disposed:
-            isonim_dom.removeAttribute(host, cstring"data-story-pending")), 0)))
+            isonim_dom.removeAttribute(host, cstring"data-story-pending")), 0)
+
+    if isShared:
+      whenStoryEditorFontsLoaded(IfEditorFontSize, cstring(CodeFontFamily), bootIfEditor)
+    else:
+      whenStoryMonacoLoaded(proc() = whenStoryEditorFontsLoaded(
+          IfEditorFontSize, cstring(CodeFontFamily), bootIfEditor))
 
     return proc() =
       disposed = true
@@ -3177,35 +3370,42 @@ proc storyFlowMonacoHooks(): FlowMonacoHooks =
     nextScope: proc(): int = nextNoirStoryScope())
 
 proc mountFlowDisplayModes(container: isonim_dom.Element; fixture: string): DisposeProc =
-  ## Mounts all Omniscience / Flow display modes stories and the interactive
-  ## mode switcher DIRECTLY INSIDE THE REAL MONACO EDITOR through the shared
-  ## `flow_layout` ViewModel engine.
+  ## Mounts all Omniscience display modes stories and the interactive mode
+  ## switcher inside EITHER Monaco (`*-monaco`) OR `SharedEditor` (`*-shared`)
+  ## using ONLY production Omniscience components.
+  let backend =
+    if fixture.endsWith("-shared"): ebkSharedEditor
+    else: ebkMonaco
+  let base =
+    if fixture.endsWith("-shared"): fixture[0 ..< fixture.len - "-shared".len]
+    elif fixture.endsWith("-monaco"): fixture[0 ..< fixture.len - "-monaco".len]
+    else: fixture
   mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
     let hooks = storyFlowMonacoHooks()
-    case fixture
-    of "parallel":
-      mountFlowDisplayModesInMonaco(container, store, hooks,
-        initialMode = fdmParallel, showModeTabs = false)
+    case base
+    of "default":
+      mountOmniscienceInEditor(container, store, hooks,
+        initialMode = odmDefault, backend = backend, showModeTabs = false)
     of "multiline":
-      mountFlowDisplayModesInMonaco(container, store, hooks,
-        initialMode = fdmMultiline, showModeTabs = false)
+      mountOmniscienceInEditor(container, store, hooks,
+        initialMode = odmMultiline, backend = backend, showModeTabs = false)
     of "inline":
-      mountFlowDisplayModesInMonaco(container, store, hooks,
-        initialMode = fdmInline, showModeTabs = false)
+      mountOmniscienceInEditor(container, store, hooks,
+        initialMode = odmInline, backend = backend, showModeTabs = false)
     of "timeline-outer":
-      mountFlowDisplayModesInMonaco(container, store, hooks,
-        initialMode = fdmLoopTimeline, showModeTabs = false,
+      mountOmniscienceInEditor(container, store, hooks,
+        initialMode = odmLoopTimeline, backend = backend, showModeTabs = false,
         timelineFocusedLoopId = 1, timelineZoomScale = 1.0)
     of "timeline-inner":
-      mountFlowDisplayModesInMonaco(container, store, hooks,
-        initialMode = fdmLoopTimeline, showModeTabs = false,
+      mountOmniscienceInEditor(container, store, hooks,
+        initialMode = odmLoopTimeline, backend = backend, showModeTabs = false,
         timelineFocusedLoopId = 2, timelineZoomScale = 1.0)
     of "interactive":
-      mountFlowDisplayModesInMonaco(container, store, hooks,
-        initialMode = fdmParallel, showModeTabs = true)
+      mountOmniscienceInEditor(container, store, hooks,
+        initialMode = odmDefault, backend = backend, showModeTabs = true)
     else:
-      mountFlowDisplayModesInMonaco(container, store, hooks,
-        initialMode = fdmParallel, showModeTabs = true))
+      mountOmniscienceInEditor(container, store, hooks,
+        initialMode = odmDefault, backend = backend, showModeTabs = true))
 
 proc mountFlowModesVariables(container: isonim_dom.Element): DisposeProc =
   mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =

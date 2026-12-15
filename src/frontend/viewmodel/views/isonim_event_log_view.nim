@@ -43,7 +43,8 @@ when defined(js):
   import ./keyboard_focus
   from ./row_link_dom import attachRowLinkClicks
 
-  proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
+  when not declared(isonim_dom.preventDefault):
+    proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
   proc startDrag(ev: isonim_dom.Event; payload: cstring) {.importcpp:
     "(function(e, p){ if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p); } })(#, #)".}
   proc showMoveCursor(ev: isonim_dom.Event) {.importcpp:

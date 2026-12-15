@@ -247,8 +247,10 @@ proc invokeOpenFileDiff*(callbacks: VCSCallbacks; target: string) =
 # ---------------------------------------------------------------------------
 
 when defined(js):
-  proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
-  proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+  when not declared(isonim_dom.preventDefault):
+    proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
+  when not declared(isonim_dom.stopPropagation):
+    proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
   proc shiftKey(ev: isonim_dom.Event): bool {.importjs: "!!#.shiftKey".}
   proc ctrlOrMetaKey(ev: isonim_dom.Event): bool {.importjs: "(function(ev) { return !!(ev.ctrlKey || ev.metaKey); })(#)".}
 

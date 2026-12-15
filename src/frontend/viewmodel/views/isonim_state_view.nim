@@ -61,8 +61,10 @@ export origin_chain_types
 export signals, computation, components
 
 when defined(js):
-  proc preventDefault*(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
-  proc stopPropagation*(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+  when not declared(isonim_dom.preventDefault):
+    proc preventDefault*(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
+  when not declared(isonim_dom.stopPropagation):
+    proc stopPropagation*(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
   template BadgeEvent*(r: MockRenderer): typedesc = MockEvent
   template BadgeEvent*(r: WebRenderer): typedesc = isonim_dom.Event
 else:

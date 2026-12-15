@@ -136,6 +136,7 @@ proc codeTracerPreviewDocument*(story: CodeTracerStory; theme: string;
   # no visual property.
   result.add "<style>html,body{margin:0;padding:0;height:" & height &
     ";overflow:hidden}</style>"
+  result.add "<script src=\"/public/third_party/nouislider.min.js\"></script>"
   result.add "<script src=\"" & componentsBundleUrl & "\"></script>"
   result.add "<script type=\"module\">import { renderSurface } from \"" &
     surfacesModuleUrl & "\"; window.__ctRenderStory = renderSurface;</script>"

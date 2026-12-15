@@ -969,15 +969,20 @@ proc xOfByteCol*(ed: SharedEditor; line1, byteCol: int; row = -1): float =
   ## (a row's end is the next row's start: a selection ends on the row it
   ## covers).
   if ed.monospace and ed.wrapCols <= 0:
-    # A printable-ASCII line in a monospace font: its columns are cells.
-    let t = ed.lineText(line1)
-    var ascii = true
-    for ch in t:
-      if ch < ' ' or ch > '~':
-        ascii = false
-        break
-    if ascii:
-      return float(clamp(byteCol, 0, t.len)) * ed.charWidth
+    # A printable-ASCII line in a monospace font without inline injected-text
+    # inlays: its columns are uniform character cells.
+    let fastEl = ed.lineElement(line1, if row >= 0: row else: 0)
+    let hasInlay = not fastEl.isNil and
+      not fastEl.querySelector(cstring("span[data-kind=\"skInjected\"]")).isNil
+    if not hasInlay:
+      let t = ed.lineText(line1)
+      var ascii = true
+      for ch in t:
+        if ch < ' ' or ch > '~':
+          ascii = false
+          break
+      if ascii:
+        return float(clamp(byteCol, 0, t.len)) * ed.charWidth
   inc ed.domMeasures
   let el = ed.lineElement(line1,
                           if row >= 0: row else: ed.rowOfByteCol(line1, byteCol))
@@ -1629,6 +1634,38 @@ proc render*(ed: SharedEditor) =
         cl.setStyle("width", "100%")
         cl.setStyle("height", "100%")
         ov.appendChild(cl)
+      # Vertical indentation guides (matching Monaco's `.core-guide.core-guide-indent.vertical`
+      # in `text_editor.styl`) so code lines and inserted ViewZones draw one continuous guide grid.
+      if k == 0:
+        var indentTab = 4
+        if not ed.options.isNil and not isNilOrUndef(ed.options["tabSize"]):
+          let ts = int(jsNum(ed.options["tabSize"]))
+          if ts > 0: indentTab = ts
+        var showGuides = true
+        if not ed.options.isNil and not isNilOrUndef(ed.options["guides"]) and
+           not isNilOrUndef(ed.options["guides"]["indentation"]):
+          showGuides = ed.options["guides"]["indentation"].to(bool)
+        if showGuides and lt.len > 0:
+          var leadCols = 0
+          var hasNonWs = false
+          for ch in lt:
+            if ch == ' ': inc leadCols
+            elif ch == '\t': leadCols += indentTab - (leadCols mod indentTab)
+            else:
+              hasNonWs = true
+              break
+          let levels = if hasNonWs: leadCols div indentTab else: 0
+          for lvl in 1 .. levels:
+            let gCol = (lvl - 1) * indentTab
+            let gEl = createEl("div")
+            gEl.setClass("core-guide core-guide-indent vertical")
+            gEl.setStyle("position", "absolute")
+            gEl.setStyle("top", "0px")
+            gEl.setStyle("left", cstring($(float(gCol) * ed.charWidth) & "px"))
+            gEl.setStyle("width", cstring($(float(indentTab) * ed.charWidth) & "px"))
+            gEl.setStyle("height", "100%")
+            gEl.setStyle("pointer-events", "none")
+            ov.appendChild(gEl)
       ed.overlays.appendChild(ov)
       overlayRows[(line1, k)] = ov
     lineRowsOf[line1] = rows

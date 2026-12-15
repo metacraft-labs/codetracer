@@ -522,6 +522,28 @@ func sourceIndentLevel*(text: string; tabSize: int = 4): int =
   # Reached the end without a non-blank character.
   0
 
+func continuationIndentLevels*(lineAbove, lineBelow: string; tabSize: int = 2): int =
+  ## Number of vertical indentation guide columns that should continue
+  ## seamlessly through an inserted `ViewZone` sitting between `lineAbove` and
+  ## `lineBelow`.
+  if tabSize <= 0:
+    return 0
+  let above = sourceIndentLevel(lineAbove, tabSize)
+  let below = sourceIndentLevel(lineBelow, tabSize)
+  let trimmedAbove = lineAbove.strip()
+  let trimmedBelow = lineBelow.strip()
+  if trimmedAbove.len == 0 and trimmedBelow.len == 0:
+    return 0
+  if trimmedBelow.len == 0:
+    return above
+  if trimmedAbove.len == 0:
+    return below
+  if trimmedAbove.endsWith("{") or trimmedAbove.endsWith(":"):
+    return max(above, below)
+  if trimmedBelow.startsWith("}"):
+    return above
+  min(above, below)
+
 # ---------------------------------------------------------------------------
 # 4. The flow window, renderer-neutrally
 # ---------------------------------------------------------------------------
@@ -2147,12 +2169,12 @@ func computeZoomableLoopTimeline*(
         continue
       let nIters = max(1, loops[i].iterationCount)
       if d == 0:
-        # Unfocused sibling top-level loop: span cleanly up to the full viewport
-        # while staying inside `ttContinuous` (`< minShrinkPx` per iteration) so
-        # an independent sibling loop never looks falsely nested under Batch 0!
-        let maxContinuousBand = float(nIters) * max(1.0, min(safeMinShrink * 0.55, 8.0))
-        let baseBandPx = min(safeViewport, maxContinuousBand)
-        let bandPx = max(baseBandPx * safeZoom, float(nIters) * 0.5 * safeZoom)
+        # Unfocused sibling top-level loop: fit cleanly inside the viewport as a
+        # compact `ttContinuous` strip so zooming an unrelated loop never stretches
+        # or clips an independent sibling loop past the right edge!
+        let maxContinuousBand = float(nIters) * max(1.0, min(safeMinShrink * 0.50, 7.0))
+        let baseBandPx = min(safeViewport - 4.0, maxContinuousBand)
+        let bandPx = min(safeViewport - 4.0, max(baseBandPx, float(nIters) * 0.5))
         colWidths[i] = bandPx / float(nIters)
         hasWidth[i] = true
       else:
@@ -2560,6 +2582,35 @@ func computeMultilineLoopTableLayout*(
     fitZoomScale: fitZoom,
     timeline: timeline,
     lines: linesPlan)
+
+const
+  FlowMultilineMaxValueChars* = 80
+    ## Generous max character width for Multiline mode (each variable owns its
+    ## own full sub-line, so 64-hex BN254 hashes display in full without ellipsis).
+
+func computeScrollLeftForIteration*(
+    track: TimelineLoopTrack;
+    iteration: int;
+    viewportWidthPx: float;
+    currentScrollLeft: float;
+    totalWidthPx: float = 0.0): float =
+  ## Compute the horizontal scroll offset (`scrollLeftPx`) that guarantees
+  ## `iteration`'s column is cleanly visible in `viewportWidthPx`.
+  let safeVp = max(60.0, viewportWidthPx)
+  let maxScroll = max(0.0, max(totalWidthPx, track.xPx + track.totalWidthPx) - safeVp)
+  if maxScroll <= 0.5 or track.columns.len == 0:
+    return 0.0
+  let idx = clamp(iteration, 0, track.columns.high)
+  let col = track.columns[idx]
+  let colLeft = col.xPx
+  let colRight = col.xPx + col.widthPx
+  let pad = min(28.0, safeVp * 0.14)
+  if colLeft >= currentScrollLeft + pad * 0.5 and colRight <= currentScrollLeft + safeVp - pad * 0.5:
+    return clamp(currentScrollLeft, 0.0, maxScroll)
+  if col.widthPx <= safeVp - pad:
+    let target = colLeft + col.widthPx * 0.5 - safeVp * 0.5
+    return clamp(target, 0.0, maxScroll)
+  clamp(colLeft - pad * 0.5, 0.0, maxScroll)
 
 func resolveLoopVarHover*(
     specs: openArray[TimelineLoopSpec];
