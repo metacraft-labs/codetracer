@@ -2547,62 +2547,116 @@ proc mountOmniscienceInEditor*(
           domNode: zoneEl))
 
     # 3. Non-loop evaluated lines (variables outside loops):
-    #    - Single-variable lines whose chip fits comfortably right of the source
-    #      line render inline on the same code line via ContentWidget.
-    #    - Multi-variable lines (or wide single values like 64-hex hashes) open a
-    #      ViewZone directly below the line with 1 sub-line per variable
-    #      (rightmost-on-top -> leftmost-on-bottom), refined 1px hairline + dot
-    #      drop connectors, unbroken indent guides, and 80ch max width!
+    #    Use the EXACT SAME aligned-label + down-right elbow / leader treatment
+    #    as loop variables so the entire Timeline view shares ONE vertical label
+    #    rail (`tableStartPx - 8px`) and ONE vertical value rail (`tableStartPx`)!
+    #    - Single-variable lines with enough gap before `tableStartPx` render
+    #      inline on the same code line with horizontal leader + aligned label +
+    #      value chip starting at `tableStartPx`.
+    #    - Multi-variable lines (or single-variable lines whose code extends near
+    #      `tableStartPx`) open a ViewZone with 1 sub-line per variable
+    #      (rightmost-on-top -> leftmost-on-bottom), down-right hairline + dot
+    #      elbow connectors into aligned labels at `tableStartPx - 8px`, unbroken
+    #      indent guides, and value chips aligned at `tableStartPx`!
     const NonLoopTopPad = 6
     const NonLoopBoxH = 22
     const NonLoopRowGap = 4
     const NonLoopStride = NonLoopBoxH + NonLoopRowGap
     const NonLoopBottomPad = 6
+    let nonLoopMaxChars = clamp(
+      int(floor((tableViewportPx - 28.0) / max(6.0, cw * 0.86))),
+      24, FlowMultilineMaxValueChars)
+    let nonLoopMaxWidthCss = fmt"{int(max(120.0, tableViewportPx))}px"
+
+    proc buildNonLoopLabelPill(varName: string): dom.Element =
+      let chip = fdmCreateEl("span", "ct-omni-value ct-flow-loop-init-cell ct-flow-nonloop-label")
+      chip.setAttribute(cstring"data-nonloop-label", cstring(varName))
+      let nameEl = fdmCreateEl("span", "ct-flow-loop-init-name")
+      fdmText(nameEl, varName)
+      chip.appendChild(nameEl)
+      chip
+
+    proc buildNonLoopValueWrap(lnNum, chipIdx: int; ann: FlowMultilineAnnotation): dom.Element =
+      let valWrap = fdmCreateEl("div", "ct-flow-nonloop-val-wrap")
+      fdmSetStyle(valWrap, "position", "absolute")
+      fdmSetStyle(valWrap, "top", "0")
+      fdmSetStyle(valWrap, "bottom", "0")
+      fdmSetStyle(valWrap, "left", $tableStartPx & "px")
+      fdmSetStyle(valWrap, "maxWidth", nonLoopMaxWidthCss)
+      fdmSetStyle(valWrap, "display", "flex")
+      fdmSetStyle(valWrap, "alignItems", "center")
+      fdmSetStyle(valWrap, "pointerEvents", "auto")
+      valWrap.setAttribute(cstring"data-flow-line", cstring($lnNum))
+      valWrap.setAttribute(cstring"data-flow-nonloop", cstring"true")
+      valWrap.setAttribute(cstring"data-flow-var", cstring(ann.name))
+      let chip = buildProductionValueChip(
+        scope = scope, lineIdx = lnNum, chipIdx = chipIdx,
+        name = ann.name,
+        displayText = ann.value,
+        beforeText = ann.beforeText,
+        afterText = ann.afterText,
+        mode = ann.mode,
+        changed = ann.changed,
+        truncated = ann.truncated,
+        fullValue = ann.fullValue,
+        tooltip = (if ann.truncated: ann.name & " = " & ann.fullValue else: ""),
+        includeName = false,
+        maxWidthCss = nonLoopMaxWidthCss,
+        onShowFull = showPopover)
+      fdmAddClass(chip, cstring"ct-flow-nonloop-val-chip")
+      valWrap.appendChild(chip)
+      valWrap
 
     for ln in tlScenario.nonLoopLines:
       if ln.values.len == 0:
         continue
       let anns = computeMultilineAnnotations(
         ln.text, ln.values, charWidthPx = cw, filter = currentFilter,
-        maxValueChars = FlowMultilineMaxValueChars, includeName = true)
+        maxValueChars = nonLoopMaxChars, includeName = false)
       if anns.len == 0:
         continue
 
+      let labelRightPx = float(tableStartPx) - 8.0
       let lineEndPx = fdmGetOffsetForColumn(editor, ln.line, ln.text.len + 1)
-      let inlineLeftPx = int(ceil(lineEndPx + 14.0))
-      let availRightPx = contentW - scrollbarW - 16.0 - float(inlineLeftPx)
+      let firstVarEstW = max(float(anns[0].name.len) * (cw * 0.86) + 16.0, 28.0)
+      let availGap = float(tableStartPx) - lineEndPx
+      let canRenderInline = (anns.len == 1) and (availGap >= firstVarEstW + 16.0)
 
-      if anns.len == 1 and anns[0].pillWidth <= availRightPx:
+      if canRenderInline:
         let ann = anns[0]
-        let hostDiv = fdmCreateEl("div", "ct-omni-default-widget-host")
-        let rowDiv = fdmCreateEl("div", "ct-omni-default-row ct-flow-nonloop-inline-row")
-        fdmSetStyle(rowDiv, "marginLeft", $inlineLeftPx & "px")
-        rowDiv.setAttribute(cstring"data-flow-line", cstring($ln.line))
-        rowDiv.setAttribute(cstring"data-flow-nonloop", cstring"true")
-        rowDiv.setAttribute(cstring"data-flow-var", cstring(ann.name))
-        let chip = buildProductionValueChip(
-          scope = scope, lineIdx = ln.line, chipIdx = 0,
-          name = ann.name,
-          displayText = ann.value,
-          beforeText = ann.beforeText,
-          afterText = ann.afterText,
-          mode = ann.mode,
-          changed = ann.changed,
-          truncated = ann.truncated,
-          fullValue = ann.fullValue,
-          tooltip = (if ann.truncated: ann.name & " = " & ann.fullValue else: ""),
-          includeName = true,
-          maxWidthCss = "80ch",
-          onShowFull = showPopover)
-        rowDiv.appendChild(chip)
-        hostDiv.appendChild(rowDiv)
+        let showLeader = availGap >= firstVarEstW + 28.0
+        let hostDiv = fdmCreateEl("div", "ct-flow-loop-inline-widget-host")
+        let inlineRow = fdmCreateEl("div", "ct-flow-loop-inline-row ct-flow-nonloop-inline-row")
+        fdmSetStyle(inlineRow, "width", fmt"{float(tableStartPx) + tableViewportPx:.1f}px")
+        inlineRow.setAttribute(cstring"data-flow-line", cstring($ln.line))
+        inlineRow.setAttribute(cstring"data-flow-nonloop", cstring"true")
+        inlineRow.setAttribute(cstring"data-flow-var", cstring(ann.name))
+        inlineRow.setAttribute(cstring"data-inline-single-var", cstring"true")
+
+        if showLeader:
+          let leaderStart = lineEndPx + 10.0
+          let leaderEnd = labelRightPx - firstVarEstW - 4.0
+          if leaderEnd - leaderStart > 8.0:
+            let leader = fdmCreateEl("span", "ct-flow-loop-inline-leader")
+            fdmSetStyle(leader, "left", fmt"{leaderStart:.1f}px")
+            fdmSetStyle(leader, "width", fmt"{leaderEnd - leaderStart:.1f}px")
+            inlineRow.appendChild(leader)
+
+        let lblWrap = fdmCreateEl("div", "ct-flow-loop-label-wrap")
+        fdmSetStyle(lblWrap, "left", fmt"{labelRightPx:.1f}px")
+        lblWrap.appendChild(buildNonLoopLabelPill(ann.name))
+        inlineRow.appendChild(lblWrap)
+
+        inlineRow.appendChild(buildNonLoopValueWrap(ln.line, 0, ann))
+        hostDiv.appendChild(inlineRow)
+
         let wid = udContentWidget(cstring(fmt"ct-flow-nonloop-inline-{scope}-{ln.line}"),
                                   hostDiv, ln.line)
         editor.udAddContentWidget(wid)
         contentWidgets.add(wid)
       else:
         let zoneH = NonLoopTopPad + anns.len * NonLoopStride - NonLoopRowGap + NonLoopBottomPad
-        let zoneEl = fdmCreateEl("div", "flow-view-zone ct-flow-ml-zone ct-flow-nonloop-ml-zone")
+        let zoneEl = fdmCreateEl("div", "flow-view-zone ct-flow-ml-zone ct-flow-loop-var-zone ct-flow-nonloop-ml-zone")
         zoneEl.setAttribute(cstring"data-flow-line", cstring($ln.line))
         zoneEl.setAttribute(cstring"data-flow-nonloop", cstring"true")
         zoneEl.setAttribute(cstring"data-flow-var-count", cstring($anns.len))
@@ -2611,7 +2665,7 @@ proc mountOmniscienceInEditor*(
 
         for idx, ann in anns:
           let topPx = NonLoopTopPad + ann.rowIndex * NonLoopStride
-          let subEl = fdmCreateEl("div", "ct-flow-ml-subline")
+          let subEl = fdmCreateEl("div", "ct-flow-ml-subline ct-flow-loop-var-subline")
           subEl.setAttribute(cstring"data-flow-line", cstring($ln.line))
           subEl.setAttribute(cstring"data-flow-nonloop", cstring"true")
           subEl.setAttribute(cstring"data-flow-var", cstring(ann.name))
@@ -2620,39 +2674,24 @@ proc mountOmniscienceInEditor*(
           fdmSetStyle(subEl, "top", $topPx & "px")
           fdmSetStyle(subEl, "height", $NonLoopBoxH & "px")
 
-          let xPx =
-            if ann.foundInSource:
-              fdmGetOffsetForColumn(editor, ln.line, ann.targetCol + 1)
-            else:
-              fdmGetOffsetForColumn(editor, ln.line, ln.text.len + 1) + 16.0
+          let chipEstW = max(float(ann.name.len) * (cw * 0.86) + 16.0, 28.0)
 
-          if ann.needsConnector:
-            let firstLetterMidX = xPx + cw * 0.5
-            zoneEl.appendChild(buildVerticalTConnectorSvg(
-              firstLetterMidX, 2.0, float(topPx), ann.name, ann.rowIndex))
+          if ann.foundInSource:
+            let varX = fdmGetOffsetForColumn(editor, ln.line, ann.targetCol + 1)
+            let stemX = varX + cw * 0.5
+            let rowCenterY = float(topPx) + float(NonLoopBoxH) * 0.5
+            let elbowEnd = labelRightPx - chipEstW - 4.0
+            zoneEl.appendChild(buildElbowTConnectorSvg(
+              stemX, elbowEnd, 2.0, rowCenterY, ann.name, ann.rowIndex))
 
-          let cellWrap = fdmCreateEl("div", "ct-flow-ml-cell-wrap")
-          fdmSetStyle(cellWrap, "left", fmt"{xPx:.1f}px")
-          cellWrap.setAttribute(cstring"data-flow-var", cstring(ann.name))
-          cellWrap.setAttribute(cstring"data-flow-row-index", cstring($ann.rowIndex))
+          let lblWrap = fdmCreateEl("div", "ct-flow-loop-label-wrap")
+          fdmSetStyle(lblWrap, "left", fmt"{labelRightPx:.1f}px")
+          lblWrap.setAttribute(cstring"data-flow-var", cstring(ann.name))
+          lblWrap.setAttribute(cstring"data-flow-row-index", cstring($ann.rowIndex))
+          lblWrap.appendChild(buildNonLoopLabelPill(ann.name))
+          subEl.appendChild(lblWrap)
 
-          let chip = buildProductionValueChip(
-            scope = scope, lineIdx = ln.line, chipIdx = idx,
-            name = ann.name,
-            displayText = ann.value,
-            beforeText = ann.beforeText,
-            afterText = ann.afterText,
-            mode = ann.mode,
-            changed = ann.changed,
-            truncated = ann.truncated,
-            fullValue = ann.fullValue,
-            tooltip = (if ann.truncated: ann.name & " = " & ann.fullValue else: ""),
-            includeName = true,
-            maxWidthCss = "80ch",
-            onShowFull = showPopover)
-          fdmAddClass(chip, cstring"ct-flow-ml-cell")
-          cellWrap.appendChild(chip)
-          subEl.appendChild(cellWrap)
+          subEl.appendChild(buildNonLoopValueWrap(ln.line, idx, ann))
           zoneEl.appendChild(subEl)
 
         zones.add(FlowZoneSpec(
