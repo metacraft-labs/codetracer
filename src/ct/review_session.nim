@@ -14,6 +14,15 @@
 ## anywhere durable; a resolved session lives for exactly as long as the
 ## review window that is showing it.
 ##
+## **The dataset names a session; the reviewer's machine reaches it**
+## (SEC-850; `LiveDiff-GUI.md` §2.1).  A dataset may come from someone else
+## (`ct download`, a repository checkout, a CI artifact), so it holds only
+## identifiers.  The program that resolves an ACP session, its arguments and
+## the Agent Harbor endpoint are the reviewer's own settings, read when the
+## review opens (:proc:`withReviewerAgent`); `ct review collect` never writes
+## them into a dataset, and :proc:`reviewSessionRefFromJson` never reads them
+## out of one.
+##
 ## **The dataset stores a reference, never a copy.**  A dataset that embedded
 ## the conversation would go stale the moment the session gained another turn,
 ## and would duplicate conversation content into a file that may be shared far
@@ -105,6 +114,11 @@ type
     workspacePath*: string
     taskId*: string
     agentCommand*: string
+      ## The ACP agent to resolve the session with, its arguments, and the
+      ## Agent Harbor endpoint.  Never part of a dataset (SEC-850): they come
+      ## from the environment of the process that uses them — the agent's at
+      ## collection time, the reviewer's at review time
+      ## (:proc:`withReviewerAgent`).
     agentArgs*: seq[string]
     endpoint*: string
 
@@ -183,18 +197,15 @@ proc toJson*(spec: ReviewSessionRefSpec): JsonNode =
   ## Field names match `DeepReviewSessionRef`'s exactly, because the renderer
   ## reads the dataset with an unchecked `cast` over `JSON.parse` — the same
   ## contract every other field of `DeepReviewData` is held to.
-  result = %*{
+  ##
+  ## Only the identifiers: never the agent command, its arguments or the
+  ## Harbor endpoint, which are the reader's own settings (SEC-850).
+  %*{
     "sessionId": spec.sessionId,
     "backend": normalizeBackend(spec.backend),
     "workspacePath": spec.workspacePath,
-    "taskId": spec.taskId,
-    "agentCommand": spec.agentCommand,
-    "endpoint": spec.endpoint
+    "taskId": spec.taskId
   }
-  var args = newJArray()
-  for arg in spec.agentArgs:
-    args.add %arg
-  result["agentArgs"] = args
 
 proc reviewSessionRefFromJson*(node: JsonNode): ReviewSessionRefSpec =
   ## Read a reference back out of a dataset.  A missing or non-object
@@ -202,20 +213,31 @@ proc reviewSessionRefFromJson*(node: JsonNode): ReviewSessionRefSpec =
   ## which is a complete review and not a failure.
   if node == nil or node.kind != JObject:
     return
-  result = ReviewSessionRefSpec(
+  ##
+  ## Only the identifiers are read.  An `agentCommand`, `agentArgs` or
+  ## `endpoint` in the dataset (written before SEC-850, or by anyone) is
+  ## ignored: a dataset may come from someone else, and what it names must
+  ## never be started or contacted.
+  ReviewSessionRefSpec(
     sessionId: node{"sessionId"}.getStr("").strip(),
     backend: normalizeBackend(node{"backend"}.getStr("")),
     workspacePath: node{"workspacePath"}.getStr(""),
-    taskId: node{"taskId"}.getStr(""),
-    agentCommand: node{"agentCommand"}.getStr(""),
-    endpoint: node{"endpoint"}.getStr(""))
-  # `getElems`, not `items`: `items` dereferences its argument, and a session
-  # reference written by anything other than `toJson` (a hand-edited dataset,
-  # an older writer, another tool) need not carry `agentArgs` at all.  The
-  # doc comment above promises that a session this cannot read yields an empty
-  # spec rather than a failure, and a nil dereference is not that.
-  for arg in node{"agentArgs"}.getElems:
-    result.agentArgs.add arg.getStr("")
+    taskId: node{"taskId"}.getStr(""))
+
+proc withReviewerAgent*(spec: ReviewSessionRefSpec;
+                        lookup: proc(name: string): string {.closure.}):
+    ReviewSessionRefSpec =
+  ## `spec` with the agent command, its arguments and the Harbor endpoint
+  ## taken from the reviewer's own settings, whatever `spec` held.
+  ##
+  ## SEC-850 (`LiveDiff-GUI.md` §2.1): the dataset names the session, the
+  ## reviewer's machine decides how to reach it.  With none of these set,
+  ## :proc:`resolveReviewSession` starts nothing and contacts nothing, and
+  ## says which variable to set.
+  result = spec
+  result.agentCommand = lookup(ReviewSessionAcpCommandEnvVar).strip()
+  result.agentArgs = splitAgentArgs(lookup(ReviewSessionAcpArgsEnvVar))
+  result.endpoint = lookup(ReviewSessionHarborUrlEnvVar).strip()
 
 proc withSessionRef*(dataset: JsonNode;
                      spec: ReviewSessionRefSpec): JsonNode =
@@ -255,15 +277,14 @@ proc missingAcpCommandMessage*(spec: ReviewSessionRefSpec): string =
   ## the environment variable is the point: the fix is one export away, and a
   ## message that only said "cannot load session" would not say so.
   "the dataset names ACP session '" & spec.sessionId &
-    "' but no agent command to reach it; set " &
+    "' and no agent is configured to load it; set " &
     ReviewSessionAcpCommandEnvVar &
-    " when collecting so the reference can be resolved"
+    " (and " & ReviewSessionAcpArgsEnvVar & ") to the ACP agent to ask"
 
 proc missingHarborUrlMessage*(spec: ReviewSessionRefSpec): string =
   "the dataset names Agent Harbor session '" & spec.sessionId &
-    "' but no Harbor endpoint to reach it; set " &
-    ReviewSessionHarborUrlEnvVar &
-    " when collecting so the reference can be resolved"
+    "' and no Agent Harbor is configured to load it from; set " &
+    ReviewSessionHarborUrlEnvVar & " to its URL"
 
 when not defined(js):
   import std/[httpclient, os]
@@ -316,8 +337,12 @@ when not defined(js):
       return "could not write '" & jsonPath & "': " & e.msg
     ""
 
-  proc reviewSessionRefOfDataset*(jsonPath: string): ReviewSessionRefSpec =
-    ## The reference a dataset carries, or an empty spec.
+  proc reviewSessionRefOfDataset*(jsonPath: string;
+                                  lookup: proc(name: string): string {.closure.} =
+                                    envLookup): ReviewSessionRefSpec =
+    ## The reference a dataset carries, or an empty spec, with the agent to
+    ## resolve it taken from the reviewer's settings (`lookup`, the process
+    ## environment by default; :proc:`withReviewerAgent`, SEC-850).
     ##
     ## A dataset that cannot be parsed yields no reference rather than
     ## raising: `ct review` is about to hand the same file to the renderer,
@@ -329,7 +354,7 @@ when not defined(js):
       let dataset = parseFile(jsonPath)
       if dataset.kind != JObject:
         return
-      reviewSessionRefFromJson(dataset{"session"})
+      reviewSessionRefFromJson(dataset{"session"}).withReviewerAgent(lookup)
     except CatchableError:
       ReviewSessionRefSpec()
 
