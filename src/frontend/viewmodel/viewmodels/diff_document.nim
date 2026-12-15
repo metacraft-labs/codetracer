@@ -339,6 +339,9 @@ const
     ("ini", "ini"), ("toml", "ini"), ("cfg", "ini"),
     ("bat", "bat"), ("cmd", "bat"),
     ("dockerfile", "dockerfile"),
+    ("glsl", "cpp"), ("frag", "cpp"), ("vert", "cpp"),
+    ("comp", "cpp"), ("geom", "cpp"), ("hlsl", "cpp"),
+    ("wgsl", "rust"),
     ("st", "st"),
     ("rst", "restructuredtext"),
   ]

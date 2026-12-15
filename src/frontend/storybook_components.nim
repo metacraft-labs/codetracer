@@ -49,6 +49,7 @@ import viewmodel/viewmodels/[
   scratchpad_vm,
   search_results_vm,
   search_vm,
+  shader_trace_adapter,
   shell_vm,
   state_vm,
   step_list_vm,
@@ -545,23 +546,6 @@ proc mountPixelHistory(container: isonim_dom.Element; fixture: string): DisposeP
       renderPixelHistoryPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)))
     if fixture != "empty":
       vm.loadPixelHistory(160, 90, 0)
-      drainCallbacks()
-  return proc() =
-    if vm != nil: vm.dispose()
-    if rootDisposer != nil: rootDisposer()
-    container.innerHTML = ""
-
-proc mountShaderDebug(container: isonim_dom.Element; fixture: string): DisposeProc =
-  let client = createStoryFrameViewerClient()
-  var rootDisposer: proc()
-  var vm: ShaderDebugVM
-  createRoot proc(dispose: proc()) =
-    rootDisposer = dispose
-    vm = createShaderDebugVM(client)
-    discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
-      renderShaderDebugPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)))
-    if fixture != "empty":
-      vm.loadFromPixel(160, 90, 0, some(220'u64))
       drainCallbacks()
   return proc() =
     if vm != nil: vm.dispose()
@@ -3456,14 +3440,14 @@ proc mountNoirFilesystem(container: isonim_dom.Element): DisposeProc =
     return proc() = vm.dispose())
 
 proc renderNoirStatusBar(r: WebRenderer; container: isonim_dom.Element;
-                         locationText: string) =
+                         locationText: string; language: string = "Noir") =
   let footerHost = isonim_dom.createElement(isonim_dom.document, cstring"footer")
   let status = createHost(footerHost, "div", "status")
   discard isonim_dom.appendChild(isonim_dom.Node(container),
                                  isonim_dom.Node(footerHost))
   renderStatusInto(r, status, StatusShellModel(
     activeNotifications: @[],
-    base: StatusBaseModel(language: "Noir", encoding: "UTF-8",
+    base: StatusBaseModel(language: language, encoding: "UTF-8",
                           processClass: "debug-status-ready",
                           processText: "ready",
                           locationText: locationText,
@@ -3706,6 +3690,168 @@ proc mountFlowModesWorkbench(container: isonim_dom.Element; fixture: string): Di
     for i in countdown(disposers.high, 0): disposers[i]()
     container.innerHTML = ""
 
+proc mountShaderOmniscience(container: isonim_dom.Element; fixture: string): DisposeProc =
+  ## Mounts the standard CodeTracer editor (Monaco or SharedEditor) over
+  ## `shaders/pbr_lighting.frag` with full 3-mode Omniscience (`Default`,
+  ## `Inline`, `Timeline`), loop slider over the 3-light `for` loop, dimmed
+  ## untaken `else` branch, and integrated right-click Omniscience menu.
+  let backend =
+    if fixture.endsWith("-shared"): ebkSharedEditor
+    else: ebkMonaco
+  let base =
+    if fixture.endsWith("-shared"): fixture[0 ..< fixture.len - "-shared".len]
+    elif fixture.endsWith("-monaco"): fixture[0 ..< fixture.len - "-monaco".len]
+    else: fixture
+  let mode =
+    if base == "timeline": odmTimeline
+    elif base == "inline": odmInline
+    else: odmDefault
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let hooks = storyFlowMonacoHooks()
+    mountOmniscienceInEditor(
+      container, store, hooks,
+      initialMode = mode,
+      backend = backend,
+      showModeTabs = false,
+      timelineFocusedLoopId = 1,
+      timelineZoomScale = 1.0,
+      customDispScenario = some(pbrShaderDisplayScenario()),
+      customTlScenario = some(pbrShaderTimelineScenario())))
+
+proc mountShaderVariablesPanel(container: isonim_dom.Element;
+                               stepIndex: int = 6): DisposeProc =
+  ## Standard Variables panel (`StateVM` + `mountIsoNimStatePanel`) populated
+  ## from `shader_trace_adapter.nim` with expandable `vec2`/`vec3`/`vec4` trees.
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let info = pbrFragmentShaderDebugInfo()
+    let req = pbrFragmentShaderRequest()
+    applyShaderStepToStore(store, nil, info, req, stepIndex = stepIndex)
+    let vm = createStateVM(store)
+    vm.toggleExpand("lo")
+    vm.selectPath("lo")
+    drainPlatformCallbacks()
+    mountIsoNimStatePanel(container, vm)
+    return proc() = vm.dispose())
+
+proc mountShaderCalltracePanel(container: isonim_dom.Element;
+                               stepIndex: int = 6): DisposeProc =
+  ## Standard Call Trace panel (`CalltraceVM` + `renderCalltracePanel`) showing
+  ## shader entry point & helper calls (`sample_albedo`, `eval_point_light`,
+  ## `tonemap_aces`).
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let info = pbrFragmentShaderDebugInfo()
+    let req = pbrFragmentShaderRequest()
+    applyShaderStepToStore(store, nil, info, req, stepIndex = stepIndex)
+    let vm = createCalltraceVM(store)
+    vm.setViewport(Viewport(rows: 20))
+    vm.selectEntry(some(2'i64))
+    discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
+      renderCalltracePanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)))
+    return proc() = vm.dispose())
+
+proc mountShaderSpirvLowLevelPanel(container: isonim_dom.Element;
+                                   stepIndex: int = 6): DisposeProc =
+  ## Standard Low-Level Code panel (`LowLevelCodeVM` + `mountIsoNimLowLevelCode`)
+  ## showing SPIR-V instructions & SSA register values grouped under GLSL lines.
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let lowVm = createLowLevelCodeVM(store)
+    let info = pbrFragmentShaderDebugInfo()
+    let req = pbrFragmentShaderRequest()
+    applyShaderStepToStore(store, lowVm, info, req, stepIndex = stepIndex)
+    mountIsoNimLowLevelCode(container, lowVm)
+    return proc() = lowVm.dispose())
+
+proc mountShaderWorkbench(container: isonim_dom.Element; fixture: string): DisposeProc =
+  ## Full-screen 1920x1080 First-Class GPU Shader Execution Context workbench:
+  ## standard caption bar + Debug Controls + CPU/GPU context switcher tabs,
+  ## Pixel History + Call Trace on left, standard Source Editor with 3-mode
+  ## Omniscience + Low-Level Code (SPIR-V) in center, and standard Variables
+  ## panel (expandable vec2/vec3/vec4) on right.
+  let r = WebRenderer()
+  var disposers: seq[DisposeProc] = @[]
+  let info = pbrFragmentShaderDebugInfo()
+  let req = pbrFragmentShaderRequest()
+  let gpuLabel = shaderContextLabel(info, req)
+
+  let menuHost = createHost(container, "div", "menu")
+  isonim_dom.setAttribute(menuHost, cstring"class", cstring"menu")
+  let tabs = @[
+    SessionTabRecord(label: gpuLabel),
+    SessionTabRecord(label: "render_demo (CPU · pid 4120)"),
+  ]
+  disposers.add fillDebugCaptionBar(r, menuHost, tabs)
+
+  let rootContainer = createHost(container, "div", "root-container")
+  let layoutRow = createHost(rootContainer, "div", "auto-hide-layout-row")
+  discard createHost(layoutRow, "div", "auto-hide-strip-left")
+  let root = createHost(layoutRow, "div", "ROOT")
+  let session = createHost(root, "div", "session-container-0")
+  isonim_dom.setAttribute(session, cstring"class", cstring"session-container")
+  discard createHost(session, "section", "main")
+  discard createHost(layoutRow, "div", "auto-hide-strip-right")
+  isonim_dom.setAttribute(root, cstring"style", cstring(
+    "display: flex; flex: 1 1 auto; width: 100%; height: 100%; " &
+    "min-width: 0; min-height: 0"))
+  isonim_dom.setAttribute(session, cstring"style", cstring(
+    "flex: 1 1 auto; width: 100%; height: 100%; min-width: 0; min-height: 0"))
+
+  let row = storyStackRow(session)
+  let leftCol = column(row, "0 0 22%")
+  disposers.add mountPixelHistory(stack(leftCol, "PIXEL HISTORY", "0 0 46%"), "populated")
+  disposers.add mountShaderCalltracePanel(stack(leftCol, "CALLTRACE", "1 1 0"), stepIndex = 6)
+
+  let centerCol = column(row, "1 1 0")
+  let editorFixture =
+    if fixture == "timeline": "timeline-monaco"
+    else: "default-monaco"
+  disposers.add mountShaderOmniscience(
+    stack(centerCol, "shaders/pbr_lighting.frag", "1 1 0"),
+    editorFixture)
+  disposers.add mountShaderSpirvLowLevelPanel(
+    stack(centerCol, "LOW-LEVEL CODE (SPIR-V)", "0 0 31%"),
+    stepIndex = 6)
+
+  let rightCol = column(row, "0 0 25%")
+  disposers.add mountShaderVariablesPanel(stack(rightCol, "VARIABLES", "1 1 0"), stepIndex = 6)
+
+  renderNoirStatusBar(r, rootContainer,
+    "shaders/pbr_lighting.frag:33 · " & gpuLabel & " · step 7 / 9",
+    language = "GLSL")
+
+  return proc() =
+    for i in countdown(disposers.high, 0): disposers[i]()
+    container.innerHTML = ""
+
+proc mountShaderDebug(container: isonim_dom.Element; fixture: string): DisposeProc =
+  ## Unified Shader Debugging view composed strictly from CodeTracer's standard
+  ## components (Standard Editor + 3-mode Omniscience, Standard Variables tree,
+  ## and Standard Call Trace) rather than a bespoke mini-debugger.
+  if fixture == "empty":
+    let client = createStoryFrameViewerClient()
+    var rootDisposer: proc()
+    var vm: ShaderDebugVM
+    createRoot proc(dispose: proc()) =
+      rootDisposer = dispose
+      vm = createShaderDebugVM(client)
+      discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
+        renderShaderDebugPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)))
+    return proc() =
+      if vm != nil: vm.dispose()
+      if rootDisposer != nil: rootDisposer()
+      container.innerHTML = ""
+
+  var disposers: seq[DisposeProc] = @[]
+  let row = storyStackRow(container)
+  disposers.add mountShaderOmniscience(
+    stack(row, "shaders/pbr_lighting.frag", "1 1 0"),
+    "default-monaco")
+  let side = column(row, "0 0 36%")
+  disposers.add mountShaderVariablesPanel(stack(side, "VARIABLES", "1 1 0"), stepIndex = 6)
+  disposers.add mountShaderCalltracePanel(stack(side, "CALLTRACE", "0 0 38%"), stepIndex = 6)
+  return proc() =
+    for i in countdown(disposers.high, 0): disposers[i]()
+    container.innerHTML = ""
+
 proc mountLayout(container: isonim_dom.Element; name, fixture: string): DisposeProc =
   if name == "agentic-window":
     # A whole window, caption bar and status bar included.
@@ -3716,6 +3862,9 @@ proc mountLayout(container: isonim_dom.Element; name, fixture: string): DisposeP
   if name == "flow-modes-workbench":
     # Full-screen Omniscience / Flow display modes & zoomable loop timeline workbenches.
     return mountFlowModesWorkbench(container, fixture)
+  if name == "shader-workbench":
+    # Full-screen First-Class GPU Shader Execution Context workbench.
+    return mountShaderWorkbench(container, fixture)
   if name == "deepreview":
     # The VCS panel and the diff tab side by side, as a review opens them.
     return mountDeepReview(container, fixture)
@@ -3845,6 +3994,7 @@ proc mountCodeTracerStory*(container: isonim_dom.Element;
     of "frame-viewer": mountFrameViewer(container, f)
     of "pixel-history": mountPixelHistory(container, f)
     of "shader-debug": mountShaderDebug(container, f)
+    of "shader-omniscience": mountShaderOmniscience(container, f)
     of "low-level-code": mountLowLevelCode(container, f)
     of "no-source": mountNoSource(container, f)
     of "point-list": mountPointList(container, f)

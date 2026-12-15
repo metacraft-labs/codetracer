@@ -1334,7 +1334,39 @@ func panelsSection(): CodeTracerStorySection =
         description: "Production SharedEditor toggling live between Default, Inline, and Timeline Omniscience"),
       panel("FrameViewer", "Frame Viewer", "frame-viewer", check = "frame-viewer"),
       panel("PixelHistory", "Pixel History", "pixel-history"),
-      panel("ShaderDebug", "Shader Debugger", "shader-debug"),
+      panel("ShaderDebug", "Shader Debugger", "shader-debug",
+            description = "Unified shader debugging composed from CodeTracer's standard Editor + " &
+              "Omniscience, standard Variables tree (expandable vec2/vec3/vec4), and standard Call Trace"),
+      CodeTracerStory(
+        exportName: "ShaderOmniscienceDefaultMonaco",
+        name: "Shader Debugging: Source + Omniscience (Monaco)",
+        frameTitle: "shaders/pbr_lighting.frag",
+        kind: "panel",
+        surface: "shader-omniscience",
+        fixture: "default-monaco",
+        state: "data",
+        description: "Standard Monaco editor over GLSL PBR fragment shader with full 3-mode Omniscience " &
+          "(Default | Inline | Timeline), 3-light loop slider, dimmed untaken else branch, and right-click menu"),
+      CodeTracerStory(
+        exportName: "ShaderOmniscienceDefaultShared",
+        name: "Shader Debugging: Source + Omniscience (SharedEditor)",
+        frameTitle: "shaders/pbr_lighting.frag",
+        kind: "panel",
+        surface: "shader-omniscience",
+        fixture: "default-shared",
+        state: "data",
+        description: "Standard in-house SharedEditor (native GLSL tokenizer) over PBR fragment shader with " &
+          "full 3-mode Omniscience, 3-light loop slider, dimmed untaken else branch, and right-click menu"),
+      CodeTracerStory(
+        exportName: "ShaderOmniscienceTimelineMonaco",
+        name: "Shader Debugging: Timeline Omniscience (Monaco)",
+        frameTitle: "shaders/pbr_lighting.frag",
+        kind: "panel",
+        surface: "shader-omniscience",
+        fixture: "timeline-monaco",
+        state: "data",
+        description: "Standard Monaco editor in Timeline Omniscience mode over shaders/pbr_lighting.frag: " &
+          "non-loop vec3/vec4 variables + 3-column light loop timeline"),
       panel("LowLevelCode", "Low Level Code", "low-level-code"),
       panel("NoSource", "No Source", "no-source"),
       panel("PointList", "Point List", "point-list"),
@@ -1585,6 +1617,12 @@ func layoutsSection(): CodeTracerStorySection =
             description = "Full-screen 1920x1080 CodeTracer debugging workbench focused on Omniscience " &
               "Timeline with non-loop variables, nested 4x16 + 48-step loop tracks, shipped noUiSlider " &
               "headers, clickable variable labels, whitespace-hover zoom %, FILES, VARIABLES, and CALLTRACE"),
+      story("ShaderDebuggingWorkbench", "Shader Debugging Workbench (First-Class GPU Context)", "layout",
+            "shader-workbench", "gpu-context",
+            description = "Full-screen 1920x1080 CodeTracer debugger with an active first-class GPU shader " &
+              "execution context in the caption-bar switcher alongside the CPU process: standard Source Editor " &
+              "with 3-mode Omniscience over shaders/pbr_lighting.frag, Low-Level Code (SPIR-V + SSA registers), " &
+              "standard Variables tree (expandable vec2/vec3/vec4), standard Call Trace, and Pixel History"),
       story("StandaloneAppShell", "Standalone App Shell", "layout",
             "standalone-app-shell"),
       panel("Welcome", "Welcome", "welcome-screen"),

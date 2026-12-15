@@ -31,7 +31,7 @@
 when not defined(js):
   {.error: "flow_display_modes_editor.nim requires the JS backend".}
 
-import std/[algorithm, dom, jsffi, math, sets, strformat, strutils, tables]
+import std/[algorithm, dom, jsffi, math, options, sets, strformat, strutils, tables]
 import isonim/viewmodel
 import isonim/web/web_renderer
 import isonim/web/dom_api as isonim_dom
@@ -1413,15 +1413,34 @@ proc mountOmniscienceInEditor*(
     timelineZoomScale: float = 1.0;
     initialAlignment: OmniscienceLabelAlignment = olaAfterCode;
     initialContextMenuOpen: bool = false;
-    folding: bool = true): proc() =
+    folding: bool = true;
+    customDispScenario: Option[FlowDisplayScenario] = none(FlowDisplayScenario);
+    customTlScenario: Option[FlowTimelineScenario] = none(FlowTimelineScenario)): proc() =
   ## Mount production Omniscience directly inside EITHER Monaco (`ebkMonaco`)
   ## OR `SharedEditor` (`ebkSharedEditor`) using the exact same production
   ## components (`renderFlowVariableChip`, `renderFlowLoopControl`, `noUiSlider`).
   let scope = hooks.nextScope()
-  let dispScenario = settlementDisplayScenario()
-  let tlScenario = batchVerifierTimelineScenario(
-    focusedLoopId = timelineFocusedLoopId,
-    zoomScale = timelineZoomScale)
+  let dispScenario =
+    if customDispScenario.isSome: customDispScenario.get
+    else: settlementDisplayScenario()
+  let tlScenario =
+    if customTlScenario.isSome: customTlScenario.get
+    else:
+      batchVerifierTimelineScenario(
+        focusedLoopId = timelineFocusedLoopId,
+        zoomScale = timelineZoomScale)
+  let dispLoopLine =
+    if dispScenario.loopHeaderLine > 0: dispScenario.loopHeaderLine
+    elif dispScenario.path == FlowModesSettlementPath: 4
+    else: 0
+  let dispLoopBodyLine =
+    if dispScenario.loopBodyFirstLine > 0: dispScenario.loopBodyFirstLine
+    elif dispLoopLine > 0: dispLoopLine + 1
+    else: dispScenario.stopLine
+  let dispLoopMaxIter =
+    if dispScenario.loopTotalIters > 0: dispScenario.loopTotalIters - 1
+    elif dispScenario.path == FlowModesSettlementPath: 3
+    else: 0
 
   # Per-editor local options snapshot (changes stay local to THIS editor unless
   # the user explicitly clicks "Set as Default" in the right-click menu).
@@ -1879,8 +1898,12 @@ proc mountOmniscienceInEditor*(
   # -------------------------------------------------------------------------
   func settlementPassValues(lnNum: int; baseVals: seq[FlowExprValueInput];
                             iterP: int): seq[FlowExprValueInput] =
-    ## Interactive pass values for the 4 passes of `for i in 0..4` in
-    ## `settlement_engine.nr`, shared by Default and Inline Omniscience modes.
+    ## Interactive pass values for the active display scenario's loop.
+    if dispScenario.loopPassValues.len > 0:
+      let p = clamp(iterP, 0, dispScenario.loopPassValues.high)
+      return dispScenario.loopPassValues[p].getOrDefault(lnNum, baseVals)
+    if dispScenario.path != FlowModesSettlementPath:
+      return baseVals
     let passAmts = [180, 290, 250, 210]
     let passPrevSums = [0, 180, 470, 730]
     let passNextSums = [180, 470, 730, 950]
@@ -1914,29 +1937,30 @@ proc mountOmniscienceInEditor*(
       initialIter: int; sliderIdSuffix: string;
       onIterChange: proc(nextIter: int; fromSlider: bool)): tuple[ctrlNode, sliderTrack: dom.Node] =
     ## Mount the shipped loop control + `noUiSlider` ViewZone directly above
-    ## line 4 (`for i in 0..4 {`), shared by Default and Inline modes.
-    if 4 in hiddenLines:
+    ## the scenario's loop line (`dispLoopLine`), shared by Default and Inline modes.
+    if dispLoopLine <= 0 or dispLoopMaxIter <= 0 or dispLoopLine in hiddenLines:
       addZonesBatched(@[], hiddenLines)
       return (nil, nil)
+    let afterLn = max(0, dispLoopLine - 1)
     let contentW = max(520.0, float(editor.udContentWidth()))
     let scrollbarW = float(max(12, fdmGetVerticalScrollbarWidth(editor)))
     let zoneEl = fdmCreateEl("div", "flow-view-zone ct-flow-loop-hdr-zone")
-    appendIndentGuidesToZone(editor, zoneEl, 3, sourceLines, tabSize = 2)
+    appendIndentGuidesToZone(editor, zoneEl, afterLn, sourceLines, tabSize = 2)
 
     let ctrlWrap = fdmCreateEl("div", "ct-flow-loop-hdr-controls")
-    let indentPx = fdmGetOffsetForColumn(editor, 4, 3)
+    let indentPx = fdmGetOffsetForColumn(editor, dispLoopLine, 3)
     fdmSetStyle(ctrlWrap, "left", fmt"{indentPx:.1f}px")
 
     let loopCtrl = renderFlowLoopControl[WebRenderer, isonim_dom.Element](
       WebRenderer(),
       FlowLoopControl(
-        position: 4,
-        stepCount: 40,
+        position: dispLoopLine,
+        stepCount: (dispLoopMaxIter + 1) * 10,
         live: true,
         iteration: initialIter,
-        allIterations: 3,
+        allIterations: dispLoopMaxIter,
         canBack: initialIter > 0,
-        canForward: initialIter < 3),
+        canForward: initialIter < dispLoopMaxIter),
       @[],
       FlowLoopControlHandlers(
         onBack: proc(inp: FlowInput) =
@@ -1952,20 +1976,23 @@ proc mountOmniscienceInEditor*(
     ctrlWrap.appendChild(ctrlNode)
     zoneEl.appendChild(ctrlWrap)
 
-    let sliderHost = fdmCreateEl("div", "ct-flow-loop-hdr-slider-host is-inline-slider")
-    let inlineSliderW = min(220.0, max(120.0, contentW - indentPx - scrollbarW - 260.0))
-    fdmSetStyle(sliderHost, "width", fmt"{inlineSliderW:.1f}px")
-    let sliderContainer = flowLoopSliderContainerDom(
-      cstring(fmt"ct-omni-{sliderIdSuffix}-slider-{scope}"), "")
-    let sliderTrack = sliderContainer.firstChild
-    sliderHost.appendChild(sliderContainer)
-    fdmStopMouseDown(sliderHost)
-    ctrlWrap.appendChild(sliderHost)
+    var sliderTrack: dom.Node = nil
+    if dispLoopMaxIter >= 2:
+      let sliderHost = fdmCreateEl("div", "ct-flow-loop-hdr-slider-host is-inline-slider")
+      let inlineSliderW = min(220.0, max(120.0, contentW - indentPx - scrollbarW - 260.0))
+      fdmSetStyle(sliderHost, "width", fmt"{inlineSliderW:.1f}px")
+      let sliderContainer = flowLoopSliderContainerDom(
+        cstring(fmt"ct-omni-{sliderIdSuffix}-slider-{scope}"), "")
+      sliderTrack = sliderContainer.firstChild
+      sliderHost.appendChild(sliderContainer)
+      fdmStopMouseDown(sliderHost)
+      ctrlWrap.appendChild(sliderHost)
 
-    addZonesBatched(@[FlowZoneSpec(afterLine: 3, ownerLine: 4, isLoopHeader: true, heightPx: 30, domNode: zoneEl)], hiddenLines)
-    activeSliderNodes.add(sliderTrack)
-    discard ensureFlowLoopSliderWhenLaidOut(sliderTrack, 3, initialIter, proc(it: int) =
-      onIterChange(it, true))
+    addZonesBatched(@[FlowZoneSpec(afterLine: afterLn, ownerLine: dispLoopLine, isLoopHeader: true, heightPx: 30, domNode: zoneEl)], hiddenLines)
+    if not sliderTrack.isNil:
+      activeSliderNodes.add(sliderTrack)
+      discard ensureFlowLoopSliderWhenLaidOut(sliderTrack, dispLoopMaxIter, initialIter, proc(it: int) =
+        onIterChange(it, true))
     (ctrlNode, sliderTrack)
 
   proc renderDefaultMode() =
@@ -1973,7 +2000,7 @@ proc mountOmniscienceInEditor*(
     var sourceLines: seq[string] = @[]
     for ln in dispScenario.lines: sourceLines.add(ln.text)
 
-    let p = clamp(defaultLoopIter, 0, 3)
+    let p = clamp(defaultLoopIter, 0, dispLoopMaxIter)
 
     var annotatedLines: seq[int] = @[]
     for ln in dispScenario.lines:
@@ -2030,16 +2057,16 @@ proc mountOmniscienceInEditor*(
           fdmScheduleValueChangePulse(chip, cstring(FlowValueChangedClass))
 
     proc updateDefaultIterInPlace(nextIter: int; fromSlider: bool) =
-      let c = clamp(nextIter, 0, 3)
+      let c = clamp(nextIter, 0, dispLoopMaxIter)
       if c == defaultLoopIter: return
       defaultLoopIter = c
-      fdmSyncLoopControlInPlace(ctrlNodeRef, sliderTrackRef, c, 3,
+      fdmSyncLoopControlInPlace(ctrlNodeRef, sliderTrackRef, c, dispLoopMaxIter,
                                 updateSlider = not fromSlider)
       for ln in dispScenario.lines:
         if ln.line in liveRowByLine:
           fillDefaultLineRow(liveRowByLine[ln.line], ln.line, ln.values, c, triggerPulse = true)
-      # Move debugger cursor to the beginning of the loop's block (line 5: `let amt = notes[i];`)
-      moveDebuggerCursorInPlace(5, isLoopScenario = false)
+      # Move debugger cursor to the beginning of the loop's block
+      moveDebuggerCursorInPlace(dispLoopBodyLine, isLoopScenario = false)
 
     # Shipped loop slider header ViewZone directly above line 4 (`for i in 0..4 {`).
     let sliderRefs = mountSettlementLoopSlider(
@@ -2078,7 +2105,7 @@ proc mountOmniscienceInEditor*(
     let hiddenLines = fdmHiddenLines(editor)
     var sourceLines: seq[string] = @[]
     for ln in dispScenario.lines: sourceLines.add(ln.text)
-    let p = clamp(defaultLoopIter, 0, 3)
+    let p = clamp(defaultLoopIter, 0, dispLoopMaxIter)
 
     var ctrlNodeRef: dom.Node = nil
     var sliderTrackRef: dom.Node = nil
@@ -2154,13 +2181,13 @@ proc mountOmniscienceInEditor*(
         inlineDecoCollection.udCollectionSet(decs.toJs)
 
     proc updateInlineIterInPlace(nextIter: int; fromSlider: bool) =
-      let c = clamp(nextIter, 0, 3)
+      let c = clamp(nextIter, 0, dispLoopMaxIter)
       if c == defaultLoopIter: return
       defaultLoopIter = c
-      fdmSyncLoopControlInPlace(ctrlNodeRef, sliderTrackRef, c, 3,
+      fdmSyncLoopControlInPlace(ctrlNodeRef, sliderTrackRef, c, dispLoopMaxIter,
                                 updateSlider = not fromSlider)
       applyInlineInlays(c)
-      moveDebuggerCursorInPlace(5, isLoopScenario = false)
+      moveDebuggerCursorInPlace(dispLoopBodyLine, isLoopScenario = false)
 
     let sliderRefs = mountSettlementLoopSlider(
       sourceLines, hiddenLines, p, "inline", updateInlineIterInPlace)
@@ -3310,6 +3337,8 @@ proc mountOmniscienceInEditor*(
     discard fdmSetTimeout(proc() =
       if disposed: return
       repaint()
+      if stopLn > 15 and not editor.isNil:
+        {.emit: "try { if (`editor`.revealLineInCenter) `editor`.revealLineInCenter(`stopLn`); } catch (_) {}".}
       if initialContextMenuOpen:
         ctxMenu.openAtLocal(310.0, 96.0)
       hooks.afterNextFrame(proc() =

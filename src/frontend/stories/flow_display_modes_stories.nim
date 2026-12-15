@@ -7,7 +7,7 @@
 import std/tables
 
 import ../viewmodel/store/types
-import ../viewmodel/viewmodels/flow_layout
+import ../viewmodel/viewmodels/[flow_layout, shader_trace_adapter]
 
 const
   FlowModesSettlementPath* = "src/settlement_engine.nr"
@@ -30,6 +30,10 @@ type
     subtitle*: string
     stopLine*: int
     lines*: seq[FlowModeSourceLine]
+    loopHeaderLine*: int
+    loopBodyFirstLine*: int
+    loopTotalIters*: int
+    loopPassValues*: seq[Table[int, seq[FlowExprValueInput]]]
 
   FlowTimelineScenario* = object
     path*: string
@@ -407,3 +411,150 @@ proc flowModesFilesystem*(): FilesystemEntryNode =
                               icon: "custom-noir-icon"),
         ]),
     ])
+
+proc pbrShaderDisplayScenario*(): FlowDisplayScenario =
+  ## Realistic GLSL PBR fragment shader (`shaders/pbr_lighting.frag`) driving
+  ## the standard CodeTracer editor + 3-mode Omniscience (`Default`, `Inline`,
+  ## `Timeline`), including a 3-light `for` loop slider, taken specular `if`
+  ## branch, dimmed untaken `else` branch, and `vec3`/`vec4` before->after deltas.
+  var passTables: seq[Table[int, seq[FlowExprValueInput]]] = @[]
+  let
+    contribs = ["vec3(0.60, 0.40, 0.29)", "vec3(0.28, 0.19, 0.14)", "vec3(0.15, 0.11, 0.07)"]
+    prevLos = ["vec3(0.03, 0.02, 0.01)", "vec3(0.63, 0.42, 0.30)", "vec3(0.91, 0.61, 0.44)"]
+    nextLos = ["vec3(0.63, 0.42, 0.30)", "vec3(0.91, 0.61, 0.44)", "vec3(1.06, 0.72, 0.51)"]
+    ndls = ["0.84", "0.52", "0.29"]
+    specs = ["0.31", "0.14", "0.04"]
+  for p in 0 .. 2:
+    var t = initTable[int, seq[FlowExprValueInput]]()
+    t[14] = @[FlowExprValueInput(name: "ndl", afterText: ndls[p], hasAfter: true)]
+    t[15] = @[FlowExprValueInput(name: "ndl", beforeText: ndls[p], hasBefore: true)]
+    t[16] = @[FlowExprValueInput(name: "spec", afterText: specs[p], hasAfter: true)]
+    t[31] = @[
+      FlowExprValueInput(name: "i", beforeText: $(max(0, p - 1)), afterText: $p,
+                         hasBefore: p > 0, hasAfter: true),
+      FlowExprValueInput(name: "u_light_count", beforeText: "3", hasBefore: true),
+    ]
+    t[32] = @[
+      FlowExprValueInput(name: "contrib", afterText: contribs[p], hasAfter: true),
+      FlowExprValueInput(name: "i", beforeText: $p, hasBefore: true),
+    ]
+    t[33] = @[
+      FlowExprValueInput(name: "lo", beforeText: prevLos[p], afterText: nextLos[p],
+                         hasBefore: true, hasAfter: true),
+      FlowExprValueInput(name: "contrib", beforeText: contribs[p], hasBefore: true),
+    ]
+    passTables.add(t)
+
+  var flowLines: seq[FlowModeSourceLine] = @[]
+  for idx, text in PbrShaderSourceLines:
+    let ln = idx + 1
+    var vals: seq[FlowExprValueInput] = @[]
+    var dimmed = false
+    case ln
+    of 9:
+      vals = @[FlowExprValueInput(name: "base", afterText: "vec3(0.78, 0.42, 0.24)", hasAfter: true)]
+    of 10:
+      vals = @[FlowExprValueInput(name: "uv", beforeText: "vec2(0.50, 0.50)", hasBefore: true)]
+    of 14:
+      vals = @[FlowExprValueInput(name: "ndl", afterText: "0.52", hasAfter: true)]
+    of 15:
+      vals = @[FlowExprValueInput(name: "ndl", beforeText: "0.52", hasBefore: true)]
+    of 16:
+      vals = @[FlowExprValueInput(name: "spec", afterText: "0.14", hasAfter: true)]
+    of 18, 19, 20:
+      dimmed = true
+    of 28:
+      vals = @[
+        FlowExprValueInput(name: "n", afterText: "vec3(0.00, 0.60, 0.80)", hasAfter: true),
+        FlowExprValueInput(name: "v_normal", beforeText: "vec3(0.00, 0.60, 0.80)", hasBefore: true),
+      ]
+    of 29:
+      vals = @[
+        FlowExprValueInput(name: "albedo", afterText: "vec3(0.72, 0.39, 0.22)", hasAfter: true),
+        FlowExprValueInput(name: "v_uv", beforeText: "vec2(0.50, 0.50)", hasBefore: true),
+      ]
+    of 30:
+      vals = @[
+        FlowExprValueInput(name: "lo", afterText: "vec3(0.03, 0.02, 0.01)", hasAfter: true),
+      ]
+    of 31:
+      vals = passTables[1][31]
+    of 32:
+      vals = passTables[1][32]
+    of 33:
+      vals = passTables[1][33]
+    of 35:
+      vals = @[
+        FlowExprValueInput(name: "mapped", afterText: "vec3(0.80, 0.61, 0.45)", hasAfter: true),
+        FlowExprValueInput(name: "lo", beforeText: "vec3(1.06, 0.72, 0.51)", hasBefore: true),
+      ]
+    of 36:
+      vals = @[
+        FlowExprValueInput(name: "out_color", afterText: "vec4(0.80, 0.61, 0.45, 1.00)", hasAfter: true),
+      ]
+    else:
+      discard
+    flowLines.add(FlowModeSourceLine(
+      line: ln, text: text, active: ln == 33, dimmed: dimmed, values: vals))
+
+  FlowDisplayScenario(
+    path: PbrShaderPath,
+    title: "main [fragment]",
+    subtitle: "shaders/pbr_lighting.frag · px (160, 90) · draw 5 · light 2 / 3",
+    stopLine: 33,
+    lines: flowLines,
+    loopHeaderLine: 31,
+    loopBodyFirstLine: 32,
+    loopTotalIters: 3,
+    loopPassValues: passTables)
+
+proc pbrShaderTimelineScenario*(zoomScale: float = 1.0): FlowTimelineScenario =
+  ## Zoomable Timeline Omniscience over `shaders/pbr_lighting.frag`:
+  ## non-loop `vec3`/`vec4` variables outside the loop + 3-column light loop.
+  let lightLoop = TimelineLoopSpec(
+    loopId: 1,
+    parentLoopId: -1,
+    label: "Light Loop (u_light_count = 3)",
+    firstLine: 31,
+    lastLine: 34,
+    iterationCount: 3,
+    perIterationValues: @[
+      @[
+        TimelineIterValue(line: 31, name: "i", value: "0", afterText: "0", changed: true),
+        TimelineIterValue(line: 32, name: "contrib", value: "vec3(0.60,0.40,0.29)",
+                          afterText: "vec3(0.60,0.40,0.29)", changed: true),
+        TimelineIterValue(line: 33, name: "lo", value: "vec3(0.63,0.42,0.30)",
+                          beforeText: "vec3(0.03,0.02,0.01)", afterText: "vec3(0.63,0.42,0.30)", changed: true),
+      ],
+      @[
+        TimelineIterValue(line: 31, name: "i", value: "1", beforeText: "0", afterText: "1", changed: true),
+        TimelineIterValue(line: 32, name: "contrib", value: "vec3(0.28,0.19,0.14)",
+                          afterText: "vec3(0.28,0.19,0.14)", changed: true),
+        TimelineIterValue(line: 33, name: "lo", value: "vec3(0.91,0.61,0.44)",
+                          beforeText: "vec3(0.63,0.42,0.30)", afterText: "vec3(0.91,0.61,0.44)", changed: true),
+      ],
+      @[
+        TimelineIterValue(line: 31, name: "i", value: "2", beforeText: "1", afterText: "2", changed: true),
+        TimelineIterValue(line: 32, name: "contrib", value: "vec3(0.15,0.11,0.07)",
+                          afterText: "vec3(0.15,0.11,0.07)", changed: true),
+        TimelineIterValue(line: 33, name: "lo", value: "vec3(1.06,0.72,0.51)",
+                          beforeText: "vec3(0.91,0.61,0.44)", afterText: "vec3(1.06,0.72,0.51)", changed: true),
+      ],
+    ],
+    perIterationBranchState: @[tbsTaken, tbsTaken, tbsTaken],
+    perIterationSummary: @["i=0 · +0.60", "i=1 · +0.28", "i=2 · +0.15"])
+  let disp = pbrShaderDisplayScenario()
+  var nonLoops: seq[FlowModeSourceLine] = @[]
+  for ln in disp.lines:
+    if ln.line notin [31, 32, 33] and ln.values.len > 0:
+      nonLoops.add(ln)
+  FlowTimelineScenario(
+    path: PbrShaderPath,
+    title: "main [fragment]",
+    subtitle: "shaders/pbr_lighting.frag · px (160, 90) · 3 point lights",
+    stopLine: 33,
+    sourceLines: PbrShaderSourceLines,
+    nonLoopLines: nonLoops,
+    loops: @[lightLoop],
+    defaultFocusedLoopId: 1,
+    defaultZoomScale: zoomScale)

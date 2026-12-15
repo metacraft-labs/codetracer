@@ -242,6 +242,10 @@ proc storyFolderPathsFor(story: CodeTracerStory): seq[string] =
       result.add "Omniscience / Display Modes"
   elif story.surface == "livediff-noir":
     result.add "Omniscience / LiveDiff"
+  elif story.surface in ["shader-omniscience", "shader-debug", "shader-workbench"]:
+    result.add "Visual Replay / Shader Debugging"
+    if story.surface == "shader-omniscience":
+      result.add "Omniscience / Shader Debugging"
   if result.len > 0:
     if "(Monaco)" in story.name:
       result.add "By Editor Backend / Monaco"
