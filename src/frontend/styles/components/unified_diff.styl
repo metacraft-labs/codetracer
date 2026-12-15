@@ -767,5 +767,8 @@
   .unified-diff-file-header-host
     position sticky
     top 0
-    z-index 2
+    // Above the section editors: each `.monaco-editor` box is z-index 2
+    // too, and the later one in the page wins a tie, so the next file's code
+    // painted over the stuck header while the document scrolled.
+    z-index 5
     background-color colors-ui-surface-base-canvas
