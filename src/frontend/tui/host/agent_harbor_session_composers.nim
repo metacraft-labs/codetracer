@@ -17,10 +17,21 @@
 ## `drawSessionTabBody` draws a tab's body, top to bottom: the session's
 ## activity in the rows the rest leave, the held card (`drawHeldCard`), then
 ## the composer at its foot (`ah_tui_session_composer`).
+##
+## Presses on the tab (`pressTabBody`) reach what its body last drew
+## (`drawTabBody` keeps each session's drawing): the held card's and the
+## composer's buttons run as the keys' operations do (`Submit` and `Send` as
+## Enter), and a press on the answer field or the composer's field gives it
+## the focus, as `a` and the keys do. The held card of an agent's approval
+## request decided in Agent Harbor offers `Open in Agent Harbor` with the
+## host's action (`openInAgentHarbor`), and its link alone without one.
 
 import std/tables
 
 import nim_agents_isonim_viewmodels
+import ../../styles/agent_harbor_palette
+from ../../viewmodel/views/agent_harbor_changes_inbox_words import AgentHarborInboxItemContext
+from ../app/views/styled_row import StyledGrid
 import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
 import ../../viewmodel/input/text_entry
 from ../../viewmodel/keymap/scope_path import SessionComposerScope, InboxPanelScope
@@ -44,15 +55,23 @@ type
     focus: Table[string, FieldFocus]
     entries: Table[string, TextEntry]       ## each session's composer field
     answers: Table[string, TextEntry]       ## each held page's answer field
+    drawn: Table[string, AhCanvas]          ## each session's last drawn tab body
+    openInAgentHarbor: proc(sessionId: string)
+      ## The held card's `Open in Agent Harbor` (nil: the link alone).
 
 const MinActivityRows = 3
   ## Below this the activity is not drawn: the composer and the held card
   ## come first.
 
-proc newTuiSessionComposers*(source: AgentHarborDataSource): TuiSessionComposers =
+proc newTuiSessionComposers*(source: AgentHarborDataSource;
+                             openInAgentHarbor: proc(sessionId: string) = nil):
+                            TuiSessionComposers =
   ## The composers, and the inbox that says which item holds each session,
   ## of the sessions opened over `source` (nil: none is drawn).
-  result = TuiSessionComposers(source: source, tracker: newActionTracker())
+  ## `openInAgentHarbor` is the held card's `Open in Agent Harbor`
+  ## (`terminalOpenInAgentHarbor`); nil, the card shows the link alone.
+  result = TuiSessionComposers(source: source, tracker: newActionTracker(),
+                               openInAgentHarbor: openInAgentHarbor)
   if not source.isNil:
     result.inbox = newInboxVM(source, tracker = result.tracker)
     result.inbox.load()
@@ -225,10 +244,50 @@ proc drawSessionTabBody*(c: var AhCanvas; s: TuiSessionComposers; sessionId: str
   if not page.isNil and above > 0:
     heldRows = min(heldCardRows(page, width, c.p), above)
     let caret = if s.focusOf(sessionId) == ffAnswer: s.answerEntry(sessionId).caret else: -1
-    discard c.drawHeldCard(page, nil, above - heldRows, 0, width, heldRows, caret = caret)
+    let ctx = AgentHarborInboxItemContext(onOpenInAgentHarbor: s.openInAgentHarbor)
+    let before = c.root.children.len
+    discard c.drawHeldCard(page, nil, above - heldRows, 0, width, heldRows, ctx, caret)
+    # A press on the answer field gives it the focus, as the keys do.
+    for i in before ..< c.root.children.len:
+      let field = c.root.children[i].first("answer-field")
+      if not field.isNil:
+        let id = sessionId
+        c.target(field.row, field.col, field.width, field.height,
+                 proc() = discard s.focusField(id, ffAnswer))
     above -= heldRows + 1
   if not timeline.isNil and above >= MinActivityRows:
     c.drawSessionActivity(timeline, 0, 0, width, above)
     result = above
   let caret = if s.focusOf(sessionId) == ffComposer: s.composerEntry(sessionId).caret else: -1
   discard c.drawSessionComposer(composer, nil, height - composerRows, 0, width, caret)
+  # A press on the composer's field (its first rows, above the buttons)
+  # gives it the focus, as `a` does.
+  let n = c.root.children[^1]
+  if n.children.len > 0:
+    let field = n.children[0]
+    let id = sessionId
+    c.target(field.row, field.col, field.width, field.height,
+             proc() = discard s.focusField(id, ffComposer))
+
+proc drawTabBody*(s: TuiSessionComposers; sessionId: string;
+                  timeline: SessionTimelineVM; width, height: int;
+                  p: AhPalette): tuple[grid: StyledGrid, activityRows: int] =
+  ## Session `sessionId`'s tab body drawn afresh (`drawSessionTabBody`),
+  ## `width` x `height` cells in `p`, kept as the drawing a press on the tab
+  ## reaches (`pressTabBody`).
+  var c = newAhCanvas(width, height, p)
+  result.activityRows = c.drawSessionTabBody(s, sessionId, timeline, width, height)
+  result.grid = c.grid
+  if not s.isNil: s.drawn[sessionId] = c
+
+proc drawnBodyOf*(s: TuiSessionComposers; sessionId: string): AhCanvas =
+  ## Session `sessionId`'s last drawn tab body (an empty canvas before the
+  ## first).
+  if s.isNil: return
+  s.drawn.getOrDefault(sessionId)
+
+proc pressTabBody*(s: TuiSessionComposers; sessionId: string; row, col: int): bool =
+  ## A press at (`row`, `col`) of session `sessionId`'s last drawn tab body:
+  ## runs the control drawn there; false when none is.
+  if s.isNil or sessionId notin s.drawn: return false
+  s.drawn[sessionId].press(row, col)

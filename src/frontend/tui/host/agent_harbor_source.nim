@@ -14,7 +14,8 @@
 ## Harbor's link: in a local graphical session, with a handler for the
 ## scheme registered (`terminalOpenInAgentHarbor`, the native platform for a
 ## terminal). Elsewhere, over ssh without a display say, its link is shown
-## alone.
+## alone. The same action is the session tab's held card's, whose buttons
+## and fields take presses (`tabPress`) as well as keys.
 
 import std/tables
 
@@ -102,7 +103,7 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource;
         return ""
     "the Agent Harbor session " & id & " is not listed"
   # CTF-M13: each opened session's composer, at the foot of its tab.
-  let composers = newTuiSessionComposers(source.live)
+  let composers = newTuiSessionComposers(source.live, openInAgentHarbor)
   rt.app.agentHarbor = AgentHarborHooks(
     menu: proc(): ContextMenuModel = source.sessionsMenu(),
     open: openTab,
@@ -115,12 +116,15 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource;
       let timeline = source.timelineOf(id)
       if timeline.isNil or width <= 0 or height <= 0:
         return newStyledGrid(0, 0)
-      var canvas = newAhCanvas(width, height, ahPalette(rtRef.caps.mode))
+      # Kept as the drawing a press on the tab reaches (`tabPress`).
+      let drawn = composers.drawTabBody(id, timeline, width, height,
+                                        ahPalette(rtRef.caps.mode))
       # The wheel scrolls the activity in the rows it was given, above the
       # held card and the composer.
-      drawnSizes[id] = (width, canvas.drawSessionTabBody(composers, id, timeline,
-                                                         width, height))
-      canvas.grid,
+      drawnSizes[id] = (width, drawn.activityRows)
+      drawn.grid,
+    tabPress: proc(id: string; row, col: int): bool =
+      not source.isClosed and composers.pressTabBody(id, row, col),
     fieldPath: proc(id: string): tuple[scope, input: string] =
       composers.focusedPath(id),
     fieldText: proc(id, text: string): bool = composers.typeInto(id, text),

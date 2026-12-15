@@ -439,6 +439,10 @@ type
       ## omnibar's caret without rebuilding it.
     menuDropdowns*: seq[MenuDropdown]
     welcomeLayout*: WelcomeLayout
+    agentActivityArea*: CellArea
+      ## CTF-M13: where the shown Agent Harbor session's tab body (its
+      ## activity, held card and composer) was painted, when shown — what a
+      ## press on the tab is hit-tested against.
       ## PLAT-51: where the Welcome Screen's rows were painted, when shown —
       ## what a click on it is hit-tested against.
     contextMenuArea*: CellArea
@@ -1540,7 +1544,8 @@ proc shellScreen*(model: ShellModel; width, height: int;
   if model.welcome.shown:
     result.welcomeLayout = paintWelcome(g, model.welcome, body)
   elif model.agentSession.shown:
-    paintAgentSessionView(g, model.agentSession, body, model.agentActivity)
+    result.agentActivityArea = paintAgentSessionView(g, model.agentSession, body,
+                                                     model.agentActivity)
 
   # THE TRACEPOINT DIALOG IS AN OVERLAY, painted AFTER every pane and over
   # whichever ones it covers. It is deliberately not one of `projectLayout`'s

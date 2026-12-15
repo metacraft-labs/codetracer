@@ -52,10 +52,13 @@ proc copyGrid(g: var StyledGrid; drawn: StyledGrid; row, col: int) =
 
 proc paintAgentSessionView*(g: var StyledGrid; v: AgentSessionView;
                             body: CellArea;
-                            activity: proc(width, height: int): StyledGrid = nil) =
+                            activity: proc(width, height: int): StyledGrid = nil):
+                           CellArea {.discardable.} =
   ## The view, over the whole body, two cells in from its left edge: the
   ## title and the facts, the note, then `activity` in the rows left (at
-  ## least three, else it is not drawn).
+  ## least three, else it is not drawn). Returns where `activity` was
+  ## painted (an empty area when it was not), which a press on the tab is
+  ## hit-tested against.
   g.fillSurface(body.row, body.col, body.width, body.height, srSurfacePanel)
   # Every row blanked too, as the Welcome Screen does: a surface fill sets
   # the background only, and the panes' text would show through.
@@ -88,3 +91,4 @@ proc paintAgentSessionView*(g: var StyledGrid; v: AgentSessionView;
   let height = last - top + 1
   if height < 3: return
   g.copyGrid(activity(width, height), top, col)
+  CellArea(row: top, col: col, width: width, height: height)

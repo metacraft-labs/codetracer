@@ -8241,6 +8241,29 @@ proc routeWelcomeMouse(rt: TuiRuntime; event: MouseEvent;
   outcome.repaint = true
   true
 
+proc routeAgentTabMouse(rt: TuiRuntime; event: MouseEvent;
+                         outcome: var RuntimeOutcome): bool =
+  ## CTF-M13: a left press on a shown Agent Harbor session's tab body (its
+  ## activity, held card and composer, where the shell painted them) reaches
+  ## the control drawn there (`AgentHarborHooks.tabPress`): a button runs as
+  ## its keys do, a field takes the focus. Taken (and repainted) only when a
+  ## control was there; anything else goes on as before.
+  let session = rt.shownAgentSession
+  if session.len == 0 or rt.app.agentHarbor.tabPress.isNil or
+     rt.app.content.open:
+    return false
+  if event.kind != mekPress or event.button != mbLeft:
+    return false
+  let a = rt.shellScreenOf().agentActivityArea
+  if a.width <= 0 or a.height <= 0 or
+     event.row < a.row or event.row >= a.row + a.height or
+     event.col < a.col or event.col >= a.col + a.width:
+    return false
+  if not rt.app.agentHarbor.tabPress(session, event.row - a.row, event.col - a.col):
+    return false
+  outcome.repaint = true
+  true
+
 proc openOmnibar*(rt: TuiRuntime; query = "") =
   if rt.app.menu.isOpen:
     rt.app.menu.close()
@@ -11523,6 +11546,9 @@ proc handleTokenUnwatched(rt: TuiRuntime; token: string;
         return
       # PLAT-51: a new tab's Welcome Screen owns the body.
       if rt.routeWelcomeMouse(event, result):
+        return
+      # CTF-M13: and an Agent Harbor session's tab its controls.
+      if rt.routeAgentTabMouse(event, result):
         return
       if event.kind == mekMotion and event.button != mbLeft:
         return
