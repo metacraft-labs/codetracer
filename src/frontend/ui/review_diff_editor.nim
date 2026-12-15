@@ -393,6 +393,7 @@ proc monacoDecorations*(doc: DiffDocument;
       gutterClass = cstring(decoration.gutterClassName)
       lineNumberClass = cstring(decoration.lineNumberClassName)
       marginClass = cstring(decoration.marginClassName)
+      labelClass = cstring(decoration.inlineClassName)
     result.add(js{
       range: js{
         startLineNumber: lineNumber,
@@ -409,7 +410,10 @@ proc monacoDecorations*(doc: DiffDocument;
         # Paints the margin as well as the content, so the `@@` divider is a
         # full-bleed separator sharing its left edge with a collapsed region's
         # band. Empty on every other kind — see `diff_document.marginClassFor`.
-        marginClassName: marginClass
+        marginClassName: marginClass,
+        # The `@@` divider's text set as a label, not code; empty on every
+        # other kind — see `diff_document.DiffHunkHeaderLabelClass`.
+        inlineClassName: labelClass
       }
     })
 
