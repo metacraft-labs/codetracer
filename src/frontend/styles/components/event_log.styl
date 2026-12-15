@@ -718,7 +718,14 @@ label
 
     // Rows after the current position ("future") at full strength: the shared
     // table fade (data_tables.styl) read as disabled (Nikolay, 2026-12-14).
-    &.future
+    // On hover too: only the background changes, never the text (Nikolay,
+    // 2026-12-15). data_tables.styl's `tr.future:hover` (0.72) loads later
+    // and outranked the plain `&.future` under the pointer, so the hovered
+    // row greyed out; the `.odd` / `.even` forms outrank its odd/even ones.
+    &.future,
+    &.future:hover,
+    &.future.odd:hover,
+    &.future.even:hover
       opacity: 1
 
     // The list hover (LIST_HOVER_BG, widget_constants.styl, D-64), as every
