@@ -16,8 +16,7 @@
 ##   "Uses the standard CodeTracer Monaco editor / Added lines: green
 ##    background with `+` gutter marker / Removed lines: red background with
 ##    `-` gutter marker / Context lines: normal background / Hunk headers
-##    (`@@ -N,M +N,M @@`) shown as section dividers" — shown in words,
-##    "Lines 42–45" (see ``hunkHeaderText``)
+##    (`@@ -N,M +N,M @@`) shown as section dividers"
 ##   — GUI/Core-Panes/VCS-Panel.md, "Unified Diff View (Editor Integration)"
 ##
 ##   "The diff rendering code does NOT check which mode is active — it simply
@@ -39,7 +38,7 @@ import ../viewmodels/vcs_vm
 type
   DiffLineKind* = enum
     ## What one line of the assembled document is.
-    dlkHunkHeader   ## "Lines 42–45" — the section divider (``hunkHeaderText``)
+    dlkHunkHeader   ## "@@ -N,M +N,M @@" — the section divider
     dlkAdded        ## a line present only in the new revision
     dlkRemoved      ## a line present only in the old revision
     dlkContext      ## a line present in both
@@ -182,22 +181,9 @@ type
       ## bleed, which is also what three reviewers asked for in their own
       ## words ("unify the `@@` divider with the hidden-lines band: full-bleed,
       ## ruled, same fill").
-    inlineClassName*: string
-      ## ``IModelDecorationOptions.inlineClassName`` over the line's whole
-      ## text. Only the `@@` divider has one: its "Lines 42–45" is a label,
-      ## not code, so it is set as one (Nikolay, 2026-12-15) — see
-      ## ``DiffHunkHeaderLabelClass``.
 
 const
   DiffHunkHeaderClass* = "ct-diff-line ct-diff-line-hunk-header"
-  DiffHunkHeaderLabelClass* = "ct-diff-hunk-header-label"
-    ## The divider's TEXT ("Lines 42–45"). The text is a line of the model, so
-    ## it would otherwise be set as code and syntax-coloured as the file's
-    ## language (a Ruby file greened its numbers). The class lets
-    ## components/unified_diff.styl set it as a label: uppercase, 12px, light.
-  DiffHunkHeaderLabelActiveClass* = "ct-diff-hunk-header-label-active"
-    ## Added next to ``DiffHunkHeaderLabelClass`` while the divider's hunk is
-    ## selected: the label turns the accent colour (Nikolay, 2026-12-15).
   DiffHunkHeaderMarginClass* = "ct-diff-line-hunk-header"
     ## The same paint, applied to the divider's MARGIN so the band is full
     ## bleed and shares its left edge with a collapsed region's band.  Only
@@ -435,29 +421,13 @@ proc diffLanguageForFiles*(files: openArray[VCSDiffFileRow]): string
   if result.len == 0:
     result = DiffPlainLanguage
 
-func lineRangeText(start, count: int): string =
-  ## "Line 42" for one line, "Lines 42–45" for several (en dash, inclusive).
-  if count <= 1: "Line " & $start
-  else: "Lines " & $start & "\u2013" & $(start + count - 1)
-
 proc hunkHeaderText*(hunk: VCSHunkRow): string {.noSideEffect.} =
-  ## The section divider, in words: the lines of the NEW file the section
-  ## covers ("Lines 42–45"), not git's `@@ -42,3 +42,4 @@`, which people
-  ## cannot read at a glance (UI design improvements, part 13).
-  ##
-  ## Only the display changes: a copied patch keeps git's `@@` header, which
-  ## ``buildPatchFromSelectedHunks`` writes itself, because `git apply`
-  ## needs it.
-  ##
-  ## The divider is the same line on both sides of the diff (``bothSides``),
-  ## so it names one file's numbers: the new file's. A section that only
-  ## removes lines has no new lines, so it names the old file's instead.
-  ## Unified diff header format:
-  ## https://www.gnu.org/software/diffutils/manual/html_node/Detailed-Unified.html
-  if hunk.newCount > 0:
-    lineRangeText(hunk.newStart, hunk.newCount)
-  else:
-    lineRangeText(hunk.oldStart, hunk.oldCount) & " removed"
+  ## The `@@` section divider.  Identical to the string the pre-DR-R4 DOM
+  ## renderer produced and to the one ``buildPatchFromSelectedHunks`` emits,
+  ## because a reviewer comparing the tab with a copied patch must see the same
+  ## header.
+  "@@ -" & $hunk.oldStart & "," & $hunk.oldCount &
+    " +" & $hunk.newStart & "," & $hunk.newCount & " @@"
 
 proc fileStatsText*(additions, deletions: int): string {.noSideEffect.} =
   if additions == 0 and deletions == 0: ""
@@ -633,11 +603,16 @@ proc buildDiffPair*(files: openArray[VCSDiffFileRow]): DiffPair =
       result.emitUnchanged(source, fileIndex, oldCursor, newCursor,
                            hunk.newStart)
 
-      result.bothSides(DiffDocumentLine(
-        kind: dlkHunkHeader,
-        text: hunkHeaderText(hunk),
-        fileIndex: fileIndex,
-        hunkIndex: hunkIndex))
+      # When full source lines are present, Monaco's unchanged-region collapse
+      # bars separate hunks cleanly with modern click/drag expansion controls,
+      # so synthetic `@@ -a,b +c,d @@` divider lines are omitted. Keep them only
+      # for patch-only diffs that have no source context to collapse.
+      if source.len == 0:
+        result.bothSides(DiffDocumentLine(
+          kind: dlkHunkHeader,
+          text: hunkHeaderText(hunk),
+          fileIndex: fileIndex,
+          hunkIndex: hunkIndex))
 
       for line in hunk.lines:
         let documentLine = DiffDocumentLine(
@@ -939,22 +914,15 @@ proc decorationsFor*(doc: DiffDocument;
   result = newSeq[DiffDecoration](doc.lines.len)
   for i, line in doc.lines:
     var className = classFor(line.kind)
-    let selected = line.hunkIndex >= 0 and
-      isHunkSelected(selectedHunks, line.fileIndex, line.hunkIndex)
-    if selected:
+    if line.hunkIndex >= 0 and
+        isHunkSelected(selectedHunks, line.fileIndex, line.hunkIndex):
       className.add(" " & DiffSelectedHunkClass)
-    var labelClass = ""
-    if line.kind == dlkHunkHeader:
-      labelClass = DiffHunkHeaderLabelClass
-      if selected:
-        labelClass.add(" " & DiffHunkHeaderLabelActiveClass)
     result[i] = DiffDecoration(
       line: i + 1,
       className: className,
       gutterClassName: gutterClassFor(line.kind),
       lineNumberClassName: lineNumberClassFor(line.kind),
-      marginClassName: marginClassFor(line.kind),
-      inlineClassName: labelClass)
+      marginClassName: marginClassFor(line.kind))
 
 proc hunkAtLine*(doc: DiffDocument; modelLine: int): (int, int) {.noSideEffect.} =
   ## The (fileIndex, hunkIndex) a 1-based model line belongs to, or (-1, -1).

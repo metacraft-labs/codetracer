@@ -62,6 +62,7 @@ import ../viewmodel/input/dom_pointer
 import ../viewmodel/views/dismissals
 
 import ../viewmodel/viewmodels/diff_expansion_menu
+import ./review_omniscience_overlay
 
 export DiffExpandDirection
 
@@ -192,37 +193,6 @@ proc dxObserve(hostId: cstring, onChange: proc()) {.importjs: """
     observer.observe(host, { childList: true, subtree: true });
     host.__ctExpandObserver = observer;
   })(#, #)""".}
-
-proc dxShapeUnfold(hostId: cstring) {.importjs: """
-  (function(id) {
-    var host = document.getElementById(id);
-    if (!host) { return; }
-    // Monaco's band has its unfold link — the "unfold" codicon, which draws
-    // nothing here (the codicon font is not loaded) — in a gutter-wide first
-    // cell. It becomes the band's one control, the design-system icon alone,
-    // BEFORE the count, the two centred in the band (`.ct-diff-unfold`,
-    // unified_diff.styl), as the shared editor draws it. Moved out to sit
-    // between that cell and Monaco's `others` cell rather than into `others`,
-    // which Monaco re-renders and would drop it from; the link keeps Monaco's
-    // own `onclick` (reveal the whole region) wherever it sits. Idempotent.
-    var centers = host.querySelectorAll('.diff-hidden-lines > .center');
-    for (var i = 0; i < centers.length; i++) {
-      var center = centers[i];
-      if (center.querySelector(':scope > .ct-diff-unfold')) { continue; }
-      var link = center.querySelector(':scope > div > a[role="button"]');
-      if (!link) { continue; }
-      var cell = link.parentNode;
-      link.classList.add('ct-diff-unfold');
-      link.textContent = '';
-      link.setAttribute('title', 'Show Unchanged Region');
-      link.setAttribute('aria-label', 'Show Unchanged Region');
-      var icon = document.createElement('span');
-      icon.className = 'ct-diff-unfold-icon';
-      icon.setAttribute('aria-hidden', 'true');
-      link.appendChild(icon);
-      center.insertBefore(link, cell.nextSibling);
-    }
-  })(#)""".}
 
 proc dxHasOpenMenu(): bool
   {.importjs: "!!document.querySelector('.ct-diff-expand-menu')".}
@@ -436,7 +406,6 @@ proc refreshExpansionAffordances*(diffEditor: js; hostId: string) =
   ## guarded by a flag on the element.
   if diffEditor.isNil:
     return
-  dxShapeUnfold(cstring(hostId))
   let regions = dxRegions(diffEditor)
   let handleList = dxBoundaries(cstring(hostId))
   let regionCount = dxRegionCount(regions)
@@ -473,6 +442,7 @@ proc installExpansionGestures*(diffEditor: js; hostId: string) =
   ## scoped to this tab's host rather than attempted once at mount.
   if diffEditor.isNil:
     return
+  installReviewHunkExpansionAffordances(diffEditor, hostId)
   refreshExpansionAffordances(diffEditor, hostId)
   dxObserve(cstring(hostId), proc() =
     refreshExpansionAffordances(diffEditor, hostId))

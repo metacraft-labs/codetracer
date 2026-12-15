@@ -1089,6 +1089,24 @@ proc applyFlowDecorations(self: UnifiedDiffComponent; doc: DiffDocument) =
 proc scheduleLoopSliders(self: UnifiedDiffComponent; doc: DiffDocument;
                          attempt: int)
 
+proc setInvocationOrdinalTo(self: UnifiedDiffComponent; functionKey: string;
+                            nextOrdinal: int) =
+  let vm = self.ensureUnifiedDiffVM()
+  if vm.isNil: return
+  let doc = diffPairFor(vm).modified
+  let (file, _) = self.reviewFlowFile()
+  if file.isNil: return
+  for zone in self.reviewInvocationZonesFor(doc):
+    if zone.functionKey != functionKey:
+      continue
+    let wanted = clamp(nextOrdinal, 0, max(0, zone.total - 1))
+    if wanted == zone.ordinal:
+      return
+    setReviewInvocationOrdinal(safeStr(file.path), functionKey, wanted)
+    self.rebuildInvocationZones(doc)
+    self.applyFlowDecorations(doc)
+    return
+
 proc stepInvocation(self: UnifiedDiffComponent; functionKey: string;
                     delta: int) =
   ## Move one invocation forward or back, and repaint.
@@ -1267,7 +1285,7 @@ proc loopZoneDom(self: UnifiedDiffComponent; zone: ReviewLoopZone): Node =
   # container is dropped again by `ensureFlowLoopSlider`'s zero-range refusal
   # rather than by a second copy of the "is there anything to choose between"
   # rule here.
-  if zone.total > 1:
+  if zone.total > 2:
     result.appendChild(flowLoopSliderContainerDom(
       cstring(fmt"review-loop-slider-{self.id}-{zone.functionKey}-{zone.loopIndex}"),
       "review-loop-slider"))
@@ -1345,33 +1363,39 @@ proc rebuildInvocationZones(self: UnifiedDiffComponent; doc: DiffDocument) =
   # `document.elementFromPoint` over the loop slider's handle: the hit was
   # `div.ct-diff-expand-boundary`. The clearance moves the control out from
   # under it.
-  let lineHeight = self.data.ui.fontSize + 22
+  let lineHeight = 30
   let hiddenLines = self.editor.udHiddenLineSet(self.diffEditor)
+  let component = self
   # `afterLineNumber` is copied out of each `lent` zone before the descriptor
   # closes over it — see `monacoDecorations` for the lifetime rule.
   for zone in self.reviewInvocationZonesFor(doc):
     if udIsLineHidden(hiddenLines, zone.firstModelLine):
       continue
     let
-      dom = self.invocationZoneDom(zone)
+      (domNode, _) = buildReviewInvocationControlZoneDom(
+        self.editor, doc, self.id, zone,
+        proc(fnKey: string; nextOrd: int) =
+          component.setInvocationOrdinalTo(fnKey, nextOrd))
       afterLine = zone.afterLineNumber
     self.flowViewZoneIds.add(self.editor.udAddViewZone(js{
       afterLineNumber: afterLine,
       heightInPx: lineHeight,
-      domNode: dom
+      domNode: domNode
     }))
   for zone in self.reviewLoopZonesFor(doc):
     if udIsLineHidden(hiddenLines, zone.firstModelLine):
       continue
     let
-      dom = self.loopZoneDom(zone)
+      (domNode, _) = buildReviewLoopControlZoneDom(
+        self.editor, doc, self.id, zone,
+        proc(fnKey: string; lpIdx, nextIter: int) =
+          component.setLoopIterationTo(fnKey, lpIdx, nextIter))
       afterLine = zone.afterLineNumber
     self.flowViewZoneIds.add(self.editor.udAddViewZone(js{
       afterLineNumber: afterLine,
       heightInPx: lineHeight,
-      domNode: dom
+      domNode: domNode
     }))
-  self.scheduleLoopSliders(doc, attempt = 0)
 
 proc syncIntoVM*(self: UnifiedDiffComponent) =
   ## Push the tab's parsed diff into its ViewModel.  The hunk selection is left

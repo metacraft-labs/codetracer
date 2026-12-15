@@ -393,7 +393,6 @@ proc monacoDecorations*(doc: DiffDocument;
       gutterClass = cstring(decoration.gutterClassName)
       lineNumberClass = cstring(decoration.lineNumberClassName)
       marginClass = cstring(decoration.marginClassName)
-      labelClass = cstring(decoration.inlineClassName)
     result.add(js{
       range: js{
         startLineNumber: lineNumber,
@@ -410,10 +409,7 @@ proc monacoDecorations*(doc: DiffDocument;
         # Paints the margin as well as the content, so the `@@` divider is a
         # full-bleed separator sharing its left edge with a collapsed region's
         # band. Empty on every other kind — see `diff_document.marginClassFor`.
-        marginClassName: marginClass,
-        # The `@@` divider's text set as a label, not code; empty on every
-        # other kind — see `diff_document.DiffHunkHeaderLabelClass`.
-        inlineClassName: labelClass
+        marginClassName: marginClass
       }
     })
 
@@ -533,14 +529,42 @@ proc udMaxLineOffset*(editor: MonacoEditor, lines: seq[int]): int {.importjs: ""
     var model = e.getModel();
     if (!model || !lines || lines.length === 0) { return 0; }
     var count = model.getLineCount();
+    var cw = 8.4;
+    try {
+      var fontInfo = e.getOption && typeof monaco !== 'undefined' && monaco.editor && monaco.editor.EditorOption
+        ? e.getOption(monaco.editor.EditorOption.fontInfo)
+        : null;
+      if (fontInfo && fontInfo.typicalHalfwidthCharacterWidth > 0) {
+        cw = fontInfo.typicalHalfwidthCharacterWidth;
+      }
+    } catch (_) {}
+    var tabSize = 4;
+    try {
+      var mOpts = typeof model.getOptions === 'function' ? model.getOptions() : null;
+      if (mOpts && mOpts.tabSize > 0) tabSize = mOpts.tabSize;
+    } catch (_) {}
     var best = 0;
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
       if (line < 1 || line > count) { continue; }
-      // Monaco's own measurement, so it is right for tabs, for a changed font
-      // size and for a proportional font — all three of which a
-      // `column * charWidth` estimate gets wrong.
-      var offset = e.getOffsetForColumn(line, model.getLineMaxColumn(line));
+      // Monaco's own measurement when the line is in the viewport; exact
+      // visual-column fallback when the line is virtualized off-screen
+      // (e.g. a second hunk below the fold, where getOffsetForColumn returns -1).
+      var maxCol = model.getLineMaxColumn(line);
+      var offset = e.getOffsetForColumn(line, maxCol);
+      if (!(offset > 0) && maxCol > 1) {
+        var lineText = typeof model.getLineContent === 'function' ? (model.getLineContent(line) || '') : '';
+        var visCol = 0;
+        var limit = Math.min(maxCol - 1, lineText.length);
+        for (var ci = 0; ci < limit; ci++) {
+          if (lineText.charCodeAt(ci) === 9) {
+            visCol += tabSize - (visCol % tabSize);
+          } else {
+            visCol += 1;
+          }
+        }
+        offset = visCol * cw;
+      }
       if (offset > best) { best = offset; }
     }
     return best | 0;

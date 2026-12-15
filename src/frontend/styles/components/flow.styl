@@ -910,7 +910,7 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
 // buttons — the shape of the loop iteration slider they are modelled on. They
 // borrow the flow panel's iteration slider palette so a reader fluent in one
 // recognises the others.
-.review-flow-selector
+.review-flow-selector:not(.ct-flow-loop-hdr-zone)
   display: inline-flex
   align-items: center
   height: 100%
@@ -961,13 +961,32 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
       cursor: default
       background: transparent
 
-// The invocation selector is as wide as its counter and two buttons. Monaco
-// gives every view zone `width: 100%` of the zones' layer, which is the
-// editor's scroll width: on a diff with lines wider than the pane the zone ran
-// past the pane's right edge, and the control's box with it. The loop
-// selector keeps the zone's width, as its slider takes the space left over.
-.review-invocation-selector
+.review-invocation-selector:not(.ct-flow-loop-hdr-zone)
   width: max-content !important
+
+.review-invocation-selector.ct-flow-loop-hdr-zone
+  .flow-loop-button
+    display: inline-flex
+    align-items: center
+    justify-content: center
+    padding: 0
+    color: colors-ui-text-primary-body
+    cursor: pointer
+
+    svg
+      pointer-events: none
+
+    &[disabled],
+    &.ct-btn-disabled
+      opacity: 0.38
+      cursor: default
+
+  .ct-review-invocation-input
+    border: 0.0625rem solid colors-ui-border-secondary !important
+    box-shadow: none !important
+
+    &:focus
+      border-color: colors-ui-border-action !important
 
 // The loop iteration control sits directly under the invocation selector for
 // the same function, so it is dimmed slightly to read as the narrower choice.

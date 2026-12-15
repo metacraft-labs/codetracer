@@ -835,6 +835,7 @@ proc storyReviewDiffEditor(vm: VCSVM; file: ct.DeepReviewFileData;
 
   storySetTimeout(proc() =
     if disposed: return
+    installReviewHunkExpansionAffordances(diffEditor, DeepReviewDiffHostId)
     paintShieldOmni(), 0)
   # Nothing once the story is disposed: the retries outlive a quick story
   # switch, and the models are disposed with the editor.
@@ -3163,14 +3164,10 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
         if udIsLineHidden(hiddenLines, invZone.firstModelLine):
           continue
         let afterLn = invZone.afterLineNumber
-        let domNode = noirInvocationZoneDom(scope, invZone,
-          proc(fnKey: string; delta: int) =
-            let curZones = reviewInvocationZonesOf(dataset.file, 0, doc)
-            for cz in curZones:
-              if cz.functionKey == fnKey:
-                setReviewInvocationOrdinal(dataset.file.path, fnKey, cz.nextOrdinal(delta))
-                repaintLiveDiff(flashChanges = true)
-                break)
+        let (domNode, _) = buildReviewInvocationControlZoneDom(editor, doc, scope, invZone,
+          proc(fnKey: string; nextOrd: int) =
+            setReviewInvocationOrdinal(dataset.file.path, fnKey, nextOrd)
+            repaintLiveDiff(flashChanges = true))
         selectorZoneIds.add(editor.udAddViewZone(js{
           afterLineNumber: afterLn,
           heightInPx: zoneHeight,
@@ -3222,6 +3219,7 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
 
     storySetTimeout(proc() =
       if disposed: return
+      installReviewHunkExpansionAffordances(diffEditor, hostId)
       repaintLiveDiff(flashChanges = initialOrdinal == 1)
       scheduleReviewDeletedLineTokens(
         proc(): ReviewDiffEditorRefs =

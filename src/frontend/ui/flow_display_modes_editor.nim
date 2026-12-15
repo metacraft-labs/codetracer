@@ -102,7 +102,39 @@ proc fdmGetOffsetForColumn*(editor: MonacoEditor; line, col: int): float {.impor
     if (ln < 1 || ln > maxLine) return 0;
     var maxCol = model.getLineMaxColumn(ln);
     var safeCol = col < 1 ? 1 : (col > maxCol ? maxCol : col);
-    return Number(e.getOffsetForColumn(ln, safeCol)) || 0;
+    var measured = Number(e.getOffsetForColumn(ln, safeCol));
+    if (isFinite(measured) && (measured > 0 || (safeCol <= 1 && measured === 0))) {
+      return measured;
+    }
+    // Monaco virtualizes lines outside the current viewport and returns -1 from
+    // `getOffsetForColumn` for off-screen lines (such as a second diff hunk).
+    // Fall back to exact visual column width using Monaco's live fontInfo.
+    if (safeCol <= 1) return 0;
+    var cw = 8.4;
+    try {
+      var fontInfo = e.getOption && typeof monaco !== 'undefined' && monaco.editor && monaco.editor.EditorOption
+        ? e.getOption(monaco.editor.EditorOption.fontInfo)
+        : null;
+      if (fontInfo && fontInfo.typicalHalfwidthCharacterWidth > 0) {
+        cw = fontInfo.typicalHalfwidthCharacterWidth;
+      }
+    } catch (_) {}
+    var lineText = typeof model.getLineContent === 'function' ? (model.getLineContent(ln) || '') : '';
+    var tabSize = 4;
+    try {
+      var mOpts = typeof model.getOptions === 'function' ? model.getOptions() : null;
+      if (mOpts && mOpts.tabSize > 0) tabSize = mOpts.tabSize;
+    } catch (_) {}
+    var visCol = 0;
+    var limit = Math.min(safeCol - 1, lineText.length);
+    for (var ci = 0; ci < limit; ci++) {
+      if (lineText.charCodeAt(ci) === 9) {
+        visCol += tabSize - (visCol % tabSize);
+      } else {
+        visCol += 1;
+      }
+    }
+    return visCol * cw;
   })(#, #, #)
 """.}
 
