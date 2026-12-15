@@ -55,7 +55,7 @@ import session_vm
 import app/app_vm
 import sdk/[debugger_session, trace_source, breakpoints]
 import viewmodels/[state_vm, calltrace_vm, scratchpad_vm, event_log_vm,
-                  origin_chain_types]
+                  flow_vm, origin_chain_types]
 
 type
   EngineStalledAfterOpenError* = object of DapStalledError
@@ -1278,6 +1278,40 @@ proc sourceCallJump*(s: HeadlessDebugSession; path: string; line: int;
               "no step reaches a call of " & token & " on " & path & ":" &
                 $line,
               settle = true)
+
+proc loadFlow*(s: HeadlessDebugSession) =
+  ## Ask the real replay-server for the enclosing call's Omniscience flow window
+  ## through `FlowVM.requestWindow()` and deliver the resulting `ct/updated-flow`
+  ## event into `s.session.flowVM`.
+  let beforeApplied = s.session.flowVM.appliedWindows
+  s.session.flowVM.requestWindow()
+  s.backend.deliverPendingEvents()
+  drain()
+  if s.session.flowVM.appliedWindows == beforeApplied:
+    # Some servers deliver `ct/updated-flow` asynchronously right after the ack.
+    let ev = s.backend.waitForEvent("ct/updated-flow")
+    let body = ev.getOrDefault("body")
+    if not body.isNil and body.kind == JObject:
+      s.session.flowVM.applyFlowUpdate(body)
+    s.backend.deliverPendingEvents()
+    drain()
+
+proc selectLoopIteration*(s: HeadlessDebugSession; loopIndex, iteration: int) =
+  ## Drive the production `FlowVM.selectLoopIteration` against the real
+  ## `replay-server`, consuming the resulting `stopped` + `ct/complete-move`
+  ## into `ReplayDataStore.debugger` so the debugger cursor lands at the
+  ## beginning of the selected loop iteration's block.
+  let dispatched = s.session.flowVM.selectLoopIteration(loopIndex, iteration)
+  if not dispatched:
+    raise newException(CatchableError,
+      "FlowVM.selectLoopIteration did not dispatch a move for loop=" &
+      $loopIndex & " iteration=" & $iteration)
+  s.consumeNextCompleteMove()
+
+proc selectIteration*(s: HeadlessDebugSession; iteration: int) =
+  ## Drive `FlowVM.selectIteration` for the currently focused loop against the
+  ## real `replay-server` and consume the resulting debugger move.
+  s.selectLoopIteration(s.session.flowVM.focusedLoop.val, iteration)
 
 proc lastSetBreakpointsResponse*(s: HeadlessDebugSession;
                                  file: string; line: int;

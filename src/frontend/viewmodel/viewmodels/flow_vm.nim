@@ -358,11 +358,110 @@ proc maxIteration*(vm: FlowVM): int =
   ## `maxLoopIteration`.
   vm.totalIterations.val - 1
 
+proc loopIterationJumpArgs*(window: FlowLayoutWindow;
+                            loopIndex, iteration: int;
+                            currentRRTicks: int;
+                            activeIteration: int;
+                            fallbackPath: string = ""): Option[JsonNode] =
+  ## Pure computation of the `ct/local-step-jump` DAP payload that moves the
+  ## debugger cursor to the beginning of the selected loop iteration's block
+  ## (first statement inside `(loop.first .. loop.last]`, falling back to
+  ## `loop.first` only when the pass recorded no body statement).
+  ##
+  ## Moving the debugger cursor to the start of the iteration's block ensures
+  ## that subsequent step operations AND click-to-enter-function interactions
+  ## (`ct/source-call-jump`) naturally execute in that exact iteration.
+  if loopIndex <= 0 or loopIndex >= window.loops.len:
+    return none(JsonNode)
+  let loop = window.loops[loopIndex]
+  let total = loop.rrTicksForIterations.len
+  if total <= 0:
+    return none(JsonNode)
+  let clamped = clamp(iteration, 0, total - 1)
+  let path =
+    if window.path.len > 0: window.path
+    elif window.highLevelPath.len > 0: window.highLevelPath
+    else: fallbackPath
+  let targetIdx = firstBodyStepForIteration(window, loopIndex, clamped)
+  if targetIdx != NoStep and targetIdx >= 0 and targetIdx < window.steps.len:
+    let step = window.steps[targetIdx]
+    if step.rrTicks >= 0:
+      let reverse = currentRRTicks > 0 and step.rrTicks < currentRRTicks
+      return some(%*{
+        "path": path,
+        "line": step.line,
+        "stepCount": step.stepCount,
+        "targetIteration": clamped,
+        "firstLoopLine": loop.first,
+        "rrTicks": step.rrTicks,
+        "reverse": reverse,
+        "activeIteration": activeIteration,
+      })
+  # Fallback when `iterationSteps` was not populated for this pass: jump to
+  # the recorded header tick of that iteration.
+  let headerTicks = loop.rrTicksForIterations[clamped]
+  if headerTicks > 0:
+    let reverse = currentRRTicks > 0 and headerTicks < currentRRTicks
+    return some(%*{
+      "path": path,
+      "line": loop.first,
+      "stepCount": 0,
+      "targetIteration": clamped,
+      "firstLoopLine": loop.first,
+      "rrTicks": headerTicks,
+      "reverse": reverse,
+      "activeIteration": activeIteration,
+    })
+  none(JsonNode)
+
+proc selectLoopIteration*(vm: FlowVM; loopIndex, iteration: int): bool =
+  ## Select iteration `iteration` of `loopIndex` and move the debugger cursor
+  ## to the beginning of that iteration's block via `ct/local-step-jump`.
+  ##
+  ## Returns `true` when a `ct/local-step-jump` command was dispatched to the
+  ## backend. Updates `focusedLoop`, `iterationCount`, and `selectedIteration`
+  ## immediately so rapid clicks never compute from a stale iteration (#595).
+  if vm.actionSink.forwards("flow", "selectLoopIteration",
+      %*{"loopIndex": loopIndex, "iteration": iteration}):
+    return false
+  let window = vm.layoutWindow.val
+  if loopIndex <= 0 or loopIndex >= window.loops.len:
+    return false
+  let loop = window.loops[loopIndex]
+  let total = loop.rrTicksForIterations.len
+  if total <= 0:
+    return false
+  let clamped = clamp(iteration, 0, total - 1)
+  let curTicks = int(vm.store.debugger.val.rrTicks)
+  let prevIter =
+    if vm.focusedLoop.val == loopIndex: vm.selectedIteration.val
+    elif curTicks > 0: activeIterationForTicks(loop.rrTicksForIterations, curTicks)
+    else: max(0, loop.iteration)
+  vm.focusedLoop.val = loopIndex
+  vm.iterationCount.val = total
+  vm.selectedIteration.val = clamped
+  let fallbackPath =
+    if vm.windowPath.val.len > 0: vm.windowPath.val
+    else: vm.store.debugger.val.location.file
+  let jumpArgs = loopIterationJumpArgs(
+    window, loopIndex, clamped, curTicks, prevIter, fallbackPath = fallbackPath)
+  if jumpArgs.isSome and not vm.store.backend.isNil:
+    discard vm.store.backend.send("ct/local-step-jump", jumpArgs.get())
+    return true
+  false
+
 proc selectIteration*(vm: FlowVM; iteration: int) =
-  ## Set the currently selected iteration index.
-  ## Clamped to [0, totalIterations - 1].
+  ## Set the currently selected iteration index for the focused loop and move
+  ## the debugger cursor to the beginning of that iteration's block when a flow
+  ## window with loops is loaded. Clamped to [0, totalIterations - 1].
   if vm.actionSink.forwards("flow", "selectIteration",
       %*{"iteration": iteration}):
+    return
+  let focused = vm.focusedLoop.val
+  let window = vm.layoutWindow.val
+  if focused > 0 and focused < window.loops.len and
+     window.loops[focused].rrTicksForIterations.len > 0:
+    discard vm.selectLoopIteration(focused, iteration)
     return
   let maxIter = vm.maxIteration()
   if iteration < 0:

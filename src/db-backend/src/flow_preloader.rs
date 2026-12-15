@@ -1511,6 +1511,16 @@ impl<'a> CallFlowPreloader<'a> {
         Ok((flow_view_update, max_seen_ticks, call_entry_path, call_entry_line))
     }
 
+    fn innermost_loop_index(loops: &[Loop], line: Position) -> Option<usize> {
+        loops
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(_, lp)| lp.first.0 <= line.0 && line.0 <= lp.last.0)
+            .min_by_key(|(_, lp)| lp.last.0 - lp.first.0)
+            .map(|(idx, _)| idx)
+    }
+
     #[allow(clippy::unwrap_used)]
     fn process_loops(
         &mut self,
@@ -1522,78 +1532,71 @@ impl<'a> CallFlowPreloader<'a> {
     ) -> FlowViewUpdate {
         if let Some(loop_shape) = self.flow_preloader.expr_loader.get_loop_shape(line, path_buf) {
             info!("  loop shape {:?}", loop_shape);
-            if loop_shape.first.0 == line.0 && !self.active_loops.contains(&loop_shape.first) {
-                // A loop is named by its POSITION in this update's `loops`,
-                // which is what a step's `loop`, `loop_iteration_steps` and
-                // `branches_taken` are indexed by, here and in the renderer.
-                // The shape's own id numbers the loops of the whole function
-                // as the parser met them. The two agree only while every loop
-                // before this one ran in this window, and the shape ids
-                // restart only at a function node. A Pascal program's main
-                // block is not one, so its loops continued the procedures'
-                // count (10..13 against five loops), and a loop in an untaken
-                // branch shifts every later id.
-                let position = flow_view_update.loops.len() as i64;
-                flow_view_update.loops.push(Loop {
-                    base: LoopId(position),
-                    base_iteration: Iteration(0),
-                    internal: vec![],
-                    first: loop_shape.first,
-                    last: loop_shape.last,
-                    registered_line: loop_shape.first,
-                    iteration: Iteration(0),
-                    step_counts: vec![StepCount(step_count)],
-                    rr_ticks_for_iterations: vec![RRTicks(step_id.0)],
-                });
-                self.active_loops.push(loop_shape.first);
-                flow_view_update
-                    .loop_iteration_steps
-                    .push(vec![LoopIterationSteps::default()]);
-                flow_view_update.branches_taken.push(vec![BranchesTaken::default()]);
-                info!("    add an active loop");
-            } else if (flow_view_update.loops.last().unwrap().first.0) == line.0 {
-                flow_view_update.loops.last_mut().unwrap().iteration.inc();
-                flow_view_update
-                    .loop_iteration_steps
-                    .last_mut()
-                    .unwrap()
-                    .push(LoopIterationSteps::default());
-                flow_view_update
-                    .branches_taken
-                    .last_mut()
-                    .unwrap()
-                    .push(BranchesTaken::default());
-                flow_view_update
+            if loop_shape.first.0 == line.0 {
+                let existing_idx = flow_view_update
                     .loops
-                    .last_mut()
-                    .unwrap()
-                    .rr_ticks_for_iterations
-                    .push(RRTicks(step_id.0));
-                info!("    add iteration");
+                    .iter()
+                    .enumerate()
+                    .skip(1)
+                    .find(|(_, lp)| lp.first.0 == line.0)
+                    .map(|(idx, _)| idx);
+                if let Some(idx) = existing_idx {
+                    flow_view_update.loops[idx].iteration.inc();
+                    flow_view_update.loop_iteration_steps[idx].push(LoopIterationSteps::default());
+                    flow_view_update.branches_taken[idx].push(BranchesTaken::default());
+                    flow_view_update.loops[idx]
+                        .rr_ticks_for_iterations
+                        .push(RRTicks(step_id.0));
+                    info!("    add iteration");
+                } else {
+                    // A loop is named by its POSITION in this update's `loops`,
+                    // which is what a step's `loop`, `loop_iteration_steps` and
+                    // `branches_taken` are indexed by, here and in the renderer.
+                    // The shape's own id numbers the loops of the whole function
+                    // as the parser met them. The two agree only while every loop
+                    // before this one ran in this window, and the shape ids
+                    // restart only at a function node. A Pascal program's main
+                    // block is not one, so its loops continued the procedures'
+                    // count (10..13 against five loops), and a loop in an untaken
+                    // branch shifts every later id.
+                    let position = flow_view_update.loops.len() as i64;
+                    flow_view_update.loops.push(Loop {
+                        base: LoopId(position),
+                        base_iteration: Iteration(0),
+                        internal: vec![],
+                        first: loop_shape.first,
+                        last: loop_shape.last,
+                        registered_line: loop_shape.first,
+                        iteration: Iteration(0),
+                        step_counts: vec![StepCount(step_count)],
+                        rr_ticks_for_iterations: vec![RRTicks(step_id.0)],
+                    });
+                    self.active_loops.push(loop_shape.first);
+                    flow_view_update
+                        .loop_iteration_steps
+                        .push(vec![LoopIterationSteps::default()]);
+                    flow_view_update.branches_taken.push(vec![BranchesTaken::default()]);
+                    info!("    add an active loop");
+                }
             }
         }
 
-        if flow_view_update.loops.last().unwrap().first.0 <= line.0
-            && flow_view_update.loops.last().unwrap().last.0 >= line.0
-        {
-            flow_view_update.steps.last_mut().unwrap().iteration =
-                Iteration(flow_view_update.loops.last().unwrap().iteration.0);
-            flow_view_update.steps.last_mut().unwrap().r#loop = flow_view_update.loops.last().unwrap().base.clone();
-            let index = (flow_view_update.loops.last().unwrap().base.0) as usize;
-            if index < flow_view_update.loop_iteration_steps.len() {
-                flow_view_update
-                    .loops
-                    .last_mut()
-                    .unwrap()
+        if let Some(idx) = Self::innermost_loop_index(&flow_view_update.loops, line) {
+            let iter_num = flow_view_update.loops[idx].iteration.0;
+            let loop_base = flow_view_update.loops[idx].base.clone();
+            flow_view_update.steps.last_mut().unwrap().iteration = Iteration(iter_num);
+            flow_view_update.steps.last_mut().unwrap().r#loop = loop_base.clone();
+            if idx < flow_view_update.loop_iteration_steps.len() {
+                flow_view_update.loops[idx]
                     .step_counts
                     .push(StepCount(step_count));
-                flow_view_update.loop_iteration_steps[index]
+                flow_view_update.loop_iteration_steps[idx]
                     .last_mut()
                     .unwrap()
                     .table
                     .insert(line.0 as usize, step_count as usize);
                 flow_view_update.add_branches(
-                    flow_view_update.loops.clone().last_mut().unwrap().base.0,
+                    loop_base.0,
                     self.flow_preloader.expr_loader.load_branch_for_position(line, path_buf),
                 );
                 trace!("    add branch for position {:?} {:?}", path_buf.display(), line);
@@ -1714,16 +1717,9 @@ impl<'a> CallFlowPreloader<'a> {
         {
             return;
         }
-        let loop_id = if flow_view_update
-            .loops
-            .last()
-            .map(|l| l.first.0 <= line.0 && l.last.0 >= line.0)
-            == Some(true)
-        {
-            flow_view_update.loops.last().map(|l| l.base.0).unwrap_or(0)
-        } else {
-            0
-        };
+        let loop_id = Self::innermost_loop_index(&flow_view_update.loops, line)
+            .map(|idx| flow_view_update.loops[idx].base.0)
+            .unwrap_or(0);
         self.pending_branches.push(PendingBranch {
             path: path_buf.clone(),
             header_line: line.0,

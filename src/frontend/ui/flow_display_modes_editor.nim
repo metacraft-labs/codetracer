@@ -1199,6 +1199,8 @@ proc mountOmniscienceInEditor*(
   localOpts.labelAlignment = initialAlignment
   var currentMode = localOpts.displayMode
   var currentFilter = localOpts.valueFilter
+  var activeStopLine =
+    if currentMode == odmTimeline: tlScenario.stopLine else: dispScenario.stopLine
   var focusedLoopId = timelineFocusedLoopId
   var focusedVarName = ""
   var zoomScale = clamp(timelineZoomScale, TimelineMinZoom, TimelineMaxZoom)
@@ -1559,6 +1561,25 @@ proc mountOmniscienceInEditor*(
     else:
       baseDecoCollection.udCollectionSet(decs.toJs)
 
+  proc moveDebuggerCursorInPlace(nextLine: int; isLoopScenario: bool) =
+    ## Move the debugger execution cursor (gutter arrow + active execution line
+    ## highlight) IN PLACE to `nextLine` (the beginning of the selected loop
+    ## iteration's block) without tearing down ViewZones or sliders!
+    if nextLine <= 0:
+      return
+    activeStopLine = nextLine
+    surface.setAttribute(cstring"data-debugger-line", cstring($nextLine))
+    let sl = nextLine
+    editor.udUpdateOptions(js{
+      lineNumbers: (proc(line: int): cstring =
+        editorGutterLineHtml(cstring($line), executionLine = line == sl))
+    })
+    applyBaseDecorations(nextLine, isLoopScenario)
+    if not sharedEd.isNil:
+      let stopOff = sharedEd.lineStartOffset(max(0, nextLine - 1))
+      sharedEd.setSelectionOffsets(stopOff, stopOff)
+      sharedEd.render()
+
   proc addZonesBatched(zones: seq[FlowZoneSpec]) =
     var afterLines: seq[int] = @[]
     var heights: seq[int] = @[]
@@ -1668,6 +1689,8 @@ proc mountOmniscienceInEditor*(
       for ln in dispScenario.lines:
         if ln.line in liveRowByLine:
           fillDefaultLineRow(liveRowByLine[ln.line], ln.line, ln.values, c)
+      # Move debugger cursor to the beginning of the loop's block (line 5: `let amt = notes[i];`)
+      moveDebuggerCursorInPlace(5, isLoopScenario = false)
 
     # Shipped loop slider header ViewZone directly above line 4 (`for i in 0..4 {`).
     let zoneEl = fdmCreateEl("div", "flow-view-zone ct-flow-loop-hdr-zone")
@@ -1963,10 +1986,12 @@ proc mountOmniscienceInEditor*(
     proc setActiveIter(loopId, iter: int; fromSlider: bool = false) =
       var targetCount = 1
       var targetParent = -1
+      var targetFirstBodyLine = activeStopLine
       for lp in tlScenario.loops:
         if lp.loopId == loopId:
           targetCount = max(1, lp.iterationCount)
           targetParent = lp.parentLoopId
+          targetFirstBodyLine = min(lp.lastLine, lp.firstLine + 1)
           break
       let clamped = clamp(iter, 0, targetCount - 1)
       activeIterByLoop[loopId] = clamped
@@ -2008,6 +2033,8 @@ proc mountOmniscienceInEditor*(
           needleLeft = ac.xPx + ac.widthPx * 0.5
         fdmUpdateTimelineRowInPlace(
           row.scrollBox, row.trackEl, rowScroll, curIt, row.tr.stretched, needleLeft)
+      # Move debugger cursor to the beginning of this loop iteration's block IN PLACE!
+      moveDebuggerCursorInPlace(targetFirstBodyLine, isLoopScenario = true)
 
     proc setActiveIterClick(loopId, iter: int) =
       setActiveIter(loopId, iter, fromSlider = false)
@@ -2739,13 +2766,15 @@ proc mountOmniscienceInEditor*(
         if wantSource != lastPaintedSource:
           editor.udSetValue(cstring(wantSource))
           lastPaintedSource = wantSource
-          let sl = wantStopLine
-          editor.udUpdateOptions(js{
-            lineNumbers: (proc(line: int): cstring =
-              editorGutterLineHtml(cstring($line), executionLine = line == sl))
-          })
+          activeStopLine = wantStopLine
+        let sl = activeStopLine
+        surface.setAttribute(cstring"data-debugger-line", cstring($sl))
+        editor.udUpdateOptions(js{
+          lineNumbers: (proc(line: int): cstring =
+            editorGutterLineHtml(cstring($line), executionLine = line == sl))
+        })
 
-        applyBaseDecorations(wantStopLine, isLoop)
+        applyBaseDecorations(activeStopLine, isLoop)
 
         case currentMode
         of odmDefault: renderDefaultMode()

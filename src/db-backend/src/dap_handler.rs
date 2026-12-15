@@ -5507,15 +5507,17 @@ impl Handler {
     // }
 
     fn get_call_target(&self, loc: &SourceCallJumpTarget) -> Option<StepId> {
-        let mut line: Line = Line(loc.line as i64);
-        let mut path_id: PathId = self.load_path_id(&loc.path)?;
+        let mut matched_step_id: Option<StepId> = None;
         // M0/3 — a BOUNDED forward walk. This used to iterate
         // `steps_from(self.step_id)`, whose borrowed slice runs to the end of
         // the trace and so forced the whole step table to be materialized for a
         // loop that breaks at the first step whose enclosing function matches
-        // the clicked token — normally within a few steps of the cursor. (The
-        // old `TODO: eventually expose slice index?` here was asking for
-        // exactly this.)
+        // the clicked token — normally within a few steps of the cursor.
+        //
+        // Returning the matched `step.step_id` directly guarantees we enter the
+        // exact call reached from the current cursor position (for example, the
+        // call in loop iteration `k` after moving to iteration `k`), even when
+        // the callee's signature line itself recorded no step.
         //
         // `scan_steps_from` skips its start step and `steps_from` included it,
         // so the current step is tested first.
@@ -5530,8 +5532,17 @@ impl Handler {
                 return true;
             };
             if loc.token == function.name {
-                line = function.line;
-                path_id = function.path_id;
+                // `TraceProcessor` stamps the call-site step itself (`self.step_id`)
+                // with the callee's `call_key` when `Call` immediately follows `Step`.
+                // Only accept `self.step_id` itself when it is already at `function.line`
+                // (e.g. `<top-level>` entry); otherwise continue to the first executed
+                // step inside the callee.
+                if step.step_id == self.step_id
+                    && (step.path_id != function.path_id || step.line != function.line)
+                {
+                    return true;
+                }
+                matched_step_id = Some(step.step_id);
                 return false;
             }
             true
@@ -5544,20 +5555,7 @@ impl Handler {
             self.reader.scan_steps_from(self.step_id, true, &mut check);
         }
 
-        if let Some(step_id) = self.get_closest_step_id(&SourceLocation {
-            line: line.into(),
-            path: self.reader.path(path_id).unwrap_or("").to_string(),
-            column: None,
-            condition: None,
-            log_message: None,
-            // Call jumps carry their own `behaviour` field and do not route it
-            // here; `Smart` keeps this helper doing exactly what it did.
-            behaviour: JumpBehaviour::Smart,
-        }) {
-            return Some(step_id);
-        }
-
-        None
+        matched_step_id
     }
 
     pub fn source_call_jump(
@@ -5566,16 +5564,28 @@ impl Handler {
         call_target: SourceCallJumpTarget,
         sender: Sender<DapMessage>,
     ) -> Result<(), Box<dyn Error>> {
-        if let Some(line_step_id) = self.get_closest_step_id(&SourceLocation {
-            line: call_target.line,
-            path: call_target.path.clone(),
-            column: None,
-            condition: None,
-            log_message: None,
-            behaviour: JumpBehaviour::Smart,
-        }) {
-            self.replay.jump_to(line_step_id)?;
-            self.step_id = self.replay.current_step_id();
+        // If the debugger cursor is already on `(call_target.path, call_target.line)`
+        // (for instance, right after changing a loop iteration moved the cursor to
+        // the first statement of that iteration's block, and that statement calls
+        // `call_target.token`), stay at `self.step_id` instead of calling
+        // `get_closest_step_id`, whose strict `> self.step_id` search would skip
+        // this iteration and enter the NEXT iteration's call.
+        let target_path_ids = self.load_path_ids(&call_target.path);
+        let already_on_target_line = self.reader.step(self.step_id).is_some_and(|cur| {
+            cur.line == Line(call_target.line as i64) && target_path_ids.contains(&cur.path_id)
+        });
+        if !already_on_target_line {
+            if let Some(line_step_id) = self.get_closest_step_id(&SourceLocation {
+                line: call_target.line,
+                path: call_target.path.clone(),
+                column: None,
+                condition: None,
+                log_message: None,
+                behaviour: JumpBehaviour::Smart,
+            }) {
+                self.replay.jump_to(line_step_id)?;
+                self.step_id = self.replay.current_step_id();
+            }
         }
 
         if let Some(call_step_id) = self.get_call_target(&call_target) {
@@ -10739,6 +10749,95 @@ mod tests {
 
         eprintln!("forward from step 3 to line 2 landed on {:?}", handler.step_id);
         assert_eq!(handler.step_id, StepId(5));
+        Ok(())
+    }
+
+    #[test]
+    fn source_call_jump_from_first_loop_body_line_enters_that_iterations_call() -> Result<(), Box<dyn Error>> {
+        // 3 loop iterations where line 10 (first body statement) calls `helper`
+        // (signature line 2, first executed body step line 3) and line 11 also
+        // calls `helper`. Parking on line 10 of iteration 1 and clicking `helper`
+        // on line 10 MUST enter iteration 1's first `helper` call (NOT skip to
+        // iteration 2), and clicking `helper` on line 11 from line 10 of
+        // iteration 1 MUST enter iteration 1's second `helper` call.
+        let none_type = TypeRecord {
+            kind: TypeKind::None,
+            lang_type: "None".to_string(),
+            specific_info: TypeSpecificInfo::None,
+        };
+        let mut trace: Vec<TraceLowLevelEvent> = vec![
+            TraceLowLevelEvent::Path(PathBuf::from("/test/workdir/loop.nr")),
+            TraceLowLevelEvent::Function(FunctionRecord {
+                path_id: PathId(0),
+                line: Line(8),
+                name: "main".to_string(),
+            }),
+            TraceLowLevelEvent::Function(FunctionRecord {
+                path_id: PathId(0),
+                line: Line(2),
+                name: "helper".to_string(),
+            }),
+            TraceLowLevelEvent::Call(CallRecord {
+                function_id: FunctionId(0),
+                args: vec![],
+            }),
+            TraceLowLevelEvent::Type(none_type),
+        ];
+        // Step layout per iteration k (0, 1, 2):
+        //   loop header (line 9):             5*k + 0
+        //   first body stmt (line 10):        5*k + 1
+        //   helper body for line 10 (line 3): 5*k + 2
+        //   second body stmt (line 11):       5*k + 3
+        //   helper body for line 11 (line 3): 5*k + 4
+        for _ in 0..3 {
+            trace.push(TraceLowLevelEvent::Step(StepRecord { path_id: PathId(0), line: Line(9) }));
+            trace.push(TraceLowLevelEvent::Step(StepRecord { path_id: PathId(0), line: Line(10) }));
+            trace.push(TraceLowLevelEvent::Call(CallRecord { function_id: FunctionId(1), args: vec![] }));
+            trace.push(TraceLowLevelEvent::Step(StepRecord { path_id: PathId(0), line: Line(3) }));
+            trace.push(TraceLowLevelEvent::Return(codetracer_trace_types::ReturnRecord {
+                return_value: ValueRecord::None { type_id: TypeId(0) },
+            }));
+            trace.push(TraceLowLevelEvent::Step(StepRecord { path_id: PathId(0), line: Line(11) }));
+            trace.push(TraceLowLevelEvent::Call(CallRecord { function_id: FunctionId(1), args: vec![] }));
+            trace.push(TraceLowLevelEvent::Step(StepRecord { path_id: PathId(0), line: Line(3) }));
+            trace.push(TraceLowLevelEvent::Return(codetracer_trace_types::ReturnRecord {
+                return_value: ValueRecord::None { type_id: TypeId(0) },
+            }));
+        }
+        let mut db = Db::new(&PathBuf::from("/test/workdir"));
+        let mut trace_processor = TraceProcessor::new(&mut db);
+        trace_processor.postprocess(&trace).unwrap();
+
+        let (sender, _r) = mpsc::channel();
+        let mut handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+
+        // Park at the beginning of iteration 1's block (line 10 -> StepId(6)).
+        seek_to(&mut handler, 6)?;
+        handler.source_call_jump(
+            dap::Request::default(),
+            SourceCallJumpTarget {
+                path: "/test/workdir/loop.nr".to_string(),
+                line: 10,
+                token: "helper".to_string(),
+            },
+            sender.clone(),
+        )?;
+        // Must enter iteration 1's first `helper` call (StepId(7)), NOT iteration 2's (StepId(12))!
+        assert_eq!(handler.step_id, StepId(7));
+
+        // Park at the beginning of iteration 1's block (line 10 -> StepId(6)) again,
+        // then click `helper` on line 11 -> must enter iteration 1's second `helper` call (StepId(9))!
+        seek_to(&mut handler, 6)?;
+        handler.source_call_jump(
+            dap::Request::default(),
+            SourceCallJumpTarget {
+                path: "/test/workdir/loop.nr".to_string(),
+                line: 11,
+                token: "helper".to_string(),
+            },
+            sender,
+        )?;
+        assert_eq!(handler.step_id, StepId(9));
         Ok(())
     }
 
