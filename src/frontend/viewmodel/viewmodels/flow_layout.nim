@@ -1693,18 +1693,34 @@ type
 
   FlowLoopTableLineLayout* = object
     ## All variable sub-lines for one evaluated source line in the loop table.
+    ## When a source line has a single evaluated variable (`rows.len == 1`),
+    ## `inlineOnCodeLine` is true so the iteration columns render directly on
+    ## that source line (with or without the variable indicator label depending
+    ## on available horizontal space between line end and `tableStartPx`).
     line*: int
     loopId*: int
+    inlineOnCodeLine*: bool
+    showInlineLabel*: bool
     rows*: seq[FlowLoopTableVarRow]
 
   FlowMultilineLoopTablePlan* = object
-    ## Complete in-editor layout combining `FlowMultiline` variable sub-lines
-    ## (one variable per line, initial cell directly below the variable) with
-    ## the shared right-aligned single-column-per-iteration zoomable table.
+    ## Complete in-editor layout combining right-aligned variable labels
+    ## immediately before the iteration columns (connected by non-crossing
+    ## L-shaped dotted stems for multi-variable lines), inline single-variable
+    ## rows, and the shared right-aligned single-column-per-iteration zoomable table.
     tableStartPx*: float
     tableViewportPx*: float
+    labelColumnWidthPx*: float
+    fitZoomScale*: float
     timeline*: ZoomableLoopTimelineLayout
     lines*: seq[FlowLoopTableLineLayout]
+
+  ZoomScrubResult* = object
+    ## Result of scrubbing the zoom numeric value along an exponential curve
+    ## with a magnetic attractor around `fitZoom`.
+    zoom*: float
+    rawZoom*: float
+    snappedToFit*: bool
 
   LoopVarHoverResult* = object
     ## Pixel hover hit on a specific variable's sub-line in the loop table.
@@ -1717,7 +1733,7 @@ type
 
 const
   DefaultFlowInlineMaxChars* = 30
-  TimelineMinZoom* = 0.08
+  TimelineMinZoom* = 0.02
   TimelineMaxZoom* = 8.0
   TimelineTopLevelGapPx* = 16.0
 
@@ -1924,10 +1940,20 @@ func computeMultilineAnnotations*(
       pillWidth: widthPx,
       needsConnector: found))
 
-  # Stable sort left-to-right by target source column, then assign each
-  # variable its own distinct sub-line (`rowIndex = 0, 1, ..., K - 1`).
+  # Order `found` variables RIGHT-TO-LEFT (`targetCol` descending) so the
+  # rightmost variable sits on `rowIndex = 0` (top) and the leftmost variable
+  # sits at the bottom. Because each box extends rightward from its column,
+  # this guarantees every vertical connector stem from source token -> box
+  # passes strictly to the left of all rows above it with ZERO crossings!
+  # Absent fallback expressions (`found == false`, no connector) stay neatly
+  # at the bottom in placement order.
   result.sort(proc(a, b: FlowMultilineAnnotation): int =
-    cmp(a.targetCol, b.targetCol))
+    if a.foundInSource != b.foundInSource:
+      return if a.foundInSource: -1 else: 1
+    if a.foundInSource:
+      cmp(b.targetCol, a.targetCol)
+    else:
+      cmp(a.targetCol, b.targetCol))
 
   for i in 0 ..< result.len:
     result[i].rowIndex = i
@@ -2121,9 +2147,11 @@ func computeZoomableLoopTimeline*(
         continue
       let nIters = max(1, loops[i].iterationCount)
       if d == 0:
-        # Unfocused sibling top-level loop: compressed band proportional to
-        # viewport & zoom so high-iteration siblings enter `ttContinuous` (<= 4px/iter).
-        let baseBandPx = min(safeViewport * 0.34, 152.0)
+        # Unfocused sibling top-level loop: span cleanly up to the full viewport
+        # while staying inside `ttContinuous` (`< minShrinkPx` per iteration) so
+        # an independent sibling loop never looks falsely nested under Batch 0!
+        let maxContinuousBand = float(nIters) * max(1.0, min(safeMinShrink * 0.55, 8.0))
+        let baseBandPx = min(safeViewport, maxContinuousBand)
         let bandPx = max(baseBandPx * safeZoom, float(nIters) * 0.5 * safeZoom)
         colWidths[i] = bandPx / float(nIters)
         hasWidth[i] = true
@@ -2303,6 +2331,83 @@ func resolveTimelineHover*(
     anchorXPx: col.xPx + col.widthPx * 0.5,
     columnWidthPx: col.widthPx)
 
+func computeFitZoomScale*(
+    loops: openArray[TimelineLoopSpec];
+    focusedLoopId: int;
+    viewportWidthPx: float;
+    minLegiblePx: float = 68.0;
+    minShrinkPx: float = 14.0): float =
+  ## Compute the exact zoom scale at which all iterations of `focusedLoopId`
+  ## fit flush inside `viewportWidthPx`.
+  if loops.len == 0:
+    return 1.0
+  let safeViewport = max(160.0, viewportWidthPx)
+  let safeMinShrink = max(2.0, minShrinkPx)
+  let safeMinLegible = max(safeMinShrink + 8.0, minLegiblePx)
+  var focusIdx = 0
+  for i, lp in loops:
+    if lp.loopId == focusedLoopId:
+      focusIdx = i
+      break
+  let focusIters = max(1, loops[focusIdx].iterationCount)
+  let visibleFocusCols = float(min(focusIters, 5))
+  let baseLegiblePx = clamp(
+    safeViewport / visibleFocusCols,
+    safeMinLegible * 1.06,
+    max(safeMinLegible * 1.45, 132.0))
+  let denom = float(focusIters) * baseLegiblePx
+  if denom <= 1e-6:
+    return 1.0
+  clamp(safeViewport / denom, TimelineMinZoom, TimelineMaxZoom)
+
+func computeScrubZoom*(
+    startZoom, dragDeltaPx, fitZoom: float;
+    minZoom: float = TimelineMinZoom;
+    maxZoom: float = TimelineMaxZoom;
+    sensitivity: float = 0.011;
+    snapRadiusLog: float = 0.09;
+    shoulderRadiusLog: float = 0.24): ZoomScrubResult =
+  ## Exponential zoom scrubbing (`startZoom * exp(dragDeltaPx * sensitivity)`)
+  ## with a smooth magnetic attractor centered on `fitZoom`.
+  let safeStart = clamp(startZoom, minZoom, maxZoom)
+  let safeFit = clamp(fitZoom, minZoom, maxZoom)
+  let raw = clamp(safeStart * exp(dragDeltaPx * sensitivity), minZoom, maxZoom)
+  let logRatio = ln(raw / safeFit)
+  let dist = abs(logRatio)
+  if dist <= snapRadiusLog:
+    return ZoomScrubResult(zoom: safeFit, rawZoom: raw, snappedToFit: true)
+  if dist < shoulderRadiusLog and shoulderRadiusLog > snapRadiusLog:
+    let t = (dist - snapRadiusLog) / (shoulderRadiusLog - snapRadiusLog)
+    let eased = t * t * (3.0 - 2.0 * t)
+    let pulled = clamp(safeFit * exp(logRatio * eased), minZoom, maxZoom)
+    return ZoomScrubResult(zoom: pulled, rawZoom: raw, snappedToFit: false)
+  ZoomScrubResult(zoom: raw, rawZoom: raw, snappedToFit: false)
+
+func parseZoomInput*(text: string; fitZoom: float): tuple[ok: bool, zoom: float] =
+  ## Parse user-typed zoom values: `"fit"`, `"150%"`, `"1.5x"`, `"1.5×"`, `"1.5"`.
+  let s = text.strip().toLowerAscii()
+  if s.len == 0:
+    return (false, 1.0)
+  if s == "fit":
+    return (true, clamp(fitZoom, TimelineMinZoom, TimelineMaxZoom))
+  var numPart = s
+  var isPercent = false
+  if numPart.endsWith("%"):
+    isPercent = true
+    numPart = numPart[0 ..< numPart.len - 1].strip()
+  elif numPart.endsWith("x"):
+    numPart = numPart[0 ..< numPart.len - 1].strip()
+  elif numPart.endsWith("×"):
+    numPart = numPart[0 ..< numPart.len - "×".len].strip()
+  try:
+    let v = parseFloat(numPart)
+    if classify(v) in {fcNan, fcInf, fcNegInf} or v <= 0.0:
+      return (false, 1.0)
+    let scaled = if isPercent: v / 100.0 else: v
+    (true, clamp(scaled, TimelineMinZoom, TimelineMaxZoom))
+  except ValueError:
+    (false, 1.0)
+
 func computeMultilineLoopTableLayout*(
     sourceLines: openArray[string];
     loops: openArray[TimelineLoopSpec];
@@ -2311,18 +2416,18 @@ func computeMultilineLoopTableLayout*(
     editorContentWidthPx: float = 920.0;
     charWidthPx: float = 8.4;
     railGapPx: float = 20.0;
-    minLegiblePx: float = 76.0;
+    minLegiblePx: float = 68.0;
     minShrinkPx: float = 14.0): FlowMultilineLoopTablePlan =
-  ## Plan the in-editor Zoomable Loop-Iteration Table as a variation of
-  ## `FlowMultiline`:
+  ## Plan the in-editor Zoomable Loop-Iteration Table:
   ##
-  ## - Every evaluated variable on a loop source line gets its OWN separate
-  ##   sub-line (`rowIndex = 0, 1, ..., K - 1`).
-  ## - Its initial anchor cell sits directly below that variable's column in
-  ##   the source line above (`targetCol`, `anchorXPx`).
-  ## - Past the widest source line and widest initial cell, ONE shared
-  ##   right-aligned `tableStartPx` rail starts across the entire editor,
-  ##   spanning ONE column per iteration (`timeline.tracks`).
+  ## - Multi-variable lines (`rows.len > 1`): every variable gets its own
+  ##   sub-line ordered RIGHTMOST-on-top -> LEFTMOST-on-bottom, with compact
+  ##   labels right-aligned immediately before `tableStartPx` and non-crossing
+  ##   L-shaped dotted connectors dropping down from each variable and turning
+  ##   right to its label.
+  ## - Single-variable lines (`rows.len == 1`): `inlineOnCodeLine = true` so
+  ##   the iteration columns render directly on the same code line (with or
+  ##   without the variable indicator label depending on available space).
   let cw = if charWidthPx > 0.0: charWidthPx else: 8.4
   var maxCodePx = 0.0
   for src in sourceLines:
@@ -2333,6 +2438,7 @@ func computeMultilineLoopTableLayout*(
   # Group each loop's recorded variables by source line.
   var linesPlan: seq[FlowLoopTableLineLayout] = @[]
   var maxInitialRightPx = 0.0
+  var maxLabelW = 36.0
 
   for lp in loops:
     if lp.perIterationValues.len == 0:
@@ -2367,7 +2473,9 @@ func computeMultilineLoopTableLayout*(
             inc fallbackIdx
             fb
         let anchorX = float(col) * cw
-        let initCellW = max(float(varName.len) * cw + 16.0, 40.0)
+        let initCellW = max(float(varName.len) * cw + 16.0, 36.0)
+        if initCellW > maxLabelW:
+          maxLabelW = initCellW
         if anchorX + initCellW > maxInitialRightPx:
           maxInitialRightPx = anchorX + initCellW
 
@@ -2393,21 +2501,50 @@ func computeMultilineLoopTableLayout*(
           initialCellWidthPx: initCellW,
           perIterationValues: perIter))
 
+      # Order `found` loop variables RIGHT-TO-LEFT (`targetCol` descending) so
+      # the rightmost variable sits at `rowIndex = 0` (top) and the leftmost
+      # variable sits at the bottom. Every L-shaped dotted connector drops down
+      # to its row then turns right to its right-aligned label with ZERO crossings!
       rows.sort(proc(a, b: FlowLoopTableVarRow): int =
-        cmp(a.targetCol, b.targetCol))
+        if a.foundInSource != b.foundInSource:
+          return if a.foundInSource: -1 else: 1
+        if a.foundInSource:
+          cmp(b.targetCol, a.targetCol)
+        else:
+          cmp(a.targetCol, b.targetCol))
       for rIdx in 0 ..< rows.len:
         rows[rIdx].rowIndex = rIdx
 
       linesPlan.add(FlowLoopTableLineLayout(
         line: ln,
         loopId: lp.loopId,
+        inlineOnCodeLine: rows.len == 1,
+        showInlineLabel: false,
         rows: rows))
 
   linesPlan.sort(proc(a, b: FlowLoopTableLineLayout): int =
     cmp(a.line, b.line))
 
   let tableStart = max(maxCodePx, maxInitialRightPx) + max(8.0, railGapPx)
+  # Decide per single-variable line whether there is horizontal room between
+  # the end of the source line and `tableStart` to show the variable label pill.
+  for i in 0 ..< linesPlan.len:
+    if linesPlan[i].inlineOnCodeLine and linesPlan[i].rows.len == 1:
+      let ln = linesPlan[i].line
+      let srcLen =
+        if ln >= 1 and ln <= sourceLines.len: sourceLines[ln - 1].len
+        else: 0
+      let lineEndPx = float(srcLen) * cw
+      let labelNeedPx = linesPlan[i].rows[0].initialCellWidthPx + 14.0
+      linesPlan[i].showInlineLabel = (tableStart - lineEndPx) >= labelNeedPx
+
   let tableViewport = max(240.0, editorContentWidthPx - tableStart - 16.0)
+  let fitZoom = computeFitZoomScale(
+    loops,
+    focusedLoopId = focusedLoopId,
+    viewportWidthPx = tableViewport,
+    minLegiblePx = minLegiblePx,
+    minShrinkPx = minShrinkPx)
   let timeline = computeZoomableLoopTimeline(
     loops,
     focusedLoopId = focusedLoopId,
@@ -2419,6 +2556,8 @@ func computeMultilineLoopTableLayout*(
   FlowMultilineLoopTablePlan(
     tableStartPx: tableStart,
     tableViewportPx: tableViewport,
+    labelColumnWidthPx: maxLabelW,
+    fitZoomScale: fitZoom,
     timeline: timeline,
     lines: linesPlan)
 

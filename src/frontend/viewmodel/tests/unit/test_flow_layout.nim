@@ -987,7 +987,7 @@ suite "Omniscience — Parallel Columns grid + legends + indentation":
 
 suite "Omniscience — Multiline between-lines annotations (1 variable per sub-line)":
 
-  test "assigns each variable its own separate sub-line directly beneath its column":
+  test "assigns each variable its own separate sub-line ordered rightmost-on-top to leftmost-on-bottom":
     let line = "    let total = a + b + c;"
     let values = @[
       FlowExprValueInput(name: "c", beforeText: "30000", hasBefore: true),
@@ -998,17 +998,18 @@ suite "Omniscience — Multiline between-lines annotations (1 variable per sub-l
     ]
     let anns = computeMultilineAnnotations(line, values, charWidthPx = 8.4)
     check anns.len == 4
-    # Sorted left-to-right by source column: total, a, b, c — each on its OWN sub-line!
-    check anns[0].name == "total" and anns[0].rowIndex == 0
-    check anns[0].targetCol == findExpressionColumn(line, "total")
+    # Sorted RIGHT-TO-LEFT by source column so vertical connectors never cross
+    # upper boxes: c (row 0, top) -> b (row 1) -> a (row 2) -> total (row 3, bottom)!
+    check anns[0].name == "c" and anns[0].rowIndex == 0
+    check anns[0].targetCol == findExpressionColumn(line, "c")
     check anns[0].needsConnector
-    check anns[0].value == "100→60000"
-    check anns[1].name == "a" and anns[1].rowIndex == 1
-    check anns[1].targetCol == findExpressionColumn(line, "a")
-    check anns[2].name == "b" and anns[2].rowIndex == 2
-    check anns[2].targetCol == findExpressionColumn(line, "b")
-    check anns[3].name == "c" and anns[3].rowIndex == 3
-    check anns[3].targetCol == findExpressionColumn(line, "c")
+    check anns[1].name == "b" and anns[1].rowIndex == 1
+    check anns[1].targetCol == findExpressionColumn(line, "b")
+    check anns[2].name == "a" and anns[2].rowIndex == 2
+    check anns[2].targetCol == findExpressionColumn(line, "a")
+    check anns[3].name == "total" and anns[3].rowIndex == 3
+    check anns[3].targetCol == findExpressionColumn(line, "total")
+    check anns[3].value == "100→60000"
 
     # Because every variable gets its own separate sub-line, each initial cell
     # sits directly below its exact identifier column with zero horizontal shifting!
@@ -1152,10 +1153,10 @@ suite "Omniscience — Zoomable Loop-Iteration Timeline":
     check abs(inner.totalWidthPx - outer.totalWidthPx) < 1e-6
 
     # Sibling 48-iter loop starts flush at the shared right-aligned rail (xPx = 0)
-    # and compresses to <= 4px/iter (ttContinuous pixel strip!)
+    # and stays compressed in `ttContinuous` (`< minShrinkPx`) while spanning cleanly.
     check not sibling.focused and sibling.compressed
     check sibling.tier == ttContinuous
-    check sibling.columnWidthPx <= 4.0
+    check sibling.columnWidthPx < 16.0
     check abs(sibling.xPx) < 1e-6
 
   test "focusing inner loop expands inner to legible values and stretches outer to frame it":
@@ -1179,7 +1180,7 @@ suite "Omniscience — Zoomable Loop-Iteration Timeline":
 
     check sibling.compressed
     check sibling.tier == ttContinuous
-    check sibling.columnWidthPx <= 4.0
+    check sibling.columnWidthPx < 16.0
     check abs(sibling.xPx) < 1e-6
 
   test "smooth zoom transitions cleanly across all three tiers":
@@ -1213,7 +1214,7 @@ suite "Omniscience — Zoomable Loop-Iteration Timeline":
       specs, focusedLoopId = 1, zoomScale = 1.0, viewportWidthPx = 520.0)
     let sibling = layout.tracks[2]
     check sibling.tier == ttContinuous
-    check sibling.columnWidthPx <= 4.0
+    check sibling.columnWidthPx < 16.0
 
     # Outside bounds -> no hit.
     check not resolveTimelineHover(specs, layout, 3, sibling.xPx - 2.0).hit
@@ -1280,16 +1281,24 @@ suite "Omniscience — Zoomable Loop-Iteration Timeline":
       src, loops, focusedLoopId = 2, zoomScale = 1.0,
       editorContentWidthPx = 960.0, charWidthPx = 8.4)
     check plan.lines.len == 2
-    # Line 5 has 3 variables (`debit`, `amount`, `fee`) -> 3 distinct sub-lines!
+    # Line 3 has a SINGLE variable (`budget`) -> inline directly on code line 3!
+    let line3 = plan.lines[0]
+    check line3.line == 3
+    check line3.inlineOnCodeLine
+    check line3.rows.len == 1 and line3.rows[0].name == "budget"
+
+    # Line 5 has 3 variables (`fee`, `amount`, `debit`) -> 3 distinct sub-lines
+    # ordered RIGHTMOST-on-top -> LEFTMOST-on-bottom so L-shaped connectors never cross!
     let line5 = plan.lines[1]
     check line5.line == 5
+    check not line5.inlineOnCodeLine
     check line5.rows.len == 3
-    check line5.rows[0].name == "debit" and line5.rows[0].rowIndex == 0
-    check line5.rows[0].targetCol == findExpressionColumn(src[4], "debit")
+    check line5.rows[0].name == "fee" and line5.rows[0].rowIndex == 0
+    check line5.rows[0].targetCol == findExpressionColumn(src[4], "fee")
     check line5.rows[1].name == "amount" and line5.rows[1].rowIndex == 1
     check line5.rows[1].targetCol == findExpressionColumn(src[4], "amount")
-    check line5.rows[2].name == "fee" and line5.rows[2].rowIndex == 2
-    check line5.rows[2].targetCol == findExpressionColumn(src[4], "fee")
+    check line5.rows[2].name == "debit" and line5.rows[2].rowIndex == 2
+    check line5.rows[2].targetCol == findExpressionColumn(src[4], "debit")
 
     # Shared right-aligned table rail sits cleanly past widest source line & initial cells.
     for row in line5.rows:
@@ -1312,3 +1321,32 @@ suite "Omniscience — Zoomable Loop-Iteration Timeline":
     check varHit.base.iteration == 7
     check varHit.variableName == "debit"
     check varHit.variableValue == $(100 + 7 * 3)
+
+  test "exponential zoom scrubbing follows exp curve with magnetic Fit attractor and parses typed values":
+    let specs = realisticNestedLoopSpecs()
+    let fitOuter = computeFitZoomScale(specs, focusedLoopId = 1, viewportWidthPx = 420.0)
+    let fitInner = computeFitZoomScale(specs, focusedLoopId = 2, viewportWidthPx = 420.0)
+    check fitOuter > 0.5 and fitOuter <= 1.5
+    check fitInner < fitOuter and fitInner >= TimelineMinZoom
+
+    # Dragging into the magnetic capture band around `fitZoom` snaps cleanly to `fitZoom`.
+    let nearFit = computeScrubZoom(startZoom = fitOuter * 1.03, dragDeltaPx = 0.0, fitZoom = fitOuter)
+    check nearFit.snappedToFit
+    check abs(nearFit.zoom - fitOuter) < 1e-9
+
+    # Dragging well past the shoulder follows pure monotonic exponential scaling.
+    let zPos = computeScrubZoom(startZoom = 1.0, dragDeltaPx = 60.0, fitZoom = 0.25)
+    let zMore = computeScrubZoom(startZoom = 1.0, dragDeltaPx = 120.0, fitZoom = 0.25)
+    let zNeg = computeScrubZoom(startZoom = 1.0, dragDeltaPx = -60.0, fitZoom = 0.25)
+    check not zPos.snappedToFit
+    check zNeg.zoom < 1.0 and 1.0 < zPos.zoom and zPos.zoom < zMore.zoom
+
+    # Numeric zoom input parser accepts fit, percentages, multipliers, and rejects junk.
+    let pFit = parseZoomInput("Fit", fitInner)
+    check pFit.ok and abs(pFit.zoom - fitInner) < 1e-9
+    let pPct = parseZoomInput("150%", fitOuter)
+    check pPct.ok and abs(pPct.zoom - 1.5) < 1e-9
+    let pMult = parseZoomInput("2.25x", fitOuter)
+    check pMult.ok and abs(pMult.zoom - 2.25) < 1e-9
+    let pBad = parseZoomInput("abc", fitOuter)
+    check not pBad.ok

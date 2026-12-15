@@ -99,10 +99,13 @@ proc fdmBatchReplaceViewZones(editor: MonacoEditor;
       }
       if (nodes) {
         for (var j = 0; j < nodes.length; j++) {
+          var marginNode = document.createElement('div');
+          marginNode.className = 'ct-flow-margin-zone';
           var id = accessor.addZone({
             afterLineNumber: afterLines[j],
             heightInPx: heights[j],
             domNode: nodes[j],
+            marginDomNode: marginNode,
             suppressMouseDown: true
           });
           added.push(id);
@@ -289,6 +292,109 @@ proc fdmBindSyncScroll(
   })(#, #, #, #)
 """.}
 
+proc fdmBindLoopSlider(
+    trackEl: dom.Element;
+    iterCount: int;
+    onPick: proc(iter: int)) {.importjs: """
+  (function(el, count, onPick) {
+    if (!el || count <= 1) return;
+    function pickFromClientX(cx) {
+      var r = el.getBoundingClientRect();
+      if (r.width <= 1) return;
+      var ratio = Math.max(0, Math.min(1, (cx - r.left) / r.width));
+      var idx = Math.round(ratio * (count - 1));
+      onPick(idx);
+    }
+    el.addEventListener('mousedown', function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      pickFromClientX(e.clientX);
+      function onMove(ev) {
+        ev.preventDefault();
+        pickFromClientX(ev.clientX);
+      }
+      function onUp() {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      }
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    });
+  })(#, #, #)
+""".}
+
+proc fdmBindZoomScrubber(
+    el: dom.Element;
+    onScrubMove: proc(dx: float);
+    onScrubEnd: proc(dx: float);
+    onClickEdit: proc()) {.importjs: """
+  (function(el, onMoveCb, onEndCb, onClickEdit) {
+    if (!el) return;
+    el.addEventListener('mousedown', function(e) {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      var startX = e.clientX;
+      var dragged = false;
+      function onMove(ev) {
+        var dx = ev.clientX - startX;
+        if (!dragged && Math.abs(dx) > 3) {
+          dragged = true;
+          document.body.style.cursor = 'ew-resize';
+        }
+        if (dragged) {
+          ev.preventDefault();
+          onMoveCb(dx);
+        }
+      }
+      function onUp(ev) {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        document.body.style.cursor = '';
+        if (dragged) {
+          onEndCb(ev.clientX - startX);
+        } else {
+          onClickEdit();
+        }
+      }
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    });
+  })(#, #, #, #)
+""".}
+
+proc fdmBindZoomInput(
+    inputEl: dom.Element;
+    onCommit: proc(val: cstring);
+    onCancel: proc()) {.importjs: """
+  (function(inp, onCommit, onCancel) {
+    if (!inp) return;
+    var done = false;
+    function commit() {
+      if (done) return;
+      done = true;
+      onCommit(inp.value || '');
+    }
+    function cancel() {
+      if (done) return;
+      done = true;
+      onCancel();
+    }
+    inp.addEventListener('mousedown', function(e) { e.stopPropagation(); });
+    inp.addEventListener('keydown', function(e) {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); commit(); }
+      else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+    });
+    inp.addEventListener('blur', function() { commit(); });
+    setTimeout(function() {
+      try { inp.focus(); inp.select(); } catch (err) {}
+    }, 0);
+  })(#, #, #)
+""".}
+
+proc fdmSetScrollLeft(el: dom.Element; sl: float) {.importjs: "(function(e, s){ if (e) e.scrollLeft = s; })(#, #)".}
+
 proc fdmApplyScrollLeftAll(surfaceRoot: dom.Node; scrollLeft: float) {.importjs: """
   (function(root, sl) {
     if (!root) return;
@@ -321,6 +427,10 @@ proc fdmPositionFloating(el: dom.Element; surfaceRoot: dom.Element;
 
 proc fdmClearElement(el: dom.Node) {.importjs: "(function(el){ if (el) el.innerHTML = ''; })(#)".}
 
+proc fdmSetInnerHtml(el: dom.Node; html: cstring) {.importjs: "(function(el, h){ if (el) el.innerHTML = h; })(#, #)".}
+
+const EyeIconSvg = """<svg class="ct-flow-eye-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="3"/></svg>"""
+
 proc fdmAddClass(el: dom.Element; cls: cstring) {.importjs: "(function(el, c){ if (el) el.classList.add(c); })(#, #)".}
 proc fdmRemoveClass(el: dom.Element; cls: cstring) {.importjs: "(function(el, c){ if (el) el.classList.remove(c); })(#, #)".}
 
@@ -338,6 +448,13 @@ proc fdmGetContentLeft(editor: MonacoEditor): int {.importjs: """
   (function(e) {
     var info = e && typeof e.getLayoutInfo === 'function' ? e.getLayoutInfo() : null;
     return info ? (info.contentLeft | 0) : 0;
+  })(#)
+""".}
+
+proc fdmGetVerticalScrollbarWidth(editor: MonacoEditor): int {.importjs: """
+  (function(e) {
+    var info = e && typeof e.getLayoutInfo === 'function' ? e.getLayoutInfo() : null;
+    return info ? (info.verticalScrollbarWidth | 0) : 14;
   })(#)
 """.}
 
@@ -457,7 +574,7 @@ proc buildValueChipDom(name, displayText, beforeText, afterText: string;
     eyeBtn.setAttribute(cstring"type", cstring"button")
     eyeBtn.setAttribute(cstring"title", cstring"Show full value")
     eyeBtn.setAttribute(cstring"aria-label", cstring("Show full value for " & name))
-    fdmText(eyeBtn, "👁")
+    fdmSetInnerHtml(eyeBtn, cstring(EyeIconSvg))
     let meta = TruncatedValueMeta(name: name, fullValue: fullValue, tooltip: tooltip)
     let cb = onShowFull
     fdmBindClickWithRect(eyeBtn, proc(x, y: float) =
@@ -510,6 +627,18 @@ proc bindFilterChoice(el: dom.Node; flt: FlowValueDisplayFilter;
 proc bindLoopFocusClick(el: dom.Node; loopId: int; onFocus: proc(id: int)) =
   fdmBindClick(el, proc() = onFocus(loopId))
 
+proc bindLoopIterClick(el: dom.Node; loopId, iter: int;
+                       onPick: proc(id, it: int)) =
+  fdmBindClick(el, proc() = onPick(loopId, iter))
+
+proc bindLoopStepClick(el: dom.Node; loopId, delta: int;
+                       onStep: proc(id, d: int)) =
+  fdmBindClick(el, proc() = onStep(loopId, delta))
+
+proc bindLoopSliderEvents(el: dom.Element; loopId, count: int;
+                          onPick: proc(id, it: int)) =
+  fdmBindLoopSlider(el, count, proc(it: int) = onPick(loopId, it))
+
 proc bindLoopTrackEvents(
     trackEl: dom.Element;
     specs: seq[TimelineLoopSpec];
@@ -554,7 +683,20 @@ proc mountFlowDisplayModesInMonaco*(
   var currentFilter = fvdfBeforeAndAfter
   var focusedLoopId = timelineFocusedLoopId
   var zoomScale = clamp(timelineZoomScale, TimelineMinZoom, TimelineMaxZoom)
+  var editingZoom = false
+  var snappedToFitFeedback = false
   var tableScrollLeft = 0.0
+  var activeIterByLoop = initTable[int, int]()
+  # Default current iterations so the active column highlight is immediately
+  # visible above the fold in both Outer Focused (`Batch 1`) and Inner Focused (`b0·i2`).
+  if timelineFocusedLoopId == 2:
+    activeIterByLoop[1] = 0
+    activeIterByLoop[2] = 2
+    activeIterByLoop[3] = 12
+  else:
+    activeIterByLoop[1] = 1
+    activeIterByLoop[2] = 18
+    activeIterByLoop[3] = 12
   var disposed = false
 
   # Outer editor surface (real Monaco sits directly inside).
@@ -820,7 +962,7 @@ proc mountFlowDisplayModesInMonaco*(
                      endLineNumber: 9, endColumn: eCol },
           options: js{ isWholeLine: false, inlineClassName: cstring"line-flow-skip" }
         })
-      # Condition highlight `debit <= 300` on line 7.
+      # Condition highlight `debit <= 300` on line 7 (continuous range backdrop, zero token notches).
       let line7 = dispScenario.lines[6].text
       let condPos = line7.find("debit <= 300")
       if condPos >= 0:
@@ -829,7 +971,7 @@ proc mountFlowDisplayModesInMonaco*(
         decs.add(js{
           range: js{ startLineNumber: 7, startColumn: sCol,
                      endLineNumber: 7, endColumn: eCol },
-          options: js{ isWholeLine: false, inlineClassName: cstring"flow-cond-true" }
+          options: js{ isWholeLine: false, className: cstring"flow-cond-true" }
         })
     else:
       # Condition highlight `deb <= 52` on line 9 of `batch_verifier.nr`.
@@ -841,7 +983,7 @@ proc mountFlowDisplayModesInMonaco*(
         decs.add(js{
           range: js{ startLineNumber: 9, startColumn: sCol,
                      endLineNumber: 9, endColumn: eCol },
-          options: js{ isWholeLine: false, inlineClassName: cstring"flow-cond-true" }
+          options: js{ isWholeLine: false, className: cstring"flow-cond-true" }
         })
 
     if baseDecoCollection.isNil:
@@ -873,34 +1015,42 @@ proc mountFlowDisplayModesInMonaco*(
     let contentW = float(editor.udContentWidth())
     let maxCodePx = float(editor.udMaxLineOffset(annotatedLines))
     let railLeftPx = int(ceil(maxCodePx)) + 6
-    let availRight = max(320.0, contentW - float(railLeftPx) - 2.0)
-    let valCap = if availRight < 480.0: 5 else: 12
+    let availRight = max(320.0, contentW - float(railLeftPx) - 6.0)
+    let valCap = if availRight < 420.0: 5 elif availRight < 520.0: 8 else: 12
     let grid = computeParallelColumnGrid(inputs, tabSize = 4, filter = currentFilter,
                                          maxValueChars = valCap)
     let cw = editor.reviewCharWidthPx(DefaultEditorFontSize)
 
-    # Measure each column's exact widest glyph string so ZERO digits or headers
-    # clip even inside a compact 736px component panel!
+    # Measure each column's exact widest glyph string so ZERO digits clip AND all
+    # 7 columns fit cleanly inside a 746px component panel without clipping `debit` / `ok`.
     var colWidths: seq[int] = @[]
     for cIdx, col in grid.legend:
-      var maxTextChars = col.name.len
+      var maxGlyphChars = col.name.len
       var hasTrunc = false
       var hasArrow = false
       for row in grid.rows:
         if cIdx < row.cells.len and row.cells[cIdx].present:
           let cell = row.cells[cIdx]
-          let glyphChars = cell.displayText.replace("→", ">").replace("…", ".").len
-          if glyphChars > maxTextChars:
-            maxTextChars = glyphChars
+          let glyphChars =
+            case cell.mode
+            of fvmBeforeAndAfter:
+              cell.beforeText.replace("…", ".").len + 1 + cell.afterText.replace("…", ".").len
+            of fvmAfter:
+              let aStr = if cell.afterText.len > 0: cell.afterText else: cell.displayText.replace("→", "")
+              1 + aStr.replace("…", ".").len
+            of fvmBefore:
+              cell.displayText.replace("…", ".").len
+          if glyphChars > maxGlyphChars:
+            maxGlyphChars = glyphChars
           if cell.truncated:
             hasTrunc = true
           if cell.mode == fvmBeforeAndAfter or cell.mode == fvmAfter:
             hasArrow = true
-      let eyePad = if hasTrunc: 18.0 else: 0.0
+      let eyePad = if hasTrunc: 16.0 else: 0.0
       let arrowPad = if hasArrow: 2.0 else: 0.0
-      # Compact Parallel chip text is 0.6875rem (~6.8px/glyph) + 12px cell+chip pad.
-      let glyphPx = min(cw * 0.72, 7.0)
-      let desired = clamp(float(maxTextChars) * glyphPx + 13.0 + arrowPad + eyePad, 34.0, 124.0)
+      # Compact Parallel chip font is 0.68rem (~10.9px -> ~6.5px/char) + 12px cell+chip pad.
+      let glyphPx = min(max(cw * 0.78, 6.4), 7.2)
+      let desired = clamp(float(maxGlyphChars) * glyphPx + 14.0 + arrowPad + eyePad, 36.0, 152.0)
       colWidths.add(int(ceil(desired)))
 
     # 1. Column-header legend ViewZone right above the first evaluated line (after line 1).
@@ -914,18 +1064,34 @@ proc mountFlowDisplayModesInMonaco*(
       fdmText(hdrCell, col.name)
       legendInner.appendChild(hdrCell)
     legendZone.appendChild(legendInner)
-    addZonesBatched(@[FlowZoneSpec(afterLine: 1, heightPx: 22, domNode: legendZone)])
+    addZonesBatched(@[FlowZoneSpec(afterLine: 1, heightPx: 28, domNode: legendZone)])
 
-    # 2. One Monaco ContentWidget per annotated line aligned to `railLeftPx`.
-    for row in grid.rows:
+    # Map annotated rows by line index so EVERY line in the body gets continuous
+    # vertical column gridlines (never vanishing on unannotated lines!).
+    var rowIdxByLine = initTable[int, int]()
+    var minLine = int.high
+    var maxLine = 0
+    for rIdx, row in grid.rows:
+      rowIdxByLine[row.line] = rIdx
+      if row.line < minLine: minLine = row.line
+      if row.line > maxLine: maxLine = row.line
+    if minLine > maxLine:
+      return
+    let lastBodyLine = max(maxLine, dispScenario.lines.len)
+
+    # 2. One Monaco ContentWidget per line across `minLine..lastBodyLine` aligned to `railLeftPx`.
+    for lnNum in minLine .. lastBodyLine:
       let hostDiv = fdmCreateEl("div", "ct-flow-parallel-widget-host")
       let rowDiv = fdmCreateEl("div", "ct-flow-parallel-row")
       fdmSetStyle(rowDiv, "marginLeft", $railLeftPx & "px")
-      rowDiv.setAttribute(cstring"data-flow-line", cstring($row.line))
-      for i, cell in row.cells:
+      rowDiv.setAttribute(cstring"data-flow-line", cstring($lnNum))
+      let hasRow = rowIdxByLine.hasKey(lnNum)
+      let rowIdx = if hasRow: rowIdxByLine[lnNum] else: -1
+      for i in 0 ..< grid.legend.len:
         let slot = fdmCreateEl("div", "ct-flow-parallel-cell")
         fdmSetStyle(slot, "width", $colWidths[i] & "px")
-        if cell.present:
+        if hasRow and i < grid.rows[rowIdx].cells.len and grid.rows[rowIdx].cells[i].present:
+          let cell = grid.rows[rowIdx].cells[i]
           let chip = buildValueChipDom(
             name = cell.name,
             displayText = cell.displayText,
@@ -941,19 +1107,23 @@ proc mountFlowDisplayModesInMonaco*(
           slot.appendChild(chip)
         rowDiv.appendChild(slot)
       hostDiv.appendChild(rowDiv)
-      let wid = udContentWidget(cstring(fmt"ct-flow-par-{scope}-{row.line}"),
-                                hostDiv, row.line)
+      let wid = udContentWidget(cstring(fmt"ct-flow-par-{scope}-{lnNum}"),
+                                hostDiv, lnNum)
       editor.udAddContentWidget(wid)
       contentWidgets.add(wid)
 
   # -------------------------------------------------------------------------
-  # Mode 2: Multiline (1 Variable Per Separate Sub-Line, Directly Below Variable!)
+  # Mode 2: Multiline (1 Variable Per Separate Sub-Line, Rightmost-on-Top ->
+  #         Leftmost-on-Bottom with Unobstructed Full-Height Connectors!)
   # -------------------------------------------------------------------------
   proc renderMultilineMode() =
     let cw = editor.reviewCharWidthPx(DefaultEditorFontSize)
     var zones: seq[FlowZoneSpec] = @[]
-    const SubLineH = 21
-    const ZonePad = 2
+    const ZoneTopPad = 9
+    const BoxH = 24
+    const RowGap = 5
+    const SubLineStride = BoxH + RowGap  # 29px per variable row
+    const ZoneBottomPad = 9
 
     for ln in dispScenario.lines:
       if ln.values.len == 0:
@@ -964,16 +1134,20 @@ proc mountFlowDisplayModesInMonaco*(
       if anns.len == 0:
         continue
 
+      let zoneH = ZoneTopPad + anns.len * SubLineStride - RowGap + ZoneBottomPad
       let zoneEl = fdmCreateEl("div", "flow-view-zone ct-flow-ml-zone")
       zoneEl.setAttribute(cstring"data-flow-line", cstring($ln.line))
       zoneEl.setAttribute(cstring"data-flow-var-count", cstring($anns.len))
 
       for ann in anns:
+        let topPx = ZoneTopPad + ann.rowIndex * SubLineStride
         let subEl = fdmCreateEl("div", "ct-flow-ml-subline")
         subEl.setAttribute(cstring"data-flow-line", cstring($ln.line))
         subEl.setAttribute(cstring"data-flow-var", cstring(ann.name))
         subEl.setAttribute(cstring"data-flow-row-index", cstring($ann.rowIndex))
         subEl.setAttribute(cstring"data-flow-target-col", cstring($ann.targetCol))
+        fdmSetStyle(subEl, "top", $topPx & "px")
+        fdmSetStyle(subEl, "height", $BoxH & "px")
 
         # Exact pixel offset from Monaco directly below this variable token!
         let xPx =
@@ -982,14 +1156,24 @@ proc mountFlowDisplayModesInMonaco*(
           else:
             fdmGetOffsetForColumn(editor, ln.line, ln.text.len + 1) + 16.0
 
+        # True full-height vertical connector stem centered under 1-char tokens
+        # (`min(tokenW/2, 10)`) starting 2px below the source line (clear of green
+        # condition underlines) and reaching cleanly to the box top border.
+        if ann.needsConnector:
+          let stemOffset = min(float(ann.name.len) * cw * 0.5, 10.0)
+          let stem = fdmCreateEl("div",
+            "ct-flow-ml-connector" & (if ann.changed: " is-changed" else: ""))
+          fdmSetStyle(stem, "left", fmt"{xPx + stemOffset:.1f}px")
+          fdmSetStyle(stem, "top", "2px")
+          fdmSetStyle(stem, "height", $(topPx - 1) & "px")
+          stem.setAttribute(cstring"data-connector-var", cstring(ann.name))
+          stem.setAttribute(cstring"data-connector-row", cstring($ann.rowIndex))
+          zoneEl.appendChild(stem)
+
         let cellWrap = fdmCreateEl("div", "ct-flow-ml-cell-wrap")
         fdmSetStyle(cellWrap, "left", fmt"{xPx:.1f}px")
         cellWrap.setAttribute(cstring"data-flow-var", cstring(ann.name))
         cellWrap.setAttribute(cstring"data-flow-row-index", cstring($ann.rowIndex))
-
-        if ann.needsConnector:
-          let tick = fdmCreateEl("span", "ct-flow-ml-tick")
-          cellWrap.appendChild(tick)
 
         let chip = buildValueChipDom(
           name = ann.name,
@@ -1010,7 +1194,7 @@ proc mountFlowDisplayModesInMonaco*(
 
       zones.add(FlowZoneSpec(
         afterLine: ln.line,
-        heightPx: anns.len * SubLineH + ZonePad,
+        heightPx: zoneH,
         domNode: zoneEl))
 
     addZonesBatched(zones)
@@ -1029,48 +1213,63 @@ proc mountFlowDisplayModesInMonaco*(
       for idx, inlay in inlays:
         let lineNum = ln.line
         let col = inlay.anchorColumn
-        let contentStr =
-          case inlay.mode
-          of fvmBeforeAndAfter:
-            " " & inlay.beforeText & "→" & inlay.afterText &
-              (if inlay.truncated: " 👁" else: "") & " "
-          of fvmAfter:
-            " →" & inlay.afterText & (if inlay.truncated: " 👁" else: "") & " "
-          of fvmBefore:
-            " =" & inlay.displayText & (if inlay.truncated: " 👁" else: "") & " "
         let popKey = fmt"ct-flow-inlay-pop-{lineNum}-{idx}"
-        var cls = "ct-flow-inline-inlay"
-        if inlay.changed:
-          cls.add(" ct-flow-inline-changed")
+        let truncCls = if inlay.truncated: " ct-flow-inline-truncated " & popKey else: ""
         if inlay.truncated:
-          cls.add(" ct-flow-inline-truncated " & popKey)
           truncatedInlayMap[popKey] = TruncatedValueMeta(
             name: inlay.name,
             fullValue: inlay.fullText,
             tooltip: "Click to inspect full 254-bit Field value")
 
-        let cContent = cstring(contentStr)
-        let cClass = cstring(cls)
-        let cCursor = cstring(if inlay.truncated: "pointer" else: "default")
-        decs.add(js{
-          range: js{
-            startLineNumber: lineNum,
-            startColumn: col,
-            endLineNumber: lineNum,
-            endColumn: col
-          },
-          options: js{
-            showIfCollapsed: true,
-            after: js{
-              content: cContent,
-              inlineClassName: cClass,
-              inlineClassNameAffectsLetterSpacing: true,
-              cursorStops: 0
+        # Refine right gap cleanly when followed by closing punctuation:
+        # commas/semicolons stay snug, while closing brackets/parens keep slight air.
+        let nextCh = if col >= 1 and col <= ln.text.len: ln.text[col - 1] else: ' '
+        let tightRightCls =
+          if nextCh in {',', ';'}: " ct-flow-inline-tight-r"
+          elif nextCh in {')', ']', '}'}: " ct-flow-inline-paren-r"
+          else: ""
+        let hoverVal = cstring(inlay.name & " = `" & inlay.fullText & "`")
+
+        proc pushInlayPart(txt, cls: string) =
+          decs.add(js{
+            range: js{
+              startLineNumber: lineNum,
+              startColumn: col,
+              endLineNumber: lineNum,
+              endColumn: col
             },
-            hoverMessage: js{ value: cstring(inlay.name & " = `" & inlay.fullText & "`") }
-          }
-        })
-        discard cCursor
+            options: js{
+              showIfCollapsed: true,
+              after: js{
+                content: cstring(txt),
+                inlineClassName: cstring(cls),
+                inlineClassNameAffectsLetterSpacing: true,
+                cursorStops: 0
+              },
+              hoverMessage: js{ value: hoverVal }
+            }
+          })
+
+        # Match the EXACT cross-mode semantic palette:
+        #   - Before→After: muted `before` + blue `→` + warm gold `after`
+        #   - After write:  blue `→` + warm gold `after`
+        #   - Before read:  muted `=` + crisp value
+        case inlay.mode
+        of fvmBeforeAndAfter:
+          pushInlayPart(inlay.beforeText,
+            "ct-flow-inline-inlay ct-flow-inline-changed ct-flow-inline-seg-l ct-flow-inline-seg-before" & truncCls)
+          pushInlayPart("→",
+            "ct-flow-inline-inlay ct-flow-inline-changed ct-flow-inline-seg-m ct-flow-inline-seg-arrow" & truncCls)
+          pushInlayPart(inlay.afterText,
+            "ct-flow-inline-inlay ct-flow-inline-changed ct-flow-inline-seg-r ct-flow-inline-seg-after" & truncCls & tightRightCls)
+        of fvmAfter:
+          pushInlayPart("→",
+            "ct-flow-inline-inlay ct-flow-inline-write ct-flow-inline-seg-l ct-flow-inline-seg-arrow" & truncCls)
+          pushInlayPart(inlay.afterText,
+            "ct-flow-inline-inlay ct-flow-inline-write ct-flow-inline-seg-r ct-flow-inline-seg-after" & truncCls & tightRightCls)
+        of fvmBefore:
+          pushInlayPart("=" & inlay.displayText,
+            "ct-flow-inline-inlay" & truncCls & tightRightCls)
 
     if inlineDecoCollection.isNil:
       inlineDecoCollection = editor.udCreateDecorationsCollection(decs.toJs)
@@ -1078,7 +1277,16 @@ proc mountFlowDisplayModesInMonaco*(
       inlineDecoCollection.udCollectionSet(decs.toJs)
 
   # -------------------------------------------------------------------------
-  # Mode 4: In-Editor Zoomable Loop-Iteration Table (Multiline Variation!)
+  # Mode 4: In-Editor Zoomable Loop-Iteration Table
+  #   1) Native loop iteration slider stays on the loop header line
+  #   2) Zoom indicator on the same slider line: `<` / `>` / `Fit` / type / drag
+  #      (exponential drag curve with magnetic attractor around `Fit`)
+  #   3) Multi-variable lines: compact labels right-aligned immediately before
+  #      the columns, linked by non-crossing L-shaped dotted connectors (down
+  #      from source variable -> right to label; rightmost on top, leftmost bottom)
+  #   4) Single-variable lines: columns inline on the SAME code line (with or
+  #      without variable indicator label depending on available horizontal space)
+  #   5) Active/current iteration clearly highlighted in column styling!
   # -------------------------------------------------------------------------
   proc renderLoopTimelineMode() =
     let cw = editor.reviewCharWidthPx(DefaultEditorFontSize)
@@ -1096,7 +1304,7 @@ proc mountFlowDisplayModesInMonaco*(
         loopBodyLines.add(i)
     let maxCodePx = float(editor.udMaxLineOffset(loopBodyLines))
 
-    # First pass via shared ViewModel to gather variable sub-rows & initial cells.
+    # First pass via shared ViewModel to gather variable sub-rows & layout metadata.
     let plan = computeMultilineLoopTableLayout(
       tlScenario.sourceLines,
       tlScenario.loops,
@@ -1104,44 +1312,43 @@ proc mountFlowDisplayModesInMonaco*(
       zoomScale = zoomScale,
       editorContentWidthPx = contentW,
       charWidthPx = cw,
-      railGapPx = 14.0,
-      minLegiblePx = 74.0,
+      railGapPx = 12.0,
+      minLegiblePx = 68.0,
       minShrinkPx = 14.0)
 
-    # Measure exact Monaco right edge of every variable's initial cell so the
-    # shared right-aligned table rail sits cleanly past EVERY loop code line & cell.
-    var maxInitRightPx = maxCodePx
-    for lineLayout in plan.lines:
-      for row in lineLayout.rows:
-        let varX =
-          if row.foundInSource:
-            fdmGetOffsetForColumn(editor, lineLayout.line, row.targetCol + 1)
-          else:
-            maxCodePx
-        let initRight = varX + row.initialCellWidthPx
-        if initRight > maxInitRightPx:
-          maxInitRightPx = initRight
+    # Reserve clean space past the widest code line AND past the focused header
+    # slider + zoom control (`minHeaderLeftPx`), and subtract Monaco's vertical
+    # scrollbar width so the rightmost column & fade mask never touch the scrollbar.
+    let minHeaderLeftPx = 294.0
+    let tableStartPx = int(ceil(max(maxCodePx + 14.0, minHeaderLeftPx)))
+    let scrollbarW = float(max(12, fdmGetVerticalScrollbarWidth(editor)))
+    let tableViewportPx = max(220.0, contentW - float(tableStartPx) - scrollbarW - 10.0)
 
-    let tableStartPx = int(ceil(maxInitRightPx)) + 14
-    # Reserve 18px on the right so the table viewport terminates cleanly to the
-    # left of Monaco's 14px vertical scrollbar gutter (zero bleed or digit clipping).
-    let tableViewportPx = max(240.0, contentW - float(tableStartPx) - 18.0)
+    let fitZoom = computeFitZoomScale(
+      tlScenario.loops,
+      focusedLoopId = focusedLoopId,
+      viewportWidthPx = tableViewportPx,
+      minLegiblePx = 68.0,
+      minShrinkPx = 14.0)
 
     let timeline = computeZoomableLoopTimeline(
       tlScenario.loops,
       focusedLoopId = focusedLoopId,
       zoomScale = zoomScale,
       viewportWidthPx = tableViewportPx,
-      minLegiblePx = 74.0,
+      minLegiblePx = 68.0,
       minShrinkPx = 14.0)
 
-    # Clamp synchronized scrollLeft to new totalWidthPx.
     let maxScroll = max(0.0, timeline.totalWidthPx - tableViewportPx)
     if tableScrollLeft > maxScroll:
       tableScrollLeft = maxScroll
 
+    let isAtFit = abs(zoomScale - fitZoom) <= max(0.015 * fitZoom, 0.008)
+
     surface.setAttribute(cstring"data-focused-loop", cstring($timeline.focusedLoopId))
-    surface.setAttribute(cstring"data-zoom-scale", cstring(fmt"{timeline.zoomScale:.2f}"))
+    surface.setAttribute(cstring"data-zoom-scale", cstring(fmt"{timeline.zoomScale:.3f}"))
+    surface.setAttribute(cstring"data-fit-zoom", cstring(fmt"{fitZoom:.3f}"))
+    surface.setAttribute(cstring"data-at-fit", cstring(if isAtFit: "true" else: "false"))
     surface.setAttribute(cstring"data-table-start-px", cstring($tableStartPx))
 
     proc findTrack(loopId: int): TimelineLoopTrack =
@@ -1150,31 +1357,209 @@ proc mountFlowDisplayModesInMonaco*(
           return tr
       timeline.tracks[0]
 
+    proc activeIterFor(loopId, count: int): int =
+      if count <= 0: return 0
+      let raw = if activeIterByLoop.hasKey(loopId): activeIterByLoop[loopId] else: 0
+      clamp(raw, 0, count - 1)
+
+    proc setActiveIter(loopId, iter: int) =
+      var targetCount = 1
+      var targetParent = -1
+      for lp in tlScenario.loops:
+        if lp.loopId == loopId:
+          targetCount = max(1, lp.iterationCount)
+          targetParent = lp.parentLoopId
+          break
+      let clamped = clamp(iter, 0, targetCount - 1)
+      activeIterByLoop[loopId] = clamped
+      # Sync parent loop iteration when a nested child loop scrubs, and vice versa.
+      if targetParent >= 0:
+        for lp in tlScenario.loops:
+          if lp.loopId == targetParent and lp.iterationCount > 0:
+            let perParent = max(1, targetCount div lp.iterationCount)
+            activeIterByLoop[targetParent] = clamp(clamped div perParent, 0, lp.iterationCount - 1)
+            break
+      else:
+        for lp in tlScenario.loops:
+          if lp.parentLoopId == loopId and lp.iterationCount > 0:
+            let perParent = max(1, lp.iterationCount div targetCount)
+            let curChild = activeIterFor(lp.loopId, lp.iterationCount)
+            if (curChild div perParent) != clamped:
+              activeIterByLoop[lp.loopId] = clamp(clamped * perParent, 0, lp.iterationCount - 1)
+      # Keep active iteration scrolled into view if focused track overflows.
+      let tr = findTrack(loopId)
+      if tr.focused and clamped < tr.columns.len:
+        let col = tr.columns[clamped]
+        if col.xPx < tableScrollLeft:
+          tableScrollLeft = max(0.0, col.xPx - 12.0)
+        elif col.xPx + col.widthPx > tableScrollLeft + tableViewportPx:
+          tableScrollLeft = min(maxScroll, col.xPx + col.widthPx - tableViewportPx + 12.0)
+      if repaintFn != nil: repaintFn()
+
+    proc stepActiveIter(loopId, delta: int) =
+      for lp in tlScenario.loops:
+        if lp.loopId == loopId:
+          let cur = activeIterFor(loopId, lp.iterationCount)
+          setActiveIter(loopId, cur + delta)
+          return
+
     proc applyFocus(newLoopId: int) =
       if focusedLoopId != newLoopId:
         focusedLoopId = newLoopId
+        editingZoom = false
+        snappedToFitFeedback = false
         tableScrollLeft = 0.0
         if repaintFn != nil: repaintFn()
 
-    proc applyZoomDelta(factor: float) =
-      let nextZoom = clamp(zoomScale * factor, TimelineMinZoom, TimelineMaxZoom)
-      if abs(nextZoom - zoomScale) > 1e-4:
-        zoomScale = nextZoom
+    proc applyZoomExact(nextZ: float; snapFb: bool = false) =
+      let clamped = clamp(nextZ, TimelineMinZoom, TimelineMaxZoom)
+      snappedToFitFeedback = snapFb
+      if abs(clamped - zoomScale) > 1e-4 or snapFb:
+        zoomScale = clamped
         if repaintFn != nil: repaintFn()
+
+    proc applyZoomDelta(factor: float) =
+      editingZoom = false
+      let raw = clamp(zoomScale * factor, TimelineMinZoom, TimelineMaxZoom)
+      # Snap cleanly to Fit when stepping across its neighborhood.
+      let snap =
+        if abs(ln(raw / fitZoom)) <= 0.06: (fitZoom, true)
+        else: (raw, false)
+      applyZoomExact(snap[0], snap[1])
 
     proc handleWheelZoom(deltaY: float) =
       if deltaY < 0.0: applyZoomDelta(1.16)
       elif deltaY > 0.0: applyZoomDelta(1.0 / 1.16)
 
-    var zones: seq[FlowZoneSpec] = @[]
-    const HeaderZoneH = 22
-    const SubLineH = 19
-    const ZonePad = 2
+    proc formatZoomPercent(z: float): string =
+      let pct = int(round(z * 100.0))
+      $pct & "%"
 
-    # 1. Slim Loop Header ViewZone directly above each `for` line (`firstLine - 1`).
+    # Helper to build the right-aligned iteration track (`ttValues` / `ttShrinked` / `ttContinuous`)
+    # used identically by multi-variable ViewZone rows AND single-variable inline rows!
+    proc buildIterationTrackDom(
+        tr: TimelineLoopTrack;
+        lpId: int;
+        varName: string;
+        perIterValues: seq[TimelineIterValue];
+        activeIter: int;
+        tableOverflows: bool): dom.Element =
+      let scrollBox = fdmCreateEl("div",
+        "ct-flow-loop-table-scroll ct-flow-loop-row-scroll" &
+        (if tableOverflows: " is-overflowing" else: ""))
+      fdmSetStyle(scrollBox, "left", $tableStartPx & "px")
+      fdmSetStyle(scrollBox, "width", fmt"{tableViewportPx:.1f}px")
+
+      let trackEl = fdmCreateEl("div", "ct-flow-loop-cells-track tier-" & $tr.tier)
+      fdmSetStyle(trackEl, "width", fmt"{tr.totalWidthPx:.1f}px")
+      trackEl.setAttribute(cstring"data-loop-id", cstring($lpId))
+      trackEl.setAttribute(cstring"data-flow-var", cstring(varName))
+      trackEl.setAttribute(cstring"data-loop-tier", cstring($tr.tier))
+
+      case tr.tier
+      of ttValues:
+        for col in tr.columns:
+          let iterIdx = col.iteration
+          let isActiveCol = iterIdx == activeIter
+          let v =
+            if iterIdx < perIterValues.len: perIterValues[iterIdx]
+            else: TimelineIterValue(name: varName)
+          let (txt, isDelta) = formatIterCellText(v)
+          let cellSkipped = col.branchState == tbsNotTaken and (not v.changed) and
+                            v.beforeText.len > 0 and v.beforeText == v.afterText
+          let cellEl = fdmCreateEl("div",
+            "ct-flow-loop-val-cell" &
+            (if v.changed or isDelta: " is-changed" else: "") &
+            (if isActiveCol: " is-active-iter" else: "") &
+            (if tr.stretched: " is-stretched-cell" else: "") &
+            (if cellSkipped: " is-not-taken" else: ""))
+          fdmSetStyle(cellEl, "width", fmt"{col.widthPx:.2f}px")
+          cellEl.setAttribute(cstring"data-iter-idx", cstring($iterIdx))
+          let valSpan = fdmCreateEl("span", "ct-flow-loop-val-text")
+          if isDelta and v.beforeText.len > 0 and v.afterText.len > 0:
+            let bEl = fdmCreateEl("span", "ct-flow-val-before")
+            fdmText(bEl, v.beforeText)
+            let arEl = fdmCreateEl("span", "ct-flow-val-arrow")
+            fdmText(arEl, "→")
+            let aEl = fdmCreateEl("span", "ct-flow-val-after")
+            fdmText(aEl, v.afterText)
+            valSpan.appendChild(bEl)
+            valSpan.appendChild(arEl)
+            valSpan.appendChild(aEl)
+          else:
+            fdmText(valSpan, txt)
+          cellEl.appendChild(valSpan)
+          bindLoopIterClick(cellEl, lpId, iterIdx, setActiveIter)
+          trackEl.appendChild(cellEl)
+      of ttShrinked:
+        for col in tr.columns:
+          let iterIdx = col.iteration
+          let isActiveCol = iterIdx == activeIter
+          let v =
+            if iterIdx < perIterValues.len: perIterValues[iterIdx]
+            else: TimelineIterValue(name: varName)
+          let tickCell = fdmCreateEl("div",
+            "ct-flow-loop-shrink-cell" &
+            (if v.changed: " is-changed" else: "") &
+            (if isActiveCol: " is-active-iter" else: "") &
+            (if col.branchState == tbsNotTaken: " is-not-taken"
+             elif col.branchState == tbsWarning: " is-warning"
+             else: ""))
+          fdmSetStyle(tickCell, "width", fmt"{col.widthPx:.2f}px")
+          bindLoopIterClick(tickCell, lpId, iterIdx, setActiveIter)
+          trackEl.appendChild(tickCell)
+      of ttContinuous:
+        let strip = fdmCreateEl("div", "ct-flow-loop-cont-strip")
+        fdmSetStyle(strip, "width", fmt"{tr.totalWidthPx:.1f}px")
+        fdmSetStyle(strip, "backgroundImage",
+                    continuousStripGradient(tr, perIterValues, isLight))
+        if tr.parentLoopId >= 0:
+          let parentTr = findTrack(tr.parentLoopId)
+          for pIdx in 1 ..< parentTr.columns.len:
+            let divider = fdmCreateEl("span", "ct-flow-loop-cont-divider")
+            fdmSetStyle(divider, "left", fmt"{parentTr.columns[pIdx].xPx:.1f}px")
+            strip.appendChild(divider)
+        # Persistent current-iteration marker needle on compressed strips!
+        if activeIter >= 0 and activeIter < tr.columns.len:
+          let actCol = tr.columns[activeIter]
+          let needle = fdmCreateEl("span", "ct-flow-loop-active-marker")
+          fdmSetStyle(needle, "left", fmt"{actCol.xPx + actCol.widthPx * 0.5:.1f}px")
+          strip.appendChild(needle)
+        trackEl.appendChild(strip)
+
+      let rowCursor = fdmCreateEl("div", "ct-flow-loop-hover-cursor")
+      fdmSetStyle(rowCursor, "display", "none")
+      trackEl.appendChild(rowCursor)
+      hoverCursors.add((lpId, rowCursor))
+
+      bindLoopTrackEvents(
+        trackEl, tlScenario.loops, timeline, lpId, varName, tr.tier != ttValues,
+        showHoverTooltip, hideHoverTooltip, applyFocus)
+
+      scrollBox.appendChild(trackEl)
+      fdmBindSyncScroll(surface, scrollBox,
+        onScroll = proc(sl: float) = tableScrollLeft = sl,
+        onZoomWheel = handleWheelZoom)
+      scrollBox
+
+    var zones: seq[FlowZoneSpec] = @[]
+    const HeaderZoneH = 32
+    const LoopZoneTopPad = 8
+    const LoopBoxH = 22
+    const LoopRowGap = 5
+    const LoopSubLineStride = LoopBoxH + LoopRowGap  # 27px per multi-var sub-row
+    const LoopZoneBottomPad = 9
+    let tableOverflows = timeline.totalWidthPx > tableViewportPx + 2.0
+
+    # 1. Loop Header ViewZone directly above each `for` line (`firstLine - 1`):
+    #    - Proposal #1: Native loop iteration slider stays!
+    #    - Proposal #2: Zoom level control on the SAME line (`<` / editable &
+    #                   exponential-scrub numeric value / `>` / `Fit` attractor)
+    #    - Proposal #5: Active iteration highlighted in the header columns!
     for lp in tlScenario.loops:
       let tr = findTrack(lp.loopId)
       let lpId = lp.loopId
+      let activeIter = activeIterFor(lpId, lp.iterationCount)
       let zoneEl = fdmCreateEl("div",
         "flow-view-zone ct-flow-loop-hdr-zone" &
         (if tr.focused: " is-focused" else: "") &
@@ -1182,8 +1567,8 @@ proc mountFlowDisplayModesInMonaco*(
       zoneEl.setAttribute(cstring"data-loop-header-id", cstring($lpId))
       zoneEl.setAttribute(cstring"data-loop-tier", cstring($tr.tier))
       zoneEl.setAttribute(cstring"data-loop-focused", cstring(if tr.focused: "true" else: "false"))
+      zoneEl.setAttribute(cstring"data-active-iter", cstring($activeIter))
 
-      # Left side: clickable focus pill aligned to the loop's indentation!
       let srcLine =
         if lp.firstLine >= 1 and lp.firstLine <= tlScenario.sourceLines.len:
           tlScenario.sourceLines[lp.firstLine - 1]
@@ -1191,61 +1576,159 @@ proc mountFlowDisplayModesInMonaco*(
       var indentCol = 0
       while indentCol < srcLine.len and srcLine[indentCol] == ' ':
         inc indentCol
-      let indentPx = fdmGetOffsetForColumn(editor, lp.firstLine, indentCol + 1)
+      let indentPx = min(fdmGetOffsetForColumn(editor, lp.firstLine, indentCol + 1), 28.0)
 
       let ctrlWrap = fdmCreateEl("div", "ct-flow-loop-hdr-controls")
       fdmSetStyle(ctrlWrap, "left", fmt"{indentPx:.1f}px")
+      fdmSetStyle(ctrlWrap, "maxWidth", fmt"{float(tableStartPx) - indentPx - 8.0:.1f}px")
 
+      # Focus toggle dot/button
       let focusBtn = fdmCreateEl("button",
-        "ct-flow-loop-focus-btn" & (if tr.focused: " is-focused" else: ""))
+        "ct-flow-loop-focus-dot" & (if tr.focused: " is-focused" else: ""))
       focusBtn.setAttribute(cstring"type", cstring"button")
       focusBtn.setAttribute(cstring"data-focus-loop-btn", cstring($lpId))
-      let badgeTxt =
-        if tr.focused:
-          fmt"● Focused ({lp.iterationCount})"
-        elif tr.stretched:
-          fmt"↔ {lp.iterationCount} · Focus"
-        else:
-          fmt"▸ Focus · {lp.iterationCount} iters"
-      fdmText(focusBtn, badgeTxt)
+      focusBtn.setAttribute(cstring"title",
+        cstring(if tr.focused: "Focused loop" else: "Click to focus & expand this loop"))
+      fdmText(focusBtn, if tr.focused: "●" else: "▸")
       bindLoopFocusClick(focusBtn, lpId, applyFocus)
       ctrlWrap.appendChild(focusBtn)
 
-      # Compact zoom controls directly on the focused loop header ViewZone!
+      # Proposal #1: Native CodeTracer Loop Iteration Slider!
+      let sliderGrp = fdmCreateEl("div", "ct-flow-loop-slider-group")
+      let prevBtn = fdmCreateEl("button", "ct-flow-slider-step-btn")
+      prevBtn.setAttribute(cstring"type", cstring"button")
+      prevBtn.setAttribute(cstring"title", cstring"Previous iteration")
+      prevBtn.setAttribute(cstring"data-iter-step", cstring"prev")
+      fdmText(prevBtn, "‹")
+      bindLoopStepClick(prevBtn, lpId, -1, stepActiveIter)
+      sliderGrp.appendChild(prevBtn)
+
+      let sliderTrack = fdmCreateEl("div", "ct-flow-loop-slider-track")
+      sliderTrack.setAttribute(cstring"role", cstring"slider")
+      sliderTrack.setAttribute(cstring"aria-valuemin", cstring"1")
+      sliderTrack.setAttribute(cstring"aria-valuemax", cstring($lp.iterationCount))
+      sliderTrack.setAttribute(cstring"aria-valuenow", cstring($(activeIter + 1)))
+      sliderTrack.setAttribute(cstring"data-loop-slider", cstring($lpId))
+      let pct =
+        if lp.iterationCount > 1: (float(activeIter) / float(lp.iterationCount - 1)) * 100.0
+        else: 0.0
+      let fillEl = fdmCreateEl("div", "ct-flow-loop-slider-fill")
+      fdmSetStyle(fillEl, "width", fmt"{pct:.2f}%")
+      let thumbEl = fdmCreateEl("div", "ct-flow-loop-slider-thumb")
+      fdmSetStyle(thumbEl, "left", fmt"{pct:.2f}%")
+      sliderTrack.appendChild(fillEl)
+      sliderTrack.appendChild(thumbEl)
+      bindLoopSliderEvents(sliderTrack, lpId, lp.iterationCount, setActiveIter)
+      sliderGrp.appendChild(sliderTrack)
+
+      let nextBtn = fdmCreateEl("button", "ct-flow-slider-step-btn")
+      nextBtn.setAttribute(cstring"type", cstring"button")
+      nextBtn.setAttribute(cstring"title", cstring"Next iteration")
+      nextBtn.setAttribute(cstring"data-iter-step", cstring"next")
+      fdmText(nextBtn, "›")
+      bindLoopStepClick(nextBtn, lpId, 1, stepActiveIter)
+      sliderGrp.appendChild(nextBtn)
+
+      let iterReadout = fdmCreateEl("span", "ct-flow-slider-readout")
+      iterReadout.setAttribute(cstring"data-loop-iter-readout", cstring($lpId))
+      fdmText(iterReadout, fmt"{activeIter + 1}/{lp.iterationCount}")
+      sliderGrp.appendChild(iterReadout)
+      ctrlWrap.appendChild(sliderGrp)
+
+      # Proposal #2: Zoom Level Indicator on the SAME slider line (focused loop)
       if tr.focused:
-        let zoomGrp = fdmCreateEl("span", "ct-flow-loop-zoom-inline")
-        let zOut = fdmCreateEl("button", "ct-flow-zoom-btn")
-        zOut.setAttribute(cstring"type", cstring"button")
-        zOut.setAttribute(cstring"title", cstring"Zoom out loop columns")
-        zOut.setAttribute(cstring"data-zoom-action", cstring"out")
-        fdmText(zOut, "−")
-        fdmBindClick(zOut, proc() = applyZoomDelta(1.0 / 1.35))
+        let sep = fdmCreateEl("span", "ct-flow-hdr-sep")
+        ctrlWrap.appendChild(sep)
 
-        let zReset = fdmCreateEl("button", "ct-flow-zoom-btn ct-flow-zoom-readout")
-        zReset.setAttribute(cstring"type", cstring"button")
-        zReset.setAttribute(cstring"title", cstring"Reset zoom to 1×")
-        zReset.setAttribute(cstring"data-zoom-action", cstring"reset")
-        fdmText(zReset, fmt"{zoomScale:.1f}×")
-        fdmBindClick(zReset, proc() =
-          zoomScale = 1.0
-          if repaintFn != nil: repaintFn())
+        let zoomGrp = fdmCreateEl("div",
+          "ct-flow-loop-zoom-control" &
+          (if snappedToFitFeedback or isAtFit: " is-at-fit" else: ""))
+        zoomGrp.setAttribute(cstring"data-zoom-control", cstring"true")
 
-        let zIn = fdmCreateEl("button", "ct-flow-zoom-btn")
-        zIn.setAttribute(cstring"type", cstring"button")
-        zIn.setAttribute(cstring"title", cstring"Zoom in loop columns")
-        zIn.setAttribute(cstring"data-zoom-action", cstring"in")
-        fdmText(zIn, "+")
-        fdmBindClick(zIn, proc() = applyZoomDelta(1.35))
+        let zLeft = fdmCreateEl("button", "ct-flow-zoom-btn")
+        zLeft.setAttribute(cstring"type", cstring"button")
+        zLeft.setAttribute(cstring"title", cstring"Zoom out")
+        zLeft.setAttribute(cstring"data-zoom-action", cstring"out")
+        fdmText(zLeft, "‹")
+        fdmBindClick(zLeft, proc() = applyZoomDelta(1.0 / 1.25))
+        zoomGrp.appendChild(zLeft)
 
-        zoomGrp.appendChild(zOut)
-        zoomGrp.appendChild(zReset)
-        zoomGrp.appendChild(zIn)
+        if editingZoom:
+          let zInput = fdmCreateEl("input", "ct-flow-zoom-input")
+          zInput.setAttribute(cstring"type", cstring"text")
+          zInput.setAttribute(cstring"value", cstring(formatZoomPercent(zoomScale)))
+          zInput.setAttribute(cstring"data-zoom-input", cstring"true")
+          fdmBindZoomInput(zInput,
+            onCommit = proc(rawVal: cstring) =
+              editingZoom = false
+              let parsed = parseZoomInput($rawVal, fitZoom)
+              if parsed.ok:
+                applyZoomExact(parsed.zoom, abs(parsed.zoom - fitZoom) <= 0.01)
+              else:
+                if repaintFn != nil: repaintFn(),
+            onCancel = proc() =
+              editingZoom = false
+              if repaintFn != nil: repaintFn())
+          zoomGrp.appendChild(zInput)
+        else:
+          let zScrub = fdmCreateEl("button",
+            "ct-flow-zoom-scrub-val" & (if isAtFit: " is-at-fit" else: ""))
+          zScrub.setAttribute(cstring"type", cstring"button")
+          zScrub.setAttribute(cstring"data-zoom-scrub", cstring"true")
+          zScrub.setAttribute(cstring"title",
+            cstring"Drag horizontally to scrub zoom (exponential curve with Fit attractor), or click to type")
+          fdmText(zScrub, formatZoomPercent(zoomScale))
+          let startZ = zoomScale
+          let curFitZ = fitZoom
+          fdmBindZoomScrubber(zScrub,
+            onScrubMove = proc(dx: float) =
+              let res = computeScrubZoom(startZ, dx, curFitZ)
+              zoomScale = res.zoom
+              snappedToFitFeedback = res.snappedToFit
+              fdmClearElement(zScrub)
+              fdmText(zScrub, formatZoomPercent(res.zoom))
+              if res.snappedToFit:
+                fdmAddClass(zScrub, cstring"is-at-fit")
+              else:
+                fdmRemoveClass(zScrub, cstring"is-at-fit")
+              if repaintFn != nil: repaintFn(),
+            onScrubEnd = proc(dx: float) =
+              let res = computeScrubZoom(startZ, dx, curFitZ)
+              applyZoomExact(res.zoom, res.snappedToFit),
+            onClickEdit = proc() =
+              editingZoom = true
+              if repaintFn != nil: repaintFn())
+          zoomGrp.appendChild(zScrub)
+
+        let zRight = fdmCreateEl("button", "ct-flow-zoom-btn")
+        zRight.setAttribute(cstring"type", cstring"button")
+        zRight.setAttribute(cstring"title", cstring"Zoom in")
+        zRight.setAttribute(cstring"data-zoom-action", cstring"in")
+        fdmText(zRight, "›")
+        fdmBindClick(zRight, proc() = applyZoomDelta(1.25))
+        zoomGrp.appendChild(zRight)
+
+        let zFit = fdmCreateEl("button",
+          "ct-flow-zoom-fit-btn" & (if isAtFit: " is-at-fit" else: ""))
+        zFit.setAttribute(cstring"type", cstring"button")
+        zFit.setAttribute(cstring"data-zoom-action", cstring"fit")
+        zFit.setAttribute(cstring"title", cstring"Fit all iterations into viewport")
+        fdmText(zFit, "Fit")
+        let targetFit = fitZoom
+        fdmBindClick(zFit, proc() =
+          editingZoom = false
+          tableScrollLeft = 0.0
+          applyZoomExact(targetFit, true))
+        zoomGrp.appendChild(zFit)
+
         ctrlWrap.appendChild(zoomGrp)
 
       zoneEl.appendChild(ctrlWrap)
 
       # Right side: aligned 1-column-per-iteration header ruler at `tableStartPx`!
-      let scrollBox = fdmCreateEl("div", "ct-flow-loop-table-scroll ct-flow-loop-hdr-scroll")
+      let scrollBox = fdmCreateEl("div",
+        "ct-flow-loop-table-scroll ct-flow-loop-hdr-scroll" &
+        (if tableOverflows: " is-overflowing" else: ""))
       fdmSetStyle(scrollBox, "left", $tableStartPx & "px")
       fdmSetStyle(scrollBox, "width", fmt"{tableViewportPx:.1f}px")
 
@@ -1257,38 +1740,53 @@ proc mountFlowDisplayModesInMonaco*(
       case tr.tier
       of ttValues:
         for col in tr.columns:
+          let isActiveCol = col.iteration == activeIter
           let hc = fdmCreateEl("div",
             "ct-flow-loop-hdr-cell" &
+            (if isActiveCol: " is-active-iter" else: "") &
             (if tr.stretched: " is-stretched-cell" else: ""))
           fdmSetStyle(hc, "width", fmt"{col.widthPx:.2f}px")
+          hc.setAttribute(cstring"data-iter-idx", cstring($col.iteration))
           let lbl = fdmCreateEl("span", "ct-flow-loop-hdr-cell-label")
           fdmText(lbl, iterHeaderLabel(lpId, col.iteration, col.parentIteration))
           hc.appendChild(lbl)
+          bindLoopIterClick(hc, lpId, col.iteration, setActiveIter)
           trackEl.appendChild(hc)
       of ttShrinked:
         let stepEvery = max(1, int(ceil(28.0 / max(1.0, tr.columnWidthPx))))
         for col in tr.columns:
-          let hc = fdmCreateEl("div", "ct-flow-loop-hdr-tick")
+          let isActiveCol = col.iteration == activeIter
+          let hc = fdmCreateEl("div",
+            "ct-flow-loop-hdr-tick" & (if isActiveCol: " is-active-iter" else: ""))
           fdmSetStyle(hc, "width", fmt"{col.widthPx:.2f}px")
           if (col.iteration mod stepEvery) == 0:
             fdmText(hc, $col.iteration)
+          bindLoopIterClick(hc, lpId, col.iteration, setActiveIter)
           trackEl.appendChild(hc)
       of ttContinuous:
         let bar = fdmCreateEl("div", "ct-flow-loop-hdr-continuous")
         fdmSetStyle(bar, "width", fmt"{tr.totalWidthPx:.1f}px")
         if lp.parentLoopId >= 0:
-          # Draw 4 batch segments directly aligned beneath outer batches!
           let parentTr = findTrack(lp.parentLoopId)
           for pCol in parentTr.columns:
             let seg = fdmCreateEl("span", "ct-flow-loop-hdr-cont-seg")
             fdmSetStyle(seg, "width", fmt"{pCol.widthPx:.2f}px")
-            fdmText(seg, "16 iters")
+            let lbl = fdmCreateEl("span", "ct-flow-loop-hdr-cont-label")
+            fdmText(lbl, "16 iters")
+            seg.appendChild(lbl)
             bar.appendChild(seg)
         else:
           let seg = fdmCreateEl("span", "ct-flow-loop-hdr-cont-seg")
           fdmSetStyle(seg, "width", fmt"{tr.totalWidthPx:.1f}px")
-          fdmText(seg, fmt"{lp.iterationCount} iters")
+          let lbl = fdmCreateEl("span", "ct-flow-loop-hdr-cont-label")
+          fdmText(lbl, fmt"{lp.iterationCount} iters")
+          seg.appendChild(lbl)
           bar.appendChild(seg)
+        if activeIter >= 0 and activeIter < tr.columns.len:
+          let actCol = tr.columns[activeIter]
+          let needle = fdmCreateEl("span", "ct-flow-loop-active-marker")
+          fdmSetStyle(needle, "left", fmt"{actCol.xPx + actCol.widthPx * 0.5:.1f}px")
+          bar.appendChild(needle)
         trackEl.appendChild(bar)
 
       let hdrCursor = fdmCreateEl("div", "ct-flow-loop-hover-cursor")
@@ -1312,140 +1810,136 @@ proc mountFlowDisplayModesInMonaco*(
         heightPx: HeaderZoneH,
         domNode: zoneEl))
 
-    # 2. Variable Sub-Line ViewZones directly below each evaluated loop body line!
+    # 2. Variable rows:
+    #    - Proposal #4: Single-variable lines render INLINE on the SAME code line
+    #      via a Monaco ContentWidget (with or without indicator label based on space).
+    #    - Proposal #3: Multi-variable lines open a ViewZone below `ln` with
+    #      right-aligned labels immediately before `tableStartPx` and non-crossing
+    #      L-shaped dotted connectors (down from source variable -> right to label).
     for lineLayout in plan.lines:
       let tr = findTrack(lineLayout.loopId)
       let lpId = lineLayout.loopId
       let ln = lineLayout.line
-      let zoneEl = fdmCreateEl("div", "flow-view-zone ct-flow-ml-zone ct-flow-loop-var-zone")
-      zoneEl.setAttribute(cstring"data-flow-line", cstring($ln))
-      zoneEl.setAttribute(cstring"data-loop-id", cstring($lpId))
-      zoneEl.setAttribute(cstring"data-flow-var-count", cstring($lineLayout.rows.len))
+      let activeIter = activeIterFor(lpId, tr.iterationCount)
 
-      for row in lineLayout.rows:
+      if lineLayout.rows.len == 1:
+        # Proposal #4: Single-variable line -> inline ContentWidget on the SAME code line!
+        let row = lineLayout.rows[0]
         let varName = row.name
-        let subEl = fdmCreateEl("div", "ct-flow-ml-subline ct-flow-loop-var-subline")
-        subEl.setAttribute(cstring"data-flow-line", cstring($ln))
-        subEl.setAttribute(cstring"data-flow-var", cstring(varName))
-        subEl.setAttribute(cstring"data-flow-row-index", cstring($row.rowIndex))
-        subEl.setAttribute(cstring"data-flow-target-col", cstring($row.targetCol))
-        subEl.setAttribute(cstring"data-loop-id", cstring($lpId))
+        let srcText =
+          if ln >= 1 and ln <= tlScenario.sourceLines.len: tlScenario.sourceLines[ln - 1]
+          else: ""
+        let lineEndPx = fdmGetOffsetForColumn(editor, ln, srcText.len + 1)
+        let chipEstW = max(float(varName.len) * (cw * 0.86) + 16.0, 28.0)
+        let availGap = float(tableStartPx) - lineEndPx
+        let showLabel = availGap >= chipEstW + 16.0
+        let showLeader = availGap >= chipEstW + 28.0
 
-        # (a) Initial anchor cell placed DIRECTLY BELOW the variable in line `ln`!
-        let varX =
+        let hostDiv = fdmCreateEl("div", "ct-flow-loop-inline-widget-host")
+        let inlineRow = fdmCreateEl("div", "ct-flow-loop-inline-row")
+        fdmSetStyle(inlineRow, "width", fmt"{float(tableStartPx) + tableViewportPx:.1f}px")
+        inlineRow.setAttribute(cstring"data-flow-line", cstring($ln))
+        inlineRow.setAttribute(cstring"data-flow-var", cstring(varName))
+        inlineRow.setAttribute(cstring"data-loop-id", cstring($lpId))
+        inlineRow.setAttribute(cstring"data-inline-single-var", cstring"true")
+        inlineRow.setAttribute(cstring"data-inline-indicator",
+          cstring(if showLabel: "shown" else: "omitted"))
+
+        if showLabel:
+          let labelRightPx = float(tableStartPx) - 8.0
+          if showLeader:
+            let leaderStart = lineEndPx + 10.0
+            let leaderEnd = labelRightPx - chipEstW - 4.0
+            if leaderEnd - leaderStart > 8.0:
+              let leader = fdmCreateEl("span", "ct-flow-loop-inline-leader")
+              fdmSetStyle(leader, "left", fmt"{leaderStart:.1f}px")
+              fdmSetStyle(leader, "width", fmt"{leaderEnd - leaderStart:.1f}px")
+              inlineRow.appendChild(leader)
+
+          let lblWrap = fdmCreateEl("div", "ct-flow-loop-label-wrap")
+          fdmSetStyle(lblWrap, "left", fmt"{labelRightPx:.1f}px")
+          let chip = fdmCreateEl("div", "ct-omni-value ct-flow-ed-chip ct-flow-loop-init-cell")
+          let nameEl = fdmCreateEl("span", "ct-flow-loop-init-name")
+          fdmText(nameEl, varName)
+          chip.appendChild(nameEl)
+          lblWrap.appendChild(chip)
+          inlineRow.appendChild(lblWrap)
+
+        let scrollBox = buildIterationTrackDom(
+          tr, lpId, varName, row.perIterationValues, activeIter, tableOverflows)
+        inlineRow.appendChild(scrollBox)
+        hostDiv.appendChild(inlineRow)
+
+        let wid = udContentWidget(cstring(fmt"ct-flow-loop-inline-{scope}-{ln}"),
+                                  hostDiv, ln)
+        editor.udAddContentWidget(wid)
+        contentWidgets.add(wid)
+      else:
+        # Proposal #3: Multi-variable line -> ViewZone below `ln` with right-aligned
+        # labels immediately before `tableStartPx` + non-crossing L-shaped dotted elbows!
+        let zoneH = LoopZoneTopPad + lineLayout.rows.len * LoopSubLineStride - LoopRowGap + LoopZoneBottomPad
+        let zoneEl = fdmCreateEl("div", "flow-view-zone ct-flow-ml-zone ct-flow-loop-var-zone")
+        zoneEl.setAttribute(cstring"data-flow-line", cstring($ln))
+        zoneEl.setAttribute(cstring"data-loop-id", cstring($lpId))
+        zoneEl.setAttribute(cstring"data-flow-var-count", cstring($lineLayout.rows.len))
+
+        for row in lineLayout.rows:
+          let varName = row.name
+          let topPx = LoopZoneTopPad + row.rowIndex * LoopSubLineStride
+          let subEl = fdmCreateEl("div", "ct-flow-ml-subline ct-flow-loop-var-subline")
+          subEl.setAttribute(cstring"data-flow-line", cstring($ln))
+          subEl.setAttribute(cstring"data-flow-var", cstring(varName))
+          subEl.setAttribute(cstring"data-flow-row-index", cstring($row.rowIndex))
+          subEl.setAttribute(cstring"data-flow-target-col", cstring($row.targetCol))
+          subEl.setAttribute(cstring"data-loop-id", cstring($lpId))
+          fdmSetStyle(subEl, "top", $topPx & "px")
+          fdmSetStyle(subEl, "height", $LoopBoxH & "px")
+
+          let labelRightPx = float(tableStartPx) - 8.0
+          let chipEstW = max(float(varName.len) * (cw * 0.86) + 16.0, 28.0)
+
+          # L-shaped dotted connector: drops straight down from the variable token
+          # in line `ln` to this row's vertical center, then turns right straight
+          # into the right-aligned variable label immediately before the columns!
           if row.foundInSource:
-            fdmGetOffsetForColumn(editor, ln, row.targetCol + 1)
-          else:
-            maxCodePx
-        let initWrap = fdmCreateEl("div", "ct-flow-ml-cell-wrap ct-flow-loop-init-wrap")
-        fdmSetStyle(initWrap, "left", fmt"{varX:.1f}px")
-        initWrap.setAttribute(cstring"data-flow-var", cstring(varName))
-        initWrap.setAttribute(cstring"data-flow-row-index", cstring($row.rowIndex))
+            let varX = fdmGetOffsetForColumn(editor, ln, row.targetCol + 1)
+            let stemX = varX + min(float(varName.len) * cw * 0.5, 10.0)
+            let rowCenterY = topPx + (LoopBoxH div 2)
+            let elbowEnd = labelRightPx - chipEstW - 3.0
+            let elbowW = max(6.0, elbowEnd - stemX)
+            let elbow = fdmCreateEl("div", "ct-flow-loop-elbow")
+            fdmSetStyle(elbow, "left", fmt"{stemX:.1f}px")
+            fdmSetStyle(elbow, "top", "2px")
+            fdmSetStyle(elbow, "width", fmt"{elbowW:.1f}px")
+            fdmSetStyle(elbow, "height", $(rowCenterY - 2) & "px")
+            elbow.setAttribute(cstring"data-connector-var", cstring(varName))
+            elbow.setAttribute(cstring"data-connector-row", cstring($row.rowIndex))
+            zoneEl.appendChild(elbow)
 
-        if row.foundInSource:
-          let tick = fdmCreateEl("span", "ct-flow-ml-tick")
-          initWrap.appendChild(tick)
+          # Variable label placed immediately before `tableStartPx` (right-aligned).
+          let lblWrap = fdmCreateEl("div", "ct-flow-loop-label-wrap")
+          fdmSetStyle(lblWrap, "left", fmt"{labelRightPx:.1f}px")
+          lblWrap.setAttribute(cstring"data-flow-var", cstring(varName))
+          lblWrap.setAttribute(cstring"data-flow-row-index", cstring($row.rowIndex))
 
-        let initChip = fdmCreateEl("div", "ct-omni-value ct-flow-ed-chip ct-flow-loop-init-cell")
-        let initName = fdmCreateEl("span", "ct-flow-loop-init-name")
-        fdmText(initName, varName)
-        initChip.appendChild(initName)
-        initWrap.appendChild(initChip)
-        subEl.appendChild(initWrap)
+          let initChip = fdmCreateEl("div", "ct-omni-value ct-flow-ed-chip ct-flow-loop-init-cell")
+          let initName = fdmCreateEl("span", "ct-flow-loop-init-name")
+          fdmText(initName, varName)
+          initChip.appendChild(initName)
+          lblWrap.appendChild(initChip)
+          subEl.appendChild(lblWrap)
 
-        # (b) Subtle dotted horizontal leader connecting initial cell -> right-aligned table rail.
-        let leaderStart = varX + float(varName.len) * (cw * 0.86) + 16.0
-        let leaderW = float(tableStartPx) - leaderStart - 4.0
-        if leaderW > 6.0:
-          let leader = fdmCreateEl("span", "ct-flow-loop-leader")
-          fdmSetStyle(leader, "left", fmt"{leaderStart:.1f}px")
-          fdmSetStyle(leader, "width", fmt"{leaderW:.1f}px")
-          subEl.appendChild(leader)
+          let scrollBox = buildIterationTrackDom(
+            tr, lpId, varName, row.perIterationValues, activeIter, tableOverflows)
+          subEl.appendChild(scrollBox)
+          zoneEl.appendChild(subEl)
 
-        # (c) Right-aligned 1-column-per-iteration table starting at `tableStartPx`!
-        let scrollBox = fdmCreateEl("div", "ct-flow-loop-table-scroll ct-flow-loop-row-scroll")
-        fdmSetStyle(scrollBox, "left", $tableStartPx & "px")
-        fdmSetStyle(scrollBox, "width", fmt"{tableViewportPx:.1f}px")
+        zones.add(FlowZoneSpec(
+          afterLine: ln,
+          isLoopHeader: false,
+          heightPx: zoneH,
+          domNode: zoneEl))
 
-        let trackEl = fdmCreateEl("div", "ct-flow-loop-cells-track tier-" & $tr.tier)
-        fdmSetStyle(trackEl, "width", fmt"{tr.totalWidthPx:.1f}px")
-        trackEl.setAttribute(cstring"data-loop-id", cstring($lpId))
-        trackEl.setAttribute(cstring"data-flow-var", cstring(varName))
-        trackEl.setAttribute(cstring"data-loop-tier", cstring($tr.tier))
-
-        case tr.tier
-        of ttValues:
-          for col in tr.columns:
-            let iterIdx = col.iteration
-            let v =
-              if iterIdx < row.perIterationValues.len: row.perIterationValues[iterIdx]
-              else: TimelineIterValue(name: varName)
-            let (txt, isDelta) = formatIterCellText(v)
-            let cellEl = fdmCreateEl("div",
-              "ct-flow-loop-val-cell" &
-              (if v.changed or isDelta: " is-changed" else: "") &
-              (if tr.stretched: " is-stretched-cell" else: "") &
-              (if col.branchState == tbsNotTaken: " is-not-taken"
-               elif col.branchState == tbsWarning: " is-warning"
-               else: ""))
-            fdmSetStyle(cellEl, "width", fmt"{col.widthPx:.2f}px")
-            let valSpan = fdmCreateEl("span", "ct-flow-loop-val-text")
-            fdmText(valSpan, txt)
-            cellEl.appendChild(valSpan)
-            trackEl.appendChild(cellEl)
-        of ttShrinked:
-          for col in tr.columns:
-            let iterIdx = col.iteration
-            let v =
-              if iterIdx < row.perIterationValues.len: row.perIterationValues[iterIdx]
-              else: TimelineIterValue(name: varName)
-            let tickCell = fdmCreateEl("div",
-              "ct-flow-loop-shrink-cell" &
-              (if v.changed: " is-changed" else: "") &
-              (if col.branchState == tbsNotTaken: " is-not-taken"
-               elif col.branchState == tbsWarning: " is-warning"
-               else: ""))
-            fdmSetStyle(tickCell, "width", fmt"{col.widthPx:.2f}px")
-            trackEl.appendChild(tickCell)
-        of ttContinuous:
-          let strip = fdmCreateEl("div", "ct-flow-loop-cont-strip")
-          fdmSetStyle(strip, "width", fmt"{tr.totalWidthPx:.1f}px")
-          fdmSetStyle(strip, "backgroundImage",
-                      continuousStripGradient(tr, row.perIterationValues, isLight))
-          # Add subtle outer-batch boundary lines on nested inner strips so
-          # each batch's 16 compressed iterations visibly align under outer columns!
-          if tr.parentLoopId >= 0:
-            let parentTr = findTrack(tr.parentLoopId)
-            for pIdx in 1 ..< parentTr.columns.len:
-              let divider = fdmCreateEl("span", "ct-flow-loop-cont-divider")
-              fdmSetStyle(divider, "left", fmt"{parentTr.columns[pIdx].xPx:.1f}px")
-              strip.appendChild(divider)
-          trackEl.appendChild(strip)
-
-        let rowCursor = fdmCreateEl("div", "ct-flow-loop-hover-cursor")
-        fdmSetStyle(rowCursor, "display", "none")
-        trackEl.appendChild(rowCursor)
-        hoverCursors.add((lpId, rowCursor))
-
-        bindLoopTrackEvents(
-          trackEl, tlScenario.loops, timeline, lpId, varName, tr.tier != ttValues,
-          showHoverTooltip, hideHoverTooltip, applyFocus)
-
-        scrollBox.appendChild(trackEl)
-        fdmBindSyncScroll(surface, scrollBox,
-          onScroll = proc(sl: float) = tableScrollLeft = sl,
-          onZoomWheel = handleWheelZoom)
-        subEl.appendChild(scrollBox)
-        zoneEl.appendChild(subEl)
-
-      zones.add(FlowZoneSpec(
-        afterLine: ln,
-        isLoopHeader: false,
-        heightPx: lineLayout.rows.len * SubLineH + ZonePad,
-        domNode: zoneEl))
-
-    # Order variable sub-lines BEFORE loop headers when both share `afterLine`
-    # (e.g. `[budget]` directly under line 6, then `▸ Focus · 64 iters` above line 7!).
     zones.sort(proc(a, b: FlowZoneSpec): int =
       let c = cmp(a.afterLine, b.afterLine)
       if c != 0: c else: cmp(ord(a.isLoopHeader), ord(b.isLoopHeader)))
@@ -1453,8 +1947,7 @@ proc mountFlowDisplayModesInMonaco*(
     addZonesBatched(zones)
 
     # 3. Synchronized non-overlapping footer horizontal scrollbar rail when focused
-    #    table overflows viewport (sits in its own flex row below Monaco, never
-    #    overlapping code lines or variable sub-line strips).
+    #    table overflows viewport.
     if timeline.totalWidthPx > tableViewportPx + 4.0:
       let gutterOffset = fdmGetContentLeft(editor)
       fdmSetStyle(hscrollTrack, "left", $(gutterOffset + tableStartPx) & "px")
@@ -1540,6 +2033,7 @@ proc mountFlowDisplayModesInMonaco*(
       automaticLayout: true,
       folding: false,
       fontSize: DefaultEditorFontSize,
+      lineHeight: 24,
       fontFamily: cstring(CodeFontFamily),
       fontLigatures: true,
       minimap: js{ enabled: false },
@@ -1549,8 +2043,11 @@ proc mountFlowDisplayModesInMonaco*(
       scrollBeyondLastLine: false,
       smoothScrolling: false,
       renderOverviewRuler: false,
+      overviewRulerBorder: false,
+      overviewRulerLanes: 0,
+      hideCursorInOverviewRuler: true,
       contextmenu: false,
-      padding: js{ top: 4, bottom: 14 },
+      padding: js{ top: 8, bottom: 20 },
       lineNumbersMinChars: 4,
       lineDecorationsWidth: lineDecorationsWidthPx(DefaultEditorFontSize),
       lineNumbers: (proc(line: int): cstring =
