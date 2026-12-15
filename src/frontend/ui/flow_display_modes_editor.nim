@@ -487,6 +487,14 @@ proc buildVerticalTConnectorSvg(xPx: float; topY, bottomY: float;
   svg.appendChild(stem)
   svg
 
+const ConnectorLabelGapPx = 8.0
+
+func estimateLabelPillWidth(varName: string; cw: float): float =
+  ## Tight pre-mount estimate matching `.ct-flow-loop-init-cell` (`0.72rem` mono
+  ## + `14px` horizontal padding, `min-width: 24px`). Exact post-mount DOM
+  ## alignment is then enforced by `fdmSyncConnectorEndpoints`.
+  max(float(varName.len) * (cw * 0.78) + 14.0, 24.0)
+
 proc buildElbowTConnectorSvg(stemX, endX, topY, turnY: float;
                              varName: string; rowIndex: int): dom.Element =
   ## Matching 1px continuous hairline L-guide with a silky 6px rounded elbow
@@ -500,6 +508,9 @@ proc buildElbowTConnectorSvg(stemX, endX, topY, turnY: float;
   svg.setAttribute(cstring"aria-hidden", cstring"true")
   svg.setAttribute(cstring"data-connector-var", cstring(varName))
   svg.setAttribute(cstring"data-connector-row", cstring($rowIndex))
+  svg.setAttribute(cstring"data-stem-x", cstring(fmt"{stemX:.3f}"))
+  svg.setAttribute(cstring"data-top-y", cstring(fmt"{topY:.3f}"))
+  svg.setAttribute(cstring"data-turn-y", cstring(fmt"{turnY:.3f}"))
   fdmSetStyle(svg, "left", fmt"{stemX - 5.0:.1f}px")
   fdmSetStyle(svg, "top", fmt"{topY:.1f}px")
   svg.setAttribute(cstring"width", cstring($int(ceil(w + 8.0))))
@@ -520,6 +531,90 @@ proc buildElbowTConnectorSvg(stemX, endX, topY, turnY: float;
   path.setAttribute(cstring"d", cstring(d))
   svg.appendChild(path)
   svg
+
+proc fdmSyncConnectorEndpoints(root: dom.Element; gapPx: float) {.importjs: """
+  (function(root, gapPx) {
+    if (!root) return;
+    var rows = root.querySelectorAll('.ct-flow-loop-inline-row');
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var leader = row.querySelector('.ct-flow-loop-inline-leader');
+      var pill = row.querySelector('.ct-flow-loop-init-cell');
+      if (!leader || !pill) continue;
+      var pr = pill.getBoundingClientRect();
+      var rr = row.getBoundingClientRect();
+      if (pr.width <= 0) continue;
+      var leaderStart = parseFloat(leader.getAttribute('data-leader-start') || '0');
+      var pillLeftLocal = pr.left - rr.left;
+      var w = pillLeftLocal - gapPx - leaderStart;
+      if (w > 4) {
+        leader.style.display = '';
+        leader.style.width = w.toFixed(1) + 'px';
+      } else {
+        leader.style.display = 'none';
+      }
+    }
+    var zones = root.querySelectorAll('.ct-flow-ml-zone');
+    for (var z = 0; z < zones.length; z++) {
+      var zone = zones[z];
+      var zr = zone.getBoundingClientRect();
+      if (zr.width <= 0) continue;
+      var subs = zone.querySelectorAll('.ct-flow-loop-var-subline');
+      for (var s = 0; s < subs.length; s++) {
+        var sub = subs[s];
+        var pill = sub.querySelector('.ct-flow-loop-init-cell');
+        if (!pill) continue;
+        var pr = pill.getBoundingClientRect();
+        if (pr.width <= 0) continue;
+        var v = sub.getAttribute('data-flow-var');
+        var ri = sub.getAttribute('data-flow-row-index');
+        var svg = null;
+        var svgs = zone.querySelectorAll('svg.ct-omni-connector-svg');
+        for (var k = 0; k < svgs.length; k++) {
+          if (svgs[k].getAttribute('data-connector-var') === v &&
+              svgs[k].getAttribute('data-connector-row') === ri) {
+            svg = svgs[k];
+            break;
+          }
+        }
+        if (!svg) continue;
+        var stemX = parseFloat(svg.getAttribute('data-stem-x') || 'NaN');
+        var topY = parseFloat(svg.getAttribute('data-top-y') || 'NaN');
+        var turnY = parseFloat(svg.getAttribute('data-turn-y') || 'NaN');
+        if (isNaN(stemX) || isNaN(topY) || isNaN(turnY)) continue;
+        var pillLeftLocal = pr.left - zr.left;
+        var endX = pillLeftLocal - gapPx;
+        var w = Math.max(8, endX - stemX);
+        var h = Math.max(6, turnY - topY);
+        var r = Math.min(6, Math.min(w * 0.45, h * 0.45));
+        svg.setAttribute('width', String(Math.ceil(w + 8)));
+        var path = svg.querySelector('path.ct-omni-connector-path');
+        if (path) {
+          var sx = 5.0;
+          var ex = 5.0 + w;
+          var d = 'M ' + sx.toFixed(1) + ' 3.5 L ' + sx.toFixed(1) + ' ' + (h - r).toFixed(1) +
+                  ' Q ' + sx.toFixed(1) + ' ' + h.toFixed(1) + ' ' + (sx + r).toFixed(1) + ' ' + h.toFixed(1) +
+                  ' L ' + ex.toFixed(1) + ' ' + h.toFixed(1);
+          path.setAttribute('d', d);
+        }
+      }
+    }
+  })(#, #)
+""".}
+
+proc fdmOnDidScrollChange(editor: MonacoEditor; cb: proc()): JsObject {.importjs: """
+  (function(e, cb) {
+    if (!e || typeof e.onDidScrollChange !== 'function') return { dispose: function(){} };
+    return e.onDidScrollChange(function() { cb(); });
+  })(#, #)
+""".}
+
+proc fdmRequestAnimFrame(cb: proc()) {.importjs: """
+  (function(cb) {
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(function() { cb(); });
+    else setTimeout(cb, 16);
+  })(#)
+""".}
 
 proc fdmPerfNow(): float {.importjs: "(typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now())".}
 
@@ -1493,6 +1588,7 @@ proc mountOmniscienceInEditor*(
   var viewZoneIds: seq[int] = @[]
   var activeSliderNodes: seq[dom.Node] = @[]
   var layoutDisposable: JsObject = nil
+  var scrollDisposable: JsObject = nil
   var hiddenAreasDisposable: JsObject = nil
   var themeDisposable: JsObject = nil
   var resizeTimerId = 0
@@ -1749,15 +1845,102 @@ proc mountOmniscienceInEditor*(
   #   - Subtle value-change pulse (`ct-omni-value-changed`) on changed chips
   #     when stepping across loop iterations
   # -------------------------------------------------------------------------
+  func settlementPassValues(lnNum: int; baseVals: seq[FlowExprValueInput];
+                            iterP: int): seq[FlowExprValueInput] =
+    ## Interactive pass values for the 4 passes of `for i in 0..4` in
+    ## `settlement_engine.nr`, shared by Default and Inline Omniscience modes.
+    let passAmts = [180, 290, 250, 210]
+    let passPrevSums = [0, 180, 470, 730]
+    let passNextSums = [180, 470, 730, 950]
+    let p = clamp(iterP, 0, 3)
+    let pAmt = passAmts[p]
+    let pDebit = pAmt + 10
+    case lnNum
+    of 4:
+      @[FlowExprValueInput(
+        name: "i", beforeText: $(max(0, p - 1)), afterText: $p,
+        hasBefore: p > 0, hasAfter: true)]
+    of 5:
+      @[FlowExprValueInput(name: "amt", afterText: $pAmt, hasAfter: true),
+        FlowExprValueInput(name: "i", beforeText: $p, hasBefore: true)]
+    of 6:
+      @[FlowExprValueInput(name: "debit", afterText: $pDebit, hasAfter: true),
+        FlowExprValueInput(name: "amt", beforeText: $pAmt, hasBefore: true),
+        FlowExprValueInput(name: "fee", beforeText: "10", hasBefore: true)]
+    of 7:
+      @[FlowExprValueInput(name: "debit", beforeText: $pDebit, hasBefore: true)]
+    of 8:
+      @[FlowExprValueInput(name: "sum", beforeText: $passPrevSums[p],
+                           afterText: $passNextSums[p],
+                           hasBefore: true, hasAfter: true),
+        FlowExprValueInput(name: "debit", beforeText: $pDebit, hasBefore: true)]
+    else:
+      baseVals
+
+  proc mountSettlementLoopSlider(
+      sourceLines: seq[string]; hiddenLines: HashSet[int];
+      initialIter: int; sliderIdSuffix: string;
+      onIterChange: proc(nextIter: int; fromSlider: bool)): tuple[ctrlNode, sliderTrack: dom.Node] =
+    ## Mount the shipped loop control + `noUiSlider` ViewZone directly above
+    ## line 4 (`for i in 0..4 {`), shared by Default and Inline modes.
+    if 4 in hiddenLines:
+      addZonesBatched(@[], hiddenLines)
+      return (nil, nil)
+    let contentW = max(520.0, float(editor.udContentWidth()))
+    let scrollbarW = float(max(12, fdmGetVerticalScrollbarWidth(editor)))
+    let zoneEl = fdmCreateEl("div", "flow-view-zone ct-flow-loop-hdr-zone")
+    appendIndentGuidesToZone(editor, zoneEl, 3, sourceLines, tabSize = 2)
+
+    let ctrlWrap = fdmCreateEl("div", "ct-flow-loop-hdr-controls")
+    let indentPx = fdmGetOffsetForColumn(editor, 4, 3)
+    fdmSetStyle(ctrlWrap, "left", fmt"{indentPx:.1f}px")
+
+    let loopCtrl = renderFlowLoopControl[WebRenderer, isonim_dom.Element](
+      WebRenderer(),
+      FlowLoopControl(
+        position: 4,
+        stepCount: 40,
+        live: true,
+        iteration: initialIter,
+        allIterations: 3,
+        canBack: initialIter > 0,
+        canForward: initialIter < 3),
+      @[],
+      FlowLoopControlHandlers(
+        onBack: proc(inp: FlowInput) =
+          inp.prevent = true; inp.stop = true
+          onIterChange(defaultLoopIter - 1, false),
+        onForward: proc(inp: FlowInput) =
+          inp.prevent = true; inp.stop = true
+          onIterChange(defaultLoopIter + 1, false),
+        onCommit: proc(it: int; viaBlur: bool) =
+          onIterChange(it, false)))
+    let ctrlNode = cast[dom.Node](loopCtrl)
+    fdmStopMouseDown(ctrlNode)
+    ctrlWrap.appendChild(ctrlNode)
+    zoneEl.appendChild(ctrlWrap)
+
+    let sliderHost = fdmCreateEl("div", "ct-flow-loop-hdr-slider-host is-inline-slider")
+    let inlineSliderW = min(220.0, max(120.0, contentW - indentPx - scrollbarW - 260.0))
+    fdmSetStyle(sliderHost, "width", fmt"{inlineSliderW:.1f}px")
+    let sliderContainer = flowLoopSliderContainerDom(
+      cstring(fmt"ct-omni-{sliderIdSuffix}-slider-{scope}"), "")
+    let sliderTrack = sliderContainer.firstChild
+    sliderHost.appendChild(sliderContainer)
+    fdmStopMouseDown(sliderHost)
+    ctrlWrap.appendChild(sliderHost)
+
+    addZonesBatched(@[FlowZoneSpec(afterLine: 3, ownerLine: 4, isLoopHeader: true, heightPx: 30, domNode: zoneEl)], hiddenLines)
+    activeSliderNodes.add(sliderTrack)
+    discard ensureFlowLoopSliderWhenLaidOut(sliderTrack, 3, initialIter, proc(it: int) =
+      onIterChange(it, true))
+    (ctrlNode, sliderTrack)
+
   proc renderDefaultMode() =
     let hiddenLines = fdmHiddenLines(editor)
     var sourceLines: seq[string] = @[]
     for ln in dispScenario.lines: sourceLines.add(ln.text)
 
-    # Interactive pass values for the 4 passes of `for i in 0..4`.
-    let passAmts = [180, 290, 250, 210]
-    let passPrevSums = [0, 180, 470, 730]
-    let passNextSums = [180, 470, 730, 950]
     let p = clamp(defaultLoopIter, 0, 3)
 
     var annotatedLines: seq[int] = @[]
@@ -1765,8 +1948,6 @@ proc mountOmniscienceInEditor*(
       if ln.values.len > 0: annotatedLines.add(ln.line)
     let maxCodePx = float(editor.udMaxLineOffset(annotatedLines))
     let railLeftPx = int(ceil(maxCodePx)) + 16
-    let contentW = max(520.0, float(editor.udContentWidth()))
-    let scrollbarW = float(max(12, fdmGetVerticalScrollbarWidth(editor)))
 
     var liveRowByLine = initTable[int, dom.Element]()
     var ctrlNodeRef: dom.Node = nil
@@ -1776,32 +1957,7 @@ proc mountOmniscienceInEditor*(
                             baseVals: seq[FlowExprValueInput]; iterP: int;
                             triggerPulse: bool) =
       fdmClearElement(rowDiv)
-      let pAmt = passAmts[iterP]
-      let pDebit = pAmt + 10
-      var lineVals = baseVals
-      case lnNum
-      of 4:
-        lineVals = @[FlowExprValueInput(
-          name: "i", beforeText: $(max(0, iterP - 1)), afterText: $iterP,
-          hasBefore: iterP > 0, hasAfter: true)]
-      of 5:
-        lineVals = @[
-          FlowExprValueInput(name: "amt", afterText: $pAmt, hasAfter: true),
-          FlowExprValueInput(name: "i", beforeText: $iterP, hasBefore: true)]
-      of 6:
-        lineVals = @[
-          FlowExprValueInput(name: "debit", afterText: $pDebit, hasAfter: true),
-          FlowExprValueInput(name: "amt", beforeText: $pAmt, hasBefore: true),
-          FlowExprValueInput(name: "fee", beforeText: "10", hasBefore: true)]
-      of 7:
-        lineVals = @[FlowExprValueInput(name: "debit", beforeText: $pDebit, hasBefore: true)]
-      of 8:
-        lineVals = @[
-          FlowExprValueInput(name: "sum", beforeText: $passPrevSums[iterP],
-                             afterText: $passNextSums[iterP],
-                             hasBefore: true, hasAfter: true),
-          FlowExprValueInput(name: "debit", beforeText: $pDebit, hasBefore: true)]
-      else: discard
+      let lineVals = settlementPassValues(lnNum, baseVals, iterP)
 
       let nowTs = fdmPerfNow()
       for idx, v in lineVals:
@@ -1854,56 +2010,10 @@ proc mountOmniscienceInEditor*(
       moveDebuggerCursorInPlace(5, isLoopScenario = false)
 
     # Shipped loop slider header ViewZone directly above line 4 (`for i in 0..4 {`).
-    if 4 notin hiddenLines:
-      let zoneEl = fdmCreateEl("div", "flow-view-zone ct-flow-loop-hdr-zone")
-      appendIndentGuidesToZone(editor, zoneEl, 3, sourceLines, tabSize = 2)
-
-      let ctrlWrap = fdmCreateEl("div", "ct-flow-loop-hdr-controls")
-      let indentPx = fdmGetOffsetForColumn(editor, 4, 3)
-      fdmSetStyle(ctrlWrap, "left", fmt"{indentPx:.1f}px")
-
-      let loopCtrl = renderFlowLoopControl[WebRenderer, isonim_dom.Element](
-        WebRenderer(),
-        FlowLoopControl(
-          position: 4,
-          stepCount: 40,
-          live: true,
-          iteration: p,
-          allIterations: 3,
-          canBack: p > 0,
-          canForward: p < 3),
-        @[],
-        FlowLoopControlHandlers(
-          onBack: proc(inp: FlowInput) =
-            inp.prevent = true; inp.stop = true
-            updateDefaultIterInPlace(defaultLoopIter - 1, fromSlider = false),
-          onForward: proc(inp: FlowInput) =
-            inp.prevent = true; inp.stop = true
-            updateDefaultIterInPlace(defaultLoopIter + 1, fromSlider = false),
-          onCommit: proc(it: int; viaBlur: bool) =
-            updateDefaultIterInPlace(it, fromSlider = false)))
-      ctrlNodeRef = cast[dom.Node](loopCtrl)
-      fdmStopMouseDown(ctrlNodeRef)
-      ctrlWrap.appendChild(ctrlNodeRef)
-      zoneEl.appendChild(ctrlWrap)
-
-      let sliderHost = fdmCreateEl("div", "ct-flow-loop-hdr-slider-host is-inline-slider")
-      let inlineSliderW = min(220.0, max(120.0, contentW - indentPx - scrollbarW - 260.0))
-      fdmSetStyle(sliderHost, "width", fmt"{inlineSliderW:.1f}px")
-      let sliderContainer = flowLoopSliderContainerDom(
-        cstring(fmt"ct-omni-def-slider-{scope}"), "")
-      let sliderTrackNode = sliderContainer.firstChild
-      sliderTrackRef = sliderTrackNode
-      sliderHost.appendChild(sliderContainer)
-      fdmStopMouseDown(sliderHost)
-      ctrlWrap.appendChild(sliderHost)
-
-      addZonesBatched(@[FlowZoneSpec(afterLine: 3, ownerLine: 4, isLoopHeader: true, heightPx: 30, domNode: zoneEl)], hiddenLines)
-      activeSliderNodes.add(sliderTrackNode)
-      discard ensureFlowLoopSliderWhenLaidOut(sliderTrackNode, 3, p, proc(it: int) =
-        updateDefaultIterInPlace(it, fromSlider = true))
-    else:
-      addZonesBatched(@[], hiddenLines)
+    let sliderRefs = mountSettlementLoopSlider(
+      sourceLines, hiddenLines, p, "def", updateDefaultIterInPlace)
+    ctrlNodeRef = sliderRefs.ctrlNode
+    sliderTrackRef = sliderRefs.sliderTrack
 
     # Production `.ct-omni-value` chips beside every evaluated visible line.
     for ln in dispScenario.lines:
@@ -1929,76 +2039,103 @@ proc mountOmniscienceInEditor*(
 
   # -------------------------------------------------------------------------
   # Mode 2: Inline Token-Level `after` `injectedText` Inlays
-  #         (Styled identically to shipped `.ct-omni-value`!)
+  #         (Styled identically to shipped `.ct-omni-value`, with interactive
+  #          loop slider above `for` loops just like Default & Timeline modes!)
   # -------------------------------------------------------------------------
   proc renderInlineMode() =
     let hiddenLines = fdmHiddenLines(editor)
-    var decs: seq[JsObject] = @[]
-    for ln in dispScenario.lines:
-      if ln.values.len == 0 or ln.line in hiddenLines:
-        continue
-      let inlays = computeInlineInlayPlacements(
-        ln.text, ln.values, filter = currentFilter,
-        maxValueChars = DefaultFlowInlineMaxChars)
-      for idx, inlay in inlays:
-        let lineNum = ln.line
-        let col = inlay.anchorColumn
-        let popKey = fmt"ct-flow-inlay-pop-{lineNum}-{idx}"
-        let truncCls = if inlay.truncated: " ct-flow-inline-truncated " & popKey else: ""
-        if inlay.truncated:
-          truncatedInlayMap[popKey] = TruncatedValueMeta(
-            name: inlay.name,
-            fullValue: inlay.fullText,
-            tooltip: "Click to inspect full 254-bit Field value")
+    var sourceLines: seq[string] = @[]
+    for ln in dispScenario.lines: sourceLines.add(ln.text)
+    let p = clamp(defaultLoopIter, 0, 3)
 
-        let nextCh = if col >= 1 and col <= ln.text.len: ln.text[col - 1] else: ' '
-        let tightRightCls =
-          if nextCh in {',', ';'}: " ct-flow-inline-tight-r"
-          elif nextCh in {')', ']', '}'}: " ct-flow-inline-paren-r"
-          else: ""
-        let hoverVal = cstring(inlay.name & " = `" & inlay.fullText & "`")
+    var ctrlNodeRef: dom.Node = nil
+    var sliderTrackRef: dom.Node = nil
 
-        proc pushInlayPart(txt, cls: string) =
-          decs.add(js{
-            range: js{
-              startLineNumber: lineNum,
-              startColumn: col,
-              endLineNumber: lineNum,
-              endColumn: col
-            },
-            options: js{
-              showIfCollapsed: true,
-              after: js{
-                content: cstring(txt),
-                inlineClassName: cstring(cls),
-                inlineClassNameAffectsLetterSpacing: true,
-                cursorStops: 0
+    proc applyInlineInlays(iterP: int) =
+      truncatedInlayMap.clear()
+      var decs: seq[JsObject] = @[]
+      for ln in dispScenario.lines:
+        if ln.values.len == 0 or ln.line in hiddenLines:
+          continue
+        let lineVals = settlementPassValues(ln.line, ln.values, iterP)
+        let inlays = computeInlineInlayPlacements(
+          ln.text, lineVals, filter = currentFilter,
+          maxValueChars = DefaultFlowInlineMaxChars)
+        for idx, inlay in inlays:
+          let lineNum = ln.line
+          let col = inlay.anchorColumn
+          let popKey = fmt"ct-flow-inlay-pop-{lineNum}-{idx}"
+          let truncCls = if inlay.truncated: " ct-flow-inline-truncated " & popKey else: ""
+          if inlay.truncated:
+            truncatedInlayMap[popKey] = TruncatedValueMeta(
+              name: inlay.name,
+              fullValue: inlay.fullText,
+              tooltip: "Click to inspect full 254-bit Field value")
+
+          let nextCh = if col >= 1 and col <= ln.text.len: ln.text[col - 1] else: ' '
+          let tightRightCls =
+            if nextCh in {',', ';'}: " ct-flow-inline-tight-r"
+            elif nextCh in {')', ']', '}'}: " ct-flow-inline-paren-r"
+            else: ""
+          let hoverVal = cstring(inlay.name & " = `" & inlay.fullText & "`")
+
+          proc pushInlayPart(txt, cls: string) =
+            decs.add(js{
+              range: js{
+                startLineNumber: lineNum,
+                startColumn: col,
+                endLineNumber: lineNum,
+                endColumn: col
               },
-              hoverMessage: js{ value: hoverVal }
-            }
-          })
+              options: js{
+                showIfCollapsed: true,
+                after: js{
+                  content: cstring(txt),
+                  inlineClassName: cstring(cls),
+                  inlineClassNameAffectsLetterSpacing: true,
+                  cursorStops: 0
+                },
+                hoverMessage: js{ value: hoverVal }
+              }
+            })
 
-        case inlay.mode
-        of fvmBeforeAndAfter:
-          pushInlayPart(inlay.beforeText,
-            "ct-flow-inline-inlay ct-flow-inline-changed ct-flow-inline-seg-l ct-flow-inline-seg-before" & truncCls)
-          pushInlayPart("=>",
-            "ct-flow-inline-inlay ct-flow-inline-changed ct-flow-inline-seg-m ct-flow-inline-seg-arrow" & truncCls)
-          pushInlayPart(inlay.afterText,
-            "ct-flow-inline-inlay ct-flow-inline-changed ct-flow-inline-seg-r ct-flow-inline-seg-after" & truncCls & tightRightCls)
-        of fvmAfter:
-          pushInlayPart("=>",
-            "ct-flow-inline-inlay ct-flow-inline-write ct-flow-inline-seg-l ct-flow-inline-seg-arrow" & truncCls)
-          pushInlayPart(inlay.afterText,
-            "ct-flow-inline-inlay ct-flow-inline-write ct-flow-inline-seg-r ct-flow-inline-seg-after" & truncCls & tightRightCls)
-        of fvmBefore:
-          pushInlayPart("=" & inlay.displayText,
-            "ct-flow-inline-inlay" & truncCls & tightRightCls)
+          case inlay.mode
+          of fvmBeforeAndAfter:
+            pushInlayPart(inlay.beforeText,
+              "ct-flow-inline-inlay ct-flow-inline-changed ct-flow-inline-seg-l ct-flow-inline-seg-before" & truncCls)
+            pushInlayPart("=>",
+              "ct-flow-inline-inlay ct-flow-inline-changed ct-flow-inline-seg-m ct-flow-inline-seg-arrow" & truncCls)
+            pushInlayPart(inlay.afterText,
+              "ct-flow-inline-inlay ct-flow-inline-changed ct-flow-inline-seg-r ct-flow-inline-seg-after" & truncCls & tightRightCls)
+          of fvmAfter:
+            pushInlayPart("=>",
+              "ct-flow-inline-inlay ct-flow-inline-write ct-flow-inline-seg-l ct-flow-inline-seg-arrow" & truncCls)
+            pushInlayPart(inlay.afterText,
+              "ct-flow-inline-inlay ct-flow-inline-write ct-flow-inline-seg-r ct-flow-inline-seg-after" & truncCls & tightRightCls)
+          of fvmBefore:
+            pushInlayPart("=" & inlay.displayText,
+              "ct-flow-inline-inlay" & truncCls & tightRightCls)
 
-    if inlineDecoCollection.isNil:
-      inlineDecoCollection = editor.udCreateDecorationsCollection(decs.toJs)
-    else:
-      inlineDecoCollection.udCollectionSet(decs.toJs)
+      if inlineDecoCollection.isNil:
+        inlineDecoCollection = editor.udCreateDecorationsCollection(decs.toJs)
+      else:
+        inlineDecoCollection.udCollectionSet(decs.toJs)
+
+    proc updateInlineIterInPlace(nextIter: int; fromSlider: bool) =
+      let c = clamp(nextIter, 0, 3)
+      if c == defaultLoopIter: return
+      defaultLoopIter = c
+      fdmSyncLoopControlInPlace(ctrlNodeRef, sliderTrackRef, c, 3,
+                                updateSlider = not fromSlider)
+      applyInlineInlays(c)
+      moveDebuggerCursorInPlace(5, isLoopScenario = false)
+
+    let sliderRefs = mountSettlementLoopSlider(
+      sourceLines, hiddenLines, p, "inline", updateInlineIterInPlace)
+    ctrlNodeRef = sliderRefs.ctrlNode
+    sliderTrackRef = sliderRefs.sliderTrack
+
+    applyInlineInlays(p)
 
   # -------------------------------------------------------------------------
   # Mode 4: In-Editor Zoomable Loop-Iteration Timeline
@@ -2662,7 +2799,7 @@ proc mountOmniscienceInEditor*(
           if ln >= 1 and ln <= tlScenario.sourceLines.len: tlScenario.sourceLines[ln - 1]
           else: ""
         let lineEndPx = fdmGetOffsetForColumn(editor, ln, srcText.len + 1)
-        let chipEstW = max(float(varName.len) * (cw * 0.86) + 16.0, 28.0)
+        let chipEstW = estimateLabelPillWidth(varName, cw)
         let availGap = float(tableStartPx) - lineEndPx
         let showLabel = availGap >= chipEstW + 16.0
         let showLeader = availGap >= chipEstW + 28.0
@@ -2679,9 +2816,10 @@ proc mountOmniscienceInEditor*(
           let labelRightPx = float(tableStartPx) - 8.0
           if showLeader:
             let leaderStart = lineEndPx + 10.0
-            let leaderEnd = labelRightPx - chipEstW - 4.0
-            if leaderEnd - leaderStart > 8.0:
+            let leaderEnd = labelRightPx - chipEstW - ConnectorLabelGapPx
+            if leaderEnd - leaderStart > 4.0:
               let leader = fdmCreateEl("span", "ct-flow-loop-inline-leader")
+              leader.setAttribute(cstring"data-leader-start", cstring(fmt"{leaderStart:.3f}"))
               fdmSetStyle(leader, "left", fmt"{leaderStart:.1f}px")
               fdmSetStyle(leader, "width", fmt"{leaderEnd - leaderStart:.1f}px")
               inlineRow.appendChild(leader)
@@ -2737,7 +2875,7 @@ proc mountOmniscienceInEditor*(
           fdmSetStyle(subEl, "height", $LoopBoxH & "px")
 
           let labelRightPx = float(tableStartPx) - 8.0
-          let chipEstW = max(float(varName.len) * (cw * 0.86) + 16.0, 28.0)
+          let chipEstW = estimateLabelPillWidth(varName, cw)
 
           # Identical SVG T-cap + wider-spaced dimmer dashed L-connector
           # starting right from the middle of the first letter (`varX + cw * 0.5`)!
@@ -2745,7 +2883,7 @@ proc mountOmniscienceInEditor*(
             let varX = fdmGetOffsetForColumn(editor, ln, row.targetCol + 1)
             let stemX = varX + cw * 0.5
             let rowCenterY = float(topPx) + float(LoopBoxH) * 0.5
-            let elbowEnd = labelRightPx - chipEstW - 4.0
+            let elbowEnd = labelRightPx - chipEstW - ConnectorLabelGapPx
             zoneEl.appendChild(buildElbowTConnectorSvg(
               stemX, elbowEnd, 2.0, rowCenterY, varName, row.rowIndex))
 
@@ -2856,7 +2994,7 @@ proc mountOmniscienceInEditor*(
 
       let labelRightPx = float(tableStartPx) - 8.0
       let lineEndPx = fdmGetOffsetForColumn(editor, ln.line, ln.text.len + 1)
-      let firstVarEstW = max(float(anns[0].name.len) * (cw * 0.86) + 16.0, 28.0)
+      let firstVarEstW = estimateLabelPillWidth(anns[0].name, cw)
       let availGap = float(tableStartPx) - lineEndPx
       let canRenderInline = (anns.len == 1) and (availGap >= firstVarEstW + 16.0)
 
@@ -2873,9 +3011,10 @@ proc mountOmniscienceInEditor*(
 
         if showLeader:
           let leaderStart = lineEndPx + 10.0
-          let leaderEnd = labelRightPx - firstVarEstW - 4.0
-          if leaderEnd - leaderStart > 8.0:
+          let leaderEnd = labelRightPx - firstVarEstW - ConnectorLabelGapPx
+          if leaderEnd - leaderStart > 4.0:
             let leader = fdmCreateEl("span", "ct-flow-loop-inline-leader")
+            leader.setAttribute(cstring"data-leader-start", cstring(fmt"{leaderStart:.3f}"))
             fdmSetStyle(leader, "left", fmt"{leaderStart:.1f}px")
             fdmSetStyle(leader, "width", fmt"{leaderEnd - leaderStart:.1f}px")
             inlineRow.appendChild(leader)
@@ -2912,13 +3051,13 @@ proc mountOmniscienceInEditor*(
           fdmSetStyle(subEl, "top", $topPx & "px")
           fdmSetStyle(subEl, "height", $NonLoopBoxH & "px")
 
-          let chipEstW = max(float(ann.name.len) * (cw * 0.86) + 16.0, 28.0)
+          let chipEstW = estimateLabelPillWidth(ann.name, cw)
 
           if ann.foundInSource:
             let varX = fdmGetOffsetForColumn(editor, ln.line, ann.targetCol + 1)
             let stemX = varX + cw * 0.5
             let rowCenterY = float(topPx) + float(NonLoopBoxH) * 0.5
-            let elbowEnd = labelRightPx - chipEstW - 4.0
+            let elbowEnd = labelRightPx - chipEstW - ConnectorLabelGapPx
             zoneEl.appendChild(buildElbowTConnectorSvg(
               stemX, elbowEnd, 2.0, rowCenterY, ann.name, ann.rowIndex))
 
@@ -2949,6 +3088,14 @@ proc mountOmniscienceInEditor*(
     for entry in deferredSliders:
       activeSliderNodes.add(entry.node)
       attachDeferredLoopSlider(entry.node, entry.loopId, entry.maxIter, entry.activeIter, setActiveIter)
+
+    # Snap every inline leader & elbow connector endpoint to the exact rendered
+    # left edge of its variable label pill (`ConnectorLabelGapPx`), both now and
+    # on the next paint frame (for Monaco's async ViewZone layout).
+    fdmSyncConnectorEndpoints(surface, ConnectorLabelGapPx)
+    fdmRequestAnimFrame(proc() =
+      if not disposed:
+        fdmSyncConnectorEndpoints(surface, ConnectorLabelGapPx))
 
   # -------------------------------------------------------------------------
   # Master Repaint (Re-entrancy guarded: removing a ViewZone containing a
@@ -3110,6 +3257,10 @@ proc mountOmniscienceInEditor*(
           resizeTimerId = 0
           if not disposed: repaint(), 60))
 
+    scrollDisposable = fdmOnDidScrollChange(editor, proc() =
+      if disposed or editor.isNil or currentMode != odmTimeline: return
+      fdmSyncConnectorEndpoints(surface, ConnectorLabelGapPx))
+
     hiddenAreasDisposable = fdmOnDidChangeHiddenAreas(editor, proc() =
       if disposed or editor.isNil: return
       repaint())
@@ -3145,6 +3296,7 @@ proc mountOmniscienceInEditor*(
     if backfillTimerId != 0: fdmClearTimeout(backfillTimerId)
     ctxMenu.dispose()
     fdmDisposeHandle(layoutDisposable)
+    fdmDisposeHandle(scrollDisposable)
     fdmDisposeHandle(hiddenAreasDisposable)
     fdmDisposeHandle(themeDisposable)
     clearOverlays()
