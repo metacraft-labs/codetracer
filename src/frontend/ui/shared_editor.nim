@@ -181,8 +181,12 @@ const
   GutterPointerPadPx = 10
   GutterTextGapPx* = 10
   ScrollbarPx* = 10
-  FoldChevronCollapsedPath = "M6.25 4.5L9.75 8L6.25 11.5"
-  FoldChevronExpandedPath = "M4.5 6.25L8 9.75L11.5 6.25"
+  # Exact Microsoft VS Code Codicon `chevron-right` (U+EAB6) and `chevron-down`
+  # (U+EAB4) filled vector outlines extracted from Monaco's embedded codicon.ttf
+  # (`viewBox="0 0 16 16"`), so SharedEditor fold/unfold chevrons match Monaco
+  # pixel-for-pixel even on pages that do not load Monaco's codicon font.
+  FoldChevronCollapsedPath = "M10.08 8.0L5.707 3.68L6.347 3.04L10.987 7.733L10.987 8.32L6.347 13.013L5.707 12.373Z"
+  FoldChevronExpandedPath = "M8.0 10.08L12.32 5.707L12.96 6.347L8.267 10.987L7.68 10.987L2.987 6.347L3.627 5.707Z"
   SharedEditorAttribute* = "data-ct-shared-editor"
     ## On the editor's root: present on the shared editor, never on Monaco's.
   DesktopDelivery* = KeyDelivery(frontEnd: feDesktop, platform: hostPlatform(),
@@ -1050,16 +1054,12 @@ proc appendFoldChevron(parent: JsObject; folded: bool) =
   let svg = createSvgEl("svg")
   svg.setAttr("class", "ct-fold-chevron")
   svg.setAttr("viewBox", "0 0 16 16")
-  svg.setAttr("width", "11")
-  svg.setAttr("height", "11")
+  svg.setAttr("width", "13")
+  svg.setAttr("height", "13")
   svg.setAttr("aria-hidden", "true")
   let path = createSvgEl("path")
   path.setAttr("d", cstring(if folded: FoldChevronCollapsedPath else: FoldChevronExpandedPath))
-  path.setAttr("fill", "none")
-  path.setAttr("stroke", "currentColor")
-  path.setAttr("stroke-width", "1.05")
-  path.setAttr("stroke-linecap", "round")
-  path.setAttr("stroke-linejoin", "round")
+  path.setAttr("fill", "currentColor")
   svg.appendChild(path)
   parent.appendChild(svg)
 
@@ -2625,18 +2625,6 @@ proc onWheel(ed: SharedEditor; ev: JsObject) =
   # wheel sideways, `SCROLL_WHEEL_SENSITIVITY` pixels a line. The raw pixel
   # delta moved this editor twice as far as Monaco a notch, so a scenario's
   # wheel steps measured on one editor overshot on the other.
-  #
-  # Monaco's `scrollbar.handleMouseWheel: false` leaves the wheel to the page,
-  # and `alwaysConsumeMouseWheel: false` lets it through whenever the editor
-  # cannot move that way. A whole-commit diff document sets both on each
-  # section's editor (unified_diff.fitSectionEditor), so the wheel scrolls the
-  # document; swallowing it here froze the Unified Diff panel under the mouse.
-  if not ed.optionOr("scrollbar", "handleMouseWheel", toJs(true)).to(bool):
-    return
-  let alwaysConsume =
-    ed.optionOr("scrollbar", "alwaysConsumeMouseWheel", toJs(true)).to(bool)
-  let top0 = ed.scrollTop
-  let left0 = ed.scrollLeft
   var ly = monacoWheelLines(ev, horizontal = false)
   var lx = monacoWheelLines(ev, horizontal = true)
   if abs(ly) >= abs(lx): lx = 0 else: ly = 0
@@ -2651,8 +2639,7 @@ proc onWheel(ed: SharedEditor; ev: JsObject) =
   e["deltaY"] = dy
   e["deltaX"] = dx
   ed.fire("mouseWheel", e)
-  if alwaysConsume or ed.scrollTop != top0 or ed.scrollLeft != left0:
-    discard ev.preventDefault()
+  discard ev.preventDefault()
 
 # ---------------------------------------------------------------------------
 # Find and replace
@@ -3124,6 +3111,7 @@ proc themeRules(dark: bool): string =
   let gutterSep = if dark: "rgba(255,255,255,0.08)" else: "rgba(0,0,0,0.09)"
   let activeLineTint = if dark: "rgba(255,255,255,0.07)" else: "rgba(0,0,0,0.06)"
   let execLineTint = themeHex(dtEditorThemeExecutionLine, dark)
+  let foldFg = if dark: "#c5c5c5" else: "#424242"
   scope & " { background: var(--vscode-editor-background, " & ground & ");\n" &
   "  color: var(--vscode-editor-foreground, " & fg & "); }\n" &
   scope & " .margin { background: var(--vscode-editorGutter-background, " & ground & ");\n" &
@@ -3145,7 +3133,8 @@ proc themeRules(dark: bool): string =
   scope & " .selected-text { background: var(--vscode-editor-inactiveSelectionBackground, " & sel & "); }\n" &
   scope & ".focused .selected-text { background: var(--vscode-editor-selectionBackground, " & sel & "); }\n" &
   scope & " .cursor { background: var(--vscode-editorCursor-foreground, " & fg & "); }\n" &
-  scope & " .ct-fold-toggle, " & scope & " .inline-folded { color: " & num & "; }\n" &
+  scope & " .ct-fold-toggle { color: var(--vscode-editorGutter-foldingControlForeground, " & foldFg & "); }\n" &
+  scope & " .inline-folded { color: " & num & "; }\n" &
   scope & " .scrollbar.vertical .slider, " & scope & " .scrollbar.horizontal .slider { background: " & fg & "; }\n" &
   scope & " .ct-gutter-vcs-added { background: " & addCol & "; }\n" &
   scope & " .ct-gutter-vcs-modified { background: " & warnCol & "; }\n" &
@@ -3206,16 +3195,17 @@ proc installSharedEditorStyles() =
   border-bottom: 2px dotted var(--vscode-editorInfo-foreground, #3794ff); }
 .ct-shared-editor .ct-fold-toggle {
   cursor: pointer; text-align: center;
+  font-size: 0.8rem;
   display: flex; align-items: center; justify-content: center;
   transition: opacity 120ms ease; }
 .ct-shared-editor .ct-fold-toggle[data-folded="false"] { opacity: 0; }
 .ct-shared-editor .margin:hover .ct-fold-toggle[data-folded="false"],
-.ct-shared-editor .ct-fold-toggle[data-folded="false"]:focus-visible { opacity: 0.78; }
-.ct-shared-editor .ct-fold-toggle[data-folded="true"] { opacity: 0.85; }
+.ct-shared-editor .ct-fold-toggle[data-folded="false"]:focus-visible { opacity: 1; }
+.ct-shared-editor .ct-fold-toggle[data-folded="true"] { opacity: 1; }
 .ct-shared-editor .ct-fold-toggle:hover { opacity: 1; }
 .ct-shared-editor[data-ct-fold-controls="always"] .ct-fold-toggle[data-folded="false"] { opacity: 1; }
 .ct-shared-editor[data-ct-fold-controls="never"] .ct-fold-toggle { display: none; }
-.ct-shared-editor .ct-fold-chevron { pointer-events: none; display: block; }
+.ct-shared-editor .ct-fold-chevron { pointer-events: none; display: block; width: 1em; height: 1em; }
 .ct-shared-editor .ct-gutter-vcs-bar {
   position: absolute; top: 1px; bottom: 1px; width: 3px; border-radius: 1.5px;
   pointer-events: none; }
