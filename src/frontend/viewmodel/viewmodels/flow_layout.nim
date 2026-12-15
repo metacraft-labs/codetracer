@@ -1652,10 +1652,21 @@ type
     intensity*: float
       ## Normalized `[0.0, 1.0]` visual weight for pixel-density strip shading.
 
+  TimelineRootFocus* = object
+    ## Independent focus & zoom state for one top-level loop tree (`parentLoopId < 0`).
+    ## Each top-level loop in a function scales and focuses independently from
+    ## sibling top-level loops; by default every top-level loop focuses on itself
+    ## at `zoomScale = 1.0`.
+    rootLoopId*: int
+    focusedLoopId*: int
+    zoomScale*: float
+
   TimelineLoopTrack* = object
-    ## All computed columns and state for one loop on the shared timeline.
+    ## All computed columns and state for one loop on its top-level loop tree's
+    ## independent timeline.
     loopId*: int
     parentLoopId*: int
+    rootLoopId*: int
     depth*: int
     label*: string
     firstLine*: int
@@ -1664,10 +1675,11 @@ type
     stretched*: bool
       ## True when this loop is an ancestor stretched to frame a focused child.
     compressed*: bool
-      ## True when this loop is compressed relative to the focused loop.
+      ## True when this loop is compressed relative to its tree's focused loop.
     tier*: TimelineTier
     iterationCount*: int
     columnWidthPx*: float
+    idealColumnWidthPx*: float
     xPx*: float
     totalWidthPx*: float
     columns*: seq[TimelineColumnLayout]
@@ -2046,24 +2058,47 @@ func summarizeIterValues(values: openArray[TimelineIterValue]):
       parts.add(v.name & "=" & v.beforeText)
   (summary: parts.join(", "), changed: anyChanged)
 
+func hasRecordedValue*(v: TimelineIterValue): bool =
+  ## True when this variable actually executed and recorded a value on this
+  ## iteration (as opposed to sitting inside a non-taken conditional branch).
+  v.value.len > 0 or v.beforeText.len > 0 or v.afterText.len > 0
+
+func computeLoopIdealColumnWidth*(
+    iterationCount: int;
+    viewportWidthPx: float;
+    minLegiblePx: float;
+    minShrinkPx: float): float =
+  ## Ideal legible (`100%`) column width for a loop when it is focused.
+  let safeViewport = max(160.0, viewportWidthPx)
+  let safeMinShrink = max(2.0, minShrinkPx)
+  let safeMinLegible = max(safeMinShrink + 8.0, minLegiblePx)
+  let nIters = max(1, iterationCount)
+  let visibleCols = float(min(nIters, 5))
+  clamp(
+    safeViewport / visibleCols,
+    safeMinLegible * 1.06,
+    max(safeMinLegible * 1.45, 132.0))
+
 func computeZoomableLoopTimeline*(
     loops: openArray[TimelineLoopSpec];
-    focusedLoopId: int;
+    focusedLoopId: int = -1;
     zoomScale: float = 1.0;
     viewportWidthPx: float = 880.0;
     minLegiblePx: float = 96.0;
-    minShrinkPx: float = 16.0): ZoomableLoopTimelineLayout =
-  ## Compute a single coherent horizontal time scale across nested and
-  ## sequential loops:
+    minShrinkPx: float = 16.0;
+    rootFocuses: openArray[TimelineRootFocus] = @[]): ZoomableLoopTimelineLayout =
+  ## Compute independent horizontal time scales per top-level loop tree:
   ##
-  ## - The focused loop's iterations size at legible `ttValues` width at
-  ##   `zoomScale = 1.0`.
-  ## - Ancestor/outer loops stretch horizontally to frame the exact combined
-  ##   span of their nested child iterations.
-  ## - Descendant/inner loops and unfocused sibling loops compress
-  ##   proportionally into `ttShrinked` or gapless `ttContinuous` pixel strips.
-  ## - Changing `zoomScale` stretches/compresses ALL loops smoothly across the
-  ##   three tiers.
+  ## - Every top-level loop (`parentLoopId < 0`) + its nested descendants forms
+  ##   an independent scaling tree. Scaling or focusing inside one top-level
+  ##   loop tree NEVER alters sibling top-level loops.
+  ## - Default view (when a top-level loop tree has no override): **each
+  ##   top-level loop starts focused on itself** at `zoomScale = 1.0` (`ttValues`
+  ##   legible columns), while any nested child loops compress proportionally
+  ##   beneath their parent's columns.
+  ## - Focusing a nested child loop expands that child to legible `ttValues`
+  ##   columns and stretches its enclosing ancestor(s) inside the same tree to
+  ##   frame it, leaving independent sibling top-level loops untouched.
   let safeZoom = clamp(zoomScale, TimelineMinZoom, TimelineMaxZoom)
   let safeViewport = max(160.0, viewportWidthPx)
   let safeMinShrink = max(2.0, minShrinkPx)
@@ -2087,75 +2122,42 @@ func computeZoomableLoopTimeline*(
         return i
     -1
 
-  var focusIdx = findLoopIdx(loops, focusedLoopId)
-  if focusIdx < 0:
-    focusIdx = 0
-  let effectiveFocusId = loops[focusIdx].loopId
-  result.focusedLoopId = effectiveFocusId
-
-  # Compute nesting depth for every loop (bounded to avoid cycles on malformed input).
+  # Compute nesting depth and top-level root index for every loop.
   var depths = newSeq[int](loops.len)
+  var rootOf = newSeq[int](loops.len)
   var topLevelIndices: seq[int] = @[]
   for i in 0 ..< loops.len:
     var d = 0
+    var rootIdx = i
     var cur = loops[i].parentLoopId
     while cur >= 0 and d < loops.len:
       let p = findLoopIdx(loops, cur)
       if p < 0:
         break
       inc d
+      rootIdx = p
       cur = loops[p].parentLoopId
     depths[i] = d
+    rootOf[i] = rootIdx
     if d == 0:
       topLevelIndices.add(i)
 
-  # Ancestors of the focused loop (stretched to frame their focused descendant).
-  var isAncestor = newSeq[bool](loops.len)
-  block:
-    var cur = loops[focusIdx].parentLoopId
-    var guard = 0
-    while cur >= 0 and guard < loops.len:
-      let p = findLoopIdx(loops, cur)
-      if p < 0:
-        break
-      isAncestor[p] = true
-      cur = loops[p].parentLoopId
-      inc guard
+  let primaryFocusIdx =
+    if focusedLoopId >= 0: findLoopIdx(loops, focusedLoopId)
+    else: (if topLevelIndices.len > 0: topLevelIndices[0] else: 0)
+  let effectivePrimaryFocusIdx = if primaryFocusIdx >= 0: primaryFocusIdx else: 0
+  result.focusedLoopId = loops[effectivePrimaryFocusIdx].loopId
 
-  # Step 1: Determine focused loop's legible base column width at zoom = 1.0.
-  # Since each variable sits on its own separate sub-line, ONE column per
-  # iteration suffices for crisp single-value cells.
-  let focusIters = max(1, loops[focusIdx].iterationCount)
-  let visibleFocusCols = float(min(focusIters, 5))
-  let baseLegiblePx = clamp(
-    safeViewport / visibleFocusCols,
-    safeMinLegible * 1.06,
-    max(safeMinLegible * 1.45, 132.0))
-  let focusedColPx = baseLegiblePx * safeZoom
-
-  # Step 2: Propagate column widths UP from focused loop to ancestors.
   var colWidths = newSeq[float](loops.len)
+  var idealWidths = newSeq[float](loops.len)
   var hasWidth = newSeq[bool](loops.len)
-  colWidths[focusIdx] = focusedColPx
-  hasWidth[focusIdx] = true
+  var isFocused = newSeq[bool](loops.len)
+  var isAncestor = newSeq[bool](loops.len)
 
-  block:
-    var curIdx = focusIdx
-    var guard = 0
-    while loops[curIdx].parentLoopId >= 0 and guard < loops.len:
-      let pIdx = findLoopIdx(loops, loops[curIdx].parentLoopId)
-      if pIdx < 0:
-        break
-      let childCount = max(1, loops[curIdx].iterationCount)
-      let parentCount = max(1, loops[pIdx].iterationCount)
-      let perParent = max(1.0, float(childCount) / float(parentCount))
-      colWidths[pIdx] = colWidths[curIdx] * perParent
-      hasWidth[pIdx] = true
-      curIdx = pIdx
-      inc guard
+  for i in 0 ..< loops.len:
+    idealWidths[i] = computeLoopIdealColumnWidth(
+      loops[i].iterationCount, safeViewport, safeMinLegible, safeMinShrink)
 
-  # Step 3: Assign unfocused top-level loops a compact compressed band,
-  # then propagate DOWN to any remaining nested child loops.
   let maxDepth =
     block:
       var m = 0
@@ -2163,34 +2165,67 @@ func computeZoomableLoopTimeline*(
         if d > m: m = d
       m
 
-  for d in 0 .. maxDepth:
-    for i in 0 ..< loops.len:
-      if depths[i] != d or hasWidth[i]:
-        continue
-      let nIters = max(1, loops[i].iterationCount)
-      if d == 0:
-        # Unfocused sibling top-level loop: fit cleanly inside the viewport as a
-        # compact `ttContinuous` strip so zooming an unrelated loop never stretches
-        # or clips an independent sibling loop past the right edge!
-        let maxContinuousBand = float(nIters) * max(1.0, min(safeMinShrink * 0.50, 7.0))
-        let baseBandPx = min(safeViewport - 4.0, maxContinuousBand)
-        let bandPx = min(safeViewport - 4.0, max(baseBandPx, float(nIters) * 0.5))
-        colWidths[i] = bandPx / float(nIters)
-        hasWidth[i] = true
-      else:
+  # Solve EACH top-level loop tree completely independently!
+  for rIdx in topLevelIndices:
+    let rootId = loops[rIdx].loopId
+    var treeFocusIdx = rIdx
+    var treeZoom = 1.0
+    var hasExplicitRootFocus = false
+
+    for rf in rootFocuses:
+      if rf.rootLoopId == rootId:
+        let fIdx = findLoopIdx(loops, rf.focusedLoopId)
+        if fIdx >= 0 and rootOf[fIdx] == rIdx:
+          treeFocusIdx = fIdx
+        treeZoom = clamp(rf.zoomScale, TimelineMinZoom, TimelineMaxZoom)
+        hasExplicitRootFocus = true
+        break
+
+    if not hasExplicitRootFocus and focusedLoopId >= 0 and
+       primaryFocusIdx >= 0 and rootOf[primaryFocusIdx] == rIdx:
+      treeFocusIdx = primaryFocusIdx
+      treeZoom = safeZoom
+
+    isFocused[treeFocusIdx] = true
+    colWidths[treeFocusIdx] = idealWidths[treeFocusIdx] * treeZoom
+    hasWidth[treeFocusIdx] = true
+
+    # Propagate UP from `treeFocusIdx` to ancestors within this root tree.
+    block:
+      var curIdx = treeFocusIdx
+      var guard = 0
+      while loops[curIdx].parentLoopId >= 0 and guard < loops.len:
+        let pIdx = findLoopIdx(loops, loops[curIdx].parentLoopId)
+        if pIdx < 0 or rootOf[pIdx] != rIdx:
+          break
+        isAncestor[pIdx] = true
+        let childCount = max(1, loops[curIdx].iterationCount)
+        let parentCount = max(1, loops[pIdx].iterationCount)
+        let perParent = max(1.0, float(childCount) / float(parentCount))
+        colWidths[pIdx] = colWidths[curIdx] * perParent
+        hasWidth[pIdx] = true
+        curIdx = pIdx
+        inc guard
+
+    # Propagate DOWN from parent to any remaining descendants in this root tree.
+    for d in 1 .. maxDepth:
+      for i in 0 ..< loops.len:
+        if rootOf[i] != rIdx or depths[i] != d or hasWidth[i]:
+          continue
         let pIdx = findLoopIdx(loops, loops[i].parentLoopId)
         if pIdx >= 0 and hasWidth[pIdx]:
+          let nIters = max(1, loops[i].iterationCount)
           let parentCount = max(1, loops[pIdx].iterationCount)
           let perParent = max(1.0, float(nIters) / float(parentCount))
           colWidths[i] = colWidths[pIdx] / perParent
           hasWidth[i] = true
         else:
-          colWidths[i] = focusedColPx
+          colWidths[i] = idealWidths[i] * treeZoom
           hasWidth[i] = true
 
-  # Step 4: Every top-level loop's table starts flush at `x = 0.0` (the shared
-  # right-aligned `tableStartPx` rail inside the editor), while every nested
-  # child aligns directly under its enclosing parent's exact horizontal span.
+  # Every top-level loop tree starts flush at `x = 0.0` (the shared right-aligned
+  # `tableStartPx` rail inside the editor), while nested children align directly
+  # beneath their enclosing parent's exact horizontal span.
   var trackStartX = newSeq[float](loops.len)
   var hasStartX = newSeq[bool](loops.len)
   for idx in topLevelIndices:
@@ -2205,7 +2240,7 @@ func computeZoomableLoopTimeline*(
       trackStartX[i] = if pIdx >= 0 and hasStartX[pIdx]: trackStartX[pIdx] else: 0.0
       hasStartX[i] = true
 
-  # Step 5: Emit tracks and per-iteration column layouts.
+  # Emit tracks and per-iteration column layouts.
   var maxRight = 0.0
   for i, lp in loops:
     let nIters = max(0, lp.iterationCount)
@@ -2238,7 +2273,6 @@ func computeZoomableLoopTimeline*(
       let parentIter =
         if pIdx >= 0: min(parentCount - 1, int(floor(float(iter) / perParent)))
         else: -1
-      # Subtle deterministic density intensity for continuous pixel-strip tinting.
       let baseIntensity =
         case brState
         of tbsWarning: 0.95
@@ -2246,8 +2280,7 @@ func computeZoomableLoopTimeline*(
         of tbsTaken: 0.72
         of tbsNeutral: 0.48
       let intensity = clamp(
-        baseIntensity + (if changed: 0.16 else: 0.0) +
-          0.08 * float(iter mod 3) / 2.0,
+        baseIntensity + (if changed: 0.16 else: 0.0),
         0.15, 1.0)
       cols.add(TimelineColumnLayout(
         loopId: lp.loopId,
@@ -2261,12 +2294,13 @@ func computeZoomableLoopTimeline*(
         branchState: brState,
         intensity: intensity))
 
-    let focused = (i == focusIdx)
+    let focused = isFocused[i]
     let stretched = isAncestor[i]
     let compressed = (not focused) and (not stretched)
     result.tracks.add(TimelineLoopTrack(
       loopId: lp.loopId,
       parentLoopId: lp.parentLoopId,
+      rootLoopId: loops[rootOf[i]].loopId,
       depth: depths[i],
       label: lp.label,
       firstLine: lp.firstLine,
@@ -2277,6 +2311,7 @@ func computeZoomableLoopTimeline*(
       tier: tier,
       iterationCount: nIters,
       columnWidthPx: cw,
+      idealColumnWidthPx: idealWidths[i],
       xPx: startX,
       totalWidthPx: totalW,
       columns: cols))
@@ -2433,13 +2468,14 @@ func parseZoomInput*(text: string; fitZoom: float): tuple[ok: bool, zoom: float]
 func computeMultilineLoopTableLayout*(
     sourceLines: openArray[string];
     loops: openArray[TimelineLoopSpec];
-    focusedLoopId: int;
+    focusedLoopId: int = -1;
     zoomScale: float = 1.0;
     editorContentWidthPx: float = 920.0;
     charWidthPx: float = 8.4;
     railGapPx: float = 20.0;
     minLegiblePx: float = 68.0;
-    minShrinkPx: float = 14.0): FlowMultilineLoopTablePlan =
+    minShrinkPx: float = 14.0;
+    rootFocuses: openArray[TimelineRootFocus] = @[]): FlowMultilineLoopTablePlan =
   ## Plan the in-editor Zoomable Loop-Iteration Table:
   ##
   ## - Multi-variable lines (`rows.len > 1`): every variable gets its own
@@ -2573,7 +2609,8 @@ func computeMultilineLoopTableLayout*(
     zoomScale = zoomScale,
     viewportWidthPx = tableViewport,
     minLegiblePx = minLegiblePx,
-    minShrinkPx = minShrinkPx)
+    minShrinkPx = minShrinkPx,
+    rootFocuses = rootFocuses)
 
   FlowMultilineLoopTablePlan(
     tableStartPx: tableStart,

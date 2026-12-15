@@ -31,7 +31,7 @@
 when not defined(js):
   {.error: "flow_display_modes_editor.nim requires the JS backend".}
 
-import std/[algorithm, dom, jsffi, math, strformat, strutils, tables]
+import std/[algorithm, dom, jsffi, math, sets, strformat, strutils, tables]
 import isonim/viewmodel
 import isonim/web/web_renderer
 import isonim/web/dom_api as isonim_dom
@@ -45,8 +45,8 @@ import ../viewmodel/viewmodels/[editor_gutter_lanes, editor_vm, flow_layout,
                                 omniscience_options, omniscience_viewport_protocol]
 export omniscience_options
 import ../viewmodel/views/[isonim_editor_view, isonim_flow_inline_view]
-import ./[editor_surface, flow_loop_slider, review_diff_editor, shared_editor,
-          shared_editor_facade]
+import ./[editor_surface, flow_loop_slider, flow_value_change_tracker,
+          review_diff_editor, shared_editor, shared_editor_facade]
 
 type
   EditorBackendKind* = enum
@@ -68,6 +68,7 @@ type
 
   FlowZoneSpec = object
     afterLine: int
+    ownerLine: int
     isLoopHeader: bool
     heightPx: int
     domNode: dom.Node
@@ -520,48 +521,152 @@ proc buildElbowTConnectorSvg(stemX, endX, topY, turnY: float;
   svg.appendChild(path)
   svg
 
+proc fdmPerfNow(): float {.importjs: "(typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now())".}
+
+proc fdmScheduleValueChangePulse(el: dom.Element; cls: cstring) {.importjs: """
+  (function(el, c) {
+    if (!el) return;
+    var start = function() {
+      if (!el || !el.isConnected) return;
+      try { el.classList.remove(c); } catch (e) {}
+      try { void el.offsetWidth; } catch (e) {}
+      try { el.classList.add(c); } catch (e) {}
+      var done = false;
+      var clear = function() {
+        if (done) return;
+        done = true;
+        try { el.classList.remove(c); } catch (e) {}
+      };
+      try { el.addEventListener('animationend', clear, { once: true }); } catch (e) {}
+      try {
+        setTimeout(function() {
+          try {
+            if (el.getAnimations && el.getAnimations().some(function(a) {
+              return a.animationName === 'ct-omni-value-flash' &&
+                (a.playState === 'running' || a.playState === 'paused');
+            })) return;
+          } catch (e) {}
+          clear();
+        }, 1450);
+      } catch (e) {}
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(start);
+    } else {
+      start();
+    }
+  })(#, #)
+""".}
+
+proc fdmOnDidChangeHiddenAreas(editor: MonacoEditor; cb: proc()): JsObject {.importjs: """
+  (function(e, cb) {
+    if (!e) return { dispose: function(){} };
+    if (typeof e.onDidChangeHiddenAreas === 'function') {
+      return e.onDidChangeHiddenAreas(function() { cb(); });
+    }
+    return { dispose: function(){} };
+  })(#, #)
+""".}
+
+proc fdmGetHiddenLineArray(editor: MonacoEditor): JsObject {.importjs: """
+  (function(e) {
+    var out = [];
+    if (!e) return out;
+    var areas = null;
+    try {
+      if (typeof e.getHiddenAreas === 'function') {
+        areas = e.getHiddenAreas();
+      } else if (typeof e._getViewModel === 'function') {
+        var vm = e._getViewModel();
+        if (vm && typeof vm.getHiddenAreas === 'function') {
+          areas = vm.getHiddenAreas();
+        }
+      }
+    } catch (_) {}
+    if ((!areas || !areas.length) && typeof e.getContribution === 'function') {
+      try {
+        var fc = e.getContribution('editor.contrib.folding');
+        var fm = fc && (fc.foldingModel || fc._foldingModel);
+        var regions = fm && fm.regions;
+        if (regions && typeof regions.length === 'number') {
+          areas = [];
+          for (var i = 0; i < regions.length; i++) {
+            if (regions.isCollapsed(i)) {
+              var s = regions.getStartLineNumber(i) + 1;
+              var en = regions.getEndLineNumber(i);
+              if (en >= s) areas.push({ startLineNumber: s, endLineNumber: en });
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    if (areas && areas.length) {
+      for (var j = 0; j < areas.length; j++) {
+        var r = areas[j];
+        var sLn = r.startLineNumber | 0;
+        var eLn = r.endLineNumber | 0;
+        for (var ln = sLn; ln <= eLn; ln++) out.push(ln);
+      }
+    }
+    return out;
+  })(#)
+""".}
+
+proc fdmHiddenLines(editor: MonacoEditor): HashSet[int] =
+  result = initHashSet[int]()
+  if editor.isNil: return
+  let arr = fdmGetHiddenLineArray(editor)
+  var n = 0
+  {.emit: [n, " = (", arr, " && ", arr, ".length) ? ", arr, ".length : 0;"].}
+  for i in 0 ..< n:
+    var ln = 0
+    {.emit: [ln, " = ", arr, "[", i, "] | 0;"].}
+    if ln > 0:
+      result.incl(ln)
+
 # ---------------------------------------------------------------------------
-# Color & gradient helpers for pixel-budgeted compressed strips
+# Proportional active vs inactive (non-taken branch) condensed strip gradient
 # ---------------------------------------------------------------------------
 
-proc bucketStripGradient(buckets: seq[OmnisciencePixelBucket];
-                         isLight: bool): string =
-  ## Render a compressed `ttContinuous` strip directly from the `W` negotiated
-  ## `OmnisciencePixelBucket` entries using CodeTracer's calm, understated
-  ## neutral UI tonal palette (never loud accent stripes).
-  if buckets.len == 0:
-    return "transparent"
-  let n = buckets.len
+proc variableActivityStripGradient(perIterValues: seq[TimelineIterValue];
+                                   iterCount: int;
+                                   totalWidthPx: float;
+                                   isLight: bool): string =
+  ## Render a proportional condensed `ttContinuous` strip for ONE variable row:
+  ## - Every iteration `k` spans its exact proportional slice `[k/N .. (k+1)/N]`.
+  ## - Active iterations (variable executed and recorded a value) render in a
+  ##   calm, uniform filled cell tone (with subtle proportional cell dividers
+  ##   whenever cells are wide enough to distinguish cleanly).
+  ## - Inactive / missing iterations (e.g. inside a non-taken `if` branch)
+  ##   render as hollow recessed troughs so execution sparsity reads at a glance.
+  let n = max(1, iterCount)
+  let colW = totalWidthPx / float(n)
+  let activeFill =
+    if isLight: "rgba(100, 96, 90, 0.25)"
+    else: "rgba(156, 163, 175, 0.26)"
+  let activeBorder =
+    if isLight: "rgba(0, 0, 0, 0.12)"
+    else: "rgba(255, 255, 255, 0.09)"
+  let inactiveFill =
+    if isLight: "rgba(235, 233, 229, 0.94)"
+    else: "rgba(18, 18, 18, 0.88)"
+  let showCellSeam = colW >= 4.0
+  let seamPct = if totalWidthPx > 1.0: min((1.0 / totalWidthPx) * 100.0, (100.0 / float(n)) * 0.22) else: 0.0
+
   var stops: seq[string] = @[]
-  for i, b in buckets:
+  for i in 0 ..< n:
     let p0 = (float(i) * 100.0) / float(n)
     let p1 = (float(i + 1) * 100.0) / float(n)
-    let color =
-      if isLight:
-        case b.branchState
-        of tbsWarning:
-          if b.anyChanged: "rgba(180, 125, 58, 0.42)" else: "rgba(180, 125, 58, 0.28)"
-        of tbsNotTaken:
-          "rgba(231, 229, 228, 0.90)"
-        of tbsTaken:
-          if b.anyChanged: "rgba(87, 83, 78, 0.34)"
-          elif (i mod 2) == 0: "rgba(120, 113, 108, 0.22)"
-          else: "rgba(120, 113, 108, 0.14)"
-        of tbsNeutral:
-          if (i mod 2) == 0: "rgba(120, 113, 108, 0.18)" else: "rgba(120, 113, 108, 0.11)"
+    let isActive = i < perIterValues.len and hasRecordedValue(perIterValues[i])
+    if isActive:
+      if showCellSeam and i + 1 < n and (p1 - p0) > seamPct * 2.0:
+        let pSeam = p1 - seamPct
+        stops.add(fmt"{activeFill} {p0:.3f}%, {activeFill} {pSeam:.3f}%")
+        stops.add(fmt"{activeBorder} {pSeam:.3f}%, {activeBorder} {p1:.3f}%")
       else:
-        case b.branchState
-        of tbsWarning:
-          if b.anyChanged: "rgba(198, 152, 86, 0.40)" else: "rgba(198, 152, 86, 0.26)"
-        of tbsNotTaken:
-          "rgba(27, 27, 27, 0.92)"
-        of tbsTaken:
-          if b.anyChanged: "rgba(176, 182, 194, 0.30)"
-          elif (i mod 2) == 0: "rgba(148, 152, 160, 0.19)"
-          else: "rgba(148, 152, 160, 0.11)"
-        of tbsNeutral:
-          if (i mod 2) == 0: "rgba(148, 152, 160, 0.16)" else: "rgba(148, 152, 160, 0.09)"
-    stops.add(fmt"{color} {p0:.3f}%, {color} {p1:.3f}%")
+        stops.add(fmt"{activeFill} {p0:.3f}%, {activeFill} {p1:.3f}%")
+    else:
+      stops.add(fmt"{inactiveFill} {p0:.3f}%, {inactiveFill} {p1:.3f}%")
   "linear-gradient(to right, " & stops.join(", ") & ")"
 
 proc formatIterCellText(v: TimelineIterValue): tuple[text: string, isDelta: bool] =
@@ -1204,10 +1309,52 @@ proc mountOmniscienceInEditor*(
   var focusedLoopId = timelineFocusedLoopId
   var focusedVarName = ""
   var zoomScale = clamp(timelineZoomScale, TimelineMinZoom, TimelineMaxZoom)
+  # Independent focus, zoom, and horizontal scroll state per top-level loop tree!
+  proc rootLoopIdFor(loopId: int): int =
+    var cur = loopId
+    var guard = 0
+    while guard < tlScenario.loops.len:
+      inc guard
+      var parentId = -1
+      for lp in tlScenario.loops:
+        if lp.loopId == cur:
+          parentId = lp.parentLoopId
+          break
+      if parentId < 0:
+        return cur
+      cur = parentId
+    loopId
+
+  var rootFocusByRoot = initTable[int, TimelineRootFocus]()
+  var focusedVarByRoot = initTable[int, string]()
+  var scrollLeftByRoot = initTable[int, float]()
+  for lp in tlScenario.loops:
+    if lp.parentLoopId < 0:
+      rootFocusByRoot[lp.loopId] = TimelineRootFocus(
+        rootLoopId: lp.loopId,
+        focusedLoopId: lp.loopId,
+        zoomScale: 1.0)
+      scrollLeftByRoot[lp.loopId] = 0.0
+  block:
+    let initRoot = rootLoopIdFor(timelineFocusedLoopId)
+    if rootFocusByRoot.hasKey(initRoot):
+      rootFocusByRoot[initRoot] = TimelineRootFocus(
+        rootLoopId: initRoot,
+        focusedLoopId: timelineFocusedLoopId,
+        zoomScale: zoomScale)
+
+  proc buildRootFocusSeq(): seq[TimelineRootFocus] =
+    for lp in tlScenario.loops:
+      if lp.parentLoopId < 0:
+        if rootFocusByRoot.hasKey(lp.loopId):
+          result.add(rootFocusByRoot[lp.loopId])
+        else:
+          result.add(TimelineRootFocus(
+            rootLoopId: lp.loopId, focusedLoopId: lp.loopId, zoomScale: 1.0))
+
   var editingZoomLoopId = -1
   var scrubbingZoomLoopId = -1
   var snappedToFitFeedback = false
-  var tableScrollLeft = 0.0
   var initialTimelineScrollApplied = false
   var activeIterByLoop = initTable[int, int]()
   if timelineFocusedLoopId == 2:
@@ -1221,6 +1368,7 @@ proc mountOmniscienceInEditor*(
     activeIterByLoop[2] = 18
     activeIterByLoop[3] = 12
   var defaultLoopIter = 2  # Active pass for `for i in 0..4` in Default mode (0..3)
+  var defaultValueTracker = initFlowValueChangeTracker("story-default-" & $scope)
   var disposed = false
 
   # Demand-driven Core <-> ViewModel viewport & pixel-budget protocol instance!
@@ -1345,6 +1493,7 @@ proc mountOmniscienceInEditor*(
   var viewZoneIds: seq[int] = @[]
   var activeSliderNodes: seq[dom.Node] = @[]
   var layoutDisposable: JsObject = nil
+  var hiddenAreasDisposable: JsObject = nil
   var themeDisposable: JsObject = nil
   var resizeTimerId = 0
   var lastPaintedSource = ""
@@ -1580,11 +1729,14 @@ proc mountOmniscienceInEditor*(
       sharedEd.setSelectionOffsets(stopOff, stopOff)
       sharedEd.render()
 
-  proc addZonesBatched(zones: seq[FlowZoneSpec]) =
+  proc addZonesBatched(zones: seq[FlowZoneSpec]; hiddenLines: HashSet[int]) =
     var afterLines: seq[int] = @[]
     var heights: seq[int] = @[]
     var nodes: seq[dom.Node] = @[]
     for z in zones:
+      let ownerLn = if z.ownerLine > 0: z.ownerLine else: z.afterLine
+      if ownerLn > 0 and ownerLn in hiddenLines:
+        continue
       afterLines.add(z.afterLine)
       heights.add(z.heightPx)
       nodes.add(z.domNode)
@@ -1594,8 +1746,11 @@ proc mountOmniscienceInEditor*(
   # Mode 1: Default Shipped Omniscience (replaces orphaned `Panels/Flow`)
   #   - Production `.ct-omni-value` chips beside each executed line
   #   - Shipped `renderFlowLoopControl` + `noUiSlider` above `for i in 0..4`
+  #   - Subtle value-change pulse (`ct-omni-value-changed`) on changed chips
+  #     when stepping across loop iterations
   # -------------------------------------------------------------------------
   proc renderDefaultMode() =
+    let hiddenLines = fdmHiddenLines(editor)
     var sourceLines: seq[string] = @[]
     for ln in dispScenario.lines: sourceLines.add(ln.text)
 
@@ -1618,7 +1773,8 @@ proc mountOmniscienceInEditor*(
     var sliderTrackRef: dom.Node = nil
 
     proc fillDefaultLineRow(rowDiv: dom.Element; lnNum: int;
-                            baseVals: seq[FlowExprValueInput]; iterP: int) =
+                            baseVals: seq[FlowExprValueInput]; iterP: int;
+                            triggerPulse: bool) =
       fdmClearElement(rowDiv)
       let pAmt = passAmts[iterP]
       let pDebit = pAmt + 10
@@ -1647,6 +1803,7 @@ proc mountOmniscienceInEditor*(
           FlowExprValueInput(name: "debit", beforeText: $pDebit, hasBefore: true)]
       else: discard
 
+      let nowTs = fdmPerfNow()
       for idx, v in lineVals:
         let mode =
           case currentFilter
@@ -1678,7 +1835,11 @@ proc mountOmniscienceInEditor*(
           includeName = true,
           maxWidthCss = "30ch",
           onShowFull = showPopover)
+        let didChange = defaultValueTracker.observeChipValue(
+          dispScenario.path, lnNum, v.name, rawVal, nowMs = nowTs)
         rowDiv.appendChild(chip)
+        if triggerPulse and didChange:
+          fdmScheduleValueChangePulse(chip, cstring(FlowValueChangedClass))
 
     proc updateDefaultIterInPlace(nextIter: int; fromSlider: bool) =
       let c = clamp(nextIter, 0, 3)
@@ -1688,62 +1849,65 @@ proc mountOmniscienceInEditor*(
                                 updateSlider = not fromSlider)
       for ln in dispScenario.lines:
         if ln.line in liveRowByLine:
-          fillDefaultLineRow(liveRowByLine[ln.line], ln.line, ln.values, c)
+          fillDefaultLineRow(liveRowByLine[ln.line], ln.line, ln.values, c, triggerPulse = true)
       # Move debugger cursor to the beginning of the loop's block (line 5: `let amt = notes[i];`)
       moveDebuggerCursorInPlace(5, isLoopScenario = false)
 
     # Shipped loop slider header ViewZone directly above line 4 (`for i in 0..4 {`).
-    let zoneEl = fdmCreateEl("div", "flow-view-zone ct-flow-loop-hdr-zone")
-    appendIndentGuidesToZone(editor, zoneEl, 3, sourceLines, tabSize = 2)
+    if 4 notin hiddenLines:
+      let zoneEl = fdmCreateEl("div", "flow-view-zone ct-flow-loop-hdr-zone")
+      appendIndentGuidesToZone(editor, zoneEl, 3, sourceLines, tabSize = 2)
 
-    let ctrlWrap = fdmCreateEl("div", "ct-flow-loop-hdr-controls")
-    let indentPx = fdmGetOffsetForColumn(editor, 4, 3)
-    fdmSetStyle(ctrlWrap, "left", fmt"{indentPx:.1f}px")
+      let ctrlWrap = fdmCreateEl("div", "ct-flow-loop-hdr-controls")
+      let indentPx = fdmGetOffsetForColumn(editor, 4, 3)
+      fdmSetStyle(ctrlWrap, "left", fmt"{indentPx:.1f}px")
 
-    let loopCtrl = renderFlowLoopControl[WebRenderer, isonim_dom.Element](
-      WebRenderer(),
-      FlowLoopControl(
-        position: 4,
-        stepCount: 40,
-        live: true,
-        iteration: p,
-        allIterations: 3,
-        canBack: p > 0,
-        canForward: p < 3),
-      @[],
-      FlowLoopControlHandlers(
-        onBack: proc(inp: FlowInput) =
-          inp.prevent = true; inp.stop = true
-          updateDefaultIterInPlace(defaultLoopIter - 1, fromSlider = false),
-        onForward: proc(inp: FlowInput) =
-          inp.prevent = true; inp.stop = true
-          updateDefaultIterInPlace(defaultLoopIter + 1, fromSlider = false),
-        onCommit: proc(it: int; viaBlur: bool) =
-          updateDefaultIterInPlace(it, fromSlider = false)))
-    ctrlNodeRef = cast[dom.Node](loopCtrl)
-    fdmStopMouseDown(ctrlNodeRef)
-    ctrlWrap.appendChild(ctrlNodeRef)
-    zoneEl.appendChild(ctrlWrap)
+      let loopCtrl = renderFlowLoopControl[WebRenderer, isonim_dom.Element](
+        WebRenderer(),
+        FlowLoopControl(
+          position: 4,
+          stepCount: 40,
+          live: true,
+          iteration: p,
+          allIterations: 3,
+          canBack: p > 0,
+          canForward: p < 3),
+        @[],
+        FlowLoopControlHandlers(
+          onBack: proc(inp: FlowInput) =
+            inp.prevent = true; inp.stop = true
+            updateDefaultIterInPlace(defaultLoopIter - 1, fromSlider = false),
+          onForward: proc(inp: FlowInput) =
+            inp.prevent = true; inp.stop = true
+            updateDefaultIterInPlace(defaultLoopIter + 1, fromSlider = false),
+          onCommit: proc(it: int; viaBlur: bool) =
+            updateDefaultIterInPlace(it, fromSlider = false)))
+      ctrlNodeRef = cast[dom.Node](loopCtrl)
+      fdmStopMouseDown(ctrlNodeRef)
+      ctrlWrap.appendChild(ctrlNodeRef)
+      zoneEl.appendChild(ctrlWrap)
 
-    let sliderHost = fdmCreateEl("div", "ct-flow-loop-hdr-slider-host is-inline-slider")
-    let inlineSliderW = min(220.0, max(120.0, contentW - indentPx - scrollbarW - 260.0))
-    fdmSetStyle(sliderHost, "width", fmt"{inlineSliderW:.1f}px")
-    let sliderContainer = flowLoopSliderContainerDom(
-      cstring(fmt"ct-omni-def-slider-{scope}"), "")
-    let sliderTrackNode = sliderContainer.firstChild
-    sliderTrackRef = sliderTrackNode
-    sliderHost.appendChild(sliderContainer)
-    fdmStopMouseDown(sliderHost)
-    ctrlWrap.appendChild(sliderHost)
+      let sliderHost = fdmCreateEl("div", "ct-flow-loop-hdr-slider-host is-inline-slider")
+      let inlineSliderW = min(220.0, max(120.0, contentW - indentPx - scrollbarW - 260.0))
+      fdmSetStyle(sliderHost, "width", fmt"{inlineSliderW:.1f}px")
+      let sliderContainer = flowLoopSliderContainerDom(
+        cstring(fmt"ct-omni-def-slider-{scope}"), "")
+      let sliderTrackNode = sliderContainer.firstChild
+      sliderTrackRef = sliderTrackNode
+      sliderHost.appendChild(sliderContainer)
+      fdmStopMouseDown(sliderHost)
+      ctrlWrap.appendChild(sliderHost)
 
-    addZonesBatched(@[FlowZoneSpec(afterLine: 3, isLoopHeader: true, heightPx: 30, domNode: zoneEl)])
-    activeSliderNodes.add(sliderTrackNode)
-    discard ensureFlowLoopSliderWhenLaidOut(sliderTrackNode, 3, p, proc(it: int) =
-      updateDefaultIterInPlace(it, fromSlider = true))
+      addZonesBatched(@[FlowZoneSpec(afterLine: 3, ownerLine: 4, isLoopHeader: true, heightPx: 30, domNode: zoneEl)], hiddenLines)
+      activeSliderNodes.add(sliderTrackNode)
+      discard ensureFlowLoopSliderWhenLaidOut(sliderTrackNode, 3, p, proc(it: int) =
+        updateDefaultIterInPlace(it, fromSlider = true))
+    else:
+      addZonesBatched(@[], hiddenLines)
 
-    # Production `.ct-omni-value` chips beside every evaluated line.
+    # Production `.ct-omni-value` chips beside every evaluated visible line.
     for ln in dispScenario.lines:
-      if ln.values.len == 0: continue
+      if ln.values.len == 0 or ln.line in hiddenLines: continue
       let lineEndPx = int(ceil(fdmGetOffsetForColumn(editor, ln.line, ln.text.len + 1)))
       let rowLeftPx =
         if localOpts.labelAlignment == olaAlignedColumn: railLeftPx
@@ -1754,7 +1918,7 @@ proc mountOmniscienceInEditor*(
       fdmSetStyle(rowDiv, "marginLeft", $rowLeftPx & "px")
       rowDiv.setAttribute(cstring"data-flow-line", cstring($ln.line))
       rowDiv.setAttribute(cstring"data-label-left-px", cstring($rowLeftPx))
-      fillDefaultLineRow(rowDiv, ln.line, ln.values, p)
+      fillDefaultLineRow(rowDiv, ln.line, ln.values, p, triggerPulse = false)
       liveRowByLine[ln.line] = rowDiv
 
       hostDiv.appendChild(rowDiv)
@@ -1768,9 +1932,10 @@ proc mountOmniscienceInEditor*(
   #         (Styled identically to shipped `.ct-omni-value`!)
   # -------------------------------------------------------------------------
   proc renderInlineMode() =
+    let hiddenLines = fdmHiddenLines(editor)
     var decs: seq[JsObject] = @[]
     for ln in dispScenario.lines:
-      if ln.values.len == 0:
+      if ln.values.len == 0 or ln.line in hiddenLines:
         continue
       let inlays = computeInlineInlayPlacements(
         ln.text, ln.values, filter = currentFilter,
@@ -1846,6 +2011,7 @@ proc mountOmniscienceInEditor*(
   #   - Live `OmniscienceViewportProtocol` pixel-budget negotiation + P0/P1/P2 queue!
   # -------------------------------------------------------------------------
   proc renderLoopTimelineMode() =
+    let hiddenLines = fdmHiddenLines(editor)
     let cw = editor.reviewCharWidthPx(DefaultEditorFontSize)
     let isLight = fdmIsLightTheme()
     let contentW = max(560.0, float(editor.udContentWidth()))
@@ -1859,12 +2025,13 @@ proc mountOmniscienceInEditor*(
       for i in 1 .. tlScenario.sourceLines.len: loopBodyLines.add(i)
     let maxCodePx = float(editor.udMaxLineOffset(loopBodyLines))
 
-    # Reserve clean room past code AND past shipped loop control + Fit + hover zoom %
-    # so `< iteration [N] from M > [Fit] [< 100% >]` NEVER touches the right-side slider!
+    # Reserve clean room past code AND past shipped loop control + hover zoom %
+    # so `< iteration [N] from M > [< 100% >]` NEVER touches the right-side slider!
     let minHeaderLeftPx = 376.0
     let tableStartPx = int(ceil(max(maxCodePx + 14.0, minHeaderLeftPx)))
     let scrollbarW = float(max(12, fdmGetVerticalScrollbarWidth(editor)))
     let tableViewportPx = max(220.0, contentW - float(tableStartPx) - scrollbarW - 10.0)
+    let rootFocuses = buildRootFocusSeq()
 
     let plan = computeMultilineLoopTableLayout(
       tlScenario.sourceLines,
@@ -1875,7 +2042,8 @@ proc mountOmniscienceInEditor*(
       charWidthPx = cw,
       railGapPx = 12.0,
       minLegiblePx = 76.0,
-      minShrinkPx = 14.0)
+      minShrinkPx = 14.0,
+      rootFocuses = rootFocuses)
 
     let timeline = computeZoomableLoopTimeline(
       tlScenario.loops,
@@ -1883,7 +2051,8 @@ proc mountOmniscienceInEditor*(
       zoomScale = zoomScale,
       viewportWidthPx = tableViewportPx,
       minLegiblePx = 76.0,
-      minShrinkPx = 14.0)
+      minShrinkPx = 14.0,
+      rootFocuses = rootFocuses)
 
     let focusedFitZoom = computeFitZoomScale(
       tlScenario.loops,
@@ -1892,17 +2061,30 @@ proc mountOmniscienceInEditor*(
       minLegiblePx = 76.0,
       minShrinkPx = 14.0)
 
-    let maxScroll = max(0.0, timeline.totalWidthPx - tableViewportPx)
+    proc rootMaxScroll(rootId: int): float =
+      var maxW = 0.0
+      for tr in timeline.tracks:
+        if tr.rootLoopId == rootId and tr.totalWidthPx > maxW:
+          maxW = tr.totalWidthPx
+      max(0.0, maxW - tableViewportPx)
+
+    proc scrollLeftForRoot(rootId: int): float =
+      let raw = scrollLeftByRoot.getOrDefault(rootId, 0.0)
+      clamp(raw, 0.0, rootMaxScroll(rootId))
+
     if not initialTimelineScrollApplied:
       initialTimelineScrollApplied = true
       for tr in timeline.tracks:
-        if tr.loopId == focusedLoopId and tr.totalWidthPx > tableViewportPx + 2.0:
-          let initAct = clamp(activeIterByLoop.getOrDefault(focusedLoopId, 0),
+        if tr.focused and tr.totalWidthPx > tableViewportPx + 2.0:
+          let initAct = clamp(activeIterByLoop.getOrDefault(tr.loopId, 0),
                               0, max(0, tr.iterationCount - 1))
-          tableScrollLeft = computeScrollLeftForIteration(
-            tr, initAct, tableViewportPx, 0.0, timeline.totalWidthPx)
-          break
-    tableScrollLeft = clamp(tableScrollLeft, 0.0, maxScroll)
+          scrollLeftByRoot[tr.rootLoopId] = computeScrollLeftForIteration(
+            tr, initAct, tableViewportPx, 0.0, tr.totalWidthPx)
+    for lp in tlScenario.loops:
+      if lp.parentLoopId < 0:
+        scrollLeftByRoot[lp.loopId] = scrollLeftForRoot(lp.loopId)
+
+    let primaryScroll = scrollLeftForRoot(rootLoopIdFor(focusedLoopId))
 
     # Demand-driven Core <-> ViewModel viewport & pixel-budget negotiation!
     var syncedPlan = plan
@@ -1911,7 +2093,7 @@ proc mountOmniscienceInEditor*(
       syncedPlan,
       firstVisibleLine = 1,
       lastVisibleLine = tlScenario.sourceLines.len,
-      scrollLeftPx = tableScrollLeft,
+      scrollLeftPx = primaryScroll,
       viewportWidthPx = tableViewportPx,
       activeIterations = activeIterByLoop,
       backfillRadius = 8)
@@ -2009,23 +2191,30 @@ proc mountOmniscienceInEditor*(
             let curChild = activeIterFor(lp.loopId, lp.iterationCount)
             if (curChild div perParent) != clamped:
               activeIterByLoop[lp.loopId] = clamp(clamped * perParent, 0, lp.iterationCount - 1)
-      # Scroll the newly chosen iteration's column cleanly into view and update
-      # EVERY mounted loop control, slider, row transform, active highlight, and
-      # condensed needle IN PLACE — zero ViewZone teardown, zero slider flicker!
+      # Scroll the newly chosen iteration's column cleanly into view within THIS
+      # top-level loop tree ONLY, and update every mounted loop control, slider,
+      # row transform, active highlight, and condensed needle IN PLACE — zero
+      # ViewZone teardown, zero slider flicker, and zero cross-talk to sibling
+      # top-level loops!
       let tr = findTrack(loopId)
-      tableScrollLeft = computeScrollLeftForIteration(
-        tr, clamped, tableViewportPx, tableScrollLeft, timeline.totalWidthPx)
+      let treeRootId = tr.rootLoopId
+      let curTreeScroll = scrollLeftForRoot(treeRootId)
+      let nextTreeScroll = computeScrollLeftForIteration(
+        tr, clamped, tableViewportPx, curTreeScroll, tr.totalWidthPx)
+      scrollLeftByRoot[treeRootId] = nextTreeScroll
       for hdrLpId, hdr in liveLoopHeaders:
         let curIt = activeIterFor(hdrLpId, hdr.iterCount)
         hdr.zoneEl.setAttribute(cstring"data-active-iter", cstring($curIt))
         let shouldMoveSlider = (not fromSlider) or (hdrLpId != loopId)
         fdmSyncLoopControlInPlace(hdr.ctrlNode, hdr.sliderNode, curIt, hdr.maxIt, shouldMoveSlider)
       for row in liveTimelineRows:
+        if row.tr.rootLoopId != treeRootId:
+          continue
         let curIt = activeIterFor(row.loopId, row.tr.iterationCount)
         let rowOverflows = row.tr.totalWidthPx > tableViewportPx + 2.0
         let rowScroll =
           if rowOverflows:
-            clamp(tableScrollLeft, 0.0, max(0.0, row.tr.totalWidthPx - tableViewportPx))
+            clamp(nextTreeScroll, 0.0, max(0.0, row.tr.totalWidthPx - tableViewportPx))
           else: 0.0
         var needleLeft = 0.0
         if curIt >= 0 and curIt < row.tr.columns.len:
@@ -2046,6 +2235,7 @@ proc mountOmniscienceInEditor*(
         if lp.loopId != targetLoopId: continue
         for iterVals in lp.perIterationValues:
           for v in iterVals:
+            if not hasRecordedValue(v): continue
             if v.name notin valsByVar:
               valsByVar[v.name] = @[]
               varOrder.add v.name
@@ -2060,33 +2250,33 @@ proc mountOmniscienceInEditor*(
         result.add measureLoopVarDemand(nm, valsByVar[nm], charWidthPx = cw * 0.88)
 
     proc focusLoopOrVar(targetLoopId: int; targetVar: string) =
-      ## Negotiate the optimal column width for `targetLoopId` — either balanced
-      ## across all variables (`targetVar == ""`) or tailored to one clicked
-      ## variable label (`targetVar != ""`), preserving multi-iteration context!
+      ## Negotiate the optimal column width for `targetLoopId` inside its OWN
+      ## top-level loop tree — independent of any sibling top-level loops!
+      let treeRoot = rootLoopIdFor(targetLoopId)
+      let prevFocus = rootFocusByRoot.getOrDefault(
+        treeRoot, TimelineRootFocus(rootLoopId: treeRoot, focusedLoopId: treeRoot, zoomScale: 1.0))
+      let prevVar = focusedVarByRoot.getOrDefault(treeRoot, "")
       let nextVar =
-        if targetVar.len > 0 and focusedLoopId == targetLoopId and focusedVarName == targetVar:
+        if targetVar.len > 0 and prevFocus.focusedLoopId == targetLoopId and prevVar == targetVar:
           ""  # Clicking an already-focused variable returns to loop-level balanced focus
         else:
           targetVar
       focusedLoopId = targetLoopId
       focusedVarName = nextVar
+      focusedVarByRoot[treeRoot] = nextVar
       editingZoomLoopId = -1
       scrubbingZoomLoopId = -1
       snappedToFitFeedback = true
 
       # Measure the track's natural zoom=1.0 column width so negotiated px maps cleanly to zoomScale.
-      let baseTimeline = computeZoomableLoopTimeline(
-        tlScenario.loops, focusedLoopId = targetLoopId, zoomScale = 1.0,
-        viewportWidthPx = tableViewportPx, minLegiblePx = 76.0, minShrinkPx = 14.0)
-      var baseColW = 76.0
       var iterCount = 1
-      for tr in baseTimeline.tracks:
-        if tr.loopId == targetLoopId:
-          iterCount = max(1, tr.iterationCount)
-          if tr.columns.len > 0:
-            baseColW = max(1.0, tr.columns[0].widthPx)
+      for lp in tlScenario.loops:
+        if lp.loopId == targetLoopId:
+          iterCount = max(1, lp.iterationCount)
           break
+      let baseColW = computeLoopIdealColumnWidth(iterCount, tableViewportPx, 76.0, 14.0)
 
+      var nextTreeZoom = 1.0
       let demands = collectLoopDemands(targetLoopId)
       if nextVar.len > 0 and demands.len > 0:
         let neg = negotiateLoopFocusWidth(
@@ -2097,43 +2287,48 @@ proc mountOmniscienceInEditor*(
           baseColWidthPx = baseColW,
           minVisibleCols = 3,
           minValuesTierPx = 76.0)
-        zoomScale = clamp(neg.zoomScale, TimelineMinZoom, TimelineMaxZoom)
-      else:
-        zoomScale = 1.0
+        nextTreeZoom = clamp(neg.zoomScale, TimelineMinZoom, TimelineMaxZoom)
+      zoomScale = nextTreeZoom
+      rootFocusByRoot[treeRoot] = TimelineRootFocus(
+        rootLoopId: treeRoot,
+        focusedLoopId: targetLoopId,
+        zoomScale: nextTreeZoom)
 
-      # Scroll active iteration of the newly focused loop cleanly into view!
+      # Scroll active iteration of the newly focused loop cleanly into view in THIS root tree!
       let nextTimeline = computeZoomableLoopTimeline(
-        tlScenario.loops, focusedLoopId = targetLoopId, zoomScale = zoomScale,
-        viewportWidthPx = tableViewportPx, minLegiblePx = 76.0, minShrinkPx = 14.0)
+        tlScenario.loops, focusedLoopId = targetLoopId, zoomScale = nextTreeZoom,
+        viewportWidthPx = tableViewportPx, minLegiblePx = 76.0, minShrinkPx = 14.0,
+        rootFocuses = buildRootFocusSeq())
       for tr in nextTimeline.tracks:
         if tr.loopId == targetLoopId:
           let act = activeIterFor(targetLoopId, tr.iterationCount)
-          tableScrollLeft = computeScrollLeftForIteration(
-            tr, act, tableViewportPx, 0.0, nextTimeline.totalWidthPx)
+          scrollLeftByRoot[treeRoot] = computeScrollLeftForIteration(
+            tr, act, tableViewportPx, 0.0, tr.totalWidthPx)
           break
       if repaintFn != nil: repaintFn()
 
     proc fitLoop(targetLoopId: int) =
       focusLoopOrVar(targetLoopId, "")
 
-    proc applyZoomExact(nextZ: float; snapFb: bool = false) =
-      let clamped = clamp(nextZ, TimelineMinZoom, TimelineMaxZoom)
-      snappedToFitFeedback = snapFb
-      if abs(clamped - zoomScale) > 1e-4 or snapFb:
-        zoomScale = clamped
-        if repaintFn != nil: repaintFn()
-
-    proc applyZoomDelta(factor: float) =
+    proc applyLoopWheelZoom(targetLpId: int; deltaY: float) =
+      let factor =
+        if deltaY < 0.0: 1.16
+        elif deltaY > 0.0: 1.0 / 1.16
+        else: 1.0
+      if factor == 1.0: return
+      let treeRoot = rootLoopIdFor(targetLpId)
+      let curFocus = rootFocusByRoot.getOrDefault(
+        treeRoot, TimelineRootFocus(rootLoopId: treeRoot, focusedLoopId: treeRoot, zoomScale: 1.0))
       editingZoomLoopId = -1
-      let raw = clamp(zoomScale * factor, TimelineMinZoom, TimelineMaxZoom)
-      let snap =
-        if abs(ln(raw / focusedFitZoom)) <= 0.06: (focusedFitZoom, true)
-        else: (raw, false)
-      applyZoomExact(snap[0], snap[1])
-
-    proc handleWheelZoom(deltaY: float) =
-      if deltaY < 0.0: applyZoomDelta(1.16)
-      elif deltaY > 0.0: applyZoomDelta(1.0 / 1.16)
+      let raw = clamp(curFocus.zoomScale * factor, TimelineMinZoom, TimelineMaxZoom)
+      let snapped = abs(ln(raw)) <= 0.06
+      let nextZ = if snapped: 1.0 else: raw
+      focusedLoopId = curFocus.focusedLoopId
+      zoomScale = nextZ
+      snappedToFitFeedback = snapped
+      rootFocusByRoot[treeRoot] = TimelineRootFocus(
+        rootLoopId: treeRoot, focusedLoopId: curFocus.focusedLoopId, zoomScale: nextZ)
+      if repaintFn != nil: repaintFn()
 
     proc formatZoomPercent(z: float): string =
       $(int(round(z * 100.0))) & "%"
@@ -2146,9 +2341,10 @@ proc mountOmniscienceInEditor*(
         activeIter: int;
         tableOverflows: bool): dom.Element =
       let trackOverflows = tr.totalWidthPx > tableViewportPx + 2.0
+      let treeScroll = scrollLeftForRoot(tr.rootLoopId)
       let trackScroll =
         if trackOverflows:
-          clamp(tableScrollLeft, 0.0, max(0.0, tr.totalWidthPx - tableViewportPx))
+          clamp(treeScroll, 0.0, max(0.0, tr.totalWidthPx - tableViewportPx))
         else: 0.0
       let scrollBox = fdmCreateEl("div",
         "ct-flow-loop-table-scroll ct-flow-loop-row-scroll" &
@@ -2176,18 +2372,19 @@ proc mountOmniscienceInEditor*(
           let v =
             if iterIdx < perIterValues.len: perIterValues[iterIdx]
             else: TimelineIterValue(name: varName)
-          let (txt, isDelta) = formatIterCellText(v)
-          let cellSkipped = col.branchState == tbsNotTaken and (not v.changed) and
-                            v.beforeText.len > 0 and v.beforeText == v.afterText
+          let cellActive = hasRecordedValue(v)
+          let (txt, isDelta) = if cellActive: formatIterCellText(v) else: ("", false)
+          let cellSkipped = not cellActive
           let cellEl = fdmCreateEl("div",
             "ct-flow-loop-val-cell" &
-            (if v.changed or isDelta: " is-changed" else: "") &
+            (if cellActive and (v.changed or isDelta): " is-changed" else: "") &
             (if isActiveCol: " is-active-iter" else: "") &
             (if isInstanceStart: " is-instance-start" else: "") &
             (if tr.stretched: " is-stretched-cell" else: "") &
             (if cellSkipped: " is-not-taken" else: ""))
           fdmSetStyle(cellEl, "width", fmt"{col.widthPx:.2f}px")
           cellEl.setAttribute(cstring"data-iter-idx", cstring($iterIdx))
+          cellEl.setAttribute(cstring"data-cell-active", cstring(if cellActive: "true" else: "false"))
           if tr.stretched:
             cellEl.setAttribute(cstring"data-col-x", cstring(fmt"{col.xPx:.1f}"))
             cellEl.setAttribute(cstring"data-col-w", cstring(fmt"{col.widthPx:.1f}"))
@@ -2200,25 +2397,28 @@ proc mountOmniscienceInEditor*(
             let stickyShift = clamp(trackScroll - col.xPx, 0.0, max(0.0, col.widthPx - 76.0))
             if stickyShift > 0.5:
               fdmSetStyle(valSpan, "transform", fmt"translateX({stickyShift:.1f}px)")
-          let fullRawText =
-            if isDelta and v.beforeText.len > 0 and v.afterText.len > 0:
-              v.beforeText & " => " & v.afterText
-            else: txt
-          let adapted = formatAdaptiveLoopCellValue(fullRawText, col.widthPx, cw * 0.86)
-          if isDelta and v.beforeText.len > 0 and v.afterText.len > 0 and adapted == fullRawText:
-            let bEl = fdmCreateEl("span", "ct-flow-val-before")
-            fdmText(bEl, v.beforeText)
-            let arEl = fdmCreateEl("span", "ct-flow-val-arrow")
-            fdmText(arEl, "=>")
-            let aEl = fdmCreateEl("span", "ct-flow-val-after")
-            fdmText(aEl, v.afterText)
-            valSpan.appendChild(bEl)
-            valSpan.appendChild(arEl)
-            valSpan.appendChild(aEl)
+          if cellActive:
+            let fullRawText =
+              if isDelta and v.beforeText.len > 0 and v.afterText.len > 0:
+                v.beforeText & " => " & v.afterText
+              else: txt
+            let adapted = formatAdaptiveLoopCellValue(fullRawText, col.widthPx, cw * 0.86)
+            if isDelta and v.beforeText.len > 0 and v.afterText.len > 0 and adapted == fullRawText:
+              let bEl = fdmCreateEl("span", "ct-flow-val-before")
+              fdmText(bEl, v.beforeText)
+              let arEl = fdmCreateEl("span", "ct-flow-val-arrow")
+              fdmText(arEl, "=>")
+              let aEl = fdmCreateEl("span", "ct-flow-val-after")
+              fdmText(aEl, v.afterText)
+              valSpan.appendChild(bEl)
+              valSpan.appendChild(arEl)
+              valSpan.appendChild(aEl)
+            else:
+              fdmText(valSpan, adapted)
+            if adapted != fullRawText:
+              cellEl.setAttribute(cstring"title", cstring(varName & " = " & fullRawText))
           else:
-            fdmText(valSpan, adapted)
-          if adapted != fullRawText:
-            cellEl.setAttribute(cstring"title", cstring(varName & " = " & fullRawText))
+            cellEl.setAttribute(cstring"title", cstring(varName & ": not executed on iteration " & $iterIdx))
           cellEl.appendChild(valSpan)
           bindLoopIterClick(cellEl, lpId, iterIdx, setActiveIterClick)
           trackEl.appendChild(cellEl)
@@ -2231,35 +2431,32 @@ proc mountOmniscienceInEditor*(
           let v =
             if iterIdx < perIterValues.len: perIterValues[iterIdx]
             else: TimelineIterValue(name: varName)
+          let cellActive = hasRecordedValue(v)
           let tickCell = fdmCreateEl("div",
             "ct-flow-loop-shrink-cell" &
-            (if v.changed: " is-changed" else: "") &
             (if isActiveCol: " is-active-iter" else: "") &
             (if isInstanceStart: " is-instance-start" else: "") &
-            (if col.branchState == tbsNotTaken: " is-not-taken"
-             elif col.branchState == tbsWarning: " is-warning"
-             else: ""))
+            (if not cellActive: " is-not-taken" else: ""))
           fdmSetStyle(tickCell, "width", fmt"{col.widthPx:.2f}px")
           tickCell.setAttribute(cstring"data-iter-idx", cstring($iterIdx))
+          tickCell.setAttribute(cstring"data-cell-active", cstring(if cellActive: "true" else: "false"))
           if isInstanceStart:
             tickCell.setAttribute(cstring"data-instance-start", cstring"true")
           bindLoopIterClick(tickCell, lpId, iterIdx, setActiveIterClick)
           trackEl.appendChild(tickCell)
       of ttContinuous:
-        # Render directly from the pixel-budgeted `W` buckets negotiated by
-        # `OmniscienceViewportProtocol`!
         let budget = findBudget(lpId)
-        let bKey = (lpId, budget.pixelBucketCount)
-        var buckets = viewportProto.bucketCache.getOrDefault(bKey, @[])
-        if buckets.len == 0:
-          for sp in tlScenario.loops:
-            if sp.loopId == lpId:
-              buckets = buildPixelBucketsFromLoop(sp, max(16, budget.pixelBucketCount))
-              break
         let strip = fdmCreateEl("div", "ct-flow-loop-cont-strip")
         fdmSetStyle(strip, "width", fmt"{tr.totalWidthPx:.1f}px")
-        fdmSetStyle(strip, "backgroundImage", bucketStripGradient(buckets, isLight))
-        strip.setAttribute(cstring"data-pixel-buckets", cstring($buckets.len))
+        fdmSetStyle(strip, "backgroundImage",
+          variableActivityStripGradient(perIterValues, tr.iterationCount, tr.totalWidthPx, isLight))
+        var activeCount = 0
+        for iterIdx in 0 ..< tr.iterationCount:
+          if iterIdx < perIterValues.len and hasRecordedValue(perIterValues[iterIdx]):
+            inc activeCount
+        strip.setAttribute(cstring"data-pixel-buckets", cstring($max(16, budget.pixelBucketCount)))
+        strip.setAttribute(cstring"data-active-cells", cstring($activeCount))
+        strip.setAttribute(cstring"data-total-cells", cstring($tr.iterationCount))
         if tr.parentLoopId >= 0:
           let parentTr = findTrack(tr.parentLoopId)
           for pIdx in 1 ..< parentTr.columns.len:
@@ -2283,7 +2480,8 @@ proc mountOmniscienceInEditor*(
         showHoverTooltip, hideHoverTooltip, fitLoop)
 
       scrollBox.appendChild(trackEl)
-      fdmBindZoomWheel(scrollBox, handleWheelZoom)
+      let wheelLpId = lpId
+      fdmBindZoomWheel(scrollBox, proc(dy: float) = applyLoopWheelZoom(wheelLpId, dy))
       liveTimelineRows.add((lpId, scrollBox, trackEl, tr))
       scrollBox
 
@@ -2297,12 +2495,13 @@ proc mountOmniscienceInEditor*(
     const LoopZoneBottomPad = 6
     let tableOverflows = timeline.totalWidthPx > tableViewportPx + 2.0
 
-    # 1. Shipped Loop Header ViewZone directly above each `for` line (`firstLine - 1`):
+    # 1. Shipped Loop Header ViewZone directly above each visible `for` line (`firstLine - 1`):
     #    - Left:  Shipped `renderFlowLoopControl` (`< iteration [N] from M >`)
-    #             + Always-visible `Fit` button (= focus operation; NO focus dot!)
-    #             + Hover-only zoom percentage control (`< 100% >`)
-    #    - Right: Shipped `noUiSlider` spanning the columns (NO fake "Batch 0" labels!)
+    #             + Hover-only zoom percentage control (`< 100% >`, scoped to THIS top-level loop tree!)
+    #    - Right: Shipped `noUiSlider` spanning the columns
     for lp in tlScenario.loops:
+      if lp.firstLine in hiddenLines:
+        continue
       let tr = findTrack(lp.loopId)
       let lpId = lp.loopId
       let maxIt = max(0, lp.iterationCount - 1)
@@ -2342,14 +2541,7 @@ proc mountOmniscienceInEditor*(
       # Compute THIS loop's own zoom percentage relative to its OWN ideal focus
       # width (`100%` when this loop is ideally focused, `<100%` when condensed,
       # `>100%` when stretched around an inner loop!).
-      let idealForThisLoop = computeZoomableLoopTimeline(
-        tlScenario.loops, focusedLoopId = lpId, zoomScale = 1.0,
-        viewportWidthPx = tableViewportPx, minLegiblePx = 76.0, minShrinkPx = 14.0)
-      var idealColW = 76.0
-      for itr in idealForThisLoop.tracks:
-        if itr.loopId == lpId and itr.iterationCount > 0:
-          idealColW = max(1.0, itr.totalWidthPx / float(itr.iterationCount))
-          break
+      let idealColW = max(1.0, tr.idealColumnWidthPx)
       let curColW =
         if tr.iterationCount > 0: tr.totalWidthPx / float(tr.iterationCount)
         else: idealColW
@@ -2357,20 +2549,28 @@ proc mountOmniscienceInEditor*(
       let loopIsAtIdeal = abs(loopRelZoom - 1.0) <= 0.025
 
       proc applyLoopRelativeZoom(targetLpId: int; desiredRel: float; snapIdeal: bool) =
+        let targetRoot = rootLoopIdFor(targetLpId)
         editingZoomLoopId = -1
         focusedLoopId = targetLpId
         focusedVarName = ""
+        focusedVarByRoot[targetRoot] = ""
         let clampedRel = clamp(desiredRel, TimelineMinZoom, TimelineMaxZoom)
-        zoomScale = if snapIdeal: 1.0 else: clampedRel
+        let nextTreeZoom = if snapIdeal: 1.0 else: clampedRel
+        zoomScale = nextTreeZoom
         snappedToFitFeedback = snapIdeal
+        rootFocusByRoot[targetRoot] = TimelineRootFocus(
+          rootLoopId: targetRoot,
+          focusedLoopId: targetLpId,
+          zoomScale: nextTreeZoom)
         let nextTl = computeZoomableLoopTimeline(
-          tlScenario.loops, focusedLoopId = targetLpId, zoomScale = zoomScale,
-          viewportWidthPx = tableViewportPx, minLegiblePx = 76.0, minShrinkPx = 14.0)
+          tlScenario.loops, focusedLoopId = targetLpId, zoomScale = nextTreeZoom,
+          viewportWidthPx = tableViewportPx, minLegiblePx = 76.0, minShrinkPx = 14.0,
+          rootFocuses = buildRootFocusSeq())
         for ntr in nextTl.tracks:
           if ntr.loopId == targetLpId:
             let act = activeIterFor(targetLpId, ntr.iterationCount)
-            tableScrollLeft = computeScrollLeftForIteration(
-              ntr, act, tableViewportPx, 0.0, nextTl.totalWidthPx)
+            scrollLeftByRoot[targetRoot] = computeScrollLeftForIteration(
+              ntr, act, tableViewportPx, 0.0, ntr.totalWidthPx)
             break
         if repaintFn != nil: repaintFn()
 
@@ -2393,10 +2593,17 @@ proc mountOmniscienceInEditor*(
         onScrubStart = proc(targetId: int) =
           scrubbingZoomLoopId = targetId,
         onScrubMove = proc(targetId: int; nextZ: float; snapped: bool) =
+          let targetRoot = rootLoopIdFor(targetId)
           focusedLoopId = targetId
           focusedVarName = ""
-          zoomScale = clamp(nextZ, TimelineMinZoom, TimelineMaxZoom)
+          focusedVarByRoot[targetRoot] = ""
+          let nextTreeZoom = clamp(nextZ, TimelineMinZoom, TimelineMaxZoom)
+          zoomScale = nextTreeZoom
           snappedToFitFeedback = snapped
+          rootFocusByRoot[targetRoot] = TimelineRootFocus(
+            rootLoopId: targetRoot,
+            focusedLoopId: targetId,
+            zoomScale: nextTreeZoom)
           if repaintFn != nil: repaintFn(),
         onScrubEnd = proc(targetId: int; nextZ: float; snapped: bool) =
           scrubbingZoomLoopId = -1
@@ -2428,6 +2635,7 @@ proc mountOmniscienceInEditor*(
 
       zones.add(FlowZoneSpec(
         afterLine: max(0, lp.firstLine - 1),
+        ownerLine: lp.firstLine,
         isLoopHeader: true,
         heightPx: HeaderZoneH,
         domNode: zoneEl))
@@ -2440,9 +2648,11 @@ proc mountOmniscienceInEditor*(
     #      guides, right-aligned variable labels immediately before `tableStartPx`,
     #      and identical SVG T-cap wider-spaced dashed L-connectors!
     for lineLayout in plan.lines:
+      let ln = lineLayout.line
+      if ln in hiddenLines:
+        continue
       let tr = findTrack(lineLayout.loopId)
       let lpId = lineLayout.loopId
-      let ln = lineLayout.line
       let activeIter = activeIterFor(lpId, tr.iterationCount)
 
       if lineLayout.rows.len == 1:
@@ -2478,7 +2688,7 @@ proc mountOmniscienceInEditor*(
 
           let lblWrap = fdmCreateEl("div", "ct-flow-loop-label-wrap")
           fdmSetStyle(lblWrap, "left", fmt"{labelRightPx:.1f}px")
-          let isVarFocused = (focusedLoopId == lpId and focusedVarName == varName)
+          let isVarFocused = (tr.focused and focusedVarByRoot.getOrDefault(tr.rootLoopId, "") == varName)
           let chip = fdmCreateEl("button",
             "ct-omni-value ct-flow-loop-init-cell is-var-focus-btn" &
             (if isVarFocused: " is-var-focused" else: ""))
@@ -2544,7 +2754,7 @@ proc mountOmniscienceInEditor*(
           lblWrap.setAttribute(cstring"data-flow-var", cstring(varName))
           lblWrap.setAttribute(cstring"data-flow-row-index", cstring($row.rowIndex))
 
-          let isVarFocused = (focusedLoopId == lpId and focusedVarName == varName)
+          let isVarFocused = (tr.focused and focusedVarByRoot.getOrDefault(tr.rootLoopId, "") == varName)
           let initChip = fdmCreateEl("button",
             "ct-omni-value ct-flow-loop-init-cell is-var-focus-btn" &
             (if isVarFocused: " is-var-focused" else: ""))
@@ -2569,6 +2779,7 @@ proc mountOmniscienceInEditor*(
 
         zones.add(FlowZoneSpec(
           afterLine: ln,
+          ownerLine: ln,
           isLoopHeader: false,
           heightPx: zoneH,
           domNode: zoneEl))
@@ -2635,7 +2846,7 @@ proc mountOmniscienceInEditor*(
       valWrap
 
     for ln in tlScenario.nonLoopLines:
-      if ln.values.len == 0:
+      if ln.values.len == 0 or ln.line in hiddenLines:
         continue
       let anns = computeMultilineAnnotations(
         ln.text, ln.values, charWidthPx = cw, filter = currentFilter,
@@ -2723,6 +2934,7 @@ proc mountOmniscienceInEditor*(
 
         zones.add(FlowZoneSpec(
           afterLine: ln.line,
+          ownerLine: ln.line,
           isLoopHeader: false,
           heightPx: zoneH,
           domNode: zoneEl))
@@ -2731,7 +2943,7 @@ proc mountOmniscienceInEditor*(
       let c = cmp(a.afterLine, b.afterLine)
       if c != 0: c else: cmp(ord(a.isLoopHeader), ord(b.isLoopHeader)))
 
-    addZonesBatched(zones)
+    addZonesBatched(zones, hiddenLines)
 
     # Mount real `noUiSlider` on each loop header (closure-safe!) after zones are in DOM.
     for entry in deferredSliders:
@@ -2898,6 +3110,10 @@ proc mountOmniscienceInEditor*(
           resizeTimerId = 0
           if not disposed: repaint(), 60))
 
+    hiddenAreasDisposable = fdmOnDidChangeHiddenAreas(editor, proc() =
+      if disposed or editor.isNil: return
+      repaint())
+
     themeDisposable = fdmObserveTheme(proc() =
       if disposed or editor.isNil: return
       let nextTheme = monacoThemeFor(hooks.storyAppTheme())
@@ -2929,6 +3145,7 @@ proc mountOmniscienceInEditor*(
     if backfillTimerId != 0: fdmClearTimeout(backfillTimerId)
     ctxMenu.dispose()
     fdmDisposeHandle(layoutDisposable)
+    fdmDisposeHandle(hiddenAreasDisposable)
     fdmDisposeHandle(themeDisposable)
     clearOverlays()
     if not editor.isNil: fdmDisposeEditor(editor)

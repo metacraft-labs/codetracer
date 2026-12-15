@@ -2041,7 +2041,7 @@ proc flowSimpleValue*(
                 })) return;
               } catch (e) {}
               clear();
-            }, 900);
+            }, 1450);
           } catch (e) {}
         };
         if (typeof requestAnimationFrame === 'function') {

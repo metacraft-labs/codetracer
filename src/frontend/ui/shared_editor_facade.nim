@@ -701,6 +701,15 @@ proc facadeOf*(ed: SharedEditor): JsObject =
   f["onDidChangeModel"] = proc(h: JsObject): JsObject = ed.on("model", h)
   f["onDidDispose"] = proc(h: JsObject): JsObject = ed.on("dispose", h)
   f["onDidChangeConfiguration"] = proc(h: JsObject): JsObject = ed.on("configuration", h)
+  f["onDidChangeHiddenAreas"] = proc(h: JsObject): JsObject = ed.on("hiddenAreas", h)
+  f["getHiddenAreas"] = proc(): JsObject =
+    let arr = jsArray()
+    for span in ed.allHidden():
+      let r = jsNew()
+      r["startLineNumber"] = span.first + 1
+      r["endLineNumber"] = span.last + 1
+      arr.jsPush(r)
+    arr
   f["onDidPaste"] = proc(h: JsObject): JsObject = ed.on("paste", h)
   f["getTargetAtClientPoint"] = proc(x, y: float): JsObject = nil
   f["render"] = proc(force: bool) = ed.render()

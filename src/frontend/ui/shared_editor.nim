@@ -381,6 +381,9 @@ type
     hiddenAreas*: seq[tuple[first, last: int]]
       ## Monaco's `setHiddenAreas`: 0-based lines drawn as if folded away,
       ## with no fold control (the unified diff's collapsed regions).
+    hiddenRangesSeen: seq[tuple[first, last: int]]
+      ## Last rendered hidden ranges (`allHidden`), used to emit `"hiddenAreas"`
+      ## whenever folding or hidden areas change.
     onHiddenLine*: proc(line1: int): bool
       ## Asked when the caret is revealed on a hidden area's line: the owner
       ## of the areas shows it (Monaco's diff editor reveals the region).
@@ -1974,6 +1977,10 @@ proc render*(ed: SharedEditor) =
     ev["contentWidth"] = ed.contentWidthPx
     queueRender(proc() =
       if not ed.disposed: ed.fire("contentSize", ev))
+  if lay.hidden != ed.hiddenRangesSeen:
+    ed.hiddenRangesSeen = lay.hidden
+    queueRender(proc() =
+      if not ed.disposed: ed.fire("hiddenAreas", jsNew()))
   if ed.tokensBehind: ed.tokenizeInBackground()
   ed.renderPhase = cstring""
   ed.fire("render", jsNew())
@@ -2385,10 +2392,17 @@ proc hitAt(ed: SharedEditor; clientX, clientY: float; target: JsObject;
         of "decorations": result.targetType = mtGutterLineDecorations; result.pe = peGutterLineNumber
         of "fold":
           # A line's fold chevron (Monaco's folding lane): the pointer
-          # table's `peFoldToggle`. A chevron on a line that no longer folds
-          # names no line, so its press does nothing, as it always did.
+          # table's `peFoldToggle`. Prefer the row's exact `data-line`
+          # attribute so clicking a fold chevron adjacent to a ViewZone
+          # always targets that exact line.
           result.targetType = mtGutterLineDecorations
           result.pe = peFoldToggle
+          if not isNilOrUndef(node.parentNode) and hasFn(node.parentNode, "getAttribute"):
+            let dl = node.parentNode.getAttribute(cstring"data-line")
+            if not isNilOrUndef(dl):
+              let parsed = parseInt($jsStr(dl))
+              if parsed >= 1 and parsed <= ed.index.lineCount:
+                result.line1 = parsed
           if not isFoldable(ed.index, ed.doc.state.doc, result.line1 - 1):
             result.line1 = 0
         of "zone": result.targetType = mtContentViewZone
@@ -2588,8 +2602,10 @@ proc onMouseMove(ed: SharedEditor; ev: JsObject) =
   ed.fire("mouseMove", ed.mouseEventOf(ev, h))
 
 proc onMouseUp(ed: SharedEditor; ev: JsObject) =
-  if ed.pointer.held:
-    ed.pointer.releaseEditor()
+  # Always release the pointer & ClickCounter (not just when `held`), so
+  # non-drag clicks such as fold-toggle chevrons and breakpoint glyphs clear
+  # `counter.down` and can be clicked a second time in place to unfold/untoggle.
+  ed.pointer.releaseEditor()
   let h = ed.hitAt(jsNum(ev.clientX), jsNum(ev.clientY), ev.target)
   ed.fire("mouseUp", ed.mouseEventOf(ev, h))
 

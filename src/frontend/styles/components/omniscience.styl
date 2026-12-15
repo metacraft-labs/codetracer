@@ -28,23 +28,25 @@
 [class*="ct-omni-name"]
     margin-right: 0.5em
 
-// Subtle inline-value change flash on loop iteration change / code motion.
-// Uses inset box-shadow + refined accent tint with a brief hold-then-fade
-// envelope so changed chips read clearly on the first painted frame with zero
-// layout jitter.
+// Subtle inline-value change pulse on loop iteration change / code motion.
+// Smooth fade-in to a calm, low-contrast tint followed by a gentle ease-out so
+// changed values read clearly without flashing harshly or feeling like a glitch.
 @keyframes ct-omni-value-flash
     0%
-        background-color: by-mode(rgba(129, 140, 248, 0.34), rgba(79, 70, 229, 0.22))
-        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(165, 180, 252, 0.80), rgba(79, 70, 229, 0.56))
-    30%
-        background-color: by-mode(rgba(129, 140, 248, 0.30), rgba(79, 70, 229, 0.19))
-        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(165, 180, 252, 0.72), rgba(79, 70, 229, 0.48))
+        background-color: colors-editor-surface-primary
+        box-shadow: inset 0 0 0 0.0625rem transparent
+    18%
+        background-color: by-mode(rgba(129, 140, 248, 0.17), rgba(79, 70, 229, 0.11))
+        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(165, 180, 252, 0.42), rgba(79, 70, 229, 0.28))
+    34%
+        background-color: by-mode(rgba(129, 140, 248, 0.15), rgba(79, 70, 229, 0.09))
+        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(165, 180, 252, 0.34), rgba(79, 70, 229, 0.22))
     100%
         background-color: colors-editor-surface-primary
         box-shadow: inset 0 0 0 0.0625rem transparent
 
 .ct-omni-value.ct-omni-value-changed
-    animation: ct-omni-value-flash 650ms ease-out 1
+    animation: ct-omni-value-flash 1200ms cubic-bezier(0.22, 1, 0.36, 1) 1
 
     .flow-parallel-value-name,
     .flow-parallel-value-box

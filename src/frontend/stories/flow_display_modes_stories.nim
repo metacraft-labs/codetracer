@@ -167,7 +167,7 @@ proc batchVerifierTimelineScenario*(focusedLoopId = 1;
     "  }",
     "  for step in 0..48 {",
     "    let mix = (h * 31) ^ step;",
-    "    h = mix % 9973;",
+    "    if (mix % 3) == 0 { h = mix % 9973; }",
     "  }",
     "  h",
     "}",
@@ -191,17 +191,23 @@ proc batchVerifierTimelineScenario*(focusedLoopId = 1;
       batchTotals[batch] += debit
       inc batchAccepted[batch]
     let nextBatchDebit = batchTotals[batch]
-    innerVals.add(@[
+    var rowVals = @[
       TimelineIterValue(name: "i", value: $idx, line: 6),
       TimelineIterValue(name: "deb", value: $debit, line: 8),
       TimelineIterValue(name: "amt", value: $amount, line: 8),
       TimelineIterValue(name: "fee", value: $fee, line: 8),
-      TimelineIterValue(name: "s",
-                        beforeText: $prevBatchDebit,
-                        afterText: $nextBatchDebit,
-                        changed: accepted,
-                        line: 9),
-    ])
+    ]
+    # Only record `s` when the `if deb <= 52` branch was actually taken!
+    # Unexecuted iterations leave `s` missing/inactive so both expanded and
+    # condensed Timeline strips communicate exact taken vs skipped passes.
+    if accepted:
+      rowVals.add(TimelineIterValue(
+        name: "s",
+        beforeText: $prevBatchDebit,
+        afterText: $nextBatchDebit,
+        changed: true,
+        line: 9))
+    innerVals.add(rowVals)
     innerBranches.add(if accepted: tbsTaken else: tbsNotTaken)
 
   var outerVals: seq[seq[TimelineIterValue]] = @[]
@@ -227,19 +233,22 @@ proc batchVerifierTimelineScenario*(focusedLoopId = 1;
   var csum = 4219
   for s in 0 ..< 48:
     let mix = (csum * 31 + s * 17 + runningEpoch) mod 9973
-    let flagged = (mix mod 11) == 0
-    let nextCsum = if flagged: (mix xor 0x5a5) else: mix
-    checksumVals.add(@[
+    let taken = (mix mod 3) == 0
+    let nextCsum = if taken: mix else: csum
+    var stepVals = @[
       TimelineIterValue(name: "step", value: $s, line: 13),
       TimelineIterValue(name: "mix", value: $mix, line: 14),
       TimelineIterValue(name: "step", value: $s, line: 14),
-      TimelineIterValue(name: "h",
-                        beforeText: $csum,
-                        afterText: $nextCsum,
-                        changed: flagged,
-                        line: 15),
-    ])
-    checksumBranches.add(if flagged: tbsWarning else: tbsTaken)
+    ]
+    if taken:
+      stepVals.add(TimelineIterValue(
+        name: "h",
+        beforeText: $csum,
+        afterText: $nextCsum,
+        changed: true,
+        line: 15))
+    checksumVals.add(stepVals)
+    checksumBranches.add(if taken: tbsTaken else: tbsNotTaken)
     csum = nextCsum
 
   let nonLoopLines = @[

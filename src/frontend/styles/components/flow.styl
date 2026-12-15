@@ -2267,8 +2267,9 @@ html[data-ct-if-cond-style="underline"]
     background: by-mode(alpha-tint(colors-slate-300, 6%), alpha-tint(colors-slate-700, 5%))
 
   &.is-not-taken
+    background: by-mode(rgba(18, 18, 18, 0.78), rgba(232, 230, 226, 0.88))
     color: colors-ui-text-primary-body-subtle
-    opacity: 0.65
+    opacity: 0.55
 
   &.is-stretched-cell
     justify-content: flex-start
@@ -2319,24 +2320,19 @@ html[data-ct-if-cond-style="underline"]
   flex: 0 0 auto
   height: 0.9375rem
   box-sizing: border-box
-  border-right: 0.0625rem solid colors-ui-border-secondary
-  background: by-mode(alpha-tint(colors-slate-400, 18%), alpha-tint(colors-slate-600, 18%))
+  border-right: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.10))
+  background: by-mode(rgba(156, 163, 175, 0.26), rgba(100, 96, 90, 0.24))
   cursor: pointer
 
-  &.is-changed
-    background: by-mode(alpha-tint(colors-slate-300, 32%), alpha-tint(colors-slate-700, 32%))
-
   &.is-not-taken
-    background: colors-editor-surface-primary
-
-  &.is-warning
-    background: by-mode(alpha-tint(colors-amber-500, 36%), alpha-tint(colors-amber-600, 34%))
+    background: by-mode(rgba(18, 18, 18, 0.86), rgba(235, 233, 229, 0.92))
+    border-right-color: by-mode(rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.05))
 
   &.is-active-iter
-    box-shadow: inset 0 0 0 0.0625rem colors-editor-action-tertiary
+    box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(255, 255, 255, 0.78), rgba(28, 25, 23, 0.72))
 
   &.is-instance-start
-    border-left: 0.125rem solid by-mode(alpha-tint(colors-slate-300, 52%), alpha-tint(colors-slate-700, 52%))
+    border-left: 0.125rem solid by-mode(alpha-tint(colors-slate-300, 56%), alpha-tint(colors-slate-700, 56%))
 
 .ct-flow-loop-cont-strip
   position: relative

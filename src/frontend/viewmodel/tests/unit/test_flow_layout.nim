@@ -1131,7 +1131,7 @@ suite "Omniscience — Zoomable Loop-Iteration Timeline":
         perIterationBranchState: checksumBranches),
     ]
 
-  test "focusing outer loop keeps outer legible while inner and sibling compress on shared table rail":
+  test "default view focuses each top-level loop independently while nested child compresses under its parent":
     let specs = realisticNestedLoopSpecs()
     let layout = computeZoomableLoopTimeline(
       specs, focusedLoopId = 1, zoomScale = 1.0,
@@ -1142,25 +1142,33 @@ suite "Omniscience — Zoomable Loop-Iteration Timeline":
     let sibling = layout.tracks[2]
 
     check outer.focused and not outer.stretched and not outer.compressed
+    check outer.rootLoopId == 1
     check outer.tier == ttValues
     check outer.columnWidthPx >= 96.0
+    check abs(outer.columnWidthPx - outer.idealColumnWidthPx) < 1e-6
     check abs(outer.xPx) < 1e-6
 
-    # Inner has 16 iters per outer batch -> compresses below 16px into ttContinuous
+    # Inner has 16 iters per outer batch -> compresses proportionally beneath its parent!
     check not inner.focused and inner.compressed
+    check inner.rootLoopId == 1
     check inner.tier in {ttShrinked, ttContinuous}
     check abs(inner.xPx - outer.xPx) < 1e-6
     check abs(inner.totalWidthPx - outer.totalWidthPx) < 1e-6
 
-    # Sibling 48-iter loop starts flush at the shared right-aligned rail (xPx = 0)
-    # and stays compressed in `ttContinuous` (`< minShrinkPx`) while spanning cleanly.
-    check not sibling.focused and sibling.compressed
-    check sibling.tier == ttContinuous
-    check sibling.columnWidthPx < 16.0
+    # Independent sibling top-level loop (Loop 3) focuses independently on itself
+    # at 100% legible columns — NEVER coupled to Loop 1's scale!
+    check sibling.focused and not sibling.stretched and not sibling.compressed
+    check sibling.rootLoopId == 3
+    check sibling.tier == ttValues
+    check sibling.columnWidthPx >= 96.0
+    check abs(sibling.columnWidthPx - sibling.idealColumnWidthPx) < 1e-6
     check abs(sibling.xPx) < 1e-6
 
-  test "focusing inner loop expands inner to legible values and stretches outer to frame it":
+  test "focusing inner loop expands inner and stretches its parent while leaving sibling top-level loop untouched":
     let specs = realisticNestedLoopSpecs()
+    let baseLayout = computeZoomableLoopTimeline(
+      specs, focusedLoopId = 1, zoomScale = 1.0,
+      viewportWidthPx = 520.0, minLegiblePx = 96.0, minShrinkPx = 16.0)
     let layout = computeZoomableLoopTimeline(
       specs, focusedLoopId = 2, zoomScale = 1.0,
       viewportWidthPx = 520.0, minLegiblePx = 96.0, minShrinkPx = 16.0)
@@ -1178,10 +1186,23 @@ suite "Omniscience — Zoomable Loop-Iteration Timeline":
     check abs(outer.xPx - inner.xPx) < 1e-6
     check abs(outer.totalWidthPx - inner.totalWidthPx) < 1e-6
 
-    check sibling.compressed
-    check sibling.tier == ttContinuous
-    check sibling.columnWidthPx < 16.0
+    # Sibling top-level loop stays completely independent and unchanged!
+    check sibling.focused
+    check sibling.tier == ttValues
+    check abs(sibling.columnWidthPx - baseLayout.tracks[2].columnWidthPx) < 1e-6
     check abs(sibling.xPx) < 1e-6
+
+    # Scaling sibling Loop 3 independently via `rootFocuses` NEVER disturbs Loop 1/2!
+    let siblingZoomed = computeZoomableLoopTimeline(
+      specs, viewportWidthPx = 520.0, minLegiblePx = 96.0, minShrinkPx = 16.0,
+      rootFocuses = @[
+        TimelineRootFocus(rootLoopId: 1, focusedLoopId: 2, zoomScale: 1.0),
+        TimelineRootFocus(rootLoopId: 3, focusedLoopId: 3, zoomScale: 0.08),
+      ])
+    check abs(siblingZoomed.tracks[0].columnWidthPx - outer.columnWidthPx) < 1e-6
+    check abs(siblingZoomed.tracks[1].columnWidthPx - inner.columnWidthPx) < 1e-6
+    check siblingZoomed.tracks[2].tier == ttContinuous
+    check siblingZoomed.tracks[2].columnWidthPx < 16.0
 
   test "smooth zoom transitions cleanly across all three tiers":
     let specs = realisticNestedLoopSpecs()
@@ -1208,10 +1229,18 @@ suite "Omniscience — Zoomable Loop-Iteration Timeline":
     check zoomedMid.tracks[0].columnWidthPx < normal.tracks[0].columnWidthPx
     check normal.tracks[0].columnWidthPx < zoomedIn.tracks[0].columnWidthPx
 
+    # Independent sibling Loop 3 remained at its own 100% legible width across all zooms of Loop 1!
+    check abs(zoomedOut.tracks[2].columnWidthPx - normal.tracks[2].columnWidthPx) < 1e-6
+    check abs(zoomedIn.tracks[2].columnWidthPx - normal.tracks[2].columnWidthPx) < 1e-6
+
   test "resolveTimelineHover resolves exact iteration and values for every pixel on a continuous strip":
     let specs = realisticNestedLoopSpecs()
     let layout = computeZoomableLoopTimeline(
-      specs, focusedLoopId = 1, zoomScale = 1.0, viewportWidthPx = 520.0)
+      specs, viewportWidthPx = 520.0,
+      rootFocuses = @[
+        TimelineRootFocus(rootLoopId: 1, focusedLoopId: 1, zoomScale: 1.0),
+        TimelineRootFocus(rootLoopId: 3, focusedLoopId: 3, zoomScale: 0.08),
+      ])
     let sibling = layout.tracks[2]
     check sibling.tier == ttContinuous
     check sibling.columnWidthPx < 16.0
