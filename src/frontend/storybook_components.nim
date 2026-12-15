@@ -3103,6 +3103,8 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
       monacoDecorations(pair.original, []).toJs)
 
     let hostEl = dom.getElementById(cstring(hostId))
+    if not hostEl.isNil:
+      udSetHostOpacity(hostEl, cstring"0")
 
     proc clearBands() =
       if editor.isNil: return
@@ -3111,13 +3113,14 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
       for z in valueZoneIds: editor.udRemoveViewZone(z)
       valueZoneIds = @[]
 
-    proc clearSelectors() =
-      if editor.isNil: return
-      for z in selectorZoneIds: editor.udRemoveViewZone(z)
-      selectorZoneIds = @[]
+    var lastHiddenKey = ""
+    var selectorEntries = initTable[string, tuple[sig: string, zoneId: int]]()
+    var initialDiffSettled = false
 
     proc repaintLiveDiff(flashChanges: bool) =
       if disposed or editor.isNil: return
+      let hiddenLines = editor.udHiddenLineSet(diffEditor)
+      lastHiddenKey = $udHiddenLineKey(hiddenLines)
       let decs = noirPlanDecorationsFor(dataset.file, doc, dataset.branchesByKey)
       let jsDecs = monacoFlowDecorations(decs).toJs
       if flowCollection.isNil:
@@ -3157,35 +3160,68 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
               repaintLiveDiff(flashChanges = true)
               break)
 
-      clearSelectors()
+      # Per-key ViewZone reconciliation: selectors whose key & signature did
+      # not change stay mounted in place (zero DOM remove/recreate flicker even
+      # when unrelated hunks expand or collapse).
       let zoneHeight = 30
-      let hiddenLines = editor.udHiddenLineSet(diffEditor)
-      for invZone in reviewInvocationZonesOf(dataset.file, 0, doc):
+      let invZones = reviewInvocationZonesOf(dataset.file, 0, doc)
+      let lpZones = reviewLoopZonesOf(dataset.file, 0, doc)
+      var desiredSigs = initTable[string, string]()
+      var toAddKeys: seq[string] = @[]
+      var toAddSpecs: seq[JsObject] = @[]
+      for invZone in invZones:
         if udIsLineHidden(hiddenLines, invZone.firstModelLine):
           continue
-        let afterLn = invZone.afterLineNumber
-        let (domNode, _) = buildReviewInvocationControlZoneDom(editor, doc, scope, invZone,
-          proc(fnKey: string; nextOrd: int) =
-            setReviewInvocationOrdinal(dataset.file.path, fnKey, nextOrd)
-            repaintLiveDiff(flashChanges = true))
-        selectorZoneIds.add(editor.udAddViewZone(js{
-          afterLineNumber: afterLn,
-          heightInPx: zoneHeight,
-          domNode: domNode,
-        }))
-      for lpZone in reviewLoopZonesOf(dataset.file, 0, doc):
+        let k = "I:" & invZone.functionKey
+        let sig = $invZone.ordinal & ":" & $invZone.total & ":" & $invZone.afterLineNumber
+        desiredSigs[k] = sig
+        if not selectorEntries.hasKey(k) or selectorEntries[k].sig != sig:
+          let afterLn = invZone.afterLineNumber
+          let (domNode, _) = buildReviewInvocationControlZoneDom(editor, doc, scope, invZone,
+            proc(fnKey: string; nextOrd: int) =
+              setReviewInvocationOrdinal(dataset.file.path, fnKey, nextOrd)
+              repaintLiveDiff(flashChanges = true))
+          toAddKeys.add(k)
+          toAddSpecs.add(js{
+            afterLineNumber: afterLn,
+            heightInPx: zoneHeight,
+            domNode: domNode,
+          })
+      for lpZone in lpZones:
         if udIsLineHidden(hiddenLines, lpZone.firstModelLine):
           continue
-        let afterLn = lpZone.afterLineNumber
-        let (domNode, _) = buildReviewLoopControlZoneDom(editor, doc, scope, lpZone,
-          proc(fnKey: string; lpIdx, nextIter: int) =
-            setReviewLoopIteration(dataset.file.path, fnKey, lpIdx, nextIter)
-            repaintLiveDiff(flashChanges = true))
-        selectorZoneIds.add(editor.udAddViewZone(js{
-          afterLineNumber: afterLn,
-          heightInPx: zoneHeight,
-          domNode: domNode,
-        }))
+        let k = "L:" & lpZone.functionKey & ":" & $lpZone.loopIndex
+        let sig = $lpZone.iteration & ":" & $lpZone.total & ":" & $lpZone.afterLineNumber
+        desiredSigs[k] = sig
+        if not selectorEntries.hasKey(k) or selectorEntries[k].sig != sig:
+          let afterLn = lpZone.afterLineNumber
+          let (domNode, _) = buildReviewLoopControlZoneDom(editor, doc, scope, lpZone,
+            proc(fnKey: string; lpIdx, nextIter: int) =
+              setReviewLoopIteration(dataset.file.path, fnKey, lpIdx, nextIter)
+              repaintLiveDiff(flashChanges = true))
+          toAddKeys.add(k)
+          toAddSpecs.add(js{
+            afterLineNumber: afterLn,
+            heightInPx: zoneHeight,
+            domNode: domNode,
+          })
+
+      var removeIds: seq[int] = @[]
+      var removeKeys: seq[string] = @[]
+      for k, entry in selectorEntries.pairs:
+        if not desiredSigs.hasKey(k) or desiredSigs[k] != entry.sig:
+          removeIds.add(entry.zoneId)
+          removeKeys.add(k)
+      if removeIds.len > 0 or toAddSpecs.len > 0:
+        for k in removeKeys:
+          selectorEntries.del(k)
+        let addedIds = editor.udReplaceViewZones(removeIds, toAddSpecs)
+        for i, k in toAddKeys:
+          if i < addedIds.len:
+            selectorEntries[k] = (sig: desiredSigs[k], zoneId: addedIds[i])
+        selectorZoneIds = @[]
+        for _, entry in selectorEntries.pairs:
+          selectorZoneIds.add(entry.zoneId)
 
     if not hostEl.isNil:
       let cm = attachOmniscienceContextMenu(
@@ -3201,11 +3237,13 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
 
     var hiddenRefreshQueued = false
     editor.udOnDidChangeHiddenAreas(diffEditor, proc() =
-      if disposed or hiddenRefreshQueued: return
+      if disposed or not initialDiffSettled or hiddenRefreshQueued: return
       hiddenRefreshQueued = true
       afterNextFrame(proc() =
         hiddenRefreshQueued = false
-        if not disposed:
+        if disposed or editor.isNil: return
+        let curKey = $udHiddenLineKey(editor.udHiddenLineSet(diffEditor))
+        if curKey != lastHiddenKey:
           repaintLiveDiff(flashChanges = false)))
 
     if initialOrdinal == 1:
@@ -3217,8 +3255,12 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
     else:
       setReviewInvocationOrdinal(dataset.file.path, "check_solvency", 0)
 
-    storySetTimeout(proc() =
+    # Wait for Monaco's async diff worker to collapse unchanged regions & place
+    # deleted lines BEFORE mounting `call m/n` selectors and revealing the host
+    # — eliminates the initial multi-jump / flicker sequence completely.
+    udOnFirstDiffReady(diffEditor, 1200, proc() =
       if disposed: return
+      initialDiffSettled = true
       installReviewHunkExpansionAffordances(diffEditor, hostId)
       repaintLiveDiff(flashChanges = initialOrdinal == 1)
       scheduleReviewDeletedLineTokens(
@@ -3226,8 +3268,14 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
           if not disposed: result = (diffEditor, originalModel),
         cstring(hostId), 0)
       afterNextFrame(proc() =
-        if not disposed:
-          isonim_dom.removeAttribute(container, cstring"data-story-pending")), 0)))
+        if disposed: return
+        installReviewHunkExpansionAffordances(diffEditor, hostId)
+        afterNextFrame(proc() =
+          if not disposed:
+            installReviewHunkExpansionAffordances(diffEditor, hostId)
+            if not hostEl.isNil:
+              udSetHostOpacity(hostEl, cstring"1")
+            isonim_dom.removeAttribute(container, cstring"data-story-pending"))))))
 
   return proc() =
     disposed = true

@@ -116,6 +116,12 @@ var unifiedDiffContextMenus = initTable[int, proc()]()
   ## Per-tab disposer for the integrated Omniscience right-click menu.
 var unifiedDiffScrollDisposables = initTable[int, JsObject]()
   ## Per-tab scroll listener keeping Timeline connector endpoints aligned on scroll.
+var unifiedDiffSelectorEntries = initTable[int, Table[string, tuple[sig: string, zoneId: int]]]()
+  ## Per-tab map of currently mounted invocation/loop ViewZones keyed by stable
+  ## selector identity (`I:<fnKey>` / `L:<fnKey>:<loopIdx>`) for flicker-free
+  ## per-key ViewZone reconciliation.
+var unifiedDiffHiddenKeys = initTable[int, string]()
+  ## Per-tab canonical key of Monaco's hidden lines to ignore no-op diff updates.
 
 proc udPerfNow(): float {.importjs: "(typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now())".}
 proc requestFrame(f: proc()) {.importjs: "requestAnimationFrame(#)".}
@@ -209,6 +215,8 @@ proc forgetUnifiedDiffTab*(componentId: int) =
     if not sh.isNil:
       {.emit: "if (`sh` && typeof `sh`.dispose === 'function') `sh`.dispose();".}
     unifiedDiffScrollDisposables.del(componentId)
+  unifiedDiffSelectorEntries.del(componentId)
+  unifiedDiffHiddenKeys.del(componentId)
 
 # ---------------------------------------------------------------------------
 # Data loading
@@ -1340,62 +1348,82 @@ proc scheduleLoopSliders(self: UnifiedDiffComponent; doc: DiffDocument;
       self.setLoopIterationTo(functionKey, loopIndex, iteration))
 
 proc rebuildInvocationZones(self: UnifiedDiffComponent; doc: DiffDocument) =
-  ## Replace the whole set of in-editor controls — invocation selectors and loop
-  ## iteration controls alike.
-  ##
-  ## Wholesale, and previous ids removed first: leaving them behind is how the
-  ## loop slider ended up with a stack of dead controls (#562), and the anchors
-  ## move whenever context expansion changes the document's numbering.
+  ## Reconcile in-editor invocation & loop selector ViewZones per stable key.
+  ## Selectors whose key and signature are unchanged remain mounted in place
+  ## (zero DOM remove/recreate flicker even when unrelated hunks expand or
+  ## collapse); only added/removed/changed zones are patched in one atomic
+  ## `changeViewZones` transaction.
   if not self.editorInitialized or self.editor.isNil:
     return
-  for zoneId in self.flowViewZoneIds:
-    self.editor.udRemoveViewZone(zoneId)
-  self.flowViewZoneIds = @[]
-  # Taller than a line, and the control is laid out against the BOTTOM of it.
-  #
-  # Monaco's unchanged-region boundary straddles the lines either side of its
-  # fold (UD-2 measured that and drew its own rule as a hairline because of
-  # it), and `unified_diff.styl` lifts that widget to `z-index: 3` so its drag
-  # handle can be pressed at all — above `.lines-content`, which is where a
-  # view zone lives and where no `z-index` of ours can reach. A control drawn
-  # in the top of a zone that shares a gap with a fold is therefore visible and
-  # unpressable, which is worse than either. Measured with
-  # `document.elementFromPoint` over the loop slider's handle: the hit was
-  # `div.ct-diff-expand-boundary`. The clearance moves the control out from
-  # under it.
+  let tabKey = self.scopedKey()
   let lineHeight = 30
   let hiddenLines = self.editor.udHiddenLineSet(self.diffEditor)
+  unifiedDiffHiddenKeys[tabKey] = $udHiddenLineKey(hiddenLines)
+  var entries = unifiedDiffSelectorEntries.getOrDefault(
+    tabKey, initTable[string, tuple[sig: string, zoneId: int]]())
+  let invZones = self.reviewInvocationZonesFor(doc)
+  let lpZones = self.reviewLoopZonesFor(doc)
   let component = self
-  # `afterLineNumber` is copied out of each `lent` zone before the descriptor
-  # closes over it — see `monacoDecorations` for the lifetime rule.
-  for zone in self.reviewInvocationZonesFor(doc):
+  var desiredSigs = initTable[string, string]()
+  var toAddKeys: seq[string] = @[]
+  var toAddSpecs: seq[JsObject] = @[]
+
+  for zone in invZones:
     if udIsLineHidden(hiddenLines, zone.firstModelLine):
       continue
-    let
-      (domNode, _) = buildReviewInvocationControlZoneDom(
-        self.editor, doc, self.id, zone,
-        proc(fnKey: string; nextOrd: int) =
-          component.setInvocationOrdinalTo(fnKey, nextOrd))
-      afterLine = zone.afterLineNumber
-    self.flowViewZoneIds.add(self.editor.udAddViewZone(js{
-      afterLineNumber: afterLine,
-      heightInPx: lineHeight,
-      domNode: domNode
-    }))
-  for zone in self.reviewLoopZonesFor(doc):
+    let k = "I:" & zone.functionKey
+    let sig = $zone.ordinal & ":" & $zone.total & ":" & $zone.afterLineNumber
+    desiredSigs[k] = sig
+    if not entries.hasKey(k) or entries[k].sig != sig:
+      let
+        (domNode, _) = buildReviewInvocationControlZoneDom(
+          self.editor, doc, self.id, zone,
+          proc(fnKey: string; nextOrd: int) =
+            component.setInvocationOrdinalTo(fnKey, nextOrd))
+        afterLine = zone.afterLineNumber
+      toAddKeys.add(k)
+      toAddSpecs.add(js{
+        afterLineNumber: afterLine,
+        heightInPx: lineHeight,
+        domNode: domNode
+      })
+  for zone in lpZones:
     if udIsLineHidden(hiddenLines, zone.firstModelLine):
       continue
-    let
-      (domNode, _) = buildReviewLoopControlZoneDom(
-        self.editor, doc, self.id, zone,
-        proc(fnKey: string; lpIdx, nextIter: int) =
-          component.setLoopIterationTo(fnKey, lpIdx, nextIter))
-      afterLine = zone.afterLineNumber
-    self.flowViewZoneIds.add(self.editor.udAddViewZone(js{
-      afterLineNumber: afterLine,
-      heightInPx: lineHeight,
-      domNode: domNode
-    }))
+    let k = "L:" & zone.functionKey & ":" & $zone.loopIndex
+    let sig = $zone.iteration & ":" & $zone.total & ":" & $zone.afterLineNumber
+    desiredSigs[k] = sig
+    if not entries.hasKey(k) or entries[k].sig != sig:
+      let
+        (domNode, _) = buildReviewLoopControlZoneDom(
+          self.editor, doc, self.id, zone,
+          proc(fnKey: string; lpIdx, nextIter: int) =
+            component.setLoopIterationTo(fnKey, lpIdx, nextIter))
+        afterLine = zone.afterLineNumber
+      toAddKeys.add(k)
+      toAddSpecs.add(js{
+        afterLineNumber: afterLine,
+        heightInPx: lineHeight,
+        domNode: domNode
+      })
+
+  var removeIds: seq[int] = @[]
+  var removeKeys: seq[string] = @[]
+  for k, entry in entries.pairs:
+    if not desiredSigs.hasKey(k) or desiredSigs[k] != entry.sig:
+      removeIds.add(entry.zoneId)
+      removeKeys.add(k)
+  if removeIds.len > 0 or toAddSpecs.len > 0:
+    for k in removeKeys:
+      entries.del(k)
+    let addedIds = self.editor.udReplaceViewZones(removeIds, toAddSpecs)
+    for i, k in toAddKeys:
+      if i < addedIds.len:
+        entries[k] = (sig: desiredSigs[k], zoneId: addedIds[i])
+    unifiedDiffSelectorEntries[tabKey] = entries
+    self.flowViewZoneIds = @[]
+    for _, entry in entries.pairs:
+      self.flowViewZoneIds.add(entry.zoneId)
 
 proc syncIntoVM*(self: UnifiedDiffComponent) =
   ## Push the tab's parsed diff into its ViewModel.  The hunk selection is left
@@ -1656,14 +1684,19 @@ proc initEditor(self: UnifiedDiffComponent) =
       return
     component.handleHunkClick(line, udMouseShift(e), udMouseCtrl(e)))
 
+  var initialDiffSettled = false
   var hiddenRefreshQueued = false
   self.editor.udOnDidChangeHiddenAreas(self.diffEditor, proc() =
-    if hiddenRefreshQueued or not component.editorInitialized or component.editor.isNil:
+    if not initialDiffSettled or hiddenRefreshQueued or not component.editorInitialized or component.editor.isNil:
       return
     hiddenRefreshQueued = true
     requestFrame(proc() =
       hiddenRefreshQueued = false
       if not component.editorInitialized or component.editor.isNil:
+        return
+      let curHiddenKey = $udHiddenLineKey(component.editor.udHiddenLineSet(component.diffEditor))
+      let tk = component.scopedKey()
+      if curHiddenKey == unifiedDiffHiddenKeys.getOrDefault(tk, ""):
         return
       let cvm = component.ensureUnifiedDiffVM()
       if cvm.isNil:
@@ -1678,17 +1711,11 @@ proc initEditor(self: UnifiedDiffComponent) =
   installExpansionGestures(self.diffEditor, editorHostId(self.id))
 
   self.applyDecorations()
-  # §7 step 3, "Omniscience/flow data from the trace overlays onto diff lines",
-  # for a review; a no-op for a git-backed tab, which carries no flow.
-  self.applyFlowDecorations(pair.modified)
-  self.rebuildInvocationZones(pair.modified)
-
-  if not self.sectionOf.isNil:
-    self.fitSectionEditor()
 
   let tabKey = self.scopedKey()
   let hostEl = dom.document.getElementById(cstring(editorHostId(self.id)))
   if not hostEl.isNil:
+    udSetHostOpacity(hostEl, cstring"0")
     if unifiedDiffContextMenus.hasKey(tabKey):
       let prevDisp = unifiedDiffContextMenus[tabKey]
       if not prevDisp.isNil: prevDisp()
@@ -1713,7 +1740,24 @@ proc initEditor(self: UnifiedDiffComponent) =
       if opts.displayMode == odmTimeline:
         fdmSyncConnectorEndpoints(hostEl, ConnectorLabelGapPx))
 
-  self.scheduleDeletedLineTokens(attempt = 0)
+  let hostIdStr = editorHostId(self.id)
+  udOnFirstDiffReady(self.diffEditor, 1200, proc() =
+    if not component.editorInitialized or component.editor.isNil:
+      return
+    initialDiffSettled = true
+    installReviewHunkExpansionAffordances(component.diffEditor, hostIdStr)
+    let cvm = component.ensureUnifiedDiffVM()
+    let modDoc = if not cvm.isNil: diffPairFor(cvm).modified else: pair.modified
+    component.applyFlowDecorations(modDoc)
+    component.rebuildInvocationZones(modDoc)
+    if not component.sectionOf.isNil:
+      component.fitSectionEditor()
+    component.scheduleDeletedLineTokens(attempt = 0)
+    requestFrame(proc() =
+      if component.editorInitialized and not component.diffEditor.isNil:
+        installReviewHunkExpansionAffordances(component.diffEditor, hostIdStr)
+      if not hostEl.isNil:
+        udSetHostOpacity(hostEl, cstring"1")))
 
 proc resetEditor(self: UnifiedDiffComponent) =
   ## Drop the Monaco instance of a tab whose container GoldenLayout re-created
@@ -1749,6 +1793,8 @@ proc resetEditor(self: UnifiedDiffComponent) =
   self.flowValueWidgetMax = 0
   let tabKey = self.scopedKey()
   unifiedDiffInlineCollections.del(tabKey)
+  unifiedDiffSelectorEntries.del(tabKey)
+  unifiedDiffHiddenKeys.del(tabKey)
   if unifiedDiffContextMenus.hasKey(tabKey):
     let disp = unifiedDiffContextMenus[tabKey]
     if not disp.isNil: disp()

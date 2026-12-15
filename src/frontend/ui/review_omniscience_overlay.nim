@@ -802,11 +802,34 @@ proc installReviewHunkExpansionAffordancesJs(diffEditor: js; hostId: cstring) {.
       } catch (_) { return 0; }
     };
 
+    var syncGutterLeft = function() {
+      var curHost = document.getElementById(hostId);
+      if (!curHost) return;
+      var modEl = curHost.querySelector('.monaco-editor.modified-in-monaco-diff-editor');
+      if (!modEl) return;
+      var modEditor = diffEditor.getModifiedEditor && diffEditor.getModifiedEditor();
+      var contentLeft = 0;
+      try {
+        if (modEditor && typeof modEditor.getLayoutInfo === 'function') {
+          var li = modEditor.getLayoutInfo();
+          if (li && typeof li.contentLeft === 'number') contentLeft = Math.round(li.contentLeft);
+        }
+      } catch (_) {}
+      if (contentLeft <= 0) {
+        var marginEl = modEl.querySelector('.margin');
+        if (marginEl) contentLeft = Math.round(marginEl.offsetWidth || 0);
+      }
+      if (contentLeft > 0) {
+        modEl.style.setProperty('--ct-diff-gutter-left', contentLeft + 'px');
+      }
+    };
+
     var enhance = function() {
       var curHost = document.getElementById(hostId);
       if (!curHost) return;
       var modEl = curHost.querySelector('.monaco-editor.modified-in-monaco-diff-editor');
       if (!modEl) return;
+      syncGutterLeft();
       var widgets = Array.prototype.slice.call(modEl.querySelectorAll('.diff-hidden-lines'));
       if (widgets.length === 0) return;
       widgets.sort(function(a, b) {
@@ -1012,12 +1035,19 @@ proc installReviewHunkExpansionAffordancesJs(diffEditor: js; hostId: cstring) {.
       });
       obs.observe(host, { childList: true, subtree: true });
       host.__ctHunkExpandObs = obs;
+      try {
+        if (typeof diffEditor.onDidUpdateDiff === 'function') {
+          diffEditor.onDidUpdateDiff(function() {
+            enhance();
+            requestAnimationFrame(enhance);
+          });
+        }
+        var me = diffEditor.getModifiedEditor && diffEditor.getModifiedEditor();
+        if (me && typeof me.onDidLayoutChange === 'function') {
+          me.onDidLayoutChange(syncGutterLeft);
+        }
+      } catch (_) {}
     }
-    try {
-      if (typeof diffEditor.onDidUpdateDiff === 'function') {
-        diffEditor.onDidUpdateDiff(function() { requestAnimationFrame(enhance); });
-      }
-    } catch (_) {}
   })(#, #)
 """.}
 

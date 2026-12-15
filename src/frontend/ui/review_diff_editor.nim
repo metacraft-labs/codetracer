@@ -298,6 +298,15 @@ proc udHiddenLineSet*(editor: MonacoEditor; diffEditor: js = nil): JsObject {.im
 proc udIsLineHidden*(hiddenSet: JsObject; line: int): bool
   {.importjs: "((h, l) => Boolean(h && h[l]))(#, #)".}
 
+proc udHiddenLineKey*(hiddenSet: JsObject): cstring {.importjs: """
+  (function(h) {
+    if (!h) return '';
+    return Object.keys(h).sort(function(a, b) { return Number(a) - Number(b); }).join(',');
+  })(#)""".}
+  ## Canonical stable string for a hidden-line set so `onDidUpdateDiff` events
+  ## that do not change which lines are hidden (e.g. `udRebuildDeletedLineZones`
+  ## toggling `ignoreTrimWhitespace`) do not trigger redundant ViewZone rebuilds.
+
 proc udOnDidChangeHiddenAreas*(editor: MonacoEditor; diffEditor: js; handler: proc()) {.importjs: """
   (function(e, de, cb) {
     try {
@@ -311,6 +320,38 @@ proc udOnDidChangeHiddenAreas*(editor: MonacoEditor; diffEditor: js; handler: pr
       }
     } catch (err) {}
   })(#, #, #)""".}
+
+proc udOnFirstDiffReady*(diffEditor: js; fallbackMs: int; handler: proc()) {.importjs: """
+  (function(de, fallbackMs, cb) {
+    var fired = false;
+    var disp = null;
+    var timer = null;
+    var run = function() {
+      if (fired) return;
+      fired = true;
+      if (timer !== null) { clearTimeout(timer); timer = null; }
+      if (disp && typeof disp.dispose === 'function') {
+        try { disp.dispose(); } catch (_) {}
+        disp = null;
+      }
+      cb();
+    };
+    try {
+      if (de && typeof de.onDidUpdateDiff === 'function') {
+        disp = de.onDidUpdateDiff(function() { run(); });
+      }
+    } catch (_) {}
+    timer = setTimeout(run, fallbackMs > 0 ? fallbackMs : 400);
+  })(#, #, #)""".}
+  ## Fires `handler` once as soon as Monaco's diff worker finishes its initial
+  ## diff computation (unchanged regions collapsed + deleted-line zones placed),
+  ## or after `fallbackMs` for empty/identical diffs where `onDidUpdateDiff` may
+  ## not fire asynchronously.
+
+proc udSetHostOpacity*(el: dom.Element; opacity: cstring) {.importjs: """
+  (function(el, op) {
+    if (el && el.style) { el.style.opacity = op; }
+  })(#, #)""".}
 
 proc udScrollTop*(editor: MonacoEditor): int
   {.importjs: "#.getScrollTop()".}
@@ -349,6 +390,32 @@ proc udRemoveViewZone*(editor: MonacoEditor, zoneId: int) {.importjs: """
   (function(editor, id) {
     editor.changeViewZones(function(accessor) { accessor.removeZone(id); });
   })(#, #)""".}
+
+proc udReplaceViewZones*(editor: MonacoEditor; oldIds: seq[int];
+                         zones: seq[JsObject]): seq[int] {.importjs: """
+  (function(editor, oldIds, zones) {
+    var added = [];
+    if (!editor || typeof editor.changeViewZones !== 'function') return added;
+    editor.changeViewZones(function(accessor) {
+      if (oldIds) {
+        for (var i = 0; i < oldIds.length; i++) {
+          if (oldIds[i] !== null && oldIds[i] !== undefined) {
+            try { accessor.removeZone(oldIds[i]); } catch (_) {}
+          }
+        }
+      }
+      if (zones) {
+        for (var j = 0; j < zones.length; j++) {
+          if (zones[j]) {
+            added.push(accessor.addZone(zones[j]));
+          }
+        }
+      }
+    });
+    return added;
+  })(#, #, #)""".}
+  ## Atomically remove old ViewZones and insert replacement ViewZones inside a
+  ## single `changeViewZones` transaction so selectors never flash out for a frame.
 
 proc udLineNumberFn*(labels: seq[cstring]): js
   {.importjs: """(function(labels) {

@@ -710,6 +710,9 @@
 .monaco-editor .diff-hidden-lines:has(> .center.ct-diff-expand-enhanced)
   position relative
   height 1.5rem !important
+  margin-left var(--ct-diff-gutter-left, 0px)
+  width calc(100% - var(--ct-diff-gutter-left, 0px)) !important
+  box-sizing border-box
 
   > .ct-diff-expand-boundary
     position absolute !important
