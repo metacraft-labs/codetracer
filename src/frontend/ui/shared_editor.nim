@@ -1050,14 +1050,14 @@ proc appendFoldChevron(parent: JsObject; folded: bool) =
   let svg = createSvgEl("svg")
   svg.setAttr("class", "ct-fold-chevron")
   svg.setAttr("viewBox", "0 0 16 16")
-  svg.setAttr("width", "12")
-  svg.setAttr("height", "12")
+  svg.setAttr("width", "11")
+  svg.setAttr("height", "11")
   svg.setAttr("aria-hidden", "true")
   let path = createSvgEl("path")
   path.setAttr("d", cstring(if folded: FoldChevronCollapsedPath else: FoldChevronExpandedPath))
   path.setAttr("fill", "none")
   path.setAttr("stroke", "currentColor")
-  path.setAttr("stroke-width", "1.2")
+  path.setAttr("stroke-width", "1.05")
   path.setAttr("stroke-linecap", "round")
   path.setAttr("stroke-linejoin", "round")
   svg.appendChild(path)
@@ -1846,6 +1846,8 @@ proc render*(ed: SharedEditor) =
     if z.domNode.isNil: continue
     if hiddenZone:
       z.domNode.setStyle("display", "none")
+      if not z.marginNode.isNil:
+        z.marginNode.setStyle("display", "none")
       continue
     let zt = lay.zoneTop(ZoneSpec(id: z.id, afterLine: z.afterLine,
                                   heightPx: z.heightPx))
@@ -1865,8 +1867,9 @@ proc render*(ed: SharedEditor) =
     z.domNode.setStyle("top", cstring($zt & "px"))
     z.domNode.setStyle("height", cstring($z.heightPx & "px"))
     if not z.marginNode.isNil:
+      z.marginNode.setStyle("display", "block")
       z.marginNode.setStyle("position", "absolute")
-      z.marginNode.setStyle("top", cstring($zt & "px"))
+      z.marginNode.setStyle("top", cstring($(zt - ed.scrollTop) & "px"))
       z.marginNode.setStyle("height", cstring($z.heightPx & "px"))
   # Scrollbars.
   let vh = ed.textViewportHeight
@@ -3210,7 +3213,7 @@ proc installSharedEditorStyles() =
 .ct-shared-editor .ct-fold-toggle[data-folded="false"]:focus-visible { opacity: 0.78; }
 .ct-shared-editor .ct-fold-toggle[data-folded="true"] { opacity: 0.85; }
 .ct-shared-editor .ct-fold-toggle:hover { opacity: 1; }
-.ct-shared-editor[data-ct-fold-controls="always"] .ct-fold-toggle[data-folded="false"] { opacity: 0.78; }
+.ct-shared-editor[data-ct-fold-controls="always"] .ct-fold-toggle[data-folded="false"] { opacity: 1; }
 .ct-shared-editor[data-ct-fold-controls="never"] .ct-fold-toggle { display: none; }
 .ct-shared-editor .ct-fold-chevron { pointer-events: none; display: block; }
 .ct-shared-editor .ct-gutter-vcs-bar {

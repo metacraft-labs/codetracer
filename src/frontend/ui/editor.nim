@@ -60,7 +60,8 @@ import ../view_vocabulary/editor_replay_classes
 import ./word_wrap
 # The shared flow line-styling rule over the flow model's window.
 from ../viewmodel/viewmodels/flow_vm import flowStyledLinesOf
-from ../viewmodel/viewmodels/flow_layout import textOf
+from ../viewmodel/viewmodels/flow_layout import textOf, FlowValueDisplayFilter
+import ../viewmodel/viewmodels/omniscience_options
 # The developer setting `sharedEditor`: the source editor is the shared
 # editing core behind Monaco's API (`shared_editor_facade`) instead of Monaco.
 import ./shared_editor, ./shared_editor_facade, ./shared_editor_flag,
@@ -1777,6 +1778,47 @@ proc runNimTraceAtCaret*(self: EditorViewComponent; action: NimTraceAction) =
                 cast[int](pos.lineNumber), cast[int](pos.column),
                 self.nimTraceLines())
 
+var editorLocalOmniscienceOpts = initTable[string, OmniscienceEditorOptions]()
+var editorLocalOmniscienceJustSaved = initTable[string, bool]()
+var nextEditorOmniInstanceId = 0
+
+proc jsGetOrAssignOmniId(obj: js; nextId: int): int {.importjs: """
+  (function(o, nid) {
+    if (!o) return 0;
+    if (!o.__ctOmniInstId) o.__ctOmniInstId = nid;
+    return o.__ctOmniInstId;
+  })(#, #)
+""".}
+
+proc editorInstanceOmniKey(self: EditorViewComponent): string =
+  inc nextEditorOmniInstanceId
+  let iid = jsGetOrAssignOmniId(self.toJs, nextEditorOmniInstanceId)
+  $self.name & "#" & $iid
+
+proc jsSetEditorOmniAttrs(ed: js; modeStr, filterStr, alignStr: cstring) {.importjs: """
+  (function(ed, modeStr, filterStr, alignStr) {
+    if (!ed || !ed.monacoEditor || typeof ed.monacoEditor.getDomNode !== 'function') return;
+    var node = ed.monacoEditor.getDomNode();
+    if (!node) return;
+    node.setAttribute('data-omniscience-mode', modeStr);
+    node.setAttribute('data-flow-filter', filterStr);
+    node.setAttribute('data-label-alignment', alignStr);
+  })(#, #, #, #)
+""".}
+
+proc applyLocalOmniscienceAttrs(self: EditorViewComponent;
+                                opts: OmniscienceEditorOptions) =
+  let m = case opts.displayMode
+    of odmDefault: "default"
+    of odmInline: "inline"
+    of odmTimeline: "timeline"
+  let f = case opts.valueFilter
+    of fvdfBefore: "before"
+    of fvdfAfter: "after"
+    of fvdfBeforeAndAfter: "both"
+  let a = if opts.labelAlignment == olaAlignedColumn: "aligned-column" else: "after-code"
+  jsSetEditorOmniAttrs(self.toJs, cstring(m), cstring(f), cstring(a))
+
 proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuItem] =
   # Editor context menu items
   var callLine:                   ContextMenuItem
@@ -2155,6 +2197,61 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
           discard editor_points.addToScratchpad(name, valueText)
           self.data.redraw())
         contextMenu &= addToScratchpad
+
+      # Per-editor multi-modification Omniscience options (Replay/Debug mode only):
+      # every toggle modifies ONLY this editor instance and stays open (`keepOpen = true`)
+      # so multiple adjustments can be made before dismissing the menu.
+      let edKey = editorInstanceOmniKey(self)
+      if not editorLocalOmniscienceOpts.hasKey(edKey):
+        editorLocalOmniscienceOpts[edKey] = getDefaultOmniscienceOptions()
+      let curOpts = editorLocalOmniscienceOpts[edKey]
+      let justSaved = editorLocalOmniscienceJustSaved.getOrDefault(edKey, false)
+      let menuSpecs = buildOmniscienceContextMenuSpec(
+        curOpts, globalOmniscienceRegistry,
+        includeModeSelector = true,
+        justSavedDefault = justSaved)
+      let menuX =
+        if not ev.event.isNil and not ev.event.posx.isNil: cast[int](ev.event.posx)
+        else: 160
+      let menuY =
+        if not ev.event.isNil and not ev.event.posy.isNil: cast[int](ev.event.posy)
+        else: 120
+      contextMenu &= ContextMenuItem(isSeparator: true)
+      for sp in menuSpecs:
+        case sp.kind
+        of omaHeader:
+          contextMenu &= ContextMenuItem(name: cstring(sp.label), isSectionHeader: true)
+        of omaSeparator:
+          contextMenu &= ContextMenuItem(isSeparator: true)
+        of omaSetDisplayMode, omaSetValueFilter, omaToggleLabelAlignment, omaSetAsDefault:
+          let specCopy = sp
+          let keyCopy = edKey
+          let evCopy = ev
+          let selfCopy = self
+          let xCopy = menuX
+          let yCopy = menuY
+          contextMenu &= ContextMenuItem(
+            name: cstring(sp.label),
+            hint: cstring(sp.hint),
+            disabled: sp.disabled,
+            keepOpen: true,
+            checked: sp.checked,
+            isRadio: sp.isRadio,
+            handler: proc(e: Event) =
+              var opts = editorLocalOmniscienceOpts.getOrDefault(
+                keyCopy, getDefaultOmniscienceOptions())
+              if specCopy.kind == omaSetAsDefault:
+                saveDefaultOmniscienceOptions(opts)
+                editorLocalOmniscienceJustSaved[keyCopy] = true
+              else:
+                editorLocalOmniscienceJustSaved[keyCopy] = false
+                if applyMenuAction(opts, globalOmniscienceRegistry, specCopy):
+                  editorLocalOmniscienceOpts[keyCopy] = opts
+                  applyLocalOmniscienceAttrs(selfCopy, opts)
+                  if not selfCopy.flow.isNil:
+                    selfCopy.data.redraw()
+              # Refresh menu checkmarks & hints in place without closing!
+              showContextMenu(createContextMenuItems(selfCopy, evCopy), xCopy, yCopy))
   else:
     # NO MODE GATE HERE, and it is not an oversight.  This arm is reached only
     # when the right-click landed inside a tracepoint's results table

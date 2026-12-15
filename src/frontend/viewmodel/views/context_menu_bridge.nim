@@ -7,6 +7,13 @@ when defined(js):
   from ../../lib/electron_presence import inElectron
 
   var contextMenuHandlers: seq[proc(ev: kdom.Event) {.closure.}]
+  var contextMenuKeepOpen: seq[bool]
+  var contextMenuDismissInstalled = false
+
+  proc eventTargetInside(container: kdom.Element; ev: kdom.Event): bool {.importjs: """
+    (function(c, e){ return !!(c && e && e.target && c.contains(e.target)); })(#, #)
+  """.}
+  proc stopEventProp(ev: kdom.Event) {.importjs: "(function(e){ if (e && e.stopPropagation) e.stopPropagation(); })(#)".}
 
   proc windowInnerWidth(): int
       {.importjs: "(window.innerWidth || document.documentElement.clientWidth || 0)".}
@@ -96,9 +103,26 @@ when defined(js):
     container.style.display = cstring"flex"
     container.innerHTML = cstring""
     contextMenuHandlers.setLen(options.len)
+    contextMenuKeepOpen.setLen(options.len)
 
     for i, option in options:
       contextMenuHandlers[i] = option.handler
+      contextMenuKeepOpen[i] = option.keepOpen
+
+      if option.isSeparator:
+        let sep = kdom.document.createElement(cstring"div")
+        sep.classList.add(cstring"ct-menu-separator")
+        sep.setAttribute(cstring"role", cstring"separator")
+        discard cast[dom.Element](container).append(cast[dom.Element](sep))
+        continue
+
+      if option.isSectionHeader:
+        let hdr = kdom.document.createElement(cstring"div")
+        hdr.classList.add(cstring"ct-menu-section-header")
+        hdr.setAttribute(cstring"role", cstring"presentation")
+        hdr.textContent = option.name
+        discard cast[dom.Element](container).append(cast[dom.Element](hdr))
+        continue
 
       let itemContainer = kdom.document.createElement(cstring"div")
       itemContainer.classList.add(cstring"context-menu-item-container")
@@ -107,6 +131,15 @@ when defined(js):
       item.classList.add(cstring"context-menu-item")
       item.classList.add(cstring"ct-menu-item")
       item.id = cstring(fmt"menu-item-{i}")
+      if option.keepOpen:
+        let checkEl = kdom.document.createElement(cstring"span")
+        checkEl.classList.add(cstring"ct-menu-item-check")
+        if option.checked:
+          checkEl.classList.add(cstring"is-checked")
+          checkEl.textContent = cstring(if option.isRadio: "●" else: "✓")
+        else:
+          checkEl.textContent = cstring(if option.isRadio: "○" else: "")
+        discard cast[dom.Element](item).append(cast[dom.Element](checkEl))
       let labelEl = kdom.document.createElement(cstring"span")
       labelEl.classList.add(cstring"ct-menu-item-label")
       # `textContent`, not `innerHTML`: a menu label is a label.  Most are
@@ -126,11 +159,18 @@ when defined(js):
       else:
         item.onclick = proc(ev: kdom.Event) {.nimcall.} =
           let targetId = $ev.currentTargetId()
+          var shouldKeep = false
           if targetId.startsWith("menu-item-"):
             let itemIndex = parseInt(targetId["menu-item-".len..^1])
-            if itemIndex >= 0 and itemIndex < contextMenuHandlers.len:
+            if itemIndex >= 0 and itemIndex < contextMenuKeepOpen.len:
+              shouldKeep = contextMenuKeepOpen[itemIndex]
+            if shouldKeep:
+              stopEventProp(ev)
+            if itemIndex >= 0 and itemIndex < contextMenuHandlers.len and
+               not contextMenuHandlers[itemIndex].isNil:
               contextMenuHandlers[itemIndex](ev)
-          hideContextMenu()
+          if not shouldKeep:
+            hideContextMenu()
 
       let sublabel =
         if option.disabled and option.disabledReason.len > 0: option.disabledReason
@@ -175,8 +215,12 @@ when defined(js):
     container.style.top = cstring(fmt"{topPos}px")
     container.style.left = cstring(fmt"{leftPos}px")
 
-    kdom.document.addEventListener(cstring"click", proc(ev: kdom.Event) =
-      hideContextMenu())
+    if not contextMenuDismissInstalled:
+      contextMenuDismissInstalled = true
+      kdom.document.addEventListener(cstring"click", proc(ev: kdom.Event) =
+        let c = kdom.document.getElementById(cstring"context-menu-container")
+        if not c.isNil and not eventTargetInside(c, ev):
+          hideContextMenu())
     registerDismissal(proc(): bool =
       if contextMenuIsOpen():
         hideContextMenu()

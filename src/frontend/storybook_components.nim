@@ -2580,15 +2580,17 @@ proc noirPlanDecorationsFor(file: ct.DeepReviewFileData; doc: DiffDocument;
 proc buildIfLoopControlDom(
     afterLn, stepCount, curIt, maxIt: int;
     scenePath, fnKey: string; lpIdx: int;
-    onUpdate: proc(flash: bool)): dom.Node =
-  ## Closure-safe helper so Nim JS `for`-loop hoisting never shares state
-  ## across loop headers.
+    getCur: proc(fk: string; li: int): int;
+    onUpdate: proc(flash, fromSlider: bool)): dom.Node =
+  ## Closure-safe helper reading live `getCur` so repeated `<` / `>` clicks work
+  ## cleanly IN PLACE without rebuilding the ViewZone or destroying `noUiSlider`.
   let p = scenePath
   let fk = fnKey
   let li = lpIdx
   let ci = curIt
   let mi = maxIt
   let cb = onUpdate
+  let gc = getCur
   cast[dom.Node](renderFlowLoopControl[WebRenderer, isonim_dom.Element](
     WebRenderer(),
     FlowLoopControl(
@@ -2603,20 +2605,20 @@ proc buildIfLoopControlDom(
     FlowLoopControlHandlers(
       onBack: proc(inp: FlowInput) =
         inp.prevent = true; inp.stop = true
-        setReviewLoopIteration(p, fk, li, max(0, ci - 1))
-        cb(true),
+        setReviewLoopIteration(p, fk, li, max(0, gc(fk, li) - 1))
+        cb(true, false),
       onForward: proc(inp: FlowInput) =
         inp.prevent = true; inp.stop = true
-        setReviewLoopIteration(p, fk, li, min(mi, ci + 1))
-        cb(true),
+        setReviewLoopIteration(p, fk, li, min(mi, gc(fk, li) + 1))
+        cb(true, false),
       onCommit: proc(it: int; viaBlur: bool) =
         setReviewLoopIteration(p, fk, li, clamp(it, 0, mi))
-        cb(true))))
+        cb(true, false))))
 
 proc attachIfLoopSlider(
     sliderTrackNode: dom.Node; maxIt, curIt: int;
     scenePath, fnKey: string; lpIdx: int;
-    onUpdate: proc(flash: bool)) =
+    onUpdate: proc(flash, fromSlider: bool)) =
   let p = scenePath
   let fk = fnKey
   let li = lpIdx
@@ -2624,9 +2626,10 @@ proc attachIfLoopSlider(
   let cb = onUpdate
   discard ensureFlowLoopSliderWhenLaidOut(sliderTrackNode, mi, curIt, proc(it: int) =
     setReviewLoopIteration(p, fk, li, clamp(it, 0, mi))
-    cb(true))
+    cb(true, true))
 
-proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string): DisposeProc =
+proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string;
+                                folding: bool = true): DisposeProc =
   ## Production Omniscience editor view rendering per-condition inline highlights
   ## (`.flow-cond-true`, `.flow-cond-false`, `.flow-cond-skipped`, `.line-flow-skip`)
   ## and shipped inline `.ct-omni-value` chips on the SAME line beside the code
@@ -2639,8 +2642,8 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string):
     else: fixture
   let scene = noirFlowIfScene(baseFixture)
   let scope = nextNoirStoryScope()
-  const IfEditorFontSize = 14
-  const IfEditorLineHeight = 18
+  const IfEditorFontSize = DefaultEditorFontSize
+  const IfEditorLineHeight = 24
   mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
     let vm = createEditorVM(store)
     vm.setCursor(scene.stopLine, 5)
@@ -2662,8 +2665,14 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string):
     var widgets: seq[js] = @[]
     var selectorZoneIds: seq[int] = @[]
     var activeSliders: seq[dom.Node] = @[]
+    var liveIfLoops: seq[tuple[fnKey: string, lpIdx, maxIt: int, ctrlNode, sliderNode: dom.Node]] = @[]
     var tracker = initFlowValueChangeTracker("noir-omni-" & $scope)
     let sourceLines = scene.source.splitLines()
+    var localOpts = getDefaultOmniscienceOptions()
+    localOpts.valueFilter = fvdfBeforeAndAfter
+    localOpts.labelAlignment = olaAfterCode
+    surfaceWrap.setAttribute(cstring"data-label-alignment", cstring"after-code")
+    surfaceWrap.setAttribute(cstring"data-flow-filter", cstring"both")
 
     proc clearBands() =
       if editor.isNil: return
@@ -2674,12 +2683,26 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string):
       for sNode in activeSliders:
         destroyFlowLoopSlider(sNode)
       activeSliders = @[]
+      liveIfLoops = @[]
       if editor.isNil: return
       for z in selectorZoneIds: editor.udRemoveViewZone(z)
       selectorZoneIds = @[]
 
-    proc repaintFlow(flashChanges: bool) =
+    proc currentIfLoopIter(fk: string; li: int): int =
+      for z in reviewLoopZonesOf(scene.file, 0, scene.doc):
+        if z.functionKey == fk and z.loopIndex == li:
+          return clamp(z.iteration, 0, max(0, z.total - 1))
+      0
+
+    proc repaintFlow(flashChanges: bool; fromSlider: bool = false) =
       if disposed or editor.isNil: return
+      surfaceWrap.setAttribute(cstring"data-label-alignment",
+        cstring(if localOpts.labelAlignment == olaAlignedColumn: "aligned-column" else: "after-code"))
+      surfaceWrap.setAttribute(cstring"data-flow-filter",
+        cstring(case localOpts.valueFilter
+                of fvdfBefore: "before"
+                of fvdfAfter: "after"
+                of fvdfBeforeAndAfter: "both"))
       let decs = noirPlanDecorationsFor(scene.file, scene.doc, scene.branchesByKey)
       var monacoDecs = monacoFlowDecorations(decs)
       monacoDecs.add(js{
@@ -2709,7 +2732,7 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string):
 
       let contentW = max(520, int(editor.udContentWidth()))
       let cw = editor.reviewCharWidthPx(IfEditorFontSize)
-      # Compute a gentle soft rail from normal body lines so one wide line
+      # Compute a gentle soft rail from normal body lines so aligned-column mode
       # never pushes every other line's chips off the right edge!
       var softMaxPx = 0
       let softLimitPx = int(float(contentW) * 0.56)
@@ -2727,9 +2750,13 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string):
         for ch in ann.values:
           estChipsW += int(float(ch.name.len + ch.text.len + 2) * (cw * 0.86)) + 24
         let availRight = contentW - 18
-        var rowLeftPx = max(lineEndPx + 12, softRailPx)
+        var rowLeftPx =
+          if localOpts.labelAlignment == olaAlignedColumn:
+            max(lineEndPx + 14, softRailPx)
+          else:
+            lineEndPx + 14
         if rowLeftPx + estChipsW > availRight:
-          rowLeftPx = max(lineEndPx + 10, availRight - estChipsW)
+          rowLeftPx = max(lineEndPx + 14, availRight - estChipsW)
         # Skip chips only if even right after code they literally cannot fit
         if rowLeftPx >= availRight - 36: continue
 
@@ -2737,19 +2764,23 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string):
         hostDiv.setAttribute(cstring"class", cstring"ct-omni-default-widget-host")
         let rowDiv = dom.document.createElement(cstring"div")
         rowDiv.setAttribute(cstring"class", cstring"ct-omni-default-row")
-        let maxRowW = max(60, availRight - rowLeftPx)
         rowDiv.setAttribute(cstring"style",
-          cstring("margin-left:" & $rowLeftPx & "px;max-width:" & $maxRowW & "px"))
+          cstring("margin-left:" & $rowLeftPx & "px"))
+        rowDiv.setAttribute(cstring"data-label-left-px", cstring($rowLeftPx))
 
         for cIdx, ch in ann.values:
           let isChanged = (ann.sourceLine, ch.name) in changed
           let arrowPos = ch.text.find(" => ")
           let isMutation = arrowPos >= 0
+          let rawBefore = if isMutation: ch.text[0 ..< arrowPos] else: ch.text
+          let rawAfter = if isMutation: ch.text[arrowPos + 4 .. ^1] else: ch.text
           let (chipMode, bTxt, aTxt) =
-            if isMutation:
-              (fvmBeforeAndAfter, ch.text[0 ..< arrowPos], ch.text[arrowPos + 4 .. ^1])
-            else:
-              (fvmBefore, ch.text, "")
+            case localOpts.valueFilter
+            of fvdfBefore: (fvmBefore, rawBefore, "")
+            of fvdfAfter: (fvmAfter, "", rawAfter)
+            of fvdfBeforeAndAfter:
+              if isMutation: (fvmBeforeAndAfter, rawBefore, rawAfter)
+              else: (fvmBefore, rawBefore, "")
           let boxes = planFlowValueChip(
             flowMode = "parallel",
             mode = chipMode,
@@ -2770,7 +2801,6 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string):
             handlers = FlowChipHandlers())
           let chipEl = cast[dom.Element](chipNode)
           var cls = "ct-omni-value ct-flow-ed-chip"
-          if isMutation: cls &= " ct-flow-chip-changed"
           if isChanged: cls &= " ct-omni-value-changed"
           chipEl.setAttribute(cstring"class", cstring(cls))
           rowDiv.appendChild(chipEl)
@@ -2782,48 +2812,77 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string):
         editor.udAddContentWidget(wid)
         widgets.add(wid)
 
-      clearSelectors()
-      let zoneHeight = 26
-      for lpZone in reviewLoopZonesOf(scene.file, 0, scene.doc):
-        let afterLn = lpZone.afterLineNumber
-        let fnKey = lpZone.functionKey
-        let lpIdx = lpZone.loopIndex
-        let maxIt = max(0, lpZone.total - 1)
-        let curIt = clamp(lpZone.iteration, 0, maxIt)
-        let zoneEl = dom.document.createElement(cstring"div")
-        zoneEl.setAttribute(cstring"class", cstring"flow-view-zone ct-flow-loop-hdr-zone")
-        appendIndentGuidesToZone(editor, zoneEl, afterLn, sourceLines,
-                                 tabSize = 4, fontSize = IfEditorFontSize)
+      let curLoopZones = reviewLoopZonesOf(scene.file, 0, scene.doc)
+      if liveIfLoops.len == curLoopZones.len and liveIfLoops.len > 0:
+        # Update mounted loop controls & sliders IN PLACE — zero ViewZone
+        # tear-down and zero `noUiSlider` flickering while dragging!
+        for entry in liveIfLoops:
+          let curIt = currentIfLoopIter(entry.fnKey, entry.lpIdx)
+          fdmSyncLoopControlInPlace(entry.ctrlNode, entry.sliderNode, curIt,
+                                    entry.maxIt, updateSlider = not fromSlider)
+      else:
+        clearSelectors()
+        let zoneHeight = 30
+        for lpZone in curLoopZones:
+          let afterLn = lpZone.afterLineNumber
+          let fnKey = lpZone.functionKey
+          let lpIdx = lpZone.loopIndex
+          let maxIt = max(0, lpZone.total - 1)
+          let curIt = clamp(lpZone.iteration, 0, maxIt)
+          let zoneEl = dom.document.createElement(cstring"div")
+          zoneEl.setAttribute(cstring"class", cstring"flow-view-zone ct-flow-loop-hdr-zone")
+          appendIndentGuidesToZone(editor, zoneEl, afterLn, sourceLines,
+                                   tabSize = 4, fontSize = IfEditorFontSize)
 
-        let ctrlWrap = dom.document.createElement(cstring"div")
-        ctrlWrap.setAttribute(cstring"class", cstring"ct-flow-loop-hdr-controls")
-        ctrlWrap.setAttribute(cstring"style", cstring"left:14px")
-        ctrlWrap.appendChild(buildIfLoopControlDom(
-          afterLn, scope * 100 + lpIdx, curIt, maxIt, scene.path, fnKey, lpIdx, repaintFlow))
-        zoneEl.appendChild(ctrlWrap)
+          # Align the loop control & slider directly with the `for` loop line's
+          # indentation, matching `Omniscience` (`flow_display_modes_editor.nim`).
+          let loopLn = min(sourceLines.len, max(1, afterLn + 1))
+          var leadingSpaces = 0
+          if loopLn >= 1 and loopLn <= sourceLines.len:
+            for ch in sourceLines[loopLn - 1]:
+              if ch == ' ': inc leadingSpaces
+              elif ch == '\t': leadingSpaces += 4
+              else: break
+          let indentPx = max(14, int(float(leadingSpaces) * cw))
 
-        let sliderLeft = 248
-        let sliderW = min(220, max(120, contentW - sliderLeft - 24))
-        let sliderHost = dom.document.createElement(cstring"div")
-        sliderHost.setAttribute(cstring"class", cstring"ct-flow-loop-hdr-slider-host")
-        sliderHost.setAttribute(cstring"style",
-          cstring("left:" & $sliderLeft & "px;width:" & $sliderW & "px"))
-        let sliderContainer = flowLoopSliderContainerDom(
-          cstring("ct-omni-if-slider-" & $scope & "-" & $lpIdx), "review-loop-slider")
-        let sliderTrackNode = sliderContainer.firstChild
-        sliderHost.appendChild(sliderContainer)
-        zoneEl.appendChild(sliderHost)
+          let ctrlWrap = dom.document.createElement(cstring"div")
+          ctrlWrap.setAttribute(cstring"class", cstring"ct-flow-loop-hdr-controls")
+          ctrlWrap.setAttribute(cstring"style", cstring("left:" & $indentPx & "px"))
+          let ctrlNode = buildIfLoopControlDom(
+            afterLn, scope * 100 + lpIdx, curIt, maxIt, scene.path, fnKey, lpIdx,
+            currentIfLoopIter, repaintFlow)
+          ctrlWrap.appendChild(ctrlNode)
 
-        selectorZoneIds.add(editor.udAddViewZone(js{
-          afterLineNumber: afterLn,
-          heightInPx: zoneHeight,
-          domNode: zoneEl,
-        }))
-        activeSliders.add(sliderTrackNode)
-        attachIfLoopSlider(sliderTrackNode, maxIt, curIt, scene.path, fnKey, lpIdx, repaintFlow)
+          let sliderW = min(220, max(120, contentW - indentPx - 260))
+          let sliderHost = dom.document.createElement(cstring"div")
+          sliderHost.setAttribute(cstring"class", cstring"ct-flow-loop-hdr-slider-host is-inline-slider")
+          sliderHost.setAttribute(cstring"style", cstring("width:" & $sliderW & "px"))
+          let sliderContainer = flowLoopSliderContainerDom(
+            cstring("ct-omni-if-slider-" & $scope & "-" & $lpIdx), "")
+          let sliderTrackNode = sliderContainer.firstChild
+          sliderHost.appendChild(sliderContainer)
+          ctrlWrap.appendChild(sliderHost)
+          zoneEl.appendChild(ctrlWrap)
+
+          selectorZoneIds.add(editor.udAddViewZone(js{
+            afterLineNumber: afterLn,
+            heightInPx: zoneHeight,
+            domNode: zoneEl,
+          }))
+          activeSliders.add(sliderTrackNode)
+          liveIfLoops.add((fnKey, lpIdx, maxIt, ctrlNode, sliderTrackNode))
+          attachIfLoopSlider(sliderTrackNode, maxIt, curIt, scene.path, fnKey, lpIdx, repaintFlow)
 
       if not sharedEd.isNil:
         sharedEd.render()
+
+    let ctxMenu = attachOmniscienceContextMenu(
+      surface = surfaceWrap,
+      getOptions = proc(): OmniscienceEditorOptions = localOpts,
+      setOptions = proc(nextOpts: OmniscienceEditorOptions) =
+        localOpts = nextOpts,
+      includeModeSelector = false,
+      onChanged = proc() = repaintFlow(flashChanges = false))
 
     proc bootIfEditor() =
       if disposed: return
@@ -2833,6 +2892,17 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string):
       let theme = monacoThemeFor(storyAppTheme())
       let language = editorLanguageForPath(scene.path, "rust")
       let stopLn = scene.stopLine
+      var effectiveFolding = folding
+      {.emit: ["""
+        (function () {
+          if (typeof document !== 'undefined' && document.documentElement) {
+            var f = document.documentElement.getAttribute('data-ct-folding');
+            if (f === 'off') """, effectiveFolding, """ = false;
+            else if (f === 'on') """, effectiveFolding, """ = true;
+          }
+        })();
+      """].}
+      let foldCtrl = cstring(if effectiveFolding: "always" else: "never")
       if isShared:
         let isDark = theme != CodeTracerWhiteTheme
         let options = js{
@@ -2845,10 +2915,11 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string):
           lineHeight: IfEditorLineHeight,
           fontFamily: cstring(CodeFontFamily),
           renderLineHighlight: cstring"none",
-          folding: false,
+          folding: effectiveFolding,
+          showFoldingControls: foldCtrl,
           glyphMargin: false,
           guides: js{ indentation: true },
-          lineNumbersMinChars: 5,
+          lineNumbersMinChars: 4,
           lineDecorationsWidth: lineDecorationsWidthPx(IfEditorFontSize),
           lineNumbers: (proc(line: int): cstring =
             editorGutterLineHtml(cstring($line), executionLine = line == stopLn)),
@@ -2874,7 +2945,8 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string):
           domReadOnly: true,
           theme: cstring(theme),
           automaticLayout: true,
-          folding: false,
+          folding: effectiveFolding,
+          showFoldingControls: foldCtrl,
           fontSize: IfEditorFontSize,
           lineHeight: IfEditorLineHeight,
           fontFamily: cstring(CodeFontFamily),
@@ -2886,8 +2958,8 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string):
           smoothScrolling: false,
           renderOverviewRuler: false,
           contextmenu: false,
-          padding: js{ top: 4, bottom: 6 },
-          lineNumbersMinChars: 5,
+          padding: js{ top: 8, bottom: 20 },
+          lineNumbersMinChars: 4,
           lineDecorationsWidth: lineDecorationsWidthPx(IfEditorFontSize),
           lineNumbers: (proc(line: int): cstring =
             editorGutterLineHtml(cstring($line), executionLine = line == stopLn)),
@@ -2908,6 +2980,7 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string):
 
     return proc() =
       disposed = true
+      ctxMenu.dispose()
       clearBands()
       clearSelectors()
       if not editor.isNil: noirDisposeMonacoEditor(editor)
@@ -3385,20 +3458,26 @@ proc mountFlowDisplayModes(container: isonim_dom.Element; fixture: string): Disp
     case base
     of "default":
       mountOmniscienceInEditor(container, store, hooks,
-        initialMode = odmDefault, backend = backend, showModeTabs = false)
-    of "multiline":
+        initialMode = odmDefault, backend = backend, showModeTabs = false,
+        initialAlignment = olaAfterCode)
+    of "aligned":
       mountOmniscienceInEditor(container, store, hooks,
-        initialMode = odmMultiline, backend = backend, showModeTabs = false)
+        initialMode = odmDefault, backend = backend, showModeTabs = false,
+        initialAlignment = olaAlignedColumn)
+    of "context-menu":
+      mountOmniscienceInEditor(container, store, hooks,
+        initialMode = odmDefault, backend = backend, showModeTabs = false,
+        initialAlignment = olaAfterCode, initialContextMenuOpen = true)
     of "inline":
       mountOmniscienceInEditor(container, store, hooks,
         initialMode = odmInline, backend = backend, showModeTabs = false)
-    of "timeline-outer":
+    of "timeline-outer", "multiline":
       mountOmniscienceInEditor(container, store, hooks,
-        initialMode = odmLoopTimeline, backend = backend, showModeTabs = false,
+        initialMode = odmTimeline, backend = backend, showModeTabs = false,
         timelineFocusedLoopId = 1, timelineZoomScale = 1.0)
     of "timeline-inner":
       mountOmniscienceInEditor(container, store, hooks,
-        initialMode = odmLoopTimeline, backend = backend, showModeTabs = false,
+        initialMode = odmTimeline, backend = backend, showModeTabs = false,
         timelineFocusedLoopId = 2, timelineZoomScale = 1.0)
     of "interactive":
       mountOmniscienceInEditor(container, store, hooks,

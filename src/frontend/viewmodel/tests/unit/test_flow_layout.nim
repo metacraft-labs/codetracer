@@ -1372,3 +1372,36 @@ suite "Omniscience — Zoomable Loop-Iteration Timeline":
     check sl8 > 0.0
     check col8.xPx >= sl8
     check col8.xPx + col8.widthPx <= sl8 + 300.0
+
+  test "clever column width negotiation adapts per clicked variable and truncates gracefully":
+    let dScalar = measureLoopVarDemand("i", @["0", "1", "2", "3"])
+    let dMut = measureLoopVarDemand("ep", @["0 => 400", "400 => 895", "895 => 1291", "1291 => 1729"])
+    let dHash = measureLoopVarDemand("h", @["0x9f2a8c1b4d7e1c01", "0x3c81f02a9b147e99"])
+    check dScalar.visualizerKind == lvvkCompactScalar
+    check dMut.visualizerKind == lvvkMutationPair
+    check dHash.visualizerKind == lvvkWideIdentifier
+    check dScalar.idealWidthPx < dMut.idealWidthPx
+    check dMut.idealWidthPx <= dHash.idealWidthPx
+
+    let demands = @[dScalar, dMut, dHash]
+    # Focusing narrow scalar `i` stays at >= minValuesTierPx (76px -> 100% zoom, legible values!)
+    let negScalar = negotiateLoopFocusWidth(
+      demands, focusedVar = "i", availableTableWidthPx = 420.0,
+      totalIterations = 16, baseColWidthPx = 76.0, minValuesTierPx = 76.0)
+    check negScalar.negotiatedColWidthPx >= 76.0
+    # Floor at 76px (100%) plus at most +12px sibling courtesy snap (12/76 ~= 0.158)
+    check abs(negScalar.zoomScale - 1.0) <= 0.16
+    # Focusing wide mutation `ep` allocates wider columns so `1291 => 1729` fits untruncated
+    let negMut = negotiateLoopFocusWidth(
+      demands, focusedVar = "ep", availableTableWidthPx = 420.0,
+      totalIterations = 16, baseColWidthPx = 76.0, minValuesTierPx = 76.0)
+    check negMut.negotiatedColWidthPx > negScalar.negotiatedColWidthPx
+    check negMut.estimatedVisibleCols >= 2
+    check negScalar.estimatedVisibleCols >= negMut.estimatedVisibleCols
+
+    # Adaptive value formatter preserves full values when wide, shrinks mutations to `=>after`,
+    # and middle-ellipsizes hex hashes when narrow!
+    check formatAdaptiveLoopCellValue("1291 => 1729", 120.0) == "1291 => 1729"
+    check formatAdaptiveLoopCellValue("1291 => 1729", 56.0) == "=>1729"
+    let shortHash = formatAdaptiveLoopCellValue("0x9f2a8c1b4d7e1c01", 72.0)
+    check shortHash.startsWith("0x") and "…" in shortHash and shortHash.len < "0x9f2a8c1b4d7e1c01".len

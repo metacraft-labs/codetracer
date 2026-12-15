@@ -541,6 +541,14 @@ ICON_CODE_HIDDEN ?= embedurl('../../../public/resources/shared/code_icons_hidden
     height: 0.125rem !important
     background-color: colors-ui-surface-primary-tertiary
 
+  // noUiSlider v15 translates `.noUi-origin` by `-1000%..0%` assuming `width: 10%`.
+  // Keeping `width: 10%` explicit ensures the handle sits on the track for EVERY
+  // iteration (not only the final 0%-translate iteration).
+  .noUi-origin
+    width: 10% !important
+    height: 0 !important
+    overflow: visible !important
+
   .noUi-touch-area
     height: calc(100% + 1em) !important
     width: calc(100% + 1em) !important
@@ -1442,6 +1450,9 @@ FLOW_COND_SIDE = 0.125rem
 // Real Monaco In-Editor Omniscience / Flow Display Modes & Zoomable Loop Table
 // ---------------------------------------------------------------------------
 
+alpha-tint(tok, pct)
+  unquote("color-mix(in srgb, %s %s, transparent)" % (tok pct))
+
 .ct-flow-editor-surface
   display: flex
   flex-direction: column
@@ -1451,9 +1462,17 @@ FLOW_COND_SIDE = 0.125rem
   min-height: 0
   position: relative
   overflow: hidden
-  background: colors-editor-surface-primary
+  // Match the real CodeTracer editor panel surface (`#282828` dark / stone-100 light)
+  // so shipped `.ct-omni-value` pills (`colors-editor-surface-primary`, `#1B1B1B` dark /
+  // stone-50 light) stand out with exact approved video contrast on every line!
+  background: colors-ui-surface-base-panel
   color: colors-ui-text-primary-body
   font-family: FONT_UI
+
+  .ct-shared-editor,
+  .ct-shared-editor .monaco-editor-background,
+  .ct-shared-editor .lines-content
+    background: transparent !important
 
   // Lift interactive Flow ViewZones above `.view-lines` hit layer (zones sit
   // in dedicated vertical gaps between code lines, never obscuring code).
@@ -1461,10 +1480,11 @@ FLOW_COND_SIDE = 0.125rem
     z-index: 6
 
   // Keep the editor line-number gutter 100% continuous and unbroken across
-  // every inserted ViewZone row (overrides legacy transparent `.margin`).
+  // every inserted ViewZone row (matches `noir-v6-1m40.png` with no stray
+  // gutter divider line that gets occluded on `.view-line` rows).
   .monaco-editor .margin
     background-color: colors-ui-surface-base-panel !important
-    box-shadow: inset -0.0625rem 0 0 colors-ui-border-secondary
+    box-shadow: none !important
 
   .monaco-editor .margin .margin-view-overlays > div
     background-color: transparent !important
@@ -1476,7 +1496,7 @@ FLOW_COND_SIDE = 0.125rem
     width: 100%
     height: 100%
     background-color: colors-ui-surface-base-panel
-    box-shadow: inset -0.0625rem 0 0 colors-ui-border-secondary
+    box-shadow: none
     pointer-events: none
 
   // Clean margin for the execution-line triangle so it never kisses the left edge.
@@ -1492,15 +1512,60 @@ FLOW_COND_SIDE = 0.125rem
   .monaco-editor .view-lines
     font-variant-numeric: tabular-nums
 
-  // Give condition highlights a crisp 2px vertical inset so adjacent inline pills
-  // always maintain clean breathing room above and below the highlight bar.
-  .monaco-editor .view-overlays .flow-cond-true,
-  .monaco-editor .view-overlays .flow-cond-false
-    margin-top: 0.125rem
-    height: calc(100% - 0.25rem) !important
+  // Configurable If-Expression truthfulness highlighting (Background vs Underline
+  // with selectable 1px / 2px / 3px thickness via workspace settings):
+  //   - Background mode (default): full line-height translucent tint with clean
+  //     0.125rem (2px) side room so adjacent parentheses `(debit <= 250)` are
+  //     never bisected, crisp corners, and zero vertical off-center shift.
+  //   - Underline mode: clean transparent ground with crisp green/red bottom border
+  //     whose thickness follows `--ct-if-cond-border-w` (1px / 2px / 3px).
+  .monaco-editor .view-overlays .cdr.flow-cond-true,
+  .monaco-editor .view-overlays .cdr.flow-cond-false
+    top: 0 !important
+    margin-top: 0 !important
+    height: 100% !important
+    box-sizing: content-box !important
+    margin-left: -0.125rem !important
+    padding: 0 0.125rem !important
+    border-radius: 0.1875rem !important
 
-alpha-tint(tok, pct)
-  unquote("color-mix(in srgb, %s %s, transparent)" % (tok pct))
+  .monaco-editor .view-overlays .cdr.flow-cond-true
+    background: by-mode(alpha-tint(colors-green-500, 22%), alpha-tint(colors-green-600, 18%)) !important
+    box-shadow: none
+
+  .monaco-editor .view-overlays .cdr.flow-cond-false
+    background: by-mode(alpha-tint(colors-red-500, 26%), alpha-tint(colors-red-600, 20%)) !important
+    box-shadow: none
+
+html[data-ct-if-cond-thickness="1"]
+  --ct-if-cond-border-w: 0.0625rem
+
+html[data-ct-if-cond-thickness="2"]
+  --ct-if-cond-border-w: 0.125rem
+
+html[data-ct-if-cond-thickness="3"]
+  --ct-if-cond-border-w: 0.1875rem
+
+html[data-ct-if-cond-style="underline"]
+  .monaco-editor .view-overlays .cdr.flow-cond-true,
+  .monaco-editor .view-overlays .cdr.flow-cond-false
+    top: 0 !important
+    margin-top: 0 !important
+    height: 100% !important
+    box-sizing: border-box !important
+    margin-left: 0 !important
+    padding: 0 !important
+    border-radius: 0 !important
+    background: transparent !important
+    box-shadow: none !important
+    border-bottom-style: solid !important
+    border-bottom-width: var(--ct-if-cond-border-w, 0.125rem) !important
+
+  .monaco-editor .view-overlays .cdr.flow-cond-true
+    border-bottom-color: by-mode(colors-green-400, colors-green-600) !important
+
+  .monaco-editor .view-overlays .cdr.flow-cond-false
+    border-bottom-color: by-mode(colors-red-400, colors-red-600) !important
 
 
 .ct-flow-editor-switcher
@@ -1565,19 +1630,21 @@ alpha-tint(tok, pct)
     min-height: 0
 
 // Shared native chip appearance inside Monaco & SharedEditor ViewZones & ContentWidgets,
-// inheriting the canonical `.ct-omni-value` surface (`omniscience.styl`) with zero duplication.
+// matching the exact approved borderless matte `.ct-omni-value` pill from `omniscience.styl`
+// and the recorded Noir promotional videos (no custom borders around mutations).
 .ct-flow-ed-chip
   display: inline-flex
   align-items: center
   height: 1.4375rem
   line-height: 1.3125rem
-  padding: 0.125rem 0.45rem
+  padding: 0.125rem 0.375rem
   margin-right: 0
-  gap: 0.25rem
+  gap: 0
   border-radius: calc(max(0rem, 0.25em - 0.125rem))
   font-family: FONT_CODE
-  font-size: 0.78rem
+  font-size: 0.875rem
   font-variant-numeric: tabular-nums
+  font-variant-ligatures: none
   box-sizing: border-box
   white-space: nowrap
   background: colors-editor-surface-primary
@@ -1586,23 +1653,25 @@ alpha-tint(tok, pct)
   box-shadow: none
   pointer-events: auto
 
-  &.ct-flow-chip-changed
-    box-shadow: inset 0 0 0 0.0625rem by-mode(alpha-tint(colors-indigo-300, 35%), alpha-tint(colors-indigo-600, 30%))
-
   .ct-omni-name
     color: colors-ui-icon-primary-subtle
-    margin-right: 0.45em
-    font-weight: 500
+    margin-right: 0.5em
+    font-weight: 400
+    border-right: 0 !important
 
   .flow-parallel-value-box
     color: colors-ui-text-primary-body
     font-weight: 600
     background: transparent !important
 
+  > .flow-dual-arrow,
   .flow-dual-arrow
-    color: colors-ui-text-primary-body-subtle
+    color: colors-ui-icon-primary-subtle
+    font-family: FONT_CODE
+    font-weight: 400
+    font-variant-ligatures: none
     background: transparent !important
-    padding: 0 0.28em
+    padding: 0 0.35em !important
     border-right: 0 !important
 
 // Lift Monaco's `.view-zones` and `.contentWidgets` layers above `.view-lines`
@@ -1652,16 +1721,6 @@ alpha-tint(tok, pct)
     margin-right: 0
     font-size: 0.78rem
     pointer-events: auto
-
-.ct-omni-if-surface .ct-omni-default-row
-  height: 1.125rem
-  gap: 0.25rem
-
-  .ct-omni-value
-    height: 1.0625rem
-    line-height: 1rem
-    padding: 0 0.35rem
-    font-size: 0.72rem
 
 // Mode: Multiline (1 Variable Per Separate Sub-Line, Rightmost-on-Top ->
 // Leftmost-on-Bottom, SVG T-cap Wider-Spaced Dashed Connectors)
@@ -1714,14 +1773,12 @@ alpha-tint(tok, pct)
   fill: none
   stroke: by-mode(alpha-tint(colors-slate-400, 34%), alpha-tint(colors-slate-500, 36%))
   stroke-width: 1
-  stroke-dasharray: 2.5 4.5
   stroke-linecap: round
+  stroke-linejoin: round
 
-.ct-omni-connector-cap
-  fill: none
-  stroke: by-mode(alpha-tint(colors-slate-400, 46%), alpha-tint(colors-slate-500, 48%))
-  stroke-width: 1.1
-  stroke-linecap: round
+.ct-omni-connector-dot
+  fill: by-mode(alpha-tint(colors-slate-400, 52%), alpha-tint(colors-slate-500, 52%))
+  stroke: none
 
 // Mode: Inline Token-Level `after` `injectedText` Inlays
 // Styled identically to the shipped `.ct-omni-value` pill (`omniscience.styl`).
@@ -1730,6 +1787,7 @@ alpha-tint(tok, pct)
   font-size: 0.84em
   font-weight: 600
   font-variant-numeric: tabular-nums
+  font-variant-ligatures: none
   line-height: 1.15
   vertical-align: 0.01em
   margin: 0 0.0625rem 0 0.2rem
@@ -1754,8 +1812,8 @@ alpha-tint(tok, pct)
 .ct-flow-inline-seg-m
   margin-left: 0 !important
   margin-right: 0 !important
-  padding-left: 0.1rem !important
-  padding-right: 0.1rem !important
+  padding-left: 0.18em !important
+  padding-right: 0.18em !important
   border-radius: 0 !important
 
 .ct-flow-inline-seg-r
@@ -1765,12 +1823,13 @@ alpha-tint(tok, pct)
   border-bottom-left-radius: 0 !important
 
 .ct-flow-inline-seg-before
-  color: colors-ui-text-primary-body-subtle !important
-  font-weight: 400 !important
+  color: colors-ui-text-primary-body !important
+  font-weight: 600 !important
 
 .ct-flow-inline-seg-arrow
-  color: colors-ui-text-primary-body-subtle !important
-  font-weight: 500 !important
+  color: colors-ui-icon-primary-subtle !important
+  font-weight: 400 !important
+  font-variant-ligatures: none !important
 
 .ct-flow-inline-seg-after
   color: colors-ui-text-primary-body !important
@@ -1812,11 +1871,6 @@ alpha-tint(tok, pct)
   pointer-events: auto
   z-index: 6
 
-  &:hover
-    .ct-flow-loop-zoom-hover
-      opacity: 1
-      pointer-events: auto
-
   &.is-zoom-active
     .ct-flow-loop-zoom-hover
       opacity: 1
@@ -1837,56 +1891,93 @@ alpha-tint(tok, pct)
     position: relative !important
     display: inline-flex !important
     align-items: center
-    gap: 0.0625rem
+    gap: 0.25rem
     font-family: FONT_CODE
-    font-size: 0.78rem
+    font-size: 0.8125rem
+
+  // Exact approved loop chevron buttons & iteration pill from the Noir promo videos:
+  // borderless matte `colors-editor-surface-primary` (`#1B1B1B` dark / stone-50 light).
+  .flow-loop-button
+    border: 0 !important
+    box-shadow: none !important
+    border-radius: calc(max(0rem, 0.25em - 0.125rem)) !important
+    background-color: colors-editor-surface-primary !important
+    height: 1.45em !important
+    width: 1.45em !important
+    max-height: 1.45em !important
+    max-width: 1.45em !important
+
+    &:hover:not(:disabled)
+      background-color: colors-ui-surface-primary-secondary-hover !important
 
   .ct-omniscience-loop
     display: inline-flex
-    padding: 0 0.4em
-    margin: 0 0.15em
-    gap: 0.2em
+    padding: 0 0.45em
+    margin: 0
+    gap: 0.25em
     height: 1.45em !important
     line-height: 1.35em !important
     justify-content: center
     align-items: center
-    border-radius: 0.25rem
-    border: 0.0625rem solid colors-ui-border-secondary
-    background: colors-ui-surface-primary-default
-    color: colors-ui-text-primary-body
+    border-radius: calc(max(0rem, 0.25em - 0.125rem))
+    border: 0
+    background: colors-editor-surface-primary
+    color: colors-ui-text-primary-body-subtle
     white-space: nowrap
     box-sizing: border-box
 
   .flow-loop-textarea
     height: 1.15em
     line-height: 1.15em
-    background-color: colors-ui-surface-input-default
+    min-width: 1.25ch
+    background-color: colors-ui-surface-base-panel
     font-family: FONT_CODE
     font-variant-numeric: tabular-nums
     border: 0.0625rem solid colors-ui-border-secondary
     border-radius: 0.1875rem
-    padding: 0 0.2em
+    padding: 0 0.25em
     overflow: hidden
+    white-space: nowrap
     resize: none
     color: colors-ui-text-primary-body
     outline: none
     text-align: center !important
-    box-sizing: border-box
+    box-sizing: content-box
 
     &:focus
       border-color: colors-ui-border-action
 
-// Always-visible `Fit` button (= focus operation: fits this loop's columns to ideal width!)
-.ct-flow-loop-hdr-controls > button.ct-flow-zoom-fit-btn
+// Whitespace hover-zone directly before the slider (`[ctrlRight .. tableStartPx - 8px]`):
+// reveals `< N% >` ONLY when the mouse is over this whitespace area (never when over the
+// slider itself!), right-aligned flush with the clickable variable labels below.
+.ct-flow-loop-hdr-table-actions
+  position: absolute
+  top: 0
+  bottom: 0
+  display: inline-flex
+  align-items: center
+  justify-content: flex-end
+  gap: 0.25rem
+  z-index: 5
+  pointer-events: auto
+
+  &:hover
+    .ct-flow-loop-zoom-hover
+      opacity: 1
+      pointer-events: auto
+
+// Always-visible `Focus` button (= fits this loop's columns to ideal legible width!)
+.ct-flow-loop-hdr-controls > button.ct-flow-zoom-fit-btn,
+.ct-flow-loop-hdr-table-actions > button.ct-flow-zoom-fit-btn
   flex: 0 0 auto !important
   display: inline-flex
   align-items: center
   justify-content: center
   height: 1.35rem
   padding: 0 0.4375rem
-  border: 0.0625rem solid colors-ui-border-secondary !important
-  border-radius: 0.25rem
-  background: colors-ui-surface-primary-default !important
+  border: 0 !important
+  border-radius: calc(max(0rem, 0.25em - 0.125rem))
+  background: colors-editor-surface-primary !important
   box-shadow: none !important
   color: colors-ui-text-primary-body-subtle !important
   font-family: FONT_UI
@@ -1897,12 +1988,10 @@ alpha-tint(tok, pct)
 
   &:hover
     color: colors-ui-text-primary-body !important
-    border-color: colors-ui-border-primary !important
     background: colors-ui-surface-primary-secondary-hover !important
 
   &.is-focused-fit
-    border-color: by-mode(alpha-tint(colors-blue-400, 55%), colors-blue-600) !important
-    background: by-mode(alpha-tint(colors-blue-500, 20%), alpha-tint(colors-blue-600, 12%)) !important
+    background: by-mode(alpha-tint(colors-blue-500, 22%), alpha-tint(colors-blue-600, 14%)) !important
     color: by-mode(colors-blue-100, colors-blue-700) !important
 
 // Hover-only zoom percentage control (`< 100% >`, click to type / drag exponentially)
@@ -1911,9 +2000,9 @@ alpha-tint(tok, pct)
   align-items: center
   gap: 0.0625rem
   height: 1.35rem
-  border-radius: 0.25rem
-  border: 0.0625rem solid colors-ui-border-secondary
-  background: colors-ui-surface-primary-default
+  border-radius: calc(max(0rem, 0.25em - 0.125rem))
+  border: 0
+  background: colors-editor-surface-primary
   padding: 0 0.125rem
   box-sizing: border-box
   opacity: 0
@@ -1921,7 +2010,7 @@ alpha-tint(tok, pct)
   transition: opacity 120ms ease
 
   &.is-at-fit
-    border-color: by-mode(alpha-tint(colors-blue-400, 45%), alpha-tint(colors-blue-600, 40%))
+    box-shadow: inset 0 0 0 0.0625rem by-mode(alpha-tint(colors-blue-400, 35%), alpha-tint(colors-blue-600, 30%))
 
 .ct-flow-loop-zoom-hover > button.ct-flow-zoom-btn
   flex: 0 0 auto !important
@@ -1989,7 +2078,9 @@ alpha-tint(tok, pct)
   outline: none
   box-sizing: border-box
 
-// Right side of loop header ViewZone: hosts the REAL shipped `noUiSlider`!
+// Right side of loop header ViewZone: hosts the REAL approved desktop `noUiSlider`
+// (exact slim 2px track + crisp slim vertical bar thumb from `flow.styl:526-586`
+// and the Noir promotional videos)!
 .ct-flow-loop-hdr-slider-host
   position: absolute
   top: 0
@@ -1999,7 +2090,16 @@ alpha-tint(tok, pct)
   padding: 0
   box-sizing: border-box
   pointer-events: auto
+  overflow: visible
   z-index: 5
+
+  &.is-inline-slider
+    position: relative
+    top: auto
+    bottom: auto
+    height: 1.375rem
+    flex: 0 0 auto
+    margin-left: 0.5rem
 
   .flow-loop-slider-container
     position: relative !important
@@ -2008,35 +2108,52 @@ alpha-tint(tok, pct)
     display: flex
     align-items: center
     margin: 0
+    overflow: visible
 
   .flow-loop-slider
     position: relative !important
     width: 100% !important
-    height: 0.1875rem !important
+    height: 0.125rem !important
     margin: 0 !important
     border: 0 !important
     box-shadow: none !important
-    background: colors-ui-border-primary !important
+    background: colors-ui-surface-primary-tertiary !important
+    overflow: visible !important
 
-    .noUi-base,
+    .noUi-base
+      width: 100% !important
+      height: 0.125rem !important
+      background: colors-ui-surface-primary-tertiary !important
+      overflow: visible !important
+
     .noUi-connects
       width: 100% !important
-      height: 0.1875rem !important
+      height: 0.125rem !important
       border-radius: 62.4375rem
 
     .noUi-connect
       background: colors-editor-action-primary !important
 
+    .noUi-origin
+      width: 10% !important
+      height: 0 !important
+      overflow: visible !important
+
     .noUi-handle
-      width: 0.55em !important
-      right: -0.275em !important
-      height: 1.0em !important
-      top: -0.42em !important
+      display: block !important
+      width: 0.25rem !important
+      right: -0.125rem !important
+      height: 0.875rem !important
+      top: -0.375rem !important
       border: 0 !important
-      border-radius: 0.1875rem !important
+      border-radius: 0.125rem !important
       background: colors-editor-action-tertiary !important
-      box-shadow: 0 0 0 0.0625rem by-mode(alpha-tint(black, 55%), alpha-tint(colors-slate-900, 25%)) !important
+      box-shadow: none !important
       cursor: ew-resize
+
+      &::before,
+      &::after
+        display: none !important
 
 .ct-flow-loop-table-scroll
   position: absolute
@@ -2051,14 +2168,6 @@ alpha-tint(tok, pct)
 
   &::-webkit-scrollbar
     display: none
-
-  &.is-overflowing
-    -webkit-mask-image: linear-gradient(to right, black 0%, black calc(100% - 2.5rem), alpha-tint(black, 28%) calc(100% - 1rem), transparent 100%)
-    mask-image: linear-gradient(to right, black 0%, black calc(100% - 2.5rem), alpha-tint(black, 28%) calc(100% - 1rem), transparent 100%)
-
-  &.is-overflowing.is-scrolled-left
-    -webkit-mask-image: linear-gradient(to right, transparent 0%, alpha-tint(black, 35%) 0.5rem, black 1.375rem, black calc(100% - 2.5rem), alpha-tint(black, 28%) calc(100% - 1rem), transparent 100%)
-    mask-image: linear-gradient(to right, transparent 0%, alpha-tint(black, 35%) 0.5rem, black 1.375rem, black calc(100% - 2.5rem), alpha-tint(black, 28%) calc(100% - 1rem), transparent 100%)
 
 .ct-flow-loop-cells-track
   position: relative
@@ -2089,7 +2198,7 @@ alpha-tint(tok, pct)
   position: absolute
   top: 0.75rem
   height: 0
-  border-top: 0.0625rem dashed by-mode(alpha-tint(colors-slate-400, 34%), alpha-tint(colors-slate-500, 36%))
+  border-top: 0.0625rem solid by-mode(alpha-tint(colors-slate-400, 32%), alpha-tint(colors-slate-500, 34%))
   pointer-events: none
 
 .ct-flow-loop-var-subline
@@ -2099,10 +2208,28 @@ alpha-tint(tok, pct)
   height: 1.3125rem
   line-height: 1.1875rem
   padding: 0 0.4375rem
+  margin-right: 0 !important
   gap: 0
   background: colors-editor-surface-primary
   border: 0
   box-shadow: none
+
+  &.is-var-focus-btn
+    cursor: pointer
+    transition: background-color 120ms ease, color 120ms ease
+
+    &:hover
+      background: colors-ui-surface-primary-secondary-hover
+
+      .ct-flow-loop-init-name
+        color: colors-ui-text-primary-body
+
+    &.is-var-focused
+      background: by-mode(alpha-tint(colors-blue-500, 22%), alpha-tint(colors-blue-600, 14%))
+
+      .ct-flow-loop-init-name
+        color: by-mode(colors-blue-100, colors-blue-700)
+        font-weight: 600
 
 .ct-flow-loop-init-name
   padding: 0
@@ -2137,7 +2264,7 @@ alpha-tint(tok, pct)
     background: colors-ui-surface-primary-secondary-hover
 
   &.is-changed
-    background: by-mode(alpha-tint(colors-indigo-400, 14%), alpha-tint(colors-indigo-600, 10%))
+    background: by-mode(alpha-tint(colors-slate-300, 6%), alpha-tint(colors-slate-700, 5%))
 
   &.is-not-taken
     color: colors-ui-text-primary-body-subtle
@@ -2145,18 +2272,23 @@ alpha-tint(tok, pct)
 
   &.is-stretched-cell
     justify-content: flex-start
-    background: by-mode(alpha-tint(colors-blue-500, 6%), alpha-tint(colors-blue-600, 5%))
+    background: colors-editor-surface-primary
 
   &.is-active-iter
-    background: by-mode(alpha-tint(colors-blue-500, 18%), alpha-tint(colors-blue-600, 12%))
-    box-shadow: inset 0.0625rem 0 0 by-mode(alpha-tint(colors-blue-400, 55%), alpha-tint(colors-blue-600, 45%)), inset -0.0625rem 0 0 by-mode(alpha-tint(colors-blue-400, 55%), alpha-tint(colors-blue-600, 45%))
+    background: by-mode(alpha-tint(colors-slate-200, 10%), alpha-tint(colors-slate-800, 9%))
+    box-shadow: inset 0.0625rem 0 0 colors-ui-border-primary, inset -0.0625rem 0 0 colors-ui-border-primary
 
     &.is-changed
-      background: by-mode(alpha-tint(colors-blue-500, 22%), alpha-tint(colors-blue-600, 15%))
+      background: by-mode(alpha-tint(colors-slate-200, 12%), alpha-tint(colors-slate-800, 11%))
 
   &.is-stretched-cell.is-active-iter
-    background: by-mode(alpha-tint(colors-blue-500, 8%), alpha-tint(colors-blue-600, 6%))
-    box-shadow: inset 0.0625rem 0 0 by-mode(alpha-tint(colors-blue-400, 26%), alpha-tint(colors-blue-600, 22%)), inset -0.0625rem 0 0 by-mode(alpha-tint(colors-blue-400, 26%), alpha-tint(colors-blue-600, 22%))
+    background: by-mode(alpha-tint(colors-slate-200, 5%), alpha-tint(colors-slate-800, 5%))
+    box-shadow: inset 0.0625rem 0 0 colors-ui-border-secondary, inset -0.0625rem 0 0 colors-ui-border-secondary
+
+  // Distinct seam separating columns from different outer-loop instances
+  // (where a new nested inner-loop run begins).
+  &.is-instance-start
+    border-left: 0.125rem solid by-mode(alpha-tint(colors-slate-300, 52%), alpha-tint(colors-slate-700, 52%))
 
 .ct-flow-loop-val-text
   position: sticky
@@ -2169,12 +2301,15 @@ alpha-tint(tok, pct)
   white-space: nowrap
 
 .ct-flow-val-before
-  color: colors-ui-text-primary-body-subtle
-  font-weight: 400
+  color: colors-ui-text-primary-body
+  font-weight: 600
 
 .ct-flow-val-arrow
-  color: colors-ui-text-primary-body-subtle
-  font-weight: 500
+  color: colors-ui-icon-primary-subtle
+  font-family: FONT_CODE
+  font-weight: 400
+  font-variant-ligatures: none
+  padding: 0 0.22em
 
 .ct-flow-val-after
   color: colors-ui-text-primary-body
@@ -2185,27 +2320,31 @@ alpha-tint(tok, pct)
   height: 0.9375rem
   box-sizing: border-box
   border-right: 0.0625rem solid colors-ui-border-secondary
-  background: by-mode(alpha-tint(colors-cyan-400, 48%), alpha-tint(colors-cyan-600, 44%))
+  background: by-mode(alpha-tint(colors-slate-400, 18%), alpha-tint(colors-slate-600, 18%))
   cursor: pointer
 
   &.is-changed
-    background: by-mode(alpha-tint(colors-blue-400, 72%), alpha-tint(colors-blue-600, 64%))
+    background: by-mode(alpha-tint(colors-slate-300, 32%), alpha-tint(colors-slate-700, 32%))
 
   &.is-not-taken
-    background: by-mode(alpha-tint(colors-slate-400, 24%), alpha-tint(colors-slate-500, 24%))
+    background: colors-editor-surface-primary
 
   &.is-warning
-    background: by-mode(alpha-tint(colors-amber-500, 72%), alpha-tint(colors-amber-600, 68%))
+    background: by-mode(alpha-tint(colors-amber-500, 36%), alpha-tint(colors-amber-600, 34%))
 
   &.is-active-iter
-    box-shadow: inset 0 0 0 0.0625rem by-mode(colors-blue-50, colors-blue-700)
+    box-shadow: inset 0 0 0 0.0625rem colors-editor-action-tertiary
+
+  &.is-instance-start
+    border-left: 0.125rem solid by-mode(alpha-tint(colors-slate-300, 52%), alpha-tint(colors-slate-700, 52%))
 
 .ct-flow-loop-cont-strip
   position: relative
   height: 0.9375rem
   border-radius: 0.1875rem
   border: 0
-  box-shadow: inset 0 0 0 0.0625rem colors-ui-border-primary
+  background: colors-editor-surface-primary
+  box-shadow: inset 0 0 0 0.0625rem colors-ui-border-secondary
   box-sizing: border-box
   cursor: crosshair
   overflow: hidden
@@ -2216,8 +2355,8 @@ alpha-tint(tok, pct)
   bottom: 0
   width: 0.125rem
   transform: translateX(-50%)
-  background: by-mode(colors-slate-50, colors-slate-900)
-  box-shadow: 0 0 0 0.0625rem by-mode(colors-blue-600, white), 0 0 0.25rem by-mode(alpha-tint(colors-blue-400, 90%), alpha-tint(colors-blue-600, 75%))
+  background: colors-editor-action-tertiary
+  box-shadow: 0 0 0 0.0625rem colors-editor-surface-primary
   pointer-events: none
   z-index: 6
 
@@ -2225,17 +2364,18 @@ alpha-tint(tok, pct)
   position: absolute
   top: 0
   bottom: 0
-  width: 0.0625rem
-  background: by-mode(alpha-tint(white, 42%), alpha-tint(colors-slate-900, 38%))
+  width: 0.125rem
+  transform: translateX(-50%)
+  background: colors-ui-surface-base-panel
+  box-shadow: inset 0.0625rem 0 0 by-mode(alpha-tint(colors-slate-300, 32%), alpha-tint(colors-slate-700, 32%))
   pointer-events: none
 
 .ct-flow-loop-hover-cursor
   position: absolute
   top: 0
   bottom: 0
-  width: 0.125rem
-  background: by-mode(colors-slate-50, colors-editor-action-primary)
-  box-shadow: 0 0 0.25rem by-mode(alpha-tint(colors-blue-500, 85%), alpha-tint(colors-blue-600, 75%))
+  width: 0.0625rem
+  background: colors-editor-action-tertiary
   pointer-events: none
   z-index: 15
 
@@ -2355,4 +2495,101 @@ alpha-tint(tok, pct)
   border-top: 0.0625rem solid colors-ui-border-secondary
   font-family: FONT_UI
   font-size: 0.6875rem
+  color: colors-ui-text-primary-body-subtle
+
+// ---------------------------------------------------------------------------
+// Per-Editor Multi-Modification Omniscience Right-Click Context Menu (D-61)
+// ---------------------------------------------------------------------------
+
+.ct-omni-context-menu
+  position: absolute
+  z-index: 80
+  min-width: 14.5rem
+  max-width: 19rem
+  max-height: calc(100% - 1rem)
+  overflow-y: auto
+  padding: 0.25rem
+  border-radius: 0.375rem
+  border: 0.03125rem solid colors-ui-border-primary
+  background: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+  box-shadow: 0 0.5rem 1.5rem by-mode(alpha-tint(black, 55%), alpha-tint(colors-slate-900, 18%))
+  box-sizing: border-box
+  font-family: FONT_UI
+  font-size: 0.75rem
+  user-select: none
+
+  &[hidden]
+    display: none
+
+.ct-omni-ctx-header,
+.ct-menu-section-header
+  padding: 0.25rem 0.5rem 0.1875rem
+  font-family: FONT_UI
+  font-size: 0.65rem
+  font-weight: 600
+  letter-spacing: 0.04em
+  text-transform: uppercase
+  color: colors-ui-text-primary-body-subtle
+
+.ct-omni-ctx-sep,
+.ct-menu-separator
+  height: 0.0625rem
+  margin: 0.25rem 0.25rem
+  background: colors-ui-border-secondary
+
+.ct-omni-ctx-item
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.5rem
+  width: 100%
+  padding: 0.22rem 0.5rem
+  border: 0
+  border-radius: 0.25rem
+  background: transparent
+  color: colors-ui-text-primary-body
+  font-family: FONT_UI
+  font-size: 0.75rem
+  text-align: left
+  cursor: pointer
+  box-sizing: border-box
+
+  &:hover:not(:disabled)
+    background: colors-ui-surface-primary-secondary-hover
+
+  &:disabled,
+  &.is-disabled
+    opacity: 0.78
+    cursor: default
+
+.ct-omni-ctx-left
+  display: inline-flex
+  align-items: center
+  gap: 0.45rem
+  min-width: 0
+
+.ct-omni-ctx-check,
+.ct-menu-item-check
+  display: inline-flex
+  align-items: center
+  justify-content: center
+  width: 0.9rem
+  flex: 0 0 0.9rem
+  font-size: 0.72rem
+  color: colors-ui-text-primary-body-subtle
+
+  &.is-checked
+    color: colors-editor-action-primary
+
+.ct-omni-ctx-hint
+  font-size: 0.6875rem
+  color: colors-ui-text-primary-body-subtle
+  white-space: nowrap
+
+.ct-omni-ctx-footer
+  padding: 0.25rem 0.5rem 0.125rem
+  margin-top: 0.125rem
+  border-top: 0.0625rem solid colors-ui-border-secondary
+  font-size: 0.65rem
   color: colors-ui-text-primary-body-subtle

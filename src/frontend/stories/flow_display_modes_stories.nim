@@ -37,6 +37,7 @@ type
     subtitle*: string
     stopLine*: int
     sourceLines*: seq[string]
+    nonLoopLines*: seq[FlowModeSourceLine]
     loops*: seq[TimelineLoopSpec]
     defaultFocusedLoopId*: int
     defaultZoomScale*: float
@@ -153,8 +154,8 @@ proc batchVerifierTimelineScenario*(focusedLoopId = 1;
   ## the fold even inside a 736x640 panel!
   let sourceLines = @[
     "pub fn verify(seed: u64) -> u64 {",
-    "  let mut ep = 0;",
-    "  let mut h = seed;",
+    "  let hash = keccak256(seed);",
+    "  let (mut ep, mut h) = (0, seed);",
     "  for b in 0..4 {",
     "    let cap = caps[b];",
     "    for i in 0..16 {",
@@ -241,12 +242,43 @@ proc batchVerifierTimelineScenario*(focusedLoopId = 1;
     checksumBranches.add(if flagged: tbsWarning else: tbsTaken)
     csum = nextCsum
 
+  let nonLoopLines = @[
+    FlowModeSourceLine(
+      line: 1,
+      text: sourceLines[0],
+      values: @[
+        FlowExprValueInput(name: "seed", beforeText: "4219", hasBefore: true),
+      ]),
+    FlowModeSourceLine(
+      line: 2,
+      text: sourceLines[1],
+      values: @[
+        FlowExprValueInput(name: "hash", afterText: FlowModesCommitmentFull,
+                           hasAfter: true,
+                           tooltip: "BN254 Pedersen commitment (254-bit Field)"),
+      ]),
+    FlowModeSourceLine(
+      line: 3,
+      text: sourceLines[2],
+      values: @[
+        FlowExprValueInput(name: "ep", afterText: "0", hasAfter: true),
+        FlowExprValueInput(name: "h", afterText: "4219", hasAfter: true),
+      ]),
+    FlowModeSourceLine(
+      line: 17,
+      text: sourceLines[16],
+      values: @[
+        FlowExprValueInput(name: "h", beforeText: $csum, hasBefore: true),
+      ]),
+  ]
+
   FlowTimelineScenario(
     path: FlowModesBatchPath,
     title: "verify",
     subtitle: "4 outer batches × 16 inner notes (64 passes) + 48-step checksum sweep",
     stopLine: 9,
     sourceLines: sourceLines,
+    nonLoopLines: nonLoopLines,
     defaultFocusedLoopId: focusedLoopId,
     defaultZoomScale: zoomScale,
     loops: @[

@@ -115,14 +115,26 @@ func frameHeight(kind: string): int =
   else: 320
 
 proc codeTracerPreviewDocument*(story: CodeTracerStory; theme: string;
+                                ifCondStyle = "background";
+                                ifCondThickness = "2";
+                                folding = "on";
                                 page = false): string =
-  ## The preview frame's document for `story` in `theme` (`dark`/`light`).
+  ## The preview frame's document for `story` in `theme` (`dark`/`light`),
+  ## stamped with CodeTracer's workspace theme and story-scoped settings so
+  ## every story opens with zero FOUC.
   ## `page` is true when the story is opened as a page: the page preview's
   ## frame is the selected screen size (isonim-editor, "Screen-size pinned
   ## values"), so the document fills it instead of fixing its own height.
   let themeFile = themeStylesheets.getOrDefault(theme, themeStylesheets["dark"])
   let themeKey = if theme in themeStylesheets: theme else: "dark"
+  let condStyle = if ifCondStyle == "underline": "underline" else: "background"
+  let condThick =
+    if ifCondThickness in ["1", "2", "3"]: ifCondThickness else: "2"
+  let foldAttr = if folding == "off": "off" else: "on"
   result = "<!doctype html><html data-codetracer-theme=\"" & themeKey &
+    "\" data-ct-if-cond-style=\"" & condStyle &
+    "\" data-ct-if-cond-thickness=\"" & condThick &
+    "\" data-ct-folding=\"" & foldAttr &
     "\"><head><meta charset=\"utf-8\">"
   for link in appLinks:
     var href = link.href
@@ -165,13 +177,84 @@ func editorKind(section: CodeTracerStorySection): StoryKind =
     if story.kind == "layout": inc windows
   if windows * 2 > section.stories.len: skPage else: skComponent
 
+proc storySettingsFor(story: CodeTracerStory): seq[WorkspaceSettingSpec] =
+  ## Story-scoped settings attached ONLY to relevant stories (never crowding
+  ## the global workspace top bar).
+  if story.surface == "flow-if-expressions" or story.fixture == "noir-if-expressions":
+    @[
+      segmentedToggleSetting(
+        key = "ifCondStyle",
+        label = "If Highlight",
+        options = [
+          WorkspaceSettingOption(value: "background", label: "Background"),
+          WorkspaceSettingOption(value: "underline", label: "Underline"),
+        ],
+        defaultValue = "background",
+        reloadsPreview = false),
+      searchableDropdownSetting(
+        key = "ifCondThickness",
+        label = "Border",
+        options = [
+          WorkspaceSettingOption(value: "1", label: "1px"),
+          WorkspaceSettingOption(value: "2", label: "2px"),
+          WorkspaceSettingOption(value: "3", label: "3px"),
+        ],
+        defaultValue = "2",
+        reloadsPreview = false,
+        visibleWhenKey = "ifCondStyle",
+        visibleWhenValue = "underline"),
+      segmentedToggleSetting(
+        key = "folding",
+        label = "Folding",
+        options = [
+          WorkspaceSettingOption(value: "on", label: "On"),
+          WorkspaceSettingOption(value: "off", label: "Off"),
+        ],
+        defaultValue = "on",
+        reloadsPreview = true),
+    ]
+  elif story.surface == "flow-display-modes":
+    @[
+      segmentedToggleSetting(
+        key = "folding",
+        label = "Folding",
+        options = [
+          WorkspaceSettingOption(value: "on", label: "On"),
+          WorkspaceSettingOption(value: "off", label: "Off"),
+        ],
+        defaultValue = "on",
+        reloadsPreview = true),
+    ]
+  else:
+    @[]
+
+proc storyFolderPathsFor(story: CodeTracerStory): seq[string] =
+  ## Multi-criteria sidebar folder taxonomy for CodeTracer stories.
+  ## Places Omniscience stories under BOTH their functional category AND their
+  ## editor backend (`Monaco` / `SharedEditor`) so reviewers can navigate by
+  ## either axis.
+  if story.surface == "flow-if-expressions":
+    result.add "Omniscience / If Expressions"
+  elif story.surface == "flow-display-modes":
+    if "Context Menu" in story.name:
+      result.add "Omniscience / Interactions"
+    else:
+      result.add "Omniscience / Display Modes"
+  if result.len > 0:
+    if "(Monaco)" in story.name:
+      result.add "By Editor Backend / Monaco"
+    elif "(SharedEditor)" in story.name:
+      result.add "By Editor Backend / SharedEditor"
+
 proc storyGroups(sections: seq[CodeTracerStorySection]): seq[StoryGroup] =
   for index, section in sections:
     let kind = editorKind(section)
     var items: seq[StoryItem]
     for story in section.stories:
       items.add StoryItem(name: story.name, description: story.describe,
-                          kind: kind, group: section.group)
+                          kind: kind, group: section.group,
+                          settings: storySettingsFor(story),
+                          folderPaths: storyFolderPathsFor(story))
     result.add StoryGroup(name: section.group, kind: kind,
                           expanded: index == 0,
                           description: section.description, items: items)
@@ -180,6 +263,26 @@ proc previewTheme(): string =
   var value: cstring
   {.emit: [value, " = (new URLSearchParams(window.location.search)).get('ctTheme') || '';"].}
   $value
+
+proc syncLivePreviewIframes(ifCondStyle, ifCondThickness: string) =
+  ## Propagate live CSS-driven workspace settings immediately to every
+  ## currently displayed preview iframe without reloading Monaco/SharedEditor.
+  let styleAttr = cstring(if ifCondStyle == "underline": "underline" else: "background")
+  let thickAttr = cstring(if ifCondThickness in ["1", "2", "3"]: ifCondThickness else: "2")
+  {.emit: ["""
+    (function (s, t) {
+      if (typeof document === 'undefined') return;
+      var frames = document.querySelectorAll('iframe');
+      for (var i = 0; i < frames.length; i++) {
+        try {
+          var doc = frames[i].contentDocument;
+          if (doc && doc.documentElement) {
+            doc.documentElement.setAttribute('data-ct-if-cond-style', s);
+            doc.documentElement.setAttribute('data-ct-if-cond-thickness', t);
+          }
+        } catch (e) {}
+      }
+    })(""", styleAttr, ", ", thickAttr, ");"].}
 
 proc mountInFrame(host: PreviewMountHost; story: CodeTracerStory) =
   ## Frame `story` by its kind and mount it, in the preview frame's window.
@@ -223,8 +326,35 @@ proc newCodeTracerEditorWorkspace*(): EditorWorkspace =
   let groups = storyGroups(sections)
   var groupKinds: Table[string, StoryKind]
   for group in groups: groupKinds[group.name] = group.kind
-  let theme = previewTheme()
+  let urlTheme = previewTheme()
+  let initialTheme = if urlTheme in themeStylesheets: urlTheme else: "dark"
+  var activeSettings = {
+    "theme": initialTheme,
+  }.toTable
+  var activeStorySettings = initTable[StoryKey, Table[string, string]]()
+  let forcedDefaults =
+    if urlTheme in themeStylesheets: @["theme"]
+    else: @[]
   let first = sections[0]
+
+  # Only truly universal workspace-wide settings belong in the global top bar;
+  # If-expression highlight style, border thickness, and code folding live as
+  # story-scoped settings on the relevant stories (`storySettingsFor`).
+  let workspaceSettingSpecs = @[
+    lightDarkThemeSetting(defaultTheme = initialTheme),
+  ]
+
+  let onWorkspaceSettingChanged = proc(key, value: string) =
+    activeSettings[key] = value
+
+  let onStorySettingChanged = proc(story: StoryRef; key, value: string) =
+    let sk: StoryKey = (story.group, story.name)
+    var cur = activeStorySettings.getOrDefault(sk, initTable[string, string]())
+    cur[key] = value
+    activeStorySettings[sk] = cur
+    syncLivePreviewIframes(
+      cur.getOrDefault("ifCondStyle", "background"),
+      cur.getOrDefault("ifCondThickness", "2"))
 
   let previewHook = proc(story: StoryRef; platform: Platform): ProjectPreview =
     let key = (story.group, story.name)
@@ -233,13 +363,19 @@ proc newCodeTracerEditorWorkspace*(): EditorWorkspace =
     if key notin stories or groupKinds.getOrDefault(story.group, skComponent) != story.kind:
       return ProjectPreview(status: ppsUnsupportedStory, story: story)
     let declared = stories[key]
+    let storyVals = activeStorySettings.getOrDefault(key, initTable[string, string]())
     ProjectPreview(
       status: ppsRendered,
       story: story,
       title: story.group & " / " & declared.name,
       bodyText: declared.describe,
-      documentHtml: codeTracerPreviewDocument(declared, theme,
-                                              page = story.kind == skPage),
+      documentHtml: codeTracerPreviewDocument(
+        declared,
+        theme = activeSettings.getOrDefault("theme", "dark"),
+        ifCondStyle = storyVals.getOrDefault("ifCondStyle", "background"),
+        ifCondThickness = storyVals.getOrDefault("ifCondThickness", "2"),
+        folding = storyVals.getOrDefault("folding", "on"),
+        page = story.kind == skPage),
       metadata: StoryRenderMetadata(
         story: story, title: declared.name, sourceFile: catalogSource,
         fixtureName: declared.fixture, renderKind: declared.kind))
@@ -261,6 +397,10 @@ proc newCodeTracerEditorWorkspace*(): EditorWorkspace =
     previewMount = previewMount,
     # Web only: the stories render CodeTracer's web views.
     allowedPlatforms = {pbWeb},
+    workspaceSettings = workspaceSettingSpecs,
+    workspaceSettingsForcedDefaults = forcedDefaults,
+    onWorkspaceSettingChanged = onWorkspaceSettingChanged,
+    onStorySettingChanged = onStorySettingChanged,
     permissions = EditorWorkspacePermissions(readSource: true,
       writeSource: false, createStory: false, createVariant: false,
       duplicate: false, delete: false))

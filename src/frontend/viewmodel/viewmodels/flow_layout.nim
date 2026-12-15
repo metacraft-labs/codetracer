@@ -2632,7 +2632,7 @@ func resolveLoopVarHover*(
       result.variableAfter = v.afterText
       result.variableChanged = v.changed
       if v.beforeText.len > 0 and v.afterText.len > 0 and v.beforeText != v.afterText:
-        result.variableValue = v.beforeText & "→" & v.afterText
+        result.variableValue = v.beforeText & " => " & v.afterText
       elif v.value.len > 0:
         result.variableValue = v.value
       elif v.afterText.len > 0:
@@ -2640,3 +2640,213 @@ func resolveLoopVarHover*(
       else:
         result.variableValue = v.beforeText
       break
+
+# ---------------------------------------------------------------------------
+# Clever Column Width Negotiation for Per-Variable & Loop-Level Focus
+# ---------------------------------------------------------------------------
+
+type
+  LoopValueVisualizerKind* = enum
+    lvvkCompactScalar   ## Tiny integers/indices/booleans (0..999, true/false)
+    lvvkMutationPair    ## Transition pair (`before => after`, e.g. `1291 => 1729`)
+    lvvkMediumValue     ## Typical numeric/short-string values
+    lvvkWideIdentifier  ## Long hashes/hex/strings (supports middle ellipsis `0x9f…7e1c`)
+
+  LoopVarWidthDemand* = object
+    name*: string
+    visualizerKind*: LoopValueVisualizerKind
+    minLegibleWidthPx*: float  ## Smallest width where this variable stays useful
+    idealWidthPx*: float       ## Comfortable width showing typical (p85) values untruncated
+    maxWidthPx*: float         ## Generous cap when this specific variable is focused
+
+  LoopCellDisplayMode* = enum
+    lcdmFull          ## Full value fits comfortably
+    lcdmSmartTrunc    ## Adaptive truncation (`=> after` or middle ellipsis `0x9f…7e1c`)
+    lcdmUltraCompact  ## Compact abbreviated indicator
+    lcdmCondensedBar  ## Below min legible width: neutral strip + hover tooltip
+
+  LoopFocusNegotiationResult* = object
+    focusedVar*: string           ## Empty when loop-level balanced fit
+    negotiatedColWidthPx*: float  ## Negotiated column width for this loop
+    zoomScale*: float             ## Corresponding timeline zoom scale
+    estimatedVisibleCols*: int    ## How many iterations fit in the viewport
+    cellModeByVar*: seq[tuple[name: string, mode: LoopCellDisplayMode]]
+
+func measureLoopVarDemand*(
+    name: string;
+    values: openArray[string];
+    charWidthPx: float = 7.4): LoopVarWidthDemand =
+  ## Measure one variable's min/ideal/max column width demands across a loop's
+  ## iterations, classifying its adaptive visualizer kind.
+  let cw = max(4.5, charWidthPx)
+  var lens = newSeqOfCap[int](values.len)
+  var hasMutation = false
+  var hasHexPrefix = false
+  var maxLen = 0
+  for raw in values:
+    let s = raw.strip()
+    if s.len == 0: continue
+    if " => " in s: hasMutation = true
+    if s.startsWith("0x") or s.startsWith("0X"): hasHexPrefix = true
+    lens.add s.len
+    if s.len > maxLen: maxLen = s.len
+
+  if lens.len == 0:
+    return LoopVarWidthDemand(
+      name: name,
+      visualizerKind: lvvkCompactScalar,
+      minLegibleWidthPx: 40.0,
+      idealWidthPx: 52.0,
+      maxWidthPx: 84.0)
+
+  lens.sort()
+  let p85Idx = clamp((lens.len * 85) div 100, 0, lens.high)
+  let p85Len = lens[p85Idx]
+
+  let kind =
+    if hasMutation: lvvkMutationPair
+    elif hasHexPrefix or p85Len >= 14: lvvkWideIdentifier
+    elif maxLen <= 5: lvvkCompactScalar
+    else: lvvkMediumValue
+
+  let chipPad = 16.0
+  let idealRaw = float(p85Len) * cw + chipPad
+  let maxRaw = float(maxLen) * cw + chipPad + 6.0
+
+  let (minW, idealW, maxW) =
+    case kind
+    of lvvkCompactScalar:
+      let idealC = clamp(idealRaw, 42.0, 72.0)
+      (clamp(idealC * 0.8, 36.0, idealC), idealC, clamp(maxRaw, idealC, 96.0))
+    of lvvkMediumValue:
+      let idealC = clamp(idealRaw, 54.0, 118.0)
+      (clamp(idealC * 0.72, 46.0, idealC), idealC, clamp(maxRaw, idealC, 156.0))
+    of lvvkMutationPair:
+      let idealC = clamp(idealRaw, 84.0, 152.0)
+      (clamp(idealC * 0.62, 62.0, idealC), idealC, clamp(maxRaw, idealC, 196.0))
+    of lvvkWideIdentifier:
+      let idealC = clamp(idealRaw, 92.0, 176.0)
+      (clamp(idealC * 0.58, 68.0, idealC), idealC, clamp(maxRaw, idealC, 240.0))
+
+  LoopVarWidthDemand(
+    name: name,
+    visualizerKind: kind,
+    minLegibleWidthPx: minW,
+    idealWidthPx: idealW,
+    maxWidthPx: maxW)
+
+func negotiateLoopFocusWidth*(
+    demands: openArray[LoopVarWidthDemand];
+    focusedVar: string;
+    availableTableWidthPx: float;
+    totalIterations: int;
+    baseColWidthPx: float;
+    minVisibleCols: int = 3;
+    minValuesTierPx: float = 76.0): LoopFocusNegotiationResult =
+  ## Fast multi-constraint column-width negotiation algorithm:
+  ##   - When `focusedVar` is non-empty (user clicked a specific variable label),
+  ##     prioritizes that variable's ideal/max width while ALWAYS staying at or
+  ##     above `minValuesTierPx` so the focused loop renders legible `ttValues`
+  ##     cells (never collapsing into condensed strips!), preserves multi-iteration
+  ##     comparison context (`>= 2..minVisibleCols` visible iterations), and nudges
+  ##     gently (+<=12px) if that keeps sibling rows above their min legible width.
+  ##   - When `focusedVar` is empty (loop-level `Focus`), finds a balanced compromise
+  ##     across all variables (p75 ideal width) that shows ~4 iterations side-by-side
+  ##     without letting a single giant outlier blow up the table.
+  let vp = max(140.0, availableTableWidthPx)
+  let iters = max(1, totalIterations)
+  let baseW = max(1.0, baseColWidthPx)
+  let floorW = max(36.0, minValuesTierPx)
+  var candidate = floorW
+
+  if demands.len > 0:
+    if focusedVar.len > 0:
+      var found = false
+      var target: LoopVarWidthDemand
+      for d in demands:
+        if d.name == focusedVar:
+          target = d
+          found = true
+          break
+      if found:
+        let preferredCols = min(iters, max(2, minVisibleCols))
+        let affordablePreferred = vp / float(preferredCols)
+        let affordableMinTwo = vp / float(min(iters, 2))
+        let targetIdeal = max(target.idealWidthPx, floorW)
+        let targetMax = max(target.maxWidthPx, floorW)
+        if targetIdeal <= affordablePreferred:
+          candidate = clamp(targetIdeal, floorW,
+                            max(floorW, min(targetMax, affordablePreferred)))
+        else:
+          # Wide focused variable: give it as much breathing room as possible
+          # while still keeping at least 2 iterations visible for comparison.
+          candidate = clamp(targetIdeal, floorW,
+                            max(floorW, min(targetMax, affordableMinTwo)))
+        # Sibling courtesy snap: if <= 12px extra unlocks another variable's
+        # min legible width without dropping below 2 visible iterations, take it!
+        for d in demands:
+          if d.name != focusedVar and d.minLegibleWidthPx > candidate and
+              d.minLegibleWidthPx - candidate <= 12.0 and
+              d.minLegibleWidthPx <= affordableMinTwo:
+            candidate = d.minLegibleWidthPx
+      else:
+        candidate = clamp(vp / float(min(iters, 4)), floorW, max(floorW, 128.0))
+    else:
+      var ideals = newSeqOfCap[float](demands.len)
+      for d in demands:
+        ideals.add max(d.idealWidthPx, floorW)
+      ideals.sort()
+      let p75Idx = clamp((ideals.len * 75) div 100, 0, ideals.high)
+      let balancedIdeal = ideals[p75Idx]
+      let targetCols = min(iters, 4)
+      let maxBalancedW = max(floorW, vp / float(max(1, targetCols)))
+      candidate = clamp(balancedIdeal, floorW, maxBalancedW)
+
+  candidate = clamp(candidate, floorW, max(floorW, vp))
+  let zoom = clamp(candidate / baseW, TimelineMinZoom, TimelineMaxZoom)
+  let estCols = max(1, min(iters, int(floor(vp / max(1.0, candidate)))))
+
+  var modes = newSeqOfCap[tuple[name: string, mode: LoopCellDisplayMode]](demands.len)
+  for d in demands:
+    let m =
+      if candidate >= d.idealWidthPx - 2.0: lcdmFull
+      elif candidate >= d.minLegibleWidthPx: lcdmSmartTrunc
+      elif candidate >= 28.0: lcdmUltraCompact
+      else: lcdmCondensedBar
+    modes.add((d.name, m))
+
+  LoopFocusNegotiationResult(
+    focusedVar: focusedVar,
+    negotiatedColWidthPx: candidate,
+    zoomScale: zoom,
+    estimatedVisibleCols: estCols,
+    cellModeByVar: modes)
+
+func formatAdaptiveLoopCellValue*(
+    raw: string;
+    colWidthPx: float;
+    charWidthPx: float = 7.4): string =
+  ## Adapt a cell value string cleanly to `colWidthPx`:
+  ##   - Full text when it fits
+  ##   - Mutation pair (`a => b`) adapts to `=> b` when narrow
+  ##   - Hex/hash (`0x...`) uses middle ellipsis (`0x9f…7e1c`)
+  ##   - General strings use clean head + `…` truncation
+  let s = raw.strip()
+  let maxChars = max(2, int(floor((colWidthPx - 10.0) / max(4.0, charWidthPx))))
+  if s.len <= maxChars:
+    return s
+  let arrowIdx = s.find(" => ")
+  if arrowIdx >= 0:
+    let afterPart = s[arrowIdx + 4 .. ^1].strip()
+    let compactMut = "=>" & afterPart
+    if compactMut.len <= maxChars:
+      return compactMut
+    if afterPart.len <= maxChars:
+      return afterPart
+    return afterPart[0 ..< max(1, maxChars - 1)] & "…"
+  if (s.startsWith("0x") or s.startsWith("0X")) and maxChars >= 7:
+    let tailLen = max(2, (maxChars - 3) div 2)
+    let headLen = max(3, maxChars - 1 - tailLen)
+    if headLen + tailLen < s.len:
+      return s[0 ..< headLen] & "…" & s[s.len - tailLen .. ^1]
+  s[0 ..< max(1, maxChars - 1)] & "…"
