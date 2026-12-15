@@ -177,7 +177,7 @@ const
     ## between the ring and the triangle (3.5px from a plain dot) (Nikolay, 2026-12-14).
   GlyphMarginPx = GlyphInsetPx + 12 + GlyphGapPx
   LineDecorationsPx = 6
-  FoldingPx = 16
+  FoldingPx = 19
   GutterPointerPadPx = 10
   GutterTextGapPx* = 10
   ScrollbarPx* = 10
@@ -781,7 +781,10 @@ proc gutterSeparatorLeftPx*(ed: SharedEditor): int =
   else: max(0, ed.gutterPx - 1)
 
 proc gutterGapPx*(ed: SharedEditor): int =
-  if ed.monacoGutter: 0 else: GutterTextGapPx
+  # When the fold lane is present (`foldPx > 0`), it sits directly between the
+  # gutter separator and the code column so the chevron is centered in a
+  # Monaco-width folding channel without an extra 10px gap to its right.
+  if ed.monacoGutter or ed.foldPx > 0: 0 else: GutterTextGapPx
 
 proc contentLeftPx*(ed: SharedEditor): int =
   let fixed = ed.fixedContentLeftPx
@@ -1181,11 +1184,16 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
     num.appendChild(arrow)
   row.appendChild(num)
   if foldable and ed.foldPx > 0:
+    # Span strictly from the right edge of the 1px vertical separator to the
+    # right edge of the gutter (= start of code), so the fold chevron is
+    # centered inside the folding column exactly as in Monaco.
+    let foldLeft = ed.gutterSeparatorLeftPx + 1
+    let foldW = max(0, ed.gutterPx - foldLeft)
     let fold = createEl("div")
     fold.setStyle("position", "absolute")
-    fold.setStyle("left", cstring($(ed.gutterPx - ed.foldPx) & "px"))
+    fold.setStyle("left", cstring($foldLeft & "px"))
     fold.setStyle("top", "0px")
-    fold.setStyle("width", cstring($ed.foldPx & "px"))
+    fold.setStyle("width", cstring($foldW & "px"))
     fold.setStyle("height", cstring($ed.lineHeight & "px"))
     fold.setAttr("data-ct-target", "fold")
     fold.setClass(cstring(if folded: "cldr codicon codicon-folding-collapsed ct-fold-toggle"
