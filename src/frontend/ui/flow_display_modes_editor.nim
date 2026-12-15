@@ -93,7 +93,7 @@ proc fdmSetModelTabSize(editor: MonacoEditor; tabSize: int) {.importjs: """
   })(#, #)
 """.}
 
-proc fdmGetOffsetForColumn(editor: MonacoEditor; line, col: int): float {.importjs: """
+proc fdmGetOffsetForColumn*(editor: MonacoEditor; line, col: int): float {.importjs: """
   (function(e, ln, col) {
     if (!e || typeof e.getOffsetForColumn !== 'function') return 0;
     var model = e.getModel && e.getModel();
@@ -487,16 +487,16 @@ proc buildVerticalTConnectorSvg(xPx: float; topY, bottomY: float;
   svg.appendChild(stem)
   svg
 
-const ConnectorLabelGapPx = 8.0
+const ConnectorLabelGapPx* = 8.0
 
-func estimateLabelPillWidth(varName: string; cw: float): float =
+func estimateLabelPillWidth*(varName: string; cw: float): float =
   ## Tight pre-mount estimate matching `.ct-flow-loop-init-cell` (`0.72rem` mono
   ## + `14px` horizontal padding, `min-width: 24px`). Exact post-mount DOM
   ## alignment is then enforced by `fdmSyncConnectorEndpoints`.
   max(float(varName.len) * (cw * 0.78) + 14.0, 24.0)
 
-proc buildElbowTConnectorSvg(stemX, endX, topY, turnY: float;
-                             varName: string; rowIndex: int): dom.Element =
+proc buildElbowTConnectorSvg*(stemX, endX, topY, turnY: float;
+                              varName: string; rowIndex: int): dom.Element =
   ## Matching 1px continuous hairline L-guide with a silky 6px rounded elbow
   ## connecting the variable token (`stemX`) to its right-aligned label chip
   ## (`endX`) in Zoomable Loop Timeline multi-variable rows.
@@ -532,7 +532,7 @@ proc buildElbowTConnectorSvg(stemX, endX, topY, turnY: float;
   svg.appendChild(path)
   svg
 
-proc fdmSyncConnectorEndpoints(root: dom.Element; gapPx: float) {.importjs: """
+proc fdmSyncConnectorEndpoints*(root: dom.Element; gapPx: float) {.importjs: """
   (function(root, gapPx) {
     if (!root) return;
     var rows = root.querySelectorAll('.ct-flow-loop-inline-row');
@@ -602,14 +602,14 @@ proc fdmSyncConnectorEndpoints(root: dom.Element; gapPx: float) {.importjs: """
   })(#, #)
 """.}
 
-proc fdmOnDidScrollChange(editor: MonacoEditor; cb: proc()): JsObject {.importjs: """
+proc fdmOnDidScrollChange*(editor: MonacoEditor; cb: proc()): JsObject {.importjs: """
   (function(e, cb) {
     if (!e || typeof e.onDidScrollChange !== 'function') return { dispose: function(){} };
     return e.onDidScrollChange(function() { cb(); });
   })(#, #)
 """.}
 
-proc fdmRequestAnimFrame(cb: proc()) {.importjs: """
+proc fdmRequestAnimFrame*(cb: proc()) {.importjs: """
   (function(cb) {
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(function() { cb(); });
     else setTimeout(cb, 16);
@@ -618,7 +618,7 @@ proc fdmRequestAnimFrame(cb: proc()) {.importjs: """
 
 proc fdmPerfNow(): float {.importjs: "(typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now())".}
 
-proc fdmScheduleValueChangePulse(el: dom.Element; cls: cstring) {.importjs: """
+proc fdmScheduleValueChangePulse*(el: dom.Element; cls: cstring) {.importjs: """
   (function(el, c) {
     if (!el) return;
     var start = function() {

@@ -1094,7 +1094,29 @@ func panelsSection(): CodeTracerStorySection =
         state: "data",
         description: "Production LiveDiff on Noir settlement.nr at check_solvency call 2 / 2 " &
           "(vault_u64=1000, total_debit=1250): coral-red failing guard, dimmed if body, bright " &
-          "else { false }, changed inline chip flash, and interactive call switcher"),
+          "else { false }, harmonious forest-tinted Omniscience chips, interactive call switcher, " &
+          "and right-click Omniscience menu (Default | Inline | Timeline)"),
+      CodeTracerStory(
+        exportName: "LiveDiffNoirInline",
+        name: "LiveDiff: Noir Inline Omniscience",
+        frameTitle: "LiveDiff: src/settlement.nr",
+        kind: "panel",
+        surface: "livediff-noir",
+        fixture: "inline",
+        state: "data",
+        description: "Production LiveDiff with Inline Omniscience token-level inlays tinted " &
+          "harmoniously over added green diff lines, interactive call/loop sliders, and right-click mode switcher"),
+      CodeTracerStory(
+        exportName: "LiveDiffNoirTimeline",
+        name: "LiveDiff: Noir Timeline Omniscience",
+        frameTitle: "LiveDiff: src/settlement.nr",
+        kind: "panel",
+        surface: "livediff-noir",
+        fixture: "timeline",
+        state: "data",
+        description: "Production LiveDiff with Timeline Omniscience: aligned variable labels, " &
+          "rounded elbow connectors over green added diff lines, clickable loop iteration columns, " &
+          "and right-click mode switcher"),
       CodeTracerStory(
         exportName: "LiveDiffNoirValuesBelowLines",
         name: "LiveDiff: Noir Values Below Lines (Video Repro)",

@@ -117,6 +117,7 @@ import viewmodel/views/isonim_unified_diff_view
 import stories/[noir_design_stories, review_story_data, flow_display_modes_stories]
 import viewmodel/viewmodels/flow_layout
 import ui/flow_display_modes_editor
+import ui/review_omniscience_overlay
 import stories/story_fixtures
 import stories/visual_replay_story_client
 from viewmodel/viewmodels/editor_gutter_lanes import lineDecorationsWidthPx
@@ -789,19 +790,52 @@ proc storyReviewDiffEditor(vm: VCSVM; file: ct.DeepReviewFileData;
     monacoDecorations(pair.original, []).toJs)
   discard editor.udCreateDecorationsCollection(monacoFlowDecorations(
     storyShieldFlowDecorations(file, doc)).toJs)
-  # The values are placed once the editor has laid itself out: where a band
-  # goes (beside the code or on its own row) is measured against the pane.
+  # The values are placed once the editor has laid itself out using the shared
+  # 3-mode Omniscience overlay + right-click context menu (`Default | Inline | Timeline`).
   var widgets: seq[js]
+  var zoneIds: seq[int]
+  var inlineColl: js = nil
+  var omniOpts = getDefaultOmniscienceOptions()
   var disposed = false
-  storySetTimeout(proc() =
-    if disposed: return
-    placeReviewValueBands(
-      editor, doc, storyShieldValueAnnotations(file, doc), 0, fontSize,
-      ReviewValueBandSink(
+  let hostEl = dom.getElementById(cstring(DeepReviewDiffHostId))
+
+  proc paintShieldOmni() =
+    if disposed or editor.isNil: return
+    for widget in widgets: editor.udRemoveContentWidget(widget)
+    widgets = @[]
+    for zid in zoneIds: editor.udRemoveViewZone(zid)
+    zoneIds = @[]
+    placeReviewOmniscience(
+      editor, doc, storyShieldValueAnnotations(file, doc), 0, fontSize, omniOpts,
+      ReviewOmniscienceSink(
         bandLeft: proc(px: int) = discard,
         widget: proc(widget: js) = widgets.add(widget),
-        # A view zone lives in the editor and goes with it.
-        zone: proc(zoneId: int) = discard)), 0)
+        zone: proc(zoneId: int) = zoneIds.add(zoneId),
+        inlineDecos: proc(decs: seq[JsObject]) =
+          if inlineColl.isNil:
+            inlineColl = editor.udCreateDecorationsCollection(decs.toJs)
+          else:
+            inlineColl.udCollectionSet(decs.toJs)),
+      diffEditor = diffEditor,
+      rootEl = hostEl)
+
+  var ctxDispose: proc() = nil
+  var scrollDisp: JsObject = nil
+  if not hostEl.isNil:
+    let cm = attachOmniscienceContextMenu(
+      surface = hostEl,
+      getOptions = proc(): OmniscienceEditorOptions = omniOpts,
+      setOptions = proc(nextOpts: OmniscienceEditorOptions) = omniOpts = nextOpts,
+      includeModeSelector = true,
+      onChanged = proc() = paintShieldOmni())
+    ctxDispose = cm.dispose
+    scrollDisp = fdmOnDidScrollChange(editor, proc() =
+      if not disposed and omniOpts.displayMode == odmTimeline:
+        fdmSyncConnectorEndpoints(hostEl, ConnectorLabelGapPx))
+
+  storySetTimeout(proc() =
+    if disposed: return
+    paintShieldOmni(), 0)
   # Nothing once the story is disposed: the retries outlive a quick story
   # switch, and the models are disposed with the editor.
   scheduleReviewDeletedLineTokens(
@@ -810,7 +844,11 @@ proc storyReviewDiffEditor(vm: VCSVM; file: ct.DeepReviewFileData;
     cstring(DeepReviewDiffHostId), 0)
   return proc() =
     disposed = true
+    if not ctxDispose.isNil: ctxDispose()
+    if not scrollDisp.isNil:
+      {.emit: "if (`scrollDisp` && typeof `scrollDisp`.dispose === 'function') `scrollDisp`.dispose();".}
     for widget in widgets: editor.udRemoveContentWidget(widget)
+    for zid in zoneIds: editor.udRemoveViewZone(zid)
     udDisposeDiffEditor(diffEditor)
     udDisposeModel(originalModel)
     udDisposeModel(modifiedModel)
@@ -2990,15 +3028,22 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string;
 
 proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeProc =
   ## Production `LiveDiff` (`renderUnifiedDiffTab` + Monaco inline diff editor)
-  ## over Noir `src/settlement.nr` with live `‹ check_solvency: call 1 / 2 ›` <->
-  ## `‹ check_solvency: call 2 / 2 ›` switching, per-condition highlights, untaken
-  ## arm dimming, and changed-chip value flash.
+  ## over Noir `src/settlement.nr` using the shared 3-mode Omniscience renderer
+  ## (`Default` | `Inline` | `Timeline`), right-click Omniscience context menu,
+  ## harmonious forest-tinted surfaces over green added lines, live
+  ## `‹ check_solvency: call 1 / 2 ›` <-> `call 2 / 2` switching, shipped loop
+  ## sliders, per-condition highlights, untaken arm dimming, and calm pulse.
   let dataset =
     if fixture == "video-values-below": noirVideoLiveDiffDataset()
     else: noirLiveDiffDataset()
   let scope = nextNoirStoryScope()
   let hostId = "unifiedDiffEditor-noir-" & $scope
-  let initialOrdinal = if fixture == "call-2": 1 else: 0
+  let initialOrdinal = if fixture in ["call-2", "inline", "timeline"]: 1 else: 0
+  var omniOpts = getDefaultOmniscienceOptions()
+  if fixture == "inline":
+    omniOpts.displayMode = odmInline
+  elif fixture == "timeline":
+    omniOpts.displayMode = odmTimeline
   var rootDisposer: proc()
   var diffVm: VCSVM
   createRoot proc(dispose: proc()) =
@@ -3015,9 +3060,12 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
   var originalModel: js = nil
   var modifiedModel: js = nil
   var flowCollection: js = nil
+  var inlineFlowCollection: js = nil
   var widgets: seq[js] = @[]
   var valueZoneIds: seq[int] = @[]
   var selectorZoneIds: seq[int] = @[]
+  var ctxDispose: proc() = nil
+  var scrollDisp: JsObject = nil
   var tracker = initFlowValueChangeTracker("noir-livediff-" & $scope)
 
   isonim_dom.setAttribute(container, cstring"data-story-pending", cstring"monaco")
@@ -3053,6 +3101,8 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
     discard originalEditor.udCreateDecorationsCollection(
       monacoDecorations(pair.original, []).toJs)
 
+    let hostEl = dom.getElementById(cstring(hostId))
+
     proc clearBands() =
       if editor.isNil: return
       for w in widgets: editor.udRemoveContentWidget(w)
@@ -3082,16 +3132,32 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
         else:
           discard collectLiveDiffChangedChips(tracker, dataset.file.path, anns)
           initHashSet[tuple[sourceLine: int, name: string]]()
-      placeReviewValueBands(editor, doc, anns, scope, DefaultEditorFontSize,
-        ReviewValueBandSink(
+      if not hostEl.isNil:
+        hostEl.setAttribute(cstring"data-omni-mode", cstring($omniOpts.displayMode))
+      placeReviewOmniscience(
+        editor, doc, anns, scope, DefaultEditorFontSize, omniOpts,
+        ReviewOmniscienceSink(
           bandLeft: proc(px: int) = discard,
           widget: proc(w: js) = widgets.add(w),
-          zone: proc(z: int) = valueZoneIds.add(z)),
+          zone: proc(z: int) = valueZoneIds.add(z),
+          inlineDecos: proc(inDecs: seq[JsObject]) =
+            let jsIn = inDecs.toJs
+            if inlineFlowCollection.isNil:
+              inlineFlowCollection = editor.udCreateDecorationsCollection(jsIn)
+            else:
+              inlineFlowCollection.udCollectionSet(jsIn)),
         changedChips = changed,
-        diffEditor = diffEditor)
+        diffEditor = diffEditor,
+        rootEl = hostEl,
+        onSelectLoopIter = proc(loopId, iter: int) =
+          for cz in reviewLoopZonesOf(dataset.file, 0, doc):
+            if cz.loopIndex == loopId:
+              setReviewLoopIteration(dataset.file.path, cz.functionKey, loopId, iter)
+              repaintLiveDiff(flashChanges = true)
+              break)
 
       clearSelectors()
-      let zoneHeight = DefaultEditorFontSize + 22
+      let zoneHeight = 30
       let hiddenLines = editor.udHiddenLineSet(diffEditor)
       for invZone in reviewInvocationZonesOf(dataset.file, 0, doc):
         if udIsLineHidden(hiddenLines, invZone.firstModelLine):
@@ -3114,19 +3180,27 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
         if udIsLineHidden(hiddenLines, lpZone.firstModelLine):
           continue
         let afterLn = lpZone.afterLineNumber
-        let domNode = noirLoopZoneDom(scope, lpZone,
-          proc(fnKey: string; lpIdx, delta: int) =
-            let curZones = reviewLoopZonesOf(dataset.file, 0, doc)
-            for cz in curZones:
-              if cz.functionKey == fnKey and cz.loopIndex == lpIdx:
-                setReviewLoopIteration(dataset.file.path, fnKey, lpIdx, cz.nextIteration(delta))
-                repaintLiveDiff(flashChanges = true)
-                break)
+        let (domNode, _) = buildReviewLoopControlZoneDom(editor, doc, scope, lpZone,
+          proc(fnKey: string; lpIdx, nextIter: int) =
+            setReviewLoopIteration(dataset.file.path, fnKey, lpIdx, nextIter)
+            repaintLiveDiff(flashChanges = true))
         selectorZoneIds.add(editor.udAddViewZone(js{
           afterLineNumber: afterLn,
           heightInPx: zoneHeight,
           domNode: domNode,
         }))
+
+    if not hostEl.isNil:
+      let cm = attachOmniscienceContextMenu(
+        surface = hostEl,
+        getOptions = proc(): OmniscienceEditorOptions = omniOpts,
+        setOptions = proc(nextOpts: OmniscienceEditorOptions) = omniOpts = nextOpts,
+        includeModeSelector = true,
+        onChanged = proc() = repaintLiveDiff(flashChanges = false))
+      ctxDispose = cm.dispose
+      scrollDisp = fdmOnDidScrollChange(editor, proc() =
+        if not disposed and omniOpts.displayMode == odmTimeline:
+          fdmSyncConnectorEndpoints(hostEl, ConnectorLabelGapPx))
 
     var hiddenRefreshQueued = false
     editor.udOnDidChangeHiddenAreas(diffEditor, proc() =
@@ -3159,6 +3233,9 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
 
   return proc() =
     disposed = true
+    if not ctxDispose.isNil: ctxDispose()
+    if not scrollDisp.isNil:
+      {.emit: "if (`scrollDisp` && typeof `scrollDisp`.dispose === 'function') `scrollDisp`.dispose();".}
     if not diffEditor.isNil:
       let ed = diffEditor.udDiffModifiedEditor()
       if not ed.isNil:

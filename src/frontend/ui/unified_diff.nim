@@ -74,6 +74,9 @@ import ../viewmodel/viewmodels/diff_target
 import ../viewmodel/viewmodels/context_expansion
 import ../viewmodel/viewmodels/review_flow_overlay
 import ./review_diff_editor
+import ./flow_display_modes_editor
+import ./review_omniscience_overlay
+import ../viewmodel/viewmodels/omniscience_options
 import diff_expansion
 import ./shared_diff_editor
 import ./shared_editor_flag
@@ -105,6 +108,14 @@ var unifiedDiffBranchTables = initTable[int, Table[string, seq[AdaptedBranchInfo
 var unifiedDiffHydrationSerial = initTable[int, int]()
   ## Monotonic generation counter per tab so stale async multi-invocation trace
   ## probes ignore themselves if the tab reloads or closes.
+var unifiedDiffOmniOptions = initTable[int, OmniscienceEditorOptions]()
+  ## Per-tab local Omniscience display mode / alignment / filter options.
+var unifiedDiffInlineCollections = initTable[int, js]()
+  ## Per-tab Inline mode injectedText decoration collection on the modified editor.
+var unifiedDiffContextMenus = initTable[int, proc()]()
+  ## Per-tab disposer for the integrated Omniscience right-click menu.
+var unifiedDiffScrollDisposables = initTable[int, JsObject]()
+  ## Per-tab scroll listener keeping Timeline connector endpoints aligned on scroll.
 
 proc udPerfNow(): float {.importjs: "(typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now())".}
 proc requestFrame(f: proc()) {.importjs: "requestAnimationFrame(#)".}
@@ -187,6 +198,17 @@ proc forgetUnifiedDiffTab*(componentId: int) =
   unifiedDiffValueTrackers.del(componentId)
   unifiedDiffBranchTables.del(componentId)
   unifiedDiffHydrationSerial.del(componentId)
+  unifiedDiffOmniOptions.del(componentId)
+  unifiedDiffInlineCollections.del(componentId)
+  if unifiedDiffContextMenus.hasKey(componentId):
+    let disp = unifiedDiffContextMenus[componentId]
+    if not disp.isNil: disp()
+    unifiedDiffContextMenus.del(componentId)
+  if unifiedDiffScrollDisposables.hasKey(componentId):
+    let sh = unifiedDiffScrollDisposables[componentId]
+    if not sh.isNil:
+      {.emit: "if (`sh` && typeof `sh`.dispose === 'function') `sh`.dispose();".}
+    unifiedDiffScrollDisposables.del(componentId)
 
 # ---------------------------------------------------------------------------
 # Data loading
@@ -989,6 +1011,9 @@ proc clearFlowValueWidgets(self: UnifiedDiffComponent) =
     self.editor.udRemoveViewZone(zoneId)
   self.flowValueZoneIds = @[]
 
+proc setLoopIterationTo(self: UnifiedDiffComponent; functionKey: string;
+                        loopIndex, iteration: int)
+
 proc applyFlowValueBands(self: UnifiedDiffComponent; doc: DiffDocument) =
   ## Draw the parallel value band for every annotated line of the document
   ## (`review_diff_editor.placeReviewValueBands`, which says how a band is
@@ -1017,15 +1042,32 @@ proc applyFlowValueBands(self: UnifiedDiffComponent; doc: DiffDocument) =
     nowMs = udPerfNow())
   let fontSize =
     if self.data.isNil or self.data.ui.isNil: 14 else: self.data.ui.fontSize
-  # Recorded on `self` as each is added, so `clearFlowValueWidgets` can
-  # remove every band even when the placement raises half-way.
-  placeReviewValueBands(self.editor, doc, annotations, self.id, fontSize,
-    ReviewValueBandSink(
+  let opts = unifiedDiffOmniOptions.getOrDefault(tabKey, getDefaultOmniscienceOptions())
+  let hostEl = dom.document.getElementById(cstring(editorHostId(self.id)))
+  placeReviewOmniscience(
+    self.editor, doc, annotations, self.id, fontSize, opts,
+    ReviewOmniscienceSink(
       bandLeft: proc(px: int) = self.flowValueWidgetMax = px,
       widget: proc(widget: js) = self.flowValueWidgets.add(widget),
-      zone: proc(zoneId: int) = self.flowValueZoneIds.add(zoneId)),
+      zone: proc(zoneId: int) = self.flowValueZoneIds.add(zoneId),
+      inlineDecos: proc(decs: seq[JsObject]) =
+        if self.editor.isNil: return
+        let jsDecs = decs.toJs
+        if not unifiedDiffInlineCollections.hasKey(tabKey) or unifiedDiffInlineCollections[tabKey].isNil:
+          unifiedDiffInlineCollections[tabKey] = self.editor.udCreateDecorationsCollection(jsDecs)
+        else:
+          unifiedDiffInlineCollections[tabKey].udCollectionSet(jsDecs)),
     changedChips = changedChips,
-    diffEditor = self.diffEditor)
+    diffEditor = self.diffEditor,
+    rootEl = hostEl,
+    onSelectLoopIter = proc(loopId, iter: int) =
+      let vm = self.ensureUnifiedDiffVM()
+      if vm.isNil: return
+      let curDoc = diffPairFor(vm).modified
+      for z in self.reviewLoopZonesFor(curDoc):
+        if z.loopIndex == loopId:
+          self.setLoopIterationTo(z.functionKey, loopId, iter)
+          break)
 
 proc applyFlowDecorations(self: UnifiedDiffComponent; doc: DiffDocument) =
   ## Repaint the whole overlay: the per-line classes and the value bands.
@@ -1620,6 +1662,33 @@ proc initEditor(self: UnifiedDiffComponent) =
   if not self.sectionOf.isNil:
     self.fitSectionEditor()
 
+  let tabKey = self.scopedKey()
+  let hostEl = dom.document.getElementById(cstring(editorHostId(self.id)))
+  if not hostEl.isNil:
+    if unifiedDiffContextMenus.hasKey(tabKey):
+      let prevDisp = unifiedDiffContextMenus[tabKey]
+      if not prevDisp.isNil: prevDisp()
+    let ctxMenu = attachOmniscienceContextMenu(
+      surface = hostEl,
+      getOptions = proc(): OmniscienceEditorOptions =
+        unifiedDiffOmniOptions.getOrDefault(tabKey, getDefaultOmniscienceOptions()),
+      setOptions = proc(nextOpts: OmniscienceEditorOptions) =
+        unifiedDiffOmniOptions[tabKey] = nextOpts,
+      includeModeSelector = true,
+      onChanged = proc() =
+        let vm = self.ensureUnifiedDiffVM()
+        if not vm.isNil:
+          self.applyFlowValueBands(diffPairFor(vm).modified))
+    unifiedDiffContextMenus[tabKey] = ctxMenu.dispose
+    if unifiedDiffScrollDisposables.hasKey(tabKey):
+      let sh = unifiedDiffScrollDisposables[tabKey]
+      if not sh.isNil:
+        {.emit: "if (`sh` && typeof `sh`.dispose === 'function') `sh`.dispose();".}
+    unifiedDiffScrollDisposables[tabKey] = fdmOnDidScrollChange(self.editor, proc() =
+      let opts = unifiedDiffOmniOptions.getOrDefault(tabKey, getDefaultOmniscienceOptions())
+      if opts.displayMode == odmTimeline:
+        fdmSyncConnectorEndpoints(hostEl, ConnectorLabelGapPx))
+
   self.scheduleDeletedLineTokens(attempt = 0)
 
 proc resetEditor(self: UnifiedDiffComponent) =
@@ -1654,6 +1723,17 @@ proc resetEditor(self: UnifiedDiffComponent) =
   self.flowValueWidgets = @[]
   self.flowValueZoneIds = @[]
   self.flowValueWidgetMax = 0
+  let tabKey = self.scopedKey()
+  unifiedDiffInlineCollections.del(tabKey)
+  if unifiedDiffContextMenus.hasKey(tabKey):
+    let disp = unifiedDiffContextMenus[tabKey]
+    if not disp.isNil: disp()
+    unifiedDiffContextMenus.del(tabKey)
+  if unifiedDiffScrollDisposables.hasKey(tabKey):
+    let sh = unifiedDiffScrollDisposables[tabKey]
+    if not sh.isNil:
+      {.emit: "if (`sh` && typeof `sh`.dispose === 'function') `sh`.dispose();".}
+    unifiedDiffScrollDisposables.del(tabKey)
 
 proc unifiedDiffComponentFor(host: isonim_dom_api.Element): UnifiedDiffComponent =
   ## The tab `host` (`unifiedDiffComponent-<id>`) belongs to, or nil — in the

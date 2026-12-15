@@ -240,6 +240,8 @@ proc storyFolderPathsFor(story: CodeTracerStory): seq[string] =
       result.add "Omniscience / Interactions"
     else:
       result.add "Omniscience / Display Modes"
+  elif story.surface == "livediff-noir":
+    result.add "Omniscience / LiveDiff"
   if result.len > 0:
     if "(Monaco)" in story.name:
       result.add "By Editor Backend / Monaco"

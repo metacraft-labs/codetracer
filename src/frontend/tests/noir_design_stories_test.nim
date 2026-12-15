@@ -26,15 +26,19 @@ suite "Noir design-iteration stories":
       for story in section.stories:
         exports.incl story.exportName
     for required in [
-      "FlowIfExpressions",
-      "FlowIfExpressionsCompound",
+      "OmniscienceIfExpressionsMonaco",
+      "OmniscienceIfExpressionsSharedEditor",
+      "OmniscienceIfExpressionsCompoundMonaco",
+      "OmniscienceIfExpressionsCompoundSharedEditor",
       "LiveDiffNoirCall1",
       "LiveDiffNoirCall2",
+      "LiveDiffNoirInline",
+      "LiveDiffNoirTimeline",
       "LiveDiffNoirValuesBelowLines",
       "AgentActivityCardsCollapsed",
       "AgentActivityCardsExpanded",
       "AgentActivityNarrowCards",
-      "NoirFlowIfExpressions",
+      "NoirOmniscienceIfExpressions",
       "NoirLiveDiffReview",
       "NoirLiveDiffVideoRepro",
       "NoirAgentActivityCollapsed",
