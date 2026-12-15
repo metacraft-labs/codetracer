@@ -399,6 +399,33 @@ when not defined(js):
       finally:
         try: client.close() except CatchableError: discard
 
+  proc resolveAgentExecutable*(command: string;
+                               searchPath = getEnv("PATH")): string =
+    ## The executable `command` names, or `""` when there is none.
+    ##
+    ## A command with a path separator is used as written.  A bare name
+    ## (`codex-acp`) is looked up in the ABSOLUTE directories of `searchPath`
+    ## only, never in the current directory (SEC-850).  `ct review` may run
+    ## inside a checkout someone else prepared, and both `std/os.findExe` and
+    ## the ACP client's own lookup try the current directory first, so a
+    ## same-named file shipped in that checkout would otherwise be started.
+    ## An empty or relative `PATH` entry means the current directory too, so
+    ## those are skipped as well.  The result is absolute, so nothing
+    ## downstream searches again.
+    if command.len == 0:
+      return ""
+    if DirSep in command or AltSep in command:
+      return command
+    for dir in searchPath.split(PathSep):
+      if dir.len == 0 or not dir.isAbsolute:
+        continue
+      let candidate = dir / command
+      if fileExists(candidate):
+        let perms = getFilePermissions(candidate)
+        if fpUserExec in perms or fpGroupExec in perms or fpOthersExec in perms:
+          return candidate
+    ""
+
   proc resolveReviewSession*(spec: ReviewSessionRefSpec): JsonNode =
     ## Ask the backend for the session `spec` names, and return the outcome
     ## in the form the renderer reads (`DeepReviewSessionTranscript`).
@@ -420,8 +447,13 @@ when not defined(js):
       if spec.agentCommand.len == 0:
         return unresolvedSessionJson(spec, ReviewSessionStateUnavailable,
           missingAcpCommandMessage(spec))
+      let executable = resolveAgentExecutable(spec.agentCommand)
+      if executable.len == 0:
+        return unresolvedSessionJson(spec, ReviewSessionStateUnavailable,
+          "could not find the ACP agent '" & spec.agentCommand & "' on PATH " &
+          "(a bare name is looked up on PATH only, never in the current folder)")
       try:
-        client = fromStdioAcpAgent(spec.agentCommand, spec.agentArgs)
+        client = fromStdioAcpAgent(executable, spec.agentArgs)
       except CatchableError as e:
         # The agent binary is gone, or is not on PATH any more.  That is an
         # unresolvable reference, reported as one.
