@@ -148,7 +148,9 @@ type
     capOpenAgentHarborTask
       ## Open an Agent Harbor session in Agent Harbor's own UI through its
       ## registered `agent-harbor://` link (`ShellFacade.openAgentHarborTask`).
-      ## Only the Electron desktop hands a handler scheme to the OS.
+      ## The Electron desktop hands it to the OS; so do the native GPUI window
+      ## and a terminal in a local graphical session, where the OS has a
+      ## handler for the scheme (`host/native_agent_harbor_link`).
     capShareLink
       ## Publish the current project as a URL. The mirror image of
       ## `capWindowControls`: it appears where the platform supplies sharing —

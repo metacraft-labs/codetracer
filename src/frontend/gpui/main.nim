@@ -180,11 +180,14 @@ from ./host/agent_harbor_window import AgentHarborWindow,
   newAgentHarborWindow, topBarItem, sessionsMenu, openSession, shownView,
   shownTimeline, activityScopePath, runActivityKey, wheelActivity,
   pressActivity,
-  closeSessionTab, tick, close, inboxGroup, stepInbox, openRequested
+  closeSessionTab, tick, close, inboxGroup, stepInbox, openRequested,
+  windowOpenInAgentHarbor
 from ./agent_harbor/ah_inbox_popover import drawInboxPopover
 from ../headless_app/agent_harbor_host import chooseConfiguredServer,
   newAgentHarborSource
 from ./agent_harbor/ah_agent_session_tab import drawAgentSessionTab, footPxOf
+from ../viewmodel/views/agent_harbor_changes_inbox_words import
+  AgentHarborInboxContext, AgentHarborInboxItemContext
 from ./host/agent_harbor_session_composers import SessionComposers,
   newSessionComposers, shownSession, shownComposer, shownHeld, ComposerField, focusedField,
   fieldCaret, focusInstruction, focusAnswer, fieldScopePath, typeIntoField,
@@ -1696,6 +1699,11 @@ var
     ## found (nothing of Agent Harbor is drawn then).
   gSessionComposers: SessionComposers = newSessionComposers()
     ## CTF-M13: the composer of each opened Agent Harbor session's tab.
+  gOpenInAgentHarbor: proc(sessionId: string) = nil
+  gOpenInAgentHarborAsked = false
+    ## An approval request's `Open in Agent Harbor` (`heldCardContext`):
+    ## asked of the native platform for a window once, the first time a card
+    ## is drawn.
   gWelcomeLayout: WelcomeLayoutPx
     ## Where the shown Welcome Screen's rows were drawn (the press hit-test).
   gRecentFolders: seq[string] = @[]
@@ -1734,6 +1742,21 @@ var
     ## session (`GpuiShell.openWindow`'s own "window with no session" state).
     ## A shell of its own because a pane is in one window of a set at most
     ## (`wpPaneInTwoWindows`), and the editor is in both arrangements.
+
+proc openInAgentHarbor(): proc(sessionId: string) =
+  ## The window's `Open in Agent Harbor` on an approval request handed to
+  ## Agent Harbor: the native platform's for a window (`nsWindow`: the GPUI
+  ## window is a graphical session), offered where the operating system has
+  ## a handler for `agent-harbor://`; nil elsewhere, so the card shows the
+  ## link alone.
+  if not gOpenInAgentHarborAsked:
+    gOpenInAgentHarborAsked = true
+    gOpenInAgentHarbor = windowOpenInAgentHarbor()
+  gOpenInAgentHarbor
+
+proc heldCardContext(): AgentHarborInboxItemContext =
+  ## What the session tab's held card is drawn and measured with.
+  AgentHarborInboxItemContext(onOpenInAgentHarbor: openInAgentHarbor())
 
 proc gEditorSettings(): EditorSettings =
   ## The window's editor settings (`viewmodels/editor_settings`): the
@@ -4973,7 +4996,7 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
       let rows = int(round(-dy / float(GpuiWheelLinePx)))
       let footPx = footPxOf(ahPalette(dmDark), gGeom.area.w,
         gSessionComposers.shownComposer(gAgentHarbor, gWelcomeTabs),
-        gSessionComposers.shownHeld(gAgentHarbor, gWelcomeTabs))
+        gSessionComposers.shownHeld(gAgentHarbor, gWelcomeTabs), heldCardContext())
       if gAgentHarbor.wheelActivity(gWelcomeTabs, gGeom.area.w, gGeom.area.h,
                                     (if rows != 0: rows
                                      elif dy < 0.0: 1 else: -1), footPx):
@@ -5953,7 +5976,10 @@ proc drawPopovers(r: GpuiRenderer) =
       r.setStyle(box, "border-width", "1px")
       r.setStyle(box, "border-color", chromeOf(crMenuBorder))
       drawInboxPopover(r, box, gAgentHarbor.source.inbox, ahPalette(dmDark),
-                       rect.w, rect.h, onOpened = proc() =
+                       rect.w, rect.h,
+                       ctx = AgentHarborInboxContext(
+                         onOpenInAgentHarbor: openInAgentHarbor()),
+                       onOpened = proc() =
         discard gAgentHarbor.openRequested(gWelcomeTabs)
         gInboxPopoverOpen = false
         drawTopBar(r))
@@ -7470,6 +7496,7 @@ proc drawAgentHarborTab(r: GpuiRenderer): GpuiElement =
                         press = press,
                         composer = gSessionComposers.shownComposer(gAgentHarbor, gWelcomeTabs),
                         held = gSessionComposers.shownHeld(gAgentHarbor, gWelcomeTabs),
+                        heldCtx = heldCardContext(),
                         footPress = footPress,
                         composerCaret = gSessionComposers.fieldCaret(shown.id, cfInstruction),
                         answerCaret = gSessionComposers.fieldCaret(shown.id, cfAnswer),

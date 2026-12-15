@@ -8,6 +8,13 @@
 ## among them how an opened session's activity is drawn (the session's
 ## timeline, `timelineOf`, through the terminal's activity renderer
 ## `ah_tui_session_activity`), and the turn of its loop (`tickAgentHarbor`).
+##
+## An agent's approval request decided only in Agent Harbor offers `Open in
+## Agent Harbor` in the inbox popover where this terminal can open Agent
+## Harbor's link: in a local graphical session, with a handler for the
+## scheme registered (`terminalOpenInAgentHarbor`, the native platform for a
+## terminal). Elsewhere, over ssh without a display say, its link is shown
+## alone.
 
 import std/tables
 
@@ -25,8 +32,17 @@ import ../../viewmodel/viewmodels/agent_harbor_sessions_bar_words
 import ./agent_harbor_session_composers
 import isonim/core/signals
 import nim_agents_isonim_viewmodels
+from ../../viewmodel/platform/platform import openAgentHarborAction
+import ../../viewmodel/host/desktop_native
 
-export agent_harbor_host
+export agent_harbor_host, LinkEnv, processEnv
+
+proc terminalOpenInAgentHarbor*(env = processEnv()): proc(sessionId: string) =
+  ## The action of the terminal's `Open in Agent Harbor`: the native
+  ## platform's for a terminal (`nsTerminal`), nil where this terminal cannot
+  ## open Agent Harbor's link, so the cards draw the link alone. Asks the
+  ## operating system for the scheme's handler once, here.
+  newDesktopNativePlatform(nsTerminal, env).openAgentHarborAction
 
 proc itemWords(source: AgentHarborSource): tuple[full, short: string] =
   if source.isClosed: return ("", "")
@@ -61,10 +77,13 @@ proc itemShortLabel*(source: AgentHarborSource): string =
   ## `[N AH]`, `[AH off]` when the server refused, "" otherwise.
   source.itemWords.short
 
-proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
+proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource;
+                      openInAgentHarbor: proc(sessionId: string) = nil) =
   ## Installs the source's hooks on the app (the session list menu, opening
   ## and closing a session's tab, what a tab shows). With no source the
   ## hooks stay nil and the terminal draws nothing of Agent Harbor.
+  ## `openInAgentHarbor` is the inbox cards' `Open in Agent Harbor`
+  ## (`terminalOpenInAgentHarbor`); nil, the cards show the link alone.
   if source.isNil: return
   let rtRef = rt
   var drawnSizes = newTable[string, tuple[width, height: int]]()
@@ -131,7 +150,8 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
       var c = newAhCanvas(width, height, ahPalette(rtRef.caps.mode))
       if not source.isClosed:
         c.drawInboxPopover(source.inbox, 0, 0, width, height,
-                           AgentHarborInboxContext(nowMs: int64(epochTime() * 1000)),
+                           AgentHarborInboxContext(nowMs: int64(epochTime() * 1000),
+                                                   onOpenInAgentHarbor: openInAgentHarbor),
                            panelState)
       lastPanel = c
       c.grid,

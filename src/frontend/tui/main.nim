@@ -947,7 +947,10 @@ proc interactive(command: TuiCommand): int =
   # when a server is found (nothing of it is drawn otherwise).
   let agentHarbor = newAgentHarborSource(chooseConfiguredServer(getCurrentDir()))
   defer: agentHarbor.close()
-  rt.wireAgentHarbor(agentHarbor)
+  # An approval request's `Open in Agent Harbor`, where this terminal can
+  # open Agent Harbor (asked of the system only when there is a server).
+  rt.wireAgentHarbor(agentHarbor, openInAgentHarbor =
+    (if not agentHarbor.isNil: terminalOpenInAgentHarbor() else: nil))
   let keybindings = wireKeybindings(rt)
   # PLAT-29: the Edit pane's parse runs on this worker, never on the render
   # path; stopped when the loop that owns it returns.
@@ -2385,7 +2388,10 @@ proc editInteractive(command: TuiCommand): int =
   # when a server is found (nothing of it is drawn otherwise).
   let agentHarbor = newAgentHarborSource(chooseConfiguredServer(getCurrentDir()))
   defer: agentHarbor.close()
-  rt.wireAgentHarbor(agentHarbor)
+  # An approval request's `Open in Agent Harbor`, where this terminal can
+  # open Agent Harbor (asked of the system only when there is a server).
+  rt.wireAgentHarbor(agentHarbor, openInAgentHarbor =
+    (if not agentHarbor.isNil: terminalOpenInAgentHarbor() else: nil))
   let keybindings = wireKeybindings(rt)
   # THE LAYOUT IS THE USER'S IN EDIT MODE TOO — AND IT IS NOT REMEMBERED.
   #

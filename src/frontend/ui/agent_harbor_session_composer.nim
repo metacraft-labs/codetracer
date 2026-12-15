@@ -81,15 +81,6 @@ proc composerHost(view: isonim_dom.Element): isonim_dom.Element =
   isonim_dom.setAttribute(result, cstring"class", cstring SessionComposerHostId)
   discard isonim_dom.appendChild(isonim_dom.Node(view), isonim_dom.Node(result))
 
-proc openInAgentHarbor(): proc(sessionId: string) =
-  ## The held card's `Open in Agent Harbor`, where the platform can open an
-  ## Agent Harbor session (the Electron desktop); nil elsewhere, so the card
-  ## shows the link alone.
-  let host = ctPlatform()
-  if host.isNil or not host.can(capOpenAgentHarborTask): return nil
-  result = proc(sessionId: string) =
-    discard host.shell.openAgentHarborTask(sessionId)
-
 proc mountHeldCard(slot: isonim_dom.Element; source: AgentHarborDataSource;
                    sessionId: string) =
   ## Keeps `slot` showing the card of the item that holds `sessionId`, if
@@ -98,7 +89,8 @@ proc mountHeldCard(slot: isonim_dom.Element; source: AgentHarborDataSource;
   let held = createMemo(proc(): string =
     let found = heldItemOf(inbox, "", sessionId)
     if found.found: found.item.id else: "")
-  let ctx = AgentHarborInboxItemContext(onOpenInAgentHarbor: openInAgentHarbor())
+  let ctx = AgentHarborInboxItemContext(
+    onOpenInAgentHarbor: ctPlatform().openAgentHarborAction)
   createRenderEffect proc() =
     let itemId = held.val
     let node = isonim_dom.Node(slot)
