@@ -182,9 +182,22 @@ type
       ## bleed, which is also what three reviewers asked for in their own
       ## words ("unify the `@@` divider with the hidden-lines band: full-bleed,
       ## ruled, same fill").
+    inlineClassName*: string
+      ## ``IModelDecorationOptions.inlineClassName`` over the line's whole
+      ## text. Only the `@@` divider has one: its "Lines 42–45" is a label,
+      ## not code, so it is set as one (Nikolay, 2026-12-15) — see
+      ## ``DiffHunkHeaderLabelClass``.
 
 const
   DiffHunkHeaderClass* = "ct-diff-line ct-diff-line-hunk-header"
+  DiffHunkHeaderLabelClass* = "ct-diff-hunk-header-label"
+    ## The divider's TEXT ("Lines 42–45"). The text is a line of the model, so
+    ## it would otherwise be set as code and syntax-coloured as the file's
+    ## language (a Ruby file greened its numbers). The class lets
+    ## components/unified_diff.styl set it as a label: uppercase, 12px, light.
+  DiffHunkHeaderLabelActiveClass* = "ct-diff-hunk-header-label-active"
+    ## Added next to ``DiffHunkHeaderLabelClass`` while the divider's hunk is
+    ## selected: the label turns the accent colour (Nikolay, 2026-12-15).
   DiffHunkHeaderMarginClass* = "ct-diff-line-hunk-header"
     ## The same paint, applied to the divider's MARGIN so the band is full
     ## bleed and shares its left edge with a collapsed region's band.  Only
@@ -926,15 +939,22 @@ proc decorationsFor*(doc: DiffDocument;
   result = newSeq[DiffDecoration](doc.lines.len)
   for i, line in doc.lines:
     var className = classFor(line.kind)
-    if line.hunkIndex >= 0 and
-        isHunkSelected(selectedHunks, line.fileIndex, line.hunkIndex):
+    let selected = line.hunkIndex >= 0 and
+      isHunkSelected(selectedHunks, line.fileIndex, line.hunkIndex)
+    if selected:
       className.add(" " & DiffSelectedHunkClass)
+    var labelClass = ""
+    if line.kind == dlkHunkHeader:
+      labelClass = DiffHunkHeaderLabelClass
+      if selected:
+        labelClass.add(" " & DiffHunkHeaderLabelActiveClass)
     result[i] = DiffDecoration(
       line: i + 1,
       className: className,
       gutterClassName: gutterClassFor(line.kind),
       lineNumberClassName: lineNumberClassFor(line.kind),
-      marginClassName: marginClassFor(line.kind))
+      marginClassName: marginClassFor(line.kind),
+      inlineClassName: labelClass)
 
 proc hunkAtLine*(doc: DiffDocument; modelLine: int): (int, int) {.noSideEffect.} =
   ## The (fileIndex, hunkIndex) a 1-based model line belongs to, or (-1, -1).

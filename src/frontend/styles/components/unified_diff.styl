@@ -243,8 +243,47 @@
 .ct-diff-line-hunk-header,
 .monaco-diff-editor .modified-in-monaco-diff-editor .margin-view-overlays div.ct-diff-line-hunk-header
   background-color colors-ui-divider-primary
-  // D-40: white hairlines vanish on the light band; `border/secondary` there.
-  box-shadow inset 0 0.0625rem 0 by-mode(rgba(255, 255, 255, 0.14), colors-ui-border-secondary), inset 0 -0.0625rem 0 by-mode(rgba(255, 255, 255, 0.14), colors-ui-border-secondary)
+  // Fill only, no hairlines above and below (Nikolay, 2026-12-15). They were
+  // white at 14% in dark, `border/secondary` in light (D-40).
+
+// The divider's text, "Lines 42–45", set as a label (Nikolay, 2026-12-15):
+// uppercase, 12px, light. A label, so Space Grotesk (typography.md: Space
+// Mono only for code and program data) — and Space Grotesk's lightest cut is
+// 300; there is no 200 in either font. One plain colour: the text is a model
+// line, and without this the file's syntax colours reached it (a Ruby file
+// greened its numbers). The inline class sits on every piece of the line's
+// text (`DiffHunkHeaderLabelClass`, diff_document.nim); the editor scopes
+// outrank a bare class, so the selector names the editor. The colour needs
+// `!important`: the shared editor writes each piece's syntax colour as an
+// inline `style` (measured: the numbers stayed #bfd8b0 without it).
+.monaco-editor .view-line span.ct-diff-hunk-header-label
+  font-family FONT_UI
+  font-size 0.75rem
+  font-weight 300
+  text-transform uppercase
+  color colors-ui-text-primary-body !important
+
+// The selected hunk's label in the accent (Nikolay, 2026-12-15): indigo/300,
+// #A5B4FC, in dark — his pick, a step lighter than the selected hunk's left
+// edge (`border/action`, #6366F1). No semantic token carries it, so the
+// primitive. Light keeps `border/action`: indigo/300 on the light band is
+// too pale to read. The view adds the class while the hunk is selected
+// (`DiffHunkHeaderLabelActiveClass`, diff_document.nim).
+.monaco-editor .view-line span.ct-diff-hunk-header-label.ct-diff-hunk-header-label-active
+  color by-mode(colors-indigo-300, colors-ui-border-action) !important
+
+// The label's own box: 8px in from the code column's left edge (Nikolay,
+// 2026-12-15; 4px first, then 4 more), and centred top to bottom in the row.
+// On the box, not the pieces: the line's text comes in several syntax pieces
+// ("Lines ", "1", "–", "8"), and padding on each would open gaps inside the
+// label. The box takes the label's font and size so the row's 22px line
+// height centres the 12px text; left at the code font's 16px, the small text
+// sat on the big font's baseline, low in the row. Now 6.5px above and
+// below the letters (measured).
+.monaco-editor .view-line > span:has(> span.ct-diff-hunk-header-label)
+  font-family FONT_UI
+  font-size 0.75rem
+  padding-left 0.5rem
 
 // A selected hunk (VCS-Panel.md, "Hunk Selection") keeps its kind colouring
 // and gains a marked left edge, the way the DOM renderer's `.hunk-selected`
@@ -311,12 +350,27 @@
 
 // The file name opens the full file (VCS-Panel.md, "Unified Diff View (Editor
 // Integration)"). A link only on hover, so the heading still reads as a
-// heading.
-.unified-diff-file-header-link
+// heading. On hover it takes the colour of the status letter before it
+// (Nikolay, 2026-12-15) — M warning, A success, D error, R violet, C active,
+// the `vcs-accordion-status-*` tokens (components/vcs.styl) — not a blue,
+// and no underline (Nikolay, same day): the colour change alone marks it.
+.vcs-accordion-status-added ~ .unified-diff-file-header-link:hover
+  color colors-ui-text-success-primary
 
-  &:hover
-    text-decoration underline
-    color colors-ui-border-action
+.vcs-accordion-status-deleted ~ .unified-diff-file-header-link:hover
+  color colors-ui-text-error-primary
+
+.vcs-accordion-status-modified ~ .unified-diff-file-header-link:hover
+  color colors-ui-text-warning-primary
+
+.vcs-accordion-status-copied ~ .unified-diff-file-header-link:hover
+  color colors-ui-text-primary-active
+
+.vcs-accordion-status-renamed ~ .unified-diff-file-header-link:hover
+  color colors-ui-chart-series-2
+
+.vcs-accordion-status-other ~ .unified-diff-file-header-link:hover
+  color colors-ui-text-primary-body
 
 .unified-diff-file-header-stats
   margin-left auto

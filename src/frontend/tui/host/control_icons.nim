@@ -53,20 +53,23 @@ const
   ExtraImageIdDisabledBase* = 4831'u32
   KittyChunk = 4096
 
-  # Canonical CodeTracer brand mark (`src/public/resources/menu/ct_logo_dark.svg`,
-  # viewBox `0 0 20 21`): top curved arrow, bottom curved arrow, centre dot.
-  CodeTracerLogoViewBox* = "0 0 20 21"
+  # Canonical CodeTracer brand mark — the 2026-12 symbol — copied verbatim from
+  # `src/public/resources/menu/ct_logo_dark.svg` (viewBox `0 0 176 185`):
+  # bottom curved arrow, centre dot, top curved arrow. Keep it byte-identical
+  # to that file's path: when the brand mark changes, change both.
+  CodeTracerLogoViewBox* = "0 0 176 185"
   CodeTracerLogoPath* =
-    "M9.95469 2.47618H6.44126V0L-2.86102e-05 6.14776H9.95469" &
-    "C13.3408 6.14776 16.1032 8.79472 16.1032 12.0394V12.5395H19.9349V12.0394" &
-    "C19.9349 6.76986 15.4667 2.47618 9.95469 2.47618Z" &
-    "M20.0018 14.1116H10.0471" &
-    "C6.66098 14.1116 3.89861 11.4646 3.89861 8.21998V7.71986H0.0669384V8.21998" &
-    "C0.0669384 13.4895 4.54783 17.7832 10.0471 17.7832H13.5605V20.2593L20.0018 14.1116Z" &
-    "M12.6077 10.0946C12.6077 11.5067 11.4171 12.6516 9.94845 12.6516" &
-    "C8.4798 12.6516 7.28922 11.5067 7.28922 10.0946" &
-    "C7.28922 8.68237 8.4798 7.53756 9.94845 7.53756" &
-    "C11.4171 7.53756 12.6077 8.68237 12.6077 10.0946Z"
+    "M29.958 83.748C29.9581 113.185 54.9942 134.015 85.7021 134.015" &
+    "H175.968V142.621L117.877 184.282H105.215V161.789H85.7344" &
+    "C39.9985 161.789 0 131.57 0 83.7148V71H29.958V83.748Z" &
+    "M87.5 68C101.031 68 112 78.969 112 92.5" &
+    "C112 106.031 101.031 117 87.5 117" &
+    "C73.969 117 63 106.031 63 92.5" &
+    "C63 78.969 73.969 68 87.5 68Z" &
+    "M70.8828 22.4932H90.2656V22.4609" &
+    "C136.002 22.4609 176 52.6794 176 100.534V113.217H146.01V100.534" &
+    "C146.01 71.0977 120.974 50.2676 90.2656 50.2676H0V41.6611L58.2539 0" &
+    "H70.8828V22.4932Z"
 
   # Canonical Desktop Stop icon (`src/public/resources/shared/build_stop.svg`).
   StopMarkViewBox* = "0 0 16 16"
