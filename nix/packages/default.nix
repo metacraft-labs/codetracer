@@ -832,8 +832,13 @@
             pkgs.which
 
             # pkgs.nodejs-18_x
+            # `npm` comes from `nodejs_20` above. `pkgs.nodePackages.npm` is
+            # nixpkgs' alias for the default Node.js with its main program
+            # set to npm, a separate derivation that cache.nixos.org does not
+            # build for aarch64-darwin, so it cost every macOS build a Node.js
+            # compiled from source -- for links that `nodejs_20`'s, joined
+            # first, already shadowed.
             pkgs.nodejs_20
-            pkgs.nodePackages.npm
             pkgs.nodePackages.webpack-cli
             pkgs.bashInteractive
             pkgs.zip
