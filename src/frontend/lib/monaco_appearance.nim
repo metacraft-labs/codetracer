@@ -30,6 +30,8 @@
 import std/[json, strutils]
 
 import ../styles/generated/design_tokens
+import ../viewmodel/viewmodels/editor_chrome_settings
+import ./gutter_icons
 
 const
   CodeFontFamily* = "SpaceMono, monospace"
@@ -93,7 +95,43 @@ when defined(js):
     {.emit: "monaco.editor.defineTheme('" & CodeTracerWhiteTheme & "', " & whiteThemeDef & ")\n".}
     {.emit: "monaco.editor.defineTheme('" & CodeTracerDarkTheme & "', " & darkThemeDef & ")\n".}
 
-  proc installMonacoGutterSeparator*(editor: JsObject) {.importjs: """
+  const monacoNestedGlyphStylesCss = monacoNestedGlyphCss()
+
+  proc installMonacoNestedGlyphStyles*() =
+    ## Inject CSS rules for Monaco `.cgmr` nested debug/execution SVG glyphs
+    ## once per document (shared single source of truth with `SharedEditor`).
+    let css = cstring(monacoNestedGlyphStylesCss)
+    {.emit: ["""
+      (function(cssText) {
+        if (typeof document === 'undefined') return;
+        if (document.getElementById('ct-monaco-nested-glyph-styles')) return;
+        var el = document.createElement('style');
+        el.id = 'ct-monaco-nested-glyph-styles';
+        el.textContent = cssText;
+        (document.head || document.documentElement).appendChild(el);
+      })(""", css, ");"].}
+
+  proc applyMonacoGutterAttributes*(editor: JsObject; style: cstring;
+                                    showVcs, showDiag: bool;
+                                    foldCtrl: cstring = cstring"mouseover";
+                                    activeNum = true) =
+    ## Stamp CodeTracer's gutter configuration attributes onto a Monaco
+    ## editor's DOM root so CSS lanes, nested SVG glyphs, diagnostics, VCS
+    ## indicators, and fold controls stay in 1:1 parity with `SharedEditor`.
+    installMonacoNestedGlyphStyles()
+    {.emit: ["""
+      (function(ed, style, showVcs, showDiag, foldCtrl, activeNum) {
+        if (!ed || typeof ed.getDomNode !== 'function') return;
+        var root = ed.getDomNode();
+        if (!root || root.classList.contains('ct-shared-editor')) return;
+        root.setAttribute('data-ct-gutter-style', style || 'rail');
+        root.setAttribute('data-ct-gutter-git-changes', showVcs ? 'true' : 'false');
+        root.setAttribute('data-ct-gutter-diagnostics', showDiag ? 'true' : 'false');
+        root.setAttribute('data-ct-fold-controls', foldCtrl || 'mouseover');
+        root.setAttribute('data-ct-gutter-active-line-number', activeNum ? 'true' : 'false');
+      })(""", editor, ", ", style, ", ", showVcs, ", ", showDiag, ", ", foldCtrl, ", ", activeNum, ");"].}
+
+  proc installMonacoGutterSeparatorRaw(editor: JsObject) {.importjs: """
     (function(ed) {
       if (!ed || typeof ed.getDomNode !== 'function') return;
       function sync() {
@@ -116,9 +154,18 @@ when defined(js):
         var rawOpts = ed.getRawOptions ? ed.getRawOptions() : null;
         var foldingOn = !(rawOpts && rawOpts.folding === false);
         if (rawOpts && rawOpts.showFoldingControls === 'never') foldingOn = false;
+        var style = root.getAttribute('data-ct-gutter-style') || 'rail';
+        var foldLane = foldingOn ? (style === 'compact' ? 15 : 19) : 0;
+        var contentLeft = Math.round(info.contentLeft);
+        var glyphW = Math.round(info.glyphMarginWidth || 0);
+        var gutterW = Math.max(0, contentLeft - glyphW);
         var sepLeft = foldingOn
-          ? Math.max(0, Math.round(info.contentLeft) - 19)
-          : Math.max(0, Math.round(info.contentLeft) - 1);
+          ? Math.max(0, contentLeft - foldLane)
+          : Math.max(0, contentLeft - 1);
+        margin.style.setProperty('--ct-monaco-glyph-w', glyphW + 'px');
+        margin.style.setProperty('--ct-monaco-gutter-w', gutterW + 'px');
+        margin.style.setProperty('--ct-monaco-fold-w', foldLane + 'px');
+        margin.style.setProperty('--ct-monaco-fold-left', (sepLeft + 1) + 'px');
         sep.style.display = 'block';
         sep.style.left = sepLeft + 'px';
         var sl = ed.getScrollLeft ? ed.getScrollLeft() : 0;
@@ -146,11 +193,13 @@ when defined(js):
         });
       }
     })(#)""".}
+
+  proc installMonacoGutterSeparator*(editor: JsObject) =
     ## Mount and synchronize a 1px vertical `.ct-gutter-separator` inside
     ## Monaco's `.margin` matching SharedEditor's gutter divider in both Dark
-    ## and Light themes, positioned to the left of the 19px folding lane when
-    ## folding is active or at `contentLeft - 1` when folding is off.
-
+    ## and Light themes, and ensure nested SVG glyph rules are installed.
+    installMonacoNestedGlyphStyles()
+    installMonacoGutterSeparatorRaw(editor)
 func gutterSlot(class: string; guarded = false): string =
   ## One slot of the gutter. A press on the pointer lane or the number reaches
   ## Monaco, which selects the line (Editor-Pane.md MC.5); the VCS lane stops
@@ -160,38 +209,56 @@ func gutterSlot(class: string; guarded = false): string =
     "></div>"
 
 func editorGutterLineMarkup*(lineText: string; lineClass = "";
-                             runTestHtml = ""; executionLine = false): string =
+                             runTestHtml = ""; executionLine = false;
+                             gutterStyle = "rail"; diagKind = "";
+                             vcsKind = ""; darkTheme = true): string =
   ## The custom gutter of one editor line: the HTML CodeTracer hands to
   ## Monaco's `lineNumbers` option, which Monaco puts in the line-number
   ## cell (https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor.IEditorOptions.html#lineNumbers).
-  ## The stylesheet (`styles/components/text_editor.styl`, `.gutter` and
-  ## its lanes) lays the slots out left to right: the run-test slot, the
-  ## execution-pointer arrow (`gutter-highlight-active` on the line the
-  ## replay is stopped on), the line number and the VCS band, clear of
-  ## Monaco's folding lane. The breakpoint and tracepoint marks are not here:
-  ## they are Monaco's glyph margin, left of this cell (`ui/trace.updateGlyphMarks`).
-  ##
-  ## The app's editors (`EditorViewComponent.editorLineNumber`) and the
-  ## StoryBook editor build their gutter here, so both draw the same one; the
-  ## native story hosts draw the same markup through
-  ## `view_vocabulary/editor_frame_view`.
+  ## Supports all 4 configurable gutter styles (`rail`, `nested`, `ide-full`,
+  ## `compact`), optional diagnostics/quick-fix slot, and crisp VCS diff marks
+  ## (added/modified bar + bottom-anchored red deleted triangle).
+  let nestedMode = gutterStyle in ["nested", "ide-full", "compact"]
   let highlight =
-    if executionLine: gutterSlot("gutter-highlight-active")
+    if executionLine and not nestedMode: gutterSlot("gutter-highlight-active")
     else: gutterSlot("gutter-no-highlight")
+  let diagHtml =
+    if gutterStyle == "ide-full":
+      let dk = parseDiagnosticKind(diagKind)
+      let svg = if dk != gdkNone: diagnosticIconSvg(dk, darkTheme, 13) else: ""
+      "<div class='ct-gutter-diag-slot" &
+        (if dk != gdkNone: " ct-diag-" & $dk else: "") &
+        "' onmousedown='event.stopPropagation()'>" & svg & "</div>"
+    else:
+      ""
   let lineHtml = "<div class='gutter-line'>" & lineText & "</div>"
-  # The run slot goes in FIRST, before the highlight, so its `z-index`
-  # contest with the current-line arrow is decided by the stylesheet rather
-  # than by document order, and the markup reads in the lane order the
-  # stylesheet's header describes.
-  "<div class='gutter " & lineClass & "' data-line=" & lineText &
-    ">" & runTestHtml & highlight & lineHtml &
-    gutterSlot("diff-line", guarded = true) & "</div>"
+  var extraCls = lineClass
+  let vcsNorm = vcsKind.strip.toLowerAscii
+  if vcsNorm == "added" and "diff-added-gutter" notin extraCls:
+    extraCls = (extraCls & " diff-added-gutter").strip
+  elif vcsNorm == "modified" and "diff-modified-gutter" notin extraCls:
+    extraCls = (extraCls & " diff-modified-gutter").strip
+  elif vcsNorm == "deleted" and "diff-deleted-gutter" notin extraCls:
+    extraCls = (extraCls & " diff-deleted-gutter").strip
+  let diffInner =
+    if vcsNorm == "deleted": vcsDeletedTriangleSvg(darkTheme)
+    else: ""
+  let diffHtml = "<div class='diff-line" &
+    (if vcsNorm == "deleted": " ct-diff-deleted-tri" else: "") &
+    "' onmousedown='event.stopPropagation()'>" & diffInner & "</div>"
+  "<div class='gutter " & extraCls & "' data-line=" & lineText &
+    ">" & runTestHtml & diagHtml & highlight & lineHtml & diffHtml & "</div>"
 
 when defined(js):
   func editorGutterLineHtml*(lineText: cstring; lineClass: cstring = "";
                              runTestHtml: cstring = "";
-                             executionLine = false): cstring =
+                             executionLine = false;
+                             gutterStyle: cstring = cstring"rail";
+                             diagKind: cstring = cstring"";
+                             vcsKind: cstring = cstring"";
+                             darkTheme = true): cstring =
     ## `editorGutterLineMarkup` as the JavaScript string Monaco's
     ## `lineNumbers` answers.
     cstring(editorGutterLineMarkup($lineText, $lineClass, $runTestHtml,
-                                   executionLine))
+                                   executionLine, $gutterStyle, $diagKind,
+                                   $vcsKind, darkTheme))

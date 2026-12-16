@@ -118,6 +118,7 @@ import viewmodel/views/isonim_unified_diff_view
 import stories/[noir_design_stories, review_story_data, flow_display_modes_stories]
 import viewmodel/viewmodels/flow_layout
 import ui/flow_display_modes_editor
+import ui/gutter_exploration_stories
 import ui/review_omniscience_overlay
 import stories/story_fixtures
 import stories/visual_replay_story_client
@@ -1941,10 +1942,24 @@ type
     session: isonim_dom.Element   ## `#session-container-0`, where panels go
     menu: isonim_dom.Element
 
+var cachedStoryFixtureSource: FixtureDataSource
+var cachedLayoutNowMsVal: int64 = -1
+
+proc sharedFixtureDataSource(): FixtureDataSource =
+  ## Cached read-only fixture data source so stories do not re-parse embedded
+  ## JSON manifests on every layout mount.
+  if cachedStoryFixtureSource.isNil:
+    cachedStoryFixtureSource = newFixtureDataSource()
+  cachedStoryFixtureSource
+
 proc layoutNowMs(): int64 =
   ## The fixture set's clock, so the project ages like the other stories.
-  let fixtures = newFixtureDataSource()
-  if fixtures.capturedAtMs > 0: fixtures.capturedAtMs else: 1_762_300_000_000'i64
+  if cachedLayoutNowMsVal < 0:
+    let fixtures = sharedFixtureDataSource()
+    cachedLayoutNowMsVal =
+      if fixtures.capturedAtMs > 0: fixtures.capturedAtMs
+      else: 1_762_300_000_000'i64
+  cachedLayoutNowMsVal
 
 proc layoutSource(moment: string): AgentHarborDataSource =
   let (snapshot, plans) = projectWorkingSet(moment, layoutNowMs())
@@ -3933,6 +3948,23 @@ proc storyBackendCommands*(): cstring {.exportc.} =
     arr.add(%*{"command": rc.command, "args": rc.args})
   cstring($arr)
 
+proc gutterStoryHooks(): GutterStoryHooks =
+  GutterStoryHooks(
+    whenMonacoLoaded: proc(onReady: proc()) = whenStoryMonacoLoaded(onReady),
+    whenFontsLoaded: proc(fontSize: int; family: cstring; onReady: proc()) =
+      whenStoryEditorFontsLoaded(fontSize, family, onReady),
+    storyAppTheme: proc(): string = storyAppTheme(),
+    setMonacoTheme: proc(name: cstring) = setStoryMonacoTheme(name),
+    afterNextFrame: proc(f: proc()) = afterNextFrame(f))
+
+proc mountGutterExploration(container: isonim_dom.Element;
+                            fixture: string): DisposeProc =
+  let hooks = gutterStoryHooks()
+  case fixture
+  of "monaco": mountGutterExplorationMonaco(container, hooks)
+  of "gallery": mountGutterAllStatesGallery(container, hooks)
+  else: mountGutterExplorationShared(container, hooks)
+
 proc mountCodeTracerStory*(container: isonim_dom.Element;
                            kind: cstring;
                            name: cstring;
@@ -3985,6 +4017,7 @@ proc mountCodeTracerStory*(container: isonim_dom.Element;
     of "command-palette": mountCommandPalette(container, f)
     of "debug-controls": mountDebugControls(container, f)
     of "editor": mountEditor(container, f)
+    of "gutter-exploration": mountGutterExploration(container, f)
     of "errors": mountErrors(container, f)
     of "event-log": mountEventLog(container, f)
     of "event-log-messages": mountEventLogMessages(container, f)

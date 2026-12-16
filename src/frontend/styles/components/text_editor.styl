@@ -132,17 +132,16 @@
   width: 1px
   pointer-events: none
   z-index: 4
-  background-color: by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.09))
+  background-color: by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.13))
 
 .monaco-editor.vs-dark .margin .ct-gutter-separator
   background-color: rgba(255, 255, 255, 0.08)
 
 .monaco-editor.vs .margin .ct-gutter-separator
-  background-color: rgba(0, 0, 0, 0.09)
+  background-color: rgba(0, 0, 0, 0.13)
 
 .monaco-editor .margin.margin-scrolled .ct-gutter-separator
   background-color: var(--vscode-editorGroup-border, rgba(128, 128, 128, 0.28))
-
 .margin-view-overlays
   height: 100%
 
@@ -930,24 +929,25 @@ LINE_NUMBER_OPACITY = by-mode(0.6, 0.8)
   position: relative
   box-sizing: border-box
   display: block
-  overflow: hidden
-  // &:hover
-  // TODO relative to font size margin top/width/height
+  overflow: visible
   .gutter-no-highlight
     display: none
 
+  .ct-gutter-diag-slot
+    position: absolute
+    top: 0
+    left: 0
+    width: var(--ct-gutter-diag-lane, 0em)
+    height: 100%
+    display: flex
+    align-items: center
+    justify-content: center
+    z-index: 4
 
-  // THE VCS CHANGE INDICATOR'S BAND.
-  //
-  // Between the line number and the folding lane; the number is what this band
-  // is subtracted from.
-  //
-  // ALWAYS LAID OUT, NEVER ALWAYS PAINTED.  The box exists on every line —
-  // `.diff-line` is emitted by `ui/trace.editorLineNumber` unconditionally —
-  // and the colour is what a container class turns on (`.diff-added-gutter` /
-  // `.diff-deleted-gutter`).  A band that appeared only on changed lines would
-  // shift the line numbers sideways the moment a file was edited, which is the
-  // one thing every band in this strip is reserved to prevent.
+    .ct-gutter-diag-svg
+      display: block
+      pointer-events: none
+
   .diff-line
     position: absolute
     top: 0
@@ -961,44 +961,48 @@ LINE_NUMBER_OPACITY = by-mode(0.6, 0.8)
     content: ""
     display: block
     height: 100%
-    // The bar itself is narrower than its band, so the band's hit area is
-    // comfortable while the mark stays the thin rule a reader expects.
-    width: 0.15em
     margin: 0 auto
+    width: 3px
+    border-radius: 0
     background: transparent
 
-  // AND THE BAND IS NOW AN INDICATOR, which is the half a reserved width does
-  // not give you.  `.diff-added-gutter` and `.diff-deleted-gutter` are set on
-  // `.gutter` itself by `ui/trace.editorLineNumber`; until now the only thing
-  // either did was recolour the line NUMBER, which is a signal that competes
-  // with the number's own meaning and disappears entirely on the active line
-  // (`.active-line-number` overrides the colour).  The bar does not.
   &.diff-added-gutter .diff-line:before
-    background: colors-ui-text-success-primary
+    background: by-mode(#4ADE80, #16A34A)
 
   &.diff-modified-gutter .diff-line:before
-    background: colors-ui-text-warning-primary
+    background: by-mode(#60A5FA, #2563EB)
 
   &.diff-deleted-gutter .diff-line:before
-    background: colors-ui-text-error-primary
+    background: by-mode(#F85149, #DC2626)
+
+  .diff-line.ct-diff-deleted-tri
+    display: flex
+    align-items: flex-end
+    justify-content: center
+    overflow: visible
+    z-index: 6
+
+    &:before
+      display: none
+
+    .ct-vcs-del-tri
+      display: block
+      pointer-events: none
+      margin-bottom: -3px
 
   .gutter-line
-    width: calc(100% - var(--ct-gutter-pointer-lane) - var(--ct-gutter-vcs-lane) - var(--ct-gutter-vcs-split) - calc(2 * var(--ct-gutter-line-gap)))
+    width: calc(100% - var(--ct-gutter-diag-lane, 0em) - var(--ct-gutter-pointer-lane) - var(--ct-gutter-vcs-lane) - var(--ct-gutter-vcs-split) - calc(2 * var(--ct-gutter-line-gap)))
     height: 100%
     display: block
     box-sizing: border-box
-    margin-left: calc(var(--ct-gutter-pointer-lane) + var(--ct-gutter-line-gap))
+    margin-left: calc(var(--ct-gutter-diag-lane, 0em) + var(--ct-gutter-pointer-lane) + var(--ct-gutter-line-gap))
     margin-right: calc(var(--ct-gutter-line-gap) + var(--ct-gutter-vcs-lane) + var(--ct-gutter-vcs-split))
     padding-left: 0
     padding-right: 0.15em
     text-align: right
     white-space: nowrap
-    // The resting numbers sit back from the code (Nikolay, 2026-12-10: 40%
-    // less than full).  The cursor's line lifts this back to 1
-    // (`.active-line-number` below).
+    font-variant-numeric: tabular-nums
     opacity: LINE_NUMBER_OPACITY
-    // overflow: hidden
-//font-weight: bold
 
 // The type treatment of a Monaco line number: face, size, weight, and the
 // sub-pixel nudge that settles it on the line box.
@@ -1077,12 +1081,13 @@ line-number-type()
 
   .line-numbers
     line-number-type()
+    padding-top: 0 !important
     display: block
     box-sizing: border-box
     margin-left: 0
     margin-top: 0
     padding-left: 0
-    padding-right: 0.125em
+    padding-right: 0.15em
     text-align: right
     font-variant-numeric: tabular-nums
 
@@ -1593,5 +1598,391 @@ else
 // (Nikolay, 2026-12-11).  A toggle that is on (`aria-pressed`) keeps the hover
 // look with the action hairline.  "Replace" and "All" are word buttons, not
 // icon buttons, and are not part of this rule.
+// ---------------------------------------------------------------------------
+// Configurable Gutter Styles (Monaco + SharedEditor parity)
+// `rail` (default) | `nested` | `ide-full` | `compact`
+// ---------------------------------------------------------------------------
+
+// Safe inline diagnostic underlines (NEVER `position: absolute` like Monaco's
+// `.squiggly-error` overlay decoration class, so inline spans stay in flow).
+.ct-diag-inline-error
+  text-decoration-line: underline
+  text-decoration-style: wavy
+  text-decoration-color: by-mode(#F85149, #DC2626)
+  text-underline-offset: 2px
+
+.ct-diag-inline-warning
+  text-decoration-line: underline
+  text-decoration-style: wavy
+  text-decoration-color: by-mode(#E5B567, #D97706)
+  text-underline-offset: 2px
+
+// Exact Monaco gutter lane alignment for all 4 configurable styles:
+// `--ct-monaco-gutter-w`, `--ct-monaco-fold-w`, and `--ct-monaco-fold-left`
+// are stamped live by `installMonacoGutterSeparator` from `getLayoutInfo()`.
+.monaco-editor[data-ct-gutter-style]:not(.ct-shared-editor)
+  .line-numbers:not(.unified-diff-editor *)
+    width: var(--ct-monaco-gutter-w, 100%) !important
+    padding-top: 0 !important
+    border-right: none !important
+
+    &:has(.diff-added-gutter)
+      border-right: none !important
+
+  .gutter
+    width: calc(100% - var(--ct-monaco-fold-w, 19px)) !important
+    overflow: visible !important
+
+    &.diff-added-gutter,
+    &.diff-modified-gutter,
+    &.diff-deleted-gutter
+      color: inherit !important
+
+      .gutter-line
+        color: inherit !important
+
+    .diff-line
+      right: 2px
+      width: 6px
+
+    .diff-line:before
+      width: 3px
+      height: 100%
+      margin: 0 auto
+
+    .diff-line.ct-diff-deleted-tri
+      right: 1px
+      width: 6px
+      justify-content: flex-start
+
+    .gutter-line
+      width: calc(100% - var(--ct-gutter-diag-lane, 0px) - var(--ct-gutter-pointer-lane) - 10px)
+      margin-left: calc(var(--ct-gutter-diag-lane, 0px) + var(--ct-gutter-pointer-lane))
+      margin-right: 10px
+      padding-right: 4px
+
+  .margin .margin-view-overlays .folding,
+  .margin .margin-view-overlays .cldr[class*="codicon-folding"]
+    position: absolute !important
+    top: 0 !important
+    left: var(--ct-monaco-fold-left, auto) !important
+    width: calc(var(--ct-monaco-fold-w, 19px) - 3px) !important
+    padding-right: 2px !important
+    display: flex !important
+    align-items: center
+    justify-content: center
+    box-sizing: border-box
+
+  .margin .margin-view-overlays .codicon.codicon-folding-expanded,
+  .margin .margin-view-overlays .codicon.codicon-folding-collapsed
+    transform: none !important
+
+.monaco-editor[data-ct-gutter-style="rail"]
+  --ct-gutter-pointer-lane: 14px
+  --ct-gutter-diag-lane: 0px
+
+.monaco-editor[data-ct-gutter-style="nested"]
+  --ct-gutter-pointer-lane: 0px
+  --ct-gutter-diag-lane: 0px
+
+  .gutter-highlight-active
+    display: none !important
+
+.monaco-editor[data-ct-gutter-style="ide-full"]
+  --ct-gutter-pointer-lane: 0px
+  --ct-gutter-diag-lane: 20px
+
+  .gutter-highlight-active
+    display: none !important
+
+  .gutter .ct-gutter-diag-slot
+    width: 18px
+    left: 2px
+
+  &[data-ct-gutter-diagnostics="false"]
+    --ct-gutter-diag-lane: 0px
+
+    .ct-gutter-diag-slot
+      display: none !important
+
+.monaco-editor[data-ct-gutter-style="compact"]
+  --ct-gutter-pointer-lane: 0px
+  --ct-gutter-diag-lane: 0px
+  --ct-gutter-vcs-lane: 4px
+  --ct-gutter-vcs-split: 1px
+  --ct-gutter-folding-lane: 15px
+  --ct-gutter-line-gap: 0px
+
+  .gutter-highlight-active
+    display: none !important
+
+  .gutter .diff-line
+    width: 5px
+    right: 1px
+
+  .gutter .diff-line:before
+    width: 2px !important
+
+  .gutter .gutter-line
+    width: calc(100% - 8px)
+    margin-left: 0
+    margin-right: 8px
+    padding-right: 2px
+
+  .line-numbers:not(.unified-diff-editor *)
+    font-size: 0.78rem !important
+
+  &:not(.ct-shared-editor) .margin .margin-view-overlays .codicon.codicon-folding-expanded,
+  &:not(.ct-shared-editor) .margin .margin-view-overlays .codicon.codicon-folding-collapsed
+    font-size: 0.68em !important
+
+.monaco-editor[data-ct-gutter-git-changes="false"]
+  .gutter .diff-line:before
+    background: transparent !important
+
+  .gutter .diff-line .ct-vcs-del-tri
+    display: none !important
+
+.monaco-editor[data-ct-fold-controls="never"]
+  --ct-gutter-folding-lane: 0px
+  --ct-monaco-fold-w: 0px
+
+.monaco-editor:not(.ct-shared-editor)[data-ct-fold-controls="mouseover"]
+  .margin .margin-view-overlays .folding:not(.collapsed)
+    opacity: 0 !important
+    transition: opacity 120ms ease
+
+  .margin:hover .margin-view-overlays .folding
+    opacity: 1 !important
+
+// ---------------------------------------------------------------------------
+// Gutter Exploration & All States Gallery Story Surfaces
+// ---------------------------------------------------------------------------
+
+.ct-gutter-story-shell
+  display: flex
+  flex-direction: column
+  width: 100%
+  height: 100%
+  min-height: 0
+  background: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+  font-family: FONT_UI
+  overflow: hidden
+
+.ct-gutter-story-bar
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.6rem
+  padding: 0.42rem 0.75rem
+  border-bottom: 1px solid by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.11))
+  background: by-mode(rgba(255, 255, 255, 0.02), rgba(0, 0, 0, 0.025))
+  flex: 0 0 auto
+  flex-wrap: wrap
+
+.ct-gutter-story-bar-left
+  display: flex
+  align-items: center
+  gap: 0.45rem
+  flex-wrap: wrap
+
+.ct-gutter-story-label
+  font-size: 0.7rem
+  font-weight: 600
+  letter-spacing: 0.03em
+  text-transform: uppercase
+  color: colors-ui-text-primary-body-subtle
+  white-space: nowrap
+
+.ct-gutter-preset-row
+  display: flex
+  align-items: center
+  gap: 0.28rem
+  flex-wrap: wrap
+
+.ct-gutter-preset-btn
+  appearance: none
+  border: 1px solid by-mode(rgba(255, 255, 255, 0.12), rgba(0, 0, 0, 0.14))
+  background: by-mode(rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.035))
+  color: colors-ui-text-primary-body
+  font-family: FONT_UI
+  font-size: 0.73rem
+  line-height: 1.25
+  padding: 0.2rem 0.48rem
+  border-radius: 0.3rem
+  cursor: pointer
+  display: inline-flex
+  align-items: center
+  gap: 0.3rem
+  transition: background 100ms ease, border-color 100ms ease
+
+  &:hover
+    background: by-mode(rgba(255, 255, 255, 0.09), rgba(0, 0, 0, 0.07))
+
+  &.is-active
+    background: by-mode(rgba(250, 204, 21, 0.16), rgba(180, 83, 9, 0.14))
+    border-color: by-mode(rgba(250, 204, 21, 0.55), rgba(180, 83, 9, 0.55))
+    color: by-mode(#FEF08A, #78350F)
+    font-weight: 600
+
+.ct-gutter-story-meta
+  font-size: 0.72rem
+  font-family: FONT_CODE
+  color: colors-ui-text-primary-body-subtle
+  white-space: nowrap
+
+.ct-gutter-story-editor-host
+  position: relative
+  flex: 1 1 auto
+  min-height: 0
+  width: 100%
+
+.ct-gutter-gallery
+  display: flex
+  flex-direction: column
+  width: 100%
+  height: 100%
+  min-height: 0
+  background: by-mode(#1F1F1F, #E5E3DF)
+  color: colors-ui-text-primary-body
+  font-family: FONT_UI
+  overflow: hidden
+  box-sizing: border-box
+  padding: 0.55rem 0.7rem 0.6rem
+  gap: 0.5rem
+
+.ct-gutter-gallery-head
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.6rem
+  flex: 0 0 auto
+  flex-wrap: wrap
+
+.ct-gutter-gallery-title
+  font-size: 0.84rem
+  font-weight: 600
+  letter-spacing: -0.01em
+  color: colors-ui-text-primary-label
+
+.ct-gutter-gallery-grid
+  display: grid
+  grid-template-columns: repeat(2, minmax(0, 1fr))
+  grid-template-rows: repeat(2, minmax(0, 1fr))
+  gap: 0.55rem
+  flex: 1 1 auto
+  min-height: 0
+
+.ct-gutter-card
+  display: flex
+  flex-direction: column
+  min-width: 0
+  min-height: 0
+  border-radius: 0.45rem
+  border: 1px solid by-mode(rgba(255, 255, 255, 0.09), rgba(0, 0, 0, 0.12))
+  background: colors-ui-surface-base-panel
+  overflow: hidden
+
+.ct-gutter-card-header
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.5rem
+  padding: 0.4rem 0.65rem
+  border-bottom: 1px solid by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.1))
+  background: by-mode(rgba(255, 255, 255, 0.025), rgba(0, 0, 0, 0.025))
+  flex: 0 0 auto
+
+.ct-gutter-card-title-group
+  display: flex
+  align-items: baseline
+  gap: 0.45rem
+  min-width: 0
+  overflow: hidden
+
+.ct-gutter-card-title
+  font-size: 0.77rem
+  font-weight: 600
+  color: colors-ui-text-primary-label
+  white-space: nowrap
+
+.ct-gutter-card-desc
+  font-size: 0.69rem
+  color: colors-ui-text-primary-body-subtle
+  white-space: nowrap
+  overflow: hidden
+  text-overflow: ellipsis
+
+.ct-gutter-card-badge
+  font-family: FONT_CODE
+  font-size: 0.66rem
+  padding: 0.1rem 0.38rem
+  border-radius: 0.22rem
+  background: by-mode(rgba(255, 255, 255, 0.07), rgba(0, 0, 0, 0.06))
+  color: colors-ui-text-primary-body-subtle
+  flex: 0 0 auto
+
+.ct-gutter-card-editor
+  position: relative
+  flex: 1 1 auto
+  min-height: 0
+  width: 100%
+
+.ct-gutter-nested-strip
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.45rem
+  padding: 0.34rem 0.65rem
+  border-top: 1px solid by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.1))
+  background: by-mode(rgba(255, 255, 255, 0.02), rgba(0, 0, 0, 0.02))
+  flex: 0 0 auto
+  white-space: nowrap
+  overflow: hidden
+
+.ct-gutter-matrix-bar
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.45rem
+  padding: 0.4rem 0.65rem
+  border: 1px solid by-mode(rgba(255, 255, 255, 0.09), rgba(0, 0, 0, 0.12))
+  border-radius: 0.4rem
+  background: colors-ui-surface-base-panel
+  flex: 0 0 auto
+  overflow: hidden
+
+.ct-gutter-matrix-items
+  display: flex
+  align-items: center
+  gap: 0.55rem
+  flex-wrap: nowrap
+  overflow: hidden
+
+.ct-gutter-matrix-divider
+  width: 1px
+  height: 16px
+  background: by-mode(rgba(255, 255, 255, 0.14), rgba(0, 0, 0, 0.15))
+  flex: 0 0 auto
+
+.ct-gutter-legend-chip
+  display: inline-flex
+  align-items: center
+  gap: 0.26rem
+  font-size: 0.67rem
+  color: colors-ui-text-primary-body-subtle
+  white-space: nowrap
+
+  .ct-gutter-legend-icon
+    width: 20px
+    height: 20px
+    border-radius: 3px
+    background: editor-theme-execution-line
+    display: inline-flex
+    align-items: center
+    justify-content: center
+    flex: 0 0 auto
+
 .ct-shared-editor .ct-find-part button
   editor-icon-button()
