@@ -67,6 +67,10 @@ when defined(js):
         ## own chrome (the event log's footer overlaps its body) — the track
         ## is that tall, so every pixel of it takes a press.
       dragging: bool
+      lastShown: int8
+      lastTop, lastHeight, lastThumbTop, lastThumbLen: int
+      lastTotal, lastFirst, lastVisible, lastCurrent, lastMarkTop: int
+      lastFits, lastKnown: bool
 
   const
     MinThumbPx = 20
@@ -93,6 +97,7 @@ when defined(js):
   proc scrollTopOf(el: JsObject): float {.importjs: "(#.scrollTop || 0)".}
   proc setScrollTop(el: JsObject; v: float) {.importjs: "#.scrollTop = #".}
   proc clientHeightOf(el: JsObject): float {.importjs: "(#.clientHeight || 0)".}
+  proc isConnectedJs(el: JsObject): bool {.importjs: "(function(e){return !!(e && e.isConnected);})(#)".}
   proc offsetTopIn(el, host: JsObject): float {.importjs:
     "(function(e,h){const a=e.getBoundingClientRect(),b=h.getBoundingClientRect();return a.top-b.top;})(#,#)".}
   proc trackTopOf(el: JsObject): float {.importjs: "#.getBoundingClientRect().top".}
@@ -188,19 +193,47 @@ when defined(js):
     ## Place the track over the container, the thumb at the view, the mark
     ## at "now". A container that is not shown (another view of the pane)
     ## shows no track.
-    if s.container.clientHeightOf() < 2.0:
-      s.track.setStyleJs("display", "none")
+    if not s.container.isConnectedJs():
       return
-    s.track.setStyleJs("display", "block")
+    # Read all layout geometry BEFORE any style/attribute writes to avoid
+    # forced synchronous layout thrashing, and skip DOM writes when unchanged.
+    if s.container.clientHeightOf() < 2.0:
+      if s.lastShown != -1:
+        s.lastShown = -1
+        s.track.setStyleJs("display", "none")
+      return
     let m = s.model()
     let h = s.trackHeight()
-    s.track.setStyleJs("top", cstring($int(s.container.offsetTopIn(s.host)) & "px"))
-    s.track.setStyleJs("height", cstring($h & "px"))
+    let topPx = int(s.container.offsetTopIn(s.host))
     let projected = s.projection(m).model
     let span = projected.thumbSpan(h, MinThumbPx)
     # Nothing to scroll — every row is in view — shows no thumb, as the
     # app-wide scrollbar shows none; the track stays for the "now" mark.
     let fits = projected.totalKnown and projected.visible >= projected.total
+    let f = m.currentFraction
+    let markTop = if f < 0.0: -1 else: min(h - MarkPx, int(f * float(h)))
+    if s.lastShown == 1 and s.lastTop == topPx and s.lastHeight == h and
+        s.lastThumbTop == span.start and s.lastThumbLen == span.length and
+        s.lastTotal == m.total and s.lastFirst == m.firstVisible and
+        s.lastVisible == m.visible and s.lastCurrent == m.current and
+        s.lastKnown == m.totalKnown and s.lastFits == fits and
+        s.lastMarkTop == markTop:
+      return
+    s.lastShown = 1
+    s.lastTop = topPx
+    s.lastHeight = h
+    s.lastThumbTop = span.start
+    s.lastThumbLen = span.length
+    s.lastTotal = m.total
+    s.lastFirst = m.firstVisible
+    s.lastVisible = m.visible
+    s.lastCurrent = m.current
+    s.lastKnown = m.totalKnown
+    s.lastFits = fits
+    s.lastMarkTop = markTop
+    s.track.setStyleJs("display", "block")
+    s.track.setStyleJs("top", cstring($topPx & "px"))
+    s.track.setStyleJs("height", cstring($h & "px"))
     s.thumb.setStyleJs("display", if fits: cstring"none" else: cstring"block")
     s.thumb.setStyleJs("top", cstring($span.start & "px"))
     s.thumb.setStyleJs("height", cstring($span.length & "px"))
@@ -211,12 +244,11 @@ when defined(js):
     s.track.setAttrJs("data-ct-scrub-known", cstring($m.totalKnown))
     s.thumb.setAttrJs("data-ct-thumb-top", cstring($span.start))
     s.thumb.setAttrJs("data-ct-thumb-px", cstring($span.length))
-    let f = m.currentFraction
-    if f < 0.0:
+    if markTop < 0:
       s.mark.setStyleJs("display", "none")
     else:
       s.mark.setStyleJs("display", "block")
-      s.mark.setStyleJs("top", cstring($min(h - MarkPx, int(f * float(h))) & "px"))
+      s.mark.setStyleJs("top", cstring($markTop & "px"))
 
   proc moveViewTo(s: ListScrubberDom; firstRow: int; physical = false) =
     ## The VIEW to `firstRow` — the container's scroll, which the pane's own
@@ -341,6 +373,9 @@ when defined(js):
       verticalTrack*: bool
         ## A vertical scrubber shares the container's right edge: the bar
         ## stops short of it, leaving the corner square to neither.
+      lastShown: int8
+      lastLeft, lastTop, lastWidth, lastThumbLeft, lastThumbLen: int
+      lastContent, lastViewport, lastScrollLeft: int
 
   proc scrollLeftOf(el: JsObject): float {.importjs: "(#.scrollLeft || 0)".}
   proc setScrollLeft(el: JsObject; v: float) {.importjs: "#.scrollLeft = #".}
@@ -374,20 +409,39 @@ when defined(js):
     ## The bar exists only while the content is wider than the container
     ## (HO-1); the thumb where the model says; the attributes a reader of
     ## the DOM reads the model from.
-    let v = s.view
-    if not v.overflows or s.container.clientHeightOf() < 2.0:
-      s.track.setStyleJs("display", "none")
-      s.container.removeAttrJs("data-ct-hbar")
+    if not s.container.isConnectedJs():
       return
+    let v = s.view
+    let ch = s.container.clientHeightOf()
+    if not v.overflows or ch < 2.0:
+      if s.lastShown != -1:
+        s.lastShown = -1
+        s.track.setStyleJs("display", "none")
+        s.container.removeAttrJs("data-ct-hbar")
+      return
+    let w = s.barWidth
+    let topPx = int(s.container.offsetTopIn(s.host) + ch - float(TrackPx))
+    let leftPx = int(s.container.offsetLeftIn(s.host))
+    let span = v.barModel.thumbSpan(w, MinThumbPx)
+    if s.lastShown == 1 and s.lastLeft == leftPx and s.lastTop == topPx and
+        s.lastWidth == w and s.lastThumbLeft == span.start and
+        s.lastThumbLen == span.length and s.lastContent == v.contentCols and
+        s.lastViewport == v.viewportCols and s.lastScrollLeft == v.leftCol:
+      return
+    s.lastShown = 1
+    s.lastLeft = leftPx
+    s.lastTop = topPx
+    s.lastWidth = w
+    s.lastThumbLeft = span.start
+    s.lastThumbLen = span.length
+    s.lastContent = v.contentCols
+    s.lastViewport = v.viewportCols
+    s.lastScrollLeft = v.leftCol
     s.container.setAttrJs("data-ct-hbar", "1")
     s.track.setStyleJs("display", "block")
-    let w = s.barWidth
-    let top = s.container.offsetTopIn(s.host) + s.container.clientHeightOf() -
-              float(TrackPx)
-    s.track.setStyleJs("left", cstring($int(s.container.offsetLeftIn(s.host)) & "px"))
-    s.track.setStyleJs("top", cstring($int(top) & "px"))
+    s.track.setStyleJs("left", cstring($leftPx & "px"))
+    s.track.setStyleJs("top", cstring($topPx & "px"))
     s.track.setStyleJs("width", cstring($w & "px"))
-    let span = v.barModel.thumbSpan(w, MinThumbPx)
     s.thumb.setStyleJs("left", cstring($span.start & "px"))
     s.thumb.setStyleJs("width", cstring($span.length & "px"))
     s.track.setAttrJs("data-ct-hscrub-content", cstring($v.contentCols))

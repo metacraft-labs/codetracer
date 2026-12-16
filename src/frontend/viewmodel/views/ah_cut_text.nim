@@ -173,12 +173,21 @@ when defined(js):
       var ATTR = 'data-ah-cut', SHOWN = 'data-ah-shown', FLOOR = 'data-ah-floor';
       var watched = new Set();
       var measurer = null;
+      var lastMeasurerFontKey = '';
+      var widthCache = new Map();
 
       function px(v) { return parseFloat(v) || 0; }
 
       // A text's advance in the element's face, from a hidden span that
-      // copies the face (font, its features, letter spacing).
+      // copies the face (font, its features, letter spacing), memoised per
+      // (face, text) so repeated layout passes avoid redundant reflows.
       function textWidth(cs, text) {
+        var fontKey = cs.font + '|' + cs.fontFeatureSettings + '|' +
+          cs.fontVariantNumeric + '|' + cs.fontKerning + '|' +
+          cs.letterSpacing + '|' + cs.textTransform;
+        var cacheKey = fontKey + '\0' + text;
+        var hit = widthCache.get(cacheKey);
+        if (hit !== undefined) return hit;
         if (!measurer) {
           measurer = document.createElement('span');
           measurer.setAttribute('aria-hidden', 'true');
@@ -187,14 +196,20 @@ when defined(js):
         }
         if (!measurer.isConnected) document.body.appendChild(measurer);
         measurer.textContent = text;
-        var s = measurer.style;
-        s.font = cs.font;
-        s.fontFeatureSettings = cs.fontFeatureSettings;
-        s.fontVariantNumeric = cs.fontVariantNumeric;
-        s.fontKerning = cs.fontKerning;
-        s.letterSpacing = cs.letterSpacing;
-        s.textTransform = cs.textTransform;
-        return measurer.getBoundingClientRect().width;
+        if (lastMeasurerFontKey !== fontKey) {
+          lastMeasurerFontKey = fontKey;
+          var s = measurer.style;
+          s.font = cs.font;
+          s.fontFeatureSettings = cs.fontFeatureSettings;
+          s.fontVariantNumeric = cs.fontVariantNumeric;
+          s.fontKerning = cs.fontKerning;
+          s.letterSpacing = cs.letterSpacing;
+          s.textTransform = cs.textTransform;
+        }
+        var w = measurer.getBoundingClientRect().width;
+        if (widthCache.size > 4096) widthCache.clear();
+        widthCache.set(cacheKey, w);
+        return w;
       }
 
       // Whether two characters shape together (a ligature or a contextual
