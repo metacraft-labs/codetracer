@@ -2,6 +2,8 @@
 # one line per arm, <control><TAB><arm id>. Read by ci/lib/needle_gate.py
 # (step 7 of ci/test/mutation-control-drift.sh), which fails a lost needle that
 # no line names, and a line whose needle is found again.
+src/frontend/tests/plat67-shared-editor-mutation-control.sha256	F19
+src/frontend/tui/tests/plat42-surface-mutation-control.sha256	V1
 src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	IC4
 src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	KB1
 src/frontend/tui/tests/plat49-chrome-mutation-control.sha256	CT14
