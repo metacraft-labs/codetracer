@@ -1524,7 +1524,9 @@ both themes draw it in their own colours:
   steppers carry the words "Draw call" and "Frame".
 - **Zoom.** One zoom level sits between − and +. It is a button: a click sets
   100%, and it shows the active line while at 100%. There was a separate
-  "100%" button, which showed the same number twice. (Nikolay, 2026-12-16.)
+  "100%" button, which showed the same number twice. It is always a
+  percentage: in Fit it shows the scale the fit gives ("46%"), never the
+  word "Fit", which is the button's. (Nikolay, 2026-12-16.)
 - **Badges.** The mode (History / Live) and the speed ("Paused", "▶ 2×") are the
   Design System badge, subtle: Live is green and playing is blue.
 - **Sliders.** The three timeline sliders use the shared slider: a 3px

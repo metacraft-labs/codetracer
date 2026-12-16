@@ -481,7 +481,7 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
           button(class = spatial100BtnClass(vm),
                  title = "Zoom level. Click for 100% (one screen pixel per frame pixel)",
                  onclick = onSpatial100Click(vm)):
-            text vm.spatialZoomLabel()
+            text vm.spatialZoomPercent()
           button(class = "ct-vp-spatial-btn ct-vp-spatial-in is-step",
                  title = "Zoom in image viewport",
                  onclick = onSpatialZoomInClick(vm)):
