@@ -369,33 +369,49 @@ vp-divider()
     z-index: 10
     transform-origin: top left
 
+    // A column, so the info box centres under the circle even when it is
+    // wider than it.
     &.visible
-      display: block
+      display: flex
+      flex-direction: column
+      align-items: center
 
   .video-player-loupe-canvas
     width: 7.5rem
     height: 7.5rem
+    flex: 0 0 auto
     border-radius: 50%
     border: 0.125rem solid rgba(255, 255, 255, 0.85)
     box-shadow: 0 0 0 0.0625rem rgba(0, 0, 0, 0.6), 0 0.5rem 1rem rgba(0, 0, 0, 0.5)
     background: #111
     image-rendering: pixelated
 
-  .video-player-loupe-readout
-    margin-top: 0.25rem
-    padding: 0.125rem 0.375rem
+  // Coordinates and colour: one raised box (D-61) centred under the loupe,
+  // as wide as its text.
+  .video-player-loupe-info
+    display: flex
+    flex-direction: column
+    align-items: flex-start
+    gap: 0.125rem
+    flex: 0 0 auto
+    width: max-content
+    // No auto side margins: they would beat `align-items: center` and pin a
+    // box wider than the circle to its left edge.
+    margin-top: 0.375rem
+    padding: 0.25rem 0.5rem
     border-radius: CONTROL_RADIUS
     background: colors-ui-surface-base-raised
     hover-raised-border()
     color: colors-ui-text-primary-body
-    font-size: 0.6875rem
-    line-height: 0.875rem
-    white-space: nowrap
-    text-align: center
 
-  .video-player-loupe-rgba
-    margin-top: 0.125rem
+  .video-player-loupe-readout
+    font-size: 0.75rem
+    line-height: 1rem
+    white-space: nowrap
     font-variant-numeric: tabular-nums
+
+    &:empty
+      display: none
 
   // --- Transport bar ----------------------------------------------------
   .video-player-transport

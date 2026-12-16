@@ -104,17 +104,16 @@ proc markVpIcon[R, N](r: R; host: N; iconName: string) =
 ##   "Diameter: 120 px (configurable). Magnification: 8× (samples an 11×11
 ##    pixel neighbourhood…)"
 ##
-## With an 11×11 grid at 8× we cover 88 px of the 120 px canvas; the
-## remaining 32 px (16 on each side) is margin between the magnified pixels
-## and the circular border, leaving room for the 2 px border + ring without
-## visually crowding the centre marker.
+## The magnification stays 8×, but the grid fills the circle: 15×15 samples
+## × 8 = 120 px (Nikolay, 2026-12-16). An 11×11 grid covered only 88 px and
+## left a 16 px black band inside the ring, which read as broken.
 const
   LoupeCanvasSize* = 120
-  LoupeGridRadius* = 5            ## (11 - 1) / 2 — pixels on either side of centre
-  LoupeGridSize* = LoupeGridRadius * 2 + 1   ## 11×11 sample grid
-  LoupePixelScale* = 8           ## device pixels per source pixel
-  LoupeGridPixels* = LoupeGridSize * LoupePixelScale   ## 88
-  LoupeGridOffset* = (LoupeCanvasSize - LoupeGridPixels) div 2  ## 16
+  LoupeGridRadius* = 7            ## (15 - 1) / 2 — pixels on either side of centre
+  LoupeGridSize* = LoupeGridRadius * 2 + 1   ## 15×15 sample grid
+  LoupePixelScale* = 8           ## canvas pixels per source pixel
+  LoupeGridPixels* = LoupeGridSize * LoupePixelScale   ## 120
+  LoupeGridOffset* = (LoupeCanvasSize - LoupeGridPixels) div 2  ## 0
 
 # ---------------------------------------------------------------------------
 # Display helpers.
@@ -243,12 +242,44 @@ proc maxFrameValue(vm: VideoPlayerVM): string =
 proc currentFrameValue(vm: VideoPlayerVM): string =
   $vm.frameVm.currentFrame.val
 
+const
+  LoupeCursorGap = 24.0     ## px between the pointer and the circle
+  LoupeInfoWidth = 264.0    ## px, the coordinates + RGBA box (about)
+  LoupeBoxHeight = 176.0    ## px, the circle + the box under it
+  LoupeEdgeMargin = 4.0     ## px kept clear of the stage's edges
+
 proc magnifierStyle(vm: VideoPlayerVM): string =
+  ## Where the loupe sits in the stage: above-right of the pointer, so it
+  ## never hides the pixel being inspected; to the left when there is no room
+  ## on the right, and moved down / up to stay inside the stage (the
+  ## drop-down rule, D-63). The magnifier reports the pointer over the frame
+  ## image, so the image's place in the stage is added first.
   if vm.magnifier.val.isNone: return ""
   let m = vm.magnifier.val.get
-  ## Position the loupe slightly above-right of the cursor so it doesn't
-  ## occlude the pixel being inspected.
-  &"left: {m.displayX + 24:.0f}px; top: {m.displayY - 96:.0f}px;"
+  if not vm.stageCssRev.isNil:
+    discard vm.stageCssRev.val
+  let lay = vm.currentViewportLayout()
+  let cx = lay.imageLeft + m.displayX
+  let cy = lay.imageTop + m.displayY
+  let size = float(LoupeCanvasSize)
+  let infoOverhang = max(0.0, (LoupeInfoWidth - size) / 2.0)
+  let sw = vm.stageCssWidth
+  let sh = vm.stageCssHeight
+  var left = cx + LoupeCursorGap
+  if sw > 0.0 and left + size + infoOverhang > sw - LoupeEdgeMargin:
+    left = cx - LoupeCursorGap - size
+  var top = cy - size + LoupeCursorGap
+  if sh > 0.0:
+    # No room below for the readings box: the whole loupe goes above the
+    # pointer, so the box never lands on it.
+    if top + LoupeBoxHeight > sh - LoupeEdgeMargin:
+      top = cy - LoupeCursorGap - LoupeBoxHeight
+    top = min(top, sh - LoupeEdgeMargin - LoupeBoxHeight)
+    top = max(top, LoupeEdgeMargin)
+  if sw > 0.0:
+    left = min(left, sw - LoupeEdgeMargin - size - infoOverhang)
+    left = max(left, LoupeEdgeMargin + infoOverhang)
+  &"left: {left:.0f}px; top: {top:.0f}px;"
 
 proc magnifierReadout(vm: VideoPlayerVM): string =
   if vm.magnifier.val.isNone: return ""
@@ -555,10 +586,12 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
                  width = "120",
                  height = "120"):
             text ""
-          tdiv(class = "video-player-loupe-readout"):
-            text magnifierReadout(vm)
-          tdiv(class = "video-player-loupe-readout video-player-loupe-rgba"):
-            text magnifierColorReadout(vm)
+          ## Where and what: one box under the loupe.
+          tdiv(class = "video-player-loupe-info"):
+            tdiv(class = "video-player-loupe-readout"):
+              text magnifierReadout(vm)
+            tdiv(class = "video-player-loupe-readout video-player-loupe-rgba"):
+              text magnifierColorReadout(vm)
       ## --- Transport bar ---------------------------------------------------
       ## Class flips to ``video-player-transport disabled`` when the
       ## player has errored — CSS sets opacity + pointer-events: none
@@ -939,6 +972,12 @@ when defined(js):
           var mirror = panel.querySelector(".video-player-mirror-canvas");
           var loupe = panel.querySelector(".video-player-loupe-canvas");
           if (!image || !mirror || !loupe) return;
+          // The canvas's own size. The template's width/height become CSS
+          // styles (IsoNim routes them through setStyle), so without this the
+          // canvas kept the browser's 300x150 and its drawing was squeezed
+          // into the 120px circle, off-centre.
+          if (loupe.width !== canvasSize) loupe.width = canvasSize;
+          if (loupe.height !== canvasSize) loupe.height = canvasSize;
 
           // Hide the mirror canvas from layout but keep it in the DOM so its
           // 2D context survives across renders. We use !important via the

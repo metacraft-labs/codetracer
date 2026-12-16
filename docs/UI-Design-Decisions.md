@@ -1527,6 +1527,13 @@ both themes draw it in their own colours:
   "100%" button, which showed the same number twice. It is always a
   percentage: in Fit it shows the scale the fit gives ("46%"), never the
   word "Fit", which is the button's. (Nikolay, 2026-12-16.)
+- **Pixel picker loupe.** The magnified pixels fill the circle: 15×15 at 8×
+  (11×11 left a black band inside the ring). Coordinates and colour sit in
+  one raised box centred under the circle. The loupe sits above-right of the
+  pointer and moves left, down or up to stay inside the panel, never over the
+  pointer (as D-63 does for menus). Its canvas was drawn at the browser's
+  default 300x150 and squeezed into the circle, so the picture came out
+  narrow, tall and off-centre. (Nikolay, 2026-12-16.)
 - **Badges.** The mode (History / Live) and the speed ("Paused", "▶ 2×") are the
   Design System badge, subtle: Live is green and playing is blue.
 - **Sliders.** The three timeline sliders use the shared slider: a 3px
@@ -1561,6 +1568,8 @@ src/frontend/viewmodel/views/isonim_video_player_view.nim :: "ct-vp-spatial-btn 
 src/frontend/styles/components/video_player.styl :: font-weight: by-mode(300, 400)
 src/frontend/styles/components/video_player.styl :: background: colors-ui-surface-base-canvas
 src/frontend/styles/components/video_player.styl :: animation: none
+src/frontend/viewmodel/views/isonim_video_player_view.nim :: if (loupe.width !== canvasSize) loupe.width = canvasSize;
+src/frontend/viewmodel/views/isonim_video_player_view.nim :: top = cy - LoupeCursorGap - LoupeBoxHeight
 src/frontend/styles/components/frame_viewer.styl :: ds-badge()
 ```
 
