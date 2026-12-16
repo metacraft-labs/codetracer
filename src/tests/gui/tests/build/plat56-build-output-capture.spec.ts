@@ -161,8 +161,9 @@ async function sendBuild(electronApp: any, command: string, b: { stdout: string[
 
 /** The BUILD panel on screen, docked open from its footer tab if it is not. */
 async function ensureBuildShown(ctPage: any) {
-  // A failed build reveals PROBLEMS (and BUILD) in the bottom overlay (the
-  // desktop's `onBuildCode`); dismissed first, so a press lands on the dock.
+  // A build reveals BUILD in the bottom overlay (the desktop's `onBuildCode`;
+  // D-71: a failure no longer puts PROBLEMS over it); dismissed first, so a
+  // press lands on the dock.
   await dismissOverlay(ctPage);
   if ((await ctPage.locator(".build-panel:visible").count()) > 0) return;
   await openBottomPanel(ctPage, "BUILD");
@@ -196,7 +197,7 @@ test.describe("PLAT-56: the desktop's Build Output, captured", () => {
     // THE FAILING BUILD.
     await sendBuild(electronApp, failCommand, failing);
     await expect(ctPage.locator("#build > div")).toHaveCount(failing.stderr.length, { timeout: 60_000 });
-    await expect(ctPage.locator(".build-command-label")).toHaveText(/build failed/, { timeout: 30_000 });
+    await expect(ctPage.locator(".build-command-label")).toHaveText(/Build failed/, { timeout: 30_000 });
     await ensureBuildShown(ctPage);
     const failed = await readPanel(ctPage);
 
@@ -215,7 +216,7 @@ test.describe("PLAT-56: the desktop's Build Output, captured", () => {
 
     // THE PASSING BUILD.
     await sendBuild(electronApp, passCommand, passing);
-    await expect(ctPage.locator(".build-command-label").first()).toHaveText("build succeeded", { timeout: 60_000 });
+    await expect(ctPage.locator(".build-command-label").first()).toHaveText("Build succeeded", { timeout: 60_000 });
     await ensureBuildShown(ctPage);
     const passed = await readPanel(ctPage);
 
@@ -224,7 +225,7 @@ test.describe("PLAT-56: the desktop's Build Output, captured", () => {
     await ctPage.locator(".build-history-btn:visible").click();
     const labels = await ctPage.locator(".build-history-item").allInnerTexts();
     await ctPage.locator(".build-history-item").nth(1).click();
-    await expect(ctPage.locator(".build-command-label")).toHaveText(/build failed/, { timeout: 15_000 });
+    await expect(ctPage.locator(".build-command-label")).toHaveText(/Build failed/, { timeout: 15_000 });
     const historyShown = await readPanel(ctPage);
 
     // THE STATUS BAR'S INDICATOR, pressed with the BUILD panel hidden (its
