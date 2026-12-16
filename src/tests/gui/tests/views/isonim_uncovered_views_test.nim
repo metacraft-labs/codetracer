@@ -922,6 +922,16 @@ suite "IsoNim Video Player — structure":
       check LoupeGridPixels == LoupeGridSize * LoupePixelScale
       dispose()
 
+  test "the History / Live badge shows only while a live program is attached":
+    createRoot proc(dispose: proc()) =
+      let vm = makePlayer()
+      var panel = renderVideoPlayerPanel[MockRenderer, MockNode](MockRenderer(), vm)
+      check panel.findByClass("ct-vp-mode-badge").displayOf == "none"
+      vm.setLiveSessionAvailable(true, enterLive = true)
+      panel = renderVideoPlayerPanel[MockRenderer, MockNode](MockRenderer(), vm)
+      check panel.findByClass("ct-vp-mode-badge").displayOf == "inline-flex"
+      dispose()
+
   test "the play button's icon follows the play state":
     # The icon is a Design System mask (video_player.styl, D-73): play, or
     # pause while `is-playing`.

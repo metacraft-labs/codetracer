@@ -1535,7 +1535,10 @@ both themes draw it in their own colours:
   default 300x150 and squeezed into the circle, so the picture came out
   narrow, tall and off-centre. (Nikolay, 2026-12-16.)
 - **Badges.** The mode (History / Live) and the speed ("Paused", "▶ 2×") are the
-  Design System badge, subtle: Live is green and playing is blue.
+  Design System badge, subtle: Live is green and playing is blue. The mode
+  badge shows only while a live program is attached; a finished recording is
+  all history, and there the badge read as a button that did nothing.
+  (Nikolay, 2026-12-16.)
 - **Sliders.** The three timeline sliders use the shared slider: a 3px
   `border/primary` rail, the played part in `editor/action/primary` and a
   10x16 handle, as the Frame Viewer's does.
@@ -1570,6 +1573,7 @@ src/frontend/styles/components/video_player.styl :: background: colors-ui-surfac
 src/frontend/styles/components/video_player.styl :: animation: none
 src/frontend/viewmodel/views/isonim_video_player_view.nim :: if (loupe.width !== canvasSize) loupe.width = canvasSize;
 src/frontend/viewmodel/views/isonim_video_player_view.nim :: top = cy - LoupeCursorGap - LoupeBoxHeight
+src/frontend/viewmodel/views/isonim_video_player_view.nim :: display = modeBadgeDisplay(vm),
 src/frontend/styles/components/frame_viewer.styl :: ds-badge()
 ```
 

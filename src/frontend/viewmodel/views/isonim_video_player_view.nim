@@ -370,6 +370,12 @@ proc liveEdgeBtnClass(vm: VideoPlayerVM): string =
   else:
     "ct-vp-live-edge-btn"
 
+proc modeBadgeDisplay(vm: VideoPlayerVM): string =
+  ## History / Live only means something while a live program is attached: a
+  ## finished recording is all history, so the badge is hidden there
+  ## (Nikolay, 2026-12-16; it read as a button that did nothing).
+  if vm.liveSessionAvailable.val: "inline-flex" else: "none"
+
 proc liveEdgeBtnDisplay(vm: VideoPlayerVM): string =
   if vm.liveSessionAvailable.val: "inline-flex" else: "none"
 
@@ -474,6 +480,7 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
         tdiv(class = "ct-vp-live-group"):
           button(class = modeBadgeClass(vm),
                  title = modeBadgeTitle(vm),
+                 display = modeBadgeDisplay(vm),
                  onclick = onModeBadgeClick(vm)):
             span(class = "ct-vp-mode-dot"):
               discard
