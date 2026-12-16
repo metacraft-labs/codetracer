@@ -102,17 +102,18 @@ const THEMES = [
  * status and caption tiers on `ui/surface/base/panel` Light (#e6e2db), filed
  * in `DESIGN_SYSTEM_CONTRAST_ISSUE`. COUNTED — see `lib/light-theme-contrast.ts`.
  */
-const LIGHT_FILED_PAIRS: readonly FiledLightPair[] = [
-  { selector: "#panel-failed .build-header.build-failed .build-command-label", ratio: 3.74, measured: "ui/text/error/primary #dc2626, 3.74:1" },
-  { selector: "#build .build-stderr", ratio: 3.74, measured: "ui/text/error/primary #dc2626, 3.74:1" },
-  { selector: "#build .build-line-error", ratio: 3.74, measured: "ui/text/error/primary #dc2626, 3.74:1" },
-  { selector: "#panel-succeeded .build-header.build-succeeded .build-command-label", ratio: 2.55, measured: "ui/text/success/primary #16a34a, 2.55:1" },
-  // On the button look's `surface/primary/default` Light (#f8f6f2), which the
-  // controls carry since bd4998cd07f, not on the panel.
-  { selector: "#panel-running .build-scroll-btn.active", ratio: 3.05, measured: "ui/text/success/primary #16a34a on surface/primary/default, 3.05:1" },
-  { selector: "#build .build-line-warning", ratio: 2.76, measured: "ui/text/warning/primary #ea580c, 2.76:1" },
-  { selector: "#panel-running .build-duration", ratio: 3.55, measured: "ui/text/primary/caption #7a756a, 3.55:1" },
-  { selector: "#panel-running .build-stop-btn.disabled", ratio: 3.30, measured: "ui/text/primary/label-subtle #8e8778 on surface/primary/default, 3.30:1" },
+const LIGHT_FILED_PAIRS: readonly FiledLightPair[] = [];
+
+/**
+ * The DARK themes' BUILD-panel pairs the design system fails, filed the same
+ * way. D-71 put the design system's primary button (`ct-button-lg-primary`,
+ * button.styl) in this panel for Jump to first error: its near-white label on
+ * `ui/surface/action/primary` Dark (indigo #6366f1) is 4.03:1. The button and
+ * its colours are the design system's, used across the app, so the pair is
+ * filed rather than re-coloured here. COUNTED — see `lib/light-theme-contrast.ts`.
+ */
+const DARK_FILED_PAIRS: readonly FiledLightPair[] = [
+  { selector: "#panel-failed .build-jump-btn", ratio: 4.03, measured: "ui/text/primary/body #f3f3f3 on ui/surface/action/primary #6366f1, 4.03:1" },
 ];
 
 /**
@@ -126,9 +127,10 @@ function resolveTheme(theme: string): string {
 }
 
 /**
- * The panel as `renderBuildPanel(r: WebRenderer; vm: BuildVM)` emits it,
- * under the ancestors `viewmodel/platform/web_deployment.nim` writes for
- * `/noir/demo` and `auto_hide.doShowOverlayImpl` reparents it into.
+ * The panel as `renderBuildPanel(r: WebRenderer; vm: BuildVM)` emits it since
+ * D-71 (the verdict bar, the folding steps), under the ancestors
+ * `viewmodel/platform/web_deployment.nim` writes for `/noir/demo` and
+ * `auto_hide.doShowOverlayImpl` reparents it into.
  *
  * The ancestry is part of the fixture and not decoration: the defect WAS the
  * ancestry.  Mounting `.build-panel` straight into `<body>` would still
@@ -136,47 +138,121 @@ function resolveTheme(theme: string): string {
  * someone "fixed" this by colouring `#auto-hide-overlay-content` — and the
  * panel would still be black in the docked and GoldenLayout hosts.
  *
- * Three panels because a build has three header states and each paints
- * differently; `id="build"` is on one of them because the view gives the
- * output container that id and ids must stay unique.
+ * Three panels because a build has three verdicts and each paints
+ * differently: running (its History list open, a running and a waiting step),
+ * succeeded, and failed (a passed step, the failed step open with its log, the
+ * warnings row). `id="build"` is on the failed one because the view gives the
+ * output container that id and ids must stay unique. Only what the view shows
+ * in each state is here: Stop only while running, Rerun and Clear only after,
+ * Jump to first error only after a failure.
  */
 const PANEL_MARKUP = `
 <div id="dom-root"><div id="root-container">
-  <div id="auto-hide-overlay" class="visible auto-hide-overlay-bottom" style="display:flex; height:520px">
+  <div id="auto-hide-overlay" class="visible auto-hide-overlay-bottom" style="display:flex; height:900px">
     <div id="auto-hide-overlay-header"><span id="auto-hide-overlay-title">BUILD</span></div>
     <div id="auto-hide-overlay-body" style="display:flex; flex-direction:column; flex:1; min-height:0">
       <div id="auto-hide-overlay-content" style="flex:1; min-height:0; display:flex; flex-direction:column">
 
         <div class="build-panel isonim-build" id="panel-running" style="height:auto">
-          <div class="build-header">
-            <div class="build-command-label">running nargo build</div>
+          <div class="build-header build-in-progress">
+            <div class="build-verdict">
+              <span class="build-verdict-icon build-icon--info"></span>
+              <div class="build-command-label">Building…</div>
+              <div class="build-verdict-counts">
+                <span class="build-verdict-part">step 2 of 3: Tests</span>
+                <span class="build-verdict-part build-duration">1.2 s</span>
+              </div>
+            </div>
             <div class="build-header-controls">
-              <div class="build-ctrl-btn build-run-btn" title="Run build (no re-record)">&#9654;</div>
-              <div class="build-ctrl-btn build-stop-btn disabled" title="Stop build">&#9632;</div>
-              <div class="build-ctrl-btn build-clear-btn" title="Clear build output">&#10005;</div>
-              <div class="build-ctrl-btn build-scroll-btn active" title="Toggle auto-scroll">&#8595;</div>
-              <div class="build-duration">nargo build</div>
+              <button type="button" class="build-history-btn ct-button-lg-secondary" title="Show the build history">History</button>
+              <button type="button" class="build-task-picker ct-button-lg-secondary" title="Choose a build task"><span class="build-task-label">check</span><span class="build-task-chevron"></span></button>
+              <button type="button" class="build-ctrl-btn build-stop-btn ct-button-lg-secondary" title="Stop build">Stop</button>
+            </div>
+          </div>
+          <div class="build-progress"><div class="build-progress-done" style="transform:scaleX(0.333)"></div></div>
+          <div class="build-history-menu" style="display:block">
+            <div class="build-history-item active" role="menuitem">Latest build</div>
+            <div class="build-history-item" role="menuitem">#1 ruby tools/depot_check.rb — failed (exit code 1), 0.8s</div>
+          </div>
+          <div class="build-output-container">
+            <div class="build-step build-step--running open">
+              <div class="build-step-row" role="button" tabindex="0" aria-expanded="true">
+                <span class="build-step-chevron open"></span><span class="build-step-icon build-icon--info"></span>
+                <span class="build-step-title">Tests</span><span class="build-step-detail">minitest · running</span>
+                <span class="build-step-spacer"></span><span class="build-step-time">0.6 s</span>
+              </div>
+              <div class="build-step-log"><div class="build-stdout" data-line="5"><span>Run options: --seed 4021</span></div></div>
+            </div>
+            <div class="build-step build-step--waiting">
+              <div class="build-step-row">
+                <span class="build-step-chevron"></span><span class="build-step-icon build-icon--none"></span>
+                <span class="build-step-title">Step 3</span><span class="build-step-detail">waiting</span>
+                <span class="build-step-spacer"></span><span class="build-step-time"></span>
+              </div>
             </div>
           </div>
         </div>
 
         <div class="build-panel isonim-build" id="panel-succeeded" style="height:auto">
           <div class="build-header build-succeeded">
-            <div class="build-command-label">build succeeded</div>
+            <div class="build-verdict">
+              <span class="build-verdict-icon build-icon--success"></span>
+              <div class="build-command-label">Build succeeded</div>
+              <div class="build-verdict-counts"><span class="build-verdict-part build-duration">0.4 s</span></div>
+            </div>
+            <div class="build-header-controls">
+              <button type="button" class="build-ctrl-btn build-run-btn ct-button-lg-secondary" title="Run build (no re-record)">Rerun</button>
+              <button type="button" class="build-ctrl-btn build-clear-btn ct-button-lg-secondary" title="Clear build output">Clear</button>
+            </div>
           </div>
         </div>
 
         <div class="build-panel isonim-build" id="panel-failed">
           <div class="build-header build-failed">
-            <div class="build-command-label">build failed (exit code 1)</div>
+            <div class="build-verdict">
+              <span class="build-verdict-icon build-icon--error"></span>
+              <div class="build-command-label">Build failed</div>
+              <div class="build-verdict-counts">
+                <span class="build-verdict-part build-verdict-part--error">2 errors</span>
+                <span class="build-verdict-part build-verdict-part--warning">1 warning</span>
+                <span class="build-verdict-part build-duration">0.8 s</span>
+                <span class="build-verdict-part">exit code 1</span>
+              </div>
+            </div>
+            <div class="build-header-controls">
+              <button type="button" class="build-jump-btn ct-button-lg-primary">Jump to first error</button>
+            </div>
           </div>
           <div id="build" class="build-output-container">
-            <div class="build-stdout">   Compiling hello_noir v0.1.0</div>
-            <div class="build-stderr">error: Expected type Field, found u32</div>
-            <div class="build-output-line build-clickable">src/main.nr:3:5: note: expanded from here</div>
-            <div class="build-output-line build-clickable build-line-error">src/main.nr:7:1: error: expected type</div>
-            <div class="build-output-line build-clickable build-line-warning">src/main.nr:9:2: warning: unused import</div>
-            <div class="build-output-line build-clickable build-line-info">src/main.nr:11:3: info: inlined</div>
+            <div class="build-step build-step--passed">
+              <div class="build-step-row" role="button" tabindex="0" aria-expanded="false">
+                <span class="build-step-chevron"></span><span class="build-step-icon build-icon--success"></span>
+                <span class="build-step-title">Syntax</span><span class="build-step-detail">nargo check</span>
+                <span class="build-step-spacer"></span><span class="build-step-time">0.1 s</span>
+              </div>
+            </div>
+            <div class="build-step build-step--failed open">
+              <div class="build-step-row" role="button" tabindex="0" aria-expanded="true">
+                <span class="build-step-chevron open"></span><span class="build-step-icon build-icon--error"></span>
+                <span class="build-step-title">Compile</span><span class="build-step-detail">nargo build · 2 errors</span>
+                <span class="build-step-spacer"></span><span class="build-step-time">0.7 s</span>
+              </div>
+              <div class="build-step-log">
+                <div class="build-stdout" data-line="3"><span>   Compiling hello_noir v0.1.0</span></div>
+                <div class="build-stderr" data-line="4"><span>error: Expected type Field, found u32</span></div>
+                <div class="build-output-line build-clickable" data-line="5" role="button" tabindex="0"><span>src/main.nr:3:5: note: expanded from here</span></div>
+                <div class="build-output-line build-clickable build-line-error" data-line="6" role="button" tabindex="0" title="src/main.nr:7:1: error: expected type"><span class="build-line-icon"></span><span class="build-line-link">src/main.nr:7:1</span><span class="build-line-message">expected type</span></div>
+                <div class="build-output-line build-clickable build-line-warning" data-line="7" role="button" tabindex="0" title="src/main.nr:9:2: warning: unused import"><span class="build-line-icon"></span><span class="build-line-link">src/main.nr:9:2</span><span class="build-line-message">unused import</span></div>
+                <div class="build-output-line build-clickable build-line-info" data-line="8" role="button" tabindex="0"><span>src/main.nr:11:3: info: inlined</span></div>
+              </div>
+            </div>
+            <div class="build-step build-warnings-group">
+              <div class="build-step-row" role="button" tabindex="0" aria-expanded="false">
+                <span class="build-step-chevron"></span><span class="build-step-icon build-icon--warning"></span>
+                <span class="build-step-title">1 warning</span><span class="build-step-detail">in 1 file</span>
+                <span class="build-step-spacer"></span><span class="build-step-time"></span>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -185,106 +261,71 @@ const PANEL_MARKUP = `
   </div>
 </div></div>`;
 
+/** A text tier: prose the reader reads, held to 4.5:1 (3:1 when large). */
+const tier = (selector: string, why: string): ContrastRegion =>
+  ({ selector, kind: "text", paintedBy: "color", why });
+
 /**
  * Every tier in the panel that CSS paints, and what the reader loses if it is
  * unreadable.
  *
- * Derived from `lineClass` / `headerClass` / `stopButtonClass` /
- * `scrollButtonClass` in `isonim_build_view.nim` — i.e. from what the view can
- * emit, not from what the stylesheet happens to declare.  That distinction is
- * the whole finding: `.build-output-line` with no severity is a class the view
- * emits and NO stylesheet rule coloured, and a list derived from the
- * stylesheet could not contain it.
+ * Derived from what `isonim_build_view.nim` can emit (`headerClass`,
+ * `verdictIconClass`, `stepIconClass`, `stopButtonClass`, `lineClass`,
+ * `lineNodeOf`, `foldRowOf`) — not from what the stylesheet happens to
+ * declare.  That distinction is the whole finding of the first report:
+ * `.build-output-line` with no severity is a class the view emits and NO
+ * stylesheet rule coloured, and a list derived from the stylesheet could not
+ * contain it.
  *
- * All of these are `kind: "text"` — every one is prose or a text glyph the
- * user reads, so all are held to 4.5:1.  The control glyphs (`▶ ■ ✕ ↓`) are
- * `<div>`s carrying text, not images, so `icon`'s 3:1 relaxation would be the
- * wrong threshold for them.
+ * All are `kind: "text"` — every one is words the user reads.  The verdict
+ * bar's actions are labelled buttons since D-71 (words, not glyphs).
  */
 const BUILD_PANEL_REGIONS: readonly ContrastRegion[] = [
-  {
-    selector: "#panel-running .build-command-label",
-    kind: "text",
-    paintedBy: "color",
-    why: "the header line that says whether a build is running and what command it ran — one of the two tiers that inherited the user-agent default",
-  },
-  {
-    selector: "#panel-failed .build-header.build-failed .build-command-label",
-    kind: "text",
-    paintedBy: "color",
-    why: "the line that reports the build failed and its exit code",
-  },
-  {
-    selector: "#panel-succeeded .build-header.build-succeeded .build-command-label",
-    kind: "text",
-    paintedBy: "color",
-    why: "the line that reports the build succeeded",
-  },
-  {
-    selector: "#panel-running .build-duration",
-    kind: "text",
-    paintedBy: "color",
-    why: "the command readout beside the controls",
-  },
-  {
-    selector: "#panel-running .build-run-btn",
-    kind: "text",
-    paintedBy: "color",
-    why: "the Run-build control; unreadable means the user cannot find the button that re-runs a build",
-  },
-  {
-    selector: "#panel-running .build-stop-btn.disabled",
-    kind: "text",
-    paintedBy: "color",
-    why: "the Stop control in its disabled state — an `opacity: 0.3` on top of a translucent red drove this to 1.30:1",
-  },
-  {
-    selector: "#panel-running .build-scroll-btn.active",
-    kind: "text",
-    paintedBy: "color",
-    why: "the auto-scroll toggle when it is on; this glyph IS the only indication of that state",
-  },
-  {
-    selector: "#build .build-stdout",
-    kind: "text",
-    paintedBy: "color",
-    why: "plain compiler stdout — the bulk of what the panel is for",
-  },
-  {
-    selector: "#build .build-stderr",
-    kind: "text",
-    paintedBy: "color",
-    why: "compiler stderr, which is where a failing build says why",
-  },
-  {
-    // A located line whose severity parsed as `blsNone`: `lineClass` emits
-    // `build-output-line build-clickable` and no severity class.  `:not()`
-    // rather than a marker class, because the fixture may only contain
-    // attributes the view itself writes.
-    selector:
-      "#build .build-output-line:not(.build-line-error):not(.build-line-warning):not(.build-line-info)",
-    kind: "text",
-    paintedBy: "color",
-    why: "a clickable compiler line that carries a file:line but no severity keyword — notes, expansion traces, `-->` context lines; this is the tier that measured 1.05:1",
-  },
-  {
-    selector: "#build .build-line-error",
-    kind: "text",
-    paintedBy: "color",
-    why: "an error line the user clicks to jump to the offending source location",
-  },
-  {
-    selector: "#build .build-line-warning",
-    kind: "text",
-    paintedBy: "color",
-    why: "a warning line the user clicks to jump to the offending source location",
-  },
-  {
-    selector: "#build .build-line-info",
-    kind: "text",
-    paintedBy: "color",
-    why: "an informational line the user clicks to jump to a source location",
-  },
+  // The verdict bar, in each state.
+  tier("#panel-running .build-command-label", "the verdict while a build runs (\"Building…\") — one of the two tiers that once inherited the user-agent default"),
+  tier("#panel-running .build-verdict-part:not(.build-duration)", "which step a running build is in"),
+  tier("#panel-running .build-duration", "how long the build has run"),
+  tier("#panel-failed .build-header.build-failed .build-command-label", "the verdict of a failed build"),
+  tier("#panel-failed .build-verdict-part--error", "how many errors the build reported"),
+  tier("#panel-failed .build-verdict-part--warning", "how many warnings the build reported"),
+  tier("#panel-failed .build-verdict-part:not(.build-verdict-part--error):not(.build-verdict-part--warning):not(.build-duration)", "the failed build's exit code"),
+  tier("#panel-succeeded .build-header.build-succeeded .build-command-label", "the verdict of a build that succeeded"),
+  tier("#panel-succeeded .build-duration", "how long the build took"),
+  // Its actions.
+  tier("#panel-running .build-history-btn", "History: the way to an earlier build"),
+  tier("#panel-running .build-task-label", "the task the build runs, and the way to another"),
+  tier("#panel-running .build-stop-btn", "Stop, the only action while a build runs"),
+  tier("#panel-succeeded .build-run-btn", "Rerun: unreadable means the user cannot find the button that runs the build again"),
+  tier("#panel-succeeded .build-clear-btn", "Clear"),
+  tier("#panel-failed .build-jump-btn", "Jump to first error, the failure's main action, on the action fill"),
+  // The History list, on its darker fill.
+  tier("#panel-running .build-history-item:not(.active)", "an earlier build in the History list"),
+  tier("#panel-running .build-history-item.active", "the build the pane shows, in the History list"),
+  // The steps' rows.
+  tier("#panel-failed .build-step--passed .build-step-title", "a passed step's name"),
+  tier("#panel-failed .build-step--passed .build-step-detail", "a passed step's command"),
+  tier("#panel-failed .build-step--passed .build-step-time", "how long a step took"),
+  tier("#panel-failed .build-step--failed .build-step-title", "the failed step's name, on its red row"),
+  tier("#panel-failed .build-step--failed .build-step-detail", "the failed step's command and error count, on its red row"),
+  tier("#panel-failed .build-step--failed .build-step-time", "how long the failed step ran, on its red row"),
+  tier("#panel-running .build-step--running .build-step-detail", "a running step's command"),
+  tier("#panel-running .build-step--waiting .build-step-title", "a step not reached yet (dimmed, still read)"),
+  tier("#panel-running .build-step--waiting .build-step-detail", "\"waiting\" — what a step not reached is doing"),
+  tier("#panel-failed .build-warnings-group .build-step-title", "how many warnings the build printed"),
+  // The log.
+  tier("#build .build-stdout", "plain compiler stdout — the bulk of what the panel is for"),
+  tier("#build .build-stderr", "compiler stderr, which is where a failing build says why"),
+  // A located line whose severity parsed as `blsNone`: `lineClass` emits
+  // `build-output-line build-clickable` and no severity class.  `:not()`
+  // rather than a marker class, because the fixture may only contain
+  // attributes the view itself writes.
+  tier("#build .build-output-line:not(.build-line-error):not(.build-line-warning):not(.build-line-info)",
+       "a clickable compiler line that carries a file:line but no severity keyword — notes, expansion traces, `-->` context lines; this is the tier that measured 1.05:1"),
+  tier("#build .build-line-error .build-line-link", "an error's location, the link to the source, on the red tint"),
+  tier("#build .build-line-error .build-line-message", "an error's message, on the red tint"),
+  tier("#build .build-line-warning .build-line-link", "a warning's location, the link to the source"),
+  tier("#build .build-line-warning .build-line-message", "a warning's message"),
+  tier("#build .build-line-info", "an informational line the user clicks to jump to a source location"),
 ];
 
 /** Lay the panel out under `theme`, optionally with `extraCss` appended after it. */
@@ -312,11 +353,10 @@ async function layOutPanel(
  * the same cascade and has to beat an ID selector.
  */
 const SHIPPED_HEXES_CSS = `
-  .build-panel .build-header.build-failed { color: #f85149 !important; }
+  .build-panel .build-header.build-failed .build-command-label { color: #f85149 !important; }
   .build-panel .build-stop-btn { color: rgba(248, 81, 73, 0.7) !important; }
-  .build-panel .build-ctrl-btn.disabled { opacity: 0.3 !important; }
   #build .build-stderr { color: #f85149 !important; }
-  #build .build-line-error { color: #f85149 !important; }
+  #build .build-line-error .build-line-message { color: #f85149 !important; }
 `;
 
 /**
@@ -328,7 +368,9 @@ const NEVER_CHOSEN_CSS = `
   .build-panel,
   #build,
   #build .build-output-line,
-  .build-panel .build-header { color: revert !important; }
+  .build-panel .build-header,
+  .build-panel .build-command-label,
+  .build-panel .build-verdict-part { color: revert !important; }
 `;
 
 test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => {
@@ -371,8 +413,19 @@ test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => 
         return;
       }
 
-      expect(
+      // The dark themes: the same rule, against the dark filed pairs.
+      const dark = unfiledLightFailures(
         contrastFailures(probes, BUILD_PANEL_REGIONS),
+        DARK_FILED_PAIRS,
+      );
+      expect(
+        dark.nowPassing,
+        "these filed dark-theme pairs no longer fail at their registered " +
+          "ratio: remove them from DARK_FILED_PAIRS (or re-measure them)\n\n" +
+          formatContrastTable(probes),
+      ).toEqual([]);
+      expect(
+        dark.unfiled,
         `build panel tiers below 4.5:1 in ${theme}\n\n` +
           formatContrastTable(probes),
       ).toEqual([]);
@@ -383,15 +436,21 @@ test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => 
     // The panel's ground is `ui/surface/base/panel` in both builds, in each
     // build's own mode. Until the light theme set `COLOR_MODE`, both compiled
     // the same `#282828` panel and the light run measured the dark one twice.
-    // The header controls carry the shared button look (button.styl) since
-    // bd4998cd07f, so their ground is that look's `ui/surface/primary/default`,
-    // again in each build's own mode.
-    const isControl = (selector: string) => selector.includes(".build-ctrl-btn") ||
-      /\.build-(run|stop|clear|scroll)-btn/.test(selector);
+    // The verdict bar's secondary actions carry the shared button look
+    // (button.styl `control-button()`): no fill of their own in the dark
+    // builds (they sit on the panel), `ui/surface/primary/default` in the
+    // light one. (D-71: the tiers on a ground of their own
+    // — the History list's darker fill, the failed step's and an error line's
+    // red tint, Jump to first error's action fill — are measured, not grouped.)
+    const isControl = (selector: string) =>
+      /\.build-(run|stop|clear|history)-btn|\.build-task-label/.test(selector);
+    const onOwnGround = (selector: string) =>
+      /build-history-item|build-step--failed|build-line-error|build-jump-btn/.test(selector);
     const grounds: Record<string, { panel: string; controls: string }> = {};
     for (const theme of ["default_dark_theme_electron.css", "default_white_theme_electron.css"]) {
       await layOutPanel(page, theme);
-      const probes = (await probeBarContrast(page, BUILD_PANEL_REGIONS)).filter((p) => p.found);
+      const probes = (await probeBarContrast(page, BUILD_PANEL_REGIONS))
+        .filter((p) => p.found && !onOwnGround(p.selector));
       const hexes = (ps: typeof probes) => [...new Set(ps.map((p) => rgbToHex(p.background)))].join(",");
       grounds[theme] = {
         panel: hexes(probes.filter((p) => !isControl(p.selector))),
@@ -400,7 +459,8 @@ test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => 
     }
     const expected = (mode: "Dark" | "Light") => ({
       panel: designTokenHex(repoRoot, "dtColorsUiSurfaceBasePanel", mode),
-      controls: designTokenHex(repoRoot, "dtColorsUiSurfacePrimaryDefault", mode),
+      controls: designTokenHex(repoRoot,
+        mode === "Dark" ? "dtColorsUiSurfaceBasePanel" : "dtColorsUiSurfacePrimaryDefault", mode),
     });
     expect(grounds).toEqual({
       "default_dark_theme_electron.css": expected("Dark"),
@@ -415,7 +475,9 @@ test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => 
       SHIPPED_HEXES_CSS,
     );
     const probes = await probeBarContrast(page, BUILD_PANEL_REGIONS);
-    const failures = contrastFailures(probes, BUILD_PANEL_REGIONS);
+    // The filed design-system pair fails with or without the shipped hexes.
+    const failures = unfiledLightFailures(
+      contrastFailures(probes, BUILD_PANEL_REGIONS), DARK_FILED_PAIRS).unfiled;
     const named = failures.map((f) => f.split(":")[0]);
 
     // `#f85149` is 4.40:1 on `#282828` — it misses AA by a tenth, which is
@@ -426,10 +488,10 @@ test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => 
         `guard red, and name the tiers it found\n\n${failures.join("\n")}`,
     ).toEqual(
       [
-        "#build .build-line-error",
+        "#build .build-line-error .build-line-message",
         "#build .build-stderr",
         "#panel-failed .build-header.build-failed .build-command-label",
-        "#panel-running .build-stop-btn.disabled",
+        "#panel-running .build-stop-btn",
       ].sort(),
     );
   });
@@ -460,6 +522,8 @@ test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => 
         "#build .build-output-line",
       ]),
     );
+    // (`#build .build-output-line` is the start of the no-severity tier's
+    // selector: `failures` names a tier by the text before its first colon.)
   });
 
   test("verify_the_fixture_only_uses_classes_the_view_emits", async ({}) => {
@@ -472,7 +536,14 @@ test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => 
         .flatMap((m) => m[1].split(/\s+/))
         .filter((c) => c.startsWith("build-") || c === "isonim-build"),
     );
-    const missing = [...used].filter((c) => !view.includes(c));
+    // A class the view spells in two halves — `"build-step--" & stateWord(…)`
+    // — is in it when the prefix and the word are (`build-step--failed`).
+    const emits = (c: string) => {
+      if (view.includes(c)) return true;
+      const m = /^(.+--)([a-z-]+)$/.exec(c);
+      return m !== null && view.includes(m[1]) && view.includes(`"${m[2]}"`);
+    };
+    const missing = [...used].filter((c) => !emits(c));
     expect(
       missing,
       `these classes are in the fixture and not in ${path.relative(repoRoot, BUILD_VIEW)} — ` +
@@ -481,11 +552,15 @@ test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => 
   });
 
   test("verify_the_hover_scrims_still_carry_readable_ink", async ({ page }) => {
-    // The two translucent hover backgrounds are the one place in this panel
-    // where `contrastFailures`' "nearest opaque ancestor" rule would give a
-    // number that is right about the ancestry and wrong about the pixels. So
-    // measure them against what they actually composite to, and do it here
-    // rather than leaving a sentence saying they were considered.
+    // The panel's hover backgrounds are the one place where
+    // `contrastFailures`' "nearest opaque ancestor" rule would give a number
+    // that is right about the ancestry and wrong about the pixels — a hover is
+    // not the resting state it measures. So measure each against what it
+    // composites to, with the ink of what it hovers, and do it here rather
+    // than leaving a sentence saying they were considered. D-71: the History
+    // list's rows (a translucent white over the list's darker fill) and a
+    // step's row (an opaque mix); the verdict bar's buttons carry the shared
+    // button look, whose hovers button.styl's own guard measures.
     await layOutPanel(page, "default_dark_theme_electron.css");
     const measured = await page.evaluate(() => {
       const lin = (c: number) => {
@@ -526,21 +601,30 @@ test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => 
         return null;
       };
 
-      const panelBg = getComputedStyle(
-        document.querySelector("#panel-failed")!,
-      ).backgroundColor;
+      // The ground under the hovered row: its nearest opaque ancestor.
+      const groundOf = (el: Element) => {
+        for (let n: Element | null = el.parentElement; n; n = n.parentElement) {
+          const c = getComputedStyle(n).backgroundColor;
+          if (parse(c).a === 1) return c;
+        }
+        return "rgb(0, 0, 0)";
+      };
 
-      const measureOne = (selector: string) => {
+      const measureOne = (selector: string, rowSelector: string, inkSelector: string) => {
         const hover = hoverOf(selector);
         if (hover === null || hover.background === "") return null;
-        const base = parse(panelBg);
+        const row = document.querySelector(rowSelector);
+        const inkEl = document.querySelector(inkSelector);
+        if (row === null || inkEl === null) return null;
+        const base = parse(groundOf(row));
         const scrim = parse(hover.background);
         const composite = {
           r: scrim.r * scrim.a + base.r * (1 - scrim.a),
           g: scrim.g * scrim.a + base.g * (1 - scrim.a),
           b: scrim.b * scrim.a + base.b * (1 - scrim.a),
         };
-        const ink = parse(hover.color);
+        // The hover's own ink when it sets one, else the row's resting ink.
+        const ink = parse(hover.color !== "" ? hover.color : getComputedStyle(inkEl).color);
         const lf = lum(ink);
         const lb = lum(composite);
         return {
@@ -553,8 +637,12 @@ test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => 
       };
 
       return [
-        measureOne(".build-panel .build-ctrl-btn:hover"),
-        measureOne(".build-panel .build-stop-btn:hover"),
+        measureOne(".build-panel .build-history-menu .build-history-item:hover",
+                   "#panel-running .build-history-item:not(.active)",
+                   "#panel-running .build-history-item:not(.active)"),
+        measureOne('.build-panel .build-step-row[role="button"]:hover',
+                   "#panel-failed .build-step--passed .build-step-row",
+                   "#panel-failed .build-step--passed .build-step-title"),
       ].filter((x) => x !== null);
     });
 

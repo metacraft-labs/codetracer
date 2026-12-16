@@ -3,7 +3,8 @@ name: build/header-controls
 pack: codetracer
 summary: >-
   Docking the BUILD panel from its footer strip tab shows its header
-  controls: Run build, Stop, Clear and the auto-scroll toggle.
+  controls (D-71): before any build only Run build is offered; Stop
+  appears while a build runs and Clear once there is output.
 
 stage:
   - use: record-program
@@ -19,8 +20,9 @@ steps:
   - expect: { at: 'docked-panel[edge="bottom"]', present: true }
   - expect: { at: build-panel, where: docked }
   - expect: { at: 'build-panel/panel-button[label="Run build (no re-record)"]', present: true }
-  # Nothing is running, so Stop is there but disabled.
-  - expect: { at: 'build-panel/panel-button[label="Stop build"]', enabled: false }
-  - expect: { at: 'build-panel/panel-button[label="Clear build output"]', present: true }
-  - expect: { at: 'build-panel/panel-button[label="Toggle auto-scroll"]', active: true }
+  # D-71: the bar shows the actions that apply. Nothing has run, so there
+  # is nothing to stop, clear or jump to.
+  - expect: { at: 'build-panel/panel-button[label="Stop build"]', absent: true }
+  - expect: { at: 'build-panel/panel-button[label="Clear build output"]', absent: true }
+  - expect: { at: 'build-panel/panel-button[label="Jump to first error"]', absent: true }
   - capture: { name: build-docked }
