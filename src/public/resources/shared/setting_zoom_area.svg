@@ -1,0 +1,12 @@
+<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<!-- CodeTracer Design System, extended-icon-set: type=setting-zoom-area, theme=dark (Figma 4393:27200) -->
+<path d="M12.1538 2H13.0769C13.3217 2 13.5565 2.09725 13.7296 2.27036C13.9027 2.44347 14 2.67826 14 2.92308V3.84615" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+<path d="M2 3.84615V2.92308C2 2.67826 2.09725 2.44347 2.27036 2.27036C2.44347 2.09725 2.67826 2 2.92308 2H3.84615" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+<path d="M6.61536 2H9.38459" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+<path d="M14 6.61548V9.15394" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+<path d="M2 6.61548V9.38471" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+<path d="M2 12.1538V13.0769C2 13.3217 2.09725 13.5565 2.27036 13.7296C2.44347 13.9027 2.67826 14 2.92308 14H3.84615" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+<path d="M6.61536 14H9.15382" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+<path d="M12.1538 8.92315C12.1538 10.7075 10.7073 12.1539 8.92303 12.1539C7.13873 12.1539 5.69226 10.7075 5.69226 8.92315C5.69226 7.13885 7.13873 5.69238 8.92303 5.69238C10.7073 5.69238 12.1538 7.13885 12.1538 8.92315Z" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+<path d="M11.2031 11.2031L13.5385 13.5385" stroke-linecap="round" stroke-linejoin="round" stroke="#DDDDDD"/>
+</svg>

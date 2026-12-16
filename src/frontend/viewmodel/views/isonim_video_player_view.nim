@@ -23,824 +23,9 @@ import ../viewmodels/visual_replay_client
 # The generic procs expand the DSL at their instantiation site.
 export signals, computation, components
 
-# Bespoke 12px/14px CodeTracer-aligned monochrome SVG icons (zero color emoji, shared visual language with Terminal Output)
-const
-  SvgVpStepBack = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M9.75 3.75L5.5 8L9.75 12.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
-  SvgVpStepFwd = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M6.25 3.75L10.5 8L6.25 12.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
-  SvgVpPixelPicker = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="8" cy="8" r="4.25" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75V4M8 12V14.25M1.75 8H4M12 8H14.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="8" r="1" fill="currentColor"/></svg>"""
-  SvgVpPrecision = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M4 3H2V13H4M12 3H14V13H12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 5.5V10.5M8 4.25V11.75M10.5 5.5V10.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>"""
-  SvgVpJumpStart = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M3.5 3.5V12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M12 3.75L6.5 8L12 12.25V3.75Z" fill="currentColor"/></svg>"""
-  SvgVpRewind = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M8 4L3 8L8 12V4ZM13.5 4L8.5 8L13.5 12V4Z" fill="currentColor"/></svg>"""
-  SvgVpFastForward = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M2.5 4L7.5 8L2.5 12V4ZM8 4L13 8L8 12V4Z" fill="currentColor"/></svg>"""
-  SvgVpJumpEnd = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M12.5 3.5V12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M4 3.75L9.5 8L4 12.25V3.75Z" fill="currentColor"/></svg>"""
-  SvgVpPan = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M8 2V14M2 8H14M8 2L6 4M8 2L10 4M8 14L6 12M8 14L10 12M2 8L4 6M2 8L4 10M14 8L12 6M14 8L12 10" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
-  SvgVpInspect = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="8" cy="8" r="3.75" stroke="currentColor" stroke-width="1.35"/><path d="M8 2V4.25M8 11.75V14M2 8H4.25M11.75 8H14" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><circle cx="8" cy="8" r="1" fill="currentColor"/></svg>"""
-
+# The panel's look is all in styles/components/video_player.styl (D-73): the
+# icons are Design System masks there, keyed by each button's class.
 when defined(js):
-  const VideoPlayerScrubberCss = """
-/* Strict black letterbox/pillarbox stage & spatial viewport header bar */
-.isonim-video-player {
-  container-type: inline-size;
-}
-
-.isonim-video-player .video-player-stage {
-  background: #000000 !important;
-  position: relative;
-  overflow: hidden;
-  user-select: none;
-}
-
-.isonim-video-player .video-player-stage[data-viewport-mode="live"] {
-  cursor: default;
-}
-
-.isonim-video-player .video-player-stage[data-viewport-mode="history"][data-viewport-tool="inspect"] {
-  cursor: crosshair;
-}
-
-.isonim-video-player .video-player-stage[data-viewport-mode="history"][data-viewport-tool="pan"] {
-  cursor: grab;
-}
-
-.isonim-video-player .video-player-stage.is-panning {
-  cursor: grabbing !important;
-}
-
-.isonim-video-player .video-player-image {
-  object-fit: contain;
-  display: block;
-}
-
-.isonim-video-player .ct-vp-viewport-bar {
-  flex: 0 0 auto;
-  min-height: 28px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 6px;
-  padding: 3px 8px;
-  background: #1d1d20;
-  border-bottom: 1px solid #34343a;
-  box-sizing: border-box;
-  overflow: hidden;
-}
-
-.isonim-video-player .ct-vp-live-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: 0 0 auto;
-}
-
-/* Prevent crushed 1-char inactive tabs in dense Visual Replay stacks by showing
-   pin/close chrome only on the active tab (also avoids layout shift on hover) */
-.lm_stack:has(.isonim-video-player, .isonim-shader-debug, .isonim-pixel-history) .lm_header .lm_tab:not(.lm_active) .lm_pin_tab,
-.lm_stack:has(.isonim-video-player, .isonim-shader-debug, .isonim-pixel-history) .lm_header .lm_tab:not(.lm_active) .lm_close_tab {
-  display: none !important;
-}
-
-.isonim-video-player .ct-vp-mode-badge {
-  display: inline-flex !important;
-  align-items: center;
-  gap: 5px;
-  width: max-content !important;
-  min-width: max-content !important;
-  max-width: none !important;
-  height: 20px;
-  padding: 0 7px !important;
-  border-radius: 4px;
-  border: 1px solid #3f3f46;
-  background: #27272c;
-  color: #d4d4d8;
-  font-family: "SpaceGrotesk", sans-serif;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: default;
-  box-sizing: border-box;
-  flex: 0 0 auto;
-  user-select: none;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
-}
-
-.isonim-video-player .ct-vp-mode-badge.is-live {
-  background: rgba(34, 197, 94, 0.16);
-  border-color: rgba(34, 197, 94, 0.50);
-  color: #86efac;
-}
-
-.isonim-video-player .ct-vp-mode-badge.can-snap-live {
-  cursor: pointer;
-}
-
-.isonim-video-player .ct-vp-mode-badge.can-snap-live:hover {
-  background: rgba(34, 197, 94, 0.14);
-  border-color: rgba(34, 197, 94, 0.45);
-  color: #bbf7d0;
-}
-
-.isonim-video-player .ct-vp-mode-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #818cf8;
-  flex: 0 0 auto;
-}
-
-.isonim-video-player .ct-vp-mode-badge.is-live .ct-vp-mode-dot {
-  background: #22c55e;
-  box-shadow: 0 0 6px rgba(34, 197, 94, 0.75);
-}
-
-.isonim-video-player .ct-vp-fps-select {
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 4px;
-  border: 1px solid #3f3f46;
-  background: #27272c;
-  color: #e4e4e7;
-  font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-  cursor: pointer;
-  outline: none;
-  box-sizing: border-box;
-  flex: 0 0 auto;
-}
-
-.isonim-video-player .ct-vp-fps-select:hover,
-.isonim-video-player .ct-vp-fps-select:focus {
-  border-color: #818cf8;
-  background: #2f2f36;
-}
-
-.isonim-video-player .ct-vp-native-res {
-  font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  color: #8c8c94;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-  flex: 0 1 auto;
-}
-
-.isonim-video-player .ct-vp-native-res:empty {
-  display: none;
-}
-
-.isonim-video-player .ct-vp-spatial-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex: 0 0 auto;
-}
-
-.isonim-video-player .ct-vp-spatial-btn {
-  display: inline-flex !important;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  width: max-content !important;
-  min-width: max-content !important;
-  max-width: none !important;
-  height: 20px;
-  padding: 0 7px !important;
-  border-radius: 4px;
-  border: 1px solid #34343a;
-  background: #27272c;
-  color: #d4d4d8;
-  font-family: "SpaceGrotesk", sans-serif;
-  font-size: 10.5px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  box-sizing: border-box;
-  flex: 0 0 auto;
-  user-select: none;
-  transition: background-color 100ms ease, border-color 100ms ease, color 100ms ease, opacity 100ms ease;
-}
-
-.isonim-video-player .ct-vp-spatial-btn:hover {
-  background: #35353d;
-  border-color: #52525b;
-  color: #ffffff;
-}
-
-.isonim-video-player .ct-vp-spatial-btn.is-active {
-  background: rgba(129, 140, 248, 0.24);
-  border-color: #818cf8;
-  color: #ffffff;
-}
-
-.isonim-video-player .ct-vp-spatial-btn.is-dimmed {
-  opacity: 0.48;
-}
-
-.isonim-video-player .ct-vp-spatial-btn.is-step {
-  width: 22px !important;
-  min-width: 22px !important;
-  padding: 0 !important;
-  font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 12px;
-}
-
-.isonim-video-player .ct-vp-spatial-readout {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 38px;
-  height: 20px;
-  padding: 0 5px;
-  border-radius: 4px;
-  border: 1px solid #34343a;
-  background: #18181b;
-  color: #e4e4e7;
-  font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-  box-sizing: border-box;
-  flex: 0 0 auto;
-  user-select: none;
-}
-
-.isonim-video-player .ct-vp-tool-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 12px;
-  height: 12px;
-  flex: 0 0 auto;
-}
-
-.isonim-video-player .ct-vp-live-edge-btn {
-  display: inline-flex !important;
-  align-items: center;
-  justify-content: center;
-  width: max-content !important;
-  min-width: max-content !important;
-  max-width: none !important;
-  height: 18px;
-  padding: 0 6px !important;
-  border-radius: 3px;
-  border: 1px solid #3f3f46;
-  background: #27272c;
-  color: #a1a1aa;
-  font-family: "SpaceGrotesk", sans-serif;
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  line-height: 1;
-  cursor: pointer;
-  flex: 0 0 auto;
-  box-sizing: border-box;
-}
-
-.isonim-video-player .ct-vp-live-edge-btn.is-live {
-  background: rgba(34, 197, 94, 0.20);
-  border-color: rgba(34, 197, 94, 0.55);
-  color: #86efac;
-}
-
-.isonim-video-player .ct-vp-live-edge-btn:hover {
-  border-color: rgba(34, 197, 94, 0.60);
-  color: #bbf7d0;
-}
-
-/* Shared Loop-Iteration-Picker 2-row 3-Scrubber chrome for Visual Replay Video Player
-   (pixel-aligned with Terminal Output's `.ct-term-scrubber-dock`) */
-.isonim-video-player .video-player-transport {
-  flex: 0 0 auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 3px 2px;
-  min-height: 28px;
-  padding: 3px 6px;
-  box-sizing: border-box;
-  border-top: 1px solid #3a3a3a;
-  background: #222222;
-  overflow: hidden;
-}
-
-.isonim-video-player .video-player-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 4px;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
-  color: #c8c8c8;
-  font-family: "SpaceGrotesk", sans-serif;
-  font-size: 11px;
-  font-weight: 500;
-  font-variant-emoji: text;
-  line-height: 1;
-  cursor: pointer;
-  box-sizing: border-box;
-  flex: 0 0 auto;
-  user-select: none;
-  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
-}
-
-.isonim-video-player .video-player-button:hover {
-  background: #333333;
-  color: #f3f3f3;
-}
-
-.isonim-video-player .video-player-button:active,
-.isonim-video-player .video-player-button.pressed {
-  background: rgba(129, 140, 248, 0.26);
-  border-color: #818cf8;
-  color: #ffffff;
-}
-
-.isonim-video-player .video-player-divider {
-  width: 1px;
-  height: 11px;
-  background: #3a3a3a;
-  margin: 0 2px;
-  flex: 0 0 auto;
-}
-
-.isonim-video-player .video-player-selected-pixel {
-  flex: 1 0 auto;
-  min-width: max-content;
-  padding: 0 6px;
-  height: 20px;
-  line-height: 20px;
-  text-align: right;
-  overflow: visible;
-  text-overflow: clip;
-  white-space: nowrap;
-  color: #a1a1aa;
-  font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 10.5px;
-  font-variant-numeric: tabular-nums;
-}
-
-.isonim-video-player .video-player-rate-badge {
-  margin-left: 2px;
-  padding: 0 6px;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  border-radius: 4px;
-  border: 1px solid rgba(129, 140, 248, 0.42);
-  background: rgba(129, 140, 248, 0.14);
-  color: #c7d2fe;
-  font-family: "SpaceGrotesk", sans-serif;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  flex: 0 0 auto;
-  box-sizing: border-box;
-}
-
-.isonim-video-player .video-player-scrubber.ct-vp-scrubber-dock {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  flex: 0 0 54px;
-  height: 54px;
-  min-height: 54px;
-  max-height: 54px;
-  padding: 0 !important;
-  box-sizing: border-box;
-  z-index: 6;
-  background: #222222;
-  border-top: 1px solid #3a3a3a;
-  overflow: hidden;
-}
-
-.isonim-video-player .video-player-scrubber.ct-vp-scrubber-dock.disabled {
-  opacity: 0.52;
-  pointer-events: none;
-}
-
-.isonim-video-player .ct-vp-scrubber-bar {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 27px;
-  padding: 0 6px;
-  box-sizing: border-box;
-  background: #222222;
-}
-
-.isonim-video-player .ct-vp-precision-bar {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  height: 27px;
-  padding: 0 8px 0 6px;
-  box-sizing: border-box;
-  background: #1e1e21;
-  border-top: 1px solid #2e2e32;
-}
-
-.isonim-video-player .ct-vp-step-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 0;
-  flex: 0 0 auto;
-}
-
-.isonim-video-player .ct-vp-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
-  color: #c8c8c8;
-  cursor: pointer;
-  box-sizing: border-box;
-  flex: 0 0 auto;
-  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
-}
-
-.isonim-video-player .ct-vp-icon-btn:hover {
-  background: #333333;
-  color: #f3f3f3;
-}
-
-.isonim-video-player .ct-vp-row-label {
-  font-family: "SpaceGrotesk", sans-serif;
-  font-size: 10px;
-  font-weight: 500;
-  color: #8c8c94;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  user-select: none;
-  flex: 0 0 auto;
-}
-
-.isonim-video-player .ct-vp-track-wrap {
-  position: relative;
-  flex: 1 1 64px;
-  min-width: 44px;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  user-select: none;
-  padding: 0 4px;
-  box-sizing: border-box;
-}
-
-.isonim-video-player .ct-vp-track-rail {
-  position: relative;
-  width: 100%;
-  height: 3px;
-  border-radius: 2px;
-  background: #565656;
-  overflow: visible;
-}
-
-.isonim-video-player .ct-vp-track-fill {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  border-radius: 2px;
-  background: #818cf8;
-  pointer-events: none;
-}
-
-.isonim-video-player .ct-vp-zoom-window {
-  position: absolute;
-  top: -3px;
-  height: 9px;
-  border-radius: 2px;
-  background: rgba(129, 140, 248, 0.16);
-  border: 1px solid rgba(129, 140, 248, 0.52);
-  box-sizing: border-box;
-  pointer-events: none;
-}
-
-.isonim-video-player .ct-vp-track-thumb {
-  position: absolute;
-  top: 50%;
-  width: 7px;
-  height: 14px;
-  border-radius: 3px;
-  transform: translate(-50%, -50%);
-  background: #f3f3f3;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
-  pointer-events: none;
-}
-
-.isonim-video-player .ct-vp-track-wrap:hover .ct-vp-track-thumb {
-  background: #ffffff;
-}
-
-.isonim-video-player .video-player-scrub-ticks {
-  position: absolute;
-  inset: 0;
-  height: auto;
-  margin: 0;
-  pointer-events: none;
-}
-
-.isonim-video-player .video-player-scrub-tick {
-  position: absolute;
-  top: -2px;
-  width: 2px;
-  height: 7px;
-  border-radius: 1px;
-  background: rgba(250, 204, 21, 0.68);
-  transform: translateX(-50%);
-}
-
-.isonim-video-player .ct-vp-precision-bound {
-  font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 9.5px;
-  font-variant-numeric: tabular-nums;
-  color: #8c8c94;
-  width: 26px;
-  min-width: 26px;
-  max-width: 26px;
-  text-align: center;
-  overflow: hidden;
-  white-space: nowrap;
-  flex: 0 0 26px;
-  user-select: none;
-}
-
-.isonim-video-player .ct-vp-precision-ticks {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.isonim-video-player .ct-vp-precision-tick {
-  position: absolute;
-  top: -2px;
-  width: 1px;
-  height: 7px;
-  background: rgba(243, 243, 243, 0.22);
-  transform: translateX(-50%);
-}
-
-.isonim-video-player .ct-vp-divider {
-  width: 1px;
-  height: 12px;
-  background: #3a3a3a;
-  flex: 0 0 auto;
-}
-
-.isonim-video-player .ct-vp-zoom-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-.isonim-video-player .ct-vp-zoom-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 12px;
-  height: 12px;
-  color: #919198;
-  flex: 0 0 auto;
-}
-
-.isonim-video-player .ct-vp-zoom-wrap {
-  position: relative;
-  width: 50px;
-  min-width: 34px;
-  height: 20px;
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  user-select: none;
-  padding: 0 3px;
-  box-sizing: border-box;
-  flex: 0 1 50px;
-}
-
-.isonim-video-player .ct-vp-zoom-wrap .ct-vp-track-thumb {
-  width: 6px;
-  height: 11px;
-  border-radius: 2.5px;
-}
-
-.isonim-video-player .ct-vp-zoom-label {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 26px;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: 3px;
-  border: 1px solid #3a3a3a;
-  background: #222222;
-  color: #c8c8ce;
-  font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 9.5px;
-  font-variant-numeric: tabular-nums;
-  box-sizing: border-box;
-  flex: 0 0 auto;
-}
-
-.isonim-video-player .ct-vp-readout-pill.video-player-scrub-labels {
-  display: inline-flex !important;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-width: 96px;
-  height: 20px;
-  margin: 0 !important;
-  padding: 0 6px;
-  border-radius: 4px;
-  border: 1px solid #3a3a3a;
-  background: #222222;
-  color: #f3f3f3;
-  flex: 0 0 auto;
-  box-sizing: border-box;
-}
-
-.isonim-video-player .video-player-frame-label {
-  font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 10.5px;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  color: #f3f3f3;
-  white-space: nowrap;
-}
-
-.isonim-video-player .video-player-draw-label {
-  font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 9.5px;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  color: #919198;
-  white-space: nowrap;
-}
-
-.isonim-video-player .video-player-draw-label:empty {
-  display: none;
-}
-
-.isonim-video-player .video-player-scrub-range,
-.isonim-video-player .video-player-precision-range,
-.isonim-video-player .video-player-zoom-range {
-  position: absolute;
-  opacity: 0;
-  width: 1px;
-  height: 1px;
-  pointer-events: none;
-}
-
-/* Responsive container rules MUST sit after base rules so CSS cascade applies them! */
-@container (max-width: 470px) {
-  .isonim-video-player .ct-vp-viewport-bar {
-    padding: 3px 6px;
-    gap: 3px 4px;
-  }
-  .isonim-video-player .ct-vp-native-res,
-  .isonim-video-player .ct-vp-tool-label {
-    display: none;
-  }
-  .isonim-video-player .ct-vp-spatial-btn:not(.is-step) {
-    padding: 0 5px !important;
-  }
-}
-
-@container (max-width: 350px) {
-  .isonim-video-player .ct-vp-zoom-icon {
-    display: none;
-  }
-  .isonim-video-player .ct-vp-icon-btn {
-    width: 16px;
-  }
-  .isonim-video-player .ct-vp-track-wrap {
-    flex: 1 1 28px;
-    min-width: 24px;
-  }
-  .isonim-video-player .ct-vp-zoom-wrap {
-    width: 30px;
-    min-width: 20px;
-    flex: 0 1 30px;
-  }
-  .isonim-video-player .ct-vp-precision-bound {
-    min-width: 12px;
-    font-size: 9px;
-  }
-  .isonim-video-player .ct-vp-precision-bar {
-    gap: 3px;
-    padding: 0 6px;
-  }
-}
-
-/* Preserve light-theme Storybook contrast when body.theme-light is active */
-body.theme-light .isonim-video-player .video-player-transport,
-body.theme-light .isonim-video-player .video-player-scrubber.ct-vp-scrubber-dock,
-body.theme-light .isonim-video-player .ct-vp-scrubber-bar {
-  background: var(--video-player-chrome-bg, #d8dde6);
-  border-color: var(--video-player-chrome-border, #9aa3b5);
-}
-
-body.theme-light .isonim-video-player .ct-vp-precision-bar {
-  background: #ced4df;
-  border-top-color: rgba(0, 0, 0, 0.12);
-}
-
-body.theme-light .isonim-video-player .video-player-button,
-body.theme-light .isonim-video-player .ct-vp-icon-btn,
-body.theme-light .isonim-video-player .ct-vp-row-label,
-body.theme-light .isonim-video-player .ct-vp-precision-bound,
-body.theme-light .isonim-video-player .ct-vp-zoom-icon {
-  color: #353432;
-}
-
-body.theme-light .isonim-video-player .ct-vp-readout-pill,
-body.theme-light .isonim-video-player .ct-vp-zoom-label,
-body.theme-light .isonim-video-player .video-player-selected-pixel {
-  background: #eef0f4;
-  border-color: #9aa3b5;
-  color: #1d1c1a;
-}
-
-body.theme-light .isonim-video-player .video-player-frame-label {
-  color: #1d1c1a;
-}
-
-body.theme-light .isonim-video-player .ct-vp-track-rail {
-  background: #9aa3b5;
-}
-
-body.theme-light .isonim-video-player .ct-vp-track-thumb {
-  background: #1d1c1a;
-}
-
-body.theme-light .isonim-video-player .ct-vp-viewport-bar {
-  background: #cfd5e0;
-  border-bottom-color: #9aa3b5;
-}
-
-body.theme-light .isonim-video-player .ct-vp-mode-badge,
-body.theme-light .isonim-video-player .ct-vp-fps-select,
-body.theme-light .isonim-video-player .ct-vp-spatial-btn,
-body.theme-light .isonim-video-player .ct-vp-spatial-readout,
-body.theme-light .isonim-video-player .ct-vp-live-edge-btn {
-  background: #eef0f4;
-  border-color: #9aa3b5;
-  color: #1d1c1a;
-}
-
-body.theme-light .isonim-video-player .ct-vp-mode-badge.is-live,
-body.theme-light .isonim-video-player .ct-vp-live-edge-btn.is-live {
-  background: rgba(22, 163, 74, 0.16);
-  border-color: #16a34a;
-  color: #14532d;
-}
-"""
-
-  proc ensureVideoPlayerScrubberStyles(css: cstring) {.importjs: """
-    (function(css) {
-      if (typeof document === 'undefined' || !document.head) return;
-      var existing = document.getElementById('ct-video-player-scrubber-css');
-      if (existing) {
-        if (existing.textContent !== css) existing.textContent = css;
-        return;
-      }
-      var st = document.createElement('style');
-      st.id = 'ct-video-player-scrubber-css';
-      st.textContent = css;
-      document.head.appendChild(st);
-    })(#)""".}
-
-  proc setVpStaticSvgJs(host: isonim_dom.Element; svgMarkup: cstring) {.importjs: """
-    (function(host, svg) {
-      if (!host) return;
-      host.innerHTML = svg;
-    })(#, #)""".}
-
   proc wireVpTrackPointer(
       trackEl: isonim_dom.Element;
       onEvent: proc(frac: float; phase: int)) {.importjs: """
@@ -907,13 +92,10 @@ body.theme-light .isonim-video-player .ct-vp-live-edge-btn.is-live {
       });
     })(#, #)""".}
 
-proc attachVpSvgIcon[R, N](r: R; host: N; iconName, svgMarkup: string) =
+proc markVpIcon[R, N](r: R; host: N; iconName: string) =
+  ## Names the Design System icon a button draws (its mask is in
+  ## video_player.styl), for tests and tools.
   r.setAttribute(host, "data-icon", iconName)
-  when defined(js):
-    when N is isonim_dom.Element:
-      setVpStaticSvgJs(host, cstring(svgMarkup))
-  else:
-    discard svgMarkup
 
 ## Loupe geometry — keep these in lockstep with .video-player-loupe-canvas
 ## in styles/components/video_player.styl.
@@ -944,8 +126,12 @@ proc displayIf(cond: bool): string =
 proc playStateLabel(vm: VideoPlayerVM): string =
   if vm.playState.val == Playing: "Pause" else: "Play"
 
-proc playStateIcon(vm: VideoPlayerVM): string =
-  if vm.playState.val == Playing: "⏸" else: "▶"
+proc playButtonClass(vm: VideoPlayerVM): string =
+  ## The icon is a mask (video_player.styl): play, or pause while playing.
+  if vm.playState.val == Playing:
+    "video-player-button video-player-play is-playing"
+  else:
+    "video-player-button video-player-play"
 
 proc rateBadge(vm: VideoPlayerVM): string =
   if vm.playState.val == Playing:
@@ -955,6 +141,12 @@ proc rateBadge(vm: VideoPlayerVM): string =
     "Live · " & livePreviewFpsLabel(vm.livePreviewFps.val)
   else:
     "Paused"
+
+proc rateBadgeClass(vm: VideoPlayerVM): string =
+  if vm.playState.val == Playing:
+    "video-player-rate-badge is-playing"
+  else:
+    "video-player-rate-badge"
 
 proc bufferingDisplay(vm: VideoPlayerVM): string =
   displayIf(vm.bufferingDegraded.val and vm.playState.val == Playing)
@@ -1078,6 +270,14 @@ proc selectedPixelText(vm: VideoPlayerVM): string =
   else:
     "No pixel selected"
 
+proc selectedPixelClass(vm: VideoPlayerVM): string =
+  ## Coordinates are program data (code face, code_font.styl); "No pixel
+  ## selected" is a sentence, so it stays in the interface face.
+  if vm.frameVm.selectedPixel.val.isSome:
+    "video-player-selected-pixel"
+  else:
+    "video-player-selected-pixel is-empty"
+
 proc modeBadgeClass(vm: VideoPlayerVM): string =
   if vm.isLiveMode.val:
     "ct-vp-mode-badge is-live"
@@ -1087,15 +287,15 @@ proc modeBadgeClass(vm: VideoPlayerVM): string =
     "ct-vp-mode-badge is-history"
 
 proc modeBadgeLabel(vm: VideoPlayerVM): string =
-  if vm.isLiveMode.val: "LIVE" else: "HISTORY"
+  if vm.isLiveMode.val: "Live" else: "History"
 
 proc modeBadgeTitle(vm: VideoPlayerVM): string =
   if vm.isLiveMode.val:
-    "Live recreator preview active — scrub off edge for History/Replay"
+    "Live preview. Scrub back to replay the history"
   elif vm.liveSessionAvailable.val:
-    "History / Replay mode — click to snap back to LIVE"
+    "Replaying the history. Click to go back to live"
   else:
-    "History / Replay mode"
+    "Replaying the history"
 
 proc nativeResText(vm: VideoPlayerVM): string =
   let w = vm.frameVm.frameWidth.val
@@ -1228,10 +428,8 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
   ##            time-window span slider
   mixin createElement, setAttribute, removeAttribute, clearChildren, appendChild,
         createTextNode, setStyle
-  when defined(js):
-    ensureVideoPlayerScrubberStyles(cstring(VideoPlayerScrubberCss))
   var
-    stageEl, imageEl, fpsSelectEl, inspectIconEl, panIconEl: N
+    stageEl, imageEl, fpsSelectEl: N
     ticks, scrub, pickerBtn: N
     jumpStartBtn, rewindBtn, fastForwardBtn, jumpEndBtn: N
     coarseWrap, coarseFill, zoomWin, coarseThumb: N
@@ -1250,21 +448,22 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
               discard
             span(class = "ct-vp-mode-text"):
               text modeBadgeLabel(vm)
-          select(class = "ct-vp-fps-select",
-                 title = "Live preview refresh rate (per session, 1 FPS default)",
-                 ref = fpsSelectEl):
-            option(value = "0"):
-              text "Paused"
-            option(value = "0.5"):
-              text "0.5 FPS"
-            option(value = "1", selected = "selected"):
-              text "1 FPS"
-            option(value = "2"):
-              text "2 FPS"
-            option(value = "5"):
-              text "5 FPS"
-            option(value = "15"):
-              text "15 FPS"
+          span(class = "ct-vp-fps"):
+            select(class = "ct-vp-fps-select",
+                   title = "Live preview refresh rate (per session, 1 FPS default)",
+                   ref = fpsSelectEl):
+              option(value = "0"):
+                text "Paused"
+              option(value = "0.5"):
+                text "0.5 FPS"
+              option(value = "1", selected = "selected"):
+                text "1 FPS"
+              option(value = "2"):
+                text "2 FPS"
+              option(value = "5"):
+                text "5 FPS"
+              option(value = "15"):
+                text "15 FPS"
           span(class = "ct-vp-native-res",
                title = "Target native framebuffer resolution (unchanged by panel resize)"):
             text nativeResText(vm)
@@ -1280,27 +479,27 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
           button(class = "ct-vp-spatial-btn ct-vp-spatial-out is-step",
                  title = "Zoom out image viewport",
                  onclick = onSpatialZoomOutClick(vm)):
-            text "−"
+            discard
           span(class = "ct-vp-spatial-readout",
                title = "Spatial image scale (separate from Row 2 timeline Precision)"):
             text vm.spatialZoomLabel()
           button(class = "ct-vp-spatial-btn ct-vp-spatial-in is-step",
                  title = "Zoom in image viewport",
                  onclick = onSpatialZoomInClick(vm)):
-            text "+"
+            discard
           span(class = "ct-vp-divider"):
             discard
           button(class = toolInspectBtnClass(vm),
                  title = "History mode: click frame to inspect native pixel (x, y)",
                  onclick = onToolInspectClick(vm)):
-            span(class = "ct-vp-tool-icon", ref = inspectIconEl):
+            span(class = "ct-vp-tool-icon"):
               discard
             span(class = "ct-vp-tool-label"):
               text "Inspect"
           button(class = toolPanBtnClass(vm),
                  title = "History mode: drag zoomed frame to pan (or Space+drag)",
                  onclick = onToolPanClick(vm)):
-            span(class = "ct-vp-tool-icon", ref = panIconEl):
+            span(class = "ct-vp-tool-icon"):
               discard
             span(class = "ct-vp-tool-label"):
               text "Pan"
@@ -1327,7 +526,7 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
         tdiv(class = "video-player-error",
              display = playerErrorDisplay(vm)):
           tdiv(class = "video-player-error-icon"):
-            text "!"
+            discard
           tdiv(class = "video-player-error-message"):
             text vm.frameVm.error.val
         img(class = "video-player-image",
@@ -1377,10 +576,10 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
                onclick = onRewindClick(vm),
                ref = rewindBtn):
           text ""
-        button(class = "video-player-button video-player-play",
+        button(class = playButtonClass(vm),
                title = "Play / Pause (Space)",
                onclick = onPlayClick(vm)):
-          text playStateIcon(vm)
+          text ""
         button(class = "video-player-button video-player-fast-forward",
                title = "Fast forward / cycle speed (L)",
                onclick = onFastForwardClick(vm),
@@ -1393,24 +592,28 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
           text ""
         tdiv(class = "video-player-divider"):
           text ""
+        span(class = "video-player-step-label"):
+          text "Draw call"
         button(class = "video-player-button video-player-step-draw-back",
                title = "Previous draw call (Shift+←)",
                onclick = onStepDrawBackClick(vm)):
-          text "d‹"
+          text ""
         button(class = "video-player-button video-player-step-draw-forward",
                title = "Next draw call (Shift+→)",
                onclick = onStepDrawForwardClick(vm)):
-          text "d›"
+          text ""
         tdiv(class = "video-player-divider"):
           text ""
+        span(class = "video-player-step-label"):
+          text "Frame"
         button(class = "video-player-button video-player-step-frame-back",
                title = "Previous frame (←)",
                onclick = onStepFrameBackClick(vm)):
-          text "f‹"
+          text ""
         button(class = "video-player-button video-player-step-frame-forward",
                title = "Next frame (→)",
                onclick = onStepFrameForwardClick(vm)):
-          text "f›"
+          text ""
         tdiv(class = "video-player-divider"):
           text ""
         button(class = pickerButtonClass(vm),
@@ -1418,9 +621,9 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
                onclick = onPickerClick(vm),
                ref = pickerBtn):
           text ""
-        tdiv(class = "video-player-selected-pixel"):
+        tdiv(class = selectedPixelClass(vm)):
           text selectedPixelText(vm)
-        tdiv(class = "video-player-rate-badge"):
+        tdiv(class = rateBadgeClass(vm)):
           text rateBadge(vm)
         tdiv(class = "video-player-buffering",
              display = bufferingDisplay(vm),
@@ -1448,10 +651,10 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
                   value = currentFrameValue(vm),
                   ref = scrub)
           button(class = liveEdgeBtnClass(vm),
-                 title = "Snap timeline to LIVE edge",
+                 title = "Go to the live edge",
                  display = liveEdgeBtnDisplay(vm),
                  onclick = onModeBadgeClick(vm)):
-            text "LIVE"
+            text "Live"
           tdiv(class = "ct-vp-readout-pill video-player-scrub-labels"):
             tdiv(class = "video-player-frame-label"):
               text currentFrameLabel(vm)
@@ -1519,17 +722,15 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
             span(class = "ct-vp-zoom-label", ref = zoomLabel):
               discard
 
-  # Attach bespoke monochrome CodeTracer SVG icons (zero color emoji, identical to Terminal Output)
-  attachVpSvgIcon[R, N](r, jumpStartBtn, "jump-start", SvgVpJumpStart)
-  attachVpSvgIcon[R, N](r, rewindBtn, "rewind", SvgVpRewind)
-  attachVpSvgIcon[R, N](r, fastForwardBtn, "fast-forward", SvgVpFastForward)
-  attachVpSvgIcon[R, N](r, jumpEndBtn, "jump-end", SvgVpJumpEnd)
-  attachVpSvgIcon[R, N](r, pickerBtn, "pixel-picker", SvgVpPixelPicker)
-  attachVpSvgIcon[R, N](r, stepPrevBtn, "step-back", SvgVpStepBack)
-  attachVpSvgIcon[R, N](r, stepNextBtn, "step-fwd", SvgVpStepFwd)
-  attachVpSvgIcon[R, N](r, precIcon, "precision", SvgVpPrecision)
-  attachVpSvgIcon[R, N](r, inspectIconEl, "inspect-pixel", SvgVpInspect)
-  attachVpSvgIcon[R, N](r, panIconEl, "pan-viewport", SvgVpPan)
+  # The Design System icon each button draws (masks in video_player.styl).
+  markVpIcon[R, N](r, jumpStartBtn, "jump-start")
+  markVpIcon[R, N](r, rewindBtn, "rewind")
+  markVpIcon[R, N](r, fastForwardBtn, "fast-forward")
+  markVpIcon[R, N](r, jumpEndBtn, "jump-end")
+  markVpIcon[R, N](r, pickerBtn, "pixel-picker")
+  markVpIcon[R, N](r, stepPrevBtn, "step-back")
+  markVpIcon[R, N](r, stepNextBtn, "step-fwd")
+  markVpIcon[R, N](r, precIcon, "precision")
 
   # Semantic role & accessibility attributes for all 3 scrubbers & viewport
   r.setAttribute(fpsSelectEl, "aria-label", "Live preview frame rate")

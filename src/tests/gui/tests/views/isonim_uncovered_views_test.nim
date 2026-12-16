@@ -922,14 +922,18 @@ suite "IsoNim Video Player — structure":
       check LoupeGridPixels == LoupeGridSize * LoupePixelScale
       dispose()
 
-  test "the play button's glyph follows the play state":
+  test "the play button's icon follows the play state":
+    # The icon is a Design System mask (video_player.styl, D-73): play, or
+    # pause while `is-playing`.
     createRoot proc(dispose: proc()) =
       let vm = makePlayer()
       var panel = renderVideoPlayerPanel[MockRenderer, MockNode](MockRenderer(), vm)
-      check panel.findByClass("video-player-play").allText == "▶"
+      check panel.findByClass("video-player-play").attributes["class"] ==
+        "video-player-button video-player-play"
       vm.playState.val = Playing
       panel = renderVideoPlayerPanel[MockRenderer, MockNode](MockRenderer(), vm)
-      check panel.findByClass("video-player-play").allText == "⏸"
+      check panel.findByClass("video-player-play").attributes["class"] ==
+        "video-player-button video-player-play is-playing"
       dispose()
 
   test "the rate badge shows Paused, then a direction arrow and a multiplier":

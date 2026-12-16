@@ -1481,9 +1481,9 @@ pieces, so it looks like the other panels in both themes:
   window frame's colour, `surface/base/canvas` (D-46), and no hex colour is left.
 - **Controls.** Previous and next frame are Design System chevron buttons (D-38,
   D-57) in the shared button look, 24px square (D-70). They were typed `<` and `>`.
-- **Connection.** The state is the Design System badge, subtle: an outlined pill
-  with a status dot, green when connected and amber otherwise, in sentence case.
-  Before, it was small uppercase text on a hand-mixed fill.
+- **Connection.** The state is the Design System badge, subtle (D-73): green when
+  connected and amber otherwise, in sentence case. Before, it was small uppercase
+  text on a hand-mixed fill.
 - **Scrubber.** It uses the review loop slider's look: a 3px track, the played part
   in `editor/action/primary` and a small rounded handle. It is never filled like a
   text field (D-43 does not apply to it).
@@ -1498,10 +1498,64 @@ edited. When it is cut off, its tooltip shows the whole address. (Nikolay,
 src/frontend/styles/components/frame_viewer.styl :: font-weight: by-mode(300, 400)
 src/frontend/styles/components/frame_viewer.styl :: button-icon(ICON_CHEVRON_LEFT)
 src/frontend/styles/components/frame_viewer.styl :: button-icon(ICON_CHEVRON_RIGHT)
-src/frontend/styles/components/frame_viewer.styl :: border-color: colors-ui-border-success
+src/frontend/styles/components/frame_viewer.styl :: ds-badge-type('success')
 src/frontend/styles/components/frame_viewer.styl :: background: colors-ui-surface-base-canvas
 src/frontend/styles/components/frame_viewer.styl :: background: transparent !important
 src/frontend/styles/components/code_font.styl :: .frame-viewer-player-url
+```
+
+### D-73: The Video Player uses the shared pieces; one badge for every panel
+
+The visual replay Video Player had not been polished. Its look was ~760 lines of
+CSS with fixed dark colours, injected by the view at run time. Its light-theme
+overrides only switched on under a test hook, so in the real light theme its bars
+stayed dark. All of it now lives in `video_player.styl` on the `mapped` tokens, so
+both themes draw it in their own colours:
+
+- **Type.** Interface text is Space Grotesk at 300 in dark and 400 in light, in
+  sentence case ("History", "Live", "Fine", "Precision"), never under 10px.
+  Frame numbers and sizes are interface text with tabular figures. Program data
+  stays in Space Mono: the loupe's coordinates and RGBA, the selected pixel.
+- **Buttons.** Every button has the shared look (D-41) and is a 24px target
+  (D-70). Icons are Design System masks: play / pause, jump to start / end,
+  rewind / fast forward, the step chevrons (they were typed "d‹", "f›"), the
+  pixel picker, the Inspect and Pan tools, fit and zoom out / in. A tool or zoom
+  that is on shows the shared active line (D-66). The draw-call and frame
+  steppers carry the words "Draw call" and "Frame".
+- **Badges.** The mode (History / Live) and the speed ("Paused", "▶ 2×") are the
+  Design System badge, subtle: Live is green and playing is blue.
+- **Sliders.** The three timeline sliders use the shared slider: a 3px
+  `border/primary` rail, the played part in `editor/action/primary` and a
+  10x16 handle, as the Frame Viewer's does.
+- **Fills.** The bars sit on the panel's fill, split by `border/secondary` lines.
+  The video sits on `surface/base/canvas` (D-46), as the Frame Viewer's picture
+  does. "Starting player…" and the error are raised boxes (D-61). The error has
+  the error outline and the Design System alert icon. The loupe's ring stays
+  white (D-40).
+- **Motion.** The buffering dot fades in and out instead of pulsing a shadow.
+  It and the start-up spinner stand still under reduced motion.
+- **Tabs.** Visual replay stacks no longer hide the pin and × of tabs at the
+  back. They rest at 40 % like every other panel's.
+
+**One badge.** The Design System badge (Figma "♦️ Badge", set 4137:55, emphasis
+subtle) is now one shared style, `ds-badge()` with `ds-badge-type()` in
+`shared_widgets.styl`. It is 20px high, with 4px corners, 2px 6px inside, a 1px
+outline in the type's border colour on `surface/primary/tertiary`, and a 6px dot
+and 10px label in the type's text colour. The Frame Viewer's connection badge
+uses it too: it had pill corners and no fill. A new badge takes `ds-badge()`.
+(Nikolay, 2026-12-16.)
+
+```guard
+src/frontend/styles/components/shared_widgets.styl :: ds-badge(dot = '&::before')
+src/frontend/styles/components/shared_widgets.styl :: background: colors-ui-surface-primary-tertiary
+src/frontend/styles/components/shared_widgets.styl :: SLIDER_FILL_COLOR = colors-editor-action-primary
+src/frontend/styles/components/video_player.styl :: ds-badge('.ct-vp-mode-dot')
+src/frontend/styles/components/video_player.styl :: vp-icon-button(ICON_PLAY)
+src/frontend/styles/components/video_player.styl :: vp-icon-button(ICON_PICKER)
+src/frontend/styles/components/video_player.styl :: font-weight: by-mode(300, 400)
+src/frontend/styles/components/video_player.styl :: background: colors-ui-surface-base-canvas
+src/frontend/styles/components/video_player.styl :: animation: none
+src/frontend/styles/components/frame_viewer.styl :: ds-badge()
 ```
 
 ## Focus rules

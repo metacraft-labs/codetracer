@@ -785,7 +785,7 @@ suite "live preview (1 FPS default), spatial viewport math, and multi-session st
     let panel = renderVideoPlayerPanel[MockRenderer, MockNode](r, vm.player)
     ck findAllByClass(panel, "ct-vp-viewport-bar").len == 1
     let badge = findAllByClass(panel, "ct-vp-mode-badge")
-    ck badge.len == 1 and "LIVE" in collectText(badge[0])
+    ck badge.len == 1 and "Live" in collectText(badge[0])
     let fpsSel = findAllByClass(panel, "ct-vp-fps-select")
     ck fpsSel.len == 1 and fpsSel[0].attributes.getOrDefault("data-live-fps", "") == "1"
     ck findAllByClass(panel, "ct-vp-spatial-fit").len == 1
