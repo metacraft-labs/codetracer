@@ -320,7 +320,7 @@ proc editorStyleThemeRules(dark: bool): string =
   "  box-sizing: border-box; }\n" &
   scope & " .margin .ct-gutter-separator { background: " & gutterSep & "; }\n" &
   scope & " .margin .current-line-margin-both { background: " & activeLineTint & "; border: none; }\n" &
-  scope & " .margin .ct-gutter-exec-row { background: linear-gradient(to right, " & execLineTint & " 0, " & execLineTint & " var(--ct-gutter-sep-left, 100%), transparent var(--ct-gutter-sep-left, 100%)); }\n" &
+  scope & " .margin .ct-gutter-exec-row { background-color: " & execLineTint & "; }\n" &
   scope & " .margin .ct-gutter-exec-row .current-line-margin-both { background: transparent; }\n" &
   scope & " .line-numbers { color: var(--vscode-editorLineNumber-foreground, " & num & "); }\n" &
   scope & " .line-numbers.active-line-number {\n" &
@@ -858,8 +858,7 @@ proc gutterRow[R, N](r: R; g: EditorFrameGeometry; l: EditorFrameLine): N =
     r.setStyle(hl, "position", "absolute")
     r.setStyle(hl, "top", "0px")
     r.setStyle(hl, "left", "0px")
-    let hlW = if g.foldPx > 0: max(0, g.gutterPx - g.foldPx) else: g.gutterPx
-    r.setStyle(hl, "width", $hlW & "px")
+    r.setStyle(hl, "width", "100%")
     r.setStyle(hl, "height", "100%")
     r.setStyle(hl, "pointer-events", "none")
     r.appendChild(row, hl)

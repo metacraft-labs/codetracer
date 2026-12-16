@@ -2736,6 +2736,7 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string;
         options: js{
           isWholeLine: true,
           className: cstring(executionLineClass(scene.stopLine)),
+          marginClassName: cstring"ct-gutter-exec-row",
         },
       })
       let jsDecs = monacoDecs.toJs
@@ -2988,6 +2989,7 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string;
             editorGutterLineHtml(cstring($line), executionLine = line == stopLn)),
         }
         editor = noirCreateMonacoEditor(host, options)
+        installMonacoGutterSeparator(cast[JsObject](editor))
       storySetTimeout(proc() =
         if disposed: return
         repaintFlow(flashChanges = false)

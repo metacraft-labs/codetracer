@@ -84,12 +84,72 @@ func monacoThemeFor*(appTheme: string): string =
   if appTheme == "default_white": CodeTracerWhiteTheme else: CodeTracerDarkTheme
 
 when defined(js):
+  import std/jsffi
+
   proc defineCodeTracerMonacoThemes*() =
     ## Register both themes with the page's `monaco`. Raises (a JavaScript
     ## error) when Monaco has not loaded; callers that may run before it
     ## catch that and retry later.
     {.emit: "monaco.editor.defineTheme('" & CodeTracerWhiteTheme & "', " & whiteThemeDef & ")\n".}
     {.emit: "monaco.editor.defineTheme('" & CodeTracerDarkTheme & "', " & darkThemeDef & ")\n".}
+
+  proc installMonacoGutterSeparator*(editor: JsObject) {.importjs: """
+    (function(ed) {
+      if (!ed || typeof ed.getDomNode !== 'function') return;
+      function sync() {
+        var root = ed.getDomNode && ed.getDomNode();
+        if (!root || root.classList.contains('ct-shared-editor')) return;
+        var margin = root.querySelector('.margin');
+        if (!margin) return;
+        var sep = margin.querySelector(':scope > .ct-gutter-separator');
+        if (!sep) {
+          sep = document.createElement('div');
+          sep.className = 'ct-gutter-separator';
+          sep.setAttribute('role', 'presentation');
+          margin.appendChild(sep);
+        }
+        var info = ed.getLayoutInfo && ed.getLayoutInfo();
+        if (!info || !info.contentLeft) {
+          sep.style.display = 'none';
+          return;
+        }
+        var rawOpts = ed.getRawOptions ? ed.getRawOptions() : null;
+        var foldingOn = !(rawOpts && rawOpts.folding === false);
+        if (rawOpts && rawOpts.showFoldingControls === 'never') foldingOn = false;
+        var sepLeft = foldingOn
+          ? Math.max(0, Math.round(info.contentLeft) - 19)
+          : Math.max(0, Math.round(info.contentLeft) - 1);
+        sep.style.display = 'block';
+        sep.style.left = sepLeft + 'px';
+        var sl = ed.getScrollLeft ? ed.getScrollLeft() : 0;
+        margin.classList.toggle('margin-scrolled', sl > 0);
+      }
+      sync();
+      if (ed.__ctGutterSepInstalled) return;
+      ed.__ctGutterSepInstalled = true;
+      var disposables = [];
+      if (typeof ed.onDidLayoutChange === 'function') {
+        disposables.push(ed.onDidLayoutChange(sync));
+      }
+      if (typeof ed.onDidScrollChange === 'function') {
+        disposables.push(ed.onDidScrollChange(sync));
+      }
+      if (typeof ed.onDidChangeConfiguration === 'function') {
+        disposables.push(ed.onDidChangeConfiguration(sync));
+      }
+      if (typeof ed.onDidDispose === 'function') {
+        ed.onDidDispose(function() {
+          for (var i = 0; i < disposables.length; i++) {
+            try { disposables[i] && disposables[i].dispose && disposables[i].dispose(); } catch (_) {}
+          }
+          disposables.length = 0;
+        });
+      }
+    })(#)""".}
+    ## Mount and synchronize a 1px vertical `.ct-gutter-separator` inside
+    ## Monaco's `.margin` matching SharedEditor's gutter divider in both Dark
+    ## and Light themes, positioned to the left of the 19px folding lane when
+    ## folding is active or at `contentLeft - 1` when folding is off.
 
 func gutterSlot(class: string; guarded = false): string =
   ## One slot of the gutter. A press on the pointer lane or the number reaches

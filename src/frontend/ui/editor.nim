@@ -57,6 +57,7 @@ from ../viewmodel/viewmodels/editor_vm import
   EditorVM, createEditorVM
 import ./editor_points
 import ../view_vocabulary/editor_replay_classes
+from ../lib/monaco_appearance import installMonacoGutterSeparator
 import ./word_wrap
 # The shared flow line-styling rule over the flow model's window.
 from ../viewmodel/viewmodels/flow_vm import flowStyledLinesOf
@@ -494,15 +495,19 @@ proc toDeltaDecorations(
       else: endIndex
     if hasExplicitCols and rangeEnd <= rangeStart:
       continue
+    let clsStr = if line.class.isNil: "" else: $line.class
+    let isExecLine = "on" in clsStr.splitWhitespace()
+    let opts = js{
+      isWholeLine: (if hasExplicitCols: false
+                    else: isWholeLineStyle(clsStr, classSet = not line.class.isNil)),
+      stickiness: 1,
+      className: line.class,
+      inlineClassName: line.inlineClass}
+    if isExecLine:
+      opts["marginClassName"] = cstring"ct-gutter-exec-row"
     result.add(DeltaDecoration(
       `range`: newMonacoRange(line.line, rangeStart, line.line, rangeEnd),
-      options: js{
-        isWholeLine: (if hasExplicitCols: false
-                      else: isWholeLineStyle(if line.class.isNil: "" else: $line.class,
-                                             classSet = not line.class.isNil)),
-        stickiness: 1,
-        className: line.class,
-        inlineClassName: line.inlineClass}))
+      options: opts))
 
 proc styleLines(
     self: EditorViewComponent,
@@ -2585,6 +2590,7 @@ var onMonacoEditorReady*: proc()
 
 proc createMonacoEditor*(selector: cstring, options: MonacoEditorOptions): MonacoEditor =
   result = monaco.editor.create(jq(selector), options)
+  installMonacoGutterSeparator(cast[JsObject](result))
 
 proc createMonacoEditorIn(host: JsObject; options: MonacoEditorOptions): MonacoEditor
   {.importjs: "monaco.editor.create(#, #)".}
@@ -2619,6 +2625,7 @@ proc createSourceEditorIn(self: EditorViewComponent; host: JsObject;
     result = cast[MonacoEditor](facadeOf(ed))
   else:
     result = createMonacoEditorIn(host, options)
+    installMonacoGutterSeparator(cast[JsObject](result))
   if self.editorView == ViewSource and not self.isExpansion:
     # Soft wrap at the file's mode (`ui/word_wrap`: the configured default,
     # or the file's toggle).

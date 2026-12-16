@@ -106,7 +106,7 @@
 .monaco-editor
   --ct-gutter-breakpoint-size: 1.1ch
   --ct-gutter-trace-size: 1.2ch
-  --ct-gutter-highlight-left: 0.15em
+  --ct-gutter-highlight-left: 0.3125rem
   --ct-gutter-pointer-lane: 0.75em
   // The VCS change indicator's own band.  Narrow, because what goes here is a
   // BAR and not a glyph — the same shape every editor draws for "this line
@@ -122,11 +122,39 @@
   margin-left: 0
   border-bottom-left-radius: calc(max(0rem, 0.375em - 0.125rem))
 
+.monaco-editor .margin
+  background-color: var(--vscode-editorGutter-background, colors-ui-surface-base-panel)
+
+.monaco-editor .margin .ct-gutter-separator
+  position: absolute
+  top: 0
+  bottom: 0
+  width: 1px
+  pointer-events: none
+  z-index: 4
+  background-color: by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.09))
+
+.monaco-editor.vs-dark .margin .ct-gutter-separator
+  background-color: rgba(255, 255, 255, 0.08)
+
+.monaco-editor.vs .margin .ct-gutter-separator
+  background-color: rgba(0, 0, 0, 0.09)
+
+.monaco-editor .margin.margin-scrolled .ct-gutter-separator
+  background-color: var(--vscode-editorGroup-border, rgba(128, 128, 128, 0.28))
+
 .margin-view-overlays
   height: 100%
 
   div
-    background-color: colors-ui-surface-base-panel
+    background-color: transparent
+
+// Continuous full-gutter execution-line highlight across line numbers, VCS,
+// and folding chevron columns in BOTH Monaco (`.cmdr.ct-gutter-exec-row`) and
+// SharedEditor (`> .ct-gutter-exec-row`).
+.monaco-editor .margin-view-overlays .cmdr.ct-gutter-exec-row,
+.monaco-editor .margin-view-overlays > .ct-gutter-exec-row
+  background-color: editor-theme-execution-line !important
 
 .monaco-editor:not(.ct-shared-editor) .margin .margin-view-overlays .folding
   padding-left: 0 !important
@@ -1035,8 +1063,8 @@ line-number-type()
 .ct-shared-editor
   --ct-gutter-pointer-lane: 0.55em
   --ct-gutter-line-gap: 0.05em
-  --ct-gutter-highlight-left: 0.05em
-  --ct-gutter-highlight-size: 0.72em
+  --ct-gutter-highlight-left: 0.3125rem
+  --ct-gutter-highlight-size: 0.8em
   --ct-gutter-glyph-size: 0.62em
 
   // Override legacy `.margin-view-overlays div { background-color: panel }`
@@ -1071,7 +1099,7 @@ line-number-type()
 
   .gutter-highlight-active:before
     left: var(--ct-gutter-highlight-left)
-    transform: translate(-30%, -50%)
+    transform: translate(-40%, -50%)
 
   .gutter .diff-line
     right: 0
@@ -1191,7 +1219,7 @@ editor-execution-pointer()
   editor-execution-pointer()
   -webkit-mask-size: 0.47em
   mask-size: 0.47em
-  transform: translate(-40%, -40%)
+  transform: translate(-40%, -50%)
   z-index: 0
 
 .inline-expanded-value-view

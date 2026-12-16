@@ -229,7 +229,7 @@ type
     lineNumbersFn: JsObject
     darkTheme*: bool
     # DOM
-    host*, root*, guard, margin, marginOverlays, glyphLayer, gutterSeparator,
+    host*, root*, guard, margin, marginOverlays, glyphMargin, glyphLayer, gutterSeparator,
       scrollable, linesContent, overlays, zonesLayer, fullWidthZonesLayer,
       linesLayer, widgetsLayer, cursorsLayer,
       textarea*, vbar, overviewRuler, vslider, hbar, hslider, overlayWidgetsLayer,
@@ -774,17 +774,29 @@ proc fixedSeparatorLeftPx(ed: SharedEditor): int =
 proc fixedContentLeftPx(ed: SharedEditor): int =
   ed.optInt("ctFixedContentLeftPx", 0)
 
+proc rightLanePx(ed: SharedEditor): int =
+  ## Width to the right of the vertical gutter separator, inside `.margin`:
+  ## either the 19px folding chevron lane or, when folding is off in a standard
+  ## code editor, `GutterTextGapPx` so the active/execution line highlight
+  ## spans seamlessly from `.margin` straight into the code column with zero gap.
+  if ed.foldPx > 0: ed.foldPx
+  elif ed.monacoGutter or ed.embeddedField: 0
+  else: GutterTextGapPx
+
 proc gutterSeparatorLeftPx*(ed: SharedEditor): int =
   let fixed = ed.fixedSeparatorLeftPx
   if fixed > 0: return fixed
-  if ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx)
+  let rightLane = ed.rightLanePx
+  if rightLane > 0: max(0, ed.gutterPx - rightLane)
   else: max(0, ed.gutterPx - 1)
 
 proc gutterGapPx*(ed: SharedEditor): int =
-  # When the fold lane is present (`foldPx > 0`), it sits directly between the
-  # gutter separator and the code column so the chevron is centered in a
-  # Monaco-width folding channel without an extra 10px gap to its right.
-  if ed.monacoGutter or ed.foldPx > 0: 0 else: GutterTextGapPx
+  # Both the fold lane (`foldPx > 0`) and the non-folding breathing lane
+  # (`GutterTextGapPx`) live inside `.margin` to the right of the vertical
+  # separator so the active/execution line highlight runs uninterrupted
+  # from x=0 straight into the code column with zero vertical gap.
+  if ed.monacoGutter or ed.foldPx > 0 or not ed.embeddedField: 0
+  else: GutterTextGapPx
 
 proc contentLeftPx*(ed: SharedEditor): int =
   let fixed = ed.fixedContentLeftPx
@@ -1046,15 +1058,13 @@ proc optInt(ed: SharedEditor; name: string; dflt: int): int =
   else: int(jsNum(v))
 
 proc glyphPx(ed: SharedEditor): int =
-  if ed.monacoGutter or ed.embeddedField: ed.optInt("glyphMargin", GlyphMarginPx)
-  else: GlyphMarginPx
+  ed.optInt("glyphMargin", GlyphMarginPx)
 proc decoPx(ed: SharedEditor): int =
   if ed.monacoGutter: ed.optInt("lineDecorationsWidth", LineDecorationsPx)
   elif ed.embeddedField: ed.optInt("lineDecorationsWidth", 0)
   else: LineDecorationsPx
 proc foldPx(ed: SharedEditor): int =
-  if ed.monacoGutter or ed.embeddedField: ed.optInt("folding", FoldingPx)
-  else: FoldingPx
+  ed.optInt("folding", FoldingPx)
 
 proc appendFoldChevron(parent: JsObject; folded: bool) =
   let svg = createSvgEl("svg")
@@ -1109,7 +1119,8 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
     if hasClassToken(c, "on"):
       isExecLine = true
       break
-  if isExecLine: mcls.add "ct-gutter-exec-row "
+  if isExecLine and not hasClassToken(mcls, "ct-gutter-exec-row"):
+    mcls.add "ct-gutter-exec-row "
   if active or highlighted: mcls.add "current-line-margin"
   if mcls.len > 0: row.setClass(cstring(mcls.strip))
   # Monaco's row: the current line's margin highlight, the line decorations
@@ -1117,9 +1128,10 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
   # an element only where there is something to draw, in this order, since
   # the page paints every `div` of the margin's rows with the gutter's
   # ground (`text_editor.styl`) and an empty cell would cover the number.
+  let rightLane = ed.rightLanePx
   let sepW =
     if ed.fixedSeparatorLeftPx > 0: ed.fixedSeparatorLeftPx
-    elif ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx)
+    elif rightLane > 0: max(0, ed.gutterPx - rightLane)
     else: ed.gutterPx
   if active or highlighted:
     let hl = createEl("div")
@@ -1127,7 +1139,7 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
     hl.setStyle("position", "absolute")
     hl.setStyle("top", "0px")
     hl.setStyle("left", "0px")
-    hl.setStyle("width", cstring($sepW & "px"))
+    hl.setStyle("width", "100%")
     hl.setStyle("height", "100%")
     hl.setStyle("pointer-events", "none")
     row.appendChild(hl)
@@ -1137,7 +1149,7 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
     for c in deco.lineDecoClasses: lcls.add " " & c
     ldeco.setClass(cstring(lcls))
     ldeco.setStyle("position", "absolute")
-    ldeco.setStyle("left", cstring($(ed.gutterPx - ed.decoPx - ed.foldPx) & "px"))
+    ldeco.setStyle("left", cstring($(ed.gutterPx - ed.decoPx - rightLane) & "px"))
     ldeco.setStyle("width", cstring($ed.decoPx & "px"))
     ldeco.setStyle("height", cstring($ed.lineHeight & "px"))
     ldeco.setAttr("data-ct-target", "decorations")
@@ -1147,7 +1159,7 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
     let vcsBar = createEl("div")
     vcsBar.setClass(cstring("ct-gutter-vcs-bar " & vcsCls))
     vcsBar.setAttr("data-ct-target", "decorations")
-    vcsBar.setStyle("left", cstring($(ed.gutterPx - ed.decoPx - ed.foldPx + 1) & "px"))
+    vcsBar.setStyle("left", cstring($(ed.gutterPx - ed.decoPx - rightLane + 1) & "px"))
     row.appendChild(vcsBar)
   let num = createEl("div")
   num.setClass(cstring(if active: "line-numbers active-line-number" else: "line-numbers"))
@@ -1155,7 +1167,7 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
   num.setStyle("left", cstring($ed.glyphPx & "px"))
   let numW =
     if ed.fixedSeparatorLeftPx > 0: max(0, sepW - ed.glyphPx - LineDecorationsPx)
-    else: max(0, ed.gutterPx - ed.glyphPx - ed.decoPx - ed.foldPx)
+    else: max(0, ed.gutterPx - ed.glyphPx - ed.decoPx - rightLane)
   num.setStyle("width", cstring($numW & "px"))
   num.setStyle("height", cstring($ed.lineHeight & "px"))
   num.setStyle("line-height", cstring($ed.lineHeight & "px"))
@@ -1395,7 +1407,8 @@ proc render*(ed: SharedEditor) =
   # for the pointer lane and glyph/deco/folding lanes.
   let chars = max(2, len($ed.index.lineCount))
   ed.numberChars = chars
-  let lanes = ed.glyphPx + ed.decoPx + ed.foldPx
+  let rightLane = ed.rightLanePx
+  let lanes = ed.glyphPx + ed.decoPx + rightLane
   let fixedG = ed.fixedGutterPx
   if fixedG > 0:
     ed.gutterPx = fixedG
@@ -1405,7 +1418,13 @@ proc render*(ed: SharedEditor) =
       digits = max(int(jsNum(ed.options["lineNumbersMinChars"])), len($ed.index.lineCount))
     ed.gutterPx = int(round(ed.charWidth * float(digits))) + lanes
   else:
-    let ptrPad = if ed.glyphPx > 0 or ed.foldPx > 0: GutterPointerPadPx else: 6
+    # When `glyphMargin: false`, the execution-line pointer sits at the left
+    # edge of the gutter; give it 18px of pointer + breathing room so it
+    # matches Monaco's left-aligned triangle without crowding line numbers.
+    let ptrPad =
+      if ed.embeddedField and ed.glyphPx == 0 and ed.foldPx == 0: 6
+      elif ed.glyphPx == 0: 18
+      else: 14
     ed.gutterPx = int(ceil(ed.charWidth * float(chars))) + ptrPad + lanes
   # Soft wrap at the text area's width, now that the gutter's is known.
   if ed.updateWrapCols():
@@ -1418,14 +1437,20 @@ proc render*(ed: SharedEditor) =
       let sepLeft = ed.gutterSeparatorLeftPx
       let hlWidth =
         if ed.fixedSeparatorLeftPx > 0: sepLeft
-        elif ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx)
+        elif rightLane > 0: max(0, ed.gutterPx - rightLane)
         else: ed.gutterPx
       {.emit: [ed.margin, ".style.setProperty('--ct-gutter-sep-left', ", cstring($hlWidth & "px"), ");"].}
       ed.gutterSeparator.setStyle("display", "block")
       ed.gutterSeparator.setStyle("left", cstring($sepLeft & "px"))
     else:
       ed.gutterSeparator.setStyle("display", "none")
-  ed.glyphLayer.setStyle("display", if ed.glyphPx == 0: cstring"none" else: cstring"block")
+  let glyphW = cstring($ed.glyphPx & "px")
+  let glyphDisp = if ed.glyphPx == 0: cstring"none" else: cstring"block"
+  if not ed.glyphMargin.isNil:
+    ed.glyphMargin.setStyle("width", glyphW)
+    ed.glyphMargin.setStyle("display", glyphDisp)
+  ed.glyphLayer.setStyle("width", glyphW)
+  ed.glyphLayer.setStyle("display", glyphDisp)
   ed.scrollable.setStyle("left", cstring($ed.contentLeftPx & "px"))
   ed.scrollable.setStyle("width", cstring($(max(0, ed.width - ed.contentLeftPx)) & "px"))
   ed.linesContent.setStyle("top", cstring($(-ed.scrollTop) & "px"))
@@ -3169,7 +3194,7 @@ proc themeRules(dark: bool): string =
   "  box-sizing: border-box; }\n" &
   scope & " .margin .ct-gutter-separator { background: " & gutterSep & "; }\n" &
   scope & " .margin .current-line-margin-both { background: " & activeLineTint & "; border: none; }\n" &
-  scope & " .margin .ct-gutter-exec-row { background: linear-gradient(to right, " & execLineTint & " 0, " & execLineTint & " var(--ct-gutter-sep-left, 100%), transparent var(--ct-gutter-sep-left, 100%)); }\n" &
+  scope & " .margin .ct-gutter-exec-row { background-color: " & execLineTint & "; }\n" &
   scope & " .margin .ct-gutter-exec-row .current-line-margin-both { background: transparent; }\n" &
   scope & " .view-overlays .current-line { background: " & activeLineTint & "; }\n" &
   # The stopped line keeps its own fill: the caret tint is not laid over it,
@@ -3434,16 +3459,18 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   ed.marginOverlays = mo
   # Monaco's glyph margin: the column (`.glyph-margin`, what a user aims at)
   # and the layer its decorations are drawn in (`.glyph-margin-widgets`).
+  let initGlyphW = $ed.glyphPx & "px"
   let gcol = createEl("div")
   gcol.setClass("glyph-margin")
   gcol.styleBox([("position", "absolute"), ("top", "0"), ("left", "0"),
-                 ("width", $GlyphMarginPx & "px"), ("height", "100%"),
+                 ("width", initGlyphW), ("height", "100%"),
                  ("pointer-events", "none")])
   margin.appendChild(gcol)
+  ed.glyphMargin = gcol
   let gl = createEl("div")
   gl.setClass("glyph-margin-widgets")
   gl.styleBox([("position", "absolute"), ("left", "0"),
-               ("width", $GlyphMarginPx & "px")])
+               ("width", initGlyphW)])
   margin.appendChild(gl)
   ed.glyphLayer = gl
   # Vertical gutter separator positioned to the LEFT of the folding lane so
