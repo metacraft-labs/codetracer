@@ -1183,13 +1183,35 @@
               # Copy the .so into ``$out/lib`` and rewrite the RPATH so
               # the runtime lookup uses an ``$ORIGIN/../lib`` reference
               # instead of the sandbox path.
-              find target/release/build -name 'libmcr_emulator.so' -exec cp {} $out/lib/ \;
-              for bin in replay-server virtualization-layers schema-generator; do
-                ${pkgs.patchelf}/bin/patchelf \
-                  --set-rpath '$ORIGIN/../lib' \
-                  "$out/bin/$bin"
-              done
-            '';
+            ''
+            + (
+              if stdenv.isDarwin then
+                ''
+                  # macOS: build.rs links the binaries with an
+                  # ``@loader_path`` rpath and names the library
+                  # ``@rpath/libmcr_emulator.dylib``, so nothing names the
+                  # sandbox; the library goes to ``$out/lib`` and each binary
+                  # gains ``@loader_path/../lib``. patchelf rewrites ELF only,
+                  # and failed here on every darwin build of this package.
+                  find target/release/build -name 'libmcr_emulator.dylib' -exec cp {} $out/lib/ \;
+                  [ -f $out/lib/libmcr_emulator.dylib ] || {
+                    echo "cargo built no libmcr_emulator.dylib" >&2
+                    exit 1
+                  }
+                  for bin in replay-server virtualization-layers schema-generator; do
+                    install_name_tool -add_rpath '@loader_path/../lib' "$out/bin/$bin"
+                  done
+                ''
+              else
+                ''
+                  find target/release/build -name 'libmcr_emulator.so' -exec cp {} $out/lib/ \;
+                  for bin in replay-server virtualization-layers schema-generator; do
+                    ${pkgs.patchelf}/bin/patchelf \
+                      --set-rpath '$ORIGIN/../lib' \
+                      "$out/bin/$bin"
+                  done
+                ''
+            );
 
             doCheck = true;
             checkPhase = ''
