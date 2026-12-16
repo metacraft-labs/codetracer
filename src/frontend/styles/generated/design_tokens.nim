@@ -270,7 +270,7 @@ const
     dtColorsUiIconErrorOnColorHover: ["#fca5a5", "#f7f6f4"],
     dtColorsUiIconErrorPrimary: ["#fca5a5", "#b91c1c"],
     dtColorsUiIconErrorPrimaryHover: ["#f87171", "#991b1b"],
-    dtColorsUiIconHighlightPrimary: ["#ffb957", "#c2410c"],
+    dtColorsUiIconHighlightPrimary: ["#facc15", "#a16207"],
     dtColorsUiIconInformationOnColor: ["#bfdbfe", "#dbeafe"],
     dtColorsUiIconInformationOnColorHover: ["#93c5fd", "#f7f6f4"],
     dtColorsUiIconInformationPrimary: ["#93c5fd", "#1d4ed8"],
