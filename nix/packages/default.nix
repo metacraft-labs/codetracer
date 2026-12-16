@@ -1595,9 +1595,36 @@
               $cargoTestTargets -- --list)
             listed=$(printf '%s\n' "$listing" | grep -c ': test$')
 
+            # ---------------------------------------------------------------
+            # Fourth exclusion: FOUR tests of ``tests/mcp_digest_test.rs``,
+            #
+            #   digest_and_failure_path_on_a_{python,c,rust,nim}_recording
+            #
+            # Each records a real program -- the Python one with
+            # ``codetracer_python_recorder``, the C, Rust and Nim ones with
+            # ``ct-native-replay`` -- and the suite's prerequisite gate fails a
+            # test whose recorder is missing (``DIGEST_TESTS_ALLOW_MISSING``
+            # is the local opt-out). This sandbox has neither recorder and
+            # cannot be given them, so since the suite landed (cbd2f0827) every
+            # build of this package, and so of ``codetracer``, failed here:
+            #
+            #   missing prerequisite: ct-native-replay (CT_NATIVE_REPLAY_PATH,
+            #     PATH, or the codetracer-native-backend sibling)
+            #   test result: FAILED. 1 passed; 4 failed; 1 ignored
+            #
+            # The tests are NOT weakened and NOT made to pass on a missing
+            # recorder: they still fail where one is missing. Unlike the
+            # exclusions above, NO LANE RUNS THESE YET; see codetracer-pm
+            # issues/2026-12-03-codetracer-nix-package-fails-its-backend-manager-check-phase-on-mcp-digest-test.md.
+            # The suite's other tests stay here: the allow-list test needs no
+            # recorder and runs, and the Ruby one is ``#[ignore]``d in source.
             excludedTests=(
               browser_stream_host::tests::a_real_browser_recording_is_a_ct_with_a_complete_boundary_log
               a_native_recording_and_each_of_its_slices_name_the_recording
+              digest_and_failure_path_on_a_python_recording
+              digest_and_failure_path_on_a_c_recording
+              digest_and_failure_path_on_a_rust_recording
+              digest_and_failure_path_on_a_nim_recording
             )
             skipArgs=()
             for excluded in "''${excludedTests[@]}"; do
