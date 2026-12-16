@@ -2773,6 +2773,179 @@
             + "CODETRACER_COMPONENTS_ROOT at $out/components";
         };
 
+        # THE GPUI FRONT-END (`codetracer-gpui`, src/frontend/gpui/), as the
+        # `build-gpui` just recipe builds it, plus the two things that recipe
+        # leaves to the developer's checkout: the Rust shim it loads, and the
+        # design system's faces (`design_fonts.nim` looks in
+        # `<exe dir>/../share/codetracer/fonts`, where this installs them).
+        #
+        # The shim is isonim-gpui's `gpui-nim-shim` crate with `gpui-backend`,
+        # the windowed launch path; that feature carries
+        # `gpui_platform/runtime_shaders`, so no Metal toolchain is needed at
+        # build time (the shaders compile when the window opens). Built here
+        # because isonim-gpui's flake exports no package for it; its lock
+        # holds crates.io sources only, so no cargo hashes are needed. The
+        # binary records the shim's store path (`-d:gpuiShimPath`), so it
+        # never searches the loader path for one.
+        #
+        # `REPLAY_SERVER_BIN` is set by the wrapper because the front-end
+        # finds `replay-server` through `src/common/replay_server_path.nim`,
+        # whose candidates are an override and the checkout the binary was
+        # compiled in; an installed binary has no checkout, so without it no
+        # recording would open. `--set-default`, so a user's own override wins.
+        #
+        # macOS only for now: on Linux the windowed shim also needs the
+        # Wayland, X11 and Vulkan runtime set the dev shell carries
+        # (`CODETRACER_GPUI_RUNTIME_LIB_PATH`), and no Linux build of this
+        # package has been made. ci/test/flake-packages-built-test.sh lists it
+        # as an exception until one is.
+        codetracer-gpui =
+          let
+            # Fenix's stable Rust, as isonim-gpui's own dev shell builds with:
+            # gpui-pre 0.3.5 uses library features newer than nixpkgs' rustc
+            # (`slice_as_array`, stable since 1.93), and it tracks stable.
+            rustPlatformStable = pkgs.makeRustPlatform {
+              cargo = rustVersions.rust-stable;
+              rustc = rustVersions.rust-stable;
+            };
+            shim = rustPlatformStable.buildRustPackage {
+              pname = "gpui-nim-shim";
+              version = "0.0.1";
+              src = "${inputs.isonim-gpui}/rust";
+              cargoLock.lockFile = "${inputs.isonim-gpui}/rust/Cargo.lock";
+              buildAndTestSubdir = "gpui-nim-shim";
+              buildFeatures = [ "gpui-backend" ];
+              # bindgen (core-video's and the font stack's bindings) needs libclang.
+              nativeBuildInputs = [
+                pkgs.pkg-config
+                rustPlatformStable.bindgenHook
+              ];
+              doCheck = false;
+              # Only the C library is the product; the rlib is for the crate's tests.
+              postInstall = ''
+                mkdir -p $out/lib
+                find target -name 'libgpui_nim_shim.dylib' -path '*release*' \
+                  -exec cp {} $out/lib/ \; -quit
+                [ -f $out/lib/libgpui_nim_shim.dylib ] || {
+                  echo "cargo built no libgpui_nim_shim.dylib" >&2
+                  exit 1
+                }
+              '';
+              meta.platforms = [ "aarch64-darwin" ];
+            };
+          in
+          stdenv.mkDerivation {
+            pname = "codetracer-gpui";
+            version = "0.0.1";
+
+            inherit src;
+
+            nativeBuildInputs = [
+              nim-codetracer
+              pkgs.makeWrapper
+            ];
+
+            buildPhase = nativeFrontEndPrelude + ''
+              # `agent_harbor/ah_theme.nim` embeds golden-layout's close icon
+              # through the tracked symlink
+              # `src/public/third_party/golden-layout/dist` ->
+              # `node_modules/golden-layout/dist`, so the repository's
+              # node_modules must be where a checkout has them: the same
+              # derivation (and so the same yarn.lock versions) the Electron
+              # front-end is built from.
+              ln -sf ${node-modules-derivation.out}/bin/node_modules node_modules
+
+              # The recipe's flags are `bf_gpui_nim_args`
+              # (ci/lib/build-freshness.sh). ci/ is not in this source (see
+              # `src` above), so they are restated here; keep the two equal.
+              ${nim-codetracer.out}/bin/nim2 \
+                ${isonimNimPaths} \
+                --mm:orc -d:release --path:src/frontend/viewmodel \
+                --hints:off --warnings:off \
+                -d:gpuiShimPath=${shim}/lib/libgpui_nim_shim.dylib \
+                --nimcache:nimcache \
+                --out:codetracer-gpui \
+                c ./src/frontend/gpui/main.nim
+            '';
+
+            installPhase = ''
+              mkdir -p $out/bin $out/share/codetracer/fonts
+              cp ./codetracer-gpui $out/bin/
+              cp ./resources/third-party-notices.json $out/share/codetracer/
+              # The faces `design_fonts.nim` registers, flat, under the names
+              # it asks for; a missing one fails the build rather than the window.
+              fonts=libs/codetracer-design-system/SpaceGrotesk_Complete/Fonts
+              for f in SpaceGrotesk-Light.otf SpaceGrotesk-Regular.otf \
+                       SpaceGrotesk-Medium.otf SpaceGrotesk-SemiBold.otf \
+                       SpaceGrotesk-Bold.otf; do
+                cp "$fonts/SpaceGrotesk_OTF/$f" $out/share/codetracer/fonts/
+              done
+              for f in SpaceMono-Regular.ttf SpaceMono-Bold.ttf \
+                       SpaceMono-Italic.ttf SpaceMono-BoldItalic.ttf; do
+                cp "$fonts/Space_Mono/$f" $out/share/codetracer/fonts/
+              done
+              wrapProgram $out/bin/codetracer-gpui \
+                --set-default REPLAY_SERVER_BIN ${db-backend}/bin/replay-server
+            '';
+
+            passthru = { inherit shim; };
+            meta.mainProgram = "codetracer-gpui";
+            meta.platforms = [ "aarch64-darwin" ];
+          };
+
+        # THE ZGUI FRONT-END (`codetracer-zgui`, src/frontend/zgui/), as the
+        # `build-zgui` just recipe builds it, against isonim-zgui's own shim
+        # package (the `isonim-zgui` input in flake.nix says why it is a flake
+        # input). The binary records the shim's store path (`-d:zguiShimPath`).
+        # `REPLAY_SERVER_BIN` as for `codetracer-gpui`. The editor's sheets
+        # (`--build-root`, `installEditorSheets`) are the Electron package's
+        # styles; until `codetracer` builds on darwin this package ships
+        # without them, and the window reports each missing sheet on stderr
+        # and draws the editor without its decorations. macOS only for now,
+        # as `codetracer-gpui`.
+        codetracer-zgui =
+          let
+            shim = inputs.isonim-zgui.packages.${system}.shim;
+            shimLib = "${shim}/lib/libzgui_nim_shim.${if stdenv.isDarwin then "dylib" else "so"}";
+          in
+          stdenv.mkDerivation {
+            pname = "codetracer-zgui";
+            version = "0.0.1";
+
+            inherit src;
+
+            nativeBuildInputs = [
+              nim-codetracer
+              pkgs.makeWrapper
+            ];
+
+            buildPhase = nativeFrontEndPrelude + ''
+              # src/frontend/zgui/config.nims adds isonim-zgui's sources from
+              # this variable when no workspace checkout is beside the tree.
+              export ISONIM_ZGUI_SRC="${inputs.isonim-zgui}/src"
+              ${nim-codetracer.out}/bin/nim2 \
+                ${isonimNimPaths} \
+                --mm:orc -d:release --hints:off --warnings:off \
+                --path:src/frontend/viewmodel \
+                -d:zguiShimPath=${shimLib} \
+                --nimcache:nimcache \
+                --out:codetracer-zgui \
+                c ./src/frontend/zgui/main.nim
+            '';
+
+            installPhase = ''
+              mkdir -p $out/bin $out/share/codetracer
+              cp ./codetracer-zgui $out/bin/
+              cp ./resources/third-party-notices.json $out/share/codetracer/
+              wrapProgram $out/bin/codetracer-zgui \
+                --set-default REPLAY_SERVER_BIN ${db-backend}/bin/replay-server
+            '';
+
+            passthru = { inherit shim; };
+            meta.mainProgram = "codetracer-zgui";
+            meta.platforms = [ "aarch64-darwin" ];
+          };
+
         # AppImage-based package for end-user distribution.
         # Wraps the pre-built AppImage with desktop integration and bundles
         # a copy of bpftrace for capabilities-based process monitoring.
