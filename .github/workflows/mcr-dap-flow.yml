@@ -155,7 +155,7 @@ jobs:
           #   ct-mcr accepts the `replay-worker --parent-pid` that this
           #   native-backend passes (see setup-db-backend-siblings/action.yml).
           siblings: |
-            codetracer-native-recorder=${{ github.event.inputs.native_recorder_ref || 'f31b729ab5c307900c31a47d87f35166a57f48ca' }}
+            codetracer-native-recorder=${{ github.event.inputs.native_recorder_ref || 'a050f09a929c2eded4edda90ba48665a5eb15fd5' }}
             codetracer-native-backend=${{ github.event.inputs.native_backend_ref || '599b25facf20c1d811ac08a840c69f6219ac248c' }}
             # A bare name takes the revision this commit's repro.lock pins. Only a
             # sibling the public lock cannot carry is named by commit, at its home's
