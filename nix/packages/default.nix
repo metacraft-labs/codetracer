@@ -277,6 +277,51 @@
       isonimNimPaths = pkgs.lib.concatMapStringsSep " " (
         name: ''--path:"$ISONIM_STAGE/${name}/src"''
       ) isonimSiblings;
+
+      # What every NATIVE Nim front-end (`codetracer-tui`, `codetracer-gpui`,
+      # `codetracer-zgui`) compiles against, written once: the staged isonim
+      # siblings, the Yoga sources the staged ``isonim`` lacks, and the sibling
+      # libraries ``config.nims`` reads from ``*_SRC`` variables. Each derivation
+      # appends only what is its own (the TUI's grammar archive, a shim path).
+      nativeFrontEndPrelude = prepareIsonimSiblings + ''
+        # YOGA, WHICH THE STAGED ``isonim`` DOES NOT CARRY.
+        #
+        # ``prepareIsonimSiblings`` copies the ``isonim`` flake input, and
+        # that input is a ``github:`` TARBALL: submodule content is not in
+        # it, so ``src/isonim/layout/yoga`` arrives empty and
+        # ``yoga_bindings.nim``'s 40-odd ``{.compile.}`` pragmas fail on
+        # the first file. See the ``isonim-yoga`` input in flake.nix for
+        # why it is pinned by sha and why ``isonim`` itself was not
+        # refetched with ``submodules=1``.
+        #
+        # Staged HERE rather than in ``prepareIsonimSiblings`` because only
+        # the native front-ends compile the C++ branch; the JS-target
+        # derivations that share that helper would pay for a copy they
+        # never read.
+        mkdir -p "$ISONIM_STAGE/isonim/src/isonim/layout/yoga"
+        cp -a ${inputs.isonim-yoga}/. \
+          "$ISONIM_STAGE/isonim/src/isonim/layout/yoga/"
+        chmod -R u+w "$ISONIM_STAGE/isonim/src/isonim/layout/yoga"
+        # Fail HERE, naming the input, rather than 40 lines into a nim
+        # compile that reports a missing file and not a missing pin.
+        if [ ! -f "$ISONIM_STAGE/isonim/src/isonim/layout/yoga/yoga/YGConfig.cpp" ]; then
+          echo "the isonim-yoga input does not look like a Yoga checkout:" >&2
+          echo "  no yoga/YGConfig.cpp under ${inputs.isonim-yoga}" >&2
+          exit 1
+        fi
+
+        # The sibling libraries config.nims puts on the path from these
+        # variables, as the codetracer package sets them: a native front-end's
+        # import chain reaches src/ct_test (certificate_content_id_native.nim ->
+        # `import runquota_process`), and without RUNQUOTA_SRC the build
+        # stopped at "cannot open file: runquota_process".
+        export RUNQUOTA_SRC="${inputs.runquota}"
+        export CODETRACER_TRACE_FORMAT_NIM_SRC="${inputs.codetracer-trace-format-nim}/src"
+        export CODETRACER_RESULTS_SRC="${inputs.nim-results}"
+        export IO_MON_SRC="${inputs.io-mon}/src"
+        export NIM_STACKABLE_HOOKS_SRC="${inputs.nim-stackable-hooks}/src"
+        export TEST_CERTIFICATES_TOOLS_SRC="${inputs.test-certificates-tools}/src"
+      '';
     in
     {
       packages = rec {
@@ -2639,33 +2684,7 @@
             pkgs.tree-sitter # the runtime: the link line ends in -ltree-sitter
           ];
 
-          buildPhase = prepareIsonimSiblings + ''
-            # YOGA, WHICH THE STAGED ``isonim`` DOES NOT CARRY.
-            #
-            # ``prepareIsonimSiblings`` copies the ``isonim`` flake input, and
-            # that input is a ``github:`` TARBALL: submodule content is not in
-            # it, so ``src/isonim/layout/yoga`` arrives empty and
-            # ``yoga_bindings.nim``'s 40-odd ``{.compile.}`` pragmas fail on
-            # the first file. See the ``isonim-yoga`` input in flake.nix for
-            # why it is pinned by sha and why ``isonim`` itself was not
-            # refetched with ``submodules=1``.
-            #
-            # Staged HERE rather than in ``prepareIsonimSiblings`` because
-            # this is the only derivation that compiles the C++ branch; the
-            # JS-target derivations that share that helper would pay for a
-            # copy they never read.
-            mkdir -p "$ISONIM_STAGE/isonim/src/isonim/layout/yoga"
-            cp -a ${inputs.isonim-yoga}/. \
-              "$ISONIM_STAGE/isonim/src/isonim/layout/yoga/"
-            chmod -R u+w "$ISONIM_STAGE/isonim/src/isonim/layout/yoga"
-            # Fail HERE, naming the input, rather than 40 lines into a nim
-            # compile that reports a missing file and not a missing pin.
-            if [ ! -f "$ISONIM_STAGE/isonim/src/isonim/layout/yoga/yoga/YGConfig.cpp" ]; then
-              echo "the isonim-yoga input does not look like a Yoga checkout:" >&2
-              echo "  no yoga/YGConfig.cpp under ${inputs.isonim-yoga}" >&2
-              exit 1
-            fi
-
+          buildPhase = nativeFrontEndPrelude + ''
             # WHY THE OVERRIDE IS SET RATHER THAN LEFT TO THE PROBE.
             # `scripts/build-tui-grammars.sh` resolves the tree-sitter runtime
             # through four routes and refuses to guess; `CT_TREE_SITTER_LIB_DIR`
@@ -2687,18 +2706,6 @@
             # developer's link against the same runtime.
             read -r -a ts_flags < <(sed 's/^/--passL:/; s/ / --passL:/g' \
               build/grammars/tui-link-flags.txt)
-
-            # The sibling libraries config.nims puts on the path from these
-            # variables, as the codetracer package sets them: the TUI's import
-            # chain reaches src/ct_test (certificate_content_id_native.nim ->
-            # `import runquota_process`), and without RUNQUOTA_SRC the build
-            # stopped at "cannot open file: runquota_process".
-            export RUNQUOTA_SRC="${inputs.runquota}"
-            export CODETRACER_TRACE_FORMAT_NIM_SRC="${inputs.codetracer-trace-format-nim}/src"
-            export CODETRACER_RESULTS_SRC="${inputs.nim-results}"
-            export IO_MON_SRC="${inputs.io-mon}/src"
-            export NIM_STACKABLE_HOOKS_SRC="${inputs.nim-stackable-hooks}/src"
-            export TEST_CERTIFICATES_TOOLS_SRC="${inputs.test-certificates-tools}/src"
 
             ${nim-codetracer.out}/bin/nim2 \
               ${isonimNimPaths} \
