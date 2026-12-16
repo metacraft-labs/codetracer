@@ -1041,13 +1041,20 @@ proc createRequestPanelVM*(store: ReplayDataStore): RequestPanelVM =
         let args = %*{"start": w.start, "limit": w.count,
                       "filters": {"method": m, "statusClass": st,
                                   "urlContains": q}}
+        # Subscribe to `recordedTotal` as well as `windowRevision` so if an
+        # early startup window request fails before the trace finishes loading
+        # (clearing `lastKey`), the first successful count poll retries it.
+        discard store.requestSpans.recordedTotal.val
         let key = $args & "|" & $store.requestSpans.windowRevision.val
         if key == lastKey:
           return
         lastKey = key
         onComplete(store.backend.send("ct/load-request-spans", args),
           proc(response: JsonNode) =
-            if not responseSucceeded(response) or key != lastKey:
+            if key != lastKey:
+              return
+            if not responseSucceeded(response):
+              lastKey = ""
               return
             let body = responseBody(response)
             var rows: seq[RequestRecord] = @[]
@@ -1064,6 +1071,8 @@ proc createRequestPanelVM*(store: ReplayDataStore): RequestPanelVM =
                   if r.id == vm.selectedId:
                     at = i
               selectedIndex.val = at),
-          proc(message: string) = discard)
+          proc(message: string) =
+            if key == lastKey:
+              lastKey = "")
 
     vm

@@ -1805,6 +1805,9 @@ proc flowEventValue*(self: FlowComponent, event: FlowLayoutEvent, stepCount: int
     else:
       ("", "", "")
 
+  if name.len == 0:
+    return nil
+
   let fullText = $event.text
   let inlineText = sanitizeInlineFlowText(fullText)
   if kind in {EventLogKind.Write, EventLogKind.WriteStderr} and
