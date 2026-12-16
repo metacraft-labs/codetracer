@@ -1379,7 +1379,7 @@ src/frontend/styles/components/button.styl :: mask-image: ICON_ORIGIN
 ci/test/ui-design-decisions.py :: ORIGIN_KIND_ICON = re.compile(r"origin-icons/")
 ```
 
-### D-69: The step buttons draw code lines, and the line they land on is orange
+### D-69: The step buttons draw code lines, and the line they land on turns yellow
 
 Step in, step out and their two reverses each show two short code lines and a
 bent arrow between them. The indented line is inside the called function. The
@@ -1388,13 +1388,16 @@ reverse one; it heads RIGHT, into the indented line, to step in and LEFT, to
 the outer line, to step out. At rest the whole icon is in the button's
 colour. While the button is hovered or pressed (or has key focus, hover's
 keyboard twin) the line the step lands on turns
-`colors/ui/icon/highlight/primary` (Dark #FFB957, Light orange/700). A
-disabled button never shows it. (Nikolay, 2026-12-16; artwork from his
-`CodeTracer/Icons/main-nav-icons`.)
+`colors/ui/icon/highlight/primary` (Dark yellow/400 #FACC15, Light yellow/700
+#A16207: the same yellow as the editor's current-row arrow,
+`editor-theme-execution-pointer`). A disabled button never shows it.
+(Nikolay, 2026-12-16; artwork from his `CodeTracer/Icons/main-nav-icons`;
+the colour was first #FFB957 / orange/700, then matched to the arrow the
+same day.)
 
 Next, reverse next, continue and reverse continue do the same with the part
-that shows where they stop: next's line and continue's dot turn orange on
-hover, press and key focus (Nikolay, 2026-12-16). Lines take the orange as a
+that shows where they stop: next's line and continue's dot turn yellow on
+hover, press and key focus (Nikolay, 2026-12-16). Lines take the yellow as a
 stroke, the dot as a fill.
 
 Before, each icon was a box with an arrow wrapped round it: a hollow box meant
