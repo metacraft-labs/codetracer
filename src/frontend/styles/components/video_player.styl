@@ -217,16 +217,12 @@ vp-divider()
   .ct-vp-spatial-in
     vp-icon-button(ICON_PLUS_SM)
 
-  // The image's zoom: read-only, so text, not a box.
+  // The zoom level between − and +, a button: a click sets 100%, and it
+  // shows the active line while at 100% (it replaced a separate "100%"
+  // button). One width for "Fit", "100%" and "150%", so − and + stay put.
   .ct-vp-spatial-readout
-    display: inline-block
-    min-width: 2.75rem
-    flex: 0 0 auto
-    text-align: center
-    font-size: 0.75rem
+    min-width: 3.25rem
     font-variant-numeric: tabular-nums
-    color: colors-ui-text-primary-body
-    user-select: none
 
   .ct-vp-tool-icon
     mask-icon(ICON_CURSOR)

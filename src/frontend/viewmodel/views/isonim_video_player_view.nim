@@ -313,9 +313,9 @@ proc spatialFitBtnClass(vm: VideoPlayerVM): string =
 
 proc spatial100BtnClass(vm: VideoPlayerVM): string =
   if vm.spatialZoomMode.val == szActual100:
-    "ct-vp-spatial-btn ct-vp-spatial-100 is-active"
+    "ct-vp-spatial-btn ct-vp-spatial-100 ct-vp-spatial-readout is-active"
   else:
-    "ct-vp-spatial-btn ct-vp-spatial-100"
+    "ct-vp-spatial-btn ct-vp-spatial-100 ct-vp-spatial-readout"
 
 proc toolInspectBtnClass(vm: VideoPlayerVM): string =
   if vm.isLiveMode.val:
@@ -472,16 +472,15 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
                  title = "Fit frame inside panel preserving aspect ratio with black letterbox",
                  onclick = onSpatialFitClick(vm)):
             text "Fit"
-          button(class = spatial100BtnClass(vm),
-                 title = "Native 1:1 pixel scale (100%)",
-                 onclick = onSpatial100Click(vm)):
-            text "100%"
           button(class = "ct-vp-spatial-btn ct-vp-spatial-out is-step",
                  title = "Zoom out image viewport",
                  onclick = onSpatialZoomOutClick(vm)):
             discard
-          span(class = "ct-vp-spatial-readout",
-               title = "Spatial image scale (separate from Row 2 timeline Precision)"):
+          ## The zoom level, and the way back to 100%: one control
+          ## (Nikolay, 2026-12-16; there was a separate "100%" button too).
+          button(class = spatial100BtnClass(vm),
+                 title = "Zoom level. Click for 100% (one screen pixel per frame pixel)",
+                 onclick = onSpatial100Click(vm)):
             text vm.spatialZoomLabel()
           button(class = "ct-vp-spatial-btn ct-vp-spatial-in is-step",
                  title = "Zoom in image viewport",

@@ -1522,6 +1522,9 @@ both themes draw it in their own colours:
   pixel picker, the Inspect and Pan tools, fit and zoom out / in. A tool or zoom
   that is on shows the shared active line (D-66). The draw-call and frame
   steppers carry the words "Draw call" and "Frame".
+- **Zoom.** One zoom level sits between − and +. It is a button: a click sets
+  100%, and it shows the active line while at 100%. There was a separate
+  "100%" button, which showed the same number twice. (Nikolay, 2026-12-16.)
 - **Badges.** The mode (History / Live) and the speed ("Paused", "▶ 2×") are the
   Design System badge, subtle: Live is green and playing is blue.
 - **Sliders.** The three timeline sliders use the shared slider: a 3px
@@ -1552,6 +1555,7 @@ src/frontend/styles/components/shared_widgets.styl :: SLIDER_FILL_COLOR = colors
 src/frontend/styles/components/video_player.styl :: ds-badge('.ct-vp-mode-dot')
 src/frontend/styles/components/video_player.styl :: vp-icon-button(ICON_PLAY)
 src/frontend/styles/components/video_player.styl :: vp-icon-button(ICON_PICKER)
+src/frontend/viewmodel/views/isonim_video_player_view.nim :: "ct-vp-spatial-btn ct-vp-spatial-100 ct-vp-spatial-readout is-active"
 src/frontend/styles/components/video_player.styl :: font-weight: by-mode(300, 400)
 src/frontend/styles/components/video_player.styl :: background: colors-ui-surface-base-canvas
 src/frontend/styles/components/video_player.styl :: animation: none
