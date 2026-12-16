@@ -2609,6 +2609,13 @@
           # not trace Nim at all. `--set-default`: a user's own value wins.
           # `ci/test/packaged-nim-tracing.sh` runs this wrapper's environment.
           #
+          # `ct replay` starts the desktop with the `electron` it finds on
+          # PATH (`electronExe`, src/common/paths.nim), and this package put
+          # none there: `runtimeDeps` carries `pkgs.electron`, but only
+          # `$out/bin` was on the wrapper's PATH, so an installed `ct replay`
+          # exec'd an empty path and exited 1 with no message. The same
+          # `pkgs.electron` now goes on PATH after `$out/bin`.
+          #
           # The libraries `ct` loads with dlopen go on the loader's search
           # path: `LD_LIBRARY_PATH` on Linux. On macOS dyld reads neither that
           # nor the Linux names, so they go on `DYLD_FALLBACK_LIBRARY_PATH`,
@@ -2621,7 +2628,7 @@
             wrapProgram $out/bin/ct \
               --set-default CODETRACER_NIMSUGGEST ${nim-fork}/libexec/nimsuggest \
               --set-default CODETRACER_NIM_LS_COMMAND ${pkgs.nimlangserver}/bin/nimlangserver \
-              --prefix PATH : $out/bin:${pkgs.lib.makeBinPath [ cargo-stylus ]} \
+              --prefix PATH : $out/bin:${pkgs.lib.makeBinPath [ cargo-stylus pkgs.electron ]} \
               --prefix ${if stdenv.hostPlatform.isDarwin then "DYLD_FALLBACK_LIBRARY_PATH" else "LD_LIBRARY_PATH"} : ${
                 pkgs.lib.makeLibraryPath [
                   pkgs.openssl

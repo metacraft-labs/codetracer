@@ -64,7 +64,14 @@ report() { # report <ui> <rc: 0 ok> <message>
 launch() { # launch <ui> <component-args...>
 	local ui="$1"; shift
 	if [ -n "${ct}" ]; then
-		if [ "${ui}" = electron ]; then cmd=("${ct}" replay "$@"); else cmd=("${ct}" replay "--ui=${ui}" "$@"); fi
+		# `ct replay`'s positional argument is a program-name pattern; a
+		# recording FOLDER is `--trace-folder`, which ct also translates for
+		# the component it hands off to (src/ct/ui_selection.nim).
+		local a args=()
+		for a in "$@"; do
+			if [ "${a}" = "${trace}" ]; then args+=(--trace-folder "${a}"); else args+=("${a}"); fi
+		done
+		if [ "${ui}" = electron ]; then cmd=("${ct}" replay "${args[@]}"); else cmd=("${ct}" replay "--ui=${ui}" "${args[@]}"); fi
 	elif [ -n "${bin_dir}" ]; then
 		cmd=("${bin_dir}/codetracer-${ui}" "$@")
 	else
