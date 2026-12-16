@@ -804,7 +804,8 @@ when defined(js):
   align-items: center;
   gap: 1px;
   height: 22px;
-  padding: 2px;
+  /* D-70: no inner padding, so each button is 20px tall (was 16). */
+  padding: 0;
   border: 1px solid #3a3a3a;
   border-radius: 4px;
   background: #1b1b1b;
@@ -816,11 +817,11 @@ when defined(js):
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 16px;
+  width: 20px;   /* the global `button` flex-basis makes it 28px wide */
+  height: 20px;  /* D-70: 20px, the dense floor (was 16) */
   padding: 0;
   border: 0;
-  border-radius: 2px;
+  border-radius: 3px;
   background: transparent;
   color: #919191;
   cursor: pointer;

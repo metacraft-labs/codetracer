@@ -982,22 +982,25 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
 
 .auto-hide-strip-tab-hide
   display: block
-  flex: 0 0 1rem
-  width: 1rem
-  height: 1rem
-  margin-top: 0.25rem
+  // D-70: drawn 16px, clicked 20x20.  The box is 20px with the 16px mask
+  // centred; -2px margins give the space back, so nothing moves.
+  flex: 0 0 1.25rem
+  width: 1.25rem
+  height: 1.25rem
+  margin: -0.125rem
+  margin-top: 0.125rem
   tab-icon(url('../../public/resources/shared/close_sm.svg'), 1rem 1rem)
 
 #auto-hide-strip-right .auto-hide-strip-tab-hide
   order: -1
-  margin-top: 0
-  margin-bottom: 0.25rem
+  margin-top: -0.125rem
+  margin-bottom: 0.125rem
 
 // Status-bar tabs (Nikolay, 2026-10-17): the same ×, after the label on the
 // row, 4px from it.
 #auto-hide-bottom-strip .auto-hide-strip-tab-hide
-  margin-top: 0
-  margin-left: 0.25rem
+  margin-top: -0.125rem
+  margin-left: 0.125rem
 
 // ...and 4px from the tab's right end, not the tab's usual 8px (Nikolay,
 // 2026-10-17).  Only the tab carrying the ×; the label side keeps its 8px.

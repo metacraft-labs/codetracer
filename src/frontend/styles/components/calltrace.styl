@@ -460,7 +460,20 @@
     align-items: center
     justify-content: center
     margin-right: 0.25em
-    z-index: 2
+    // D-70: clicked 20px wide, drawn 14px — an invisible area 6px past its
+    // right side (the left is cut off by the row's edge at the top level), so
+    // the tree's indent does not move.  z-index 3, one above `.call-text`
+    // (2), which comes later in the row and would otherwise cover the area.
+    z-index: 3
+    position: relative
+
+    &::after
+      content: ""
+      position: absolute
+      top: 0
+      bottom: 0
+      left: 0
+      right: -0.375rem
 
     .collapse-call-img
       width: 0.875em
@@ -482,9 +495,10 @@
       &.active
         background-image: url(CALLTRACE_ACTIVE_EXPAND_IMG) !important
 
+    // D-70: a status dot is at least 6px (was 4px).
     .dot-call-img
-      width: 0.25em
-      height: 0.25em
+      width: 0.375em
+      height: 0.375em
       background-image: url(CALLTRACE_DOT_IMG);
       background-size: cover;
       background-position: center;

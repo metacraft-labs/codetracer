@@ -3266,11 +3266,17 @@ proc installSharedEditorStyles() =
 .ct-shared-editor .scrollbar { z-index: 10; background: transparent; }
 .ct-shared-editor .scrollbar.vertical { cursor: default; }
 .ct-shared-editor .scrollbar.vertical .ct-overview-ruler {
-  position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+  position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  overflow: hidden; }
 .ct-shared-editor .scrollbar.vertical .ct-overview-tick {
   position: absolute; border-radius: 1px; pointer-events: auto; cursor: pointer;
   opacity: 0.88; transition: opacity 100ms ease, transform 100ms ease; }
 .ct-shared-editor .scrollbar.vertical .ct-overview-tick:hover { opacity: 1; }
+/* D-70: a 2x3 tick is drawn small but clicked big: an invisible 11px-tall
+   band the full width of the ruler (14px) is its click and tooltip area. */
+.ct-shared-editor .scrollbar.vertical .ct-overview-tick::after {
+  content: ""; position: absolute; top: -4px; bottom: -4px;
+  left: -14px; right: -14px; }
 .ct-shared-editor[data-ct-overview-ruler="false"] .ct-overview-ruler { display: none; }
 .ct-shared-editor .scrollbar.vertical .slider {
   position: absolute; right: 3px; width: 4px; border-radius: 999px; z-index: 2;
