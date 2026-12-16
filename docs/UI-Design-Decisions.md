@@ -1577,6 +1577,42 @@ src/frontend/viewmodel/views/isonim_video_player_view.nim :: display = modeBadge
 src/frontend/styles/components/frame_viewer.styl :: ds-badge()
 ```
 
+### D-74: The Shader Debugger reads as the editor
+
+The visual replay Shader Debugger had not been polished. Its look was ~330 lines
+of CSS with fixed dark colours (Dracula hex for the code, an indigo current
+line), injected by the view at run time, so the light theme kept a dark pane.
+All of it now lives in `shader_debug.styl` on the `mapped` tokens:
+
+- **Bars.** The title bar and the step bar sit on the panel's fill, 40px high,
+  8px from the sides, split by `border/secondary` lines, as the Video Player's
+  (D-73). Interface text is Space Grotesk at 300 in dark and 400 in light; the
+  pixel and step numbers have tabular figures. The stage ("fragment / main")
+  is program data, in Space Mono.
+- **Buttons.** First, Back, Step and Last are 24px icon buttons in the shared
+  look (D-41, D-70) with the Video Player's icons: to start, the chevrons, to
+  end. Each has a tooltip ("First step", "Step back", "Step forward", "Last
+  step"); the word stays in the button for screen readers. They were text
+  buttons.
+- **Source.** It reads as the editor: 24px lines, the editor's resting line
+  numbers (`line-number-type()` at LINE_NUMBER_OPACITY) and its syntax
+  tokens. The current step is the editor's execution line: the
+  `execution-line` band, the yellow arrow and a full-strength number, as the
+  Variables panel's code line draws it. A long line is never cut short; the
+  source scrolls sideways.
+- **Inspector.** Instruction, Variables and Registers are one section look,
+  16px apart, with sentence-case titles (they were 8.5–9px capitals). Rows
+  take the Variables panel's colours: the name in `syntax/plain`, the type in
+  `body-subtle`, the value in `syntax/number`, never under 12px.
+
+```guard
+src/frontend/styles/components/shader_debug.styl :: font-weight: by-mode(300, 400)
+src/frontend/styles/components/shader_debug.styl :: sd-icon-button(ICON_TO_START)
+src/frontend/styles/components/shader_debug.styl :: background-color: editor-theme-execution-line
+src/frontend/styles/components/shader_debug.styl :: editor-execution-pointer()
+src/frontend/styles/components/shader_debug.styl :: color: colors-editor-syntax-keyword
+```
+
 ## Focus rules
 
 Agreed by Nikolay on 2026-11-02, from
