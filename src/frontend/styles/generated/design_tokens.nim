@@ -70,6 +70,7 @@ type
     dtColorsUiIconErrorOnColorHover = "colors/ui/icon/error/on-color-hover"
     dtColorsUiIconErrorPrimary = "colors/ui/icon/error/primary"
     dtColorsUiIconErrorPrimaryHover = "colors/ui/icon/error/primary-hover"
+    dtColorsUiIconHighlightPrimary = "colors/ui/icon/highlight/primary"
     dtColorsUiIconInformationOnColor = "colors/ui/icon/information/on-color"
     dtColorsUiIconInformationOnColorHover = "colors/ui/icon/information/on-color-hover"
     dtColorsUiIconInformationPrimary = "colors/ui/icon/information/primary"
@@ -212,7 +213,7 @@ type
     dtEditorThemeRuleVariableReadonly = "editor-theme/rule/variable.readOnly"
 
 const
-  DesignTokenCount* = 140
+  DesignTokenCount* = 141
     ## The design system's own `mapped` colour tokens; the editor-theme
     ## members follow them in the enum.
   DesignTokenHex*: array[DesignToken, array[DesignMode, string]] = [
@@ -269,6 +270,7 @@ const
     dtColorsUiIconErrorOnColorHover: ["#fca5a5", "#f7f6f4"],
     dtColorsUiIconErrorPrimary: ["#fca5a5", "#b91c1c"],
     dtColorsUiIconErrorPrimaryHover: ["#f87171", "#991b1b"],
+    dtColorsUiIconHighlightPrimary: ["#ffb957", "#c2410c"],
     dtColorsUiIconInformationOnColor: ["#bfdbfe", "#dbeafe"],
     dtColorsUiIconInformationOnColorHover: ["#93c5fd", "#f7f6f4"],
     dtColorsUiIconInformationPrimary: ["#93c5fd", "#1d4ed8"],

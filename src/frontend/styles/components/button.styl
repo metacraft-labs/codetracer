@@ -498,7 +498,8 @@ button
 // have either failure: there is no asset to leave undefined and no colour to
 // bake in.
 //
-// This rule sizes them and nothing else. No `fill` or `stroke` here: those
+// This rule sizes them and nothing else. No `fill` or `stroke` here (only
+// the D-69 highlights below get one, on hover and press): those
 // are `currentColor` on the paths themselves, and a CSS `fill` would override
 // the `fill="none"` that the stroked marks need on their arrow.
 .ct-control-mark
@@ -506,8 +507,8 @@ button
   // fixed the HEIGHT at 1em and let the width follow the artwork's aspect
   // ratio. So does this. `height` alone is deliberate — an SVG with a
   // `viewBox` has an intrinsic ratio, so `width: auto` resolves from it, and
-  // the strip's marks are not all square: two are `0 0 18 17` and would be
-  // scaled to fit an 18-unit width inside a 1em box, drawing them ~6% smaller
+  // the strip's marks are not all square: four are `0 0 15 17` and would be
+  // squeezed into a square 1em box, drawing them smaller
   // than the same file used to draw. Sizing by height reproduces the old
   // rendering exactly, and leaves the square marks unchanged.
   width: auto
@@ -544,6 +545,23 @@ button
   // proportions; only the stroke stops being scaled with them.
   path, line, polyline, polygon, circle, rect, ellipse
     vector-effect: non-scaling-stroke
+
+// D-69: the part of a mark that shows where the command stops is its
+// highlight: the step marks' target line, next/reverse next's line and
+// continue/reverse continue's dot. At rest it is `currentColor` like the rest
+// of the mark; it turns orange only while the button is hovered, pressed, or
+// has key focus (hover's keyboard twin), and never on a disabled button. The
+// CSS `stroke`/`fill` properties outrank the markup's presentation
+// attributes. Lines (`fill="none"`) take the stroke and dots take the fill,
+// so neither grows a second outline or loses its `fill="none"`.
+button:hover:not(:disabled) > .ct-control-mark .ct-control-mark-highlight[fill="none"]
+button:active:not(:disabled) > .ct-control-mark .ct-control-mark-highlight[fill="none"]
+button:focus-visible:not(:disabled) > .ct-control-mark .ct-control-mark-highlight[fill="none"]
+  stroke: colors-ui-icon-highlight-primary
+button:hover:not(:disabled) > .ct-control-mark .ct-control-mark-highlight[fill="currentColor"]
+button:active:not(:disabled) > .ct-control-mark .ct-control-mark-highlight[fill="currentColor"]
+button:focus-visible:not(:disabled) > .ct-control-mark .ct-control-mark-highlight[fill="currentColor"]
+  fill: colors-ui-icon-highlight-primary
 
 // D-38: every icon below is a Design System icon painted in the button's
 // text colour (`button-icon`), not a picture named by a `ct-images-*`
