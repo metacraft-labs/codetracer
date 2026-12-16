@@ -1415,6 +1415,54 @@ src/frontend/viewmodel/views/debug_control_marks.nim :: highlightedFill(Continue
 src/frontend/styles/components/button.styl :: fill: colors-ui-icon-highlight-primary
 ```
 
+### D-70: Click areas follow the dense code-editor sizes
+
+Every click target is at least 24 x 24 px. In dense rows and toolbars 20 px is
+the floor, and a target smaller than that is allowed only when the whole row it
+sits in is the target. Icons keep their Design System artwork (16px; the
+chevron inside it is drawn 4 x 8, D-38). Status symbols (error, warning, info)
+are drawn about 10 px, and a status dot that is not clicked is at least 6 px.
+(Nikolay, 2026-12-16, from WCAG 2.2 SC 2.5.8, Apple's macOS minimum of 20 px
+and the sizes VS Code and JetBrains use.)
+
+Where a small icon must keep its look, its click area grows without moving
+anything: either the element's box grows and a negative margin gives the space
+back (the icon is a centred mask of fixed size), or an invisible `::after`
+covers the larger area. This applies to:
+
+- the editor scrollbar's marks: drawn 2 x 3, clicked across the ruler's whole
+  14px width and 11px tall (the area is clipped to the ruler, so it never
+  covers code);
+- the Variables expand arrow: 20 x 22 (was 15 x 8);
+- the Calltrace expand box: 20 x 25 (was 14 x 25);
+- a panel tab's x and pin, and a strip tab's x: 20 x 20 (were 10, 14 and 16);
+- the VCS commit arrow: 20 x 24 (was 16 x 16).
+
+Visible changes: the editor margin's error / warning / info symbol is drawn
+the size of the Problems list's (~10px, was ~6px) and centred in its lane;
+the Calltrace dot of a call with no calls is 6px (was 4px); the Terminal's
+Alt Screen / Lines buttons are 20px tall (were 16px); the diff's Expand
+buttons are 20px tall (were 19px).
+
+Left as they are: the Flow "show the full value" button (18px, held by the code
+line height), the diff's 5px drag edges (the band under them is clickable), and
+markers that are never clicked on their own (VCS graph dots, scrollbar marks,
+the terminal clock dot).
+
+```guard
+src/frontend/ui/shared_editor.nim :: .ct-shared-editor .scrollbar.vertical .ct-overview-tick::after {
+src/frontend/styles/components/state.styl :: // D-70: the arrow is drawn 8px but clicked 20x22
+src/frontend/styles/components/calltrace.styl :: // D-70: clicked 20px wide, drawn 14px
+src/frontend/styles/components/golden_layout.styl :: // D-70: the × is drawn 10px and clicked 20x20.
+src/frontend/styles/components/golden_layout.styl :: // D-70: drawn 14px, clicked 20x20
+src/frontend/styles/components/auto_hide.styl :: // D-70: drawn 16px, clicked 20x20.
+src/frontend/styles/components/vcs.styl :: // D-70: drawn as the 16px chevron, clicked 20x24
+src/frontend/styles/components/problems.styl :: width: calc(var(--ct-gutter-pointer-lane, 0.75em) / 1.125)
+src/frontend/styles/components/problems.styl :: font-size: 0.8125rem
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: height: 20px;  /* D-70: 20px, the dense floor (was 16) */
+src/frontend/styles/components/unified_diff.styl :: // D-70: 20px tall, the dense floor (was 19px).
+```
+
 ## Focus rules
 
 Agreed by Nikolay on 2026-11-02, from

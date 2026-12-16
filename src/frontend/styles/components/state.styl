@@ -206,6 +206,17 @@
   max-width: 0.9375em
   // ?
   float: left
+  // D-70: the arrow is drawn 8px but clicked 20x22 — an invisible area the
+  // row's height, 2.5px past each side. Nothing moves.
+  position: relative
+
+  &::after
+    content: ""
+    position: absolute
+    top: -0.4375rem
+    bottom: -0.4375rem
+    left: -0.15625rem
+    right: -0.15625rem
 
   i
     font-size: inherit

@@ -329,8 +329,12 @@ pane-tab-title()
 .lm_header .lm_tab .lm_close_tab
   // 10px, a whole pixel (0.6em came to 9.6px).
   tab-icon(LAYOUT_TAB_CLOSE_ICON_PATH, 0.625rem 0.625rem)
-  width: 0.625rem !important
-  height: 0.625rem !important
+  // D-70: the × is drawn 10px and clicked 20x20.  The box is 20px with the
+  // 10px mask centred; the -5px margin gives the space back, so the tab's
+  // layout is the same as before.
+  width: 1.25rem !important
+  height: 1.25rem !important
+  margin: -0.3125rem
   position: static !important
   // `.lm_tab` is a flex row and `.lm_title` asks for `width: 100%`, so the row
   // is always over-constrained and every shrinkable item gives up width. Without
@@ -346,10 +350,12 @@ pane-tab-title()
   // 14px with 5px after it, whole pixels (0.85em and 0.3em came to 13.6px
   // and 4.8px).
   tab-icon(LAYOUT_TAB_PIN_ICON_PATH, 0.875rem 0.875rem)
-  width: 0.875rem !important
-  height: 0.875rem !important
+  // D-70: drawn 14px, clicked 20x20 (box 20px, -3px margin, same layout).
+  width: 1.25rem !important
+  height: 1.25rem !important
   position: static !important
-  margin-right: 0.3125rem
+  margin: -0.1875rem
+  margin-right: 0.125rem
   flex-shrink: 0
 
 // On a tab at the BACK of its group, both icons rest at 40% and come up to full
