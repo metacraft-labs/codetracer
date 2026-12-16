@@ -1478,8 +1478,13 @@ JetBrains, Turborepo and Warp.
   in a caption: errors (error colour), warnings (warning colour), the time and
   the exit code ("3 errors · 21 warnings · 1.1 s · exit code 1"). On the right,
   labelled buttons, not icons: the task picker (the `Ctrl+Shift+B` list), then
-  **Jump to first error** (the action fill, only when the build failed and
-  names an error), **Rerun** and **Clear**. While a build runs, **Stop** is
+  **Jump to first error** (only when the build failed and names an error),
+  **Rerun** and **Clear** — every one the Event Log toolbar's Filter and
+  Columns button (`ct-button-md-secondary`, 26px, 14px words; Nikolay,
+  2026-12-16), Jump included: no action fill. Their corners are the control
+  corner (4px), 6px apart (the control gap), the task picker's chevron 6px
+  from its name and 8px from its edge; the bar and the step rows keep the
+  panel inset, 8px, at both sides. While a build runs, **Stop** is
   the only action, and a 2px line under the bar shows how far it is. History
   stays, as a button, once there is an earlier build. Its list ("Latest
   build", then the earlier builds) opens under the bar with no lines above or
@@ -1511,9 +1516,11 @@ JetBrains, Turborepo and Warp.
   as its icon, the location as an underlined link to the editor, and the
   message without its "error:" word; the line as written is its tooltip.
   Error rows (and a failed step's row) take a faint red: `alert/error-subtle`
-  mixed into the panel at 20% (dark) / 22% (light) (`mix-ink`, as D-64), as
+  mixed into the panel at 20% (dark) / 10% (light; at 22% the row's grey
+  words fell under 4.5:1) (`mix-ink`, as D-64), as
   the design system has no lighter error tint.
-- **Type.** Interface words in Space Grotesk at 300 (the dark theme's limit),
+- **Type.** Interface words in Space Grotesk at 300 (the dark theme's limit;
+  the buttons keep the shared button's type, as in the Event Log),
   the log, details and times in Space Mono. The auto-scroll toggle is gone: a
   running build follows its output by itself.
 
@@ -1522,7 +1529,7 @@ src/frontend/viewmodel/viewmodels/build_output_model.nim :: proc stepHeaderOf*(t
 src/frontend/viewmodel/viewmodels/build_output_model.nim :: proc stepOpensByItself*(st: BuildStep): bool =
 src/frontend/viewmodel/viewmodels/build_output_model.nim :: st.state in {bssFailed, bssRunning, bssStopped}
 src/frontend/viewmodel/viewmodels/build_output_model.nim :: BuildJumpToFirstErrorLabel* = "Jump to first error"
-src/frontend/viewmodel/views/isonim_build_view.nim :: let jumpBtn = actionButton(r, "build-jump-btn ct-button-lg-primary",
+src/frontend/viewmodel/views/isonim_build_view.nim :: let jumpBtn = actionButton(r, "build-jump-btn ct-button-md-secondary",
 src/frontend/viewmodel/views/isonim_build_view.nim :: proc foldRowOf[R](r: R; vm: BuildVM; key, iconClass, title, detail,
 src/frontend/viewmodel/views/isonim_build_view.nim :: r.setAttribute(result, "data-line", $(index + 1))
 src/frontend/styles/components/status_bar.styl :: // D-71: the BUILD pane — "say the result first, fold what passed, open

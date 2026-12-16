@@ -131,9 +131,9 @@ proc stepIconClass(st: BuildStep): string =
 
 proc stopButtonClass(vm: BuildVM): string =
   if vm.isRunning.val:
-    "build-ctrl-btn build-stop-btn ct-button-lg-secondary"
+    "build-ctrl-btn build-stop-btn ct-button-md-secondary"
   else:
-    "build-ctrl-btn build-stop-btn ct-button-lg-secondary disabled"
+    "build-ctrl-btn build-stop-btn ct-button-md-secondary disabled"
 
 proc isDiagnostic(line: BuildOutputLine): bool =
   line.located and line.severity in {blsError, blsWarning}
@@ -291,14 +291,14 @@ proc renderBuildPanel*[R, N](r: R; vm: BuildVM): N =
   r.appendChild(verdict, counts)
   r.appendChild(header, verdict)
   let controls = el(r, "div", "build-header-controls")
-  let historyBtn = textEl(r, "button", "build-history-btn ct-button-lg-secondary",
+  let historyBtn = textEl(r, "button", "build-history-btn ct-button-md-secondary",
                           BuildHistoryLabel)
   r.setAttribute(historyBtn, "type", "button")
   r.setAttribute(historyBtn, "title", "Show the build history")
   r.addEventListener(historyBtn, "click", proc() =
     historyOpen.val = not historyOpen.val)
   r.appendChild(controls, historyBtn)
-  let taskPicker = el(r, "button", "build-task-picker ct-button-lg-secondary")
+  let taskPicker = el(r, "button", "build-task-picker ct-button-md-secondary")
   r.setAttribute(taskPicker, "type", "button")
   r.setAttribute(taskPicker, "title", BuildTaskPickerTitle)
   let taskLabel = el(r, "span", "build-task-label")
@@ -307,11 +307,11 @@ proc renderBuildPanel*[R, N](r: R; vm: BuildVM): N =
   r.addEventListener(taskPicker, "click", proc() =
     if not vm.pickTask.isNil: vm.pickTask())
   r.appendChild(controls, taskPicker)
-  let jumpBtn = actionButton(r, "build-jump-btn ct-button-lg-primary",
+  let jumpBtn = actionButton(r, "build-jump-btn ct-button-md-secondary",
                              BuildJumpToFirstErrorLabel, "", proc() =
     vm.jumpToFirstError())
   r.appendChild(controls, jumpBtn)
-  let runBtn = actionButton(r, "build-ctrl-btn build-run-btn ct-button-lg-secondary",
+  let runBtn = actionButton(r, "build-ctrl-btn build-run-btn ct-button-md-secondary",
                             BuildRerunLabel, BuildControlTitles[0], proc() =
     if not vm.runBuild.isNil: vm.runBuild())
   r.appendChild(controls, runBtn)
@@ -319,7 +319,7 @@ proc renderBuildPanel*[R, N](r: R; vm: BuildVM): N =
                              BuildControlTitles[1], proc() =
     if vm.isRunning.val: vm.cancelBuild())
   r.appendChild(controls, stopBtn)
-  let clearBtn = actionButton(r, "build-ctrl-btn build-clear-btn ct-button-lg-secondary",
+  let clearBtn = actionButton(r, "build-ctrl-btn build-clear-btn ct-button-md-secondary",
                               BuildClearLabel, BuildControlTitles[2], proc() =
     vm.clearOutput())
   r.appendChild(controls, clearBtn)
@@ -387,7 +387,7 @@ proc renderBuildPanel*[R, N](r: R; vm: BuildVM): N =
     let hasHistory = vm.history.val.len > 0
     r.setStyle(historyBtn, "display", flexIf(hasHistory))
     r.setAttribute(historyBtn, "class",
-                   "build-history-btn ct-button-lg-secondary" &
+                   "build-history-btn ct-button-md-secondary" &
                    (if not vm.showingLatest: " active" else: ""))
     let p = shown.buildProgress
     r.setStyle(progress, "display", (if p >= 0.0: "block" else: "none"))

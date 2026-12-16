@@ -106,15 +106,11 @@ const LIGHT_FILED_PAIRS: readonly FiledLightPair[] = [];
 
 /**
  * The DARK themes' BUILD-panel pairs the design system fails, filed the same
- * way. D-71 put the design system's primary button (`ct-button-lg-primary`,
- * button.styl) in this panel for Jump to first error: its near-white label on
- * `ui/surface/action/primary` Dark (indigo #6366f1) is 4.03:1. The button and
- * its colours are the design system's, used across the app, so the pair is
- * filed rather than re-coloured here. COUNTED — see `lib/light-theme-contrast.ts`.
+ * way. None since 2026-12-16: Jump to first error was the design system's
+ * primary button (4.03:1 in dark) until it became the Event Log's secondary
+ * button like the other actions. COUNTED — see `lib/light-theme-contrast.ts`.
  */
-const DARK_FILED_PAIRS: readonly FiledLightPair[] = [
-  { selector: "#panel-failed .build-jump-btn", ratio: 4.03, measured: "ui/text/primary/body #f3f3f3 on ui/surface/action/primary #6366f1, 4.03:1" },
-];
+const DARK_FILED_PAIRS: readonly FiledLightPair[] = [];
 
 /**
  * The built stylesheet is the artefact under test, so it is resolved by
@@ -164,9 +160,9 @@ const PANEL_MARKUP = `
               </div>
             </div>
             <div class="build-header-controls">
-              <button type="button" class="build-history-btn ct-button-lg-secondary" title="Show the build history">History</button>
-              <button type="button" class="build-task-picker ct-button-lg-secondary" title="Choose a build task"><span class="build-task-label">check</span><span class="build-task-chevron"></span></button>
-              <button type="button" class="build-ctrl-btn build-stop-btn ct-button-lg-secondary" title="Stop build">Stop</button>
+              <button type="button" class="build-history-btn ct-button-md-secondary" title="Show the build history">History</button>
+              <button type="button" class="build-task-picker ct-button-md-secondary" title="Choose a build task"><span class="build-task-label">check</span><span class="build-task-chevron"></span></button>
+              <button type="button" class="build-ctrl-btn build-stop-btn ct-button-md-secondary" title="Stop build">Stop</button>
             </div>
           </div>
           <div class="build-progress"><div class="build-progress-done" style="transform:scaleX(0.333)"></div></div>
@@ -201,8 +197,8 @@ const PANEL_MARKUP = `
               <div class="build-verdict-counts"><span class="build-verdict-part build-duration">0.4 s</span></div>
             </div>
             <div class="build-header-controls">
-              <button type="button" class="build-ctrl-btn build-run-btn ct-button-lg-secondary" title="Run build (no re-record)">Rerun</button>
-              <button type="button" class="build-ctrl-btn build-clear-btn ct-button-lg-secondary" title="Clear build output">Clear</button>
+              <button type="button" class="build-ctrl-btn build-run-btn ct-button-md-secondary" title="Run build (no re-record)">Rerun</button>
+              <button type="button" class="build-ctrl-btn build-clear-btn ct-button-md-secondary" title="Clear build output">Clear</button>
             </div>
           </div>
         </div>
@@ -220,7 +216,7 @@ const PANEL_MARKUP = `
               </div>
             </div>
             <div class="build-header-controls">
-              <button type="button" class="build-jump-btn ct-button-lg-primary">Jump to first error</button>
+              <button type="button" class="build-jump-btn ct-button-md-secondary">Jump to first error</button>
             </div>
           </div>
           <div id="build" class="build-output-container">
@@ -297,7 +293,7 @@ const BUILD_PANEL_REGIONS: readonly ContrastRegion[] = [
   tier("#panel-running .build-stop-btn", "Stop, the only action while a build runs"),
   tier("#panel-succeeded .build-run-btn", "Rerun: unreadable means the user cannot find the button that runs the build again"),
   tier("#panel-succeeded .build-clear-btn", "Clear"),
-  tier("#panel-failed .build-jump-btn", "Jump to first error, the failure's main action, on the action fill"),
+  tier("#panel-failed .build-jump-btn", "Jump to first error, the failure's main action"),
   // The History list, on its darker fill.
   tier("#panel-running .build-history-item:not(.active)", "an earlier build in the History list"),
   tier("#panel-running .build-history-item.active", "the build the pane shows, in the History list"),
@@ -441,11 +437,11 @@ test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => 
     // builds (they sit on the panel), `ui/surface/primary/default` in the
     // light one. (D-71: the tiers on a ground of their own
     // — the History list's darker fill, the failed step's and an error line's
-    // red tint, Jump to first error's action fill — are measured, not grouped.)
+    // red tint — are measured, not grouped.)
     const isControl = (selector: string) =>
-      /\.build-(run|stop|clear|history)-btn|\.build-task-label/.test(selector);
+      /\.build-(run|stop|clear|history|jump)-btn|\.build-task-label/.test(selector);
     const onOwnGround = (selector: string) =>
-      /build-history-item|build-step--failed|build-line-error|build-jump-btn/.test(selector);
+      /build-history-item|build-step--failed|build-line-error/.test(selector);
     const grounds: Record<string, { panel: string; controls: string }> = {};
     for (const theme of ["default_dark_theme_electron.css", "default_white_theme_electron.css"]) {
       await layOutPanel(page, theme);

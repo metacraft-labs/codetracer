@@ -170,7 +170,9 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     gap: 0.75rem
     min-height: 2.5625rem
     margin-top: -(PANEL_INSET)
-    padding: 0 0.875rem
+    // The panel inset at the sides (8px, the verdict and the last button from
+    // the panel's edges; Nikolay, 2026-12-16 — it was 14px).
+    padding: 0 PANEL_INSET
     box-sizing: border-box
     border-bottom: 0.0625rem solid colors-ui-border-secondary
     color: colors-ui-text-primary-label
@@ -224,17 +226,28 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
   .build-header-controls
     display: flex
     align-items: center
-    gap: 0.5rem
+    // The one space between neighbouring controls (CONTROL_GAP, 6px), as
+    // the Requests panel's filters (Nikolay, 2026-12-16).
+    gap: CONTROL_GAP
     flex-shrink: 0
 
-  // The four actions are the shared buttons (button.styl, `ct-button-lg-*`,
-  // 28px); only their font is set here, the dark theme's 300.
+  // The actions (History, the task picker, Jump to first error, Rerun, Clear,
+  // Stop) are the Event Log toolbar's Filter and Columns buttons (Nikolay,
+  // 2026-12-16): the shared secondary button at its medium size
+  // (`ct-button-md-secondary`, 26px, button.styl) with the same 14px words,
+  // 8px sides and 2px gap (event_log.styl, `.eventLog-filter-button`).
   .build-header-controls button
+    flex-shrink: 0
     display: inline-flex
     align-items: center
-    font-family: FONT_UI
-    font-weight: 300
-    font-size: 0.8125rem
+    justify-content: center
+    gap: 0.125rem
+    font-size: 0.875rem
+    padding: 0 0.5rem
+    // The control corner (CONTROL_RADIUS, 4px), as the Requests panel's
+    // pickers: every button's `0.5em - 2px` (button.styl) came to 5px at
+    // these 14px words.  `!important` because that rule is.
+    border-radius: CONTROL_RADIUS !important
     white-space: nowrap
     user-select: none
 
@@ -243,13 +256,16 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
 
   // The task picker: the task's name and a chevron (the design system's
   // chevron-down, D-57), in the button look.
-  .build-task-picker
-    gap: 0.5rem
-    padding: 0 0.5rem 0 0.6875rem
 
+  // The chevron 8px from the button's edge, as the Requests panel's pickers
+  // draw theirs, and 6px from the words (Nikolay, 2026-12-16), at 0.6.  Its
+  // artwork is 8px wide in a 16px box (3.5px empty each side), so the box is
+  // pulled 4px into the padding (8.5px from the edge + 3.5px empty = 12px
+  // without it) and set 0.5px off the button's 2px gap (2 + 0.5 + 3.5 = 6).
   .build-task-chevron
     mask-icon(ICON_CHEVRON_DOWN)
-    opacity: 0.7
+    margin: 0 -0.25rem 0 0.03125rem
+    opacity: 0.6
 
   .build-history-btn.active
     control-button-active()
@@ -275,7 +291,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
   // PLAT-56: no build has run (the shared `BuildIdleText`).
   .build-empty
     flex-shrink: 0
-    padding: 0.5rem 0.875rem
+    padding: 0.5rem PANEL_INSET
     font-size: 0.8125rem
     color: colors-ui-text-primary-label
 
@@ -337,7 +353,9 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     align-items: center
     gap: 0.625rem
     height: 2rem
-    padding: 0 0.875rem 0 0.75rem
+    // The panel inset at the sides, as the header and the log's lines
+    // (8px; Nikolay, 2026-12-16 — it was 12px left, 14px right).
+    padding: 0 PANEL_INSET
     box-sizing: border-box
     border-bottom: 0.0625rem solid colors-ui-border-secondary
     white-space: nowrap
