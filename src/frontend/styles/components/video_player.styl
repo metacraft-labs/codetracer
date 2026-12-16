@@ -30,51 +30,16 @@ VP_BAR_HEIGHT = 2.5rem
 VP_DOCK_ROW_HEIGHT = 2rem
 VP_LINE = 0.0625rem solid colors-ui-border-secondary
 
-// A 24px button with the shared look. `flex !important` and the radius undo
-// the app-wide `button` rule (button.styl), which sizes every button 1.75em.
+// The dock's buttons and divider are the shared ones (dock-button,
+// shared_widgets.styl), which the Terminal Output's scrubber uses too (D-76).
 vp-button()
-  control-button()
-  display: inline-flex
-  align-items: center
-  justify-content: center
-  gap: 0.25rem
-  height: CONTROL_HEIGHT_SM
-  min-width: CONTROL_HEIGHT_SM
-  padding: 0 0.5rem
-  box-sizing: border-box
-  flex: 0 0 auto !important
-  border-radius: CONTROL_RADIUS !important
-  font-family: FONT_UI
-  font-size: 0.75rem
-  font-weight: by-mode(300, 400)
-  line-height: 1
-  white-space: nowrap
-  cursor: pointer
-  user-select: none
+  dock-button()
 
-  &:hover:not(:disabled)
-    control-button-hover()
-
-  &:active:not(:disabled),
-  &.pressed,
-  &.is-active
-    control-button-active()
-
-// The same, square, with only a Design System icon.
 vp-icon-button(img)
-  vp-button()
-  width: CONTROL_HEIGHT_SM
-  padding: 0
-  flex: 0 0 CONTROL_HEIGHT_SM !important
-  button-icon(img)
+  dock-icon-button(img)
 
 vp-divider()
-  display: block
-  flex: 0 0 auto
-  width: 0.0625rem
-  height: 1rem
-  margin: 0 0.25rem
-  background: colors-ui-border-secondary
+  dock-divider()
 
 .video-player-component
   container-type: inline-size

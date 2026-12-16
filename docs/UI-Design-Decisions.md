@@ -1462,7 +1462,7 @@ src/frontend/styles/components/auto_hide.styl :: // D-70: drawn 16px, clicked 20
 src/frontend/styles/components/vcs.styl :: // D-70: drawn as the 16px chevron, clicked 20x24
 src/frontend/styles/components/problems.styl :: width: calc(var(--ct-gutter-pointer-lane, 0.75em) / 1.125)
 src/frontend/styles/components/problems.styl :: font-size: 0.8125rem
-src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: height: 20px;  /* D-70: 20px, the dense floor (was 16) */
+src/frontend/styles/components/terminal.styl :: (D-70: 20px, the dense floor)
 src/frontend/styles/components/unified_diff.styl :: // D-70: 20px tall, the dense floor (was 19px).
 ```
 
@@ -1611,6 +1611,49 @@ src/frontend/styles/components/shader_debug.styl :: sd-icon-button(ICON_TO_START
 src/frontend/styles/components/shader_debug.styl :: background-color: editor-theme-execution-line
 src/frontend/styles/components/shader_debug.styl :: editor-execution-pointer()
 src/frontend/styles/components/shader_debug.styl :: color: colors-editor-syntax-keyword
+```
+
+### D-76: The Terminal Output's timeline uses the Video Player's pieces
+
+The Terminal Output's timeline (the two rows under the terminal) had not been
+polished. It was drawn by CSS the view put in at run time, in fixed dark
+colours, so the light theme kept a dark timeline, and in the light theme the
+line view's dark text sat on a dark background. It now takes the pieces of the
+Video Player's timeline (D-73), so the two read as one family:
+
+- **Rows and buttons.** Two 32px rows. Buttons are 24px with the shared look
+  (`dock-button`, now shared by both panels), and the active line (D-66) shows
+  when a tool is on (Raw, the cell picker).
+- **Icons.** Design System icons replace the hand-drawn ones: the same picker
+  and zoom-area icons as the Video Player, chevrons for one-write steps, and
+  `layout1` / `text-formatting-left-align` / `arrows-data-transfer-horizontal`
+  for the Alt Screen, Lines and Raw buttons.
+- **Live / Replay.** Sentence case ("Live", "Replay", was "LIVE", "REPLAY").
+  The clock and write count use tabular figures, in Space Grotesk. The button
+  stays one width, so the slider next to it never changes length. It turns
+  green while live, and its dot pulses its opacity only; the dot stands still
+  under reduced motion.
+- **Views.** Alt Screen | Lines is the shared segmented control, with 20px
+  tabs (D-70).
+- **Sliders.** All three use the shared slider (rail, fill, handle), as the
+  Video Player's do. Hot-reload marks use the warning colour; the live edge
+  uses the success colour.
+- **Type.** Interface text is 12px Space Grotesk at the body weight (it was
+  9.5–11px, partly mono).
+- **Panel.** The line view sits on the editor's paper colour: unchanged in
+  dark, light in the light theme. The full-screen terminal view keeps its own
+  terminal colours in both themes.
+
+The raw byte pills shown inside the whole-recording slider when Raw is on are
+still drawn by the view's own CSS.
+
+```guard
+src/frontend/styles/components/shared_widgets.styl :: dock-button()
+src/frontend/styles/components/terminal.styl :: dock-icon-button(ICON_PICKER)
+src/frontend/styles/components/terminal.styl :: segmented-tabs()
+src/frontend/styles/components/terminal.styl :: background: colors-editor-surface-primary
+src/frontend/styles/components/terminal.styl :: animation: none
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: if isLive: "Live" else: "Replay"
 ```
 
 ## Focus rules

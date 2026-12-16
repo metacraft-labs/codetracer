@@ -55,3 +55,426 @@
   color: by-mode(#ABABAB, colors-ui-text-primary-caption)
   word-wrap: break-all
   white-space: pre-line
+
+// Terminal Output — the timeline dock under the terminal
+// (isonim_terminal_output_view.nim, `renderTerminalOutputPanel`).
+//
+// D-76: polished as the Video Player's dock (D-73), with the same pieces. It
+// used to be drawn by CSS the view injected at run time, in fixed dark colours,
+// so the light theme kept a dark dock; it is here now, on the `mapped` tokens:
+//
+//   * two 32px rows, 24px buttons (dock-button, shared_widgets.styl) with
+//     Design System icons as masks (button.styl ICON_*), the shared active
+//     line (D-66) for a tool that is on;
+//   * the three sliders are the shared slider (slider-rail / -fill / -handle);
+//   * the Live / Replay button reads in sentence case, its clock and write
+//     count in tabular figures; green while live (the status tokens), and its
+//     dot pulses its opacity only (cheap), standing still under reduced motion;
+//   * interface text in Space Grotesk at the body weight, never under 12px.
+//
+// The raw byte pills inside the whole-recording slider (Raw on) are still
+// drawn by the view's CSS.
+
+TERM_DOCK_ROW_HEIGHT = 2rem
+TERM_DOCK_LINE = 0.0625rem solid colors-ui-border-secondary
+// Two rows and the dock's 4px above and below: the live-status note sits
+// above it.
+TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
+
+// The panel behind the line view: the editor's paper, as the output is text
+// (#1b1b1b in dark, as before; light in the light theme, where the lines are
+// dark). The full-screen view keeps its own terminal colours.
+.isonim-terminal-output
+  background: colors-editor-surface-primary
+  color: colors-ui-text-primary-body
+
+@keyframes ct-term-live-pulse
+  0%, 100%
+    opacity: 1
+  50%
+    opacity: 0.4
+
+.isonim-terminal-output
+  .ct-term-scrubber-dock
+    position: relative
+    z-index: 6
+    display: flex
+    flex-direction: column
+    flex: 0 0 auto
+    padding: 0.25rem 0
+    box-sizing: border-box
+    border-top: TERM_DOCK_LINE
+    background: colors-ui-surface-base-panel
+    color: colors-ui-text-primary-body
+    font-family: FONT_UI
+    font-size: 0.75rem
+    // type/ui/fontWeight/body, as numbers (the token is the style name).
+    font-weight: by-mode(300, 400)
+    line-height: 1.25rem
+    container-type: inline-size
+    overflow: hidden
+
+  // Row 1: the whole recording, Live / Replay, the views, Raw, the cell picker.
+  // Row 2: one-write steppers, the fine slider inside the precision window,
+  // and the window's width (precision).
+  .ct-term-scrubber-bar,
+  .ct-term-precision-bar
+    position: relative
+    z-index: 2
+    display: flex
+    align-items: center
+    gap: 0.25rem
+    height: TERM_DOCK_ROW_HEIGHT
+    padding: 0 PANEL_INSET
+    box-sizing: border-box
+
+  .ct-term-scrubber-bar
+    gap: CONTROL_GAP
+
+  // --- Sliders -------------------------------------------------------------
+  .ct-term-track-wrap
+    position: relative
+    display: flex
+    align-items: center
+    flex: 1 1 4rem
+    min-width: 2.75rem
+    height: CONTROL_HEIGHT_SM
+    padding: 0 0.3125rem
+    box-sizing: border-box
+    cursor: pointer
+    user-select: none
+
+    &:hover .ct-term-track-thumb
+      background: SLIDER_HANDLE_COLOR_HOVER
+
+    // Live: the handle sits on the live edge, in green.
+    &.is-live .ct-term-track-thumb
+      background: colors-ui-icon-success-primary
+
+  .ct-term-track-rail
+    position: relative
+    width: 100%
+    slider-rail()
+    overflow: visible
+
+  .ct-term-track-fill
+    position: absolute
+    left: 0
+    top: 0
+    bottom: 0
+    slider-fill()
+    pointer-events: none
+
+  .ct-term-track-thumb
+    position: absolute
+    top: 50%
+    transform: translate(-50%, -50%)
+    slider-handle()
+    pointer-events: none
+
+  // The live edge: a press here snaps back to the live terminal.
+  .ct-term-track-live-zone
+    position: absolute
+    right: 0
+    top: -0.0625rem
+    width: 0.25rem
+    height: 0.3125rem
+    border-radius: 0.0625rem
+    background: colors-ui-icon-success-primary
+    opacity: 0.6
+    pointer-events: none
+
+  // The fine slider's window, marked on the whole-recording rail.
+  .ct-term-zoom-window
+    position: absolute
+    top: -0.1875rem
+    height: 0.5625rem
+    box-sizing: border-box
+    border: 0.0625rem solid SLIDER_FILL_COLOR
+    border-radius: 0.125rem
+    background: alpha(SLIDER_FILL_COLOR, 0.16)
+    pointer-events: none
+
+  // Screen marks (clear, alternate screen, resize): their colours are the
+  // view's, by kind.
+  .terminal-scrubber-marks,
+  .ct-term-hcr-marks,
+  .ct-term-precision-ticks
+    position: absolute
+    inset: 0
+    pointer-events: none
+
+  .terminal-scrubber-mark
+    position: absolute
+    top: -0.125rem
+    width: 0.125rem
+    height: 0.4375rem
+    border-radius: 0.0625rem
+    transform: translateX(-50%)
+    opacity: 0.78
+
+  // Hot code reloads: a warning-coloured bar with a dot on top; a click
+  // jumps to it.
+  .ct-term-hcr-mark
+    position: absolute
+    top: 50%
+    width: 0.1875rem
+    height: 0.75rem
+    border-radius: 0.125rem
+    transform: translate(-50%, -50%)
+    background: colors-ui-icon-warning-primary
+    pointer-events: auto
+    cursor: pointer
+
+    &::after
+      content: ""
+      position: absolute
+      top: -0.1875rem
+      left: 50%
+      width: 0.25rem
+      height: 0.25rem
+      border-radius: 50%
+      transform: translateX(-50%)
+      background: colors-ui-icon-warning-primary-hover
+
+  // One mark per write, when the fine window is small.
+  .ct-term-precision-tick
+    position: absolute
+    top: -0.125rem
+    width: 0.0625rem
+    height: 0.4375rem
+    background: colors-ui-text-primary-body-subtle
+    transform: translateX(-50%)
+
+  // Raw on: the raw byte pills fill the whole-recording slider, and the rail
+  // runs along its bottom edge so it never crosses their text; the handle is
+  // a short playhead.
+  .ct-term-scrubber-bar.raw-translucent
+    .ct-term-track-wrap
+      padding: 0
+      border-radius: CONTROL_RADIUS
+
+    .ct-term-track-rail
+      position: absolute
+      left: 0.25rem
+      right: 0.25rem
+      bottom: 0.0625rem
+      width: auto
+      height: 0.125rem
+      z-index: 3
+
+    .ct-term-zoom-window
+      display: none !important
+
+    .ct-term-track-thumb
+      slider-handle(0.5rem, 0.3125rem)
+
+  .ct-term-raw-strip
+    border: TERM_DOCK_LINE
+    border-radius: CONTROL_RADIUS
+    background: colors-ui-surface-base-canvas
+
+  // The native ranges stay for keyboard, tests and screen readers; the drawn
+  // rails above are what the pointer uses.
+  .terminal-scrubber-range,
+  .terminal-precision-range,
+  .terminal-zoom-range
+    position: absolute
+    width: 0.0625rem
+    height: 0.0625rem
+    opacity: 0
+    pointer-events: none
+
+  // --- Live / Replay, with the clock -----------------------------------------
+  // One width whatever it shows (Live or Replay, 9/53 or 10/53), so the slider
+  // beside it never changes length.
+  .ct-term-clock-pill
+    dock-button()
+    justify-content: flex-start
+    gap: 0.375rem
+    width: 11.75rem
+    flex: 0 0 11.75rem !important
+    overflow: hidden
+
+    &.is-live
+      border-color: colors-ui-border-success
+
+      .ct-term-live-badge
+        color: colors-ui-text-success-primary
+
+      .ct-term-clock-dot
+        background: colors-ui-icon-success-primary
+        animation: ct-term-live-pulse 1.8s ease-in-out infinite
+
+  .ct-term-clock-dot
+    flex: 0 0 auto
+    width: 0.375rem
+    height: 0.375rem
+    border-radius: 50%
+    background: colors-ui-icon-primary-subtle
+
+  .ct-term-live-badge
+    flex: 0 0 2.5rem
+    color: colors-ui-text-primary-body
+
+  .ct-term-clock-time,
+  .ct-term-clock-meta
+    font-variant-numeric: tabular-nums
+
+  .ct-term-clock-time
+    flex: 0 0 auto
+    color: colors-ui-text-primary-body
+
+  .ct-term-clock-meta
+    flex: 1 1 auto
+    min-width: 0
+    margin-left: auto
+    overflow: hidden
+    text-align: right
+    text-overflow: ellipsis
+    color: colors-ui-text-primary-body-subtle
+
+  .ct-term-divider
+    dock-divider()
+
+  // --- Views (Alt Screen | Lines): the shared segmented control ---------------
+  // A 26px track holding two 20px icon tabs (D-70: 20px, the dense floor).
+  .ct-term-view-seg
+    segmented-tabs()
+    flex: 0 0 auto
+    align-items: center
+
+    > .terminal-view-button
+      width: 1.75rem
+      padding: 0
+      justify-content: center
+      cursor: pointer
+
+      &::before
+        content: ""
+        mask-icon(ICON_LINES)
+        background: colors-ui-icon-primary-subtle
+
+      &[data-view="screen"]::before
+        -webkit-mask-image: ICON_WINDOW
+        mask-image: ICON_WINDOW
+
+      // No hover: as every segmented tab, selection is the only state shown.
+      &.active::before
+        background: colors-ui-icon-primary-default
+
+      &:focus-visible
+        key-focus()
+
+  // --- Tools -----------------------------------------------------------------
+  .terminal-raw-overlay-btn
+    dock-button()
+
+    &.active
+      control-button-active()
+
+  .ct-term-btn-icon
+    mask-icon(ICON_DATA_TRANSFER)
+
+  .terminal-cell-picker-button
+    dock-icon-button(ICON_PICKER)
+
+    &.active
+      control-button-active()
+
+  // --- Row 2 -----------------------------------------------------------------
+  .ct-term-step-group
+    display: inline-flex
+    align-items: center
+    gap: 0.25rem
+    flex: 0 0 auto
+
+  .ct-term-step-prev
+    dock-icon-button(ICON_CHEVRON_LEFT)
+
+  .ct-term-step-next
+    dock-icon-button(ICON_CHEVRON_RIGHT)
+
+  .ct-term-row-label
+    flex: 0 0 auto
+    color: colors-ui-text-primary-body-subtle
+    white-space: nowrap
+    user-select: none
+
+  .ct-term-precision-bound
+    flex: 0 0 2rem
+    width: 2rem
+    overflow: hidden
+    text-align: center
+    white-space: nowrap
+    font-variant-numeric: tabular-nums
+    color: colors-ui-text-primary-body-subtle
+    user-select: none
+
+  .ct-term-zoom-group
+    display: inline-flex
+    align-items: center
+    gap: 0.25rem
+    flex: 0 1 auto
+    min-width: 0
+
+  .ct-term-zoom-icon
+    mask-icon(ICON_ZOOM_AREA)
+    background: colors-ui-icon-primary-subtle
+
+  .ct-term-zoom-wrap
+    flex: 0 1 3.5rem
+    width: 3.5rem
+    min-width: 2.25rem
+
+  .ct-term-zoom-label
+    flex: 0 0 auto
+    min-width: 2rem
+    text-align: right
+    font-variant-numeric: tabular-nums
+    color: colors-ui-text-primary-body-subtle
+
+  // A note from the live terminal (e.g. it could not start), above the dock.
+  .terminal-live-status
+    position: absolute
+    right: PANEL_INSET
+    bottom: TERM_DOCK_HEIGHT + 0.5rem
+    z-index: 8
+    padding: 0.25rem 0.5rem
+    border: TERM_DOCK_LINE
+    border-color: colors-ui-border-warning
+    border-radius: CONTROL_RADIUS
+    background: colors-ui-surface-base-raised
+    color: colors-ui-text-warning-primary
+    font-family: FONT_UI
+    font-size: 0.75rem
+    pointer-events: none
+
+    &:empty
+      display: none
+
+  @media (prefers-reduced-motion: reduce)
+    .ct-term-clock-pill.is-live .ct-term-clock-dot
+      animation: none
+
+  // --- Narrow panels (after the base rules, so they win) ---------------------
+  @container (max-width: 30rem)
+    .ct-term-row-label,
+    .ct-term-clock-meta
+      display: none
+
+    .ct-term-clock-pill
+      width: 7.5rem
+      flex-basis: 7.5rem !important
+
+  @container (max-width: 22rem)
+    .ct-term-zoom-icon
+      display: none
+
+    .ct-term-track-wrap
+      flex: 1 1 1.75rem
+      min-width: 1.5rem
+
+    .ct-term-precision-bound
+      flex-basis: 1.5rem
+      width: 1.5rem

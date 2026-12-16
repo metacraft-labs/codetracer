@@ -100,36 +100,17 @@ proc scrubberProgressPct*(vm: TerminalOutputVM): float =
   100.0 * (float(max(0, min(cur, maxSlot))) / float(maxSlot))
 
 # ---------------------------------------------------------------------------
-# Bespoke 14px CodeTracer-aligned SVG icons (stroke-width 1.5, currentColor)
-# ---------------------------------------------------------------------------
-
-const
-  SvgStepBack = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M9.75 3.75L5.5 8L9.75 12.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
-  SvgStepFwd = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M6.25 3.75L10.5 8L6.25 12.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
-  SvgAltScreen = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="2" y="2.75" width="12" height="10.5" rx="1.75" stroke="currentColor" stroke-width="1.5"/><path d="M5 6.5L7 8L5 9.5M8.5 9.5H11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
-  SvgLinesView = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M2.75 4.25H13.25M2.75 8H10.75M2.75 11.75H12.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>"""
-  SvgRawStream = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M5.5 4.5L2.25 8L5.5 11.5M10.5 4.5L13.75 8L10.5 11.5M8.75 3.5L7.25 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
-  SvgCellPicker = """<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="8" cy="8" r="4.25" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75V4M8 12V14.25M1.75 8H4M12 8H14.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="8" r="1" fill="currentColor"/></svg>"""
-  SvgPrecision = """<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M4 3H2V13H4M12 3H14V13H12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 5.5V10.5M8 4.25V11.75M10.5 5.5V10.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>"""
-
-# ---------------------------------------------------------------------------
 # JS DOM helpers & CodeTracer Design System stylesheet injection
 # ---------------------------------------------------------------------------
 
 when defined(js):
   const TerminalScrubberCss = """
-@keyframes ct-live-pulse {
-  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.55); }
-  50% { opacity: 0.78; box-shadow: 0 0 0 4px rgba(74, 222, 128, 0); }
-}
-
 .isonim-terminal-output {
   display: flex !important;
   flex-direction: column !important;
   height: 100% !important;
   min-height: 0 !important;
-  background: #1b1b1b;
-  color: #f3f3f3;
+  /* Background and text colour: terminal.styl, per theme (D-76). */
   position: relative;
   overflow: hidden;
   font-family: "SpaceGrotesk", sans-serif;
@@ -233,21 +214,9 @@ when defined(js):
   left: -9999px;
 }
 
-/* Always-present 3-Scrubber Precision Timeline Dock (compact 54px = 2x27px Loop-Iteration-Picker rows) */
-.isonim-terminal-output .ct-term-scrubber-dock {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  flex: 0 0 54px;
-  height: 54px;
-  min-height: 54px;
-  max-height: 54px;
-  box-sizing: border-box;
-  z-index: 6;
-  background: #222222;
-  border-top: 1px solid #3a3a3a;
-  overflow: hidden;
-}
+/* The timeline dock (D-76) is drawn by terminal.styl, on the theme's
+   tokens. Only the raw byte pills inside its whole-recording slider are
+   drawn here. */
 
 /* Raw byte-event stream rendered STRICTLY INSIDE Scrubber 1 (Coarse Scrubber) track background */
 .isonim-terminal-output .ct-term-raw-strip {
@@ -256,9 +225,6 @@ when defined(js):
   width: 100%;
   height: 100%;
   z-index: 1;
-  background: #141418;
-  border: 1px solid rgba(129, 140, 248, 0.35);
-  border-radius: 4px;
   display: none;
   align-items: center;
   overflow: hidden;
@@ -331,529 +297,6 @@ when defined(js):
   background: rgba(129, 140, 248, 0.28);
   border-radius: 3px;
 }
-
-/* Row 1: Coarse Scrubber (0%..100%, LIVE right-edge snap, Raw track replacement) + Mode Controls */
-.isonim-terminal-output .ct-term-scrubber-bar {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 27px;
-  padding: 0 6px;
-  box-sizing: border-box;
-  background: #222222;
-  transition: background-color 120ms ease;
-}
-
-/* Row 2: Precision Scrubber (zoomed vicinity around cursor) + Zoom / Precision Slider */
-.isonim-terminal-output .ct-term-precision-bar {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 27px;
-  padding: 0 6px;
-  box-sizing: border-box;
-  background: #1e1e21;
-  border-top: 1px solid #2e2e32;
-}
-
-/* Translucent Coarse track overlay when Raw background layer replaces Coarse track:
-   - Raw pills live strictly inside Scrubber 1's `.ct-term-track-wrap` (zero bleed behind controls)
-   - Track rail hugs the bottom edge so it NEVER strikes through raw pill text
-   - Thumb becomes a crisp translucent vertical playhead over the active raw byte pill */
-.isonim-terminal-output .ct-term-scrubber-bar.raw-translucent {
-  background: #222222;
-}
-
-.isonim-terminal-output .ct-term-scrubber-bar.raw-translucent .ct-term-track-wrap {
-  height: 22px;
-  padding: 0;
-  background: rgba(18, 18, 22, 0.22);
-  border-radius: 4px;
-}
-
-.isonim-terminal-output .ct-term-scrubber-bar.raw-translucent .ct-term-track-rail {
-  position: absolute;
-  left: 4px;
-  right: 4px;
-  bottom: 1px;
-  width: auto;
-  height: 2px;
-  z-index: 3;
-  background: rgba(129, 140, 248, 0.26);
-}
-
-.isonim-terminal-output .ct-term-scrubber-bar.raw-translucent .ct-term-track-fill {
-  background: rgba(129, 140, 248, 0.85);
-}
-
-.isonim-terminal-output .ct-term-scrubber-bar.raw-translucent .ct-term-zoom-window {
-  display: none !important;
-}
-
-.isonim-terminal-output .ct-term-scrubber-bar.raw-translucent .ct-term-track-thumb {
-  width: 8px;
-  height: 5px;
-  top: 50%;
-  border-radius: 2px;
-  background: #f3f3f3;
-  box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.95), 0 0 5px rgba(129, 140, 248, 0.65);
-}
-
-/* Subtle zoom-window bracket on Scrubber 1 showing the range magnified by Scrubber 2 */
-.isonim-terminal-output .ct-term-zoom-window {
-  position: absolute;
-  top: -3px;
-  height: 9px;
-  border-radius: 2px;
-  background: rgba(129, 140, 248, 0.16);
-  border: 1px solid rgba(129, 140, 248, 0.52);
-  box-sizing: border-box;
-  pointer-events: none;
-}
-
-/* Scrubber 2 (Fine Time Scrubber) labels, bounds + micro-ticks */
-.isonim-terminal-output .ct-term-row-label {
-  font-family: "SpaceGrotesk", sans-serif;
-  font-size: 10px;
-  font-weight: 500;
-  color: #8c8c94;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  user-select: none;
-  flex: 0 0 auto;
-}
-
-.isonim-terminal-output .ct-term-precision-bound {
-  font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 9.5px;
-  font-variant-numeric: tabular-nums;
-  color: #8c8c94;
-  width: 28px;
-  min-width: 28px;
-  max-width: 28px;
-  text-align: center;
-  overflow: hidden;
-  white-space: nowrap;
-  flex: 0 0 28px;
-  user-select: none;
-}
-
-.isonim-terminal-output .ct-term-precision-ticks {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.isonim-terminal-output .ct-term-precision-tick {
-  position: absolute;
-  top: -2px;
-  width: 1px;
-  height: 7px;
-  background: rgba(243, 243, 243, 0.22);
-  transform: translateX(-50%);
-}
-
-/* Slider 3 (Zoom / Precision Window Control) */
-.isonim-terminal-output .ct-term-zoom-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: 0 0 auto;
-}
-
-.isonim-terminal-output .ct-term-zoom-icon {
-  display: inline-flex;
-  align-items: center;
-  color: #919198;
-  flex: 0 0 auto;
-}
-
-.isonim-terminal-output .ct-term-zoom-wrap {
-  position: relative;
-  width: 68px;
-  height: 20px;
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  user-select: none;
-  padding: 0 3px;
-  box-sizing: border-box;
-  flex: 0 0 auto;
-}
-
-.isonim-terminal-output .ct-term-zoom-wrap .ct-term-track-thumb {
-  width: 6px;
-  height: 11px;
-  border-radius: 2.5px;
-}
-
-.isonim-terminal-output .ct-term-zoom-label {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 30px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 3px;
-  border: 1px solid #3a3a3a;
-  background: #222222;
-  color: #c8c8ce;
-  font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 9.5px;
-  font-variant-numeric: tabular-nums;
-  box-sizing: border-box;
-  flex: 0 0 auto;
-}
-
-.isonim-terminal-output .ct-term-step-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  flex: 0 0 auto;
-}
-
-/* Matches `.ct-button-image-sm-secondary.ct-button-no-border.flow-loop-button` */
-.isonim-terminal-output .ct-term-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
-  color: #c8c8c8;
-  cursor: pointer;
-  box-sizing: border-box;
-  flex: 0 0 auto;
-  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
-}
-
-.isonim-terminal-output .ct-term-icon-btn:hover {
-  background: #333333;
-  color: #f3f3f3;
-}
-
-.isonim-terminal-output .ct-term-icon-btn.active {
-  background: rgba(129, 140, 248, 0.26);
-  border-color: #818cf8;
-  color: #ffffff;
-}
-
-.isonim-terminal-output .ct-term-pill-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 7px;
-  border: 1px solid #3a3a3a;
-  border-radius: 4px;
-  background: #222222;
-  color: #c8c8c8;
-  font-family: "SpaceGrotesk", sans-serif;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  box-sizing: border-box;
-  flex: 0 0 auto;
-  white-space: nowrap;
-  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
-}
-
-.isonim-terminal-output .ct-term-pill-btn:hover {
-  background: #333333;
-  border-color: #565656;
-  color: #f3f3f3;
-}
-
-.isonim-terminal-output .ct-term-pill-btn.active {
-  background: rgba(129, 140, 248, 0.28) !important;
-  border-color: #818cf8 !important;
-  color: #ffffff !important;
-  box-shadow: inset 0 0 0 1px rgba(129, 140, 248, 0.32);
-}
-
-/* Matches `.review-loop-slider .flow-loop-slider` (.noUi-target / .noUi-connect / .noUi-handle) */
-.isonim-terminal-output .ct-term-track-wrap {
-  position: relative;
-  flex: 1 1 auto;
-  min-width: 96px;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  user-select: none;
-  padding: 0 4px;
-  box-sizing: border-box;
-}
-
-.isonim-terminal-output .ct-term-track-rail {
-  position: relative;
-  width: 100%;
-  height: 3px;
-  border-radius: 2px;
-  background: #565656;
-  overflow: visible;
-}
-
-.isonim-terminal-output .ct-term-track-fill {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  border-radius: 2px;
-  background: #818cf8;
-  pointer-events: none;
-}
-
-.isonim-terminal-output .ct-term-track-wrap.is-live .ct-term-track-fill {
-  background: #818cf8;
-}
-
-.isonim-terminal-output .ct-term-track-live-zone {
-  position: absolute;
-  right: 0;
-  top: -1px;
-  width: 4px;
-  height: 5px;
-  border-radius: 1px;
-  background: rgba(74, 222, 128, 0.48);
-  pointer-events: none;
-}
-
-/* Exact `.flow-loop-slider .noUi-handle` geometry: vertical crisp bar thumb */
-.isonim-terminal-output .ct-term-track-thumb {
-  position: absolute;
-  top: 50%;
-  width: 7px;
-  height: 14px;
-  border-radius: 3px;
-  transform: translate(-50%, -50%);
-  background: #f3f3f3;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
-  pointer-events: none;
-}
-
-.isonim-terminal-output .ct-term-track-wrap:hover .ct-term-track-thumb {
-  background: #ffffff;
-}
-
-.isonim-terminal-output .ct-term-track-wrap.is-live .ct-term-track-thumb {
-  background: #4ade80;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
-}
-
-.isonim-terminal-output .terminal-scrubber-marks {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.isonim-terminal-output .terminal-scrubber-mark {
-  position: absolute;
-  top: -2px;
-  width: 2px;
-  height: 7px;
-  border-radius: 1px;
-  transform: translateX(-50%);
-  opacity: 0.78;
-}
-
-.isonim-terminal-output .ct-term-hcr-marks {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.isonim-terminal-output .ct-term-hcr-mark {
-  position: absolute;
-  top: 50%;
-  width: 3px;
-  height: 12px;
-  border-radius: 2px;
-  transform: translate(-50%, -50%);
-  background: #f59e0b;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
-  pointer-events: auto;
-  cursor: pointer;
-}
-
-.isonim-terminal-output .ct-term-hcr-mark::after {
-  content: "";
-  position: absolute;
-  top: -3px;
-  left: 50%;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  transform: translateX(-50%);
-  background: #fde68a;
-}
-
-.isonim-terminal-output .terminal-scrubber-range,
-.isonim-terminal-output .terminal-precision-range,
-.isonim-terminal-output .terminal-zoom-range {
-  position: absolute;
-  opacity: 0;
-  width: 1px;
-  height: 1px;
-  pointer-events: none;
-}
-
-/* Matches `.ct-omniscience-loop` readout pill — FIXED WIDTH so LIVE <-> REPLAY
-   and changing write counts (9/53 -> 10/53 -> 53/53) cause 0.00px Coarse track resize! */
-.isonim-terminal-output .ct-term-clock-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 5px;
-  width: 170px;
-  min-width: 170px;
-  max-width: 170px;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 4px;
-  border: 1px solid #3a3a3a;
-  background: #222222;
-  color: #f3f3f3;
-  cursor: pointer;
-  flex: 0 0 170px;
-  box-sizing: border-box;
-  overflow: hidden;
-  transition: background-color 100ms ease, border-color 100ms ease;
-}
-
-.isonim-terminal-output .ct-term-clock-pill:hover {
-  border-color: #565656;
-  background: #333333;
-}
-
-.isonim-terminal-output .ct-term-clock-pill.is-live {
-  border-color: rgba(74, 222, 128, 0.42);
-  background: rgba(74, 222, 128, 0.10);
-}
-
-.isonim-terminal-output .ct-term-clock-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #818cf8;
-  flex: 0 0 auto;
-}
-
-.isonim-terminal-output .ct-term-clock-pill.is-live .ct-term-clock-dot {
-  background: #4ade80;
-  animation: ct-live-pulse 1.8s ease-in-out infinite;
-}
-
-.isonim-terminal-output .ct-term-live-badge {
-  font-family: "SpaceGrotesk", sans-serif;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: #bbf7d0;
-  text-transform: uppercase;
-  min-width: 42px;
-  text-align: left;
-  flex: 0 0 42px;
-}
-
-.isonim-terminal-output .ct-term-clock-pill:not(.is-live) .ct-term-live-badge {
-  color: #a5b4fc;
-}
-
-.isonim-terminal-output .ct-term-clock-time {
-  font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: #f3f3f3;
-  letter-spacing: -0.01em;
-  min-width: 46px;
-  text-align: left;
-  flex: 0 0 46px;
-}
-
-.isonim-terminal-output .ct-term-clock-meta {
-  font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  color: #919191;
-  margin-left: auto;
-  text-align: right;
-  white-space: nowrap;
-  flex: 1 1 auto;
-}
-
-.isonim-terminal-output .ct-term-divider {
-  width: 1px;
-  height: 12px;
-  background: #3a3a3a;
-  flex: 0 0 auto;
-}
-
-/* Segmented Alt Screen | Lines icon switcher */
-.isonim-terminal-output .ct-term-view-seg {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  height: 22px;
-  /* D-70: no inner padding, so each button is 20px tall (was 16). */
-  padding: 0;
-  border: 1px solid #3a3a3a;
-  border-radius: 4px;
-  background: #1b1b1b;
-  box-sizing: border-box;
-  flex: 0 0 auto;
-}
-
-.isonim-terminal-output .ct-term-view-seg .terminal-view-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;   /* the global `button` flex-basis makes it 28px wide */
-  height: 20px;  /* D-70: 20px, the dense floor (was 16) */
-  padding: 0;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: #919191;
-  cursor: pointer;
-  transition: background-color 100ms ease, color 100ms ease;
-}
-
-.isonim-terminal-output .ct-term-view-seg .terminal-view-button:hover {
-  color: #dddddd;
-}
-
-.isonim-terminal-output .ct-term-view-seg .terminal-view-button.active {
-  background: #333333;
-  color: #f3f3f3;
-}
-
-.isonim-terminal-output .terminal-live-status {
-  position: absolute;
-  right: 10px;
-  bottom: 38px;
-  z-index: 8;
-  padding: 3px 8px;
-  border-radius: 4px;
-  background: rgba(36, 36, 36, 0.92);
-  border: 1px solid rgba(253, 186, 116, 0.45);
-  color: #fdba74;
-  font-size: 11px;
-  pointer-events: none;
-}
-
-.isonim-terminal-output .terminal-live-status:empty {
-  display: none;
-}
 """
 
   proc ensureTerminalScrubberStyles(css: cstring) {.importjs: """
@@ -869,12 +312,6 @@ when defined(js):
       st.textContent = css;
       document.head.appendChild(st);
     })(#)""".}
-
-  proc setStaticSvgIconJs(host: isonim_dom.Node; svgMarkup: cstring) {.importjs: """
-    (function(host, svg) {
-      if (!host) return;
-      host.innerHTML = svg;
-    })(#, #)""".}
 
   proc evKey(ev: isonim_dom.Event): cstring {.importjs: "(#.key || '')".}
   proc evCtrl(ev: isonim_dom.Event): bool {.importjs: "Boolean(#.ctrlKey)".}
@@ -1141,12 +578,13 @@ when defined(js):
       });
     })(#, #)""".}
 
-proc attachSvgIcon[R, N](r: R; host: N; iconName, svgMarkup: string) =
+proc attachSvgIcon[R, N](r: R; host: N; iconName: string) =
+  ## Names the control's icon. The picture is a Design System icon drawn by
+  ## terminal.styl as a mask (D-76); `data-icon` is what tests look for.
   mixin createElement, setAttribute, appendChild
   when defined(js):
     when N is isonim_dom.Element:
       r.setAttribute(host, "data-icon", iconName)
-      setStaticSvgIconJs(isonim_dom.Node(host), cstring(svgMarkup))
       return
   let marker = r.createElement("span")
   r.setAttribute(marker, "class", "ct-svg-icon")
@@ -1499,7 +937,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.appendChild(panel, liveStatus)
 
   # -------------------------------------------------------------------------
-  # ALWAYS-PRESENT 3-SCRUBBER PRECISION TIMELINE DOCK (constant 54px = 2x27px!)
+  # ALWAYS-PRESENT 3-SCRUBBER PRECISION TIMELINE DOCK (two 32px rows, terminal.styl, D-76)
   # -------------------------------------------------------------------------
   let scrubberDock = el(r, "div", "terminal-scrubber ct-term-scrubber-dock")
 
@@ -1545,7 +983,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   let clockPill = el(r, "button", "ct-term-clock-pill")
   r.setAttribute(clockPill, "type", "button")
   r.setAttribute(clockPill, "data-scrubber-live-snap", "true")
-  r.setAttribute(clockPill, "title", "Click to snap to LIVE terminal stream")
+  r.setAttribute(clockPill, "title", "Live: the running terminal. Replay: the recording. Click to switch")
   let clockDot = el(r, "span", "ct-term-clock-dot")
   let liveBadge = el(r, "span", "ct-term-live-badge")
   let clockTime = el(r, "span", "ct-term-clock-time")
@@ -1572,7 +1010,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.setAttribute(screenButton, "data-view", $tvScreen)
   r.setAttribute(screenButton, "title", "Alt Screen view")
   r.setAttribute(screenButton, "aria-label", "Alt Screen view")
-  attachSvgIcon[R, N](r, screenButton, "alt-screen", SvgAltScreen)
+  attachSvgIcon[R, N](r, screenButton, "alt-screen")
   r.addEventListener(screenButton, "click", proc() = vm.setView(tvScreen))
 
   let linesButton = el(r, "button", "terminal-view-button")
@@ -1580,7 +1018,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.setAttribute(linesButton, "data-view", $tvLines)
   r.setAttribute(linesButton, "title", "Lines stream view")
   r.setAttribute(linesButton, "aria-label", "Lines stream view")
-  attachSvgIcon[R, N](r, linesButton, "lines", SvgLinesView)
+  attachSvgIcon[R, N](r, linesButton, "lines")
   r.addEventListener(linesButton, "click", proc() =
     if vm.paneMode.val == tmdLive:
       discard vm.switchToRecorded()
@@ -1598,7 +1036,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   let rawBtnIcon = el(r, "span", "ct-term-btn-icon")
   r.setStyle(rawBtnIcon, "display", "inline-flex")
   r.setStyle(rawBtnIcon, "align-items", "center")
-  attachSvgIcon[R, N](r, rawBtnIcon, "raw-stream", SvgRawStream)
+  attachSvgIcon[R, N](r, rawBtnIcon, "raw-stream")
   r.appendChild(rawOverlayBtn, rawBtnIcon)
   r.appendChild(rawOverlayBtn, r.createTextNode("Raw"))
   r.addEventListener(rawOverlayBtn, "click", proc() = vm.toggleRawOverlay())
@@ -1610,7 +1048,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.setAttribute(pickerButton, "data-cell-picker", "toggle")
   r.setAttribute(pickerButton, "title", "Cell Picker: click any terminal cell to inspect Cell History")
   r.setAttribute(pickerButton, "aria-label", "Cell Picker")
-  attachSvgIcon[R, N](r, pickerButton, "cell-picker", SvgCellPicker)
+  attachSvgIcon[R, N](r, pickerButton, "cell-picker")
   r.addEventListener(pickerButton, "click", proc() = vm.toggleCellPicker())
   r.appendChild(scrubberBar, pickerButton)
 
@@ -1624,7 +1062,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.setAttribute(stepPrevBtn, "data-scrubber-step", "-1")
   r.setAttribute(stepPrevBtn, "title", "Step backward 1 write (←)")
   r.setAttribute(stepPrevBtn, "aria-label", "Previous write step")
-  attachSvgIcon[R, N](r, stepPrevBtn, "step-back", SvgStepBack)
+  attachSvgIcon[R, N](r, stepPrevBtn, "step-back")
   r.addEventListener(stepPrevBtn, "click", proc() = discard vm.stepByteGroup(-1))
 
   let stepNextBtn = el(r, "button", "ct-term-icon-btn ct-term-step-next")
@@ -1632,7 +1070,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.setAttribute(stepNextBtn, "data-scrubber-step", "1")
   r.setAttribute(stepNextBtn, "title", "Step forward 1 write (→)")
   r.setAttribute(stepNextBtn, "aria-label", "Next write step")
-  attachSvgIcon[R, N](r, stepNextBtn, "step-fwd", SvgStepFwd)
+  attachSvgIcon[R, N](r, stepNextBtn, "step-fwd")
   r.addEventListener(stepNextBtn, "click", proc() = discard vm.stepByteGroup(1))
 
   r.appendChild(stepGroup, stepPrevBtn)
@@ -1678,7 +1116,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   let zoomGroup = el(r, "div", "ct-term-zoom-group")
   let zoomIcon = el(r, "span", "ct-term-zoom-icon")
   r.setAttribute(zoomIcon, "title", "Time-window precision span")
-  attachSvgIcon[R, N](r, zoomIcon, "precision", SvgPrecision)
+  attachSvgIcon[R, N](r, zoomIcon, "precision")
   r.appendChild(zoomGroup, zoomIcon)
 
   let precCtrlLabel = el(r, "span", "ct-term-row-label")
@@ -1952,7 +1390,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
     r.setAttribute(clockPill, "class",
       "ct-term-clock-pill" & (if isLive: " is-live" else: " is-replay"))
     r.clearChildren(liveBadge)
-    r.appendChild(liveBadge, r.createTextNode(if isLive: "LIVE" else: "REPLAY"))
+    r.appendChild(liveBadge, r.createTextNode(if isLive: "Live" else: "Replay"))
     r.clearChildren(clockTime)
     r.appendChild(clockTime, r.createTextNode(formatScrubberClock(vm.displayedClockMs())))
     r.clearChildren(clockMeta)
