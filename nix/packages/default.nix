@@ -283,6 +283,14 @@
       # siblings, the Yoga sources the staged ``isonim`` lacks, and the sibling
       # libraries ``config.nims`` reads from ``*_SRC`` variables. Each derivation
       # appends only what is its own (the TUI's grammar archive, a shim path).
+      # A package's shared library, as a link line names it: the ELF file
+      # (`linuxName`, often a versioned soname) on Linux, `<base>.dylib` on
+      # macOS, where no `.so` exists. The Linux path is exactly what the call
+      # sites named before, so their Linux derivations are unchanged.
+      sharedLib =
+        drv: base: linuxName:
+        "${drv}/lib/${if stdenv.hostPlatform.isDarwin then "${base}.dylib" else linuxName}";
+
       nativeFrontEndPrelude = prepareIsonimSiblings + ''
         # YOGA, WHICH THE STAGED ``isonim`` DOES NOT CARRY.
         #
@@ -2462,7 +2470,7 @@
                 -d:builtWithNix \
                 -d:ctEntrypoint \
                 -d:pathToNodeModules=${node-modules-derivation.outPath}/bin/node_modules \
-                --passL:${pkgs.sqlite.out}/lib/libsqlite3.so.0 \
+                --passL:${sharedLib pkgs.sqlite.out "libsqlite3" "libsqlite3.so.0"} \
                 --nimcache:nimcache \
                 --out:ct c ./src/ct/codetracer.nim
 
@@ -2480,9 +2488,9 @@
                 ${pkgs.lib.optionalString stdenv.hostPlatform.isLinux "-d:libcPath=${pkgs.glibc.out}"} \
                 -d:builtWithNix \
                 -d:ctEntrypoint \
-                --passL:${pkgs.sqlite.out}/lib/libsqlite3.so.0 \
-                --passL:${pkgs.openssl.out}/lib/libssl.so \
-                --passL:${pkgs.openssl.out}/lib/libcrypto.so \
+                --passL:${sharedLib pkgs.sqlite.out "libsqlite3" "libsqlite3.so.0"} \
+                --passL:${sharedLib pkgs.openssl.out "libssl" "libssl.so"} \
+                --passL:${sharedLib pkgs.openssl.out "libcrypto" "libcrypto.so"} \
                 --nimcache:nimcache \
                 --out:db-backend-record c ./src/ct/db_backend_record.nim
 
