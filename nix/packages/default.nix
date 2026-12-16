@@ -2608,12 +2608,21 @@
           # and neither was in this closure, so an installed CodeTracer could
           # not trace Nim at all. `--set-default`: a user's own value wins.
           # `ci/test/packaged-nim-tracing.sh` runs this wrapper's environment.
+          #
+          # The libraries `ct` loads with dlopen go on the loader's search
+          # path: `LD_LIBRARY_PATH` on Linux. On macOS dyld reads neither that
+          # nor the Linux names, so they go on `DYLD_FALLBACK_LIBRARY_PATH`,
+          # which dyld consults only when a library is not found otherwise, so
+          # the processes `ct` starts (Electron among them) keep loading their
+          # own and the system's libraries. Setting it replaces dyld's default
+          # fallback, so that default (`/usr/local/lib:/usr/lib`) is appended.
+          # The Linux wrapper is unchanged.
           postFixup = ''
             wrapProgram $out/bin/ct \
               --set-default CODETRACER_NIMSUGGEST ${nim-fork}/libexec/nimsuggest \
               --set-default CODETRACER_NIM_LS_COMMAND ${pkgs.nimlangserver}/bin/nimlangserver \
               --prefix PATH : $out/bin:${pkgs.lib.makeBinPath [ cargo-stylus ]} \
-              --prefix LD_LIBRARY_PATH : ${
+              --prefix ${if stdenv.hostPlatform.isDarwin then "DYLD_FALLBACK_LIBRARY_PATH" else "LD_LIBRARY_PATH"} : ${
                 pkgs.lib.makeLibraryPath [
                   pkgs.openssl
                   pkgs.sqlite
@@ -2622,7 +2631,7 @@
                   pkgs.libzip
                   stdenv.cc.cc.lib
                 ]
-              } \
+              } \${pkgs.lib.optionalString stdenv.hostPlatform.isDarwin "\n              --suffix DYLD_FALLBACK_LIBRARY_PATH : /usr/local/lib:/usr/lib \\"}
               --set CODETRACER_PREFIX ${runtimeDeps.outPath}
           '';
 
