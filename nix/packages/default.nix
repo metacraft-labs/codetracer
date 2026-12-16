@@ -2957,11 +2957,12 @@
         # package (the `isonim-zgui` input in flake.nix says why it is a flake
         # input). The binary records the shim's store path (`-d:zguiShimPath`).
         # `REPLAY_SERVER_BIN` as for `codetracer-gpui`. The editor's sheets
-        # (`--build-root`, `installEditorSheets`) are the Electron package's
-        # styles; until `codetracer` builds on darwin this package ships
-        # without them, and the window reports each missing sheet on stderr
-        # and draws the editor without its decorations. macOS only for now,
-        # as `codetracer-gpui`.
+        # (`installEditorSheets`: Monaco's and the editor pane's) are read from
+        # a build root, `$CODETRACER_BUILD_ROOT` when `--build-root` is not
+        # given; the wrapper defaults it to the `codetracer` package, whose
+        # tree is the layout the sheets are compiled for (`frontend/styles`
+        # beside `public`, which their `url()`s name relatively). macOS only
+        # for now, as `codetracer-gpui`.
         codetracer-zgui =
           let
             shim = inputs.isonim-zgui.packages.${system}.shim;
@@ -2997,7 +2998,8 @@
               cp ./codetracer-zgui $out/bin/
               cp ./resources/third-party-notices.json $out/share/codetracer/
               wrapProgram $out/bin/codetracer-zgui \
-                --set-default REPLAY_SERVER_BIN ${db-backend}/bin/replay-server
+                --set-default REPLAY_SERVER_BIN ${db-backend}/bin/replay-server \
+                --set-default CODETRACER_BUILD_ROOT ${codetracer}
             '';
 
             passthru = { inherit shim; };

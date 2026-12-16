@@ -122,7 +122,19 @@ run_headless() { # run_headless <ui>
 	zgui)
 		input="${out}/zgui.facts.json" kind=facts
 		rm -f "${input}"
-		launch zgui --headless "--facts-out=${input}" "${trace}"
+		if [ -n "${ct}" ]; then
+			# `ct` refuses `--headless` with `--ui=zgui` by design: at the ct
+			# level only the terminal front-end has a headless mode
+			# (src/ct/ui_selection.nim). So this arm runs the component ct
+			# hands off to -- the codetracer-zgui beside it -- directly; the
+			# windowed arm goes through ct.
+			local saved_ct="${ct}" saved_bin_dir="${bin_dir}"
+			bin_dir="$(dirname "${ct}")" ct=""
+			launch zgui --headless "--facts-out=${input}" "${trace}"
+			ct="${saved_ct}" bin_dir="${saved_bin_dir}"
+		else
+			launch zgui --headless "--facts-out=${input}" "${trace}"
+		fi
 		;;
 	tui) launch tui --headless "${trace}"; input="${log}" kind=screen ;;
 	electron)
@@ -134,6 +146,12 @@ run_headless() { # run_headless <ui>
 	rc=$?
 	if [ "${rc}" -ne 0 ]; then report "${ui}" 1 "headless run exited ${rc} (${log})"; return; fi
 	verdict="$(drawn_source "${kind}" "${input}")"
+	# zgui reports an editor stylesheet it could not install, or one naming an
+	# unresolved style variable, on stderr (`SheetReport` in
+	# src/frontend/zgui/main.nim); the package must supply both sheets.
+	if [ "${ui}" = zgui ] && grep -q "^codetracer-zgui: the editor's stylesheet " "${log}"; then
+		verdict="the editor's stylesheets are missing: $(grep -m1 "^codetracer-zgui: the editor's stylesheet " "${log}")"
+	fi
 	case "${verdict}" in
 	ok*) report "${ui}" 0 "${verdict#ok }" ;;
 	*) report "${ui}" 1 "${verdict:-could not check ${input}} (${log})" ;;
