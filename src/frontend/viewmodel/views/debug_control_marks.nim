@@ -35,9 +35,17 @@
 ##   for every production surface — desktop, web/`noirstudio.dev`, GPUI, and
 ##   terminal graphics): CodeTracer's canonical twelve marks traced from the
 ##   production assets at `1b898556` (`93be377c^`), with 1-unit strokes,
-##   `butt`/`miter` stepping corners, and their authored `16x16`, `17x17`,
-##   `18x17`, and `16x17` viewBoxes. Replacement of any mark on the production
-##   strip requires explicit artwork approval.
+##   `butt`/`miter` stepping corners, and their authored `16x16`, `15x17`
+##   and `16x17` viewBoxes. Replacement of any mark on the production
+##   strip requires explicit artwork approval. The four STEP marks (step
+##   in/out and their reverses) were replaced on 2026-12-16 with Nikolay's
+##   code-line artwork (D-69): two code lines, the indented one inside the
+##   called function, and a bent arrow between them; the line the step
+##   LANDS ON is a highlight shape (`ControlShape.highlight`), which CSS
+##   paints `colors/ui/icon/highlight/primary` while the button is hovered or
+##   pressed; at rest it is `currentColor` like the rest of the mark.
+##   Next/reverse next highlight their line and continue/reverse continue
+##   their dot the same way (where each one stops; 2026-12-16).
 ## * `ExperimentalTransportControlMarks`: the directional dot-and-arrow
 ##   transport grammar (mirror-symmetric reverse/forward pairs about `x = 8`,
 ##   depth on the vertical axis, time on the horizontal axis), refined to a
@@ -64,6 +72,14 @@ type
     strokeWidth*: string
     linecap*: string
     linejoin*: string
+    highlight*: bool
+      ## D-69: the part of a mark drawn in the highlight colour — on the
+      ## step marks, the code line the step lands on. The markup still says
+      ## `currentColor` (a renderer that knows no highlight draws it in the
+      ## ink like the rest) and adds `HighlightClass`, which the desktop's
+      ## stylesheet paints `colors/ui/icon/highlight/primary` while the
+      ## button is hovered or pressed. No colour is ever written into the
+      ## mark.
 
   ControlMark* = object
     ## A mark, and the control it belongs on.
@@ -88,6 +104,15 @@ func drawn(d: string; width = "1"): ControlShape =
   ## A stroke from one of the production asset files: SVG's defaults (`butt`
   ## ends and `miter` corners).
   stroked(d, width, cap = "butt", join = "miter")
+func highlighted(d: string): ControlShape =
+  ## A production stroke (`drawn`) that is the mark's highlight (D-69).
+  result = drawn(d)
+  result.highlight = true
+func highlightedFill(d: string): ControlShape =
+  ## A production fill (`filled`) that is the mark's highlight (D-69): the
+  ## dot continue stops at.
+  result = filled(d)
+  result.highlight = true
 func expLine(d: string): ControlShape =
   ## A stroke of the experimental transport marks, matched to the production
   ## icons' fine stroke weight and crisp `butt`/`miter` terminals.
@@ -127,29 +152,33 @@ const
   ReverseNextChevronPath = "M1.4375 14.3438L8 9.65625L11.2812 12L14.5625 14." &
     "3437"
 
-  StepInArrowPath = "M9.61338 14.4643L14.2933 9.49477L3.29443 9.49477C1.7672" &
-    "4 9.49477 0.500001 8.34078 0.500001 6.92303L0.500001 9.17912e-06"
-  StepInBoxPath = "M4.68835 0.929139H15.5A0.5 0.5 0 0 1 16 1.429139V5.42914" &
-    "A0.5 0.5 0 0 1 15.5 5.92914H4.68835A0.5 0.5 0 0 1 4.18835 5.42914V1.42" &
-    "9139A0.5 0.5 0 0 1 4.68835 0.929139Z"
+  # D-69 (2026-12-16): Nikolay's step marks, on a 15 x 17 grid. Each is a
+  # source code line, a bent arrow with a corner head, and the TARGET line
+  # (highlight). The indented line is inside the called function; forward
+  # steps run down the page, reverse steps up; in-steps head right (into the
+  # indent), out-steps left. Geometry from his
+  # `CodeTracer/Icons/main-nav-icons/*_.svg` (2026-12-16 12:08), float noise rounded.
+  StepInArrowPath = "M11.5516 10.4494L6.60183 5.49961L0 5.49961"
+  StepInHeadPath = "M11.5501 6.05049L11.5501 10.4879L7 10.4879"
+  StepInTargetPath = "M15 15.5505L7 15.5505"
+  StepInSourcePath = "M12 0.55048H0"
 
-  ReverseStepInArrowPath = "M6.88662 0.342773L2.20669 5.3123H13.2056C14.7328" &
-    " 5.3123 16 6.46628 16 7.88404V14.8071"
-  ReverseStepInBoxPath = "M1 8.87793H11.8116A0.5 0.5 0 0 1 12.3116 9.37793V1" &
-    "3.3779A0.5 0.5 0 0 1 11.8116 13.8779H1A0.5 0.5 0 0 1 0.5 13.3779V9.377" &
-    "93A0.5 0.5 0 0 1 1 8.87793Z"
+  ReverseStepInArrowPath = "M11.5516 5.60112L6.60183 10.5509L0 10.5509"
+  ReverseStepInHeadPath = "M11.5501 10L11.5501 5.5626L7 5.5626"
+  ReverseStepInTargetPath = "M15 0.5L7 0.5"
+  ReverseStepInSourcePath = "M12 15.5H0"
 
-  StepOutArrowPath = "M7.09078 0.349609L2.2299 5.31913H13.654C15.2403 5.3191" &
-    "3 16.5565 6.47312 16.5565 7.89088V14.8139"
-  StepOutBoxPath = "M1 8.24274H12.307A1 1 0 0 1 13.307 9.24274V13.38444A1 1 " &
-    "0 0 1 12.307 14.38444H1A1 1 0 0 1 0 13.38444V9.24274A1 1 0 0 1 1 8.242" &
-    "74Z"
+  StepOutArrowPath = "M3.44845 10.4494L8.3982 5.49961L15 5.49961"
+  StepOutHeadPath = "M3.44988 6.05049L3.44985 10.4879L8 10.4879"
+  StepOutTargetPath = "M0 15.5505L8 15.5505"
+  StepOutSourcePath = "M3 0.55048H15"
 
-  ReverseStepOutArrowPath = "M9.96574 14.4643L14.8266 9.49477L3.40248 9.4947" &
-    "7C1.81624 9.49477 0.500001 8.34078 0.500001 6.92303L0.500001 9.17912e-06"
-  ReverseStepOutBoxPath = "M4.74939 0.42947H16.05639A1 1 0 0 1 17.05639 1.42" &
-    "947V5.57117A1 1 0 0 1 16.05639 6.57117H4.74939A1 1 0 0 1 3.74939 5.571" &
-    "17V1.42947A1 1 0 0 1 4.74939 0.42947Z"
+  ReverseStepOutArrowPath = "M3.44842 5.60112L8.39817 10.5509L15 10.5509"
+  ReverseStepOutHeadPath = "M3.44988 10L3.44985 5.5626L8 5.5626"
+  ReverseStepOutTargetPath = "M0 0.5L8 0.5"
+  ReverseStepOutSourcePath = "M3 15.5H15"
+
+  StepViewBox = "0 0 15 17"
 
   RunToEntryRulePaths = ["M16 14L5.33333 14", "M16 11L5.33333 11",
                          "M16 8H8.88889", "M16 5L5.33333 5",
@@ -194,32 +223,40 @@ const ProductionControlMarks*: seq[ControlMark] = @[
               shapes: @[stroked(HistoryForwardPath, "1")]),
   ControlMark(buttonId: "reverse-next-image", action: "reverse-next",
               viewBox: DefaultViewBox,
-              shapes: @[drawn(ReverseNextRulePath),
+              shapes: @[highlighted(ReverseNextRulePath),
                         drawn(ReverseNextChevronPath)]),
   ControlMark(buttonId: "next-image", action: "next",
               viewBox: DefaultViewBox,
-              shapes: @[drawn(NextRulePath), drawn(NextChevronPath)]),
+              shapes: @[highlighted(NextRulePath), drawn(NextChevronPath)]),
   ControlMark(buttonId: "reverse-step-in-image", action: "reverse-step-in",
-              viewBox: "0 0 17 17",
+              viewBox: StepViewBox,
               shapes: @[drawn(ReverseStepInArrowPath),
-                        drawn(ReverseStepInBoxPath)]),
+                        drawn(ReverseStepInHeadPath),
+                        highlighted(ReverseStepInTargetPath),
+                        drawn(ReverseStepInSourcePath)]),
   ControlMark(buttonId: "step-in-image", action: "step-in",
-              viewBox: "0 0 17 17",
-              shapes: @[drawn(StepInArrowPath), drawn(StepInBoxPath)]),
+              viewBox: StepViewBox,
+              shapes: @[drawn(StepInArrowPath), drawn(StepInHeadPath),
+                        highlighted(StepInTargetPath),
+                        drawn(StepInSourcePath)]),
   ControlMark(buttonId: "reverse-step-out-image", action: "reverse-step-out",
-              viewBox: "0 0 18 17",
+              viewBox: StepViewBox,
               shapes: @[drawn(ReverseStepOutArrowPath),
-                        filled(ReverseStepOutBoxPath)]),
+                        drawn(ReverseStepOutHeadPath),
+                        highlighted(ReverseStepOutTargetPath),
+                        drawn(ReverseStepOutSourcePath)]),
   ControlMark(buttonId: "step-out-image", action: "step-out",
-              viewBox: "0 0 18 17",
-              shapes: @[drawn(StepOutArrowPath), filled(StepOutBoxPath)]),
+              viewBox: StepViewBox,
+              shapes: @[drawn(StepOutArrowPath), drawn(StepOutHeadPath),
+                        highlighted(StepOutTargetPath),
+                        drawn(StepOutSourcePath)]),
   ControlMark(buttonId: "reverse-continue-image", action: "reverse-continue",
               viewBox: DefaultViewBox,
-              shapes: @[filled(ReverseContinueDotPath),
+              shapes: @[highlightedFill(ReverseContinueDotPath),
                         drawn(ReverseContinueChevronPath)]),
   ControlMark(buttonId: "continue-image", action: "continue",
               viewBox: DefaultViewBox,
-              shapes: @[filled(ContinueDotPath),
+              shapes: @[highlightedFill(ContinueDotPath),
                         drawn(ContinueChevronPath)]),
   ControlMark(buttonId: "run-to-entry-image", action: "run-to-entry",
               viewBox: DefaultViewBox,
@@ -304,6 +341,11 @@ const ControlMarkCount* = 12
 const MarkClass* = "ct-control-mark"
   ## The class `components/button.styl` sizes these with.
 
+const HighlightClass* = "ct-control-mark-highlight"
+  ## D-69: the class a highlight shape carries; `components/button.styl`
+  ## paints it `colors/ui/icon/highlight/primary` on a hovered or pressed
+  ## button.
+
 func markFor*(action: string;
               marks: openArray[ControlMark] = ProductionControlMarks): ControlMark =
   ## The mark for `action` in `marks` (defaulting to `ProductionControlMarks`),
@@ -320,14 +362,15 @@ func svgMarkup*(m: ControlMark): string =
     "\" data-mark=\"" & m.action & "\" aria-hidden=\"true\" " &
     "focusable=\"false\" xmlns=\"http://www.w3.org/2000/svg\">"
   for s in m.shapes:
+    let cls = if s.highlight: "class=\"" & HighlightClass & "\" " else: ""
     if s.stroked:
-      parts.add "<path d=\"" & s.d & "\" fill=\"none\" " &
+      parts.add "<path " & cls & "d=\"" & s.d & "\" fill=\"none\" " &
         "stroke=\"currentColor\" stroke-width=\"" & s.strokeWidth & "\" " &
         "stroke-linecap=\"" & s.linecap & "\" " &
         "stroke-linejoin=\"" & s.linejoin & "\"" &
         (if s.linejoin == "miter": " stroke-miterlimit=\"10\"" else: "") & "/>"
     else:
-      parts.add "<path d=\"" & s.d & "\" fill=\"currentColor\"/>"
+      parts.add "<path " & cls & "d=\"" & s.d & "\" fill=\"currentColor\"/>"
   parts.add "</svg>"
   parts.join("")
 
@@ -342,6 +385,8 @@ proc renderControlMark*[R, N](r: R; m: ControlMark): N =
   r.setAttribute(result, "data-mark", m.action)
   for s in m.shapes:
     let p = r.createElement("path")
+    if s.highlight:
+      r.setAttribute(p, "class", HighlightClass)
     r.setAttribute(p, "d", s.d)
     if s.stroked:
       r.setAttribute(p, "fill", "none")
@@ -419,6 +464,8 @@ when defined(js):
     for s in m.shapes:
       let p = isonim_dom.document.createElementNS(cstring(SvgNamespace),
                                                   cstring"path")
+      if s.highlight:
+        p.setAttribute(cstring"class", cstring(HighlightClass))
       p.setAttribute(cstring"d", cstring(s.d))
       if s.stroked:
         p.setAttribute(cstring"fill", cstring"none")

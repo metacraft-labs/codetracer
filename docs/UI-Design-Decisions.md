@@ -1379,6 +1379,42 @@ src/frontend/styles/components/button.styl :: mask-image: ICON_ORIGIN
 ci/test/ui-design-decisions.py :: ORIGIN_KIND_ICON = re.compile(r"origin-icons/")
 ```
 
+### D-69: The step buttons draw code lines, and the line they land on is orange
+
+Step in, step out and their two reverses each show two short code lines and a
+bent arrow between them. The indented line is inside the called function. The
+arrow goes DOWN for a forward step (code runs down the page) and UP for a
+reverse one; it heads RIGHT, into the indented line, to step in and LEFT, to
+the outer line, to step out. At rest the whole icon is in the button's
+colour. While the button is hovered or pressed (or has key focus, hover's
+keyboard twin) the line the step lands on turns
+`colors/ui/icon/highlight/primary` (Dark #FFB957, Light orange/700). A
+disabled button never shows it. (Nikolay, 2026-12-16; artwork from his
+`CodeTracer/Icons/main-nav-icons`.)
+
+Next, reverse next, continue and reverse continue do the same with the part
+that shows where they stop: next's line and continue's dot turn orange on
+hover, press and key focus (Nikolay, 2026-12-16). Lines take the orange as a
+stroke, the dot as a fill.
+
+Before, each icon was a box with an arrow wrapped round it: a hollow box meant
+"in", a filled one "out", and each reverse icon was its forward icon turned
+upside down. So step in and reverse step out had the same arrow, and so did
+step out and reverse step in; at 16px only the box's fill told them apart.
+
+The orange is painted by the stylesheet, not written into the icon: the
+markup stays `currentColor`, so a renderer with no stylesheet and no hover
+(the terminal, GPUI) draws the resting icon.
+
+```guard
+src/frontend/viewmodel/views/debug_control_marks.nim :: StepViewBox = "0 0 15 17"
+src/frontend/viewmodel/views/debug_control_marks.nim :: highlighted(StepInTargetPath)
+src/frontend/styles/components/button.styl :: stroke: colors-ui-icon-highlight-primary
+src/frontend/viewmodel/views/debug_control_marks.nim :: highlighted(NextRulePath)
+src/frontend/viewmodel/views/debug_control_marks.nim :: highlightedFill(ContinueDotPath)
+src/frontend/styles/components/button.styl :: fill: colors-ui-icon-highlight-primary
+```
+
 ## Focus rules
 
 Agreed by Nikolay on 2026-11-02, from
