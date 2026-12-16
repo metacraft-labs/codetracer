@@ -332,6 +332,7 @@ func tokenClassCssSlug*(cls: TokenClass): string =
   of tcNamespace: "namespace"
   of tcAttributeName: "attribute-name"
   of tcMetatag: "metatag"
+  of tcFunction: "function"
 
 func coalesceResolvedSpans*(spans: openArray[ResolvedSpan]): seq[ResolvedSpan] =
   ## Drop empty spans and merge adjacent spans whose classification, semantic

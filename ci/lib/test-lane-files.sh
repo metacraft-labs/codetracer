@@ -1040,7 +1040,7 @@ test_lane_files() {
 		# whole rule. Also include top-level shared rich-html suite.
 		{
 			_tlf_find src/common '*_test.nim'
-			[ -f tests/test_rich_html_core.nim ] && echo tests/test_rich_html_core.nim
+			_tlf_find tests 'test_rich_html_*.nim'
 		} | LC_ALL=C sort
 		;;
 

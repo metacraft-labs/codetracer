@@ -544,12 +544,13 @@ proc markerDirectionLabel(direction: MarkerDirection): string =
   case direction
   of mdSend: "Sent"
   of mdRecv: "Received"
+  of mdMilestone: "Milestone"
   of mdUnknown: "Unknown direction"
 
 proc markerDirectionGlyph(direction: MarkerDirection): string =
-  ## Send / receive are icons drawn by CSS (event_log.styl); only an
-  ## unknown direction keeps a text glyph.
-  if direction == mdUnknown: directionDisplayIcon(direction) else: ""
+  ## Send / receive are icons drawn by CSS (event_log.styl); milestones and
+  ## unknown directions keep a text glyph.
+  if direction in {mdMilestone, mdUnknown}: directionDisplayIcon(direction) else: ""
 
 proc renderMarkerRow*[R, N](r: R; vm: EventLogVM;
                             item: proc(): MarkerEventRow): N =

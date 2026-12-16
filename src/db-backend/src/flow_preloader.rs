@@ -1609,9 +1609,7 @@ impl<'a> CallFlowPreloader<'a> {
             flow_view_update.steps.last_mut().unwrap().iteration = Iteration(iter_num);
             flow_view_update.steps.last_mut().unwrap().r#loop = loop_base.clone();
             if idx < flow_view_update.loop_iteration_steps.len() {
-                flow_view_update.loops[idx]
-                    .step_counts
-                    .push(StepCount(step_count));
+                flow_view_update.loops[idx].step_counts.push(StepCount(step_count));
                 flow_view_update.loop_iteration_steps[idx]
                     .last_mut()
                     .unwrap()

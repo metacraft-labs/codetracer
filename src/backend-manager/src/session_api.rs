@@ -1346,8 +1346,8 @@ fn match_after_context(
         }
         let mut best_pos: Option<usize> = None;
         let mut best_sim = 0.0_f64;
-        for pos in lower..max_idx {
-            let sim = normalized_line_similarity(&norm_source[pos], target);
+        for (pos, src_line) in norm_source.iter().enumerate().take(max_idx).skip(lower) {
+            let sim = normalized_line_similarity(src_line, target);
             if sim > best_sim {
                 best_sim = sim;
                 best_pos = Some(pos);

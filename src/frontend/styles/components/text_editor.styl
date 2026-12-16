@@ -129,7 +129,7 @@
   position: absolute
   top: 0
   bottom: 0
-  width: 1px
+  width: 0.0625rem
   pointer-events: none
   z-index: 4
   background-color: by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.13))
@@ -962,7 +962,7 @@ LINE_NUMBER_OPACITY = by-mode(0.6, 0.8)
     display: block
     height: 100%
     margin: 0 auto
-    width: 3px
+    width: 0.1875rem
     border-radius: 0
     background: transparent
 
@@ -988,7 +988,7 @@ LINE_NUMBER_OPACITY = by-mode(0.6, 0.8)
     .ct-vcs-del-tri
       display: block
       pointer-events: none
-      margin-bottom: -3px
+      margin-bottom: -0.1875rem
 
   .gutter-line
     width: calc(100% - var(--ct-gutter-diag-lane, 0em) - var(--ct-gutter-pointer-lane) - var(--ct-gutter-vcs-lane) - var(--ct-gutter-vcs-split) - calc(2 * var(--ct-gutter-line-gap)))
@@ -1609,13 +1609,13 @@ else
   text-decoration-line: underline
   text-decoration-style: wavy
   text-decoration-color: by-mode(#F85149, #DC2626)
-  text-underline-offset: 2px
+  text-underline-offset: 0.125rem
 
 .ct-diag-inline-warning
   text-decoration-line: underline
   text-decoration-style: wavy
   text-decoration-color: by-mode(#E5B567, #D97706)
-  text-underline-offset: 2px
+  text-underline-offset: 0.125rem
 
 // Exact Monaco gutter lane alignment for all 4 configurable styles:
 // `--ct-monaco-gutter-w`, `--ct-monaco-fold-w`, and `--ct-monaco-fold-left`
@@ -1630,7 +1630,7 @@ else
       border-right: none !important
 
   .gutter
-    width: calc(100% - var(--ct-monaco-fold-w, 19px)) !important
+    width: calc(100% - var(--ct-monaco-fold-w, 1.1875rem)) !important
     overflow: visible !important
 
     &.diff-added-gutter,
@@ -1642,32 +1642,32 @@ else
         color: inherit !important
 
     .diff-line
-      right: 2px
-      width: 6px
+      right: 0.125rem
+      width: 0.375rem
 
     .diff-line:before
-      width: 3px
+      width: 0.1875rem
       height: 100%
       margin: 0 auto
 
     .diff-line.ct-diff-deleted-tri
-      right: 1px
-      width: 6px
+      right: 0.0625rem
+      width: 0.375rem
       justify-content: flex-start
 
     .gutter-line
-      width: calc(100% - var(--ct-gutter-diag-lane, 0px) - var(--ct-gutter-pointer-lane) - 10px)
-      margin-left: calc(var(--ct-gutter-diag-lane, 0px) + var(--ct-gutter-pointer-lane))
-      margin-right: 10px
-      padding-right: 4px
+      width: calc(100% - var(--ct-gutter-diag-lane, 0rem) - var(--ct-gutter-pointer-lane) - 0.625rem)
+      margin-left: calc(var(--ct-gutter-diag-lane, 0rem) + var(--ct-gutter-pointer-lane))
+      margin-right: 0.625rem
+      padding-right: 0.25rem
 
   .margin .margin-view-overlays .folding,
   .margin .margin-view-overlays .cldr[class*="codicon-folding"]
     position: absolute !important
     top: 0 !important
     left: var(--ct-monaco-fold-left, auto) !important
-    width: calc(var(--ct-monaco-fold-w, 19px) - 3px) !important
-    padding-right: 2px !important
+    width: calc(var(--ct-monaco-fold-w, 1.1875rem) - 0.1875rem) !important
+    padding-right: 0.125rem !important
     display: flex !important
     align-items: center
     justify-content: center
@@ -1678,56 +1678,56 @@ else
     transform: none !important
 
 .monaco-editor[data-ct-gutter-style="rail"]
-  --ct-gutter-pointer-lane: 14px
-  --ct-gutter-diag-lane: 0px
+  --ct-gutter-pointer-lane: 0.875rem
+  --ct-gutter-diag-lane: 0rem
 
 .monaco-editor[data-ct-gutter-style="nested"]
-  --ct-gutter-pointer-lane: 0px
-  --ct-gutter-diag-lane: 0px
+  --ct-gutter-pointer-lane: 0rem
+  --ct-gutter-diag-lane: 0rem
 
   .gutter-highlight-active
     display: none !important
 
 .monaco-editor[data-ct-gutter-style="ide-full"]
-  --ct-gutter-pointer-lane: 0px
-  --ct-gutter-diag-lane: 20px
+  --ct-gutter-pointer-lane: 0rem
+  --ct-gutter-diag-lane: 1.25rem
 
   .gutter-highlight-active
     display: none !important
 
   .gutter .ct-gutter-diag-slot
-    width: 18px
-    left: 2px
+    width: 1.125rem
+    left: 0.125rem
 
   &[data-ct-gutter-diagnostics="false"]
-    --ct-gutter-diag-lane: 0px
+    --ct-gutter-diag-lane: 0rem
 
     .ct-gutter-diag-slot
       display: none !important
 
 .monaco-editor[data-ct-gutter-style="compact"]
-  --ct-gutter-pointer-lane: 0px
-  --ct-gutter-diag-lane: 0px
-  --ct-gutter-vcs-lane: 4px
-  --ct-gutter-vcs-split: 1px
-  --ct-gutter-folding-lane: 15px
-  --ct-gutter-line-gap: 0px
+  --ct-gutter-pointer-lane: 0rem
+  --ct-gutter-diag-lane: 0rem
+  --ct-gutter-vcs-lane: 0.25rem
+  --ct-gutter-vcs-split: 0.0625rem
+  --ct-gutter-folding-lane: 0.9375rem
+  --ct-gutter-line-gap: 0rem
 
   .gutter-highlight-active
     display: none !important
 
   .gutter .diff-line
-    width: 5px
-    right: 1px
+    width: 0.3125rem
+    right: 0.0625rem
 
   .gutter .diff-line:before
-    width: 2px !important
+    width: 0.125rem !important
 
   .gutter .gutter-line
-    width: calc(100% - 8px)
+    width: calc(100% - 0.5rem)
     margin-left: 0
-    margin-right: 8px
-    padding-right: 2px
+    margin-right: 0.5rem
+    padding-right: 0.125rem
 
   .line-numbers:not(.unified-diff-editor *)
     font-size: 0.78rem !important
@@ -1744,8 +1744,8 @@ else
     display: none !important
 
 .monaco-editor[data-ct-fold-controls="never"]
-  --ct-gutter-folding-lane: 0px
-  --ct-monaco-fold-w: 0px
+  --ct-gutter-folding-lane: 0rem
+  --ct-monaco-fold-w: 0rem
 
 .monaco-editor:not(.ct-shared-editor)[data-ct-fold-controls="mouseover"]
   .margin .margin-view-overlays .folding:not(.collapsed)
@@ -1776,7 +1776,7 @@ else
   justify-content: space-between
   gap: 0.6rem
   padding: 0.42rem 0.75rem
-  border-bottom: 1px solid by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.11))
+  border-bottom: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.11))
   background: by-mode(rgba(255, 255, 255, 0.02), rgba(0, 0, 0, 0.025))
   flex: 0 0 auto
   flex-wrap: wrap
@@ -1803,7 +1803,7 @@ else
 
 .ct-gutter-preset-btn
   appearance: none
-  border: 1px solid by-mode(rgba(255, 255, 255, 0.12), rgba(0, 0, 0, 0.14))
+  border: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.12), rgba(0, 0, 0, 0.14))
   background: by-mode(rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.035))
   color: colors-ui-text-primary-body
   font-family: FONT_UI
@@ -1880,7 +1880,7 @@ else
   min-width: 0
   min-height: 0
   border-radius: 0.45rem
-  border: 1px solid by-mode(rgba(255, 255, 255, 0.09), rgba(0, 0, 0, 0.12))
+  border: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.09), rgba(0, 0, 0, 0.12))
   background: colors-ui-surface-base-panel
   overflow: hidden
 
@@ -1890,7 +1890,7 @@ else
   justify-content: space-between
   gap: 0.5rem
   padding: 0.4rem 0.65rem
-  border-bottom: 1px solid by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.1))
+  border-bottom: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.1))
   background: by-mode(rgba(255, 255, 255, 0.025), rgba(0, 0, 0, 0.025))
   flex: 0 0 auto
 
@@ -1935,7 +1935,7 @@ else
   justify-content: space-between
   gap: 0.45rem
   padding: 0.34rem 0.65rem
-  border-top: 1px solid by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.1))
+  border-top: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.1))
   background: by-mode(rgba(255, 255, 255, 0.02), rgba(0, 0, 0, 0.02))
   flex: 0 0 auto
   white-space: nowrap
@@ -1947,7 +1947,7 @@ else
   justify-content: space-between
   gap: 0.45rem
   padding: 0.4rem 0.65rem
-  border: 1px solid by-mode(rgba(255, 255, 255, 0.09), rgba(0, 0, 0, 0.12))
+  border: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.09), rgba(0, 0, 0, 0.12))
   border-radius: 0.4rem
   background: colors-ui-surface-base-panel
   flex: 0 0 auto
@@ -1961,8 +1961,8 @@ else
   overflow: hidden
 
 .ct-gutter-matrix-divider
-  width: 1px
-  height: 16px
+  width: 0.0625rem
+  height: 1rem
   background: by-mode(rgba(255, 255, 255, 0.14), rgba(0, 0, 0, 0.15))
   flex: 0 0 auto
 
@@ -1975,9 +1975,9 @@ else
   white-space: nowrap
 
   .ct-gutter-legend-icon
-    width: 20px
-    height: 20px
-    border-radius: 3px
+    width: 1.25rem
+    height: 1.25rem
+    border-radius: 0.1875rem
     background: editor-theme-execution-line
     display: inline-flex
     align-items: center

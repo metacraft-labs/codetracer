@@ -38,12 +38,14 @@ proc directionWord(direction: MarkerDirection): string =
   case direction
   of mdSend: "Sent"
   of mdRecv: "Received"
+  of mdMilestone: "Milestone"
   of mdUnknown: "Unknown"
 
 proc directionClass(direction: MarkerDirection): string =
   case direction
   of mdSend: "send"
   of mdRecv: "recv"
+  of mdMilestone: "milestone"
   of mdUnknown: "unknown"
 
 proc countOf(rows: seq[MarkerEventRow]; direction: MarkerDirection): int =
@@ -64,6 +66,7 @@ proc lastSummary(rows: seq[MarkerEventRow]): string =
   let verb = case last.direction
     of mdSend: "sent to "
     of mdRecv: "received from "
+    of mdMilestone: "milestone "
     of mdUnknown: ""
   "Last: " & verb & last.boundaryId & " · " & formatShowValue(last)
 
@@ -113,7 +116,7 @@ proc shownRows(vm: EventLogVM; fold: MessagesFold): seq[MarkerEventRow] =
       if shown != msRecv: result.add row
     of mdRecv:
       if shown != msSent: result.add row
-    of mdUnknown:
+    of mdMilestone, mdUnknown:
       result.add row
 
 proc renderEventLogMessagesHeader*[R, N](r: R; vm: EventLogVM;

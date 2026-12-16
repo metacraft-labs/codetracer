@@ -809,8 +809,7 @@ impl StreamingSequenceModel {
             self.participant_timelines
                 .push(opt_tl[old_idx].take().unwrap_or_default());
             self.participant_timeline_sorted.push(old_sorted[old_idx]);
-            self.active_span_lanes
-                .push(opt_ln[old_idx].take().unwrap_or_default());
+            self.active_span_lanes.push(opt_ln[old_idx].take().unwrap_or_default());
         }
 
         for edge in &mut self.edges {
@@ -1076,11 +1075,7 @@ impl StreamingSequenceModel {
             .or(self.edges[idx].source_jump.timestamp_ns);
         let end_ts = match edge_kind {
             SequenceEdgeKind::Span => self.edges[idx].end_jump.as_ref().and_then(|j| j.timestamp_ns),
-            _ => self.edges[idx]
-                .target_jumps
-                .iter()
-                .filter_map(|j| j.timestamp_ns)
-                .min(),
+            _ => self.edges[idx].target_jumps.iter().filter_map(|j| j.timestamp_ns).min(),
         };
         let duration_us = self.edges[idx].duration_us.or(self.edges[idx].latency_us);
 
@@ -1560,11 +1555,7 @@ impl StreamingSequenceModel {
                 let span_key = (input.recording_id.clone(), topic.clone(), key_value.clone());
 
                 // Case 1: Out-of-order SpanEnd arrived earlier for this (recording, boundary, key).
-                if let Some(existing_idx) = self
-                    .orphan_span_ends
-                    .get_mut(&span_key)
-                    .and_then(|stack| stack.pop())
-                {
+                if let Some(existing_idx) = self.orphan_span_ends.get_mut(&span_key).and_then(|stack| stack.pop()) {
                     let edge = &mut self.edges[existing_idx];
                     let meta = &mut self.edge_meta[existing_idx];
                     meta.has_send = true;
@@ -2668,8 +2659,7 @@ impl StreamingSequenceModel {
             .topic_counts
             .iter()
             .filter(|(topic, _)| {
-                self.include_boundary_set.is_empty()
-                    || self.include_boundary_set.contains(&topic.to_ascii_lowercase())
+                self.include_boundary_set.is_empty() || self.include_boundary_set.contains(&topic.to_ascii_lowercase())
             })
             .map(|(topic, &count)| SequenceTopicCount {
                 topic: topic.clone(),
@@ -2766,9 +2756,7 @@ impl StreamingSequenceModel {
             {
                 return self.slice_from_index_list(&counter.matches, args, requested_count, raw_playhead_idx, topics);
             }
-            if !has_config_boundary_filter
-                && let Some(hint) = pq.fast_posting_hint()
-            {
+            if !has_config_boundary_filter && let Some(hint) = pq.fast_posting_hint() {
                 let posting = self.fast_posting_slice(&hint).unwrap_or(&[]);
                 return self.slice_from_index_list(posting, args, requested_count, raw_playhead_idx, topics);
             }
@@ -4001,10 +3989,8 @@ mod tests {
 
     #[test]
     fn lifeline_activation_spans_nested_depths_pending_and_notes() {
-        let participants = make_participants(&[
-            ("p0", "Nimbus", "Nim", "nimbus-cl"),
-            ("p1", "Geth", "Go", "geth-el-0"),
-        ]);
+        let participants =
+            make_participants(&[("p0", "Nimbus", "Nim", "nimbus-cl"), ("p1", "Geth", "Go", "geth-el-0")]);
         let mut model = StreamingSequenceModel::new(participants, HashMap::new());
 
         // 1. Start outer span -> depth 0, Pending while live
@@ -4015,7 +4001,13 @@ mod tests {
             Some(1_000_000_000),
             "validator.nim",
             10,
-            make_payload(1, "produce-block", MarkerDirection::SpanStart, "slot-1", Some("Produce #1")),
+            make_payload(
+                1,
+                "produce-block",
+                MarkerDirection::SpanStart,
+                "slot-1",
+                Some("Produce #1"),
+            ),
         ));
         assert_eq!(d_start1.mutated_indices, vec![0]);
         assert_eq!(model.edges()[0].kind, SequenceEdgeKind::Span);
@@ -4032,7 +4024,13 @@ mod tests {
             Some(1_050_000_000),
             "engine_client.nim",
             22,
-            make_payload(2, "engine-new-payload", MarkerDirection::SpanStart, "slot-1", Some("NewPayload")),
+            make_payload(
+                2,
+                "engine-new-payload",
+                MarkerDirection::SpanStart,
+                "slot-1",
+                Some("NewPayload"),
+            ),
         ));
         assert_eq!(d_start2.mutated_indices, vec![1]);
         assert_eq!(model.edges()[1].depth, 1);
@@ -4045,7 +4043,13 @@ mod tests {
             Some(1_075_000_000),
             "validator.nim",
             30,
-            make_payload(3, "builder-note", MarkerDirection::Note, "", Some("Local payload built")),
+            make_payload(
+                3,
+                "builder-note",
+                MarkerDirection::Note,
+                "",
+                Some("Local payload built"),
+            ),
         ));
         assert_eq!(d_note.mutated_indices, vec![2]);
         assert_eq!(model.edges()[2].kind, SequenceEdgeKind::Note);
@@ -4089,7 +4093,13 @@ mod tests {
             Some(2_000_000_000),
             "validator.nim",
             10,
-            make_payload(6, "produce-block", MarkerDirection::SpanStart, "slot-2", Some("Produce #2")),
+            make_payload(
+                6,
+                "produce-block",
+                MarkerDirection::SpanStart,
+                "slot-2",
+                Some("Produce #2"),
+            ),
         ));
         assert_eq!(model.edges()[3].depth, 0);
         assert_eq!(model.edges()[3].delivery_state, DeliveryState::Pending);
@@ -4152,10 +4162,8 @@ show_stepper = true
             config: parsed_cfg,
         };
 
-        let participants = make_participants(&[
-            ("p0", "Nimbus", "Nim", "nimbus-cl"),
-            ("p1", "Geth", "Go", "geth-el-0"),
-        ]);
+        let participants =
+            make_participants(&[("p0", "Nimbus", "Nim", "nimbus-cl"), ("p1", "Geth", "Go", "geth-el-0")]);
         let mut model = StreamingSequenceModel::with_config(participants, HashMap::new(), &loaded);
         model.set_available_configs(vec!["eth-sla".to_string()]);
 
@@ -4182,7 +4190,13 @@ show_stepper = true
             Some(10_840_000_000),
             "val.nim",
             10,
-            make_payload(2, "produce-block", MarkerDirection::SpanStart, "s1", Some("Produce Slot 1")),
+            make_payload(
+                2,
+                "produce-block",
+                MarkerDirection::SpanStart,
+                "s1",
+                Some("Produce Slot 1"),
+            ),
         ));
         assert_eq!(model.edges()[1].sla_status, SlaStatus::LateStart);
         assert_eq!(model.edges()[1].sla_delta_ms, Some(640));
@@ -4208,7 +4222,13 @@ show_stepper = true
             Some(11_000_000_000),
             "att.nim",
             10,
-            make_payload(4, "attest-duty", MarkerDirection::SpanStart, "a1", Some("Attest Slot 1")),
+            make_payload(
+                4,
+                "attest-duty",
+                MarkerDirection::SpanStart,
+                "a1",
+                Some("Attest Slot 1"),
+            ),
         ));
         model.push_marker_event(SequenceMarkerInput::new(
             "p0",
@@ -4242,7 +4262,13 @@ show_stepper = true
             Some(20_050_000_000),
             "val.nim",
             10,
-            make_payload(7, "produce-block", MarkerDirection::SpanStart, "s2", Some("Produce Slot 2")),
+            make_payload(
+                7,
+                "produce-block",
+                MarkerDirection::SpanStart,
+                "s2",
+                Some("Produce Slot 2"),
+            ),
         ));
         assert_eq!(model.edges()[4].sla_status, SlaStatus::Ok);
         model.push_marker_event(SequenceMarkerInput::new(

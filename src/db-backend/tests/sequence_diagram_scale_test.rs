@@ -407,7 +407,13 @@ show_stepper = true
                 Some(base_ts + 50_000_000),
                 "",
                 0,
-                make_payload(i * 2, "fork-choice-note", MarkerDirection::Note, "", Some("Head updated")),
+                make_payload(
+                    i * 2,
+                    "fork-choice-note",
+                    MarkerDirection::Note,
+                    "",
+                    Some("Head updated"),
+                ),
             ));
         } else if i % 10 == 1 {
             // Every 100th span starts late (+350ms > 200ms); every 200th runs slow (650ms > 500ms)
@@ -531,7 +537,10 @@ show_stepper = true
         });
         let sdt = ts0.elapsed().as_micros();
         assert!(step_resp.found);
-        assert_eq!(step_resp.edge.as_ref().map(|e| e.sla_status), Some(SlaStatus::LateStart));
+        assert_eq!(
+            step_resp.edge.as_ref().map(|e| e.sla_status),
+            Some(SlaStatus::LateStart)
+        );
         cursor = step_resp.target_index.unwrap_or(0);
         step_latencies_us.push(sdt);
     }

@@ -932,8 +932,7 @@ fn toml_marker_into_decl(m: TomlMarker) -> Result<MarkerDecl, TomlMarkerError> {
             )));
         }
     };
-    let direction =
-        MarkerDirection::parse(&raw_direction).ok_or(TomlMarkerError::UnknownDirection(raw_direction))?;
+    let direction = MarkerDirection::parse(&raw_direction).ok_or(TomlMarkerError::UnknownDirection(raw_direction))?;
     let key_text = match m.key {
         Some(k) => k,
         None if direction.allows_empty_key() => String::new(),

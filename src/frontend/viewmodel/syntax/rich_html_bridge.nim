@@ -66,6 +66,7 @@ func tokenClassToCodeTokenKind*(cls: TokenClass;
   of tcOperator: ctkOperator
   of tcPunctuation, tcBracket: ctkPunct
   of tcTag, tcAttributeName, tcMetatag: ctkMeta
+  of tcFunction: ctkFunc
   of tcIdentifier, tcVariable: ctkPlain
 
 proc appendCodeSpan(spans: var seq[CodeSpan]; kind: CodeTokenKind; text: string) =

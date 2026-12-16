@@ -5888,9 +5888,7 @@ impl Handler {
                 // Only accept `self.step_id` itself when it is already at `function.line`
                 // (e.g. `<top-level>` entry); otherwise continue to the first executed
                 // step inside the callee.
-                if step.step_id == self.step_id
-                    && (step.path_id != function.path_id || step.line != function.line)
-                {
+                if step.step_id == self.step_id && (step.path_id != function.path_id || step.line != function.line) {
                     return true;
                 }
                 matched_step_id = Some(step.step_id);
@@ -5922,21 +5920,22 @@ impl Handler {
         // `get_closest_step_id`, whose strict `> self.step_id` search would skip
         // this iteration and enter the NEXT iteration's call.
         let target_path_ids = self.load_path_ids(&call_target.path);
-        let already_on_target_line = self.reader.step(self.step_id).is_some_and(|cur| {
-            cur.line == Line(call_target.line as i64) && target_path_ids.contains(&cur.path_id)
-        });
-        if !already_on_target_line {
-            if let Some(line_step_id) = self.get_closest_step_id(&SourceLocation {
+        let already_on_target_line = self
+            .reader
+            .step(self.step_id)
+            .is_some_and(|cur| cur.line == Line(call_target.line as i64) && target_path_ids.contains(&cur.path_id));
+        if !already_on_target_line
+            && let Some(line_step_id) = self.get_closest_step_id(&SourceLocation {
                 line: call_target.line,
                 path: call_target.path.clone(),
                 column: None,
                 condition: None,
                 log_message: None,
                 behaviour: JumpBehaviour::Smart,
-            }) {
-                self.replay.jump_to(line_step_id)?;
-                self.step_id = self.replay.current_step_id();
-            }
+            })
+        {
+            self.replay.jump_to(line_step_id)?;
+            self.step_id = self.replay.current_step_id();
         }
 
         if let Some(call_step_id) = self.get_call_target(&call_target) {
@@ -11182,16 +11181,37 @@ mod tests {
         //   second body stmt (line 11):       5*k + 3
         //   helper body for line 11 (line 3): 5*k + 4
         for _ in 0..3 {
-            trace.push(TraceLowLevelEvent::Step(StepRecord { path_id: PathId(0), line: Line(9) }));
-            trace.push(TraceLowLevelEvent::Step(StepRecord { path_id: PathId(0), line: Line(10) }));
-            trace.push(TraceLowLevelEvent::Call(CallRecord { function_id: FunctionId(1), args: vec![] }));
-            trace.push(TraceLowLevelEvent::Step(StepRecord { path_id: PathId(0), line: Line(3) }));
+            trace.push(TraceLowLevelEvent::Step(StepRecord {
+                path_id: PathId(0),
+                line: Line(9),
+            }));
+            trace.push(TraceLowLevelEvent::Step(StepRecord {
+                path_id: PathId(0),
+                line: Line(10),
+            }));
+            trace.push(TraceLowLevelEvent::Call(CallRecord {
+                function_id: FunctionId(1),
+                args: vec![],
+            }));
+            trace.push(TraceLowLevelEvent::Step(StepRecord {
+                path_id: PathId(0),
+                line: Line(3),
+            }));
             trace.push(TraceLowLevelEvent::Return(codetracer_trace_types::ReturnRecord {
                 return_value: ValueRecord::None { type_id: TypeId(0) },
             }));
-            trace.push(TraceLowLevelEvent::Step(StepRecord { path_id: PathId(0), line: Line(11) }));
-            trace.push(TraceLowLevelEvent::Call(CallRecord { function_id: FunctionId(1), args: vec![] }));
-            trace.push(TraceLowLevelEvent::Step(StepRecord { path_id: PathId(0), line: Line(3) }));
+            trace.push(TraceLowLevelEvent::Step(StepRecord {
+                path_id: PathId(0),
+                line: Line(11),
+            }));
+            trace.push(TraceLowLevelEvent::Call(CallRecord {
+                function_id: FunctionId(1),
+                args: vec![],
+            }));
+            trace.push(TraceLowLevelEvent::Step(StepRecord {
+                path_id: PathId(0),
+                line: Line(3),
+            }));
             trace.push(TraceLowLevelEvent::Return(codetracer_trace_types::ReturnRecord {
                 return_value: ValueRecord::None { type_id: TypeId(0) },
             }));
@@ -12467,11 +12487,14 @@ mod event_load_search_tests {
         let mut ev = sample_event();
         ev.metadata = r#"{"kind":"milestone","boundary_id":"eth-slot"}"#.to_string();
         ev.content = r#"{"key":"12","show":"Slot 12 · Epoch 0"}"#.to_string();
-        let decoded = decode_event_log_marker_payload(&ev, 9).expect("milestone payload decodes");
-        assert_eq!(decoded.direction, MarkerDirection::Milestone);
-        assert_eq!(decoded.boundary_id, "eth-slot");
-        assert_eq!(decoded.key_value, "12");
-        assert_eq!(decoded.show_value.as_deref(), Some("Slot 12 · Epoch 0"));
+        let decoded = decode_event_log_marker_payload(&ev, 9);
+        assert!(decoded.is_some(), "milestone payload decodes");
+        if let Some(decoded) = decoded {
+            assert_eq!(decoded.direction, MarkerDirection::Milestone);
+            assert_eq!(decoded.boundary_id, "eth-slot");
+            assert_eq!(decoded.key_value, "12");
+            assert_eq!(decoded.show_value.as_deref(), Some("Slot 12 · Epoch 0"));
+        }
     }
 }
 

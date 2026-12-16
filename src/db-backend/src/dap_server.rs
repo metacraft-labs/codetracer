@@ -772,9 +772,9 @@ fn finalize_prepared_trace(
             handler.load_sourcemaps(trace_folder);
             handler.load_rename_list(trace_folder, rename_list_path);
             if for_launch {
-                eprintln!("[db-backend setup] calling run_to_entry");
+                log::debug!("setup: running to the launch position");
                 handler.run_to_launch_position(restore_location, sender)?;
-                eprintln!("[db-backend setup] run_to_entry completed");
+                log::debug!("setup: reached the launch position");
             }
             handler.initialized = true;
             Ok(handler)
