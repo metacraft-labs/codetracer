@@ -2675,6 +2675,7 @@
 
           nativeBuildInputs = [
             nim-codetracer
+            pkgs.makeWrapper
             pkgs.tree-sitter # the CLI: tree-sitter-nim ships no parser.c
             pkgs.git # scripts/build-tui-grammars.sh reads .gitmodules
             pkgs.python3 # ... and realpaths the CLI with it
@@ -2730,6 +2731,15 @@
             # launcher, and one that re-typed the declaration would ship a
             # different routing contract from the one the tests assert.
             cp ./packaging/codetracer-tui.caps $out/share/codetracer-tui/
+            # The terminal finds `replay-server` through
+            # `src/common/replay_server_path.nim`: an override, or the
+            # checkout it was compiled in, which an installed binary does
+            # not have, so without this it opened no recording at all
+            # ("no replay-server found"). `--set-default`, so a user's own
+            # REPLAY_SERVER_BIN wins. `codetracer-tui-component` publishes
+            # the unwrapped binary, as before.
+            wrapProgram $out/bin/codetracer-tui \
+              --set-default REPLAY_SERVER_BIN ${db-backend}/bin/replay-server
           '';
 
           meta.mainProgram = "codetracer-tui";
@@ -2753,7 +2763,7 @@
             # would present as `ct: execv failed` with nothing naming the cause.
             bash ./scripts/build-tui-component.sh \
               --out-root $out/components \
-              --tui-bin ${codetracer-tui}/bin/codetracer-tui \
+              --tui-bin ${codetracer-tui}/bin/.codetracer-tui-wrapped \
               --plugin-host ${ct-plugin-host}/bin/ct-plugin-host \
               --copy
 
