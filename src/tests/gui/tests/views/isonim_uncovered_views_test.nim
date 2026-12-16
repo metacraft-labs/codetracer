@@ -522,7 +522,8 @@ suite "IsoNim Frame Viewer — structure":
       check panel.countByClass("frame-viewer-draw-call") == 2
       check panel.countByClass("selected") == 1
       let list = panel.findByClass("frame-viewer-draw-calls")
-      check allText(list).contains("#1 ship GEID 11")
+      check allText(list).contains("ship")
+      check allText(list).contains("#1 · GEID 11")
       check allText(list).contains("pbr")
       dispose()
 

@@ -1466,6 +1466,44 @@ src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: height: 20px;  /
 src/frontend/styles/components/unified_diff.styl :: // D-70: 20px tall, the dense floor (was 19px).
 ```
 
+### D-72: The Frame Viewer uses the shared pieces
+
+The visual replay Frame Viewer had not been polished. It now takes the shared
+pieces, so it looks like the other panels in both themes:
+
+- **Type.** Interface text is Space Grotesk at 300 in dark and 400 in light. Program
+  data stays in Space Mono: the player's address, as in the Requests panel, and a
+  draw call's GL name and pipeline. "No pixel selected" and a call's place
+  ("#0 · GEID 120") are interface text, and "Draw calls" is in sentence case.
+- **Fills.** The toolbar, scrubber and side panel sit on the panel's fill, split by
+  `border/secondary` lines. Before, they used `surface/primary/tertiary`, the
+  selected-row grey, so a selected draw call hardly showed. The frame sits on the
+  window frame's colour, `surface/base/canvas` (D-46), and no hex colour is left.
+- **Controls.** Previous and next frame are Design System chevron buttons (D-38,
+  D-57) in the shared button look, 24px square (D-70). They were typed `<` and `>`.
+- **Connection.** The state is the Design System badge, subtle: an outlined pill
+  with a status dot, green when connected and amber otherwise, in sentence case.
+  Before, it was small uppercase text on a hand-mixed fill.
+- **Scrubber.** It uses the review loop slider's look: a 3px track, the played part
+  in `editor/action/primary` and a small rounded handle. It is never filled like a
+  text field (D-43 does not apply to it).
+- **Draw calls.** No lines between rows. The shared row hover (D-64) and the
+  stronger selected fill are a row's only states.
+
+The player's address stays plain text, not a text field, because it cannot be
+edited. When it is cut off, its tooltip shows the whole address. (Nikolay,
+2026-12-16.)
+
+```guard
+src/frontend/styles/components/frame_viewer.styl :: font-weight: by-mode(300, 400)
+src/frontend/styles/components/frame_viewer.styl :: button-icon(ICON_CHEVRON_LEFT)
+src/frontend/styles/components/frame_viewer.styl :: button-icon(ICON_CHEVRON_RIGHT)
+src/frontend/styles/components/frame_viewer.styl :: border-color: colors-ui-border-success
+src/frontend/styles/components/frame_viewer.styl :: background: colors-ui-surface-base-canvas
+src/frontend/styles/components/frame_viewer.styl :: background: transparent !important
+src/frontend/styles/components/code_font.styl :: .frame-viewer-player-url
+```
+
 ## Focus rules
 
 Agreed by Nikolay on 2026-11-02, from
