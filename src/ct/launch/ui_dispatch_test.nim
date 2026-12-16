@@ -41,7 +41,7 @@ import ../../common/config
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 44
+const ExpectedAssertions = 53
 
 var countedAssertions = 0
 
@@ -305,6 +305,55 @@ suite "PLAT-1 §3: finding the component the handoff names":
     let answer = resolveTuiBinary("codetracer-tui-that-does-not-exist")
     checkpoint("answer: '" & answer & "'")
     ck answer == ""
+    delEnv(componentsRootEnvVar)
+
+  test "a Nix profile's bin on PATH answers for every component front-end":
+    # THE INSTALL THE FLAKE'S PACKAGES MAKE. Home Manager (or `nix profile
+    # install`) puts `codetracer`, `codetracer-tui`, `codetracer-gpui` and
+    # `codetracer-zgui` side by side in one profile `bin/`, and `ct` reaches
+    # the other three through the last step of `resolveComponentBinary`'s
+    # order, `PATH`. Every step before it is emptied here, so the answer can
+    # only come from the profile; a resolver that stopped consulting `PATH`,
+    # or that consulted it for the terminal front-end only, fails by name.
+    #
+    # The profile's binaries are copies of THIS test executable: as above,
+    # only their existence and executability are the subject.
+    for v in [tuiBinaryEnvVar, gpuiBinaryEnvVar, zguiBinaryEnvVar,
+              componentDirEnvVar]:
+      delEnv(v)
+    let emptyRoot = scratch / "components-empty"
+    createDir(emptyRoot)
+    putEnv(componentsRootEnvVar, emptyRoot)
+    let profileBin = scratch / "profile" / "bin"
+    createDir(profileBin)
+    let originalPath = getEnv("PATH")
+    putEnv("PATH", profileBin & PathSep & originalPath)
+    let resolvers = [
+      ("codetracer-tui", resolveTuiBinary),
+      ("codetracer-gpui", resolveGpuiBinary),
+      ("codetracer-zgui", resolveZguiBinary)]
+    for (name, resolve) in resolvers:
+      # The two steps between the roots and PATH look beside this binary and
+      # in the checkout's `build/bin`. A developer who ran `just build-gpui`
+      # has one there, and it would answer first; say so rather than
+      # reporting a resolver defect that is not one.
+      let shadow = getAppDir() / name
+      let devShadow = getAppDir().parentDir.parentDir.parentDir / "build" /
+        "bin" / name
+      if fileExists(shadow) or fileExists(devShadow):
+        checkpoint(name & " is shadowed by " & shadow & " or " & devShadow &
+          "; this case needs neither to exist")
+      ck not (fileExists(shadow) or fileExists(devShadow))
+      let installed = profileBin / name
+      copyFile(getAppFilename(), installed)
+      setFilePermissions(installed, {fpUserRead, fpUserWrite, fpUserExec})
+      let answer = resolve(name)
+      checkpoint(name & " resolved to '" & answer & "'")
+      ck answer == installed
+    # THE CONTROL: the same calls with the profile off PATH must not name it.
+    putEnv("PATH", originalPath)
+    for (name, resolve) in resolvers:
+      ck resolve(name) != profileBin / name
     delEnv(componentsRootEnvVar)
 
   test "the scratch tree is removed":
