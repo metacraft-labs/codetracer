@@ -1687,6 +1687,54 @@ src/frontend/styles/components/terminal.styl :: animation: none
 src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: if isLive: "Live" else: "Replay"
 ```
 
+### D-77: The Terminal Output is one surface, and its timeline says what it means
+
+D-76 polished the Terminal Output's timeline. The rest of the pane still had
+~200 lines of CSS with fixed dark colours, injected by the view at run time
+(the full-screen view on #161616, the raw byte pills with indigo glows), and the
+Raw view's toolbar wrote its colours inline. All of it now lives in
+`terminal.styl` on the `mapped` tokens:
+
+- **One surface.** The output, the full-screen view and the timeline dock all
+  sit on the panel's fill, split only by the dock's line, as the Event Log
+  beside it. The output was on the editor's darker paper above a grey dock.
+  The output text is Space Mono at the editor's 14px on 24px lines, 8px from
+  the edge. Output not yet printed at the current point is the body colour at
+  50 % (dark) / 60 % (light); before, dark painted it white at 50 %.
+- **Screen | Lines.** The views are words in the shared segmented control, and
+  both are always shown. Screen is greyed, with a tooltip, when the recording
+  never switched to the full screen. Before, the Screen tab was hidden, which
+  left a lone pressed lines icon that read as a toggle doing nothing.
+- **Live / Replay.** The button is as wide as its words ("● Replay 00:02.0
+  3/4"); it was 188px whatever it held. "Live" and "Replay" share one width,
+  and the count keeps the width of its longest form, so the slider beside it
+  does not move.
+- **The fine row.** The window's first and last write show only when they
+  differ; with one write or none they read "0 … 0". The window's width is in
+  words, "3 writes" (was "3w"). A recording with no writes greys the sliders
+  and steppers, which have nothing to move through.
+- **Raw.** The byte pills take the editor's syntax colours by kind (CSI keyword,
+  SGR number, OSC function, control string, Kitty type, Sixel parameter,
+  invalid error), outlined and faintly filled, so both themes draw them
+  legibly. The write on screen has the slider's colour around it, no glow. The
+  Raw view's All / stdout / stderr is the shared segmented control and Hex /
+  ASCII a shared button with the active line. Screen marks take the status
+  tokens: clear warning, entering the full screen information, leaving it
+  success.
+
+Not changed: a program's own terminal colours are one fixed palette shared by
+every front-end and the BUILD pane (`AnsiPalette16`), drawn for a dark ground.
+On the light theme, bright yellow and cyan are faint.
+
+```guard
+src/frontend/styles/components/terminal.styl :: background: colors-ui-surface-base-panel
+src/frontend/styles/components/terminal.styl :: > pre.terminal-lines
+src/frontend/styles/components/terminal.styl :: raw-kind(colors-editor-syntax-keyword)
+src/frontend/styles/components/terminal.styl :: &[data-kind="alt-enter"]
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: r.appendChild(screenButton, r.createTextNode("Screen"))
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: $span & (if span == 1: " write" else: " writes")
+```
+
 ## Focus rules
 
 Agreed by Nikolay on 2026-11-02, from

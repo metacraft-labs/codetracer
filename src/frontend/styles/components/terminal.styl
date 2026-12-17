@@ -72,8 +72,14 @@
 //     dot pulses its opacity only (cheap), standing still under reduced motion;
 //   * interface text in Space Grotesk at the body weight, never under 12px.
 //
-// The raw byte pills inside the whole-recording slider (Raw on) are still
-// drawn by the view's CSS.
+// D-77 moved the rest here too (the full-screen view, the Raw view, the raw
+// byte pills): the view injects no CSS any more.
+
+// A raw byte pill's kind: its colour, outlined and faintly filled with it.
+raw-kind(c)
+  color: c
+  border-color: alpha(c, 0.5)
+  background: alpha(c, 0.12)
 
 TERM_DOCK_ROW_HEIGHT = 2rem
 TERM_DOCK_LINE = 0.0625rem solid colors-ui-border-secondary
@@ -81,12 +87,294 @@ TERM_DOCK_LINE = 0.0625rem solid colors-ui-border-secondary
 // above it.
 TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
 
-// The panel behind the line view: the editor's paper, as the output is text
-// (#1b1b1b in dark, as before; light in the light theme, where the lines are
-// dark). The full-screen view keeps its own terminal colours.
+// D-77: the whole pane sits on the panel's fill, as the Event Log beside it
+// does: the output, the full-screen view and the timeline dock are one
+// surface, split only by the dock's line. (It was the editor's darker paper
+// above a panel-grey dock.)
 .isonim-terminal-output
-  background: colors-editor-surface-primary
+  display: flex
+  flex-direction: column
+  height: 100%
+  min-height: 0
+  position: relative
+  overflow: hidden
+  background: colors-ui-surface-base-panel
   color: colors-ui-text-primary-body
+  font-family: FONT_UI
+
+  // Output not printed yet at the current point: the body colour, dimmed.
+  // (The global `.future` above paints it white, which in dark read as a
+  // grey of its own.)
+  .future
+    color: inherit
+    opacity: by-mode(0.5, 0.6)
+
+  // --- The line view ---------------------------------------------------------
+  // Space Mono at the editor's 14px on 24px lines, 8px from the panel's
+  // edges.
+  > pre.terminal-lines
+    flex: 1 1 auto
+    min-height: 0
+    margin: 0
+    padding: 0.25rem 0
+    overflow: auto
+    background: transparent
+    color: colors-ui-text-primary-body
+    font-family: FONT_CODE
+    font-size: 0.875rem
+    line-height: 1.5rem
+
+    .terminal-line
+      padding-left: PANEL_INSET
+
+  // --- The full-screen view ----------------------------------------------------
+  // A real terminal grid: Space Mono 13px, cells measured by the hidden probe
+  // (both must keep the same type, or the grid's columns drift).
+  .terminal-screen
+    display: flex
+    flex-direction: column
+    flex: 1 1 auto
+    min-height: 0
+    height: 100%
+    outline: none
+    position: relative
+
+    &:focus-visible
+      key-focus()
+
+  .terminal-screen-viewport
+    flex: 1 1 auto
+    min-height: 0
+    overflow: hidden
+    position: relative
+    padding: 0.25rem PANEL_INSET
+    box-sizing: border-box
+
+    &.is-recorded-scroll
+      overflow: auto
+
+  .terminal-screen-grid-wrap
+    position: relative
+    display: inline-block
+    width: fit-content
+    height: fit-content
+
+  .terminal-screen-grid,
+  .terminal-cell-probe
+    white-space: pre
+    font-family: FONT_CODE
+    font-size: 0.8125rem
+    font-weight: 400
+    font-style: normal
+    font-kerning: none
+    font-variant-ligatures: none
+    font-feature-settings: "liga" 0, "calt" 0
+    line-height: 1.25
+
+  .terminal-screen-grid
+    display: block
+    color: colors-ui-text-primary-body
+    user-select: none
+
+  .terminal-cell-probe
+    position: absolute
+    visibility: hidden
+    pointer-events: none
+    top: -9999px
+    left: -9999px
+
+  .terminal-screen-row
+    display: flex
+    flex-wrap: nowrap
+    align-items: stretch
+    white-space: pre
+    height: 1.25em
+    line-height: 1.25em
+    position: relative
+
+  .terminal-screen-run
+    display: inline-block
+    flex: 0 0 auto
+    white-space: pre
+    height: 1.25em
+    line-height: 1.25em
+    box-sizing: border-box
+
+  .terminal-cell-glyph
+    display: inline-flex
+    align-items: center
+    justify-content: center
+    flex: 0 0 auto
+    height: 1.25em
+    line-height: 1.25em
+    box-sizing: border-box
+    text-align: center
+
+  // --- The Raw view (a layout's saved `raw` view) ----------------------------
+  .terminal-raw
+    flex-direction: column
+    flex: 1 1 auto
+    min-height: 0
+    overflow: hidden
+
+  .terminal-raw-toolbar
+    flex: 0 0 auto
+    display: flex
+    align-items: center
+    gap: CONTROL_GAP
+    min-height: 2.5rem
+    padding: 0 PANEL_INSET
+    box-sizing: border-box
+    border-bottom: TERM_DOCK_LINE
+
+  .terminal-raw-filters
+    segmented-tabs()
+    align-items: center
+
+    > .terminal-raw-filter-btn
+      cursor: pointer
+
+      &:focus-visible
+        key-focus()
+
+  .terminal-raw-hex-btn
+    dock-button()
+
+    &.active
+      control-button-active()
+
+  .terminal-raw-body
+    flex: 1 1 auto
+    min-height: 0
+    overflow: auto
+    padding: PANEL_INSET
+    font-family: FONT_CODE
+    font-size: 0.75rem
+    line-height: 1.25rem
+
+  .terminal-raw-stream
+    display: flex
+    flex-wrap: wrap
+    align-items: center
+    gap: 0.25rem
+
+    .terminal-raw-text
+      white-space: pre-wrap
+
+  .terminal-raw-hex-row
+    display: flex
+    gap: 0.75rem
+    white-space: pre
+    cursor: pointer
+
+    &:hover
+      background: LIST_HOVER_BG
+
+  .terminal-raw-hex-offset
+    color: colors-ui-text-primary-body-subtle
+
+  .terminal-raw-hex-bytes.has-escape
+    color: colors-ui-text-information-primary
+
+  .terminal-raw-hex-ascii
+    color: colors-ui-text-primary-body-subtle
+
+  // --- Raw byte pills (the Raw view and, Raw on, the whole-recording slider) --
+  // One pill: 16px, 3px corners, the kind's colour on a faint fill of it. The
+  // kinds take the editor's syntax colours, so each theme draws them legibly.
+  .terminal-raw-pill
+    display: inline-flex
+    align-items: center
+    gap: 0.25rem
+    height: 1rem
+    padding: 0 0.3125rem
+    box-sizing: border-box
+    border: 0.0625rem solid
+    border-radius: 0.1875rem
+    font-family: FONT_CODE
+    font-size: 0.625rem
+    line-height: 1
+    white-space: nowrap
+    cursor: pointer
+    flex: 0 0 auto
+    transition: opacity 100ms ease
+
+    raw-kind(colors-ui-text-primary-body-subtle)
+
+    &[data-raw-kind="csi"]
+      raw-kind(colors-editor-syntax-keyword)
+    &[data-raw-kind="sgr"]
+      raw-kind(colors-editor-syntax-number)
+    &[data-raw-kind="osc"]
+      raw-kind(colors-editor-syntax-function)
+    &[data-raw-kind="control"]
+      raw-kind(colors-editor-syntax-string)
+    &[data-raw-kind="kitty"]
+      raw-kind(colors-editor-syntax-type)
+    &[data-raw-kind="sixel"]
+      raw-kind(colors-editor-syntax-parameter)
+    &[data-raw-kind="invalid"]
+      raw-kind(colors-ui-text-error-primary)
+
+    &.future
+      opacity: 0.45
+
+    // The write on screen: the slider's colour around it, no glow.
+    &.active
+      opacity: 1
+      outline: 0.0625rem solid SLIDER_FILL_COLOR
+      outline-offset: 0.0625rem
+
+  .terminal-raw-sgr-swatch
+    display: inline-block
+    width: 0.375rem
+    height: 0.375rem
+    border-radius: 50%
+    box-shadow: inset 0 0 0 0.0625rem alpha(colors-ui-border-primary, 0.8)
+
+  .terminal-raw-text
+    padding: 0 0.1875rem
+    border-radius: 0.1875rem
+    font-family: FONT_CODE
+    font-size: 0.625rem
+    color: colors-ui-text-primary-body
+    cursor: pointer
+    flex: 0 0 auto
+
+    &.active
+      background: alpha(SLIDER_FILL_COLOR, 0.22)
+
+  // Raw on: the pills run along the whole-recording slider, fading at its ends.
+  .ct-term-raw-strip
+    position: absolute
+    inset: 0
+    z-index: 1
+    display: none
+    align-items: center
+    overflow: hidden
+    box-sizing: border-box
+    pointer-events: none
+
+    &.is-open
+      display: flex
+
+  .ct-term-raw-bg-track
+    display: flex
+    align-items: center
+    gap: 0.25rem
+    width: 100%
+    height: 100%
+    padding: 0 0.5rem 0.25rem
+    overflow-x: auto
+    overflow-y: hidden
+    white-space: nowrap
+    scrollbar-width: none
+    box-sizing: border-box
+    -webkit-mask-image: linear-gradient(to right, transparent 0%, black 3%, black 97%, transparent 100%)
+    mask-image: linear-gradient(to right, transparent 0%, black 3%, black 97%, transparent 100%)
+
+    &::-webkit-scrollbar
+      display: none
 
 @keyframes ct-term-live-pulse
   0%, 100%
@@ -211,7 +499,16 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
     height: 0.4375rem
     border-radius: 0.0625rem
     transform: translateX(-50%)
-    opacity: 0.78
+    background: colors-ui-icon-primary-subtle
+
+    // A clear, entering / leaving the full screen, a resize (D-77: status
+    // tokens, were fixed rgba).
+    &[data-kind="clear"]
+      background: colors-ui-icon-warning-primary
+    &[data-kind="alt-enter"]
+      background: colors-ui-icon-information-primary
+    &[data-kind="alt-leave"]
+      background: colors-ui-icon-success-primary
 
   // Hot code reloads: a warning-coloured bar with a dot on top; a click
   // jumps to it.
@@ -288,12 +585,13 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
   // --- Live / Replay, with the clock -----------------------------------------
   // One width whatever it shows (Live or Replay, 9/53 or 10/53), so the slider
   // beside it never changes length.
+  // D-77: as wide as its words (it was 188px whatever it held). "Live" and
+  // "Replay" share one width and the count keeps its longest form's (the
+  // view sets it), so the slider beside it does not move.
   .ct-term-clock-pill
     dock-button()
     justify-content: flex-start
     gap: 0.375rem
-    width: 11.75rem
-    flex: 0 0 11.75rem !important
     overflow: hidden
 
     &.is-live
@@ -314,7 +612,8 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
     background: colors-ui-icon-primary-subtle
 
   .ct-term-live-badge
-    flex: 0 0 2.5rem
+    flex: 0 0 auto
+    min-width: 2.375rem
     color: colors-ui-text-primary-body
 
   .ct-term-clock-time,
@@ -326,42 +625,34 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
     color: colors-ui-text-primary-body
 
   .ct-term-clock-meta
-    flex: 1 1 auto
-    min-width: 0
-    margin-left: auto
-    overflow: hidden
+    flex: 0 0 auto
     text-align: right
-    text-overflow: ellipsis
     color: colors-ui-text-primary-body-subtle
+
+    &:empty
+      display: none
 
   .ct-term-divider
     dock-divider()
 
-  // --- Views (Alt Screen | Lines): the shared segmented control ---------------
-  // A 26px track holding two 20px icon tabs (D-70: 20px, the dense floor).
+  // --- Views (Screen | Lines): the shared segmented control -----------------
+  // A 26px track holding two 20px tabs (D-70: 20px, the dense floor), in
+  // words (D-77: the two icons did not say which view was which). Both are
+  // always there; Screen is greyed when the recording never used the full
+  // screen, so a lone pressed "Lines" no longer reads as a dead toggle.
   .ct-term-view-seg
     segmented-tabs()
     flex: 0 0 auto
     align-items: center
 
     > .terminal-view-button
-      width: 1.75rem
-      padding: 0
+      padding: 0 0.5rem
       justify-content: center
       cursor: pointer
 
-      &::before
-        content: ""
-        mask-icon(ICON_LINES)
-        background: colors-ui-icon-primary-subtle
-
-      &[data-view="screen"]::before
-        -webkit-mask-image: ICON_WINDOW
-        mask-image: ICON_WINDOW
-
-      // No hover: as every segmented tab, selection is the only state shown.
-      &.active::before
-        background: colors-ui-icon-primary-default
+      &:disabled
+        opacity: 0.4
+        cursor: default
 
       &:focus-visible
         key-focus()
@@ -404,6 +695,9 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
   .ct-term-precision-bound
     flex: 0 0 2rem
     width: 2rem
+
+    &:empty
+      visibility: hidden
     overflow: hidden
     text-align: center
     white-space: nowrap
@@ -429,7 +723,7 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
 
   .ct-term-zoom-label
     flex: 0 0 auto
-    min-width: 2rem
+    min-width: 3.5rem
     text-align: right
     font-variant-numeric: tabular-nums
     color: colors-ui-text-primary-body-subtle
@@ -453,6 +747,20 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
     &:empty
       display: none
 
+  // No writes recorded: the timeline has nothing to move through, so its
+  // sliders and steppers rest greyed (D-77).
+  .ct-term-scrubber-dock[data-empty="true"]
+    .ct-term-track-wrap,
+    .ct-term-zoom-group,
+    .ct-term-row-label
+      opacity: 0.4
+      pointer-events: none
+
+    .ct-term-step-prev,
+    .ct-term-step-next
+      opacity: 0.4
+      cursor: default
+
   @media (prefers-reduced-motion: reduce)
     .ct-term-clock-pill.is-live .ct-term-clock-dot
       animation: none
@@ -463,9 +771,6 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
     .ct-term-clock-meta
       display: none
 
-    .ct-term-clock-pill
-      width: 7.5rem
-      flex-basis: 7.5rem !important
 
   @container (max-width: 22rem)
     .ct-term-zoom-icon

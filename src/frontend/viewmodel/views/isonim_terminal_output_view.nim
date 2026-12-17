@@ -80,18 +80,6 @@ proc rawKindSlug(k: RawTokenKind): string =
   of rtEsc: "esc"
   of rtInvalidUtf8: "invalid"
 
-proc rawPillColors(k: RawTokenKind): tuple[bg, fg, border: string] =
-  case k
-  of rtCsi: ("rgba(129,140,248,0.22)", "#c7d2fe", "rgba(129,140,248,0.48)")
-  of rtSgr: ("rgba(167,139,250,0.22)", "#ddd6fe", "rgba(167,139,250,0.48)")
-  of rtOsc: ("rgba(74,222,128,0.20)", "#bbf7d0", "rgba(74,222,128,0.44)")
-  of rtControl: ("rgba(250,204,21,0.18)", "#fef08a", "rgba(250,204,21,0.42)")
-  of rtKittyGraphics: ("rgba(34,211,238,0.22)", "#a5f3fc", "rgba(34,211,238,0.48)")
-  of rtSixelGraphics: ("rgba(251,146,60,0.22)", "#fed7aa", "rgba(251,146,60,0.46)")
-  of rtEsc: ("rgba(180,180,180,0.18)", "#e5e5e5", "rgba(180,180,180,0.36)")
-  of rtInvalidUtf8: ("rgba(252,165,165,0.24)", "#fecaca", "rgba(252,165,165,0.50)")
-  of rtText: ("transparent", "#d4d4d4", "transparent")
-
 proc scrubberProgressPct*(vm: TerminalOutputVM): float =
   let maxSlot = vm.scrubberMaxSlot()
   if maxSlot <= 0:
@@ -104,215 +92,7 @@ proc scrubberProgressPct*(vm: TerminalOutputVM): float =
 # ---------------------------------------------------------------------------
 
 when defined(js):
-  const TerminalScrubberCss = """
-.isonim-terminal-output {
-  display: flex !important;
-  flex-direction: column !important;
-  height: 100% !important;
-  min-height: 0 !important;
-  /* Background and text colour: terminal.styl, per theme (D-76). */
-  position: relative;
-  overflow: hidden;
-  font-family: "SpaceGrotesk", sans-serif;
-}
-
-.isonim-terminal-output .terminal-screen {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  height: 100%;
-  outline: none;
-  position: relative;
-  background: #161616;
-}
-
-.isonim-terminal-output .terminal-screen-viewport {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: hidden;
-  position: relative;
-  padding: 4px 6px;
-  box-sizing: border-box;
-  background: #161616;
-}
-
-.isonim-terminal-output .terminal-screen-viewport.is-recorded-scroll {
-  overflow: auto;
-}
-
-.isonim-terminal-output .terminal-screen-grid-wrap {
-  position: relative;
-  display: inline-block;
-  width: fit-content;
-  height: fit-content;
-  min-width: 0;
-  min-height: 0;
-}
-
-.isonim-terminal-output .terminal-screen-grid {
-  display: block;
-  white-space: pre;
-  font-family: "SpaceMono", "FiraMono", "DejaVu Sans Mono", "Noto Sans Mono", monospace;
-  font-size: 13px;
-  font-weight: 400;
-  font-style: normal;
-  font-kerning: none;
-  font-variant-ligatures: none;
-  font-feature-settings: "liga" 0, "calt" 0;
-  line-height: 1.25;
-  color: #f3f3f3;
-  user-select: none;
-}
-
-.isonim-terminal-output .terminal-screen-row {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: stretch;
-  white-space: pre;
-  height: 1.25em;
-  line-height: 1.25em;
-  position: relative;
-}
-
-.isonim-terminal-output .terminal-screen-run {
-  display: inline-block;
-  flex: 0 0 auto;
-  white-space: pre;
-  height: 1.25em;
-  line-height: 1.25em;
-  box-sizing: border-box;
-  overflow: visible;
-}
-
-.isonim-terminal-output .terminal-cell-glyph {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  height: 1.25em;
-  line-height: 1.25em;
-  box-sizing: border-box;
-  overflow: visible;
-  text-align: center;
-}
-
-.isonim-terminal-output .terminal-cell-probe {
-  position: absolute;
-  visibility: hidden;
-  pointer-events: none;
-  white-space: pre;
-  font-family: "SpaceMono", "FiraMono", "DejaVu Sans Mono", "Noto Sans Mono", monospace;
-  font-size: 13px;
-  font-weight: 400;
-  font-style: normal;
-  font-kerning: none;
-  font-variant-ligatures: none;
-  font-feature-settings: "liga" 0, "calt" 0;
-  line-height: 1.25;
-  top: -9999px;
-  left: -9999px;
-}
-
-/* The timeline dock (D-76) is drawn by terminal.styl, on the theme's
-   tokens. Only the raw byte pills inside its whole-recording slider are
-   drawn here. */
-
-/* Raw byte-event stream rendered STRICTLY INSIDE Scrubber 1 (Coarse Scrubber) track background */
-.isonim-terminal-output .ct-term-raw-strip {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  z-index: 1;
-  display: none;
-  align-items: center;
-  overflow: hidden;
-  box-sizing: border-box;
-  pointer-events: none;
-}
-
-.isonim-terminal-output .ct-term-raw-strip.is-open {
-  display: flex;
-}
-
-.isonim-terminal-output .ct-term-raw-bg-track {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  height: 100%;
-  padding: 0 8px 4px 8px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  white-space: nowrap;
-  scrollbar-width: none;
-  box-sizing: border-box;
-  -webkit-mask-image: linear-gradient(to right, transparent 0%, black 3%, black 97%, transparent 100%);
-  mask-image: linear-gradient(to right, transparent 0%, black 3%, black 97%, transparent 100%);
-}
-
-.isonim-terminal-output .ct-term-raw-bg-track::-webkit-scrollbar {
-  display: none;
-}
-
-.isonim-terminal-output .terminal-raw-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 16px;
-  padding: 0 5px;
-  border-radius: 3px;
-  font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 9.5px;
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  flex: 0 0 auto;
-  opacity: 0.90;
-  transition: background-color 100ms ease, border-color 100ms ease, opacity 100ms ease;
-}
-
-.isonim-terminal-output .terminal-raw-pill.future {
-  opacity: 0.45;
-}
-
-.isonim-terminal-output .terminal-raw-pill.active {
-  opacity: 1;
-  box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.95), 0 0 6px rgba(129, 140, 248, 0.35);
-  filter: brightness(1.16);
-}
-
-.isonim-terminal-output .terminal-raw-text {
-  font-family: "SpaceMono", "FiraMono", monospace;
-  font-size: 9.5px;
-  color: rgba(212, 212, 216, 0.80);
-  padding: 0 3px;
-  cursor: pointer;
-  flex: 0 0 auto;
-}
-
-.isonim-terminal-output .terminal-raw-text.active {
-  color: #f3f3f3;
-  background: rgba(129, 140, 248, 0.28);
-  border-radius: 3px;
-}
-"""
-
-  proc ensureTerminalScrubberStyles(css: cstring) {.importjs: """
-    (function(css) {
-      if (typeof document === 'undefined' || !document.head) return;
-      var existing = document.getElementById('ct-terminal-scrubber-v2-css');
-      if (existing) {
-        if (existing.textContent !== css) existing.textContent = css;
-        return;
-      }
-      var st = document.createElement('style');
-      st.id = 'ct-terminal-scrubber-v2-css';
-      st.textContent = css;
-      document.head.appendChild(st);
-    })(#)""".}
-
+  # The pane's look is all in terminal.styl, on the theme tokens (D-77).
   proc evKey(ev: isonim_dom.Event): cstring {.importjs: "(#.key || '')".}
   proc evCtrl(ev: isonim_dom.Event): bool {.importjs: "Boolean(#.ctrlKey)".}
   proc evAlt(ev: isonim_dom.Event): bool {.importjs: "Boolean(#.altKey)".}
@@ -734,19 +514,12 @@ proc styledSpan[R](r: R; text: string; style: TermAttrs): auto =
     r.setAttribute(result, "style", css)
   r.appendChild(result, r.createTextNode(text))
 
-proc styleToolbarBtn[R, N](r: R; btn: N; active: bool) =
-  mixin setStyle
-  r.setStyle(btn, "font-size", "11px")
-  r.setStyle(btn, "padding", "2px 8px")
-  r.setStyle(btn, "border-radius", "4px")
-  r.setStyle(btn, "cursor", "pointer")
-  r.setStyle(btn, "border",
-    if active: "1px solid #6366f1"
-    else: "1px solid #3a3a3a")
-  r.setStyle(btn, "background",
-    if active: "rgba(99,102,241,0.20)"
-    else: "#242424")
-  r.setStyle(btn, "color", if active: "#f3f3f3" else: "#c8c8c8")
+proc styleToolbarBtn[R, N](r: R; btn: N; baseClass: string; active: bool) =
+  ## The Raw view's filter and Hex buttons: their look is terminal.styl's
+  ## (D-77); only the pressed state is set here.
+  mixin setAttribute
+  r.setAttribute(btn, "class", baseClass & (if active: " active" else: ""))
+  r.setAttribute(btn, "aria-pressed", if active: "true" else: "false")
 
 proc cellWidthCss(cells: int): string =
   if cells <= 1:
@@ -826,17 +599,14 @@ proc renderScreenRows[R, N](r: R; grid: N; screen: TermScreen;
     r.appendChild(grid, rowNode)
 
 proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
-  mixin createElement, setAttribute, clearChildren, appendChild, createTextNode, setStyle, addEventListener
-  when defined(js):
-    when N is isonim_dom.Element:
-      ensureTerminalScrubberStyles(cstring(TerminalScrubberCss))
-
+  mixin createElement, setAttribute, removeAttribute, clearChildren, appendChild, createTextNode, setStyle, addEventListener
   let panel = r.createElement("div")
   r.setAttribute(panel, "class",
                  "component-container terminal isonim-terminal-output")
 
   # -- Line view (takes 100% area above the constant-height scrubber dock) --
   let pre = r.createElement("pre")
+  r.setAttribute(pre, "class", "terminal-lines")
   r.appendChild(panel, pre)
 
   # -- Screen view (Recorded & Live — ZERO CSS scaling, real PTY reflow!) --
@@ -877,18 +647,10 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
 
   # -- Full-pane Raw fallback (when caller explicitly selects `view == tvRaw`) --
   let rawNode = el(r, "div", "terminal-raw")
-  r.setStyle(rawNode, "flex-direction", "column")
-  r.setStyle(rawNode, "flex", "1 1 auto")
-  r.setStyle(rawNode, "min-height", "0")
-  r.setStyle(rawNode, "overflow", "hidden")
 
   let rawToolbar = el(r, "div", "terminal-raw-toolbar")
-  r.setStyle(rawToolbar, "display", "flex")
-  r.setStyle(rawToolbar, "align-items", "center")
-  r.setStyle(rawToolbar, "gap", "6px")
-  r.setStyle(rawToolbar, "padding", "4px 8px")
-  r.setStyle(rawToolbar, "border-bottom", "1px solid #3a3a3a")
-  r.setStyle(rawToolbar, "flex", "0 0 auto")
+  # All / stdout / stderr: one segmented control (D-77).
+  let rawFilters = el(r, "div", "terminal-raw-filters")
 
   let filterAllBtn = el(r, "button", "terminal-raw-filter-btn")
   r.setAttribute(filterAllBtn, "type", "button")
@@ -915,20 +677,14 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.addEventListener(hexToggleBtn, "click", proc() =
     vm.setRawHexMode(not vm.rawHexMode.val))
 
-  r.appendChild(rawToolbar, filterAllBtn)
-  r.appendChild(rawToolbar, filterOutBtn)
-  r.appendChild(rawToolbar, filterErrBtn)
+  r.appendChild(rawFilters, filterAllBtn)
+  r.appendChild(rawFilters, filterOutBtn)
+  r.appendChild(rawFilters, filterErrBtn)
+  r.appendChild(rawToolbar, rawFilters)
   r.appendChild(rawToolbar, hexToggleBtn)
   r.appendChild(rawNode, rawToolbar)
 
   let rawBody = el(r, "div", "terminal-raw-body")
-  r.setStyle(rawBody, "flex", "1 1 auto")
-  r.setStyle(rawBody, "min-height", "0")
-  r.setStyle(rawBody, "overflow", "auto")
-  r.setStyle(rawBody, "padding", "8px")
-  r.setStyle(rawBody, "font-family", "\"SpaceMono\", monospace")
-  r.setStyle(rawBody, "font-size", "12px")
-  r.setStyle(rawBody, "line-height", "1.6")
   r.appendChild(rawNode, rawBody)
   r.appendChild(panel, rawNode)
 
@@ -1010,7 +766,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.setAttribute(screenButton, "data-view", $tvScreen)
   r.setAttribute(screenButton, "title", "Alt Screen view")
   r.setAttribute(screenButton, "aria-label", "Alt Screen view")
-  attachSvgIcon[R, N](r, screenButton, "alt-screen")
+  r.appendChild(screenButton, r.createTextNode("Screen"))
   r.addEventListener(screenButton, "click", proc() = vm.setView(tvScreen))
 
   let linesButton = el(r, "button", "terminal-view-button")
@@ -1018,7 +774,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.setAttribute(linesButton, "data-view", $tvLines)
   r.setAttribute(linesButton, "title", "Lines stream view")
   r.setAttribute(linesButton, "aria-label", "Lines stream view")
-  attachSvgIcon[R, N](r, linesButton, "lines")
+  r.appendChild(linesButton, r.createTextNode("Lines"))
   r.addEventListener(linesButton, "click", proc() =
     if vm.paneMode.val == tmdLive:
       discard vm.switchToRecorded()
@@ -1227,8 +983,16 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
     let rawFullShown = (not isLive) and view == tvRaw
     let lineShown = (not isLive) and (not screenShown) and (not rawFullShown)
 
-    r.setStyle(screenButton, "display",
-      if offered or isLive: "inline-flex" else: "none")
+    # Both views are always shown, so the control reads as a choice; Screen
+    # is greyed when the recording never used the full screen (D-77).
+    let screenAvailable = offered or isLive
+    if screenAvailable:
+      r.removeAttribute(screenButton, "disabled")
+      r.setAttribute(screenButton, "title", "Alt Screen view")
+    else:
+      r.setAttribute(screenButton, "disabled", "")
+      r.setAttribute(screenButton, "title",
+        "Alt Screen view: this recording never switched to the full screen")
     r.setAttribute(screenButton, "class", "terminal-view-button" &
                    (if screenShown: " active" else: ""))
     r.setAttribute(linesButton, "class", "terminal-view-button" &
@@ -1355,13 +1119,12 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
 
     r.clearChildren(precStartLbl)
     r.clearChildren(precEndLbl)
-    if n > 0:
+    # The window's first and last write, shown only when they differ: with
+    # one write (or none) the two numbers said the same thing twice (D-77).
+    if n > 0 and (win.hi > win.lo or isLive):
       r.appendChild(precStartLbl, r.createTextNode($(win.lo + 1)))
-      let endDisp = if isLive and win.hi >= n: "LIVE" else: $(min(n, win.hi + 1))
+      let endDisp = if isLive and win.hi >= n: "Live" else: $(min(n, win.hi + 1))
       r.appendChild(precEndLbl, r.createTextNode(endDisp))
-    else:
-      r.appendChild(precStartLbl, r.createTextNode("0"))
-      r.appendChild(precEndLbl, r.createTextNode("0"))
 
     # Individual write micro-ticks along Precision Scrubber when zoomed in (<= 24 writes)
     r.clearChildren(precTicks)
@@ -1383,8 +1146,15 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
     setValue[R, N](r, zoomRange, $zoomInt)
     r.setAttribute(zoomRange, "value", $zoomInt)
     r.clearChildren(zoomLabel)
-    let spanTxt = if win.span > 0: $(win.span) & "w" else: "1w"
-    r.appendChild(zoomLabel, r.createTextNode(spanTxt))
+    # The window's width in words ("12 writes"), not "12w" (D-77).
+    if n > 0:
+      let span = max(1, win.span)
+      r.appendChild(zoomLabel, r.createTextNode(
+        $span & (if span == 1: " write" else: " writes")))
+    r.setAttribute(scrubberDock, "data-empty", if n == 0 and not isLive: "true" else: "false")
+    for b in [stepPrevBtn, stepNextBtn]:
+      if n == 0 and not isLive: r.setAttribute(b, "disabled", "")
+      else: r.removeAttribute(b, "disabled")
 
     # Clock + LIVE/REPLAY pill
     r.setAttribute(clockPill, "class",
@@ -1397,6 +1167,10 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
     if not isLive and n > 0:
       let dispW = if write < 0: 0 else: write + 1
       r.appendChild(clockMeta, r.createTextNode($dispW & "/" & $n))
+    # The button is as wide as its words; the count keeps the width of its
+    # longest form ("53/53"), so the slider beside it does not move (D-77).
+    r.setStyle(clockMeta, "min-width",
+      if not isLive and n > 0: $(2 * len($n) + 1) & "ch" else: "0")
 
     # Screen transition marks
     r.clearChildren(marks)
@@ -1410,12 +1184,6 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
                        $(m.write + 1) & ")")
         let mPct = 100.0 * clamp(float(m.write) / denom, 0.0, 1.0)
         r.setStyle(mark, "left", formatFloat(mPct, ffDecimal, 2) & "%")
-        r.setStyle(mark, "background-color",
-                   case m.kind
-                   of smClear: "rgba(250, 204, 21, 0.65)"
-                   of smAltEnter: "rgba(165, 180, 252, 0.55)"
-                   of smAltLeave: "rgba(74, 222, 128, 0.65)"
-                   of smResize: "rgba(167, 139, 250, 0.72)")
         r.appendChild(marks, mark)
 
     # Live HCR event markers on the scrubber track
@@ -1578,7 +1346,6 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
           r.appendChild(sp, r.createTextNode(displayTxt))
           r.appendChild(rawBgTrack, sp)
       else:
-        let colors = rawPillColors(tok.kind)
         let pill = el(r, "button", "terminal-raw-pill " & tense)
         r.setAttribute(pill, "type", "button")
         r.setAttribute(pill, "data-raw-kind", rawKindSlug(tok.kind))
@@ -1587,15 +1354,9 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
         r.setAttribute(pill, "title",
           "Event " & $tok.eventIndex & " · offset " & $tok.byteOffset &
           " (" & $tok.byteLen & "B) — click to seek")
-        r.setStyle(pill, "background", colors.bg)
-        r.setStyle(pill, "color", colors.fg)
-        r.setStyle(pill, "border", "1px solid " & colors.border)
         if tok.sgrSwatchHex.len > 0:
+          # The swatch is the program's own colour: data, so it stays inline.
           let dot = el(r, "span", "terminal-raw-sgr-swatch")
-          r.setStyle(dot, "display", "inline-block")
-          r.setStyle(dot, "width", "6px")
-          r.setStyle(dot, "height", "6px")
-          r.setStyle(dot, "border-radius", "50%")
           r.setStyle(dot, "background", tok.sgrSwatchHex)
           r.appendChild(pill, dot)
         let shortPill = if tok.pill.len > 24: tok.pill[0 ..< 24] & "…" else: tok.pill
@@ -1615,10 +1376,10 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
     let hexMode = vm.rawHexMode.val
     let focus = vm.currentRRTicks.val
     discard vm.events.val
-    styleToolbarBtn[R, N](r, filterAllBtn, filt == rsfAll)
-    styleToolbarBtn[R, N](r, filterOutBtn, filt == rsfStdout)
-    styleToolbarBtn[R, N](r, filterErrBtn, filt == rsfStderr)
-    styleToolbarBtn[R, N](r, hexToggleBtn, hexMode)
+    styleToolbarBtn[R, N](r, filterAllBtn, "terminal-raw-filter-btn", filt == rsfAll)
+    styleToolbarBtn[R, N](r, filterOutBtn, "terminal-raw-filter-btn", filt == rsfStdout)
+    styleToolbarBtn[R, N](r, filterErrBtn, "terminal-raw-filter-btn", filt == rsfStderr)
+    styleToolbarBtn[R, N](r, hexToggleBtn, "terminal-raw-hex-btn", hexMode)
     r.clearChildren(rawBody)
     if not rawShown:
       return
@@ -1630,21 +1391,15 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
                        fragmentClass(focus, hrow.rrTicks))
         r.setAttribute(rowEl, "data-event-index", $evIdx)
         r.setAttribute(rowEl, "data-stream", if hrow.stdout: "stdout" else: "stderr")
-        r.setStyle(rowEl, "display", "flex")
-        r.setStyle(rowEl, "gap", "10px")
-        r.setStyle(rowEl, "cursor", "pointer")
-        r.setStyle(rowEl, "white-space", "pre")
         r.addEventListener(rowEl, "click", proc() = vm.jumpToEvent(evIdx))
         let offEl = el(r, "span", "terminal-raw-hex-offset")
-        r.setStyle(offEl, "opacity", "0.6")
         r.appendChild(offEl, r.createTextNode(
           (if hrow.stdout: "out " else: "err ") &
           "0x" & toHex(hrow.byteOffset, 4).toLowerAscii))
-        let hexEl = el(r, "span", "terminal-raw-hex-bytes")
-        r.setStyle(hexEl, "color", if hrow.hasEscape: "#a5b4fc" else: "inherit")
+        let hexEl = el(r, "span", "terminal-raw-hex-bytes" &
+                       (if hrow.hasEscape: " has-escape" else: ""))
         r.appendChild(hexEl, r.createTextNode(hrow.hexText))
         let ascEl = el(r, "span", "terminal-raw-hex-ascii")
-        r.setStyle(ascEl, "opacity", "0.85")
         r.appendChild(ascEl, r.createTextNode("|" & hrow.asciiText & "|"))
         r.appendChild(rowEl, offEl)
         r.appendChild(rowEl, hexEl)
@@ -1653,10 +1408,6 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
     else:
       let tokens = vm.rawTokens()
       let streamWrap = el(r, "div", "terminal-raw-stream")
-      r.setStyle(streamWrap, "display", "flex")
-      r.setStyle(streamWrap, "flex-wrap", "wrap")
-      r.setStyle(streamWrap, "align-items", "center")
-      r.setStyle(streamWrap, "gap", "3px")
       for i, tok in tokens:
         let tokIdx = i
         let tense = $rawTokenTense(focus, tok)
@@ -1664,13 +1415,10 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
           let sp = el(r, "span", "terminal-raw-text " & tense)
           r.setAttribute(sp, "data-raw-token-index", $tokIdx)
           r.setAttribute(sp, "data-event-index", $tok.eventIndex)
-          r.setStyle(sp, "white-space", "pre-wrap")
-          r.setStyle(sp, "cursor", "pointer")
           r.addEventListener(sp, "click", proc() = discard vm.clickRawToken(tokIdx))
           r.appendChild(sp, r.createTextNode(tok.pill))
           r.appendChild(streamWrap, sp)
         else:
-          let colors = rawPillColors(tok.kind)
           let pill = el(r, "button", "terminal-raw-pill " & tense)
           r.setAttribute(pill, "type", "button")
           r.setAttribute(pill, "data-raw-kind", rawKindSlug(tok.kind))
@@ -1679,17 +1427,9 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
           r.setAttribute(pill, "title",
             "Event " & $tok.eventIndex & " · offset " & $tok.byteOffset &
             " (" & $tok.byteLen & "B) — click to jump")
-          r.setStyle(pill, "background", colors.bg)
-          r.setStyle(pill, "color", colors.fg)
-          r.setStyle(pill, "border", "1px solid " & colors.border)
           if tok.sgrSwatchHex.len > 0:
             let dot = el(r, "span", "terminal-raw-sgr-swatch")
-            r.setStyle(dot, "display", "inline-block")
-            r.setStyle(dot, "width", "8px")
-            r.setStyle(dot, "height", "8px")
-            r.setStyle(dot, "border-radius", "50%")
             r.setStyle(dot, "background", tok.sgrSwatchHex)
-            r.setStyle(dot, "border", "1px solid rgba(255,255,255,0.4)")
             r.appendChild(pill, dot)
           r.appendChild(pill, r.createTextNode(tok.pill))
           r.addEventListener(pill, "click", proc() = discard vm.clickRawToken(tokIdx))
