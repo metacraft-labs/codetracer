@@ -1700,9 +1700,10 @@ Raw view's toolbar wrote its colours inline. All of it now lives in
   beside it. The output was on the editor's darker paper above a grey dock.
   The output text is Space Mono at the editor's 14px on 24px lines, 8px from
   the edge. Output not yet printed at the current point is the body colour at
-  50 % (dark) / 70 % (light); before, dark painted it white at 50 %. Light
-  at 60 % gave the body text 3.95:1, under the 4.5:1 floor; 70 % gives 5.3:1,
-  as the empty-panel messages (D-78).
+  60 % (dark) / 70 % (light), coloured words included; before, dark painted
+  it white at 50 %. 50 % dark and 60 % light fell under the 4.5:1 floor
+  (4.47:1, 3.95:1); 60 % / 70 % give 5.8:1 / 5.3:1, as the empty-panel
+  messages (D-78).
 - **Screen | Lines.** The views are words in the shared segmented control, and
   both are always shown. Screen is greyed, with a tooltip, when the recording
   never switched to the full screen. Before, the Screen tab was hidden, which
@@ -1741,7 +1742,6 @@ src/frontend/styles/components/terminal.styl :: &[data-kind="alt-enter"]
 src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: r.appendChild(screenButton, r.createTextNode("Screen"))
 src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: $span & (if span == 1: " write" else: " writes")
 src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: el(r, "span", "ct-term-empty-note")
-src/frontend/styles/components/terminal.styl :: opacity: by-mode(0.5, 0.7)
 ```
 
 ### D-78: Every empty panel's message looks the same, centred in the panel
@@ -1818,8 +1818,12 @@ fixed in the light theme only (Nikolay, 2026-12-17):
 - Terminal Output: a coloured word not printed yet at the current point was
   its terminal colour dimmed, 2.55:1 (yellow) and 2.65:1 (green). It now
   shows in the dimmed body colour, as the rest of the not-printed output
-  (5.3:1, D-77), and takes its colour once printed. The dark theme's
-  not-printed text (50 %) is unchanged.
+  (5.3:1, D-77), and takes its colour once printed.
+
+The dark theme's not-printed Terminal output failed the same way, and takes
+the same fix (Nikolay, 2026-12-17): the body text dims to 60 % (was 50 %,
+4.47:1; now about 5.8:1), and coloured words (green 2.4:1, yellow 2.88:1)
+show in that dimmed body colour until printed.
 
 ```guard
 src/frontend/styles/components/empty_states.styl :: .repl-msg-wrapper,
@@ -1839,6 +1843,7 @@ src/frontend/styles/components/problems.styl :: color: by-mode(#f85149, colors-e
 src/frontend/styles/default_white_theme.styl :: CALLTRACE_ARGS_COLOR = colors-green-800
 src/frontend/styles/default_white_theme.styl :: CALLTRACE_RETURN_COLOR = colors-blue-700
 src/frontend/styles/components/terminal.styl :: .future [class*="ansi-fg-"]
+src/frontend/styles/components/terminal.styl :: opacity: by-mode(0.6, 0.7)
 ```
 
 ## Focus rules

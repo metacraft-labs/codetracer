@@ -104,22 +104,21 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
 
   // Output not printed yet at the current point: the body colour, dimmed.
   // (The global `.future` above paints it white, which in dark read as a
-  // grey of its own.) Light at 70 %: 60 % gave the body text 3.95:1 on the
-  // light panel, under the 4.5:1 floor; 70 % gives 5.3:1, as the empty-panel
-  // messages (D-78).
+  // grey of its own.) 60 % dark, 70 % light: at 50 % / 60 % the body text came
+  // to 4.47:1 / 3.95:1 on the panel, under the 4.5:1 floor; now 5.8:1 /
+  // 5.3:1, as the empty-panel messages (D-78).
   .future
     color: inherit
-    opacity: by-mode(0.5, 0.7)
+    opacity: by-mode(0.6, 0.7)
 
-  // Light: a coloured word not printed yet shows in that dimmed body colour
-  // and takes its colour once printed. Dimmed, the terminal colours fell to
-  // 2.55:1 (yellow) and 2.65:1 (green) on the light panel, under 4.5:1; the
-  // body colour at 70 % is 5.3:1. `!important` beats the run's inline colour
-  // and the light ANSI palette's own `!important` (Nikolay, 2026-12-17, D-78).
-  if COLOR_MODE is defined and COLOR_MODE == "Light"
-    .future [style*="color"],
-    .future [class*="ansi-fg-"]
-      color: inherit !important
+  // A coloured word not printed yet shows in that dimmed body colour and
+  // takes its colour once printed. Dimmed, the terminal colours fell to
+  // 2.4:1 / 2.88:1 (dark green / yellow) and 2.55:1 / 2.65:1 (light),
+  // under 4.5:1. `!important` beats the run's inline colour and the light
+  // ANSI palette's own `!important` (Nikolay, 2026-12-17, D-78).
+  .future [style*="color"],
+  .future [class*="ansi-fg-"]
+    color: inherit !important
 
   // --- The line view ---------------------------------------------------------
   // Space Mono at the editor's 14px on 24px lines, 8px from the panel's
