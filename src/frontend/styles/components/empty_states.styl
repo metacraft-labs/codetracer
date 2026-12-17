@@ -64,7 +64,10 @@
   // their message a greyer colour of their own, which the 60% then made
   // darker still than every other panel's.
   color: colors-ui-text-primary-body
-  opacity: 0.6
+  // 60% in dark (5.8:1 on the panel), 70% in light: at 60% the light theme's
+  // dark text came to 3.95:1, under WCAG AA's 4.5:1; 70% is 5.3:1, about as
+  // quiet as the dark theme's (Nikolay, 2026-12-17).
+  opacity: by-mode(0.6, 0.7)
   line-height: 1.25rem
   text-align: center
   // Required: these boxes take their width from the panel, so without it the

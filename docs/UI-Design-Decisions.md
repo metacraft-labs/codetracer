@@ -1470,7 +1470,10 @@ src/frontend/styles/components/unified_diff.styl :: // D-70: 20px tall, the dens
 
 When a panel has nothing to show, its message is the UI font, 14px, upright,
 at the body weight (300 dark, 400 light, as typography.md sets for running
-interface text), in the body text colour at 60% opacity, centred across and down the panel,
+interface text), in the body text colour at 60% opacity in the dark theme
+and 70% in the light one (at 60% the light theme's message came to 3.95:1
+against the panel, under WCAG AA's 4.5:1; 70% is 5.3:1, near the dark
+theme's 5.8:1), centred across and down the panel,
 with the empty-state side gap. There is one rule for it, in
 `empty_states.styl`; a panel adds its message's class there and does not set
 its own font, size, style or colour. Where a panel's stylesheet styles the
@@ -1531,6 +1534,7 @@ src/frontend/styles/components/empty_states.styl :: .point-list-component > .poi
 src/frontend/styles/components/empty_states.styl :: .build-panel > .build-empty
 src/frontend/viewmodel/views/isonim_request_panel_view.nim :: tdiv(ref = emptyNode, class = "request-panel-empty hidden"):
 src/frontend/styles/components/empty_states.styl :: font-weight: by-mode(300, 400)
+src/frontend/styles/components/empty_states.styl :: opacity: by-mode(0.6, 0.7)
 ```
 
 ## Focus rules
