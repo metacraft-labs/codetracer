@@ -7503,7 +7503,7 @@ suite "IsoNim REPL Panel — structure":
       let msg = findByClass(panel, "repl-disabled-msg")
       check msg != nil
       check msg.children[0].text ==
-        "The Repl Component is not supported for Db based traces 'noir'"
+        "The REPL isn't available for noir traces."
       # The form / history container belong to the enabled branch and
       # must not appear here.
       check findByTagOrNil(panel, "form") == nil
@@ -7589,7 +7589,7 @@ suite "IsoNim REPL Panel — display mode reactivity":
       let msg = findByClass(panel, "repl-disabled-msg")
       check msg != nil
       check msg.children[0].text ==
-        "The Repl Component is not supported for Db based traces 'ruby'"
+        "The REPL isn't available for ruby traces."
 
       dispose()
 
@@ -7605,12 +7605,16 @@ suite "IsoNim REPL Panel — display mode reactivity":
 
       var msg = findByClass(panel, "repl-disabled-msg")
       check msg.children[0].text ==
-        "The Repl Component is not supported for Db based traces 'noir'"
+        "The REPL isn't available for noir traces."
 
       vm.setLangName("cadence")
       msg = findByClass(panel, "repl-disabled-msg")
       check msg.children[0].text ==
-        "The Repl Component is not supported for Db based traces 'cadence'"
+        "The REPL isn't available for cadence traces."
+
+      vm.setLangName("")
+      msg = findByClass(panel, "repl-disabled-msg")
+      check msg.children[0].text == "The REPL isn't available for this trace."
 
       dispose()
 

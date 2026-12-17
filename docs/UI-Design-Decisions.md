@@ -1482,7 +1482,12 @@ Three panels had their own look and now take the shared one:
 
 - REPL: "not supported for this trace" and "disabled" were italic, full size
   and full strength. The "disabled" message keeps its line breaks, because it
-  is numbered steps.
+  is numbered steps. Both were also reworded (Nikolay, 2026-12-17): "The Repl
+  Component is not supported for Db based traces 'Ruby'" is now "The REPL
+  isn't available for Ruby traces." ("for this trace." with no language
+  name), and "The Repl Component is disabled with the current configuration.
+  *If you want to enable it please:" is now "The REPL is turned off in the
+  current configuration. To turn it on:", with the same two steps.
 - Test Results: "No tests found in this project." sat at the top left, small.
 - Constraints: the line saying why there are no counts sat at the top left,
   small.
