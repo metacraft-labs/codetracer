@@ -1,0 +1,29 @@
+{
+  "program": "motion_reference",
+  "language": "javascript",
+  "entry": "motion_reference.js",
+  "files": [
+    "motion_reference.js",
+    "motion_helper.js"
+  ],
+  "capabilities": {
+    "closures": true,
+    "exceptions": true,
+    "multi_file": true,
+    "column_aware": true,
+    "async": false
+  },
+  "unsupported": {
+    "async": "C14 is covered by the separate motion_async_reference program, not this one."
+  },
+  "names": {
+    "phase_nested": "phaseNested",
+    "is_even": "isEven",
+    "is_odd": "isOdd",
+    "helper_scale": "helperScale",
+    "mid_pass": "midPass",
+    "deep_throw": "deepThrow",
+    "catch_site": "catchSite",
+    "apply_twice": "applyTwice"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "program": "motion_reference",
+  "language": "bash",
+  "entry": "motion_reference.sh",
+  "files": ["motion_reference.sh", "motion_helper.sh"],
+  "capabilities": {
+    "closures": true,
+    "exceptions": false,
+    "multi_file": true,
+    "column_aware": true,
+    "async": false
+  },
+  "unsupported": {
+    "exceptions": "Bash has no exceptions: an error status or `exit` does not unwind a chain of function frames into a handler, so there is no multi-frame unwind to step across.",
+    "async": "C14 is covered by the separate motion_async_reference program, not this one."
+  }
+}

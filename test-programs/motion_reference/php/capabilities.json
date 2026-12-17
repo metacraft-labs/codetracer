@@ -1,0 +1,16 @@
+{
+  "program": "motion_reference",
+  "language": "php",
+  "entry": "motion_reference.php",
+  "files": ["motion_reference.php", "motion_helper.php"],
+  "capabilities": {
+    "closures": true,
+    "exceptions": true,
+    "multi_file": true,
+    "column_aware": true,
+    "async": false
+  },
+  "unsupported": {
+    "async": "C14 is covered by the separate motion_async_reference program, not this one."
+  }
+}
