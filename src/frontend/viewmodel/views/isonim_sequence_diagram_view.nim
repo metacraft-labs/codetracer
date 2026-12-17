@@ -72,6 +72,7 @@ when defined(js):
     {.importjs: "(navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(#) : Promise.resolve())".}
 
 proc createSvgEl[R, N](r: R; tag: string): N =
+  mixin createElement, createTextNode, setAttribute, appendChild, addEventListener, clearChildren
   when defined(js):
     when R is WebRenderer:
       createSvgDomElement(cstring(tag))
@@ -177,6 +178,7 @@ func edgeDeliveryBadge*(state: SequenceDeliveryState): string =
 proc buildRowSvg[R, N](r: R; edge: SequenceEdgeItem;
                        participantCount: int;
                        viewportWidthPx: int = 0): N =
+  mixin createElement, createTextNode, setAttribute, appendChild, addEventListener, clearChildren
   let pCount = max(1, participantCount)
   let width = totalCanvasWidth(pCount, SequenceColWidthPx, viewportWidthPx)
   let height = SequenceRowHeightPx
@@ -337,6 +339,7 @@ proc buildRowSvg[R, N](r: R; edge: SequenceEdgeItem;
 
 proc buildLifelinesOnlySvg[R, N](r: R; participantCount: int;
                                  viewportWidthPx: int = 0): N =
+  mixin createElement, createTextNode, setAttribute, appendChild, addEventListener, clearChildren
   let pCount = max(1, participantCount)
   let width = totalCanvasWidth(pCount, SequenceColWidthPx, viewportWidthPx)
   let height = SequenceRowHeightPx
@@ -362,6 +365,7 @@ proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
                         playheadIdx: Option[int];
                         selectedIdx: Option[int];
                         viewportWidthPx: int = 0): N =
+  mixin createElement, createTextNode, setAttribute, appendChild, addEventListener, clearChildren
   let pCount = max(1, participants.len)
   let width = totalCanvasWidth(pCount, SequenceColWidthPx, viewportWidthPx)
   let isPlayhead = playheadIdx.isSome and playheadIdx.get == edge.index
@@ -686,6 +690,7 @@ proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
 # ---------------------------------------------------------------------------
 
 proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
+  mixin createElement, createTextNode, setAttribute, appendChild, addEventListener, clearChildren
   ## Render the strictly virtualized multi-process Sequence Diagram pane.
   let copiedState = createSignal(false)
 
