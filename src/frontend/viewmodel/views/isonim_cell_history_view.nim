@@ -118,7 +118,7 @@ when defined(js):
 }
 
 .cell-history-component .cell-history-cell {
-  font-family: "SpaceMono", "FiraMono", monospace;
+  font-family: var(--ct-code-font, "SpaceMono"), "FiraMono", monospace;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: #b4b4b4;
@@ -135,7 +135,7 @@ when defined(js):
 }
 
 .cell-history-component .cell-history-color-label {
-  font-family: "SpaceMono", "FiraMono", monospace;
+  font-family: var(--ct-code-font, "SpaceMono"), "FiraMono", monospace;
   font-size: 10px;
   color: #919191;
   white-space: nowrap;
@@ -198,7 +198,7 @@ when defined(js):
 }
 
 .cell-history-component .cell-history-event {
-  font-family: "SpaceMono", "FiraMono", monospace;
+  font-family: var(--ct-code-font, "SpaceMono"), "FiraMono", monospace;
   font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -222,7 +222,7 @@ when defined(js):
 }
 
 .cell-history-component .cell-history-attribution {
-  font-family: "SpaceMono", "FiraMono", monospace;
+  font-family: var(--ct-code-font, "SpaceMono"), "FiraMono", monospace;
   font-size: 11px;
   color: #93c5fd;
   white-space: nowrap;
@@ -250,7 +250,7 @@ when defined(js):
   padding: 0 4px;
   border-radius: 2px;
   border: 1px solid #484848;
-  font-family: "SpaceMono", "FiraMono", monospace;
+  font-family: var(--ct-code-font, "SpaceMono"), "FiraMono", monospace;
   font-size: 11px;
   line-height: 1;
   box-sizing: border-box;
@@ -262,7 +262,7 @@ when defined(js):
 }
 
 .cell-history-component .cell-history-location {
-  font-family: "SpaceMono", "FiraMono", monospace;
+  font-family: var(--ct-code-font, "SpaceMono"), "FiraMono", monospace;
   font-size: 10.5px;
   color: #919191;
   margin-left: auto;
@@ -272,7 +272,7 @@ when defined(js):
 }
 
 .cell-history-component .cell-history-graphics-badge {
-  font-family: "SpaceMono", "FiraMono", monospace;
+  font-family: var(--ct-code-font, "SpaceMono"), "FiraMono", monospace;
   font-size: 10.5px;
   padding: 1px 6px;
   border-radius: 3px;

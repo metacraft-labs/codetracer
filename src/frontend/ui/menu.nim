@@ -5,6 +5,7 @@ import
 # PLAT-48: the menu's logical state is the shared Menu ViewModel's.
 import ../viewmodel/viewmodels/menu_vm
 import ./word_wrap
+from ./code_font import isCodeFontAction, isCodeFontChecked
 
 # NS1 / Noir-Studio.md §1a.2. Three decisions below used to be build checks
 # (`defined(ctmacos)`, `electron_lib.inElectron`); they are now capability
@@ -366,6 +367,7 @@ when defined(js):
     ## A toggle item's state NOW, from what it toggles: View > Word Wrap is
     ## the active editor's file (`ui/word_wrap`).
     if node.action == aToggleWordWrap: activeWraps(data)
+    elif isCodeFontAction(node): isCodeFontChecked(node)
     else: node.checked
 
   proc menuItemOf(node: MenuNode): MenuItem =

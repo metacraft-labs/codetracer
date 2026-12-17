@@ -1,11 +1,12 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 
 // Multi-Process Sequence Diagram Pane
 // Strictly virtualized viewport using CodeTracer's Dark & Light design tokens.
 
 SEQ_FONT_UI = "SpaceGrotesk", -apple-system, BlinkMacSystemFont, sans-serif
-SEQ_FONT_MONO = "SpaceMono", monospace
+SEQ_FONT_MONO = FONT_CODE
 
 seq-chevron(color)
   hex = replace('#', '%23', '' + color)
