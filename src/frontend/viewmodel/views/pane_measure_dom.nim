@@ -68,6 +68,11 @@ type
     ## where the result goes. `fallbackRowPx` is the row pitch to use before
     ## a row exists.
     scroller: cstring
+    fallbackSizer: cstring
+      ## Optional sibling element (e.g. `.request-panel-empty`) that occupies
+      ## the list's viewport while the empty state collapses `scroller` via
+      ## `display: none` (`empty_states.styl`), so initial measurement still
+      ## reports the pane's visible height and triggers the first window fetch.
     row: cstring
     pxPerLevel: float
     countPartialRow: bool
@@ -95,14 +100,17 @@ proc rowPitchIn(el: dom_api.Element; sel: cstring): float {.importjs:
   "((el, sel) => { var r = el.querySelectorAll(sel); if (r.length === 0) return 0; if (r.length === 1) return r[0].getBoundingClientRect().height; return (r[r.length - 1].getBoundingClientRect().top - r[0].getBoundingClientRect().top) / (r.length - 1); })(#, #)".}
   ## The rows' ADVANCE, top to top, averaged over the rendered rows: what
   ## positions them (a sub-pixel advance is recovered exactly), not a row box.
-proc watchPane(el: dom_api.Element; onChange: proc()): StopMeasuring {.importjs:
-  """((el, cb) => {
+proc watchPane(el, extraEl: dom_api.Element; onChange: proc()): StopMeasuring {.importjs:
+  """((el, extraEl, cb) => {
     var frame = 0;
     var ro = (typeof ResizeObserver !== 'undefined') ? new ResizeObserver(() => {
       if (frame) return;
       frame = requestAnimationFrame(() => { frame = 0; cb(); });
     }) : null;
-    if (ro) ro.observe(el);
+    if (ro) {
+      ro.observe(el);
+      if (extraEl) ro.observe(extraEl);
+    }
     el.addEventListener('scroll', cb, {passive: true});
     var resolution = null;
     function watchResolution() {
@@ -118,7 +126,7 @@ proc watchPane(el: dom_api.Element; onChange: proc()): StopMeasuring {.importjs:
       el.removeEventListener('scroll', cb);
       if (resolution) resolution.removeEventListener('change', resolutionChanged);
     };
-  })(#, #)""".}
+  })(#, #, #)""".}
   ## Call `onChange` on every scroll of `el`, and once in the frame after any
   ## resize of it; the result stops both and drops a report still scheduled.
   ## A device-scale change also reprojects physical extents, even when the
@@ -219,17 +227,24 @@ proc measureOf(pane: MeasuredPane; session: SessionViewModel): PaneMeasure =
         discard vm.rowHeightPx.val)
   of mpRequestPanel:
     # The rows the table body shows (Viewport-Driven-Loading V2): a partly
-    # visible row counts; the window held is padded by the view.
+    # visible row counts; the window held is padded by the view. While the
+    # empty-state message shows, `empty_states.styl` hides `.request-table-body`
+    # (`display: none`), so `.request-panel-empty` stands in for the viewport
+    # size until the first page of rows arrives.
     let vm = session.requestPanelVM
     if vm.isNil: return PaneMeasure()
     PaneMeasure(
       scroller: cstring".request-table-body",
+      fallbackSizer: cstring".request-panel-empty",
       row: cstring".request-row",
       pxPerLevel: 0.0,
       countPartialRow: true,
       fallbackRowPx: proc(): float = RequestRowFallbackPx,
       report: proc(v: Viewport; rowPx: float) = vm.setViewport(v),
-      changed: proc() = discard vm.filteredRequests.val)
+      changed: proc() =
+        discard vm.filteredRequests.val
+        if not vm.store.isNil:
+          discard vm.store.requestSpans.recordedTotal.val)
 
 proc startMeasuringPane*(host: dom_api.Element; pane: MeasuredPane;
                          session: SessionViewModel): StopMeasuring =
@@ -247,19 +262,27 @@ proc startMeasuringPane*(host: dom_api.Element; pane: MeasuredPane;
   let scroller = qsIn(host, spec.scroller)
   if dom_api.isNodeNil(dom_api.Node(scroller)):
     return nil
+  let fallbackEl =
+    if not spec.fallbackSizer.isNil and spec.fallbackSizer.len > 0:
+      qsIn(host, spec.fallbackSizer)
+    else: nil
   let measure = proc() =
     var rowPx = rowPitchIn(scroller, spec.row)
     if rowPx <= 0.0:
       rowPx = spec.fallbackRowPx()
-    let v = pixelPaneViewport(scroller.paneClientHeight,
-                              scroller.paneClientWidth, rowPx,
+    var heightPx = scroller.paneClientHeight
+    var widthPx = scroller.paneClientWidth
+    if heightPx <= 0.0 and not dom_api.isNodeNil(dom_api.Node(fallbackEl)):
+      heightPx = fallbackEl.paneClientHeight
+      widthPx = fallbackEl.paneClientWidth
+    let v = pixelPaneViewport(heightPx, widthPx, rowPx,
                               scroller.paneScrollTop, spec.pxPerLevel,
                               countPartialRow = spec.countPartialRow)
     if v.measured or spec.reportHidden:
       spec.report(v, rowPx)
     if not spec.project.isNil:
       spec.project(scroller)
-  result = watchPane(scroller, measure)
+  result = watchPane(scroller, fallbackEl, measure)
   createEffect proc() =
     spec.changed()
     paneSetTimeout(measure, 0)
@@ -331,7 +354,7 @@ proc startMeasuringPaneFor*(host: dom_api.Element; pane: MeasuredPane;
         report(v, rowPx)
       if not project.isNil:
         project(scroller)
-    stops.add watchPane(scroller, measure)
+    stops.add watchPane(scroller, nil, measure)
     stops.add watchRows(scroller, measure)
     paneSetTimeout(measure, 0)
   stops.add whenPresent(host, spec.scroller, start)
