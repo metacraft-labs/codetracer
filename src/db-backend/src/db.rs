@@ -554,10 +554,12 @@ impl Db {
         let mut current_step_id = start_step_id;
 
         for new_step in self.step_from(start_step_id, forward) {
-            // while !self.on_step_id_limit(i, forward) {
-            // info!("next:i: {}", i);
-            // i = self.single_step_line(i, forward);
-            // let new_step = &self.db.steps[i];
+            // A record with no source position (a `Raise` / `Catch` / thread
+            // marker) is not a place a motion may stop; see
+            // `trace_reader::has_source_position`.
+            if !crate::trace_reader::has_source_position(&new_step) {
+                continue;
+            }
             let new_call_key = new_step.call_key;
             current_step_id = new_step.step_id;
             let Some(new_call) = self.calls.get(new_call_key) else {
@@ -1993,7 +1995,7 @@ impl MaterializedReplaySession {
 
     fn single_step_line(&self, step_index: usize, forward: bool) -> usize {
         self.reader
-            .adjacent_step_id(StepId(step_index as i64), forward)
+            .adjacent_source_step_id(StepId(step_index as i64), forward)
             .map_or(step_index, |id| id.0 as usize)
     }
 
