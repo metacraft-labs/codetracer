@@ -585,6 +585,11 @@ mark, and every notification's status icon and ×. They are now `icons-lg=stop`,
 (size=lg, in the `colors/ui/icon/{information,warning,error,success}/primary`
 tokens). The check fails if a component uses a `ct-images-*` variable that either
 theme file does not define. (2026-11-18) The Event Log's "⋯" is the Filter button's narrow face since 2026-12-14, an icon element of its own (`mask-icon()`, event_log.styl).
+The Problems pane's severity icons (each row's, and the error and warning
+counts in its header) are the same `alert-icons` at 14px since 2026-12-17, in
+place of the typed ● ⚠ ⓘ (`.problems-icon`, problems.styl). The terminal and
+GPUI panes keep the typed symbols, which are all they can draw. (Nikolay,
+2026-12-17)
 
 ```guard
 src/frontend/styles/components/button.styl :: button-icon(img, w = 1rem, h = null)
@@ -594,6 +599,7 @@ src/frontend/styles/components/event_log.styl :: mask-icon(ICON_TAB_MENU, 1rem)
 src/frontend/styles/components/button.styl :: button-icon(ICON_CLOSE_SM)
 src/frontend/styles/components/button.styl :: button-icon(ICON_CHEVRON_LEFT)
 src/frontend/styles/components/notifications.styl :: mask-icon(ICON_ALERT_INFO, 1.25rem)
+src/frontend/styles/components/problems.styl :: mask-icon(ICON_ALERT_INFO, 0.875rem)
 src/frontend/styles/components/notifications.styl :: mask: ICON_CLOSE_SM center / 1rem no-repeat
 src/frontend/styles/components/status_bar.styl :: mask-image: ICON_COPY
 ci/test/ui-design-decisions.py :: def undefined_theme_images(used, theme_sources):
@@ -1428,6 +1434,8 @@ the floor, and a target smaller than that is allowed only when the whole row it
 sits in is the target. Icons keep their Design System artwork (16px; the
 chevron inside it is drawn 4 x 8, D-38). Status symbols (error, warning, info)
 are drawn about 10 px, and a status dot that is not clicked is at least 6 px.
+The Problems list's are the Design System's alert icons in a 14px box (about
+12px of drawing, D-38, 2026-12-17), the size the notifications' counts use.
 (Nikolay, 2026-12-16, from WCAG 2.2 SC 2.5.8, Apple's macOS minimum of 20 px
 and the sizes VS Code and JetBrains use.)
 
