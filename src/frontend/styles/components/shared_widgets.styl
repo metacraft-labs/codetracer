@@ -1041,3 +1041,140 @@ details > summary::before
 details[open] > summary::before
   -webkit-mask-image: ICON_CHEVRON_DOWN
   mask-image: ICON_CHEVRON_DOWN
+
+// D-73: the Design System badge (Figma "♦️ Badge", component set 4137:55),
+// emphasis=subtle: a 20px box, 4px corners (`border-radius-xs`), 2px 6px
+// inside, a 1px outline in the type's border colour on
+// `surface/primary/tertiary`, a 6px dot and a 10px label (`label/sm`), both in
+// the type's text colour. Sentence case, like every label. One badge for every
+// panel: the Frame Viewer's connection state and the Video Player's mode and
+// speed badges use it. `dot` is the element that draws the dot; without one a
+// `::before` draws it.
+BADGE_HEIGHT = 1.25rem
+
+ds-badge(dot = '&::before')
+  display: inline-flex
+  align-items: center
+  gap: 0.375rem
+  flex: 0 0 auto
+  height: BADGE_HEIGHT
+  padding: 0.125rem 0.375rem
+  box-sizing: border-box
+  border: unit(border-border-width-default / 16, 'rem') solid colors-ui-border-primary
+  border-radius: unit(border-border-radius-xs / 16, 'rem')
+  background: colors-ui-surface-primary-tertiary
+  color: colors-ui-text-primary-body-subtle
+  font-family: FONT_UI
+  font-size: unit(type-ui-size-label-sm / 16, 'rem')
+  font-weight: by-mode(300, 400)
+  line-height: 1
+  white-space: nowrap
+  text-transform: none
+  letter-spacing: normal
+
+  {dot}
+    if dot == '&::before'
+      content: ""
+    display: block
+    flex: 0 0 auto
+    width: 0.375rem
+    height: 0.375rem
+    border-radius: 50%
+    background: currentColor
+    box-shadow: none
+
+// The badge's type: neutral (the default above), info, success, warning, error.
+ds-badge-type(type)
+  if type == 'neutral'
+    border-color: colors-ui-border-primary
+    color: colors-ui-text-primary-body-subtle
+  else if type == 'info'
+    border-color: colors-ui-border-information
+    color: colors-ui-text-information-primary
+  else if type == 'success'
+    border-color: colors-ui-border-success
+    color: colors-ui-text-success-primary
+  else if type == 'warning'
+    border-color: colors-ui-border-warning
+    color: colors-ui-text-warning-primary
+  else if type == 'error'
+    border-color: colors-ui-border-error
+    color: colors-ui-text-error-primary
+
+// D-73: one look for every timeline slider drawn from divs (the Video Player's
+// three scrubbers): the review loop slider's (flow.styl), which the Frame
+// Viewer's native slider copies. A 3px `border/primary` rail, the part already
+// played in `editor/action/primary`, a 10x16 handle with 3px corners in
+// `icon/primary/default`, one step stronger under the pointer.
+SLIDER_RAIL_HEIGHT = 0.1875rem
+SLIDER_RAIL_COLOR = colors-ui-border-primary
+SLIDER_FILL_COLOR = colors-editor-action-primary
+SLIDER_HANDLE_COLOR = colors-ui-icon-primary-default
+SLIDER_HANDLE_COLOR_HOVER = colors-ui-icon-primary-subtle-hover
+
+slider-rail()
+  height: SLIDER_RAIL_HEIGHT
+  border-radius: 0.125rem
+  background: SLIDER_RAIL_COLOR
+
+slider-fill()
+  border-radius: 0.125rem
+  background: SLIDER_FILL_COLOR
+
+slider-handle(w = 0.625rem, h = 1rem)
+  width: w
+  height: h
+  border-radius: 0.1875rem
+  background: SLIDER_HANDLE_COLOR
+  box-shadow: none
+  transition: background-color BUTTON_TRANSITION_TIMING
+
+// D-73 / D-76: the timeline docks' buttons (the Video Player's and the Terminal
+// Output's scrubbers). A 24px button with the shared look (control-button,
+// D-41), 12px Space Grotesk at the body weight, the shared active line (D-66)
+// while pressed or on. `flex !important` and the radius undo the app-wide
+// `button` rule (button.styl), which sizes every button 1.75em.
+dock-button()
+  control-button()
+  display: inline-flex
+  align-items: center
+  justify-content: center
+  gap: 0.25rem
+  height: CONTROL_HEIGHT_SM
+  min-width: CONTROL_HEIGHT_SM
+  padding: 0 0.5rem
+  box-sizing: border-box
+  flex: 0 0 auto !important
+  border-radius: CONTROL_RADIUS !important
+  font-family: FONT_UI
+  font-size: 0.75rem
+  font-weight: by-mode(300, 400)
+  line-height: 1
+  white-space: nowrap
+  cursor: pointer
+  user-select: none
+
+  &:hover:not(:disabled)
+    control-button-hover()
+
+  &:active:not(:disabled),
+  &.pressed,
+  &.is-active
+    control-button-active()
+
+// The same, square, with only a Design System icon.
+dock-icon-button(img)
+  dock-button()
+  width: CONTROL_HEIGHT_SM
+  padding: 0
+  flex: 0 0 CONTROL_HEIGHT_SM !important
+  button-icon(img)
+
+// A 16px line between groups of controls.
+dock-divider()
+  display: block
+  flex: 0 0 auto
+  width: 0.0625rem
+  height: 1rem
+  margin: 0 0.25rem
+  background: colors-ui-border-secondary

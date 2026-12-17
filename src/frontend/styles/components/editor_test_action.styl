@@ -67,10 +67,15 @@ BUTTON_ACTIVE_COLOR ?= colors-ui-border-action
   // the label is replaced wholesale by `loadAnimation` while a run is in
   // flight (`el.innerHTML = frames[i]`). A ▶ written into the text node would
   // be erased on the first frame and never come back.
+  // The Design System's play icon (`icons-lg=play`), a mask over
+  // `currentColor` so it takes the label's colour at rest and on hover.
   &:before
-    content: "\25b6"
-    font-size: 0.75em
-    line-height: 1
+    content: ""
+    flex: 0 0 auto
+    width: 1.25em
+    height: 1.25em
+    background-color: currentColor
+    mask: ICON_PLAY center / contain no-repeat
     opacity: 0.9
 
   &:hover

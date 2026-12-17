@@ -57,7 +57,7 @@ template ck(condition: untyped) =
   inc asserted
   check condition
 
-const ExpectedAssertions = 250
+const ExpectedAssertions = 251
 
 proc drain() = drainPlatformCallbacks()
 
@@ -732,6 +732,8 @@ suite "live preview (1 FPS default), spatial viewport math, and multi-session st
     # Fit resets pan to (0, 0)
     vm.player.setSpatialFit()
     ck vm.player.spatialZoomLabel() == "Fit"
+    # The zoom box shows the fitted scale, not the word: 800x450 in 600x400 is 75%
+    ck vm.player.spatialZoomPercent() == "75%"
     ck abs(vm.player.panX.val) < 1e-6 and abs(vm.player.panY.val) < 1e-6
 
   test "multi-session state preservation across client <-> server switch":
@@ -785,7 +787,7 @@ suite "live preview (1 FPS default), spatial viewport math, and multi-session st
     let panel = renderVideoPlayerPanel[MockRenderer, MockNode](r, vm.player)
     ck findAllByClass(panel, "ct-vp-viewport-bar").len == 1
     let badge = findAllByClass(panel, "ct-vp-mode-badge")
-    ck badge.len == 1 and "LIVE" in collectText(badge[0])
+    ck badge.len == 1 and "Live" in collectText(badge[0])
     let fpsSel = findAllByClass(panel, "ct-vp-fps-select")
     ck fpsSel.len == 1 and fpsSel[0].attributes.getOrDefault("data-live-fps", "") == "1"
     ck findAllByClass(panel, "ct-vp-spatial-fit").len == 1
