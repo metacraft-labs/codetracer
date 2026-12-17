@@ -3921,7 +3921,7 @@ suite "IsoNim Point List Panel — structure":
 
       dispose()
 
-  test "renders header with title":
+  test "has no header: the pane's tab names it (D-82)":
     createRoot proc(dispose: proc()) =
       let (store, _) = makeStoreWithMock()
       let vm = createPointListVM(store)
@@ -3929,9 +3929,8 @@ suite "IsoNim Point List Panel — structure":
 
       let panel = renderPointListPanel[MockRenderer, MockNode](r, vm)
 
-      let title = findByClass(panel, "point-list-title")
-      check title != nil
-      check title.textContent == "Points"
+      check findByClassOrNil(panel, "point-list-header") == nil
+      check findByClassOrNil(panel, "point-list-title") == nil
 
       dispose()
 

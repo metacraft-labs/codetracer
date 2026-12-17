@@ -1973,6 +1973,33 @@ src/frontend/utils.nim :: cstring(currentCodeFontEditorFamily())
 src/frontend/ui_js.nim :: ed.setFont(ed.fontSize, face)
 ```
 
+### D-82: The Point List shows a point's kind as its gutter mark, and its text never touches the edge
+
+A row of the Point List starts with the same mark the editor's gutter draws
+for that point, in place of the words BREAKPOINT and TRACEPOINT: red dot =
+breakpoint, hollow red ring = conditional breakpoint, dashed grey ring =
+disabled breakpoint, indigo diamond = tracepoint (Figma "Gutter",
+`gutter/debug-mark`, resting; the dark and light colours of
+`lib/gutter_icons.debugGlyphSvg`), 16px. The word stays as the mark's
+accessible name and tooltip ("Disabled breakpoint").
+
+The panel has no "POINTS" header: its tab already names it. The rows share
+one set of columns: mark, label, location. The mark sits 6px from the
+panel's left edge and text stops 6px from its right edge. The label
+column is as wide as its longest label, up to 16em; the location takes the
+rest. Text longer than its column ends in "…" and shows in full as the cell's
+tooltip; a location is cut at its start ("…/kitchen-sink/main.rb:66"), so the
+file and line stay in view. When the panel is narrower than the columns'
+minimum (6em label, 8em location), the list scrolls sideways and still ends
+6px from the edge. (Nikolay, 2026-12-17)
+
+```guard
+src/frontend/viewmodel/views/isonim_point_list_view.nim :: "point-list-kind point-list-kind-" & mark
+src/frontend/styles/components/point_list.styl :: grid-template-columns: 0.375rem 1rem 0.5rem minmax(6em, max-content) 0.5rem minmax(8em, 1fr) 0.375rem
+src/frontend/styles/components/point_list.styl :: grid-template-columns: subgrid
+src/frontend/styles/components/point_list.styl :: background-image: by-mode(POINT_MARK_TRACEPOINT_DARK, POINT_MARK_TRACEPOINT_LIGHT)
+```
+
 ## Focus rules
 
 Agreed by Nikolay on 2026-11-02, from
