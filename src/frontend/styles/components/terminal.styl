@@ -104,10 +104,12 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
 
   // Output not printed yet at the current point: the body colour, dimmed.
   // (The global `.future` above paints it white, which in dark read as a
-  // grey of its own.)
+  // grey of its own.) Light at 70 %: 60 % gave the body text 3.95:1 on the
+  // light panel, under the 4.5:1 floor; 70 % gives 5.3:1, as the empty-panel
+  // messages (D-78).
   .future
     color: inherit
-    opacity: by-mode(0.5, 0.6)
+    opacity: by-mode(0.5, 0.7)
 
   // --- The line view ---------------------------------------------------------
   // Space Mono at the editor's 14px on 24px lines, 8px from the panel's
@@ -747,12 +749,31 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
     &:empty
       display: none
 
-  // No writes recorded: the timeline has nothing to move through, so its
-  // sliders and steppers rest greyed (D-77).
+  // No writes recorded (a recording whose output came as plain text, not
+  // terminal writes): the timeline has nothing to move through. A note takes
+  // the whole-recording slider's place and says so; the second row rests
+  // greyed, every part alike: no coloured fill, no live-edge dot (D-77).
+  .ct-term-empty-note
+    display: none
+    flex: 1 1 4rem
+    min-width: 0
+    overflow: hidden
+    text-overflow: ellipsis
+    white-space: nowrap
+    color: colors-ui-text-primary-body-subtle
+    user-select: none
+
   .ct-term-scrubber-dock[data-empty="true"]
+    .ct-term-coarse-wrap
+      display: none
+
+    .ct-term-empty-note
+      display: block
+
     .ct-term-track-wrap,
     .ct-term-zoom-group,
-    .ct-term-row-label
+    .ct-term-row-label,
+    .ct-term-precision-bound
       opacity: 0.4
       pointer-events: none
 
@@ -760,6 +781,16 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
     .ct-term-step-next
       opacity: 0.4
       cursor: default
+
+  // A slider that cannot move is grey all through: its fill takes the rail's
+  // colour, so the Precision slider no longer shows a lilac stretch under a
+  // greyed label.
+  .ct-term-scrubber-dock[data-empty="true"] .ct-term-track-fill,
+  .ct-term-track-wrap[aria-disabled="true"] .ct-term-track-fill
+    background: SLIDER_RAIL_COLOR
+
+  .ct-term-scrubber-dock[data-empty="true"] .ct-term-track-live-zone
+    display: none
 
   @media (prefers-reduced-motion: reduce)
     .ct-term-clock-pill.is-live .ct-term-clock-dot

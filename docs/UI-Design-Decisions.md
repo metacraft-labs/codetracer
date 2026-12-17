@@ -1700,7 +1700,9 @@ Raw view's toolbar wrote its colours inline. All of it now lives in
   beside it. The output was on the editor's darker paper above a grey dock.
   The output text is Space Mono at the editor's 14px on 24px lines, 8px from
   the edge. Output not yet printed at the current point is the body colour at
-  50 % (dark) / 60 % (light); before, dark painted it white at 50 %.
+  50 % (dark) / 70 % (light); before, dark painted it white at 50 %. Light
+  at 60 % gave the body text 3.95:1, under the 4.5:1 floor; 70 % gives 5.3:1,
+  as the empty-panel messages (D-78).
 - **Screen | Lines.** The views are words in the shared segmented control, and
   both are always shown. Screen is greyed, with a tooltip, when the recording
   never switched to the full screen. Before, the Screen tab was hidden, which
@@ -1711,8 +1713,13 @@ Raw view's toolbar wrote its colours inline. All of it now lives in
   does not move.
 - **The fine row.** The window's first and last write show only when they
   differ; with one write or none they read "0 … 0". The window's width is in
-  words, "3 writes" (was "3w"). A recording with no writes greys the sliders
-  and steppers, which have nothing to move through.
+  words, "3 writes" (was "3w"). A recording with no writes (its output came
+  as plain text, as a Ruby program's) has nothing to move through: the
+  whole-recording slider gives way to a note, "No terminal timeline in this
+  recording. The output follows the program as you step.", and the second
+  row rests greyed, every part alike (no coloured fill on the Precision
+  slider, no green live-edge dot). Before, the sliders sat at 00:00.0
+  looking ready while the output followed the debugger.
 - **Raw.** The byte pills take the editor's syntax colours by kind (CSI keyword,
   SGR number, OSC function, control string, Kitty type, Sixel parameter,
   invalid error), outlined and faintly filled, so both themes draw them
@@ -1733,6 +1740,8 @@ src/frontend/styles/components/terminal.styl :: raw-kind(colors-editor-syntax-ke
 src/frontend/styles/components/terminal.styl :: &[data-kind="alt-enter"]
 src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: r.appendChild(screenButton, r.createTextNode("Screen"))
 src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: $span & (if span == 1: " write" else: " writes")
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: el(r, "span", "ct-term-empty-note")
+src/frontend/styles/components/terminal.styl :: opacity: by-mode(0.5, 0.7)
 ```
 
 ### D-78: Every empty panel's message looks the same, centred in the panel

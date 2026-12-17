@@ -735,6 +735,16 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.appendChild(trackWrap, range)
   r.appendChild(scrubberBar, trackWrap)
 
+  # No writes recorded: this note stands where the whole-recording slider was
+  # (shown by `data-empty` on the dock, terminal.styl), so the timeline says
+  # why it does not move (D-77).
+  let emptyNote = el(r, "span", "ct-term-empty-note")
+  const emptyNoteText = "No terminal timeline in this recording. " &
+    "The output follows the program as you step."
+  r.setAttribute(emptyNote, "title", emptyNoteText)
+  r.appendChild(emptyNote, r.createTextNode(emptyNoteText))
+  r.appendChild(scrubberBar, emptyNote)
+
   # Right-edge LIVE / REPLAY badge + tabular running/rewinding clock
   let clockPill = el(r, "button", "ct-term-clock-pill")
   r.setAttribute(clockPill, "type", "button")
