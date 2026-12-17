@@ -310,8 +310,11 @@ CALLTRACE_COLLAPSED_CALL = #BBF7D0
 CALLTRACE_END_OF_PROGRAM_TEXT = #C2410C
 CALLTRACE_END_OF_PROGRAM_ERROR = #FED7AA
 CALLTRACE_SUMMARY_BG = #a2a
-CALLTRACE_ARGS_COLOR = #15803D
-CALLTRACE_RETURN_COLOR = #2563EB
+// One shade darker than before (green-700 4.33:1, blue-600 4.46:1 on the
+// light panel, under AA's 4.5:1): green-800 6.15:1, blue-700 5.78:1, and
+// still over 5:1 on a selected row (Nikolay, 2026-12-17, D-78).
+CALLTRACE_ARGS_COLOR = colors-green-800
+CALLTRACE_RETURN_COLOR = colors-blue-700
 CALLTRACE_TOOLTIP_BACKGROUND_COLOR = white
 CALLTRACE_TOOLTIP_BORDER_COLOR = #6e6e6e
 // The call tree's trace lines and dots (`.call-offset-icon-{1,2,3,6}`): ink,

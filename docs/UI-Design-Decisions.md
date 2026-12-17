@@ -1700,7 +1700,10 @@ Raw view's toolbar wrote its colours inline. All of it now lives in
   beside it. The output was on the editor's darker paper above a grey dock.
   The output text is Space Mono at the editor's 14px on 24px lines, 8px from
   the edge. Output not yet printed at the current point is the body colour at
-  50 % (dark) / 60 % (light); before, dark painted it white at 50 %.
+  60 % (dark) / 70 % (light), coloured words included; before, dark painted
+  it white at 50 %. 50 % dark and 60 % light fell under the 4.5:1 floor
+  (4.47:1, 3.95:1); 60 % / 70 % give 5.8:1 / 5.3:1, as the empty-panel
+  messages (D-78).
 - **Screen | Lines.** The views are words in the shared segmented control, and
   both are always shown. Screen is greyed, with a tooltip, when the recording
   never switched to the full screen. Before, the Screen tab was hidden, which
@@ -1711,8 +1714,13 @@ Raw view's toolbar wrote its colours inline. All of it now lives in
   does not move.
 - **The fine row.** The window's first and last write show only when they
   differ; with one write or none they read "0 … 0". The window's width is in
-  words, "3 writes" (was "3w"). A recording with no writes greys the sliders
-  and steppers, which have nothing to move through.
+  words, "3 writes" (was "3w"). A recording with no writes (its output came
+  as plain text, as a Ruby program's) has nothing to move through: the
+  whole-recording slider gives way to a note, "No terminal timeline in this
+  recording. The output follows the program as you step.", and the second
+  row rests greyed, every part alike (no coloured fill on the Precision
+  slider, no green live-edge dot). Before, the sliders sat at 00:00.0
+  looking ready while the output followed the debugger.
 - **Raw.** The byte pills take the editor's syntax colours by kind (CSI keyword,
   SGR number, OSC function, control string, Kitty type, Sixel parameter,
   invalid error), outlined and faintly filled, so both themes draw them
@@ -1733,6 +1741,109 @@ src/frontend/styles/components/terminal.styl :: raw-kind(colors-editor-syntax-ke
 src/frontend/styles/components/terminal.styl :: &[data-kind="alt-enter"]
 src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: r.appendChild(screenButton, r.createTextNode("Screen"))
 src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: $span & (if span == 1: " write" else: " writes")
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: el(r, "span", "ct-term-empty-note")
+```
+
+### D-78: Every empty panel's message looks the same, centred in the panel
+
+When a panel has nothing to show, its message is the UI font, 14px, upright,
+at the body weight (300 dark, 400 light, as typography.md sets for running
+interface text), in the body text colour at 60% opacity in the dark theme
+and 70% in the light one (at 60% the light theme's message came to 3.95:1
+against the panel, under WCAG AA's 4.5:1; 70% is 5.3:1, near the dark
+theme's 5.8:1), centred across and down the panel,
+with the empty-state side gap. There is one rule for it, in
+`empty_states.styl`; a panel adds its message's class there and does not set
+its own font, size, style or colour. Where a panel's stylesheet styles the
+message under its own class (which would outrank the shared rule), the shared
+file repeats that selector so the shared look still wins.
+(Nikolay, 2026-12-17.)
+
+Three panels had their own look and now take the shared one:
+
+- REPL: "not supported for this trace" and "disabled" were italic, full size
+  and full strength. The "disabled" message keeps its line breaks, because it
+  is numbered steps. Both were also reworded (Nikolay, 2026-12-17): "The Repl
+  Component is not supported for Db based traces 'Ruby'" is now "The REPL
+  isn't available for Ruby traces." ("for this trace." with no language
+  name), and "The Repl Component is disabled with the current configuration.
+  *If you want to enable it please:" is now "The REPL is turned off in the
+  current configuration. To turn it on:", with the same two steps.
+- Test Results: "No tests found in this project." sat at the top left, small.
+- Constraints: the line saying why there are no counts sat at the top left,
+  small.
+
+Ten of them inherited weight 400 in the dark theme too, so they read heavier
+than Shader Debug's and Pixel History's, which already used the body weight
+(Nikolay, 2026-12-17).
+
+And four had drifted in size or colour: Trace Log's "No trace results" was
+13px; Pixel History, Shader Debug and Video Player used a greyer text colour,
+and the Agent Workspace a label colour, which the 60% made darker than every
+other panel's message.
+
+A panel with a title, search or header row keeps it at the top; the message
+centres in the rest of the panel.
+
+Five messages sat at the top of their panel instead of in the middle, and are
+centred now (Nikolay, 2026-12-17): Shader Debug and Pixel History (the message
+was in a slot only as tall as its text), Breakpoints and BUILD (the empty list
+or output area took the spare height, and the message's `display` is written
+inline, so it is centred with `align-content`), and Disassembly (its slot did
+not grow). BUILD's "No build has run." was also 13px in the label colour.
+
+Requests showed only its column headings while it had no row. It now says
+"No requests recorded." or, when the filters hide every request, "No request
+matches the filters." (the words are the ViewModel's, `RequestsEmptyText` /
+`RequestsNoMatchText`).
+
+Left as they are: lines inside a list next to real rows (VCS "no files", the
+Request panel's "No data available for this tab."), the "Loading calls…"
+placeholder in Call Trace, and the No Source "Whoops!" page.
+
+Checking the light theme for other text under AA's 4.5:1 found three, now
+fixed in the light theme only (Nikolay, 2026-12-17):
+
+- Panel tabs at the back of their group were in the disabled grey, 3.08:1;
+  they take the label-subtle tier, 4.80:1. A back tab is clickable, so it
+  is not disabled text.
+- The status bar's text was label-subtle, 4.30:1; it takes the caption tier,
+  5.41:1.
+- The Problems panel's error and warning counts were at 80% strength, 3.31:1
+  and 3.39:1; they are full strength now, and the error count is one red
+  darker (error-800), 5.19:1 and 4.56:1.
+- Call Trace's argument values (green) and return values (blue) were 4.33:1
+  and 4.46:1; each is one shade darker now (green-800, blue-700), 6.15:1 and
+  5.78:1.
+- Terminal Output: a coloured word not printed yet at the current point was
+  its terminal colour dimmed, 2.55:1 (yellow) and 2.65:1 (green). It now
+  shows in the dimmed body colour, as the rest of the not-printed output
+  (5.3:1, D-77), and takes its colour once printed.
+
+The dark theme's not-printed Terminal output failed the same way, and takes
+the same fix (Nikolay, 2026-12-17): the body text dims to 60 % (was 50 %,
+4.47:1; now about 5.8:1), and coloured words (green 2.4:1, yellow 2.88:1)
+show in that dimmed body colour until printed.
+
+```guard
+src/frontend/styles/components/empty_states.styl :: .repl-msg-wrapper,
+src/frontend/styles/components/empty_states.styl :: .test-results-empty:not(.hidden),
+src/frontend/styles/components/repl.styl :: empty_states.styl (D-78).
+src/frontend/styles/components/empty_states.styl :: .traceLog .trace-log-empty,
+src/frontend/styles/components/empty_states.styl :: .pixel-history-component .pixel-history-empty,
+src/frontend/styles/components/empty_states.styl :: .shader-debug-component > div:has(> .shader-debug-empty),
+src/frontend/styles/components/empty_states.styl :: .point-list-component > .point-list-empty,
+src/frontend/styles/components/empty_states.styl :: .build-panel > .build-empty
+src/frontend/viewmodel/views/isonim_request_panel_view.nim :: tdiv(ref = emptyNode, class = "request-panel-empty hidden"):
+src/frontend/styles/components/empty_states.styl :: font-weight: by-mode(300, 400)
+src/frontend/styles/components/empty_states.styl :: opacity: by-mode(0.6, 0.7)
+src/frontend/styles/components/golden_layout.styl :: color: by-mode(colors-ui-text-primary-disabled, colors-ui-text-primary-label-subtle) !important
+src/frontend/styles/components/status_bar.styl :: color: by-mode(colors-ui-text-primary-label-subtle, colors-ui-text-primary-caption)
+src/frontend/styles/components/problems.styl :: color: by-mode(#f85149, colors-error-800)
+src/frontend/styles/default_white_theme.styl :: CALLTRACE_ARGS_COLOR = colors-green-800
+src/frontend/styles/default_white_theme.styl :: CALLTRACE_RETURN_COLOR = colors-blue-700
+src/frontend/styles/components/terminal.styl :: .future [class*="ansi-fg-"]
+src/frontend/styles/components/terminal.styl :: opacity: by-mode(0.6, 0.7)
 ```
 
 ## Focus rules

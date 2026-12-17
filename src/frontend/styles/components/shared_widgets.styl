@@ -888,7 +888,8 @@ input:checked ~ .checkmark:after
   // body size and dimmed, so it sits behind the panels that do have something
   // to show rather than competing with them.
   font-size: 0.875rem
-  opacity: 0.6
+  // 70% in light, for contrast (empty_states.styl, D-78).
+  opacity: by-mode(0.6, 0.7)
   // Slightly tighter leading than the panel default.  `.component-container`
   // sets `line-height: 1.5em`, which resolves against the panel's 16px and is
   // inherited here as a fixed 24px regardless of this smaller font size — so it
