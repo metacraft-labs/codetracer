@@ -2,12 +2,20 @@
 ## for `config.toml` (with `CODETRACER_MARKETPLACE_URL` env override).
 ##
 ## Serves EXT-AREQ3: allows configuring a custom or enterprise Extensions
-## Marketplace URL, auth token, cache TTL, signature policy, and offline mode
-## in the USER's `config.toml` (`ctConfigDir()/config.toml`),
+## Marketplace URL, auth token, cache TTL, pinned package-signing public keys,
+## and offline mode in the USER's `config.toml` (`ctConfigDir()/config.toml`),
 ## `$CODETRACER_CONFIG_TOML`, or an explicit `--config` path. A `config.toml`
-## in or above a project directory is never read (SEC-895).
+## in or above a project directory is never read: these settings decide where
+## code is downloaded from and which keys vouch for it. `marketplace_url` must
+## be https:// (http:// only on loopback).
+##
+## Package trust: marketplace packages are installed only when their
+## Ed25519 signature verifies under one of `trusted_signing_keys`
+## (`["ed25519:<64 hex>", ...]`). There is no switch that admits unsigned
+## packages. The former `allow_unsigned` and `signing_key` keys are ignored;
+## when present they are listed in `ignoredLegacyKeys` so callers can warn.
 
-import std/[os, strutils]
+import std/[os, strutils, uri]
 import ./ct_home
 import ./config_file_write
 
@@ -18,15 +26,26 @@ const
   MarketplaceTokenEnvVar* = "CODETRACER_MARKETPLACE_TOKEN"
   ConfigTomlEnvVar* = "CODETRACER_CONFIG_TOML"
 
+  PinnedMarketplaceSigningKeys*: seq[string] = @[]
+    ## Ed25519 public keys (`ed25519:<64 hex>`) of the official marketplace,
+    ## compiled into the client. Trusted keys are these PLUS the user's own
+    ## `trusted_signing_keys`; with both empty, every marketplace install is
+    ## refused.
+    ##
+    ## EMPTY ON PURPOSE: no production signing key exists yet. When ops
+    ## generates the production Ed25519 key, print its public half with
+    ## `extensions_marketplace_server --print-public-key --signing-key-file <key>`
+    ## and add that `ed25519:...` string here.
+
 type
   ExtensionsConfig* = object
     marketplaceUrl*: string
     marketplaceToken*: string
     cacheTtlSeconds*: int
     offlineMode*: bool
-    allowUnsigned*: bool
-    trustedPublishers*: seq[string]
-    signingKey*: string
+    trustedPublishers*: seq[string]  ## allowed publisher namespaces (id prefix); empty = any
+    trustedSigningKeys*: seq[string] ## pinned `ed25519:<64 hex>` public keys
+    ignoredLegacyKeys*: seq[string]  ## obsolete keys seen (and ignored) while parsing
     sourcePath*: string
 
 proc defaultExtensionsConfig*(): ExtensionsConfig =
@@ -35,9 +54,9 @@ proc defaultExtensionsConfig*(): ExtensionsConfig =
     marketplaceToken: "",
     cacheTtlSeconds: DefaultCacheTtlSeconds,
     offlineMode: false,
-    allowUnsigned: true,
-    trustedPublishers: @["metacraft-labs"],
-    signingKey: "",
+    trustedPublishers: @[],
+    trustedSigningKeys: @[],
+    ignoredLegacyKeys: @[],
     sourcePath: "",
   )
 
@@ -152,12 +171,15 @@ proc parseExtensionsConfigToml*(tomlText: string; base = defaultExtensionsConfig
         discard
     of "offline_mode", "offlinemode":
       result.offlineMode = (val.toLowerAscii() == "true")
-    of "allow_unsigned", "allowunsigned":
-      result.allowUnsigned = (val.toLowerAscii() == "true")
     of "trusted_publishers", "trustedpublishers":
       result.trustedPublishers = parseTomlStringArray(val)
-    of "signing_key", "signingkey":
-      result.signingKey = unquoteTomlString(val)
+    of "trusted_signing_keys", "trustedsigningkeys":
+      result.trustedSigningKeys = parseTomlStringArray(val)
+    of "allow_unsigned", "allowunsigned", "signing_key", "signingkey":
+      # Obsolete: unsigned packages are never admitted and the shared HMAC
+      # key is no longer a trust root. Record the key so callers can warn.
+      if key notin result.ignoredLegacyKeys:
+        result.ignoredLegacyKeys.add(key)
     else:
       discard
 
@@ -169,9 +191,9 @@ proc findConfigToml*(): string =
   ## 1. `$CODETRACER_CONFIG_TOML` when set
   ## 2. the user's config file (`$CODETRACER_HOME/config/config.toml` / XDG)
   ##
-  ## It never walks up from the current directory (SEC-895): `[extensions]`
-  ## decides where executable code is downloaded from, so a `config.toml`
-  ## inside a cloned repository must not be able to set it.
+  ## It never walks up from the current directory: `[extensions]` decides
+  ## where executable code is downloaded from and which keys vouch for it, so
+  ## a `config.toml` inside a cloned repository must not be able to set it.
   let envPath = getEnv(ConfigTomlEnvVar, "")
   if envPath.len > 0 and fileExists(envPath):
     return envPath
@@ -180,13 +202,37 @@ proc findConfigToml*(): string =
     return userPath
   ""
 
+proc isLoopbackHost(host: string): bool =
+  let h = host.toLowerAscii()
+  h in ["127.0.0.1", "::1", "[::1]", "localhost"]
+
+proc validateMarketplaceUrl*(url: string): tuple[ok: bool, error: string] =
+  ## `https://` is required; plain `http://` is accepted only for a loopback
+  ## host (local development and tests).
+  let u = normalizeMarketplaceUrl(url)
+  if u.len == 0:
+    return (false, "marketplace_url is empty")
+  var parsed: Uri
+  try:
+    parsed = parseUri(u)
+  except CatchableError:
+    return (false, "marketplace_url is not a valid URL: " & u)
+  let scheme = parsed.scheme.toLowerAscii()
+  if parsed.hostname.len == 0 or parsed.username.len > 0 or parsed.password.len > 0:
+    return (false, "marketplace_url must be an absolute https:// URL without credentials: " & u)
+  if scheme == "https":
+    return (true, "")
+  if scheme == "http" and isLoopbackHost(parsed.hostname):
+    return (true, "")
+  (false, "marketplace_url must use https:// (http:// is allowed only for 127.0.0.1, ::1 or localhost): " & u)
+
 proc loadExtensionsConfig*(startDir = ""; explicitPath = ""; urlOverride = ""): ExtensionsConfig =
   ## Loads `[extensions]` from the user's `config.toml` (see `findConfigToml`)
   ## or from `explicitPath`, then applies environment & CLI overrides in
   ## order: defaults < config.toml < env vars < explicit urlOverride.
   ##
   ## `startDir` is accepted for source compatibility and deliberately
-  ## IGNORED: project directories are never consulted (SEC-895).
+  ## IGNORED: project directories are never consulted.
   discard startDir
   result = defaultExtensionsConfig()
   let path =
@@ -230,16 +276,17 @@ proc renderExtensionsTomlSection*(cfg: ExtensionsConfig): string =
   var pubs: seq[string] = @[]
   for p in cfg.trustedPublishers:
     pubs.add(escapeTomlString(p))
-  var lines = @[
+  var keys: seq[string] = @[]
+  for k in cfg.trustedSigningKeys:
+    keys.add(escapeTomlString(k))
+  let lines = @[
     "[extensions]",
     "marketplace_url = " & escapeTomlString(normalizeMarketplaceUrl(cfg.marketplaceUrl)),
     "cache_ttl_seconds = " & $cfg.cacheTtlSeconds,
     "offline_mode = " & (if cfg.offlineMode: "true" else: "false"),
-    "allow_unsigned = " & (if cfg.allowUnsigned: "true" else: "false"),
     "trusted_publishers = [" & pubs.join(", ") & "]",
+    "trusted_signing_keys = [" & keys.join(", ") & "]",
   ]
-  if cfg.signingKey.len > 0:
-    lines.add("signing_key = " & escapeTomlString(cfg.signingKey))
   lines.join("\n") & "\n"
 
 proc saveExtensionsConfigToml*(path: string; cfg: ExtensionsConfig) =

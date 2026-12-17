@@ -5,8 +5,11 @@
 ## - Speaks the IsoNim Extensions Marketplace API v1 (`/v1/extensions/search`,
 ##   `/v1/extensions/{id}`, `/v1/extensions/{id}/versions/{ver}/download`,
 ##   `POST /v1/extensions/publish`).
-## - Verifies SHA-256 digests (and optional signatures) BEFORE extracting any
-##   package bytes to disk; a single corrupted byte refuses installation cleanly.
+## - Verifies SHA-256 digests AND the marketplace's Ed25519 package signature
+##   against locally pinned public keys (`trusted_signing_keys`) BEFORE
+##   extracting any package bytes to disk. Unsigned packages, packages signed
+##   by an unpinned key, and tampered packages are refused; there is no
+##   override. With no pinned key configured, marketplace installs are refused.
 ## - Installs validated `.ctext` archives atomically into the launcher component
 ##   layout (`<componentsRoot>/<id>@<version>/` + `active/<id>` symlink) so
 ##   `discoverInstalledPlugins`, `loadPluginPackages`, `PluginHost`, and
@@ -15,7 +18,7 @@
 
 import std/[algorithm, base64, httpclient, json, os, strutils, tables, times, uri]
 
-import ../common/[extension_archive, extensions_config, plugin_model]
+import ../common/[ed25519, extension_archive, extensions_config, plugin_model]
 import ./launch/[component_roots, grant_store, plugin_components]
 
 type
@@ -44,7 +47,8 @@ type
     capabilities*: seq[string]
     iconColor*: string
     sha256*: string
-    signed*: bool
+    signature*: string
+    signed*: bool ## never taken from the server; see verifyMarketplacePackageSignature
 
   ExtensionDetail* = object
     id*: string
@@ -131,7 +135,11 @@ proc resolveUserRoot*(userRoot = ""): string =
   let r = launcherUserRoot()
   if r.len > 0:
     return r
-  getTempDir() / "codetracer-extensions"
+  # `launcherUserRoot`'s contract: an empty answer must be refused, never
+  # replaced by a shared, pre-creatable path such as /tmp.
+  raise newException(IOError,
+    "cannot determine the CodeTracer user root (set HOME or " & userRootEnvVar &
+    "); refusing to manage extensions in a shared location")
 
 proc resolveComponentsRoot*(userRoot = ""; componentsRoot = ""): string =
   if componentsRoot.len > 0:
@@ -183,7 +191,10 @@ proc parseCatalogItem(node: JsonNode): ExtensionCatalogItem =
     capabilities: jsonStrSeq(node, "capabilities"),
     iconColor: node{"icon_color"}.getStr("#4f8ef7"),
     sha256: node{"sha256"}.getStr(""),
-    signed: node{"signed"}.getBool(false),
+    signature: node{"signature"}.getStr(""),
+    # A server-supplied "signed" flag is not evidence of anything; callers
+    # that want it compute it with `verifyMarketplacePackageSignature`.
+    signed: false,
   )
 
 proc parseVersionInfo(node: JsonNode): ExtensionVersionInfo =
@@ -315,6 +326,19 @@ proc writePluginEnabledSetting(id: string; enabled: bool; userRoot = "") =
   root["plugins"][id]["enabled"] = %enabled
   atomicWriteFile(path, root.pretty())
 
+proc readPluginEnabledSetting(id: string; fallback: bool; userRoot = ""): bool =
+  ## The user's current enabled choice for `id` from plugin-settings.json.
+  result = fallback
+  let path = pluginSettingsPath(resolveUserRoot(userRoot))
+  if not fileExists(path):
+    return
+  try:
+    let entry = parseJson(readFile(path)){"plugins"}{id}
+    if not entry.isNil and entry.kind == JObject and entry.hasKey("enabled"):
+      result = entry["enabled"].getBool(fallback)
+  except CatchableError:
+    discard
+
 proc removePluginSetting(id: string; userRoot = "") =
   let path = pluginSettingsPath(resolveUserRoot(userRoot))
   if not fileExists(path):
@@ -363,14 +387,45 @@ proc readCacheEntry(userRoot, cacheKey: string; maxAgeSeconds: int; allowStale: 
 # HTTP helpers
 # ---------------------------------------------------------------------------
 
-proc buildClient(cfg: ExtensionsConfig; timeoutMs = 15000): HttpClient =
-  result = newHttpClient(timeout = timeoutMs)
+proc originOf*(url: string): string =
+  ## `scheme://host:port`, lower-cased, with the scheme's default port made
+  ## explicit; "" when `url` is not an absolute http(s) URL.
+  var u: Uri
+  try:
+    u = parseUri(url.strip())
+  except CatchableError:
+    return ""
+  let scheme = u.scheme.toLowerAscii()
+  if scheme notin ["http", "https"] or u.hostname.len == 0:
+    return ""
+  let port =
+    if u.port.len > 0: u.port
+    elif scheme == "https": "443"
+    else: "80"
+  scheme & "://" & u.hostname.toLowerAscii() & ":" & port
+
+proc marketplaceBase*(cfg: ExtensionsConfig): tuple[ok: bool, url: string, error: string] =
+  ## The normalized marketplace base URL, refused unless it is https:// (or
+  ## http:// on loopback).
+  let v = validateMarketplaceUrl(cfg.marketplaceUrl)
+  if not v.ok:
+    return (false, "", v.error)
+  (true, normalizeMarketplaceUrl(cfg.marketplaceUrl), "")
+
+proc buildClient(cfg: ExtensionsConfig; targetUrl: string; timeoutMs = 15000): HttpClient =
+  ## The marketplace token is attached ONLY when `targetUrl` has exactly the
+  ## configured marketplace origin. Redirects are never followed, so a
+  ## credentialed request cannot be bounced to another origin.
+  result = newHttpClient(timeout = timeoutMs, maxRedirects = 0)
   var hdrs = newHttpHeaders({
     "Accept": "application/json",
     "User-Agent": "codetracer-extensions/1.0",
   })
-  if cfg.marketplaceToken.len > 0:
-    hdrs["Authorization"] = "Bearer " & cfg.marketplaceToken
+  let base = marketplaceBase(cfg)
+  if cfg.marketplaceToken.len > 0 and base.ok:
+    let want = originOf(base.url)
+    if want.len > 0 and originOf(targetUrl) == want:
+      hdrs["Authorization"] = "Bearer " & cfg.marketplaceToken
   result.headers = hdrs
 
 proc extractApiError(status: string; body: string): string =
@@ -415,9 +470,10 @@ proc searchMarketplace*(
     limit = 50;
     userRoot = "";
 ): MarketplaceSearchResult =
-  let baseUrl = normalizeMarketplaceUrl(cfg.marketplaceUrl)
-  if baseUrl.len == 0:
-    return MarketplaceSearchResult(ok: false, error: "marketplace_url is empty")
+  let base = marketplaceBase(cfg)
+  if not base.ok:
+    return MarketplaceSearchResult(ok: false, error: base.error)
+  let baseUrl = base.url
 
   var params: seq[string] = @[]
   if query.len > 0:
@@ -440,7 +496,7 @@ proc searchMarketplace*(
       return
     return MarketplaceSearchResult(ok: false, error: "offline mode enabled and no cached search results available")
 
-  let client = buildClient(cfg)
+  let client = buildClient(cfg, url)
   try:
     let resp = client.get(url)
     if resp.code != Http200:
@@ -465,9 +521,10 @@ proc fetchExtensionDetail*(
 ): MarketplaceDetailResult =
   if not isValidExtensionId(id):
     return MarketplaceDetailResult(ok: false, error: "invalid extension id '" & id & "'")
-  let baseUrl = normalizeMarketplaceUrl(cfg.marketplaceUrl)
-  if baseUrl.len == 0:
-    return MarketplaceDetailResult(ok: false, error: "marketplace_url is empty")
+  let base = marketplaceBase(cfg)
+  if not base.ok:
+    return MarketplaceDetailResult(ok: false, error: base.error)
+  let baseUrl = base.url
 
   let url = baseUrl & "/v1/extensions/" & encodeUrl(id)
   let cacheKey = "detail:" & url
@@ -481,7 +538,7 @@ proc fetchExtensionDetail*(
         discard
     return MarketplaceDetailResult(ok: false, error: "offline mode enabled and extension metadata is not cached")
 
-  let client = buildClient(cfg)
+  let client = buildClient(cfg, url)
   try:
     let resp = client.get(url)
     if resp.code != Http200:
@@ -636,6 +693,11 @@ proc installExtensionFromBytes*(
 
   var prevReg = loadExtensionsRegistry(userRoot)
   let prevVersion = if prevReg.hasKey(meta.id): prevReg[meta.id].version else: ""
+  # A first-time install starts DISABLED (`ct extensions enable <id>` turns
+  # it on). An update keeps whatever enabled state the user already chose.
+  let enabledAfter =
+    if prevReg.hasKey(meta.id): readPluginEnabledSetting(meta.id, prevReg[meta.id].enabled, userRoot)
+    else: false
 
   try:
     createDir(compRoot)
@@ -698,7 +760,7 @@ proc installExtensionFromBytes*(
     signature: signature,
     source: sourceUrl,
     installDir: targetDir,
-    enabled: true,
+    enabled: enabledAfter,
     capabilities: meta.capabilities,
     contributions: meta.contributions,
     installedAt: nowIsoUtc(),
@@ -706,7 +768,7 @@ proc installExtensionFromBytes*(
 
   prevReg[meta.id] = record
   saveExtensionsRegistry(prevReg, userRoot)
-  writePluginEnabledSetting(meta.id, true, userRoot)
+  writePluginEnabledSetting(meta.id, enabledAfter, userRoot)
 
   ExtensionInstallResult(
     ok: true,
@@ -720,6 +782,11 @@ proc installExtensionFromArchive*(
     userRoot = "";
     componentsRoot = "";
 ): ExtensionInstallResult =
+  ## Installs a `.ctext` file the user names explicitly (a sideload). The
+  ## archive is structurally validated and, when `expectedSha256` is given,
+  ## digest-checked, but it is NOT marketplace-signature-verified: there is
+  ## no marketplace signature for a local file. Marketplace installs go
+  ## through `installExtensionFromMarketplace`, which requires one.
   if not fileExists(archivePath):
     return ExtensionInstallResult(ok: false, error: "archive not found: " & archivePath)
   var raw: string
@@ -735,6 +802,55 @@ proc installExtensionFromArchive*(
     componentsRoot = componentsRoot,
   )
 
+proc parseTrustedSigningKeys*(cfg: ExtensionsConfig): tuple[ok: bool, keys: seq[Ed25519PublicKey], error: string] =
+  ## Parses the trusted keys: the compiled-in `PinnedMarketplaceSigningKeys`
+  ## plus the user's `trusted_signing_keys`. A malformed pin is an error
+  ## rather than being skipped, so a typo cannot silently shrink the trust set.
+  result.ok = true
+  for raw in PinnedMarketplaceSigningKeys & cfg.trustedSigningKeys:
+    var pk: Ed25519PublicKey
+    if not parsePublicKey(raw, pk):
+      return (false, @[], "invalid trusted_signing_keys entry '" & raw &
+                          "' (expected ed25519:<64 hex characters>)")
+    result.keys.add(pk)
+
+proc extensionNamespace*(id: string): string =
+  ## The publisher namespace: the id prefix before the first '.'. The
+  ## package signature covers the full id, so it covers the namespace too.
+  let dot = id.find('.')
+  if dot <= 0: "" else: id[0 ..< dot]
+
+proc checkTrustedPublisher*(cfg: ExtensionsConfig; id: string): tuple[ok: bool, error: string] =
+  ## When `trusted_publishers` is non-empty, only those namespaces install.
+  if cfg.trustedPublishers.len == 0:
+    return (true, "")
+  let ns = extensionNamespace(id)
+  if ns.len > 0 and ns in cfg.trustedPublishers:
+    return (true, "")
+  (false, "publisher namespace '" & ns & "' of " & id &
+          " is not in trusted_publishers (" & cfg.trustedPublishers.join(", ") & ")")
+
+proc verifyMarketplacePackageSignature*(
+    cfg: ExtensionsConfig; id, version, actualSha256, signature: string
+): tuple[ok: bool, error: string] =
+  ## Fail-closed marketplace package signature check. Succeeds only
+  ## when at least one key is pinned, a signature is present, and it verifies
+  ## under a pinned key over `(id, version, actualSha256)`.
+  let parsed = parseTrustedSigningKeys(cfg)
+  if not parsed.ok:
+    return (false, parsed.error)
+  if parsed.keys.len == 0:
+    return (false, "no trusted marketplace signing key configured " &
+                   "(set trusted_signing_keys in [extensions]); refusing " &
+                   id & "@" & version & " because its signature cannot be verified")
+  if signature.strip().len == 0:
+    return (false, "unsigned extension refused: " & id & "@" & version &
+                   " carries no marketplace signature")
+  if not verifyPackageEd25519(parsed.keys, id, version, actualSha256.toLowerAscii(), signature):
+    return (false, "package signature verification failed for " & id & "@" & version &
+                   " (tampered package, or signed by a key that is not pinned)")
+  (true, "")
+
 proc installExtensionFromMarketplace*(
     cfg: ExtensionsConfig;
     id: string;
@@ -746,6 +862,9 @@ proc installExtensionFromMarketplace*(
     return ExtensionInstallResult(ok: false, error: "invalid extension id '" & id & "'")
   if version.len > 0 and not isValidExtensionVersion(version):
     return ExtensionInstallResult(ok: false, error: "invalid extension version '" & version & "'")
+  let pubCheck = checkTrustedPublisher(cfg, id)
+  if not pubCheck.ok:
+    return ExtensionInstallResult(ok: false, integrityFailure: true, error: pubCheck.error)
 
   let detailRes = fetchExtensionDetail(cfg, id, userRoot)
   if not detailRes.ok:
@@ -776,16 +895,26 @@ proc installExtensionFromMarketplace*(
       error: "marketplace catalog missing valid SHA-256 digest for " & id & "@" & targetVersion,
     )
 
-  let baseUrl = normalizeMarketplaceUrl(cfg.marketplaceUrl)
+  let base = marketplaceBase(cfg)
+  if not base.ok:
+    return ExtensionInstallResult(ok: false, error: base.error)
+  let baseUrl = base.url
   let downloadUrl =
     if verInfo.downloadUrl.startsWith("http://") or verInfo.downloadUrl.startsWith("https://"):
       verInfo.downloadUrl
-    elif verInfo.downloadUrl.startsWith("/"):
+    elif verInfo.downloadUrl.startsWith("/") and not verInfo.downloadUrl.startsWith("//"):
       baseUrl & verInfo.downloadUrl
     else:
       baseUrl & "/v1/extensions/" & encodeUrl(id) & "/versions/" & encodeUrl(targetVersion) & "/download"
+  # A catalog-named download URL obeys the same transport rule as the
+  # marketplace itself (https, or http only on loopback). Credentials are
+  # attached only if it is on the marketplace origin (see buildClient).
+  let dlCheck = validateMarketplaceUrl(downloadUrl)
+  if not dlCheck.ok:
+    return ExtensionInstallResult(ok: false, integrityFailure: true,
+      error: "refusing package download URL: " & dlCheck.error.replace("marketplace_url", "download URL"))
 
-  let client = buildClient(cfg, timeoutMs = 30000)
+  let client = buildClient(cfg, downloadUrl, timeoutMs = 30000)
   client.headers["Accept"] = "application/octet-stream"
   var rawBody: string
   var headerSha = ""
@@ -823,20 +952,12 @@ proc installExtensionFromMarketplace*(
              verInfo.sha256 & ", got " & actualSha & " (refused before extraction)",
     )
 
+  # Ed25519 signature over (id, version, sha256 of the bytes we actually
+  # downloaded), checked against locally pinned keys BEFORE extraction.
   let effectiveSig = if headerSig.len > 0: headerSig else: verInfo.signature
-  if cfg.signingKey.len > 0:
-    if not verifyPackageSignature(cfg.signingKey, id, targetVersion, actualSha, effectiveSig):
-      return ExtensionInstallResult(
-        ok: false,
-        integrityFailure: true,
-        error: "package signature verification failed for " & id & "@" & targetVersion,
-      )
-  elif not cfg.allowUnsigned and effectiveSig.len == 0:
-    return ExtensionInstallResult(
-      ok: false,
-      integrityFailure: true,
-      error: "unsigned extension refused by allow_unsigned = false policy",
-    )
+  let sigCheck = verifyMarketplacePackageSignature(cfg, id, targetVersion, actualSha, effectiveSig)
+  if not sigCheck.ok:
+    return ExtensionInstallResult(ok: false, integrityFailure: true, error: sigCheck.error)
 
   installExtensionFromBytes(
     bytes,
@@ -1054,8 +1175,10 @@ proc publishExtensionArchive*(
   var effCfg = cfg
   if token.len > 0:
     effCfg.marketplaceToken = token
-  let baseUrl = normalizeMarketplaceUrl(effCfg.marketplaceUrl)
-  let url = baseUrl & "/v1/extensions/publish"
+  let base = marketplaceBase(effCfg)
+  if not base.ok:
+    return ExtensionPublishResult(ok: false, error: base.error)
+  let url = base.url & "/v1/extensions/publish"
 
   let payload = %*{
     "id": meta.id,
@@ -1070,13 +1193,13 @@ proc publishExtensionArchive*(
     "repository": "",
     "min_core_version": "0.1.0",
     "changelog": changelog,
-    "capabilities": meta.capabilities,
-    "contributions": meta.contributions,
+    # `capabilities` / `contributions` are deliberately not sent: the
+    # marketplace derives them from the archive's plugin.json.
     "sha256": digest,
     "archive_base64": base64.encode(raw),
   }
 
-  let client = buildClient(effCfg, timeoutMs = 30000)
+  let client = buildClient(effCfg, url, timeoutMs = 30000)
   client.headers["Content-Type"] = "application/json"
   try:
     let resp = client.post(url, body = $payload)

@@ -524,8 +524,14 @@ proc installExtension*(vm: ExtensionsPageVM; id: string; version = ""): bool =
   vm.statusMessage.val =
     if reply.message.len > 0: reply.message
     else: "Installed " & id & "@" & reply.version
-  vm.recordHostSync("installed", id, reply.version, true)
   vm.refreshInstalled()
+  # Report the state the port actually left it in: a first-time install is
+  # disabled until the user enables it.
+  var nowEnabled = false
+  for item in vm.installedItems.val:
+    if item.id == id:
+      nowEnabled = item.enabled
+  vm.recordHostSync("installed", id, reply.version, nowEnabled)
   vm.selectExtension(id)
   true
 
@@ -548,7 +554,7 @@ proc installFromArchive*(vm: ExtensionsPageVM; archivePath: string; expectedSha2
   let installed = vm.installedItems.val
   if installed.len > 0:
     let latest = installed[^1]
-    vm.recordHostSync("installed", latest.id, latest.version, true)
+    vm.recordHostSync("installed", latest.id, latest.version, latest.enabled)
     vm.selectExtension(latest.id)
   true
 

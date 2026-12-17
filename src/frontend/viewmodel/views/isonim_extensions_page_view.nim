@@ -438,7 +438,7 @@ proc renderExtensionsPage*[R, E](
     let sub = r.createElement("div")
     r.setAttribute(sub, "class", "ct-ext-detail-sub")
     let verifiedTag = if d.verifiedPublisher: " (verified publisher)" else: ""
-    let signedTag = if d.signed: " • SHA-256 & Signed" else: " • SHA-256 Verified"
+    let signedTag = if d.signed: " • Signature verified (pinned key)" else: " • Signature not verified"
     r.appendChild(sub, r.createTextNode(
       d.id & " • " & d.publisher & verifiedTag & " • v" & d.latestVersion & signedTag
     ))

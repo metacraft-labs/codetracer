@@ -119,7 +119,7 @@ proc makeTestPort(): tuple[port: ExtensionsPort, installed: ref Table[string, In
             summary: c.summary,
             category: c.category,
             sha256: c.sha256,
-            enabled: true,
+            enabled: false, # like the real client: new installs start disabled
             capabilities: c.capabilities,
           )
           return ExtensionActionReply(ok: true, version: ver, sha256: c.sha256)
@@ -146,7 +146,8 @@ proc makeTestPort(): tuple[port: ExtensionsPort, installed: ref Table[string, In
       for cap in caps:
         result.add(describePermission(cap, grants[].getOrDefault(id & ":" & cap, "undecided"))),
     onPluginHostSyncProc: proc(eventKind, id, version: string; enabled: bool) =
-      syncLog[].add(eventKind & ":" & id),
+      syncLog[].add(eventKind & ":" & id)
+      syncLog[].add(eventKind & ":" & id & ":" & (if enabled: "enabled" else: "disabled")),
   )
   (port, inst, grants, syncLog)
 
@@ -203,6 +204,9 @@ suite "ExtensionsPageVM and EditorVM virtual tab":
     check vm.installedCount.val == 1
     check vm.updatesCount.val == 1
     check "installed:metacraft.hex-inspector" in syncLog[]
+    # The VM reports the real state to the plugin host: not running yet.
+    check "installed:metacraft.hex-inspector:disabled" in syncLog[]
+    check not inst[]["metacraft.hex-inspector"].enabled
 
     # Upgrade to latest.
     check vm.updateExtension("metacraft.hex-inspector")
@@ -213,7 +217,10 @@ suite "ExtensionsPageVM and EditorVM virtual tab":
     check vm.setCapabilityGrant("metacraft.hex-inspector", "trace", true)
     check vm.selectedDetail.val.get().permissions[0].grantState == "granted"
 
-    # Disable then re-enable.
+    # Explicitly enable (new installs start disabled), then disable again.
+    check vm.toggleExtensionEnabled("metacraft.hex-inspector")
+    check inst[]["metacraft.hex-inspector"].enabled
+    check "enabled:metacraft.hex-inspector" in syncLog[]
     check vm.toggleExtensionEnabled("metacraft.hex-inspector")
     check not inst[]["metacraft.hex-inspector"].enabled
     check "disabled:metacraft.hex-inspector" in syncLog[]

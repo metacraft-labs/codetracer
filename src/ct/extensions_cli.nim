@@ -21,7 +21,8 @@ const ExtensionsUsage* = """usage: ct extensions <command> [options]
 Commands:
   search [query]                Search the Extensions Marketplace
   info <id>                     Show extension metadata, permissions, and versions
-  install <id[@ver] | .ctext>   Install from Marketplace (SHA-256 verified) or local .ctext archive
+  install <id[@ver] | .ctext>   Install from Marketplace (SHA-256 + pinned Ed25519 signature
+                                verified) or a local .ctext archive (sideload)
   update [id]                   Update installed extension(s) to latest version
   uninstall <id>                Uninstall an extension
   list                          List installed extensions
@@ -97,7 +98,7 @@ proc parseExtCliArgs*(args: seq[string]): ParsedExtCli =
         result.positionals.add(a)
     inc i
 
-proc extensionsRun*(args: seq[string]; userRoot = ""; componentsRoot = ""): tuple[code: int, stdoutText: string, stderrText: string] =
+proc extensionsRunUnchecked(args: seq[string]; userRoot = ""; componentsRoot = ""): tuple[code: int, stdoutText: string, stderrText: string] =
   let parsed = parseExtCliArgs(args)
   if parsed.showHelp or parsed.subcmd.len == 0 or parsed.subcmd == "help":
     return (0, ExtensionsUsage, "")
@@ -105,6 +106,10 @@ proc extensionsRun*(args: seq[string]; userRoot = ""; componentsRoot = ""): tupl
     return (2, "", "ct extensions: " & parsed.error & "\n" & ExtensionsUsage)
 
   let cfg = loadExtensionsConfig(explicitPath = parsed.configPath, urlOverride = parsed.url)
+  if cfg.ignoredLegacyKeys.len > 0:
+    stderr.writeLine("ct extensions: warning: ignoring obsolete [extensions] key(s) " &
+      cfg.ignoredLegacyKeys.join(", ") & " in " & cfg.sourcePath &
+      "; packages are verified only against trusted_signing_keys")
 
   case parsed.subcmd
   of "search":
@@ -128,7 +133,9 @@ proc extensionsRun*(args: seq[string]; userRoot = ""; componentsRoot = ""): tupl
           "downloads": it.downloads,
           "capabilities": it.capabilities,
           "sha256": it.sha256,
-          "signed": it.signed,
+          # true only when the signature verifies under a pinned key
+          "signed": it.signature.len > 0 and verifyMarketplacePackageSignature(
+            cfg, it.id, it.latestVersion, it.sha256, it.signature).ok,
         })
       return (0, $(%*{"ok": true, "from_cache": res.fromCache, "total": res.total, "items": items}), "")
     var lines: seq[string] = @[]
@@ -222,7 +229,10 @@ proc extensionsRun*(args: seq[string]; userRoot = ""; componentsRoot = ""): tupl
       return (0, $(%*{"ok": true, "upgraded_from": res.upgradedFrom, "extension": toJson(res.record)}), "")
     let verb = if res.upgradedFrom.len > 0: "Updated " & res.record.id & " " & res.upgradedFrom & " -> " & res.record.version
                else: "Installed " & res.record.id & "@" & res.record.version
-    return (0, verb & " (sha256: " & res.record.sha256[0 .. 15] & "...)\nLocation: " & res.record.installDir, "")
+    let stateLine =
+      if res.record.enabled: "State: enabled"
+      else: "State: disabled (run `ct extensions enable " & res.record.id & "` to turn it on)"
+    return (0, verb & " (sha256: " & res.record.sha256[0 .. 15] & "...)\nLocation: " & res.record.installDir & "\n" & stateLine, "")
 
   of "update":
     let targetId = if parsed.positionals.len > 0: parsed.positionals[0] else: ""
@@ -318,6 +328,14 @@ proc extensionsRun*(args: seq[string]; userRoot = ""; componentsRoot = ""): tupl
 
   else:
     return (2, "", "ct extensions: unknown command '" & parsed.subcmd & "'\n" & ExtensionsUsage)
+
+proc extensionsRun*(args: seq[string]; userRoot = ""; componentsRoot = ""): tuple[code: int, stdoutText: string, stderrText: string] =
+  ## Runs a `ct extensions` subcommand. A refusal raised below (e.g. no user
+  ## root to install into) becomes a clean non-zero exit, not a crash.
+  try:
+    extensionsRunUnchecked(args, userRoot, componentsRoot)
+  except CatchableError as e:
+    (1, "", "ct extensions: " & e.msg)
 
 proc extensionsCommand*(args: seq[string]): int =
   let res = extensionsRun(args)

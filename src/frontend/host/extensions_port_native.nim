@@ -65,7 +65,8 @@ proc createNativeExtensionsPort*(
           capabilities: it.capabilities,
           iconColor: it.iconColor,
           sha256: it.sha256,
-          signed: it.signed,
+          signed: it.signature.len > 0 and verifyMarketplacePackageSignature(
+            activeCfg, it.id, it.latestVersion, it.sha256, it.signature).ok,
         ))
       ExtensionsSearchReply(
         ok: true,
@@ -120,7 +121,10 @@ proc createNativeExtensionsPort*(
           iconColor: d.iconColor,
           sha256: latestSha,
           signature: latestSig,
-          signed: latestSig.len > 0,
+          # True only when the catalog signature verifies under a locally
+          # pinned key (the same check `install` enforces on the bytes).
+          signed: latestSig.len > 0 and verifyMarketplacePackageSignature(
+            activeCfg, d.id, d.latestVersion, latestSha, latestSig).ok,
           permissions: buildCapabilityItems(d.id, d.capabilities),
           contributions: d.contributions,
           versions: vers,
@@ -158,7 +162,8 @@ proc createNativeExtensionsPort*(
         )
       ExtensionActionReply(
         ok: true,
-        message: "Installed " & res.record.id & "@" & res.record.version,
+        message: "Installed " & res.record.id & "@" & res.record.version &
+                 (if res.record.enabled: "" else: " (disabled; enable it to run)"),
         version: res.record.version,
         sha256: res.record.sha256,
       ),
@@ -176,7 +181,8 @@ proc createNativeExtensionsPort*(
         )
       ExtensionActionReply(
         ok: true,
-        message: "Installed " & res.record.id & "@" & res.record.version,
+        message: "Installed " & res.record.id & "@" & res.record.version &
+                 (if res.record.enabled: "" else: " (disabled; enable it to run)"),
         version: res.record.version,
         sha256: res.record.sha256,
       ),

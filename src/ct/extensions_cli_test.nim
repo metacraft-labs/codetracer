@@ -131,14 +131,15 @@ word_wrap = "on"
 marketplace_url = "https://enterprise.example.com/marketplace/"
 cache_ttl_seconds = 600
 offline_mode = true
-allow_unsigned = false
+trusted_signing_keys = ["ed25519:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]
 trusted_publishers = ["metacraft-labs", "acme-corp"]
 """)
     let cfg = loadExtensionsConfig(explicitPath = cfgPath)
     check cfg.marketplaceUrl == "https://enterprise.example.com/marketplace"
     check cfg.cacheTtlSeconds == 600
     check cfg.offlineMode
-    check not cfg.allowUnsigned
+    check cfg.trustedSigningKeys == @["ed25519:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]
+    check cfg.ignoredLegacyKeys.len == 0
     check cfg.trustedPublishers == @["metacraft-labs", "acme-corp"]
 
     var updated = cfg

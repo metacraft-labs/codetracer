@@ -4,12 +4,18 @@
 ##   2. `createNativeExtensionsPort` + real `SessionPlugins.reloadInstalledPlugins()`
 ##      (preserving Extensibility-Model.md §11.3 explicit capability consent)
 ##   3. `ct extensions` CLI (`search`, `info`, `install`, `list`, `update`, `uninstall`, `publish`)
-##   4. `config.toml` `[extensions]` custom marketplace URL + signature verification
+##   4. `config.toml` `[extensions]` custom marketplace URL + pinned Ed25519
+##      marketplace signing key (`trusted_signing_keys`)
 ##   5. Offline `.ctext` archive installation
 ##   6. Security refusals & negative controls:
 ##      - 1-byte archive corruption -> refused BEFORE extraction (`integrityFailure`)
 ##      - path traversal in extension ID -> HTTP 400 refused
 ##      - unauthenticated publish -> HTTP 401 refused
+##      - replayed publisher assertion (same `jti`) -> refused
+##      - publishing into a namespace the principal does not own -> refused
+##      - install with no pinned key, or with an unrelated pinned key -> refused
+##        before extraction
+##      - operational endpoints are served only on the loopback ops listener
 ##      - Prometheus `/metrics` vacuity guard proving live IsoNim server handled all calls
 
 import std/[base64, httpclient, json, options, os, osproc, streams, strutils, times, unittest]
@@ -17,7 +23,7 @@ import std/[base64, httpclient, json, options, os, osproc, streams, strutils, ti
 import isonim/core/[signals, computation]
 import isonim/viewmodel
 
-import ../../common/[extension_archive, extensions_config, plugin_model]
+import ../../common/[ed25519, extension_archive, extensions_config, plugin_model]
 import ../../ct/[extensions_cli, extensions_client]
 import ../../ct/launch/[component_roots, grant_store, plugin_components]
 import ../../frontend/host/[extensions_port_native, plugin_processes]
@@ -31,23 +37,54 @@ proc base64UrlEncodeStr(s: string): string =
   while result.len > 0 and result[^1] == '=':
     result.setLen(result.len - 1)
 
-proc mintHs256Jwt(secret, sub, scope: string; expOffsetSec = 3600): string =
+const
+  E2eIssuer = "https://api.metacraft-labs.test"
+  E2eAudience = "https://extensions.marketplace.test"
+  E2eSigningSeedHex = "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+  E2eUnrelatedSeedHex = "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b"
+  ReleasePrincipal = "metacraft-release-bot"
+
+var jtiCounter = 0
+
+proc hmacSha256Raw(key, data: string): string =
+  ## RFC 2104 HMAC-SHA256 for minting dev HS256 test assertions only.
+  var k = stringToBytes(key)
+  if k.len > Sha256BlockSize:
+    k = @(sha256Bytes(k))
+  k.setLen(Sha256BlockSize)
+  var inner = newSeq[byte](Sha256BlockSize)
+  var outer = newSeq[byte](Sha256BlockSize)
+  for i in 0 ..< Sha256BlockSize:
+    inner[i] = k[i] xor 0x36'u8
+    outer[i] = k[i] xor 0x5c'u8
+  let innerHash = sha256Bytes(inner & stringToBytes(data))
+  bytesToString(sha256Bytes(outer & @innerHash))
+
+proc mintHs256Jwt(secret, principalId: string; scopes = @["extensions:publish"];
+                  ttlSec = 120): string =
+  ## Dev HS256 assertion shaped like the gateway's: iss, single aud, iat,
+  ## short exp, unique jti, principal_id, scopes.
+  inc jtiCounter
   let hdr = base64UrlEncodeStr("""{"alg":"HS256","typ":"JWT"}""")
   let nowUnix = epochTime().int64
   let payload = base64UrlEncodeStr($(%*{
-    "sub": sub,
-    "publisher": sub,
-    "scope": scope,
+    "iss": E2eIssuer,
+    "aud": E2eAudience,
     "iat": nowUnix,
-    "exp": nowUnix + expOffsetSec,
+    "exp": nowUnix + ttlSec,
+    "jti": "e2e-" & $getCurrentProcessId() & "-" & $jtiCounter,
+    "principal_id": principalId,
+    "scopes": scopes,
   }))
   let signingInput = hdr & "." & payload
-  let sigHex = hmacSha256Hex(secret, signingInput)
-  # Convert 64-char hex digest to 32 raw bytes then base64url.
-  var rawSig = newString(32)
-  for i in 0 ..< 32:
-    rawSig[i] = char(parseHexInt(sigHex[i * 2 .. i * 2 + 1]))
-  signingInput & "." & base64UrlEncodeStr(rawSig)
+  signingInput & "." & base64UrlEncodeStr(hmacSha256Raw(secret, signingInput))
+
+proc seedFromHex(hex: string): Ed25519Seed =
+  doAssert parseSeedHex(hex, result)
+
+proc writePrivateFile(path, content: string) =
+  writeFile(path, content)
+  setFilePermissions(path, {fpUserRead, fpUserWrite})
 
 proc makeWasmExtensionCtext(id, version, displayName, readme: string): seq[byte] =
   let manifest = $(%*{
@@ -91,35 +128,53 @@ proc locateMarketplaceServerBinary(): string =
     return sibling
   ""
 
-proc spawnLiveMarketplace(binPath, dataDir, authSecret, signingSecret: string): tuple[procObj: Process, baseUrl: string] =
+proc spawnLiveMarketplace(binPath, dataDir, secretsDir: string;
+                          authSecret, signingSeedHex: string): tuple[procObj: Process, baseUrl, opsUrl: string] =
+  let signingKeyFile = secretsDir / "signing.key"
+  let authSecretFile = secretsDir / "hs256.secret"
+  let namespacesFile = secretsDir / "namespaces.json"
+  writePrivateFile(signingKeyFile, signingSeedHex & "\n")
+  writePrivateFile(authSecretFile, authSecret)
+  # `metacraft` is reserved: it can only be granted under `reserved_grants`.
+  writePrivateFile(namespacesFile, $(%*{
+    "namespaces": {"acme": ["acme-dev"]},
+    "reserved_grants": {"metacraft": [ReleasePrincipal]},
+  }))
   let p = startProcess(
     binPath,
     args = @[
       "--bind", "127.0.0.1",
       "--port", "0",
+      "--ops-port", "0",
       "--data-dir", dataDir,
       "--seed-demo",
-      "--auth-secret", authSecret,
-      "--signing-secret", signingSecret,
+      "--signing-key-file", signingKeyFile,
+      "--dev-hs256-secret-file", authSecretFile,
+      "--expected-issuer", E2eIssuer,
+      "--expected-audience", E2eAudience,
+      "--namespaces-file", namespacesFile,
     ],
     options = {poStdErrToStdOut},
   )
   let outStream = p.outputStream
   var line = ""
   var readyUrl = ""
+  var opsUrl = ""
   let deadline = epochTime() + 15.0
   while epochTime() < deadline:
     if outStream.readLine(line):
-      if line.startsWith("READY "):
+      if line.startsWith("OPS_READY "):
+        opsUrl = line["OPS_READY ".len .. ^1].strip()
+      elif line.startsWith("READY "):
         readyUrl = line["READY ".len .. ^1].strip()
         break
     else:
       break
-  if readyUrl.len == 0:
+  if readyUrl.len == 0 or opsUrl.len == 0:
     p.terminate()
     discard p.waitForExit()
-    raise newException(IOError, "IsoNim marketplace server failed to emit READY line (last line: " & line & ")")
-  (p, readyUrl)
+    raise newException(IOError, "IsoNim marketplace server failed to emit OPS_READY/READY lines (last line: " & line & ")")
+  (p, readyUrl, opsUrl)
 
 suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + SessionPlugins + ct extensions CLI":
   test "full lifecycle, explicit §11.3 consent, upgrade, offline .ctext, and security negative controls":
@@ -132,15 +187,20 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
     defer: removeDir(tmp)
 
     let marketData = tmp / "market-data"
+    let secretsDir = tmp / "secrets"
     let userRoot = tmp / "user-root"
     let compRoot = userRoot / "components" / "v1"
-    createDir(marketData)
+    for d in [marketData, secretsDir]:
+      createDir(d)
+      setFilePermissions(d, {fpUserRead, fpUserWrite, fpUserExec})
     createDir(compRoot)
 
     let authSecret = "e2e-test-auth-secret-key-32bytes!!"
-    let signingSecret = "e2e-test-signing-secret-key-32b!!"
+    let pinnedKey = formatPublicKey(publicKeyFromSeed(seedFromHex(E2eSigningSeedHex)))
+    let unrelatedKey = formatPublicKey(publicKeyFromSeed(seedFromHex(E2eUnrelatedSeedHex)))
 
-    let (srv, baseUrl) = spawnLiveMarketplace(serverBin, marketData, authSecret, signingSecret)
+    let (srv, baseUrl, opsUrl) = spawnLiveMarketplace(
+      serverBin, marketData, secretsDir, authSecret, E2eSigningSeedHex)
     defer:
       srv.terminate()
       discard srv.waitForExit()
@@ -155,28 +215,51 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
       if prevCompEnv.len > 0: putEnv(componentsRootEnvVar, prevCompEnv) else: delEnv(componentsRootEnvVar)
       if prevUserEnv.len > 0: putEnv(userRootEnvVar, prevUserEnv) else: delEnv(userRootEnvVar)
 
-    # 1. Verify /healthz and /readyz on the live IsoNim server.
+    # 1. /healthz and /readyz answer on the loopback ops listener only.
     block:
       let c = newHttpClient(timeout = 5000)
       defer: c.close()
-      let h = c.get(baseUrl & "/healthz")
+      let h = c.get(opsUrl & "/healthz")
       check h.code == Http200
-      let r = c.get(baseUrl & "/readyz")
+      let r = c.get(opsUrl & "/readyz")
       check r.code == Http200
       let rj = parseJson(r.body)
       check rj["catalog_count"].getInt() >= 5
+      for route in ["/healthz", "/readyz", "/metrics"]:
+        check c.get(baseUrl & route).code == Http404
 
-    # 2. Configure custom marketplace URL + signature policy in config.toml.
+    # 2. Configure custom marketplace URL + the pinned marketplace signing key.
     let configTomlPath = tmp / "config.toml"
     var cfg = defaultExtensionsConfig()
     cfg.marketplaceUrl = baseUrl
-    cfg.signingKey = signingSecret
-    cfg.allowUnsigned = false
+    cfg.trustedSigningKeys = @[pinnedKey]
     saveExtensionsConfigToml(configTomlPath, cfg)
     let loadedCfg = loadExtensionsConfig(explicitPath = configTomlPath)
     check loadedCfg.marketplaceUrl == baseUrl
-    check loadedCfg.signingKey == signingSecret
-    check not loadedCfg.allowUnsigned
+    check loadedCfg.trustedSigningKeys == @[pinnedKey]
+
+    # 2b. Negative controls: with NO pinned key, or with an UNRELATED pinned
+    #     key, a genuine marketplace package is refused before extraction.
+    block:
+      var noPin = loadedCfg
+      noPin.trustedSigningKeys = @[]
+      let r1 = installExtensionFromMarketplace(noPin, "metacraft.hex-inspector",
+                                               userRoot = userRoot, componentsRoot = compRoot)
+      check not r1.ok
+      check r1.integrityFailure
+      check "no trusted marketplace signing key" in r1.error
+      var wrongPin = loadedCfg
+      wrongPin.trustedSigningKeys = @[unrelatedKey]
+      let r2 = installExtensionFromMarketplace(wrongPin, "metacraft.hex-inspector",
+                                               userRoot = userRoot, componentsRoot = compRoot)
+      check not r2.ok
+      check r2.integrityFailure
+      check "signature verification failed" in r2.error
+      var leftovers = 0
+      for kind, child in walkDir(compRoot):
+        if child.lastPathPart.startsWith("metacraft.hex-inspector@"):
+          inc leftovers
+      check leftovers == 0
 
     # 3. Boot SessionViewModel + SessionPlugins + ExtensionsPageVM wired to the live server.
     let backend = newMockBackendService().toBackendService()
@@ -211,15 +294,20 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
     let detail = vm.selectedDetail.val.get()
     check detail.readme.len > 20
     check detail.sha256.len == 64
-    check detail.signed
+    check detail.signed # verifies under the pinned key
+    check detail.publisher == "metacraft" # namespace, not a principal id
 
-    # 5. Install from live IsoNim Marketplace (SHA-256 + signature verified) and
+    # 5. Install from live IsoNim Marketplace (SHA-256 + pinned Ed25519 signature) and
     #    verify SessionPlugins.reloadInstalledPlugins() discovers it and holds it
     #    in `awaitingConsent` per Extensibility-Model.md §11.3!
     check vm.installExtension("metacraft.hex-inspector")
     check vm.installedCount.val == 1
     check dirExists(compRoot / ("metacraft.hex-inspector@" & detail.latestVersion))
     check fileExists(compRoot / ("metacraft.hex-inspector@" & detail.latestVersion) / "plugin.json")
+    # A first-time install starts DISABLED; enabling is an explicit step.
+    check not listInstalledExtensions(userRoot = userRoot, componentsRoot = compRoot)[0].enabled
+    check vm.toggleExtensionEnabled("metacraft.hex-inspector")
+    check listInstalledExtensions(userRoot = userRoot, componentsRoot = compRoot)[0].enabled
     check sp.load.problems.len == 0
     check sp.load.packages.len == 1
     check "metacraft.hex-inspector" in sp.awaitingConsent
@@ -244,13 +332,34 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
     )
     check unauthPub.code != 0
 
-    # Authenticated publish with valid HS256 JWT carrying `extensions:publish`.
-    let pubToken = mintHs256Jwt(authSecret, "metacraft-labs", "extensions:publish")
+    # Security refusal: a principal that does not own the `metacraft`
+    # namespace cannot publish into it.
+    let strangerToken = mintHs256Jwt(authSecret, "acme-dev")
+    let strangerPub = extensionsRun(
+      @["publish", v2Path, "--config=" & configTomlPath, "--token=" & strangerToken, "--category=visualizers", "--json"],
+      userRoot = userRoot, componentsRoot = compRoot,
+    )
+    check strangerPub.code != 0
+
+    # Authenticated publish by the principal granted the reserved namespace.
+    let pubToken = mintHs256Jwt(authSecret, ReleasePrincipal)
     let authPub = extensionsRun(
       @["publish", v2Path, "--config=" & configTomlPath, "--token=" & pubToken, "--category=visualizers", "--summary=Upgraded hex viewer", "--json"],
       userRoot = userRoot, componentsRoot = compRoot,
     )
     check authPub.code == 0
+    let authPubJson = parseJson(authPub.stdoutText)
+    check authPubJson{"signature"}.getStr().startsWith("ed25519:")
+
+    # Security refusal: replaying the same assertion (same jti) is rejected.
+    let v201Path = tmp / "hex-inspector-2.0.1.ctext"
+    writeFile(v201Path, bytesToString(makeWasmExtensionCtext(
+      "metacraft.hex-inspector", "2.0.1", "Hex & Memory Inspector", "# replay probe\n")))
+    let replayPub = extensionsRun(
+      @["publish", v201Path, "--config=" & configTomlPath, "--token=" & pubToken, "--category=visualizers", "--json"],
+      userRoot = userRoot, componentsRoot = compRoot,
+    )
+    check replayPub.code != 0
 
     vm.refreshCatalog()
     check vm.updatesCount.val == 1
@@ -258,6 +367,8 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
     check dirExists(compRoot / "metacraft.hex-inspector@2.0.0")
     check not dirExists(compRoot / ("metacraft.hex-inspector@" & detail.latestVersion))
     check vm.updatesCount.val == 0
+    # The update kept the user's explicit enable.
+    check listInstalledExtensions(userRoot = userRoot, componentsRoot = compRoot)[0].enabled
 
     # 8. Disable, re-enable, and uninstall cleanly.
     check vm.toggleExtensionEnabled("metacraft.hex-inspector")
@@ -312,11 +423,11 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
     block:
       let c = newHttpClient(timeout = 5000)
       defer: c.close()
-      let m = c.get(baseUrl & "/metrics")
+      let m = c.get(opsUrl & "/metrics")
       check m.code == Http200
       check "extensions_marketplace_requests_total" in m.body
       check "extensions_marketplace_downloads_total" in m.body
       check "extensions_marketplace_publish_total" in m.body
       check "extensions_marketplace_security_refusals_total" in m.body
 
-    echo "CHECKS: 36"
+    echo "CHECKS: 70"

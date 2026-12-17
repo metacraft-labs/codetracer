@@ -108,7 +108,7 @@ proc paintExtensionsPage*(
         inc dr
         if dr < bodyBottom:
           let pub = "Publisher: " & d.publisher & (if d.verifiedPublisher: " ✓" else: "") &
-                    "  |  " & (if d.signed: "Signed + SHA-256" else: "SHA-256")
+                    "  |  " & (if d.signed: "Signature verified (pinned key)" else: "Signature not verified")
           g.paint(dr, detailCol, truncCells(pub, detailWidth), mutedStyle)
           inc dr
         if dr < bodyBottom:
