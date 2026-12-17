@@ -821,15 +821,22 @@ proc createCiPanelVM*(editorVM: EditorVM = nil;
     let errorMessage = createSignal("")
     let panelWidthPx = createSignal(max(MinSidebarWidthPx, initialWidthPx))
 
-    let onRefresh = createSignal(CiVoidProc(nil))
-    let onCheckAuth = createSignal(CiVoidProc(nil))
-    let onLoadRunDetails = createSignal(CiRunIdProc(nil))
-    let onOpenLog = createSignal(CiRunIdProc(nil))
-    let onOpenProcessLog = createSignal(CiProcessLogProc(nil))
-    let onOpenTrace = createSignal(CiTraceActionProc(nil))
-    let onDownloadTrace = createSignal(CiTraceActionProc(nil))
-    let onCancelRun = createSignal(CiRunIdProc(nil))
-    let onRetryRun = createSignal(CiRunIdProc(nil))
+    # TYPED VARS, for `test_results_vm`'s `noRunner` reason: `nim js` emits
+    # `createSignal(CiVoidProc(nil))` as `null.bind(null)`, which throws the
+    # moment this VM is constructed (the native lane stays green).
+    var noRefresh, noCheckAuth: CiVoidProc
+    var noLoadRunDetails, noOpenLog, noCancelRun, noRetryRun: CiRunIdProc
+    var noOpenProcessLog: CiProcessLogProc
+    var noOpenTrace, noDownloadTrace: CiTraceActionProc
+    let onRefresh = createSignal(noRefresh)
+    let onCheckAuth = createSignal(noCheckAuth)
+    let onLoadRunDetails = createSignal(noLoadRunDetails)
+    let onOpenLog = createSignal(noOpenLog)
+    let onOpenProcessLog = createSignal(noOpenProcessLog)
+    let onOpenTrace = createSignal(noOpenTrace)
+    let onDownloadTrace = createSignal(noDownloadTrace)
+    let onCancelRun = createSignal(noCancelRun)
+    let onRetryRun = createSignal(noRetryRun)
 
     let availableBranches = createMemo[seq[string]] proc(): seq[string] =
       var seen: seq[string] = @[]
