@@ -24,12 +24,9 @@ import ./virtual_file_model
 export virtual_file_model
 
 type
-<<<<<<< HEAD
   OpenVirtualFileProc* = proc(tab: VirtualFileTab)
   OpenTraceFromVirtualFileProc* = proc(runId, traceId: string)
 
-||||||| parent of 6890ee347d (feat(extensions): add Extensions Marketplace virtual tab, CLI, and client)
-=======
   VirtualEditorTab* = object
     ## A virtual page opened as a tab inside the main editor area
     ## (e.g. `ct-virtual://extensions` for Extensions, `ct-virtual://settings`).
@@ -37,30 +34,7 @@ type
     title*: string
     kind*: string
 
->>>>>>> 6890ee347d (feat(extensions): add Extensions Marketplace virtual tab, CLI, and client)
   EditorVM* = ref object of ViewModel
-<<<<<<< HEAD
-||||||| parent of 6890ee347d (feat(extensions): add Extensions Marketplace virtual tab, CLI, and client)
-    ## Reactive state for the Editor panel.
-    ##
-    ## Mutable signals:
-    ##   activeTabIndex       — index of the currently focused editor tab
-    ##   cursorLine           — current cursor line (1-based)
-    ##   cursorColumn         — current cursor column (1-based)
-    ##   scrollTop            — scroll offset in lines from the top
-    ##   showFlowOverlay      — whether the flow overlay is displayed
-    ##   showBreakpointGutter — whether the breakpoint gutter is visible
-    ##
-    ## Derived memos:
-    ##   activeFileName       — file name from the store's debugger location
-    ##   activeSourceGeneration — source revision generation for the active
-    ##                            debugger location
-    ##   activeSourceDigest   — optional content digest for the active source
-    ##                          revision
-    ##   executionCursorKind  — semantic cursor kind for live/historical stops
-    ##
-    ## The store reference is kept for deriving state from the debugger.
-=======
     ## Reactive state for the Editor panel.
     ##
     ## Mutable signals:
@@ -82,7 +56,6 @@ type
     ##   executionCursorKind  — semantic cursor kind for live/historical stops
     ##
     ## The store reference is kept for deriving state from the debugger.
->>>>>>> 6890ee347d (feat(extensions): add Extensions Marketplace virtual tab, CLI, and client)
     store*: ReplayDataStore
 
     # -- Mutable state --
@@ -466,18 +439,14 @@ proc createEditorVM*(store: ReplayDataStore): EditorVM =
       scrollTop: scrollTop,
       showFlowOverlay: showFlowOverlay,
       showBreakpointGutter: showBreakpointGutter,
-<<<<<<< HEAD
       virtualFiles: virtualFiles,
       activeVirtualUri: activeVirtualUri,
       activeVirtualFile: activeVirtualFile,
       hasOpenVirtualFile: hasOpenVirtualFile,
       onOpenVirtualFile: onOpenVirtualFile,
       onOpenTraceFromVirtualFile: onOpenTraceFromVirtualFile,
-||||||| parent of 6890ee347d (feat(extensions): add Extensions Marketplace virtual tab, CLI, and client)
-=======
       virtualTabs: virtualTabs,
       activeVirtualTabUri: activeVirtualTabUri,
->>>>>>> 6890ee347d (feat(extensions): add Extensions Marketplace virtual tab, CLI, and client)
       activeFileName: activeFileName,
       activeSourceGeneration: activeSourceGeneration,
       activeSourceDigest: activeSourceDigest,
