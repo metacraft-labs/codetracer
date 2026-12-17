@@ -68,6 +68,7 @@ import ./tracepoint_manager
 import ./vcs_pane
 import ./search_results_pane
 import ./test_results_pane
+import ./ci_panel_pane
 import ./agent_activity_pane
 import ./problems_pane
 import ./requests_pane
@@ -97,6 +98,7 @@ export tab_strip
 export binding
 export call_stack, call_trace, variables
 export event_log, tracepoint_manager
+export ci_panel_pane
 # PLAT-15's frame viewer, on exactly the rule the four lines above follow: a
 # `ShellModel` field is painted by this module, so every consumer that builds
 # one needs the model type in scope from this one import.
@@ -234,6 +236,9 @@ type
       ## Editor-Hosted-Front-Ends §E15. The open macro expansions, as a value
       ## (`tui_session.refreshMacroExpansion`).
       ## Not loaded by default.
+    ci*: CiPaneModel
+      ## CTFEAT-M4 (CIP-AREQ3). Narrow-sidebar CodeTracer CI pane projected
+      ## from headless `CiPanelVM` via `host/ci_source.ciPaneModelOf`.
     verification*: VerificationPaneModel
       ## PLAT-63. VERIFICATION, as a value: the window's `VerificationVM`,
       ## read by `verification_source.paneModelOf`. Not loaded by default.
@@ -1192,6 +1197,10 @@ proc paintPane(g: var StyledGrid; region: PaneRegion; model: ShellModel;
   elif region.pane == paneMacroExpansion and model.macroExpansion.loaded:
     belowStrip:
       discard paintMacroExpansion(g, content, model.macroExpansion)
+  # CTFEAT-M4 (CIP-AREQ3). CI — narrow-sidebar CodeTracer CI pane.
+  elif region.pane == paneCi and model.ci.loaded:
+    belowStrip:
+      discard paintCiPane(g, content, model.ci)
   # PLAT-63. VERIFICATION — its status and controls are content, so below
   # the strip.
   elif region.pane == paneVerification and model.verification.loaded:

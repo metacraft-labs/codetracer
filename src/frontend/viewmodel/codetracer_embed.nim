@@ -647,7 +647,13 @@ export about_vm
 # zero I/O, compiles under C, JS, and WASM); native targets attach the
 # incremental Tree-sitter engine (`syntax/ts_incremental.newTreeSitterBackend`).
 import syntax/syntax_highlight_vm
-export syntax_highlight_vm
+export syntax_highlight_vm except normalizeLanguageId
+
+# CodeTracer CI panel and read-only virtual-file log tabs (CTFEAT-M4, CIP-AREQ2..4):
+# front-end-agnostic headless ViewModels over `std/*` and `isonim/core/*`,
+# re-exported through the SDK facade so GPUI, TUI, and embedders consume one model.
+import viewmodels/[virtual_file_model, ci_panel_vm]
+export virtual_file_model, ci_panel_vm
 const
   CodeTracerEmbedFacadeModule* = "codetracer_embed"
     ## The one module name a consumer may import from this SDK. The import

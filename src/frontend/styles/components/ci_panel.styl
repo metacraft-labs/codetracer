@@ -1,0 +1,371 @@
+@import "../generated/index"
+@import "widget_constants"
+@import "font_stacks"
+
+// CodeTracer CI narrow-sidebar panel (`Content.CI`, CIP-AREQ3) and
+// read-only virtual-file CI log tab (`ct-ci://...`, CIP-AREQ4).
+//
+// All colours, surfaces, borders, typography, and radii use generated design
+// tokens so dark and light themes stay consistent and `test-css-token-resolution`
+// passes with zero unresolved identifiers.
+
+.ci-panel
+  height: 100%
+  min-width: 0
+  display: flex
+  flex-direction: column
+  overflow-x: hidden
+  overflow-y: auto
+  font-family: FONT_UI !important
+  font-style: normal
+  font-weight: 400
+  color: colors-ui-text-primary-label
+
+  &:focus
+    outline: 0
+
+.ci-mono
+  font-family: FONT_CODE !important
+
+.ci-panel-header
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.375rem
+  padding: 0.25rem PANEL_INSET
+  min-width: 0
+  flex-shrink: 0
+
+.ci-panel-headline
+  flex: 1 1 auto
+  min-width: 0
+  white-space: nowrap
+  overflow: hidden
+  text-overflow: ellipsis
+  color: colors-ui-text-primary-caption
+
+.ci-live-indicator
+  flex: 0 0 auto
+  padding: 0.0625rem 0.3125rem
+  border-radius: CONTROL_RADIUS
+  font-size: 0.6875rem
+  font-weight: 600
+  color: colors-ui-text-information-primary
+  background-color: by-mode(rgba(colors-blue-500, 0.18), rgba(colors-blue-600, 0.12))
+  border: 0.0625rem solid colors-ui-border-information
+
+.ci-refresh-btn
+  flex: 0 0 auto !important
+  display: inline-flex
+  align-items: center
+  justify-content: center
+  width: CONTROL_HEIGHT_SM
+  height: CONTROL_HEIGHT_SM
+  padding: 0
+  border-radius: CONTROL_RADIUS
+  control-button()
+
+.ci-panel-filters
+  display: flex
+  flex-wrap: wrap
+  align-items: center
+  gap: 0.25rem
+  padding: 0 PANEL_INSET 0.375rem PANEL_INSET
+  min-width: 0
+  flex-shrink: 0
+
+.ci-filter-chip
+  flex: 0 0 auto !important
+  width: auto !important
+  height: auto
+  min-width: 0
+  padding: 0.125rem 0.375rem
+  border-radius: CONTROL_RADIUS
+  font-size: 0.6875rem
+  white-space: nowrap
+  control-button()
+
+  &.active
+    control-button-active()
+
+.ci-auth-card
+  margin: PANEL_INSET
+  padding: 0.625rem
+  border-radius: CONTROL_RADIUS
+  background-color: colors-ui-surface-base-card
+  border: 0.0625rem solid colors-ui-border-secondary
+  min-width: 0
+
+.ci-auth-card-inner
+  display: flex
+  flex-direction: column
+  gap: 0.375rem
+  min-width: 0
+
+.ci-auth-title
+  color: colors-ui-text-primary-label
+
+.ci-auth-message,
+.ci-auth-hint
+  font-size: 0.75rem
+  color: colors-ui-text-primary-caption
+  word-break: break-word
+
+.ci-auth-cmd
+  padding: 0.25rem 0.5rem
+  border-radius: CONTROL_RADIUS
+  background-color: colors-ui-surface-input-default
+  border: 0.0625rem solid colors-ui-border-secondary
+  color: colors-ui-text-primary-body
+  font-size: 0.75rem
+  white-space: nowrap
+  overflow: hidden
+  text-overflow: ellipsis
+
+.ci-auth-recheck-btn
+  flex: 0 0 auto !important
+  width: auto !important
+  height: auto
+  align-self: flex-start
+  padding: 0.25rem 0.5rem
+  border-radius: CONTROL_RADIUS
+  font-size: 0.75rem
+  control-button()
+
+.ci-empty-state
+  padding: 0.75rem PANEL_INSET
+  color: colors-ui-text-primary-caption
+  font-size: 0.8125rem
+
+.ci-panel-list
+  flex: 1 1 auto
+  min-width: 0
+  display: flex
+  flex-direction: column
+  overflow-x: hidden
+  overflow-y: auto
+
+.ci-row
+  display: flex
+  flex-direction: column
+  gap: 0.125rem
+  padding: 0.25rem PANEL_INSET
+  min-width: 0
+  cursor: pointer
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+
+  &:hover
+    background-color: colors-ui-surface-base-card
+
+  &.selected
+    background-color: colors-ui-surface-primary-secondary-hover
+
+.ci-indent-1
+  padding-left: 1rem
+
+.ci-indent-2
+  padding-left: 1.5rem
+
+.ci-indent-3
+  padding-left: 2rem
+
+.ci-row-line1,
+.ci-row-line2
+  display: flex
+  align-items: center
+  gap: 0.3125rem
+  min-width: 0
+
+.ci-row-chevron
+  flex: 0 0 auto
+  width: 0.75rem
+  text-align: center
+  color: colors-ui-text-primary-caption
+
+.ci-status-badge
+  flex: 0 0 auto
+  width: 0.875rem
+  text-align: center
+
+.ci-status--running
+  color: colors-ui-text-information-primary
+
+.ci-status--passed
+  color: colors-ui-text-success-primary
+
+.ci-status--failed
+  color: colors-ui-text-error-primary
+
+.ci-status--canceled,
+.ci-status--queued,
+.ci-status--muted
+  color: colors-ui-text-primary-caption
+
+.ci-row-title
+  flex: 1 1 auto
+  min-width: 0
+  white-space: nowrap
+  overflow: hidden
+  text-overflow: ellipsis
+  font-size: 0.8125rem
+  color: colors-ui-text-primary-label
+
+.ci-row-duration
+  flex: 0 0 auto
+  font-size: 0.75rem
+  color: colors-ui-text-primary-caption
+  white-space: nowrap
+
+.ci-row-meta
+  flex: 1 1 auto
+  min-width: 0
+  padding-left: 0.875rem
+  font-size: 0.75rem
+  color: colors-ui-text-primary-caption
+  white-space: nowrap
+  overflow: hidden
+  text-overflow: ellipsis
+
+.ci-trace-pill,
+.ci-pill-ro
+  flex: 0 0 auto
+  padding: 0.0625rem 0.25rem
+  border-radius: CONTROL_RADIUS
+  font-size: 0.625rem
+  color: colors-ui-text-primary-caption
+  background-color: colors-ui-surface-base-card
+  border: 0.0625rem solid colors-ui-border-secondary
+  white-space: nowrap
+
+.ci-row-actions
+  flex: 0 0 auto
+  display: inline-flex
+  align-items: center
+  gap: 0.1875rem
+
+.ci-action-btn
+  flex: 0 0 auto !important
+  width: auto !important
+  height: auto
+  padding: 0.0625rem 0.3125rem
+  border-radius: CONTROL_RADIUS
+  font-size: 0.6875rem
+  white-space: nowrap
+  control-button()
+
+  &.active
+    control-button-active()
+
+.ci-open-trace-btn
+  border-color: colors-ui-border-information
+  color: colors-ui-text-information-primary
+
+// ---------------------------------------------------------------------------
+// Virtual-file CI Log tab in the main editor area (`CIP-AREQ4`)
+// ---------------------------------------------------------------------------
+
+.ci-virtual-log-tab
+  height: 100%
+  min-width: 0
+  display: flex
+  flex-direction: column
+  background-color: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+
+.ci-virtual-log-toolbar
+  display: flex
+  flex-wrap: wrap
+  align-items: center
+  justify-content: space-between
+  gap: 0.5rem
+  padding: 0.375rem PANEL_INSET
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+  background-color: colors-ui-surface-base-card
+
+.ci-virtual-log-meta-inner,
+.ci-virtual-log-controls-inner
+  display: flex
+  flex-wrap: wrap
+  align-items: center
+  gap: 0.375rem
+  min-width: 0
+
+.ci-virtual-log-uri
+  font-size: 0.75rem
+  color: colors-ui-text-primary-label
+
+.ci-virtual-log-subtitle
+  font-size: 0.75rem
+  color: colors-ui-text-primary-caption
+
+.ci-search-badge
+  font-size: 0.75rem
+  color: colors-ui-text-information-primary
+
+.ci-virtual-log-lines
+  flex: 1 1 auto
+  overflow: auto
+  padding: 0.25rem 0
+  font-size: 0.8125rem
+  line-height: 1.45
+
+.ci-log-line
+  display: flex
+  align-items: baseline
+  gap: 0.5rem
+  padding: 0 PANEL_INSET
+  white-space: pre
+
+  &:hover
+    background-color: colors-ui-surface-base-card
+
+.ci-log-line--error
+  background-color: by-mode(rgba(colors-red-500, 0.16), rgba(colors-red-600, 0.10))
+
+.ci-log-line--match
+  background-color: by-mode(rgba(colors-blue-500, 0.18), rgba(colors-blue-600, 0.12))
+
+.ci-log-line--active-match
+  background-color: by-mode(rgba(colors-amber-500, 0.24), rgba(colors-amber-500, 0.18))
+  box-shadow: inset 0.125rem 0 0 colors-amber-400
+
+.ci-log-lineno
+  flex: 0 0 3.25rem
+  text-align: right
+  user-select: none
+  color: colors-ui-text-primary-caption
+
+.ci-log-pid
+  flex: 0 0 auto
+  color: colors-ui-text-information-primary
+
+.ci-log-text
+  flex: 1 1 auto
+
+.ci-log-span.ansi-red
+  color: colors-ui-text-error-primary
+
+.ci-log-span.ansi-green
+  color: colors-ui-text-success-primary
+
+.ci-log-span.ansi-yellow
+  color: colors-ui-text-primary-active
+
+.ci-log-span.ansi-blue,
+.ci-log-span.ansi-cyan
+  color: colors-ui-text-information-primary
+
+.ci-log-span.ansi-muted
+  color: colors-ui-text-primary-caption
+
+.ci-ansi-bold
+  font-weight: 600
+
+.ci-ansi-dim
+  opacity: 0.7
+
+.ci-ansi-italic
+  font-style: italic
+
+.ci-ansi-underline
+  text-decoration: underline

@@ -1,19 +1,16 @@
-## CI command implementations for ``ct ci``.
+## CI command implementations for `ct ci`.
 ##
-## Each public proc corresponds to one CI subcommand. They orchestrate
-## API calls (via ``ci_api_client``), local state management (via
-## ``ci_state``), and child-process execution with log streaming.
+## Exposes complete CLI parity with the CodeTracer CI web UI (all read and
+## action commands support `--json` and authenticate strictly via `mcl login`
+## credentials; pipeline producer steps `start`/`attach`/`exec`/`finish`/`run`/`log`
+## also accept CI runner tokens via `CODETRACER_TOKEN` / `--token`).
 
-import std/[options, os, osproc, posix, streams,
-            strformat, strutils, times]
+import std/[json, options, os, osproc, posix, streams,
+            strformat, strutils, tables, times]
 import ../online_sharing/[api_client, remote_config]
-import ci_state, ci_api_client, bpf_monitor
+import ci_state, ci_api_client, mcl_credentials, bpf_monitor
 when defined(linux):
   import bpf_monitor_native
-
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
 
 const
   LogFlushIntervalMs = 500
@@ -21,34 +18,153 @@ const
   CancelPollIntervalMs = 10_000
   TermGracePeriodMs = 5_000
 
-proc resolveToken*(cliToken: Option[string]): string =
-  ## Resolves the CI token from (in priority order):
-  ## 1. CLI ``--token`` flag
-  ## 2. ``CODETRACER_TOKEN`` environment variable
-  ## 3. Stored bearer token from ``remote.config``
-  ##
-  ## Raises ``ValueError`` if no token can be found.
-  if cliToken.isSome and cliToken.get.len > 0:
-    return cliToken.get
-  let envToken = getEnv("CODETRACER_TOKEN", "")
-  if envToken.len > 0:
-    return envToken
-  # Fall back to the stored bearer token from login.
-  let rc = initRemoteConfig()
-  let stored = rc.readConfigValue(BearerTokenKey)
-  if stored.len > 0:
-    return stored
-  raise newException(ValueError,
-    "No CI token found. Set CODETRACER_TOKEN or pass --token, or login with 'ct login'.")
+  ExitAuthRequired* = 3
+  ExitForbidden* = 4
+
+# ---------------------------------------------------------------------------
+# Auth & formatting helpers
+# ---------------------------------------------------------------------------
+
+proc resolveToken*(cliToken: Option[string],
+                   allowRunnerToken: bool = true): string =
+  ## Resolves the bearer token strictly from `mcl login` credentials (plus
+  ## CI runner tokens `--token` / `CODETRACER_TOKEN` when `allowRunnerToken`
+  ## is true). Raises `ValueError` with `mcl auth login` remedy if missing.
+  let auth = resolveMclAuth(cliToken = cliToken, allowRunnerToken = allowRunnerToken)
+  if auth.authenticated:
+    return auth.token
+  raise newException(ValueError, auth.error & " " & auth.remedy)
 
 proc resolveBaseUrl*(cliBaseUrl: Option[string]): string =
-  ## Resolves the base URL from the CLI flag, env var, config, or default.
+  ## Resolves the CodeTracer CI API base URL from CLI flag, env, or mcl profile.
+  let auth = resolveMclAuth(cliBaseUrl = cliBaseUrl, allowRunnerToken = false)
+  if auth.baseUrl.len > 0:
+    return auth.baseUrl
   let rc = initRemoteConfig()
   rc.resolveBaseRemoteUrl(cliBaseUrl.get(""))
 
+proc emitUnauthenticated*(auth: MclAuthResolution, asJson: bool) =
+  if asJson:
+    echo pretty(%*{
+      "authenticated": false,
+      "error": "unauthenticated",
+      "message": auth.error,
+      "profile": auth.profile,
+      "source": $auth.source,
+      "expired": auth.expired,
+      "remedy": auth.remedy,
+    })
+  else:
+    stderr.writeLine("Error: " & auth.error)
+    stderr.writeLine("Hint: " & auth.remedy)
+
+proc emitApiError*(err: ref CIApiError, asJson: bool): int =
+  let exitCode =
+    if err.statusCode == 401: ExitAuthRequired
+    elif err.statusCode == 403: ExitForbidden
+    else: 1
+  if asJson:
+    echo pretty(%*{
+      "error": if err.errorCode.len > 0: err.errorCode
+               elif err.statusCode == 401: "unauthenticated"
+               elif err.statusCode == 403: "forbidden"
+               else: "api_error",
+      "statusCode": err.statusCode,
+      "message": err.msg,
+      "remedy": if err.statusCode == 401: MclLoginRemedy else: "",
+    })
+  else:
+    stderr.writeLine("Error: " & err.msg)
+    if err.statusCode == 401:
+      stderr.writeLine("Hint: " & MclLoginRemedy)
+  exitCode
+
+proc runToJson*(r: CIRunStatus): JsonNode =
+  result = %*{
+    "runId": r.id,
+    "tenantId": r.tenantId,
+    "projectId": r.projectId,
+    "sequenceNumber": r.sequenceNumber,
+    "status": r.status,
+    "repositoryUrl": r.repositoryUrl,
+    "headCommitSha": r.commitSha,
+    "baseCommitSha": r.baseCommitSha,
+    "branchName": r.branchName,
+    "label": r.label,
+    "processMonitoring": r.processMonitoring,
+    "osInfo": r.osInfo,
+    "cpuModel": r.cpuModel,
+    "queuedAt": r.queuedAt,
+    "startedAt": r.startedAt,
+    "finishedAt": r.finishedAt,
+  }
+  if r.durationSeconds.isSome:
+    result["durationSeconds"] = %r.durationSeconds.get()
+  else:
+    result["durationSeconds"] = newJNull()
+  if r.exitCode.isSome:
+    result["exitCode"] = %r.exitCode.get()
+  else:
+    result["exitCode"] = newJNull()
+
+proc projectToJson*(p: CIProjectInfo): JsonNode =
+  result = %*{
+    "id": p.id,
+    "slug": p.slug,
+    "displayName": p.displayName,
+    "repositoryUrl": p.repositoryUrl,
+    "defaultBranch": p.defaultBranch,
+    "isRegistered": p.isRegistered,
+    "runCount": p.runCount,
+  }
+  if p.lastRun.isSome:
+    let lr = p.lastRun.get()
+    result["lastRun"] = %*{
+      "sequenceNumber": lr.sequenceNumber,
+      "runId": lr.runId,
+      "status": lr.status,
+      "branchName": lr.branchName,
+      "headCommitSha": lr.headCommitSha,
+      "queuedAt": lr.queuedAt,
+    }
+  else:
+    result["lastRun"] = newJNull()
+
+proc traceToJson*(t: CIRunTraceInfo): JsonNode =
+  result = %*{
+    "id": t.id,
+    "runId": t.runId,
+    "tenantId": t.tenantId,
+    "fileName": t.fileName,
+    "sizeBytes": t.sizeBytes,
+    "s3Key": t.s3Key,
+    "contentHash": t.contentHash,
+    "uploadedAt": t.uploadedAt,
+  }
+  if t.pid.isSome:
+    result["pid"] = %t.pid.get()
+  else:
+    result["pid"] = newJNull()
+
+proc shortSha(sha: string): string =
+  if sha.len > 7: sha[0..6] else: sha
+
+proc formatDurationShort(secs: Option[int]): string =
+  if secs.isNone:
+    return "-"
+  let s = secs.get()
+  if s < 60:
+    return $s & "s"
+  let mins = s div 60
+  let rem = s mod 60
+  return $mins & "m" & $rem & "s"
+
+proc formatBytesShort(b: int64): string =
+  if b < 1024: return $b & " B"
+  if b < 1024 * 1024: return fmt"{b.float / 1024.0:.1f} KB"
+  return fmt"{b.float / (1024.0 * 1024.0):.1f} MB"
+
 proc detectGitInfo(dir: string): tuple[repo, commit, branch: string] =
-  ## Auto-detects git repository URL, HEAD commit SHA, and branch name
-  ## from the current working directory. Returns empty strings on failure.
   let gitExe = findExe("git")
   if gitExe.len == 0:
     return ("", "", "")
@@ -70,23 +186,776 @@ proc detectGitInfo(dir: string): tuple[repo, commit, branch: string] =
   result.branch = runGit(@["rev-parse", "--abbrev-ref", "HEAD"])
 
 proc isoTimestamp(): string =
-  ## Returns the current UTC time in ISO 8601 format for log timestamps.
   now().utc().format("yyyy-MM-dd'T'HH:mm:ss'.'fff'Z'")
 
 proc inferStatus(exitCode: int): string =
-  ## Maps a child process exit code to a CI run status string.
-  if exitCode == 0: "passed" else: "failed"
+  if exitCode == 0: "Succeeded" else: "Failed"
+
+proc resolveActiveOrArgRunId(runIdArg: Option[string]): string =
+  if runIdArg.isSome and runIdArg.get().strip().len > 0:
+    return runIdArg.get().strip()
+  if hasActiveRun():
+    return loadState().runId
+  raise newException(ValueError,
+    "No run ID specified and no active local CI run found. Pass <run-id> explicitly.")
 
 # ---------------------------------------------------------------------------
-# Command: start
+# Command: whoami / auth status
+# ---------------------------------------------------------------------------
+
+proc ciWhoamiCommand*(auth: MclAuthResolution, asJson: bool): int =
+  if not auth.authenticated:
+    emitUnauthenticated(auth, asJson)
+    return ExitAuthRequired
+
+  var client = initApiClient(auth.baseUrl)
+  defer: client.close()
+  try:
+    let me = getMe(client, auth.token)
+    if asJson:
+      var tenantsArr = newJArray()
+      for t in me.tenants:
+        tenantsArr.add(%*{
+          "tenantId": t.tenantId,
+          "slug": t.slug,
+          "displayName": t.displayName,
+          "role": t.role,
+        })
+      echo pretty(%*{
+        "authenticated": true,
+        "source": $auth.source,
+        "profile": auth.profile,
+        "baseUrl": auth.baseUrl,
+        "userId": me.userId,
+        "email": me.email,
+        "displayName": me.displayName,
+        "authScheme": me.authScheme,
+        "tenants": tenantsArr,
+      })
+    else:
+      echo fmt"Authenticated as {me.email} ({me.userId})"
+      echo fmt"Profile: {auth.profile} (source: {$auth.source}, scheme: {me.authScheme})"
+      echo fmt"API: {auth.baseUrl}"
+      if me.tenants.len > 0:
+        echo "Organizations:"
+        for t in me.tenants:
+          echo fmt"  - {t.slug} ({t.displayName}) [{t.role}] {t.tenantId}"
+    return 0
+  except CIApiError as e:
+    return emitApiError(e, asJson)
+
+# ---------------------------------------------------------------------------
+# Command: orgs
+# ---------------------------------------------------------------------------
+
+proc ciOrgsCommand*(auth: MclAuthResolution, asJson: bool): int =
+  if not auth.authenticated:
+    emitUnauthenticated(auth, asJson)
+    return ExitAuthRequired
+
+  var client = initApiClient(auth.baseUrl)
+  defer: client.close()
+  try:
+    let tenants = listTenants(client, auth.token)
+    if asJson:
+      var arr = newJArray()
+      for t in tenants:
+        arr.add(%*{
+          "tenantId": t.tenantId,
+          "slug": t.slug,
+          "displayName": t.displayName,
+          "role": t.role,
+        })
+      echo pretty(%*{"tenants": arr})
+    else:
+      if tenants.len == 0:
+        echo "No organizations found."
+      else:
+        for t in tenants:
+          echo fmt"{t.slug:<24} {t.displayName:<28} {t.role:<10} {t.tenantId}"
+    return 0
+  except CIApiError as e:
+    return emitApiError(e, asJson)
+
+# ---------------------------------------------------------------------------
+# Command: projects (list | show | create | update | insights)
+# ---------------------------------------------------------------------------
+
+proc ciProjectsCommand*(auth: MclAuthResolution,
+                        action: string,
+                        slugOrId: Option[string],
+                        repoUrl, displayName, defaultBranch: Option[string],
+                        createToken: bool,
+                        asJson: bool): int =
+  if not auth.authenticated:
+    emitUnauthenticated(auth, asJson)
+    return ExitAuthRequired
+
+  var client = initApiClient(auth.baseUrl)
+  defer: client.close()
+  try:
+    let tenantId = resolveTenantId(client, auth.token, auth.org)
+    let act = if action.strip().len == 0: "list" else: action.strip().toLowerAscii()
+    case act
+    of "list":
+      let projects = listProjects(client, auth.token, tenantId)
+      if asJson:
+        var arr = newJArray()
+        for p in projects:
+          arr.add(projectToJson(p))
+        echo pretty(%*{"tenantId": tenantId, "items": arr})
+      else:
+        if projects.len == 0:
+          echo "No projects found."
+        else:
+          for p in projects:
+            let lastStatus = if p.lastRun.isSome: p.lastRun.get().status else: "NoRuns"
+            let regMark = if p.isRegistered: "registered" else: "legacy"
+            echo fmt"{p.slug:<28} {lastStatus:<12} runs={p.runCount:<4} [{regMark}] {p.repositoryUrl}"
+      return 0
+    of "show", "get":
+      let target = slugOrId.get("").strip()
+      if target.len == 0:
+        stderr.writeLine("Error: project slug or ID is required for 'ct ci projects show <slug>'.")
+        return 1
+      let detail = getProject(client, auth.token, tenantId, target)
+      if asJson:
+        echo pretty(detail)
+      else:
+        let pDisp = detail{"displayName"}.getStr()
+        let pSlug = detail{"slug"}.getStr()
+        let pRepo = detail{"repositoryUrl"}.getStr()
+        let pReg = detail{"isRegistered"}.getBool()
+        let pCount = detail{"runCount"}.getInt()
+        echo fmt"Project: {pDisp} ({pSlug})"
+        echo fmt"Repository: {pRepo}"
+        echo fmt"Registered: {pReg}  Runs: {pCount}"
+        let defBranch = detail{"defaultBranch"}.getStr("")
+        if defBranch.len > 0:
+          echo fmt"Default branch: {defBranch}"
+      return 0
+    of "create":
+      let repo = repoUrl.get("").strip()
+      if repo.len == 0:
+        stderr.writeLine("Error: --repo <repositoryUrl> is required for 'ct ci projects create'.")
+        return 1
+      let created = createProject(
+        client, auth.token, tenantId, repo,
+        displayName = displayName.get(""),
+        defaultBranch = defaultBranch.get(""),
+        createToken = createToken,
+      )
+      if asJson:
+        echo pretty(created)
+      else:
+        let p = created{"project"}
+        let pSlug = p{"slug"}.getStr()
+        let pRepo = p{"repositoryUrl"}.getStr()
+        echo fmt"Created project: {pSlug} ({pRepo})"
+        if created.hasKey("initialToken") and created["initialToken"].kind == JObject:
+          let rawTok = created["initialToken"]{"rawToken"}.getStr()
+          echo fmt"Initial CI token (shown once): {rawTok}"
+      return 0
+    of "update":
+      let target = slugOrId.get("").strip()
+      if target.len == 0:
+        stderr.writeLine("Error: project slug or ID is required for 'ct ci projects update <slug>'.")
+        return 1
+      let updated = updateProject(
+        client, auth.token, tenantId, target,
+        displayName = displayName.get(""),
+        defaultBranch = defaultBranch.get(""),
+      )
+      if asJson:
+        echo pretty(updated)
+      else:
+        let uSlug = updated{"slug"}.getStr()
+        let uDisp = updated{"displayName"}.getStr()
+        echo fmt"Updated project: {uSlug} ({uDisp})"
+      return 0
+    of "insights":
+      let target = slugOrId.get("").strip()
+      if target.len == 0:
+        stderr.writeLine("Error: project slug or ID is required for 'ct ci projects insights <slug>'.")
+        return 1
+      let insights = getProjectInsights(client, auth.token, tenantId, target)
+      if asJson:
+        echo pretty(insights)
+      else:
+        let s = insights{"summary"}
+        let iDisp = insights{"displayName"}.getStr()
+        let iSlug = insights{"slug"}.getStr()
+        let iTot = s{"totalRuns"}.getInt()
+        let iPass = s{"passedRuns"}.getInt()
+        let iFail = s{"failedRuns"}.getInt()
+        echo fmt"Project Insights: {iDisp} ({iSlug})"
+        echo fmt"Total runs: {iTot}  Passed: {iPass}  Failed: {iFail}"
+        if s.hasKey("successRatePercent") and s["successRatePercent"].kind in {JFloat, JInt}:
+          let rate = s["successRatePercent"].getFloat()
+          echo fmt"Success rate: {rate:.1f}%"
+      return 0
+    else:
+      stderr.writeLine(fmt"Error: unknown projects action '{act}'. Expected: list, show, create, update, insights.")
+      return 1
+  except CIApiError as e:
+    return emitApiError(e, asJson)
+
+# ---------------------------------------------------------------------------
+# Command: runs / list
+# ---------------------------------------------------------------------------
+
+proc ciListRunsCommand*(auth: MclAuthResolution,
+                        status, branch, repo, project, search: Option[string],
+                        page, pageSize: int,
+                        asJson: bool): int =
+  if not auth.authenticated:
+    emitUnauthenticated(auth, asJson)
+    return ExitAuthRequired
+
+  var client = initApiClient(auth.baseUrl)
+  defer: client.close()
+  try:
+    let tenantId = resolveTenantId(client, auth.token, auth.org)
+    let projVal = project.get("").strip()
+    let projId = if isUuidLike(projVal): projVal else: ""
+    let projSlug = if projVal.len > 0 and not isUuidLike(projVal): projVal else: ""
+    let resp = listRuns(
+      client, auth.token, tenantId,
+      status = status.get(""),
+      branch = branch.get(""),
+      repository = repo.get(""),
+      projectId = projId,
+      projectSlug = projSlug,
+      search = search.get(""),
+      page = max(1, page),
+      pageSize = clamp(pageSize, 1, 200),
+    )
+    if asJson:
+      var itemsArr = newJArray()
+      for r in resp.items:
+        itemsArr.add(runToJson(r))
+      echo pretty(%*{
+        "tenantId": tenantId,
+        "totalCount": resp.totalCount,
+        "page": resp.page,
+        "pageSize": resp.pageSize,
+        "items": itemsArr,
+      })
+    else:
+      if resp.items.len == 0:
+        echo "No CI runs found."
+      else:
+        for r in resp.items:
+          let dur = formatDurationShort(r.durationSeconds)
+          let lbl = if r.label.len > 0: " · " & r.label else: ""
+          echo fmt"#{r.sequenceNumber:<4} {r.status:<10} {r.branchName:<16} {shortSha(r.commitSha):<8} {dur:<8} {r.id}{lbl}"
+        echo fmt"Showing {resp.items.len} of {resp.totalCount} runs (page {resp.page})."
+    return 0
+  except CIApiError as e:
+    return emitApiError(e, asJson)
+
+# ---------------------------------------------------------------------------
+# Command: status
+# ---------------------------------------------------------------------------
+
+proc ciStatusCommand*(auth: MclAuthResolution,
+                      runIdArg: Option[string],
+                      asJson: bool): int =
+  if not auth.authenticated:
+    emitUnauthenticated(auth, asJson)
+    return ExitAuthRequired
+
+  var runId = ""
+  try:
+    runId = resolveActiveOrArgRunId(runIdArg)
+  except ValueError as e:
+    if asJson:
+      echo pretty(%*{"active": false, "error": "no_run_id", "message": e.msg})
+    else:
+      echo "No active CI run. Pass a run ID: ct ci status <run-id>"
+    return 1
+
+  var client = initApiClient(auth.baseUrl)
+  defer: client.close()
+  try:
+    let st = getRunStatus(client, auth.token, runId)
+    if asJson:
+      echo pretty(runToJson(st))
+    else:
+      echo fmt"Run #{st.sequenceNumber} ({st.id})"
+      echo fmt"Status: {st.status}"
+      if st.label.len > 0: echo fmt"Label: {st.label}"
+      if st.repositoryUrl.len > 0: echo fmt"Repository: {st.repositoryUrl}"
+      if st.branchName.len > 0: echo fmt"Branch: {st.branchName}"
+      if st.commitSha.len > 0: echo fmt"Commit: {st.commitSha}"
+      echo fmt"Duration: {formatDurationShort(st.durationSeconds)}"
+      if st.exitCode.isSome: echo fmt"Exit code: {st.exitCode.get()}"
+      if st.processMonitoring: echo "Process monitoring: enabled"
+    return 0
+  except CIApiError as e:
+    return emitApiError(e, asJson)
+
+# ---------------------------------------------------------------------------
+# Command: logs
+# ---------------------------------------------------------------------------
+
+proc ciLogsCommand*(auth: MclAuthResolution,
+                    runIdArg: Option[string],
+                    pid: Option[int],
+                    streamFilter: Option[string],
+                    afterSequence: int,
+                    limit: int,
+                    follow: bool,
+                    rawMode: bool,
+                    stripAnsi: bool,
+                    asJson: bool): int =
+  if not auth.authenticated:
+    emitUnauthenticated(auth, asJson)
+    return ExitAuthRequired
+
+  var runId = ""
+  try:
+    runId = resolveActiveOrArgRunId(runIdArg)
+  except ValueError as e:
+    stderr.writeLine("Error: " & e.msg)
+    return 1
+
+  var client = initApiClient(auth.baseUrl)
+  defer: client.close()
+  try:
+    if rawMode:
+      let text = getRawLogs(
+        client, auth.token, runId,
+        pid = pid,
+        stream = streamFilter.get(""),
+        stripAnsi = stripAnsi,
+      )
+      stdout.write(text)
+      if text.len > 0 and not text.endsWith("\n"):
+        stdout.write("\n")
+      return 0
+
+    if follow:
+      streamLogsSse(
+        client, auth.token, runId,
+        afterSequence = max(0, afterSequence),
+        pid = pid,
+        stream = streamFilter.get(""),
+        onEvent = proc(evType, data: string) =
+          if asJson:
+            let parsed =
+              try: parseJson(data)
+              except CatchableError: %data
+            echo $(%*{"event": evType, "data": parsed})
+          elif evType == "log":
+            try:
+              let j = parseJson(data)
+              if j.hasKey("lines") and j["lines"].kind == JArray:
+                for ln in j["lines"]:
+                  let pfx = if ln.hasKey("pid") and ln["pid"].kind == JInt: "[" & $ln["pid"].getInt() & "] " else: ""
+                  echo pfx & ln{"text"}.getStr("")
+            except CatchableError:
+              echo data
+          elif evType == "complete":
+            echo "--- run complete: " & data & " ---"
+      )
+      return 0
+
+    let logs = getLogs(
+      client, auth.token, runId,
+      afterSequence = max(0, afterSequence),
+      limit = clamp(limit, 1, 1000),
+      pid = pid,
+      stream = streamFilter.get(""),
+    )
+    if asJson:
+      var chunksArr = newJArray()
+      for ch in logs.chunks:
+        var linesArr = newJArray()
+        for ln in ch.lines:
+          var obj = %*{
+            "ts": ln.timestamp,
+            "stream": ln.stream,
+            "text": ln.text,
+          }
+          if ln.pid.isSome:
+            obj["pid"] = %ln.pid.get()
+          else:
+            obj["pid"] = newJNull()
+          linesArr.add(obj)
+        chunksArr.add(%*{"sequence": ch.sequence, "lines": linesArr})
+      echo pretty(%*{
+        "runId": runId,
+        "chunks": chunksArr,
+        "nextSequence": logs.nextSequence,
+        "isFinal": logs.isFinal,
+      })
+    else:
+      for ch in logs.chunks:
+        for ln in ch.lines:
+          let pfx = if ln.pid.isSome: fmt"[{ln.pid.get()}] " else: ""
+          echo pfx & ln.text
+    return 0
+  except CIApiError as e:
+    return emitApiError(e, asJson)
+
+# ---------------------------------------------------------------------------
+# Command: processes
+# ---------------------------------------------------------------------------
+
+proc printProcessTreeNodes(nodes: JsonNode, indent: string) =
+  if nodes.kind != JArray:
+    return
+  for node in nodes:
+    let p = node{"process"}
+    let pid = p{"pid"}.getInt(0)
+    let bin = p{"binaryPath"}.getStr("")
+    let cli = p{"commandLine"}.getStr("")
+    let exitNode = p{"exitCode"}
+    let exitStr =
+      if exitNode != nil and exitNode.kind == JInt: fmt"exit={exitNode.getInt()}"
+      else: "running"
+    let traceNode = p{"traceId"}
+    let traceStr =
+      if traceNode != nil and traceNode.kind == JString and traceNode.getStr().len > 0:
+        fmt" [trace:{traceNode.getStr()}]"
+      else: ""
+    echo fmt"{indent}[{pid}] {bin} ({exitStr}){traceStr}  {cli}"
+    if node.hasKey("children"):
+      printProcessTreeNodes(node["children"], indent & "  ")
+
+proc ciProcessesCommand*(auth: MclAuthResolution,
+                         runIdArg: Option[string],
+                         pid: Option[int],
+                         showMetrics: bool,
+                         showEnv: bool,
+                         asJson: bool): int =
+  if not auth.authenticated:
+    emitUnauthenticated(auth, asJson)
+    return ExitAuthRequired
+
+  var runId = ""
+  try:
+    runId = resolveActiveOrArgRunId(runIdArg)
+  except ValueError as e:
+    stderr.writeLine("Error: " & e.msg)
+    return 1
+
+  var client = initApiClient(auth.baseUrl)
+  defer: client.close()
+  try:
+    if pid.isSome:
+      let p = pid.get()
+      if showEnv:
+        let envJson = getProcessEnvironment(client, auth.token, runId, p)
+        if asJson:
+          echo pretty(envJson)
+        else:
+          let envId = envJson{"environmentId"}.getStr()
+          echo fmt"Environment {envId} for PID {p}:"
+          let vars = envJson{"variables"}
+          if vars != nil and vars.kind == JObject:
+            for k, v in vars.pairs:
+              let valStr = v.getStr()
+              echo fmt"  {k}={valStr}"
+        return 0
+      if showMetrics:
+        let mJson = getProcessMetrics(client, auth.token, runId, p)
+        if asJson:
+          echo pretty(mJson)
+        else:
+          echo fmt"Metrics for PID {p} ({mJson.len} samples):"
+          if mJson.kind == JArray:
+            for sample in mJson:
+              let ts = sample{"timestamp"}.getStr()
+              let cpu = sample{"cpuPercent"}.getFloat()
+              let memStr = formatBytesShort(sample{"memoryBytes"}.getBiggestInt())
+              echo fmt"  {ts} cpu={cpu:.1f}% mem={memStr}"
+        return 0
+      let detail = getProcessDetail(client, auth.token, runId, p)
+      if asJson:
+        echo pretty(detail)
+      else:
+        let procNode = detail{"process"}
+        let procPid = procNode{"pid"}.getInt()
+        let parentPid = procNode{"parentPid"}.getInt()
+        let binPath = procNode{"binaryPath"}.getStr()
+        let cmdLine = procNode{"commandLine"}.getStr()
+        let mCount = detail{"metricsCount"}.getInt()
+        echo fmt"PID {procPid} (parent {parentPid}): {binPath}"
+        echo fmt"Command: {cmdLine}"
+        echo fmt"Metrics samples: {mCount}"
+      return 0
+
+    let tree = getProcessTree(client, auth.token, runId)
+    if asJson:
+      echo pretty(tree)
+    else:
+      let total = tree{"totalProcesses"}.getInt(0)
+      echo fmt"Process tree for run {runId} ({total} processes):"
+      printProcessTreeNodes(tree{"roots"}, "")
+    return 0
+  except CIApiError as e:
+    return emitApiError(e, asJson)
+
+# ---------------------------------------------------------------------------
+# Command: traces & download
+# ---------------------------------------------------------------------------
+
+proc ciTracesCommand*(auth: MclAuthResolution,
+                      runIdArg: Option[string],
+                      asJson: bool): int =
+  if not auth.authenticated:
+    emitUnauthenticated(auth, asJson)
+    return ExitAuthRequired
+
+  var runId = ""
+  try:
+    runId = resolveActiveOrArgRunId(runIdArg)
+  except ValueError as e:
+    stderr.writeLine("Error: " & e.msg)
+    return 1
+
+  var client = initApiClient(auth.baseUrl)
+  defer: client.close()
+  try:
+    let traces = listTraces(client, auth.token, runId)
+    if asJson:
+      var arr = newJArray()
+      for t in traces:
+        arr.add(traceToJson(t))
+      echo pretty(%*{"runId": runId, "traces": arr})
+    else:
+      if traces.len == 0:
+        echo "No traces recorded for this run."
+      else:
+        for t in traces:
+          let pidPart = if t.pid.isSome: fmt" pid={t.pid.get()}" else: ""
+          echo fmt"{t.id}  {t.fileName}  ({formatBytesShort(t.sizeBytes)}){pidPart}"
+    return 0
+  except CIApiError as e:
+    return emitApiError(e, asJson)
+
+proc ciDownloadCommand*(auth: MclAuthResolution,
+                        runId: string,
+                        traceId: string,
+                        outputPath: Option[string],
+                        urlOnly: bool,
+                        asJson: bool): int =
+  if not auth.authenticated:
+    emitUnauthenticated(auth, asJson)
+    return ExitAuthRequired
+
+  var client = initApiClient(auth.baseUrl)
+  defer: client.close()
+  try:
+    let info = getTraceDownloadUrl(client, auth.token, runId, traceId)
+    var savedPath = ""
+    if not urlOnly:
+      savedPath = if outputPath.isSome and outputPath.get().len > 0: outputPath.get()
+                  elif info.fileName.len > 0: info.fileName
+                  else: traceId & ".trace"
+      downloadFromUrl(client, info.downloadUrl, savedPath)
+    if asJson:
+      echo pretty(%*{
+        "traceId": info.traceId,
+        "runId": info.runId,
+        "fileName": info.fileName,
+        "sizeBytes": info.sizeBytes,
+        "contentHash": info.contentHash,
+        "downloadUrl": info.downloadUrl,
+        "expiresAt": info.expiresAt,
+        "savedPath": savedPath,
+      })
+    else:
+      if urlOnly:
+        echo info.downloadUrl
+      else:
+        echo fmt"Downloaded {info.fileName} ({formatBytesShort(info.sizeBytes)}) -> {savedPath}"
+    return 0
+  except CIApiError as e:
+    return emitApiError(e, asJson)
+
+# ---------------------------------------------------------------------------
+# Command: cancel & retry
+# ---------------------------------------------------------------------------
+
+proc ciCancelCommand*(auth: MclAuthResolution,
+                      runIdArg: Option[string],
+                      asJson: bool): int =
+  if not auth.authenticated:
+    emitUnauthenticated(auth, asJson)
+    return ExitAuthRequired
+
+  var runId = ""
+  try:
+    runId = resolveActiveOrArgRunId(runIdArg)
+  except ValueError as e:
+    stderr.writeLine("Error: " & e.msg)
+    return 1
+
+  var client = initApiClient(auth.baseUrl)
+  defer: client.close()
+  try:
+    cancelRun(client, auth.token, runId)
+    if asJson:
+      echo pretty(%*{"runId": runId, "status": "Canceling", "canceled": true})
+    else:
+      echo fmt"Cancellation requested for run {runId}."
+    return 0
+  except CIApiError as e:
+    return emitApiError(e, asJson)
+
+proc ciRetryCommand*(auth: MclAuthResolution,
+                     runId: string,
+                     asJson: bool): int =
+  if not auth.authenticated:
+    emitUnauthenticated(auth, asJson)
+    return ExitAuthRequired
+
+  var client = initApiClient(auth.baseUrl)
+  defer: client.close()
+  try:
+    let newRun = retryRun(client, auth.token, runId)
+    if asJson:
+      echo pretty(runToJson(newRun))
+    else:
+      echo fmt"Queued retry run #{newRun.sequenceNumber}: {newRun.id} (status: {newRun.status})"
+    return 0
+  except CIApiError as e:
+    return emitApiError(e, asJson)
+
+# ---------------------------------------------------------------------------
+# Command: insights
+# ---------------------------------------------------------------------------
+
+proc ciInsightsCommand*(auth: MclAuthResolution,
+                        projectSlug: Option[string],
+                        asJson: bool): int =
+  if not auth.authenticated:
+    emitUnauthenticated(auth, asJson)
+    return ExitAuthRequired
+
+  var client = initApiClient(auth.baseUrl)
+  defer: client.close()
+  try:
+    let tenantId = resolveTenantId(client, auth.token, auth.org)
+    let slug = projectSlug.get("").strip()
+    let data =
+      if slug.len > 0: getProjectInsights(client, auth.token, tenantId, slug)
+      else: getOrgInsights(client, auth.token, tenantId)
+    if asJson:
+      echo pretty(data)
+    else:
+      let s = if slug.len > 0: data{"summary"} else: data{"overall"}
+      let title = if slug.len > 0: fmt"Project Insights ({slug})" else: fmt"Organization Insights ({tenantId})"
+      echo title
+      let iTot = s{"totalRuns"}.getInt()
+      let iPass = s{"passedRuns"}.getInt()
+      let iFail = s{"failedRuns"}.getInt()
+      let iCanc = s{"canceledRuns"}.getInt()
+      echo fmt"Total runs: {iTot}  Passed: {iPass}  Failed: {iFail}  Canceled: {iCanc}"
+    return 0
+  except CIApiError as e:
+    return emitApiError(e, asJson)
+
+# ---------------------------------------------------------------------------
+# Command: token (list | create | revoke)
+# ---------------------------------------------------------------------------
+
+proc ciTokenCommand*(auth: MclAuthResolution,
+                     action: string,
+                     name: Option[string],
+                     scopesArg: Option[string],
+                     project: Option[string],
+                     tokenIdArg: Option[string],
+                     asJson: bool): int =
+  if not auth.authenticated:
+    emitUnauthenticated(auth, asJson)
+    return ExitAuthRequired
+
+  var client = initApiClient(auth.baseUrl)
+  defer: client.close()
+  try:
+    let tenantId = resolveTenantId(client, auth.token, auth.org)
+    let act = if action.strip().len == 0: "list" else: action.strip().toLowerAscii()
+    let projVal = project.get("").strip()
+    let projId = if isUuidLike(projVal): projVal else: ""
+    let projSlug = if projVal.len > 0 and not isUuidLike(projVal): projVal else: ""
+    case act
+    of "list":
+      let tokens = listTokens(client, auth.token, tenantId, projectId = projId, projectSlug = projSlug)
+      if asJson:
+        var arr = newJArray()
+        for t in tokens:
+          arr.add(%*{
+            "tokenId": t.tokenId,
+            "name": t.name,
+            "projectId": t.projectId,
+            "scopes": t.scopes,
+            "createdAt": t.createdAt,
+            "lastUsedAt": t.lastUsedAt,
+            "revokedAt": t.revokedAt,
+          })
+        echo pretty(%*{"tenantId": tenantId, "tokens": arr})
+      else:
+        if tokens.len == 0:
+          echo "No CI tokens found."
+        else:
+          for t in tokens:
+            let state = if t.revokedAt.len > 0: "revoked" else: "active"
+            let scopesStr = t.scopes.join(",")
+            echo fmt"{t.tokenId}  {t.name:<24} [{state}] scopes={scopesStr}"
+      return 0
+    of "create":
+      let tokName = name.get("").strip()
+      if tokName.len == 0:
+        stderr.writeLine("Error: --name <label> is required for 'ct ci token create'.")
+        return 1
+      let rawScopes = scopesArg.get("ci:write,traces:upload").split(',')
+      var scopes: seq[string] = @[]
+      for s in rawScopes:
+        let t = s.strip()
+        if t.len > 0:
+          scopes.add(t)
+      let created = createToken(client, auth.token, tenantId, tokName, scopes,
+                                projectId = projId, projectSlug = projSlug)
+      if asJson:
+        echo pretty(%*{
+          "tokenId": created.tokenId,
+          "rawToken": created.rawToken,
+          "projectId": created.projectId,
+        })
+      else:
+        echo fmt"Created CI token {created.tokenId}"
+        echo fmt"Raw token (shown once): {created.rawToken}"
+      return 0
+    of "revoke":
+      let tokId = tokenIdArg.get("").strip()
+      if tokId.len == 0:
+        stderr.writeLine("Error: token ID is required for 'ct ci token revoke <token-id>'.")
+        return 1
+      revokeToken(client, auth.token, tenantId, tokId)
+      if asJson:
+        echo pretty(%*{"tokenId": tokId, "revoked": true})
+      else:
+        echo fmt"Revoked CI token {tokId}."
+      return 0
+    else:
+      stderr.writeLine(fmt"Error: unknown token action '{act}'. Expected: list, create, revoke.")
+      return 1
+  except CIApiError as e:
+    return emitApiError(e, asJson)
+
+# ---------------------------------------------------------------------------
+# Producer commands: start, attach, exec, finish, run, log
 # ---------------------------------------------------------------------------
 
 proc ciStartCommand*(token, baseUrl: string,
                      repo, commit, branch, baseCommit,
                      label: Option[string],
-                     monitorProcesses: bool) =
-  ## Creates a new CI run via the API and writes the state file.
-  ## Auto-detects repo/commit/branch from the local git repo if not specified.
+                     monitorProcesses: bool,
+                     tenantId: string = "") =
   if hasActiveRun():
     echo "Warning: overwriting existing active CI run."
     clearState()
@@ -104,12 +973,21 @@ proc ciStartCommand*(token, baseUrl: string,
   var client = initApiClient(baseUrl)
   defer: client.close()
 
-  let resp = createRun(client, token, req)
-  startRun(client, token, resp.id)
+  let effectiveTenant =
+    if tenantId.len > 0: tenantId
+    else:
+      try: resolveTenantId(client, token, "")
+      except CIApiError: ""
+
+  let resp = createRun(client, token, req, tenantId = effectiveTenant)
+  try:
+    startRun(client, token, resp.id)
+  except CIApiError:
+    discard
 
   let state = CIRunState(
     runId: resp.id,
-    tenantId: resp.tenantId,
+    tenantId: if resp.tenantId.len > 0: resp.tenantId else: effectiveTenant,
     baseUrl: baseUrl,
     token: token,
     sequenceCounter: 0,
@@ -117,13 +995,7 @@ proc ciStartCommand*(token, baseUrl: string,
   saveState(state)
   echo fmt"CI run created: {resp.id}"
 
-# ---------------------------------------------------------------------------
-# Command: attach
-# ---------------------------------------------------------------------------
-
 proc ciAttachCommand*(token, baseUrl: string, runId: string) =
-  ## Validates the run exists on the server, transitions it to Running,
-  ## and writes the local state file.
   if hasActiveRun():
     echo "Warning: overwriting existing active CI run."
     clearState()
@@ -131,17 +1003,15 @@ proc ciAttachCommand*(token, baseUrl: string, runId: string) =
   var client = initApiClient(baseUrl)
   defer: client.close()
 
-  # Validate the run exists by fetching its status.
   let status = getRunStatus(client, token, runId)
   echo fmt"Attaching to run {runId} (current status: {status.status})"
 
-  # Transition to Running if it's not already.
   if status.status != "Running":
     startRun(client, token, runId)
 
   let state = CIRunState(
     runId: runId,
-    tenantId: "",  # Not returned by getRunStatus; not needed for subsequent calls.
+    tenantId: status.tenantId,
     baseUrl: baseUrl,
     token: token,
     sequenceCounter: 0,
@@ -149,27 +1019,13 @@ proc ciAttachCommand*(token, baseUrl: string, runId: string) =
   saveState(state)
   echo fmt"Attached to CI run: {runId}"
 
-# ---------------------------------------------------------------------------
-# Command: exec
-# ---------------------------------------------------------------------------
-
 proc ciExecCommand*(token, baseUrl: string, program: string,
                     args: seq[string], record: bool,
                     monitorProcesses: bool = false): int =
-  ## Spawns a child process, captures stdout/stderr, and streams log lines
-  ## to the CI backend. Returns the child's exit code.
-  ##
-  ## - Buffers lines and flushes every 500ms or 100 lines.
-  ## - Polls for cancellation every 10 seconds.
-  ## - On cancellation: SIGTERM, wait 5s, then SIGKILL.
-  ## - The ``record`` flag is reserved for future ``ct record`` wrapping.
-  ## - When ``monitorProcesses`` is true, spawns bpftrace to capture the
-  ##   child's process tree and streams events to the backend.
   var state = loadState()
   var client = initApiClient(baseUrl)
   defer: client.close()
 
-  # Spawn the child process.
   let actualProgram = if record: "ct" else: program
   let actualArgs = if record: @["record", program] & args else: args
 
@@ -178,10 +1034,6 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
   let pid = processID(process)
   let startTime = epochTime()
 
-  # -- BPF process monitoring setup ----------------------------------------
-  # Two backends are available: native libbpf (preferred, no subprocess) and
-  # bpftrace (legacy subprocess fallback). The native backend requires
-  # CAP_BPF capabilities on the ct binary and a compiled monitor.bpf.o file.
   var bpfMon: BPFMonitor
   when defined(linux):
     var nativeMon: NativeBPFMonitor
@@ -189,7 +1041,6 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
   var useNativeBpf = false
 
   if monitorProcesses:
-    # Try the native libbpf backend first (Linux only).
     when defined(linux):
       let objPath = defaultBpfObjectPath()
       if objPath.len > 0:
@@ -203,7 +1054,6 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
           except OSError as e:
             echo fmt"Warning: native BPF failed: {e.msg}. Trying bpftrace fallback..."
 
-    # Fall back to the bpftrace subprocess backend.
     if not bpfActive:
       let cap = detectBPFCapability()
       case cap
@@ -216,8 +1066,6 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
             bpfMon = startMonitor(pid, scriptPath)
             bpfActive = true
             echo fmt"BPF process monitor started via bpftrace (root PID: {pid})"
-          except OSError as e:
-            echo fmt"Warning: failed to start bpftrace: {e.msg}. Process monitoring disabled."
           except CatchableError as e:
             echo fmt"Warning: failed to start bpftrace: {e.msg}. Process monitoring disabled."
       of bpfNoBinary:
@@ -228,7 +1076,6 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
         echo "Warning: BPF not supported on this system. Process monitoring disabled."
 
   var lastBpfPollTime = epochTime()
-
   var buffer: seq[LogLine] = @[]
   var lastFlushTime = epochTime()
   var lastCancelCheckTime = epochTime()
@@ -239,29 +1086,23 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
       return
     state.sequenceCounter += 1
     try:
-      appendLogs(client, token, state.runId, buffer, state.sequenceCounter,
-                 isFinal)
+      appendLogs(client, token, state.runId, buffer, state.sequenceCounter, isFinal)
     except CIApiError as e:
-      # Log the error but don't abort -- best effort streaming.
       echo fmt"Warning: failed to stream logs (seq {state.sequenceCounter}): {e.msg}"
     buffer.setLen(0)
     lastFlushTime = epochTime()
-    # Persist sequence counter so recovery is possible.
     saveState(state)
 
   proc checkCancellation() =
-    ## Polls the server to see if the run has been cancelled.
     try:
       let runStatus = getRunStatus(client, token, state.runId)
-      if runStatus.status == "Cancelled":
+      if runStatus.status in ["Canceled", "Canceling", "Cancelled"]:
         cancelled = true
     except CIApiError:
-      # Ignore poll failures -- we'll retry next interval.
       discard
     lastCancelCheckTime = epochTime()
 
   proc pollAndFlushBpf() =
-    ## Polls the active BPF backend for new events and flushes them.
     if not bpfActive:
       return
     if useNativeBpf:
@@ -275,14 +1116,11 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
         flushEvents(bpfMon, client, token, state.runId)
     lastBpfPollTime = epochTime()
 
-  # Read child output line by line.
   let outputStream = outputStream(process)
   while true:
-    # Check if it's time to poll for cancellation.
     if epochTime() - lastCancelCheckTime >= (CancelPollIntervalMs.float / 1000.0):
       checkCancellation()
       if cancelled:
-        # Send SIGTERM, wait, then SIGKILL.
         echo "Run cancelled by server. Terminating child process..."
         when defined(posix):
           discard posix.kill(pid.cint, SIGTERM)
@@ -290,10 +1128,6 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
           if running(process):
             discard posix.kill(pid.cint, SIGKILL)
         else:
-          # Windows: posix.kill / SIGKILL are not available. Use std/osproc
-          # which routes to TerminateProcess on Windows. There is no
-          # equivalent of the SIGTERM grace period — TerminateProcess is
-          # the only force-kill primitive available.
           terminate(process)
         break
 
@@ -302,40 +1136,32 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
 
     var line: string
     try:
-      # readLine returns false at EOF.
       if not outputStream.readLine(line):
         break
     except IOError:
       break
 
-    # Echo locally so the user sees output in real time.
     echo line
-
     buffer.add(LogLine(
       timestamp: isoTimestamp(),
       stream: "stdout",
+      pid: some(pid),
       text: line,
     ))
 
-    # Flush if buffer is full or timeout elapsed.
-    let now = epochTime()
+    let nowTs = epochTime()
     if buffer.len >= LogFlushMaxLines or
-       (now - lastFlushTime) >= (LogFlushIntervalMs.float / 1000.0):
+       (nowTs - lastFlushTime) >= (LogFlushIntervalMs.float / 1000.0):
       flushBuffer(isFinal = false)
 
-    # Poll BPF events approximately every second alongside log flushes.
-    if bpfActive and (now - lastBpfPollTime) >= 1.0:
+    if bpfActive and (nowTs - lastBpfPollTime) >= 1.0:
       pollAndFlushBpf()
 
-  # Wait for the child to exit.
   let exitCode = waitForExit(process)
   close(process)
   let durationSeconds = epochTime() - startTime
-
-  # Final flush with remaining lines.
   flushBuffer(isFinal = true)
 
-  # -- BPF cleanup ---------------------------------------------------------
   if bpfActive:
     if useNativeBpf:
       when defined(linux):
@@ -355,16 +1181,10 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
 
   return exitCode
 
-# ---------------------------------------------------------------------------
-# Command: finish
-# ---------------------------------------------------------------------------
-
 proc ciFinishCommand*(token, baseUrl: string,
                       statusOverride: Option[string],
                       exitCode: int = 0,
                       durationSeconds: float = 0.0) =
-  ## Completes the current CI run and clears the state file.
-  ## Uses the provided status override, or infers from the exit code.
   let state = loadState()
   var client = initApiClient(baseUrl)
   defer: client.close()
@@ -378,25 +1198,17 @@ proc ciFinishCommand*(token, baseUrl: string,
   clearState()
   echo fmt"CI run {state.runId} completed with status: {status}"
 
-# ---------------------------------------------------------------------------
-# Command: run (all-in-one)
-# ---------------------------------------------------------------------------
-
 proc ciRunCommand*(token, baseUrl: string,
                    repo, commit, branch, baseCommit,
                    label: Option[string],
                    monitorProcesses: bool,
                    record: bool,
-                   program: string, args: seq[string]) =
-  ## All-in-one command: start + exec + finish.
-  ## On exec failure, still calls finish with the appropriate error status.
+                   program: string, args: seq[string],
+                   tenantId: string = "") =
   let startTime = epochTime()
-
-  # Start the run.
   ciStartCommand(token, baseUrl, repo, commit, branch, baseCommit, label,
-                 monitorProcesses)
+                 monitorProcesses, tenantId = tenantId)
 
-  # Execute the command.
   var exitCode = 1
   try:
     exitCode = ciExecCommand(token, baseUrl, program, args, record,
@@ -405,7 +1217,6 @@ proc ciRunCommand*(token, baseUrl: string,
     echo fmt"Error during exec: {e.msg}"
     exitCode = 1
 
-  # Finish the run.
   let durationSeconds = epochTime() - startTime
   try:
     ciFinishCommand(token, baseUrl, none(string), exitCode, durationSeconds)
@@ -415,12 +1226,7 @@ proc ciRunCommand*(token, baseUrl: string,
   if exitCode != 0:
     quit(exitCode)
 
-# ---------------------------------------------------------------------------
-# Command: log
-# ---------------------------------------------------------------------------
-
 proc ciLogCommand*(token, baseUrl: string, message: string) =
-  ## Appends a single manual log line to the active CI run.
   var state = loadState()
   var client = initApiClient(baseUrl)
   defer: client.close()
@@ -428,53 +1234,9 @@ proc ciLogCommand*(token, baseUrl: string, message: string) =
   state.sequenceCounter += 1
   let lines = @[LogLine(
     timestamp: isoTimestamp(),
-    stream: "manual",
+    stream: "stdout",
     text: message,
   )]
-  appendLogs(client, token, state.runId, lines, state.sequenceCounter,
-             isFinal = false)
+  appendLogs(client, token, state.runId, lines, state.sequenceCounter, isFinal = false)
   saveState(state)
   echo "Log line appended."
-
-# ---------------------------------------------------------------------------
-# Command: status
-# ---------------------------------------------------------------------------
-
-proc ciStatusCommand*(token, baseUrl: string) =
-  ## Prints the current run status from both local state and the server.
-  var client = initApiClient(baseUrl)
-  defer: client.close()
-
-  if hasActiveRun():
-    let state = loadState()
-    echo fmt"Local state: run {state.runId} (seq: {state.sequenceCounter})"
-    try:
-      let status = getRunStatus(client, token, state.runId)
-      echo fmt"Server status: {status.status}"
-      if status.label.len > 0:
-        echo fmt"Label: {status.label}"
-      if status.repositoryUrl.len > 0:
-        echo fmt"Repository: {status.repositoryUrl}"
-      if status.commitSha.len > 0:
-        echo fmt"Commit: {status.commitSha}"
-      if status.branchName.len > 0:
-        echo fmt"Branch: {status.branchName}"
-    except CIApiError as e:
-      echo fmt"Failed to fetch server status: {e.msg}"
-  else:
-    echo "No active CI run."
-
-# ---------------------------------------------------------------------------
-# Command: cancel
-# ---------------------------------------------------------------------------
-
-proc ciCancelCommand*(token, baseUrl: string) =
-  ## Requests cancellation of the active CI run via the API.
-  let state = loadState()
-  var client = initApiClient(baseUrl)
-  defer: client.close()
-
-  cancelRun(client, token, state.runId)
-  echo fmt"Cancellation requested for run {state.runId}."
-  # Note: we do NOT clear state here. The exec loop will detect
-  # the Cancelled status and terminate the child process.

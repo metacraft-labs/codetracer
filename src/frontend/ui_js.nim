@@ -41,7 +41,7 @@ import
   # so) precisely so a non-Electron caller can use it; `onNoTrace` reads the
   # editor's declared width out of the layout config with it.
   index/[layout_config_repair, editor_working_set],
-  ui/[test_results, constraints, generated_code, low_level_code_host,
+  ui/[test_results, constraints, ci_panel, generated_code, low_level_code_host,
       editor_chrome, point_list, editor_points, verification],
   # Extensibility-Model.md §11: the installed plugins' panes, palette
   # entries, status item and keys (`ui/plugin_panes`, over `plugin_hooks`).
@@ -79,7 +79,7 @@ import
   platform_host,
   ../ct_test/contracts,
   ../common/noir_constraints,
-  viewmodel/viewmodels/[test_results_vm, constraints_vm, point_list_vm],
+  viewmodel/viewmodels/[test_results_vm, constraints_vm, ci_panel_vm, point_list_vm],
   # THE DESKTOP TEST-RUNNER HOST (`GUI/Core-Panes/Test-Results-Pane.md` §4).
   # Imported unconditionally: it is backend-agnostic by construction — its two
   # effects are injected — and compiling it on both arms is what keeps the
@@ -2929,6 +2929,8 @@ proc bindWindowToSession(session: ReplaySession) =
     test_results.bindTestResultsVM(testResultsVMOf(session))
   initPanelVM("bindConstraintsVM"):
     constraints.bindConstraintsVM(constraintsVMOf(session))
+  initPanelVM("bindCiPanelVM"):
+    ci_panel.bindCiPanelVM(ciPanelVMOf(session))
   let vm = sessionVMOf(session)
   if vm.isNil:
     # A tab with no session yet — a "+" tab's welcome screen. It has no

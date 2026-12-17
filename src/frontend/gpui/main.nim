@@ -216,6 +216,8 @@ import ../viewmodel/viewmodels/[point_list_vm, scratchpad_vm, state_vm,
 import ./terminal_output_leaf
 import ./search_results_leaf   # PLAT-57: Find in Files, drawn natively
 import ./test_results_leaf     # PLAT-53: Test Results, drawn natively
+import ./ci_panel_leaf         # CTFEAT-M4: CI panel, drawn natively
+import ../viewmodel/viewmodels/ci_panel_vm
 import ./problems_leaf         # PLAT-55: Problems, drawn natively
 import ./verification_leaf     # PLAT-63: Verification, drawn natively
 import ../viewmodel/host/native_verification_host   # PLAT-63: its host
@@ -1281,6 +1283,7 @@ proc syncTestsTabs()
   ## Test-Results-Pane.md §9: forward-declared; defined with the tests host.
 
 proc drawTestsPane(r: GpuiRenderer)
+proc drawCiPane(r: GpuiRenderer)
 proc drawRequestsPane(r: GpuiRenderer)
 proc drawConstraintsPane(r: GpuiRenderer)
   ## PLAT-62: forward-declared; defined beside the Requests pane's drawing.
@@ -1556,6 +1559,9 @@ var
   gTestsVM: TestResultsVM = nil
     ## PLAT-53: the WINDOW's Test Results ViewModel — its project's tests
     ## (`Test-Results-Pane.md` §8.2), shared by every tab of the window.
+  gCiVM: CiPanelVM = nil
+    ## CTFEAT-M4 (CIP-AREQ2/3): narrow-sidebar CodeTracer CI ViewModel.
+  gCiPane: GCiPane = initGCiPane()
   gTestsHost: NativeTestHost = nil
     ## PLAT-53: the desktop's host over the native producers
     ## (`viewmodel/host/native_test_host`), installed on `gTestsVM`.
@@ -2778,6 +2784,8 @@ proc drawArrangement(r: GpuiRenderer): bool =
   drawSearchPane(r)
   # PLAT-53: and Test Results from its own.
   drawTestsPane(r)
+  # CTFEAT-M4: narrow-sidebar CodeTracer CI panel.
+  drawCiPane(r)
   # PLAT-58: and the Requests pane from the session's.
   drawRequestsPane(r)
   # PLAT-62: and the Constraints pane from the window's.
@@ -4048,6 +4056,30 @@ proc shellKey(r: GpuiRenderer; key: string; mods: seq[string]): bool =
   discard pumpShellWindow(r, 0)
   drawShellPane(r)
   true
+
+proc ciBody(): PxRect =
+  ## CTFEAT-M4: CI pane body in window pixels — revealed, docked open, or active tab.
+  if gGestures.revealing and gGestures.reveal.pane == paneCi:
+    return dockedBodyOf(gGeom.revealRectOf(gGestures.reveal.edge))
+  if not gGeom.openDock.isEmpty and gGeom.openDockPane == $paneCi:
+    return dockedBodyOf(gGeom.openDock)
+  let i = gGeom.tabsNodeOfPane($paneCi)
+  if i < 0:
+    return PxRect()
+  let n = gGeom.nodes[i]
+  if n.panes.len > 0 and n.active >= 0 and n.active < n.panes.len and
+     n.panes[n.active] != $paneCi:
+    return PxRect()
+  n.body
+
+proc drawCiPane(r: GpuiRenderer) =
+  let pane = gPanes.getOrDefault($paneCi)
+  if pane.isNil:
+    return
+  if gCiVM.isNil:
+    gCiVM = createCiPanelVM()
+  if drawCiPanel(r, pane, gCiVM, gCiPane, ciBody()):
+    applyTextFaces(r, pane)
 
 proc drawTestsPane(r: GpuiRenderer) =
   ## PLAT-53: draw Test Results from the window's ViewModel, natively,
@@ -11751,6 +11783,9 @@ proc redrawPaneOf(r: GpuiRenderer; pane: PaneKind) =
     return
   if pane == paneTestResults:
     drawTestsPane(r)
+    return
+  if pane == paneCi:
+    drawCiPane(r)
     return
   if pane == paneAgentActivity:
     drawAgentPane(r)

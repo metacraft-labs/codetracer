@@ -105,6 +105,7 @@ import viewmodels/low_level_code_vm
 import viewmodels/macro_expansion_vm   # §E15: the Macro Expansion pane
 import viewmodels/verification_vm   # PLAT-63: the Verification pane
 import viewmodels/visual_replay_panes_vm   # PLAT-59: the Visual Replay panes
+import viewmodels/ci_panel_vm   # CTFEAT-M4: CodeTracer CI narrow sidebar pane
 
 import ct_docking_layout/layout_model
 import headless_app/codetracer_panes
@@ -188,7 +189,10 @@ const
                                          # Editor-Hosted-Front-Ends §E15: the
                                          # open macro expansions, from the
                                          # session's `MacroExpansionVM`.
-                                         paneMacroExpansion}
+                                         paneMacroExpansion,
+                                         # CTFEAT-M4 (`CIP-AREQ2`, `CIP-AREQ3`):
+                                         # CodeTracer CI narrow sidebar panel.
+                                         paneCi}
     ## The panes expressed in the vocabulary. A CLOSED SET a test asserts, not
     ## a list a reader infers from which procs exist.
 
@@ -1356,6 +1360,32 @@ proc vcsPaneView*(vm: VCSVM): PaneView =
                     expanded = true)], expanded = true)
   result.entries = entriesOf(result.root)
 
+proc ciPaneView*(vm: CiPanelVM): PaneView =
+  ## CTFEAT-M4 (`CIP-AREQ2`, `CIP-AREQ3`). Narrow-column CodeTracer CI sidebar
+  ## view projected directly from `CiPanelVM.displayRows` so GPUI and headless
+  ## renderers show identical status glyphs, run hierarchy, and auth prompts.
+  result.pane = paneCi
+  if vm.isNil:
+    result.report = "CodeTracer CI has no ViewModel; no host attached one"
+    result.root = viewText("ci.report", result.report)
+    result.entries = entriesOf(result.root)
+    return
+  var children = @[viewText("ci.headline", vm.headline.val)]
+  if vm.authState.val in {casUnauthenticated, casError}:
+    children.add viewText("ci.auth.message", vm.authError.val)
+    children.add viewText("ci.auth.remedy", vm.authRemedy.val)
+  else:
+    let rows = vm.displayRows.val
+    for i, row in rows:
+      let prefix = repeat("  ", row.indentLevel) & row.statusGlyph & " "
+      let right = if row.durationText.len > 0: " (" & row.durationText & ")" else: ""
+      children.add viewText("ci.row." & $i, prefix & row.primaryLabel & right)
+    if rows.len == 0:
+      children.add viewText("ci.empty", "No CI runs.")
+      result.report = "no CI runs"
+  result.root = viewTreeNode("ci", "CI", children, expanded = true)
+  result.entries = entriesOf(result.root)
+
 proc paneView*(kind: PaneKind; vm: ViewModel; budget: Budget;
                medium: string): PaneView =
   ## **The ONE entry point a front-end calls.**
@@ -1406,3 +1436,5 @@ proc paneView*(kind: PaneKind; vm: ViewModel; budget: Budget;
   of paneShaderDebug: shaderDebugPaneView(ShaderDebugVM(vm))
   # Editor-Hosted-Front-Ends §E15.
   of paneMacroExpansion: macroExpansionPaneView(MacroExpansionVM(vm))
+  # CTFEAT-M4 (`CIP-AREQ2`, `CIP-AREQ3`).
+  of paneCi: ciPaneView(CiPanelVM(vm))

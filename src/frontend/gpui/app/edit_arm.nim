@@ -31,6 +31,7 @@
 ## `test_gpui_edit_arm.nim` asserts that from this arm (PLAT-34 took the other
 ## route once, and a read-only buffer accepted a keystroke).
 
+import std/strutils
 import codetracer_embed
 
 import ../../view_vocabulary/editor_surface
@@ -68,6 +69,8 @@ type
       ## caret moved below the fold edited text nobody could see.
     viewportRows*: int
       ## The pane's height in rows, set by the host from its window size.
+    readOnly*: bool
+      ## True for virtual read-only buffers such as `ct-ci://` CI log tabs.
 
   GpuiKeyResult* = object
     name*: string
@@ -91,12 +94,32 @@ proc newGpuiEditArm*(root, path, text: string;
               loadedText: text, status: "", viewportTop: 1,
               viewportRows: DefaultViewportRows)
 
+proc newGpuiVirtualReadOnlyArm*(uri, text: string;
+                                model = bkCua): GpuiEditArm =
+  ## Open a read-only virtual file (e.g. `ct-ci://run/<id>/log`) in the main
+  ## GPUI editor area. Edits and disk saves are refused while search, line
+  ## numbers, selection, and scrolling stay active.
+  result = GpuiEditArm(
+    root: "",
+    path: uri,
+    doc: initEditingDocument(uri, text, model, delivery = GpuiDelivery),
+    loadedText: text,
+    status: "Read-only virtual CI log",
+    viewportTop: 1,
+    viewportRows: DefaultViewportRows,
+    readOnly: true,
+  )
+
 proc text*(arm: GpuiEditArm): string = arm.doc.state.doc
 
-proc isDirty*(arm: GpuiEditArm): bool = arm.text != arm.loadedText
+proc isDirty*(arm: GpuiEditArm): bool =
+  not arm.readOnly and arm.text != arm.loadedText
 
 proc save*(arm: GpuiEditArm): bool =
   ## Write the buffer through the project writer. `status` says what happened.
+  if arm.readOnly or arm.path.startsWith("ct-ci://"):
+    arm.status = "Read-only virtual buffer cannot be saved: " & arm.path
+    return false
   try:
     writeProjectFile(arm.root, arm.path, arm.text)
     arm.loadedText = arm.text
@@ -161,7 +184,7 @@ proc surfaceOf*(arm: GpuiEditArm; viewportHeight: int;
   arm.viewportTop = followedViewportTop(arm.viewportTop, caretLine(arm.doc),
                                         viewportHeight)
   result = editorSurfaceForDocument(
-    d = arm.doc, medium = GpuiMedium, mutableHere = true,
+    d = arm.doc, medium = GpuiMedium, mutableHere = not arm.readOnly,
     viewportTop = arm.viewportTop, viewportHeight = viewportHeight,
     points = arm.points, showCaret = true)
   if arm.status.len > 0 and result.notice.len == 0:

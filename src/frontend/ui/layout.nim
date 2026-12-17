@@ -6,7 +6,7 @@ import
   # the panel host (`ui/panel_host`).
   trace, event_log, terminal_output,
   repl, request_panel, trace_log, scratchpad, filesystem,
-  test_results, constraints,
+  test_results, constraints, ci_panel,
   frame_viewer, pixel_history, cell_history, shader_debug, video_player,
   vcs, unified_diff, verification,
   agent_activity, agent_workspace,
@@ -122,6 +122,10 @@ proc convertTabTitle(content: cstring): cstring =
   # caption can differ from it. `Filesystem` -> `FILES` above is the same move.
   if content == cstring"TestResults":
     return cstring"TESTS"
+  if content == cstring"CI":
+    return cstring"CI"
+  if content == cstring"CiLog":
+    return cstring"CI LOG"
   # VARIABLES, NOT "STATE" (Variable-State-Pane.md § Decisions, 2026-10-24:
   # the pane lists the variables and the watched expressions together, "the
   # Variables (formerly State panel)"). An override for the same reason as
@@ -1928,6 +1932,8 @@ proc mountPaneForState(state: GoldenItemState; host: Element = nil) =
       # shows them on the desktop and in a browser from one declaration.
       Content.TestResults,
       Content.Constraints,
+      Content.CI,
+      Content.CiLog,
       Content.SequenceDiagram,
       # PLAT-40: an IsoNim view over the session's `PointListVM`.
       Content.PointList,
@@ -2118,6 +2124,13 @@ proc editorTabActivated(editorPath: cstring) =
 proc genericTabTitle(state: GoldenItemState): cstring =
   ## A generic pane's tab title, as both layout renderers set it: a diff's
   ## names its target, every other pane its kind's caption.
+  if state.content == Content.CiLog:
+    let component = data.ui.componentMapping[state.content][state.id]
+    if not component.isNil:
+      let logComp = CiLogTabComponent(component)
+      if not logComp.logUri.isNil and logComp.logUri.len > 0:
+        return cstring(ci_panel.ciLogTabTitle($logComp.logUri))
+    return cstring"CI LOG"
   if state.content == Content.UnifiedDiff:
     let component = data.ui.componentMapping[state.content][state.id]
     if not component.isNil:

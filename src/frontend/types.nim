@@ -1858,6 +1858,17 @@ type
     ## a div someone mounted into a GoldenLayout container.
     discard
 
+  CIComponent* = ref object of Component
+    ## CodeTracer CI narrow-sidebar pane (`Content.CI`). Stateless: all state
+    ## lives in `viewmodel/viewmodels/ci_panel_vm.CiPanelVM`.
+    discard
+
+  CiLogTabComponent* = ref object of Component
+    ## Read-only virtual-file CI log tab (`Content.CiLog`) opened in the main
+    ## editor area (`ct-ci://run/<id>/log`, `ct-ci://run/<id>/process/<pid>/log`).
+    logUri*: cstring
+    logTitle*: cstring
+
   PointListComponent* = ref object of Component
     ## PLAT-40's Point List pane. Stateless: it draws
     ## `viewmodel/viewmodels/point_list_vm.PointListVM`, the ViewModel
@@ -3079,6 +3090,11 @@ method independentTabPath*(self: UnifiedDiffComponent): cstring =
   ## A diff tab is identified by the target it shows, so a second `View Diff`
   ## on the same file focuses the tab that already shows it (#611).
   if self.diffTarget.isNil: cstring"" else: self.diffTarget
+
+method independentTabPath*(self: CiLogTabComponent): cstring =
+  ## A virtual CI log tab is keyed by its `ct-ci://` URI so clicking the same
+  ## run or process log focuses the already-open editor-area tab.
+  if self.logUri.isNil: cstring"" else: self.logUri
 
 method restart*(self: Component) {.base.} =
   discard

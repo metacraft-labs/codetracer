@@ -5480,6 +5480,8 @@ proc applyBarTop(rt: TuiRuntime; bar: BarSpot; top: int;
     of paneMacroExpansion:
       # §E15: the expansions' view moves; nothing is fetched.
       rt.app.macroExpansion.scrollTop = top
+    of paneCi:
+      rt.app.ci.scrollTop = top
     of paneVerification:
       # PLAT-63: the list's view moves.
       rt.app.verification.scrollTop = top
@@ -6414,6 +6416,11 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
     let row = rt.app.macroExpansion.rows[i]
     if row.kind == mpHeading:
       rt.toggleMacroExpansionAt(row.callPath, row.callLine, outcome)
+    return true
+  of paneCi:
+    if event.button != mbLeft or not rt.app.ci.loaded:
+      return false
+    rt.app.layoutBinding.focus = paneCi
     return true
   of paneLowLevelCode:
     # PLAT-60 (K61 – K63): a press on an instruction goes to the source line
@@ -12730,6 +12737,8 @@ proc paneBodyTargetAt(rt: TuiRuntime; pane: PaneKind; under: CellArea;
     of tpRun: paneTarget(hkControl)
     of tpTrack: paneTarget(hkScrubber)
     of tpText, tpNone: HitTarget()
+  of paneCi:
+    if rt.app.ci.loaded: paneTarget(hkRow) else: HitTarget()
   of paneRequests:
     let (area, screen) = rt.requestsPaneScreen()
     case rt.app.requests.requestsTargetAt(screen, area, r, c).kind

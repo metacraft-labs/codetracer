@@ -827,6 +827,12 @@ test_lane_extra_flags() {
 		# i.e. the whole lane red, from a suite that touches no network.
 		echo "--mm:refc -d:ssl -d:useOpenssl3"
 		;;
+	cli-record)
+		# `src/tests/cli/ct_ci_parity_test.nim` exercises `ct ci` HTTP + OIDC
+		# refresh + loopback fixture server over `std/asynchttpserver` and
+		# `std/httpclient` (`api_client.nim` requires OpenSSL 3 and threads).
+		echo "-d:ssl -d:useOpenssl3 --threads:on"
+		;;
 	ct-test-incremental | ct-test-incremental-e2e)
 		# test_incremental_adapter_seam.nim imports `ct_incremental_adapter`,
 		# which lives at src/ct_incremental_adapter.nim (deliberately outside

@@ -598,6 +598,11 @@ type
       ## Multi-process Sequence Diagram pane (`ct/sequence-diagram-load`),
       ## strictly backend-windowed and lazily virtualized. Absent from default
       ## single-process layouts; opened on demand in multi-process sessions.
+    CI = 52
+    CiLog = 53
+      ## CodeTracer CI narrow-sidebar panel (`CIP-AREQ1`–`CIP-AREQ4`). Placed
+      ## beside Files / VCS / Tests in the default left sidebar stack; opens
+      ## CI logs as read-only virtual files (`ct-ci://...`) in the editor area.
 
   ConnectionLossReason* = enum
     ConnectionLossNone,
@@ -834,14 +839,15 @@ proc paneHomesForMode*(mode: LayoutMode): seq[seq[int]] =
   case mode
   of DebugMode, CalltraceLayoutMode:
     @[
-      @[ord(Content.TestResults), ord(Content.Filesystem)]
+      @[ord(Content.TestResults), ord(Content.Filesystem)],
+      @[ord(Content.CI), ord(Content.Filesystem)]
     ]
   of EditMode, QuickEditMode, InteractiveEditMode:
-    # CONSTRAINTS keeps its column here and TESTS does not: the editing surface
-    # has no EVENT LOG to nest CONSTRAINTS under (`modeHiddenContentIds`), and
-    # a circuit's cost is a thing you act on while editing the circuit.
+    # CONSTRAINTS keeps its column here and TESTS/CI nest in the narrow left
+    # sidebar stack alongside Files and VCS (`CIP-AREQ3`).
     @[
-      @[ord(Content.TestResults), ord(Content.Filesystem)]
+      @[ord(Content.TestResults), ord(Content.Filesystem)],
+      @[ord(Content.CI), ord(Content.Filesystem)]
     ]
 
 proc modeDefaultOmittedContentIds*(mode: LayoutMode): seq[int] =

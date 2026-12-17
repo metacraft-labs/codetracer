@@ -71,6 +71,7 @@ const
                      Content.RequestPanel, Content.AgentActivity,
                      Content.Scratchpad, Content.Repl, Content.Filesystem,
                      Content.TestResults, Content.Constraints,
+                     Content.CI, Content.CiLog,
                      Content.CommandPalette, Content.Verification,
                      Content.UnifiedDiff, Content.VCS, Content.EventLog,
                      Content.SequenceDiagram, Content.Shell}

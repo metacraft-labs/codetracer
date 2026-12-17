@@ -150,7 +150,12 @@ const
     # Editor-Hosted-Front-Ends §E15: the desktop draws a macro expansion
     # inline under its call (a view zone of the editor), not as a pane.
     paneMacroExpansion: DesktopPane(placement: dpNone,
-                                    content: Content.EditorView, label: "")]
+                                    content: Content.EditorView, label: ""),
+    # CTFEAT-M4 (`CIP-AREQ3`): CodeTracer CI narrow-sidebar panel alongside
+    # Files / VCS / Tests / CI.
+    paneCi: DesktopPane(placement: dpLayout,
+                        content: Content.CI,
+                        label: "ciComponent-0")]
     ## **THE TABLE.** Indexed by `PaneKind`, so a `PaneKind` added without a
     ## row does not compile. One-to-one on the rows that have a `Content`
     ## (the `dpNone` rows — flow and the macro expansions, both overlays of
