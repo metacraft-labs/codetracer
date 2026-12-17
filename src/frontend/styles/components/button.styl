@@ -714,6 +714,28 @@ panel-close-button()
 #hamburger-dropdown
   --trace-button-icon: url('../../public/resources/shared/build_chevron_down.svg')
 
+  // The chevron turns to point up while the menu is open (below), as the
+  // session tabs' and the agent panel's chevrons do: a transform only, 0.15s.
+  &::before
+    transition: transform 0.15s ease
+
+    @media (prefers-reduced-motion: reduce)
+      transition: none
+
+// While the tracepoint options menu shows, its ⌄ button has the active line of
+// every open button (D-66; Nikolay, 2026-12-17).  `aria-expanded` (ui/trace.nim)
+// already reaches the shared `[aria-expanded="true"]` rule above; this follows
+// the menu itself — the selector `DROPDOWNS` (keyboard_focus.nim) treats as
+// "open" — so the line cannot outlast or miss the menu.
+// `button-active-line(true)` as on every icon button: their outline is set
+// `!important` (the icon-button rule below), which the plain line loses to.
+.hamburger-dropdown-container:has(> .dropdown-list:not(.hidden)) > #hamburger-dropdown
+  control-button-active()
+  button-active-line(true)
+
+  &::before
+    transform: rotate(180deg)
+
 // The value-history toggle on each State row.  Its mark is the design system's
 // `time-rewind` (extended-icon-set, theme=dark; Nikolay, 2026-12-11 — it was
 // `code-icons=history-value-new`, the 2×2 grid, then briefly
