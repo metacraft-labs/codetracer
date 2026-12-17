@@ -387,7 +387,18 @@ type
     # The active file's soft word wrap (`viewmodels/word_wrap_setting`):
     # View > Word Wrap, the palette's View: Toggle Word Wrap, `Alt+Z`.
     # Appended, for the same reason.
-    aToggleWordWrap               # View > Word Wrap
+    aToggleWordWrap,              # View > Word Wrap
+    # VIEW > FONTS (D-81): the face code and program data are drawn in,
+    # one action per choice (`viewmodels/code_font_setting`), in the menu's
+    # order. Appended, for the same reason.
+    aCodeFont0,                   # View > Fonts > Space Mono
+    aCodeFont1,                   # View > Fonts > Fira Code
+    aCodeFont2,                   # View > Fonts > Silka Mono
+    aCodeFont3,                   # View > Fonts > Commit Mono
+    aCodeFont4,                   # View > Fonts > Cascadia Code
+    aCodeFont5,                   # View > Fonts > Victor Mono
+    aCodeFont6,                   # View > Fonts > SF Mono
+    aCodeFont7                    # View > Fonts > Recursive Mono
 
   InputShortcutMap* = TableLike[langstring, langstring]
 

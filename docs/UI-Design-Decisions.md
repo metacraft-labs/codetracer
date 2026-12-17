@@ -926,6 +926,9 @@ in the browser's serif (Times). The two lists are written once, in
 writes `font-family: FONT_UI` or `font-family: FONT_CODE`, never the font's
 name. Geist is not shipped with the app; it is used where the machine has it.
 The code editor's own font setting (`CodeFontFamily`) is not on the list yet.
+Since D-81 the first entry of `FONT_CODE` is the code face the user picked
+(`FONT_CODE_FACE`, Space Mono unless another is chosen); the fallbacks after
+it are unchanged.
 
 The brand fonts must also be inside every package. The Linux package carried
 no font file and its stylesheets pointed at a developer's folder, so the whole
@@ -939,7 +942,7 @@ macOS and Windows apps). (Nikolay, 2026-12-10)
 src/frontend/styles/components/font_stacks.styl :: FONT_UI_FALLBACK = "Geist", system-ui, Arial, sans-serif
 src/frontend/styles/components/font_stacks.styl :: FONT_UI = "SpaceGrotesk", FONT_UI_FALLBACK
 src/frontend/styles/components/font_stacks.styl :: FONT_CODE_FALLBACK = "Geist Mono", ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace
-src/frontend/styles/components/font_stacks.styl :: FONT_CODE = "SpaceMono", FONT_CODE_FALLBACK
+src/frontend/styles/components/font_stacks.styl :: FONT_CODE = FONT_CODE_FACE, FONT_CODE_FALLBACK
 src/frontend/styles/components/menu_item.styl :: font-family: FONT_UI
 src/frontend/ui/flow.nim :: FlowUiFontFamily = "SpaceGrotesk, Geist, system-ui, Arial, sans-serif"
 nix/packages/default.nix :: python3 scripts/package-design-system-fonts.py src/frontend/styles
@@ -1915,6 +1918,49 @@ src/frontend/styles/default_white_theme.styl :: CALLTRACE_ARGS_COLOR = colors-gr
 src/frontend/styles/default_white_theme.styl :: CALLTRACE_RETURN_COLOR = colors-blue-700
 src/frontend/styles/components/terminal.styl :: .future [class*="ansi-fg-"]
 src/frontend/styles/components/terminal.styl :: opacity: by-mode(0.6, 0.7)
+```
+
+### D-81: The user picks the code font from View > Fonts
+
+View > Fonts offers eight faces for code and program data: Space Mono (the
+default, and the brand's code face), then Fira Code, Silka Mono, Commit Mono,
+Cascadia Code, Victor Mono, SF Mono and Recursive Mono, in the order Nikolay
+asked for them (2026-12-17). The face in use carries the tick. The choice
+holds for the whole window (every editor, the diffs, the Call Trace,
+Variables, Event Log, Terminal Output and every other code surface) and is
+remembered for the next start.
+
+Only the code face changes. Interface text stays Space Grotesk, and the font
+rule is unchanged: code and program data take the code face, everything else
+the interface face.
+
+- One list, `viewmodel/viewmodels/code_font_setting.nim`, names the choices;
+  the menu, the actions (`aCodeFont0`..`aCodeFont7`) and their operations
+  (`view.code-font-0`..`7`, also in the command palette) come from it.
+- Stylesheets follow one custom property: `FONT_CODE` starts with
+  `var(--ct-code-font, "SpaceMono")` (`font_stacks.styl`), and
+  `ui/code_font.nim` sets that property on the root element. A rule names the
+  code face as `FONT_CODE` or `FONT_CODE_FACE`, never "SpaceMono" itself, or
+  it will not follow the choice. Every stack ends in Space Mono, so a face the
+  machine cannot show draws as the default.
+- Editors measure the face they are given, so they are told once the new face
+  has loaded: the panes' editors and every other live shared editor (the
+  Unified Diff's included).
+- Fira Code, Commit Mono, Cascadia Code, Victor Mono and Recursive Mono (its
+  "Rec Mono Linear" code cut) ship in `src/public/resources/fonts/<name>/`
+  under the SIL Open Font License, with each licence beside them. They load
+  only when picked. SF Mono is Apple's: on a Mac the app uses the copy inside
+  Terminal.app; elsewhere it falls back to Space Mono. Silka Mono is a
+  commercial font: it shows only where it is installed.
+
+```guard
+src/frontend/viewmodel/viewmodels/product_menu.nim :: sep(codeFontFolder()),
+src/frontend/viewmodel/viewmodels/code_font_setting.nim :: CodeFontMenuLabel* = "Fonts"
+src/frontend/styles/components/font_stacks.styl :: FONT_CODE_FACE = var(--ct-code-font, "SpaceMono")
+src/frontend/styles/components/font_stacks.styl :: FONT_CODE = FONT_CODE_FACE, FONT_CODE_FALLBACK
+src/frontend/ui/code_font.nim :: document.documentElement.style.setProperty('--ct-code-font', s);
+src/frontend/utils.nim :: cstring(currentCodeFontEditorFamily())
+src/frontend/ui_js.nim :: ed.setFont(ed.fontSize, face)
 ```
 
 ## Focus rules

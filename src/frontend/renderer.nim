@@ -1060,7 +1060,27 @@ proc ensureBundledDesignFontsImpl() {.importjs: """
     { fam: 'SpaceMono', weight: 700, style: 'italic', file: 'SpaceMono-BoldItalic.ttf', fmt: 'truetype', dsRel: 'SpaceGrotesk_Complete/Fonts/Space_Mono/SpaceMono-BoldItalic.ttf' },
     { fam: 'FiraMono', weight: 400, style: 'normal', file: 'FiraMono-Regular.ttf', fmt: 'truetype', dsRel: 'Fira_Mono/FiraMono-Regular.ttf' },
     { fam: 'FiraMono', weight: 500, style: 'normal', file: 'FiraMono-Medium.ttf', fmt: 'truetype', dsRel: 'Fira_Mono/FiraMono-Medium.ttf' },
-    { fam: 'FiraMono', weight: 700, style: 'normal', file: 'FiraMono-Bold.ttf', fmt: 'truetype', dsRel: 'Fira_Mono/FiraMono-Bold.ttf' }
+    { fam: 'FiraMono', weight: 700, style: 'normal', file: 'FiraMono-Bold.ttf', fmt: 'truetype', dsRel: 'Fira_Mono/FiraMono-Bold.ttf' },
+    // The code faces a user can pick from View > Fonts (D-81). Shipped only
+    // in public/resources/fonts (no design-system copy, so no `dsRel`).
+    { fam: 'Fira Code', weight: 400, style: 'normal', file: 'FiraCode/FiraCode-Regular.woff2', fmt: 'woff2' },
+    { fam: 'Fira Code', weight: 700, style: 'normal', file: 'FiraCode/FiraCode-Bold.woff2', fmt: 'woff2' },
+    { fam: 'Commit Mono', weight: 400, style: 'normal', file: 'CommitMono/CommitMono-400-Regular.ttf', fmt: 'truetype' },
+    { fam: 'Commit Mono', weight: 700, style: 'normal', file: 'CommitMono/CommitMono-700-Regular.ttf', fmt: 'truetype' },
+    { fam: 'Commit Mono', weight: 400, style: 'italic', file: 'CommitMono/CommitMono-400-Italic.ttf', fmt: 'truetype' },
+    { fam: 'Commit Mono', weight: 700, style: 'italic', file: 'CommitMono/CommitMono-700-Italic.ttf', fmt: 'truetype' },
+    { fam: 'Cascadia Code', weight: 400, style: 'normal', file: 'CascadiaCode/CascadiaCode-Regular.woff2', fmt: 'woff2' },
+    { fam: 'Cascadia Code', weight: 700, style: 'normal', file: 'CascadiaCode/CascadiaCode-Bold.woff2', fmt: 'woff2' },
+    { fam: 'Cascadia Code', weight: 400, style: 'italic', file: 'CascadiaCode/CascadiaCode-Italic.woff2', fmt: 'woff2' },
+    { fam: 'Cascadia Code', weight: 700, style: 'italic', file: 'CascadiaCode/CascadiaCode-BoldItalic.woff2', fmt: 'woff2' },
+    { fam: 'Victor Mono', weight: 400, style: 'normal', file: 'VictorMono/VictorMono-Regular.woff2', fmt: 'woff2' },
+    { fam: 'Victor Mono', weight: 700, style: 'normal', file: 'VictorMono/VictorMono-Bold.woff2', fmt: 'woff2' },
+    { fam: 'Victor Mono', weight: 400, style: 'italic', file: 'VictorMono/VictorMono-Italic.woff2', fmt: 'woff2' },
+    { fam: 'Victor Mono', weight: 700, style: 'italic', file: 'VictorMono/VictorMono-BoldItalic.woff2', fmt: 'woff2' },
+    { fam: 'Rec Mono Linear', weight: 400, style: 'normal', file: 'RecMonoLinear/RecMonoLinear-Regular-1.085.ttf', fmt: 'truetype' },
+    { fam: 'Rec Mono Linear', weight: 700, style: 'normal', file: 'RecMonoLinear/RecMonoLinear-Bold-1.085.ttf', fmt: 'truetype' },
+    { fam: 'Rec Mono Linear', weight: 400, style: 'italic', file: 'RecMonoLinear/RecMonoLinear-Italic-1.085.ttf', fmt: 'truetype' },
+    { fam: 'Rec Mono Linear', weight: 700, style: 'italic', file: 'RecMonoLinear/RecMonoLinear-BoldItalic-1.085.ttf', fmt: 'truetype' }
   ];
   var baseHref = (document.baseURI || (typeof location !== 'undefined' ? location.href : '')) || '';
   var cssLines = [];
@@ -1091,16 +1111,16 @@ proc ensureBundledDesignFontsImpl() {.importjs: """
       var candidates = [];
       if (appDir) {
         candidates.push(nodePath.join(appDir, 'public', 'resources', 'fonts', f.file));
-        candidates.push(nodePath.resolve(appDir, '..', '..', 'libs', 'codetracer-design-system', f.dsRel));
+        if (f.dsRel) candidates.push(nodePath.resolve(appDir, '..', '..', 'libs', 'codetracer-design-system', f.dsRel));
         candidates.push(nodePath.resolve(appDir, '..', '..', 'src', 'public', 'resources', 'fonts', f.file));
       }
       if (envInstall) {
         candidates.push(nodePath.join(envInstall, 'public', 'resources', 'fonts', f.file));
-        candidates.push(nodePath.join(envInstall, 'libs', 'codetracer-design-system', f.dsRel));
+        if (f.dsRel) candidates.push(nodePath.join(envInstall, 'libs', 'codetracer-design-system', f.dsRel));
       }
       if (cwd) {
         candidates.push(nodePath.join(cwd, 'src', 'public', 'resources', 'fonts', f.file));
-        candidates.push(nodePath.join(cwd, 'libs', 'codetracer-design-system', f.dsRel));
+        if (f.dsRel) candidates.push(nodePath.join(cwd, 'libs', 'codetracer-design-system', f.dsRel));
       }
       for (var c = 0; c < candidates.length; c++) {
         try {
@@ -1118,7 +1138,7 @@ proc ensureBundledDesignFontsImpl() {.importjs: """
       } catch (_) {
         srcs.push("url('public/resources/fonts/" + f.file + "') format('" + f.fmt + "')");
       }
-      if (!isFile) {
+      if (!isFile && f.dsRel) {
         srcs.push("url('/libs/codetracer-design-system/" + f.dsRel + "') format('" + f.fmt + "')");
       }
     }

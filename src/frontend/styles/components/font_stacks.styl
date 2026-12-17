@@ -25,8 +25,9 @@
 //   5. sans-serif      whatever sans the system has.  Arial is not on most
 //                      Linux systems, so this is what guarantees a sans there.
 //
-// For code: "SpaceMono", then "Geist Mono" (where installed), then the
-// system's monospace font under each of its names, then any monospace.
+// For code: the chosen code face (Space Mono unless the user picked another
+// from View > Fonts), then "Geist Mono" (where installed), then the system's
+// monospace font under each of its names, then any monospace.
 //
 // A rule that needs another face before the stand-ins (the flow steps keep
 // "FiraMono" second) writes its own start and ends with the *_FALLBACK list.
@@ -37,4 +38,11 @@ FONT_UI_FALLBACK = "Geist", system-ui, Arial, sans-serif
 FONT_UI = "SpaceGrotesk", FONT_UI_FALLBACK
 
 FONT_CODE_FALLBACK = "Geist Mono", ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace
-FONT_CODE = "SpaceMono", FONT_CODE_FALLBACK
+// The code face is the user's (View > Fonts, D-81): `ui/code_font.nim` sets
+// `--ct-code-font` on the root element to the chosen face followed by
+// "SpaceMono" (`code_font_setting.codeFontStack`). Unset — before the script
+// runs, and in a page without it — it is "SpaceMono", the brand's code face.
+// A rule that names the code face writes FONT_CODE_FACE (or FONT_CODE), never
+// "SpaceMono" itself, or it would not follow the choice.
+FONT_CODE_FACE = var(--ct-code-font, "SpaceMono")
+FONT_CODE = FONT_CODE_FACE, FONT_CODE_FALLBACK

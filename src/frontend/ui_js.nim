@@ -63,6 +63,7 @@ import
   ui/shared_editor_flag,
   ui/formatted_source_view,
   ui/word_wrap,
+  ui/code_font,
   ui/about_dialog,
   # THE CONTAINER DEPLOYMENT'S CLIENT — WD1b. `container_boot` performs §6.3's
   # handshake over the socket `startIPC` opens below and installs the platform
@@ -320,6 +321,7 @@ from viewmodel/keymap/editing_keymap import BaseKeymap, bkCua, bkEmacs, bkVim,
 from ui/pane_host_lookup import tabOfPaneHost
 from ui/key_router import userBindsKey   # a key a user row binds is the user's, not a plugin's
 import ui/layout_preference   # Layout-Gestures §5.5: the desktop's layout settings
+from ui/shared_editor import sharedEditors, setFont   # View > Fonts reaches every open editor
 from isonim/web/dom_api as isonim_dom import nil
 import viewmodel/sdk/[debugger_session, trace_source]
 from viewmodel/viewport import timeoutScheduler
@@ -947,6 +949,9 @@ proc webTechMenu(data: Data, program: cstring): MenuNode =
     # application menu, and any items not present at registration time
     # silently never appear in the OS menu bar.
     appendLanguageSpecificViewItems(result, data)
+
+  # View > Fonts ticks the code face in force (D-81).
+  markCodeFontChecked(result, currentCodeFont())
 
   # Register the (possibly mutated) menu with the macOS native menu
   # bar.  Previously `defineMenu`'s macro expansion did this BEFORE
@@ -6236,15 +6241,20 @@ proc updateGoldenLayoutHeaderHeight(data: Data, emValue: int) =
   data.ui.layout.layoutConfig.dimensions.headerHeight = newHeaderHeight
 
 proc updateEditors(data: Data) =
+  ## Every open editor to the window's font size and code face: on a zoom,
+  ## and on a code face picked from View > Fonts (`selectCodeFont`).
+  let codeFace = codeFontFamily(data.ui)
   for path, editor in data.ui.monacoEditors:
     let options = cast[MonacoEditorOptions](editor.getOptions())
     options.fontSize = data.ui.fontSize
+    options.fontFamily = codeFace
     options.lineNumbersMinChars = monacoLineNumbersMinChars(editor.getModel().getLineCount())
     options.lineDecorationsWidth = monacoLineDecorationsWidth(data.ui.fontSize)
     editor.updateOptions(options)
   for path, editor in data.ui.traceMonacoEditors:
     let options = cast[MonacoEditorOptions](editor.getOptions())
     options.fontSize = data.ui.fontSize
+    options.fontFamily = codeFace
     editor.updateOptions(options)
   for path, editor in data.ui.editors:
     if not editor.flow.isNil and not editor.flow.flow.isNil:
@@ -6274,6 +6284,7 @@ proc updateEditors(data: Data) =
     for line, diffEditor in editor.diffEditors:
       let options = cast[MonacoEditorOptions](diffEditor.getOptions())
       options.fontSize = data.ui.fontSize
+      options.fontFamily = codeFace
       options.lineNumbersMinChars = monacoLineNumbersMinChars(diffEditor.getModel().getLineCount())
       options.lineDecorationsWidth = monacoLineDecorationsWidth(data.ui.fontSize)
       diffEditor.updateOptions(options)
@@ -6285,6 +6296,7 @@ proc updateEditors(data: Data) =
 
       let options = orgEditor.getOptions()
       options.fontSize = data.ui.fontSize
+      options.fontFamily = codeFace
       diff.updateOptions(cast[MonacoEditorOptions](options))
 
 proc updateDataTables(data: Data) =
@@ -6292,6 +6304,41 @@ proc updateDataTables(data: Data) =
     if not component.isNil:
       let trace = TraceComponent(component)
       trace.refreshTraceComponentLayout()
+
+proc remeasureMonacoFonts() {.importjs: """
+  (function() {
+    try {
+      if (typeof window !== 'undefined' && window.monaco && window.monaco.editor &&
+          window.monaco.editor.remeasureFonts) {
+        window.monaco.editor.remeasureFonts();
+      }
+    } catch (_) {}
+  })()""".}
+
+proc selectCodeFont(data: Data; index: int) =
+  ## View > Fonts (D-81): make choice `index` the code face. The stylesheets
+  ## follow at once (`--ct-code-font`); the open editors are told once the
+  ## face has loaded, so they measure its cells and not the fallback's; the
+  ## menu ticks the new choice.
+  setCodeFont(index)
+  if not data.ui.menuNode.isNil:
+    markCodeFontChecked(data.ui.menuNode, currentCodeFont())
+    registerMenu(data.ui.menuNode)
+  whenCodeFontLoaded(proc() =
+    remeasureMonacoFonts()
+    data.updateEditors()
+    # The editors no pane lists (the Unified Diff's, the review and agent
+    # diffs, the generated-code views): every live shared editor, at its own
+    # size, in the new face.
+    let face = $codeFontFamily(data.ui)
+    for ed in sharedEditors:
+      if not ed.disposed:
+        ed.setFont(ed.fontSize, face)
+    redrawAll()
+    discard setTimeout(proc =
+      data.updateDataTables()
+    , 0))
+  clog "view: code font " & CodeFontChoices[currentCodeFont()].label
 
 proc updateLayout(data: Data) =
   dom.document.documentElement.style.fontSize = &"{data.ui.fontSize}px"
@@ -7387,6 +7434,16 @@ var actions*: array[ClientAction, ClientActionHandler] = [
     ## operation `Alt+Z` and the palette run (`key_router`).
     if not toggleActiveWordWrap(data):
       data.viewsApi.warnMessage(cstring"Toggle Word Wrap needs an open editor"),
+  # View > Fonts (D-81, `ui/code_font`): one action per code face, in the
+  # menu's order.
+  aCodeFont0: proc(actionData: JsObject) = data.selectCodeFont(0),
+  aCodeFont1: proc(actionData: JsObject) = data.selectCodeFont(1),
+  aCodeFont2: proc(actionData: JsObject) = data.selectCodeFont(2),
+  aCodeFont3: proc(actionData: JsObject) = data.selectCodeFont(3),
+  aCodeFont4: proc(actionData: JsObject) = data.selectCodeFont(4),
+  aCodeFont5: proc(actionData: JsObject) = data.selectCodeFont(5),
+  aCodeFont6: proc(actionData: JsObject) = data.selectCodeFont(6),
+  aCodeFont7: proc(actionData: JsObject) = data.selectCodeFont(7),
 ]
 
 data.actions = actions
