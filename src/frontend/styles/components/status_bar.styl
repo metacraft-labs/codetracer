@@ -1679,7 +1679,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     padding: 1rem
     background: colors-ui-surface-base-canvas
     border: 0.03125rem solid colors-ui-border-primary
-    border-radius: 0.375rem
+    border-radius: DIALOG_RADIUS
     // Figma elevation/lg. Static: no animation, so no repaint cost.
     box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.36), 0 0.25rem 0.5rem rgba(0, 0, 0, 0.24)
     font-family: FONT_UI
@@ -1706,7 +1706,8 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       color: colors-ui-text-primary-headings
 
     // Figma: a bare 16px close icon, no box: the panel close × (the button's
-    // `ct-panel-close` class, button.styl, D-54).
+    // `ct-panel-close` class, button.styl, D-54), with a dialog's hover: the
+    // panel tab ×'s colours, no fill (`ct-dialog-close`, D-80).
 
     .ct-report-intro
       color: colors-ui-text-information-primary

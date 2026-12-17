@@ -733,11 +733,13 @@ in light (its selected tab stays `card`), and hover panels and menus use a soft
 ink shadow instead of the dark theme's heavy black one. Dark is unchanged.
 (Nikolay, 2026-11-18; both orders compared in the app, darker canvas kept,
 Nikolay, 2026-11-19)
+Since D-80 (2026-12-17) Dark uses `brand/600` for the primary action too, so the
+generated light file no longer repeats it: Light takes it from `mapped.styl`.
 
 ```guard
 src/frontend/styles/generated/mapped-light.styl :: colors-ui-surface-base-canvas = colors-neutral-stone-150
 src/frontend/styles/generated/mapped-light.styl :: colors-ui-surface-base-panel = colors-neutral-stone-100
-src/frontend/styles/generated/mapped-light.styl :: colors-ui-surface-action-primary = colors-brand-600
+src/frontend/styles/generated/mapped.styl :: colors-ui-surface-action-primary = colors-brand-600
 src/frontend/styles/generated/mapped-light.styl :: colors-editor-surface-primary = colors-neutral-stone-50
 src/frontend/styles/default_white_theme.styl :: BACKGROUND_COLOR=colors-ui-surface-primary-default
 src/frontend/styles/components/button.styl :: color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-color-body)
@@ -1915,6 +1917,100 @@ src/frontend/styles/default_white_theme.styl :: CALLTRACE_ARGS_COLOR = colors-gr
 src/frontend/styles/default_white_theme.styl :: CALLTRACE_RETURN_COLOR = colors-blue-700
 src/frontend/styles/components/terminal.styl :: .future [class*="ansi-fg-"]
 src/frontend/styles/components/terminal.styl :: opacity: by-mode(0.6, 0.7)
+```
+
+### D-80: Dialogs: 16px corners; the plugin dialog is a design-system dialog, in plain words
+
+The plugins' dialog (the recovery chord's box, a plugin's grant screen, the
+plugin log, the plugins' status) is one `<dialog class="plugin-dialog">`. It
+had no stylesheet, so it drew the browser's own dialog: a white box with a
+thick black border in both themes, the browser's grey buttons (against D-41),
+and the terminal's text. Now (Nikolay, 2026-12-17):
+
+- **Look.** `plugin_dialog.styl`, after the app's other dialog
+  (`file_conflict_dialog.styl`): panel surface, `border/secondary`, 4px
+  corners, 20px padding, 35rem wide, a dimmed backdrop (black at 42%).
+  Title 16px (weight 300 dark, 500 light), text 14px at the body weight. The
+  design system has no dialog component yet; this is the one to copy.
+- **Buttons.** The shared `ct-button-md-*`, right-aligned at the foot, at least
+  24px below the content, 6px apart. The dialog's main action is primary
+  (Allow on a grant screen), every other secondary; with no main action,
+  Close is primary. The primary button takes the focus on opening, so Enter
+  never runs a destructive action by accident.
+- **Recovery words.** On the desktop the recovery dialog writes its own text:
+  title "Keyboard taken back from a plugin" (or "from plugins"), a sentence
+  saying what happened and what to do, one row per plugin with
+  "Disable for this session" and "Disable", the note "Pressing Esc three times
+  in a row always takes the keyboard back.", then "Disable all plugins for this
+  session" and Close. The terminal keeps its text with the `:plugins` verbs to
+  type (`plugin_processes.nim`); the desktop's buttons are those verbs, so its
+  text does not repeat them.
+- **Nothing to recover, no dialog.** When three Escapes find no plugin holding
+  the keyboard, no dialog opens; the status bar says "No plugin was holding
+  the keyboard." for a few seconds.
+- **Closing tells the supervisor.** However the recovery dialog closes (a
+  button or Escape), the supervisor is told, so the next three Escapes open it
+  again. Closing it with Escape used to leave it marked open, and the next
+  chord then opened nothing.
+- **One-line answers stay.** `control`'s one-line answers ("disabled
+  ct-lens.jump for this session") are kept by the window for a few seconds.
+  They were written into the session's state, which the main process replaced
+  at once, so they never showed.
+
+- **Every dialog window has 16px corners** (Nikolay, 2026-12-17): the plugin
+  dialog, "File changed on disk", the breakpoint condition, Live edit (HCR),
+  Report a problem, Keyboard shortcuts and About. One value, `DIALOG_RADIUS`
+  in `button.styl` (the design system has no 16px radius token; its scale
+  goes 14, 18); the two dialogs styled inline in Nim write 16px. Not dialog
+  windows, so not changed: the editor's Find box, the Agent Harbor composer
+  sheet (a dropdown surface) and the small separate windows.
+- **A dialog window's × is the panel tab's ×** (Nikolay, 2026-12-17): the
+  bare icon in the tab icon colour (`icon/primary/subtle`), and on hover or
+  keyboard focus the icon gains contrast (`icon/primary/subtle-hover`, as
+  D-65), with no fill. Report a problem's × had the panel × hover fill
+  (D-54), which in light is the very colour of its background, so it showed
+  no hover. Class `ct-dialog-close` beside `ct-panel-close`. The × inside a
+  panel's content keeps D-54.
+- **A primary button keeps its light label under keyboard focus.** The
+  generic `button:focus-visible` rule gave every focused button the body ink,
+  which in light is dark: a focused primary button ("Close", focused when the
+  dialog opens) read 2.44:1 on brand/600, under AA's 4.5:1. Its own focus rule
+  keeps the on-action ink, 5.82:1, as its hover rule already did.
+- **The primary fill is brand/600 in both themes** (Nikolay, 2026-12-17).
+  Dark used brand/500 (#6366f1), on which the near-white label read 4.03:1,
+  under AA's 4.5:1; on brand/600 (#4f46e5) it reads 5.67:1, and hover
+  (brand/700) 7.12:1. The change is in the design system's
+  `surface/action/primary` token (Figma and `mapped.json`), so everything that
+  uses the primary fill in Dark moves with it: primary buttons, switch tracks,
+  the selected session tab, the selected VCS commit, the Requests panel and
+  Agent Harbor's primary items. Light already used brand/600.
+
+Not changed yet: the grant screen's, the log's and the status's own words and
+their upper-case titles ("GRANT ct-lens.jump?"), which come from the host.
+
+```guard
+src/frontend/styles/codetracer.styl :: @import "components/plugin_dialog"
+src/frontend/styles/components/plugin_dialog.styl :: background: colors-ui-surface-base-panel
+src/frontend/styles/components/plugin_dialog.styl :: background: alpha(colors-base-black, 0.42)
+src/frontend/styles/components/plugin_dialog.styl :: margin-top: 1.5rem
+src/frontend/ui/plugin_panes.nim :: if primary: "ct-button-md-primary" else: "ct-button-md-secondary")
+src/frontend/ui/plugin_panes.nim :: if primary: b.setAttr("autofocus", "")
+src/frontend/ui/plugin_panes.nim :: sayOnStatusLine("No plugin was holding the keyboard.")
+src/frontend/ui/plugin_panes.nim :: if $d.dialogKind == RecoveryDialogKind: send("close-recovery"))
+src/frontend/ui/plugin_panes.nim :: "Pressing Esc three times in a row always takes the keyboard back."
+src/frontend/styles/components/button.styl :: DIALOG_RADIUS = 1rem
+src/frontend/styles/components/button.styl :: .ct-panel-close.ct-dialog-close
+src/frontend/styles/components/button.styl :: --ct-icon-color: colors-ui-icon-primary-subtle-hover
+src/frontend/viewmodel/views/isonim_status_view.nim :: ct-panel-close ct-report-close ct-dialog-close
+src/frontend/styles/components/plugin_dialog.styl :: border-radius: DIALOG_RADIUS
+src/frontend/styles/components/file_conflict_dialog.styl :: border-radius DIALOG_RADIUS
+src/frontend/styles/components/text_editor.styl :: border-radius: DIALOG_RADIUS
+src/frontend/styles/components/hcr_live_edit_panel.styl :: border-radius DIALOG_RADIUS
+src/frontend/styles/components/status_bar.styl :: border-radius: DIALOG_RADIUS
+src/frontend/ui/shortcuts.nim :: border-radius: 16px;
+src/frontend/ui/about_dialog.nim :: border-radius: 16px;
+src/frontend/styles/components/button.styl :: color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-action-primary)
+src/frontend/styles/generated/mapped.styl :: colors-ui-surface-action-primary = colors-brand-600
 ```
 
 ## Focus rules

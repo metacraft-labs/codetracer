@@ -120,7 +120,7 @@ when defined(js):
       "transform: translateX(-50%); z-index: 10000; max-height: 84vh; " &
       "overflow: auto; min-width: 440px; max-width: 80vw; padding: 16px 20px; " &
       "background: var(--bg-primary, #1e1e1e); color: var(--text-primary, #ddd); " &
-      "border: 1px solid var(--border-color, #555); border-radius: 4px; " &
+      "border: 1px solid var(--border-color, #555); border-radius: 16px; " &
       "box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5)")
     document.body.appendChild(host)
 

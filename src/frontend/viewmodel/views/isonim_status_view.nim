@@ -681,7 +681,7 @@ proc renderStatusShell*[R, N](
             span(class = "ct-report-header-icon", `aria-hidden` = "true")
             tdiv(class = "ct-report-heading"):
               text "Report a problem"
-            button(class = "ct-button-image-sm-secondary ct-panel-close ct-report-close",
+            button(class = "ct-button-image-sm-secondary ct-panel-close ct-report-close ct-dialog-close",
                    title = "Close"):
               discard
           if report.state == rpSent:
