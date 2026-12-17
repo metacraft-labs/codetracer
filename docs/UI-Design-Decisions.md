@@ -487,9 +487,11 @@ src/frontend/styles/components/agent_activity.styl :: margin-top: 0.875rem
 When the session tabs don't fit, the button that lists them all shows the chevron-down
 from the Design System icons page (`icons-lg=chevron-down`), shown at 18px, not a typed "⌄"
 character. It is painted through a mask in the button's text colour. The button looks
-and behaves like the "+" beside it: a 26px circle filled with
-`colors/ui/surface/primary/tertiary`, its mark at 70% at rest, and the "+"'s hover and
-press. While its list is open, the chevron turns to point up and the circle is the hover
+and behaves like the "+" beside it: a 26px square with the controls' 4px corners
+(`CONTROL_RADIUS`, as the search field beside them; both were circles until
+2026-12-17), filled with `colors/ui/surface/primary/tertiary`, its mark at 70% at rest,
+and the "+"'s hover and press. While its list is open, the chevron turns to point up and
+the button is the hover
 colour (`colors/ui/surface/primary/tertiary-hover`) at 35% opacity. Inactive session tabs
 are filled with that hover colour at 25% on screen. The session tabs, the overflow
 button and the "+" are all 6px apart. (2026-11-03)
