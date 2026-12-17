@@ -1604,6 +1604,28 @@ impl<'a> CallFlowPreloader<'a> {
         }
 
         if let Some(idx) = Self::innermost_loop_index(&flow_view_update.loops, line) {
+            // Bytecode runtimes such as PHP 8.x `foreach` often jump directly back to the
+            // first body line on subsequent iterations without re-executing `loop.first`.
+            // Detect a body wrap-around whenever we revisit a line already recorded in the
+            // active iteration's table (excluding consecutive steps on the same line) so each
+            // pass gets its own iteration slot instead of painting passes on top of each other.
+            let is_header = flow_view_update.loops[idx].first.0 == line.0;
+            if !is_header && idx < flow_view_update.loop_iteration_steps.len() {
+                let already_visited_in_iter = flow_view_update.loop_iteration_steps[idx]
+                    .last()
+                    .map(|st| st.table.contains_key(&(line.0 as usize)))
+                    .unwrap_or(false);
+                let prev_step_line = flow_view_update.steps.iter().rev().nth(1).map(|s| s.position.0);
+                if already_visited_in_iter && prev_step_line != Some(line.0) {
+                    flow_view_update.loops[idx].iteration.inc();
+                    flow_view_update.loop_iteration_steps[idx].push(LoopIterationSteps::default());
+                    flow_view_update.branches_taken[idx].push(BranchesTaken::default());
+                    flow_view_update.loops[idx]
+                        .rr_ticks_for_iterations
+                        .push(RRTicks(step_id.0));
+                    info!("    add iteration (body wrap-around)");
+                }
+            }
             let iter_num = flow_view_update.loops[idx].iteration.0;
             let loop_base = flow_view_update.loops[idx].base.clone();
             flow_view_update.steps.last_mut().unwrap().iteration = Iteration(iter_num);
