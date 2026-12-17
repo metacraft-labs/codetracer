@@ -1732,6 +1732,7 @@
 {"ecosystem":"vendored","name":"tree-sitter-move-on-aptos","version":"0a6b33fb7349","license":"Apache-2.0","noticeId":"n547"},
 {"ecosystem":"vendored","name":"tree-sitter-nim","version":"89d44d5fd3ac","license":"MIT","noticeId":"n548"},
 {"ecosystem":"cargo","name":"tree-sitter-pascal","version":"0.10.2","license":"MIT","noticeId":"n549"},
+{"ecosystem":"cargo","name":"tree-sitter-php","version":"0.24.2","license":"MIT","noticeId":""},
 {"ecosystem":"cargo","name":"tree-sitter-python","version":"0.23.6","license":"MIT","noticeId":""},
 {"ecosystem":"cargo","name":"tree-sitter-python","version":"0.25.0","license":"MIT","noticeId":"n550"},
 {"ecosystem":"cargo","name":"tree-sitter-ruby","version":"0.23.1","license":"MIT","noticeId":""},

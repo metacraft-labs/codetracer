@@ -56,7 +56,13 @@ pub struct NodeNames {
 ///   `2026-11-15-mcr-rust-sudoku-load-flow-takes-19-to-48-seconds`). The Rust
 ///   extractor names the variables a macro's arguments use (`print!("{} ", val)`
 ///   names `val`), so an empty list means the line uses none.
-const LINE_NAMES_ARE_AUTHORITATIVE: &[Lang] = &[Lang::Solidity, Lang::PythonDb, Lang::Rust];
+/// - PHP: PHP variables are syntactically distinct (`$name`), so the tree-sitter
+///   extractor names every local variable a line touches. A line with no `$var`
+///   references (`return;`, `ct_annotate('http.route', '/api/checkout');`,
+///   `json_response(500, [`) uses none; without this entry `get_expr_list`
+///   returned `None` and the flow walker fell back to `load_locals()`, listing
+///   every live frame variable on every unrelated line.
+const LINE_NAMES_ARE_AUTHORITATIVE: &[Lang] = &[Lang::Solidity, Lang::PythonDb, Lang::Rust, Lang::Php];
 
 #[cfg(feature = "syntax-highlight")]
 static NODE_NAMES: Lazy<HashMap<Lang, NodeNames>> = Lazy::new(|| {
@@ -259,6 +265,33 @@ static NODE_NAMES: Lazy<HashMap<Lang, NodeNames>> = Lazy::new(|| {
             branches: vec!["compound_statement".to_string()],
             functions: vec!["function_definition".to_string()],
             values: vec!["variable_name".to_string()],
+            comments: vec!["comment".to_string()],
+        },
+    );
+
+    // PHP language support
+    // tree-sitter-php node types reference:
+    // https://github.com/tree-sitter/tree-sitter-php/blob/master/php/src/node-types.json
+    m.insert(
+        Lang::Php,
+        NodeNames {
+            // `else_if_clause` appears in both `if_conditions` and `else_conditions`:
+            // `else_conditions` prevents `process_file` from visiting it as a
+            // standalone top-level `if`, while `if_conditions` tells `extract_branches`
+            // to keep scanning sibling `else_if_clause` / `else_clause` arms of the
+            // same `if_statement`.
+            if_conditions: vec!["if_statement".to_string(), "else_if_clause".to_string()],
+            else_conditions: vec!["else_if_clause".to_string(), "else_clause".to_string()],
+            loops: vec![
+                "for_statement".to_string(),
+                "foreach_statement".to_string(),
+                "while_statement".to_string(),
+                "do_statement".to_string(),
+            ],
+            branches_body: vec!["compound_statement".to_string()],
+            branches: vec!["compound_statement".to_string()],
+            functions: vec!["function_definition".to_string(), "method_declaration".to_string()],
+            values: vec!["name".to_string()],
             comments: vec!["comment".to_string()],
         },
     );
@@ -1160,6 +1193,8 @@ impl ExprLoader {
                 Lang::Elixir
             } else if extension == "erl" || extension == "hrl" {
                 Lang::Erlang
+            } else if extension == "php" {
+                Lang::Php
             } else if extension == "gd" {
                 Lang::GDScript
             } else if extension == "cairo" {
@@ -1211,6 +1246,8 @@ impl ExprLoader {
             parser.set_language(&tree_sitter_javascript::LANGUAGE.into())?;
         } else if lang == Lang::Bash || lang == Lang::Zsh {
             parser.set_language(&tree_sitter_bash::LANGUAGE.into())?;
+        } else if lang == Lang::Php {
+            parser.set_language(&tree_sitter_php::LANGUAGE_PHP.into())?;
         } else if lang == Lang::D {
             parser.set_language(&tree_sitter_d::LANGUAGE.into())?;
         } else if lang == Lang::Solidity {
@@ -1385,6 +1422,18 @@ impl ExprLoader {
     #[cfg(feature = "syntax-highlight")]
     fn get_method_name(&self, node: &Node, path: &PathBuf, row: usize) -> Option<String> {
         let lang = self.get_current_language(path);
+        if lang == Lang::Php {
+            if let Some(name_node) = node.child_by_field_name("name") {
+                let name_row = name_node.start_position().row + 1;
+                let line = self.get_source_line(path, name_row);
+                let start = name_node.start_position().column;
+                let end = name_node.end_position().column;
+                if end <= line.len() {
+                    return Some(line[start..end].to_string());
+                }
+            }
+            return None;
+        }
         let source_code = self.get_source_line(path, row);
 
         // Helper function to recursively search for the identifier and return its column range
@@ -2158,6 +2207,45 @@ impl ExprLoader {
 
                 true
             }
+            Lang::Php => {
+                // In tree-sitter-php, a PHP variable `$foo` is parsed as
+                // `(variable_name "$" (name "foo"))`. Matching the inner `name`
+                // node extracts `"foo"` without the leading `$`, matching how
+                // `codetracer-php-recorder` registers compiled variables
+                // (`ZSTR_VAL(op_array->vars[i])`).
+                //
+                // Function names, method names, class names, types, constants,
+                // and `$obj->prop` property names are NOT children of
+                // `variable_name`, so they are excluded automatically.
+                //
+                // Exclude non-local `variable_name` positions:
+                //   - `property_element`: class property declarations (`private int $x;`)
+                //   - `scoped_property_access_expression` (field `name`): static
+                //     property access (`Foo::$bar`, `self::$count`) — whereas a
+                //     dynamic class variable `$cls::$bar` is field `scope` and
+                //     remains a local variable.
+                if node.kind() != "name" {
+                    return false;
+                }
+                let Some(parent) = node.parent() else {
+                    return false;
+                };
+                if parent.kind() != "variable_name" {
+                    return false;
+                }
+                if let Some(grandparent) = parent.parent() {
+                    match grandparent.kind() {
+                        "property_element" => return false,
+                        "scoped_property_access_expression" => {
+                            if field_name_in_parent(&parent).as_deref() == Some("name") {
+                                return false;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                true
+            }
             Lang::C | Lang::Cpp => {
                 // Filter out non-variable identifiers in C/C++ code.
                 //
@@ -2750,7 +2838,7 @@ impl ExprLoader {
             let file = self.processed_files.get_mut(path).unwrap();
             if !file.non_variable_names.contains(&lookup) {
                 let vars = file.variables.entry(start).or_default();
-                if lang != Lang::Cairo || !vars.contains(&value) {
+                if !matches!(lang, Lang::Cairo | Lang::Php) || !vars.contains(&value) {
                     vars.push(value);
                 }
             }
@@ -3187,7 +3275,7 @@ impl ExprLoader {
             }
             if updated_location.function_name.is_empty() {
                 let lang = self.get_current_language(path_buf);
-                if lang == Lang::Javascript || lang == Lang::PythonDb || lang == Lang::RubyDb {
+                if lang == Lang::Javascript || lang == Lang::PythonDb || lang == Lang::RubyDb || lang == Lang::Php {
                     updated_location.function_name = "<module>".to_string();
                     updated_location.high_level_function_name = "<module>".to_string();
                     updated_location.function_first = 1;
@@ -5055,5 +5143,140 @@ fn compute_reward(stake: u128, rate: u128) -> u128 {
             ..Location::default()
         };
         assert_eq!(loader.get_first_last_fn_lines(&loc), (1, 7));
+    }
+
+    #[test]
+    fn get_current_language_maps_php_extension() {
+        let loader = ExprLoader::new(CoreTrace::default());
+        assert_eq!(loader.get_current_language(Path::new("src/pricing.php")), Lang::Php);
+    }
+
+    #[cfg(feature = "syntax-highlight")]
+    #[test]
+    fn php_source_extracts_only_line_variables_functions_loops_and_branches() {
+        let src = "\
+<?php
+function compute_order(array $items, int $discountPct): int {
+    ct_annotate('http.route', '/api/checkout');
+    $subtotal = 0;
+    foreach ($items as &$item) {
+        $subtotal += $item['unit_cents'] * $item['qty'];
+    }
+    unset($item);
+    $discount = intdiv($subtotal * $discountPct, 100);
+    $tax = intdiv(($subtotal - $discount) * 8, 100);
+    $total = $subtotal - $discount + $tax;
+    if ($total > 1000) {
+        echo \"High total: $total\\n\";
+    } elseif ($total === 0) {
+        return 0;
+    } else {
+        echo \"Standard\\n\";
+    }
+    return $total;
+}
+";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pricing.php");
+        std::fs::write(&path, src).unwrap();
+        let mut loader = ExprLoader::new(CoreTrace::default());
+        loader.load_file(&path).expect("load pricing.php");
+        let loc = Location {
+            path: path.to_string_lossy().into_owned(),
+            line: 4,
+            ..Location::default()
+        };
+        let exprs = |line: i64| loader.get_expr_list(Position(line), &loc);
+
+        // Parameters on function header line
+        assert_eq!(exprs(2), Some(vec!["items".to_string(), "discountPct".to_string()]));
+        // Line without PHP variables returns Some([]) — never None (which would fall back to load_locals)
+        assert_eq!(exprs(3), Some(vec![]));
+        // Each assignment line mentions only its own variables, deduplicated in source order
+        assert_eq!(exprs(4), Some(vec!["subtotal".to_string()]));
+        assert_eq!(exprs(5), Some(vec!["items".to_string(), "item".to_string()]));
+        assert_eq!(exprs(6), Some(vec!["subtotal".to_string(), "item".to_string()]));
+        assert_eq!(exprs(8), Some(vec!["item".to_string()]));
+        assert_eq!(
+            exprs(9),
+            Some(vec![
+                "discount".to_string(),
+                "subtotal".to_string(),
+                "discountPct".to_string()
+            ])
+        );
+        assert_eq!(
+            exprs(10),
+            Some(vec!["tax".to_string(), "subtotal".to_string(), "discount".to_string()])
+        );
+        assert_eq!(
+            exprs(11),
+            Some(vec![
+                "total".to_string(),
+                "subtotal".to_string(),
+                "discount".to_string(),
+                "tax".to_string()
+            ])
+        );
+        assert_eq!(exprs(12), Some(vec!["total".to_string()]));
+        // Interpolated string variable is extracted
+        assert_eq!(exprs(13), Some(vec!["total".to_string()]));
+        assert_eq!(exprs(14), Some(vec!["total".to_string()]));
+        // Variable-free statements return Some([])
+        assert_eq!(exprs(15), Some(vec![]));
+        assert_eq!(exprs(17), Some(vec![]));
+        assert_eq!(exprs(19), Some(vec!["total".to_string()]));
+
+        // Function bounds, foreach loop, and if/elseif/else branches
+        assert_eq!(loader.get_first_last_fn_lines(&loc), (2, 20));
+        let loop_shape = loader.get_loop_shape(Position(5), &path).expect("foreach loop shape");
+        assert_eq!(loop_shape.first, Position(5));
+        assert_eq!(loop_shape.last, Position(7));
+        let branches = loader.branch_extents(&path);
+        assert!(branches.contains_key(&12), "if branch on line 12: {branches:?}");
+        assert!(branches.contains_key(&14), "elseif branch on line 14: {branches:?}");
+        assert!(branches.contains_key(&16), "else branch on line 16: {branches:?}");
+    }
+
+    #[cfg(feature = "syntax-highlight")]
+    #[test]
+    fn php_class_excludes_property_decls_and_static_property_names() {
+        let src = "\
+<?php
+class Counter {
+    private int $count = 0;
+    public static int $total = 0;
+
+    public function bump(int $delta): int {
+        $next = $this->count + $delta + self::$total + Counter::$total;
+        return $next;
+    }
+}
+";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("counter.php");
+        std::fs::write(&path, src).unwrap();
+        let mut loader = ExprLoader::new(CoreTrace::default());
+        loader.load_file(&path).expect("load counter.php");
+        let loc = Location {
+            path: path.to_string_lossy().into_owned(),
+            line: 7,
+            ..Location::default()
+        };
+        let exprs = |line: i64| loader.get_expr_list(Position(line), &loc);
+
+        // Class property declarations are not frame locals
+        assert_eq!(exprs(3), Some(vec![]));
+        assert_eq!(exprs(4), Some(vec![]));
+        // Method parameter extracted
+        assert_eq!(exprs(6), Some(vec!["delta".to_string()]));
+        // Member property `count` and static property `$total` are excluded; locals remain
+        assert_eq!(
+            exprs(7),
+            Some(vec!["next".to_string(), "this".to_string(), "delta".to_string()])
+        );
+        assert_eq!(exprs(8), Some(vec!["next".to_string()]));
+        // Method bounds resolved cleanly via `name` field
+        assert_eq!(loader.get_first_last_fn_lines(&loc), (6, 9));
     }
 }

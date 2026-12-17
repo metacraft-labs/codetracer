@@ -224,6 +224,7 @@ mapping-catalog = { path = "../../../codetracer-trace-format/mapping-catalog" }
 tree-sitter-go = { version = "0.25.0", optional = true }
 tree-sitter-javascript = { version = "0.25.0", optional = true }
 tree-sitter-bash = { version = "0.23.3", optional = true }
+tree-sitter-php = { version = "0.24.2", optional = true }
 tree-sitter-solidity = { version = "1.2", optional = true }
 # blockchain-specific grammar bindings (all via git submodules in libs/):
 tree-sitter-cairo = { path = "../../libs/tree-sitter-cairo", optional = true }
@@ -379,6 +380,7 @@ syntax-highlight = [
   "dep:tree-sitter-go",
   "dep:tree-sitter-javascript",
   "dep:tree-sitter-bash",
+  "dep:tree-sitter-php",
   "dep:tree-sitter-solidity",
   "dep:tree-sitter-cairo",
   "dep:tree-sitter-aiken",
