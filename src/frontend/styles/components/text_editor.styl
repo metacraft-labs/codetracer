@@ -1128,14 +1128,17 @@ line-number-type()
   z-index: 2
   transition: opacity 90ms ease
 
+  // The Design System's play icon (`icons-lg=play`), a mask painted in the
+  // text colour, so it follows the theme like the glyph it replaced.
   &:before
-    content: "\25b6"
-    font-size: 0.6em
-    line-height: 1
-    color: colors-ui-text-primary-label-subtle
+    content: ""
+    width: 1em
+    height: 1em
+    background-color: colors-ui-text-primary-label-subtle
+    mask: ICON_PLAY center / contain no-repeat
 
   &:hover:before
-    color: colors-ui-text-primary-active
+    background-color: colors-ui-text-primary-active
 
 .gutter:hover .gutter-runtest
   opacity: 1
