@@ -1673,7 +1673,8 @@ Video Player's timeline (D-73), so the two read as one family:
   9.5–11px, partly mono).
 - **Panel.** The line view sits on the editor's paper colour: unchanged in
   dark, light in the light theme. The full-screen terminal view keeps its own
-  terminal colours in both themes.
+  terminal colours in both themes. (D-77 later put the whole pane, line view
+  included, on the panel fill.)
 
 The raw byte pills shown inside the whole-recording slider when Raw is on are
 still drawn by the view's own CSS.
@@ -1682,7 +1683,6 @@ still drawn by the view's own CSS.
 src/frontend/styles/components/shared_widgets.styl :: dock-button()
 src/frontend/styles/components/terminal.styl :: dock-icon-button(ICON_PICKER)
 src/frontend/styles/components/terminal.styl :: segmented-tabs()
-src/frontend/styles/components/terminal.styl :: background: colors-editor-surface-primary
 src/frontend/styles/components/terminal.styl :: animation: none
 src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: if isLive: "Live" else: "Replay"
 ```
