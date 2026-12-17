@@ -1982,6 +1982,45 @@ proc requestDocumentScroll*(data: Data; target, path: string) =
       if not vm.isNil:
         vm.requestDocumentScroll(path)
 
+proc restyleDeletedLines(hostId: cstring; face: cstring) {.importjs: """
+  (function(id, face) {
+    var host = document.getElementById(id);
+    if (!host) { return; }
+    host.querySelectorAll('.view-lines.line-delete').forEach(function(el) {
+      el.style.fontFamily = face;
+    });
+  })(#, #)""".}
+
+proc applyCodeFont*(data: Data) =
+  ## View > Fonts (D-81): the new code face on every open diff tab's editor,
+  ## each section of a whole-commit document included. Monaco's own diff
+  ## editor (the default, without the developer setting `sharedEditor`) is
+  ## in no list `ui_js.updateEditors` walks, so without this a diff tab kept
+  ## the face it was created with (seen on Linux, 2026-12-17). The shared
+  ## editor's diff is left alone: its two editors are in `sharedEditors`,
+  ## which the font switch already reaches.
+  if sharedEditorEnabled(data.config):
+    return
+  let mapping = data.ui.componentMapping[Content.UnifiedDiff]
+  if mapping.isNil:
+    return
+  let face = codeFontFamily(data.ui)
+  proc apply(tab: UnifiedDiffComponent) =
+    if not tab.isNil and tab.editorInitialized and not tab.diffEditor.isNil:
+      tab.diffEditor.udUpdateDiffOptions(JsObject(js{fontFamily: face}))
+      # Monaco draws each deleted line once, when the diff first renders, and
+      # never rebuilds it (see `initEditor`), so the option alone leaves the
+      # removed lines in the old face. Those already drawn take it here;
+      # Monaco draws any later ones in the new face itself.
+      restyleDeletedLines(cstring(editorHostId(tab.id)), face)
+  for _, component in mapping:
+    let tab = UnifiedDiffComponent(component)
+    if tab.isNil:
+      continue
+    apply(tab)
+    for section in tab.sections:
+      apply(section)
+
 # The panel host mounts each diff tab into the container GoldenLayout creates
 # (`ui/panel_host`); the factory has created the tab's component by then.
 setPanelRenderer(Content.UnifiedDiff,
